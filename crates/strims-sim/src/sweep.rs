@@ -162,7 +162,11 @@
 //!   Chromium frame writer's lateness on its testbed host's CPU (a twin's
 //!   `STRIMS_SIM_CAL_CPU`), its whole-second writes apart
 //!   ([`Scenario::writer_by_cpu`]); `off` the write path bench's for every
-//!   write. `STRIMS_SIM_PAGE_WRITES=off` sends a browser page's messages at
+//!   write. `STRIMS_SIM_SETUP_CPU=on`, or unset, has a native seed or
+//!   viewer on a testbed host (a twin's `STRIMS_SIM_CAL_CPU`) spend its
+//!   CPU's time on each link dial and link-setup message, on the vCPUs they
+//!   share, before its pass's writes go
+//!   ([`Scenario::setup_by_cpu`]); `off` none. `STRIMS_SIM_PAGE_WRITES=off` sends a browser page's messages at
 //!   its step's instant; `on`, or unset, each past it by the worker's work
 //!   for the sends before it ([`Scenario::page_writes`]).
 //!   `STRIMS_SIM_PAGE_ANSWERS=off` resumes a Chromium writer its stack's
@@ -573,7 +577,8 @@ fn timer_lateness_knob() -> Option<bool> {
 /// [`Scenario::pacer_turns`]; `STRIMS_SIM_PACER_HOLD`,
 /// [`Scenario::pacer_hold_start`]; `STRIMS_SIM_PACER_PASS`,
 /// [`Scenario::pacer_pass_start`]; `STRIMS_SIM_WRITER_CPU`,
-/// [`Scenario::writer_by_cpu`]; `STRIMS_SIM_PAGE_WRITES`,
+/// [`Scenario::writer_by_cpu`]; `STRIMS_SIM_SETUP_CPU`,
+/// [`Scenario::setup_by_cpu`]; `STRIMS_SIM_PAGE_WRITES`,
 /// [`Scenario::page_writes`]; `STRIMS_SIM_PAGE_ANSWERS`,
 /// [`Scenario::page_answers`]; `STRIMS_SIM_LINK_SETUP_DRAWS`,
 /// [`Scenario::link_setup_draws`]): `on` or `off`, if set and not blank.
@@ -887,6 +892,7 @@ fn sweep_seeds(
     let pacer_hold = on_off_knob("STRIMS_SIM_PACER_HOLD");
     let pacer_pass = on_off_knob("STRIMS_SIM_PACER_PASS");
     let writer_cpu = on_off_knob("STRIMS_SIM_WRITER_CPU");
+    let setup_cpu = on_off_knob("STRIMS_SIM_SETUP_CPU");
     let page_writes = on_off_knob("STRIMS_SIM_PAGE_WRITES");
     let page_answers = on_off_knob("STRIMS_SIM_PAGE_ANSWERS");
     let timer_log = timer_log_knob();
@@ -1085,6 +1091,9 @@ fn sweep_seeds(
         }
         if let Some(cpu) = writer_cpu {
             spec.writer_by_cpu = cpu;
+        }
+        if let Some(cpu) = setup_cpu {
+            spec.setup_by_cpu = cpu;
         }
         if let Some(page) = page_writes {
             spec.page_writes = page;

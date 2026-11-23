@@ -76,6 +76,15 @@ pub(crate) async fn dial<N: Net>(
     let _ = input.send(msg).await;
 }
 
+/// A link's dial takes its node thread's time before its connect
+/// ([`Net::dial_cost`]); a host whose dials take none goes on at once.
+async fn dial_work<N: Net>(net: &N) {
+    let cpu = net.dial_cost();
+    if cpu > strims_base::time::Duration::ZERO {
+        net.setup_wait(cpu).await;
+    }
+}
+
 async fn connect<N: Net>(
     net: &N,
     target: DialTarget,
@@ -83,6 +92,7 @@ async fn connect<N: Net>(
 ) -> Result<(Transport<N>, LinkConfig, Option<u32>), String> {
     match target {
         DialTarget::Tcp(uri) => {
+            dial_work(net).await;
             let s = net
                 .tcp_connect(uri.host.clone())
                 .await
@@ -97,6 +107,7 @@ async fn connect<N: Net>(
         }
         DialTarget::Ws(t) => {
             let addr = ws_authority(&t.url)?;
+            dial_work(net).await;
             let s = net.tcp_connect(addr).await.map_err(|e| e.to_string())?;
             // WebSocket links carry vnic's small writes too: TCP_NODELAY.
             net.configure_tcp(&s, &io.tcp).map_err(|e| e.to_string())?;

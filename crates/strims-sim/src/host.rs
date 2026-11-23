@@ -137,7 +137,13 @@ pub(crate) async fn host_main(w: Rc<World>, h: HostIx) -> turmoil::Result {
         .with_rtc_stack(rtc_stack.filter(|_| w.spec.window_model()))
         .with_setup_draws(w.setup_draws.get(h).cloned().flatten())
         .with_page_timing(w.spec.page_timing.clone(), page_rank)
-        .with_pacer(pacer);
+        .with_pacer(pacer)
+        .with_setup_cpus(
+            w.setup_cpus
+                .clone()
+                .filter(|_| crate::setup_cost::charged(&w.spec, h))
+                .map(|c| (c, h)),
+        );
     // The node's clock, off true time by the run's epoch phase and the
     // host's offset (`Scenario::epoch_phase`, `Scenario::clock_skew`), as
     // is the transfers' timer below.

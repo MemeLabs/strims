@@ -800,6 +800,18 @@ pub struct Scenario {
     /// (`STRIMS_SIM_WRITER_CPU=off`), or without a CPU, every write draws
     /// the write path bench's model.
     pub writer_by_cpu: bool,
+    /// With [`Scenario::testbed_cpu`], whether a native seed's or viewer's
+    /// link dials and link-setup messages take its thread that CPU's time
+    /// on the testbed host's vCPUs, which every such host shares in the
+    /// slices the host's scheduler gives, each pass's writes leaving once
+    /// its turns have done its messages' work (`crate::setup_cost`:
+    /// `SETUP_BY_CPU`, `HostCpus`). On by default: a twin's nodes' link
+    /// setups then wait for their shared host's CPU, as a testbed node's
+    /// do, though the fit spreads them less than the testbed's runs. A
+    /// signalling relay and a browser take none. Off
+    /// (`STRIMS_SIM_SETUP_CPU=off`), or without a CPU or a fit for it,
+    /// every setup takes no time. It draws nothing.
+    pub setup_by_cpu: bool,
     /// Whether each browser ([`Scenario::is_browser`]) draws its links'
     /// setups as its stack's do (strims-node's `SetupDraws`): its
     /// metronome's phase, one shared by every host when the clocks are
@@ -1156,6 +1168,7 @@ impl Scenario {
             page_timing: PageTiming::default(),
             testbed_cpu: None,
             writer_by_cpu: true,
+            setup_by_cpu: true,
             link_setup_draws: true,
             timer_lateness: true,
             pacer_lateness: true,

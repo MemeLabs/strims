@@ -166,6 +166,7 @@ pub mod report;
 mod run;
 pub mod seed_alloc;
 pub mod seed_pin;
+mod setup_cost;
 pub mod skew;
 pub mod spec;
 pub mod stats;

@@ -17,11 +17,11 @@ use std::net::SocketAddr;
 use std::pin::Pin;
 
 use futures_util::StreamExt;
-use strims_base::time::Time;
+use strims_base::time::{Duration, Time};
 use strims_node_core::{
     DialId, IdleOk, Inputs, Interfaces, LinkChannels, LinkKey, LinkTap, LinkTasks, Node,
-    NodeConfig, NodeError, NodeEvents, NodeIo, NodeSetup, RtcFactory, SpawnNode, TaskGuard,
-    WriteWait,
+    NodeConfig, NodeError, NodeEvents, NodeIo, NodeSetup, RtcFactory, SetupStep, SpawnNode,
+    TaskGuard, WriteWait,
 };
 use strims_vnic::DialTarget;
 use strims_vnic::tcp::{TcpError, format_tcp_uri};
@@ -403,6 +403,14 @@ impl<N: Net, C: Clock> NodeIo for NativeIo<N, C> {
         for t in self.tasks.drain(..) {
             t.abort();
         }
+    }
+
+    fn setup_cost(&self, step: SetupStep) -> Duration {
+        self.net.setup_cost(step)
+    }
+
+    fn busy(&self, d: Duration) -> impl Future<Output = ()> {
+        self.net.setup_wait(d)
     }
 }
 

@@ -124,12 +124,14 @@ pub use packets::{NodeCapture, NodeLink, bench_captures, captures, node_link};
 /// The knob a twin takes its Chromium nodes' packet cost from, in µs
 /// (calibration_star's; [`thread_cost`]).
 pub const PACKET_COST: &str = "STRIMS_SIM_CAL_PACKET_COST_US";
-/// The job knob a run with a Chromium node records its host's CPU model in
+/// The job knob a run records its host's CPU model in
 /// ([`thread_cost::cpu_model`]): which host's [`PACKET_COST`] it is, for
 /// simlab's testbed to tell a cell of one model's runs from several's, and
 /// the testbed host its twin's hosts run on (calibration_star's, whose
 /// Chromium seed's frame writer runs as late as that CPU's unless
-/// `STRIMS_SIM_WRITER_CPU=off`: `crate::late`).
+/// `STRIMS_SIM_WRITER_CPU=off`: `crate::late`, and whose native nodes'
+/// dials and link setup take that CPU's time on the host's shared vCPUs
+/// unless `STRIMS_SIM_SETUP_CPU=off`: `crate::setup_cost`).
 pub const CPU_MODEL: &str = "STRIMS_SIM_CAL_CPU";
 /// The knob a twin takes its seed's uplink steps' times from, ms of stream,
 /// one a step of `STRIMS_SIM_CAL_SEED_UP_SCALE`'s (calibration_star's): a
@@ -923,13 +925,15 @@ impl Run {
             let stamp = if applied { "applied" } else { "exec" };
             knobs.insert(STEPS_STAMP.to_owned(), stamp.to_owned());
         }
-        // What each packet of its Chromium nodes took of their network
-        // thread, for the twin's (thread_cost), and the CPU model of the
-        // host whose it is: both the host's, which the keying sets aside
+        // The CPU model of the run's host, and what each packet of its
+        // Chromium nodes took of their network thread, for the twin's
+        // (thread_cost): both the host's, which the keying sets aside
         // (simlab's testbed MEASURED), a twin of one model's runs taking
-        // their median cost and the model, of several models' each seed its
-        // run's. A knob the
-        // caller gave stands.
+        // the model and their median cost, of several models' each seed
+        // its run's. A knob the caller gave stands.
+        if let Some(model) = thread_cost::cpu_model(dir) {
+            knobs.entry(CPU_MODEL.to_owned()).or_insert(model);
+        }
         let kinds: Vec<&str> = settings
             .get("KINDS")
             .map_or("", String::as_str)
@@ -939,9 +943,6 @@ impl Run {
             .filter(|&i| kinds.get(i) == Some(&"chromium"))
             .collect();
         if !chromium.is_empty() {
-            if let Some(model) = thread_cost::cpu_model(dir) {
-                knobs.entry(CPU_MODEL.to_owned()).or_insert(model);
-            }
             let traced = knobs.contains_key("STRIMS_SIM_TRACE_SCTP");
             if !knobs.contains_key(PACKET_COST)
                 && let Some(us) = thread_cost::packet_cost_us(dir, &chromium, start_ms, traced)
@@ -3959,7 +3960,8 @@ mod tests {
     /// A run with a Chromium node holds its packet cost for its twin
     /// (thread_cost): here its host's CPU's, without a capture; a run of
     /// native nodes holds none, nor one whose CPU no reading knows, and a
-    /// caller's knob stands. Beside it, the CPU model run.sh recorded.
+    /// caller's knob stands. Beside it, the CPU model run.sh recorded,
+    /// which a run of native nodes records too (`crate::setup_cost`'s).
     #[test]
     fn a_chromium_runs_packet_cost_is_its_twins() {
         let dir = fixture("thread-cost");
@@ -3973,7 +3975,11 @@ mod tests {
         };
         let cost = |extra: &[(&str, &str)]| knob(extra, PACKET_COST);
         assert_eq!(cost(&[]), None, "native nodes");
-        assert_eq!(knob(&[], CPU_MODEL), None, "native nodes");
+        assert_eq!(
+            knob(&[], CPU_MODEL).as_deref(),
+            Some("AMD EPYC 9R45"),
+            "native nodes"
+        );
         let settings = std::fs::read_to_string(dir.join("settings")).unwrap();
         std::fs::write(
             dir.join("settings"),

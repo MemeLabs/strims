@@ -201,7 +201,18 @@ crates differ from those the page was built from builds its own page.
   else each seed its paired run's (`testbed.twin_cpu`): its Chromium
   seed's frame writer runs as late as that CPU's, its whole-second writes
   apart (strims-sim's `late::WRITER_BY_CPU`), unless
-  `STRIMS_SIM_WRITER_CPU=off`. A cell's twin takes its runs'
+  `STRIMS_SIM_WRITER_CPU=off`, and a native seed's or viewer's (not a
+  browsers cell's relay's) link dials and link-setup
+  messages each take its thread that CPU's time on the testbed host's
+  vCPUs, which all its native nodes share (4 up to 16 nodes, else 8, as
+  `testbed.HOST_CORES`) in the kernel's 3 ms slices (2.25 ms on 4), round
+  robin, before its pass's writes go (strims-sim's `setup_cost`:
+  `SETUP_BY_CPU`, EPYC 9R14's alone, and `HostCpus`), unless
+  `STRIMS_SIM_SETUP_CPU=off`. The fold records the model for every run,
+  native or browser, whose `cpu` or farm row names it; a fold made before
+  it read the farm row, or before it recorded native runs' model, records
+  none for them: refold, or give the twin its runs'
+  (`--env STRIMS_SIM_CAL_CPU=...`). A cell's twin takes its runs'
   median where they all ran on one CPU model, else each twin seed its
   paired run's (`testbed.twin_cost`), so a farm cell whose repeats ran on
   two instance types is twinned on both; a cell with a run of no recorded

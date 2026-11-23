@@ -128,8 +128,9 @@ JOB_KNOBS = ("STRIMS_SIM_JOB", "STRIMS_SIM_SERIES", "STRIMS_SIM_SEED", "STRIMS_S
 # testbed::thread_cost), its host's, which its CPU model (CPU, run.sh's
 # `cpu`, else its farm row's) sets, and as late as whose its twin's
 # Chromium seed's frame writer runs unless STRIMS_SIM_WRITER_CPU=off
-# (strims-sim's late::WRITER_BY_CPU),
-# a twin of several models' each seed its run's (twin_cpu). And when its
+# (strims-sim's late::WRITER_BY_CPU) and whose time its twin's native nodes'
+# dials and link setup take unless STRIMS_SIM_SETUP_CPU=off (strims-sim's
+# setup_cost), a twin of several models' each seed its run's (twin_cpu). And when its
 # seed's uplink steps met its offers (STEPS, ms of stream: each step's
 # steps.log stamp less the seed's egress delay, as the run's own scenario
 # steps), which land tens of ms past their schedule, where a ~3.5 s
@@ -402,8 +403,8 @@ def twin_offer(values, cpus):
     standing for each of its nodes), where every run names one model and
     the lists agree in length; else each run's list, joined by spaces, a
     twin seed taking the one of the run it pairs with (seed_knobs), as
-    twin_cost's. A fold records CPU only for a run with Chromium nodes,
-    so a cell of Firefox-only runs always takes each run's list."""
+    twin_cost's. A fold records CPU for every run whose host's model it
+    reads; a run of none leaves its cell taking each run's list."""
     runs = [[float(x) for x in v.split(",")] for v in values]
     n = max(len(r) for r in runs)
     if len(cpus) == len(values) and len(set(cpus)) == 1 and all(len(r) in (1, n) for r in runs):

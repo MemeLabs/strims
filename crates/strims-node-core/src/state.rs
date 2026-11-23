@@ -711,6 +711,14 @@ impl State {
 
     // --- links --------------------------------------------------------------
 
+    /// Whether this node dialed `link`, a byte stream link (no data
+    /// channel) whose peer isn't up yet: its reads are link-setup messages
+    /// ([`crate::driver::SetupStep::Read`]). `None` otherwise.
+    pub(crate) fn link_in_setup(&self, link: LinkKey) -> Option<bool> {
+        let slot = self.links.get(link)?;
+        (slot.rtc.is_none() && self.vnic.peer(link).is_none()).then_some(slot.dialed)
+    }
+
     /// Registers the I/O of a link the driver just added to vnic: one it
     /// dialed or accepted, or the data channel of WebRTC connection `rtc`.
     pub(crate) fn insert_link(

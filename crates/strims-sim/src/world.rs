@@ -420,6 +420,11 @@ pub(crate) struct World {
     /// hosts' own streams, so the probe moves none of their draws; empty
     /// otherwise.
     pub probe_lateness: Vec<crate::late::Lateness>,
+    /// The testbed host's vCPUs, which every native seed's and viewer's
+    /// link setups take their time on ([`crate::setup_cost::charged`]),
+    /// where it has one, [`Scenario::setup_by_cpu`] and its
+    /// [`Scenario::testbed_cpu`] has a fit ([`crate::setup_cost`]).
+    pub(crate) setup_cpus: Option<Arc<crate::setup_cost::HostCpus>>,
     /// Each host's frame writes and the hold starts drawn at them
     /// ([`Scenario::pacer_hold_start`]), its incarnations' in turn.
     pub(crate) hold_starts: Vec<crate::net::HoldStarts>,
@@ -605,6 +610,15 @@ impl World {
                     .then(|| crate::net::PageClock::new(spec.page_answers, spec.tick.into()))
             })
             .collect();
+        let natives = (0..spec.hosts.len())
+            .filter(|&h| crate::setup_cost::charged(&spec, h))
+            .count();
+        let setup_cpus = spec
+            .testbed_cpu
+            .as_deref()
+            .filter(|_| spec.setup_by_cpu && natives > 0)
+            .and_then(|cpu| crate::setup_cost::HostCpus::new(cpu, natives, spec.hosts.len()))
+            .map(Arc::new);
         let (parent_tx, parent_rx) = mpsc::channel();
         let (stopped_tx, stopped_rx) = mpsc::channel();
         let (checks_tx, checks_rx) = mpsc::channel();
@@ -627,6 +641,7 @@ impl World {
             timer_logs,
             link_logs,
             probe_lateness,
+            setup_cpus,
             hold_starts,
             page_clocks,
             parent_tx,
@@ -2359,5 +2374,38 @@ mod tests {
                 drawn.epoch_phase + drawn.clock_offset(h)
             );
         }
+    }
+
+    /// A native star's twin with a testbed CPU of a fit shares its host's
+    /// vCPUs (`World::setup_cpus`, `crate::setup_cost`); a browsers cell's
+    /// (whose native host is its signalling relay alone), one without a
+    /// CPU and one with [`Scenario::setup_by_cpu`] off share none, and off
+    /// runs as without a CPU, where on moves the run.
+    #[test]
+    fn a_native_twin_with_a_cpu_shares_its_hosts_vcpus() -> Result<(), String> {
+        let star = |cpu: bool, on: bool, browsers: bool| {
+            let mut c = crate::calibration::Calibration::from_knobs(|k| match k {
+                "STRIMS_SIM_CAL_CPU" if cpu => Some("AMD EPYC 9R14".to_owned()),
+                "STRIMS_SIM_CAL_SECS" => Some("3".to_owned()),
+                _ => None,
+            });
+            c.window = browsers;
+            let mut s = crate::calibration::calibration_star(&c);
+            if browsers {
+                s.over_webrtc(&[Some(SctpProfile::CHROMIUM)]);
+            }
+            s.setup_by_cpu = on;
+            s
+        };
+        let shares = |s: Scenario| World::new(s, 1, None, None).setup_cpus.is_some();
+        assert!(shares(star(true, true, false)), "a native twin with a CPU");
+        assert!(!shares(star(true, true, true)), "a browsers cell");
+        assert!(!shares(star(false, true, false)), "no CPU");
+        assert!(!shares(star(true, false, false)), "off");
+        let trace = |s: Scenario| crate::run::run(s, 1).map(|r| r.trace_hash);
+        let none = trace(star(false, true, false))?;
+        assert_eq!(trace(star(true, false, false))?, none, "off");
+        assert_ne!(trace(star(true, true, false))?, none, "on");
+        Ok(())
     }
 }

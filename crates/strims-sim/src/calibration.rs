@@ -141,8 +141,10 @@ fn values(get: &impl Fn(&str) -> Option<String>, name: &str) -> Vec<f64> {
 ///   frame writer then runs as late as that CPU's, its writes on the
 ///   stream's whole second beside its line timer as those do
 ///   (`crate::late`), unless `STRIMS_SIM_WRITER_CPU=off`
-///   ([`Scenario::writer_by_cpu`]). Unset, the write path bench's model for
-///   every write.
+///   ([`Scenario::writer_by_cpu`]), and a native seed's or viewer's link
+///   setups take its thread that CPU's time (`crate::setup_cost`), unless
+///   `STRIMS_SIM_SETUP_CPU=off` ([`Scenario::setup_by_cpu`]). Unset, the
+///   write path bench's model for every write, and no setup time.
 /// - `STRIMS_SIM_CAL_FIREFOX_GATHER_MS=<ms>,...`,
 ///   `STRIMS_SIM_CAL_FIREFOX_POST_MS=<ms>,...` and
 ///   `STRIMS_SIM_CAL_CHROMIUM_SET_MS=<ms>,...`, a testbed run's browser

@@ -1185,6 +1185,9 @@ pub(crate) struct SimNet {
     page_rank: usize,
     /// How the host's held channel writers poll its pacer.
     pacer: PacerTimers,
+    /// The testbed host's vCPUs, where a native host's link setups take its
+    /// thread's time on them ([`crate::setup_cost`]).
+    setup_cpus: Option<(Arc<crate::setup_cost::HostCpus>, usize)>,
 }
 
 impl SimNet {
@@ -1198,6 +1201,19 @@ impl SimNet {
             page_timing: crate::spec::PageTiming::default(),
             page_rank: 0,
             pacer: PacerTimers::default(),
+            setup_cpus: None,
+        }
+    }
+
+    /// The host's link setups take its thread's time on the testbed host's
+    /// vCPUs `cpus` as host `h` ([`crate::setup_cost`]), where it has them.
+    pub(crate) fn with_setup_cpus(
+        self,
+        cpus: Option<(Arc<crate::setup_cost::HostCpus>, usize)>,
+    ) -> SimNet {
+        SimNet {
+            setup_cpus: cpus,
+            ..self
         }
     }
 
@@ -2150,6 +2166,32 @@ impl Net for SimNet {
             Some(HostKind::Native) | None => LinkSetup::STR0M,
         };
         self.page_timing.apply(stack, self.page_rank)
+    }
+
+    /// A native host's on a testbed host ([`SimNet::with_setup_cpus`]).
+    fn setup_cost(&self, step: strims_node::SetupStep) -> strims_base::time::Duration {
+        self.setup_cpus
+            .as_ref()
+            .map_or(strims_base::time::Duration::ZERO, |(c, _)| c.cost(step))
+    }
+
+    /// A native host's on a testbed host ([`SimNet::with_setup_cpus`]).
+    fn dial_cost(&self) -> strims_base::time::Duration {
+        self.setup_cpus
+            .as_ref()
+            .map_or(strims_base::time::Duration::ZERO, |(c, _)| c.dial_cost())
+    }
+
+    /// Its turns on the testbed host's vCPUs for its work
+    /// ([`crate::setup_cost::HostCpus::run`]).
+    fn setup_wait(&self, cpu: strims_base::time::Duration) -> impl Future<Output = ()> + Send {
+        let cpus = self.setup_cpus.clone();
+        async move {
+            match cpus {
+                Some((cpus, h)) => cpus.run(h, cpu).await,
+                None => tokio::time::sleep(cpu.to_std().unwrap_or_default()).await,
+            }
+        }
     }
 
     /// A browser's ([`SimNet::with_setup_draws`]): its ticks a whole number

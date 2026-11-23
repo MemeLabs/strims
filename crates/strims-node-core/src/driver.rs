@@ -447,6 +447,37 @@ pub trait NodeIo: 'static {
     /// Aborts the tasks [`NodeIo::start`] spawned. Runs once, before the
     /// node closes its links.
     fn stop(&mut self);
+
+    /// The node thread's time for one link-setup message the pass handled
+    /// ([`SetupStep`]): a model's, where the driver runs one. The pass
+    /// spends the sum of its messages' before its writes go
+    /// ([`NodeIo::busy`]), so the messages that arrive meanwhile wait for
+    /// the next pass, as on a node whose one thread runs the link tasks
+    /// and the node task in turn. The default: none, and nothing waits.
+    fn setup_cost(&self, step: SetupStep) -> Duration {
+        let _ = step;
+        Duration::ZERO
+    }
+
+    /// Resumes `d` later: a pass's time at work ([`NodeIo::setup_cost`]).
+    /// Asked only for a positive `d`. The default resumes at once.
+    fn busy(&self, d: Duration) -> impl Future<Output = ()> {
+        let _ = d;
+        std::future::ready(())
+    }
+}
+
+/// A link-setup message a pass handled ([`NodeIo::setup_cost`]), on a byte
+/// stream link (TCP or WebSocket, not a data channel): its connection's
+/// hand-over (a dialed link's connect, an accepted one's first bytes with
+/// it), or a read before its peer is up (the AES link and `PeerInit`
+/// handshakes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupStep {
+    /// The connection came: `dialed` this node dialed it.
+    Connect { dialed: bool },
+    /// A read on the link before its peer is up.
+    Read { dialed: bool },
 }
 
 /// The node task: run it with [`NodeTask::run`] on the driver's executor.
@@ -471,6 +502,8 @@ pub struct NodeTask<I: NodeIo> {
     /// hands over ([`NodeConfig::last_metrics`]).
     passed: Time,
     timer_log: Option<TimerSink>,
+    /// The pass's link-setup time so far ([`NodeIo::setup_cost`]).
+    setup_cost: Duration,
 }
 
 /// A node task that goes (it stopped, or a simulated crash dropped it
@@ -553,6 +586,7 @@ pub fn start<I: NodeIo>(
         shutdown: None,
         passed,
         timer_log: config.timer_log.clone(),
+        setup_cost: Duration::ZERO,
     };
     Ok((node, NodeEvents::new(events), task))
 }
@@ -656,6 +690,10 @@ impl<I: NodeIo> NodeTask<I> {
             if stop {
                 break;
             }
+            let cost = std::mem::replace(&mut self.setup_cost, Duration::ZERO);
+            if cost > Duration::ZERO {
+                self.io.busy(cost).await;
+            }
             let now = self.io.now();
             self.state.handle_timeouts(now);
             again = self.state.pump(now);
@@ -750,6 +788,9 @@ impl<I: NodeIo> NodeTask<I> {
                 if let Some(log) = &self.state.link_sink {
                     log.record(link_id(link), LinkEvent::Taken(len));
                 }
+                if let Some(dialed) = self.state.link_in_setup(link) {
+                    self.setup_cost += self.io.setup_cost(SetupStep::Read { dialed });
+                }
                 if let Some(data) = buf.get_mut(..len) {
                     self.state.handle_read(link, now, data);
                 }
@@ -765,16 +806,22 @@ impl<I: NodeIo> NodeTask<I> {
                 notsent_lowat,
                 rtc,
                 in_process,
-            } => self.attach(
-                dial,
-                rtc,
-                transport,
-                config,
-                notsent_lowat,
-                in_process,
-                &mut leftover,
-                now,
-            ),
+            } => {
+                if rtc.is_none() && !in_process {
+                    let dialed = dial.is_some();
+                    self.setup_cost += self.io.setup_cost(SetupStep::Connect { dialed });
+                }
+                self.attach(
+                    dial,
+                    rtc,
+                    transport,
+                    config,
+                    notsent_lowat,
+                    in_process,
+                    &mut leftover,
+                    now,
+                );
+            }
             Input::DialFailed { dial, error } => self.state.dial_failed(dial, error, now),
             Input::AcceptFailed { error } => {
                 tracing::debug!(%error, "accept");

@@ -148,6 +148,31 @@ pub trait Net: Clone + Send + Sync + 'static {
         None
     }
 
+    /// The node thread's time for one link-setup message
+    /// (`strims_node_core::NodeIo::setup_cost`): a modelled host's. The
+    /// default, a real host's: none, its passes taking what they take.
+    fn setup_cost(&self, step: crate::SetupStep) -> strims_base::time::Duration {
+        let _ = step;
+        strims_base::time::Duration::ZERO
+    }
+
+    /// The node thread's time for a link's dial (a TCP or WebSocket link
+    /// dial's socket and connect), which it waits on
+    /// [`Net::setup_wait`] before the dial's connect: a modelled host's.
+    /// Other connects (a browser model's checks, an HTTP fetch) take none.
+    /// The default, a real host's: none, and nothing waits.
+    fn dial_cost(&self) -> strims_base::time::Duration {
+        strims_base::time::Duration::ZERO
+    }
+
+    /// Resumes once a pass whose link-setup messages take `cpu` of the
+    /// node thread's time ([`Net::setup_cost`]) may hand its writes off: a
+    /// modelled host's turns on its CPU for the work. The default, a host
+    /// with a CPU to itself: `cpu` later.
+    fn setup_wait(&self, cpu: strims_base::time::Duration) -> impl Future<Output = ()> + Send {
+        tokio::time::sleep(cpu.to_std().unwrap_or_default())
+    }
+
     fn udp_bind(&self, addr: String) -> impl Future<Output = io::Result<Self::UdpSocket>> + Send;
 
     fn udp_send_to<'a>(

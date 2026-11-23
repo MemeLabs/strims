@@ -127,7 +127,7 @@ pub use config::{
 };
 pub use driver::{
     IdleOk, Input, Inputs, Interfaces, LinkChannels, LinkProbe, LinkTap, LinkTasks, NodeIo,
-    NodeSetup, NodeTask, TaskGuard, link_id, start,
+    NodeSetup, NodeTask, SetupStep, TaskGuard, link_id, start,
 };
 pub use error::{NodeError, ReadError};
 pub use event::{
