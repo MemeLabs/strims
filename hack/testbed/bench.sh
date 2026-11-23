@@ -13,7 +13,7 @@
 # TOPOLOGY, ...; SECS is the schedule's length), from the environment or
 # the schedule's `# env:` lines (hack/testbed/bench/ holds the cases). Writes run.sh's files to
 # <out dir> (node-<i>.jsonl is each node's bench log), the schedule as
-# <out dir>/schedule, and the sim's logs to <out dir>/sim (send buffers)
+# <out dir>/schedule (run.sh's SCHEDULE), and the sim's logs to <out dir>/sim (send buffers)
 # and <out dir>/sim-tcp (and their window model). BENCH_BIN is the
 # testbed_bench binary (default target/release/examples/testbed_bench),
 # built by `cargo build --release -p strims-sim --example testbed_bench`.
@@ -42,14 +42,13 @@ while read -r kv; do
   [ -n "$kv" ] && export "${kv?}"
 done < <(sed -n 's/^# env: //p' "$schedule" | xargs -n1)
 mkdir -p "$out"
-cp "$schedule" "$out/schedule"
 page=$root/hack/testbed/bench/page
 case " ${KINDS:-} " in
   *" firefox "* | *" chromium "*)
     python3 "$root/hack/testbed/stamp.py" write "$page" >/dev/null ;;
 esac
 args="--schedule /out/schedule${BENCH_WEBRTC:+ --webrtc}"
-NODE_BIN=$bin NODE_ARGS=$args BROWSER_BIN=$bin BROWSER_ARGS=$args RELAY=0 \
+SCHEDULE=$(realpath "$schedule") NODE_BIN=$bin NODE_ARGS=$args BROWSER_BIN=$bin BROWSER_ARGS=$args RELAY=0 \
   WEB_BUNDLE=$page SECS=${SECS:-30} \
   "$root/hack/testbed/run.sh" "$out"
 # Competing uploads and data channels need the window model.

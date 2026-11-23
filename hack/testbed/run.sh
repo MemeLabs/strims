@@ -317,6 +317,9 @@
 #                          CARGO_PROFILE_RELEASE_WASM_STRIP=false
 #   RELAY=0                no relay, for a harness that makes its nodes'
 #                          links itself (the bare bench's, bench.sh)
+#   SCHEDULE=<file>        the bare bench's schedule, copied to the out
+#                          dir as schedule for its nodes to read
+#                          (bench.sh's; a farm testbed matrix's [files])
 #   WEB_BUNDLE=<dir>       the browsers' page (default dist/wasm-testbed),
 #                          built by `pnpm exec webpack --mode production
 #                          --env TARGET=wasm-testbed &&
@@ -847,6 +850,9 @@ nov6=(--sysctl net.ipv6.conf.all.disable_ipv6=1 --sysctl net.ipv6.conf.default.d
     for i in $(seq 1 $viewers); do echo "link 0 $i"; done
   fi
 } > "$out/topology"
+if [ -n "${SCHEDULE:-}" ]; then
+  cp "$SCHEDULE" "$out/schedule"
+fi
 # The host's CPU model, which sets what each packet of a Chromium node's
 # takes of its network thread: the twin's, where the run has no capture.
 while IFS=: read -r key value; do
