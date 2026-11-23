@@ -172,6 +172,11 @@
 //!   `STRIMS_SIM_PAGE_ANSWERS=off` resumes a Chromium writer its stack's
 //!   answer freed at the next step's instant; `on`, or unset, past the
 //!   answer within the step ([`Scenario::page_answers`]).
+//! - `STRIMS_SIM_TICK_US=<µs>` sets turmoil's step
+//!   ([`Scenario::tick`]), which needn't be whole milliseconds: each step
+//!   advances every host's clock by it, its timers still firing on tokio's
+//!   whole milliseconds. Unset, a scenario keeps its own, 1 ms unless it
+//!   says otherwise.
 //! - `STRIMS_SIM_LINK_SETUP_DRAWS=on` has each browser draw its links'
 //!   setups as its stack's do, its metronome's phase among them
 //!   ([`Scenario::link_setup_draws`]); `off` sets every link up on its
@@ -592,6 +597,16 @@ fn on_off_knob(name: &str) -> Option<bool> {
     }
 }
 
+/// `STRIMS_SIM_TICK_US` ([`Scenario::tick`]): a step of at least a µs.
+#[allow(clippy::panic)] // a mistyped setting fails its test
+fn tick_knob() -> Option<Duration> {
+    let us = knob::<u64>("STRIMS_SIM_TICK_US")?;
+    if us == 0 {
+        panic!("STRIMS_SIM_TICK_US=0: a step of at least 1 µs");
+    }
+    Some(Duration::from_micros(us))
+}
+
 /// `STRIMS_SIM_TIMER_LOG` ([`Scenario::timer_log`], [`HostSet::parse`]).
 #[allow(clippy::panic)] // a mistyped setting fails its test
 fn timer_log_knob() -> Option<HostSet> {
@@ -893,6 +908,7 @@ fn sweep_seeds(
     let pacer_pass = on_off_knob("STRIMS_SIM_PACER_PASS");
     let writer_cpu = on_off_knob("STRIMS_SIM_WRITER_CPU");
     let setup_cpu = on_off_knob("STRIMS_SIM_SETUP_CPU");
+    let tick = tick_knob();
     let page_writes = on_off_knob("STRIMS_SIM_PAGE_WRITES");
     let page_answers = on_off_knob("STRIMS_SIM_PAGE_ANSWERS");
     let timer_log = timer_log_knob();
@@ -1094,6 +1110,9 @@ fn sweep_seeds(
         }
         if let Some(cpu) = setup_cpu {
             spec.setup_by_cpu = cpu;
+        }
+        if let Some(tick) = tick {
+            spec.tick = tick;
         }
         if let Some(page) = page_writes {
             spec.page_writes = page;

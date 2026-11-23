@@ -4991,12 +4991,13 @@ mod tests {
         s
     }
 
+    /// A sim stepping at [`spec`]'s tick, which its scheduler walks at.
     fn build() -> Sim<'static> {
         turmoil::Builder::new()
             .rng_seed(1)
             .epoch(std::time::UNIX_EPOCH + StdDuration::from_millis(crate::EPOCH_MS.unsigned_abs()))
             .simulation_duration(StdDuration::from_secs(60))
-            .tick_duration(StdDuration::from_millis(1))
+            .tick_duration(spec(&[]).tick)
             .build()
     }
 

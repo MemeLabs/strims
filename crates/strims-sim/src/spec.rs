@@ -673,7 +673,10 @@ pub struct Scenario {
     pub stats_every: Option<Duration>,
     /// How often hosts check their links and redial the missing ones.
     pub redial_every: Duration,
-    /// turmoil's step.
+    /// turmoil's step: 1 ms by default (`STRIMS_SIM_TICK_US`). Any step
+    /// advances every host's clock by itself, so a finer one times
+    /// deliveries and the walk's events finer, while node timers still fire
+    /// on tokio's whole milliseconds, as a real node's do.
     pub tick: Duration,
     /// Capture every node's ppspp traffic, decisions included, into
     /// `<host>-<incarnation>.ppcap` files in this directory. Capture

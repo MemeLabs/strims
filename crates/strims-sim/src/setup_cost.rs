@@ -198,7 +198,9 @@ pub(crate) const SLICE_SPREAD: Duration = Duration::from_micros(1_000);
 #[derive(Debug)]
 pub(crate) struct HostCpus {
     costs: &'static StepCosts,
-    /// The sim's tick, which every wait ends on.
+    /// The sim's tick, the horizon of a wait's lookahead. A wait ends on a
+    /// tick, and below 1 ms on the first of tokio's whole ms at or past it
+    /// ([`HostCpus::wait`]).
     tick: Duration,
     sched: Mutex<Sched>,
 }
@@ -305,9 +307,9 @@ impl HostCpus {
     }
 
     /// Resumes once host `host`'s thread has done work of `cpu`, asked now
-    /// (turmoil's true time), on the vCPUs, at the tick it ends in
-    /// ([`HostCpus::wait`]); at once for no work, which leaves the thread's
-    /// turns as they were.
+    /// (turmoil's true time), on the vCPUs, at the tick it ends in or the
+    /// next, and below a 1 ms tick at a whole ms ([`HostCpus::wait`]); at
+    /// once for no work, which leaves the thread's turns as they were.
     pub(crate) async fn run(&self, host: usize, cpu: Duration) {
         if cpu <= Duration::ZERO {
             return;
@@ -326,12 +328,20 @@ impl HostCpus {
     /// in or a tick after, never before, and a thread that runs on does a
     /// tick's worth of its work at once.
     ///
+    /// Below a 1 ms tick the sleep resumes only on tokio's whole ms, so work
+    /// that waits goes on at the first whole ms at or past the tick it ends
+    /// in, up to a ms late: in a fuzz of the scheduler alone at 250 µs, a
+    /// third of the pieces went on a tick or more after their work ended,
+    /// by up to 0.99 ms. The horizon stays the tick: one of the next whole
+    /// ms would trade that lateness for going on up to a ms before the work
+    /// ends, a node's replies sent before the CPU time they need is spent.
+    ///
     /// The hosts run one after another at each instant, so more work may
     /// be asked at `now` after this, and the judgement holds whatever is:
     /// it assumes the worst of what may be ([`Sched::ahead_of`]), so work
-    /// that a later ask would put off isn't judged done. A thread that became
-    /// runnable at `now` has no place yet: those that become runnable at
-    /// one instant join the queue in the instant's order
+    /// that a later ask would put off isn't judged done. A thread that
+    /// became runnable at `now` has no place yet: those that become
+    /// runnable at one instant join the queue in the instant's order
     /// ([`Sched::order`]). It is judged in the first place among them,
     /// and if its work is done by the tick's end there, it takes that
     /// place: it joins the queue ahead of the instant's other threads, in
@@ -845,6 +855,30 @@ mod tests {
         // D runs again once H's and hog 2's slices end, at 4.5 ms.
         assert_eq!(ends[&(1, d)], US(4_750));
         assert!(!d_went_on, "D went on at 3 ms and ends at 4.75 ms");
+    }
+
+    /// At a step below a millisecond a host's clock keeps the sim's
+    /// (turmoil's `fine_tick`), and work that waits resumes on tokio's
+    /// whole ms: 1.3 ms of work asked at 0 goes on at 2 ms.
+    #[test]
+    fn below_a_1_ms_tick_work_that_waits_goes_on_at_a_whole_ms() {
+        let tick = US(250);
+        let cpus = std::sync::Arc::new(
+            HostCpus::new("AMD EPYC 9R14", 8, 1, tick, &mut det_rng(1)).unwrap(),
+        );
+        let mut sim = turmoil::Builder::new()
+            .tick_duration(tick.to_std().unwrap())
+            .build();
+        sim.client("h", async move {
+            let t0 = tokio::time::Instant::now();
+            let s0 = turmoil::sim_elapsed().unwrap();
+            cpus.run(0, US(1_300)).await;
+            let took = turmoil::sim_elapsed().unwrap() - s0;
+            assert_eq!(t0.elapsed(), took);
+            assert_eq!(took, std::time::Duration::from_millis(2));
+            Ok(())
+        });
+        sim.run().unwrap();
     }
 
     /// A start burst, 32 hosts' 31 dials of 60 µs each asked at once on 8

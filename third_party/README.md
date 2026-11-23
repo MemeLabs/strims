@@ -35,9 +35,27 @@ whose heap bound it crossed. The patch hashes every map with std's
 with the toolchain; the `fs` module, behind the `unstable-fs` feature the
 workspace doesn't enable, keeps its own.
 
+turmoil stepped each host's runtime with a tokio `sleep` of the step.
+Tokio's timers are whole milliseconds, and a paused runtime's clock
+auto-advances by whole milliseconds, so a step finer than a millisecond
+moved the host's clock a whole one while `sim_elapsed` moved the step. The
+patch (`src/rt.rs`) keeps the `sleep` for a step of whole milliseconds and
+runs any other step as `fine_tick`: the host runs until nothing is ready
+at its time, then its clock advances by at most a millisecond with
+`tokio::time::advance`, whose yield parks the driver for no time and so
+fires the timers whose millisecond the clock reached.
+
+The patch depends on tokio 1.54's paused clock: a yield parks the
+current-thread scheduler's driver for no time (`park_yield`), firing the
+timers due, and the clock auto-advances only when no timer woke a task
+(the time driver's `did_wake`). A tokio upgrade that changes either
+breaks `fine_tick`: re-run `steps_off_the_millisecond_advance_host_clocks_by_the_step`
+and strims-sim's `below_a_1_ms_tick_work_that_waits_goes_on_at_a_whole_ms`.
+
 Its tests (`cargo test` in a copy outside this workspace, with the
 crate's `.cargo/config.toml`, which sets `--cfg tokio_unstable`) pass, and
-`src/sim.rs` adds `busy_links_are_the_links_with_messages_in_flight`.
+`src/sim.rs` adds `busy_links_are_the_links_with_messages_in_flight` and
+`steps_off_the_millisecond_advance_host_clocks_by_the_step`.
 
 ## sctp-proto
 

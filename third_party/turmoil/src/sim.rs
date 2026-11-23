@@ -750,6 +750,35 @@ mod test {
         Ok(())
     }
 
+    /// A step finer than a millisecond, or not whole milliseconds, advances
+    /// each host's clock by the step, as `sim_elapsed` does: a sleep ends on
+    /// the first step that reaches its millisecond, and a task woken by
+    /// another within a step runs in that step.
+    #[test]
+    fn steps_off_the_millisecond_advance_host_clocks_by_the_step() -> Result {
+        for us in [100, 250, 500, 1500] {
+            let tick = Duration::from_micros(us);
+            let mut sim = Builder::new().tick_duration(tick).build();
+            sim.client("c", async move {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                tokio::task::spawn_local(async move {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    tx.send(sim_elapsed().unwrap()).unwrap();
+                });
+                let t0 = Instant::now();
+                let s0 = sim_elapsed().unwrap();
+                let woke = rx.await.unwrap();
+                assert_eq!(woke, sim_elapsed().unwrap());
+                assert_eq!(t0.elapsed(), woke - s0);
+                assert!(woke - s0 >= Duration::from_millis(5));
+                assert!(woke - s0 < Duration::from_millis(5) + tick);
+                Ok(())
+            });
+            sim.run()?;
+        }
+        Ok(())
+    }
+
     #[test]
     fn busy_links_are_the_links_with_messages_in_flight() -> Result {
         let mut sim = Builder::new().build();

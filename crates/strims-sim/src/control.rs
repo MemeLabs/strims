@@ -461,7 +461,8 @@ mod tests {
     fn each_host_is_stamped_at_its_own_answer() {
         let ms = Duration::from_millis;
         let folded = Rc::new(RefCell::new(Vec::new()));
-        let mut sim = turmoil::Builder::new().tick_duration(ms(1)).build();
+        let tick = crate::spec::Scenario::new("ctl").tick;
+        let mut sim = turmoil::Builder::new().tick_duration(tick).build();
         let out = folded.clone();
         sim.client("ctl", async move {
             let asked = sim_now();

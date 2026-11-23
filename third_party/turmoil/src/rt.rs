@@ -1,7 +1,9 @@
-use std::future::Future;
+use std::future::{poll_fn, Future};
 use std::mem;
-use std::pin::Pin;
+use std::pin::{pin, Pin};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::task::{Context, Poll, Wake, Waker};
 
 use rand::rngs::SmallRng;
 use tokio::runtime::Runtime;
@@ -160,14 +162,23 @@ impl<'a> Rt<'a> {
     // Returns whether the software has finished successfully or the error
     // that caused failure. Subsequent calls do not return the error as it is
     // expected to fail the simulation.
+    //
+    // Tokio's timers are whole milliseconds, and a paused runtime's clock
+    // auto-advances by whole milliseconds, to the next timer's: `sleep`
+    // advances the clock by `duration` only when `duration` is whole
+    // milliseconds. Any other step runs [`fine_tick`] instead.
     pub(crate) fn tick(&mut self, duration: Duration) -> Result<bool> {
-        self.tokio.block_on(async {
-            self.local
-                .run_until(async {
-                    sleep(duration).await;
-                })
-                .await
-        });
+        if duration.subsec_nanos() % 1_000_000 == 0 {
+            self.tokio.block_on(async {
+                self.local
+                    .run_until(async {
+                        sleep(duration).await;
+                    })
+                    .await
+            });
+        } else {
+            self.tokio.block_on(fine_tick(&self.local, duration));
+        }
 
         // pull for software completion
         match &self.handle {
@@ -226,6 +237,94 @@ impl<'a> Rt<'a> {
 
         _ = mem::replace(&mut self.tokio, tokio);
         drop(mem::replace(&mut self.local, local));
+    }
+}
+
+/// Advances a runtime's clock by `duration`, which needn't be whole
+/// milliseconds, as [`Rt::tick`]'s `sleep` does by whole ones: the host runs
+/// until nothing is ready at its time ([`settle`]), the clock advances by at
+/// most a millisecond (`tokio::time::advance`), the driver fires the timers
+/// whose millisecond the clock reached, and so on until `duration` is gone.
+/// The tasks the last timers wake run at the next tick, as after `sleep`.
+async fn fine_tick(local: &LocalSet, duration: Duration) {
+    let mut left = duration;
+    while !left.is_zero() {
+        settle(local).await;
+        let step = left.min(Duration::from_millis(1));
+        // Its yield parks the driver for no time, which fires the timers.
+        tokio::time::advance(step).await;
+        left -= step;
+    }
+}
+
+/// Runs `local` until no task is ready at the runtime's time, without
+/// advancing it.
+///
+/// `local` runs under a waker that counts its wakes: [`Quiet`] wakes the
+/// runtime and is done when, by its next poll, nothing else has. In
+/// between, `local` ran the tasks it had ready and woke the waker if it has
+/// more, and the runtime ran its own tasks and parked its driver for no
+/// time, since it was woken, firing the timers due and waking the tasks
+/// that yielded: a task any of them made ready woke the waker too.
+async fn settle(local: &LocalSet) {
+    let wakes = Arc::new(AtomicU64::new(0));
+    let mut run = pin!(local.run_until(Quiet {
+        wakes: wakes.clone(),
+        seen: None,
+    }));
+    let mut counting: Option<(Waker, Waker)> = None;
+    poll_fn(|cx| {
+        let waker = match &counting {
+            Some((inner, waker)) if inner.will_wake(cx.waker()) => waker.clone(),
+            _ => {
+                let waker = Waker::from(Arc::new(Counting {
+                    wakes: wakes.clone(),
+                    inner: cx.waker().clone(),
+                }));
+                counting = Some((cx.waker().clone(), waker.clone()));
+                waker
+            }
+        };
+        run.as_mut().poll(&mut Context::from_waker(&waker))
+    })
+    .await
+}
+
+/// A waker that counts its wakes before passing them on.
+struct Counting {
+    wakes: Arc<AtomicU64>,
+    inner: Waker,
+}
+
+impl Wake for Counting {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.wakes.fetch_add(1, Ordering::Relaxed);
+        self.inner.wake_by_ref();
+    }
+}
+
+/// Done when nothing but itself has woken [`settle`]'s waker since its
+/// last poll.
+struct Quiet {
+    wakes: Arc<AtomicU64>,
+    seen: Option<u64>,
+}
+
+impl Future for Quiet {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        let wakes = self.wakes.load(Ordering::Relaxed);
+        if self.seen == Some(wakes) {
+            return Poll::Ready(());
+        }
+        self.seen = Some(wakes + 1);
+        cx.waker().wake_by_ref();
+        Poll::Pending
     }
 }
 
