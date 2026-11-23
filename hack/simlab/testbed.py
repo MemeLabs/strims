@@ -69,8 +69,10 @@ its knobs (`tb-<hash>`).
             budget_stat="mean") -> [row]
                  the meter search's resume criterion (scoring.sql's
                  twin_criterion_of) of a testbed source's runs against
-                 their cells' twins, per group and measure and per cell;
-                 criterion_text and criterion_met read its rows
+                 their cells' twins, per group and measure and per cell,
+                 seed_budget within each of its states too; criterion_text,
+                 criterion_verdict (pass, fail or underpowered) and
+                 criterion_met read its rows
 
 A fold only reads a run dir: the dir is its maker's (a run.sh caller's,
 another session's, a farm run's local copy under target/sim-farm/*/runs),
@@ -760,6 +762,9 @@ BUDGET_STATS = ("mean", "median")
 # cells and every measure.
 CRITERION_GROUPS = ("all", "arrivals", "at once")
 CRITERION_MEASURES = ("truth_bps", "seed_upload", "seed_budget")
+# seed_budget's states, each compared within itself: a run's budget over its
+# children (at least 1) below 1.6 is at its floor, else upper.
+CRITERION_STATES = ("floor", "upper")
 
 
 def criterion(tb_like, tw_like, kind="one", paired=False, budget_stat="mean"):
@@ -770,8 +775,11 @@ def criterion(tb_like, tw_like, kind="one", paired=False, budget_stat="mean"):
     testbed run against its own joins-paired twins where its cell has them,
     and seed_budget's statistic `budget_stat` (BUDGET_STATS). The criterion
     is judged a kind at a time, so `kind` is native, browsers or one, never
-    any. Its rows as dicts: a group's and measure's (cell None) first, then
-    a cell's and measure's."""
+    any. A group's and measure's verdict is pass, fail or underpowered:
+    seed_budget's states (floor and upper) are each judged by a bootstrap
+    interval, and one across a bound of its band says that the runs are too
+    few to tell, which a pass or a fail would hide. Its rows as dicts: a
+    group's and measure's (cell None) first, then a cell's and measure's."""
     from . import catalog
 
     if kind == "any":
@@ -794,9 +802,10 @@ def criterion(tb_like, tw_like, kind="one", paired=False, budget_stat="mean"):
 
 
 def criterion_failures(rows):
-    """Why criterion's rows don't meet it, a reason a group and measure
-    that fails: no summary row or no cells (the criterion needs every
-    group and measure scored), or a bar not met. Empty when it's met."""
+    """The groups and measures of criterion's rows that fail, each with its
+    reason: no summary row or no cells (the criterion needs every group
+    and measure scored), or a verdict of fail. Empty when none fails; the
+    underpowered ones are criterion_underpowered's."""
     summary = {(r["grp"], r["measure"]): r for r in rows if r["cell"] is None}
     out = []
     for g in CRITERION_GROUPS:
@@ -804,21 +813,39 @@ def criterion_failures(rows):
             r = summary.get((g, m))
             if r is None or not r["cells"]:
                 out.append(f"{g} {m} (no cells)")
-            elif not r["pass"]:
+            elif r["verdict"] == "fail":
                 out.append(f"{g} {m}")
     return out
+
+
+def criterion_underpowered(rows):
+    """The groups and measures of criterion's rows whose verdict is
+    underpowered: none of their bars fails, and a seed_budget state that
+    gates has an interval across a bound of its band, or has no verdict
+    (no cell holds it on both sides)."""
+    return [f"{r['grp']} {r['measure']}" for r in rows if r["cell"] is None and r["verdict"] == "underpowered"]
+
+
+def criterion_verdict(rows):
+    """criterion's rows' verdict: fail where a group and measure fails
+    (criterion_failures), else underpowered where one is
+    (criterion_underpowered), else pass."""
+    return "fail" if criterion_failures(rows) else "underpowered" if criterion_underpowered(rows) else "pass"
 
 
 def criterion_met(rows):
     """Whether criterion's rows meet it: every group and measure scored,
     each passing."""
-    return not criterion_failures(rows)
+    return criterion_verdict(rows) == "pass"
 
 
 def criterion_text(rows):
     """criterion's rows as text: a line a group and measure (its readings,
-    each bar's pass), a line a cell and measure (each side's runs, the
-    statistic of each and their ratio), and whether they meet it."""
+    each bar's pass, its verdict), a line a group and seed_budget state
+    (its ratio and interval, runs, share, whether it gates, its verdict), a
+    line a group and measure of the testbed runs' places among their twins
+    (non-gating), a line a cell and measure (each side's runs, the
+    statistic of each and their ratio), and the criterion's verdict."""
     def num(x, d=3):
         return "-" if x is None else f"{x:.{d}f}"
 
@@ -831,22 +858,41 @@ def criterion_text(rows):
 
     summary = [r for r in rows if r["cell"] is None]
     out = table(("group", "measure", "stat", "runs tb/twin", "ratio", "", "in band", "", "rank_corr", "",
-                 "floor tb vs twin", "floor_p", "", "pass"),
+                 "floor tb vs twin", "floor_p", "", "verdict"),
                 [(r["grp"], r["measure"], r["stat"], f"{r['tb_runs']}/{r['twin_runs']}", num(r["ratio"]),
                   bar(r["ratio_pass"]), f"{r['in_band']}/{r['cells']}", bar(r["band_pass"]), num(r["rank_corr"]),
                   bar(r["rank_pass"]),
                   "" if r["floor_tb"] is None else
                   f"{r['floor_tb']}/{r['floor_tb_runs']} vs {r['floor_twin']}/{r['floor_twin_runs']}",
-                  num(r["floor_p"]), bar(r["floor_pass"]), "yes" if r["pass"] else "no") for r in summary])
+                  num(r["floor_p"]), bar(r["floor_pass"]), r["verdict"]) for r in summary])
     out += [f"  {r['grp']} {r['measure']}: {r['caveat']}" for r in summary if r["caveat"]]
     out += [f"  {r['grp']} {r['measure']}: {r['tb_runs_unpaired']} testbed runs without twins of their own, "
             "left out" for r in summary if r["tb_runs_unpaired"]]
+    states = [(r, s) for r in summary if r["measure"] == "seed_budget" for s in CRITERION_STATES
+              if r[f"{s}_share"] is not None]
+    out += ["", "seed_budget within each state (a state of under 20 % of the testbed runs doesn't gate; its "
+            "interval within 0.90-1.10 passes, wholly outside fails)"]
+    out += table(("group", "state", "ratio", "95 % interval", "cells", "runs tb/twin", "share", "gates", "verdict"),
+                 [(r["grp"], s, num(r[f"{s}_ratio"]),
+                   "-" if r[f"{s}_lo"] is None else f"[{num(r[f'{s}_lo'])}, {num(r[f'{s}_hi'])}]",
+                   r[f"{s}_cells"] or 0,
+                   f"{r[f'{s}_tb_pooled'] or 0}/{r[f'{s}_twin_pooled'] or 0}", f"{100 * r[f'{s}_share']:.1f} %",
+                   "yes" if r[f"{s}_gates"] else "no", r[f"{s}_verdict"] or "-") for r, s in states])
+    out += ["", "the testbed runs' places among their twins, pooled (non-gating; p against the exchangeable null)"]
+    out += table(("group", "measure", "runs by quarter", "mean", "KS p", "chi2 p"),
+                 [(r["grp"], r["measure"], "/".join(map(str, r["place_bins"])) if r["place_bins"] else "-",
+                   num(r["place_mean"]), num(r["place_ks_p"]), num(r["place_chi2_p"])) for r in summary])
     out += [""] + table(("cell", "group", "measure", "stat", "runs tb/twin", "unpaired", "tb", "twin", "ratio",
                          "b_quantile"),
                         [(r["cell"], r["grp"], r["measure"], r["stat"], f"{r['tb_runs']}/{r['twin_runs']}",
                           r["tb_runs_unpaired"] or "", num(r["tb_value"], 4), num(r["twin_value"], 4),
                           num(r["ratio"]), num(r["b_quantile"]))
                          for r in rows if r["cell"] is not None])
-    failed = criterion_failures(rows)
-    out += ["", "criterion not met: " + ", ".join(failed) if failed else "criterion met"]
+    failed, weak = criterion_failures(rows), criterion_underpowered(rows)
+    if failed:
+        out += ["", "criterion not met: " + ", ".join(failed) + ("; underpowered: " + ", ".join(weak) if weak else "")]
+    elif weak:
+        out += ["", "criterion underpowered: " + ", ".join(weak)]
+    else:
+        out += ["", "criterion met"]
     return "\n".join(out) + "\n"

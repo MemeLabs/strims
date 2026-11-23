@@ -765,10 +765,13 @@ def main():
     w.add_argument("--packet-hosts", default="seed",
                    help="the hosts whose packets a twin logs, of those its cell's runs hold (PCAP=1's): seed (the "
                         "default, the wire fits' at_node), all, or host numbers N,... (simlab.testbed.logged_hosts)")
-    c = sub.add_parser("criterion", help="the meter search's resume criterion (crates/PLAN.md): a testbed source's "
-                       "runs against their cells' twins, per group (all, arrivals, at once) and measure (truth_bps, "
-                       "seed_upload, seed_budget), the readings, each bar's pass and each side's runs a cell "
-                       "(simlab.testbed.criterion, the macro twin_criterion_of)")
+    about = ("the meter search's resume criterion (crates/PLAN.md): a testbed source's runs against their cells' "
+             "twins, per group (all, arrivals, at once) and measure (truth_bps, seed_upload, seed_budget), the "
+             "readings, each bar's pass, seed_budget within each of its states (floor and upper: each state's ratio "
+             "and 95 %% bootstrap interval, gating where it holds 20 %% of the testbed runs), each verdict (pass, "
+             "fail or underpowered), the testbed runs' places among their twins (non-gating) and each side's runs a "
+             "cell (simlab.testbed.criterion, the macro twin_criterion_of)")
+    c = sub.add_parser("criterion", help=about, description=about.replace("%%", "%"))
     c.add_argument("tb", help="the testbed runs' sources, a LIKE pattern (testbed_side's): farm/RUN/%%, testbed/NAME")
     c.add_argument("tw", help="the twins' sources, a LIKE pattern: testbed/NAME%%")
     c.add_argument("--kind", default="one", choices=("one", "native", "browsers"),
@@ -777,7 +780,8 @@ def main():
     c.add_argument("--paired", action="store_true", help="each testbed run against its own joins-paired twins "
                    "(arm pair-r<n> for the run of seed n), where its cell has them")
     c.add_argument("--budget-stat", default="mean", choices=BUDGET_STATS,
-                   help="seed_budget's statistic over a cell's runs (truth_bps' and seed_upload's are medians)")
+                   help="seed_budget's statistic over a cell's runs, for its cell ratio (read, not a bar; truth_bps' "
+                   "and seed_upload's are medians); each state's comparison takes means")
     c.add_argument("--json", action="store_true")
     a = ap.parse_args()
     if a.cmd == "duckdb":

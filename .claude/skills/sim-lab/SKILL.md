@@ -186,6 +186,11 @@ their joins.
   glass to glass: 1250 and 4250 ms (`verdict.DELIVERY_TARGET_MS`,
   `verdict.DELIVERY_MAX_MS`). A base median just under 1250 ms crosses
   on noise: read the interval.
+- Read a testbed twin's `simdb.py criterion` verdict as it is: pass,
+  fail or underpowered. Underpowered (a gating state's interval across a
+  bound, or a gating state no cell holds on both sides) is neither, since
+  its runs are too few to tell; more testbed runs settle it, not a model
+  change tuned to its point ratio.
 - Judge collapse counts by their Fisher p (`collapse_test`), never by
   which seeds collapsed. Leave structural cells (`structural(exp)`) out of
   totals, and say how many collapses they hold.

@@ -1759,6 +1759,24 @@ CREATE OR REPLACE MACRO twin_fit_of(a_jobs, b_jobs, lo_s := 10, hi_s := -1, full
          FROM twin_runs_of(b_jobs, lo_s := lo_s, hi_s := hi_s,
                            full_packet := full_packet, growth_x := growth_x)));
 
+-- One step of mix32: x (0 to 2^32 - 1) xor its shift right by s, times m,
+-- modulo 2^32.
+CREATE OR REPLACE MACRO mix32_step(x, s, m) AS xor(x::BIGINT, x::BIGINT >> s) * m % 4294967296;
+
+-- A 32-bit mix of x (0 to 2^32 - 1), the same: a lowbias32-style mix
+-- (0x7feb352d, 0x2c1b3c6d), its multipliers below 2^31 so that each
+-- product fits a BIGINT. The lambda
+-- binds x once: a step names its input twice, so a chain of mixes written
+-- out would repeat the innermost 8 times a mix.
+CREATE OR REPLACE MACRO mix32(x) AS
+    list_transform([x::BIGINT], lambda mx_v: mix32_step(mix32_step(mix32_step(mx_v, 16, 2146121005), 15, 739982445),
+                                                        16, 1))[1];
+
+-- mix32 chained over a seed and three keys, each 0 to 2^32 - 1: the lab's
+-- draw where a resample or a simulation must read the same every time and
+-- on any engine, as DuckDB's hash() doesn't promise and random() can't.
+CREATE OR REPLACE MACRO draw32(seed, a, b, c) AS mix32(xor(mix32(xor(mix32(xor(mix32(seed), a)), b)), c));
+
 -- The meter search's resume criterion (crates/PLAN.md) of twin rows against
 -- testbed rows, a run's measure each, as twin_runs_of gives them (`a_rows`
 -- the twin's: lists of {cell, measure, k, value, pair}; `b_rows` the
@@ -1783,7 +1801,7 @@ CREATE OR REPLACE MACRO twin_fit_of(a_jobs, b_jobs, lo_s := 10, hi_s := -1, full
 -- b_quantile (the runs' mean mid-rank place among their twins, as
 -- twin_fit_rows'). A row of cell NULL a measure, for every grp of 'all',
 -- 'arrivals' and 'at once' and measure of truth_bps, seed_upload and
--- seed_budget, reads the group's cells (none: cells 0, pass false): cells,
+-- seed_budget, reads the group's cells (none: cells 0, verdict fail): cells,
 -- tb_runs, twin_runs and tb_runs_unpaired (summed), ratio (the geometric
 -- mean of their ratios), in_band (the count in band), b_quantile (their
 -- mean), corr and rank_corr (Pearson's and
@@ -1792,16 +1810,68 @@ CREATE OR REPLACE MACRO twin_fit_of(a_jobs, b_jobs, lo_s := 10, hi_s := -1, full
 -- for seed_budget the floor-mode shares: the runs whose budget over their
 -- children (at least 1) is below 1.6, floor_tb of floor_tb_runs testbed
 -- runs against floor_twin of floor_twin_runs twin runs, and their Fisher p
--- (floor_p). Its bars, NULL where the measure has none: ratio_pass (ratio
--- within 0.90-1.10), band_pass (truth_bps and seed_upload: at least 80 %
--- of the cells in band), rank_pass (seed_budget: rank_corr at least 0.8),
--- floor_pass (seed_budget: floor_p at least 0.05), and pass (all of its
--- measure's). in_band and the bars compare a reading (ratio, rank_corr,
--- floor_p) rounded to 9 decimals, so one on a bar passes it where floating
--- point leaves it an ulp short (five cells whose ranks differ by a Σd² of
--- 4 have a Spearman of 0.8, which DuckDB's corr reads 0.7999999999999998);
--- the rows give the readings unrounded. Its means (of the runs, the cells'
--- ratios' logs and b_quantile) are compensated_sum's and its correlations
+-- (floor_p).
+--
+-- seed_budget is compared within each state as well, floor (a run at its
+-- floor, as above) and upper (the rest), each run's state its own: viewers'
+-- parent switching settles a run into one of the two, so a cell's mean
+-- over 8 testbed runs moves by up to about 20 % with how many fell in
+-- each, and a ratio of cell means tests that count rather than the budget
+-- a state holds. The share of runs in each state is floor_p's to judge;
+-- the budget within a state is these columns', for floor_* and upper_*,
+-- over the runs whose budget is read (a testbed run without one, and in a
+-- cell of joins-paired twins with `paired` its twins, left out): ratio,
+-- the geometric mean over the group's cells holding the state on both
+-- sides of (the testbed's mean budget in the state / the twin's), each
+-- cell weighted by its testbed runs in the state; lo and hi, its 95 %
+-- bootstrap interval (2000 resamples, each cell's testbed runs and its
+-- twin runs drawn with replacement apart, but in a cell of joins-paired
+-- twins with `paired` each drawn testbed run brings its own twins, which
+-- are its own joins' and so not the cell's to mix; of the n resamples
+-- that hold the state, sorted, the floor(n / 40) + 1st from each end, the
+-- 51st and 1950th of 2000; each draw draw32's of a fixed seed, the
+-- resample, the cell's md5 and the slot, so a rerun reads the same);
+-- cells, tb_pooled and twin_pooled (the cells and each side's runs in the
+-- state that ratio pools); share (the group's testbed runs in the state,
+-- of those whose budget is read); gates (share at least 20 %: a state
+-- that rare is too few runs to judge, and a testbed with it in so few
+-- runs barely holds it); and verdict (pass for an interval within
+-- 0.90-1.10, fail for one wholly outside, else underpowered; NULL where no
+-- cell holds the state on both sides).
+--
+-- Its bars, NULL where the measure has none: ratio_pass (truth_bps and
+-- seed_upload: ratio within 0.90-1.10; seed_budget's ratio is read, not a
+-- bar, for the reason above), band_pass (truth_bps and seed_upload: at
+-- least 80 % of the cells in band), rank_pass (seed_budget: rank_corr at
+-- least 0.8) and floor_pass (seed_budget: floor_p at least 0.05). verdict:
+-- for truth_bps and seed_upload pass where both bars pass, else fail; for
+-- seed_budget fail where rank_pass or floor_pass fails (NULL fails: a group
+-- of one cell has no rank correlation) or a state that gates fails, else
+-- underpowered where a state that gates is underpowered or has no verdict
+-- (no cell holds it on both sides, which more runs may mend), else pass;
+-- pass is verdict = 'pass'. in_band and the bars compare a reading (ratio,
+-- rank_corr, floor_p, an interval's bounds) rounded to 9 decimals, so one
+-- on a bar passes it where floating point leaves it an ulp short (five
+-- cells whose ranks differ by a Σd² of 4 have a Spearman of 0.8, which
+-- DuckDB's corr reads 0.7999999999999998); the rows give the readings
+-- unrounded.
+--
+-- place_bins, place_mean, place_ks_p and place_chi2_p, every measure's,
+-- read where the group's testbed runs stand among their twins and gate
+-- nothing: a ratio can sit in band while the runs bunch at one end of
+-- their twins' spread. Each run's place is b_quantile's; place_bins
+-- counts the runs in each quarter of 0-1 (1 in the last), place_mean is
+-- their mean, and the p values (KS's distance to the null's distribution
+-- function and the quarters' χ²) are the shares of 2000 draws of the
+-- exchangeable null reading at least as far, one added to each side:
+-- under the null the testbed runs that met one set of twins (a cell's
+-- runs unpaired, a run alone with its own) stand at a uniformly drawn set
+-- of places among them, so a run of n twins is on the grid 0, 1/n, ..., 1,
+-- and each draw is draw32's, the same in every group and measure a block
+-- of runs is in.
+--
+-- Its means (of the runs, the cells' ratios' logs, the states' weighted
+-- logs and b_quantile) are compensated_sum's and its correlations
 -- pearson's, of lists in run or cell order, so a reading's bits are the same
 -- every time. caveat is twin_fit_rows'.
 CREATE OR REPLACE MACRO twin_criterion_rows(a_rows, b_rows, paired := false, budget_stat := 'mean') AS TABLE
@@ -1819,7 +1889,8 @@ CREATE OR REPLACE MACRO twin_criterion_rows(a_rows, b_rows, paired := false, bud
     run AS (
         SELECT cell, measure, k, value, any_value(basis) AS basis,
                (count(*) FILTER (WHERE a_value < value) + 0.5 * count(*) FILTER (WHERE a_value = value))
-                   / count(*) AS q
+                   / count(*) AS q,
+               count(*) AS n, list(a_k ORDER BY a_k) AS tws
         FROM t GROUP BY cell, measure, k, value),
     tw AS (
         SELECT cell, measure, count(*) AS twin_runs,
@@ -1868,8 +1939,135 @@ CREATE OR REPLACE MACRO twin_criterion_rows(a_rows, b_rows, paired := false, bud
         JOIN af USING (k)),
     fg AS (
         SELECT g.grp, count(*) FILTER (WHERE testbed) AS n1, count(*) FILTER (WHERE testbed AND floor) AS k1,
-               count(*) FILTER (WHERE NOT testbed) AS n2, count(*) FILTER (WHERE NOT testbed AND floor) AS k2
+               count(*) FILTER (WHERE NOT testbed) AS n2, count(*) FILTER (WHERE NOT testbed AND floor) AS k2,
+               count(*) FILTER (WHERE testbed AND floor IS NOT NULL) AS s1
         FROM fl JOIN cg USING (cell) JOIN g ON g.grp IN ('all', cg.cgrp) GROUP BY g.grp),
+    sbt AS (
+        SELECT r.cell, r.k, r.value, bf.floor FROM run r JOIN bf USING (k)
+        WHERE r.measure = 'seed_budget' AND r.value IS NOT NULL AND bf.floor IS NOT NULL),
+    sb AS (
+        SELECT true AS testbed, cell, k, value, floor FROM sbt
+        UNION ALL
+        SELECT false, d.cell, d.a_k, d.a_value, af.floor
+        FROM (SELECT DISTINCT cell, a_k, a_value FROM t
+              WHERE measure = 'seed_budget' AND a_value IS NOT NULL
+                AND (NOT paired OR cell NOT IN (SELECT cell FROM pc) OR k IN (SELECT k FROM sbt))) d
+        JOIN af ON af.k = d.a_k WHERE af.floor IS NOT NULL),
+    sbi AS (
+        SELECT *, row_number() OVER (PARTITION BY cell, testbed ORDER BY k) - 1 AS i,
+               count(*) OVER (PARTITION BY cell, testbed) AS n,
+               (md5_number(cell) & 4294967295::UHUGEINT)::BIGINT AS ch,
+               paired AND cell IN (SELECT cell FROM pc) AS own
+        FROM sb),
+    sbd AS (
+        SELECT r.range AS rep, s.cell, s.testbed, s.own, s.i AS slot,
+               draw32(7, 2 * r.range + s.testbed::BIGINT, s.ch, s.i) % s.n AS j
+        FROM sbi s CROSS JOIN range(2000) r WHERE s.testbed OR NOT s.own),
+    sbr AS (
+        SELECT d.rep, d.cell, x.floor, d.testbed, d.slot, x.k, x.value
+        FROM sbd d JOIN sbi x ON x.cell = d.cell AND x.testbed = d.testbed AND x.i = d.j
+        UNION ALL
+        SELECT d.rep, d.cell, y.floor, false, d.slot, y.k, y.value
+        FROM sbd d JOIN sbi x ON x.cell = d.cell AND x.testbed AND x.i = d.j
+        JOIN (SELECT DISTINCT k, a_k FROM t WHERE measure = 'seed_budget') p ON p.k = x.k
+        JOIN sbi y ON y.cell = d.cell AND NOT y.testbed AND y.k = p.a_k
+        WHERE d.testbed AND d.own),
+    sbm AS (
+        SELECT rep, cell, floor, testbed, count(*) AS n, compensated_sum(list(value ORDER BY slot, k)) / count(*) AS m
+        FROM sbr GROUP BY rep, cell, floor, testbed
+        UNION ALL
+        SELECT -1, cell, floor, testbed, count(*), compensated_sum(list(value ORDER BY k)) / count(*)
+        FROM sb GROUP BY cell, floor, testbed),
+    sbp AS (
+        SELECT g.grp, x.floor, x.rep, count(*) AS cells, sum(x.n) AS tb_n, sum(y.n) AS tw_n,
+               exp(compensated_sum(list(x.n * ln(x.m / y.m) ORDER BY x.cell)) / sum(x.n)) AS ratio
+        FROM sbm x JOIN sbm y ON y.rep = x.rep AND y.cell = x.cell AND y.floor = x.floor AND NOT y.testbed
+        JOIN cg ON cg.cell = x.cell JOIN g ON g.grp IN ('all', cg.cgrp)
+        WHERE x.testbed AND x.m > 0 AND y.m > 0 GROUP BY g.grp, x.floor, x.rep),
+    sbv AS (
+        SELECT grp, floor, any_value(ratio) FILTER (WHERE rep < 0) AS ratio,
+               any_value(cells) FILTER (WHERE rep < 0) AS cells, any_value(tb_n) FILTER (WHERE rep < 0) AS tb_n,
+               any_value(tw_n) FILTER (WHERE rep < 0) AS tw_n,
+               list_sort(list(ratio) FILTER (WHERE rep >= 0)) AS boots
+        FROM sbp GROUP BY grp, floor),
+    sbs AS (
+        SELECT fg.grp, any_value(f.ratio) AS floor_ratio,
+               any_value(f.boots[floor(0.025 * len(f.boots))::BIGINT + 1]) AS floor_lo,
+               any_value(f.boots[len(f.boots) - floor(0.025 * len(f.boots))::BIGINT]) AS floor_hi,
+               any_value(f.cells) AS floor_cells, any_value(f.tb_n) AS floor_tb_pooled,
+               any_value(f.tw_n) AS floor_twin_pooled, any_value(fg.k1 / fg.s1) AS floor_share,
+               any_value(fg.s1 > 0 AND 5 * fg.k1 >= fg.s1) AS floor_gates,
+               any_value(u.ratio) AS upper_ratio,
+               any_value(u.boots[floor(0.025 * len(u.boots))::BIGINT + 1]) AS upper_lo,
+               any_value(u.boots[len(u.boots) - floor(0.025 * len(u.boots))::BIGINT]) AS upper_hi,
+               any_value(u.cells) AS upper_cells, any_value(u.tb_n) AS upper_tb_pooled,
+               any_value(u.tw_n) AS upper_twin_pooled, any_value((fg.s1 - fg.k1) / fg.s1) AS upper_share,
+               any_value(fg.s1 > 0 AND 5 * (fg.s1 - fg.k1) >= fg.s1) AS upper_gates
+        FROM fg LEFT JOIN sbv f ON f.grp = fg.grp AND f.floor LEFT JOIN sbv u ON u.grp = fg.grp AND NOT u.floor
+        GROUP BY fg.grp),
+    pb AS (
+        SELECT cell, measure, tws, count(*) AS m, any_value(n) AS n,
+               (md5_number(cell || chr(0) || min(k)) & 4294967295::UHUGEINT)::BIGINT AS h
+        FROM run WHERE measure IN ('truth_bps', 'seed_upload', 'seed_budget') GROUP BY cell, measure, tws),
+    pgs AS (
+        SELECT g.grp, pb.measure, list({'h': h, 'm': m, 'n': n} ORDER BY h, m, n) AS sig
+        FROM pb JOIN cg USING (cell) JOIN g ON g.grp IN ('all', cg.cgrp) GROUP BY g.grp, pb.measure),
+    ns AS (SELECT sig, row_number() OVER (ORDER BY sig::VARCHAR) AS sid FROM (SELECT DISTINCT sig FROM pgs)),
+    nb AS (SELECT sid, unnest(sig, recursive := true) FROM ns),
+    ni AS (
+        SELECT h, m, n, i, s.range AS sim, draw32(1009, s.range, h, i) AS key
+        FROM (SELECT h, m, n, unnest(range(m + n)) AS i FROM (SELECT DISTINCT h, m, n FROM nb))
+        CROSS JOIN range(2000) s),
+    nq AS (
+        SELECT h, m, n, sim, (sum((i >= m)::BIGINT) OVER (PARTITION BY sim, h, m, n ORDER BY key, i
+                                                          ROWS UNBOUNDED PRECEDING)) / n AS q
+        FROM ni QUALIFY i < m),
+    nf AS (
+        SELECT sid, x, compensated_sum(list_transform(sig, lambda f_b: f_b.m * (floor(x * f_b.n + 1e-9) + 1)
+                                                                  / (f_b.n + 1)))
+                       / list_sum(list_transform(sig, lambda f_b: f_b.m)) AS f0
+        FROM (SELECT unnest(list_distinct(flatten(list_transform(sig, lambda p_b: list_concat(
+                  list_transform(range(p_b.n + 1), lambda p_j: p_j / p_b.n),
+                  list_transform(range(p_b.n), lambda p_j: (p_j + 0.5) / p_b.n)))))) AS x, sig, sid FROM ns)),
+    ne AS (
+        SELECT sid, list_transform(range(4), lambda e_b: compensated_sum(list_transform(sig, lambda e_x:
+                   e_x.m * len(list_filter(range(e_x.n + 1),
+                                           lambda e_j: least(3, floor(4 * e_j / e_x.n + 1e-12)) = e_b))
+                   / (e_x.n + 1)))) AS e
+        FROM ns),
+    obs AS (
+        SELECT ns.sid, s.grp, s.measure, -1 AS sim, r.q
+        FROM run r JOIN cg USING (cell) JOIN pgs s ON s.grp IN ('all', cg.cgrp) AND s.measure = r.measure
+        JOIN ns USING (sig)),
+    nul AS (SELECT b.sid, '' AS grp, '' AS measure, q.sim, q.q FROM nq q JOIN nb b USING (h, m, n)),
+    pq AS (SELECT * FROM obs UNION ALL SELECT * FROM nul),
+    pks AS (
+        SELECT sid, grp, measure, sim, max(abs(c / tot - f0)) FILTER (WHERE pt) AS d
+        FROM (SELECT *, sum(w) OVER (PARTITION BY sid, grp, measure, sim ORDER BY x, pt ROWS UNBOUNDED PRECEDING) AS c,
+                     sum(w) OVER (PARTITION BY sid, grp, measure, sim) AS tot
+              FROM (SELECT sid, grp, measure, sim, q AS x, false AS pt, 1 AS w, NULL::DOUBLE AS f0 FROM pq
+                    UNION ALL
+                    SELECT f.sid, k.grp, k.measure, k.sim, f.x, true, 0, f.f0
+                    FROM nf f JOIN (SELECT DISTINCT sid, grp, measure, sim FROM pq) k USING (sid)))
+        GROUP BY sid, grp, measure, sim),
+    pbin AS (
+        SELECT sid, grp, measure, sim,
+               list_transform(range(4), lambda o_b: len(list_filter(list(q),
+                                                                    lambda o_q: least(3, floor(4 * o_q + 1e-12)) = o_b)))
+                   AS bins,
+               compensated_sum(list(q ORDER BY q)) / count(*) AS mean
+        FROM pq GROUP BY sid, grp, measure, sim),
+    pst AS (
+        SELECT k.*, b.bins, b.mean,
+               compensated_sum(list_transform(range(4), lambda c_b: CASE WHEN e.e[c_b + 1] > 0
+                                   THEN (b.bins[c_b + 1] - e.e[c_b + 1]) ** 2 / e.e[c_b + 1] ELSE 0 END)) AS chi2
+        FROM pks k JOIN pbin b USING (sid, grp, measure, sim) JOIN ne e USING (sid)),
+    places AS (
+        SELECT o.grp, o.measure, o.bins AS place_bins, o.mean AS place_mean,
+               (1 + count(*) FILTER (WHERE n.d >= o.d - 1e-12)) / (1 + count(n.sim)) AS place_ks_p,
+               (1 + count(*) FILTER (WHERE n.chi2 >= o.chi2 - 1e-12)) / (1 + count(n.sim)) AS place_chi2_p
+        FROM pst o LEFT JOIN pst n ON n.sid = o.sid AND n.sim >= 0
+        WHERE o.sim < 0 GROUP BY o.grp, o.measure, o.bins, o.mean),
     summ AS (
         SELECT g.grp, m.measure, count(r.cell) AS cells, coalesce(sum(tb_runs), 0) AS tb_runs,
                coalesce(sum(twin_runs), 0) AS twin_runs, coalesce(sum(tb_runs_unpaired), 0) AS tb_runs_unpaired,
@@ -1894,30 +2092,58 @@ CREATE OR REPLACE MACRO twin_criterion_rows(a_rows, b_rows, paired := false, bud
     bars AS (
         SELECT *, CASE WHEN measure = 'seed_budget'
                        THEN fisher_p(floor_tb, floor_tb_runs, floor_twin, floor_twin_runs) END AS floor_p,
-               round(ratio, 9) BETWEEN 0.90 AND 1.10 AS ratio_pass,
+               CASE WHEN measure <> 'seed_budget' THEN round(ratio, 9) BETWEEN 0.90 AND 1.10 END AS ratio_pass,
                CASE WHEN measure <> 'seed_budget' THEN cells > 0 AND in_band >= 0.8 * cells END AS band_pass,
                CASE WHEN measure = 'seed_budget' THEN round(rank_corr, 9) >= 0.8 END AS rank_pass,
                CASE WHEN measure = 'seed_budget'
                     THEN round(fisher_p(floor_tb, floor_tb_runs, floor_twin, floor_twin_runs), 9) >= 0.05 END
                    AS floor_pass
-        FROM summ)
+        FROM summ),
+    states AS (
+        SELECT bars.*, sbs.* EXCLUDE (grp), places.* EXCLUDE (grp, measure),
+               CASE WHEN floor_ratio IS NULL THEN NULL
+                       WHEN round(floor_lo, 9) >= 0.90 AND round(floor_hi, 9) <= 1.10 THEN 'pass'
+                       WHEN round(floor_hi, 9) < 0.90 OR round(floor_lo, 9) > 1.10 THEN 'fail'
+                       ELSE 'underpowered' END AS floor_verdict,
+               CASE WHEN upper_ratio IS NULL THEN NULL
+                    WHEN round(upper_lo, 9) >= 0.90 AND round(upper_hi, 9) <= 1.10 THEN 'pass'
+                    WHEN round(upper_hi, 9) < 0.90 OR round(upper_lo, 9) > 1.10 THEN 'fail'
+                    ELSE 'underpowered' END AS upper_verdict
+        FROM bars LEFT JOIN sbs ON sbs.grp = bars.grp AND bars.measure = 'seed_budget'
+        LEFT JOIN places ON places.grp = bars.grp AND places.measure = bars.measure),
+    verdicts AS (
+        SELECT *, CASE WHEN cells = 0 THEN 'fail'
+                       WHEN measure <> 'seed_budget'
+                           THEN CASE WHEN coalesce(ratio_pass AND band_pass, false) THEN 'pass' ELSE 'fail' END
+                       WHEN NOT coalesce(rank_pass AND floor_pass, false)
+                            OR (floor_gates AND floor_verdict = 'fail') OR (upper_gates AND upper_verdict = 'fail')
+                           THEN 'fail'
+                       WHEN (floor_gates AND coalesce(floor_verdict, 'underpowered') = 'underpowered')
+                            OR (upper_gates AND coalesce(upper_verdict, 'underpowered') = 'underpowered')
+                           THEN 'underpowered'
+                       ELSE 'pass' END AS verdict
+        FROM states)
     SELECT grp, measure, NULL::VARCHAR AS cell,
            CASE WHEN measure = 'seed_budget' AND budget_stat = 'mean' THEN 'mean' ELSE 'median' END AS stat,
            cells, tb_runs, twin_runs, tb_runs_unpaired, NULL::DOUBLE AS tb_value, NULL::DOUBLE AS twin_value, ratio,
            in_band,
            b_quantile, corr, rank_corr, floor_tb, floor_tb_runs, floor_twin, floor_twin_runs, floor_p, ratio_pass,
            band_pass, rank_pass, floor_pass,
-           CASE WHEN measure = 'seed_budget' THEN coalesce(ratio_pass AND rank_pass AND floor_pass, false)
-                ELSE coalesce(ratio_pass AND band_pass, false) END AS pass,
+           floor_ratio, floor_lo, floor_hi, floor_cells, floor_tb_pooled, floor_twin_pooled, floor_share, floor_gates,
+           floor_verdict, upper_ratio, upper_lo, upper_hi, upper_cells, upper_tb_pooled, upper_twin_pooled,
+           upper_share, upper_gates, upper_verdict, place_bins, place_mean, place_ks_p, place_chi2_p,
+           verdict, verdict = 'pass' AS pass,
            CASE WHEN given > 0 THEN 'the testbed''s ' || basis || ' in ' || given || ' of its ' || tb_runs || ' runs'
                 END AS caveat
-    FROM bars
+    FROM verdicts
     UNION ALL
     SELECT cgrp, measure, cell,
            CASE WHEN measure = 'seed_budget' AND budget_stat = 'mean' THEN 'mean' ELSE 'median' END,
            NULL, tb_runs, twin_runs, tb_runs_unpaired, tb_value, twin_value, ratio, in_band, b_quantile, NULL, NULL,
            NULL, NULL, NULL,
            NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+           NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+           NULL, NULL, NULL, NULL, NULL,
            CASE WHEN given > 0 THEN 'the testbed''s ' || basis || ' in ' || given || ' of its ' || tb_runs || ' runs'
                 END
     FROM cells;

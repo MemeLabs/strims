@@ -42,6 +42,11 @@ their shaper replays.
            and bars, a reading an ulp short of a bar passing it; with
            `paired` a run against its own twins, a cell
            without them against its cell's; and criterion_text
+  CriterionStates  twin_criterion_rows' seed_budget states: an interval
+           within the band passing, wholly outside failing, across a bound
+           underpowered; a state of under 20 % of the runs not gating; with
+           `paired` a run's own twins drawn with it; the runs' places; a
+           rerun reading the same
 
   python3 hack/simlab/tests/test_testbed.py
 """
@@ -1062,8 +1067,8 @@ class Criterion(unittest.TestCase):
         from simlab import catalog
 
         conn = duckdb.connect()
-        for s in catalog.scoring_statements(["compensated_sum", "pearson", "hypergeom_p", "fisher_p",
-                                             "twin_criterion_rows"], set()):
+        for s in catalog.scoring_statements(["compensated_sum", "pearson", "hypergeom_p", "fisher_p", "mix32_step",
+                                             "mix32", "draw32", "twin_criterion_rows"], set()):
             conn.execute(s)
         conn.execute("CREATE TABLE b (cell VARCHAR, measure VARCHAR, k VARCHAR, seed BIGINT, value DOUBLE, "
                      "basis VARCHAR, arrivals BOOLEAN)")
@@ -1119,14 +1124,25 @@ class Criterion(unittest.TestCase):
         b = mean[("all", "seed_budget", None)]
         self.assertEqual((b["ratio"], b["rank_corr"], b["floor_tb"], b["floor_tb_runs"], b["floor_twin"],
                           b["floor_twin_runs"], b["band_pass"]), (1.0, 1.0, 1, 5, 1, 8, None))
-        self.assertEqual((b["ratio_pass"], b["rank_pass"], b["floor_pass"], b["pass"]),
-                         (True, True, b["floor_p"] >= 0.05, b["floor_p"] >= 0.05))
+        # seed_budget's ratio of cell means is read, not a bar; its states are:
+        # floor (1 of the 5 testbed runs, 20 %: it gates) has arr's 2 against 2
+        # in every resample that holds it, upper arr's 11 against 10 and once's
+        # 5 against 5, too few runs for an interval inside the band
+        self.assertEqual((b["ratio_pass"], b["rank_pass"], b["floor_pass"], b["verdict"], b["pass"]),
+                         (None, True, True, "underpowered", False))
+        self.assertEqual((b["floor_ratio"], b["floor_lo"], b["floor_hi"], b["floor_cells"], b["floor_tb_pooled"],
+                          b["floor_twin_pooled"], b["floor_share"], b["floor_gates"], b["floor_verdict"]),
+                         (1.0, 1.0, 1.0, 1, 1, 1, 0.2, True, "pass"))
+        self.assertAlmostEqual(b["upper_ratio"], 1.1 ** 0.5)
+        self.assertEqual((b["upper_cells"], b["upper_tb_pooled"], b["upper_twin_pooled"], b["upper_share"],
+                          b["upper_gates"], b["upper_verdict"]), (2, 4, 7, 0.8, True, "underpowered"))
+        self.assertLess(b["upper_lo"], 0.9)
         self.assertAlmostEqual(median[("all", "seed_budget", None)]["ratio"], 1.25 ** 0.5)
-        self.assertFalse(median[("all", "seed_budget", None)]["ratio_pass"])
+        self.assertIsNone(median[("all", "seed_budget", None)]["ratio_pass"])
         # one cell has no rank correlation, and a seed_budget without one fails
         one = mean[("arrivals", "seed_budget", None)]
-        self.assertEqual((one["ratio_pass"], one["rank_corr"], one["rank_pass"], one["pass"]),
-                         (True, None, None, False))
+        self.assertEqual((one["ratio_pass"], one["rank_corr"], one["rank_pass"], one["verdict"], one["pass"]),
+                         (None, None, None, "fail", False))
         t = mean[("all", "truth_bps", None)]
         self.assertAlmostEqual(t["ratio"], 1.3 ** 0.5)
         self.assertEqual((t["in_band"], t["ratio_pass"], t["band_pass"], t["rank_pass"], t["floor_p"], t["pass"]),
@@ -1175,11 +1191,11 @@ class Criterion(unittest.TestCase):
         self.assertIn("arrivals truth_bps (no cells), arrivals seed_upload (no cells), "
                       "arrivals seed_budget (no cells)", text)
         # a summary row missing from the rows fails it too, as every passing one doesn't
-        passing = [{**r, "pass": True} for r in rows.values()]
+        passing = [{**r, "verdict": "pass"} for r in rows.values()]
         self.assertEqual(testbed.criterion_failures(passing),
                          ["arrivals truth_bps (no cells)", "arrivals seed_upload (no cells)",
                           "arrivals seed_budget (no cells)"])
-        full = [{**r, "pass": True} for r in self.rows().values()]
+        full = [{**r, "verdict": "pass"} for r in self.rows().values()]
         self.assertTrue(testbed.criterion_met(full))
         self.assertFalse(testbed.criterion_met([r for r in full if (r["grp"], r["measure"]) != ("all", "truth_bps")]))
 
@@ -1216,10 +1232,165 @@ class Criterion(unittest.TestCase):
         text = testbed.criterion_text(rows)
         self.assertFalse(testbed.criterion_met(rows))
         self.assertIn("criterion not met: all truth_bps, arrivals seed_budget, at once truth_bps, "
-                      "at once seed_budget", text)
-        self.assertRegex(text, r"all\s+seed_budget\s+mean\s+5/8\s+1\.000\s+ok\s+2/2\s+1\.000\s+ok\s+1/5 vs 1/8")
+                      "at once seed_budget; underpowered: all seed_budget\n", text)
+        self.assertRegex(text, r"all\s+seed_budget\s+mean\s+5/8\s+1\.000\s+2/2\s+1\.000\s+ok\s+1/5 vs 1/8"
+                               r"\s+1\.000\s+ok\s+underpowered")
+        self.assertRegex(text, r"all\s+floor\s+1\.000\s+\[1\.000, 1\.000\]\s+1\s+1/1\s+20\.0 %\s+yes\s+pass")
+        self.assertRegex(text, r"at once\s+floor\s+-\s+-\s+0\s+0/0\s+0\.0 %\s+no\s+-")
+        self.assertRegex(text, r"all\s+seed_budget\s+1/1/0/3\s+0\.525")
         self.assertRegex(text, r"arr\s+arrivals\s+seed_budget\s+mean\s+3/4\s+8\.0000\s+8\.0000\s+1\.000")
 
+
+
+class CriterionStates(unittest.TestCase):
+    """twin_criterion_rows' within-state comparison of seed_budget and its
+    places, over fixtures of at-once cells c0-c4 whose runs have one child
+    each (a budget under 1.6 at its floor): in cell i a testbed run of each
+    of `tb`'s budgets and a twin run of each of `twin`'s, each times
+    (i + 1) where above 1.6, so the cells rank alike on both sides. A
+    budget None is a run without one; `tb` or `twin` a list of 5 lists
+    gives each cell's."""
+
+    @classmethod
+    def setUpClass(cls):
+        import duckdb
+
+        from simlab import catalog
+
+        cls.conn = duckdb.connect()
+        for s in catalog.scoring_statements(["compensated_sum", "pearson", "hypergeom_p", "fisher_p", "mix32_step",
+                                             "mix32", "draw32", "twin_criterion_rows"], set()):
+            cls.conn.execute(s)
+
+    def all_rows(self, tb, twin, pairs=None, paired=False, arrivals=()):
+        """Every row, as criterion gives them; the cells numbered in
+        `arrivals` of the arrivals group."""
+        def runs(budgets, side):
+            out = []
+            for c in range(5):
+                for n, b in enumerate(budgets[c] if isinstance(budgets[0], list) else budgets):
+                    v = "NULL" if b is None else b if b < 1.6 else b * (c + 1)
+                    k = f"{side}-c{c}-{n}"
+                    extra = (f"'seed': {n + 1}, 'basis': NULL::VARCHAR, 'arrivals': {str(c in arrivals).lower()}"
+                             if side == "tb" else f"'pair': {'NULL' if pairs is None else pairs[n]}::BIGINT")
+                    out += [f"{{'cell': 'c{c}', 'measure': '{m}', 'k': '{k}', 'value': {x}::DOUBLE, {extra}}}"
+                            for m, x in (("seed_budget", v), ("seed_children", 1), ("truth_bps", 100),
+                                         ("seed_upload", 1))]
+            return "[" + ", ".join(out) + "]"
+
+        cur = self.conn.execute(f"FROM twin_criterion_rows({runs(twin, 'tw')}, {runs(tb, 'tb')}, "
+                                f"paired := {str(paired).lower()}) ORDER BY cell NULLS FIRST, grp, measure, cell")
+        return [dict(zip([d[0] for d in cur.description], r)) for r in cur.fetchall()]
+
+    def rows(self, tb, twin, pairs=None, paired=False):
+        """The at once group's seed_budget row; `pairs` the twins' pair (the
+        testbed seed, from 1) each, in twin's order."""
+        return next(r for r in self.all_rows(tb, twin, pairs, paired)
+                    if r["grp"] == "at once" and r["cell"] is None and r["measure"] == "seed_budget")
+
+    def state(self, r, s):
+        return tuple(r[f"{s}_{x}"] for x in ("ratio", "lo", "hi", "share", "gates", "verdict"))
+
+    def test_a_state_whose_interval_is_within_the_band_passes(self):
+        r = self.rows([1, 1, 5, 5, 5], [1, 1, 1, 5, 5, 5, 5, 5])
+        self.assertEqual(self.state(r, "floor"), (1.0, 1.0, 1.0, 0.4, True, "pass"))
+        self.assertEqual(self.state(r, "upper"), (1.0, 1.0, 1.0, 0.6, True, "pass"))
+        self.assertEqual((r["rank_pass"], r["floor_pass"], r["verdict"], r["pass"]), (True, True, "pass", True))
+        # each testbed run ties its state's twins: 1 among 1, 1, 1 (0.1875), 5
+        # among 5 of 8 (0.6875); the null's p values are draws' shares, of 2000
+        self.assertEqual((r["place_bins"], r["place_mean"]), ([10, 0, 15, 0], 0.4875))
+        for p in ("place_ks_p", "place_chi2_p"):
+            self.assertTrue(1 / 2001 <= r[p] <= 1)
+
+    def test_a_state_whose_interval_is_wholly_outside_the_band_fails(self):
+        r = self.rows([1, 1, 5, 5, 5], [1, 1, 1, 6.25, 6.25, 6.25, 6.25, 6.25])
+        self.assertEqual(self.state(r, "upper")[3:], (0.6, True, "fail"))
+        for x in ("ratio", "lo", "hi"):
+            self.assertAlmostEqual(r[f"upper_{x}"], 0.8)
+        self.assertEqual((r["floor_verdict"], r["rank_pass"], r["floor_pass"], r["verdict"]),
+                         ("pass", True, True, "fail"))
+
+    def test_a_state_whose_interval_crosses_a_bound_is_underpowered(self):
+        r = self.rows([1, 1, 5, 5, 5], [1, 1, 1, 3, 7, 3, 7, 5])
+        ratio, lo, hi = r["upper_ratio"], r["upper_lo"], r["upper_hi"]
+        self.assertTrue(lo < 0.9 < ratio < 1.1 < hi, (lo, ratio, hi))
+        self.assertEqual((r["upper_verdict"], r["floor_verdict"], r["verdict"]),
+                         ("underpowered", "pass", "underpowered"))
+
+    def test_a_state_of_under_a_fifth_of_the_runs_is_read_but_doesnt_gate(self):
+        # floor's testbed runs, 1.0 against the twins' 1.5: a ratio of 2/3
+        fifth = self.rows([1, 5, 5, 5, 5], [1.5, 5, 5, 5])
+        self.assertEqual(self.state(fifth, "floor")[3:], (0.2, True, "fail"))
+        self.assertEqual(fifth["verdict"], "fail")
+        sixth = self.rows([1, 5, 5, 5, 5, 5], [1.5, 5, 5, 5, 5, 5])
+        self.assertAlmostEqual(sixth["floor_ratio"], 2 / 3)
+        self.assertEqual(self.state(sixth, "floor")[4:], (False, "fail"))
+        self.assertEqual((sixth["upper_verdict"], sixth["floor_pass"], sixth["verdict"]), ("pass", True, "pass"))
+
+    def test_paired_a_runs_own_twins_travel_with_it(self):
+        # each testbed run's two twins are its own budget: paired, a resample's
+        # twins are its runs' own and every ratio is 1; unpaired, the cell's
+        # twins are resampled apart from its runs
+        tb, twin, pairs = [3, 5, 9], [3, 3, 5, 5, 9, 9], [1, 1, 2, 2, 3, 3]
+        own = self.rows(tb, twin, pairs, paired=True)
+        self.assertEqual(self.state(own, "upper"), (1.0, 1.0, 1.0, 1.0, True, "pass"))
+        apart = self.rows(tb, twin, pairs)
+        self.assertTrue(apart["upper_lo"] < 1 < apart["upper_hi"])
+
+    def test_an_interval_on_a_bound_of_the_band_passes(self):
+        for b, end in ((4.5, 0.9), (5.5, 1.1)):
+            r = self.rows([1, 1, b, b, b], [1, 1, 1, 5, 5, 5, 5, 5])
+            for x in ("ratio", "lo", "hi"):
+                self.assertAlmostEqual(r[f"upper_{x}"], end)
+            self.assertEqual((r["upper_verdict"], r["verdict"]), ("pass", "pass"))
+
+    def test_a_failing_state_beside_an_underpowered_one_fails(self):
+        r = self.rows([1, 1, 5, 5, 5], [1.5, 1.5, 1.5, 3, 7, 3, 7, 5])
+        self.assertEqual((r["floor_verdict"], r["upper_verdict"], r["floor_gates"], r["upper_gates"]),
+                         ("fail", "underpowered", True, True))
+        self.assertEqual((r["rank_pass"], r["floor_pass"], r["verdict"]), (True, True, "fail"))
+
+    def test_a_gating_state_no_cell_holds_on_both_sides_is_underpowered(self):
+        # the testbed at its floor in c0 and c1 alone, the twins in c2 and c3
+        tb = [[1, 1, 1, 5, 5]] * 2 + [[5] * 5] * 3
+        twin = [[5] * 8] * 2 + [[1, 1, 1, 5, 5, 5, 5, 5]] * 2 + [[5] * 8]
+        r = self.rows(tb, twin)
+        self.assertEqual((r["floor_ratio"], r["floor_verdict"], r["floor_share"], r["floor_gates"]),
+                         (None, None, 0.24, True))
+        self.assertEqual((r["upper_verdict"], r["rank_pass"], r["floor_pass"], r["verdict"]),
+                         ("pass", True, True, "underpowered"))
+
+    def test_paired_a_run_without_a_budget_leaves_its_twins_out(self):
+        # each cell's third testbed run has no budget: its twins, 9 a cell,
+        # are in neither the point nor the resamples, and the shares are of
+        # the rest
+        r = self.rows([1, 5, None], [1, 1, 5, 5, 9, 9], [1, 1, 2, 2, 3, 3], paired=True)
+        for s in ("floor", "upper"):
+            self.assertEqual(self.state(r, s), (1.0, 1.0, 1.0, 0.5, True, "pass"))
+            self.assertEqual((r[f"{s}_tb_pooled"], r[f"{s}_twin_pooled"]), (5, 10))
+        self.assertEqual(r["verdict"], "pass")
+
+    def test_the_criterions_verdict_and_its_text(self):
+        def verdicts(rows):
+            return (testbed.criterion_verdict(rows), testbed.criterion_failures(rows),
+                    testbed.criterion_underpowered(rows), testbed.criterion_met(rows))
+
+        arrivals = (0, 1, 2)
+        weak = self.all_rows([1, 1, 5, 5, 5], [1, 1, 1, 3, 7, 3, 7, 5], arrivals=arrivals)
+        names = ["all seed_budget", "arrivals seed_budget", "at once seed_budget"]
+        self.assertEqual(verdicts(weak), ("underpowered", [], names, False))
+        text = testbed.criterion_text(weak)
+        self.assertTrue(text.endswith("\ncriterion underpowered: " + ", ".join(names) + "\n"), text[-200:])
+        self.assertIn(" 40.0 % ", text)
+        failing = self.all_rows([1, 1, 5, 5, 5], [1.5, 1.5, 1.5, 3, 7, 3, 7, 5], arrivals=arrivals)
+        self.assertEqual(verdicts(failing)[0], "fail")
+        self.assertIn("\ncriterion not met: ", testbed.criterion_text(failing))
+        met = self.all_rows([1, 1, 5, 5, 5], [1, 1, 1, 5, 5, 5, 5, 5], arrivals=arrivals)
+        self.assertEqual(verdicts(met), ("pass", [], [], True))
+
+    def test_a_rerun_reads_the_same(self):
+        args = ([1, 1, 5, 5, 5], [1, 1, 1, 3, 7, 3, 7, 5])
+        self.assertEqual(self.rows(*args), self.rows(*args))
 
 
 class CriterionOf(unittest.TestCase):
@@ -1278,8 +1449,8 @@ class CriterionOf(unittest.TestCase):
                      "JOIN (SELECT unnest(jobs, recursive := true)) j USING (k, src)")
         text = catalog.scoring_text(catalog.scoring_consts())
         for m in catalog.MACRO.finditer(text):
-            if m.group(2) in ("compensated_sum", "pearson", "hypergeom_p", "fisher_p", "testbed_side",
-                              "twin_criterion_rows", "twin_criterion_of"):
+            if m.group(2) in ("compensated_sum", "pearson", "hypergeom_p", "fisher_p", "mix32_step", "mix32", "draw32",
+                              "testbed_side", "twin_criterion_rows", "twin_criterion_of"):
                 conn.execute(text[m.start():catalog.STATEMENT_END.search(text, m.end()).end()])
 
         def lake(sql, **kw):

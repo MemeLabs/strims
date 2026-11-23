@@ -280,11 +280,12 @@ and dropped are in `TRIED.md`.
      Rescreen `meter-ytf-rebase` (the packet trains in `TRIED.md`) with
      those buckets on. Keep `simdb.py criterion` met over the testbed
      tier's cells, for native and for browsers, when a twin model changes.
-     Its targets: in each group, each measure's ratio within
-     0.90-1.10; for `truth_bps` and `seed_upload`, 80 % of the cells within
-     0.80-1.25; for `seed_budget`, a rank correlation of at least 0.8 and
-     floor-mode shares alike (p at least 0.05), with 8 testbed repeats a
-     cell against 32 twin seeds. Choose the relays'
+     Its targets: in each group, for `truth_bps` and `seed_upload`, a
+     ratio within 0.90-1.10 and 80 % of the cells within 0.80-1.25; for
+     `seed_budget`, a rank correlation of at least 0.8, floor-mode shares
+     alike (p at least 0.05), and within each state holding 20 % of the
+     testbed runs a ratio whose 95 % interval lies within 0.90-1.10, with 8
+     testbed repeats a cell against 32 twin seeds. Choose the relays'
      meter change after measuring the viewers' gap to a known uplink
      (`STRIMS_SIM_KNOWN_UPLINK=viewers`). A meter reads the uplink whatever
      the node sends, never by probes timed behind its own bursts.

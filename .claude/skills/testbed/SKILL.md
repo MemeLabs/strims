@@ -249,10 +249,16 @@ crates differ from those the page was built from builds its own page.
   the other, a testbed run paired with the twin seed of its number.
   `simdb.py criterion TB_LIKE TW_LIKE --kind K` scores crates/PLAN.md's
   meter-search resume criterion (the macro `twin_criterion_of`): each
-  group's and measure's readings and bars, and each cell's runs a side;
-  `--paired` takes each testbed run against its own joins-paired twins
-  (arm `pair-r<n>`, of its seed n) where its cell has them; otherwise the
-  cell's twins. The bare TCP bench is
+  group's and measure's readings, bars and verdict, and each cell's runs a
+  side; `--paired` takes each testbed run against its own joins-paired
+  twins (arm `pair-r<n>`, of its seed n) where its cell has them;
+  otherwise the cell's twins. seed_budget is judged within each of its
+  states (floor and upper), never by a ratio of cell means: a run settles
+  in one, so a cell's mean over 8 runs swings with how many did. A verdict
+  of underpowered is a gating state's interval across a bound, or a gating
+  state no cell holds on both sides: it is settled by more testbed runs,
+  not by a model change tuned to its point ratio. The places table (non-gating) shows where
+  the testbed runs stand among their twins. The bare TCP bench is
   `hack/testbed/bench.sh` with `benchsuite.py run` and `benchsuite.py
   score`, over the cases in hack/testbed/bench/. Its sim (`benchsuite.py
   sim`, testbed_bench `--sim`) gives each uplink the run's tbf bucket, as
