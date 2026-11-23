@@ -109,8 +109,20 @@
 //!   goes again whole.
 //! - Its sender learns of the loss from the acknowledgement of a segment
 //!   sent after it (RACK, `tcp_rack_mark_lost`, retransmissions' included),
-//!   a quarter of the least round trip later, or at once in a recovery or
-//!   once three packets past the gap are acknowledged; failing that from
+//!   once it has been out a quarter of the least round trip longer than
+//!   that segment's round trip (`tcp_rack_skb_timeout`, its own send the
+//!   timer's start, so one sent that much before the acknowledged segment
+//!   is lost at once), or at once in a recovery or once three packets past
+//!   the gap are acknowledged. The longest wait of those not yet lost arms
+//!   RACK's one reordering timer, 2 ms past it and rounded up to the
+//!   millisecond (`tcp_rack_mark_lost`, a jiffy at HZ 1000), in the
+//!   transmit timer's place; a later acknowledgement moves it, and when it
+//!   fires it marks what RACK's state then shows (`tcp_rack_reo_timeout`).
+//!   RACK's round trip is the delivered segment sent last's, a
+//!   retransmission's only if past the least round trip
+//!   (`tcp_rack_advance`); left out, Linux takes the round trip of each
+//!   delivered segment it processes, the last one's standing, sent after
+//!   RACK's last or not. Failing that the sender learns of the loss from
 //!   its tail-loss probe's, a round trip on. While anything is in flight
 //!   a transmit timer is armed, as Linux's: the tail-loss probe two
 //!   smoothed round trips after the last send (2 ms more, or `RTO_MIN`
@@ -375,6 +387,9 @@ enum Event {
     /// The window model: what `conn`'s transmit timer sent reaches its
     /// receiver, which acknowledges at once what it owes.
     Probed { conn: (SocketAddr, SocketAddr) },
+    /// RACK's reordering timer of `conn` may be due
+    /// ([`Flow::reo_at`], `tcp_rack_reo_timeout`).
+    Reorder { conn: (SocketAddr, SocketAddr) },
     /// The window model: the bytes `from..from + len` of segment `seq` of
     /// `conn`, in `packets` frames (`wire` on the wire), reach host `to`'s
     /// downlink, or are `through` it; `whole` when they end the segment, as
@@ -515,6 +530,10 @@ const BETA_SCALE: f64 = 15.0;
 const INIT_WINDOW: f64 = 10.0 * MSS;
 /// The window after a loss, as a share of the window (CUBIC's beta).
 pub(crate) const BETA: f64 = 0.7;
+
+/// What RACK's reordering timer waits past the longest wait it finds
+/// (`TCP_TIMEOUT_MIN_US`).
+const RACK_TIMEOUT_MIN: Duration = Duration::from_millis(2);
 /// HyStart's samples a round, and the window it starts testing at: 16
 /// segments, as Linux's CUBIC.
 const HYSTART_SAMPLES: u32 = 8;
@@ -634,8 +653,8 @@ struct Flow {
     /// Segments the access queues dropped that the sender doesn't know of
     /// yet, by sequence number (when they went out, and when it learns of
     /// the loss if a timer is to tell it: a lost retransmission's timeout,
-    /// RACK's reordering window, a tail-loss probe's round trip), and those
-    /// it retransmitted and hasn't seen acknowledged; and how often the
+    /// a tail-loss probe's round trip; RACK's timer is the flow's), and
+    /// those it retransmitted and hasn't seen acknowledged; and how often the
     /// retransmission timeout backed off. A segment stays here until its
     /// loss is learned, so a later segment's acknowledgement can mark it
     /// lost before its timer ([`Event::Lost`]). Bound: the segments in
@@ -655,6 +674,12 @@ struct Flow {
     probe_at: Time,
     /// When the retransmission timeout last fired.
     timed_out: Time,
+    /// RACK's state (`tp->rack`): the send time and sequence number of the
+    /// most recently sent segment delivered, and its round trip; and when
+    /// its one reordering timer fires, `NIL` without
+    /// ([`Event::Reorder`]).
+    rack: (Time, u64, Duration),
+    reo_at: Time,
     /// Its recovery while one runs.
     recovery: Option<Recovery>,
     /// After a retransmission timeout, the sequence number past the
@@ -790,6 +815,8 @@ impl Default for Flow {
             tlp: false,
             probe_at: Time::NIL,
             timed_out: Time::NIL,
+            rack: (Time::NIL, 0, Duration::ZERO),
+            reo_at: Time::NIL,
             recovery: None,
             loss_high: None,
             sacked: BTreeMap::new(),
@@ -1096,6 +1123,45 @@ impl Flow {
             Some(t) => t.tail,
             None => self.segments.get(&seq).map_or(0, |g| g.len),
         }
+    }
+
+    /// RACK's loss detection at `t` (`tcp_rack_detect_loss`): a loss sent
+    /// before the most recently sent segment delivered (`rack.mstamp`, a
+    /// sequence number breaking a tie) is lost once RACK's round trip and
+    /// the reordering window have passed since its own send
+    /// (`tcp_rack_skb_timeout`); the window is nothing in a recovery or
+    /// the loss state or with three packets SACKed (`tcp_rack_reo_wnd`),
+    /// else a quarter of the least round trip. Returns the losses it
+    /// shows, out of `lost`, and the longest wait of the rest.
+    fn rack_detect(&mut self, t: Time) -> (Vec<u64>, Option<Duration>) {
+        let (mstamp, rack_seq, rtt) = self.rack;
+        if mstamp.is_nil() {
+            return (Vec::new(), None);
+        }
+        let reo = if self.recovery.is_some()
+            || self.loss_high.is_some()
+            || self.sacked.values().sum::<usize>() >= 3
+        {
+            Duration::ZERO
+        } else {
+            self.min_rtt / 4
+        };
+        let (mut marked, mut wait) = (Vec::new(), None);
+        for (&s, v) in &self.lost {
+            if v.0 > mstamp || (v.0 == mstamp && s >= rack_seq) {
+                continue;
+            }
+            let remaining = rtt + reo - (t - v.0);
+            if remaining <= Duration::ZERO {
+                marked.push(s);
+            } else {
+                wait = wait.max(Some(remaining));
+            }
+        }
+        for s in &marked {
+            self.lost.remove(s);
+        }
+        (marked, wait)
     }
 
     /// Segment `seq` is known lost: what of it is out leaves the flight,
@@ -2294,6 +2360,10 @@ impl Scheduler {
                     self.probe(t, conn);
                     continue;
                 }
+                Event::Reorder { conn } => {
+                    self.reorder(t, conn);
+                    continue;
+                }
                 Event::Probed { conn } => {
                     if let Some(a) = self.owed.get_mut(&conn).and_then(|o| o.probed(t)) {
                         self.send_ack(t, conn, a);
@@ -2472,6 +2542,7 @@ impl Scheduler {
                 | Event::Timeout { .. }
                 | Event::Probe { .. }
                 | Event::Probed { .. }
+                | Event::Reorder { .. }
                 | Event::DelAck { .. }
                 | Event::CrossAck { .. }
                 | Event::CrossLost { .. }
@@ -2545,6 +2616,7 @@ impl Scheduler {
         };
         let una = f.snd_una();
         let was_recovering = f.recovery.is_some();
+        let was_retx = f.retx.contains(&seq);
         let sent = f.sent_at.remove(&seq);
         if let Some(sent) = sent {
             f.sampled(seq, t - sent);
@@ -2581,39 +2653,36 @@ impl Scheduler {
             *f.sacked.entry(seq).or_insert(0) += window_bytes(len) / MSS as usize;
         }
         f.recovered();
-        // RACK: the acknowledgement of a segment sent later shows the
-        // earlier ones lost, at once in a recovery or the loss state or once
-        // three packets past the gap are acknowledged (`tcp_rack_reo_wnd`),
-        // else a quarter of the least round trip later.
+        // RACK (`tcp_rack_advance`): a delivered segment sent later than
+        // RACK's last moves it, unless a retransmission acknowledged within
+        // the least round trip, which may be the original's; then the
+        // losses sent before it are lost once RACK's round trip and the
+        // reordering window have passed since their own sends, and the
+        // longest wait of the rest arms its one reordering timer, 2 ms more
+        // and rounded up to the jiffy (a millisecond at the testbed
+        // kernel's HZ of 1000), in place of the transmit timer
+        // (`tcp_rack_mark_lost`, tcp_recovery.c:104-109).
         let mut marked = Vec::new();
-        if let Some(sent) = sent {
-            let earlier: Vec<u64> = f
-                .lost
-                .iter()
-                .filter(|(_, v)| v.0 < sent)
-                .map(|(&s, _)| s)
-                .collect();
-            let now = f.recovery.is_some()
-                || f.loss_high.is_some()
-                || f.sacked.values().sum::<usize>() >= 3;
-            let reo = f.min_rtt / 4;
-            for s in earlier {
-                if now {
-                    if f.lost.remove(&s).is_some() {
-                        marked.push(s);
-                    }
-                } else if let Some(v) = f.lost.get_mut(&s)
-                    && v.1.is_none_or(|due| due > t + reo)
-                {
-                    // It stays pending until then; a later acknowledgement
-                    // may mark it first.
-                    v.1 = Some(t + reo);
+        let mut reo_armed = false;
+        if let Some(sent) = sent
+            && !(was_retx && t - sent < f.min_rtt)
+            && (f.rack.0.is_nil() || (sent, seq) > (f.rack.0, f.rack.1))
+        {
+            f.rack = (sent, seq, t - sent);
+            let wait;
+            (marked, wait) = f.rack_detect(t);
+            f.reo_at = match wait {
+                Some(w) => {
+                    let ms = ((w + RACK_TIMEOUT_MIN).as_micros() + 999) / 1000;
+                    let at = t + Duration::from_millis(ms);
                     let key = self.next;
                     self.next += 1;
-                    self.events
-                        .insert((t + reo, key), Event::Lost { conn, seq: s });
+                    self.events.insert((at, key), Event::Reorder { conn });
+                    reo_armed = true;
+                    at
                 }
-            }
+                None => Time::NIL,
+            };
         }
         let newly_lost = !marked.is_empty();
         // A retransmission RACK shows lost (`FLAG_LOST_RETRANS`: the
@@ -2642,10 +2711,15 @@ impl Scheduler {
         step.advanced |= advanced;
         step.lost |= newly_lost;
         let in_recovery = f.recovery.is_some();
-        // Data acknowledged at the cumulative point re-arms the timer.
+        // Data acknowledged at the cumulative point re-arms the timer,
+        // unless RACK armed its reordering timer (`FLAG_SET_XMIT_TIMER`
+        // cleared), which the transmit timer otherwise replaces.
         if seq <= una || advanced {
             step.cumulative += len;
-            f.arm(t, true, base);
+            if !reo_armed {
+                f.reo_at = Time::NIL;
+                f.arm(t, true, base);
+            }
         }
         if self.tcp_trace.is_some() {
             if !was_recovering && in_recovery {
@@ -2730,6 +2804,11 @@ impl Scheduler {
         if f.probe_at == t {
             f.probe_at = Time::NIL;
         }
+        if !f.reo_at.is_nil() {
+            // RACK's reordering timer holds the transmit timer's place; it
+            // arms the retransmission timeout again once it fires.
+            return;
+        }
         if f.in_flight == 0 {
             f.timer_at = Time::NIL;
             f.tlp = false;
@@ -2786,6 +2865,48 @@ impl Scheduler {
         if !timed_out.is_empty() {
             self.time_out(t, conn, &timed_out);
         }
+    }
+
+    /// RACK's reordering timer of `conn` may be due at `t`
+    /// (`tcp_rack_reo_timeout`): unless an acknowledgement moved it, the
+    /// losses RACK's state now shows are marked, a recovery begins outside
+    /// one, its first step a packet delivered, the retransmission timeout
+    /// is armed anew, and what the window lets go goes, the losses first.
+    /// In a recovery the window stays, so the losses free their room; the
+    /// rest still waiting wait for an acknowledgement or the timeout.
+    fn reorder(&mut self, t: Time, conn: (SocketAddr, SocketAddr)) {
+        let from = self.ip_host.get(&conn.0.ip()).copied();
+        let Some(f) = self.flows.get_mut(&conn) else {
+            return;
+        };
+        if f.reo_at != t {
+            return;
+        }
+        f.reo_at = Time::NIL;
+        let (marked, _) = f.rack_detect(t);
+        let mut lens = Vec::with_capacity(marked.len());
+        for &s in &marked {
+            lens.push((s, f.mark_lost(s)));
+        }
+        let start = !marked.is_empty() && f.recovery.is_none();
+        if start {
+            f.loss_high = None;
+            f.recover_at(t);
+            if let Some(n) = from.and_then(|h| self.cuts.get_mut(h)) {
+                *n += 1;
+            }
+        }
+        f.rearm_rto(t);
+        if self.tcp_trace.is_some() {
+            if let (true, Some(&(s, _))) = (start, lens.first()) {
+                self.traced(t, conn, "rec", s, 0);
+            }
+            for (s, len) in lens {
+                self.traced(t, conn, "lost", s, len);
+            }
+        }
+        self.pump(t, &[conn]);
+        self.watch(t, conn);
     }
 
     /// The retransmission timeout of `conn` fires at `t` on `segs`, the
@@ -3371,6 +3492,7 @@ impl Scheduler {
                     // timeout a full one on (`tcp_xmit_retransmit_queue`).
                     if head || f.timer_at.is_nil() {
                         f.tlp = false;
+                        f.reo_at = Time::NIL;
                         f.timer_at = at + f.rto_backed();
                     }
                     self.sending.push((conn, seq));
@@ -4934,6 +5056,59 @@ mod tests {
             "no recovery at the later acknowledgements"
         );
         assert!(!f.lost.contains_key(&0) && f.resend.contains(&0));
+    }
+
+    #[test]
+    fn rack_times_a_loss_from_its_own_send() {
+        // Outside a recovery and with a packet SACKed, the reordering window
+        // is a quarter of the least round trip (7.5 ms), counted from the
+        // lost segment's send, past the acknowledged one's round trip
+        // (`tcp_rack_skb_timeout`): a segment sent 10 ms before it is lost
+        // at once; one sent 2 ms before it 5.5 ms on, which arms RACK's one
+        // timer 2 ms later, rounded up to the millisecond (8 ms); with three
+        // packets SACKed the window is nothing and it is lost at once too.
+        let ms = |n: i64| Duration::from_millis(n);
+        let us = |n: i64| Duration::from_micros(n);
+        let t0 = Time::EPOCH + ms(1000);
+        for (gap, packets, at_once) in [(ms(10), 1, true), (ms(2), 1, false), (ms(2), 3, true)] {
+            let (mut wan, conn) = window_conn();
+            let f = wan.flows.entry(conn).or_default();
+            send_seg(f, 0, MSS as usize, t0);
+            send_seg(f, 1, packets * MSS as usize, t0 + gap);
+            wan.dropped(t0, conn, 0);
+            let t = t0 + gap + ms(30);
+            wan.acked(t, conn, &[(1, packets * MSS as usize)]);
+            let f = wan.flows.get(&conn).unwrap();
+            if at_once {
+                assert!(
+                    f.recovery.is_some() && f.resend.contains(&0),
+                    "not lost at once: {gap:?} {packets}"
+                );
+                assert!(f.reo_at.is_nil());
+            } else {
+                assert!(f.recovery.is_none() && f.lost.contains_key(&0));
+                assert_eq!(f.reo_at, t + ms(8));
+            }
+        }
+        // A later acknowledgement of a segment sent 3 ms after the lost one
+        // leaves it 4.5 ms to wait, which pulls the timer to 7 ms on from
+        // there; once it fires the loss starts a recovery.
+        let (mut wan, conn) = window_conn();
+        let f = wan.flows.entry(conn).or_default();
+        send_seg(f, 0, MSS as usize, t0);
+        send_seg(f, 1, MSS as usize, t0 + ms(2));
+        send_seg(f, 2, MSS as usize, t0 + ms(3));
+        wan.dropped(t0, conn, 0);
+        let t = t0 + ms(32);
+        wan.acked(t, conn, &[(1, MSS as usize)]);
+        assert_eq!(wan.flows[&conn].reo_at, t + ms(8));
+        wan.acked(t + us(500), conn, &[(2, MSS as usize)]);
+        let due = t + us(7500);
+        assert_eq!(wan.flows[&conn].reo_at, due);
+        wan.run_events(due);
+        let f = wan.flows.get(&conn).unwrap();
+        assert!(f.recovery.is_some() && !f.lost.contains_key(&0));
+        assert!(f.reo_at.is_nil());
     }
 
     #[test]
