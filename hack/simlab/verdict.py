@@ -142,7 +142,9 @@ import inspect
 import json
 import math
 import multiprocessing
+import multiprocessing.util
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -1202,12 +1204,15 @@ def start_worker(root):
     """A derive worker's start: the caller's cache root (the forkserver's
     environment is the one it started with), and its one DuckDB
     connection, every store_host.duck of the sources it judges run on
-    it."""
+    it, spilling to a dir of the worker's own (store_host.spill_dir),
+    removed as the worker exits (multiprocessing's finalizers run there;
+    a killed worker's goes in a later spill_dir's sweep, as do all its
+    pool's workers' when the kill breaks the pool)."""
     from . import engine, store
 
     os.environ["SIM_DB_ROOT"] = root
-    tmp = Path(root) / "tmp"
-    if tmp.parent.exists():
-        tmp.mkdir(exist_ok=True)
-    store_host.EXECUTOR = store.executor(engine.store(":memory:", WORKER_THREADS, WORKER_MEMORY,
-                                                     tmp if tmp.exists() else None))
+    tmp = store_host.spill_dir()
+    if tmp is not None:
+        multiprocessing.util.Finalize(None, shutil.rmtree, args=(str(tmp),), kwargs={"ignore_errors": True},
+                                      exitpriority=0)
+    store_host.EXECUTOR = store.executor(engine.store(":memory:", WORKER_THREADS, WORKER_MEMORY, tmp))

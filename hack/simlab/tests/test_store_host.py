@@ -7,7 +7,9 @@ there by a Python with neither the repo nor any site-packages on its path
 (`-I -S`, so no duckdb module), whose store (store_host.py, beside it)
 folds and exports both sims' jobs (golden_cli's) through the pinned DuckDB
 CLI into the manifest and files simdb.py's fold and export give; every
-module the host loads is the standard library's or a file it was sent:
+module the host loads is the standard library's or a file it was sent;
+and processes spilling into one cache root at once, each into a dir of
+its own (store_host.spill_dir):
 
   python3 hack/simlab/tests/test_store_host.py
 """
@@ -47,6 +49,33 @@ manifest = store.export(db, dest, threads=2)
 files = sorted({m.__file__ for m in list(sys.modules.values()) if getattr(m, "__file__", None)})
 print(json.dumps({"wrote": wrote, "manifest": manifest, "store": store.__file__, "pins": store.DUCKDB_VERSION,
                   "files": files, "duckdb": "duckdb" in sys.modules}))
+"""
+
+# A process of the store's (store_host.py alone, in the CLI; or with
+# simlab.store's executor, in the duckdb module) running a GROUP BY that
+# needs more than its memory limit: DuckDB spills, and the rows come back
+# from the spill, beside the spill dir the query had. The same query
+# allowed no spill fails first (`control`, its error), so it does spill.
+SPILL = """
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+if sys.argv[3] == "module":
+    sys.path.insert(0, os.path.dirname(sys.argv[1]))
+    from simlab import store, store_host
+    store.install()
+else:
+    import store_host
+n = int(sys.argv[2])
+query = ("SET preserve_insertion_order=false; SELECT count(*) AS n, sum(c) AS c, sum(s) AS s, "
+         "current_setting('temp_directory') AS spill "
+         f"FROM (SELECT x % 1500000 AS k, count(*) AS c, sum(x) AS s FROM range({n}) t(x) GROUP BY k)")
+try:
+    store_host.duck("SET max_temp_directory_size='0KB'; " + query, threads=2, memory="48MB")
+    control = None
+except store_host.DuckError as e:
+    control = str(e)
+rows = store_host.duck(query, threads=2, memory="48MB")
+print(json.dumps({"rows": rows, "control": control}))
 """
 
 
@@ -115,6 +144,77 @@ class Host(unittest.TestCase):
         self.assertEqual(dict(got["manifest"], at=None), dict(want, at=None))
         self.assertEqual(sorted(p.name for p in (self.dir / "flush").iterdir()),
                          sorted(p.name for p in (self.dir / "want").iterdir()))
+
+
+class Spill(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="simlab-spill-")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "root"
+        self.root.mkdir()
+        p = mock.patch.dict(os.environ, {"SIM_DB_ROOT": str(self.root)})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_processes_spilling_into_one_root_at_once_keep_their_own_files(self):
+        # Spilling into one shared dir, the two fail ("Could not read
+        # enough bytes from file .../duckdb_temp_storage_*.tmp") or read
+        # each other's blocks back.
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", ""),
+               "SIM_DB_ROOT": str(self.root), "SIM_DUCKDB": str(store_host.duckdb_bin())}
+        ns = (3_000_001, 3_000_002)
+        for how, flags in (("cli", ["-I", "-S"]), ("module", [])):
+            with self.subTest(how):
+                procs = [subprocess.Popen([sys.executable, *flags, "-c", SPILL, str(HACK / "simlab"), str(n), how],
+                                          env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                         for n in ns]
+                got = []
+                for proc in procs:
+                    out, err = proc.communicate(timeout=120)
+                    self.assertEqual(proc.returncode, 0, err)
+                    got.append(json.loads(out))
+                spills = []
+                for n, g in zip(ns, got):
+                    self.assertIsNotNone(g["control"])
+                    self.assertIn("max_temp_directory_size", g["control"])
+                    [row] = g["rows"]
+                    spills.append(Path(row.pop("spill")))
+                    self.assertEqual(row, {"n": 1_500_000, "c": n, "s": n * (n - 1) // 2})
+                    self.assertEqual(spills[-1].parent, self.root / "tmp")
+                self.assertNotEqual(spills[0], spills[1])
+                self.assertEqual(list((self.root / "tmp").iterdir()), [])
+
+    def test_a_spill_dir_goes_when_its_block_fails(self):
+        with self.assertRaises(KeyError):
+            with store_host.spilling() as d:
+                self.assertTrue(d.is_dir())
+                raise KeyError(d)
+        self.assertFalse(d.exists())
+
+    def test_the_spill_dirs_of_ended_processes_are_swept(self):
+        ended = subprocess.Popen([sys.executable, "-c", ""])
+        ended.wait()
+        tmp = self.root / "tmp"
+        for name in (f"{ended.pid}-1", f"{os.getpid()}-1", "testbed-x1", "console"):
+            (tmp / name).mkdir(parents=True)
+            (tmp / name / "duckdb_temp_storage_S32K-0.tmp").write_bytes(b"x")
+        d = store_host.spill_dir()
+        self.assertEqual(sorted(p.name for p in tmp.iterdir()),
+                         sorted([d.name, f"{os.getpid()}-1", "testbed-x1", "console"]))
+
+    def test_names_no_pid_can_have_are_kept(self):
+        # os.kill raises OverflowError past a pid_t's range.
+        tmp = self.root / "tmp"
+        for name in ("20261123070000-1", f"{2**64}-1"):
+            (tmp / name).mkdir(parents=True)
+        d = store_host.spill_dir()
+        self.assertEqual(sorted(p.name for p in tmp.iterdir()), sorted([d.name, "20261123070000-1", f"{2**64}-1"]))
+
+    def test_without_a_cache_root_nothing_spills(self):
+        shutil.rmtree(self.root)
+        self.assertIsNone(store_host.spill_dir())
+        with store_host.spilling() as d:
+            self.assertIsNone(d)
 
 
 if __name__ == "__main__":

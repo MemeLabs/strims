@@ -17,8 +17,9 @@ the same SQL.
                  statement by statement as the CLI runs them (stopping at
                  the first that fails: a transaction it opened rolls
                  back), with duck's settings (threads, memory_limit,
-                 the cache's tmp/ to spill to); returns the last shown
-                 statement's rows as dicts of the CLI's JSON values
+                 a spill dir of its own: store_host.spilling); returns
+                 the last shown statement's rows as dicts of the CLI's
+                 JSON values
                  (engine.Result.records; [] for none), the CLI's -table
                  text of every shown statement (`out` "text"), or None
                  (`out` None); store_host.DuckError, DuckDB's message,
@@ -28,7 +29,6 @@ the same SQL.
   shown(conn, script, text=False) -> [engine.Result]
                  the Results of the statements of `script` the CLI prints,
                  over `conn`
-  spill()        the cache's tmp/, which the module's scripts spill to
   executor(conn) duck's contract over `conn`, an instance in memory a
                  process holds (a derive worker's): its scripts run on it,
                  one over a DuckDB file in a connection of its own
@@ -267,24 +267,15 @@ def execute(script, db=None, out="json", threads=None, memory=None):
     """Runs `script` as store_host.duck would in the CLI (the module
     docs)."""
     engine.need_module()
-    try:
-        conn = engine.store(db or ":memory:", threads, memory, spill())
-    except engine.duckdb.Error as e:
-        raise store_host.DuckError(str(e)) from None
-    try:
-        return results(conn, script, out)
-    finally:
-        conn.close()
-
-
-def spill():
-    """The cache's tmp/ (made), which duck's scripts spill to; None while
-    the cache's root doesn't exist."""
-    tmp = store_host.cache_root() / "tmp"
-    if not tmp.parent.exists():
-        return None
-    tmp.mkdir(exist_ok=True)
-    return tmp
+    with store_host.spilling() as tmp:
+        try:
+            conn = engine.store(db or ":memory:", threads, memory, tmp)
+        except engine.duckdb.Error as e:
+            raise store_host.DuckError(str(e)) from None
+        try:
+            return results(conn, script, out)
+        finally:
+            conn.close()
 
 
 def shown(conn, script, text=False):

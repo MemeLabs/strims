@@ -68,6 +68,7 @@ pull of what it reused, of its samples), stderr's by default.
 import contextlib
 import dataclasses
 import json
+import shutil
 from pathlib import Path
 
 from . import engine, store, store_host, verdict, vocab
@@ -127,21 +128,23 @@ class Selection:
 class Views:
     """The SQL that makes a selection's views, the tables it has, and an
     in-memory DuckDB instance holding them, made at its first query and
-    closed by `close` (or the end of a `with`)."""
+    closed by `close` (or the end of a `with`), which removes its spill
+    dir (store_host.spill_dir)."""
     sql: str
     have: set = dataclasses.field(default_factory=set)
     conn: object = dataclasses.field(default=None, repr=False)
+    tmp: object = dataclasses.field(default=None, repr=False)
 
     def connection(self):
         if self.conn is None:
             engine.need_module()
-            conn = engine.store(":memory:", None, None, store.spill())
+            self.tmp = store_host.spill_dir()
             try:
-                store.shown(conn, self.sql)
+                self.conn = engine.store(":memory:", None, None, self.tmp)
+                store.shown(self.conn, self.sql)
             except BaseException:
-                conn.close()
+                self.close()
                 raise
-            self.conn = conn
         return self.conn
 
     def results(self, sql, text=False):
@@ -164,6 +167,9 @@ class Views:
         if self.conn is not None:
             self.conn.close()
             self.conn = None
+        if self.tmp is not None:
+            shutil.rmtree(self.tmp, ignore_errors=True)
+            self.tmp = None
 
     def __enter__(self):
         return self

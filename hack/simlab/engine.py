@@ -122,7 +122,7 @@ except ImportError:
     # connection needs the module (bootstrap.engine).
     duckdb = None
 
-from .store_host import DUCKDB_VERSION, DuckError
+from .store_host import DUCKDB_VERSION, DuckError, sweep_spills
 
 # The extensions' builds for DUCKDB_VERSION, as DuckDB's repository
 # installs them (~/.duckdb/extensions/).
@@ -923,7 +923,10 @@ class _Generation:
 
 class Pool:
     """`size` guarded readers of the catalog at `lake` (one instance's
-    cursors), spilling under `tmp`: a query takes a free one or waits.
+    cursors), spilling under `tmp`, each instance into a dir of its own
+    (DuckDB's temp files would collide in a shared one: store_host.spill_dir),
+    those of processes that have ended swept as one opens: a query takes a
+    free one or waits.
     `refresh` retires them for a new instance's (the catalog's files or
     views changed): queries running finish on theirs, which then close."""
 
@@ -941,6 +944,7 @@ class Pool:
 
     def _open(self):
         self._serial += 1
+        sweep_spills(self.tmp)
         tmp = self.tmp / f"{os.getpid()}-{self._serial}"
         base, conns = reader(self.lake, self.guard, tmp, cursors=self.size)
         return _Generation(base, conns, tmp)

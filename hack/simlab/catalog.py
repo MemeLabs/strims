@@ -444,16 +444,6 @@ def data_path():
     return lake_root() / "data"
 
 
-def spill():
-    """The cache's tmp/, where DuckDB spills (as store_host.duck's), or
-    None without a cache."""
-    tmp = store_host.cache_root() / "tmp"
-    if not tmp.parent.exists():
-        return None
-    tmp.mkdir(exist_ok=True)
-    return tmp
-
-
 @contextlib.contextmanager
 def connected(write=False, threads=None, memory=None, scoring=False):
     """A connection to the catalog of its own, closed after the block
@@ -461,29 +451,30 @@ def connected(write=False, threads=None, memory=None, scoring=False):
     lock goes with it): a reader (engine.reader: READ_ONLY, pinned at the
     latest snapshot as it opens, or at pinned()'s) unless `write`, the
     indexer's writer (engine.writer: new data under lake/data/, none of it
-    inlined), spilling to the cache's tmp/; store_host.DuckError when it
-    doesn't attach. A reader of a process whose verdicts aren't the ones
-    the catalog serves reads its own (privately), and with `scoring` its
-    own scoring objects wherever the catalog's aren't the ones it makes
-    (scoring_served); one inside latest() reads the catalog as it is."""
-    tmp = spill()
-    try:
-        if write:
-            conn = engine.writer(lake_root(), threads, memory, tmp)
-        else:
-            conn = engine.reader(lake_root(), threads=threads, memory=memory, pin=True,
-                                 version=getattr(PIN, "version", None))
-    except engine.duckdb.Error as e:
-        raise store_host.DuckError(str(e)) from None
-    try:
-        if not write:
-            for x in engine.settings_sql(tmp=tmp):
-                conn.execute(x)
-            if not getattr(PIN, "served", False):
-                privately(conn, scoring)
-        yield conn
-    finally:
-        engine.close(conn)
+    inlined), spilling to a dir of its own (store_host.spilling);
+    store_host.DuckError when it doesn't attach. A reader of a process
+    whose verdicts aren't the ones the catalog serves reads its own
+    (privately), and with `scoring` its own scoring objects wherever the
+    catalog's aren't the ones it makes (scoring_served); one inside
+    latest() reads the catalog as it is."""
+    with store_host.spilling() as tmp:
+        try:
+            if write:
+                conn = engine.writer(lake_root(), threads, memory, tmp)
+            else:
+                conn = engine.reader(lake_root(), threads=threads, memory=memory, pin=True,
+                                     version=getattr(PIN, "version", None))
+        except engine.duckdb.Error as e:
+            raise store_host.DuckError(str(e)) from None
+        try:
+            if not write:
+                for x in engine.settings_sql(tmp=tmp):
+                    conn.execute(x)
+                if not getattr(PIN, "served", False):
+                    privately(conn, scoring)
+            yield conn
+        finally:
+            engine.close(conn)
 
 
 def lake(sql, write=False, out="json", threads=None, memory=None):

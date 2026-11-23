@@ -24,8 +24,13 @@ the exports it is, imports its names.
   recover(store_dir, dest_of)
                  the stores no process holds, exported and removed
   cache_root()   the cache's root: `SIM_DB_ROOT` (absolute), else the
-                 main checkout's target/sim-db (its tmp/ is the CLI's
-                 spill)
+                 main checkout's target/sim-db
+  spill_dir(), spilling()
+                 a dir of the process's own under the cache's tmp/, where
+                 a DuckDB instance spills (spilling's removed after)
+  sweep_spills(tmp)
+                 the spill dirs under `tmp` whose process has ended,
+                 removed
 
 TABLES are the sims' tables a job's dir may hold (`<table>.csv`, or the
 large ones zstd-compressed as `<table>.csv.zst`, beside
@@ -139,6 +144,80 @@ class DuckError(RuntimeError):
     pass
 
 
+# A spill dir's name under the cache's tmp/: its process's pid, and a
+# monotonic_ns (spill_dir's) or a serial (engine.Pool's, under
+# tmp/<name>/, which sweep_spills sweeps alike).
+SPILL_NAME = re.compile(r"(\d+)-\d+")
+
+
+def spill_dir():
+    """A new, empty dir of this process's own under the cache's tmp/, for a
+    DuckDB instance's temp_directory; None while the cache's root doesn't
+    exist. Every instance spills into a dir of its own: DuckDB names its
+    temp files by a count of its own (duckdb_temp_storage_*.tmp), so two
+    processes spilling into one dir overwrite each other's files, and one
+    fails reading back a block the other wrote over. The dirs of
+    processes that have ended (a killed one's, left behind) go first
+    (sweep_spills), which assumes one host and one pid namespace share the
+    cache's root: else a sweep could remove a live process's dir, and the
+    owner would have to hold a lock on its dir (locked), as a store's owner
+    does for recover."""
+    tmp = cache_root() / "tmp"
+    if not tmp.parent.exists():
+        return None
+    tmp.mkdir(exist_ok=True)
+    sweep_spills(tmp)
+    d = tmp / f"{os.getpid()}-{time.monotonic_ns()}"
+    d.mkdir()
+    return d
+
+
+@contextlib.contextmanager
+def spilling():
+    """spill_dir()'s dir (or None), removed after the block, however it
+    ends."""
+    d = spill_dir()
+    try:
+        yield d
+    finally:
+        if d is not None:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+def sweep_spills(tmp):
+    """Removes the spill dirs under `tmp` (SPILL_NAME: spill_dir's, and
+    engine.Pool's under its own tmp/<name>/) whose process is no longer
+    running."""
+    try:
+        names = os.listdir(tmp)
+    except FileNotFoundError:
+        return
+    for name in names:
+        m = SPILL_NAME.fullmatch(name)
+        if not m:
+            continue
+        try:
+            ended = not running(int(m[1]))
+        except OverflowError:
+            # Digits no pid has (a date's: 20261123070000-1): not a spill
+            # dir of ours.
+            continue
+        if ended:
+            shutil.rmtree(Path(tmp) / name, ignore_errors=True)
+
+
+def running(pid):
+    """Whether a process `pid` is running (or may be: one this user can't
+    signal)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
 # What runs duck()'s scripts in place of the CLI, to its contract (its
 # arguments, return and DuckError): simlab.store's in the duckdb module,
 # once installed; None, the CLI.
@@ -156,7 +235,11 @@ def duck(script, db=None, out="json", threads=None, memory=None):
     to keep their precision. Rows come back with them as numbers: before
     a last statement that is a query (QUERY_WORDS) the script DESCRIBEs
     it, and its columns' types say which strings are numbers. A script
-    the DESCRIBE fails runs as it is, its rows as the CLI prints them."""
+    the DESCRIBE fails runs as it is, its rows as the CLI prints them.
+
+    The CLI spills into a dir of this process's (spilling): a CLI left
+    running after its caller is killed can lose it to a later sweep, its
+    result then without a reader."""
     if EXECUTOR is not None:
         return EXECUTOR(script, db=db, out=out, threads=threads, memory=memory)
     pre = []
@@ -164,10 +247,6 @@ def duck(script, db=None, out="json", threads=None, memory=None):
         pre.append(f"SET threads={int(threads)};")
     if memory:
         pre.append(f"SET memory_limit='{memory}';")
-    tmpdir = cache_root() / "tmp"
-    if tmpdir.parent.exists():
-        tmpdir.mkdir(exist_ok=True)
-        pre.append(f"SET temp_directory={q(str(tmpdir))};")
     args = [str(duckdb_bin()), "-bail", "-batch", "-no-init"]
     if out == "json":
         args.append("-json")
@@ -176,15 +255,18 @@ def duck(script, db=None, out="json", threads=None, memory=None):
     else:
         args.append("-noheader")
     args.append(str(db) if db else ":memory:")
-
-    def run(s):
-        return subprocess.run(args, input="\n".join(pre) + "\n" + s, capture_output=True, text=True)
-
     typed = described(script) if out == "json" else None
-    p = run(typed or script)
-    if p.returncode != 0 and typed:
-        typed = None
-        p = run(script)
+    with spilling() as tmpdir:
+        if tmpdir is not None:
+            pre.append(f"SET temp_directory={q(str(tmpdir))};")
+
+        def run(s):
+            return subprocess.run(args, input="\n".join(pre) + "\n" + s, capture_output=True, text=True)
+
+        p = run(typed or script)
+        if p.returncode != 0 and typed:
+            typed = None
+            p = run(script)
     if p.returncode != 0:
         raise DuckError(p.stderr.strip() or p.stdout.strip()[-2000:])
     if out == "json":
