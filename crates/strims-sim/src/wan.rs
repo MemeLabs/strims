@@ -122,12 +122,25 @@
 //!   it back. A retransmission no later segment shows lost waits for the
 //!   retransmission timeout, which backs off and restarts the window from
 //!   what is still in flight and a packet (Linux's loss state,
-//!   `tcp_enter_loss`). The lost segment goes to the front of its
-//!   connection's queue. Left out of the loss state: CUBIC's reset at it
-//!   (`cubictcp_state`'s `bictcp_reset` and `bictcp_hystart_reset`: the
-//!   model keeps the window lost last, HyStart's state and the
-//!   TCP-friendly estimate), a lost retransmission in it moving to a
-//!   recovery and cutting again (`FLAG_LOST_RETRANS`), and F-RTO.
+//!   `tcp_enter_loss`). The timeout, the transmit timer's or a lost
+//!   retransmission's own, marks every loss out together, those a timer
+//!   already waits on too (`tcp_timeout_mark_lost`), resends a packet and
+//!   re-arms a full backed-off timeout on (`tcp_retransmit_timer`), so
+//!   losses timing out at one instant resend one packet and back off
+//!   once; the lost segments go to the front
+//!   of their connection's queue. In the loss state RACK marks a loss at once
+//!   (`tcp_rack_reo_wnd` is nothing from `TCP_CA_Recovery` on), and a
+//!   retransmission an acknowledgement shows lost (`FLAG_LOST_RETRANS`,
+//!   `tcp_identify_packet_loss`), or any loss RACK's timer shows
+//!   (`tcp_rack_reo_timeout`), ends it and starts a recovery, which cuts
+//!   again: the loss state isn't a window reduction to Linux, so the
+//!   recovery sets its threshold anew from the window the loss state grew
+//!   back (`tcp_enter_recovery`'s `tcp_init_cwnd_reduction`). Left out of
+//!   the loss state: CUBIC's reset at it (`cubictcp_state`'s
+//!   `bictcp_reset` and `bictcp_hystart_reset`: the model keeps the window
+//!   lost last, HyStart's state and the TCP-friendly estimate), F-RTO, and
+//!   the timeout sparing a loss sent within RACK's round trip of it
+//!   (tcp_input.c:2544-2545).
 //! - Recovery is Linux's (`tcp_fastretrans_alert`, [`Recovery`]): a loss
 //!   a sender learns of outside one starts one, which lasts until
 //!   everything it had sent then is acknowledged and cuts the window once,
@@ -1064,6 +1077,18 @@ impl Flow {
             Some(t) => t.tail,
             None => self.segments.get(&seq).map_or(0, |g| g.len),
         }
+    }
+
+    /// Segment `seq` is known lost: what of it is out leaves the flight,
+    /// to go again. Returns its bytes.
+    fn mark_lost(&mut self, seq: u64) -> usize {
+        let len = self.outstanding(seq);
+        self.in_flight = self.in_flight.saturating_sub(window_bytes(len));
+        self.out_bytes = self.out_bytes.saturating_sub(len);
+        self.sent_at.remove(&seq);
+        self.retx.insert(seq);
+        self.resend.insert(seq);
+        len
     }
 
     /// The most bytes a new segment takes (`tcp_xmit_size_goal`, TSO
@@ -2201,8 +2226,22 @@ impl Scheduler {
                     );
                     continue;
                 }
-                Event::Lost { conn, seq } | Event::Timeout { conn, seq } => {
-                    let timeout = matches!(event, Event::Timeout { .. });
+                Event::Timeout { conn, seq } => {
+                    // A lost retransmission's timeout, unless a later
+                    // segment's acknowledgement or an earlier timeout's
+                    // sweep told first. It marks every loss out together,
+                    // as the transmit timer's does ([`Scheduler::probe`]):
+                    // the others due now find theirs gone.
+                    let Some(f) = self.flows.get(&conn) else {
+                        continue;
+                    };
+                    if f.lost.get(&seq).is_some_and(|&(_, due)| due == Some(t)) {
+                        let lost: Vec<u64> = f.lost.keys().copied().collect();
+                        self.time_out(t, conn, &lost);
+                    }
+                    continue;
+                }
+                Event::Lost { conn, seq } => {
                     let from = self.ip_host.get(&conn.0.ip()).copied();
                     let Some(f) = self.flows.get_mut(&conn) else {
                         continue;
@@ -2212,45 +2251,13 @@ impl Scheduler {
                         continue;
                     }
                     f.lost.remove(&seq);
-                    let len = f.outstanding(seq);
-                    f.in_flight = f.in_flight.saturating_sub(window_bytes(len));
-                    f.out_bytes = f.out_bytes.saturating_sub(len);
-                    f.sent_at.remove(&seq);
-                    f.retx.insert(seq);
-                    f.resend.insert(seq);
-                    if timeout {
-                        if f.timed_out != t {
-                            // Linux's loss state (`tcp_enter_loss`): the
-                            // threshold falls unless a recovery or loss
-                            // state already cut it for what is out, and the
-                            // timeout backs off, once for the segments it
-                            // finds lost together. CUBIC keeps its state
-                            // (Linux's `bictcp_reset` would clear it), and a
-                            // lost retransmission in the loss state stays in
-                            // it (`FLAG_LOST_RETRANS` would start a
-                            // recovery); no F-RTO.
-                            if f.recovery.is_none() && f.loss_high.is_none() {
-                                f.reduce();
-                                if let Some(n) = from.and_then(|h| self.cuts.get_mut(h)) {
-                                    *n += 1;
-                                }
-                            }
-                            f.recovery = None;
-                            f.loss_high = Some(f.sent_end);
-                            f.backoff = f.backoff.saturating_add(1);
-                            f.timed_out = t;
-                            if let Some(n) = from.and_then(|h| self.rtos.get_mut(h)) {
-                                *n += 1;
-                            }
-                        }
-                        // Its window is what is still in flight and a
-                        // packet (`tcp_enter_loss`, the segments the
-                        // timeout found lost out of the flight).
-                        f.cwnd = f.in_flight as f64 + MSS;
-                    } else if f.recovery.is_none() && f.loss_high.is_none() {
+                    let len = f.mark_lost(seq);
+                    if f.recovery.is_none() {
                         // A loss shown by RACK's timer or a tail-loss probe
                         // starts a recovery, whose first step counts a
-                        // packet delivered (`tcp_rack_reo_timeout`).
+                        // packet delivered (`tcp_rack_reo_timeout`), in the
+                        // loss state too, which it ends.
+                        f.loss_high = None;
                         f.recover_at(t);
                         if let Some(n) = from.and_then(|h| self.cuts.get_mut(h)) {
                             *n += 1;
@@ -2260,7 +2267,7 @@ impl Scheduler {
                         f.lost_in_recovery(len);
                     }
                     if self.tcp_trace.is_some() {
-                        self.traced(t, conn, if timeout { "rto" } else { "lost" }, seq, len);
+                        self.traced(t, conn, "lost", seq, len);
                     }
                     self.pump(t, &[conn]);
                     continue;
@@ -2522,9 +2529,9 @@ impl Scheduler {
         }
         f.recovered();
         // RACK: the acknowledgement of a segment sent later shows the
-        // earlier ones lost, at once in a recovery or once three packets
-        // past the gap are acknowledged (`tcp_rack_reo_wnd`), else a
-        // quarter of the least round trip later.
+        // earlier ones lost, at once in a recovery or the loss state or once
+        // three packets past the gap are acknowledged (`tcp_rack_reo_wnd`),
+        // else a quarter of the least round trip later.
         let mut marked = Vec::new();
         if let Some(sent) = sent {
             let earlier: Vec<u64> = f
@@ -2533,7 +2540,9 @@ impl Scheduler {
                 .filter(|(_, v)| v.0 < sent)
                 .map(|(&s, _)| s)
                 .collect();
-            let now = f.recovery.is_some() || f.sacked.values().sum::<usize>() >= 3;
+            let now = f.recovery.is_some()
+                || f.loss_high.is_some()
+                || f.sacked.values().sum::<usize>() >= 3;
             let reo = f.min_rtt / 4;
             for s in earlier {
                 if now {
@@ -2554,14 +2563,15 @@ impl Scheduler {
             }
         }
         let newly_lost = !marked.is_empty();
+        // A retransmission RACK shows lost (`FLAG_LOST_RETRANS`: the
+        // retransmissions out fell) ends the loss state, and the loss
+        // starts a recovery, which cuts again (`tcp_fastretrans_alert`).
+        if marked.iter().any(|s| f.retx.contains(s)) {
+            f.loss_high = None;
+        }
         let traced_lost = marked.clone();
         for s in marked {
-            let l = f.outstanding(s);
-            f.in_flight = f.in_flight.saturating_sub(window_bytes(l));
-            f.out_bytes = f.out_bytes.saturating_sub(l);
-            f.sent_at.remove(&s);
-            f.retx.insert(s);
-            f.resend.insert(s);
+            f.mark_lost(s);
         }
         // A loss shown, or one a recovery left (a segment it sent lost),
         // starts the next recovery, outside the loss state.
@@ -2680,28 +2690,22 @@ impl Scheduler {
             self.watch(t, conn);
             return;
         }
-        let unknown: Vec<u64> = f
-            .lost
-            .iter()
-            .filter(|(_, v)| v.1.is_none())
-            .map(|(&s, _)| s)
-            .collect();
+        let mut timed_out = Vec::new();
         if f.recovery.is_some() || f.loss_high.is_some() || !f.tlp {
-            // The retransmission timeout: the segments lost and not yet
-            // known go to the loss state.
-            if unknown.is_empty() {
+            // The retransmission timeout: every segment lost goes to the
+            // loss state together, those a timer already waits on too
+            // (`tcp_timeout_mark_lost`, tcp_input.c:2540-2547).
+            timed_out = f.lost.keys().copied().collect();
+            if timed_out.is_empty() {
                 f.backoff = f.backoff.saturating_add(1);
             }
-            for s in unknown {
-                if let Some(v) = f.lost.get_mut(&s) {
-                    v.1 = Some(t);
-                    let key = self.next;
-                    self.next += 1;
-                    self.events
-                        .insert((t, key), Event::Timeout { conn, seq: s });
-                }
-            }
         } else {
+            let unknown: Vec<u64> = f
+                .lost
+                .iter()
+                .filter(|(_, v)| v.1.is_none())
+                .map(|(&s, _)| s)
+                .collect();
             let back = if f.srtt > Duration::ZERO {
                 f.srtt
             } else {
@@ -2728,6 +2732,60 @@ impl Scheduler {
         let key = self.next;
         self.next += 1;
         self.events.insert((t + reach, key), Event::Probed { conn });
+        self.watch(t, conn);
+        if !timed_out.is_empty() {
+            self.time_out(t, conn, &timed_out);
+        }
+    }
+
+    /// The retransmission timeout of `conn` fires at `t` on `segs`, the
+    /// losses it marks together: they leave the flight, the loss state
+    /// begins (`tcp_enter_loss`), its window what is still in flight and a
+    /// packet (tcp_input.c:2573), and one send resends what that lets go,
+    /// as `tcp_retransmit_timer` resends the head alone
+    /// (tcp_timer.c:627-630); the timer is re-armed a full backed-off
+    /// timeout on.
+    fn time_out(&mut self, t: Time, conn: (SocketAddr, SocketAddr), segs: &[u64]) {
+        let from = self.ip_host.get(&conn.0.ip()).copied();
+        let Some(f) = self.flows.get_mut(&conn) else {
+            return;
+        };
+        let mut lens = Vec::with_capacity(segs.len());
+        for &seq in segs {
+            f.lost.remove(&seq);
+            lens.push((seq, f.mark_lost(seq)));
+        }
+        if f.timed_out != t {
+            // Linux's loss state: the threshold falls unless a recovery or
+            // loss state already cut it for what is out, and the timeout
+            // backs off. CUBIC keeps its state (Linux's `bictcp_reset`
+            // would clear it); no F-RTO.
+            if f.recovery.is_none() && f.loss_high.is_none() {
+                f.reduce();
+                if let Some(n) = from.and_then(|h| self.cuts.get_mut(h)) {
+                    *n += 1;
+                }
+            }
+            f.recovery = None;
+            f.loss_high = Some(f.sent_end);
+            f.backoff = f.backoff.saturating_add(1);
+            f.timed_out = t;
+            if let Some(n) = from.and_then(|h| self.rtos.get_mut(h)) {
+                *n += 1;
+            }
+        }
+        f.cwnd = f.in_flight as f64 + MSS;
+        // The timer goes a full backed-off timeout on, whatever the send
+        // resends (tcp_timer.c:683-684), so a transmit timer also due at
+        // `t` doesn't back off again.
+        f.tlp = false;
+        f.rearm_rto(t);
+        if self.tcp_trace.is_some() {
+            for (seq, len) in lens {
+                self.traced(t, conn, "rto", seq, len);
+            }
+        }
+        self.pump(t, &[conn]);
         self.watch(t, conn);
     }
 
@@ -4817,6 +4875,292 @@ mod tests {
             "no recovery at the later acknowledgements"
         );
         assert!(!f.lost.contains_key(&0) && f.resend.contains(&0));
+    }
+
+    #[test]
+    fn a_lost_retransmission_ends_the_loss_state_in_a_recovery() {
+        // In the loss state segment 0's retransmission is dropped again,
+        // and segment 3, sent after it, is acknowledged: RACK marks it lost
+        // at once (`tcp_rack_reo_wnd` is nothing in the loss state), the
+        // retransmissions out fall (`FLAG_LOST_RETRANS`), and the loss
+        // state ends in a recovery that cuts the threshold to beta of the
+        // window the loss state grew back. A segment first sent in the loss
+        // state and lost is marked at once too, and leaves the loss state
+        // be.
+        let ms = |n: i64| Duration::from_millis(n);
+        let seg = 2 * MSS as usize;
+        let t0 = Time::EPOCH + ms(1000);
+        let setup = || {
+            let mut sim = build();
+            let sites = [
+                ("a", Site::new(City::Frankfurt, Access::Fiber)),
+                ("b", Site::new(City::Frankfurt, Access::Fiber)),
+            ];
+            sim.host("a", || async { Ok(()) });
+            sim.client("b", async { Ok(()) });
+            let mut wan = Scheduler::new(&sim, &spec(&sites), QUIET, 1, None).unwrap();
+            let conn: (SocketAddr, SocketAddr) = (
+                "192.0.2.1:9000".parse().unwrap(),
+                "192.0.2.2:40000".parse().unwrap(),
+            );
+            let f = wan.flows.entry(conn).or_default();
+            f.srtt = ms(30);
+            f.rttvar = ms(5);
+            f.min_rtt = ms(30);
+            f.ssthresh = 20.0 * MSS;
+            f.cwnd = 10.0 * MSS;
+            f.backoff = 1;
+            // Segments 0 to 2 went before the timeout, which found 0 lost;
+            // 0 went again, and 3 and 4 after it.
+            for (seq, at) in [
+                (1, t0),
+                (2, t0),
+                (0, t0 + ms(300)),
+                (3, t0 + ms(301)),
+                (4, t0 + ms(302)),
+            ] {
+                f.sent(at, seg, ms(30));
+                f.sent_at.insert(seq, at);
+            }
+            f.sent_end = 5;
+            f.retx.insert(0);
+            f.loss_high = Some(3);
+            (wan, conn)
+        };
+        let (mut wan, conn) = setup();
+        wan.dropped(t0 + ms(300), conn, 0);
+        let f = wan.flows.get(&conn).unwrap();
+        assert!(
+            f.lost.get(&0).is_some_and(|v| v.1.is_some()),
+            "a lost retransmission waits for its timeout"
+        );
+        wan.acked(t0 + ms(332), conn, 3, seg);
+        let f = wan.flows.get(&conn).unwrap();
+        assert!(f.loss_high.is_none(), "still in the loss state");
+        let r = f.recovery.expect("no recovery");
+        assert_eq!(r.high, 5);
+        assert!((r.prior - 10.0 * MSS).abs() < 1e-6, "{}", r.prior / MSS);
+        assert!(
+            (f.ssthresh - 7.0 * MSS).abs() < 1e-6,
+            "{}",
+            f.ssthresh / MSS
+        );
+        assert!(!f.lost.contains_key(&0) && f.resend.contains(&0));
+        // Segment 3, first sent in the loss state, lost: 4's acknowledgement
+        // marks it at once, and the loss state stays.
+        let (mut wan, conn) = setup();
+        wan.dropped(t0 + ms(301), conn, 3);
+        wan.acked(t0 + ms(333), conn, 4, seg);
+        let f = wan.flows.get(&conn).unwrap();
+        assert!(f.resend.contains(&3), "not marked at once");
+        assert_eq!(f.loss_high, Some(3));
+        assert!(f.recovery.is_none());
+        assert!((f.ssthresh - 20.0 * MSS).abs() < 1e-6);
+    }
+
+    /// A scheduler with a connection between two Frankfurt hosts, its
+    /// flow's round trip 30 ms.
+    fn window_conn() -> (Scheduler, (SocketAddr, SocketAddr)) {
+        let mut sim = build();
+        let sites = [
+            ("a", Site::new(City::Frankfurt, Access::Fiber)),
+            ("b", Site::new(City::Frankfurt, Access::Fiber)),
+        ];
+        sim.host("a", || async { Ok(()) });
+        sim.client("b", async { Ok(()) });
+        let mut wan = Scheduler::new(&sim, &spec(&sites), QUIET, 1, None).unwrap();
+        let conn: (SocketAddr, SocketAddr) = (
+            "192.0.2.1:9000".parse().unwrap(),
+            "192.0.2.2:40000".parse().unwrap(),
+        );
+        let f = wan.flows.entry(conn).or_default();
+        f.srtt = Duration::from_millis(30);
+        f.rttvar = Duration::from_millis(5);
+        f.min_rtt = Duration::from_millis(30);
+        (wan, conn)
+    }
+
+    /// `f` sends segment `seq`, `len` bytes, at `at`.
+    fn send_seg(f: &mut Flow, seq: u64, len: usize, at: Time) {
+        f.segments.insert(
+            seq,
+            Wire {
+                len,
+                parts: Vec::new(),
+                acked: 0,
+                off: seq * len as u64,
+            },
+        );
+        f.sent(at, len, Duration::from_millis(30));
+        f.sent_at.insert(seq, at);
+        f.sent_end = f.sent_end.max(seq + 1);
+    }
+
+    #[test]
+    fn a_timeout_marks_its_losses_together_and_resends_a_packet() {
+        // Segments 0 to 4 are out, a packet each, and 0 to 2 were dropped,
+        // 2 with RACK's timer pending. The retransmission timeout marks all
+        // three lost at once (`tcp_timeout_mark_lost`, the pending one
+        // too), sets the window to what is still in flight and a packet
+        // (`tcp_enter_loss`) and resends one packet, the head
+        // (`tcp_retransmit_timer`).
+        let ms = |n: i64| Duration::from_millis(n);
+        let mss = MSS as usize;
+        let t0 = Time::EPOCH + ms(1000);
+        let (mut wan, conn) = window_conn();
+        let f = wan.flows.entry(conn).or_default();
+        f.cwnd = 10.0 * MSS;
+        for seq in 0..5 {
+            send_seg(f, seq, mss, t0);
+        }
+        for seq in 0..3 {
+            wan.dropped(t0, conn, seq);
+        }
+        let t1 = t0 + ms(300);
+        let f = wan.flows.get_mut(&conn).unwrap();
+        f.lost.get_mut(&2).unwrap().1 = Some(t1 + ms(10));
+        f.tlp = false;
+        f.timer_at = t1;
+        wan.probe(t1, conn);
+        let f = wan.flows.get(&conn).unwrap();
+        assert!(f.lost.is_empty(), "{:?}", f.lost);
+        assert_eq!(f.loss_high, Some(5));
+        assert_eq!(f.backoff, 1);
+        assert!((f.cwnd - 3.0 * MSS).abs() < 1e-6, "{}", f.cwnd / MSS);
+        assert_eq!(f.in_flight, 3 * mss);
+        assert_eq!(f.resend.iter().copied().collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(f.sent_at.get(&0), Some(&t1), "the head not resent");
+    }
+
+    #[test]
+    fn lost_retransmissions_timing_out_together_resend_one_packet() {
+        // Segments 0 to 4 are out, a packet each; 1 to 3 are lost and
+        // resent together at t1, and the resends dropped; segment 0's
+        // acknowledgement then re-arms the transmit timer past their own
+        // timeouts. Those timeouts, due together, are Linux's one
+        // retransmission timeout: it marks all three lost, resends one
+        // packet and backs off once.
+        let ms = |n: i64| Duration::from_millis(n);
+        let mss = MSS as usize;
+        let t0 = Time::EPOCH + ms(1000);
+        let (mut wan, conn) = window_conn();
+        let f = wan.flows.get_mut(&conn).unwrap();
+        f.cwnd = 10.0 * MSS;
+        for seq in 0..5 {
+            send_seg(f, seq, mss, t0);
+        }
+        f.enter_recovery();
+        for seq in 1..4 {
+            f.mark_lost(seq);
+        }
+        let t1 = t0 + ms(40);
+        wan.pump(t1, &[conn]);
+        for seq in 1..4 {
+            assert_eq!(wan.flows[&conn].sent_at.get(&seq), Some(&t1));
+            wan.dropped(t1, conn, seq);
+        }
+        let due = wan.flows[&conn].lost[&1].1.unwrap();
+        wan.acked(t1 + ms(10), conn, 0, mss);
+        wan.pump(t1 + ms(10), &[conn]);
+        assert!(wan.flows[&conn].timer_at > due);
+        wan.run_events(due);
+        let f = &wan.flows[&conn];
+        assert!(f.lost.is_empty(), "{:?}", f.lost);
+        assert_eq!(f.sent_at.values().filter(|&&s| s == due).count(), 1);
+        assert_eq!(f.backoff, 1);
+    }
+
+    #[test]
+    fn a_timeout_due_with_the_transmit_timer_backs_off_once() {
+        // Segments 0 to 4 are out; 2 is lost and resent at t1, the resend
+        // dropped, its timeout due when the transmit timer is. The timeout
+        // resends 2, not the head, and re-arms the timer a full backed-off
+        // timeout on (`tcp_retransmit_timer`), so the transmit timer
+        // doesn't fire at that instant and back off again.
+        let ms = |n: i64| Duration::from_millis(n);
+        let mss = MSS as usize;
+        let t0 = Time::EPOCH + ms(1000);
+        let (mut wan, conn) = window_conn();
+        let f = wan.flows.get_mut(&conn).unwrap();
+        f.cwnd = 10.0 * MSS;
+        for seq in 0..5 {
+            send_seg(f, seq, mss, t0);
+        }
+        f.enter_recovery();
+        f.mark_lost(2);
+        let t1 = t0 + ms(40);
+        wan.pump(t1, &[conn]);
+        wan.dropped(t1, conn, 2);
+        let due = wan.flows[&conn].lost[&2].1.unwrap();
+        let f = wan.flows.get_mut(&conn).unwrap();
+        f.tlp = false;
+        f.timer_at = due;
+        wan.watch(t1, conn);
+        wan.run_events(due);
+        let f = &wan.flows[&conn];
+        assert_eq!(f.sent_at.get(&2), Some(&due));
+        assert_eq!(f.backoff, 1);
+        assert_eq!(f.timer_at, due + f.rto_backed());
+    }
+
+    #[test]
+    fn a_rack_timer_in_the_loss_state_starts_a_recovery() {
+        // In the loss state RACK's timer shows segment 3 lost
+        // (`tcp_rack_reo_timeout`): a recovery begins from any state but
+        // one, the loss state's end, its threshold beta of the window.
+        let ms = |n: i64| Duration::from_millis(n);
+        let seg = 2 * MSS as usize;
+        let t0 = Time::EPOCH + ms(1000);
+        let (mut wan, conn) = window_conn();
+        let f = wan.flows.entry(conn).or_default();
+        f.cwnd = 10.0 * MSS;
+        for seq in 0..5 {
+            send_seg(f, seq, seg, t0);
+        }
+        f.loss_high = Some(5);
+        let t1 = t0 + ms(40);
+        f.lost.insert(3, (t0, Some(t1)));
+        wan.events.insert((t1, 0), Event::Lost { conn, seq: 3 });
+        wan.run_events(t1);
+        let f = wan.flows.get(&conn).unwrap();
+        assert!(f.loss_high.is_none(), "still in the loss state");
+        let r = f.recovery.expect("no recovery");
+        assert_eq!(r.high, 5);
+        assert!(
+            (f.ssthresh - 7.0 * MSS).abs() < 1e-6,
+            "{}",
+            f.ssthresh / MSS
+        );
+        assert!(!f.lost.contains_key(&3) && f.retx.contains(&3));
+    }
+
+    #[test]
+    fn the_acknowledgement_ending_the_loss_state_starts_a_recovery_for_a_loss() {
+        // The loss state's high mark is 2, and segment 1's retransmission,
+        // sent after new segment 2, is acknowledged while 2 was dropped and
+        // 3 and 4 past it SACKed: the cumulative ack passes 2 and the loss
+        // state ends (`tcp_process_loss`), then RACK, as in the open state,
+        // marks 2 lost at once, four packets SACKed past it
+        // (`tcp_rack_reo_wnd`), and a recovery begins
+        // (`tcp_fastretrans_alert`'s fall through).
+        let ms = |n: i64| Duration::from_millis(n);
+        let seg = 2 * MSS as usize;
+        let t0 = Time::EPOCH + ms(1000);
+        let (mut wan, conn) = window_conn();
+        let f = wan.flows.entry(conn).or_default();
+        f.cwnd = 4.0 * MSS;
+        send_seg(f, 2, seg, t0 + ms(1));
+        send_seg(f, 1, seg, t0 + ms(20));
+        f.retx.insert(1);
+        f.loss_high = Some(2);
+        f.sacked.extend([(3, 2), (4, 2)]);
+        f.sent_end = 5;
+        wan.dropped(t0 + ms(1), conn, 2);
+        wan.acked(t0 + ms(50), conn, 1, seg);
+        let f = wan.flows.get(&conn).unwrap();
+        assert!(f.loss_high.is_none(), "still in the loss state");
+        assert!(f.recovery.is_some_and(|r| r.high == 5), "no recovery");
+        assert!(!f.lost.contains_key(&2) && f.resend.contains(&2));
     }
 
     #[test]
