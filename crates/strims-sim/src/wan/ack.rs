@@ -69,7 +69,7 @@
 //! prompt reads never close, and compressed SACKs, as the sender learns of
 //! its losses from the model.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use strims_base::time::{Duration, Time};
 use strims_wan::wire::MSS;
@@ -110,9 +110,9 @@ pub(super) enum AckWhy {
 }
 
 /// A segment's bytes waiting for their acknowledgement: the key of the
-/// event that brings it to the sender, the segment's sequence number and
-/// how many bytes of it.
-pub(super) type Piece = (u64, u64, usize);
+/// event that brings it to the sender, the segment's sequence number, the
+/// offset of the first in it and how many bytes from there.
+pub(super) type Piece = (u64, u64, usize, usize);
 
 /// An acknowledgement the receiver sends: why, what it acknowledges, and
 /// how long the first of it waited.
@@ -136,7 +136,9 @@ pub(super) struct RcvClock {
 /// when data last arrived and ato, its quickacks left, pingpong mode, the
 /// pushed marks (one or two), its `rcv_mss` and the last short packet's
 /// length, and the next segment in order (turmoil numbers a connection's
-/// segments from 1) and those past a hole; and what its acknowledgements
+/// segments from 1), its bytes in order so far, the pieces held past a
+/// hole, in it or in a later segment not yet whole, and the segments whole
+/// past a hole; and what its acknowledgements
 /// lost on the path acknowledged ([`Owed::lost`]). Bound: the
 /// connection's segments in flight.
 #[derive(Clone, Debug)]
@@ -154,6 +156,8 @@ pub(super) struct Owed {
     rcv_mss: usize,
     last_seg: usize,
     next: u64,
+    next_from: usize,
+    held: BTreeMap<(u64, usize), usize>,
     ahead: BTreeSet<u64>,
 }
 
@@ -173,6 +177,8 @@ impl Default for Owed {
             rcv_mss: RCV_MSS_INIT,
             last_seg: 0,
             next: 1,
+            next_from: 0,
+            held: BTreeMap::new(),
             ahead: BTreeSet::new(),
         }
     }
@@ -184,65 +190,98 @@ impl Owed {
         self.due
     }
 
-    /// Segment `seq` of `len` bytes in `packets` packets, record `key`, is
-    /// through the receiver's downlink at `t`: the acknowledgements it
-    /// sends at once, in order. A piece cut from the segment takes the
-    /// next of `fresh`'s keys.
+    /// Whether bytes of the segment in order came past a hole in it.
+    fn past(&self) -> bool {
+        self.held
+            .range((self.next, 0)..(self.next + 1, 0))
+            .next()
+            .is_some()
+    }
+
+    /// The next segment in order and its bytes in order so far.
+    #[cfg(test)]
+    pub(super) fn in_order(&self) -> (u64, usize) {
+        (self.next, self.next_from)
+    }
+
+    /// The bytes `from..from + len` of segment `seq`, in `packets` packets,
+    /// record `key`, are through the receiver's downlink at `t`, the last
+    /// of the segment to come: the acknowledgements it sends at once, in
+    /// order. A piece cut from them takes the next of `fresh`'s keys.
     pub(super) fn arrive(
         &mut self,
         t: Time,
         key: u64,
-        seg: (u64, usize, u32),
+        seg: (u64, usize, usize, u32),
         clock: RcvClock,
         fresh: &mut u64,
     ) -> Vec<Ack> {
         self.take(t, key, seg, true, clock, fresh)
     }
 
-    /// The leading `packets` full packets (`len` bytes) of segment `seq`
-    /// are through at `t`, the rest of it lost on the way: [`Owed::arrive`]
+    /// The `packets` packets of `len` bytes from byte `from` of segment
+    /// `seq` are through at `t`, bytes of it still to come: [`Owed::arrive`]
     /// for them, which leaves the segment open until the rest arrives, as
     /// a hole the receiver acknowledges what comes past at once.
     pub(super) fn arrive_head(
         &mut self,
         t: Time,
         key: u64,
-        seg: (u64, usize, u32),
+        seg: (u64, usize, usize, u32),
         clock: RcvClock,
         fresh: &mut u64,
     ) -> Vec<Ack> {
         self.take(t, key, seg, false, clock, fresh)
     }
 
-    /// The packets of segment `seq` that arrive, all that is left of it
-    /// when `whole` (its last carries PSH), or its head.
+    /// The packets of segment `seq` from byte `from` that arrive, the last
+    /// of it to come when `whole` (its last carries PSH), which closes it.
+    /// Bytes past a hole, between segments or within one, are held and
+    /// acknowledged at once, and the first in order after them is too, as
+    /// Linux's out-of-order queue makes them (`tcp_data_queue`,
+    /// `__tcp_ack_snd_check`).
     fn take(
         &mut self,
         t: Time,
         key: u64,
-        (seq, len, packets): (u64, usize, u32),
+        (seq, from, len, packets): (u64, usize, usize, u32),
         whole: bool,
         clock: RcvClock,
         fresh: &mut u64,
     ) -> Vec<Ack> {
-        if seq != self.next {
+        let closes = seq == self.next && whole;
+        if !closes && (seq != self.next || from > self.next_from) {
             // Past a hole (or, which the model never sends, again).
             if seq > self.next && whole {
                 self.ahead.insert(seq);
+            } else if seq >= self.next {
+                self.held.insert((seq, from), from + len);
             }
-            self.hold(t, (key, seq, len));
+            self.hold(t, (key, seq, from, len));
             return vec![self.ack(t, AckWhy::Now)];
         }
-        let mut gap = !self.ahead.is_empty();
-        if whole {
+        let mut gap = !self.ahead.is_empty() || self.past();
+        if closes {
             self.next = seq + 1;
+            self.next_from = 0;
             while self.ahead.remove(&self.next) {
                 self.next += 1;
             }
+            self.held = self.held.split_off(&(self.next, 0));
+        } else {
+            self.next_from = self.next_from.max(from + len);
+        }
+        // The bytes held past the hole this filled are in order now.
+        while let Some((&(s, f), &end)) = self.held.first_key_value()
+            && s == self.next
+            && f <= self.next_from
+        {
+            self.next_from = self.next_from.max(end);
+            self.held.pop_first();
         }
         let n = packets.max(1) as usize;
         let mut acks = Vec::new();
-        let mut piece = (key, seq, 0);
+        let mut piece = (key, seq, from, 0);
         for k in 0..n {
             let p = if k + 1 < n {
                 MSS
@@ -251,10 +290,10 @@ impl Owed {
             };
             self.measure(p, whole && k + 1 == n);
             self.inter_arrival(t, clock.rto);
-            if self.waiting.is_empty() && piece.2 == 0 {
+            if self.waiting.is_empty() && piece.3 == 0 {
                 self.since = t;
             }
-            piece.2 += p;
+            piece.3 += p;
             self.unacked += p;
             let why = if self.unacked > self.rcv_mss || std::mem::take(&mut gap) {
                 Some(AckWhy::Now)
@@ -266,16 +305,16 @@ impl Owed {
             if let Some(why) = why {
                 self.waiting.push(piece);
                 acks.push(self.ack(t, why));
-                piece = (*fresh, seq, 0);
+                piece = (*fresh, seq, piece.2 + piece.3, 0);
                 if k + 1 < n {
                     *fresh += 1;
                 }
             }
         }
-        if piece.2 > 0 {
+        if piece.3 > 0 {
             self.waiting.push(piece);
         }
-        if !self.ahead.is_empty() && !self.waiting.is_empty() {
+        if (!self.ahead.is_empty() || self.past()) && !self.waiting.is_empty() {
             acks.push(self.ack(t, AckWhy::Now));
         }
         acks
@@ -405,7 +444,7 @@ impl Owed {
     /// `__tcp_cleanup_rbuf` as the node reads a packet.
     fn read(&self) -> Option<AckWhy> {
         let pushed = self.pushed == 2 || (self.pushed == 1 && !self.pingpong);
-        (self.ahead.is_empty() && pushed).then_some(AckWhy::Read)
+        (self.ahead.is_empty() && !self.past() && pushed).then_some(AckWhy::Read)
     }
 
     /// Owes `piece`, which arrived at `t`.
@@ -497,7 +536,7 @@ mod tests {
         }
 
         fn log(&mut self, a: Ack) {
-            let bytes = a.pieces.iter().map(|p| p.2).sum();
+            let bytes = a.pieces.iter().map(|p| p.3).sum();
             self.acks.push(((self.t - START).as_millis(), a.why, bytes));
         }
 
@@ -505,7 +544,7 @@ mod tests {
         /// number.
         fn seg(&mut self, ms: i64, len: usize) {
             self.until(ms);
-            let seg = (self.seq, len, tcp_wire(len).1);
+            let seg = (self.seq, 0, len, tcp_wire(len).1);
             let acks = self
                 .o
                 .arrive(self.t, self.seq, seg, self.clock, &mut self.fresh);
@@ -725,6 +764,59 @@ mod tests {
     }
 
     #[test]
+    fn a_piece_past_a_hole_in_its_segment_leaves_it_open() {
+        // A three-packet segment's last two packets arrive, its first lost:
+        // the receiver acknowledges them at once, from their own offset,
+        // and keeps the segment open; the first, resent, closes it, at
+        // once too, as the hole fills.
+        let mut rx = Rx::new();
+        rx.warm();
+        let seq = rx.seq;
+        rx.until(100);
+        let acks =
+            rx.o.arrive_head(rx.t, seq, (seq, MSS, 2 * MSS, 2), rx.clock, &mut rx.fresh);
+        assert_eq!(acks.len(), 1);
+        assert_eq!(acks[0].why, Now);
+        assert_eq!(acks[0].pieces.last(), Some(&(seq, seq, MSS, 2 * MSS)));
+        assert_eq!((rx.o.next, rx.o.past()), (seq, true));
+        rx.until(130);
+        let acks =
+            rx.o.arrive(rx.t, seq + 1, (seq, 0, MSS, 1), rx.clock, &mut rx.fresh);
+        assert_eq!(acks.iter().map(|a| a.why).collect::<Vec<_>>(), [Now]);
+        assert_eq!(acks[0].pieces, [(seq + 1, seq, 0, MSS)]);
+        assert_eq!((rx.o.next, rx.o.past()), (seq + 1, false));
+    }
+
+    #[test]
+    fn bytes_held_past_two_holes_in_a_segment_come_in_order_as_they_fill() {
+        // A six-packet segment arrives a packet a piece: the first in
+        // order, the third and fifth past holes, held. The second fills
+        // the first hole, which takes the bytes in order past the third,
+        // the segment still open past the second hole; the fourth fills
+        // that, past the fifth, and leaves no hole; the sixth closes it.
+        let mut rx = Rx::new();
+        rx.warm();
+        let seq = rx.seq;
+        rx.until(100);
+        let mut take = |k: usize, whole: bool| {
+            let piece = (seq, k * MSS, MSS, 1);
+            let key = seq + 100 + k as u64;
+            if whole {
+                rx.o.arrive(rx.t, key, piece, rx.clock, &mut rx.fresh);
+            } else {
+                rx.o.arrive_head(rx.t, key, piece, rx.clock, &mut rx.fresh);
+            }
+            (rx.o.in_order(), rx.o.past())
+        };
+        assert_eq!(take(0, false), ((seq, MSS), false));
+        assert_eq!(take(2, false), ((seq, MSS), true));
+        assert_eq!(take(4, false), ((seq, MSS), true));
+        assert_eq!(take(1, false), ((seq, 3 * MSS), true));
+        assert_eq!(take(3, false), ((seq, 5 * MSS), false));
+        assert_eq!(take(5, true), ((seq + 1, 0), false));
+    }
+
+    #[test]
     fn an_acknowledgement_within_a_segment_cuts_it() {
         // A held tail and a two-packet segment: the acknowledgement after
         // the segment's first packet takes the tail and that packet, the
@@ -736,7 +828,7 @@ mod tests {
         let (seq, fresh) = (rx.seq, rx.fresh);
         rx.seg(50, 2 * MSS);
         assert_eq!(rx.acks, [(50, Now, 1200 + MSS)]);
-        assert_eq!(rx.o.waiting, [(fresh, seq, MSS)]);
+        assert_eq!(rx.o.waiting, [(fresh, seq, MSS, MSS)]);
         assert_eq!(rx.fresh, fresh + 1);
     }
 
@@ -750,19 +842,19 @@ mod tests {
         rx.warm();
         rx.seg(30, 2 * MSS);
         rx.seg(31, 2 * MSS);
-        let lost = vec![(rx.seq - 2, rx.seq - 2, 2 * MSS)];
+        let lost = vec![(rx.seq - 2, rx.seq - 2, 0, 2 * MSS)];
         rx.o.lost(lost.clone());
         assert_eq!(rx.o.due(), None);
         rx.acks.clear();
         let seq = rx.seq;
         let acks =
-            rx.o.arrive(rx.t, seq, (seq, 2 * MSS, 2), rx.clock, &mut rx.fresh);
+            rx.o.arrive(rx.t, seq, (seq, 0, 2 * MSS, 2), rx.clock, &mut rx.fresh);
         assert_eq!(acks.len(), 1);
-        assert_eq!(acks[0].pieces, [lost[0], (seq, seq, 2 * MSS)]);
+        assert_eq!(acks[0].pieces, [lost[0], (seq, seq, 0, 2 * MSS)]);
         // With nothing owed, data carries a lost one's alone.
-        rx.o.lost(vec![(seq, seq, 2 * MSS)]);
+        rx.o.lost(vec![(seq, seq, 0, 2 * MSS)]);
         let a = rx.o.data_sent(rx.t).unwrap();
-        assert_eq!((a.why, a.pieces), (Data, vec![(seq, seq, 2 * MSS)]));
+        assert_eq!((a.why, a.pieces), (Data, vec![(seq, seq, 0, 2 * MSS)]));
         assert!(rx.o.data_sent(rx.t).is_none());
     }
 }

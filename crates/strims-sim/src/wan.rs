@@ -106,12 +106,21 @@
 //!   for each packet) is lost to its sender the same way from that packet
 //!   on: the packets ahead of it arrive and the rest goes again alone, as
 //!   Linux resends the packets a SACK leaves out; one that loses its first
-//!   goes again whole.
-//! - Its sender learns of the loss from the acknowledgement of a segment
+//!   goes again whole. A lost piece goes again as far as the window has
+//!   room for, at most a TSO segment's packets, the rest still owed, or a
+//!   packet where the window lets one go past it (the timeout's, a
+//!   recovery's first), as `tcp_xmit_retransmit_queue` cuts a lost skb
+//!   (`__tcp_retransmit_skb`'s `tcp_fragment`). The sender keeps each
+//!   piece a drop, a resend or an acknowledgement cuts from a segment
+//!   apart, with its own send, loss and retransmission, as Linux's
+//!   retransmission queue keeps the skbs it splits; the receiver closes a
+//!   segment once all its bytes are through, and acknowledges bytes past
+//!   a hole in it at once.
+//! - Its sender learns of the loss from the acknowledgement of a piece
 //!   sent after it (RACK, `tcp_rack_mark_lost`, retransmissions' included),
 //!   once it has been out a quarter of the least round trip longer than
-//!   that segment's round trip (`tcp_rack_skb_timeout`, its own send the
-//!   timer's start, so one sent that much before the acknowledged segment
+//!   that piece's round trip (`tcp_rack_skb_timeout`, its own send the
+//!   timer's start, so one sent that much before the acknowledged piece
 //!   is lost at once), or at once in a recovery or once three packets past
 //!   the gap are acknowledged. The longest wait of those not yet lost arms
 //!   RACK's one reordering timer, 2 ms past it and rounded up to the
@@ -152,7 +161,8 @@
 //!   `bictcp_reset` and `bictcp_hystart_reset`: the model keeps the window
 //!   lost last, HyStart's state and the TCP-friendly estimate), F-RTO, and
 //!   the timeout sparing a loss sent within RACK's round trip of it
-//!   (tcp_input.c:2544-2545).
+//!   (tcp_input.c:2544-2545); of the resend, a piece short of a packet
+//!   collapsed with the next into one (`tcp_retrans_try_collapse`).
 //! - Recovery is Linux's (`tcp_fastretrans_alert`, [`Recovery`]): a loss
 //!   a sender learns of outside one starts one, which lasts until
 //!   everything it had sent then is acknowledged and cuts the window once,
@@ -369,18 +379,18 @@ enum Event {
     SynAck,
     /// The SYN-ACK reaches the connector: the connect completes.
     SynAcked,
-    /// The window model: `conn`'s sender learns its segment `seq` was
-    /// lost, from later segments' acknowledgements or a tail-loss probe's,
+    /// The window model: `conn`'s sender learns its piece `pk` was lost,
+    /// from later segments' acknowledgements or a tail-loss probe's,
     /// unless a later acknowledgement marked it first.
     Lost {
         conn: (SocketAddr, SocketAddr),
-        seq: u64,
+        pk: Pk,
     },
     /// The window model: a retransmission timeout tells `conn`'s sender its
-    /// retransmitted segment `seq` was lost again.
+    /// retransmitted piece `pk` was lost again.
     Timeout {
         conn: (SocketAddr, SocketAddr),
-        seq: u64,
+        pk: Pk,
     },
     /// The window model: `conn`'s transmit timer may be due.
     Probe { conn: (SocketAddr, SocketAddr) },
@@ -392,9 +402,9 @@ enum Event {
     Reorder { conn: (SocketAddr, SocketAddr) },
     /// The window model: the bytes `from..from + len` of segment `seq` of
     /// `conn`, in `packets` frames (`wire` on the wire), reach host `to`'s
-    /// downlink, or are `through` it; `whole` when they end the segment, as
-    /// all of it or the tail resent, and not when they are the leading
-    /// frames the sender's uplink queue took, its tail dropped.
+    /// downlink, or are `through` it; `whole` when they went as sent, and
+    /// not when they are the leading frames the sender's uplink queue took
+    /// or the path carried, the rest lost.
     Segment {
         conn: (SocketAddr, SocketAddr),
         to: HostIx,
@@ -410,11 +420,11 @@ enum Event {
     /// acknowledgement it delayed, unless data it sent back carried it.
     DelAck { conn: (SocketAddr, SocketAddr) },
     /// The window model: an acknowledgement reaches `conn`'s sender, of
-    /// the bytes at each segment of `pieces` (its sequence number and how
-    /// many).
+    /// the bytes at each segment of `pieces` (its sequence number, the
+    /// offset of the first in it, and how many).
     Ack {
         conn: (SocketAddr, SocketAddr),
-        pieces: Vec<(u64, usize)>,
+        pieces: Vec<(u64, usize, usize)>,
     },
     /// Competing upload `i`'s segment `seq` of `frames` frames is
     /// acknowledged, a round trip of `rtt` after it went out.
@@ -491,6 +501,13 @@ pub(crate) const MSS: f64 = 1448.0;
 fn window_bytes(len: usize) -> usize {
     len.div_ceil(MSS as usize) * MSS as usize
 }
+
+/// A piece of a window model's data segment, its key in the sender's
+/// state: the segment's sequence number and the offset of its first byte
+/// in it. Sends, acknowledgements and losses cut a segment a whole number
+/// of packets into it, so its pieces count in flight what it would
+/// ([`window_bytes`]).
+type Pk = (u64, usize);
 
 /// One event of the window model's TCP, traced for the bench
 /// ([`Scheduler::trace_tcp`]): at `t`, on the connection from host `from`
@@ -606,10 +623,11 @@ struct Flow {
     /// Bound: the connection's records in flight.
     unsent: VecDeque<(u64, usize)>,
     /// The segments sent and not yet acknowledged whole, by sequence
-    /// number ([`Wire`]), and those lost and owed again, lowest first.
-    /// Bound: the segments in flight.
+    /// number ([`Wire`]), and the pieces lost and owed again, lowest first,
+    /// with the offset past each one's last byte. Bound: the segments in
+    /// flight.
     segments: BTreeMap<u64, Wire>,
-    resend: BTreeSet<u64>,
+    resend: BTreeMap<Pk, usize>,
     /// CUBIC's window before its last cut, in segments; when its epoch
     /// began (`NIL` until the first acknowledgement past slow start or a
     /// cut), the window it grows back to and how long that takes; and
@@ -631,10 +649,12 @@ struct Flow {
     flight_last: usize,
     round: Time,
     held: bool,
-    /// When each data segment in flight went out, by sequence number, and
-    /// the smoothed round trip of their acknowledgements, its variation
-    /// and its least. Bound: the segments in flight.
-    sent_at: BTreeMap<u64, Time>,
+    /// When each piece in flight went out, and the offset past its last
+    /// byte, by piece; and the smoothed round trip of their
+    /// acknowledgements, its variation and its least. A piece the access
+    /// queues or the path dropped stays here until its sender learns of
+    /// the loss. Bound: the pieces in flight.
+    sent_at: BTreeMap<Pk, (Time, usize)>,
     srtt: Duration,
     rttvar: Duration,
     min_rtt: Duration,
@@ -650,17 +670,17 @@ struct Flow {
     hs_found: bool,
     /// When the flow last sent.
     last_send: Time,
-    /// Segments the access queues dropped that the sender doesn't know of
-    /// yet, by sequence number (when they went out, and when it learns of
-    /// the loss if a timer is to tell it: a lost retransmission's timeout,
-    /// a tail-loss probe's round trip; RACK's timer is the flow's), and
-    /// those it retransmitted and hasn't seen acknowledged; and how often the
-    /// retransmission timeout backed off. A segment stays here until its
-    /// loss is learned, so a later segment's acknowledgement can mark it
-    /// lost before its timer ([`Event::Lost`]). Bound: the segments in
-    /// flight.
-    lost: BTreeMap<u64, (Time, Option<Time>)>,
-    retx: BTreeSet<u64>,
+    /// Pieces the access queues or the path dropped that the sender
+    /// doesn't know of yet (when they went out, and when it learns of the
+    /// loss if a timer is to tell it: a lost retransmission's timeout, a
+    /// tail-loss probe's round trip; RACK's timer is the flow's), and those
+    /// it retransmitted or owes again and hasn't seen acknowledged; and how
+    /// often the retransmission timeout backed off. A piece stays here
+    /// until its loss is learned, so a later segment's acknowledgement can
+    /// mark it lost before its timer ([`Event::Lost`]). Bound: the pieces
+    /// in flight.
+    lost: BTreeMap<Pk, (Time, Option<Time>)>,
+    retx: BTreeSet<Pk>,
     backoff: u32,
     /// When the transmit timer fires as last armed ([`Flow::arm`],
     /// [`Flow::rearm_rto`]), and whether it is the tail-loss probe or the
@@ -674,11 +694,11 @@ struct Flow {
     probe_at: Time,
     /// When the retransmission timeout last fired.
     timed_out: Time,
-    /// RACK's state (`tp->rack`): the send time and sequence number of the
-    /// most recently sent segment delivered, and its round trip; and when
+    /// RACK's state (`tp->rack`): the send time and key of the most
+    /// recently sent piece delivered, and its round trip; and when
     /// its one reordering timer fires, `NIL` without
     /// ([`Event::Reorder`]).
-    rack: (Time, u64, Duration),
+    rack: (Time, Pk, Duration),
     reo_at: Time,
     /// Its recovery while one runs.
     recovery: Option<Recovery>,
@@ -686,13 +706,9 @@ struct Flow {
     /// furthest segment sent then: until the cumulative ack passes it
     /// (Linux's loss state) a loss is resent and starts no recovery.
     loss_high: Option<u64>,
-    /// Segments acknowledged past the cumulative ack point (SACKed), by
-    /// sequence number. Bound: the segments in flight.
-    sacked: BTreeMap<u64, usize>,
-    /// Segments whose leading frames the uplink queue took and whose tail
-    /// it dropped, by sequence number ([`Tail`]). Bound: the segments in
-    /// flight.
-    tails: BTreeMap<u64, Tail>,
+    /// The packets of each piece acknowledged past the cumulative ack
+    /// point (SACKed). Bound: the pieces in flight.
+    sacked: BTreeMap<Pk, usize>,
     /// Segments the path lost a packet of, by sequence number, until the
     /// uplink sends them again: their next transmission resends bytes it
     /// carried. Bound: the segments in flight.
@@ -704,25 +720,16 @@ struct Flow {
 
 /// A segment the window model sent: its bytes, the records they are of
 /// (each record's id and its bytes in the segment, in order), the bytes
-/// acknowledged so far, and its first byte's offset in its connection's
-/// stream (the packet log's).
+/// acknowledged so far, its first byte's offset in its connection's
+/// stream (the packet log's), and the bytes through to its receiver, which
+/// closes it once they all are.
 #[derive(Clone, Debug)]
 struct Wire {
     len: usize,
     parts: Vec<(u64, usize)>,
     acked: usize,
     off: u64,
-}
-
-/// What is out of a segment whose leading frames the uplink queue took and
-/// whose tail it dropped: the head's bytes not yet acknowledged, the
-/// tail's, and whether the tail went again. The tail is lost like a
-/// segment and resent alone, as Linux resends the frame a SACK left out.
-#[derive(Clone, Copy, Debug)]
-struct Tail {
-    head: usize,
-    tail: usize,
-    resent: bool,
+    through: usize,
 }
 
 /// A connection's loss recovery, as Linux's `TCP_CA_Recovery` runs it: from
@@ -786,7 +793,7 @@ impl Default for Flow {
             out_bytes: 0,
             unsent: VecDeque::new(),
             segments: BTreeMap::new(),
-            resend: BTreeSet::new(),
+            resend: BTreeMap::new(),
             w_max: 0.0,
             epoch: Time::NIL,
             origin: 0.0,
@@ -815,12 +822,11 @@ impl Default for Flow {
             tlp: false,
             probe_at: Time::NIL,
             timed_out: Time::NIL,
-            rack: (Time::NIL, 0, Duration::ZERO),
+            rack: (Time::NIL, (0, 0), Duration::ZERO),
             reo_at: Time::NIL,
             recovery: None,
             loss_high: None,
             sacked: BTreeMap::new(),
-            tails: BTreeMap::new(),
             path_lost: BTreeSet::new(),
             off_end: 0,
         }
@@ -851,7 +857,7 @@ impl Flow {
             return;
         }
         let rto = self.rto_backed();
-        let head = self.sent_at.first_key_value().map(|(_, &sent)| sent);
+        let head = self.sent_at.first_key_value().map(|(_, &(sent, _))| sent);
         self.timer_at = match head {
             Some(sent) if self.tlp => (sent + rto).max(now + Duration::from_micros(1)),
             _ => now + rto,
@@ -901,7 +907,7 @@ impl Flow {
             let oldest = self
                 .sent_at
                 .first_key_value()
-                .map_or(now, |(_, &sent)| sent);
+                .map_or(now, |(_, &(sent, _))| sent);
             rto - (now - oldest)
         };
         if left > Duration::ZERO {
@@ -1116,12 +1122,32 @@ impl Flow {
         room / MSS as u64
     }
 
-    /// The bytes of segment `seq` still out: its tail's, if the queue took
-    /// its head.
-    fn outstanding(&self, seq: u64) -> usize {
-        match self.tails.get(&seq) {
-            Some(t) => t.tail,
-            None => self.segments.get(&seq).map_or(0, |g| g.len),
+    /// Cuts the piece out or owed that holds byte `pos` of segment `seq`
+    /// past its first in two at `pos`, the second as the first was: sent
+    /// then, lost, retransmitted or owed.
+    fn split(&mut self, seq: u64, pos: usize) {
+        if let Some((&k, &(at, end))) = self.sent_at.range(..(seq, pos)).next_back()
+            && k.0 == seq
+            && end > pos
+        {
+            self.sent_at.insert(k, (at, pos));
+            self.sent_at.insert((seq, pos), (at, end));
+            if self.retx.contains(&k) {
+                self.retx.insert((seq, pos));
+            }
+            if let Some(&v) = self.lost.get(&k) {
+                self.lost.insert((seq, pos), v);
+            }
+        }
+        if let Some((&k, &end)) = self.resend.range(..(seq, pos)).next_back()
+            && k.0 == seq
+            && end > pos
+        {
+            self.resend.insert(k, pos);
+            self.resend.insert((seq, pos), end);
+            if self.retx.contains(&k) {
+                self.retx.insert((seq, pos));
+            }
         }
     }
 
@@ -1133,8 +1159,8 @@ impl Flow {
     /// the loss state or with three packets SACKed (`tcp_rack_reo_wnd`),
     /// else a quarter of the least round trip. Returns the losses it
     /// shows, out of `lost`, and the longest wait of the rest.
-    fn rack_detect(&mut self, t: Time) -> (Vec<u64>, Option<Duration>) {
-        let (mstamp, rack_seq, rtt) = self.rack;
+    fn rack_detect(&mut self, t: Time) -> (Vec<Pk>, Option<Duration>) {
+        let (mstamp, rack_pk, rtt) = self.rack;
         if mstamp.is_nil() {
             return (Vec::new(), None);
         }
@@ -1148,7 +1174,7 @@ impl Flow {
         };
         let (mut marked, mut wait) = (Vec::new(), None);
         for (&s, v) in &self.lost {
-            if v.0 > mstamp || (v.0 == mstamp && s >= rack_seq) {
+            if v.0 > mstamp || (v.0 == mstamp && s >= rack_pk) {
                 continue;
             }
             let remaining = rtt + reo - (t - v.0);
@@ -1164,15 +1190,26 @@ impl Flow {
         (marked, wait)
     }
 
-    /// Segment `seq` is known lost: what of it is out leaves the flight,
-    /// to go again. Returns its bytes.
-    fn mark_lost(&mut self, seq: u64) -> usize {
-        let len = self.outstanding(seq);
+    /// `len` more bytes of segment `seq` are through to the receiver:
+    /// whether it now has them all, which closes the segment there,
+    /// whatever piece brought the last; `None` for a segment not out.
+    fn through(&mut self, seq: u64, len: usize) -> Option<bool> {
+        let g = self.segments.get_mut(&seq)?;
+        g.through += len;
+        Some(g.through >= g.len)
+    }
+
+    /// Piece `pk` is known lost: it leaves the flight, owed again.
+    /// Returns its bytes, none if it wasn't out.
+    fn mark_lost(&mut self, pk: Pk) -> usize {
+        let Some((_, end)) = self.sent_at.remove(&pk) else {
+            return 0;
+        };
+        let len = end - pk.1;
         self.in_flight = self.in_flight.saturating_sub(window_bytes(len));
         self.out_bytes = self.out_bytes.saturating_sub(len);
-        self.sent_at.remove(&seq);
-        self.retx.insert(seq);
-        self.resend.insert(seq);
+        self.retx.insert(pk);
+        self.resend.insert(pk, end);
         len
     }
 
@@ -1205,11 +1242,12 @@ impl Flow {
         (segs * MSS) as usize
     }
 
-    /// The sequence number of the first segment not acknowledged: the
+    /// The first byte not acknowledged, as the piece it starts: the
     /// cumulative ack point.
-    fn snd_una(&self) -> u64 {
+    fn snd_una(&self) -> Pk {
         [
             self.sent_at.keys().next(),
+            self.resend.keys().next(),
             self.lost.keys().next(),
             self.retx.iter().next(),
         ]
@@ -1217,7 +1255,7 @@ impl Flow {
         .flatten()
         .copied()
         .min()
-        .unwrap_or(self.sent_end)
+        .unwrap_or((self.sent_end, 0))
     }
 
     /// The recovery's window on an acknowledgement of `acked` bytes, which
@@ -1276,19 +1314,6 @@ impl Flow {
         }
     }
 
-    /// The piece from byte `from` of segment `seq`, the leading frames the
-    /// uplink queue took, was lost too: the segment is lost whole, or the
-    /// resent tail it was cut from is lost whole from where that starts.
-    fn head_lost(&mut self, seq: u64, from: usize) {
-        if from == 0 {
-            self.tails.remove(&seq);
-        } else if let Some(tl) = self.tails.get_mut(&seq) {
-            tl.tail += tl.head;
-            tl.head = 0;
-            tl.resent = false;
-        }
-    }
-
     /// A segment of `len` bytes shown lost in a recovery apart from an
     /// acknowledgement (a competing upload's, a timer's): Linux marks a loss
     /// on the acknowledgement whose rate reduction then sets the window
@@ -1311,14 +1336,14 @@ impl Flow {
     fn recovered(&mut self) {
         let una = self.snd_una();
         if let Some(r) = self.recovery
-            && una >= r.high
+            && una >= (r.high, 0)
         {
             self.recovery = None;
             if self.ssthresh.is_finite() {
                 self.cwnd = self.ssthresh;
             }
         }
-        if self.loss_high.is_some_and(|h| una >= h) {
+        if self.loss_high.is_some_and(|h| una >= (h, 0)) {
             self.loss_high = None;
         }
         while self.sacked.first_key_value().is_some_and(|(&s, _)| s < una) {
@@ -1488,7 +1513,7 @@ pub(crate) struct Scheduler {
     /// sent data.
     flows: FastMap<(SocketAddr, SocketAddr), Flow>,
     /// Scratch for [`Scheduler::pump`].
-    sending: Vec<((SocketAddr, SocketAddr), u64)>,
+    sending: Vec<((SocketAddr, SocketAddr), u64, usize, usize)>,
     /// Per host, its uplink queue's wait every `queue_every`: (time since
     /// the start, wait); and its bytes then, the wait at the uplink's rate.
     up_queue: Vec<Vec<(Duration, Duration)>>,
@@ -2049,7 +2074,7 @@ impl Scheduler {
         let flow = self.flows.get(&conn);
         let pending = flow.map(|f| {
             let unsent: usize = f.unsent.iter().map(|&(_, n)| n).sum();
-            let resend: usize = f.resend.iter().map(|&q| f.outstanding(q)).sum();
+            let resend: usize = f.resend.iter().map(|(&(_, s), &e)| e - s).sum();
             (unsent + resend) as u64
         });
         let host = self.ip_host.get(&conn.0.ip()).copied();
@@ -2263,10 +2288,16 @@ impl Scheduler {
                 } => {
                     if through {
                         self.segment_through(conn, seq, from, len);
-                        if whole {
-                            self.owe_ack(t, conn, (id, seq, len, packets));
+                        let closes = self
+                            .flows
+                            .get_mut(&conn)
+                            .and_then(|f| f.through(seq, len))
+                            .unwrap_or(whole);
+                        let seg = (id, seq, from, len, packets);
+                        if closes {
+                            self.owe_ack(t, conn, seg);
                         } else {
-                            self.owe_ack_head(t, conn, (id, seq, len, packets));
+                            self.owe_ack_head(t, conn, seg);
                         }
                         continue;
                     }
@@ -2281,14 +2312,7 @@ impl Scheduler {
                         if let Some(h) = sender {
                             self.queue_lost(h, t, u64::from(packets));
                         }
-                        if whole {
-                            self.dropped(t, conn, seq);
-                        } else if let Some(f) = self.flows.get_mut(&conn) {
-                            // A head lost too, its tail already: the segment
-                            // is lost whole, or a resent tail cut again is
-                            // lost whole from where it starts.
-                            f.head_lost(seq, from);
-                        }
+                        self.dropped(t, conn, seq, from, len);
                         continue;
                     }
                     let done = self.net.receive(t, to, wire);
@@ -2310,7 +2334,7 @@ impl Scheduler {
                     );
                     continue;
                 }
-                Event::Timeout { conn, seq } => {
+                Event::Timeout { conn, pk } => {
                     // A lost retransmission's timeout, unless a later
                     // segment's acknowledgement or an earlier timeout's
                     // sweep told first. It marks every loss out together,
@@ -2319,23 +2343,23 @@ impl Scheduler {
                     let Some(f) = self.flows.get(&conn) else {
                         continue;
                     };
-                    if f.lost.get(&seq).is_some_and(|&(_, due)| due == Some(t)) {
-                        let lost: Vec<u64> = f.lost.keys().copied().collect();
+                    if f.lost.get(&pk).is_some_and(|&(_, due)| due == Some(t)) {
+                        let lost: Vec<Pk> = f.lost.keys().copied().collect();
                         self.time_out(t, conn, &lost);
                     }
                     continue;
                 }
-                Event::Lost { conn, seq } => {
+                Event::Lost { conn, pk } => {
                     let from = self.ip_host.get(&conn.0.ip()).copied();
                     let Some(f) = self.flows.get_mut(&conn) else {
                         continue;
                     };
                     // Unless a later segment's acknowledgement told first.
-                    if f.lost.get(&seq).is_none_or(|&(_, due)| due != Some(t)) {
+                    if f.lost.get(&pk).is_none_or(|&(_, due)| due != Some(t)) {
                         continue;
                     }
-                    f.lost.remove(&seq);
-                    let len = f.mark_lost(seq);
+                    f.lost.remove(&pk);
+                    let len = f.mark_lost(pk);
                     if f.recovery.is_none() {
                         // A loss shown by RACK's timer or a tail-loss probe
                         // starts a recovery, whose first step counts a
@@ -2346,12 +2370,12 @@ impl Scheduler {
                         if let Some(n) = from.and_then(|h| self.cuts.get_mut(h)) {
                             *n += 1;
                         }
-                        self.traced(t, conn, "rec", seq, 0);
+                        self.traced(t, conn, "rec", pk.0, 0);
                     } else {
                         f.lost_in_recovery(len);
                     }
                     if self.tcp_trace.is_some() {
-                        self.traced(t, conn, "lost", seq, len);
+                        self.traced(t, conn, "lost", pk.0, len);
                     }
                     self.pump(t, &[conn]);
                     continue;
@@ -2574,10 +2598,10 @@ impl Scheduler {
     /// recovery, then once for all they delivered a recovery's rate
     /// reduction or, outside one, the window's growth, as Linux's `tcp_ack`
     /// runs `tcp_fastretrans_alert` before `tcp_cong_control`.
-    fn acked(&mut self, t: Time, conn: (SocketAddr, SocketAddr), pieces: &[(u64, usize)]) {
+    fn acked(&mut self, t: Time, conn: (SocketAddr, SocketAddr), pieces: &[(u64, usize, usize)]) {
         let mut step = AckStep::default();
-        for &(seq, len) in pieces {
-            self.piece_acked(t, conn, seq, len, &mut step);
+        for &(seq, from, len) in pieces {
+            self.piece_acked(t, conn, seq, from, len, &mut step);
         }
         let base = self.conn_rtt(conn);
         let Some(f) = self.flows.get_mut(&conn) else {
@@ -2595,8 +2619,10 @@ impl Scheduler {
         }
     }
 
-    /// The `len` bytes at `seq` of `conn` were acknowledged at `t`, as
-    /// Linux's `tcp_ack` takes an acknowledgement: what it delivered, the
+    /// The bytes `from..from + len` of segment `seq` of `conn` were
+    /// acknowledged at `t`, as Linux's `tcp_ack` takes an acknowledgement:
+    /// the pieces out they cover leave the flight, the latest sent of them
+    /// timing RACK and the round trip; then what it delivered, the
     /// end of a recovery it completes, the losses RACK marks, a recovery
     /// they start, then outside a recovery the window's growth. What it
     /// delivered adds to `step`, the acknowledgement's, which a recovery's
@@ -2606,6 +2632,7 @@ impl Scheduler {
         t: Time,
         conn: (SocketAddr, SocketAddr),
         seq: u64,
+        from: usize,
         len: usize,
         step: &mut AckStep,
     ) {
@@ -2616,13 +2643,35 @@ impl Scheduler {
         };
         let una = f.snd_una();
         let was_recovering = f.recovery.is_some();
-        let was_retx = f.retx.contains(&seq);
-        let sent = f.sent_at.remove(&seq);
-        if let Some(sent) = sent {
+        f.split(seq, from);
+        f.split(seq, from + len);
+        let covered: Vec<Pk> = f
+            .sent_at
+            .range((seq, from)..(seq, from + len))
+            .map(|(&k, _)| k)
+            .collect();
+        // The latest sent of the pieces covered (its send, key and whether
+        // it was a retransmission), and whether any was an original.
+        let mut latest: Option<(Time, Pk, bool)> = None;
+        let mut original = false;
+        for k in covered {
+            let Some((at, end)) = f.sent_at.remove(&k) else {
+                continue;
+            };
+            f.in_flight = f.in_flight.saturating_sub(window_bytes(end - k.1));
+            f.out_bytes = f.out_bytes.saturating_sub(end - k.1);
+            let retx = f.retx.remove(&k);
+            original |= !retx;
+            if latest.is_none_or(|(a, p, _)| (at, k) > (a, p)) {
+                latest = Some((at, k, retx));
+            }
+        }
+        if let Some((sent, _, _)) = latest {
             f.sampled(seq, t - sent);
         }
-        f.in_flight = f.in_flight.saturating_sub(window_bytes(len));
-        f.out_bytes = f.out_bytes.saturating_sub(len);
+        if original {
+            f.backoff = 0;
+        }
         if let Some(g) = f.segments.get_mut(&seq) {
             g.acked += len;
             if g.acked >= g.len {
@@ -2630,27 +2679,10 @@ impl Scheduler {
                 f.path_lost.remove(&seq);
             }
         }
-        // A head's acknowledgement leaves its tail out; the tail's ends it.
-        let head = match f.tails.get_mut(&seq) {
-            Some(tl) if tl.head > 0 => {
-                tl.head = tl.head.saturating_sub(len);
-                true
-            }
-            Some(tl) => {
-                tl.tail = tl.tail.saturating_sub(len);
-                if tl.tail == 0 {
-                    f.tails.remove(&seq);
-                }
-                false
-            }
-            None => false,
-        };
-        if !head && !f.retx.remove(&seq) {
-            f.backoff = 0;
-        }
         let advanced = f.snd_una() > una;
-        if seq > una {
-            *f.sacked.entry(seq).or_insert(0) += window_bytes(len) / MSS as usize;
+        let pk = (seq, from);
+        if pk > una {
+            *f.sacked.entry(pk).or_insert(0) += window_bytes(len) / MSS as usize;
         }
         f.recovered();
         // RACK (`tcp_rack_advance`): a delivered segment sent later than
@@ -2664,11 +2696,11 @@ impl Scheduler {
         // (`tcp_rack_mark_lost`, tcp_recovery.c:104-109).
         let mut marked = Vec::new();
         let mut reo_armed = false;
-        if let Some(sent) = sent
+        if let Some((sent, rk, was_retx)) = latest
             && !(was_retx && t - sent < f.min_rtt)
-            && (f.rack.0.is_nil() || (sent, seq) > (f.rack.0, f.rack.1))
+            && (f.rack.0.is_nil() || (sent, rk) > (f.rack.0, f.rack.1))
         {
-            f.rack = (sent, seq, t - sent);
+            f.rack = (sent, rk, t - sent);
             let wait;
             (marked, wait) = f.rack_detect(t);
             f.reo_at = match wait {
@@ -2692,7 +2724,7 @@ impl Scheduler {
             f.loss_high = None;
         }
         let traced_lost = marked.clone();
-        for s in marked {
+        for &s in &marked {
             f.mark_lost(s);
         }
         // A loss shown, or one a recovery left (a segment it sent lost),
@@ -2714,7 +2746,7 @@ impl Scheduler {
         // Data acknowledged at the cumulative point re-arms the timer,
         // unless RACK armed its reordering timer (`FLAG_SET_XMIT_TIMER`
         // cleared), which the transmit timer otherwise replaces.
-        if seq <= una || advanced {
+        if pk <= una || advanced {
             step.cumulative += len;
             if !reo_armed {
                 f.reo_at = Time::NIL;
@@ -2729,31 +2761,55 @@ impl Scheduler {
                 self.traced(t, conn, "end", seq, 0);
             }
             for &s in &traced_lost {
-                self.traced(t, conn, "lost", s, 0);
+                self.traced(t, conn, "lost", s.0, 0);
             }
             self.traced(t, conn, "ack", seq, len);
         }
         self.watch(t, conn);
     }
 
-    /// The access queues dropped segment `seq` of `conn` at `t`. Its
-    /// sender learns so from the acknowledgement of a segment sent after it
-    /// ([`Scheduler::acked`]), or failing that from its tail-loss probe's
-    /// ([`Scheduler::probe`]); a lost retransmission fails over to the
-    /// retransmission timeout, doubled for each time it backed off.
-    fn dropped(&mut self, t: Time, conn: (SocketAddr, SocketAddr), seq: u64) {
+    /// The access queues or the path dropped the bytes `from..from + len`
+    /// of segment `seq` of `conn` at `t`: each piece out of them is lost.
+    /// Its sender learns so from the acknowledgement of a segment sent
+    /// after it ([`Scheduler::acked`]), or failing that from its tail-loss
+    /// probe's ([`Scheduler::probe`]); a lost retransmission fails over to
+    /// the retransmission timeout, doubled for each time it backed off.
+    fn dropped(
+        &mut self,
+        t: Time,
+        conn: (SocketAddr, SocketAddr),
+        seq: u64,
+        from: usize,
+        len: usize,
+    ) {
         let f = self.flows.entry(conn).or_default();
-        let sent = f.sent_at.get(&seq).copied().unwrap_or(t);
-        if f.retx.contains(&seq) {
-            let due = (sent + f.rto() * (1i64 << f.backoff.min(6))).max(t);
-            f.lost.insert(seq, (sent, Some(due)));
+        f.split(seq, from);
+        f.split(seq, from + len);
+        let out: Vec<(Pk, Time)> = f
+            .sent_at
+            .range((seq, from)..(seq, from + len))
+            .map(|(&k, &(sent, _))| (k, sent))
+            .collect();
+        let rto = f.rto() * (1i64 << f.backoff.min(6));
+        let (mut timeouts, mut unknown) = (Vec::new(), false);
+        for (pk, sent) in out {
+            if f.retx.contains(&pk) {
+                let due = (sent + rto).max(t);
+                f.lost.insert(pk, (sent, Some(due)));
+                timeouts.push((due, pk));
+            } else {
+                f.lost.insert(pk, (sent, None));
+                unknown = true;
+            }
+        }
+        for (due, pk) in timeouts {
             let key = self.next;
             self.next += 1;
-            self.events.insert((due, key), Event::Timeout { conn, seq });
-            return;
+            self.events.insert((due, key), Event::Timeout { conn, pk });
         }
-        f.lost.insert(seq, (sent, None));
-        self.watch(t, conn);
+        if unknown {
+            self.watch(t, conn);
+        }
     }
 
     /// Queues `conn`'s [`Event::Probe`] for its transmit timer, unless one
@@ -2829,7 +2885,7 @@ impl Scheduler {
                 f.backoff = f.backoff.saturating_add(1);
             }
         } else {
-            let unknown: Vec<u64> = f
+            let unknown: Vec<Pk> = f
                 .lost
                 .iter()
                 .filter(|(_, v)| v.1.is_none())
@@ -2852,7 +2908,7 @@ impl Scheduler {
                     let key = self.next;
                     self.next += 1;
                     self.events
-                        .insert((t + back, key), Event::Lost { conn, seq: s });
+                        .insert((t + back, key), Event::Lost { conn, pk: s });
                 }
             }
         }
@@ -2899,32 +2955,32 @@ impl Scheduler {
         f.rearm_rto(t);
         if self.tcp_trace.is_some() {
             if let (true, Some(&(s, _))) = (start, lens.first()) {
-                self.traced(t, conn, "rec", s, 0);
+                self.traced(t, conn, "rec", s.0, 0);
             }
             for (s, len) in lens {
-                self.traced(t, conn, "lost", s, len);
+                self.traced(t, conn, "lost", s.0, len);
             }
         }
         self.pump(t, &[conn]);
         self.watch(t, conn);
     }
 
-    /// The retransmission timeout of `conn` fires at `t` on `segs`, the
+    /// The retransmission timeout of `conn` fires at `t` on `pieces`, the
     /// losses it marks together: they leave the flight, the loss state
     /// begins (`tcp_enter_loss`), its window what is still in flight and a
     /// packet (tcp_input.c:2573), and one send resends what that lets go,
     /// as `tcp_retransmit_timer` resends the head alone
     /// (tcp_timer.c:627-630); the timer is re-armed a full backed-off
     /// timeout on.
-    fn time_out(&mut self, t: Time, conn: (SocketAddr, SocketAddr), segs: &[u64]) {
+    fn time_out(&mut self, t: Time, conn: (SocketAddr, SocketAddr), pieces: &[Pk]) {
         let from = self.ip_host.get(&conn.0.ip()).copied();
         let Some(f) = self.flows.get_mut(&conn) else {
             return;
         };
-        let mut lens = Vec::with_capacity(segs.len());
-        for &seq in segs {
-            f.lost.remove(&seq);
-            lens.push((seq, f.mark_lost(seq)));
+        let mut lens = Vec::with_capacity(pieces.len());
+        for &pk in pieces {
+            f.lost.remove(&pk);
+            lens.push((pk, f.mark_lost(pk)));
         }
         if f.timed_out != t {
             // Linux's loss state: the threshold falls unless a recovery or
@@ -2952,30 +3008,36 @@ impl Scheduler {
         f.tlp = false;
         f.rearm_rto(t);
         if self.tcp_trace.is_some() {
-            for (seq, len) in lens {
-                self.traced(t, conn, "rto", seq, len);
+            for (pk, len) in lens {
+                self.traced(t, conn, "rto", pk.0, len);
             }
         }
         self.pump(t, &[conn]);
         self.watch(t, conn);
     }
 
-    /// Segment `seg` (its record, sequence number, length and packets) of
-    /// `conn` is through its receiver's downlink at `t`, which owes its
+    /// Piece `seg` (its record, segment's sequence number, offset in it,
+    /// length and packets) of `conn`, the last of its segment to come, is
+    /// through its receiver's downlink at `t`, which owes its
     /// acknowledgement and sends it as Linux does ([`ack`]): the pure ones
     /// it sends now take their turn on its uplink. The acknowledgement
     /// clocks the sender's window.
-    fn owe_ack(&mut self, t: Time, conn: (SocketAddr, SocketAddr), seg: (u64, u64, usize, u32)) {
+    fn owe_ack(
+        &mut self,
+        t: Time,
+        conn: (SocketAddr, SocketAddr),
+        seg: (u64, u64, usize, usize, u32),
+    ) {
         self.owe_ack_in(t, conn, seg, true);
     }
 
-    /// [`Scheduler::owe_ack`] for a segment's head, its tail still to come
-    /// ([`ack::Owed::arrive_head`]).
+    /// [`Scheduler::owe_ack`] for a piece with bytes of its segment still
+    /// to come ([`ack::Owed::arrive_head`]).
     fn owe_ack_head(
         &mut self,
         t: Time,
         conn: (SocketAddr, SocketAddr),
-        seg: (u64, u64, usize, u32),
+        seg: (u64, u64, usize, usize, u32),
     ) {
         self.owe_ack_in(t, conn, seg, false);
     }
@@ -2984,7 +3046,7 @@ impl Scheduler {
         &mut self,
         t: Time,
         conn: (SocketAddr, SocketAddr),
-        seg: (u64, u64, usize, u32),
+        seg: (u64, u64, usize, usize, u32),
         whole: bool,
     ) {
         let clock = self.rcv_clock(conn);
@@ -2992,9 +3054,9 @@ impl Scheduler {
         let o = self.owed.entry(conn).or_default();
         let before = o.due();
         let acks = if whole {
-            o.arrive(t, seg.0, (seg.1, seg.2, seg.3), clock, &mut fresh)
+            o.arrive(t, seg.0, (seg.1, seg.2, seg.3, seg.4), clock, &mut fresh)
         } else {
-            o.arrive_head(t, seg.0, (seg.1, seg.2, seg.3), clock, &mut fresh)
+            o.arrive_head(t, seg.0, (seg.1, seg.2, seg.3, seg.4), clock, &mut fresh)
         };
         let due = o.due();
         self.next = fresh;
@@ -3049,7 +3111,7 @@ impl Scheduler {
             path_lost: lost.then_some(0),
         });
         if lost {
-            if let Some(&(_, seq, len)) = a.pieces.first() {
+            if let Some(&(_, seq, _, len)) = a.pieces.first() {
                 self.traced(depart, conn, "acklost", seq, len);
             }
             if let Some(o) = self.owed.get_mut(&conn) {
@@ -3084,10 +3146,13 @@ impl Scheduler {
     /// The acknowledgement of `pieces` (of segments of `conn`) reaches the
     /// sender at `at`.
     fn acked_at(&mut self, at: Time, conn: (SocketAddr, SocketAddr), pieces: Vec<ack::Piece>) {
-        let Some(&(key, _, _)) = pieces.first() else {
+        let Some(&(key, ..)) = pieces.first() else {
             return;
         };
-        let pieces = pieces.into_iter().map(|(_, seq, len)| (seq, len)).collect();
+        let pieces = pieces
+            .into_iter()
+            .map(|(_, seq, from, len)| (seq, from, len))
+            .collect();
         self.events.insert((at, key), Event::Ack { conn, pieces });
     }
 
@@ -3245,11 +3310,11 @@ impl Scheduler {
         if let Some(c) = self.cross.get_mut(i) {
             let f = &mut c.flow;
             let una = f.snd_una();
-            if f.sent_at.remove(&seq).is_none() {
+            if f.sent_at.remove(&(seq, 0)).is_none() {
                 return;
             }
             f.in_flight = f.in_flight.saturating_sub(len);
-            f.retx.remove(&seq);
+            f.retx.remove(&(seq, 0));
             f.sampled(seq, rtt);
             let advanced = f.snd_una() > una;
             // Its receiver acknowledges each frame at once while a hole is
@@ -3292,11 +3357,11 @@ impl Scheduler {
         let len = frames as usize * MSS as usize;
         if let Some(c) = self.cross.get_mut(i) {
             let f = &mut c.flow;
-            if f.sent_at.remove(&seq).is_none() {
+            if f.sent_at.remove(&(seq, 0)).is_none() {
                 return;
             }
             f.in_flight = f.in_flight.saturating_sub(len);
-            f.retx.insert(seq);
+            f.retx.insert((seq, 0));
             c.resend.insert(seq, frames);
             if f.recovery.is_none() && f.loss_high.is_none() {
                 f.enter_recovery();
@@ -3339,10 +3404,10 @@ impl Scheduler {
                 f.sent_end += u64::from(frames);
             }
             let (host, rtt) = (c.host, c.rtt);
-            let resent = f.retx.contains(&seq);
+            let resent = f.retx.contains(&(seq, 0));
             f.recovery_sent(len);
             f.sent(at, len, f.srtt.max(rtt));
-            f.sent_at.insert(seq, at);
+            f.sent_at.insert((seq, 0), (at, len));
             self.traced_cross(at, i, if resent { "rtx" } else { "tx" }, seq, len);
             let id = self.next;
             self.next += 1;
@@ -3386,7 +3451,7 @@ impl Scheduler {
                 let tail = seq + u64::from(took);
                 if let Some(c) = self.cross.get_mut(i) {
                     // The tail is a segment of its own from now on.
-                    c.flow.sent_at.insert(tail, at);
+                    c.flow.sent_at.insert((tail, 0), (at, 0));
                 }
                 self.traced_cross(at, i, "drop", tail, (frames - took) as usize * MSS as usize);
                 self.events.insert(
@@ -3428,7 +3493,7 @@ impl Scheduler {
                     // what follows is a segment of its own, resent alone.
                     let tail = seq + u64::from(k);
                     if let Some(c) = self.cross.get_mut(i) {
-                        c.flow.sent_at.insert(tail, at);
+                        c.flow.sent_at.insert((tail, 0), (at, 0));
                     }
                     let id = self.next;
                     self.next += 1;
@@ -3474,20 +3539,32 @@ impl Scheduler {
                 let Some(f) = self.flows.get_mut(&conn) else {
                     return false;
                 };
-                if let Some(&seq) = f.resend.first() {
-                    let len = f.outstanding(seq);
+                if let Some((&pk, &end)) = f.resend.first_key_value() {
+                    // The first piece owed goes as far as the window has
+                    // room for, at most a TSO segment, or a packet of it
+                    // where the window lets one go past it, the rest still
+                    // owed, as `tcp_xmit_retransmit_queue` cuts a lost skb
+                    // to its room and `tcp_tso_segs` (`__tcp_retransmit_skb`'s
+                    // `tcp_fragment`).
+                    let room = (f.cwnd - f.in_flight as f64).max(0.0) as usize / MSS as usize
+                        * MSS as usize;
+                    let len = (end - pk.1)
+                        .min(room.max(MSS as usize))
+                        .min(f.size_goal(rtt));
                     if f.holds(len) {
                         f.held = true;
                         return false;
                     }
+                    let head = f.snd_una() == pk;
                     f.resend.pop_first();
-                    if let Some(t) = f.tails.get_mut(&seq) {
-                        t.resent = true;
+                    let cut = pk.1 + len;
+                    if cut < end {
+                        f.resend.insert((pk.0, cut), end);
+                        f.retx.insert((pk.0, cut));
                     }
-                    let head = f.snd_una() >= seq;
                     f.recovery_sent(len);
                     f.sent(at, len, f.srtt.max(rtt));
-                    f.sent_at.insert(seq, at);
+                    f.sent_at.insert(pk, (at, cut));
                     // Resending the head re-arms the retransmission
                     // timeout a full one on (`tcp_xmit_retransmit_queue`).
                     if head || f.timer_at.is_nil() {
@@ -3495,7 +3572,7 @@ impl Scheduler {
                         f.reo_at = Time::NIL;
                         f.timer_at = at + f.rto_backed();
                     }
-                    self.sending.push((conn, seq));
+                    self.sending.push((conn, pk.0, pk.1, len));
                     return true;
                 }
                 let goal = f.size_goal(rtt);
@@ -3527,7 +3604,10 @@ impl Scheduler {
                     // millisecond or half a round trip.
                     let srtt = if f.srtt > Duration::ZERO { f.srtt } else { rtt };
                     let soon = Duration::from_millis(1).min(srtt / 2);
-                    let ack_due = f.sent_at.first_key_value().map(|(_, &sent)| sent + srtt);
+                    let ack_due = f
+                        .sent_at
+                        .first_key_value()
+                        .map(|(_, &(sent, _))| sent + srtt);
                     if f.recovery.is_none()
                         && f.loss_high.is_none()
                         && !f.last_send.is_nil()
@@ -3577,18 +3657,19 @@ impl Scheduler {
                         parts,
                         acked: 0,
                         off: f.off_end,
+                        through: 0,
                     },
                 );
                 f.off_end += len as u64;
                 f.recovery_sent(len);
                 f.sent(at, len, f.srtt.max(rtt));
                 f.arm(at, false, rtt);
-                f.sent_at.insert(seq, at);
-                self.sending.push((conn, seq));
+                f.sent_at.insert((seq, 0), (at, len));
+                self.sending.push((conn, seq, 0, len));
                 true
             });
-            for (conn, seq) in std::mem::take(&mut self.sending) {
-                self.transmit_window(at, conn, seq);
+            for (conn, seq, start, len) in std::mem::take(&mut self.sending) {
+                self.transmit_window(at, conn, seq, start, len);
             }
         }
         for &conn in conns {
@@ -3648,10 +3729,18 @@ impl Scheduler {
         }
     }
 
-    /// The window model's send of `conn`'s segment `seq` at `at`, lost if
-    /// the uplink queue would overflow: its leading frames that fit go, the
-    /// rest is lost, as the testbed's tbf takes and drops frames.
-    fn transmit_window(&mut self, at: Time, conn: (SocketAddr, SocketAddr), seq: u64) {
+    /// The window model's send of the bytes `start..start + len` of
+    /// `conn`'s segment `seq` at `at`, lost if the uplink queue would
+    /// overflow: its leading frames that fit go, the rest is lost, as the
+    /// testbed's tbf takes and drops frames.
+    fn transmit_window(
+        &mut self,
+        at: Time,
+        conn: (SocketAddr, SocketAddr),
+        seq: u64,
+        start: usize,
+        len: usize,
+    ) {
         let Some(cap) = self.window() else {
             return;
         };
@@ -3667,12 +3756,7 @@ impl Scheduler {
         let Some(g) = f.segments.get(&seq) else {
             return;
         };
-        let resent = f.retx.contains(&seq);
-        // A tail the queue dropped goes again alone.
-        let (start, len) = match f.tails.get(&seq) {
-            Some(t) => (g.len - t.tail, t.tail),
-            None => (0, g.len),
-        };
+        let resent = f.retx.contains(&(seq, start));
         let off = g.off + start as u64;
         let (wire, packets) = tcp_wire(len);
         self.traced(at, conn, if resent { "rtx" } else { "tx" }, seq, len);
@@ -3705,18 +3789,9 @@ impl Scheduler {
             self.queue_lost(from, at, u64::from(packets - took));
             if took == 0 {
                 self.offered(&offer);
-                self.dropped(at, conn, seq);
+                self.dropped(at, conn, seq, start, len);
                 return;
             }
-            let f = self.flows.entry(conn).or_default();
-            f.tails.insert(
-                seq,
-                Tail {
-                    head,
-                    tail: len - head,
-                    resent: false,
-                },
-            );
         }
         let t = self
             .net
@@ -3748,23 +3823,8 @@ impl Scheduler {
         match lost {
             Some(0) => {
                 // Its first packet was lost on the path: its sender learns
-                // so as of a full queue's drop, and resends it whole, or a
-                // tail it resent the tail again.
-                if let Some(f) = self.flows.get_mut(&conn) {
-                    if start == 0 {
-                        f.tails.remove(&seq);
-                    } else {
-                        f.tails.insert(
-                            seq,
-                            Tail {
-                                head: 0,
-                                tail: len,
-                                resent: false,
-                            },
-                        );
-                    }
-                }
-                self.dropped(at, conn, seq);
+                // so as of a full queue's drop, and resends all of it.
+                self.dropped(at, conn, seq, start, len);
                 return;
             }
             Some(k) => {
@@ -3774,31 +3834,21 @@ impl Scheduler {
                     .take(k as usize)
                     .sum();
                 took = k;
-                let head = (took as usize * MSS as usize).min(len);
-                let f = self.flows.entry(conn).or_default();
-                f.tails.insert(
-                    seq,
-                    Tail {
-                        head,
-                        tail: len - head,
-                        resent: false,
-                    },
-                );
             }
             None => {}
         }
         let whole = took == packets;
-        if !whole {
-            self.dropped(at, conn, seq);
-        }
-        self.piggyback(conn, at, t.arrival);
-        let key = self.next;
-        self.next += 1;
         let sent = if whole {
             len
         } else {
             (took as usize * MSS as usize).min(len)
         };
+        if !whole {
+            self.dropped(at, conn, seq, start + sent, len - sent);
+        }
+        self.piggyback(conn, at, t.arrival);
+        let key = self.next;
+        self.next += 1;
         self.events.insert(
             (t.arrival, key),
             Event::Segment {
@@ -4968,7 +5018,7 @@ mod tests {
             ..Flow::default()
         };
         for seq in 0..segs {
-            f.sent_at.insert(seq, Time::EPOCH);
+            f.sent_at.insert((seq, 0), (Time::EPOCH, seg));
         }
         f.enter_recovery();
         f
@@ -5039,23 +5089,23 @@ mod tests {
         f.min_rtt = ms(30);
         for (seq, at) in [(0, t0), (1, t0 + ms(1)), (2, t0 + ms(1))] {
             f.sent(at, seg, ms(30));
-            f.sent_at.insert(seq, at);
+            f.sent_at.insert((seq, 0), (at, seg));
         }
         f.arm(t0 + ms(1), false, ms(30));
         assert!(f.tlp);
         let probe = f.timer_at;
-        wan.dropped(t0, conn, 0);
+        drop_seg(&mut wan, t0, conn, 0);
         wan.probe(probe, conn);
         let f = wan.flows.get(&conn).unwrap();
         assert!(f.recovery.is_none());
-        wan.acked(probe + ms(5), conn, &[(1, seg)]);
-        wan.acked(probe + ms(5), conn, &[(2, seg)]);
+        wan.acked(probe + ms(5), conn, &[(1, 0, seg)]);
+        wan.acked(probe + ms(5), conn, &[(2, 0, seg)]);
         let f = wan.flows.get(&conn).unwrap();
         assert!(
             f.recovery.is_some(),
             "no recovery at the later acknowledgements"
         );
-        assert!(!f.lost.contains_key(&0) && f.resend.contains(&0));
+        assert!(!f.lost.contains_key(&(0, 0)) && f.resend.contains_key(&(0, 0)));
     }
 
     #[test]
@@ -5075,18 +5125,18 @@ mod tests {
             let f = wan.flows.entry(conn).or_default();
             send_seg(f, 0, MSS as usize, t0);
             send_seg(f, 1, packets * MSS as usize, t0 + gap);
-            wan.dropped(t0, conn, 0);
+            drop_seg(&mut wan, t0, conn, 0);
             let t = t0 + gap + ms(30);
-            wan.acked(t, conn, &[(1, packets * MSS as usize)]);
+            wan.acked(t, conn, &[(1, 0, packets * MSS as usize)]);
             let f = wan.flows.get(&conn).unwrap();
             if at_once {
                 assert!(
-                    f.recovery.is_some() && f.resend.contains(&0),
+                    f.recovery.is_some() && f.resend.contains_key(&(0, 0)),
                     "not lost at once: {gap:?} {packets}"
                 );
                 assert!(f.reo_at.is_nil());
             } else {
-                assert!(f.recovery.is_none() && f.lost.contains_key(&0));
+                assert!(f.recovery.is_none() && f.lost.contains_key(&(0, 0)));
                 assert_eq!(f.reo_at, t + ms(8));
             }
         }
@@ -5098,16 +5148,16 @@ mod tests {
         send_seg(f, 0, MSS as usize, t0);
         send_seg(f, 1, MSS as usize, t0 + ms(2));
         send_seg(f, 2, MSS as usize, t0 + ms(3));
-        wan.dropped(t0, conn, 0);
+        drop_seg(&mut wan, t0, conn, 0);
         let t = t0 + ms(32);
-        wan.acked(t, conn, &[(1, MSS as usize)]);
+        wan.acked(t, conn, &[(1, 0, MSS as usize)]);
         assert_eq!(wan.flows[&conn].reo_at, t + ms(8));
-        wan.acked(t + us(500), conn, &[(2, MSS as usize)]);
+        wan.acked(t + us(500), conn, &[(2, 0, MSS as usize)]);
         let due = t + us(7500);
         assert_eq!(wan.flows[&conn].reo_at, due);
         wan.run_events(due);
         let f = wan.flows.get(&conn).unwrap();
-        assert!(f.recovery.is_some() && !f.lost.contains_key(&0));
+        assert!(f.recovery.is_some() && !f.lost.contains_key(&(0, 0)));
         assert!(f.reo_at.is_nil());
     }
 
@@ -5154,21 +5204,21 @@ mod tests {
                 (4, t0 + ms(302)),
             ] {
                 f.sent(at, seg, ms(30));
-                f.sent_at.insert(seq, at);
+                f.sent_at.insert((seq, 0), (at, seg));
             }
             f.sent_end = 5;
-            f.retx.insert(0);
+            f.retx.insert((0, 0));
             f.loss_high = Some(3);
             (wan, conn)
         };
         let (mut wan, conn) = setup();
-        wan.dropped(t0 + ms(300), conn, 0);
+        drop_seg(&mut wan, t0 + ms(300), conn, 0);
         let f = wan.flows.get(&conn).unwrap();
         assert!(
-            f.lost.get(&0).is_some_and(|v| v.1.is_some()),
+            f.lost.get(&(0, 0)).is_some_and(|v| v.1.is_some()),
             "a lost retransmission waits for its timeout"
         );
-        wan.acked(t0 + ms(332), conn, &[(3, seg)]);
+        wan.acked(t0 + ms(332), conn, &[(3, 0, seg)]);
         let f = wan.flows.get(&conn).unwrap();
         assert!(f.loss_high.is_none(), "still in the loss state");
         let r = f.recovery.expect("no recovery");
@@ -5179,14 +5229,14 @@ mod tests {
             "{}",
             f.ssthresh / MSS
         );
-        assert!(!f.lost.contains_key(&0) && f.resend.contains(&0));
+        assert!(!f.lost.contains_key(&(0, 0)) && f.resend.contains_key(&(0, 0)));
         // Segment 3, first sent in the loss state, lost: 4's acknowledgement
         // marks it at once, and the loss state stays.
         let (mut wan, conn) = setup();
-        wan.dropped(t0 + ms(301), conn, 3);
-        wan.acked(t0 + ms(333), conn, &[(4, seg)]);
+        drop_seg(&mut wan, t0 + ms(301), conn, 3);
+        wan.acked(t0 + ms(333), conn, &[(4, 0, seg)]);
         let f = wan.flows.get(&conn).unwrap();
-        assert!(f.resend.contains(&3), "not marked at once");
+        assert!(f.resend.contains_key(&(3, 0)), "not marked at once");
         assert_eq!(f.loss_high, Some(3));
         assert!(f.recovery.is_none());
         assert!((f.ssthresh - 20.0 * MSS).abs() < 1e-6);
@@ -5214,6 +5264,17 @@ mod tests {
         (wan, conn)
     }
 
+    /// The access queues drop all of segment `seq` of `conn` that is out.
+    fn drop_seg(wan: &mut Scheduler, t: Time, conn: (SocketAddr, SocketAddr), seq: u64) {
+        let f = wan.flows.get(&conn).unwrap();
+        let end = f
+            .sent_at
+            .range((seq, 0)..(seq + 1, 0))
+            .map(|(_, v)| v.1)
+            .max();
+        wan.dropped(t, conn, seq, 0, end.unwrap());
+    }
+
     /// `f` sends segment `seq`, `len` bytes, at `at`.
     fn send_seg(f: &mut Flow, seq: u64, len: usize, at: Time) {
         f.segments.insert(
@@ -5223,10 +5284,11 @@ mod tests {
                 parts: Vec::new(),
                 acked: 0,
                 off: seq * len as u64,
+                through: 0,
             },
         );
         f.sent(at, len, Duration::from_millis(30));
-        f.sent_at.insert(seq, at);
+        f.sent_at.insert((seq, 0), (at, len));
         f.sent_end = f.sent_end.max(seq + 1);
     }
 
@@ -5248,11 +5310,11 @@ mod tests {
             send_seg(f, seq, mss, t0);
         }
         for seq in 0..3 {
-            wan.dropped(t0, conn, seq);
+            drop_seg(&mut wan, t0, conn, seq);
         }
         let t1 = t0 + ms(300);
         let f = wan.flows.get_mut(&conn).unwrap();
-        f.lost.get_mut(&2).unwrap().1 = Some(t1 + ms(10));
+        f.lost.get_mut(&(2, 0)).unwrap().1 = Some(t1 + ms(10));
         f.tlp = false;
         f.timer_at = t1;
         wan.probe(t1, conn);
@@ -5262,8 +5324,12 @@ mod tests {
         assert_eq!(f.backoff, 1);
         assert!((f.cwnd - 3.0 * MSS).abs() < 1e-6, "{}", f.cwnd / MSS);
         assert_eq!(f.in_flight, 3 * mss);
-        assert_eq!(f.resend.iter().copied().collect::<Vec<_>>(), [1, 2]);
-        assert_eq!(f.sent_at.get(&0), Some(&t1), "the head not resent");
+        assert_eq!(f.resend.keys().map(|k| k.0).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(
+            f.sent_at.get(&(0, 0)).map(|v| v.0),
+            Some(t1),
+            "the head not resent"
+        );
     }
 
     #[test]
@@ -5285,22 +5351,25 @@ mod tests {
         }
         f.enter_recovery();
         for seq in 1..4 {
-            f.mark_lost(seq);
+            f.mark_lost((seq, 0));
         }
         let t1 = t0 + ms(40);
         wan.pump(t1, &[conn]);
         for seq in 1..4 {
-            assert_eq!(wan.flows[&conn].sent_at.get(&seq), Some(&t1));
-            wan.dropped(t1, conn, seq);
+            assert_eq!(
+                wan.flows[&conn].sent_at.get(&(seq, 0)).map(|v| v.0),
+                Some(t1)
+            );
+            wan.dropped(t1, conn, seq, 0, mss);
         }
-        let due = wan.flows[&conn].lost[&1].1.unwrap();
-        wan.acked(t1 + ms(10), conn, &[(0, mss)]);
+        let due = wan.flows[&conn].lost[&(1, 0)].1.unwrap();
+        wan.acked(t1 + ms(10), conn, &[(0, 0, mss)]);
         wan.pump(t1 + ms(10), &[conn]);
         assert!(wan.flows[&conn].timer_at > due);
         wan.run_events(due);
         let f = &wan.flows[&conn];
         assert!(f.lost.is_empty(), "{:?}", f.lost);
-        assert_eq!(f.sent_at.values().filter(|&&s| s == due).count(), 1);
+        assert_eq!(f.sent_at.values().filter(|v| v.0 == due).count(), 1);
         assert_eq!(f.backoff, 1);
     }
 
@@ -5321,18 +5390,18 @@ mod tests {
             send_seg(f, seq, mss, t0);
         }
         f.enter_recovery();
-        f.mark_lost(2);
+        f.mark_lost((2, 0));
         let t1 = t0 + ms(40);
         wan.pump(t1, &[conn]);
-        wan.dropped(t1, conn, 2);
-        let due = wan.flows[&conn].lost[&2].1.unwrap();
+        wan.dropped(t1, conn, 2, 0, mss);
+        let due = wan.flows[&conn].lost[&(2, 0)].1.unwrap();
         let f = wan.flows.get_mut(&conn).unwrap();
         f.tlp = false;
         f.timer_at = due;
         wan.watch(t1, conn);
         wan.run_events(due);
         let f = &wan.flows[&conn];
-        assert_eq!(f.sent_at.get(&2), Some(&due));
+        assert_eq!(f.sent_at.get(&(2, 0)).map(|v| v.0), Some(due));
         assert_eq!(f.backoff, 1);
         assert_eq!(f.timer_at, due + f.rto_backed());
     }
@@ -5353,8 +5422,8 @@ mod tests {
         }
         f.loss_high = Some(5);
         let t1 = t0 + ms(40);
-        f.lost.insert(3, (t0, Some(t1)));
-        wan.events.insert((t1, 0), Event::Lost { conn, seq: 3 });
+        f.lost.insert((3, 0), (t0, Some(t1)));
+        wan.events.insert((t1, 0), Event::Lost { conn, pk: (3, 0) });
         wan.run_events(t1);
         let f = wan.flows.get(&conn).unwrap();
         assert!(f.loss_high.is_none(), "still in the loss state");
@@ -5365,7 +5434,7 @@ mod tests {
             "{}",
             f.ssthresh / MSS
         );
-        assert!(!f.lost.contains_key(&3) && f.retx.contains(&3));
+        assert!(!f.lost.contains_key(&(3, 0)) && f.retx.contains(&(3, 0)));
     }
 
     #[test]
@@ -5385,16 +5454,16 @@ mod tests {
         f.cwnd = 4.0 * MSS;
         send_seg(f, 2, seg, t0 + ms(1));
         send_seg(f, 1, seg, t0 + ms(20));
-        f.retx.insert(1);
+        f.retx.insert((1, 0));
         f.loss_high = Some(2);
-        f.sacked.extend([(3, 2), (4, 2)]);
+        f.sacked.extend([((3, 0), 2), ((4, 0), 2)]);
         f.sent_end = 5;
-        wan.dropped(t0 + ms(1), conn, 2);
-        wan.acked(t0 + ms(50), conn, &[(1, seg)]);
+        drop_seg(&mut wan, t0 + ms(1), conn, 2);
+        wan.acked(t0 + ms(50), conn, &[(1, 0, seg)]);
         let f = wan.flows.get(&conn).unwrap();
         assert!(f.loss_high.is_none(), "still in the loss state");
         assert!(f.recovery.is_some_and(|r| r.high == 5), "no recovery");
-        assert!(!f.lost.contains_key(&2) && f.resend.contains(&2));
+        assert!(!f.lost.contains_key(&(2, 0)) && f.resend.contains_key(&(2, 0)));
     }
 
     #[test]
@@ -5417,13 +5486,13 @@ mod tests {
         }
         send_seg(f, 4, seg, t0 + ms(1));
         send_seg(f, 5, 100, t0 + ms(1));
-        wan.dropped(t0, conn, 3);
-        wan.acked(t0 + ms(40), conn, &[(0, 100), (4, seg), (5, 100)]);
+        drop_seg(&mut wan, t0, conn, 3);
+        wan.acked(t0 + ms(40), conn, &[(0, 0, 100), (4, 0, seg), (5, 0, 100)]);
         let f = wan.flows.get(&conn).unwrap();
         let r = f.recovery.expect("no recovery");
         assert!((r.prior - 10.0 * MSS).abs() < 1e-6, "{}", r.prior / MSS);
         assert_eq!(r.delivered, 4 * MSS as usize);
-        assert!(f.resend.contains(&3));
+        assert!(f.resend.contains_key(&(3, 0)));
     }
 
     #[test]
@@ -5435,7 +5504,7 @@ mod tests {
         let ms = |n: i64| Duration::from_millis(n);
         let seg = 2 * MSS as usize;
         let t0 = Time::EPOCH + ms(1000);
-        let cwnd_after = |pieces: &[(u64, usize)]| {
+        let cwnd_after = |pieces: &[(u64, usize, usize)]| {
             let (mut wan, conn) = window_conn();
             let f = wan.flows.entry(conn).or_default();
             f.cwnd = 10.0 * MSS;
@@ -5448,9 +5517,9 @@ mod tests {
             assert!(f.recovery.is_none());
             f.cwnd / MSS
         };
-        let both = cwnd_after(&[(0, seg), (2, seg)]);
+        let both = cwnd_after(&[(0, 0, seg), (2, 0, seg)]);
         assert!((both - 14.0).abs() < 1e-6, "{both}");
-        let sack = cwnd_after(&[(2, seg)]);
+        let sack = cwnd_after(&[(2, 0, seg)]);
         assert!((sack - 10.0).abs() < 1e-6, "{sack}");
     }
 
@@ -5472,9 +5541,10 @@ mod tests {
                 sent_end: 10,
                 ..Flow::default()
             };
-            f.sent_at.extend([(0, t0), (1, t0)]);
+            f.sent_at
+                .extend([((0, 0), (t0, MSS as usize)), ((1, 0), (t0, MSS as usize))]);
             if hole {
-                f.retx.insert(9);
+                f.retx.insert((9, 0));
             }
             f.enter_recovery();
             wan.cross.push(Cross {
@@ -5563,7 +5633,7 @@ mod tests {
         };
         for seq in 0..10 {
             f.sent(t0, MSS as usize, ms(30));
-            f.sent_at.insert(seq, t0);
+            f.sent_at.insert((seq, 0), (t0, MSS as usize));
         }
         f.arm(t0, false, ms(30));
         assert_eq!(f.timer_at, t0 + ms(62));
@@ -5671,19 +5741,19 @@ mod tests {
         assert_eq!(rto, ms(300));
         for seq in 0..2 {
             f.sent(t0, MSS as usize, ms(30));
-            f.sent_at.insert(seq, t0);
+            f.sent_at.insert((seq, 0), (t0, MSS as usize));
         }
         f.arm(t0, false, ms(30));
         assert_eq!(f.timer_at, t0 + ms(202));
         // A send 250 ms on leaves the oldest segment's timeout 50 ms.
         f.sent(t0 + ms(250), MSS as usize, ms(30));
-        f.sent_at.insert(2, t0 + ms(250));
+        f.sent_at.insert((2, 0), (t0 + ms(250), MSS as usize));
         f.arm(t0 + ms(250), false, ms(30));
         assert_eq!(f.timer_at, t0 + ms(300));
         // The first two acknowledged: one packet out, the timeout caps it.
         f.in_flight -= 2 * MSS as usize;
-        f.sent_at.remove(&0);
-        f.sent_at.remove(&1);
+        f.sent_at.remove(&(0, 0));
+        f.sent_at.remove(&(1, 0));
         f.arm(t0 + ms(260), true, ms(30));
         assert_eq!(f.timer_at, t0 + ms(260) + rto);
         // In a recovery an acknowledgement arms the timeout: what is left
@@ -5776,11 +5846,11 @@ mod tests {
         let ssthresh = f.ssthresh;
         f.sent_end = 140;
         f.sent_at.clear();
-        f.sent_at.insert(99, Time::EPOCH);
-        f.sent_at.insert(120, Time::EPOCH);
+        f.sent_at.insert((99, 0), (Time::EPOCH, seg));
+        f.sent_at.insert((120, 0), (Time::EPOCH, seg));
         f.recovered();
         assert!(f.recovery.is_some(), "the ack point is short of high_seq");
-        f.sent_at.remove(&99);
+        f.sent_at.remove(&(99, 0));
         f.recovered();
         assert!(f.recovery.is_none());
         assert_eq!(f.cwnd, ssthresh);
@@ -5789,27 +5859,333 @@ mod tests {
         assert_eq!(f.recovery.map(|r| r.high), Some(140));
     }
 
-    #[test]
-    fn a_resent_tail_cut_again_and_lost_goes_again_from_where_it_starts() {
-        // A segment's tail resent alone, the uplink queue taking only its
-        // first packet, which the receiver's downlink then loses: what
-        // goes again is the tail from where it started, not the head the
-        // receiver had.
-        let mut f = Flow::default();
-        f.tails.insert(
-            7,
-            Tail {
-                head: 1448,
-                tail: 1200,
-                resent: true,
-            },
+    /// A flow of [`window_conn`]'s that sent segment 0, three packets, at
+    /// `t0`, in a recovery that has shown it lost; and the packet size.
+    fn lost_seg(t0: Time) -> (Scheduler, (SocketAddr, SocketAddr), usize) {
+        let mss = MSS as usize;
+        let (mut wan, conn) = window_conn();
+        let f = wan.flows.get_mut(&conn).unwrap();
+        send_seg(f, 0, 3 * mss, t0);
+        f.enter_recovery();
+        assert_eq!(f.mark_lost((0, 0)), 3 * mss);
+        (wan, conn, mss)
+    }
+
+    /// [`lost_seg`]'s segment resent in two pieces, as
+    /// `tcp_xmit_retransmit_queue` cuts a lost skb to the window's room
+    /// (`__tcp_retransmit_skb`'s `tcp_fragment`): at `t1` its first packet
+    /// with room for one, the rest owed, and at `t2` the rest with room
+    /// for two.
+    fn resent_in_two(t0: Time, t1: Time, t2: Time) -> (Scheduler, (SocketAddr, SocketAddr), usize) {
+        let (mut wan, conn, mss) = lost_seg(t0);
+        wan.flows.get_mut(&conn).unwrap().cwnd = mss as f64;
+        wan.pump(t1, &[conn]);
+        let f = wan.flows.get(&conn).unwrap();
+        assert_eq!(f.sent_at.get(&(0, 0)), Some(&(t1, mss)));
+        assert_eq!(
+            f.resend.iter().collect::<Vec<_>>(),
+            [(&(0, mss), &(3 * mss))]
         );
-        f.head_lost(7, 1448);
-        let tl = f.tails.get(&7).copied().unwrap();
-        assert_eq!((tl.head, tl.tail, tl.resent), (0, 2648, false));
-        // A segment's own head lost after its tail: lost whole.
-        f.head_lost(7, 0);
-        assert!(!f.tails.contains_key(&7));
+        assert!(f.retx.contains(&(0, 0)) && f.retx.contains(&(0, mss)));
+        wan.flows.get_mut(&conn).unwrap().cwnd = (3 * mss) as f64;
+        wan.pump(t2, &[conn]);
+        let f = wan.flows.get(&conn).unwrap();
+        assert!(f.resend.is_empty());
+        assert_eq!(f.sent_at.get(&(0, mss)), Some(&(t2, 3 * mss)));
+        assert_eq!((f.in_flight, f.out_bytes), (3 * mss, 3 * mss));
+        (wan, conn, mss)
+    }
+
+    /// The bytes `from..from + len` of `conn`'s segment `seq` are through
+    /// its receiver's downlink at `t`, as [`Event::Segment`] brings them:
+    /// whether the segment is then closed there, all its bytes through.
+    fn through_at(
+        wan: &mut Scheduler,
+        t: Time,
+        conn: (SocketAddr, SocketAddr),
+        (seq, from, len): (u64, usize, usize),
+    ) -> bool {
+        let key = wan.next;
+        wan.next += 1;
+        let packets = len.div_ceil(MSS as usize) as u32;
+        let ev = Event::Segment {
+            conn,
+            to: 1,
+            seq,
+            from,
+            len,
+            packets,
+            wire: len,
+            whole: false,
+            through: true,
+        };
+        wan.events.insert((t, key), ev);
+        wan.run_events(t);
+        let g = &wan.flows[&conn].segments[&seq];
+        g.through >= g.len
+    }
+
+    #[test]
+    fn a_lost_segment_resends_the_packets_the_window_has_room_for() {
+        // Resent in two pieces, each keeps its own send: the first's
+        // acknowledgement leaves the second out as it went, a
+        // retransmission the recovery waits on, and the second's moves
+        // RACK to its own send.
+        let ms = |n: i64| Duration::from_millis(n);
+        let t0 = Time::EPOCH + ms(1000);
+        let (t1, t2) = (t0 + ms(40), t0 + ms(45));
+        let (mut wan, conn, mss) = resent_in_two(t0, t1, t2);
+        wan.acked(t1 + ms(30), conn, &[(0, 0, mss)]);
+        let f = wan.flows.get(&conn).unwrap();
+        assert_eq!(f.sent_at.get(&(0, mss)), Some(&(t2, 3 * mss)));
+        assert!(f.retx.contains(&(0, mss)) && !f.retx.contains(&(0, 0)));
+        assert!(f.recovery.is_some(), "the second piece still out");
+        assert_eq!((f.snd_una(), f.in_flight), ((0, mss), 2 * mss));
+        assert_eq!(f.rack, (t1, (0, 0), ms(30)));
+        wan.acked(t2 + ms(30), conn, &[(0, mss, 2 * mss)]);
+        let f = wan.flows.get(&conn).unwrap();
+        assert_eq!(f.rack, (t2, (0, mss), ms(30)));
+        assert!(f.recovery.is_none() && f.retx.is_empty() && f.segments.is_empty());
+        assert_eq!((f.in_flight, f.out_bytes), (0, 0));
+    }
+
+    #[test]
+    fn a_piece_lost_with_a_later_one_through_goes_again_alone() {
+        // Of a segment resent in two pieces, the first is lost and the
+        // second arrives: the second's acknowledgement shows the first
+        // lost (RACK, in a recovery at once), whose bytes alone are owed,
+        // from its own offset, and the receiver, which has the second,
+        // closes the segment only once the first's come too.
+        let ms = |n: i64| Duration::from_millis(n);
+        let t0 = Time::EPOCH + ms(1000);
+        let (t1, t2) = (t0 + ms(40), t0 + ms(45));
+        let (mut wan, conn, mss) = resent_in_two(t0, t1, t2);
+        wan.dropped(t1, conn, 0, 0, mss);
+        let second = (0, mss, 2 * mss);
+        assert!(
+            !through_at(&mut wan, t2 + ms(15), conn, second),
+            "closed past the hole"
+        );
+        wan.acked(t2 + ms(30), conn, &[(0, mss, 2 * mss)]);
+        let f = wan.flows.get(&conn).unwrap();
+        assert_eq!(f.resend.iter().collect::<Vec<_>>(), [(&(0, 0), &mss)]);
+        assert!(f.sent_at.is_empty() && f.lost.is_empty());
+        assert_eq!((f.in_flight, f.out_bytes), (0, 0));
+        wan.pump(t2 + ms(31), &[conn]);
+        let f = wan.flows.get_mut(&conn).unwrap();
+        assert!(f.resend.is_empty());
+        assert_eq!(f.sent_at.get(&(0, 0)), Some(&(t2 + ms(31), mss)));
+        assert_eq!((f.in_flight, f.out_bytes), (mss, mss));
+        assert!(
+            through_at(&mut wan, t2 + ms(45), conn, (0, 0, mss)),
+            "not closed"
+        );
+    }
+
+    #[test]
+    fn a_piece_lost_with_another_in_flight_takes_only_itself_out() {
+        // Of a segment resent in two pieces, the second is lost again while
+        // the first is in flight, the transmit timer past the second's own
+        // timeout (as an acknowledgement of other data would move it): that
+        // timeout, the one loss out, takes the second's packets alone out
+        // of the flight and resends one of them, the loss state's window;
+        // the first isn't sent again.
+        let ms = |n: i64| Duration::from_millis(n);
+        let t0 = Time::EPOCH + ms(1000);
+        let (t1, t2) = (t0 + ms(40), t0 + ms(45));
+        let (mut wan, conn, mss) = resent_in_two(t0, t1, t2);
+        wan.dropped(t2, conn, 0, mss, 2 * mss);
+        let f = wan.flows.get_mut(&conn).unwrap();
+        let due = f.lost.get(&(0, mss)).and_then(|v| v.1).unwrap();
+        assert_eq!(f.lost.len(), 1);
+        f.timer_at = due + ms(10);
+        wan.run_events(due);
+        let f = wan.flows.get(&conn).unwrap();
+        assert_eq!(f.sent_at.get(&(0, 0)), Some(&(t1, mss)), "the first resent");
+        assert_eq!(f.sent_at.get(&(0, mss)), Some(&(due, 2 * mss)));
+        assert_eq!(
+            f.resend.iter().collect::<Vec<_>>(),
+            [(&(0, 2 * mss), &(3 * mss))]
+        );
+        assert_eq!((f.in_flight, f.out_bytes), (2 * mss, 2 * mss));
+        wan.acked(due + ms(30), conn, &[(0, 0, mss), (0, mss, mss)]);
+        wan.pump(due + ms(30), &[conn]);
+        let f = wan.flows.get(&conn).unwrap();
+        assert_eq!(f.sent_at.get(&(0, 2 * mss)).map(|v| v.1), Some(3 * mss));
+        assert!(f.resend.is_empty());
+        assert_eq!((f.in_flight, f.out_bytes), (mss, mss));
+    }
+
+    fn xorshift(s: &mut u64) -> u64 {
+        *s ^= *s << 13;
+        *s ^= *s >> 7;
+        *s ^= *s << 17;
+        *s
+    }
+
+    /// The sender's piece state holds together: its flight and bytes out
+    /// are its pieces out's, a loss is out, a retransmission out or owed, a
+    /// piece never both; each packet of each segment (`lens`, its bytes)
+    /// is acknowledged (`acked`, by segment and packet), out or owed, one
+    /// of them alone; a segment is open until all of it is acknowledged,
+    /// its acknowledged bytes counted; and the cumulative ack is the first
+    /// packet not acknowledged.
+    fn check_pieces(
+        f: &Flow,
+        acked: &BTreeSet<(u64, usize)>,
+        lens: &BTreeMap<u64, usize>,
+        ctx: &str,
+    ) {
+        let mss = MSS as usize;
+        let flight: usize = f.sent_at.iter().map(|(k, v)| window_bytes(v.1 - k.1)).sum();
+        assert_eq!(f.in_flight, flight, "{ctx}: in_flight");
+        let out: usize = f.sent_at.iter().map(|(k, v)| v.1 - k.1).sum();
+        assert_eq!(f.out_bytes, out, "{ctx}: out_bytes");
+        for k in f.lost.keys() {
+            assert!(f.sent_at.contains_key(k), "{ctx}: lost {k:?} not out");
+        }
+        for k in &f.retx {
+            let held = f.sent_at.contains_key(k) || f.resend.contains_key(k);
+            assert!(held, "{ctx}: retransmission {k:?} neither out nor owed");
+        }
+        for k in f.resend.keys() {
+            assert!(!f.sent_at.contains_key(k), "{ctx}: {k:?} both out and owed");
+        }
+        let mut una = None;
+        for (&seq, &len) in lens {
+            let n = len.div_ceil(mss);
+            let mut held = vec![0u8; n];
+            for (p, h) in held.iter_mut().enumerate() {
+                *h += u8::from(acked.contains(&(seq, p)));
+            }
+            let out = f
+                .sent_at
+                .range((seq, 0)..(seq + 1, 0))
+                .map(|(k, v)| (k, v.1));
+            let owed = f
+                .resend
+                .range((seq, 0)..(seq + 1, 0))
+                .map(|(k, &end)| (k, end));
+            for (k, end) in out.chain(owed) {
+                assert_eq!(k.1 % mss, 0, "{ctx}: piece {k:?} off a packet");
+                for h in &mut held[k.1 / mss..end.div_ceil(mss)] {
+                    *h += 1;
+                }
+            }
+            for (p, &h) in held.iter().enumerate() {
+                assert_eq!(h, 1, "{ctx}: segment {seq} packet {p} held {h} times");
+                if una.is_none() && !acked.contains(&(seq, p)) {
+                    una = Some((seq, p * mss));
+                }
+            }
+            let done: Vec<usize> = (0..n).filter(|p| acked.contains(&(seq, *p))).collect();
+            match f.segments.get(&seq) {
+                Some(g) => {
+                    let bytes: usize = done
+                        .iter()
+                        .map(|p| ((p + 1) * mss).min(len) - p * mss)
+                        .sum();
+                    assert!(
+                        done.len() < n,
+                        "{ctx}: segment {seq} open, all acknowledged"
+                    );
+                    assert_eq!(g.acked, bytes, "{ctx}: segment {seq}'s bytes acknowledged");
+                }
+                None => assert_eq!(done.len(), n, "{ctx}: segment {seq} closed early"),
+            }
+        }
+        assert_eq!(
+            f.snd_una(),
+            una.unwrap_or((f.sent_end, 0)),
+            "{ctx}: snd_una"
+        );
+    }
+
+    /// Twelve segments of one to four packets go out; over `steps` steps
+    /// the driver drops a piece's tail or acknowledges a prefix of a piece
+    /// in transit (with another piece in one acknowledgement now and then),
+    /// and after them acknowledges only, while the window model's timers
+    /// and resends run, checking [`check_pieces`] after each. Returns the
+    /// steps until all is acknowledged.
+    fn drive_pieces(seed: u64, steps: usize) -> usize {
+        let ms = |n: i64| Duration::from_millis(n);
+        let mss = MSS as usize;
+        let mut s = seed | 1;
+        let (mut wan, conn) = window_conn();
+        let mut t = Time::EPOCH + ms(1000);
+        let mut lens = BTreeMap::new();
+        let mut acked = BTreeSet::new();
+        let f = wan.flows.get_mut(&conn).unwrap();
+        f.cwnd = 40.0 * MSS;
+        for seq in 0..12u64 {
+            let n = 1 + (xorshift(&mut s) % 4) as usize;
+            let short = if xorshift(&mut s).is_multiple_of(3) {
+                100
+            } else {
+                0
+            };
+            send_seg(f, seq, n * mss - short, t);
+            lens.insert(seq, n * mss - short);
+        }
+        for step in 0..steps + 4000 {
+            t += ms(1 + (xorshift(&mut s) % 15) as i64);
+            wan.run_events(t);
+            wan.pump(t, &[conn]);
+            let ctx = format!("seed {seed} step {step}");
+            check_pieces(&wan.flows[&conn], &acked, &lens, &ctx);
+            let f = &wan.flows[&conn];
+            if f.segments.is_empty() && f.resend.is_empty() {
+                return step;
+            }
+            let transit: Vec<(Pk, usize)> = f
+                .sent_at
+                .iter()
+                .filter(|(k, _)| !f.lost.contains_key(k))
+                .map(|(&k, &(_, end))| (k, end))
+                .collect();
+            if transit.is_empty() {
+                continue;
+            }
+            let (k, end) = transit[(xorshift(&mut s) as usize) % transit.len()];
+            let n = (end - k.1).div_ceil(mss);
+            let r = xorshift(&mut s) % 10;
+            if step < steps && r < 3 {
+                let j = (xorshift(&mut s) as usize) % n;
+                wan.dropped(t, conn, k.0, k.1 + j * mss, end - k.1 - j * mss);
+            } else {
+                let j = 1 + (xorshift(&mut s) as usize) % n;
+                let len = (j * mss).min(end - k.1);
+                let mut pieces = vec![(k.0, k.1, len)];
+                for p in k.1 / mss..(k.1 + len).div_ceil(mss) {
+                    assert!(acked.insert((k.0, p)), "{ctx}: acknowledged twice");
+                }
+                let (k2, end2) = transit[(xorshift(&mut s) as usize) % transit.len()];
+                if r == 9 && k2 != k {
+                    pieces.push((k2.0, k2.1, end2 - k2.1));
+                    for p in k2.1 / mss..end2.div_ceil(mss) {
+                        assert!(acked.insert((k2.0, p)), "{ctx}: acknowledged twice");
+                    }
+                }
+                wan.acked(t, conn, &pieces);
+                wan.pump(t, &[conn]);
+            }
+            check_pieces(&wan.flows[&conn], &acked, &lens, &ctx);
+            if let Some(&(at, _)) = wan.events.keys().next() {
+                assert!(at >= t, "{ctx}: an event at {at:?} queued in the past");
+            }
+        }
+        panic!(
+            "seed {seed}: stalled, out {:?} owed {:?}",
+            wan.flows[&conn].sent_at, wan.flows[&conn].resend
+        );
+    }
+
+    #[test]
+    fn pieces_hold_together_under_random_losses_and_acknowledgements() {
+        for seed in 1..=400u64 {
+            drive_pieces(seed * 0x9E37_79B9, 60);
+            drive_pieces(seed * 0x2545_F491 + 7, 150);
+        }
     }
 
     #[test]
