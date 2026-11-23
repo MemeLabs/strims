@@ -132,13 +132,28 @@
 //!   (`tcp_rack_advance`); left out, Linux takes the round trip of each
 //!   delivered segment it processes, the last one's standing, sent after
 //!   RACK's last or not. Failing that the sender learns of the loss from
-//!   its tail-loss probe's, a round trip on. While anything is in flight
+//!   its tail-loss probe's acknowledgement. While anything is in flight
 //!   a transmit timer is armed, as Linux's: the tail-loss probe two
-//!   smoothed round trips after the last send (2 ms more, or `RTO_MIN`
-//!   more with one packet in flight), or in a recovery or the loss state
-//!   the retransmission timeout, which resending the oldest segment
-//!   re-arms; the probe or the retransmission it sends reaches the
-//!   receiver, which acknowledges at once what it owes. A spurious
+//!   smoothed round trips after the last send or acknowledgement of data
+//!   (2 ms more, or `RTO_MIN` more with one packet in flight), or in a
+//!   recovery or the loss state the retransmission timeout, which
+//!   resending the oldest segment re-arms. The probe is a packet past the
+//!   window (`tcp_send_loss_probe`): new data, a segment as any other,
+//!   whose acknowledgement shows RACK the losses before it, or without
+//!   any the last packet out again, a retransmission repairing it where
+//!   it was lost, else a duplicate the receiver acknowledges at once,
+//!   whose acknowledgement shows the losses once it is back; either waits
+//!   its turn in the uplink queue, which drops it when full, so a probe
+//!   into a full queue shows nothing and the loss waits for the
+//!   retransmission timeout, armed a full one on from the probe. One
+//!   probe is out at a time (`tlp_high_seq`): until its acknowledgement
+//!   the timer firing sends none and arms what is left of the oldest
+//!   segment's timeout, and a resend no DSACK comes back of (a repair, or
+//!   a duplicate the queue or the path lost) cuts the window to the
+//!   threshold once data past it is acknowledged (`tcp_process_tlp_ack`),
+//!   before the acknowledgement's losses are taken. No probe is armed with
+//!   pieces SACKed past the cumulative ack (`TCP_CA_Disorder`). The retransmission the timeout sends
+//!   reaches the receiver, which acknowledges at once what it owes. A spurious
 //!   timeout (nothing lost) cuts nothing, as F-RTO or an undo would take
 //!   it back. A retransmission no later segment shows lost waits for the
 //!   retransmission timeout, which backs off and restarts the window from
@@ -199,7 +214,11 @@
 //! past a segment's first leaving the rest to go again alone), and are
 //! acknowledged the upload's round trip after they leave the uplink,
 //! unless the site loses the acknowledgement, which the next then carries;
-//! their lost segments resent first.
+//! their lost segments resent first. With acknowledgements lost and none
+//! coming, their tail-loss probe goes, a frame of new data past the window,
+//! and the next a retransmission timeout on until one comes: they have no
+//! retransmission timeout or loss state, that timeout only the wait between
+//! probes, and any acknowledgement that comes ends a probe's episode.
 //! Their windows follow the connections' CUBIC, HyStart and recoveries
 //! too. They need the window model's bounded queues.
 
@@ -394,8 +413,9 @@ enum Event {
     },
     /// The window model: `conn`'s transmit timer may be due.
     Probe { conn: (SocketAddr, SocketAddr) },
-    /// The window model: what `conn`'s transmit timer sent reaches its
-    /// receiver, which acknowledges at once what it owes.
+    /// The window model: what `conn`'s retransmission timeout sent, or the
+    /// duplicate its tail-loss probe sent, reaches its receiver, which
+    /// acknowledges at once what it owes.
     Probed { conn: (SocketAddr, SocketAddr) },
     /// RACK's reordering timer of `conn` may be due
     /// ([`Flow::reo_at`], `tcp_rack_reo_timeout`).
@@ -438,8 +458,8 @@ enum Event {
     /// lost.
     CrossLost { i: usize, seq: u64, frames: u32 },
     /// Competing upload `i`'s tail-loss probe is due: what lost
-    /// acknowledgements acknowledged and no later one carried, its
-    /// acknowledgement carries a round trip on.
+    /// acknowledgements acknowledged and no later one carried, the probe's
+    /// acknowledgement carries ([`Scheduler::cross_probe`]).
     CrossProbe { i: usize },
     /// Competing upload `i` starts, or its setup's next round trip begins,
     /// or once the setup is done its data starts.
@@ -709,6 +729,24 @@ struct Flow {
     timer_at: Time,
     tlp: bool,
     probe_at: Time,
+    /// Whether the tail-loss probe firing lets a packet go past the window
+    /// ([`Scheduler::probe`]): new data, or the last piece out again.
+    probe_one: bool,
+    /// The tail-loss probe's episode (`tp->tlp_high_seq`, at most one probe
+    /// out): the segment past the last sent when it went, and whether it
+    /// resent the last packet with no DSACK of it to come (`tlp_retrans`,
+    /// set for every resend, tcp_output.c:3219): a repair, or a duplicate
+    /// the uplink queue or the path lost. Then the first acknowledgement
+    /// past it cuts the window (`tcp_process_tlp_ack`). A recovery or the
+    /// loss state ends it (`tcp_init_cwnd_reduction`, `tcp_enter_loss`).
+    tlp_high: Option<(u64, bool)>,
+    /// The piece the tail-loss probe sent again, a repair or a duplicate,
+    /// and the send its acknowledgement's timestamp echo times (the
+    /// original's for a duplicate, tcp_input.c:3479-3481): a
+    /// retransmission (`TCPCB_RETRANS`) sent anew, which moves RACK only
+    /// past the least round trip, and, not marked lost, starts no recovery
+    /// (Linux's `TCP_CA_Disorder`).
+    tlp_resent: Option<(Pk, Time)>,
     /// When the retransmission timeout last fired.
     timed_out: Time,
     /// RACK's state (`tp->rack`): the send time and key of the most
@@ -838,6 +876,9 @@ impl Default for Flow {
             timer_at: Time::NIL,
             tlp: false,
             probe_at: Time::NIL,
+            probe_one: false,
+            tlp_high: None,
+            tlp_resent: None,
             timed_out: Time::NIL,
             rack: (Time::NIL, (0, 0), Duration::ZERO),
             reo_at: Time::NIL,
@@ -896,8 +937,10 @@ impl Flow {
     /// Arms the transmit timer at `now`, on a send of new data or
     /// (`acked`) an acknowledgement of data, as Linux does
     /// (`tcp_event_new_data_sent`, `tcp_schedule_loss_probe`,
-    /// `tcp_set_xmit_timer`): with nothing in flight none; in a recovery or
-    /// the loss state the retransmission timeout ([`Flow::rearm_rto`]),
+    /// `tcp_set_xmit_timer`): with nothing in flight none; in a recovery,
+    /// the loss state or with pieces SACKed past the cumulative ack (Linux's
+    /// `TCP_CA_Disorder`, where `tcp_schedule_loss_probe` arms no probe,
+    /// tcp_output.c:3119-3122) the retransmission timeout ([`Flow::rearm_rto`]),
     /// which an acknowledgement re-arms and a send arms where none or a
     /// tail-loss probe is pending; otherwise the tail-loss probe, due two
     /// smoothed round trips on (the path's `base` before one is sampled),
@@ -911,7 +954,7 @@ impl Flow {
             self.tlp = false;
             return;
         }
-        if self.recovery.is_some() || self.loss_high.is_some() {
+        if self.recovery.is_some() || self.loss_high.is_some() || !self.sacked.is_empty() {
             if acked || self.timer_at.is_nil() || self.tlp {
                 self.rearm_rto(now);
             }
@@ -1123,6 +1166,7 @@ impl Flow {
     /// A recovery begins ([`Recovery`]).
     fn enter_recovery(&mut self) {
         let prior = self.cwnd;
+        self.tlp_high = None;
         self.reduce();
         self.recovery = Some(Recovery {
             high: self.sent_end,
@@ -1238,6 +1282,9 @@ impl Flow {
         self.out_bytes = self.out_bytes.saturating_sub(len);
         self.retx.insert(pk);
         self.resend.insert(pk, end);
+        if self.tlp_resent.is_some_and(|(p, _)| p == pk) {
+            self.tlp_resent = None;
+        }
         len
     }
 
@@ -1268,6 +1315,31 @@ impl Flow {
         }
         let segs = (bytes.min(GSO_MAX) / MSS).floor().max(2.0);
         (segs * MSS) as usize
+    }
+
+    /// The cumulative ack point once `pieces` (each a segment, the byte it
+    /// starts at and its bytes) are acknowledged too, as [`Flow::snd_una`]
+    /// is once they are taken, its losses and retransmissions being pieces
+    /// out or owed.
+    fn una_after(&self, pieces: &[(u64, usize, usize)]) -> Pk {
+        let open = |(&k, &(_, end)): (&Pk, &(Time, usize))| {
+            let mut p = k.1;
+            while let Some(&(_, a, n)) = pieces
+                .iter()
+                .find(|&&(s, a, n)| s == k.0 && a <= p && p < a + n)
+            {
+                p = a + n;
+            }
+            (p < end).then_some((k.0, p))
+        };
+        [
+            self.sent_at.iter().find_map(open),
+            self.resend.keys().next().copied(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+        .unwrap_or((self.sent_end, 0))
     }
 
     /// The first byte not acknowledged, as the piece it starts: the
@@ -2630,6 +2702,29 @@ impl Scheduler {
     /// reduction or, outside one, the window's growth, as Linux's `tcp_ack`
     /// runs `tcp_fastretrans_alert` before `tcp_cong_control`.
     fn acked(&mut self, t: Time, conn: (SocketAddr, SocketAddr), pieces: &[(u64, usize, usize)]) {
+        let from = self.ip_host.get(&conn.0.ip()).copied();
+        // The tail-loss probe's episode ends once the probe is acknowledged
+        // (`tcp_process_tlp_ack`, tcp_input.c:4112-4138), before the
+        // acknowledgement's losses are taken (tcp_input.c:4379-4390); one
+        // with no DSACK of its resend to come cuts the window to the
+        // threshold at once, as a reduction begun and ended (`TCP_CA_CWR`),
+        // once data past it is acknowledged, and a recovery the losses
+        // start cuts again.
+        if let Some(f) = self.flows.get_mut(&conn)
+            && let Some((high, resent)) = f.tlp_high
+        {
+            let una = f.una_after(pieces);
+            if una >= (high, 0) && !resent {
+                f.tlp_high = None;
+            } else if una > (high, 0) {
+                f.tlp_high = None;
+                f.reduce();
+                f.cwnd = f.ssthresh;
+                if let Some(n) = from.and_then(|h| self.cuts.get_mut(h)) {
+                    *n += 1;
+                }
+            }
+        }
         let mut step = AckStep::default();
         for &(seq, from, len) in pieces {
             self.piece_acked(t, conn, seq, from, len, &mut step);
@@ -2683,22 +2778,31 @@ impl Scheduler {
             .collect();
         // The latest sent of the pieces covered (its send, key and whether
         // it was a retransmission), and whether any was an original.
+        // The tail-loss probe's resend is a retransmission sent anew; a
+        // duplicate's acknowledgement, the original's, times the original's
+        // send, its timestamp echo.
         let mut latest: Option<(Time, Pk, bool)> = None;
         let mut original = false;
+        let resent = f.tlp_resent;
         for k in covered {
             let Some((at, end)) = f.sent_at.remove(&k) else {
                 continue;
             };
             f.in_flight = f.in_flight.saturating_sub(window_bytes(end - k.1));
             f.out_bytes = f.out_bytes.saturating_sub(end - k.1);
-            let retx = f.retx.remove(&k);
+            let tlp = resent.is_some_and(|(p, _)| p == k);
+            if tlp {
+                f.tlp_resent = None;
+            }
+            let retx = f.retx.remove(&k) | tlp;
             original |= !retx;
             if latest.is_none_or(|(a, p, _)| (at, k) > (a, p)) {
                 latest = Some((at, k, retx));
             }
         }
-        if let Some((sent, _, _)) = latest {
-            f.sampled(seq, t - sent);
+        if let Some((sent, k, _)) = latest {
+            let echo = resent.filter(|&(p, _)| p == k).map_or(sent, |(_, at)| at);
+            f.sampled(seq, t - echo);
         }
         if original {
             f.backoff = 0;
@@ -2866,16 +2970,17 @@ impl Scheduler {
 
     /// `conn`'s transmit timer may be due at `t` ([`Scheduler::watch`]):
     /// unless it moved later, which queues it again, it fires. The
-    /// tail-loss probe shows the data the access queues dropped and the
-    /// sender doesn't know of, its acknowledgement a round trip later; the
+    /// tail-loss probe, a packet past the window with none out already
+    /// ([`Flow::tlp_high`]), shows the data the access queues dropped and
+    /// the sender doesn't know of once its acknowledgement is back; the
     /// retransmission timeout, in a recovery or the loss state or once the
     /// probe has gone, sends them to the loss state, and backs off where it
     /// finds none (a spurious one, which Linux's F-RTO or an undo would
-    /// take back: the model cuts nothing for it). Either reaches the
-    /// receiver as a segment it has, which it acknowledges at once with
-    /// everything it owes ([`Event::Probed`]), so a lost acknowledgement
-    /// doesn't leave the sender waiting; then the retransmission timeout is
-    /// armed a full one on.
+    /// take back: the model cuts nothing for it); its retransmission
+    /// reaches the receiver as a segment it has, which it acknowledges at
+    /// once with everything it owes ([`Event::Probed`]), so a lost
+    /// acknowledgement doesn't leave the sender waiting. Either, sent, arms
+    /// the retransmission timeout a full one on.
     fn probe(&mut self, t: Time, conn: (SocketAddr, SocketAddr)) {
         let base = self.conn_rtt(conn);
         let reach = match (
@@ -2906,8 +3011,14 @@ impl Scheduler {
             self.watch(t, conn);
             return;
         }
+        let fired = f.tlp && f.recovery.is_none() && f.loss_high.is_none();
         let mut timed_out = Vec::new();
-        if f.recovery.is_some() || f.loss_high.is_some() || !f.tlp {
+        // Whether the probe went: it starts an episode and re-arms the
+        // retransmission timeout a full one on; else, one already out or
+        // nothing to send, the timeout is what is left of the oldest
+        // outstanding segment's (tcp_output.c:3179-3231).
+        let mut probed = false;
+        if !fired {
             // The retransmission timeout: every segment lost goes to the
             // loss state together, those a timer already waits on too
             // (`tcp_timeout_mark_lost`, tcp_input.c:2540-2547).
@@ -2915,47 +3026,174 @@ impl Scheduler {
             if timed_out.is_empty() {
                 f.backoff = f.backoff.saturating_add(1);
             }
-        } else {
-            let unknown: Vec<Pk> = f
-                .lost
-                .iter()
-                .filter(|(_, v)| v.1.is_none())
-                .map(|(&s, _)| s)
-                .collect();
-            let back = if f.srtt > Duration::ZERO {
-                f.srtt
-            } else {
-                base
-            };
-            // The probe shows the original segments lost a round trip on, as
-            // its acknowledgement's SACK would; retransmissions lost again
-            // wait for their timeout. The segments stay pending, as the
-            // probe leaves RACK alone in Linux: a later segment's
-            // acknowledgement before then marks them lost at once
-            // (`tcp_rack_detect_loss`).
-            for s in unknown {
-                if let Some(v) = f.lost.get_mut(&s) {
-                    v.1 = Some(t + back);
-                    let key = self.next;
-                    self.next += 1;
-                    self.events
-                        .insert((t + back, key), Event::Lost { conn, pk: s });
+        } else if f.tlp_high.is_none() {
+            // The probe is a packet of new data past the window
+            // (`tcp_send_loss_probe`'s `tcp_write_xmit`, its push_one of 2
+            // a quota of one packet whatever the window,
+            // tcp_output.c:3184-3190), through the uplink as any segment,
+            // whose acknowledgement shows RACK what was lost before it;
+            // without new data, the last packet out again.
+            let (before, unsent) = (f.sent_end, !f.unsent.is_empty());
+            f.probe_one = true;
+            self.pump(t, &[conn]);
+            let repaired = match self.flows.get_mut(&conn) {
+                Some(f) => {
+                    f.probe_one = false;
+                    if f.sent_end > before {
+                        Some(false)
+                    } else if unsent {
+                        None
+                    } else {
+                        self.tail_probe(t, conn)
+                    }
                 }
+                None => None,
+            };
+            if let (Some(repaired), Some(f)) = (repaired, self.flows.get_mut(&conn)) {
+                f.tlp_high = Some((f.sent_end, repaired));
+                probed = true;
             }
         }
-        let fired = f.tlp && f.recovery.is_none() && f.loss_high.is_none();
-        f.tlp = false;
-        f.rearm_rto(t);
-        let key = self.next;
-        self.next += 1;
-        self.events.insert((t + reach, key), Event::Probed { conn });
+        let Some(f) = self.flows.get_mut(&conn) else {
+            return;
+        };
         if fired {
-            self.traced(t, conn, "tlp", 0, 0);
+            if probed {
+                f.tlp = false;
+            }
+            f.rearm_rto(t);
+            if probed {
+                self.traced(t, conn, "tlp", 0, 0);
+            }
+        } else {
+            f.tlp = false;
+            f.rearm_rto(t);
+            let key = self.next;
+            self.next += 1;
+            self.events.insert((t + reach, key), Event::Probed { conn });
         }
         self.watch(t, conn);
         if !timed_out.is_empty() {
             self.time_out(t, conn, &timed_out);
         }
+    }
+
+    /// `conn`'s tail-loss probe at `t` with no new data to send resends its
+    /// last packet out (`tcp_send_loss_probe`, tcp_output.c:3192-3220),
+    /// past the window, the last piece's last packet cut off it on its
+    /// packet boundary (`tcp_fragment` at `(pcount - 1) * mss`); returns
+    /// whether no DSACK of it is to come (`tlp_retrans` with none to clear
+    /// it, [`Flow::tlp_high`]), `None` with nothing out. A piece the access
+    /// queues dropped goes again as any retransmission, which repairs it,
+    /// and its acknowledgement shows RACK the losses before it. A piece
+    /// delivered goes again as a packet the receiver already has. Either is
+    /// a retransmission sent anew, not marked lost ([`Flow::tlp_resent`]).
+    /// The duplicate waits its turn in
+    /// the sender's uplink queue, which drops it when full, and the
+    /// receiver acknowledges it at once ([`Event::Probed`]), the SACK of
+    /// its duplicate (DSACK) showing the original pieces out lost once it
+    /// is back; retransmissions lost again wait for their timeout. The
+    /// pieces stay pending, as the probe leaves RACK alone in Linux: a
+    /// later piece's acknowledgement before then marks them lost at once
+    /// (`tcp_rack_detect_loss`). Left out: Linux counts the duplicate in
+    /// flight twice (`retrans_out`) until its acknowledgement.
+    fn tail_probe(&mut self, t: Time, conn: (SocketAddr, SocketAddr)) -> Option<bool> {
+        let cap = self.window()?;
+        let (&from, &to) = (
+            self.ip_host.get(&conn.0.ip())?,
+            self.ip_host.get(&conn.1.ip())?,
+        );
+        let f = self.flows.get_mut(&conn)?;
+        let (&(seq, start), &(_, end)) = f.sent_at.last_key_value()?;
+        let mss = MSS as usize;
+        let cut = start + ((end - start).div_ceil(mss) - 1) * mss;
+        if cut > start {
+            f.split(seq, cut);
+        }
+        let (pk, len) = ((seq, cut), end - cut);
+        if f.lost.contains_key(&pk) {
+            f.lost.remove(&pk);
+            f.mark_lost(pk);
+            f.probe_one = true;
+            self.pump(t, &[conn]);
+            if let Some(f) = self.flows.get_mut(&conn) {
+                f.probe_one = false;
+                if f.sent_at.contains_key(&pk) {
+                    f.retx.remove(&pk);
+                    f.tlp_resent = Some((pk, t));
+                }
+            }
+            return Some(true);
+        }
+        let off = f.segments.get(&seq).map(|g| g.off + cut as u64);
+        let (wire, packets) = tcp_wire(len);
+        let admitted = self.net.up_admit(from, t, cap, wire, packets);
+        let mut offer = Offered {
+            at: t,
+            from,
+            to: Some(to),
+            conn: Some(conn),
+            proto: PacketProto::Tcp,
+            kind: PacketKind::Data,
+            wire,
+            packets,
+            took: admitted.packets,
+            off,
+            resent: Some(true),
+            held: self.held(from, t),
+            transit: None,
+            path_lost: None,
+        };
+        if let Some(f) = self.flows.get_mut(&conn)
+            && let Some(v) = f.sent_at.get_mut(&pk)
+        {
+            f.tlp_resent = Some((pk, v.0));
+            v.0 = t;
+        }
+        if admitted.packets < packets {
+            self.traced(t, conn, "drop", seq, len);
+            if let Some(d) = self.drops.get_mut(from) {
+                *d += 1;
+            }
+            self.queue_lost(from, t, u64::from(packets));
+            self.offered(&offer);
+            return Some(true);
+        }
+        self.traced(t, conn, "rtx", seq, len);
+        let tr = self
+            .net
+            .send(t, from, to, admitted.wire, packets, Carrier::Lossless);
+        self.sent(from, 0);
+        let charge = self.net.up_charge(from, admitted.wire, packets);
+        self.resent(from, charge);
+        let lost = self.net.first_lost(tr.depart, from, to, packets);
+        offer.transit = Some((tr.depart, tr.arrival));
+        offer.path_lost = lost;
+        self.offered(&offer);
+        if lost.is_some() {
+            return Some(true);
+        }
+        let key = self.next;
+        self.next += 1;
+        self.events
+            .insert((tr.arrival, key), Event::Probed { conn });
+        let back = tr.arrival + self.net.one_way(to, from);
+        let f = self.flows.get_mut(&conn)?;
+        let unknown: Vec<Pk> = f
+            .lost
+            .iter()
+            .filter(|(_, v)| v.1.is_none())
+            .map(|(&s, _)| s)
+            .collect();
+        for s in unknown {
+            if let Some(v) = f.lost.get_mut(&s) {
+                v.1 = Some(back);
+                let key = self.next;
+                self.next += 1;
+                self.events.insert((back, key), Event::Lost { conn, pk: s });
+            }
+        }
+        Some(false)
     }
 
     /// RACK's reordering timer of `conn` may be due at `t`
@@ -3030,6 +3268,7 @@ impl Scheduler {
             }
             f.recovery = None;
             f.loss_high = Some(f.sent_end);
+            f.tlp_high = None;
             f.backoff = f.backoff.saturating_add(1);
             f.timed_out = t;
             if let Some(n) = from.and_then(|h| self.rtos.get_mut(h)) {
@@ -3247,9 +3486,15 @@ impl Scheduler {
                 if c.probe_at.is_nil() {
                     // Its tail-loss probe, two smoothed round trips and 2
                     // ms past its last send, unless an acknowledgement
-                    // comes first.
+                    // comes first; with a probe out, its retransmission
+                    // timeout.
                     let srtt = c.flow.srtt.max(c.rtt);
-                    let at = (c.flow.last_send + srtt * 2 + Duration::from_millis(2)).max(t);
+                    let at = if c.flow.tlp_high.is_some() {
+                        c.flow.timer_at
+                    } else {
+                        c.flow.last_send + srtt * 2 + Duration::from_millis(2)
+                    }
+                    .max(t);
                     c.probe_at = at;
                     let key = self.next;
                     self.next += 1;
@@ -3261,7 +3506,10 @@ impl Scheduler {
         let carried = self
             .cross
             .get_mut(i)
-            .map(|c| std::mem::take(&mut c.acks_lost))
+            .map(|c| {
+                c.flow.tlp_high = None;
+                std::mem::take(&mut c.acks_lost)
+            })
             .unwrap_or_default();
         for (s, n, sent) in carried {
             self.cross_acked(t, i, s, n, t - sent);
@@ -3309,15 +3557,44 @@ impl Scheduler {
     }
 
     /// Competing upload `i`'s tail-loss probe is due at `t`: if what lost
-    /// acknowledgements acknowledged is still unheard, the probe's
-    /// acknowledgement, a round trip on, carries it (and may be lost in
-    /// turn, which queues the next probe).
+    /// acknowledgements acknowledged is still unheard, the probe goes, a
+    /// packet of new data past the window (`tcp_send_loss_probe`), through
+    /// the uplink as any segment, whose acknowledgement carries it; the
+    /// next probe is queued a retransmission timeout on, which goes if no
+    /// acknowledgement has come by then, the probe's frame or its
+    /// acknowledgement lost too. With the upload's data all sent, or its
+    /// probe held back by a resend, the last packet goes again, whose
+    /// acknowledgement, a round trip and the uplink's queue on, carries
+    /// it. A simplification: a competing upload has no retransmission
+    /// timeout or loss state, the timeout only the wait before its next
+    /// probe, and any acknowledgement that comes ends its probe's episode
+    /// (`tlp_high`).
     fn cross_probe(&mut self, t: Time, i: usize) {
         let Some(c) = self.cross.get_mut(i) else {
             return;
         };
         c.probe_at = Time::NIL;
         if c.acks_lost.is_empty() {
+            return;
+        }
+        let before = c.flow.sent_end;
+        c.flow.probe_one = true;
+        self.cross_pump(t, i);
+        let Some(c) = self.cross.get_mut(i) else {
+            return;
+        };
+        c.flow.probe_one = false;
+        if c.flow.sent_end > before {
+            c.flow.tlp_high = Some((c.flow.sent_end, false));
+            c.flow.timer_at = t + c.flow.rto_backed();
+            // The next probe is queued now, whatever becomes of this one's
+            // frame: a lost one waits in the resends, which the window may
+            // hold back with the lost acknowledgements' data counted in it.
+            let at = c.flow.timer_at;
+            c.probe_at = at;
+            let key = self.next;
+            self.next += 1;
+            self.events.insert((at, key), Event::CrossProbe { i });
             return;
         }
         let (seq, frames, sent) = c.acks_lost.remove(0);
@@ -3427,14 +3704,16 @@ impl Scheduler {
             let f = &mut c.flow;
             // A segment's sequence number is its first frame's: a resent
             // tail goes alone.
+            let probe = f.probe_one && c.resend.is_empty();
             let (seq, frames) = match c.resend.first_key_value() {
                 Some((&s, &n)) => (s, n),
-                None => (f.sent_end, CROSS_FRAMES),
+                None => (f.sent_end, if probe { 1 } else { CROSS_FRAMES }),
             };
             let len = frames as usize * MSS as usize;
-            if !c.started || at < c.data_at || at >= c.stop || f.holds(len) {
+            if !c.started || at < c.data_at || at >= c.stop || (!probe && f.holds(len)) {
                 return;
             }
+            f.probe_one = false;
             if c.resend.remove(&seq).is_none() {
                 f.sent_end += u64::from(frames);
             }
@@ -3583,10 +3862,11 @@ impl Scheduler {
                     // `tcp_fragment`).
                     let room = (f.cwnd - f.in_flight as f64).max(0.0) as usize / MSS as usize
                         * MSS as usize;
+                    let probe = std::mem::take(&mut f.probe_one);
                     let len = (end - pk.1)
                         .min(room.max(MSS as usize))
                         .min(f.size_goal(rtt));
-                    if f.holds(len) {
+                    if !probe && f.holds(len) {
                         f.held = true;
                         return false;
                     }
@@ -3628,7 +3908,13 @@ impl Scheduler {
                 let mut len = have.min(goal);
                 let room =
                     (f.cwnd - f.in_flight as f64).max(0.0) as usize / MSS as usize * MSS as usize;
-                if room > 0 && room < len {
+                let probe = std::mem::take(&mut f.probe_one);
+                if probe && room == 0 {
+                    // `tcp_write_xmit`'s push_one of 2: one packet past a
+                    // full window; with room, the probe is one segment as
+                    // large as the room, deferred no more.
+                    len = len.min(MSS as usize);
+                } else if room > 0 && room < len {
                     // TSO deferral (`tcp_tso_should_defer`): outside a
                     // recovery and the loss state, a segment the window
                     // would cut waits for
@@ -3643,7 +3929,8 @@ impl Scheduler {
                         .sent_at
                         .first_key_value()
                         .map(|(_, &(sent, _))| sent + srtt);
-                    if f.recovery.is_none()
+                    if !probe
+                        && f.recovery.is_none()
                         && f.loss_high.is_none()
                         && !f.last_send.is_nil()
                         && at - f.last_send < Duration::from_millis(1)
@@ -3655,7 +3942,7 @@ impl Scheduler {
                     }
                     len = room;
                 }
-                if f.holds(len) {
+                if !probe && f.holds(len) {
                     f.held = true;
                     return false;
                 }
@@ -5149,6 +5436,315 @@ mod tests {
     }
 
     #[test]
+    fn a_tail_loss_probe_waits_its_turn_in_the_uplink() {
+        // With nothing unsent the probe resends the last packet out
+        // (`tcp_send_loss_probe`), past the window, into the uplink's
+        // queue: behind a backlog, segment 0's loss is learned once the
+        // probe's acknowledgement is back, the backlog after the probe; a
+        // full queue drops the probe, which then shows nothing. Either way
+        // the retransmission timeout is armed a full one on.
+        let ms = |n: i64| Duration::from_millis(n);
+        let mss = MSS as usize;
+        let t0 = Time::EPOCH + ms(1000);
+        for packets in [200, 100_000] {
+            let (mut wan, conn) = window_conn();
+            let mut f = wan.flows.swap_remove(&conn).unwrap();
+            let mut sim = build();
+            sim.host("a", || async { Ok(()) });
+            sim.client("b", async { Ok(()) });
+            let buffers = SendBuffers::new(SendBuffer {
+                uplink_queue: StdDuration::from_millis(100),
+                window: true,
+            });
+            let sites = [
+                ("a", Site::new(City::Frankfurt, Access::Fiber)),
+                ("b", Site::new(City::Frankfurt, Access::Fiber)),
+            ];
+            let mut wan = Scheduler::new(&sim, &spec(&sites), QUIET, 1, Some(buffers)).unwrap();
+            // The probe goes through host a's uplink: the connection is
+            // between the sim's hosts.
+            let conn = (
+                SocketAddr::new(sim.lookup("a"), conn.0.port()),
+                SocketAddr::new(sim.lookup("b"), conn.1.port()),
+            );
+            f.cwnd = 10.0 * MSS;
+            let f = wan.flows.entry(conn).or_insert(f);
+            for seq in 0..3 {
+                send_seg(f, seq, mss, t0);
+            }
+            f.arm(t0, false, ms(30));
+            assert!(f.tlp);
+            let due = f.timer_at;
+            drop_seg(&mut wan, t0, conn, 0);
+            let cap = wan.window().unwrap();
+            let (wire, _) = tcp_wire(mss);
+            for _ in 0..packets {
+                let a = wan.net.up_admit(0, due, cap, wire, 1);
+                if a.packets == 0 {
+                    break;
+                }
+                wan.net.send(due, 0, 1, a.wire, 1, Carrier::Lossless);
+            }
+            let backlog = wan.net.up_backlog(0, due);
+            wan.probe(due, conn);
+            let f = wan.flows.get(&conn).unwrap();
+            let learned = f.lost[&(0, 0)].1;
+            if packets == 200 {
+                assert!(learned.is_some_and(|at| at >= due + backlog), "{learned:?}");
+                assert!(backlog > ms(1), "{backlog:?}");
+            } else {
+                assert_eq!(learned, None);
+            }
+            assert!(!f.tlp);
+            assert_eq!(f.timer_at, due + f.rto_backed());
+            // One probe out at a time: the timer firing again before its
+            // acknowledgement sends none and arms what is left of the
+            // oldest segment's timeout. The duplicate the full queue
+            // dropped leaves no DSACK to come.
+            assert_eq!(f.tlp_high, Some((3, packets != 200)));
+            let f = wan.flows.get_mut(&conn).unwrap();
+            f.arm(due, true, ms(30));
+            let again = f.timer_at;
+            assert!(f.tlp);
+            let sent = wan.net.up_backlog(0, again);
+            wan.probe(again, conn);
+            let f = wan.flows.get(&conn).unwrap();
+            assert_eq!(wan.net.up_backlog(0, again), sent);
+            assert_eq!(
+                f.timer_at,
+                (t0 + f.rto_backed()).max(again + Duration::from_micros(1))
+            );
+        }
+    }
+
+    #[test]
+    fn a_tail_loss_probe_resends_the_last_packet_on_its_boundary() {
+        // The last segment out, two packets short of 100 bytes, is cut at
+        // its last packet's start (`tcp_fragment` at `(pcount - 1) * mss`),
+        // and that packet alone goes again: delivered, a duplicate sent
+        // anew, timed by the original's send; dropped, a repair, out again
+        // and no longer a loss. Neither is marked lost.
+        let ms = |n: i64| Duration::from_millis(n);
+        let mss = MSS as usize;
+        let t0 = Time::EPOCH + ms(1000);
+        for drop_last in [false, true] {
+            let (mut wan, conn) = windowed_conn();
+            let f = wan.flows.get_mut(&conn).unwrap();
+            f.cwnd = 10.0 * MSS;
+            let mut lens = BTreeMap::new();
+            for (seq, len) in [(0u64, mss), (1, mss), (2, 2 * mss - 100)] {
+                send_seg(f, seq, len, t0);
+                lens.insert(seq, len);
+            }
+            f.arm(t0, false, ms(30));
+            let due = f.timer_at;
+            if drop_last {
+                drop_seg(&mut wan, t0, conn, 2);
+            }
+            wan.probe(due, conn);
+            let ctx = format!("drop_last {drop_last}");
+            let f = &wan.flows[&conn];
+            check_pieces(f, &BTreeSet::new(), &lens, &ctx);
+            assert_eq!(f.sent_at[&(2, mss)], (due, 2 * mss - 100), "{ctx}");
+            assert_eq!(f.sent_at[&(2, 0)], (t0, mss), "{ctx}");
+            let timed = if drop_last { due } else { t0 };
+            assert_eq!(f.tlp_resent, Some(((2, mss), timed)), "{ctx}");
+            assert_eq!(f.tlp_high, Some((3, drop_last)), "{ctx}");
+            assert!(!f.lost.contains_key(&(2, mss)), "{ctx}");
+            assert_eq!(f.lost.contains_key(&(2, 0)), drop_last, "{ctx}");
+            assert!(f.retx.is_empty() && f.resend.is_empty(), "{ctx}");
+        }
+    }
+
+    #[test]
+    fn a_tail_loss_probe_sends_new_data_past_a_full_window() {
+        // With bytes unsent and the window full, the probe is one packet of
+        // new data past it (`tcp_write_xmit`'s push_one of 2), whose
+        // acknowledgement ends the episode and cuts nothing.
+        let ms = |n: i64| Duration::from_millis(n);
+        let mss = MSS as usize;
+        let t0 = Time::EPOCH + ms(1000);
+        let (mut wan, conn) = windowed_conn();
+        let (from, to) = (wan.ip_host[&conn.0.ip()], wan.ip_host[&conn.1.ip()]);
+        let len = 20 * mss;
+        wan.records.insert(
+            7,
+            Record {
+                src: conn.0,
+                dst: conn.1,
+                from,
+                to,
+                what: What::Data { seq: 7, len },
+                wire: len,
+                packets: 20,
+                nominal: false,
+                state: State::InFlight,
+                link: 0,
+            },
+        );
+        wan.flows.get_mut(&conn).unwrap().cwnd = 3.0 * MSS;
+        wan.queue_window(conn, 7);
+        wan.pump(t0, &[conn]);
+        let f = &wan.flows[&conn];
+        assert_eq!(f.out_bytes, 3 * mss);
+        assert!(f.tlp);
+        let (n, due, ssthresh, cuts) = (f.sent_end, f.timer_at, f.ssthresh, wan.cuts[from]);
+        wan.probe(due, conn);
+        let f = &wan.flows[&conn];
+        assert_eq!(f.sent_at.get(&(n, 0)), Some(&(due, mss)));
+        assert_eq!(
+            (f.tlp_high, f.tlp_resent, f.tlp),
+            (Some((n + 1, false)), None, false)
+        );
+        let pieces: Vec<(u64, usize, usize)> = f
+            .sent_at
+            .iter()
+            .map(|(k, v)| (k.0, k.1, v.1 - k.1))
+            .collect();
+        wan.acked(due + ms(30), conn, &pieces);
+        let f = &wan.flows[&conn];
+        assert_eq!(f.tlp_high, None);
+        assert_eq!((f.ssthresh, wan.cuts[from]), (ssthresh, cuts));
+    }
+
+    #[test]
+    fn a_tail_loss_probes_resend_with_no_dsack_to_come_cuts_once_data_past_it_is_acknowledged() {
+        // A resend of the last packet (`tlp_retrans`) keeps the episode open
+        // until an acknowledgement passes what was out when it went; then,
+        // with no DSACK of it to come (a duplicate the full queue dropped, or
+        // a repair), the window is cut to CUBIC's threshold at once
+        // (`tcp_process_tlp_ack`), and the cut counted. A duplicate
+        // delivered, whose DSACK comes, ends the episode with nothing cut.
+        let ms = |n: i64| Duration::from_millis(n);
+        let mss = MSS as usize;
+        let t0 = Time::EPOCH + ms(1000);
+        for case in ["dropped", "repaired", "delivered"] {
+            let (mut wan, conn) = windowed_conn();
+            let f = wan.flows.get_mut(&conn).unwrap();
+            f.cwnd = 10.0 * MSS;
+            for seq in 0..3 {
+                send_seg(f, seq, mss, t0);
+            }
+            f.arm(t0, false, ms(30));
+            let due = f.timer_at;
+            match case {
+                "dropped" => fill_uplink(&mut wan, due),
+                "repaired" => drop_seg(&mut wan, t0, conn, 2),
+                _ => {}
+            }
+            wan.probe(due, conn);
+            let cut = case != "delivered";
+            assert_eq!(wan.flows[&conn].tlp_high, Some((3, cut)), "{case}");
+            let (ssthresh, cuts) = (wan.flows[&conn].ssthresh, wan.cuts[0]);
+            let t1 = due + ms(40);
+            wan.acked(t1, conn, &[(0, 0, mss), (1, 0, mss), (2, 0, mss)]);
+            let f = wan.flows.get_mut(&conn).unwrap();
+            assert_eq!(f.tlp_high.is_some(), cut, "{case}");
+            assert!(f.recovery.is_none(), "{case}");
+            send_seg(f, 3, mss, t1);
+            let cwnd = f.cwnd;
+            wan.acked(t1 + ms(30), conn, &[(3, 0, mss)]);
+            let f = &wan.flows[&conn];
+            assert_eq!(f.tlp_high, None, "{case}");
+            assert_eq!(wan.cuts[0], cuts + u64::from(cut), "{case}");
+            if cut {
+                let want = (cwnd * BETA).max(2.0 * MSS);
+                assert!((f.ssthresh - want).abs() < 1e-6, "{case}: {}", f.ssthresh);
+                assert!(
+                    f.cwnd >= f.ssthresh && f.cwnd < f.ssthresh + MSS,
+                    "{case}: {} {}",
+                    f.cwnd,
+                    f.ssthresh
+                );
+            } else {
+                assert_eq!(f.ssthresh, ssthresh, "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_recovery_or_a_timeout_ends_the_tail_loss_probes_episode() {
+        // `tcp_init_cwnd_reduction` and `tcp_enter_loss` clear
+        // `tlp_high_seq`: with the probe's duplicate dropped, a loss the
+        // acknowledgement after it shows starts a recovery, which cuts once,
+        // the probe's episode gone; a timeout ends it too.
+        let ms = |n: i64| Duration::from_millis(n);
+        let mss = MSS as usize;
+        let t0 = Time::EPOCH + ms(1000);
+        for timeout in [false, true] {
+            let (mut wan, conn) = windowed_conn();
+            let f = wan.flows.get_mut(&conn).unwrap();
+            f.cwnd = 10.0 * MSS;
+            for seq in 0..3 {
+                send_seg(f, seq, mss, t0);
+            }
+            f.arm(t0, false, ms(30));
+            let due = f.timer_at;
+            drop_seg(&mut wan, t0, conn, 0);
+            fill_uplink(&mut wan, due);
+            wan.probe(due, conn);
+            assert_eq!(wan.flows[&conn].tlp_high, Some((3, true)));
+            let cuts = wan.cuts[0];
+            let t1 = due + ms(40);
+            if timeout {
+                wan.time_out(t1, conn, &[(0, 0)]);
+                assert!(wan.flows[&conn].loss_high.is_some());
+            } else {
+                wan.acked(t1, conn, &[(1, 0, mss), (2, 0, mss)]);
+                assert!(wan.flows[&conn].recovery.is_some());
+            }
+            assert_eq!(wan.flows[&conn].tlp_high, None, "timeout {timeout}");
+            assert_eq!(wan.cuts[0], cuts + 1, "timeout {timeout}");
+        }
+    }
+
+    #[test]
+    fn a_competing_uploads_probe_lost_with_its_acknowledgements_queues_the_next() {
+        // Its acknowledgements lost, then its probe's frame dropped by the
+        // full uplink queue, in a recovery whose window holds back the
+        // frame's resend: the next probe goes a retransmission timeout on,
+        // the last packet again, whose acknowledgement carries the lost ones.
+        let ms = |n: i64| Duration::from_millis(n);
+        let mss = MSS as usize;
+        let t0 = Time::EPOCH + ms(1000);
+        let (mut wan, _) = windowed_conn();
+        let mut f = Flow {
+            cwnd: 4.0 * MSS,
+            in_flight: 8 * mss,
+            sent_end: 8,
+            srtt: ms(30),
+            rttvar: ms(5),
+            min_rtt: ms(30),
+            ..Flow::default()
+        };
+        for seq in 0..8 {
+            f.sent_at.insert((seq, 0), (t0, mss));
+        }
+        f.enter_recovery();
+        f.recovery.as_mut().unwrap().out = mss;
+        wan.cross.push(Cross {
+            host: 0,
+            start: t0,
+            stop: t0 + ms(60_000),
+            data_at: t0,
+            rtt: ms(30),
+            flow: f,
+            started: true,
+            trips: 0,
+            resend: BTreeMap::new(),
+            acks_lost: vec![(0, 4, t0)],
+            probe_at: Time::NIL,
+        });
+        let t1 = t0 + ms(100);
+        fill_uplink(&mut wan, t1);
+        wan.cross_probe(t1, 0);
+        assert_eq!(wan.cross[0].flow.sent_end, 9);
+        wan.run_events(t1 + ms(2000));
+        let c = &wan.cross[0];
+        assert!(c.acks_lost.is_empty(), "{:?}", c.acks_lost);
+    }
+
+    #[test]
     fn rack_times_a_loss_from_its_own_send() {
         // Outside a recovery and with a packet SACKed, the reordering window
         // is a quarter of the least round trip (7.5 ms), counted from the
@@ -5302,6 +5898,45 @@ mod tests {
         f.rttvar = Duration::from_millis(5);
         f.min_rtt = Duration::from_millis(30);
         (wan, conn)
+    }
+
+    /// A connection between two sims' hosts with the window model's 100 ms
+    /// queues, its round trip sampled as [`window_conn`]'s.
+    fn windowed_conn() -> (Scheduler, (SocketAddr, SocketAddr)) {
+        let mut sim = build();
+        sim.host("a", || async { Ok(()) });
+        sim.client("b", async { Ok(()) });
+        let buffers = SendBuffers::new(SendBuffer {
+            uplink_queue: StdDuration::from_millis(100),
+            window: true,
+        });
+        let sites = [
+            ("a", Site::new(City::Frankfurt, Access::Fiber)),
+            ("b", Site::new(City::Frankfurt, Access::Fiber)),
+        ];
+        let mut wan = Scheduler::new(&sim, &spec(&sites), QUIET, 1, Some(buffers)).unwrap();
+        let conn = (
+            SocketAddr::new(sim.lookup("a"), 9000),
+            SocketAddr::new(sim.lookup("b"), 40000),
+        );
+        let f = wan.flows.entry(conn).or_default();
+        f.srtt = Duration::from_millis(30);
+        f.rttvar = Duration::from_millis(5);
+        f.min_rtt = Duration::from_millis(30);
+        (wan, conn)
+    }
+
+    /// Fills host 0's uplink queue at `t`.
+    fn fill_uplink(wan: &mut Scheduler, t: Time) {
+        let cap = wan.window().unwrap();
+        let (wire, _) = tcp_wire(MSS as usize);
+        loop {
+            let a = wan.net.up_admit(0, t, cap, wire, 1);
+            if a.packets == 0 {
+                break;
+            }
+            wan.net.send(t, 0, 1, a.wire, 1, Carrier::Lossless);
+        }
     }
 
     /// The access queues drop all of segment `seq` of `conn` that is out.
@@ -6145,13 +6780,22 @@ mod tests {
     /// the driver drops a piece's tail or acknowledges a prefix of a piece
     /// in transit (with another piece in one acknowledgement now and then),
     /// and after them acknowledges only, while the window model's timers
-    /// and resends run, checking [`check_pieces`] after each. Returns the
-    /// steps until all is acknowledged.
-    fn drive_pieces(seed: u64, steps: usize) -> usize {
+    /// and resends run, checking [`check_pieces`] after each. `windowed`,
+    /// the connection is between the sim's hosts with the window model's
+    /// queues ([`windowed_conn`]), the tail-loss probe resending its last
+    /// packet out: the driver acknowledges mostly in order and now and then
+    /// is silent until it fires.
+    /// Returns the steps until all is acknowledged and the probes sent.
+    fn drive_pieces(seed: u64, steps: usize, windowed: bool) -> (usize, usize) {
         let ms = |n: i64| Duration::from_millis(n);
         let mss = MSS as usize;
         let mut s = seed | 1;
-        let (mut wan, conn) = window_conn();
+        let (mut wan, conn) = if windowed {
+            windowed_conn()
+        } else {
+            window_conn()
+        };
+        let mut probes = 0;
         let mut t = Time::EPOCH + ms(1000);
         let mut lens = BTreeMap::new();
         let mut acked = BTreeSet::new();
@@ -6169,13 +6813,29 @@ mod tests {
         }
         for step in 0..steps + 4000 {
             t += ms(1 + (xorshift(&mut s) % 15) as i64);
-            wan.run_events(t);
+            if windowed && xorshift(&mut s).is_multiple_of(6) {
+                // A silence: the tail-loss probe's timer fires.
+                t += ms(70);
+            }
+            // The driver is the network and the receiver: the sender's
+            // pieces on the path and its receiver's acknowledgements go,
+            // the sender's timers run, an instant at a time.
+            let before = wan.flows[&conn].tlp_high;
+            loop {
+                wan.events
+                    .retain(|_, e| !matches!(e, Event::Segment { .. } | Event::Ack { .. }));
+                match wan.events.keys().next() {
+                    Some(&(at, _)) if at <= t => wan.run_events(at),
+                    _ => break,
+                }
+            }
             wan.pump(t, &[conn]);
             let ctx = format!("seed {seed} step {step}");
             check_pieces(&wan.flows[&conn], &acked, &lens, &ctx);
             let f = &wan.flows[&conn];
+            probes += usize::from(before.is_none() && f.tlp_high.is_some());
             if f.segments.is_empty() && f.resend.is_empty() {
-                return step;
+                return (step, probes);
             }
             let transit: Vec<(Pk, usize)> = f
                 .sent_at
@@ -6186,7 +6846,14 @@ mod tests {
             if transit.is_empty() {
                 continue;
             }
-            let (k, end) = transit[(xorshift(&mut s) as usize) % transit.len()];
+            // Windowed, mostly in order: the probe goes only with nothing
+            // SACKed past the cumulative ack.
+            let pick = if windowed && !xorshift(&mut s).is_multiple_of(4) {
+                0
+            } else {
+                (xorshift(&mut s) as usize) % transit.len()
+            };
+            let (k, end) = transit[pick];
             let n = (end - k.1).div_ceil(mss);
             let r = xorshift(&mut s) % 10;
             if step < steps && r < 3 {
@@ -6222,10 +6889,17 @@ mod tests {
 
     #[test]
     fn pieces_hold_together_under_random_losses_and_acknowledgements() {
-        for seed in 1..=400u64 {
-            drive_pieces(seed * 0x9E37_79B9, 60);
-            drive_pieces(seed * 0x2545_F491 + 7, 150);
+        // Without the window model, and with it, its tail-loss probes
+        // resending the last packet out, a repair or a duplicate.
+        let mut probes = 0;
+        for windowed in [false, true] {
+            for seed in 1..=400u64 {
+                for (seed, steps) in [(seed * 0x9E37_79B9, 60), (seed * 0x2545_F491 + 7, 150)] {
+                    probes += drive_pieces(seed, steps, windowed).1;
+                }
+            }
         }
+        assert!(probes > 100, "{probes} probes");
     }
 
     #[test]
