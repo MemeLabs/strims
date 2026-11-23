@@ -254,7 +254,15 @@ crates differ from those the page was built from builds its own page.
   twins (arm `pair-r<n>`, of its seed n) where its cell has them;
   otherwise the cell's twins. seed_budget is judged within each of its
   states (floor and upper), never by a ratio of cell means: a run settles
-  in one, so a cell's mean over 8 runs swings with how many did. A verdict
+  in one, so a cell's mean over 8 runs swings with how many did. How
+  many runs sit at the floor is floor_p's, an exact test stratified by
+  cell (`fisher_strata_p`): floor shares differ between cells, so counts
+  pooled over a group with more repeats in some cells than others (32
+  testbed runs an at-once cell, 8 an arrivals one, against 32 twin seeds
+  each) differ where no cell's shares do. It tests the testbed's total
+  over a group's cells, so cells shifted in opposite directions offset:
+  the arrivals and at-once groups gate apart, but a shift that cancels
+  within one goes unseen. A verdict
   of underpowered is a gating state's interval across a bound, or a gating
   state no cell holds on both sides: it is settled by more testbed runs,
   not by a model change tuned to its point ratio. The places table (non-gating) shows where

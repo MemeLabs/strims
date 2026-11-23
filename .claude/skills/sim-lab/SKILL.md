@@ -190,7 +190,10 @@ their joins.
   fail or underpowered. Underpowered (a gating state's interval across a
   bound, or a gating state no cell holds on both sides) is neither, since
   its runs are too few to tell; more testbed runs settle it, not a model
-  change tuned to its point ratio.
+  change tuned to its point ratio. Its floor_p is stratified by cell
+  (`fisher_strata_p`); the floor counts beside it are pooled, so read a
+  gap between their shares against floor_p, not as a fail. It tests the
+  total over a group's cells, so shifts that cancel between them go unseen.
 - Judge collapse counts by their Fisher p (`collapse_test`), never by
   which seeds collapsed. Leave structural cells (`structural(exp)`) out of
   totals, and say how many collapses they hold.

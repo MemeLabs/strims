@@ -47,11 +47,17 @@ their shaper replays.
            underpowered; a state of under 20 % of the runs not gating; with
            `paired` a run's own twins drawn with it; the runs' places; a
            rerun reading the same
+  CriterionFloorShare  twin_criterion_rows' floor_p, stratified by cell:
+           one cell's fisher_p's; cells alike within, apart in floor share
+           and in testbed runs, near 1 where the pooled shares differ; a
+           shift within the cells small, as the exact convolution reads
+           it; a cell missing a side dropping out
 
   python3 hack/simlab/tests/test_testbed.py
 """
 
 import json
+import math
 import os
 import random
 import re
@@ -59,6 +65,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from fractions import Fraction
 from pathlib import Path
 from unittest import mock
 
@@ -1067,8 +1074,8 @@ class Criterion(unittest.TestCase):
         from simlab import catalog
 
         conn = duckdb.connect()
-        for s in catalog.scoring_statements(["compensated_sum", "pearson", "hypergeom_p", "fisher_p", "mix32_step",
-                                             "mix32", "draw32", "twin_criterion_rows"], set()):
+        for s in catalog.scoring_statements(["compensated_sum", "pearson", "hypergeom_p", "fisher_p", "fisher_strata_p",
+                                             "mix32_step", "mix32", "draw32", "twin_criterion_rows"], set()):
             conn.execute(s)
         conn.execute("CREATE TABLE b (cell VARCHAR, measure VARCHAR, k VARCHAR, seed BIGINT, value DOUBLE, "
                      "basis VARCHAR, arrivals BOOLEAN)")
@@ -1258,8 +1265,8 @@ class CriterionStates(unittest.TestCase):
         from simlab import catalog
 
         cls.conn = duckdb.connect()
-        for s in catalog.scoring_statements(["compensated_sum", "pearson", "hypergeom_p", "fisher_p", "mix32_step",
-                                             "mix32", "draw32", "twin_criterion_rows"], set()):
+        for s in catalog.scoring_statements(["compensated_sum", "pearson", "hypergeom_p", "fisher_p", "fisher_strata_p",
+                                             "mix32_step", "mix32", "draw32", "twin_criterion_rows"], set()):
             cls.conn.execute(s)
 
     def all_rows(self, tb, twin, pairs=None, paired=False, arrivals=()):
@@ -1393,6 +1400,124 @@ class CriterionStates(unittest.TestCase):
         self.assertEqual(self.rows(*args), self.rows(*args))
 
 
+class CriterionFloorShare(unittest.TestCase):
+    """twin_criterion_rows' floor_p, fisher_strata_p of each cell's floor
+    runs, over fixtures of at-once cells: `cells` maps a cell to (testbed
+    runs at the floor, testbed runs, twin runs at the floor, twin runs),
+    every run with one child, a budget of 1 at the floor and 5 above it."""
+
+    @classmethod
+    def setUpClass(cls):
+        import duckdb
+
+        from simlab import catalog
+
+        cls.conn = duckdb.connect()
+        for s in catalog.scoring_statements(["compensated_sum", "pearson", "hypergeom_p", "fisher_p", "fisher_strata_p",
+                                             "mix32_step", "mix32", "draw32", "twin_criterion_rows"], set()):
+            cls.conn.execute(s)
+
+    def row(self, cells, grp="at once", arrivals=(), paired=False, pairs=None):
+        """grp's seed_budget row: the cells in `arrivals` are arrivals cells,
+        and `pairs` maps a cell to each twin run's pair (else NULL)."""
+        def extra(side, cell, i):
+            if side == "tb":
+                return f"'seed': {i + 1}, 'basis': NULL::VARCHAR, 'arrivals': {str(cell in arrivals).lower()}"
+            return f"'pair': {(pairs or {}).get(cell, ['NULL'] * (i + 1))[i]}::BIGINT"
+
+        def runs(side, floors, n):
+            return [f"{{'cell': '{cell}', 'measure': '{m}', 'k': '{side}-{cell}-{i}', 'value': {x}::DOUBLE, "
+                    f"{extra(side, cell, i)}}}"
+                    for cell, c in cells.items() for i in range(c[n])
+                    for m, x in (("seed_budget", 1 if i < c[floors] else 5), ("seed_children", 1),
+                                 ("truth_bps", 100), ("seed_upload", 1))]
+
+        tb, twin = runs("tb", 0, 1), runs("tw", 2, 3)
+        cur = self.conn.execute(f"FROM twin_criterion_rows([{', '.join(twin)}], [{', '.join(tb)}], "
+                                f"paired := {str(paired).lower()}) "
+                                f"WHERE grp = '{grp}' AND measure = 'seed_budget' AND cell IS NULL")
+        return dict(zip([d[0] for d in cur.description], cur.fetchone()))
+
+    def fisher_p(self, k, n, m, n2):
+        return self.conn.execute("SELECT fisher_p(?, ?, ?, ?)", [k, n, m, n2]).fetchone()[0]
+
+    @staticmethod
+    def exact_p(strata):
+        """The stratified p in rationals: the convolution of each cell's
+        hypergeometric distribution of its testbed floor runs, summed over
+        the totals no likelier than the one seen."""
+        dist = {0: Fraction(1)}
+        for k, n, m, n2 in strata:
+            h = k + m
+            cell = {x: Fraction(math.comb(n, x) * math.comb(n2, h - x), math.comb(n + n2, h))
+                    for x in range(max(0, h - n2), min(n, h) + 1)}
+            dist = {t: sum(dist.get(t - x, 0) * p for x, p in cell.items()) for t in range(max(dist) + n + 1)}
+        seen = dist[sum(s[0] for s in strata)]
+        return float(sum(p for p in dist.values() if p <= seen))
+
+    def test_one_cell_reads_fisher_p(self):
+        r = self.row({"c0": (3, 8, 20, 32)})
+        self.assertEqual((r["floor_tb"], r["floor_tb_runs"], r["floor_twin"], r["floor_twin_runs"]), (3, 8, 20, 32))
+        self.assertEqual(r["floor_p"], self.fisher_p(3, 8, 20, 32))
+        self.assertLess(r["floor_p"], 0.5)
+
+    def test_cells_alike_within_read_alike_whatever_their_shares_and_runs(self):
+        # the floor-heavy cell has four times the other's testbed runs, and
+        # its twins as many runs as the other's: the pooled shares, 29/40
+        # against 32/64, differ, the cells' don't
+        r = self.row({"c0": (28, 32, 28, 32), "c1": (1, 8, 4, 32)})
+        self.assertEqual((r["floor_tb"], r["floor_tb_runs"], r["floor_twin"], r["floor_twin_runs"]), (29, 40, 32, 64))
+        self.assertLess(self.fisher_p(29, 40, 32, 64), 0.05)
+        self.assertGreater(r["floor_p"], 0.99)
+        self.assertTrue(r["floor_pass"])
+        # a cell with no floor run, and one all at the floor, on both sides
+        # each, has one total: floor_p doesn't move
+        d = self.row({"c0": (28, 32, 28, 32), "c1": (1, 8, 4, 32), "c2": (0, 8, 0, 32), "c3": (8, 8, 32, 32)})
+        self.assertEqual((d["floor_tb"], d["floor_tb_runs"], d["floor_twin"], d["floor_twin_runs"]), (37, 56, 64, 128))
+        self.assertEqual(d["floor_p"], r["floor_p"])
+
+    def test_no_strata_read_1(self):
+        self.assertEqual(self.conn.execute(
+            "SELECT fisher_strata_p([]::STRUCT(k BIGINT, n BIGINT, m BIGINT, n2 BIGINT)[])").fetchone()[0], 1.0)
+
+    def test_the_all_group_stratifies_across_arrivals_and_at_once(self):
+        strata = [(1, 8, 4, 32), (28, 32, 28, 32)]
+        cells, arr = {"arr": strata[0], "once": strata[1]}, ("arr",)
+        r = self.row(cells, grp="all", arrivals=arr)
+        self.assertEqual((r["floor_tb"], r["floor_tb_runs"], r["floor_twin"], r["floor_twin_runs"]), (29, 40, 32, 64))
+        self.assertAlmostEqual(r["floor_p"] / self.exact_p(strata), 1, delta=1e-9)
+        self.assertGreater(r["floor_p"], 0.99)
+        self.assertEqual(self.row(cells, grp="arrivals", arrivals=arr)["floor_p"], self.fisher_p(*strata[0]))
+
+    def test_paired_counts_each_testbed_runs_own_twins(self):
+        # 8 twins paired with no testbed seed, all at the floor, then 4 of
+        # each of the 8 seeds', 10 of them at the floor
+        pairs = {"c0": [99] * 8 + [i // 4 + 1 for i in range(32)]}
+        r = self.row({"c0": (3, 8, 18, 40)}, paired=True, pairs=pairs)
+        self.assertEqual((r["floor_tb"], r["floor_tb_runs"], r["floor_twin"], r["floor_twin_runs"]), (3, 8, 10, 32))
+        self.assertEqual(r["floor_p"], self.fisher_p(3, 8, 10, 32))
+        u = self.row({"c0": (3, 8, 18, 40)}, pairs=pairs)
+        self.assertEqual((u["floor_twin"], u["floor_twin_runs"], u["floor_p"]), (18, 40, self.fisher_p(3, 8, 18, 40)))
+
+    def test_a_shift_within_the_cells_reads_small(self):
+        strata = [(28, 32, 20, 32), (3, 8, 4, 32)]
+        r = self.row({"c0": strata[0], "c1": strata[1]})
+        self.assertAlmostEqual(r["floor_p"] / self.exact_p(strata), 1, delta=1e-9)
+        self.assertLess(r["floor_p"], 0.01)
+        self.assertEqual((r["floor_pass"], r["verdict"]), (False, "fail"))
+
+    def test_a_cell_missing_a_side_drops_out(self):
+        strata = [(28, 32, 20, 32), (3, 8, 4, 32)]
+        both = self.row({"c0": strata[0], "c1": strata[1]})
+        r = self.row({"c0": strata[0], "c1": strata[1], "c2": (8, 8, 0, 0), "c3": (0, 0, 0, 32)})
+        self.assertEqual((r["floor_tb"], r["floor_tb_runs"], r["floor_twin"], r["floor_twin_runs"]), (31, 40, 24, 64))
+        self.assertEqual(r["floor_p"], both["floor_p"])
+        # the macro itself drops a stratum of either side empty
+        lit = ("[{'k': 3, 'n': 8, 'm': 20, 'n2': 32}, {'k': 8, 'n': 8, 'm': 0, 'n2': 0}, "
+               "{'k': 0, 'n': 0, 'm': 5, 'n2': 32}]")
+        self.assertEqual(self.conn.execute(f"SELECT fisher_strata_p({lit})").fetchone()[0], self.fisher_p(3, 8, 20, 32))
+
+
 class CriterionOf(unittest.TestCase):
     """criterion() through twin_criterion_of over a jobs fixture, with
     twin_runs_of a stub giving each run's measures (RUNS): testbed/x's
@@ -1449,8 +1574,8 @@ class CriterionOf(unittest.TestCase):
                      "JOIN (SELECT unnest(jobs, recursive := true)) j USING (k, src)")
         text = catalog.scoring_text(catalog.scoring_consts())
         for m in catalog.MACRO.finditer(text):
-            if m.group(2) in ("compensated_sum", "pearson", "hypergeom_p", "fisher_p", "mix32_step", "mix32", "draw32",
-                              "testbed_side", "twin_criterion_rows", "twin_criterion_of"):
+            if m.group(2) in ("compensated_sum", "pearson", "hypergeom_p", "fisher_p", "fisher_strata_p", "mix32_step",
+                              "mix32", "draw32", "testbed_side", "twin_criterion_rows", "twin_criterion_of"):
                 conn.execute(text[m.start():catalog.STATEMENT_END.search(text, m.end()).end()])
 
         def lake(sql, **kw):

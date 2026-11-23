@@ -144,6 +144,39 @@ CREATE OR REPLACE MACRO fisher_p(k_, n_, m_, n2_) AS
                        lambda x: hypergeom_p(x, n_, n2_, k_ + m_)),
         lambda pr: pr <= hypergeom_p(k_, n_, n2_, k_ + m_) * (1 + 1e-9))));
 
+-- The two-sided exact p of strata ({k, n, m, n2} each, non-NULL BIGINT
+-- counts: k hits of the first side's n against m of the second's n2)
+-- sharing one hit rate within each stratum, whatever the rates between
+-- them: conditional on each stratum's margins (n, n2 and k + m), the first
+-- side's total hits are the sum of independent hypergeometric counts, whose
+-- distribution is the convolution of theirs (each fisher_p's), and the p is
+-- the probabilities, in order, of every total no likelier than the one
+-- seen, with fisher_p's tolerance. Pooling the strata into one fisher_p
+-- instead tests the pooled shares, which differ wherever the strata's rates
+-- differ and the sides' runs across them aren't in proportion, however
+-- alike the sides are within each. It tests the total alone, so strata
+-- shifted in opposite directions offset, and a shift that cancels over
+-- them goes unseen. A stratum missing a side (n or n2 0) drops out; one
+-- stratum gives fisher_p's bits, as each convolution's first step
+-- multiplies by 1; no stratum gives 1, as fisher_p of none does; strata in
+-- the caller's order, so a reading's bits are the same every time.
+CREATE OR REPLACE MACRO fisher_strata_p(strata) AS
+    list_transform([list_reduce(
+        list_transform(list_filter(strata, lambda fs_s: fs_s.n > 0 AND fs_s.n2 > 0),
+                       lambda fs_s: {'lo': greatest(0, fs_s.k + fs_s.m - fs_s.n2)::BIGINT, 'k': fs_s.k::BIGINT,
+                                     'p': list_transform(range(greatest(0, fs_s.k + fs_s.m - fs_s.n2),
+                                                               least(fs_s.n, fs_s.k + fs_s.m) + 1),
+                                                         lambda fs_x: hypergeom_p(fs_x, fs_s.n, fs_s.n2,
+                                                                                  fs_s.k + fs_s.m))}),
+        lambda fs_a, fs_b: {'lo': fs_a.lo + fs_b.lo, 'k': fs_a.k + fs_b.k,
+                            'p': list_transform(range(len(fs_a.p) + len(fs_b.p) - 1), lambda fs_i: compensated_sum(
+                                     list_transform(range(greatest(0, fs_i - len(fs_b.p) + 1),
+                                                          least(fs_i, len(fs_a.p) - 1) + 1),
+                                                    lambda fs_j: fs_a.p[fs_j + 1] * fs_b.p[fs_i - fs_j + 1])))},
+        {'lo': 0::BIGINT, 'k': 0::BIGINT, 'p': [1.0::DOUBLE]})],
+        lambda fs_d: least(1.0::DOUBLE, compensated_sum(list_filter(
+            fs_d.p, lambda fs_pr: fs_pr <= fs_d.p[fs_d.k - fs_d.lo + 1] * (1 + 1e-9)))))[1];
+
 -- A paired effect's mark: + better, - worse, ~ moved where no direction is
 -- better, ' ' a tie. It moved when its interval excludes no change (1 for
 -- a ratio, 0 for a difference) and it passes the tie band (|ln x| past
@@ -1809,8 +1842,15 @@ CREATE OR REPLACE MACRO draw32(seed, a, b, c) AS mix32(xor(mix32(xor(mix32(xor(m
 -- for a group of one cell or of one value, where DuckDB's corr is NaN), and
 -- for seed_budget the floor-mode shares: the runs whose budget over their
 -- children (at least 1) is below 1.6, floor_tb of floor_tb_runs testbed
--- runs against floor_twin of floor_twin_runs twin runs, and their Fisher p
--- (floor_p).
+-- runs against floor_twin of floor_twin_runs twin runs (summed over the
+-- group's cells), and floor_p, the exact p of the testbed's floor runs
+-- stratified by cell (fisher_strata_p of each cell's counts): a cell's
+-- floor share is its own, and the sides' runs per cell differ (32 testbed
+-- runs in one cell, 8 in another, against 32 twin seeds in each), so the
+-- pooled shares weight the cells apart and differ where every cell's
+-- agree. It tests the testbed's total floor runs over the group's cells,
+-- so cells shifted in opposite directions offset: the arrivals and at-once
+-- groups gate apart, but a shift that cancels within one goes unseen.
 --
 -- seed_budget is compared within each state as well, floor (a run at its
 -- floor, as above) and upper (the rest), each run's state its own: viewers'
@@ -1937,11 +1977,15 @@ CREATE OR REPLACE MACRO twin_criterion_rows(a_rows, b_rows, paired := false, bud
         UNION ALL
         SELECT cell, false, floor FROM (SELECT DISTINCT cell, a_k AS k FROM t WHERE measure = 'seed_budget')
         JOIN af USING (k)),
-    fg AS (
-        SELECT g.grp, count(*) FILTER (WHERE testbed) AS n1, count(*) FILTER (WHERE testbed AND floor) AS k1,
+    fc AS (
+        SELECT cell, count(*) FILTER (WHERE testbed) AS n1, count(*) FILTER (WHERE testbed AND floor) AS k1,
                count(*) FILTER (WHERE NOT testbed) AS n2, count(*) FILTER (WHERE NOT testbed AND floor) AS k2,
                count(*) FILTER (WHERE testbed AND floor IS NOT NULL) AS s1
-        FROM fl JOIN cg USING (cell) JOIN g ON g.grp IN ('all', cg.cgrp) GROUP BY g.grp),
+        FROM fl GROUP BY cell),
+    fg AS (
+        SELECT g.grp, sum(n1)::BIGINT AS n1, sum(k1)::BIGINT AS k1, sum(n2)::BIGINT AS n2, sum(k2)::BIGINT AS k2,
+               sum(s1)::BIGINT AS s1, fisher_strata_p(list({'k': k1, 'n': n1, 'm': k2, 'n2': n2} ORDER BY cell)) AS p
+        FROM fc JOIN cg USING (cell) JOIN g ON g.grp IN ('all', cg.cgrp) GROUP BY g.grp),
     sbt AS (
         SELECT r.cell, r.k, r.value, bf.floor FROM run r JOIN bf USING (k)
         WHERE r.measure = 'seed_budget' AND r.value IS NOT NULL AND bf.floor IS NOT NULL),
@@ -2086,18 +2130,15 @@ CREATE OR REPLACE MACRO twin_criterion_rows(a_rows, b_rows, paired := false, bud
                any_value(CASE WHEN m.measure = 'seed_budget' THEN fg.k1 END) AS floor_tb,
                any_value(CASE WHEN m.measure = 'seed_budget' THEN fg.n1 END) AS floor_tb_runs,
                any_value(CASE WHEN m.measure = 'seed_budget' THEN fg.k2 END) AS floor_twin,
-               any_value(CASE WHEN m.measure = 'seed_budget' THEN fg.n2 END) AS floor_twin_runs
+               any_value(CASE WHEN m.measure = 'seed_budget' THEN fg.n2 END) AS floor_twin_runs,
+               any_value(CASE WHEN m.measure = 'seed_budget' THEN coalesce(fg.p, 1.0) END) AS floor_p
         FROM g CROSS JOIN m LEFT JOIN ranked r ON r.grp = g.grp AND r.measure = m.measure
         LEFT JOIN fg ON fg.grp = g.grp GROUP BY g.grp, m.measure),
     bars AS (
-        SELECT *, CASE WHEN measure = 'seed_budget'
-                       THEN fisher_p(floor_tb, floor_tb_runs, floor_twin, floor_twin_runs) END AS floor_p,
-               CASE WHEN measure <> 'seed_budget' THEN round(ratio, 9) BETWEEN 0.90 AND 1.10 END AS ratio_pass,
+        SELECT *, CASE WHEN measure <> 'seed_budget' THEN round(ratio, 9) BETWEEN 0.90 AND 1.10 END AS ratio_pass,
                CASE WHEN measure <> 'seed_budget' THEN cells > 0 AND in_band >= 0.8 * cells END AS band_pass,
                CASE WHEN measure = 'seed_budget' THEN round(rank_corr, 9) >= 0.8 END AS rank_pass,
-               CASE WHEN measure = 'seed_budget'
-                    THEN round(fisher_p(floor_tb, floor_tb_runs, floor_twin, floor_twin_runs), 9) >= 0.05 END
-                   AS floor_pass
+               CASE WHEN measure = 'seed_budget' THEN round(floor_p, 9) >= 0.05 END AS floor_pass
         FROM summ),
     states AS (
         SELECT bars.*, sbs.* EXCLUDE (grp), places.* EXCLUDE (grp, measure),

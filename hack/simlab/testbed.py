@@ -778,7 +778,11 @@ def criterion(tb_like, tw_like, kind="one", paired=False, budget_stat="mean"):
     any. A group's and measure's verdict is pass, fail or underpowered:
     seed_budget's states (floor and upper) are each judged by a bootstrap
     interval, and one across a bound of its band says that the runs are too
-    few to tell, which a pass or a fail would hide. Its rows as dicts: a
+    few to tell, which a pass or a fail would hide. The share of runs at the
+    floor is judged by floor_p, an exact test stratified by cell
+    (fisher_strata_p): cells' floor shares differ, and a source's repeats
+    per cell needn't match its twins', so shares pooled over a group's
+    cells would weight them apart. Its rows as dicts: a
     group's and measure's (cell None) first, then a cell's and measure's."""
     from . import catalog
 

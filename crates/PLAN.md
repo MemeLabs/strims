@@ -283,9 +283,11 @@ and dropped are in `TRIED.md`.
      Its targets: in each group, for `truth_bps` and `seed_upload`, a
      ratio within 0.90-1.10 and 80 % of the cells within 0.80-1.25; for
      `seed_budget`, a rank correlation of at least 0.8, floor-mode shares
-     alike (p at least 0.05), and within each state holding 20 % of the
-     testbed runs a ratio whose 95 % interval lies within 0.90-1.10, with 8
-     testbed repeats a cell against 32 twin seeds. Choose the relays'
+     alike within cells (a cell-stratified exact p of at least 0.05, of a
+     group's total, which misses shifts that cancel between its cells), and
+     within each state holding 20 % of the testbed runs a ratio whose 95 %
+     interval lies within 0.90-1.10, with 8 testbed repeats a cell against
+     32 twin seeds. Choose the relays'
      meter change after measuring the viewers' gap to a known uplink
      (`STRIMS_SIM_KNOWN_UPLINK=viewers`). A meter reads the uplink whatever
      the node sends, never by probes timed behind its own bursts.
