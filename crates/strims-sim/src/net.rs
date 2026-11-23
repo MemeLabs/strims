@@ -1682,6 +1682,12 @@ impl SendBuffers {
 }
 
 impl SimTcpStream {
+    /// Its connection's key in the WAN model, `None` without the send
+    /// buffers' model.
+    pub(crate) fn conn_key(&self) -> Option<ConnKey> {
+        self.conn.as_ref().map(|&(key, _)| key)
+    }
+
     /// For a data channel's connection, whether a write may go now, or
     /// what the writer, left waiting, waits for: at its host poll, if
     /// `polled`, a check.

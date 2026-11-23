@@ -51,7 +51,9 @@
 //!   [`SAMPLE_EVERY`] as its link probe reads it: the kernel's `TCP_INFO`
 //!   (`unsent`, `unacked`, `cwnd` in bytes, `srtt` in µs) or the model's
 //!   view of the connection (`unsent`, `in_flight`, `pending` and `cwnd`
-//!   in bytes, `upq` the uplink queue in µs); over a data channel its
+//!   in bytes, `upq` the uplink queue in µs, and in the window model its
+//!   sender's `srtt`, `rttvar`, `rto`, `timer` and `tlp`, as the `tcp`
+//!   lines carry them); over a data channel its
 //!   `buffered` amount, and the window model's channel adds its
 //!   association's `cwnd` and `in_flight` and the `upq`.
 //!
@@ -72,12 +74,16 @@
 //! `ack_read`, `ack_timer`, `ack_data`: [`crate::ACK_WHYS`]) with the
 //! delayed ones' mean and p90 wait (`delack_mean_ms`, `delack_p90_ms`).
 //! With [`Bench::trace_tcp`] it adds a
-//! `{"ev":"tcp","t":..,"to":..,"k":..,"seq":..,"len":..,"cwnd":..,"ssthresh":..,"flight":..}`
+//! `{"ev":"tcp","t":..,"to":..,"k":..,"seq":..,"len":..,"cwnd":..,"ssthresh":..,"flight":..,"srtt":..,"rttvar":..,"rto":..,"timer":..,"tlp":..}`
 //! line per event of the window model's TCP the node sends (`k`: `tx`,
-//! `rtx`, `drop`, `ack`, `lost`, `rec`, `end`, `rto` of segment `seq`, or
-//! `acklost` for its acknowledgement lost on the path;
-//! the sender's window, threshold (-1 before the first) and bytes in
-//! flight after it, in bytes), a competing upload's `to` past the nodes,
+//! `rtx`, `drop`, `ack`, `lost`, `rec`, `end`, `rto` of segment `seq`,
+//! `tlp` for its tail-loss probe's firing, or `acklost` for its
+//! acknowledgement lost on the path; the sender's window, threshold (-1
+//! before the first) and bytes in flight after it, in bytes, its smoothed
+//! round trip, variation and backed-off retransmission timeout in µs, and
+//! when its transmit timer fires, -1 with none, and whether that is the
+//! tail-loss probe, 1, or the retransmission timeout, 0), a competing
+//! upload's `to` past the nodes,
 //! for the testbed's packet captures (`run.sh`'s `PCAP`) to set beside.
 //! With [`Bench::trace_sctp`] node 0's log adds a
 //! `{"ev":"pkt","t":..,"sent":..,"lost":..,"peer":..,"bytes":..,"charged":..,"kind":..,"resent":..}`
@@ -537,6 +543,12 @@ pub trait BenchNet: Net {
     ) -> Option<ChannelProbe> {
         None
     }
+
+    /// The probe of `s`'s sender's round-trip estimate and transmit timer
+    /// in the window model, or `None` where the net models none.
+    fn flow_probe(&self, _s: &Self::TcpStream) -> Option<FlowProbe> {
+        None
+    }
 }
 
 impl BenchNet for strims_node::TokioNet {}
@@ -554,6 +566,26 @@ impl BenchNet for SimNet {
             buffers: self.buffers()?,
             wan: self.wan()?,
         })
+    }
+
+    fn flow_probe(&self, s: &SimTcpStream) -> Option<FlowProbe> {
+        Some(FlowProbe {
+            conn: s.conn_key()?,
+            wan: self.wan()?,
+        })
+    }
+}
+
+/// A window model connection's view of its sender's round-trip estimate
+/// and transmit timer.
+pub struct FlowProbe {
+    conn: crate::net::ConnKey,
+    wan: SharedWan,
+}
+
+impl FlowProbe {
+    fn sample(&self, now: Time) -> Option<crate::wan::Timers> {
+        self.wan.lock().as_ref()?.conn_state(self.conn, now).timers
     }
 }
 
@@ -659,6 +691,7 @@ pub async fn node<N: BenchNet, C: BenchClock>(
                 }
                 None => {
                     let probe = net.link_probe(&s, false);
+                    let flow = net.flow_probe(&s);
                     let (r, w) = tokio::io::split(s);
                     tasks.push(Box::pin(writer(
                         w,
@@ -673,7 +706,7 @@ pub async fn node<N: BenchNet, C: BenchClock>(
                         log.clone(),
                     )));
                     if let Some(p) = probe {
-                        tasks.push(Box::pin(sampler(p, peer, clock.clone(), log.clone())));
+                        tasks.push(Box::pin(sampler(p, flow, peer, clock.clone(), log.clone())));
                     }
                 }
             }
@@ -967,9 +1000,11 @@ fn complete<C: BenchClock>(h: &[u8], link: &LinkState, clock: &C, log: &impl Fn(
     }
 }
 
-/// Logs `probe`'s readings of the link to `peer` every [`SAMPLE_EVERY`].
+/// Logs `probe`'s readings of the link to `peer` every [`SAMPLE_EVERY`],
+/// in the window model with `flow`'s.
 async fn sampler<C: BenchClock>(
     mut probe: Box<dyn LinkProbe>,
+    flow: Option<FlowProbe>,
     peer: usize,
     clock: C,
     log: impl Fn(String),
@@ -995,13 +1030,22 @@ async fn sampler<C: BenchClock>(
                 pending,
                 uplink_queue,
                 ..
-            }) => format!(
-                r#"{{"ev":"s","to":{peer},"t":{t},"unsent":{unsent},"in_flight":{},"pending":{},"cwnd":{},"upq":{}}}"#,
-                in_flight.unwrap_or(0),
-                pending.unwrap_or(0),
-                cwnd.unwrap_or(0),
-                uplink_queue.map_or(0, us),
-            ),
+            }) => {
+                let now = clock.time();
+                let timers = flow
+                    .as_ref()
+                    .and_then(|f| f.sample(now))
+                    .map_or_else(String::new, |s| {
+                        format!(",{}", timer_fields(&s, |at| t + (at - now).as_micros()))
+                    });
+                format!(
+                    r#"{{"ev":"s","to":{peer},"t":{t},"unsent":{unsent},"in_flight":{},"pending":{},"cwnd":{},"upq":{}{timers}}}"#,
+                    in_flight.unwrap_or(0),
+                    pending.unwrap_or(0),
+                    cwnd.unwrap_or(0),
+                    uplink_queue.map_or(0, us),
+                )
+            }
             _ => String::new(),
         };
         if !line.is_empty() {
@@ -1009,6 +1053,25 @@ async fn sampler<C: BenchClock>(
         }
         tokio::time::sleep(SAMPLE_EVERY).await;
     }
+}
+
+/// A window model sender's round-trip estimate and transmit timer as a log
+/// line's fields: `srtt`, `rttvar` and `rto` in µs, `timer` when the
+/// transmit timer fires (`at`'s µs, -1 with none) and `tlp` whether it is
+/// the tail-loss probe (1) or the retransmission timeout (0).
+fn timer_fields(t: &crate::wan::Timers, at: impl Fn(Time) -> i64) -> String {
+    format!(
+        r#""srtt":{},"rttvar":{},"rto":{},"timer":{},"tlp":{}"#,
+        t.srtt.as_micros(),
+        t.rttvar.as_micros(),
+        t.rto.as_micros(),
+        if t.timer_at.is_nil() {
+            -1
+        } else {
+            at(t.timer_at)
+        },
+        u8::from(t.tlp)
+    )
 }
 
 /// One node's access link in a simulated bench.
@@ -1456,14 +1519,15 @@ pub fn simulate(bench: &Bench) -> Result<Vec<Vec<String>>, String> {
                 -1
             };
             l.push(format!(
-                r#"{{"ev":"tcp","t":{},"to":{},"k":"{}","seq":{},"len":{},"cwnd":{},"ssthresh":{ssthresh},"flight":{}}}"#,
+                r#"{{"ev":"tcp","t":{},"to":{},"k":"{}","seq":{},"len":{},"cwnd":{},"ssthresh":{ssthresh},"flight":{},{}}}"#,
                 (e.t - t0).as_micros(),
                 e.to,
                 e.what,
                 e.seq,
                 e.len,
                 e.cwnd as i64,
-                e.in_flight
+                e.in_flight,
+                timer_fields(&e.timers, |at| (at - t0).as_micros()),
             ));
         }
     }

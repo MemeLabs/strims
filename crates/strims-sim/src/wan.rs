@@ -512,10 +512,13 @@ type Pk = (u64, usize);
 /// One event of the window model's TCP, traced for the bench
 /// ([`Scheduler::trace_tcp`]): at `t`, on the connection from host `from`
 /// to host `to`, `what` ("tx", "rtx", "drop", "ack", "lost", "rec",
-/// "end", "rto", or "acklost" for the receiver's acknowledgement of it
-/// lost on the path) of segment `seq` of `len` bytes, and the sender's
-/// window, threshold and what the window counts in flight (its packets an
-/// MSS each) after it.
+/// "end", "rto", "tlp" for its tail-loss probe's firing, or "acklost" for
+/// the receiver's acknowledgement of it lost on the path) of segment `seq`
+/// of `len` bytes, and the sender's window, threshold and what the window
+/// counts in flight (its packets an MSS each) after it, with its smoothed
+/// round trip, its variation, its backed-off retransmission timeout
+/// ([`Flow::rto_backed`]) and its transmit timer ([`Flow::timer_at`], `NIL`
+/// with none) and whether that is the tail-loss probe.
 #[derive(Clone, Debug)]
 pub(crate) struct TcpEvent {
     pub t: Time,
@@ -527,6 +530,20 @@ pub(crate) struct TcpEvent {
     pub cwnd: f64,
     pub ssthresh: f64,
     pub in_flight: usize,
+    pub timers: Timers,
+}
+
+/// A window model sender's round-trip estimate and transmit timer: its
+/// smoothed round trip and variation, its backed-off retransmission
+/// timeout, and when its transmit timer fires (`NIL` with none) and whether
+/// that is the tail-loss probe.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Timers {
+    pub srtt: Duration,
+    pub rttvar: Duration,
+    pub rto: Duration,
+    pub timer_at: Time,
+    pub tlp: bool,
 }
 
 /// A competing upload's segment, in frames: two, as Linux's buffers are at
@@ -844,6 +861,17 @@ impl Flow {
     /// new data was last acknowledged (`icsk_rto << icsk_backoff`).
     fn rto_backed(&self) -> Duration {
         self.rto() * (1i64 << self.backoff.min(6))
+    }
+
+    /// Its round-trip estimate and transmit timer, for the bench's trace.
+    fn timers(&self) -> Timers {
+        Timers {
+            srtt: self.srtt,
+            rttvar: self.rttvar,
+            rto: self.rto_backed(),
+            timer_at: self.timer_at,
+            tlp: self.tlp,
+        }
     }
 
     /// Arms the retransmission timeout at `now`, as `tcp_rearm_rto` does:
@@ -1469,6 +1497,7 @@ pub(crate) struct ConnState {
     pub pending: Option<u64>,
     pub uplink_queue: Option<Duration>,
     pub uplink_rate: Option<u64>,
+    pub timers: Option<Timers>,
 }
 
 /// The WAN schedule of one run.
@@ -2069,6 +2098,7 @@ impl Scheduler {
                 pending: Some(pending),
                 uplink_queue: host.map(|h| (self.net.up_free(h) - now).max(Duration::ZERO)),
                 uplink_rate: host.map(|h| self.net.up_rate(h, now)),
+                timers: None,
             };
         }
         let flow = self.flows.get(&conn);
@@ -2085,6 +2115,7 @@ impl Scheduler {
             pending,
             uplink_queue: host.map(|h| (self.net.up_free(h) - now).max(Duration::ZERO)),
             uplink_rate: host.map(|h| self.net.up_rate(h, now)),
+            timers: flow.map(Flow::timers),
         }
     }
 
@@ -2912,11 +2943,15 @@ impl Scheduler {
                 }
             }
         }
+        let fired = f.tlp && f.recovery.is_none() && f.loss_high.is_none();
         f.tlp = false;
         f.rearm_rto(t);
         let key = self.next;
         self.next += 1;
         self.events.insert((t + reach, key), Event::Probed { conn });
+        if fired {
+            self.traced(t, conn, "tlp", 0, 0);
+        }
         self.watch(t, conn);
         if !timed_out.is_empty() {
             self.time_out(t, conn, &timed_out);
@@ -4622,10 +4657,12 @@ impl Scheduler {
         ) else {
             return;
         };
-        let (cwnd, ssthresh, in_flight) = self
+        let (cwnd, ssthresh, in_flight, timers) = self
             .flows
             .get(&conn)
-            .map_or((0.0, 0.0, 0), |f| (f.cwnd, f.ssthresh, f.in_flight));
+            .map_or((0.0, 0.0, 0, Timers::default()), |f| {
+                (f.cwnd, f.ssthresh, f.in_flight, f.timers())
+            });
         if let Some(tr) = self.tcp_trace.as_mut() {
             tr.push(TcpEvent {
                 t,
@@ -4637,6 +4674,7 @@ impl Scheduler {
                 cwnd,
                 ssthresh,
                 in_flight,
+                timers,
             });
         }
     }
@@ -4660,6 +4698,7 @@ impl Scheduler {
             cwnd: c.flow.cwnd,
             ssthresh: c.flow.ssthresh,
             in_flight: c.flow.in_flight,
+            timers: c.flow.timers(),
         });
     }
 
