@@ -146,9 +146,9 @@
 //!   everything it had sent then is acknowledged and cuts the window once,
 //!   its threshold to [`BETA`] of the window; through it the window is
 //!   what is in flight and what proportional rate reduction lets it send
-//!   (RFC 6937, `tcp_cwnd_reduction`), retransmissions first, and at its
-//!   end the threshold. A loss of a segment sent in it starts the next
-//!   once it ends.
+//!   (RFC 6937, `tcp_cwnd_reduction`, once an acknowledgement, over all
+//!   it delivered), retransmissions first, and at its end the threshold.
+//!   A loss of a segment sent in it starts the next once it ends.
 //! - A segment through the receiver's downlink is acknowledged once the
 //!   acknowledgement crosses back, after the receiver's uplink queue. The
 //!   receiver acknowledges as Linux's does ([`ack`]): at once past a
@@ -709,27 +709,47 @@ struct Tail {
 /// (RFC 6937, `tcp_cwnd_reduction`) lets the sender send on each
 /// acknowledgement: while more than the threshold is in flight, the
 /// threshold's share of what was delivered since it began, less what it
-/// sent; under the threshold, as much as was delivered and a packet more
-/// when the cumulative ack advanced without a new loss, up to the
-/// threshold. Losses it learns of in it cut nothing more; at its end the
-/// window is the threshold (`tcp_end_cwnd_reduction`: Linux undoes only
-/// spurious retransmissions, which the model has none of), and if a
-/// segment sent in it is still lost the next recovery begins.
+/// sent; under the threshold (the slow start reduction bound), the more
+/// of what was delivered since it began less what it sent and what the
+/// acknowledgement delivered, and a packet more when it advanced the
+/// cumulative ack without a new loss, up to the threshold. The step runs
+/// once an acknowledgement, over all the segments it covers, as
+/// `tcp_cong_control` takes its `acked_sacked`: the packet more is one for
+/// each of Linux's acknowledgements, whatever it delivered (a connection's
+/// acknowledgement in the model is one, its receiver acknowledging each
+/// packet while a hole is open; a competing upload's stands for one a
+/// frame while a loss it knows of is unrepaired, as its receiver then
+/// acknowledges each at once, and one every two frames after, as it
+/// acknowledges in order), and what the sender left unsent of a step's
+/// room carries to the next only through `prr_out`.
+/// Losses it learns of in it cut nothing more; at its end the window is
+/// the threshold (`tcp_end_cwnd_reduction`: Linux undoes only spurious
+/// retransmissions, which the model has none of), and if a segment sent
+/// in it is still lost the next recovery begins.
 #[derive(Clone, Copy, Debug)]
 struct Recovery {
     high: u64,
     prior: f64,
     /// Bytes delivered and sent since it began (`prr_delivered`,
-    /// `prr_out`), and the packets the slow start reduction bound added
-    /// (one an acknowledgement that advanced snd_una and marked no loss),
-    /// in bytes. In a recovery the receiver's out-of-order queue isn't
-    /// empty, so it acknowledges each packet at once (`__tcp_ack_snd_check`):
-    /// a segment acknowledged at the cumulative point stands for an ack a
-    /// packet, a bonus each. They add up, since a segment takes more than
-    /// one.
+    /// `prr_out`).
     delivered: usize,
     out: usize,
-    bonus: usize,
+}
+
+/// What one acknowledgement delivered, over the segments it covers, for a
+/// recovery's rate reduction ([`Flow::reduction`]) and the window's
+/// growth: what it newly acknowledged or SACKed, in window bytes (a
+/// packet an MSS, as `acked_sacked` counts packets), whether it advanced
+/// the cumulative ack point (`FLAG_SND_UNA_ADVANCED`), whether RACK marked
+/// a segment lost on it, and the bytes the cumulative ack covered: with
+/// any, the window grows by all it delivered, `bytes`; with none, by
+/// nothing (`tcp_may_raise_cwnd`'s `FLAG_DATA_ACKED`).
+#[derive(Clone, Copy, Debug, Default)]
+struct AckStep {
+    bytes: usize,
+    advanced: bool,
+    lost: bool,
+    cumulative: usize,
 }
 
 impl Default for Flow {
@@ -1048,7 +1068,6 @@ impl Flow {
             prior,
             delivered: 0,
             out: 0,
-            bonus: 0,
         });
     }
 
@@ -1136,14 +1155,17 @@ impl Flow {
     }
 
     /// The recovery's window on an acknowledgement of `acked` bytes, which
-    /// `advanced` the cumulative ack point or not and marked segments lost
-    /// or not: [`Recovery`]'s rate reduction, as `tcp_cwnd_reduction`
+    /// stands for `advancing` of Linux's acknowledgements that advanced the
+    /// cumulative ack point and marked segments lost or not: [`Recovery`]'s rate reduction, as `tcp_cwnd_reduction`
     /// computes it, in packets (the threshold and the window before the
     /// cut in whole ones, `snd_ssthresh` and `prior_cwnd`): above the
     /// threshold the ceiling of its share of what was delivered, less what
-    /// went; at least one packet before anything went (the forced fast
-    /// retransmit) and never under what is in flight after.
-    fn reduction(&mut self, acked: usize, advanced: bool, newly_lost: bool) {
+    /// went; under it the more of what was delivered less what went and
+    /// what this acknowledgement delivered, and a packet more for each of
+    /// the `advancing` acknowledgements, unless it marked a loss; at least one packet
+    /// before anything went (the forced fast retransmit) and never under
+    /// what is in flight after.
+    fn reduction(&mut self, acked: usize, advancing: u32, newly_lost: bool) {
         let Some(r) = self.recovery.as_mut() else {
             return;
         };
@@ -1161,12 +1183,8 @@ impl Flow {
             let prior = ((r.prior / MSS + 1e-9).floor() as i64).max(1);
             (ssthresh * delivered + prior - 1) / prior - out
         } else {
-            if advanced && !newly_lost {
-                r.bonus += acked;
-            }
-            (delivered + packets(r.bonus) - out)
-                .max(packets(acked))
-                .min(delta)
+            let bound = if newly_lost { 0 } else { i64::from(advancing) };
+            ((delivered - out).max(packets(acked)) + bound).min(delta)
         };
         let sndcnt = sndcnt.max(i64::from(out == 0));
         self.cwnd = ((pipe + sndcnt) as f64 * MSS).max(MSS);
@@ -1186,7 +1204,7 @@ impl Flow {
     /// (`tcp_rack_reo_timeout`'s `tcp_rearm_rto`).
     fn recover_at(&mut self, now: Time) {
         self.enter_recovery();
-        self.reduction(MSS as usize, false, true);
+        self.reduction(MSS as usize, 0, true);
         if self.tlp || self.timer_at.is_nil() {
             self.rearm_rto(now);
         }
@@ -2158,11 +2176,11 @@ impl Scheduler {
             let event = entry.remove();
             match event {
                 Event::Ack { conn, pieces } => {
-                    // Linux takes an acknowledgement whole (`tcp_ack`), then
-                    // sends what the window has room for.
-                    for (seq, len) in pieces {
-                        self.acked(t, conn, seq, len);
-                    }
+                    // Linux takes an acknowledgement whole (`tcp_ack`): its
+                    // segments, then a recovery's rate reduction once for
+                    // all they delivered, then it sends what the window has
+                    // room for.
+                    self.acked(t, conn, &pieces);
                     self.pump(t, &[conn]);
                     continue;
                 }
@@ -2479,12 +2497,47 @@ impl Scheduler {
             .map(|m| Duration::from(m.uplink_queue))
     }
 
+    /// An acknowledgement of `pieces` (each a segment of `conn` and its
+    /// bytes it covers) reached the sender at `t`: each piece in turn
+    /// ([`Scheduler::piece_acked`]), which settles the loss state and the
+    /// recovery, then once for all they delivered a recovery's rate
+    /// reduction or, outside one, the window's growth, as Linux's `tcp_ack`
+    /// runs `tcp_fastretrans_alert` before `tcp_cong_control`.
+    fn acked(&mut self, t: Time, conn: (SocketAddr, SocketAddr), pieces: &[(u64, usize)]) {
+        let mut step = AckStep::default();
+        for &(seq, len) in pieces {
+            self.piece_acked(t, conn, seq, len, &mut step);
+        }
+        let base = self.conn_rtt(conn);
+        let Some(f) = self.flows.get_mut(&conn) else {
+            return;
+        };
+        if f.recovery.is_some() {
+            f.reduction(step.bytes, u32::from(step.advanced), step.lost);
+        } else if step.cumulative > 0 && f.limited() {
+            // `tcp_may_raise_cwnd`: data the cumulative ack covers lets the
+            // window grow, a SACK's alone doesn't (`FLAG_DATA_ACKED`,
+            // tcp_input.c:3838-3851), and then by all the acknowledgement
+            // delivered, SACKed pieces too (`acked_sacked`,
+            // tcp_input.c:3872-3873).
+            f.grow(t, step.bytes, base);
+        }
+    }
+
     /// The `len` bytes at `seq` of `conn` were acknowledged at `t`, as
     /// Linux's `tcp_ack` takes an acknowledgement: what it delivered, the
     /// end of a recovery it completes, the losses RACK marks, a recovery
-    /// they start, then the window: a recovery's rate reduction, or
-    /// outside one its growth.
-    fn acked(&mut self, t: Time, conn: (SocketAddr, SocketAddr), seq: u64, len: usize) {
+    /// they start, then outside a recovery the window's growth. What it
+    /// delivered adds to `step`, the acknowledgement's, which a recovery's
+    /// rate reduction takes once its segments are all taken.
+    fn piece_acked(
+        &mut self,
+        t: Time,
+        conn: (SocketAddr, SocketAddr),
+        seq: u64,
+        len: usize,
+        step: &mut AckStep,
+    ) {
         self.room_moved.push(conn);
         let base = self.conn_rtt(conn);
         let Some(f) = self.flows.get_mut(&conn) else {
@@ -2585,16 +2638,13 @@ impl Scheduler {
                 *n += 1;
             }
         }
+        step.bytes += window_bytes(len);
+        step.advanced |= advanced;
+        step.lost |= newly_lost;
         let in_recovery = f.recovery.is_some();
-        if in_recovery {
-            f.reduction(len, advanced, newly_lost);
-        } else if (seq <= una || advanced) && f.limited() {
-            // `tcp_may_raise_cwnd`: data the cumulative ack covers, not a
-            // SACK's alone.
-            f.grow(t, len, base);
-        }
         // Data acknowledged at the cumulative point re-arms the timer.
         if seq <= una || advanced {
+            step.cumulative += len;
             f.arm(t, true, base);
         }
         if self.tcp_trace.is_some() {
@@ -3081,13 +3131,22 @@ impl Scheduler {
             f.retx.remove(&seq);
             f.sampled(seq, rtt);
             let advanced = f.snd_una() > una;
+            // Its receiver acknowledges each frame at once while a hole is
+            // open, and every two frames in order: an acknowledgement of a
+            // segment stands for one a frame while a loss the upload knows
+            // of is unrepaired, else one every two.
+            let acks = if f.retx.is_empty() {
+                frames.div_ceil(2)
+            } else {
+                frames
+            };
             f.recovered();
             if f.recovery.is_none() && f.loss_high.is_none() && !f.retx.is_empty() {
                 f.enter_recovery();
             }
             // An upload always has data: its window always limits it.
             if f.recovery.is_some() {
-                f.reduction(len, advanced, false);
+                f.reduction(len, if advanced { acks } else { 0 }, false);
             } else {
                 f.grow(t, len, c.rtt);
             }
@@ -3120,7 +3179,7 @@ impl Scheduler {
             c.resend.insert(seq, frames);
             if f.recovery.is_none() && f.loss_high.is_none() {
                 f.enter_recovery();
-                f.reduction(MSS as usize, false, true);
+                f.reduction(MSS as usize, 0, true);
             } else {
                 f.lost_in_recovery(len);
             }
@@ -4823,7 +4882,7 @@ mod tests {
         while f.in_flight - seg > f.ssthresh as usize {
             f.in_flight -= seg;
             delivered += 1;
-            f.reduction(seg, false, false);
+            f.reduction(seg, 0, false);
             out += send_allowed(&mut f, seg);
             let linux = (70 * delivered).div_ceil(100).max(1);
             assert_eq!(out, linux, "sent after {delivered} packets delivered");
@@ -4867,8 +4926,8 @@ mod tests {
         wan.probe(probe, conn);
         let f = wan.flows.get(&conn).unwrap();
         assert!(f.recovery.is_none());
-        wan.acked(probe + ms(5), conn, 1, seg);
-        wan.acked(probe + ms(5), conn, 2, seg);
+        wan.acked(probe + ms(5), conn, &[(1, seg)]);
+        wan.acked(probe + ms(5), conn, &[(2, seg)]);
         let f = wan.flows.get(&conn).unwrap();
         assert!(
             f.recovery.is_some(),
@@ -4934,7 +4993,7 @@ mod tests {
             f.lost.get(&0).is_some_and(|v| v.1.is_some()),
             "a lost retransmission waits for its timeout"
         );
-        wan.acked(t0 + ms(332), conn, 3, seg);
+        wan.acked(t0 + ms(332), conn, &[(3, seg)]);
         let f = wan.flows.get(&conn).unwrap();
         assert!(f.loss_high.is_none(), "still in the loss state");
         let r = f.recovery.expect("no recovery");
@@ -4950,7 +5009,7 @@ mod tests {
         // marks it at once, and the loss state stays.
         let (mut wan, conn) = setup();
         wan.dropped(t0 + ms(301), conn, 3);
-        wan.acked(t0 + ms(333), conn, 4, seg);
+        wan.acked(t0 + ms(333), conn, &[(4, seg)]);
         let f = wan.flows.get(&conn).unwrap();
         assert!(f.resend.contains(&3), "not marked at once");
         assert_eq!(f.loss_high, Some(3));
@@ -5060,7 +5119,7 @@ mod tests {
             wan.dropped(t1, conn, seq);
         }
         let due = wan.flows[&conn].lost[&1].1.unwrap();
-        wan.acked(t1 + ms(10), conn, 0, mss);
+        wan.acked(t1 + ms(10), conn, &[(0, mss)]);
         wan.pump(t1 + ms(10), &[conn]);
         assert!(wan.flows[&conn].timer_at > due);
         wan.run_events(due);
@@ -5156,11 +5215,123 @@ mod tests {
         f.sacked.extend([(3, 2), (4, 2)]);
         f.sent_end = 5;
         wan.dropped(t0 + ms(1), conn, 2);
-        wan.acked(t0 + ms(50), conn, 1, seg);
+        wan.acked(t0 + ms(50), conn, &[(1, seg)]);
         let f = wan.flows.get(&conn).unwrap();
         assert!(f.loss_high.is_none(), "still in the loss state");
         assert!(f.recovery.is_some_and(|r| r.high == 5), "no recovery");
         assert!(!f.lost.contains_key(&2) && f.resend.contains(&2));
+    }
+
+    #[test]
+    fn an_acknowledgement_settles_its_state_before_its_step() {
+        // One acknowledgement covers segment 0 at the cumulative point and
+        // segments 4 and 5 past segment 3, which was dropped: three packets
+        // SACKed past it, RACK marks 3 lost at once and a recovery begins
+        // from the window before the acknowledgement, which grows nothing
+        // (`tcp_fastretrans_alert` runs before `tcp_cong_control`); its
+        // rate reduction counts each piece's packets, the two short pieces
+        // one each (`acked_sacked`), four in all.
+        let ms = |n: i64| Duration::from_millis(n);
+        let seg = 2 * MSS as usize;
+        let t0 = Time::EPOCH + ms(1000);
+        let (mut wan, conn) = window_conn();
+        let f = wan.flows.entry(conn).or_default();
+        f.cwnd = 10.0 * MSS;
+        for (seq, len) in [(0, 100), (1, seg), (2, seg), (3, seg)] {
+            send_seg(f, seq, len, t0);
+        }
+        send_seg(f, 4, seg, t0 + ms(1));
+        send_seg(f, 5, 100, t0 + ms(1));
+        wan.dropped(t0, conn, 3);
+        wan.acked(t0 + ms(40), conn, &[(0, 100), (4, seg), (5, 100)]);
+        let f = wan.flows.get(&conn).unwrap();
+        let r = f.recovery.expect("no recovery");
+        assert!((r.prior - 10.0 * MSS).abs() < 1e-6, "{}", r.prior / MSS);
+        assert_eq!(r.delivered, 4 * MSS as usize);
+        assert!(f.resend.contains(&3));
+    }
+
+    #[test]
+    fn an_acknowledgement_at_the_cumulative_point_grows_the_window_by_all_it_delivered() {
+        // In slow start, an acknowledgement covering segment 0 and SACKing
+        // segment 2 grows the window by both, four packets
+        // (`tcp_cong_avoid`'s `acked_sacked`); one SACKing segment 2 alone
+        // grows nothing (`tcp_may_raise_cwnd`'s `FLAG_DATA_ACKED`).
+        let ms = |n: i64| Duration::from_millis(n);
+        let seg = 2 * MSS as usize;
+        let t0 = Time::EPOCH + ms(1000);
+        let cwnd_after = |pieces: &[(u64, usize)]| {
+            let (mut wan, conn) = window_conn();
+            let f = wan.flows.entry(conn).or_default();
+            f.cwnd = 10.0 * MSS;
+            for seq in 0..5 {
+                send_seg(f, seq, seg, t0);
+            }
+            assert!(f.limited());
+            wan.acked(t0 + ms(30), conn, pieces);
+            let f = &wan.flows[&conn];
+            assert!(f.recovery.is_none());
+            f.cwnd / MSS
+        };
+        let both = cwnd_after(&[(0, seg), (2, seg)]);
+        assert!((both - 14.0).abs() < 1e-6, "{both}");
+        let sack = cwnd_after(&[(2, seg)]);
+        assert!((sack - 10.0).abs() < 1e-6, "{sack}");
+    }
+
+    #[test]
+    fn a_competing_uploads_acknowledgement_stands_for_one_a_frame_while_a_hole_is_open() {
+        // Under the threshold in a recovery, the acknowledgement of a
+        // four-frame segment at the cumulative point earns a packet more
+        // for each of the receiver's acknowledgements it stands for: four
+        // while a loss the upload knows of is unrepaired, its receiver
+        // acknowledging each frame past the hole at once, and two once
+        // none is, as it acknowledges every two frames in order.
+        let ms = |n: i64| Duration::from_millis(n);
+        let t0 = Time::EPOCH + ms(1000);
+        let cwnd_after = |hole: bool| {
+            let (mut wan, _) = window_conn();
+            let mut f = Flow {
+                cwnd: 30.0 * MSS,
+                in_flight: 8 * MSS as usize,
+                sent_end: 10,
+                ..Flow::default()
+            };
+            f.sent_at.extend([(0, t0), (1, t0)]);
+            if hole {
+                f.retx.insert(9);
+            }
+            f.enter_recovery();
+            wan.cross.push(Cross {
+                host: 0,
+                start: t0,
+                stop: t0 + ms(10_000),
+                data_at: t0,
+                rtt: ms(30),
+                flow: f,
+                started: false,
+                trips: 0,
+                resend: BTreeMap::new(),
+                acks_lost: Vec::new(),
+                probe_at: Time::NIL,
+            });
+            wan.cross_acked(t0 + ms(30), 0, 0, 4, ms(30));
+            let f = &wan.cross[0].flow;
+            assert!(f.recovery.is_some());
+            f.cwnd / MSS
+        };
+        // A threshold of 21 packets, 4 in flight after: the step is the 4
+        // delivered and the packets more.
+        assert!(
+            (cwnd_after(true) - 12.0).abs() < 1e-6,
+            "{}",
+            cwnd_after(true)
+        );
+        assert!(
+            (cwnd_after(false) - 10.0).abs() < 1e-6,
+            "{}",
+            cwnd_after(false)
+        );
     }
 
     #[test]
@@ -5174,7 +5345,7 @@ mod tests {
         let mut out = 0;
         for k in 1..=20usize {
             f.in_flight -= seg;
-            f.reduction(seg, false, false);
+            f.reduction(seg, 0, false);
             out += send_allowed(&mut f, seg);
             assert_eq!(out, (70 * k).div_ceil(100).max(1), "after {k} delivered");
         }
@@ -5188,12 +5359,12 @@ mod tests {
         let seg = MSS as usize;
         let mut f = recovering(100, seg);
         f.in_flight -= 2 * seg;
-        f.reduction(seg, false, true);
+        f.reduction(seg, 0, true);
         assert!(!f.holds(2 * seg), "the forced retransmission goes");
         f.in_flight += 2 * seg;
         f.recovery_sent(2 * seg);
         f.in_flight -= seg;
-        f.reduction(seg, false, false);
+        f.reduction(seg, 0, false);
         assert!(
             f.cwnd >= f.in_flight as f64,
             "cwnd {} under the flight {}",
@@ -5362,38 +5533,62 @@ mod tests {
 
     #[test]
     fn under_the_threshold_a_recovery_grows_a_packet_an_advancing_ack() {
-        // Under ssthresh, `tcp_cwnd_reduction` sends what was delivered and
-        // a packet more for each acknowledgement that advanced snd_una and
-        // marked no loss, up to ssthresh: the receiver acknowledges each
-        // packet of a two-packet segment, so the flight grows a segment for
-        // each such segment acknowledged.
-        let seg = crate::spec::WINDOW_SEGMENT;
+        // Under ssthresh, `tcp_cwnd_reduction` lets out the more of what was
+        // delivered less what went and what the acknowledgement delivered,
+        // and a packet more if it advanced snd_una and marked no loss, up
+        // to ssthresh. In a recovery the receiver acknowledges each packet
+        // at once, so the flight grows a packet an acknowledgement.
+        let seg = MSS as usize;
         let mut f = recovering(100, seg);
-        let ssthresh_segs = (f.ssthresh as usize).div_ceil(seg);
+        let ssthresh = (f.ssthresh / MSS + 1e-9).floor() as usize;
         f.in_flight = 20 * seg;
         for k in 1..=60 {
             f.in_flight -= seg;
-            f.reduction(seg, true, false);
+            f.reduction(seg, 1, false);
             send_allowed(&mut f, seg);
-            let segs = f.in_flight / seg;
-            assert!(
-                f.in_flight as f64 <= f.ssthresh,
-                "ack {k}: {segs} segments in flight"
-            );
-            assert!(
-                segs + 1 >= (20 + k).min(ssthresh_segs),
-                "ack {k}: {segs} segments in flight"
-            );
+            assert_eq!(f.in_flight / seg, (20 + k).min(ssthresh), "ack {k}");
         }
-        // An acknowledgement that marks a loss sends only what it delivered.
+        // An acknowledgement that marks a loss lets out only what it
+        // delivered.
         let mut f = recovering(100, seg);
         f.in_flight = 20 * seg;
         for _ in 0..10 {
             f.in_flight -= seg;
-            f.reduction(seg, true, true);
+            f.reduction(seg, 1, true);
             send_allowed(&mut f, seg);
         }
         assert_eq!(f.in_flight, 20 * seg);
+    }
+
+    #[test]
+    fn a_recovery_carries_no_packet_more_the_sender_left_unsent() {
+        // The packet more is one an acknowledgement, not one a packet it
+        // delivered: an acknowledgement of four packets lets out five.
+        let seg = MSS as usize;
+        let mut f = recovering(100, seg);
+        f.in_flight = 20 * seg;
+        f.recovery.as_mut().unwrap().out = seg;
+        f.in_flight -= 4 * seg;
+        f.reduction(4 * seg, 1, false);
+        assert_eq!(send_allowed(&mut f, seg), 5);
+        // A sender with nothing to send leaves the room unused: the
+        // delivered less what went carries to the next acknowledgement, its
+        // packets more don't. Ten advancing acknowledgements of a packet,
+        // nothing sent: the window is the flight, the nine delivered past
+        // what went and one, twenty packets, not twenty-nine.
+        let mut f = recovering(100, seg);
+        f.in_flight = 20 * seg;
+        f.recovery.as_mut().unwrap().out = seg;
+        for _ in 0..10 {
+            f.in_flight -= seg;
+            f.reduction(seg, 1, false);
+        }
+        assert_eq!(f.in_flight, 10 * seg);
+        assert!(
+            (f.cwnd - (10.0 + 10.0 - 1.0 + 1.0) * MSS).abs() < 1e-6,
+            "{}",
+            f.cwnd / MSS
+        );
     }
 
     #[test]
