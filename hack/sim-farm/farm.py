@@ -549,7 +549,14 @@ for good the second time.
 AWS: the aws CLI's credentials (its default profile, or the config
 file's). A run launches in the regions --regions names, else the config
 file's aws_regions, else the aws CLI's one region ($AWS_REGION, or the
-profile's), and every call names its region. In each, the farm needs
+profile's), and every call names its region. A call that fails
+transiently (no answer, a throttle, a service-side error) past the CLI's
+own 5 attempts is tried again after 2, 5 and 15 s (aws_cli), but for a
+launch's throttle, which backs the region off for a minute at once; a
+launch that still fails so backs its region off for 10 minutes, from
+its failure, and one that went through unanswered keeps the instance
+its client token finds. In
+each region, the farm needs
 subnets that map public IPs on launch; on first use there it imports the
 key pair and creates the security group, and each run finds that
 region's Ubuntu image and spot quota. target/sim-farm/regions lists
@@ -631,6 +638,7 @@ import tomllib
 import traceback
 import urllib.request
 import uuid
+from collections.abc import Collection
 from pathlib import Path
 
 import worker
@@ -864,6 +872,31 @@ QUOTA_ERRORS = {"MaxSpotInstanceCountExceeded", "VcpuLimitExceeded"}
 # The account's API request rate in a region ran out: its launches wait
 # THROTTLE_BACKOFF while the tick plans the deficit elsewhere.
 THROTTLE_ERRORS = {"RequestLimitExceeded", "Throttling", "ThrottlingException"}
+# Retries of an aws CLI call that fails transiently (aws_cli), a delay
+# before each.
+AWS_RETRIES = (2, 5, 15)
+# The aws CLI's timeouts, in seconds: to connect, on every call (its
+# default is 60), and to read an answer, on the EC2 and service-quotas
+# calls (aws), whose answers are small and quick; S3's transfers keep the
+# CLI's 60.
+AWS_CONNECT_S = 10
+AWS_READ_S = 20
+# A transient failure: the CLI's own errors when no answer came (a connect
+# or read timeout, a connection closed or reset, a TLS handshake cut off
+# by an EOF or a reset, an endpoint it couldn't reach), and the codes of
+# an answer that throttles or failed on the service's side (aws_transient).
+# A certificate that fails to verify is no transient: it fails again.
+AWS_NO_ANSWER = re.compile(
+    r"(Connect|Read) timeout on endpoint URL|Could not connect to the endpoint URL"
+    r"|Connection was closed before we received a valid response|Connection reset by peer"
+    r"|SSL validation failed for \S+ .*(EOF|reset)"
+)
+AWS_TRANSIENT_CODES = THROTTLE_ERRORS | {
+    "EC2ThrottledException", "RequestThrottled", "RequestThrottledException", "ThrottledException",
+    "TooManyRequestsException", "SlowDown", "BandwidthLimitExceeded", "RequestTimeout",
+    "RequestTimeoutException", "PriorRequestNotComplete", "InternalError", "InternalFailure",
+    "ServiceUnavailable", "Unavailable", "ServiceException", "InternalServerException",
+}
 
 
 class Log:
@@ -1776,25 +1809,103 @@ def build_testbed(matrix: Matrix) -> None:
 
 
 class AwsError(Exception):
-    def __init__(self, code: str, msg: str) -> None:
+    """A failed aws CLI call (aws): its answer's code, none without an
+    answer, and whether any of its tries went unanswered, which may have
+    gone through all the same."""
+
+    def __init__(self, code: str, msg: str, unanswered: bool = False) -> None:
         super().__init__(msg)
         self.code = code
+        self.unanswered = unanswered
 
 
-def aws(region: str, *args: str) -> dict:
-    """An aws CLI call in `region`. It runs in a session of its own, so a ^C
-    at the terminal reaches the controller alone, which lets a launch
-    finish (Run.held) and terminates the run's instances before it exits.
-    The CLI retries a throttled call 4 times, not its default 2, so a busy
-    account's terminations and describes go through."""
+def aws_code(stderr: str) -> str:
+    """The error code of a failed aws CLI call's answer; none without one."""
+    m = re.search(r"An error occurred \(([^)]+)\)", stderr)
+    return m.group(1) if m else ""
+
+
+def aws_transient(stderr: str) -> bool:
+    """Whether a failed aws CLI call may go through on another try: no
+    answer came (AWS_NO_ANSWER), or the answer throttled or failed on the
+    service's side, by one of AWS_TRANSIENT_CODES (InternalError,
+    ServiceUnavailable, ...) or, where its body named no code, its bare
+    5xx status (S3's HEAD). A 5xx with any other code is final, as EC2's
+    capacity codes are. Any other answer is final, a 4xx above all: an
+    auth or permission error (AccessDenied, UnauthorizedOperation) wants
+    the farm user's policy changed, so it fails at once, and a request
+    that's wrong fails again; so are the capacity and quota codes, which
+    Run.scale answers by planning elsewhere."""
+    code = aws_code(stderr)
+    if code:
+        return code in AWS_TRANSIENT_CODES or re.fullmatch(r"5\d\d", code) is not None
+    return AWS_NO_ANSWER.search(stderr) is not None
+
+
+def aws_cli(argv: list[str], final: Collection[str] = (), failed: list[str] | None = None,
+            retry: bool = True) -> subprocess.CompletedProcess:
+    """An aws CLI command: every call farm.py makes to AWS goes through it.
+    It runs in a session of its own, so a ^C at the terminal reaches the
+    controller alone, which lets a launch finish (Run.held) and terminates
+    the run's instances before it exits. The CLI, in its standard retry
+    mode, retries every transient class itself (no answer, a throttle, a
+    500, 502, 503 or 504, a timeout code), making 5 attempts
+    (AWS_MAX_ATTEMPTS), not its default 3, so a busy account's
+    terminations and describes go through; the S3 calls make 5 too. It
+    connects within AWS_CONNECT_S, not the CLI's 60 s.
+
+    A transient failure (aws_transient) the CLI's attempts leave is tried
+    again after each delay of AWS_RETRIES, unless its code is one of
+    `final` or `retry` is false: one connect timeout to an endpoint failed a launch, and so a
+    run's boots. Every call farm.py makes can be: run-instances carries a
+    --client-token, the same on each try, so EC2 launches it once; the
+    describes and terminations are idempotent, as are the S3 puts of
+    content-addressed keys; and an import-key-pair, create-security-group
+    or authorize-security-group-ingress tried again after the first went
+    through unanswered finds it made (ensure_key, ensure_sg). `failed`,
+    given, collects each failed try's stderr.
+
+    Each try is a whole CLI invocation, so a call that gets no answer
+    holds its caller (a tick; a launch, and with it Run.held's ^C and
+    stop) through 4 tries of 5 attempts, the CLI's backoff between
+    attempts (up to 1, 2, 4 and 8 s) and AWS_RETRIES' 22 s between tries:
+    about 5 minutes at most where the endpoint can't be reached (connect
+    timeouts of AWS_CONNECT_S), about 8 where it connects but never
+    answers an EC2 call (AWS_READ_S), and longer for an S3 transfer,
+    which reads for 60 s. A launch whose tries went unanswered then makes
+    one try of its client token's describe (launch), which holds it about
+    1 or 2 minutes more: about 6 minutes in all where EC2 can't be
+    reached, about 10 where it never answers."""
+    argv = [*argv, "--cli-connect-timeout", str(AWS_CONNECT_S)]
     env = {**os.environ, "AWS_MAX_ATTEMPTS": os.environ.get("AWS_MAX_ATTEMPTS", "5")}
-    p = subprocess.run(
-        ["aws", *args, "--region", region, "--output", "json"],
-        capture_output=True, text=True, start_new_session=True, env=env,
-    )
+
+    def once() -> subprocess.CompletedProcess:
+        p = subprocess.run(argv, capture_output=True, text=True, start_new_session=True, env=env)
+        if p.returncode and failed is not None:
+            failed.append(p.stderr)
+        return p
+
+    retries = AWS_RETRIES if retry else ()
+    for n, delay in enumerate(retries, 2):
+        p = once()
+        if not p.returncode or not aws_transient(p.stderr) or aws_code(p.stderr) in final:
+            return p
+        why = (p.stderr.strip().splitlines() or ["?"])[-1][-200:]
+        log(f"aws {' '.join(argv[1:3])}: {why}; try {n} of {len(retries) + 1} in {delay} s")
+        time.sleep(delay)
+    return once()
+
+
+def aws(region: str, *args: str, final: Collection[str] = (), retry: bool = True) -> dict:
+    """An aws CLI call in `region` (aws_cli, `final` its codes that fail
+    at once, `retry` false for one try), its JSON answer. It reads an
+    answer within AWS_READ_S."""
+    failed: list[str] = []
+    p = aws_cli(["aws", *args, "--region", region, "--output", "json", "--cli-read-timeout", str(AWS_READ_S)],
+                final, failed, retry)
     if p.returncode:
-        m = re.search(r"An error occurred \(([^)]+)\)", p.stderr)
-        raise AwsError(m.group(1) if m else "", p.stderr.strip())
+        raise AwsError(aws_code(p.stderr), p.stderr.strip(),
+                       unanswered=any(AWS_NO_ANSWER.search(e) for e in failed))
     return json.loads(p.stdout) if p.stdout.strip() else {}
 
 
@@ -1889,10 +2000,15 @@ def ensure_key(region: str, key: Path) -> str:
     except AwsError as e:
         if e.code != "InvalidKeyPair.NotFound":
             raise
-        aws(
-            region, "ec2", "import-key-pair", "--key-name", name,
-            "--public-key-material", f"fileb://{key}.pub",
-        )
+        try:
+            aws(
+                region, "ec2", "import-key-pair", "--key-name", name,
+                "--public-key-material", f"fileb://{key}.pub",
+            )
+        except AwsError as e:
+            # A try after one that went through unanswered (aws_cli).
+            if e.code != "InvalidKeyPair.Duplicate":
+                raise
         log(f"{region}: imported {key}.pub as the key pair {name}")
     return name
 
@@ -1918,19 +2034,33 @@ def public_cidr() -> str:
 
 
 def ensure_sg(region: str, vpc: str, cidr: str) -> str:
-    groups = aws(
-        region, "ec2", "describe-security-groups", "--filters",
-        f"Name=group-name,Values={TAG}", f"Name=vpc-id,Values={vpc}",
-    )["SecurityGroups"]
-    if groups:
-        sg, perms = groups[0]["GroupId"], groups[0]["IpPermissions"]
-    else:
-        sg = aws(
-            region, "ec2", "create-security-group", "--group-name", TAG,
-            "--description", "sim farm: SSH from the controller", "--vpc-id", vpc,
-        )["GroupId"]
-        perms = []
-        log(f"{region}: created the security group {TAG} ({sg})")
+    def find() -> list[dict]:
+        return aws(
+            region, "ec2", "describe-security-groups", "--filters",
+            f"Name=group-name,Values={TAG}", f"Name=vpc-id,Values={vpc}",
+        )["SecurityGroups"]
+
+    groups = find()
+    if not groups:
+        try:
+            groups = [{"GroupId": aws(
+                region, "ec2", "create-security-group", "--group-name", TAG,
+                "--description", "sim farm: SSH from the controller", "--vpc-id", vpc,
+            )["GroupId"], "IpPermissions": []}]
+        except AwsError as e:
+            # A try after one that went through unanswered (aws_cli).
+            if e.code != "InvalidGroup.Duplicate":
+                raise
+            # The describe can lag the create (EC2 is eventually consistent).
+            groups = find()
+            if not groups:
+                time.sleep(5)
+                groups = find()
+            if not groups:
+                raise RuntimeError(f"{region}: the security group {TAG} exists (InvalidGroup.Duplicate), "
+                                   f"yet no describe of {vpc}'s finds it")
+        log(f"{region}: created the security group {TAG} ({groups[0]['GroupId']})")
+    sg, perms = groups[0]["GroupId"], groups[0]["IpPermissions"]
     if not any(
         p.get("FromPort") == 22 and any(r["CidrIp"] == cidr for r in p.get("IpRanges", []))
         for p in perms
@@ -2225,7 +2355,42 @@ def user_data(minutes: int, check: str | None) -> str:
 
 
 def launch(run: str, pool: Pool, region: Region, user_data: Path) -> str:
+    """Launches a spot instance of `pool` for `run`, its id. A throttle
+    fails at once (THROTTLE_ERRORS), for Run.scale to back the region off
+    rather than ask again here. A launch that failed after a try went
+    unanswered may have launched all the same: the instance its client
+    token finds is kept and boots as a launched one does, and one the
+    describe misses (it lags, or it too goes unanswered) is the run's tag
+    sweep's (Run.terminate_all). That sweep covers a miss, so the describe
+    makes one try, not aws_cli's four, after the launch's held the tick
+    for minutes."""
     tags = f"{{Key={TAG},Value={run}}},{{Key=Name,Value=sim-farm-{run}}}"
+    token = uuid.uuid4().hex
+    try:
+        return launch_once(region, pool, tags, user_data, token)
+    except AwsError as e:
+        if not e.unanswered:
+            raise
+        why = e.code or "no answer"
+        try:
+            got = aws(region.name, "ec2", "describe-instances", "--filters", f"Name=client-token,Values={token}",
+                      retry=False)
+        except AwsError as d:
+            log(f"{region.name}: a launch unanswered, then {why}; finding what its client token launched: "
+                f"{d.code or 'no answer'}")
+            raise e from None
+        ids = [
+            i["InstanceId"] for res in got.get("Reservations", []) for i in res.get("Instances", [])
+            if i["State"]["Name"] in ("pending", "running")
+        ]
+        if not ids:
+            raise
+        log(f"{region.name}: a launch unanswered, then {why}, launched {ids[0]} (its client token); keeping it")
+        return ids[0]
+
+
+def launch_once(region: Region, pool: Pool, tags: str, user_data: Path, token: str) -> str:
+    """launch's run-instances, its client token `token` on every try."""
     r = aws(
         region.name, "ec2", "run-instances", "--count", "1",
         "--image-id", region.ami[0], "--instance-type", pool.type, "--subnet-id", pool.subnet,
@@ -2242,7 +2407,8 @@ def launch(run: str, pool: Pool, region: Region, user_data: Path) -> str:
         "--metadata-options", "HttpTokens=required,HttpEndpoint=enabled",
         "--tag-specifications", f"ResourceType=instance,Tags=[{tags}]", f"ResourceType=volume,Tags=[{tags}]",
         "--user-data", f"file://{user_data}",
-        "--client-token", uuid.uuid4().hex,
+        "--client-token", token,
+        final=THROTTLE_ERRORS,
     )
     return r["Instances"][0]["InstanceId"]
 
@@ -2521,20 +2687,16 @@ class Binaries:
         one's sha256 for the instances to check."""
         def one(name: str) -> bool:
             self.sha[name] = hashlib.sha256((BIN / name).read_bytes()).hexdigest()
-            p = subprocess.run(
-                ["aws", "s3api", "head-object", "--bucket", self.bucket, "--key", self.key(name),
-                 "--region", self.region], capture_output=True, text=True, start_new_session=True,
-            )
+            p = aws_cli(["aws", "s3api", "head-object", "--bucket", self.bucket, "--key", self.key(name),
+                         "--region", self.region])
             self.count(tier2={"bin_head": 1})
             if p.returncode == 0:
                 return False
             if "(404)" not in p.stderr and "Not Found" not in p.stderr:
                 raise RuntimeError(f"head {self.s3(name)}: {p.stderr.strip()}")
             size = (BIN / name).stat().st_size
-            p = subprocess.run(
-                ["aws", "s3", "cp", str(BIN / name), self.s3(name), "--region", self.region,
-                 "--only-show-errors"], capture_output=True, text=True, start_new_session=True,
-            )
+            p = aws_cli(["aws", "s3", "cp", str(BIN / name), self.s3(name), "--region", self.region,
+                         "--only-show-errors"])
             # A multipart upload: its parts, and its start and end.
             self.count(tier1={"bin_put": cli_parts(size) + (2 if size >= CLI_PART else 0)}, up={"here": size})
             if p.returncode:
@@ -2550,10 +2712,8 @@ class Binaries:
         them, by URLs signed here (no API call)."""
         steps = []
         for name in names:
-            p = subprocess.run(
-                ["aws", "s3", "presign", self.s3(name), "--expires-in", str(BIN_URL_S), "--region",
-                 self.region], capture_output=True, text=True, start_new_session=True,
-            )
+            p = aws_cli(["aws", "s3", "presign", self.s3(name), "--expires-in", str(BIN_URL_S), "--region",
+                         self.region])
             if p.returncode:
                 raise RuntimeError(f"presign {self.s3(name)}: {p.stderr.strip()}")
             url, part = p.stdout.strip(), f"farm/bin/{name}.part"
@@ -2637,11 +2797,8 @@ def manifest_at(data: str, region: str | None, use: S3Use) -> dict | None:
     bucket, _, prefix = data[len("s3://"):].partition("/")
     with tempfile.TemporaryDirectory() as d:
         out = Path(d) / "manifest.json"
-        p = subprocess.run(
-            ["aws", "s3api", "get-object", "--bucket", bucket, "--key", f"{prefix}manifest.json",
-             *(["--region", region] if region else []), str(out)],
-            capture_output=True, text=True, start_new_session=True,
-        )
+        p = aws_cli(["aws", "s3api", "get-object", "--bucket", bucket, "--key", f"{prefix}manifest.json",
+                     *(["--region", region] if region else []), str(out)])
         use.tier2["manifest_get"] += 1
         if p.returncode:
             return None
@@ -3992,9 +4149,12 @@ class Run:
             return
         mine = {h.id for h in self.hosts if h.state != "lost"}
         got = in_regions(lambda r: (spot_quota(r), spot_vcpus_outside(r, mine)), [r.name for r in due])
+        # From the reading, not the tick's start: a reading tried through an
+        # outage takes minutes (aws_cli).
+        read_at = time.time()
         cap = self.args.max_region_vcpus
         for r in due:
-            r.next_budget = now + BUDGET_REFRESH
+            r.next_budget = read_at + BUDGET_REFRESH
             res = got[r.name]
             if isinstance(res, BaseException):
                 if r.budget is None:
@@ -4463,21 +4623,32 @@ class Run:
                     hid = fut.result()
                 except AwsError as e:
                     self.hosts.remove(h)
+                    # Its failure, not the tick's start: a launch tried
+                    # through an outage fails minutes after it (aws_cli),
+                    # and a skip from the start would have lapsed already.
+                    failed_at = time.time()
                     if e.code in CAPACITY_ERRORS:
                         log(f"{pool.type} in {pool.zone}: {e.code}; skipping it for {POOL_BACKOFF // 60} min")
-                        self.backoff[pool.key] = now + POOL_BACKOFF
+                        self.backoff[pool.key] = failed_at + POOL_BACKOFF
                     elif e.code in QUOTA_ERRORS:
                         # The region takes no more until its quota is read
                         # again: what counts against it can lag what's
                         # running.
                         r.budget = self.live_vcpus(r.name)
-                        r.next_budget = now + BUDGET_REFRESH
+                        r.next_budget = failed_at + BUDGET_REFRESH
                         log(f"{r.name}: {e.code}: its budget is {r.budget} vCPUs for {BUDGET_REFRESH // 60} min")
-                    elif e.code in THROTTLE_ERRORS:
-                        until = now + THROTTLE_BACKOFF
+                    elif e.code in THROTTLE_ERRORS or aws_transient(str(e)):
+                        # A throttle (THROTTLE_BACKOFF), or an outage past
+                        # aws_cli's tries (no answer, a 5xx), which minutes
+                        # of tries didn't outlast: the region waits as a
+                        # pool AWS has no capacity in does (POOL_BACKOFF).
+                        # An instance a launch unanswered made is launch's
+                        # to find, else terminate_all's tag sweep's.
+                        wait = THROTTLE_BACKOFF if e.code in THROTTLE_ERRORS else POOL_BACKOFF
+                        until = failed_at + wait
                         for p in r.pools:
                             self.backoff[p.key] = max(self.backoff.get(p.key, 0), until)
-                        log(f"{r.name}: {e.code}; no launches there for {THROTTLE_BACKOFF} s")
+                        log(f"{r.name}: {e.code or 'no answer'}; no launches there for {wait} s")
                     elif e.code == "AuthFailure.ServiceLinkedRoleCreationNotPermitted":
                         failure = failure or SystemExit(
                             "the account's first spot instance needs the Spot service-linked role; an "
@@ -5103,7 +5274,10 @@ def short(key: str) -> str:
 
 
 def report(matrix: Matrix, where: list[str], group: list[str] | None) -> None:
-    matrix.resolve()
+    # A run's matrix resolved its arms when it began: its report is of its
+    # own jobs, though a ref moved since.
+    if not matrix.commits:
+        matrix.resolve()
     if matrix.kind == "testbed":
         if where or group:
             sys.exit(f"{matrix.path}: a testbed matrix's report takes no --where or --group: its runs' results "

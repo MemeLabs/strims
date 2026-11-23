@@ -57,7 +57,18 @@ until a boot there passes; boots failing three in a row with none up stop
 the launches, and the run once none is left booting, exiting with its
 undone jobs said. A POST's stalled TLS
 handshake times out within s3sign's CONNECT_S, and the worker tries again
-within its window. Stdlib alone:
+within its window.
+
+AWS calls, farm.py's aws over a stand-in CLI: a call whose first try
+times out connecting, or a describe that is throttled, goes through on its
+next, with the same arguments (a launch's client token); one that keeps
+failing so stops after AWS_RETRIES' tries; an AccessDenied, a 403 or any
+other answer but a throttle or a service-side error (a listed code, or a
+bare 5xx) fails at once, its code kept, as does a launch's throttle. A
+launch that failed after a try went unanswered keeps the instance its
+client token finds, else fails with its last answer; Run.scale backs a
+region off for a launch that failed unanswered past its tries, as for a
+throttle. Stdlib alone:
 
   python3 hack/simlab/tests/test_farm.py
 """
@@ -1701,6 +1712,16 @@ class TestbedTables(unittest.TestCase):
             "`simdb.py index` take them in",
             f"1 runs without tables (no TABLES_BIN), their out dirs alone: {m.state / 'runs'}", "",
             "2/2 jobs have rows"])
+        # A run's closing report is of the commits it resolved when it
+        # began, not of what its refs name by its end; the CLI's matrix,
+        # unresolved, resolves them.
+        for rep in (m, fp.Matrix(str(d / "tb.toml"))):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), \
+                    mock.patch.object(rep, "resolve", side_effect=AssertionError("resolved again")) \
+                    if rep is m else contextlib.nullcontext():
+                fp.report(rep, [], None)
+            self.assertEqual(out.getvalue().splitlines()[-1], "2/2 jobs have rows")
         with self.assertRaises(SystemExit) as e:
             fp.report(m, [], ["VIEWERS"])
         self.assertIn("takes no --where or --group", str(e.exception))
@@ -2334,6 +2355,251 @@ class Uploads(unittest.TestCase):
         self.assertEqual(len(tries), 2)
         self.assertTrue(all(t <= 30 for t in tries))
         self.assertEqual(counted, [(0, 1, 10, 0), (0, 1, 10, 0), (0, 0, 0, 1)])
+
+
+class AwsRetries(unittest.TestCase):
+    """farm.py's aws, and its launch, over a stand-in CLI (subprocess.run):
+    its answers in turn, each try's argv kept; and Run.scale over a launch
+    that failed unanswered past its tries."""
+
+    LAUNCH = ("ec2", "run-instances", "--count", "1", "--client-token", "t0")
+    DESCRIBE = ("ec2", "describe-instances", "--filters", "Name=tag:strims-sim-farm,Values=r")
+    TIMEOUT = 'aws: [ERROR]: Connect timeout on endpoint URL: "https://ec2.eu-north-1.amazonaws.com/"'
+    THROTTLED = ("An error occurred (RequestLimitExceeded) when calling the RunInstances operation: "
+                 "Request limit exceeded.")
+    DENIED = ("aws: [ERROR]: An error occurred (UnauthorizedOperation) when calling the RunInstances "
+              "operation: You are not authorized to perform this operation.")
+    POOL = fp.Pool("r7a.xlarge", "eu-north-1a", "subnet-1", fp.Spec(4, 4, 32, 1), 0.03, "eu-north-1")
+    REGION = fp.Region("eu-north-1", "key", {"eu-north-1a": "subnet-1"}, "sg-1", ("ami-1", "/dev/sda1"), [POOL])
+
+    def call(self, *answers: tuple[int, str, str], args: tuple[str, ...] = LAUNCH, fn=None):
+        """`fn` (an aws call of `args`) over the CLI answering `answers`:
+        its result or AwsError, each try's argv, and what it logged."""
+        tries, said = [], []
+        left = list(answers)
+
+        def run(argv, **kw):
+            tries.append(list(argv))
+            code, out, err = left.pop(0)
+            return subprocess.CompletedProcess(argv, code, out, err)
+
+        with mock.patch.object(fp.subprocess, "run", run), mock.patch.object(fp, "AWS_RETRIES", (0, 0, 0)), \
+                mock.patch.object(fp, "log", said.append):
+            try:
+                got = fn() if fn else fp.aws("eu-north-1", *args)
+            except fp.AwsError as e:
+                got = e
+        self.assertEqual(left, [], "answers left over")
+        return got, tries, said
+
+    def launch(self, *answers: tuple[int, str, str]):
+        return self.call(*answers, fn=lambda: fp.launch("r", self.POOL, self.REGION, Path("user-data.sh")))
+
+    def test_transient_then_through(self):
+        got, tries, said = self.call((255, "", self.TIMEOUT), (0, '{"Instances": [{"InstanceId": "i-1"}]}', ""))
+        self.assertEqual(got, {"Instances": [{"InstanceId": "i-1"}]})
+        self.assertEqual(len(tries), 2)
+        self.assertEqual(tries[0], tries[1])
+        self.assertIn("t0", tries[1])
+        # The CLI connects within AWS_CONNECT_S, and an EC2 call reads
+        # within AWS_READ_S.
+        self.assertEqual(tries[0][-4:], ["--cli-read-timeout", "20", "--cli-connect-timeout", "10"])
+        self.assertEqual(len(said), 1)
+        self.assertIn("Connect timeout", said[0])
+        self.assertIn("try 2 of 4", said[0])
+
+    def test_throttled_then_through(self):
+        err = self.THROTTLED.replace("RunInstances", "DescribeInstances")
+        got, tries, _ = self.call((254, "", err), (0, "{}", ""), args=self.DESCRIBE)
+        self.assertEqual((got, len(tries)), ({}, 2))
+
+    def test_launch_throttled_at_once(self):
+        # Run.scale backs the region off (THROTTLE_ERRORS), so the launch
+        # doesn't ask again; with no try unanswered, nothing is looked for.
+        got, tries, said = self.launch((254, "", self.THROTTLED))
+        self.assertIsInstance(got, fp.AwsError)
+        self.assertEqual((got.code, got.unanswered, len(tries), said), ("RequestLimitExceeded", False, 1, []))
+
+    def test_launch_unanswered_then_failed_keeps_what_it_launched(self):
+        # The first try launched, its answer lost; the second is throttled.
+        # The client token's instance is kept, as a launched one.
+        found = json.dumps({"Reservations": [{"Instances": [
+            {"InstanceId": "i-gone", "State": {"Name": "terminated"}},
+            {"InstanceId": "i-1", "State": {"Name": "pending"}},
+        ]}]})
+        got, tries, said = self.launch((255, "", self.TIMEOUT), (254, "", self.THROTTLED), (0, found, ""))
+        self.assertEqual(got, "i-1")
+        token = tries[0][tries[0].index("--client-token") + 1]
+        self.assertEqual(tries[0], tries[1])
+        self.assertEqual(tries[2][1:3], ["ec2", "describe-instances"])
+        self.assertIn(f"Name=client-token,Values={token}", tries[2])
+        self.assertIn("then RequestLimitExceeded, launched i-1 (its client token); keeping it", said[-1])
+        # None found: the launch fails with its last answer.
+        got, tries, _ = self.launch((255, "", self.TIMEOUT), (254, "", self.THROTTLED), (0, '{"Reservations": []}', ""))
+        self.assertIsInstance(got, fp.AwsError)
+        self.assertEqual((got.code, got.unanswered, len(tries)), ("RequestLimitExceeded", True, 3))
+        # Its describe failing too: the same, said.
+        denied = self.DENIED.replace("RunInstances", "DescribeInstances")
+        got, tries, said = self.launch((255, "", self.TIMEOUT), (254, "", self.THROTTLED), (254, "", denied))
+        self.assertEqual((got.code, len(tries)), ("RequestLimitExceeded", 3))
+        self.assertIn("finding what its client token launched: UnauthorizedOperation", said[-1])
+        # Its describe unanswered: one try, not aws_cli's four, as the tag
+        # sweep covers a miss.
+        got, tries, said = self.launch((255, "", self.TIMEOUT), (254, "", self.THROTTLED), (255, "", self.TIMEOUT))
+        self.assertEqual((got.code, len(tries)), ("RequestLimitExceeded", 3))
+        self.assertIn("finding what its client token launched: no answer", said[-1])
+
+    def test_transient_gives_out(self):
+        got, tries, said = self.call(*[(255, "", self.TIMEOUT)] * 4)
+        self.assertIsInstance(got, fp.AwsError)
+        self.assertEqual((got.code, got.unanswered), ("", True))
+        self.assertEqual((len(tries), len(said)), (4, 3))
+
+    def test_scale_backs_off_a_launch_past_its_tries(self):
+        # A launch unanswered past aws_cli's tries (an outage), which held
+        # the tick 8 minutes: its region waits POOL_BACKOFF from the
+        # failure, not from the tick's start, and the run goes on. A
+        # throttle waits THROTTLE_BACKOFF from it. Any other failure without
+        # a code still stops the run.
+        tries_s = 480.0
+        clock = [1000.0]
+        fails = []
+
+        def launch(*_):
+            clock[0] += tries_s
+            raise fails[-1]
+
+        def scale(err: Exception):
+            fails.append(err)
+            clock[0] = 1000.0
+            run = mock.MagicMock(
+                hosts=[], testbed=None, queue=collections.deque([fp.Item(mock.Mock(id="j1"))]), waiting={},
+                done=set(), launches_held=False, pools=[self.POOL], regions={self.REGION.name: self.REGION},
+                backoff={}, launcher=cf.ThreadPoolExecutor(1),
+            )
+            self.addCleanup(run.launcher.shutdown)
+            run.boots_held.return_value = None
+            run.wanted.return_value = 4.0
+            run.pick.side_effect = [self.POOL, None]
+            said = []
+            with mock.patch.object(fp, "launch", launch), mock.patch.object(fp, "record_region"), \
+                    mock.patch.object(fp.time, "time", lambda: clock[0]), mock.patch.object(fp, "log", said.append):
+                fp.Run.scale(run, 1000.0)
+            return run, said
+
+        run, said = scale(fp.AwsError("", self.TIMEOUT, unanswered=True))
+        self.assertEqual(run.hosts, [])
+        self.assertEqual(run.backoff, {self.POOL.key: 1000.0 + tries_s + fp.POOL_BACKOFF})
+        self.assertGreater(run.backoff[self.POOL.key], clock[0])
+        self.assertEqual(said, [f"eu-north-1: no answer; no launches there for {fp.POOL_BACKOFF} s"])
+        run, said = scale(fp.AwsError("RequestLimitExceeded", self.THROTTLED))
+        self.assertEqual(run.backoff, {self.POOL.key: 1000.0 + tries_s + fp.THROTTLE_BACKOFF})
+        self.assertEqual(said, [f"eu-north-1: RequestLimitExceeded; no launches there for {fp.THROTTLE_BACKOFF} s"])
+        with self.assertRaises(fp.AwsError):
+            scale(fp.AwsError("", "Unable to locate credentials."))
+
+    def test_ensure_key_takes_its_duplicate_as_imported(self):
+        # The import's first try went through unanswered; the second finds
+        # the key pair it made.
+        missing = ("An error occurred (InvalidKeyPair.NotFound) when calling the DescribeKeyPairs operation: "
+                   "The key pair 'strims-sim-farm-id' does not exist")
+        dup = ("An error occurred (InvalidKeyPair.Duplicate) when calling the ImportKeyPair operation: "
+               "The keypair already exists")
+        got, tries, said = self.call((254, "", missing), (255, "", self.TIMEOUT), (254, "", dup),
+                                     fn=lambda: fp.ensure_key("eu-north-1", Path("/keys/id")))
+        self.assertEqual(got, f"{fp.TAG}-id")
+        self.assertEqual([t[1:3] for t in tries],
+                         [["ec2", "describe-key-pairs"], ["ec2", "import-key-pair"], ["ec2", "import-key-pair"]])
+        self.assertEqual(said[-1], f"eu-north-1: imported /keys/id.pub as the key pair {fp.TAG}-id")
+
+    def test_ensure_sg_takes_its_duplicate_as_created(self):
+        # The create's first try went through unanswered; the second's
+        # Duplicate describes the group again, after 5 s where the describe
+        # lags the create, and admits SSH to the group it finds.
+        dup = ("An error occurred (InvalidGroup.Duplicate) when calling the CreateSecurityGroup operation: "
+               "The security group 'strims-sim-farm' already exists for VPC 'vpc-1'")
+        none = (0, '{"SecurityGroups": []}', "")
+        found = (0, json.dumps({"SecurityGroups": [{"GroupId": "sg-9", "IpPermissions": []}]}), "")
+        sleeps = []
+        with mock.patch.object(fp.time, "sleep", sleeps.append):
+            got, tries, said = self.call(none, (255, "", self.TIMEOUT), (254, "", dup), none, found, (0, "{}", ""),
+                                         fn=lambda: fp.ensure_sg("eu-north-1", "vpc-1", "192.0.2.1/32"))
+        self.assertEqual(got, "sg-9")
+        self.assertEqual([t[2] for t in tries], ["describe-security-groups", "create-security-group",
+                                                 "create-security-group", "describe-security-groups",
+                                                 "describe-security-groups", "authorize-security-group-ingress"])
+        self.assertIn("sg-9", tries[-1])
+        self.assertEqual(sleeps, [0, 5])
+        self.assertIn(f"eu-north-1: created the security group {fp.TAG} (sg-9)", said)
+        # No describe finds it: said, not taken as made.
+        def sg():
+            try:
+                return fp.ensure_sg("eu-north-1", "vpc-1", "192.0.2.1/32")
+            except RuntimeError as e:
+                return e
+
+        with mock.patch.object(fp.time, "sleep"):
+            got, _, _ = self.call(none, (254, "", dup), none, none, fn=sg)
+        self.assertIsInstance(got, RuntimeError)
+        self.assertIn("exists (InvalidGroup.Duplicate)", str(got))
+
+    def test_s3_calls_connect_within_their_timeout_and_read_as_the_cli_does(self):
+        # S3's transfers read for the CLI's 60 s: no --cli-read-timeout.
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "bin-a").write_bytes(b"a")
+            bins = fp.Binaries("bucket", "eu-north-1", lambda **_: None)
+            with mock.patch.object(fp, "BIN", Path(d)):
+                _, tries, _ = self.call(
+                    (254, "", "An error occurred (404) when calling the HeadObject operation: Not Found"),
+                    (0, "", ""), (0, "https://signed\n", ""),
+                    fn=lambda: (bins.upload(["bin-a"]), bins.fetch(["bin-a"])))
+            _, more, _ = self.call(
+                (254, "", "An error occurred (NoSuchKey) when calling the GetObject operation"),
+                fn=lambda: fp.manifest_at("s3://bucket/sim-data/x/", "eu-north-1", fp.S3Use()))
+        tries += more
+        self.assertEqual([t[1:3] for t in tries], [["s3api", "head-object"], ["s3", "cp"], ["s3", "presign"],
+                                                   ["s3api", "get-object"]])
+        for t in tries:
+            self.assertEqual(t[-2:], ["--cli-connect-timeout", str(fp.AWS_CONNECT_S)], t)
+            self.assertNotIn("--cli-read-timeout", t)
+
+    def test_denied_at_once(self):
+        for err in (self.DENIED,
+                    "An error occurred (403) when calling the HeadObject operation: Forbidden",
+                    "An error occurred (AccessDenied) when calling the GetServiceQuota operation: denied"):
+            got, tries, said = self.call((254, "", err))
+            self.assertIsInstance(got, fp.AwsError)
+            self.assertEqual(got.code, fp.aws_code(err))
+            self.assertEqual((len(tries), said), (1, []))
+
+    def test_transient(self):
+        for err, transient in [
+            (self.TIMEOUT, True),
+            ('Read timeout on endpoint URL: "https://ec2.us-west-2.amazonaws.com/"', True),
+            ('Could not connect to the endpoint URL: "https://ec2.us-west-2.amazonaws.com/"', True),
+            ("Connection was closed before we received a valid response from endpoint URL", True),
+            ("An error occurred (Throttling) when calling the DescribeInstances operation", True),
+            ("An error occurred (SlowDown) when calling the PutObject operation", True),
+            ("An error occurred (InternalError) when calling the RunInstances operation", True),
+            ("An error occurred (503) when calling the HeadObject operation: Service Unavailable", True),
+            ("An error occurred (ServiceException) when calling the GetServiceQuota operation", True),
+            ("An error occurred (InternalServerException) when calling the GetServiceQuota operation", True),
+            ("aws: [ERROR]: SSL validation failed for https://ec2.eu-north-1.amazonaws.com/ EOF occurred in "
+             "violation of protocol (_ssl.c:1006)", True),
+            ("aws: [ERROR]: SSL validation failed for https://s3.eu-north-1.amazonaws.com/ [SSL: "
+             "UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1032)", True),
+            ("aws: [ERROR]: SSL validation failed for https://ec2.eu-north-1.amazonaws.com/ [Errno 104] "
+             "Connection reset by peer", True),
+            ("aws: [ERROR]: SSL validation failed for https://ec2.eu-north-1.amazonaws.com/ [SSL: "
+             "CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate "
+             "(_ssl.c:1032)", False),
+            ("An error occurred (InsufficientInstanceCapacity) when calling the RunInstances operation", False),
+            ("An error occurred (InvalidKeyPair.NotFound) when calling the DescribeKeyPairs operation", False),
+            ("An error occurred (404) when calling the HeadObject operation: Not Found", False),
+            ("An error occurred (ExpiredToken) when calling the DescribeInstances operation", False),
+            ("Unable to locate credentials. You can configure credentials by running \"aws configure\".", False),
+        ]:
+            self.assertEqual(fp.aws_transient(err), transient, err)
 
 
 if __name__ == "__main__":
