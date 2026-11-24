@@ -448,18 +448,23 @@ pub trait NodeIo: 'static {
     /// node closes its links.
     fn stop(&mut self);
 
-    /// The node thread's time for one link-setup message the pass handled
+    /// The node thread's time for one link-setup message a pass handles
     /// ([`SetupStep`]): a model's, where the driver runs one. The pass
-    /// spends the sum of its messages' before its writes go
-    /// ([`NodeIo::busy`]), so the messages that arrive meanwhile wait for
-    /// the next pass, as on a node whose one thread runs the link tasks
-    /// and the node task in turn. The default: none, and nothing waits.
+    /// spends each message's before it handles it ([`NodeIo::busy`]), so
+    /// its clock runs on through its messages and its writes go after the
+    /// last; a pass that spent any handles only the inputs that came before
+    /// it began, and those that arrive meanwhile wait for the next, as on a
+    /// node whose one thread runs the link tasks and the node task in turn.
+    /// Peer RPC writes and commands that arrive meanwhile are not held back:
+    /// the same pass drains them, as it always does after its inputs. The
+    /// default: none, and nothing waits.
     fn setup_cost(&self, step: SetupStep) -> Duration {
         let _ = step;
         Duration::ZERO
     }
 
-    /// Resumes `d` later: a pass's time at work ([`NodeIo::setup_cost`]).
+    /// Resumes `d` later: a link-setup message's time at work
+    /// ([`NodeIo::setup_cost`]).
     /// Asked only for a positive `d`. The default resumes at once.
     fn busy(&self, d: Duration) -> impl Future<Output = ()> {
         let _ = d;
@@ -502,8 +507,6 @@ pub struct NodeTask<I: NodeIo> {
     /// hands over ([`NodeConfig::last_metrics`]).
     passed: Time,
     timer_log: Option<TimerSink>,
-    /// The pass's link-setup time so far ([`NodeIo::setup_cost`]).
-    setup_cost: Duration,
 }
 
 /// A node task that goes (it stopped, or a simulated crash dropped it
@@ -586,7 +589,6 @@ pub fn start<I: NodeIo>(
         shutdown: None,
         passed,
         timer_log: config.timer_log.clone(),
-        setup_cost: Duration::ZERO,
     };
     Ok((node, NodeEvents::new(events), task))
 }
@@ -606,6 +608,9 @@ impl<I: NodeIo> NodeTask<I> {
         let mut again = false;
         let mut last = self.io.now();
         loop {
+            // Once the pass spends link-setup time, the inputs it has left
+            // to handle ([`NodeTask::setup_time`]).
+            let mut backlog = None;
             // A deadline at or before the last pass would spin; the state
             // machines handled everything due at `last`.
             let deadline = self
@@ -634,6 +639,9 @@ impl<I: NodeIo> NodeTask<I> {
                     biased;
                     Some(input) = self.input_rx.recv() => {
                         self.state.sample_bins(self.io.now());
+                        if let Some(cost) = self.setup_time(&input, &mut backlog) {
+                            self.io.busy(cost).await;
+                        }
                         self.handle_input(input);
                     }
                     cmd = self.cmd_rx.recv() => match cmd {
@@ -664,8 +672,19 @@ impl<I: NodeIo> NodeTask<I> {
                 }
             }
             for _ in 0..BATCH {
+                if backlog == Some(0) {
+                    break;
+                }
                 match self.input_rx.try_recv() {
-                    Ok(input) => self.handle_input(input),
+                    Ok(input) => {
+                        if let Some(n) = &mut backlog {
+                            *n = n.saturating_sub(1);
+                        }
+                        if let Some(cost) = self.setup_time(&input, &mut backlog) {
+                            self.io.busy(cost).await;
+                        }
+                        self.handle_input(input);
+                    }
                     Err(_) => break,
                 }
             }
@@ -689,10 +708,6 @@ impl<I: NodeIo> NodeTask<I> {
             }
             if stop {
                 break;
-            }
-            let cost = std::mem::replace(&mut self.setup_cost, Duration::ZERO);
-            if cost > Duration::ZERO {
-                self.io.busy(cost).await;
             }
             let now = self.io.now();
             self.state.handle_timeouts(now);
@@ -781,15 +796,45 @@ impl<I: NodeIo> NodeTask<I> {
         false
     }
 
+    /// The node thread's time for input `input`, if it is a link-setup
+    /// message that takes any ([`NodeIo::setup_cost`]), which the pass
+    /// spends before handling it. The pass's first such input sets
+    /// `backlog` to the inputs queued behind it, which came before the pass
+    /// began: the pass handles no more inputs, though it drains the RPC
+    /// writes and commands that came meanwhile. An input of no time leaves it, so a
+    /// driver that models none passes as if it had no such step.
+    fn setup_time(
+        &self,
+        input: &Input<I::Transport>,
+        backlog: &mut Option<usize>,
+    ) -> Option<Duration> {
+        let step = match input {
+            Input::Read { link, .. } => SetupStep::Read {
+                dialed: self.state.link_in_setup(*link)?,
+            },
+            Input::Connected {
+                dial,
+                rtc: None,
+                in_process: false,
+                ..
+            } => SetupStep::Connect {
+                dialed: dial.is_some(),
+            },
+            _ => return None,
+        };
+        let cost = self.io.setup_cost(step);
+        (cost > Duration::ZERO).then(|| {
+            backlog.get_or_insert_with(|| self.input_rx.len());
+            cost
+        })
+    }
+
     fn handle_input(&mut self, input: Input<I::Transport>) {
         let now = self.io.now();
         match input {
             Input::Read { link, mut buf, len } => {
                 if let Some(log) = &self.state.link_sink {
                     log.record(link_id(link), LinkEvent::Taken(len));
-                }
-                if let Some(dialed) = self.state.link_in_setup(link) {
-                    self.setup_cost += self.io.setup_cost(SetupStep::Read { dialed });
                 }
                 if let Some(data) = buf.get_mut(..len) {
                     self.state.handle_read(link, now, data);
@@ -807,10 +852,6 @@ impl<I: NodeIo> NodeTask<I> {
                 rtc,
                 in_process,
             } => {
-                if rtc.is_none() && !in_process {
-                    let dialed = dial.is_some();
-                    self.setup_cost += self.io.setup_cost(SetupStep::Connect { dialed });
-                }
                 self.attach(
                     dial,
                     rtc,
@@ -992,6 +1033,14 @@ mod tests {
     #[derive(Default)]
     struct FakeIo {
         links: Vec<(LinkKey, LinkChannels<()>)>,
+        /// Each link-setup message's time ([`NodeIo::setup_cost`]).
+        setup: Duration,
+        /// What the node asked of it, in turn: `busy` and `link` (a link's
+        /// tasks spawned).
+        log: std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>,
+        /// An input its first `busy` sends, as one arriving mid-pass.
+        mid_pass: std::cell::Cell<Option<Input<()>>>,
+        inputs: Option<Inputs<()>>,
     }
 
     impl NodeIo for FakeIo {
@@ -1012,11 +1061,14 @@ mod tests {
             std::future::ready(())
         }
 
-        fn start(&mut self, _: &Inputs<()>) {}
+        fn start(&mut self, inputs: &Inputs<()>) {
+            self.inputs = Some(inputs.clone());
+        }
 
         fn dial(&mut self, _: DialId, _: DialTarget, _: &Inputs<()>) {}
 
         fn spawn_link(&mut self, link: LinkKey, (): (), channels: LinkChannels<()>) -> LinkTasks {
+            self.log.borrow_mut().push("link");
             self.links.push((link, channels));
             LinkTasks {
                 reader: TaskGuard::new(|| {}),
@@ -1026,6 +1078,90 @@ mod tests {
         }
 
         fn stop(&mut self) {}
+
+        fn setup_cost(&self, _: SetupStep) -> Duration {
+            self.setup
+        }
+
+        fn busy(&self, _: Duration) -> impl Future<Output = ()> {
+            self.log.borrow_mut().push("busy");
+            if let (Some(input), Some(tx)) = (self.mid_pass.take(), &self.inputs) {
+                tx.try_send(input).unwrap();
+            }
+            std::future::ready(())
+        }
+    }
+
+    /// An accepted byte stream's connection: a link-setup message.
+    fn accepted() -> Input<()> {
+        Input::Connected {
+            dial: None,
+            transport: (),
+            config: LinkConfig::tcp_accept(),
+            leftover: Vec::new(),
+            notsent_lowat: None,
+            rtc: None,
+            in_process: false,
+        }
+    }
+
+    /// Runs a node's loop on `io` over `n` accepted connections queued
+    /// before it starts, until it waits: what it asked of the driver, and
+    /// its passes.
+    fn run_over(io: FakeIo, n: usize) -> (Vec<&'static str>, u64) {
+        let log = io.log.clone();
+        let passes = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let mut config = NodeConfig::new(key_from_seed(&[1; 32]), 1);
+        let sink = passes.clone();
+        config.last_metrics = Some(crate::config::MetricsSink(Arc::new(move |m| {
+            sink.store(m.driver.loop_iterations, Ordering::SeqCst);
+        })));
+        let setup = NodeSetup {
+            interfaces: Interfaces {
+                tcp: true,
+                wss: false,
+            },
+            tcp_addr: None,
+            ws_addr: None,
+            tcp_uri: None,
+            ws_uri: None,
+            webrtc_addrs: Vec::new(),
+            rtc: None,
+        };
+        let (_node, _events, task) = start(&config, setup, io).unwrap();
+        for _ in 0..n {
+            task.input_tx.try_send(accepted()).unwrap();
+        }
+        let mut run = Box::pin(task.run());
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(run.as_mut().poll(&mut cx).is_pending());
+        drop(run);
+        let log = log.borrow().clone();
+        (log, passes.load(Ordering::SeqCst))
+    }
+
+    /// A pass spends each link-setup message's time before it handles the
+    /// message, and handles no input that came meanwhile: that waits for
+    /// the next pass.
+    #[test]
+    fn a_pass_spends_each_setup_message_s_time_before_handling_it() {
+        let io = FakeIo {
+            setup: Duration::MILLISECOND,
+            mid_pass: std::cell::Cell::new(Some(accepted())),
+            ..FakeIo::default()
+        };
+        let (log, passes) = run_over(io, 3);
+        assert_eq!(log, ["busy", "link"].repeat(4));
+        assert_eq!(passes, 2, "the input sent mid-pass takes a pass of its own");
+    }
+
+    /// A driver whose setups take no time (every real one) is never asked
+    /// to wait, and its pass handles every input queued.
+    #[test]
+    fn setups_of_no_time_wait_for_nothing() {
+        let (log, passes) = run_over(FakeIo::default(), 3);
+        assert_eq!(log, ["link"; 3]);
+        assert_eq!(passes, 1);
     }
 
     /// An endpoint whose connections live outside the node task: it

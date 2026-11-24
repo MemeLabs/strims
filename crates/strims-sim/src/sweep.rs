@@ -165,7 +165,7 @@
 //!   write. `STRIMS_SIM_SETUP_CPU=on`, or unset, has a native seed or
 //!   viewer on a testbed host (a twin's `STRIMS_SIM_CAL_CPU`) spend its
 //!   CPU's time on each link dial and link-setup message, on the vCPUs they
-//!   share, before its pass's writes go
+//!   share, before it handles the message
 //!   ([`Scenario::setup_by_cpu`]); `off` none. `STRIMS_SIM_PAGE_WRITES=off` sends a browser page's messages at
 //!   its step's instant; `on`, or unset, each past it by the worker's work
 //!   for the sends before it ([`Scenario::page_writes`]).

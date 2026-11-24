@@ -617,7 +617,9 @@ impl World {
             .testbed_cpu
             .as_deref()
             .filter(|_| spec.setup_by_cpu && natives > 0)
-            .and_then(|cpu| crate::setup_cost::HostCpus::new(cpu, natives, spec.hosts.len()))
+            .and_then(|cpu| {
+                crate::setup_cost::HostCpus::new(cpu, natives, spec.hosts.len(), spec.tick.into())
+            })
             .map(Arc::new);
         let (parent_tx, parent_rx) = mpsc::channel();
         let (stopped_tx, stopped_rx) = mpsc::channel();
@@ -2380,13 +2382,15 @@ mod tests {
     /// vCPUs (`World::setup_cpus`, `crate::setup_cost`); a browsers cell's
     /// (whose native host is its signalling relay alone), one without a
     /// CPU and one with [`Scenario::setup_by_cpu`] off share none, and off
-    /// runs as without a CPU, where on moves the run.
+    /// runs as without a CPU, where on moves the run of 15 viewers, whose
+    /// setups take their vCPUs past a tick (a few viewers' end within it).
     #[test]
     fn a_native_twin_with_a_cpu_shares_its_hosts_vcpus() -> Result<(), String> {
         let star = |cpu: bool, on: bool, browsers: bool| {
             let mut c = crate::calibration::Calibration::from_knobs(|k| match k {
                 "STRIMS_SIM_CAL_CPU" if cpu => Some("AMD EPYC 9R14".to_owned()),
                 "STRIMS_SIM_CAL_SECS" => Some("3".to_owned()),
+                "STRIMS_SIM_CAL_VIEWERS" => Some("15".to_owned()),
                 _ => None,
             });
             c.window = browsers;

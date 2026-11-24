@@ -803,12 +803,13 @@ pub struct Scenario {
     /// With [`Scenario::testbed_cpu`], whether a native seed's or viewer's
     /// link dials and link-setup messages take its thread that CPU's time
     /// on the testbed host's vCPUs, which every such host shares in the
-    /// slices the host's scheduler gives, each pass's writes leaving once
-    /// its turns have done its messages' work (`crate::setup_cost`:
-    /// `SETUP_BY_CPU`, `HostCpus`). On by default: a twin's nodes' link
-    /// setups then wait for their shared host's CPU, as a testbed node's
-    /// do, though the fit spreads them less than the testbed's runs. A
-    /// signalling relay and a browser take none. Off
+    /// slices the host's scheduler gives, each message handled once its
+    /// turns have done its work and its pass's writes leaving after its
+    /// last (`crate::setup_cost`: `SETUP_BY_CPU`, `HostCpus`). On by
+    /// default: a twin's nodes' link setups then wait for their shared
+    /// host's CPU, as a testbed node's do, though the fit spreads them less
+    /// than the testbed's runs. A signalling relay and a browser take none.
+    /// Off
     /// (`STRIMS_SIM_SETUP_CPU=off`), or without a CPU or a fit for it,
     /// every setup takes no time. It draws nothing.
     pub setup_by_cpu: bool,

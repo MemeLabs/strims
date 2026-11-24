@@ -165,10 +165,10 @@ pub trait Net: Clone + Send + Sync + 'static {
         strims_base::time::Duration::ZERO
     }
 
-    /// Resumes once a pass whose link-setup messages take `cpu` of the
-    /// node thread's time ([`Net::setup_cost`]) may hand its writes off: a
-    /// modelled host's turns on its CPU for the work. The default, a host
-    /// with a CPU to itself: `cpu` later.
+    /// Resumes once a link-setup message that takes `cpu` of the node
+    /// thread's time ([`Net::setup_cost`]) may be handled, or a dial
+    /// ([`Net::dial_cost`]) connect: a modelled host's turns on its CPU for
+    /// the work. The default, a host with a CPU to itself: `cpu` later.
     fn setup_wait(&self, cpu: strims_base::time::Duration) -> impl Future<Output = ()> + Send {
         tokio::time::sleep(cpu.to_std().unwrap_or_default())
     }

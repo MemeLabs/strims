@@ -206,7 +206,8 @@ crates differ from those the page was built from builds its own page.
   messages each take its thread that CPU's time on the testbed host's
   vCPUs, which all its native nodes share (4 up to 16 nodes, else 8, as
   `testbed.HOST_CORES`) in the kernel's 3 ms slices (2.25 ms on 4), round
-  robin, before its pass's writes go (strims-sim's `setup_cost`:
+  robin, before it handles the message, its pass's writes after its last
+  (strims-sim's `setup_cost`:
   `SETUP_BY_CPU`, EPYC 9R14's alone, and `HostCpus`), unless
   `STRIMS_SIM_SETUP_CPU=off`. The fold records the model for every run,
   native or browser, whose `cpu` or farm row names it; a fold made before
