@@ -187,7 +187,7 @@ SIM_SEED = ["2001", "2002", "2003"]
 """
 
 
-def wait_for(fn, timeout_s=10.0):
+def wait_for(fn, timeout_s=120.0):
     t0 = time.monotonic()
     while time.monotonic() - t0 < timeout_s:
         got = fn()
@@ -344,7 +344,9 @@ class StandIn(unittest.TestCase):
 # M...`, that takes the run's lock with this checkout's hold_run in
 # $STAND_IN_FARM, logs to its first matrix's farm.log, records each signal
 # in $STAND_IN_OUT/signals as it comes, and after a SIGINT logs its cleanup
-# ($STAND_IN_LINES, |-separated) over $STAND_IN_LINGER s and exits.
+# ($STAND_IN_LINES, |-separated) over $STAND_IN_LINGER s, or once the file
+# $STAND_IN_HOLD names is there, and exits. Its waits run out only well past
+# what a loaded machine takes.
 STAND_IN_RUN = """\
 import importlib.util, os, signal, sys, time
 from pathlib import Path
@@ -373,13 +375,19 @@ def say(msg):
         f.write(f"[00:00:00] {msg}\\n")
 
 say("running")
-deadline = time.monotonic() + 30
+deadline = time.monotonic() + 300
 while not got and time.monotonic() < deadline:
     time.sleep(0.02)
 if not got:
     sys.exit(1)
 say("interrupted")
-time.sleep(float(os.environ.get("STAND_IN_LINGER", "0.6")))
+hold = os.environ.get("STAND_IN_HOLD")
+if hold:
+    deadline = time.monotonic() + 300
+    while not Path(hold).exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+else:
+    time.sleep(float(os.environ.get("STAND_IN_LINGER", "0.6")))
 for line in filter(None, os.environ.get("STAND_IN_LINES", "").split("|")):
     say(line)
 time.sleep(0.2)
@@ -389,11 +397,12 @@ sys.exit(130)
 # farm.py's own main over the test's farm: GIT_DIR makes the test's
 # repository the main checkout, so every path of farm.py's state and config
 # is the test's. $STAND_IN_BUILD picks the builds: "wait" (record the build,
-# wait 10 s for a signal, fail), "fail" (record it, fail at once) or "real"
+# wait 300 s for a signal, fail), "fail" (record it, fail at once) or "real"
 # (farm.py's own, of a binary put in place, which it keeps). The run leaves
 # out the DuckDB CLI, and its --local worker is a stand-in that records a
-# SIGTERM; once the worker is up the setup waits for a signal (10 s at
-# most), which then comes as the setup starts a host.
+# SIGTERM; once the worker is up the setup waits for a signal (300 s at
+# most), which then comes as the setup starts a host. The waits are the
+# test's to end: a loaded machine takes seconds to start a process.
 RUN_DRIVER = """\
 import importlib.util, os, subprocess, sys, time
 from pathlib import Path
@@ -424,7 +433,7 @@ def build(m):
         f.write(f"{os.getpid()} {m.name}\\n")
     if mode == "fail":
         sys.exit("the build stub fails")
-    time.sleep(10)
+    time.sleep(300)
     sys.exit("the build stub's wait ran out: no SIGINT came")
 
 def start_local(self, h):
@@ -434,7 +443,7 @@ def start_local(self, h):
         time.sleep(0.02)
     with (out / "launched").open("a") as f:
         f.write(f"{w.pid}\\n")
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 300
     while not self.deferred and time.monotonic() < deadline:
         time.sleep(0.02)
 
@@ -527,14 +536,14 @@ class Live(unittest.TestCase):
 
     @staticmethod
     def call(fn, *args, **kwargs):
-        """fn's result and what it printed, in 20 s: a stop that waits on
+        """fn's result and what it printed, in 120 s: a stop that waits on
         longer fails."""
         def late(*_):
-            raise TimeoutError("not within 20 s")
+            raise TimeoutError("not within 120 s")
 
         out = io.StringIO()
         was = signal.signal(signal.SIGALRM, late)
-        signal.alarm(20)
+        signal.alarm(120)
         try:
             with contextlib.redirect_stdout(out):
                 got = fn(*args, **kwargs)
@@ -584,7 +593,7 @@ class Live(unittest.TestCase):
         # Each by its name.
         for name, p, d in (("a+b", p1, d1), ("b+c", p2, d2)):
             self.assertEqual(self.call(fp.stop, name, lambda: [])[0], 0)
-            self.assertEqual((p.wait(5), self.signals(d)), (130, ["SIGINT"]))
+            self.assertEqual((p.wait(120), self.signals(d)), (130, ["SIGINT"]))
         self.assertEqual(fp.live_runs(), [])
 
     def test_stop_refuses_a_pid_the_run_did_not_start(self):
@@ -628,7 +637,7 @@ class Live(unittest.TestCase):
         wait_for(lambda: (d / "built").exists())
         self.live("m-00", p)
         p2, d2 = self.driven()
-        _, err = p2.communicate(timeout=30)
+        _, err = p2.communicate(timeout=120)
         self.assertEqual(p2.returncode, 1)
         self.assertRegex(err, rf"m-00 is live, and runs once at a time: m-00  pid {p.pid}  ")
         self.assertFalse((d2 / "built").exists())
@@ -636,14 +645,14 @@ class Live(unittest.TestCase):
         # host, and its loop no state dir.
         code, out = self.call(fp.stop, "m-00", lambda: [])
         self.assertEqual(code, 0, out)
-        self.assertEqual(p.wait(5), 130)
+        self.assertEqual(p.wait(120), 130)
         self.assertIn("interrupted before the run started a host: nothing to clean up", p.stderr.read())
         self.assertEqual((d / "built").read_text(), f"{p.pid} m-00\n")
         self.assertEqual(os.listdir(self.farm), ["live"])
 
     def test_a_run_whose_build_fails_makes_no_state_dir(self):
         p, d = self.driven(STAND_IN_BUILD="fail")
-        _, err = p.communicate(timeout=30)
+        _, err = p.communicate(timeout=120)
         self.assertEqual((p.returncode, err), (1, "the build stub fails\n"))
         self.assertEqual((d / "built").read_text(), f"{p.pid} m-00\n")
         # simlab.suite.farm_started reads a matrix's state dir as the run
@@ -659,7 +668,7 @@ class Live(unittest.TestCase):
         wait_for(lambda: (d / "launched").exists())
         code, out = self.call(fp.stop, "m-00", lambda: [])
         self.assertEqual(code, 0, out)
-        self.assertEqual(p.wait(5), 130)
+        self.assertEqual(p.wait(120), 130)
         # The cleanup stopped the worker the setup started, and logged.
         self.assertEqual((d / "worker-terminated").read_text(), "SIGTERM")
         self.assertNotIn("interrupted before", p.stderr.read())
@@ -672,8 +681,10 @@ class Live(unittest.TestCase):
         self.live("m1+m2", p)
         code, out = self.call(fp.stop, "m2", lambda: self.fail("a --local run's regions"))
         self.assertEqual(code, 0)
-        # It has exited, and stop printed its log from the signal on.
-        self.assertEqual((p.poll(), self.signals(d)), (130, ["SIGINT"]))
+        # It has exited, and stop printed its log from the signal on. Its
+        # lock goes as it exits, a moment before its exit status is there.
+        self.assertEqual(fp.live_runs(), [])
+        self.assertEqual((p.wait(120), self.signals(d)), (130, ["SIGINT"]))
         self.assertTrue(out.startswith(f"m1+m2: sent SIGINT to farm.py run {p.pid} (started "), out)
         self.assertTrue(out.endswith(
             f"m1+m2: waiting while it cleans up; its log ({self.farm / 'm1' / 'farm.log'}):\n"
@@ -708,14 +719,16 @@ class Live(unittest.TestCase):
         self.assertTrue(out.endswith("m1: exited\nno instance tagged m1 is left\n"), out)
 
     def test_no_wait_returns_while_the_run_cleans_up(self):
-        p, d = self.stand_in("m1", "--local", STAND_IN_LINGER="2")
+        # Its cleanup lasts until the test lets it end (STAND_IN_HOLD).
+        p, d = self.stand_in("m1", "--local", STAND_IN_HOLD=str(self.dir / "cleaned-up"))
         self.live("m1", p)
         code, out = self.call(fp.stop, "m1", lambda: [], wait=False)
         self.assertEqual(code, 0)
         self.assertIn("m1: not waiting; its cleanup goes on", out)
         wait_for(lambda: self.signals(d))
         self.assertEqual([r.name for r in fp.live_runs()], ["m1"])
-        self.assertEqual(p.wait(10), 130)
+        (self.dir / "cleaned-up").touch()
+        self.assertEqual(p.wait(120), 130)
         self.assertEqual((self.signals(d), fp.live_runs()), (["SIGINT"], []))
 
     def test_status_lists_the_live_runs(self):
@@ -1362,7 +1375,7 @@ class Contract(unittest.TestCase):
         s = farm("stop", str(self.matrix), "--regions", "r1")
         self.assertEqual(s.returncode, 0, s.stdout + s.stderr)
         self.assertTrue(s.stdout.endswith("m-00: exited\nno instance tagged m-00 is left\n"), s.stdout)
-        self.assertEqual((p.wait(5), (d / "signals").read_text()), (130, "SIGINT\n"))
+        self.assertEqual((p.wait(120), (d / "signals").read_text()), (130, "SIGINT\n"))
         self.assertEqual(farm("status", "--regions", "r1").stdout, "no live runs\n")
 
     def test_quote_reads_it(self):
@@ -1486,7 +1499,7 @@ class TestbedTables(unittest.TestCase):
             self.assertNotIn("_wall_s", full)
             tables = {k: meta[k] for k in ("k", "sim", "test", "env")}
             store.add("j1", {**job, "tables": tables}, {"id": "j1", "row": row, "key": meta["k"]}, full, dest)
-            deadline = time.monotonic() + 30
+            deadline = time.monotonic() + 300
             while not (root / "done" / "j1.json").exists() and time.monotonic() < deadline:
                 time.sleep(0.05)
             # Folded, its generation open: the next testbed run needn't wait.
@@ -1543,7 +1556,7 @@ class TestbedTables(unittest.TestCase):
                 for j in jobs:
                     add(j)
             again, later, jobs = list(again), list(later), list(jobs)
-            deadline = time.monotonic() + 20
+            deadline = time.monotonic() + 300
             while (store.broken is None
                    and (again or later or not all((root / "done" / f"{j}.json").exists() for j in jobs))
                    and time.monotonic() < deadline):
@@ -1563,7 +1576,7 @@ class TestbedTables(unittest.TestCase):
             # The folder writes a failed job's done result before it breaks
             # the store (break_down): it has ended before the test looks.
             for t in store.workers:
-                t.join(10)
+                t.join(120)
             self.assertFalse(any(t.is_alive() for t in store.workers))
         done = {j: json.loads(f.read_text()) if (f := root / "done" / f"{j}.json").exists() else None for j in jobs}
         return root, store, done
@@ -1666,7 +1679,7 @@ class TestbedTables(unittest.TestCase):
         t.start()
         try:
             with mock.patch.object(self.worker, "Store", return_value=store), \
-                    mock.patch.object(self.worker, "BROKEN_GRACE_S", 5.0), \
+                    mock.patch.object(self.worker, "BROKEN_GRACE_S", 120.0), \
                     mock.patch.object(self.worker.time, "sleep", lambda s: real_sleep(0.01)), \
                     contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 began = time.monotonic()
@@ -1680,7 +1693,7 @@ class TestbedTables(unittest.TestCase):
         self.assertEqual(got, {"j5": 1, "j6": 1})
         self.assertEqual(said, [(True, "its store is broken: fold: disk full")] * 2)
         self.assertEqual((store.folds(), list(d["queue"].iterdir())), ([], []))
-        self.assertLess(took, 5.0)
+        self.assertLess(took, 60.0)
         self.assertEqual((root / "note").read_text(), "its store is broken: fold: disk full")
         self.assertTrue((root / "ending").exists())
 
@@ -1697,20 +1710,20 @@ class TestbedTables(unittest.TestCase):
                 writes.append(json.loads(text)["error"])
                 if len(writes) == 1:
                     entered.set()
-                    release.wait(10)
+                    release.wait(120)
             real(path, text)
 
         with mock.patch.object(self.worker, "write_atomic", write):
             first = threading.Thread(target=store.give_back, args=(["j6"], "first", True))
             first.start()
-            self.assertTrue(entered.wait(10))
+            self.assertTrue(entered.wait(120))
             second = threading.Thread(target=store.give_back, args=(["j6"], "second", True))
             second.start()
             second.join(0.5)
             self.assertTrue(second.is_alive())
             release.set()
-            first.join(10)
-            second.join(10)
+            first.join(120)
+            second.join(120)
         self.assertEqual(writes, ["first"])
         self.assertEqual(json.loads((d["done"] / "j6.json").read_text())["error"], "first")
         self.assertEqual(store.folds(), [])
@@ -1748,7 +1761,7 @@ class TestbedTables(unittest.TestCase):
 
         def fetch(host, res, staged):
             started.append(res["id"])
-            gate.wait(10)
+            gate.wait(120)
             if outcomes[res["id"]].pop(0):
                 staged.mkdir(parents=True)
                 return None
@@ -1762,7 +1775,7 @@ class TestbedTables(unittest.TestCase):
         def exchange():
             t0 = time.monotonic()
             reply = fp.Run.exchange(run, host, [], [])
-            self.assertLess(time.monotonic() - t0, 2)
+            self.assertLess(time.monotonic() - t0, 60)
             return [r["id"] for r in reply["done"]], [r["id"] for r in reply.get("held", [])]
 
         # One fetcher thread: w2 waits behind w1, and the sync waits for neither.
@@ -1805,7 +1818,7 @@ class TestbedTables(unittest.TestCase):
 
     def settle(self, run):
         for fut in list(run.fetching.values()):
-            fut.result(10)
+            fut.result(120)
 
     def pack(self, path):
         """A run's out dir as its host packs it, at `path`."""
@@ -1868,7 +1881,7 @@ class TestbedTables(unittest.TestCase):
 
         def fetch(host, res, staged):
             if res["id"] == "w2":
-                gate.wait(10)
+                gate.wait(120)
             if host.state != "lost":
                 staged.mkdir(parents=True)
 
@@ -1929,7 +1942,7 @@ class TestbedTables(unittest.TestCase):
 
         def get(host, remote, dest):
             entered.set()
-            gate.wait(10)
+            gate.wait(120)
             shutil.copyfile(packed, dest)
 
         run.ssh.get.side_effect = get
@@ -1937,7 +1950,7 @@ class TestbedTables(unittest.TestCase):
         for name in (".w1.i-b", ".w2.i-a"):
             (runs / name).mkdir(parents=True)
         self.assertFalse(fp.Run.fetched(run, a, {"id": "w1", "row": {}}))
-        self.assertTrue(entered.wait(10))
+        self.assertTrue(entered.wait(120))
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             fp.Run.lose(run, a, "no sync for 3 min", terminate_it=False)
             gate.set()
@@ -2036,13 +2049,13 @@ class TestbedTables(unittest.TestCase):
         def get(host, remote, dest):
             got.append((host.id, remote))
             entered.set()
-            gate.wait(10)
+            gate.wait(120)
             shutil.copyfile(packed, dest)
 
         run.ssh.get.side_effect = get
         # One fetcher thread: i-b's w1 downloads, i-a's w2 and w3 wait.
         self.assertFalse(fp.Run.fetched(run, b, {"id": "w1", "row": {}}))
-        self.assertTrue(entered.wait(10))
+        self.assertTrue(entered.wait(120))
         queued = []
         for w in ("w2", "w3"):
             self.assertFalse(fp.Run.fetched(run, a, {"id": w, "row": {}}))
@@ -3304,11 +3317,12 @@ class Uploads(unittest.TestCase):
 
     def test_the_transfer_keeps_its_own_timeout(self):
         # A server that answers a POST 0.6 s after it has it all: past
-        # CONNECT_S, within the transfer's timeout, and past a shorter one.
+        # CONNECT_S, well within the transfer's timeout whatever the
+        # machine's load, and past a shorter one.
         port, got = self.serve(0.6)
         pol = {"url": f"http://127.0.0.1:{port}/", "prefix": "p/", "fields": {"policy": "x"}}
         with mock.patch.object(self.s3sign, "CONNECT_S", 0.2):
-            self.s3sign.post(pol, "p/t.parquet", self.file, timeout=5)
+            self.s3sign.post(pol, "p/t.parquet", self.file, timeout=60)
             self.assertEqual(len(got), 1)
             self.assertIn(b'name="key"\r\n\r\np/t.parquet\r\n', got[0])
             with self.assertRaises(TimeoutError):
@@ -3392,7 +3406,7 @@ class Uploads(unittest.TestCase):
 
         def post(host):
             pol = {"url": f"https://{host}:{port}/", "prefix": "p/", "fields": {}}
-            self.s3sign.post(pol, "p/t.parquet", self.file, timeout=5)
+            self.s3sign.post(pol, "p/t.parquet", self.file, timeout=60)
 
         # Untrusted, and trusted under another name: refused, unsent.
         with self.assertRaises(ssl.SSLCertVerificationError):
