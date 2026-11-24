@@ -1182,14 +1182,18 @@ class S3(Fixture):
 
 
 class RunSpend(Fixture):
-    """Two runs of each of two farm run names: the suite's (an earlier one,
+    """Runs of three farm run names: two of the suite's (an earlier one,
     its costs line from before farm.py wrote its began, then the
-    fixture's) and a testbed one's (farm/tb-run, whose flush the cache
-    holds of its second run alone). A suite experiment takes every run of
-    its name, its cost and S3 by the name's share; a farm run's testbed
-    runs take those that ran the runs the catalog holds, each run's S3 its
-    own window of the ledger, from its start to the next run of its name's
-    (the first's from the ledger's start)."""
+    fixture's), three of a testbed one's (farm/tb-run, the first's line
+    from before began too, whose flushes the cache holds of its first and
+    third runs, not its second), and two of another testbed one's
+    (farm/tb-bare, with no S3 lines, its second run's flush held and one of
+    a run before its first that left no costs line). A suite experiment
+    takes every run of its name, its cost and S3 by the name's share; a
+    farm run's testbed runs take those that ran the runs the catalog holds,
+    from their start to their end, both included, each run's S3 its own
+    window of the ledger, from its start, included, to the next run of its
+    name's (the first's from the ledger's start)."""
 
     RUN = golden_cli.FARM.split("/")[1]
 
@@ -1205,11 +1209,14 @@ class RunSpend(Fixture):
             cost(self.RUN, "2026-10-31T12:00:00+00:00", 1.0),
             cost(self.RUN, golden_cli.AT, 0.25, began="2026-11-01T11:58:00+00:00"),
             cost("tb-run", "2026-10-30T12:00:00+00:00", 2.0),
-            cost("tb-run", "2026-11-02T12:00:00+00:00", 0.5, began="2026-11-02T11:00:00+00:00")]))
+            cost("tb-run", "2026-11-02T12:00:00+00:00", 0.5, began="2026-11-02T11:00:00+00:00"),
+            cost("tb-run", "2026-11-03T12:00:00+00:00", 0.125, began="2026-11-03T11:00:00+00:00"),
+            cost("tb-bare", "2026-11-04T12:00:00+00:00", 0.0625, began="2026-11-04T11:00:00+00:00"),
+            cost("tb-bare", "2026-11-05T12:00:00+00:00", 0.03125, began="2026-11-05T11:00:00+00:00")]))
 
         def line(run, at, source, host=None, **use):
-            return {"run": run, "at": at, "source": source, "region": "r", "tier1": {}, "tier2": {}, "up": {},
-                    "down": {}, "stored": 0, **({"host": host} if host else {}), **use}
+            return {"run": run, "at": at, **({"source": source} if source else {}), "region": "r", "tier1": {},
+                    "tier2": {}, "up": {}, "down": {}, "stored": 0, **({"host": host} if host else {}), **use}
 
         (farm / "s3.jsonl").write_text("".join(json.dumps(r) + "\n" for r in [
             # Before either run of the name: the first's (its window opens
@@ -1222,15 +1229,53 @@ class RunSpend(Fixture):
             line(self.RUN, "2026-11-01T11:58:00+00:00", "controller", tier1={"bin_put": 100}),
             line(self.RUN, "2026-11-01T12:00:00+00:00", "host", "i-a", tier1={"post": 1000}),
             line(self.RUN, "2026-11-01T12:30:00+00:00", "pull", tier2={"pull_get": 10000}),
+            # The testbed run's first run: a pull from before it began, and
+            # two hosts.
+            line("tb-run", "2026-10-29T12:00:00+00:00", "pull", tier1={"pull_list": 1}),
             line("tb-run", "2026-10-30T11:58:00+00:00", "host", "i-t1", tier1={"post": 7000}),
-            # The testbed run's second run: a host of its own, and the
-            # first's, adopted, whose running total holds the first's 7000.
+            line("tb-run", "2026-10-30T11:59:00+00:00", "host", "i-t3", tier1={"post": 900}),
+            # Its second run: a host of its own, and the first's, adopted,
+            # whose running totals hold the first's (i-t3's below it).
             line("tb-run", "2026-11-02T11:30:00+00:00", "host", "i-t2", tier1={"post": 3000}),
-            line("tb-run", "2026-11-02T11:40:00+00:00", "host", "i-t1", tier1={"post": 7500})]))
-        # The testbed run's second run's flush, its job run at 11:45 (the
-        # class's tests share the root: each clears the flushes before).
-        shutil.rmtree(store_host.cache_root() / "cache" / "farm" / "tb-run", ignore_errors=True)
-        self.flush("i-t2", "tb-0123", "2026-11-02T11:45:00Z")
+            line("tb-run", "2026-11-02T11:40:00+00:00", "host", "i-t1", tier1={"post": 7500}),
+            line("tb-run", "2026-11-02T11:41:00+00:00", "host", "i-t3", tier1={"post": 600}),
+            # Its third run: binaries put the second it began; i-t1 again,
+            # sent then stored (the same size, the later line counting),
+            # then a smaller total (the largest counts), the largest it held
+            # in the runs before taken off; i-t3 again, below the largest
+            # it held before (none of it counting); a line with no source;
+            # a pull after it.
+            line("tb-run", "2026-11-03T11:00:00+00:00", "controller", tier1={"bin_put": 100}),
+            line("tb-run", "2026-11-03T11:10:00+00:00", "host", "i-t1", tier1={"post": 8000}),
+            line("tb-run", "2026-11-03T11:10:00+00:00", "host", "i-t1", tier1={"post": 8000}, stored=1 << 30),
+            line("tb-run", "2026-11-03T11:20:00+00:00", "host", "i-t1", tier1={"post": 10}),
+            line("tb-run", "2026-11-03T11:30:00+00:00", "host", "i-t3", tier1={"post": 800}),
+            line("tb-run", "2026-11-03T11:50:00+00:00", None, tier1={"pull_list": 3}),
+            line("tb-run", "2026-11-03T13:00:00+00:00", "pull", tier2={"pull_get": 10000})]))
+
+        def flush(run, host, jobs):
+            # Host `host`'s flush of farm run `run`'s jobs, (seed, when it
+            # ran) each.
+            src = f"farm/{run}/{host}/0"
+            metas = [{**golden_cli.job_dir(self.root / "jobs-tables" / run / f"{host}-{seed}",
+                                           (src, f"{run}-{seed}", "testbed", "calibration_star", "tb", "main", seed,
+                                            golden_cli.STAR_ENV, golden_cli.TRICKLE, None)), "at": at}
+                     for seed, at in jobs]
+            db = self.root / "jobs-tables" / f"{run}-{host}.duckdb"
+            store_host.fold(db, metas, src)
+            store_host.export(db, store_host.cache_root() / "cache" / src)
+
+        # The testbed run's first run's job, run when it began (its end
+        # less its wall_s), and its third's, run when it ended.
+        # (the class's tests share the root: each clears the flushes before)
+        for run in ("tb-run", "tb-bare"):
+            shutil.rmtree(store_host.cache_root() / "cache" / "farm" / run, ignore_errors=True)
+            shutil.rmtree(self.root / "jobs-tables" / run, ignore_errors=True)
+        for db in (self.root / "jobs-tables").glob("tb-*.duckdb"):
+            db.unlink()
+        flush("tb-run", "i-t1", [(1, "2026-10-30T11:55:00Z")])
+        flush("tb-run", "i-t3", [(3, "2026-11-03T12:00:00Z")])
+        flush("tb-bare", "i-b", [(1, "2026-11-04T10:30:00Z"), (2, "2026-11-05T11:30:00Z")])
 
     def flush(self, host, k, at):
         """A flush of farm/tb-run from `host`, of one job `k` run `at`."""
@@ -1247,16 +1292,24 @@ class RunSpend(Fixture):
 
     def test_each_run_counts_its_own_window(self):
         catalog.index(workers=0)
-        t1, t2 = 0.0055 / 1000, 0.0044 / 10000
+        t1, t2, kept = 0.0055 / 1000, 0.0044 / 10000, 0.026 * 7 / 30
         got = {r["exp_id"]: r for r in catalog.lake(
             "SELECT exp_id, kind, farm_runs, cost_usd, s3_usd FROM experiments "
-            "WHERE exp_id IN ('sf0001', 'farm/tb-run');")}
+            "WHERE exp_id IN ('sf0001', 'farm/tb-run', 'farm/tb-bare');")}
         self.assertEqual({e: (r["kind"], r["farm_runs"]) for e, r in got.items()},
-                         {"sf0001": ("farm", [self.RUN]), "farm/tb-run": ("farm", ["tb-run"])})
+                         {"sf0001": ("farm", [self.RUN]), "farm/tb-run": ("farm", ["tb-run"]),
+                          "farm/tb-bare": ("farm", ["tb-bare"])})
         self.assertAlmostEqual(got["sf0001"]["cost_usd"], 1.25, places=12)
         self.assertAlmostEqual(got["sf0001"]["s3_usd"], (1 + 5000 + 7 + 100 + 1000) * t1 + 10000 * t2, places=12)
-        self.assertAlmostEqual(got["farm/tb-run"]["cost_usd"], 0.5, places=12)
-        self.assertAlmostEqual(got["farm/tb-run"]["s3_usd"], (3000 + 500) * t1, places=12)
+        # The first and third runs: the first's pull before it and two
+        # hosts; the third's binaries, i-t1's stored line less its 7500
+        # before, the line with no source, and the pull.
+        self.assertAlmostEqual(got["farm/tb-run"]["cost_usd"], 2.125, places=12)
+        self.assertAlmostEqual(got["farm/tb-run"]["s3_usd"],
+                               (1 + 7000 + 900) * t1 + (100 + 500 + 3) * t1 + kept + 10000 * t2, places=12)
+        # The second run alone, with no S3: none, not unknown.
+        self.assertAlmostEqual(got["farm/tb-bare"]["cost_usd"], 0.03125, places=12)
+        self.assertEqual(got["farm/tb-bare"]["s3_usd"], 0)
         # The costs view holds each line as it is.
         lines = catalog.lake(f"SELECT cost_usd FROM costs WHERE farm_run = {catalog.q(self.RUN)} ORDER BY finished_at;")
         self.assertEqual([r["cost_usd"] for r in lines], [1.0, 0.25])

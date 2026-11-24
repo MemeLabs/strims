@@ -66,7 +66,8 @@ at a time, each under `timeout 900`:
 
     python3 hack/simlab/tests/golden.py check --only cli,matrices,suite_test,simdb_test
     python3 hack/simlab/tests/golden.py check --only engine
-    python3 hack/simlab/tests/golden.py check --only catalog
+    python3 hack/simlab/tests/golden.py check --only catalog1
+    python3 hack/simlab/tests/golden.py check --only catalog2
     python3 hack/simlab/tests/golden.py check --only scorecards1
     python3 hack/simlab/tests/golden.py check --only scorecards2
 

@@ -214,11 +214,12 @@ their joins.
 - A change to the lab's code passes the lab's goldens
   (`python3 hack/simlab/tests/golden.py check`). The whole check takes
   about 40 minutes, more than the 15 minutes a run may block, so run it
-  as golden.py's five groups (`golden.GROUPS`, golden.py's docs), one at
+  as golden.py's six groups (`golden.GROUPS`, golden.py's docs), one at
   a time, each under `timeout 900`:
 
       python3 hack/simlab/tests/golden.py check --only cli,matrices,suite_test,simdb_test
       python3 hack/simlab/tests/golden.py check --only engine
-      python3 hack/simlab/tests/golden.py check --only catalog
+      python3 hack/simlab/tests/golden.py check --only catalog1
+      python3 hack/simlab/tests/golden.py check --only catalog2
       python3 hack/simlab/tests/golden.py check --only scorecards1
       python3 hack/simlab/tests/golden.py check --only scorecards2

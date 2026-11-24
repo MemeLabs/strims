@@ -152,6 +152,15 @@ def connect(lacking=()):
     return conn
 
 
+def event(k, node, n, t_us, d, what, lo=None, hi=None, chunks=0, cum=None, flight=None, link=0):
+    """An insert of a log row of run `k` at `node` (to the other node), a
+    statement as SctpBench.rolled_back takes it."""
+    src = {r[0]: r[1] for r in RUNS}[k]
+    row = (k, src, node, 1 - node, link, n, t_us, d, what, lo, hi, chunks, 1000 * chunks, 28 + 1016 * chunks, cum,
+           None if cum is None else 0, 60_000, flight, False)
+    return (f"INSERT INTO sctp_events VALUES ({', '.join('?' * len(EVENT))})", *row)
+
+
 def made(conn):
     """MACROS made over `conn`'s tables as a reader of a catalog of them
     makes them: catalog.needed's, its fallback for each one needing a table
@@ -507,6 +516,84 @@ class SctpBench(unittest.TestCase):
         self.assertAlmostEqual(bound, 0.1)
         self.assertIs(self.fit("pass", max_tv=0.09)[GAPS][0], False)
         self.assertIs(self.fit("pass", max_tv=0.11)[GAPS][0], True)
+
+    def test_a_sides_shares_pool_its_runs_counts(self):
+        # tw2 and tb2 each SACK their last packet and one more alone: tw2's
+        # SACKs of 2, 2, 1 and 1 packets beside tw1's of 2 and 2, tb2's of
+        # 2, 1, 1 and 1 beside tb1's of 2 and 1. Pooled by count the
+        # model's shares of 1 and 2 are 1/3 and 2/3, the testbed's 2/3 and
+        # 1/3 (each run's shares averaged: 1/4 and 3/4, 5/8 and 3/8); the
+        # testbed's runs differ by 1/4. The model's count is its runs'
+        # median, 3.
+        extra = [e for k in ("tw2", "tb2") for e in (
+            event(k, 1, 100, T + 50_150, "out", "sack", cum=2, flight=0),
+            event(k, 1, 110, T + 51_000, "in", "data", 5, 5, 1),
+            event(k, 1, 120, T + 51_050, "out", "sack", cum=2, flight=0))]
+        self.conn.execute("BEGIN")
+        try:
+            for st, *args in extra:
+                self.conn.execute(st, args)
+            self.assertEqual(self.readings("tw2")["7 packets a SACK"], ("log", 4, 1, 2))
+            got = self.fit("tv", "b_tv", "tv_bound", "pass", "a_n", "b_ns")["7 packets a SACK"]
+        finally:
+            self.conn.execute("ROLLBACK")
+        self.assertAlmostEqual(got[0], 1 / 3)
+        self.assertAlmostEqual(got[1], 0.25)
+        self.assertAlmostEqual(got[2], 0.25)
+        self.assertIs(got[3], False)
+        self.assertEqual(got[4:], (3, [2, 4]))
+
+    def test_the_logs_readings_keep_to_the_window_its_links_and_sends(self):
+        rows = [
+            # Before the window, a send of TSN -1 and a resend of it.
+            event("tb1", 0, 2, 2000, "out", "data", -1, -1, 1, flight=1016),
+            event("tb1", 0, 4, 3000, "out", "rtx", -1, -1, 1, flight=1016),
+            # In it: TSN -1 resent again, its flight unlogged; the viewer's
+            # DATA to the seed, which SACKs it, between TSN 3's resends,
+            # the second of them made fast; and TSN 3 sent on another link.
+            event("tb1", 0, 6, T, "out", "rtx", -1, -1, 1),
+            event("tb1", 0, 64, T + 54_000, "in", "data", 0, 0, 1),
+            event("tb1", 0, 65, T + 55_000, "out", "sack", cum=0, flight=0),
+            event("tb1", 0, 66, T + 57_000, "out", "rtx", 3, 3, 1, flight=1016, link=1),
+            ("UPDATE sctp_events SET what = 'fast_rtx' WHERE k = 'tb1' AND node = 0 AND t_us = ?", T + 60_000),
+            # A packet without DATA to the viewer among those its first
+            # SACK takes.
+            event("tb1", 1, 5, T + 20_100, "in", "heartbeat"),
+            # Packets of DATA 100 µs after the one 10 ms on, 20 ms after the
+            # lost one (the busy spell's idle time) and 25 ms after that;
+            # drops in a bin at the window's start and at its end.
+            *(("INSERT INTO packets VALUES ('tc1', 'testbed/off', 0, ?, ?, ?, NULL, 1, 'data', 1000, ?)",
+               n, t, t + 20_000, t + 6000) for n, t in ((65, T + 10_100), (100, T + 35_000), (110, T + 60_000))),
+            ("INSERT INTO bins VALUES ('tc1', 'testbed/off', 20000, 1), ('tc1', 'testbed/off', 60000, 100)",)]
+        self.conn.execute("BEGIN")
+        try:
+            for st, *args in rows:
+                self.conn.execute(st, args)
+            got, wire, trains = self.readings("tb1"), self.readings("tc1"), self.dist("tc1", G100)
+        finally:
+            self.conn.execute("ROLLBACK")
+        # The seed's own SACK makes no SACK of the viewer's packets, nor
+        # does the packet without DATA count among a SACK's.
+        self.assertEqual(got["7 packets a SACK"], ("log", 2, 1, 2))
+        self.assertAlmostEqual(got["8 SACK delay"][2], 0.05, delta=0.001)
+        # Three chunks resent of the 4 drops: the window's resend of TSN -1
+        # (sent before it) beside the two, not the resend before it, nor
+        # the other link's first send of TSN 3.
+        self.assertEqual(got["9 resends a drop"], ("log", 3, 0.75, 0.75))
+        # TSN 3's resends on its link alone, the fast one too, with the
+        # seed's SACK between them none; the window's resend of TSN -1 has
+        # no resend before it in the window.
+        self.assertEqual(got["10 resend spacing"], ("log", 1, 0, 0))
+        # The sends whose flight the log holds: the other link's too.
+        self.assertEqual(got["11 flight at sends"][:2], ("log", 7))
+        # A packet at the gap after the last joins its train; one at the
+        # idle time after the last joins its busy spell, which then drains
+        # in 35 ms; a spell of one packet has no drain.
+        self.assertEqual(trains, {1: round(4 / 6, 6), 2: round(1 / 6, 6), 3: round(1 / 6, 6)})
+        self.assertEqual(wire["4 drain"][:2], ("wire", 1))
+        self.assertAlmostEqual(wire["4 drain"][2], 35, delta=0.1)
+        # The window holds its start's bin, not its end's.
+        self.assertEqual(wire["6 queue drops"], ("wire", 11, 11, 11))
 
     def test_the_resend_spacing_is_unruled(self):
         tv, bound, own, ok = self.fit("tv", "tv_bound", "b_tv", "pass")["10 resend spacing"]

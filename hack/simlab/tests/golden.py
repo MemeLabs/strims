@@ -21,8 +21,11 @@ The sets, in order (check runs them all, and exits 1 if any fails):
   engine        simlab's own tests (test_*.py here) but test_catalog's,
                 under uv, after a build of strims-sim's testbed_tables
                 (test_testbed reads it)
-  catalog       test_catalog.py, the catalog's index of scratch caches,
-                under uv
+  catalog1, catalog2
+                test_catalog.py, the catalog's index of scratch caches,
+                under uv, by its classes in their order: those before
+                DocsFixture (CATALOG_SPLIT), then it and those after
+                (`catalog` names both)
   scorecards1, scorecards2
                 hack/sim-suite/golden.py check, half the experiments each
                 (--part): the latest farm experiments' scorecards and arm
@@ -35,11 +38,12 @@ run may block, so run it as its groups (GROUPS), one at a time, each under
 
   golden.py check --only cli,matrices,suite_test,simdb_test   about 5 min
   golden.py check --only engine                                about 6 min
-  golden.py check --only catalog                               12-14 min
+  golden.py check --only catalog1                              about 6.5 min
+  golden.py check --only catalog2                              about 5.5 min
   golden.py check --only scorecards1                           about 9 min
   golden.py check --only scorecards2                           about 6 min
 
-A set run as a script (suite_test, simdb_test, engine, catalog, the
+A set run as a script (suite_test, simdb_test, engine, the catalog's, the
 scorecards') prints its last line. One that fails also prints the lines
 that name its failures (FAILURE: each failing test's, each experiment
 scored otherwise), else its last TAIL lines, and the traceback of a
@@ -64,6 +68,7 @@ experiments' jobs) and need no reads (the farm keeps them in S3).
 """
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -80,19 +85,23 @@ HERE = Path(__file__).resolve().parent
 HACK = HERE.parents[1]
 REPO = HACK.parent
 SIMDB = golden_cli.SIMDB
-SETS = ("cli", "matrices", "suite_test", "simdb_test", "engine", "catalog", "scorecards1", "scorecards2")
+SETS = ("cli", "matrices", "suite_test", "simdb_test", "engine", "catalog1", "catalog2", "scorecards1",
+        "scorecards2")
 # A set's other name: the sets it stands for.
-ALIASES = {"scorecards": ("scorecards1", "scorecards2")}
+ALIASES = {"catalog": ("catalog1", "catalog2"), "scorecards": ("scorecards1", "scorecards2")}
 # The scorecards sets' parts of the experiments (hack/sim-suite/golden.py
 # check --part): the check of all of them ran 895 s on the dev VM.
 SCORECARD_PARTS = 2
 CAPTURED = ("cli", "matrices")
-# The modules of simlab's tests that the catalog set runs, apart from the
+# The modules of simlab's tests that the catalog sets run, apart from the
 # engine set's: the longest of them.
 CATALOG_TESTS = ("test_catalog",)
+# The class of test_catalog.py the second catalog set starts at: its
+# classes took 716 s on the dev VM, near one group's 15 minutes.
+CATALOG_SPLIT = "DocsFixture"
 # The sets in groups that each run within 15 minutes (the module's docs).
-GROUPS = (("cli", "matrices", "suite_test", "simdb_test"), ("engine",), ("catalog",), ("scorecards1",),
-          ("scorecards2",))
+GROUPS = (("cli", "matrices", "suite_test", "simdb_test"), ("engine",), ("catalog1",), ("catalog2",),
+          ("scorecards1",), ("scorecards2",))
 sys.path.insert(0, str(HACK))
 from simlab import bootstrap  # noqa: E402
 
@@ -157,9 +166,27 @@ def script(args, label, env=None):
 
 
 def unit_tests(name):
-    """The modules of simlab's tests (test_*.py here) that set `name`
-    runs: the catalog set CATALOG_TESTS, the engine set the others."""
-    return sorted(t.stem for t in HERE.glob("test_*.py") if (t.stem in CATALOG_TESTS) == (name == "catalog"))
+    """What set `name` runs of simlab's tests (test_*.py here): the engine
+    set's modules, all but CATALOG_TESTS; a catalog set's classes of
+    those, its part of catalog_parts."""
+    if name.startswith("catalog"):
+        return catalog_parts()[int(name.removeprefix("catalog")) - 1]
+    return sorted(t.stem for t in HERE.glob("test_*.py") if t.stem not in CATALOG_TESTS)
+
+
+def catalog_parts():
+    """CATALOG_TESTS' TestCase classes in their order (as `module.Class`),
+    in two parts: those before test_catalog's CATALOG_SPLIT, then it and
+    those after."""
+    out = []
+    for module in CATALOG_TESTS:
+        cases = {"unittest.TestCase"}
+        for c in ast.parse((HERE / f"{module}.py").read_text()).body:
+            if isinstance(c, ast.ClassDef) and any(ast.unparse(b) in cases for b in c.bases):
+                cases.add(c.name)
+                out.append(f"{module}.{c.name}")
+    at = out.index(f"test_catalog.{CATALOG_SPLIT}")
+    return out[:at], out[at:]
 
 
 def unit_env():
@@ -184,7 +211,7 @@ def run_set(name):
         if not script(["cargo", "build", "--release", "--quiet", "-p", "strims-sim", "--example", "testbed_tables"],
                       "engine-build"):
             return False
-    if name in ("engine", "catalog"):
+    if name == "engine" or name.startswith("catalog"):
         return script([*UV, "-m", "unittest", *unit_tests(name)], name, env=unit_env())
     if name.startswith("scorecards"):
         part = f"{name.removeprefix('scorecards')}/{SCORECARD_PARTS}"

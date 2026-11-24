@@ -17,7 +17,8 @@ fixture sets, stdlib alone:
                names: those, then the crash's traceback
   Groups       the groups, each under 15 minutes, hold every set once,
                in order; simlab's tests split between the engine and the
-               catalog sets
+               catalog sets, test_catalog's classes between the catalog
+               sets
   Unbuffered   a check whose stdout is a pipe, killed part-way, has
                printed the line of each set it finished
   Passing      a set that passes prints its last line alone and takes its
@@ -191,12 +192,22 @@ class Groups(unittest.TestCase):
         self.assertTrue(all(set(v) <= set(golden.SETS) for v in golden.ALIASES.values()))
         self.assertEqual(golden.ALIASES["scorecards"],
                          tuple(f"scorecards{i}" for i in range(1, golden.SCORECARD_PARTS + 1)))
-        # simlab's tests split between the engine set and the catalog's.
+        self.assertEqual(golden.ALIASES["catalog"], ("catalog1", "catalog2"))
+        # simlab's tests split between the engine set and the catalog's,
+        # test_catalog's classes between the catalog sets in their order,
+        # each once.
         every = sorted(p.stem for p in HERE.glob("test_*.py"))
-        engine, catalog = golden.unit_tests("engine"), golden.unit_tests("catalog")
-        self.assertEqual(catalog, ["test_catalog"])
-        self.assertEqual(sorted(engine + catalog), every)
+        engine = golden.unit_tests("engine")
+        self.assertEqual(sorted(engine + ["test_catalog"]), every)
         self.assertIn("test_golden", engine)
+        import test_catalog
+
+        cases = [f"test_catalog.{n}" for n, c in vars(test_catalog).items()
+                 if isinstance(c, type) and issubclass(c, unittest.TestCase) and c.__module__ == "test_catalog"]
+        one, two = golden.unit_tests("catalog1"), golden.unit_tests("catalog2")
+        self.assertEqual(one + two, cases)
+        self.assertIn("test_catalog.Index", one)
+        self.assertEqual(two[0], f"test_catalog.{golden.CATALOG_SPLIT}")
 
     def test_the_unit_sets_put_this_directory_ahead_of_the_callers_path(self):
         with mock.patch.dict(os.environ, {"PYTHONPATH": "/x" + os.pathsep + "/y"}):

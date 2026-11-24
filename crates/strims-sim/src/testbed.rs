@@ -6830,6 +6830,208 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The fixture `dir` as a star of three: a second viewer (10.77.0.12)
+    /// linked to the seed alone, with the first's lines and tbf and an
+    /// empty capture, and `extra` added to the settings.
+    fn three_nodes(dir: &Path, extra: &str) {
+        let settings = std::fs::read_to_string(dir.join("settings")).unwrap();
+        std::fs::write(
+            dir.join("settings"),
+            format!("{}{extra}", settings.replace("VIEWERS=1", "VIEWERS=2")),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("topology"),
+            "node 0 10.77.0.10:4000\nnode 1 10.77.0.11:4000\nnode 2 10.77.0.12:4000\nlink 0 1\nlink 0 2\n",
+        )
+        .unwrap();
+        let links = std::fs::read_to_string(dir.join("links")).unwrap();
+        std::fs::write(dir.join("links"), format!("{links}node 2 tbf 10 20 100\n")).unwrap();
+        for f in ["node-{}.jsonl", "tc-{}.log"] {
+            std::fs::copy(
+                dir.join(f.replace("{}", "1")),
+                dir.join(f.replace("{}", "2")),
+            )
+            .unwrap();
+        }
+        std::fs::write(dir.join("pcap-2.pcap"), pcap(&[])).unwrap();
+    }
+
+    /// An IPv4 UDP datagram of `payload` bytes from `src` to `dst` (last
+    /// octets), ports 4000 to 5000: a data channel's.
+    fn udp(src: u8, dst: u8, payload: usize) -> Vec<u8> {
+        let len = 20 + 8 + payload;
+        let mut p = vec![0u8; len];
+        p[0] = 0x45;
+        p[2..4].copy_from_slice(&(len as u16).to_be_bytes());
+        p[9] = 17;
+        p[12..16].copy_from_slice(&[10, 77, 0, src]);
+        p[16..20].copy_from_slice(&[10, 77, 0, dst]);
+        p[20..22].copy_from_slice(&4000u16.to_be_bytes());
+        p[22..24].copy_from_slice(&5000u16.to_be_bytes());
+        p
+    }
+
+    /// A node's retransmits, and its drops at a slow receiver's downlink,
+    /// are its own segments' alone, each receiver's flow apart: in the
+    /// seed's capture, viewer 1's resend to it counts in neither (it is
+    /// viewer 1's, from its own capture), and the seed's first segment to
+    /// viewer 2 at the sequence number of its first to viewer 1 is no
+    /// resend; its resend to viewer 2 is a retransmit, and to viewer 1
+    /// (SLOW_DOWN_KBIT's) a drop at that viewer's downlink.
+    #[test]
+    fn a_nodes_resends_are_its_own_segments_to_each_receiver_apart() {
+        let dir = fixture("netcols-senders");
+        three_nodes(&dir, "SLOW_DOWN_KBIT=2000\n");
+        let us = |ms: u64| (START + ms) * 1000;
+        std::fs::write(
+            dir.join("pcap-0.pcap"),
+            pcap(&[
+                (us(50), tcp_seq(10, 11, 1448, 1000)),
+                (us(55), tcp_seq(10, 12, 1448, 1000)),
+                (us(70), tcp_seq(11, 10, 1448, 1000)),
+                (us(150), tcp_seq(11, 10, 1448, 1000)),
+                (us(250), tcp_seq(10, 12, 1448, 1000)),
+                (us(350), tcp_seq(10, 11, 1448, 1000)),
+            ]),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("pcap-1.pcap"),
+            pcap(&[
+                (us(70), tcp_seq(11, 10, 1448, 1000)),
+                (us(150), tcp_seq(11, 10, 1448, 1000)),
+            ]),
+        )
+        .unwrap();
+        let r = Run::read(&dir, &BTreeMap::new()).unwrap().report();
+        let deltas = |h, c: &str| {
+            (0..4)
+                .map(|k| r.wire_delta(h, k, up(c)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            deltas(0, "retransmits"),
+            [Some(0), Some(0), Some(1), Some(0)]
+        );
+        assert_eq!(deltas(0, "drops"), [Some(0), Some(0), Some(0), Some(1)]);
+        assert_eq!(
+            deltas(1, "retransmits"),
+            [Some(0), Some(1), Some(0), Some(0)]
+        );
+        assert_eq!(deltas(2, "retransmits"), [Some(0); 4]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A data channel's datagrams resend nothing a capture can tell (DTLS
+    /// hides it), so a native node with one to a browser has its
+    /// retransmits unmeasured, though its TCP segments to a native node
+    /// resent carried bytes, and its drops at a slow browser's downlink;
+    /// a native node on TCP alone keeps its own.
+    #[test]
+    fn a_data_channel_leaves_its_nodes_resends_unmeasured() {
+        let us = |ms: u64| (START + ms) * 1000;
+        let ps = packets(&pcap(&[
+            (us(50), udp(10, 11, 1200)),
+            (us(60), udp(10, 11, 1200)),
+            (us(70), tcp_seq(10, 12, 1448, 1000)),
+            (us(80), tcp_seq(10, 12, 1448, 1000)),
+        ]))
+        .unwrap();
+        assert_eq!(carried_again(ps.iter()), [false, false, false, true]);
+        let dir = fixture("netcols-channels");
+        let settings = std::fs::read_to_string(dir.join("settings")).unwrap();
+        three_nodes(
+            &dir,
+            "KINDS=native chromium native\nBROWSER_LINKS=webrtc\nSLOW_DOWN_KBIT=2000\n",
+        );
+        std::fs::write(
+            dir.join("pcap-0.pcap"),
+            pcap(&[
+                (us(50), udp(10, 11, 1200)),
+                (us(55), tcp_seq(10, 12, 1448, 1000)),
+                (us(60), udp(10, 11, 1200)),
+                (us(250), tcp_seq(10, 12, 1448, 1000)),
+                (us(350), udp(10, 11, 1200)),
+            ]),
+        )
+        .unwrap();
+        let r = Run::read(&dir, &BTreeMap::new()).unwrap().report();
+        for k in 0..4 {
+            for c in ["retransmits", "drops"] {
+                assert_eq!(r.wire_delta(0, k, up(c)), None, "{k} {c}");
+            }
+            assert_eq!(r.wire_delta(1, k, up("retransmits")), None, "{k}");
+            assert_eq!(r.wire_delta(2, k, up("retransmits")), Some(0), "{k}");
+        }
+        assert!(r.wire_delta(0, 0, up("up_bytes")).is_some_and(|b| b > 0));
+        // Without browsers every link is TCP: the seed's resend to viewer 2
+        // is a retransmit, its datagrams none.
+        std::fs::write(
+            dir.join("settings"),
+            format!(
+                "{}SLOW_DOWN_KBIT=2000\n",
+                settings.replace("VIEWERS=1", "VIEWERS=2")
+            ),
+        )
+        .unwrap();
+        let r = Run::read(&dir, &BTreeMap::new()).unwrap().report();
+        assert_eq!(
+            (0..4)
+                .map(|k| r.wire_delta(0, k, up("retransmits")))
+                .collect::<Vec<_>>(),
+            [Some(0), Some(0), Some(1), Some(0)]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A capture cut before the run's end (pcap-<i>.end) leaves its
+    /// retransmits unmeasured past the first edge after the cut, in the
+    /// captures' clock (the bin it falls in its last), and so the drops of
+    /// a sender to a slow receiver, whose resends past it it can't see,
+    /// though its tc log runs on. A cut on an edge falls in the bin that
+    /// edge starts.
+    #[test]
+    fn a_cut_capture_leaves_its_resends_unmeasured_past_it() {
+        let dir = fixture("netcols-cut");
+        let us = |ms: u64| (START + ms) * 1000;
+        std::fs::write(
+            dir.join("pcap-0.pcap"),
+            pcap(&[
+                (us(50), tcp_seq(10, 11, 1448, 1000)),
+                (us(250), tcp_seq(10, 11, 1448, 1000)),
+            ]),
+        )
+        .unwrap();
+        // Edge 3 in the captures' clock: 300 ms and the seed's 20 ms delay.
+        std::fs::write(dir.join("pcap-0.end"), format!("{} 1\n", START + 320)).unwrap();
+        let deltas = |c: &str| {
+            let r = Run::read(&dir, &BTreeMap::new()).unwrap().report();
+            (0..5)
+                .map(|k| r.wire_delta(0, k, up(c)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            deltas("retransmits"),
+            [Some(0), Some(0), Some(1), Some(0), None]
+        );
+        let settings = std::fs::read_to_string(dir.join("settings")).unwrap();
+        std::fs::write(
+            dir.join("settings"),
+            format!("{settings}SLOW_DOWN_KBIT=2000\n"),
+        )
+        .unwrap();
+        assert_eq!(deltas("drops"), [Some(0), Some(0), Some(1), Some(0), None]);
+        assert_eq!(
+            deltas("retransmits"),
+            [Some(0), Some(0), Some(0), Some(0), None]
+        );
+        // Uncut, its drops run to its tc log's end: its 3 by 450 ms.
+        std::fs::remove_file(dir.join("pcap-0.end")).unwrap();
+        assert_eq!(deltas("drops")[4], Some(3));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// A testbed run's report reads its records as the sim's: each read a
     /// lag from its frame's due time, each meter sample and seed change,
     /// the bins, the parents; and its captures in the sim's wire bytes:

@@ -33,11 +33,12 @@ their shaper replays.
   LinkOpens  scoring.sql's link_opens_of, first_checks_of and
            link_open_fit_of over a fixture: each joiner's links in ms after
            its join, both ends' opens and the first HAVE, outside the
-           join's span or with a later joiner left out, viewers there from
-           the start joining tied at the stream's start; its first parent
-           check's lags from the forecast as the scheduler moves them, the
-           first joiner alone left out; the bench's rule, a model's median
-           within the testbed's repeat spread and a floor
+           join's span (its edges in it) or with a later joiner left out,
+           viewers there from the start joining tied at the stream's
+           start; its first parent check's lags from the forecast as the
+           scheduler moves them, the first joiner alone left out; the
+           bench's rule, a model's median within the testbed's repeat
+           spread and a floor
   Criterion  scoring.sql's twin_criterion_rows over a fixture: a cell's
            ratio of medians, or seed_budget's of means; each group's cells
            and bars, a reading an ulp short of a bar passing it; with
@@ -934,9 +935,10 @@ class LinkOpens(unittest.TestCase):
     """link_opens_of and first_checks_of over one run: the seed (node 0)
     from the start, viewer 1 joining at 1000 ms and viewer 2 at 2000; a
     second (c) with viewer 3 at 3000 too, whose links and forecasts reach
-    outside its join's span; the bench's rule over copies of the first
-    and over runs of two joiners to the seed (u1, u2, n1); and a run (o,
-    o2) whose first two viewers are there from the stream's start."""
+    outside its join's span; a third (e), its channels opening at the
+    span's edges and a ms past them; the bench's rule over copies of the
+    first and over runs of two joiners to the seed (u1, u2, n1); and a run
+    (o, o2) whose first two viewers are there from the stream's start."""
 
     EVENTS = [(1000, "join", 1), (2000, "join", 2), (1500, "first_read", 1)]
     HAVES = [  # t_ms, node, peer, channel_open_ms
@@ -974,6 +976,16 @@ class LinkOpens(unittest.TestCase):
     # linking at its start, as a testbed run's at-once viewers and their
     # twin's do; viewer 3 arriving at 2000 ms. Of 1 and 2's channels with
     # each other, 1's opens at 190 ms and 2's at 200.
+    # Run e, joins at 1000, 2000 and 3000 ms: each channel opens at an
+    # edge of its join's span (50 ms before it, 4000 after) or a ms past.
+    # Viewer 1's with the seed opens 51 ms before its join and 4001 after,
+    # neither in its span; viewer 2's with the seed and the seed's with it
+    # at its span's end; viewer 2's with viewer 1 at its start, 1's with
+    # it past its end; the seed's with viewer 3 51 and 50 ms before its
+    # join.
+    EVENTS_E = [(1000, "join", 1), (2000, "join", 2), (3000, "join", 3)]
+    HAVES_E = [(959, 1, 0, 949), (5011, 1, 0, 5001), (6010, 2, 0, 6000), (6010, 0, 2, 6000), (1960, 2, 1, 1950),
+               (6011, 1, 2, 6001), (3110, 3, 0, 3100), (2959, 0, 3, 2949), (2960, 0, 3, 2950)]
     EVENTS_O = [(-5000, "join", 1), (-5000, "join", 2), (0, "join", 2), (2000, "join", 3)]
     HAVES_O = [(160, 1, 0, 150), (145, 0, 1, 140), (350, 2, 0, 300), (320, 0, 2, 310),
                (210, 2, 1, 200), (200, 1, 2, 190), (2350, 3, 0, 2300), (2320, 0, 3, 2310),
@@ -1018,6 +1030,7 @@ class LinkOpens(unittest.TestCase):
             run(k, "c", cls.EVENTS, [(t + shift, n, p, o + shift) for t, n, p, o in cls.HAVES])
         run("m2", "c", cls.EVENTS, [h for h in cls.HAVES if h[1] == 0 or h[2] == 0])
         run("c", "c", cls.EVENTS_C, cls.HAVES_C, cls.FORECAST_C, cls.CHECKS_C)
+        run("e", "e", cls.EVENTS_E, cls.HAVES_E)
         for k, (two, three) in cls.U_OPENS.items():
             run(k, "d", cls.EVENTS_C, [(2000 + two, 2, 0, 2000 + two), (3000 + three, 3, 0, 3000 + three)])
         # Run o, and o2 its channels opening 20 ms later.
@@ -1097,6 +1110,19 @@ class LinkOpens(unittest.TestCase):
         # span. Viewer 1's with viewer 3, a later joiner, isn't its link.
         rows = self.conn.execute(f"SELECT {cols} FROM link_opens_of([{{'k': 'c'}}]) ORDER BY node, peer").fetchall()
         self.assertEqual(rows, [(3, 1, "viewer", 3, 3, -30, 5, 100, 1, 1)])
+
+    def test_a_joins_span_holds_its_edges(self):
+        cols = "node, peer, nb, arrival, joiners, open_ms, first_have_ms, peer_open_ms, open_rank, links"
+        rows = self.conn.execute(f"SELECT {cols} FROM link_opens_of([{{'k': 'e'}}]) ORDER BY node, peer").fetchall()
+        # Viewer 1 has no link; viewer 2's with the seed opens at its span's
+        # end on both sides, its with viewer 1 at its start, 1's with it
+        # (a ms past the end) none; viewer 3's with the seed, the seed's
+        # at its span's start.
+        self.assertEqual(rows, [
+            (2, 0, "seed", 2, 2, 4000, 4010, 4000, 2, 2),
+            (2, 1, "viewer", 2, 2, -50, -40, None, 1, 2),
+            (3, 0, "seed", 3, 3, 100, 110, -50, 1, 1),
+        ])
 
     def test_viewers_there_from_the_start_join_at_the_streams_start_tied(self):
         cols = "node, peer, nb, arrival, joiners, open_ms, first_have_ms, peer_open_ms, open_rank, links"
