@@ -1406,6 +1406,22 @@ class Ties(unittest.TestCase):
                               f"FROM seed_writes_in(?) WHERE seq = {self.PUSHED}")
         self.assertEqual(got, {name: {((self.PUSHED, 2, 3, 16270, 20, 16300),)} for name in self.ORDERS})
 
+    def test_the_first_written_push_at_one_ms_without_n_is_the_least_nodes(self):
+        # An older run's seed log, its sends without n: the pushes to host 3
+        # (incarnation 0, its second gone) and host 4 at one ms tie on
+        # (t_ms, n), and the least node's, host 3's, is the first: it
+        # waited 10 ms and host 3 held it 30 ms after its publication.
+        self.conn.execute("BEGIN")
+        try:
+            self.conn.execute("UPDATE seed_sends_src SET n = NULL")
+            self.conn.execute("DELETE FROM seed_sends_src WHERE peer = 3 AND peer_incarnation = 1")
+            got = self.each_order("SELECT seq, children, written, push_ms, push_wait_ms, push_held_ms "
+                                  f"FROM seed_writes_in(?) WHERE seq = {self.PUSHED}")
+        finally:
+            self.conn.execute("ROLLBACK")
+            self.ordered("i")
+        self.assertEqual(got, {name: {((self.PUSHED, 2, 2, 16270, 10, 16280),)} for name in self.ORDERS})
+
 
 if __name__ == "__main__":
     unittest.main()

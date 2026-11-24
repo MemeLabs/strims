@@ -344,8 +344,9 @@ class SctpBench(unittest.TestCase):
             with self.assertRaisesRegex(duckdb.Error,
                                         f"sctp_fit_of: a_side shares runs with the testbed's sides: {shared}$"):
                 self.fit("pass", b=b, t=t)
-        # An empty knob, or one HostSet::parse reads as off, is no log.
-        for off in (" ", "off", " 0 "):
+        # An empty knob, or one HostSet::parse reads as off, is no log,
+        # whatever whitespace is at its ends, as str::trim takes it.
+        for off in (" ", "off", " 0 ", "\toff\n", "\n"):
             self.conn.execute("BEGIN")
             try:
                 self.conn.execute("UPDATE jobs SET env = MAP {'STRIMS_SIM_CAL_SECS': '60', 'STRIMS_SIM_TRACE_SCTP': ?} "
@@ -594,6 +595,26 @@ class SctpBench(unittest.TestCase):
         self.assertEqual(got, {(twin, narrow_resends, wide, name): (twin, ok) for twin, ok in twins.items()
                                for narrow_resends in (100, 99) for wide in ("tb1", "tb2")
                                for name in ("as made", "reordered")})
+
+    def test_a_logged_run_of_no_resends_adds_its_ratio_alone(self):
+        # A logged run of no resends over 50 drops reads 0, its noise none:
+        # beside a run of 100 over 50 (2, a band of 1.31 to 2.69) the range
+        # is 0 to 2.69, so a twin at 0.5 passes and at 3.5 fails; where every
+        # logged run resends nothing the range is 0 alone, which a twin at 0
+        # passes and at 0.1 fails.
+        def resends(k, n):
+            if n == 0:
+                return [("DELETE FROM sctp_events WHERE k = ? AND what = 'rtx'", k)]
+            return [("INSERT INTO sctp_events SELECT x.* REPLACE (x.n + 100 * (r.range + 1) AS n, x.t_us + 10 * "
+                     "(r.range + 1) AS t_us) FROM sctp_events x, range(?) r WHERE x.k = ? AND x.what = 'rtx' "
+                     "AND x.chunks = 1", n - 2, k)]
+
+        drops = ("UPDATE bins SET seed_drops = 50 WHERE t_ms = 30000",)
+        for tb2, twin, want in ((100, 0.5, True), (100, 3.5, False), (0, 0.0, True), (0, 0.1, False)):
+            tw = [s for k in ("tw1", "tw2") for s in resends(k, round(50 * twin))]
+            row = self.rolled_back(drops, *resends("tb1", 0), *resends("tb2", tb2), *tw)["9 resends a drop"]
+            self.assertAlmostEqual(row[2], twin, delta=0.02, msg=(tb2, twin))
+            self.assertIs(row[-1], want, (tb2, twin))
 
     def test_a_run_of_no_resends_reads_none(self):
         # The twin's runs resend nothing: 0 a drop, which fails against the

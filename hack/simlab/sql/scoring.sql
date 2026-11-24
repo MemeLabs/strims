@@ -834,9 +834,10 @@ CREATE OR REPLACE MACRO coverage_seed_logs_of(jobs) AS TABLE
 -- (t_ms, n): parents keeps whole ms of the sim's 250 µs step, so a ms can
 -- hold several passes' rows, and parents.n, the node's own count of its
 -- changes, gives their order on both sides (the sim's and a testbed
--- node's). An older run's rows without n (n NULL) order a ms's rows by
--- reason, then parent: a defined order, not always the node's. A
--- subscription of no length is none.
+-- node's). Rows without n (n NULL), from older logs (before 44048b46,
+-- which stand for no measuring cell), take reason, then parent: a defined
+-- order, which can differ from the node's own. A subscription of no
+-- length is none.
 -- needs: parents
 CREATE OR REPLACE MACRO seed_subscriptions_in(runs) AS TABLE
     WITH cv_r AS (SELECT unnest(runs, recursive := true)),
@@ -1037,9 +1038,10 @@ CREATE OR REPLACE MACRO seed_cover_of(jobs) AS TABLE
 -- child's CANCEL), fates (each distinct how and fate, as 'push stale',
 -- sorted; empty where none was queued) and cancel_ms (the earliest
 -- cancel_ms of a cancelled one); of the first written push (the earliest
--- written, ties in the seed log's order, seed_sends.n: (t_ms, n); NULL
--- without one), push_ms (its t_ms), push_wait_ms (its wait in the seed's
--- queue, t_ms - queued_ms) and push_held_ms (its child's hold, the
+-- written, ties in the seed log's order, seed_sends.n: (t_ms, n, node),
+-- the node breaking a tie only where n is NULL, an older run's sends;
+-- NULL without one), push_ms (its t_ms), push_wait_ms (its wait in the
+-- seed's queue, t_ms - queued_ms) and push_held_ms (its child's hold, the
 -- seed_sends view's held_ms: the child's earliest arrivals row of the
 -- chunk in the push's peer_incarnation; NULL for none); unwritten (I2
 -- broken: a chunk with children none of whose sends to them was written
@@ -1076,7 +1078,7 @@ CREATE OR REPLACE MACRO seed_writes_in(runs) AS TABLE
                list_sort(list(DISTINCT how || ' ' || fate)) AS fates,
                min(cancel_ms) FILTER (WHERE fate = 'cancelled') AS cancel_ms,
                arg_min({'t_ms': t_ms, 'wait_ms': t_ms - queued_ms, 'node': node, 'incarnation': peer_incarnation},
-                       (t_ms, n)) FILTER (WHERE how = 'push' AND fate = 'written') AS p
+                       (t_ms, n, node)) FILTER (WHERE how = 'push' AND fate = 'written') AS p
         FROM cv_sent GROUP BY ALL),
     -- The first written push's delivery: its child's earliest hold of the
     -- chunk in its incarnation then, as the seed_sends view's held_ms.
@@ -3292,10 +3294,11 @@ CREATE OR REPLACE MACRO sctp_stages_of(side, at_node := 0, lo_s := 20, hi_s := -
 -- A side for sctp_fit_of (`side`, as side_window_of takes it) whose
 -- testbed runs all have the SCTP log on (`logged`: jobs.env's
 -- STRIMS_SIM_TRACE_SCTP, run.sh's TRACE_SCTP, set to other than what
--- HostSet::parse reads as off: empty, `off` or `0`) or all have it off:
--- the side, or an error naming `who` and the testbed runs of the other
--- kind. A sim's runs stand on either side (a stack's real code in the
--- sim, as str0m's, is its own testbed).
+-- HostSet::parse reads as off: empty, `off` or `0`, the whitespace at
+-- either end trimmed as str::trim does, where DuckDB's trim takes spaces
+-- alone) or all have it off: the side, or an error naming `who` and the
+-- testbed runs of the other kind. A sim's runs stand on either side (a
+-- stack's real code in the sim, as str0m's, is its own testbed).
 -- needs: jobs.sim jobs.env
 CREATE OR REPLACE MACRO sctp_logged_side(side, who, logged) AS (
     SELECT CASE WHEN count(*) > 0
@@ -3304,7 +3307,9 @@ CREATE OR REPLACE MACRO sctp_logged_side(side, who, logged) AS (
                            || string_agg(k, ', ' ORDER BY k))
                 ELSE side END
     FROM jobs
-    WHERE sim = 'testbed' AND (coalesce(trim(env['STRIMS_SIM_TRACE_SCTP']), '') NOT IN ('', 'off', '0')) <> logged
+    WHERE sim = 'testbed'
+      AND (coalesce(regexp_replace(env['STRIMS_SIM_TRACE_SCTP'], '^\s+|\s+$', '', 'g'), '') NOT IN ('', 'off', '0'))
+          <> logged
       AND list_contains(list_transform(from_json(to_json(side), '[{"k": "VARCHAR"}]'), lambda x: x.k), k));
 
 -- The SCTP bench's pass (C3): a model's readings (`a_side`, a twin's
