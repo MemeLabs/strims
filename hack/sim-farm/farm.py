@@ -287,9 +287,14 @@ speed. A run logs the speeds before its best pools.
   worker flushes and uploads what it holds, all within 90 s of the
   notice; until the notice's time it syncs on (every 5 s while one
   drains), and at that time what's left goes back to the queue, its
-  flushes not landed checked in S3 first. A testbed instance gives its
-  jobs back at the notice. One whose store broke (sync's store `broken`:
-  its folds kept failing, or a thread of it died) drains the same way,
+  flushes not landed checked in S3 first. A testbed instance that holds
+  no finished runs at the notice is lost at once, its jobs back to the
+  queue. One holding some whose out dirs are still to come (below) or
+  whose flushes haven't landed drains: it gives back what else it holds
+  but a running run expected to end within 20 s, as one of test jobs
+  does, and is lost once it holds nothing, or at the notice's time. One
+  whose store broke (sync's store `broken`: its folds kept failing, or a
+  thread of it died) drains the same way,
   testbed or not, while its worker gives back what it holds and ends
   itself once its results are taken and its flushes are up: it is lost
   when its worker has ended and it holds nothing, or terminated at its
@@ -528,13 +533,22 @@ twice). A comparison takes as many runs'
 time as it has arms; paired = false sends every job its own way.
 
 A finished run's out dir comes back to target/sim-farm/<matrix>/runs/<id>/
-(packed on the host, as root if the worker can't read it), and its row
-records its arm, commit, environment, repeat, group (the jobs that went
-to one host together) and order there, the instance (id, type, zone, CPU
-model, kernel, Docker version), when it started, its wall time and exit,
-and in `row` the host's numbers: wall_s, the host's steal and busy shares
-of CPU time over the run (steal_pct, busy_pct), steal's worst 10 s
-(steal_peak_pct), the 1-minute load's mean and max (load_mean, load_max),
+(packed on the host, as root if the worker can't read it), a few runs at
+a time (FETCH_THREADS) beside the syncs, which don't wait for them: its
+host holds the run, taking no next group and not retiring, until it's
+here. It comes as runs/.<id>.<host>/, moved into place once the run is
+stored, so a fetch that ends after its host was lost puts nothing where
+the run's next host's goes: a run whose host is lost before its fetch
+ends runs again. A fetch that fails starts again a tick on, and one that
+fails FETCH_TRIES (5) times fails the run. A run's out dir no
+controller stored (its host gone) and fetches cut short are cleared as
+a run starts, but a kept host's (--keep), which reports its runs again.
+Its row records its arm, commit, environment, repeat, group (the jobs
+that went to one host together) and order there, the instance (id, type,
+zone, CPU model, kernel, Docker version), when it started, its wall time
+and exit, and in `row` the host's numbers: wall_s, the host's steal and
+busy shares of CPU time over the run (steal_pct, busy_pct), steal's worst
+10 s (steal_peak_pct), the 1-minute load's mean and max (load_mean, load_max),
 and node-<i>.jsonl's line counts (node_lines, node_lines_min). A run that
 leaves no node-<i>.jsonl fails. rows.jsonl is the farm's bookkeeping
 (which jobs are done, the walls an estimate takes): a testbed run's
@@ -728,6 +742,18 @@ PREFETCH_TICKS = 3
 PREFETCH_S = PREFETCH_TICKS * TICK
 # The concurrent syncs: every instance's in one wave.
 SYNC_THREADS = 64
+# The testbed run dirs fetched at once. They share this host's downlink:
+# all at once, each would take as long as all of them, and every host would
+# wait for the last before it takes its next group or retires; a few at a
+# time, each comes back in turn. Several, as one stream from a far region
+# fills only part of the link.
+FETCH_THREADS = 6
+# A failed fetch starts again a tick after the sync that finds it failed,
+# not at the next (another fetch's end, a boot): one that fails fast would
+# take every sync. One that has failed FETCH_TRIES times fails its run, which runs
+# again as any failed run does.
+FETCH_RETRY_S = TICK
+FETCH_TRIES = 5
 # How long an instance's master SSH connection outlives its last use.
 CONTROL_PERSIST_S = 300
 # How long a binary's presigned URL lasts (a boot signs its own).
@@ -2623,14 +2649,17 @@ class Host:
     drop: list[str] = dataclasses.field(default_factory=list)
     given: set[str] = dataclasses.field(default_factory=set)
     drained: int = 0
-    # The jobs its worker ran at the last sync.
+    # The jobs its worker ran at the last sync, and its finished testbed
+    # runs whose out dirs weren't here yet (exchange's `held`).
     running: set[str] = dataclasses.field(default_factory=set)
+    held: set[str] = dataclasses.field(default_factory=set)
     # Its store (worker.py): the stored jobs whose flush hasn't landed, by
-    # wid, each flush's index lines waiting for it, the flushes landed, and
-    # those to ack; whether it's asked to flush; its store's last error.
+    # wid, each flush's index lines waiting for it, the flushes landed (with
+    # their records), and those to ack; whether it's asked to flush; its
+    # store's last error.
     stored: dict[str, int] = dataclasses.field(default_factory=dict)
     unlanded: dict[int, list] = dataclasses.field(default_factory=dict)
-    landed: set[int] = dataclasses.field(default_factory=set)
+    landed: dict[int, dict | None] = dataclasses.field(default_factory=dict)
     flush_acks: list[int] = dataclasses.field(default_factory=list)
     flush_wanted: bool = False
     store_error: str | None = None
@@ -2991,6 +3020,15 @@ def write_jsonl(path: Path, recs: list[dict]) -> None:
     os.replace(tmp, path)
 
 
+def fetch_error(fut: cf.Future) -> str | None:
+    """Why a finished fetch (Run.fetch) failed, or None: it came."""
+    if fut.cancelled():
+        return "cancelled"
+    if fut.exception() is not None:
+        return repr(fut.exception())
+    return fut.result()
+
+
 class Run:
     def __init__(self, matrices: list[Matrix], args: argparse.Namespace) -> None:
         self.ms = matrices
@@ -3066,6 +3104,16 @@ class Run:
         self.derived: dict[str, dict[str, str]] = {}  # job id -> what it took from the row
         self.hosts: list[Host] = []
         self.pool = cf.ThreadPoolExecutor(max_workers=SYNC_THREADS)
+        # The testbed runs' fetches (fetched), by host and job: no sync waits
+        # on one, so a host's slow download holds up no other host's sync.
+        # Each failed one's count, when it last failed, and why. The lock
+        # makes a check and a start one step (a ^C mid-tick leaves that
+        # tick's syncs running beside the wind-down's), and a fetch's end
+        # and its host's loss (end_host) another.
+        self.fetcher = cf.ThreadPoolExecutor(max_workers=FETCH_THREADS)
+        self.fetching: dict[tuple[str, str], cf.Future] = {}
+        self.fetch_failed: dict[tuple[str, str], tuple[int, float, str]] = {}
+        self.fetch_lock = threading.Lock()
         # The binaries in S3, when the run puts them there (setup_aws).
         self.s3_bins: Binaries | None = None
         # The rows stored since the last flush, by file: written at a tick's
@@ -3279,14 +3327,22 @@ class Run:
         self.queue.extendleft(reversed(ready))
 
     def store_testbed(self, host: Host, item: Item, res: dict) -> None:
-        """A testbed run's row, its run dir fetched already (fetch): written
-        now, or with its tables in a flush (`flush`), once that lands
-        (land), naming their key and source."""
+        """A testbed run's row, its run dir fetched already (fetched), into
+        its place, the first owner's runs/<id>: written now, or with its
+        tables in a flush (`flush`), once that lands (land), naming their
+        key and source. A runs/<id> there already is a run whose row no
+        controller wrote (one stopped before it landed): replaced."""
         self.done.add(item.wid)
         jid = item.job.id
+        staged = self.staged(host, item)
         if jid in self.rows:
             log(f"job {jid} ran again on {host.id}; keeping its first run")
+            shutil.rmtree(staged, ignore_errors=True)
             return
+        if staged.is_dir():
+            dest = staged.with_name(jid)
+            shutil.rmtree(dest, ignore_errors=True)
+            os.replace(staged, dest)
         self.ran += 1
         at = datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds")
         seq = res.get("flush")
@@ -3319,6 +3375,7 @@ class Run:
             self.rows.setdefault(jid, rec)
         if seq is not None:
             host.stored[item.wid] = seq
+            self.land_jobs(host, seq)
         if res.get("wall_s"):
             self.seen[self.owners[jid][0][0].name].append(res["wall_s"])
         self.release(jid)
@@ -3376,6 +3433,7 @@ class Run:
             host.stored[item.wid] = seq
             for m, rec in recs:
                 self.pending_rows.setdefault(m.state / PENDING, []).append(rec)
+            self.land_jobs(host, seq)
         self.done.add(item.wid)
         self.ran += 1
         if res.get("wall_s"):
@@ -3409,7 +3467,18 @@ class Run:
         results acked."""
         if seq in host.landed:
             return
-        host.landed.add(seq)
+        host.landed[seq] = rec
+        self.land_jobs(host, seq)
+        if rec is not None:
+            host.flush_acks.append(seq)
+
+    def land_jobs(self, host: Host, seq: int) -> None:
+        """The index lines and acks of the jobs stored in flush `seq`, once
+        it has landed: also of one stored after (a testbed run whose result
+        was held while its out dir came, exchange)."""
+        if seq not in host.landed:
+            return
+        rec = host.landed[seq]
         # The record is also the job's first row (`rows`), which a verify
         # copy is compared with: copied, not taken apart.
         for path, r in host.unlanded.pop(seq, []):
@@ -3419,8 +3488,6 @@ class Run:
             if s == seq:
                 host.acks.append(wid)
                 del host.stored[wid]
-        if rec is not None:
-            host.flush_acks.append(seq)
 
     def flush_landed(self, host: Host, seq: int) -> dict | None:
         """Flush `seq` of `host`'s manifest, if it's where it goes (written
@@ -3529,8 +3596,7 @@ class Run:
         log(f"lost {host.id} ({host.type} in {host.zone}): {why}; {len(host.assigned)} jobs requeued")
         self.recover(host)
         self.requeue(host)
-        host.state = "lost"
-        host.ended = time.time()
+        self.end_host(host)
         if self.local:
             self.replace_local()
         if terminate_it and not self.local:
@@ -3538,6 +3604,52 @@ class Run:
                 terminate(host.region, [host.id])
             except AwsError as e:
                 log(f"terminating {host.id}: {e}")
+
+    def end_host(self, host: Host) -> None:
+        """Marks `host` lost: its fetches queued never start, one under way
+        ends without putting its dir in place (fetch), and the dirs fetched
+        but not stored go. Its runs held for them run again (requeue)."""
+        with self.fetch_lock:
+            host.state, host.ended = "lost", time.time()
+            for key in [k for k in self.fetching if k[0] == host.id]:
+                self.fetching.pop(key).cancel()
+            for key in [k for k in self.fetch_failed if k[0] == host.id]:
+                del self.fetch_failed[key]
+        self.sweep_staged(self.ms, lambda hid, partial: hid == host.id and not partial)
+
+    def sweep_staged(self, ms: list[Matrix], gone) -> None:
+        """Removes what fetches left in the testbed matrices of `ms`'s runs/
+        that `gone(host id, partial)` says should go: a host's fetched out
+        dir (runs/.<id>.<host>) or, partial, one cut short (its .tmp and
+        .tar.gz). A fetch under way removes its own partials as it ends."""
+        for m in ms:
+            if m.kind != "testbed" or not (m.state / "runs").is_dir():
+                continue
+            for p in (m.state / "runs").glob(".*"):
+                name = p.name[1:]
+                partial = name.endswith((".tmp", ".tar.gz"))
+                name = name.removesuffix(".tmp").removesuffix(".tar.gz")
+                jid, _, hid = name.partition(".")
+                if not jid or not hid or not gone(hid, partial):
+                    continue
+                if p.is_dir():
+                    shutil.rmtree(p, ignore_errors=True)
+                else:
+                    p.unlink(missing_ok=True)
+
+    def sweep_fetches(self) -> None:
+        """At setup: what earlier controllers' fetches left that's no host's
+        of this run, a run's out dir no controller stored (its host gone)
+        and every fetch cut short. A kept host (--keep) reports its unacked
+        runs again, and the dirs fetched from it are taken as they are. A
+        matrix that another live run includes is left alone."""
+        others = [r for r in live_runs() if r.name != self.name]
+        mine = {h.id for h in self.hosts}
+        ms = [m for m in self.ms if not any(m.name in r.matrices for r in others)]
+        try:
+            self.sweep_staged(ms, lambda hid, partial: partial or hid not in mine)
+        except OSError as e:
+            log(f"clearing what earlier fetches left: {e}")
 
     # -- dispatch
 
@@ -3607,33 +3719,101 @@ class Run:
 
     def exchange(self, host: Host, jobs: list[Item], acks: list[str], flush_acks: list[int] = (),
                  flush: bool = False, wind_down: float | None = None) -> dict:
-        """A sync, then the fetch of the testbed runs it reports done: one
-        that didn't come is held back from absorb until a later sync."""
+        """A sync, then the testbed runs it reports done whose out dirs are
+        here (fetched): one not here yet is held back from absorb, its host
+        keeping it, until a later sync."""
         reply = self.sync(host, jobs, acks, flush_acks, flush, wind_down)
         if self.testbed is not None:
             done = []
             for res in reply["done"]:
-                if self.fetch(host, res):
+                if self.fetched(host, res):
                     done.append(res)
                 else:
                     reply.setdefault("held", []).append(res["id"])
             reply["done"] = done
         return reply
 
-    def fetch(self, host: Host, res: dict) -> bool:
-        """Brings a finished testbed run's out dir here, as the first owner's
-        runs/<id>, extracted as this user."""
+    def fetched(self, host: Host, res: dict) -> bool:
+        """Whether a finished testbed run's out dir is here, fetched from
+        its host (staged), else its fetch is started (on self.fetcher, whose
+        success wakes the loop) or under way: the sync that reports the run
+        doesn't wait for it. A failed fetch starts again at a sync
+        FETCH_RETRY_S after the one that found it failed, and one that
+        finds FETCH_TRIES failures fails the run (its row dropped, `error`
+        saying why: it runs again, as a failed run does). A stored run, its
+        flush not landed, is here already, and one with nothing to fetch
+        (no row, or not the run's, or done already: a duplicate run's
+        reported again for its flush, or a run that finished elsewhere
+        first) needs nothing."""
         item = self.items.get(res["id"])
-        if res.get("row") is None or item is None:
+        if res.get("row") is None or item is None or res["id"] in host.stored or res["id"] in self.done:
             return True
+        staged = self.staged(host, item)
+        key = (host.id, res["id"])
+        now = time.time()
+        with self.fetch_lock:
+            if host.state == "lost":
+                return False
+            fut = self.fetching.get(key)
+            if fut is not None and not fut.done():
+                return False
+            if fut is not None:
+                del self.fetching[key]
+                why = fetch_error(fut)
+                if why is not None:
+                    n = self.fetch_failed.get(key, (0, 0.0, ""))[0]
+                    self.fetch_failed[key] = (n + 1, now, why)
+            if staged.is_dir():
+                self.fetch_failed.pop(key, None)
+                return True
+            n, at, why = self.fetch_failed.get(key, (0, 0.0, ""))
+            if n >= FETCH_TRIES:
+                del self.fetch_failed[key]
+                res["row"] = None
+                res["error"] = f"its out dir didn't come from {host.id} in {n} tries: {why}"
+                return True
+            if now - at < FETCH_RETRY_S:
+                return False
+            fut = self.fetcher.submit(self.fetch, host, res, staged)
+            self.fetching[key] = fut
+        fut.add_done_callback(lambda f: fetch_error(f) is None and self.wake.set())
+        return False
+
+    def staged(self, host: Host, item: Item) -> Path:
+        """Where a finished testbed run's out dir comes from `host`: beside
+        its place, the first owner's runs/<id>, as runs/.<id>.<host> (its
+        tar and extraction beside that), which store_testbed moves into
+        place once it takes the run. A fetch that ends after its host is
+        lost (a spot notice's, a wind-down's) so puts nothing where its
+        rerun's goes."""
         jid = item.job.id
-        dest = self.owners[jid][0][0].state / "runs" / jid
-        if dest.exists():
-            return True
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_name(f".{jid}.tmp")
-        tar = dest.with_name(f".{jid}.tar.gz")
+        return self.owners[jid][0][0].state / "runs" / f".{jid}.{host.id}"
+
+    def unstage(self, host: Host, item: Item) -> None:
+        """Drops what `host` fetched of a run done already (absorb's ack of
+        it): its staged dir, and its fetch and failures. A fetch of it under
+        way puts nothing there (fetch)."""
+        key = (host.id, item.wid)
+        with self.fetch_lock:
+            fut = self.fetching.pop(key, None)
+            if fut is not None:
+                fut.cancel()
+            self.fetch_failed.pop(key, None)
+        shutil.rmtree(self.staged(host, item), ignore_errors=True)
+
+    def fetch(self, host: Host, res: dict, staged: Path) -> str | None:
+        """Brings a finished testbed run's out dir here, extracted as this
+        user, as `staged` (staged): None once it's there, else why not. One
+        whose host was lost before it started (end_host) fetches nothing,
+        one whose host was lost meanwhile isn't put there, and one whose
+        run is done meanwhile (on another host) neither."""
+        with self.fetch_lock:
+            if host.state == "lost":
+                return "its host is lost"
+        tmp = staged.with_name(staged.name + ".tmp")
+        tar = staged.with_name(staged.name + ".tar.gz")
         try:
+            staged.parent.mkdir(parents=True, exist_ok=True)
             if self.local:
                 shutil.copyfile(host.dir / "done" / f"{res['id']}.tar.gz", tar)
             else:
@@ -3641,11 +3821,16 @@ class Run:
             shutil.rmtree(tmp, ignore_errors=True)
             with tarfile.open(tar) as t:
                 t.extractall(tmp, filter="data")
-            os.replace(tmp / "out", dest)
-            return True
+            with self.fetch_lock:
+                if host.state == "lost":
+                    return "its host is lost"
+                if res["id"] in self.done:
+                    return "its run is done"
+                os.replace(tmp / "out", staged)
+            return None
         except Exception as e:
-            log(f"fetching job {jid}'s run from {host.id}: {e}")
-            return False
+            log(f"fetching job {res['id']}'s run from {host.id}: {e}")
+            return str(e) or type(e).__name__
         finally:
             tar.unlink(missing_ok=True)
             shutil.rmtree(tmp, ignore_errors=True)
@@ -3679,6 +3864,8 @@ class Run:
                 item = self.items.get(wid)
                 if item is None or wid in self.done:
                     host.acks.append(wid)
+                    if item is not None and self.testbed is not None:
+                        self.unstage(host, item)
                     continue
             if item.copy == "canary":
                 host.acks.append(wid)
@@ -3720,8 +3907,8 @@ class Run:
         if broke:
             host.broken = st["broken"].strip().splitlines()[-1]
         host.running = set(reply["running"])
-        there = (set(reply["queued"]) | set(reply["running"]) | set(reply.get("folding", []))
-                 | set(reply.get("held", [])))
+        host.held = set(reply.get("held", []))
+        there = set(reply["queued"]) | set(reply["running"]) | set(reply.get("folding", [])) | host.held
         note = reply.get("note")
         if note != host.note:
             if note:
@@ -3761,7 +3948,11 @@ class Run:
             at = deadline if isinstance(deadline, float) else now + 120
             host.deadline = at if host.deadline is None else min(host.deadline, at)
             skip = f"skipping {host.type} in {host.zone} for {POOL_BACKOFF // 60} min"
-            if self.testbed is not None:
+            # A testbed host's running run can't end in time: it's lost at
+            # once, unless it holds finished runs (their out dirs on their
+            # way, held, or their tables' flush not landed), for which it
+            # drains until the notice's time.
+            if self.testbed is not None and not host.held and not host.stored:
                 self.lose(host, f"spot interruption notice; left for AWS to reclaim, and {skip}",
                           terminate_it=False)
                 return
@@ -3772,6 +3963,11 @@ class Run:
             log(f"{host.id}: its store is broken ({host.broken}): draining until its worker ends it, within "
                 f"{host.deadline - now:.0f} s, {back} jobs given back"
                 + (f"; a spot interruption notice too, {skip}" if notice else ""))
+        elif notice and self.testbed is not None:
+            back = self.give_back(host, reply.get("started", {}), now)
+            log(f"{host.id} ({host.type} in {host.zone}): spot interruption notice; {len(host.held)} finished runs "
+                f"to fetch and {len(host.stored)} to land within {host.deadline - now:.0f} s, {back} jobs given "
+                f"back; {skip}")
         elif notice:
             back = self.give_back(host, reply.get("started", {}), now)
             log(f"{host.id} ({host.type} in {host.zone}): spot interruption notice; it flushes "
@@ -3788,6 +3984,10 @@ class Run:
             # Its worker has ended itself, and it holds nothing.
             self.lose(host, f"its store is broken ({host.broken}) and its worker has ended",
                       terminate_it=not host.ends_itself())
+        elif (self.testbed is not None and host.interrupted is not None and not host.held and not host.stored
+              and not any(i.copy != "canary" for i in host.assigned.values())):
+            self.lose(host, "spot interruption notice; its finished runs are in, and it's left for AWS to reclaim",
+                      terminate_it=False)
         elif host.deadline is not None and host.state == "ready":
             back = self.give_back(host, reply.get("started", {}), time.time())
             if back:
@@ -3810,10 +4010,11 @@ class Run:
         drop lands), which the reconciling doesn't take back, and its
         `requeue` result, which a broken store's worker sends for its
         queued and folding ones too, doesn't queue it again (a row one
-        still sends is a copy's)."""
+        still sends is a copy's). A testbed run held for its out dir
+        (Host.held) has finished: it stays, to be stored once it's here."""
         back = []
         for wid, item in list(host.assigned.items()):
-            if item.copy == "canary":
+            if item.copy == "canary" or wid in host.held:
                 continue
             if wid in started:
                 if self.expected(item) / host.speed - (now - started[wid]) <= NOTICE_FINISH_S:
@@ -3842,7 +4043,7 @@ class Run:
         until = time.time() + WIND_DOWN_S
         for h in live:
             h.wind_down = min(until, h.deadline) if h.deadline is not None else until
-            for wid in [w for w in h.assigned if w not in h.running]:
+            for wid in [w for w in h.assigned if w not in h.running and w not in h.held]:
                 h.drop.append(wid)
                 h.assigned.pop(wid)
         log(f"{why}: {len(live)} instances flush what they hold within {WIND_DOWN_S} s: "
@@ -4878,11 +5079,10 @@ class Run:
         """Terminates `hosts` at once: each its own call on the launcher's
         threads, none waited for, so the loop goes on (one call after
         another, ~1.3 s each, kept an instance billing until its turn), and
-        a failed call is logged."""
-        now = time.time()
+        a failed call is logged. Each ends as a lost host does (end_host)."""
         for h in hosts:
             log(f"terminating {h.id}: {why}")
-            h.state, h.ended = "lost", now
+            self.end_host(h)
             f = self.launcher.submit(terminate, h.region, [h.id])
             f.add_done_callback(lambda f, hid=h.id: f.exception() and log(f"terminating {hid}: {f.exception()}"))
 
@@ -4892,7 +5092,7 @@ class Run:
         whose launch never answered), but those AWS is reclaiming."""
         for h in self.hosts:
             if h.state != "lost" and h.ends_itself():
-                h.state, h.ended = "lost", time.time()
+                self.end_host(h)
         live = [h for h in self.hosts if h.state != "lost"]
         if live:
             log(f"terminating {len(live)} instances")
@@ -4907,7 +5107,7 @@ class Run:
             except AwsError as e:
                 log(f"{r}: terminating {', '.join(ids)}: {e}")
         for h in live:
-            h.state, h.ended = "lost", time.time()
+            self.end_host(h)
         # What the tag finds still up is terminated (again): a terminate
         # that failed, one the listing doesn't show yet, or an instance the
         # run never tracked, which is the one worth a word.
@@ -5292,6 +5492,8 @@ class Run:
                 self.deferred = False
                 log("a signal came as the run set up its hosts; stopping")
                 raise KeyboardInterrupt
+            if self.testbed is not None:
+                self.sweep_fetches()
             last_tick = None
             while not self.finished():
                 self.wake.clear()
@@ -5362,6 +5564,7 @@ class Run:
                     log("keeping " + ", ".join(f"{n} in {r}" for r, n in sorted(kept.items()))
                         + f"; `farm.py down --run {self.name}` terminates them")
             self.pool.shutdown(wait=False, cancel_futures=True)
+            self.fetcher.shutdown(wait=False, cancel_futures=True)
             self.booter.shutdown(wait=False, cancel_futures=True)
             self.progress(time.time())
             if not self.local and self.hosts:

@@ -89,6 +89,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -1559,6 +1560,317 @@ class TestbedTables(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             fp.Run.absorb(run, host, {**base, **reply})
 
+    def test_a_testbed_runs_fetch_holds_up_no_sync(self):
+        """A sync that reports finished testbed runs returns while their out
+        dirs download, a few at a time: each run is held (its host keeps it)
+        until a later sync finds it here, a failed fetch starts again, and a
+        run with nothing to fetch is done at once."""
+        fp = farm_of(self.dir)
+        gate = threading.Event()
+        outcomes = {"w1": [False, True], "w2": [True]}
+        started = []
+
+        def fetch(host, res, staged):
+            started.append(res["id"])
+            gate.wait(10)
+            if outcomes[res["id"]].pop(0):
+                staged.mkdir(parents=True)
+                return None
+            return "connection reset"
+
+        run, _ = self.fetch_run(fp, ["w1", "w2", "w3"], fetch)
+        done = [{"id": "w1", "row": {}}, {"id": "w2", "row": {}}, {"id": "w3", "row": None}]
+        run.sync.side_effect = lambda *a: {"done": [dict(r) for r in done]}
+        host = self.broken_host(fp, "i-1")
+
+        def exchange():
+            t0 = time.monotonic()
+            reply = fp.Run.exchange(run, host, [], [])
+            self.assertLess(time.monotonic() - t0, 2)
+            return [r["id"] for r in reply["done"]], reply.get("held", [])
+
+        # One fetcher thread: w2 waits behind w1, and the sync waits for neither.
+        with mock.patch.object(fp, "FETCH_RETRY_S", 0):
+            self.assertEqual(exchange(), (["w3"], ["w1", "w2"]))
+            self.assertEqual(started, ["w1"])
+            gate.set()
+            self.settle(run)
+            self.assertTrue(run.wake.is_set())
+            # w1's fetch failed and starts again; w2's came.
+            self.assertEqual(exchange(), (["w2", "w3"], ["w1"]))
+            self.settle(run)
+            self.assertEqual(exchange(), (["w1", "w2", "w3"], []))
+        self.assertEqual((started, run.fetching, run.fetch_failed), (["w1", "w2", "w1"], {}, {}))
+
+    def fetch_run(self, fp, wids, fetch=None, hosts=(), kind="testbed"):
+        """A Run of testbed matrix tb (its state self.dir/tb) whose jobs are
+        `wids` (each job's id its wid), with the real fetch bookkeeping, on
+        one fetcher thread, over `fetch` (else the real one, which takes a
+        --local host's done/), and the real store and land."""
+        m = mock.Mock(kind="testbed", state=self.dir / "tb")
+        m.name = "tb"
+        items = {w: fp.Item(mock.Mock(id=w, kind=kind, arm="main", commit="c", repeat=0, group=None)) for w in wids}
+        fetcher = cf.ThreadPoolExecutor(max_workers=1)
+        self.addCleanup(fetcher.shutdown, cancel_futures=True)
+        run = mock.Mock(testbed=object(), ms=[m], items=items, owners={w: [(m, i.job)] for w, i in items.items()},
+                        fetching={}, fetch_failed={}, fetch_lock=threading.Lock(), fetcher=fetcher,
+                        wake=threading.Event(), local=True, hosts=list(hosts), done=set(), rows={},
+                        ran=0, order={}, pending_rows={}, seen=collections.defaultdict(list))
+        run.name = "r"
+        real = ["fetched", "staged", "unstage", "end_host", "sweep_staged", "store", "store_testbed", "land",
+                "land_jobs"]
+        for name in real + ([] if fetch else ["fetch"]):
+            getattr(run, name).side_effect = lambda *a, f=getattr(fp.Run, name): f(run, *a)
+        if fetch:
+            run.fetch.side_effect = fetch
+        run.lines.side_effect = lambda m: m.state / "index.jsonl"
+        return run, m
+
+    def settle(self, run):
+        for fut in list(run.fetching.values()):
+            fut.result(10)
+
+    def pack(self, path):
+        """A run's out dir as its host packs it, at `path`."""
+        out = self.dir / "packed" / "out"
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "node-0.jsonl").write_text("{}\n")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(path, "w:gz") as t:
+            t.add(out, arcname="out")
+        return path
+
+    def test_a_fetch_that_keeps_failing_waits_a_tick_and_then_fails_its_run(self):
+        """A failed fetch wakes no one, and starts again only FETCH_RETRY_S
+        after the sync that found it failed: syncs sooner (another fetch's
+        end, a boot) start none. The sync that finds FETCH_TRIES failures
+        fails the run, which absorb takes as a failed run."""
+        fp = farm_of(self.dir)
+        run, _ = self.fetch_run(fp, ["w1"])
+        host = self.broken_host(fp, "i-1", dir=self.dir / "h1")  # no done/: each fetch fails at once
+        clock = [1000.0]
+
+        def sync():
+            res = {"id": "w1", "row": {"trace": "t"}}
+            return fp.Run.fetched(run, host, res), res
+
+        quiet = (contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()))
+        with mock.patch.object(fp.time, "time", lambda: clock[0]), quiet[0], quiet[1]:
+            for n in range(1, fp.FETCH_TRIES + 1):
+                self.assertFalse(sync()[0])
+                self.assertEqual(len(run.fetching), 1)
+                self.settle(run)
+                got, res = sync()
+                if n < fp.FETCH_TRIES:
+                    self.assertEqual((got, run.fetching, run.fetch_failed[("i-1", "w1")][0]), (False, {}, n))
+                    clock[0] += fp.FETCH_RETRY_S - 1
+                    self.assertFalse(sync()[0])
+                    self.assertEqual(run.fetching, {})
+                    clock[0] += 1
+            self.assertTrue(got)
+            self.assertIsNone(res["row"])
+            self.assertRegex(res["error"], rf"didn't come from i-1 in {fp.FETCH_TRIES} tries: .*No such file")
+        self.assertFalse(run.wake.is_set())
+        self.assertEqual((run.fetching, run.fetch_failed), ({}, {}))
+
+    def test_a_fetch_that_ends_after_its_host_is_lost_puts_nothing_in_place(self):
+        """A host lost with a fetch under way (a notice's, a wind-down's, no
+        sync): the fetch ends putting nothing where the run's rerun goes,
+        and what was fetched from it but not stored goes. A run starts by
+        clearing what's no host's of its, but a kept host's."""
+        fp = farm_of(self.dir)
+        a, b = self.broken_host(fp, "i-a"), self.broken_host(fp, "i-b")
+        run, m = self.fetch_run(fp, ["w1"], hosts=[a, b])
+        run.local = False
+        packed = self.pack(self.dir / "w1.tar.gz")
+        entered, gate = threading.Event(), threading.Event()
+
+        def get(host, remote, dest):
+            entered.set()
+            gate.wait(10)
+            shutil.copyfile(packed, dest)
+
+        run.ssh.get.side_effect = get
+        runs = m.state / "runs"
+        for name in (".w1.i-b", ".w2.i-a"):
+            (runs / name).mkdir(parents=True)
+        self.assertFalse(fp.Run.fetched(run, a, {"id": "w1", "row": {}}))
+        self.assertTrue(entered.wait(10))
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            fp.Run.lose(run, a, "no sync for 3 min", terminate_it=False)
+            gate.set()
+            run.fetcher.shutdown(wait=True)
+        run.requeue.assert_called_once_with(a)
+        self.assertEqual((a.state, run.fetching), ("lost", {}))
+        self.assertEqual(sorted(p.name for p in runs.iterdir()), [".w1.i-b"])
+        # As a run starts: a kept host's fetched dir stays, for its run
+        # reported again; another's, and every fetch cut short, go. A
+        # matrix another live run includes is left alone.
+        (runs / ".w3.i-gone").mkdir()
+        (runs / ".w4.i-b.tmp").mkdir()
+        (runs / ".w5.i-b.tar.gz").write_text("")
+        (runs / "w6").mkdir()
+        other = mock.Mock(matrices=["tb"])
+        other.name = "s"
+        with mock.patch.object(fp, "live_runs", return_value=[other]):
+            fp.Run.sweep_fetches(run)
+        self.assertEqual(len(list(runs.iterdir())), 5)
+        run.hosts = [b]
+        other.name = "r"  # the run itself
+        with mock.patch.object(fp, "live_runs", return_value=[other]):
+            fp.Run.sweep_fetches(run)
+        self.assertEqual(sorted(p.name for p in runs.iterdir()), [".w1.i-b", "w6"])
+
+    def test_a_run_done_already_is_not_fetched_again(self):
+        """A run reported again once it's done (a duplicate run's, its flush
+        not acked; one that finished on another host first) starts no fetch:
+        it's acked, and what came of it from that host goes, as does a fetch
+        of it ending after."""
+        fp = farm_of(self.dir)
+        a, b = self.broken_host(fp, "i-a", dir=self.dir / "ha"), self.broken_host(fp, "i-b")
+        started = []
+
+        def fetch(host, res, staged):
+            started.append((host.id, res["id"]))
+            staged.mkdir(parents=True)
+
+        run, m = self.fetch_run(fp, ["w1", "w2"], fetch, hosts=[a, b])
+        runs = m.state / "runs"
+        # w1 ran on i-a first: i-b's run of it, with a flush, is a duplicate.
+        run.rows["w1"] = {"host": "i-a"}
+        res = {"id": "w1", "row": {}, "flush": 4}
+        self.assertFalse(fp.Run.fetched(run, b, dict(res)))
+        self.settle(run)
+        self.assertTrue(fp.Run.fetched(run, b, dict(res)))
+        b.assigned["w1"] = run.items["w1"]
+        self.absorb(fp, run, b, done=[dict(res)])
+        self.assertEqual((b.acks, b.stored, run.done, list(runs.iterdir())), ([], {}, {"w1"}, []))
+        self.assertTrue(fp.Run.fetched(run, b, dict(res)))
+        self.absorb(fp, run, b, done=[dict(res)])
+        self.assertEqual((b.acks, run.fetching), (["w1"], {}))
+        # w2 finished on i-b first: i-a's report of it starts no fetch, and
+        # what came of it from i-a goes.
+        run.done.add("w2")
+        (runs / ".w2.i-a").mkdir()
+        self.assertTrue(fp.Run.fetched(run, a, {"id": "w2", "row": {}}))
+        self.absorb(fp, run, a, done=[{"id": "w2", "row": {}}])
+        self.assertEqual((a.acks, list(runs.iterdir())), (["w2"], []))
+        self.pack(a.dir / "done" / "w2.tar.gz")
+        with contextlib.redirect_stdout(io.StringIO()):
+            why = fp.Run.fetch(run, a, {"id": "w2"}, runs / ".w2.i-a")
+        self.assertEqual((why, list(runs.iterdir())), ("its run is done", []))
+        self.assertEqual(started, [("i-b", "w1")])
+
+    def test_a_lost_hosts_queued_fetches_never_start(self):
+        """A host lost with fetches queued behind a live host's: they're
+        cancelled, none of them downloads, and the live host's comes."""
+        fp = farm_of(self.dir)
+        a, b = self.broken_host(fp, "i-a"), self.broken_host(fp, "i-b")
+        run, m = self.fetch_run(fp, ["w1", "w2", "w3"], hosts=[a, b])
+        run.local = False
+        packed = self.pack(self.dir / "w.tar.gz")
+        entered, gate = threading.Event(), threading.Event()
+        got = []
+
+        def get(host, remote, dest):
+            got.append((host.id, remote))
+            entered.set()
+            gate.wait(10)
+            shutil.copyfile(packed, dest)
+
+        run.ssh.get.side_effect = get
+        # One fetcher thread: i-b's w1 downloads, i-a's w2 and w3 wait.
+        self.assertFalse(fp.Run.fetched(run, b, {"id": "w1", "row": {}}))
+        self.assertTrue(entered.wait(10))
+        queued = []
+        for w in ("w2", "w3"):
+            self.assertFalse(fp.Run.fetched(run, a, {"id": w, "row": {}}))
+            queued.append(run.fetching[("i-a", w)])
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            fp.Run.lose(run, a, "no sync for 3 min", terminate_it=False)
+            self.assertTrue(all(f.cancelled() for f in queued))
+            gate.set()
+            self.settle(run)
+            # One that starts after its host is lost fetches nothing either.
+            why = fp.Run.fetch(run, a, {"id": "w2"}, fp.Run.staged(run, a, run.items["w2"]))
+        self.assertEqual((why, got), ("its host is lost", [("i-b", "farm/done/w1.tar.gz")]))
+        self.assertTrue(fp.Run.fetched(run, b, {"id": "w1", "row": {}}))
+        self.assertEqual(sorted(p.name for p in (m.state / "runs").iterdir()), [".w1.i-b"])
+
+    def test_a_run_stored_after_its_flush_landed_lands_then(self):
+        """A run whose result was held while its flush landed (a testbed
+        run's, its out dir on its way): stored after, its index line and
+        ack come at once, for either kind, and a testbed run's out dir goes
+        into place, over one no controller stored."""
+        fp = farm_of(self.dir)
+        for kind in ("test", "testbed"):
+            with self.subTest(kind=kind):
+                run, m = self.fetch_run(fp, ["w1"], kind=kind)
+                host = self.broken_host(fp, f"i-{kind}")
+                runs = m.state / "runs"
+                shutil.rmtree(m.state, ignore_errors=True)
+                (runs / f".w1.{host.id}").mkdir(parents=True)
+                (runs / f".w1.{host.id}" / "new").touch()
+                (runs / "w1").mkdir()
+                (runs / "w1" / "old").touch()
+                fp.Run.land(run, host, 3, {"seq": 3, "reads": "r"})
+                res = {"id": "w1", "row": {"trace": "t"}, "flush": 3, "wall_s": 5.0}
+                with mock.patch.object(fp, "bin_hash", return_value="h"):
+                    fp.Run.store(run, host, run.items["w1"], res)
+                index = m.state / ("rows.jsonl" if kind == "testbed" else "index.jsonl")
+                self.assertEqual([r["reads"] for r in run.pending_rows[index]], ["r"])
+                self.assertEqual((host.acks, host.stored, host.flush_acks), (["w1"], {}, [3]))
+                if kind == "testbed":
+                    self.assertEqual(sorted(p.name for p in runs.iterdir()), ["w1"])
+                    self.assertEqual([p.name for p in (runs / "w1").iterdir()], ["new"])
+
+    def test_a_noticed_testbed_host_drains_while_it_holds_finished_runs(self):
+        """At a spot notice a testbed host gives back its running run, but
+        not a finished one whose out dir is on its way (held): it drains,
+        is lost once that's in, or at the notice's time; with none it's
+        lost at once."""
+        fp = load_farm_py()
+        w1, w2 = fp.Item(mock.Mock(id="w1")), fp.Item(mock.Mock(id="w2"))
+        a = self.broken_host(fp, "i-a")
+        run = self.broken_run(fp, [a], [w1, w2], testbed=mock.Mock())
+        a.assigned.update(w1=w1, w2=w2)
+        now = time.time()
+        notice = now + 120
+        self.absorb(fp, run, a, held=["w1"], running=["w2"], started={"w2": now - 10}, interrupting=notice)
+        run.lose.assert_not_called()
+        self.assertEqual((a.deadline, list(a.assigned), list(run.queue), a.drop), (notice, ["w1"], [w2], []))
+        self.assertEqual(fp.Run.take(run, a), [])
+        # w2 killed, given back once; w1 still on its way.
+        self.absorb(fp, run, a, done=[{"id": "w2", "row": None, "requeue": True}], held=["w1"],
+                    interrupting=notice)
+        self.absorb(fp, run, a, held=["w1"], interrupting=notice)
+        run.lose.assert_not_called()
+        self.assertEqual((list(a.assigned), list(run.queue), a.drop), (["w1"], [w2], []))
+        # w1 is in: stored, and the host, holding nothing, is AWS's.
+        self.absorb(fp, run, a, done=[{"id": "w1", "row": {}}], interrupting=notice)
+        run.store.assert_called_once_with(a, w1, {"id": "w1", "row": {}})
+        run.lose.assert_called_once_with(
+            a, "spot interruption notice; its finished runs are in, and it's left for AWS to reclaim",
+            terminate_it=False)
+        # Still holding one at the notice's time: lost then, AWS's, and the
+        # run goes back (lose's requeue).
+        b = self.broken_host(fp, "i-b")
+        run = self.broken_run(fp, [b], [w1], testbed=mock.Mock())
+        b.assigned["w1"] = w1
+        self.absorb(fp, run, b, held=["w1"], interrupting=notice)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            fp.Run.drained(run, notice - 1)
+            run.lose.assert_not_called()
+            fp.Run.drained(run, notice)
+        run.lose.assert_called_once_with(b, "its interruption is due; left for AWS to reclaim", terminate_it=False)
+        # Nothing finished: lost at the notice.
+        c = self.broken_host(fp, "i-c")
+        run = self.broken_run(fp, [c], [w2], testbed=mock.Mock())
+        c.assigned["w2"] = w2
+        self.absorb(fp, run, c, running=["w2"], started={"w2": now - 10}, interrupting=notice)
+        run.lose.assert_called_once()
+        self.assertTrue(run.lose.call_args.args[1].startswith("spot interruption notice; left for AWS"))
+
     def test_a_broken_stores_host_drains_giving_each_job_back_once(self):
         fp = load_farm_py()
         broken = {"broken": "Traceback\nfold: disk full", "error": None}
@@ -2131,7 +2443,7 @@ class BootFailures(unittest.TestCase):
                    (fp, "terminate", fleet.terminate), (fp, "farm_instances", fleet.instances),
                    (fp.Run, "setup_aws", setup_aws), (fp.Run, "bootstrap", lambda run, h: fleet.bootstrap(run, h)),
                    (fp.Run, "sync", lambda run, *a, **k: fleet.sync(run, *a, **k)),
-                   (fp.Run, "fetch", lambda run, host, res: True), *more]
+                   (fp.Run, "fetch", lambda run, host, res, staged: staged.mkdir(parents=True, exist_ok=True)), *more]
         with contextlib.ExitStack() as stack:
             for obj, name, value in patches:
                 stack.enter_context(mock.patch.object(obj, name, value))
