@@ -1111,10 +1111,10 @@ class StepScale(unittest.TestCase):
         return mock.patch.object(fp, "COSTS", costs)
 
     @staticmethod
-    def cost_run(kind, began, ratio, share=None):
-        est = {"model_wall_s": 100, "model_cost": 1.0, "wall_s": 100, "cost": 1.0}
+    def cost_run(kind, began, ratio, share=None, jobs=10):
+        est = {"jobs": 10, "model_wall_s": 100, "model_cost": 1.0, "wall_s": 100, "cost": 1.0}
         est |= {} if share is None else {"old_step_share": share}
-        return {"kind": kind, "began": began, "wall_s": 100 * ratio, "cost": ratio, "estimate": est}
+        return {"kind": kind, "began": began, "jobs": jobs, "wall_s": 100 * ratio, "cost": ratio, "estimate": est}
 
     def test_past_ratios_leave_out_old_step_models(self):
         before, after, run = "2026-11-23T10:00:00+00:00", "2026-11-25T10:00:00+00:00", self.cost_run
@@ -1130,6 +1130,22 @@ class StepScale(unittest.TestCase):
                     self.assertAlmostEqual(got, w)
         with self.run_costs([run("test", after, 3.0), run("test", after, 2.5, 0.9)]):
             self.assertEqual(fp.past_ratios("test"), (1.0, 1.0, 0))
+
+    def test_past_ratios_leave_out_runs_that_stored_no_row(self):
+        """A run whose jobs all failed (fast: a broken image) ran none of the
+        work its model times, and doesn't take a place among the last 5 from
+        a run that did."""
+        at, run = "2026-11-25T10:00:00+00:00", self.cost_run
+        working = [run("testbed", at, x) for x in (1.6, 1.8, 2.0, 1.7, 1.9)]
+        failed = [run("testbed", at, 0.3, jobs=0) for _ in range(3)]
+        with self.run_costs(working[:2] + failed + working[2:4] + failed[:1] + working[4:]):
+            for got, w in zip(fp.past_ratios("testbed"), (1.8, 1.8, 5)):
+                self.assertAlmostEqual(got, w)
+        with self.run_costs(failed):
+            self.assertEqual(fp.past_ratios("testbed"), (1.0, 1.0, 0))
+        # A run of a few failures but stored rows still counts.
+        with self.run_costs([run("testbed", at, 1.5, jobs=4)]):
+            self.assertEqual(fp.past_ratios("testbed")[2], 1)
 
 
 class S3Ledger(unittest.TestCase):

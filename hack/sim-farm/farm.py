@@ -374,8 +374,9 @@ and expected work, the instances it would launch for that in the
 cheapest pools if each had capacity, and its wall time and cost: the
 model's (a boot, then the work over their capacity or the longest job,
 whichever is longer, and two syncs, for those instances), times the
-median of what the last 5 runs took over their model's, which covers
-what it leaves out (the syncs' latency, waves of jobs, the end).
+median of what the last 5 runs that stored a row took over their model's,
+which covers what it leaves out (the syncs' latency, waves of jobs, the
+end).
 `estimate` prints that for a run's matrices and options without building
 or launching anything, a testbed run's too (below): run it with --regions and without to see what
 more regions buy. With --json it prints the estimate as one JSON object
@@ -1369,10 +1370,13 @@ def past_ratios(kind: str = "test") -> tuple[float, float, int]:
     """What the last few finished runs of `kind` took over their model's
     wall time and cost (costs.jsonl), the medians, and how many runs: what
     the model leaves out (the syncs' latency, the waves of jobs, the end).
-    A test run whose model rows of another step timed for the most part
-    (old_step_share over a half; unsaid, any run since STEP_DEFAULT_AT,
-    which took them unscaled) is left out: its ratio is step_factor's error,
-    which the scaled rows of later runs would count again."""
+    A run that stored no row is left out: its jobs all failed, as they do at
+    once on a broken image or binary, so its wall and cost are its boots'
+    and failures', not its work's. A test run whose model rows of another
+    step timed for the most part (old_step_share over a half; unsaid, any
+    run since STEP_DEFAULT_AT, which took them unscaled) is left out: its
+    ratio is step_factor's error, which the scaled rows of later runs would
+    count again."""
     def step_clean(r: dict) -> bool:
         share = r["estimate"].get("old_step_share")
         if share is None:
@@ -1381,7 +1385,8 @@ def past_ratios(kind: str = "test") -> tuple[float, float, int]:
 
     past = [
         r for r in read_jsonl(COSTS)
-        if r.get("kind") == kind and not r.get("interrupted") and r.get("wall_s") and r.get("cost")
+        if r.get("kind") == kind and not r.get("interrupted") and r.get("jobs")
+        and r.get("wall_s") and r.get("cost")
         and (r.get("estimate") or {}).get("model_wall_s", (r.get("estimate") or {}).get("wall_s"))
         and step_clean(r)
     ][-5:]
