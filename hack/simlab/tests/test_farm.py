@@ -1152,9 +1152,14 @@ class StepScale(unittest.TestCase):
                 self.assertAlmostEqual(got, w)
         with self.run_costs(failed):
             self.assertEqual(fp.past_ratios("testbed"), (1.0, 1.0, 0))
-        # A run of a few failures but stored rows still counts.
-        with self.run_costs([run("testbed", at, 1.5, jobs=4)]):
+        # A run that stored half its jobs' rows still counts; under half,
+        # as one that stored 980 of 6072, doesn't.
+        with self.run_costs([run("testbed", at, 1.5, jobs=5)]):
             self.assertEqual(fp.past_ratios("testbed")[2], 1)
+        few = run("testbed", at, 0.2, jobs=980)
+        few["estimate"]["jobs"] = 6072
+        with self.run_costs([run("testbed", at, 1.5, jobs=4), few]):
+            self.assertEqual(fp.past_ratios("testbed"), (1.0, 1.0, 0))
 
 
 class S3Ledger(unittest.TestCase):
@@ -2764,7 +2769,7 @@ class BootFailures(unittest.TestCase):
                                         next_budget=float("inf")) for r, b in budgets}
             run.pools = sorted(pools, key=fp.pool_order)
             run.priced = time.time() + 3600
-            run.backoff, run.last_stuck = {}, 0.0
+            run.backoff, run.slow, run.last_stuck = {}, {}, 0.0
             run.user_data = run.state / "user-data.sh"
 
         args = argparse.Namespace(local=False, s3_region="r1", s3_bucket="b", verify=0, max_vcpus=None,
@@ -3088,8 +3093,7 @@ class BootFailures(unittest.TestCase):
         self.assertEqual(self.skipped(run), [("t1", "r1a"), ("t2", "r1b")])
         self.assertIsNone(fp.Run.boots_held(run, 1001.0))
         self.assertEqual(self.fail_boot(run, "t1", "r1c", "r1"), "skipping every pool of r1 for 10 min (boots failed "
-                                                                 "in 3 zones of r1 within 22 min, with none passing "
-                                                                 "since)")
+                                                                 "in 3 zones of r1, with none passing since)")
         self.assertEqual(len(self.skipped(run)), 4)
         self.assertEqual(fp.Run.boots_held(run, 1001.0),
                          "boots failed in 3 pools since one last passed, skipping all 4")
@@ -3101,7 +3105,53 @@ class BootFailures(unittest.TestCase):
         self.assertEqual(self.skipped(run), [("t1", "r1a"), ("t1", "r2a")])
         self.assertIsNone(fp.Run.boots_held(run, 1001.0))
 
-    def test_a_slow_boot_skips_its_pool_as_one_out_of_capacity_is(self):
+    def test_a_run_of_one_region_counts_its_failed_pools_since_a_pass_whenever_they_fail(self):
+        # One instance a wave, each failing a boot cycle (a boot timeout
+        # and a tick, or more) after the last: the third pool fails past
+        # BOOT_WINDOW_S of the first, and still skips the region, holding
+        # the launches, as boots_held counts them; a pass between counts
+        # the third alone.
+        fp = self.fp
+        for cycle in (645.0, 670.0, 2000.0):
+            run = self.boot_run(("t1", "r1a", "r1"), ("t1", "r1b", "r1"), ("t1", "r1c", "r1"))
+            for i, z in enumerate(("r1a", "r1b", "r1c")):
+                said = self.fail_boot(run, "t1", z, "r1", at=1000.0 + i * cycle)
+            at = 1000.0 + 2 * cycle + 1
+            self.assertEqual(said, "skipping every pool of r1 for 10 min (boots failed in 3 zones of r1, with "
+                                   "none passing since)", cycle)
+            self.assertEqual((len(self.skipped(run, at)), fp.Run.boots_held(run, at)),
+                             (3, "boots failed in 3 pools since one last passed, skipping all 3"), cycle)
+        run = self.boot_run(("t1", "r1a", "r1"), ("t1", "r1b", "r1"), ("t1", "r1c", "r1"))
+        self.fail_boot(run, "t1", "r1a", "r1", at=1000.0)
+        self.fail_boot(run, "t1", "r1b", "r1", at=1645.0)
+        fp.Run.boot_passed(run, self.boot_host("t1", "r1a", "r1"), 1700.0)
+        self.assertEqual(self.fail_boot(run, "t1", "r1c", "r1", at=2290.0), "skipping t1 in r1c for 10 min")
+        self.assertIsNone(fp.Run.boots_held(run, 2291.0))
+
+    def test_a_pinned_run_takes_another_type_once_its_own_pools_fail_then_holds(self):
+        # A testbed run's first type comes first (cheapest), not alone: once
+        # failed boots skip both of its pools at once (their skips doubling
+        # as they fail again), the next launch is of the other type, which
+        # may boot. Its pool failing too, every pool of the run has failed
+        # since one passed: the region is skipped and the launches held,
+        # and with none up the run stops (scale).
+        fp = self.fp
+        run = self.boot_run(("t1", "r1a", "r1"), ("t1", "r1b", "r1"), ("t2", "r1c", "r1"))
+        run.backoff, run.slow, run.pinned = {}, {}, "t1"
+        run.regions = {"r1": fp.Region("r1", "", {}, "", ("", ""), run.pools, budget=64)}
+        run.room.return_value, run.pool_cap.return_value = 64, 32
+        picked, at = [], 1000.0
+        while fp.Run.boots_held(run, at) is None and len(picked) < 10:
+            p = fp.Run.pick(run, 1.0, at)
+            picked.append((p.type, p.zone))
+            at += 645.0
+            self.fail_boot(run, p.type, p.zone, p.region, at=at)
+        self.assertEqual(picked, [("t1", "r1a"), ("t1", "r1b"), ("t1", "r1a"), ("t1", "r1b"), ("t2", "r1c")])
+        self.assertEqual((self.skipped(run, at), fp.Run.boots_held(run, at)),
+                         ([("t1", "r1a"), ("t1", "r1b"), ("t2", "r1c")],
+                          "boots failed in 3 pools since one last passed, skipping all 3"))
+
+    def test_a_slow_boot_skips_its_pool_unless_no_other_fits(self):
         fp = self.fp
 
         def booted(t, z, took, adopted=False):
@@ -3110,7 +3160,7 @@ class BootFailures(unittest.TestCase):
             h.launched, h.ready_at = 1000.0, 1000.0 + took
             return h
 
-        run = mock.Mock(hosts=[], backoff={})
+        run = mock.Mock(hosts=[], slow={})
         slow = booted("t1", "r1c", 400.0)
         # No other pool's boot to time it against: none is slow, nor are
         # this pool's own or adopted ones.
@@ -3120,26 +3170,31 @@ class BootFailures(unittest.TestCase):
         run.hosts += [booted("t1", "r1a", 60.0), booted("t2", "r1a", 70.0), booted("t1", "r1b", 80.0)]
         self.assertEqual(fp.Run.boot_slow(run, slow, 1400.0), "its boot took 400 s, other pools' 70 s (their "
                                                               "median); skipping t1 in r1c for 10 min")
-        self.assertEqual(run.backoff, {("t1", "r1c"): 1400.0 + fp.POOL_BACKOFF})
+        self.assertEqual(run.slow, {("t1", "r1c"): 1400.0 + fp.POOL_BACKOFF})
         # A later skip stays; a boot within three times passes.
-        run.backoff[("t1", "r1c")] = 9999.0
+        run.slow[("t1", "r1c")] = 9999.0
         fp.Run.boot_slow(run, slow, 1400.0)
-        self.assertEqual(run.backoff[("t1", "r1c")], 9999.0)
+        self.assertEqual(run.slow[("t1", "r1c")], 9999.0)
         self.assertIsNone(fp.Run.boot_slow(run, booted("t1", "r1c", 210.0), 1400.0))
         # Nor one under a minute over the median, however many times it.
-        fast = mock.Mock(hosts=[booted("t2", "r1a", 1.0), booted("t2", "r1b", 2.0)], backoff={})
+        fast = mock.Mock(hosts=[booted("t2", "r1a", 1.0), booted("t2", "r1b", 2.0)], slow={})
         self.assertIsNone(fp.Run.boot_slow(fast, booted("t1", "r1c", 61.5), 1400.0))
         self.assertIsNotNone(fp.Run.boot_slow(fast, booted("t1", "r1c", 62.0), 1400.0))
-        # The pool is skipped as one out of capacity is: pick leaves it out.
+        # pick leaves the pool out while another fits; with none other (r1a
+        # out of capacity), a slow boot beats none.
         pools = [fp.Pool("t1", "r1c", "s", fp.Spec(4, 4, 32, 1), 0.01, "r1"),
                  fp.Pool("t1", "r1a", "s", fp.Spec(4, 4, 32, 1), 0.02, "r1")]
-        run = mock.Mock(hosts=[], backoff={("t1", "r1c"): 2000.0}, pools=pools, boot_skips={},
+        run = mock.Mock(hosts=[], backoff={}, slow={("t1", "r1c"): 2000.0}, pools=pools, boot_skips={},
                         regions={"r1": fp.Region("r1", "", {}, "", ("", ""), pools, budget=64)},
                         args=mock.Mock(max_vcpus=None), pinned=None)
         run.boot_skipped.return_value = False
         run.room.return_value, run.pool_cap.return_value = 64, 32
         self.assertEqual(fp.Run.pick(run, 4.0, 1999.0).zone, "r1a")
         self.assertEqual(fp.Run.pick(run, 4.0, 2000.0).zone, "r1c")
+        run.backoff[("t1", "r1a")] = 3000.0
+        self.assertEqual(fp.Run.pick(run, 4.0, 1999.0).zone, "r1c")
+        run.boot_skipped.side_effect = lambda p, now: p.zone == "r1c"
+        self.assertIsNone(fp.Run.pick(run, 4.0, 1999.0))
 
     def test_an_adopted_instances_boot_counts_for_and_against_nothing(self):
         fp = self.fp
@@ -3532,7 +3587,7 @@ class AwsRetries(unittest.TestCase):
         run.boot_skipped.return_value = False
         run.wanted.return_value = 4.0
         run.pick.return_value = None
-        for name in ("read_budgets", "take_lost", "live_vcpus"):
+        for name in ("read_budgets", "take_lost", "live_vcpus", "room", "pool_cap"):
             setattr(run, name, functools.partial(getattr(fp.Run, name), run))
         other = {"InstanceId": "i-x", "ClientToken": "", "State": {"Name": "running"},
                  "CpuOptions": {"CoreCount": 2, "ThreadsPerCore": 2}}
@@ -3623,6 +3678,39 @@ class AwsRetries(unittest.TestCase):
         self.assertIn("eu-north-1: a lost launch made i-tk3 (r7a.xlarge in eu-north-1a), shutting-down "
                       "already", said)
         run.start_boot.assert_not_called()
+
+    def test_a_lost_launchs_instance_without_room_for_it_or_while_launches_are_held_is_terminated(self):
+        # The run wants capacity, but the instance found fits no launch:
+        # past --max-vcpus, then past its pool's share of the region (half
+        # its 60 vCPUs, 28 of them up there). Then launches held for failed boots, an instance
+        # up: take_lost wants none, and terminates what it finds.
+        for case in ("max_vcpus", "pool_cap", "held"):
+            clock = [1120.0]
+            run, listing, gone, asked = self.lost_run(clock)
+            r = run.regions[self.REGION.name]
+            r.lost = {"tk6": (self.POOL, 1000.0)}
+            listing[0] = [listing[0][0], self.orphan("tk6", "running")]
+            if case == "max_vcpus":
+                run.args.max_vcpus = 2
+            elif case == "pool_cap":
+                run.hosts = [fp.Host(f"i-{k}", self.POOL.type, self.POOL.zone, self.POOL.spec, 0.03, 0.0,
+                                     region=r.name, state="ready") for k in range(7)]
+                run.queue.extend(fp.Item(mock.Mock(id=f"j{k}")) for k in range(2, 40))
+            else:
+                run.hosts = [fp.Host("i-up", self.POOL.type, self.POOL.zone, self.POOL.spec, 0.03, 0.0,
+                                     region=r.name, state="ready")]
+                run.boots_held.return_value = "boots failed in 3 pools since one last passed, skipping all 3"
+                run.launches_held = True
+            hosts = list(run.hosts)
+            said = []
+            with mock.patch.object(fp, "log", said.append):
+                fp.Run.scale(run, clock[0])
+                run.launcher.shutdown(wait=True)
+            self.assertEqual((gone, run.hosts, r.lost), (["i-tk6"], hosts, {}), case)
+            why = "wants no more" if case == "held" else "has no room for it"
+            self.assertIn(f"terminating i-tk6: a lost launch made it (r7a.xlarge in eu-north-1a), and the run "
+                          f"{why}", said)
+            run.start_boot.assert_not_called()
 
     def test_a_lost_launchs_token_ages_out_after_lost_launch_s_of_readings(self):
         # A reading begun under LOST_LAUNCH_S after the failure keeps a

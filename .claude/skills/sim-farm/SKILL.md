@@ -159,7 +159,7 @@ With `--keep`, a stopped run leaves its instances for a rerun to adopt.
 - **Boot failures.** A boot that fails (no SSH in 10 minutes, a failed
   setup) skips its pool for 10 minutes, as does one that passes slowly
   (over three times, and a minute over, the median of the run's other
-  pools' boots).
+  pools' boots), unless no other pool fits.
   Failures of two types in a zone, in two zones of a region, or of a
   type in two regions, within 22 minutes and since one last passed
   there, skip the zone, the region or the type; a boot that passes there
@@ -170,7 +170,7 @@ With `--keep`, a stopped run leaves its instances for a rerun to adopt.
   two regions and two types or skipping every pool (every pool failing,
   if fewer), mean every boot may fail (image, binaries, user-data, SSH);
   two bad pools never do, and a scope holding every pool (a run of one
-  region) is skipped only then. The run then launches no more until one
+  region) is skipped only then, counting every failure since that pass. The run then launches no more until one
   still booting passes, its instances up running what's left. With none
   up or booting it stops: exit 1, its undone jobs logged, its instances
   terminated even with `--keep` (`farm.py stop` exits 130).

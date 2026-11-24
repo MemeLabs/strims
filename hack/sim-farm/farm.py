@@ -215,7 +215,9 @@ speed. A run logs the speeds before its best pools.
   instances; a quota error there holds it at what the run has in it until
   then, and the run launches in the others meanwhile. A pool out of
   capacity, that took an instance back (a spot interruption) or whose
-  instance's boot failed or was slow (below) is skipped for 10 minutes.
+  instance's boot failed (below) is skipped for 10 minutes; one whose
+  instance booted slowly, too, but is launched in still when no other
+  pool fits.
 - Instances are one-time spot instances, tagged strims-sim-farm=<run>,
   that terminate when they shut down. Each shuts itself down after
   --hours (6), and its worker powers it off after --idle-minutes (15) with
@@ -237,13 +239,15 @@ speed. A run logs the speeds before its best pools.
   sync kept failing) is terminated and its pool skipped for 10 minutes;
   one whose boot passes, but took over three times, and a minute over,
   the median boot of the run's other pools' instances, keeps its jobs,
-  and its pool is skipped for 10 minutes. Failed boots of two types in a
+  and its pool is skipped for 10 minutes, unless no other pool fits.
+  Failed boots of two types in a
   zone skip every pool of the zone, in two zones of a region every pool
   of the region, and of a type in two regions the type in every region,
   each counting those of the last 22 minutes (a skip's 10, a boot's 10,
   and 2 for the relaunch and the boot's last SSH try) since one last
-  passed there; a boot that passes there lifts those skips (its pool's
-  own stays). A pool, zone, region or type that fails again once its
+  passed there (a zone, region or type that holds every pool of the
+  run, all of those since one passed); a boot that passes there lifts
+  those skips (its pool's own stays). A pool, zone, region or type that fails again once its
   skip lapsed, none passing there between, is skipped twice as long as
   it last was (10, 20, 40 minutes...). The run's instances up keep their
   jobs, and the queued ones go to the pools not skipped. Launches wait
@@ -607,8 +611,9 @@ unanswered, or a last answer that throttled or failed on the service's
 side, which may follow an attempt that went through) keeps the instance
 its client token finds, then or at one of its region's budget readings
 (every 2 minutes) over the next 10 (LOST_LAUNCH_S), which list the
-region's spot instances anyway; one found once the run wants no more is
-terminated. In
+region's spot instances anyway; one found once the run wants no more,
+while launches are held for failed boots, or with no room for it in its
+region's budget, --max-vcpus or its pool's share is terminated. In
 each region, the farm needs
 subnets that map public IPs on launch; on first use there it imports the
 key pair and creates the security group, and each run finds that
@@ -1425,9 +1430,10 @@ def past_ratios(kind: str = "test") -> tuple[float, float, int]:
     """What the last few finished runs of `kind` took over their model's
     wall time and cost (costs.jsonl), the medians, and how many runs: what
     the model leaves out (the syncs' latency, the waves of jobs, the end).
-    A run that stored no row is left out: its jobs all failed, as they do at
-    once on a broken image or binary, so its wall and cost are its boots'
-    and failures', not its work's. A test run whose model rows of another
+    A run that stored no row, or rows of under half the jobs its estimate
+    counted, is left out: its jobs failed, as they do at once on a broken
+    image or binary, so its wall and cost are its boots' and failures', not
+    its work's. A test run whose model rows of another
     step timed for the most part (old_step_share over a half; unsaid, any
     run since STEP_DEFAULT_AT, which took them unscaled) is left out: its
     ratio is step_factor's error, which the scaled rows of later runs would
@@ -1444,6 +1450,7 @@ def past_ratios(kind: str = "test") -> tuple[float, float, int]:
     past = [
         r for r in read_jsonl(COSTS)
         if r.get("kind") == kind and not r.get("interrupted") and r.get("jobs")
+        and r["jobs"] >= (r.get("estimate") or {}).get("jobs", 0) / 2
         and r.get("wall_s") and r.get("cost")
         and (r.get("estimate") or {}).get("model_wall_s", (r.get("estimate") or {}).get("wall_s"))
         and step_clean(r) and "model" not in r["estimate"].get("downlink_set", ())
@@ -2491,6 +2498,15 @@ def specs(region: str, slot_mem_gib: float, types: list[str] | None = None,
 
 def pool_order(p: Pool) -> tuple:
     return (p.per_work, p.spec.vcpus / p.spec.slots, p.type, p.zone)
+
+
+def pool_vcpus(hosts: list) -> collections.Counter:
+    """The vCPUs of `hosts` not lost, by pool."""
+    per_pool = collections.Counter()
+    for h in hosts:
+        if h.state != "lost":
+            per_pool[(h.type, h.zone)] += h.spec.vcpus
+    return per_pool
 
 
 def cheapest(pools: list[Pool], rooms: dict[str, float], caps: dict[str, float],
@@ -4605,9 +4621,9 @@ class Run:
         SLOW_BOOT times, and SLOW_BOOT_S over, the median boot of the run's
         other pools' instances, which boot as it does (the same binaries and
         canary); never while no other pool's boot has passed. A slow one
-        skips its pool for POOL_BACKOFF, as a pool out of capacity is
-        (pick), and counts for nothing in the skips of failed boots: it
-        passed. Says so, or None."""
+        skips its pool for POOL_BACKOFF (Run.slow), but for when no other
+        pool fits (pick): a slow boot beats none. It counts for nothing in
+        the skips of failed boots: it passed. Says so, or None."""
         took, key = h.boot_s(), (h.type, h.zone)
         others = [b for o in self.hosts if (o.type, o.zone) != key and (b := o.boot_s()) is not None]
         if took is None or not others:
@@ -4615,7 +4631,7 @@ class Run:
         typical = statistics.median(others)
         if took <= max(SLOW_BOOT * typical, typical + SLOW_BOOT_S):
             return None
-        self.backoff[key] = max(self.backoff.get(key, 0.0), now + POOL_BACKOFF)
+        self.slow[key] = max(self.slow.get(key, 0.0), now + POOL_BACKOFF)
         return (f"its boot took {took:.0f} s, other pools' {typical:.0f} s (their median); skipping {h.type} in "
                 f"{h.zone} for {span(POOL_BACKOFF)}")
 
@@ -4630,7 +4646,9 @@ class Run:
         of the run (a run of one region, say) leaves no pool when skipped,
         as launches waiting do (boots_held), and so is skipped only on what
         makes them wait: failures there in BOOT_POOLS pools (every pool, if
-        fewer). Two unrelated bad pools there skip only themselves. A scope
+        fewer), all of them since one of the run's boots last passed, as
+        boots_held counts them: waves launched one a boot cycle apart fail
+        their third pool past any window sized to two. Two unrelated bad pools there skip only themselves. A scope
         that fails again once its skip lapsed, none passing there between,
         is skipped twice as long as it last was; one failing while skipped,
         as it was. Says what it skips."""
@@ -4640,13 +4658,18 @@ class Run:
         self.boot_fails.append(BootFail(now, h.type, h.zone, h.region))
         # Each scope's spread: the types failing in its zone, the zones in
         # its region, the regions of its type.
-        spread, wide = {}, []
+        spread, wide, unwindowed = {}, [], set()
         for scope, of in (("zone", "type"), ("region", "zone"), ("type", "region")):
             name = getattr(h, scope)
-            passed = self.boot_passes.get((scope, name), float("-inf"))
-            fails = [f for f in self.boot_fails if getattr(f, scope) == name and f.at > passed]
-            spread[scope] = {getattr(f, of) for f in fails}
             every = all(getattr(p, scope) == name for p in self.pools)
+            if every:
+                # Every pass is the scope's.
+                fails = [f for f in self.boot_since_pass if getattr(f, scope) == name]
+                unwindowed.add(scope)
+            else:
+                passed = self.boot_passes.get((scope, name), float("-inf"))
+                fails = [f for f in self.boot_fails if getattr(f, scope) == name and f.at > passed]
+            spread[scope] = {getattr(f, of) for f in fails}
             if len(spread[scope]) >= BOOT_SPREAD and (
                     not every or len({(f.type, f.zone) for f in fails}) >= min(BOOT_POOLS, len(self.pools))):
                 wide.append(scope)
@@ -4665,9 +4688,10 @@ class Run:
                    "region": f"boots failed in {len(spread['region'])} zones of {h.region}",
                    "type": f"{h.type}'s failed in {len(spread['type'])} regions"}
         shown = [s for s in wide if not (s == "zone" and "region" in wide)] or ["pool"]
+        within = {s: "" if s in unwindowed else f" within {span(BOOT_WINDOW_S)}" for s in wide}
         return ("skipping " + " and ".join(f"{where[s]} for {span(lengths[s])}" for s in shown)
-                + (f" ({'; '.join(because[s] for s in wide)} within {span(BOOT_WINDOW_S)}, "
-                   "with none passing since)" if wide else ""))
+                + (f" ({'; '.join(because[s] + within[s] for s in wide)}, with none passing since)"
+                   if wide else ""))
 
     def boot_passed(self, h: Host, now: float) -> None:
         """A launched instance's boot passed: boots work, in its pool, its
@@ -4769,8 +4793,11 @@ class Run:
         readings find (read_budgets, every due region's when `want` is
         positive, else only those holding tokens'): each pending or running
         one adopted while the run wants capacity (`want`, scale's deficit,
-        counted as its launches are), as a launched one (Host.found), and
-        the rest terminated, their vCPUs counting against the region's
+        counted as its launches are; none while launches are held) and has
+        room for it as a launch would (cheapest: its region's room after
+        the reading, which --max-vcpus and --max-region-vcpus bound, and
+        its pool's share), as a launched one (Host.found), and the rest
+        terminated, their vCPUs counting against the region's
         budget until its next reading, as a shutting-down instance's do.
         What it adopted, in `want`'s units."""
         took = 0.0
@@ -4779,7 +4806,9 @@ class Run:
             if state not in ("pending", "running"):
                 log(f"{r.name}: a lost launch made {iid} ({pool.type} in {pool.zone}), {state} already")
                 continue
-            if want - took > 0:
+            room = self.room(r) >= pool.spec.vcpus and (
+                pool_vcpus(self.hosts)[pool.key] + pool.spec.vcpus <= max(self.pool_cap(r), pool.spec.vcpus))
+            if want - took > 0 and room:
                 launched = datetime.datetime.fromisoformat(i["LaunchTime"]).timestamp()
                 h = Host(iid, pool.type, pool.zone, pool.spec, pool.price, launched, region=r.name,
                          speed=pool.speed, found=True)
@@ -4789,8 +4818,8 @@ class Run:
                 log(f"{r.name}: a lost launch made {iid} ({pool.type} in {pool.zone}), found by its client "
                     f"token; keeping it")
                 continue
-            log(f"terminating {iid}: a lost launch made it ({pool.type} in {pool.zone}), and the run wants "
-                f"no more")
+            log(f"terminating {iid}: a lost launch made it ({pool.type} in {pool.zone}), and the run "
+                + ("has no room for it" if want - took > 0 else "wants no more"))
             r.budget -= pool.spec.vcpus
             f = self.launcher.submit(terminate, r.name, [iid])
             f.add_done_callback(lambda f, iid=iid: f.exception() and log(f"terminating {iid}: {f.exception()}"))
@@ -4818,16 +4847,16 @@ class Run:
         return min(r.budget, self.args.max_vcpus) / 2
 
     def pick(self, deficit: float, now: float) -> Pool | None:
-        per_pool = collections.Counter()
-        for h in self.hosts:
-            if h.state != "lost":
-                per_pool[(h.type, h.zone)] += h.spec.vcpus
-        return cheapest(
-            [p for p in self.pools if self.backoff.get(p.key, 0) <= now and not self.boot_skipped(p, now)],
+        """The pool to launch in next (cheapest) of those not skipped; one
+        skipped for a slow boot (Run.slow) only when no other fits."""
+        fits = [p for p in self.pools if self.backoff.get(p.key, 0) <= now and not self.boot_skipped(p, now)]
+        rest = (
             {name: self.room(r) for name, r in self.regions.items()},
             {name: self.pool_cap(r) for name, r in self.regions.items()},
-            per_pool, deficit, self.pinned,
+            pool_vcpus(self.hosts), deficit, self.pinned,
         )
+        fast = [p for p in fits if self.slow.get(p.key, 0) <= now]
+        return cheapest(fast, *rest) or cheapest([p for p in fits if p not in fast], *rest)
 
     # -- sizing
 
@@ -5561,6 +5590,9 @@ class Run:
         if not self.pools:
             sys.exit("no instance type fits (families, sizes, slot_mem_gib or host_cores, regions)")
         self.backoff: dict[tuple[str, str], float] = {}
+        # Pools skipped for a slow boot until then, but for when no other
+        # fits (boot_slow).
+        self.slow: dict[tuple[str, str], float] = {}
         self.last_stuck = 0.0
         minutes = int(self.args.hours * 60)
         self.user_data = self.state / "user-data.sh"
