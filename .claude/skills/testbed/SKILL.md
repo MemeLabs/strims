@@ -182,9 +182,14 @@ crates differ from those the page was built from builds its own page.
   cell's knobs (a scenarios test binary from `cargo test --release -p
   strims-sim --test scenarios --no-run`), its runs a side's from the
   catalog (index first; `farm/RUN/%` for a farm run's, `--kind` and
-  `--side-arm` as testbed_side's). A twin of one run (a side of one, as
-  a joins-paired twin's is) sets its clocks' epoch phase to the run's
-  (`STRIMS_SIM_CAL_EPOCH_MS`, the ms of its second the stream started
+  `--side-arm` as testbed_side's). It steps strims-sim's default 250 µs
+  (`Scenario::tick`), so a hop keeps its sub-ms delay and a link
+  setup's messages that cross within a ms keep the testbed's order,
+  which a whole-ms step rounds away. A native node's setup work that
+  waits on the host's vCPUs still resumes on tokio's whole ms
+  (setup_cost's `HostCpus`), so it can go on up to a ms late. A twin of
+  one run (a side of one, as a joins-paired twin's is) sets its clocks'
+  epoch phase to the run's (`STRIMS_SIM_CAL_EPOCH_MS`, the ms of its second the stream started
   at, which the fold records), so its upload meter's 100 ms grid sits
   against the stream's writes as the run's did; a twin of runs that
   started at different ms of their second leaves it out, each of its

@@ -49,7 +49,7 @@
 //! Turmoil times nothing itself: the run holds every link between hosts
 //! and, between two steps, a scheduler releases each message once the path
 //! model says it is through. Delivery times round up to the next step, so
-//! each hop is exact to a step ([`Scenario::tick`], 1 ms by default).
+//! each hop is exact to a step ([`Scenario::tick`], 250 µs by default).
 //! [`Fault`]s keep their meaning: partitions and repairs cut and restore
 //! paths, a hold keeps messages at their receivers until the release, and a
 //! latency fault replaces the paths' base latency. The report's

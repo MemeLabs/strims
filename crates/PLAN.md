@@ -692,11 +692,13 @@ and dropped are in `TRIED.md`.
     thread, and what a packet takes of it, from a Firefox seed's captures
     (PCAP=1) and Firefox's sources, and give `SctpProfile::FIREFOX` what
     they show.
-  - Find why strims-sim's swarm changes mode at a finer turmoil step
-    (`Scenario::tick`): whether the sim assumes a 1 ms step somewhere, or
-    the node's choice between pushing a chunk and answering a request for
-    it depends on how fast it reacts. Compare the seed's pushes and
-    answers a run at a 1 ms step and at 100 µs with the testbed's.
+  - Find why strims-sim's swarm changes mode between a 1 ms turmoil step
+    and the default 250 µs (`Scenario::tick`): whether the sim assumes a
+    1 ms step somewhere, whether b73596e2c's clock fix (hosts' clocks
+    advance by the step) is the cause, or whether the node's choice
+    between pushing a chunk and answering a request for it depends on how
+    fast it reacts. Compare the seed's pushes and answers a run at a 1 ms
+    step and at 250 µs with the testbed's.
   - Browser timing tables (`timers`, `channel_writes`,
     `channel_buffered`, `channel_reads`): build them only if the
     testbed–twin fit shows browser timing matters.

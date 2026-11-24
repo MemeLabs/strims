@@ -4181,10 +4181,10 @@ fn browsers_draw_their_link_setups_per_seed() {
 /// as that check succeeds; a Chromium seed's comes earlier, and a Firefox
 /// joiner drops it and waits for the first of Chromium's resends, at twice
 /// the seed's check and doubling, to come after it, each on the next tick
-/// of Chromium's metronome. The sim's whole-millisecond steps add about a
-/// millisecond a flight, the same at either round trip. A Chromium seed
-/// whose check is slower than its `answer_ready`, on a 70-ms path, answers
-/// at that bound. Each part is its stack's fixed one: the draws are off
+/// of Chromium's metronome. The sim's steps add up to a step a flight
+/// (250 µs), the same at either round trip. A Chromium seed whose check
+/// is slower than its `answer_ready`, on a 70-ms path, answers at that
+/// bound. Each part is its stack's fixed one: the draws are off
 /// (`Scenario::link_setup_draws`).
 #[test]
 fn browser_links_take_their_stacks_trips() {
@@ -4293,7 +4293,7 @@ fn browser_links_take_their_stacks_trips() {
     // check, its round trip and `answer_after_check` come past the bound,
     // and a Chromium joiner's peer is up no further past the trips than on
     // a 10-ms path, where the answer leaves at the check (and takes the
-    // sim's whole-ms steps after it). An answer that waited for the check
+    // sim's steps after it). An answer that waited for the check
     // would come later.
     let (seed, joiner) = (LinkSetup::CHROMIUM, LinkSetup::CHROMIUM);
     let gated = |d: u64| ms(seed.check_ready) + 2 * d + seed.answer_after_check.map_or(0, ms);

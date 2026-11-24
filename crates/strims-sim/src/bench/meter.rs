@@ -108,6 +108,7 @@ pub fn simulate(
     let nodes = bench_nodes(&cond);
     let n = cond.neighbours.len();
     let mut spec = Scenario::new("meter-bench");
+    spec.tick = crate::sweep::tick_knob().unwrap_or(spec.tick);
     let quiet = |site: Site| {
         let mut s = site;
         s.profile.jitter = Duration::ZERO;

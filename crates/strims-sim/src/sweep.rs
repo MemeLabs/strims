@@ -175,8 +175,10 @@
 //! - `STRIMS_SIM_TICK_US=<µs>` sets turmoil's step
 //!   ([`Scenario::tick`]), which needn't be whole milliseconds: each step
 //!   advances every host's clock by it, its timers still firing on tokio's
-//!   whole milliseconds. Unset, a scenario keeps its own, 1 ms unless it
-//!   says otherwise.
+//!   whole milliseconds; the testbed and meter benches take it too.
+//!   Unset, a scenario keeps its own, 250 µs unless it says otherwise,
+//!   which takes a big cell about 1.3 times the wall of a 1 ms step and
+//!   a small window-model cell 1.7 to 2.4 times.
 //! - `STRIMS_SIM_LINK_SETUP_DRAWS=on` has each browser draw its links'
 //!   setups as its stack's do, its metronome's phase among them
 //!   ([`Scenario::link_setup_draws`]); `off` sets every link up on its
@@ -599,7 +601,7 @@ fn on_off_knob(name: &str) -> Option<bool> {
 
 /// `STRIMS_SIM_TICK_US` ([`Scenario::tick`]): a step of at least a µs.
 #[allow(clippy::panic)] // a mistyped setting fails its test
-fn tick_knob() -> Option<Duration> {
+pub(crate) fn tick_knob() -> Option<Duration> {
     let us = knob::<u64>("STRIMS_SIM_TICK_US")?;
     if us == 0 {
         panic!("STRIMS_SIM_TICK_US=0: a step of at least 1 µs");

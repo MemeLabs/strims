@@ -253,9 +253,9 @@ pub struct Written {
 /// (whole-node pauses of 50-75 ms). A group that came due while its link's
 /// writer was still writing hides its release, and takes its link and
 /// kind's median lateness, no later than its write. A release is the
-/// millisecond nearest it: the sim's tasks run on turmoil's millisecond
-/// steps (a shorter step runs tokio's timers ahead of the sim's clock),
-/// where a timer's later deadline would resolve to the next. Groups
+/// millisecond nearest it: a replay waits for it on a tokio timer
+/// (`sleep_until`), which fires on whole milliseconds, so a deadline
+/// within a millisecond would resolve to the next. Groups
 /// released in one millisecond go in the order the run released them (its
 /// µs, then its log's order), which the millisecond alone loses: the
 /// Chromium page wrote rtc-holders-chromium-halve's two holders' bursts
@@ -1345,6 +1345,7 @@ impl BenchClock for SimBenchClock {
 pub fn simulate(bench: &Bench) -> Result<Vec<Vec<String>>, String> {
     let n = bench.sites.len();
     let mut spec = Scenario::new("bench");
+    spec.tick = crate::sweep::tick_knob().unwrap_or(spec.tick);
     for (i, s) in bench.sites.iter().enumerate() {
         let run_bucket = Bucket {
             bytes: s.burst,

@@ -673,10 +673,19 @@ pub struct Scenario {
     pub stats_every: Option<Duration>,
     /// How often hosts check their links and redial the missing ones.
     pub redial_every: Duration,
-    /// turmoil's step: 1 ms by default (`STRIMS_SIM_TICK_US`). Any step
+    /// turmoil's step: 250 µs by default, which `STRIMS_SIM_TICK_US` sets
+    /// for a sweep's scenarios and the testbed and meter benches. Any step
     /// advances every host's clock by itself, so a finer one times
     /// deliveries and the walk's events finer, while node timers still fire
-    /// on tokio's whole milliseconds, as a real node's do.
+    /// on tokio's whole milliseconds, as a real node's do, and a browser's
+    /// `Date.now()` and its timers' lateness ([`crate::late`]) stay whole
+    /// ms. A quarter ms is fine enough for a testbed twin: a hop keeps its
+    /// sub-ms delay, and a link setup's messages that cross within a
+    /// millisecond (its races: a check against an answer, a hello against
+    /// a resend) keep their order, where a whole-ms step lands them on one
+    /// instant. A native twin's setup work that waits on its host's vCPUs
+    /// still resumes on tokio's whole ms (`crate::setup_cost`'s
+    /// `HostCpus`), so it can go on up to a ms late.
     pub tick: Duration,
     /// Capture every node's ppspp traffic, decisions included, into
     /// `<host>-<incarnation>.ppcap` files in this directory. Capture
@@ -1151,7 +1160,7 @@ impl Scenario {
             sample_every: Duration::from_secs(5),
             stats_every: Some(Duration::from_secs(1)),
             redial_every: Duration::from_secs(1),
-            tick: Duration::from_millis(1),
+            tick: Duration::from_micros(250),
             capture: None,
             send_buffer: None,
             transfer_samples: false,

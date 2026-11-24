@@ -32,8 +32,11 @@ enum Idle {
     WanSwarm,
 }
 
-fn idle(kind: Idle, tick_ms: u64) -> Scenario {
-    let mut s = Scenario::new(&format!("idle {kind:?} tick {tick_ms} ms"));
+/// `kind` at turmoil step `tick` (`None`: the scenario's own).
+fn idle(kind: Idle, tick: Option<Duration>) -> Scenario {
+    let mut s = Scenario::new("idle");
+    s.tick = tick.unwrap_or(s.tick);
+    s.name = format!("idle {kind:?} tick {:?}", s.tick);
     let hosts = if matches!(kind, Idle::WanSwarm) {
         let sites: Vec<Site> = City::ALL
             .iter()
@@ -59,18 +62,19 @@ fn idle(kind: Idle, tick_ms: u64) -> Scenario {
         ));
     }
     s.duration = Duration::from_secs(30);
-    s.tick = Duration::from_millis(tick_ms);
     s
 }
 
 #[test]
 fn idle_cost() {
+    let ms = |n| Some(Duration::from_millis(n));
     for (kind, tick) in [
-        (Idle::Alone, 1),
-        (Idle::Alone, 10),
-        (Idle::Linked, 1),
-        (Idle::Swarm, 1),
-        (Idle::WanSwarm, 1),
+        (Idle::Alone, None),
+        (Idle::Alone, ms(1)),
+        (Idle::Alone, ms(10)),
+        (Idle::Linked, None),
+        (Idle::Swarm, None),
+        (Idle::WanSwarm, None),
     ] {
         let a = run(idle(kind, tick), 1).unwrap();
         let wakeups: u64 = a.hosts.iter().map(|h| h.loop_iterations).sum();

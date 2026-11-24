@@ -44,6 +44,15 @@ bills by UTC day.
    Never price a run by hand: the estimate times each job by the walls
    earlier runs of its test measured (target/sim-farm/walls.jsonl) and
    prices them at the pools' spot prices, which no guess matches.
+   The walls lag a change to what a job costs until its new rows are
+   the latest: rows from before strims-sim's 250 µs step time a big
+   cell at about 1/1.3 of its wall and a small window-model or browser
+   cell at down to 1/2.4. Say so with a quote whose jobs' rows are
+   mostly older, and size `--job-timeout` and the ~15-minute splits
+   from the scaled walls too: the longest calibration_star job, about
+   30 min at 1 ms, may reach about 42 min. A walls.jsonl row carries its
+   `commit`; one that is an ancestor of b73596e2c (`git merge-base
+   --is-ancestor COMMIT b73596e2c`) ran the old 1 ms default.
 3. Give the user the quote, the question the run answers, and why a
    narrower run can't answer it. Nothing runs without their explicit
    approval, unless it fits farm spend they already granted for the

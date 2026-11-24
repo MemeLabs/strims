@@ -5,9 +5,10 @@
 # uplink). The seventh link takes 1.25 small packets a period, as the
 # captures' does: a 25-byte write 2 ms after the burst every other period
 # (the captures' 0-0.5 ms, right behind the burst, in half their periods;
-# the sim's 1 ms steps would write one 1 ms after in the step that writes
-# the burst's later links), one 52 ms after every fourth (40-60 ms in a
-# quarter), and a probe every 500 ms, 187 ms in. The
+# the bench's timers fire on whole ms, and 2 ms keeps the write behind
+# the burst's later links, whose writes one 1 ms after could reach the
+# queue ahead of), one 52 ms after every fourth (40-60 ms in a quarter),
+# and a probe every 500 ms, 187 ms in. The
 # children take a probe every 200 ms. The viewers' writes back make up
 # the rest of the captures' packets to the seed (14-15 a second from the
 # four larger children, 11 from the two smaller, 9 from the seventh link),

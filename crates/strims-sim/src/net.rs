@@ -783,8 +783,9 @@ const PAGE_GAP: Duration = Duration::from_micros(7);
 /// ends where it begins. Firefox's page is assumed to take Chromium's
 /// times; only the Chromium seed's link log was measured. Nothing bounds
 /// the clock by the step: sends past its end (a pass of some hundred at a
-/// 1 ms step) stamp their records past it, where the WAN scheduler hands
-/// their segments over at the step's end.
+/// 1 ms step, a quarter that at the default 250 µs) stamp their records
+/// past it, where the WAN scheduler hands their segments over at the
+/// step's end.
 ///
 /// With [`Scenario::page_answers`](crate::Scenario::page_answers), a
 /// writer that its stack's answer frees from its own cap
