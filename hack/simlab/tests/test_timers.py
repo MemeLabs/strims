@@ -14,12 +14,14 @@ fit's total-variation distance, and its mean and p99 checks within the
 spread and a floor; the hold start, each period's earliest first poll
 past its frame writer's due ms, as a source of its own, a run of fewer
 than min_holds holds in none of its rows; a source the model keeps no
-rows of expected and any other one-sided row failing; an empty or NULL
-side refused; and the seed's allocation-check steps, on time or a tick
-late, with their fit
-within the larger of 5 points and twice the difference's standard
-error. Over runs whose scans and aggregates run on threads (Repeats), 20
-queries of the fit give the same bits.
+rows of expected (one it keeps rows of judged, though named) and any
+other one-sided row failing; an empty or NULL side refused; and the
+seed's allocation-check steps of each stream, on time or a tick late
+(each band from its lower edge to below its upper), by its node's kind,
+with their fit within the larger of 5 points and twice the difference's
+standard error, a kind either side lacks failing. Over runs whose scans
+and aggregates run on threads (Repeats), 20 queries of the fit give the
+same bits.
 
   python3 hack/simlab/tests/test_timers.py
 """
@@ -55,7 +57,8 @@ def connect():
     run and a twin of a Chromium seed's polls (`tb5`, `tw4`); for the hold
     start a testbed run and a twin of a Chromium seed's frame writer and
     its holds, 3 each (`tb6`, `tw6`), and a testbed run of 10 in tb6's
-    cell (`tb7`); every stream 60 s."""
+    cell (`tb7`); and a testbed run of a Firefox seed at node 1 whose
+    steps lie at the bands' edges (`tb8`); every stream 60 s."""
     import duckdb
 
     conn = duckdb.connect()
@@ -63,7 +66,8 @@ def connect():
     for k, src, cell in [("tb", "testbed/b", "cA"), ("tb3", "testbed/b", "cA"), ("tb2", "testbed/c", "cB"),
                          ("tw", "testbed/a", "tA"), ("tb4", "testbed/d", "cD"), ("tw2", "testbed/e", "tD"),
                          ("tw3", "testbed/f", "tD"), ("tb5", "testbed/p", "cP"), ("tw4", "testbed/q", "tP"),
-                         ("tb6", "testbed/r", "cH"), ("tw6", "testbed/s", "tH"), ("tb7", "testbed/t", "cH")]:
+                         ("tb6", "testbed/r", "cH"), ("tw6", "testbed/s", "tH"), ("tb7", "testbed/t", "cH"),
+                         ("tb8", "testbed/u", "cE")]:
         conn.execute("INSERT INTO jobs VALUES (?, ?, MAP {'STRIMS_SIM_CAL_SECS': '60'}, ?)", [k, src, cell])
     conn.execute("CREATE TABLE hosts (k VARCHAR, src VARCHAR, node BIGINT, kind VARCHAR)")
     conn.executemany("INSERT INTO hosts VALUES (?, ?, ?, ?)", [
@@ -74,7 +78,7 @@ def connect():
         ("tb4", "testbed/d", 0, "chromium"), ("tw2", "testbed/e", 0, "chromium"), ("tw3", "testbed/f", 0, "chromium"),
         ("tb5", "testbed/p", 0, "chromium"), ("tw4", "testbed/q", 0, "chromium"),
         ("tb6", "testbed/r", 0, "chromium"), ("tw6", "testbed/s", 0, "chromium"),
-        ("tb7", "testbed/t", 0, "chromium")])
+        ("tb7", "testbed/t", 0, "chromium"), ("tb8", "testbed/u", 0, "native"), ("tb8", "testbed/u", 1, "firefox")])
     conn.execute("CREATE TABLE timers (k VARCHAR, src VARCHAR, t_us BIGINT, node BIGINT, n BIGINT, "
                  "source VARCHAR, armed_us BIGINT, deadline_us BIGINT, late_us BIGINT, requested_us BIGINT, "
                  "context VARCHAR)")
@@ -166,6 +170,14 @@ def connect():
     checks("tw2", "testbed/e", 0, [10_000 + 1000 * j for j in range(41)])
     # A twin's 40 of which every fourth slipped.
     checks("tw3", "testbed/f", 0, [10_000 + sum(1100 if i % 4 == 3 else 1000 for i in range(j)) for j in range(41)])
+    # A Firefox seed at node 1 (node 0 a native viewer): steps of 949,
+    # 950, 1049, 1050, 1149 and 1150 ms, on each side of each band's
+    # edges, the first ending at the window's start; then 1000 ms on
+    # another stream begun 600 ms after the first stream's last check,
+    # its step from that check none.
+    checks("tb8", "testbed/u", 1, [9_051 + sum((949, 950, 1049, 1050, 1149, 1150)[:j]) for j in range(7)])
+    for t in (15_948, 16_948):
+        decisions.append(("tb8", "testbed/u", t, 1, len(decisions), "window", "check", 1))
     conn.executemany("INSERT INTO seed_decisions VALUES (?, ?, ?, ?, ?, ?, ?, ?)", decisions)
     for s in catalog.scoring_statements(MACROS, HAVE):
         conn.execute(s)
@@ -238,18 +250,18 @@ class Timers(unittest.TestCase):
                 self.q(f"FROM alloc_steps_of({side})")
 
     def test_the_fit_is_the_shares_total_variation_and_moments(self):
-        got = self.q("SELECT kind, source, a_timers, b_timers, a_ms0, b_ms0, a_ms2, b_ms2, tv, "
-                     "round(mean_diff_ms, 6), round(p99_diff_ms, 6), pass "
+        got = self.q("SELECT kind, source, a_timers, b_timers, [a_ms0, a_ms1, a_ms2, a_ms3], "
+                     "[b_ms0, b_ms1, b_ms2, b_ms3], tv, round(mean_diff_ms, 6), round(p99_diff_ms, 6), pass "
                      "FROM timer_fit_of([{'k': 'tw'}], [{'k': 'tb'}]) ORDER BY kind, source")
         # Chromium's node task: [0.5, 0.25, 0.25, 0] against [0.5, 0.25,
         # 0, 0.25], means 0.75 and 1.45 ms, p99s 2 and 4; the native
         # viewer's 2 ms on both sides, means 2 and 2.4995 ms, p99s 2 and
         # 2.992.
         self.assertEqual(got, [
-            ("chromium", "node_task", 4, 4, 0.5, 0.5, 0.25, 0.0, 0.25, 0.7, 2.0, False),
-            ("chromium", "record", None, 1, None, 0.0, None, 1.0, None, None, None, None),
-            ("native", "node_task", 3, 2, 0.0, 0.0, 1.0, 1.0, 0.0, 0.4995, 0.992, False),
-            ("native", "writer", 1, None, 1.0, None, 0.0, None, None, None, None, False)])
+            ("chromium", "node_task", 4, 4, [0.5, 0.25, 0.25, 0.0], [0.5, 0.25, 0.0, 0.25], 0.25, 0.7, 2.0, False),
+            ("chromium", "record", None, 1, [None] * 4, [0.0, 0.0, 1.0, 0.0], None, None, None, None),
+            ("native", "node_task", 3, 2, [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 1.0, 0.0], 0.0, 0.4995, 0.992, False),
+            ("native", "writer", 1, None, [1.0, 0.0, 0.0, 0.0], [None] * 4, None, None, None, False)])
         # One testbed run has no spread: the bounds are the floors.
         got = self.q("SELECT kind, mean_bound, p99_bound FROM timer_fit_of([{'k': 'tw'}], [{'k': 'tb'}]) "
                      "WHERE source = 'node_task' ORDER BY kind")
@@ -270,6 +282,10 @@ class Timers(unittest.TestCase):
                      "FROM timer_fit_of([{'k': 'tw'}], [{'k': 'tb'}, {'k': 'tb3'}]) "
                      "WHERE kind = 'chromium' AND source = 'node_task'")
         self.assertEqual(got, [(0.55, 3.0, 0.475, 1.0, True)])
+        # Each side's runs its own: one twin run against two testbed runs.
+        got = self.q("SELECT a_runs, b_runs, a_timers, b_timers FROM timer_fit_of([{'k': 'tw'}], "
+                     "[{'k': 'tb'}, {'k': 'tb3'}]) WHERE kind = 'chromium' AND source = 'node_task'")
+        self.assertEqual(got, [(1, 2, 4, 8)])
         # A held-out score: one testbed run, the spread its cell's repeats'.
         got = self.q("SELECT round(mean_bound, 6), p99_bound FROM timer_fit_spread_of([{'k': 'tw'}], [{'k': 'tb'}], "
                      "[{'k': 'tb'}, {'k': 'tb3'}]) WHERE kind = 'chromium' AND source = 'node_task'")
@@ -283,6 +299,13 @@ class Timers(unittest.TestCase):
         got = self.q("SELECT source, pass FROM timer_fit_of([{'k': 'tw'}], [{'k': 'tb'}], unmodelled := 'pacer') "
                      "WHERE b_runs IS NULL OR a_runs IS NULL ORDER BY source")
         self.assertEqual(got, [("record", False), ("writer", False)])
+        # A source named unmodelled that the model keeps rows of is judged
+        # as any other: the pacer's polls, at the testbed's shares, pass a
+        # mean floor of 0.5 ms and fail one of 0.1.
+        fit = ("SELECT source, pass FROM timer_fit_of([{'k': 'tw4'}], [{'k': 'tb5'}], unmodelled := 'record,pacer', "
+               "mean_floor := ?)")
+        self.assertEqual(self.q(fit, 0.5), [("pacer", True)])
+        self.assertEqual(self.q(fit, 0.1), [("pacer", False)])
 
     def test_the_host_pacer_is_judged(self):
         # The twin's polls at the testbed's shares, its mean 0.4 ms below:
@@ -303,9 +326,9 @@ class Timers(unittest.TestCase):
         got = self.q("SELECT runs, timers, late_ms0, late_ms1, round(mean_ms, 6) "
                      "FROM timer_shares_of([{'k': 'tb6'}], min_holds := 3) WHERE source = 'hold'")
         self.assertEqual(got, [(1, 3, 1 / 3, 2 / 3, 1.133333)])
-        got = self.q("SELECT kind, a_ms0, b_ms0, round(tv, 6), pass "
+        got = self.q("SELECT kind, [a_ms0, a_ms1, a_ms2, a_ms3], [b_ms0, b_ms1, b_ms2, b_ms3], round(tv, 6), pass "
                      "FROM timer_fit_of([{'k': 'tw6'}], [{'k': 'tb6'}], min_holds := 3) WHERE source = 'hold'")
-        self.assertEqual(got, [("chromium", 2 / 3, 1 / 3, 0.333333, False)])
+        self.assertEqual(got, [("chromium", [2 / 3, 1 / 3, 0.0, 0.0], [1 / 3, 2 / 3, 0.0, 0.0], 0.333333, False)])
         # A run whose node logs no pacer's polls, or no writer's, has none.
         self.assertEqual(self.q("SELECT count(*) FROM timer_runs_of([{'k': 'tb5'}]) WHERE source = 'hold'"), [(0,)])
 
@@ -341,6 +364,12 @@ class Timers(unittest.TestCase):
     def test_the_seeds_checks_step_on_time_or_a_tick_late(self):
         got = self.q("SELECT kind, runs, on_time, slipped, others, slipped_share FROM alloc_steps_of([{'k': 'tb'}])")
         self.assertEqual(got, [("chromium", 1, 3, 2, 1, 0.4)])
+        # Each band from its lower edge to below its upper: 949 and 1150 ms
+        # in neither, 950 and 1049 on time, 1050 and 1149 slipped; each
+        # stream steps from its own last check, the second's first check
+        # none; and the kind the seed's node's.
+        got = self.q("SELECT kind, runs, on_time, slipped, others, slipped_share FROM alloc_steps_of([{'k': 'tb8'}])")
+        self.assertEqual(got, [("firefox", 1, 3, 2, 2, 0.4)])
         # 0 of 4 against 2 of 5: se sqrt(0.4 0.6 / 5), 0.219; 0.4 is within
         # twice it, so few steps pass.
         got = self.q("SELECT kind, a_steps, b_steps, a_share, b_share, diff, round(se, 4), round(lo, 4), "
@@ -362,9 +391,12 @@ class Timers(unittest.TestCase):
         # and 20 of 40 are 22 of 45.
         got = self.q("SELECT on_time, slipped, round(slipped_share, 4) FROM alloc_steps_of([{'k': 'tb'}, {'k': 'tb4'}])")
         self.assertEqual(got, [(23, 22, 0.4889)])
-        # A kind one side lacks fails.
+        # A kind one side lacks fails, whichever side lacks it.
         got = self.q("SELECT kind, pass FROM alloc_step_fit_of([{'k': 'tw'}], [{'k': 'tb2'}])")
         self.assertEqual(got, [("chromium", False)])
+        got = self.q("SELECT kind, a_runs, b_runs, a_steps, b_steps, pass "
+                     "FROM alloc_step_fit_of([{'k': 'tw'}], [{'k': 'tb8'}])")
+        self.assertEqual(got, [("chromium", 1, None, 4, None, False), ("firefox", None, 1, None, 5, False)])
 
 
 class Repeats(unittest.TestCase):

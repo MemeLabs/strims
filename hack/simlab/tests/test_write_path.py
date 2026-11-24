@@ -8,9 +8,10 @@ held pushes' release and its share at 6-8 ms off the whole second, a
 write's read found by its bytes, the first packet at its offer on either
 side (a testbed run folded with t_us at the packet's entry into its
 node's queue, hosts.delay_us after the offer, having the delay taken
-off), and the pass: within the testbed's runs' range widened by
-the floor, the holds' and lows' counts within it widened by counting
-noise, a stage one side lacks failing, and a side of no runs refused;
+off; a twin's never), and the pass: the model's median over its runs
+within the testbed's runs' range widened by the floor, the holds' and
+lows' counts within it widened by counting noise, a stage one side lacks
+failing, and a side of no runs refused;
 over the fixture as a catalog without the link log, the packets or
 either (Lacking), the stages of what it holds scoring as over every
 table, the others unscored with a caveat naming the tables it lacks; and
@@ -91,13 +92,21 @@ def connect(lacking=()):
         for n, (at, off, nb) in enumerate(reads):
             conn.execute("INSERT INTO link_reads VALUES (?, ?, ?, 1, 0, 0, 'webrtc', ?, ?, ?, ?)",
                          (k, src, at, off, n, nb, at + 2_000))
-        # Its lows: 0 and 24 kB (the twin's 20 kB); one before the window.
+        # Its lows: 0 and 24 kB (the twin's 20 kB); one before the window,
+        # and one at its end.
         lows = [0, 24_000] if tb else [0, 20_000]
         for i, b in enumerate(lows):
             conn.execute("INSERT INTO link_samples VALUES (?, ?, ?, 0, 1, 0, 'webrtc', 'low', ?)",
                          (k, src, T + 60_000 + i, b))
         conn.execute("INSERT INTO link_samples VALUES (?, ?, 1000, 0, 1, 0, 'webrtc', 'low', 7)", (k, src))
-        conn.execute("INSERT INTO seed_sends VALUES (?, ?, 20000, 0, 1, 'push', 'written', 19990)", (k, src))
+        conn.execute("INSERT INTO link_samples VALUES (?, ?, 60000000, 0, 1, 0, 'webrtc', 'low', 9)", (k, src))
+        # Its push, written 10 ms after it was queued; one written a ms
+        # before the window, and one at its end; a stale push, and an
+        # answer, each 100 ms after it was queued: none of them the stages'.
+        for t_ms, how, fate, queued_ms in ((20_000, "push", "written", 19_990), (19_999, "push", "written", 19_990),
+                                           (60_000, "push", "written", 59_990), (30_000, "push", "stale", 29_900),
+                                           (30_000, "answer", "written", 29_900)):
+            conn.execute("INSERT INTO seed_sends VALUES (?, ?, ?, 0, 1, ?, ?, ?)", (k, src, t_ms, how, fate, queued_ms))
         # The first data packet after the first write's done: offered at
         # +3 ms on the testbed (its t_us its offer, the 1 ms egress delay
         # after it, ahead of the queue it leaves 0.5 ms later), at +2 ms in
@@ -199,6 +208,14 @@ class WritePath(unittest.TestCase):
             "SELECT stage, n, p50, p90 FROM write_stages_of([{'k': 'tb1'}]) ORDER BY stage").fetchall()}
         self.assertEqual(got, self.stages("tb1"))
         self.assertEqual(got["7a empty: to first packet"], (1, 3, 3))
+        # A twin's t_us is its offer, never an entry's fold, whatever its
+        # host's delay: its packet leaves 0.5 ms after its t_us, sooner than
+        # a 1 ms delay, and keeps its 2 ms to the first packet.
+        conn.execute("UPDATE hosts SET delay_us = 1000 WHERE k = 'tw'")
+        self.assertEqual(conn.execute("SELECT k, delay_us FROM entry_folds_of(?, 0)", (TB + TW,)).fetchall(),
+                         [("tb1", 1000)])
+        self.assertEqual(conn.execute("SELECT n, p50, p90 FROM write_stages_of([{'k': 'tw'}]) "
+                                      "WHERE stage = '7a empty: to first packet'").fetchall(), [(1, 2, 2)])
 
     def test_held_pushes_release_and_their_share_at_6_to_8_ms(self):
         # Each run's pushes of one period past the window's 20 s: written in
@@ -239,6 +256,23 @@ class WritePath(unittest.TestCase):
         floored = self.q("SELECT pass90 FROM write_fit_of(?, ?, floor_bytes := 4096) "
                          "WHERE stage = '6 low reading'", TW, TB)
         self.assertEqual(floored, [(True,)])
+
+    def test_the_models_values_are_its_runs_medians(self):
+        # A second twin run, its write held for the channel 80 ms (the
+        # first's 60), three times (the first's once): the model's p50 and
+        # p90 the median of 60 and 80, 70, and its count that of 1 and 3, 2.
+        self.conn.execute("BEGIN")
+        try:
+            self.conn.execute("INSERT INTO jobs SELECT 'tw2', src, sim, env FROM jobs WHERE k = 'tw'")
+            for t in ("link_writes", "link_reads", "link_samples", "seed_sends", "packets", "hosts"):
+                self.conn.execute(f"INSERT INTO {t} SELECT x.* REPLACE ('tw2' AS k) FROM {t} x WHERE x.k = 'tw'")
+            self.conn.execute("UPDATE link_writes SET done_us = t_us + 80_000 WHERE k = 'tw2' AND wait = 'channel'")
+            self.counts("tw2", "3 held: channel", 3)
+            got = self.q("SELECT a_runs, a_p50, a_p90, a_n FROM write_fit_of(?, ?) WHERE stage = '3 held: channel'",
+                         TW + [{"k": "tw2"}], TB)
+            self.assertEqual(got, [(2, 70, 70, 2)])
+        finally:
+            self.conn.execute("ROLLBACK")
 
     def test_the_holds_and_lows_count_within_the_repeats_and_counting_noise(self):
         # The testbed's runs 100 and 110 a stage: the twin's count passes
