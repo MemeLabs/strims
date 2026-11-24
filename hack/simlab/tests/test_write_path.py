@@ -351,8 +351,9 @@ class WritePath(unittest.TestCase):
 # The link log's tables, and the caveats of the stages of a catalog
 # without them, without packets, or without either.
 LINK_LOG = ("link_writes", "link_reads", "link_samples")
-KEPT = {"link": "(a testbed run's LINK_LOG, a sim's STRIMS_SIM_LINK_LOG)",
-        "packets": "(a testbed run's PCAP=1, a sim's STRIMS_SIM_PACKET_LOG)"}
+OLD = ", or an index older than the lab's registration of it"
+KEPT = {"link": f"(a testbed run's LINK_LOG, a sim's STRIMS_SIM_LINK_LOG{OLD})",
+        "packets": f"(a testbed run's PCAP=1, a sim's STRIMS_SIM_PACKET_LOG{OLD})"}
 NO_LINK = {**{s: f"this catalog holds no link_writes {KEPT['link']}"
               for s in ("2 driver queue", "3 held: channel", "4 held: host", "5 notsent", "5 unheld")},
            "6 low reading": f"this catalog holds no link_samples {KEPT['link']}",

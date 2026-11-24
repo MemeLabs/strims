@@ -8,7 +8,8 @@ SCTP log on (`tb1`, `tb2`) and off (`tc1`, `tc2`), and two twin runs
 wire's delays, trains at each gap, spells and send gaps, the bins' drops,
 the writes' buffered amounts, the log's SACKs, resends a drop and
 spacing), each judged against the testbed side its source allows, a
-testbed run of the other kind refused there; and the pass: delays and
+testbed run of the other kind refused there, as is a model's run; and
+the pass: delays and
 buffered amounts within the log-off runs' range widened by their floors,
 both quantiles; the counts' and the send gaps' total variation within the
 plan's bound or the testbed's own, the larger; resends a drop within
@@ -337,15 +338,24 @@ class SctpBench(unittest.TestCase):
         with self.assertRaisesRegex(duckdb.Error, r"sctp_fit_of: b_side holds testbed runs with the SCTP log off "
                                                   r"\(TRACE_SCTP\): tc2$"):
             self.fit("pass", b=TB + [{"k": "tc2"}])
-        # A sim's runs stand on either side; an empty knob is no log.
-        self.assertIs(self.fit("pass", b=TW, t=TW)["1 one-way delay"][0], True)
-        self.conn.execute("BEGIN")
-        try:
-            self.conn.execute("UPDATE jobs SET env = MAP {'STRIMS_SIM_CAL_SECS': '60', 'STRIMS_SIM_TRACE_SCTP': ' '} "
-                              "WHERE k = 'tc1'")
-            self.assertIn("1 one-way delay", self.fit("pass"))
-        finally:
-            self.conn.execute("ROLLBACK")
+        # A sim's runs stand on either side, but not the model's own.
+        self.assertIn("1 one-way delay", self.fit("pass", a=TW[:1], b=TW[1:], t=TW[1:]))
+        for b, t, shared in ((TW, TC, "tw1, tw2"), (TB, TC + TW[1:], "tw2")):
+            with self.assertRaisesRegex(duckdb.Error,
+                                        f"sctp_fit_of: a_side shares runs with the testbed's sides: {shared}$"):
+                self.fit("pass", b=b, t=t)
+        # An empty knob, or one HostSet::parse reads as off, is no log.
+        for off in (" ", "off", " 0 "):
+            self.conn.execute("BEGIN")
+            try:
+                self.conn.execute("UPDATE jobs SET env = MAP {'STRIMS_SIM_CAL_SECS': '60', 'STRIMS_SIM_TRACE_SCTP': ?} "
+                                  "WHERE k IN ('tc1', 'tb2')", [off])
+                self.assertIn("1 one-way delay", self.fit("pass", b=TB[:1], t=TC + TB[1:]))
+                with self.assertRaisesRegex(duckdb.Error, r"b_side holds testbed runs with the SCTP log off "
+                                                          r"\(TRACE_SCTP\): tb2$"):
+                    self.fit("pass")
+            finally:
+                self.conn.execute("ROLLBACK")
 
     def test_the_delay_and_the_buffered_amount(self):
         got = self.fit("b_p50s", "a_p50", "a_p90", "pass")
@@ -451,7 +461,7 @@ class SctpBench(unittest.TestCase):
                               r"buffered at write read, and tw1, tw2 hold no packets rows at node 0 "
                               r"\(STRIMS_SIM_PACKET_LOG\)")
         # A testbed's runs as the model's side: run.sh's setting.
-        self.assertRegex(self.refused(cols=("pass",), a=TB),
+        self.assertRegex(self.refused(cols=("pass",), a=TB, b=TW),
                          r"sctp_fit_of: a_side's runs tb1, tb2 hold no packets rows at node 0 \(PCAP=1\), which 1 "
                          r"one-way delay")
 
@@ -606,9 +616,10 @@ class SctpBench(unittest.TestCase):
 # The readings of each table a catalog can lack, and their caveat there.
 WIRE = ("1 one-way delay", G100, G400, "4 drain", "5 drain rate", GAPS)
 LOG = ("7 packets a SACK", "8 SACK delay", "9 resends a drop", "10 resend spacing", "11 flight at sends")
-NO_PACKETS = "this catalog holds no packets (a testbed run's PCAP=1, a sim's STRIMS_SIM_PACKET_LOG)"
-NO_WRITES = "this catalog holds no link_writes (a testbed run's LINK_LOG, a sim's STRIMS_SIM_LINK_LOG)"
-NO_LOG = "this catalog holds no sctp_events (a testbed run's TRACE_SCTP, a sim's STRIMS_SIM_TRACE_SCTP)"
+OLD = ", or an index older than the lab's registration of it"
+NO_PACKETS = f"this catalog holds no packets (a testbed run's PCAP=1, a sim's STRIMS_SIM_PACKET_LOG{OLD})"
+NO_WRITES = f"this catalog holds no link_writes (a testbed run's LINK_LOG, a sim's STRIMS_SIM_LINK_LOG{OLD})"
+NO_LOG = f"this catalog holds no sctp_events (a testbed run's TRACE_SCTP, a sim's STRIMS_SIM_TRACE_SCTP{OLD})"
 
 
 def dicts(conn, sql, *args):
@@ -735,6 +746,8 @@ class Repeats(unittest.TestCase):
                    1200::BIGINT AS ip_bytes, NULL::BIGINT AS sent_us
             FROM g""")
         conn.execute("UPDATE packets SET arrived_us = t_us + 20000 + hash(k, n, 3) % 1000, sent_us = t_us")
+        # The logged side: a sim's run of no rows, as the fixture holds no log.
+        conn.execute("INSERT INTO jobs VALUES ('tl1', 'testbed/on', 'strims-sim', MAP {'STRIMS_SIM_CAL_SECS': '60'})")
         for s in catalog.scoring_statements(MACROS, HAVE):
             conn.execute(s)
 
@@ -742,9 +755,10 @@ class Repeats(unittest.TestCase):
         tw = [{"k": f"tw{i}"} for i in range(1, 4)]
         tc = [{"k": f"tc{i}"} for i in range(1, 4)]
         # repr: a float's every bit.
-        got = {repr(dicts(self.conn, "FROM sctp_fit_of(?, ?, ?)", tw, tw, tc)) for _ in range(20)}
+        tl = [{"k": "tl1"}]
+        got = {repr(dicts(self.conn, "FROM sctp_fit_of(?, ?, ?)", tw, tl, tc)) for _ in range(20)}
         self.assertEqual(len(got), 1)
-        rows = {r["reading"]: r for r in dicts(self.conn, "FROM sctp_fit_of(?, ?, ?)", tw, tw, tc)}
+        rows = {r["reading"]: r for r in dicts(self.conn, "FROM sctp_fit_of(?, ?, ?)", tw, tl, tc)}
         for r in (G100, G400, GAPS):
             self.assertGreater(rows[r]["tv"], 0, r)
             self.assertGreater(rows[r]["b_tv"], 0, r)

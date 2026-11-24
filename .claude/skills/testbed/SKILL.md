@@ -254,7 +254,10 @@ crates differ from those the page was built from builds its own page.
   rather than score the reading a fail. A table no run of the catalog
   holds (a tier's lake, its runs PCAP=1 without TRACE_SCTP or LINK_LOG)
   leaves its readings unscored, the rest scoring: a row each of pass
-  NULL whose `caveat` names the table and its settings (`bench_logs`).
+  NULL whose `caveat` names the table and its settings, or an index older
+  than the lab's registration of it (`bench_logs`). sctp_fit_of's
+  unruled readings have pass NULL too, their caveat NULL: tell the two
+  apart by caveat.
   sctp_fit_of's model side is the twin of the testbed's logged cell
   (TRACE_SCTP), whose wire is the log-off cell's twin's (the sim's SCTP
   log moves nothing).

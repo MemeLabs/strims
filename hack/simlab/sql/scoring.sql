@@ -1855,14 +1855,16 @@ CREATE OR REPLACE MACRO draw32(seed, a, b, c) AS mix32(xor(mix32(xor(mix32(xor(m
 -- for seed_budget the floor-mode shares: the runs whose budget over their
 -- children (at least 1) is below 1.6, floor_tb of floor_tb_runs testbed
 -- runs against floor_twin of floor_twin_runs twin runs (summed over the
--- group's cells), and floor_p, the exact p of the testbed's floor runs
--- stratified by cell (fisher_strata_p of each cell's counts): a cell's
--- floor share is its own, and the sides' runs per cell differ (32 testbed
--- runs in one cell, 8 in another, against 32 twin seeds in each), so the
--- pooled shares weight the cells apart and differ where every cell's
--- agree. It tests the testbed's total floor runs over the group's cells,
--- so cells shifted in opposite directions offset: the arrivals and at-once
--- groups gate apart, but a shift that cancels within one goes unseen.
+-- group's cells; on each side the runs whose budget is read, a run
+-- without one in neither count), and floor_p, the exact p of the
+-- testbed's floor runs stratified by cell (fisher_strata_p of each cell's
+-- counts): a cell's floor share is its own, and the sides' runs per cell
+-- differ (32 testbed runs in one cell, 8 in another, against 32 twin seeds
+-- in each), so the pooled shares weight the cells apart and differ where
+-- every cell's agree. It tests the testbed's total floor runs over the
+-- group's cells, so cells shifted in opposite directions offset: the
+-- arrivals and at-once groups gate apart, but a shift that cancels within
+-- one goes unseen.
 --
 -- seed_budget is compared within each state as well, floor (a run at its
 -- floor, as above) and upper (the rest), each run's state its own: viewers'
@@ -1990,13 +1992,14 @@ CREATE OR REPLACE MACRO twin_criterion_rows(a_rows, b_rows, paired := false, bud
         SELECT cell, false, floor FROM (SELECT DISTINCT cell, a_k AS k FROM t WHERE measure = 'seed_budget')
         JOIN af USING (k)),
     fc AS (
-        SELECT cell, count(*) FILTER (WHERE testbed) AS n1, count(*) FILTER (WHERE testbed AND floor) AS k1,
-               count(*) FILTER (WHERE NOT testbed) AS n2, count(*) FILTER (WHERE NOT testbed AND floor) AS k2,
-               count(*) FILTER (WHERE testbed AND floor IS NOT NULL) AS s1
+        SELECT cell, count(*) FILTER (WHERE testbed AND floor IS NOT NULL) AS n1,
+               count(*) FILTER (WHERE testbed AND floor) AS k1,
+               count(*) FILTER (WHERE NOT testbed AND floor IS NOT NULL) AS n2,
+               count(*) FILTER (WHERE NOT testbed AND floor) AS k2
         FROM fl GROUP BY cell),
     fg AS (
         SELECT g.grp, sum(n1)::BIGINT AS n1, sum(k1)::BIGINT AS k1, sum(n2)::BIGINT AS n2, sum(k2)::BIGINT AS k2,
-               sum(s1)::BIGINT AS s1, fisher_strata_p(list({'k': k1, 'n': n1, 'm': k2, 'n2': n2} ORDER BY cell)) AS p
+               fisher_strata_p(list({'k': k1, 'n': n1, 'm': k2, 'n2': n2} ORDER BY cell)) AS p
         FROM fc JOIN cg USING (cell) JOIN g ON g.grp IN ('all', cg.cgrp) GROUP BY g.grp),
     sbt AS (
         SELECT r.cell, r.k, r.value, bf.floor FROM run r JOIN bf USING (k)
@@ -2051,14 +2054,14 @@ CREATE OR REPLACE MACRO twin_criterion_rows(a_rows, b_rows, paired := false, bud
                any_value(f.boots[floor(0.025 * len(f.boots))::BIGINT + 1]) AS floor_lo,
                any_value(f.boots[len(f.boots) - floor(0.025 * len(f.boots))::BIGINT]) AS floor_hi,
                any_value(f.cells) AS floor_cells, any_value(f.tb_n) AS floor_tb_pooled,
-               any_value(f.tw_n) AS floor_twin_pooled, any_value(fg.k1 / fg.s1) AS floor_share,
-               any_value(fg.s1 > 0 AND 5 * fg.k1 >= fg.s1) AS floor_gates,
+               any_value(f.tw_n) AS floor_twin_pooled, any_value(fg.k1 / fg.n1) AS floor_share,
+               any_value(fg.n1 > 0 AND 5 * fg.k1 >= fg.n1) AS floor_gates,
                any_value(u.ratio) AS upper_ratio,
                any_value(u.boots[floor(0.025 * len(u.boots))::BIGINT + 1]) AS upper_lo,
                any_value(u.boots[len(u.boots) - floor(0.025 * len(u.boots))::BIGINT]) AS upper_hi,
                any_value(u.cells) AS upper_cells, any_value(u.tb_n) AS upper_tb_pooled,
-               any_value(u.tw_n) AS upper_twin_pooled, any_value((fg.s1 - fg.k1) / fg.s1) AS upper_share,
-               any_value(fg.s1 > 0 AND 5 * (fg.s1 - fg.k1) >= fg.s1) AS upper_gates
+               any_value(u.tw_n) AS upper_twin_pooled, any_value((fg.n1 - fg.k1) / fg.n1) AS upper_share,
+               any_value(fg.n1 > 0 AND 5 * (fg.n1 - fg.k1) >= fg.n1) AS upper_gates
         FROM fg LEFT JOIN sbv f ON f.grp = fg.grp AND f.floor LEFT JOIN sbv u ON u.grp = fg.grp AND NOT u.floor
         GROUP BY fg.grp),
     pb AS (
@@ -2356,12 +2359,10 @@ CREATE OR REPLACE MACRO link_open_fit_of(a_side, b_side, floor_ms := 4) AS TABLE
 -- best_viewer_ms, seed_minus_best_ms (of each stream's seed lag less its
 -- best viewer's) and best_lag_ms. A weak measure of the seed's lag: a
 -- join's first check comes soon after its link to the seed opens, often
--- before the seed's first HAVEs, so seed_ms is NULL for many joins (most
--- in testbed runs whose containers resolved their peers by ARP,
--- TESTBED_NEIGHBOURS=arp, whose links opened later; 4 of the 18 in the
--- link-setup bench's static runs), and elsewhere the first HAVE batch's
--- backlog age. The link-setup bench scores link_open_fit_of. `jobs` is a
--- side as side_window_of takes it: one of no runs fails.
+-- before the seed's first HAVEs, so seed_ms is NULL for many joins, how
+-- many varying with the runs' link setup, and elsewhere the first HAVE
+-- batch's backlog age. The link-setup bench scores link_open_fit_of.
+-- `jobs` is a side as side_window_of takes it: one of no runs fails.
 -- needs: events parent_checks forecast jobs.env
 CREATE OR REPLACE MACRO first_checks_of(jobs) AS TABLE
     WITH j AS (SELECT DISTINCT k, src FROM side_window_of(jobs, 'first_checks_of')),
@@ -2436,7 +2437,7 @@ CREATE OR REPLACE MACRO first_checks_of(jobs) AS TABLE
 --   draws differ.
 -- No rule reads the backlog. The tbf's own counter at each tcsample
 -- instant is what one would hold the model's to, and the lake has a tc
--- sample only as node_bins' up_backlog_bytes, the latest at or before a
+-- sample only as node_bins' up_queue_bytes, the latest at or before a
 -- bin's end, not at its instant; tc-<i>.log stamps it to the ms, a full
 -- frame's time at 12 Mbit/s. The packets' backlog_bytes on the
 -- testbed's side is read from the captures the replays are fed, so it
@@ -2817,14 +2818,17 @@ CREATE OR REPLACE MACRO bench_lacking() AS TABLE SELECT NULL::VARCHAR AS tbl WHE
 -- and their fits'), which a run holds only with its log on, a row each:
 -- tbl, knob (the sim's setting that keeps it), setting (run.sh's, a testbed
 -- run's), held (this catalog holds the table: bench_lacking doesn't name
--- it) and kept_by, the two settings as a caveat names them. A reading of
--- a table the catalog lacks has no run's log to read on any side, rather
--- than a side holding none of it, and its caveat says so: 'this catalog
--- holds no ' and those of its tables, each kept_by's joined by ' or ' and
--- followed by it in brackets, joined by ' or '.
+-- it) and kept_by, a caveat's reasons a catalog may lack the table: the
+-- two settings, or an index older than the lab's registration of it
+-- (store_host.TABLES). A reading of a table the catalog lacks has no
+-- run's log to read on any side, rather than a side holding none of it,
+-- and its caveat says so: 'this catalog holds no ' and those of its
+-- tables, each kept_by's joined by ' or ' and followed by it in brackets,
+-- joined by ' or '.
 CREATE OR REPLACE MACRO bench_logs() AS TABLE
     SELECT t.tbl, t.knob, t.setting, t.tbl NOT IN (SELECT tbl FROM bench_lacking()) AS held,
-           'a testbed run''s ' || t.setting || ', a sim''s ' || t.knob AS kept_by
+           'a testbed run''s ' || t.setting || ', a sim''s ' || t.knob
+               || ', or an index older than the lab''s registration of it' AS kept_by
     FROM (VALUES ('packets', 'STRIMS_SIM_PACKET_LOG', 'PCAP=1'), ('seed_sends', 'STRIMS_SIM_SPEC', 'SPEC=1'),
                  ('link_writes', 'STRIMS_SIM_LINK_LOG', 'LINK_LOG'), ('link_reads', 'STRIMS_SIM_LINK_LOG', 'LINK_LOG'),
                  ('link_samples', 'STRIMS_SIM_LINK_LOG', 'LINK_LOG'),
@@ -3309,10 +3313,11 @@ CREATE OR REPLACE MACRO sctp_stages_of(side, at_node := 0, lo_s := 20, hi_s := -
 
 -- A side for sctp_fit_of (`side`, as side_window_of takes it) whose
 -- testbed runs all have the SCTP log on (`logged`: jobs.env's
--- STRIMS_SIM_TRACE_SCTP, run.sh's TRACE_SCTP) or all have it off: the
--- side, or an error naming `who` and the testbed runs of the other kind.
--- A sim's runs stand on either side (a stack's real code in the sim, as
--- str0m's, is its own testbed).
+-- STRIMS_SIM_TRACE_SCTP, run.sh's TRACE_SCTP, set to other than what
+-- HostSet::parse reads as off: empty, `off` or `0`) or all have it off:
+-- the side, or an error naming `who` and the testbed runs of the other
+-- kind. A sim's runs stand on either side (a stack's real code in the
+-- sim, as str0m's, is its own testbed).
 -- needs: jobs.sim jobs.env
 CREATE OR REPLACE MACRO sctp_logged_side(side, who, logged) AS (
     SELECT CASE WHEN count(*) > 0
@@ -3321,7 +3326,7 @@ CREATE OR REPLACE MACRO sctp_logged_side(side, who, logged) AS (
                            || string_agg(k, ', ' ORDER BY k))
                 ELSE side END
     FROM jobs
-    WHERE sim = 'testbed' AND (coalesce(trim(env['STRIMS_SIM_TRACE_SCTP']), '') <> '') <> logged
+    WHERE sim = 'testbed' AND (coalesce(trim(env['STRIMS_SIM_TRACE_SCTP']), '') NOT IN ('', 'off', '0')) <> logged
       AND list_contains(list_transform(from_json(to_json(side), '[{"k": "VARCHAR"}]'), lambda x: x.k), k));
 
 -- The SCTP bench's pass (C3): a model's readings (`a_side`, a twin's
@@ -3334,11 +3339,13 @@ CREATE OR REPLACE MACRO sctp_logged_side(side, who, logged) AS (
 -- readings (7-11) against `b_side`, its runs with it on, which the log
 -- moved too (`perturbed`). A testbed run of t_side with the log on, or of
 -- b_side with it off, fails the fit (sctp_logged_side); a sim's runs may
--- stand on either. A row per reading either side has: its source, the
--- testbed side it was judged against (`against`: `log off` or `log on`),
--- each side's runs, the testbed's runs' p50s, p90s and counts in their
--- order (b_p50s, b_p90s, b_ns), the model's medians of them over its runs
--- (a_p50, a_p90, a_n: quantile_cont's); for the counts and the send gaps
+-- stand on either, but a run of a_side on neither: a run of a_side that
+-- b_side or t_side holds too fails the fit, naming the runs. A row per
+-- reading either side has: its source, the testbed side it was judged
+-- against (`against`: `log off` or `log on`), each side's runs, the
+-- testbed's runs' p50s, p90s and counts in their order (b_p50s, b_p90s,
+-- b_ns), the model's medians of them over its runs (a_p50, a_p90, a_n:
+-- quantile_cont's); for the counts and the send gaps
 -- (3, 7, 10, 12) tv, the total variation distance of the model's pooled
 -- shares from the testbed's, and b_tv, the testbed's own (the largest
 -- between two of its runs), and for the ruled ones tv_bound. The rules,
@@ -3386,13 +3393,25 @@ CREATE OR REPLACE MACRO sctp_logged_side(side, who, logged) AS (
 -- there, on any side) has a row of no values and no pass (pass NULL), its
 -- `caveat` naming the table and its settings: a testbed tier's catalog,
 -- whose runs had PCAP=1 but neither TRACE_SCTP nor LINK_LOG, scores the
--- wire's readings and the drops alone. The others' caveat is NULL.
+-- wire's readings and the drops alone. The others' caveat is NULL. A NULL
+-- pass so means either of two things, a reading no rule judges (caveat
+-- NULL) or one this catalog can't score (caveat set): a consumer tells
+-- them apart by caveat, never by pass.
 -- needs: hosts bins jobs.sim jobs.env
 CREATE OR REPLACE MACRO sctp_fit_of(a_side, b_side, t_side, at_node := 0, lo_s := 20, hi_s := -1,
                                     short_gap_us := 100, long_gap_us := 400, gap_floor_us := 50, floor_ms := 1,
                                     floor_bytes := 4096, max_tv := 0.1) AS TABLE
-    WITH sa AS MATERIALIZED (
-        FROM sctp_stages_of(a_side, at_node := at_node, lo_s := lo_s, hi_s := hi_s, short_gap_us := short_gap_us,
+    WITH shared AS (
+        SELECT string_agg(DISTINCT k, ', ' ORDER BY k) AS ks
+        FROM (SELECT unnest(list_transform(from_json(to_json(a_side), '[{"k": "VARCHAR"}]'), lambda x: x.k)) AS k)
+        WHERE k IN (SELECT unnest(list_transform(list_concat(from_json(to_json(b_side), '[{"k": "VARCHAR"}]'),
+                                                             from_json(to_json(t_side), '[{"k": "VARCHAR"}]')),
+                                                 lambda x: x.k)))),
+    sa AS MATERIALIZED (
+        FROM sctp_stages_of((SELECT CASE WHEN ks IS NULL THEN a_side
+                                         ELSE error('sctp_fit_of: a_side shares runs with the testbed''s sides: ' || ks)
+                                         END FROM shared),
+                            at_node := at_node, lo_s := lo_s, hi_s := hi_s, short_gap_us := short_gap_us,
                             long_gap_us := long_gap_us, gap_floor_us := gap_floor_us)),
     a AS (FROM sa WHERE caveat IS NULL),
     lb AS (FROM sctp_stages_of(sctp_logged_side(b_side, 'b_side', true), at_node := at_node, lo_s := lo_s,

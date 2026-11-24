@@ -1074,11 +1074,13 @@ class LinkOpens(unittest.TestCase):
         import duckdb
 
         none = "(SELECT list({'k': k}) FROM jobs WHERE src = 'typo')"
-        for sql in (f"FROM link_open_fit_of([], {self.side('t1')})",
-                    f"FROM link_open_fit_of({none}, {self.side('t1')})",
-                    f"FROM link_open_fit_of({self.side('m1')}, {none})",
-                    "FROM link_opens_of([])", f"FROM link_opens_of({none})", "FROM first_checks_of([])"):
-            with self.subTest(sql=sql), self.assertRaisesRegex(duckdb.Error, r"_of( [ab]_side)?: a side of no runs"):
+        for sql, who in ((f"FROM link_open_fit_of([], {self.side('t1')})", "link_open_fit_of a_side"),
+                         (f"FROM link_open_fit_of({none}, {self.side('t1')})", "link_open_fit_of a_side"),
+                         (f"FROM link_open_fit_of({self.side('m1')}, {none})", "link_open_fit_of b_side"),
+                         ("FROM link_opens_of([])", "link_opens_of"), (f"FROM link_opens_of({none})", "link_opens_of"),
+                         ("FROM first_checks_of([])", "first_checks_of"),
+                         (f"FROM first_checks_of({none})", "first_checks_of")):
+            with self.subTest(sql=sql), self.assertRaisesRegex(duckdb.Error, rf"\b{who}: a side of no runs"):
                 self.conn.execute(sql).fetchall()
 
     def test_each_joiners_links_in_ms_after_its_join(self):
@@ -1463,6 +1465,16 @@ class CriterionStates(unittest.TestCase):
             self.assertEqual(self.state(r, s), (1.0, 1.0, 1.0, 0.5, True, "pass"))
             self.assertEqual((r[f"{s}_tb_pooled"], r[f"{s}_twin_pooled"]), (5, 10))
         self.assertEqual(r["verdict"], "pass")
+
+    def test_a_run_without_a_budget_is_in_neither_floor_count(self):
+        # each cell's last two testbed runs, and its last twin, have no
+        # budget: the floor counts, floor_p and the shares are the rest's,
+        # not those of the testbed runs counted above the floor
+        cols = ("floor_tb", "floor_tb_runs", "floor_twin", "floor_twin_runs", "floor_p", "floor_share", "upper_share")
+        r, rest = self.rows([1, 1, None, None], [1, 1, 5, 5, None]), self.rows([1, 1], [1, 1, 5, 5])
+        self.assertEqual({c: r[c] for c in cols}, {c: rest[c] for c in cols})
+        self.assertEqual(tuple(r[c] for c in cols[:4]), (10, 10, 10, 20))
+        self.assertNotEqual(r["floor_p"], self.rows([1, 1, 5, 5], [1, 1, 5, 5])["floor_p"])
 
     def test_the_criterions_verdict_and_its_text(self):
         def verdicts(rows):
