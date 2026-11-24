@@ -84,6 +84,7 @@ import io
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -93,6 +94,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 HACK = Path(__file__).resolve().parents[2]
@@ -117,7 +119,7 @@ def load_farm_py():
 
 fp = load_farm_py()
 KEYS = {"jobs", "have_rows", "timed", "work_slot_h", "boot_s", "instances", "slots", "slots_by_region",
-        "model_wall_s", "model_cost", "past_runs", "wall_s", "cost", "s3_cost"}
+        "model_wall_s", "model_cost", "past_runs", "wall_s", "cost", "s3_cost", "old_step_share"}
 
 # farm.py as the tests ask it: each call's arguments (and whether it
 # inherited SIMLAB_UV) appended to $FARM_CALLS; $FARM_MODE picks the answer.
@@ -977,6 +979,153 @@ class SharedKeys(unittest.TestCase):
         run = self.run_of(ms, verify=0)
         self.assertEqual(len(run.items), 18)
         self.assertTrue(all(len(own) == 1 for own in run.owners.values()))
+
+
+class StepScale(unittest.TestCase):
+    """A row of strims-sim's 1 ms step times a job of the 250 µs one at its
+    wall times step_factor's of its wall per simulated minute, and a 250 µs
+    row a 1 ms job over it, until a test and environment has STEP_NEW_ROWS
+    rows of the job's step; past_ratios leaves out the runs whose model
+    scaled rows timed for the most part."""
+
+    AFTER = "2026-12-01T00:00:00+00:00"
+
+    def setUp(self):
+        # Commits that contain the 250 µs default and that don't: "fork"
+        # forked before it and ran after it.
+        p = mock.patch.object(fp, "_contains_default", {"old": False, "fork": False, "new": True})
+        p.start()
+        self.addCleanup(p.stop)
+
+    @staticmethod
+    def row(i, wall, commit, env=None, at=None):
+        return {"test": "t", "env": {"STRIMS_SIM_SEED": str(i), **(env or {"X": "a"})}, "wall_s": wall,
+                "at": at or f"2026-12-{i:02d}", "type": "c7a.8xlarge", "commit": commit}
+
+    def test_factor_by_minute_wall(self):
+        for w, want in ((0.2, 2.4), (0.6, 2.4), (3.4, 1.7), (10.0, 1.3), (600.0, 1.3)):
+            self.assertAlmostEqual(fp.step_factor(w), want)
+        f = [fp.step_factor(w) for w in (0.6, 1.5, 3.4, 6.0, 10.0)]
+        self.assertEqual(f, sorted(f, reverse=True))
+        self.assertAlmostEqual(fp.step_factor((0.6 * 3.4) ** 0.5), (2.4 + 1.7) / 2)
+        # A cell four times as long takes four times the wall, at one
+        # wall a simulated minute: calibration_star's 15 s besides its
+        # CAL_SECS, a sweep's besides STREAM_SECS.
+        self.assertAlmostEqual(fp.minute_wall(30.0, {"STRIMS_SIM_CAL_SECS": "45"}), 30.0)
+        self.assertAlmostEqual(fp.minute_wall(120.0, {"STRIMS_SIM_CAL_SECS": "225"}), 30.0)
+        self.assertAlmostEqual(fp.minute_wall(5.0, {"STRIMS_SIM_STREAM_SECS": "105"}), 2.5)
+        self.assertEqual(fp.minute_wall(7.0, {}), 7.0)
+        self.assertEqual(fp.minute_wall(7.0, {"STRIMS_SIM_CAL_SECS": "x"}), 7.0)
+
+    def test_step_of_rows_and_jobs(self):
+        cases = (
+            ({}, "new", "2026-11-20"),            # before the default, of any commit
+            ({}, "fork", self.AFTER),             # a branch forked before it, run after
+            ({"STRIMS_SIM_TICK_US": "1000"}, "new", self.AFTER),
+        )
+        for env, commit, at in cases:
+            self.assertEqual(fp.step_us(env, commit, at), 1000, (env, commit, at))
+        self.assertEqual(fp.step_us({}, "new", self.AFTER), 250)
+        self.assertEqual(fp.step_us({"STRIMS_SIM_TICK_US": "250"}, "old", "2026-11-20"), 250)
+        self.assertIsNone(fp.step_us({"STRIMS_SIM_TICK_US": "x"}, "new", self.AFTER))
+        # A job: its env's step, else its commit's.
+        self.assertEqual((fp.step_us({}, "old"), fp.step_us({}, "new")), (1000, 250))
+        self.assertEqual(fp.step_us({"STRIMS_SIM_TICK_US": "500"}, "new"), 500)
+
+    def test_git_failure_falls_back_to_the_time(self):
+        for fail in (mock.Mock(side_effect=OSError), mock.Mock(return_value=SimpleNamespace(returncode=128))):
+            with mock.patch.object(fp, "_contains_default", {}), mock.patch.object(fp.subprocess, "run", fail):
+                self.assertIsNone(fp.has_default_step("abc"))
+                self.assertEqual(fp.step_us({}, "abc", "2026-11-20"), 1000)
+                self.assertEqual(fp.step_us({}, "abc", self.AFTER), 250)
+                self.assertEqual(fp.step_us({}, "abc"), 250)
+                self.assertEqual(fail.call_count, 1)  # cached
+
+    def test_priors_scale_other_step_rows_then_take_own(self):
+        job = SimpleNamespace(id="j", test="t", env=(("STRIMS_SIM_SEED", "1"), ("X", "a")), commit="new")
+        owners = {"j": [(None, job)]}
+        recs = [self.row(i, 40.0, "old") for i in range(1, 3)] + [self.row(3, 40.0, "fork")]
+        recs += [self.row(i, 50.0, "new") for i in range(4, 6)]
+        walls, old = fp.priors(owners, recs, {})
+        self.assertAlmostEqual(walls["j"], (3 * 40.0 * 1.3 + 2 * 50.0) / 5)
+        self.assertAlmostEqual(old["j"], 0.6)
+        recs += [self.row(i, 60.0, "new") for i in range(6, 6 + fp.STEP_NEW_ROWS - 2)]
+        walls, old = fp.priors(owners, recs, {})
+        self.assertAlmostEqual(walls["j"], (2 * 50.0 + (fp.STEP_NEW_ROWS - 2) * 60.0) / fp.STEP_NEW_ROWS)
+        self.assertEqual(old["j"], 0.0)
+
+    def test_priors_of_a_job_on_an_old_base(self):
+        # A 1 ms job: its step's rows as they are, 250 µs rows over the
+        # factor.
+        recs = [self.row(i, 40.0, "old") for i in range(1, 4)] + [self.row(i, 52.0, "new") for i in range(4, 6)]
+        job = SimpleNamespace(id="j", test="t", env=(("STRIMS_SIM_SEED", "1"), ("X", "a")), commit="old")
+        walls, old = fp.priors({"j": [(None, job)]}, recs, {})
+        self.assertAlmostEqual(walls["j"], (3 * 40.0 + 2 * 52.0 / 1.3) / 5)
+        self.assertAlmostEqual(old["j"], 0.4)
+
+    def test_cell_fallback_by_environment(self):
+        m = type("M", (), dict(axes={"X": ["a", "b", "c"], "STRIMS_SIM_TICK_US": ["100", "250"]}, derives=[],
+                               env={"Y": "1"}, tests={"t"}))()  # hashable, as a Matrix is
+        job = SimpleNamespace(id="j", test="t", env=(("STRIMS_SIM_SEED", "1"), ("X", "c"), ("Y", "1")), commit="new")
+        a, b = {"X": "a", "Y": "1"}, {"X": "b", "Y": "1"}
+        # X=a has STEP_NEW_ROWS of the job's step, and they alone count
+        # of it; X=b has only 1 ms rows, scaled; a 100 µs step's are left
+        # out.
+        recs = [self.row(i, 10.0, "new", a) for i in range(1, 1 + fp.STEP_NEW_ROWS)]
+        recs += [self.row(20 + i, 10.0, "old", a) for i in range(2)]
+        recs += [self.row(23 + i, 20.0, "old", b) for i in range(2)]
+        recs += [self.row(26, 99.0, "new", b | {"STRIMS_SIM_TICK_US": "100"})]
+        walls, old = fp.priors({"j": [(m, job)]}, recs, {})
+        n = fp.STEP_NEW_ROWS + 2
+        self.assertAlmostEqual(walls["j"], (fp.STEP_NEW_ROWS * 10.0 + 2 * 20.0 * 1.3) / n)
+        self.assertAlmostEqual(old["j"], 2 / n)
+
+    def test_estimate_old_step_share(self):
+        items = [SimpleNamespace(wid=w, job=SimpleNamespace(id=w)) for w in "abc"]
+        expect = {"a": 100.0, "b": 300.0, "c": 600.0}
+        run = SimpleNamespace(
+            testbed=None, queue=items, done=set(), waiting={}, items={}, bins=[], duckdb="duckdb", regions={},
+            pools=[], args=SimpleNamespace(work_per_boot=2, max_vcpus=None, s3_region="r1"), boot_s=lambda: 60.0,
+            live_vcpus=lambda n: 0, expected=lambda i: expect[i.job.id], work_left=lambda: 1000.0,
+            prior=dict(expect), prior_old={"a": 1.0, "b": 0.5},
+        )
+        with mock.patch.object(fp, "plan_fleet", return_value=[]), \
+                mock.patch.object(fp, "past_ratios", return_value=(1.0, 1.0, 0)), \
+                mock.patch.object(fp, "past_stored_per_job", return_value=0):
+            est = fp.Run.estimate(run)
+        self.assertEqual(est["old_step_share"], round((100 * 1.0 + 300 * 0.5) / 1000, 2))
+        run.queue, run.prior_old = [], {}
+        with mock.patch.object(fp, "plan_fleet", return_value=[]), \
+                mock.patch.object(fp, "past_ratios", return_value=(1.0, 1.0, 0)), \
+                mock.patch.object(fp, "past_stored_per_job", return_value=0):
+            self.assertEqual(fp.Run.estimate(run)["old_step_share"], 0.0)
+
+    def run_costs(self, runs):
+        costs = Path(tempfile.mkdtemp(prefix="simlab-farm-step-")) / "costs.jsonl"
+        self.addCleanup(shutil.rmtree, costs.parent)
+        fp.append_jsonl(costs, runs)
+        return mock.patch.object(fp, "COSTS", costs)
+
+    @staticmethod
+    def cost_run(kind, began, ratio, share=None):
+        est = {"model_wall_s": 100, "model_cost": 1.0, "wall_s": 100, "cost": 1.0}
+        est |= {} if share is None else {"old_step_share": share}
+        return {"kind": kind, "began": began, "wall_s": 100 * ratio, "cost": ratio, "estimate": est}
+
+    def test_past_ratios_leave_out_old_step_models(self):
+        before, after, run = "2026-11-23T10:00:00+00:00", "2026-11-25T10:00:00+00:00", self.cost_run
+        with self.run_costs([
+            run("test", before, 1.5),        # one step's code and rows
+            run("test", after, 3.0),         # 1 ms rows unscaled
+            run("test", after, 2.5, 0.9),    # mostly scaled rows
+            run("test", after, 1.7, 0.2),
+            run("testbed", after, 1.2),
+        ]):
+            for kind, want in (("test", (1.6, 1.6, 2)), ("testbed", (1.2, 1.2, 1))):
+                for got, w in zip(fp.past_ratios(kind), want):
+                    self.assertAlmostEqual(got, w)
+        with self.run_costs([run("test", after, 3.0), run("test", after, 2.5, 0.9)]):
+            self.assertEqual(fp.past_ratios("test"), (1.0, 1.0, 0))
 
 
 class S3Ledger(unittest.TestCase):

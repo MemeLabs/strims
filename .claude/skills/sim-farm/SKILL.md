@@ -45,14 +45,18 @@ bills by UTC day.
    earlier runs of its test measured (target/sim-farm/walls.jsonl) and
    prices them at the pools' spot prices, which no guess matches.
    The walls lag a change to what a job costs until its new rows are
-   the latest: rows from before strims-sim's 250 µs step time a big
-   cell at about 1/1.3 of its wall and a small window-model or browser
-   cell at down to 1/2.4. Say so with a quote whose jobs' rows are
-   mostly older, and size `--job-timeout` and the ~15-minute splits
-   from the scaled walls too: the longest calibration_star job, about
-   30 min at 1 ms, may reach about 42 min. A walls.jsonl row carries its
-   `commit`; one that is an ancestor of b73596e2c (`git merge-base
-   --is-ancestor COMMIT b73596e2c`) ran the old 1 ms default.
+   the latest. For strims-sim's step, 250 µs by default in a commit
+   that contains c22e1da96 and 1 ms before, the estimate takes a row's
+   step (its `STRIMS_SIM_TICK_US`, else 1 ms before 2026-11-24 05:42
+   UTC, else its commit's) and, when it differs from the job's, scales
+   the row by its wall per simulated minute, 1.3× at 10 s or more up to
+   2.4× at 0.6 s or less (farm.py's STEP_FACTORS, from measured cells),
+   until the job's test and environment has 8 rows of its own step, and
+   says what share of the work scaled rows timed. The factors model the
+   wall per simulated second alone: with a big share, say so, and leave
+   `--job-timeout` and the ~15-minute splits room (the longest
+   calibration_star job, 34 min at 1 ms and `STRIMS_SIM_CAL_SECS` 240,
+   scales to about 44 min).
 3. Give the user the quote, the question the run answers, and why a
    narrower run can't answer it. Nothing runs without their explicit
    approval, unless it fits farm spend they already granted for the

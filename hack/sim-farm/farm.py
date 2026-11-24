@@ -131,10 +131,15 @@ axis), else whose environment has the matrix's [env] among other
 variables (a knob it doesn't name); else, once some have run, the mean of
 its matrix's jobs this run; else a minute. target/sim-farm/walls.jsonl
 holds the test, environment, wall and time of every test row but those
-with `from` (each run of a job once), and each run
-first takes in what the matrices' index.jsonl have added since
-(walls-read.json keeps how far). The queue runs the longest jobs first,
-and before them those no earlier row times, which may be long, so a run
+with `from` (each run of a job once). A row that ran strims-sim's 1 ms
+step (STRIMS_SIM_TICK_US, else from before 2026-11-24 05:42 UTC or of a
+commit without c22e1da96) times a job of the 250 µs step at its wall
+times a factor of its wall per simulated minute, 1.3 at 10 s or more up
+to 2.4 at 0.6 s or less (step_factor), and a 250 µs row a 1 ms job over
+it; a test and environment with 8 rows of the job's step is timed by
+those alone. Each run first takes in what the matrices' index.jsonl
+have added since (walls-read.json keeps how far). The queue runs the
+longest jobs first, and before them those no earlier row times, which may be long, so a run
 ends on short jobs; jobs expected alike keep their matrices' order.
 
 Work is in seconds of a slot of the CPU generation with the most rows
@@ -757,6 +762,33 @@ RECENT_ROWS = 64
 # generation's rows weigh against this many of no difference at all.
 SPEED_MIN_WALL_S = 5
 SPEED_PRIOR_ROWS = 100
+# The commit that made 250 µs strims-sim's default step, from 1 ms: a
+# commit that contains it steps 250 µs, one that doesn't 1 ms, unless the
+# environment names STRIMS_SIM_TICK_US (step_us).
+STEP_DEFAULT = "c22e1da96"
+# What a row's wall is taken times when it ran the 1 ms step and its job
+# runs 250 µs, and over when the other way round (step_factor), by its
+# wall per simulated minute at speed_ref's speed (minute_wall): 250 µs over
+# 1 ms walls of cells of each size at fd6d8a278, walls here per simulated
+# minute (the scenarios' cells taken as the WAN cases' 75 s): 100- and
+# 50-peer cells, 74 and 30 s, 1.31 and 1.28; a 31-node twin of 195 s
+# (its runs' 180 s), 10.3 s, 1.27; window-model WAN cells, 3.1-3.6 s,
+# 1.66-1.72; a 3-viewer browsers star, 0.57 s, 2.37. Between the points by
+# log wall, held past the ends.
+STEP_FACTORS = ((0.6, 2.4), (3.4, 1.7), (10.0, 1.3))
+# The variables that set a job's simulated length, each with the seconds
+# the run takes beside it (calibration_star's lead-in and tail, a sweep's
+# 5 s start and 10 s tail); a job naming none is taken as a minute's.
+SIM_SECS_KNOBS = {"STRIMS_SIM_CAL_SECS": 15, "STRIMS_SIM_STREAM_SECS": 15}
+# A test and environment with this many rows of a job's own step is timed
+# by those alone.
+STEP_NEW_ROWS = 8
+# When the 250 µs default landed: a row before it ran the old step, of
+# whatever commit, and one after it of a commit git doesn't know is taken
+# as the new step's (step_us); a test run that began later with an estimate
+# that doesn't say how much of it rows of another step timed pooled them
+# unscaled (past_ratios).
+STEP_DEFAULT_AT = "2026-11-24T05:42:00+00:00"
 # EC2 bills a minute at least, and an instance's public IPv4 address
 # ($0.005/h) and 16 GiB gp3 root volume ($0.08/GiB-month) on top of its
 # spot price.
@@ -1290,11 +1322,22 @@ def past_boot_s(kind: str) -> float:
 def past_ratios(kind: str = "test") -> tuple[float, float, int]:
     """What the last few finished runs of `kind` took over their model's
     wall time and cost (costs.jsonl), the medians, and how many runs: what
-    the model leaves out (the syncs' latency, the waves of jobs, the end)."""
+    the model leaves out (the syncs' latency, the waves of jobs, the end).
+    A test run whose model rows of another step timed for the most part
+    (old_step_share over a half; unsaid, any run since STEP_DEFAULT_AT,
+    which took them unscaled) is left out: its ratio is step_factor's error,
+    which the scaled rows of later runs would count again."""
+    def step_clean(r: dict) -> bool:
+        share = r["estimate"].get("old_step_share")
+        if share is None:
+            return kind != "test" or r.get("began", r.get("at", "")) < STEP_DEFAULT_AT
+        return share <= 0.5
+
     past = [
         r for r in read_jsonl(COSTS)
         if r.get("kind") == kind and not r.get("interrupted") and r.get("wall_s") and r.get("cost")
         and (r.get("estimate") or {}).get("model_wall_s", (r.get("estimate") or {}).get("wall_s"))
+        and step_clean(r)
     ][-5:]
     if not past:
         return 1.0, 1.0, 0
@@ -1571,50 +1614,142 @@ def speeds(recs: list[dict]) -> tuple[str | None, dict[str, float]]:
     return ref, {g: math.exp((gen[ref] - gen[g]) * n[g] / (n[g] + SPEED_PRIOR_ROWS)) for g in n}
 
 
-def recent_mean(walls: list[tuple[str, float]]) -> float:
-    """The mean wall of the latest RECENT_ROWS of (time, wall)."""
-    return statistics.fmean(w for _, w in sorted(walls)[-RECENT_ROWS:])
+_contains_default: dict[str, bool | None] = {}
+
+
+def has_default_step(commit: str | None) -> bool | None:
+    """Whether a commit contains STEP_DEFAULT (`git merge-base --is-ancestor
+    STEP_DEFAULT C`), so steps 250 µs by default, cached per commit; None
+    where git doesn't know it or there is none."""
+    if not commit:
+        return None
+    if commit not in _contains_default:
+        try:
+            p = subprocess.run(["git", "merge-base", "--is-ancestor", STEP_DEFAULT, commit],
+                               cwd=ROOT, capture_output=True, timeout=30)
+            _contains_default[commit] = {0: True, 1: False}.get(p.returncode)
+        except (OSError, subprocess.SubprocessError):
+            _contains_default[commit] = None
+    return _contains_default[commit]
+
+
+def step_us(env: dict, commit: str | None, at: str | None = None) -> int | None:
+    """The step a row (with its time `at`) or a job (none) runs, in µs: its
+    STRIMS_SIM_TICK_US (None if that isn't a number), else 1000 for a row
+    before STEP_DEFAULT_AT, else by whether its commit contains STEP_DEFAULT
+    (has_default_step), else, where git doesn't know it, 250 for a job or a
+    row since STEP_DEFAULT_AT."""
+    if "STRIMS_SIM_TICK_US" in env:
+        try:
+            return int(env["STRIMS_SIM_TICK_US"])
+        except ValueError:
+            return None
+    if at is not None and at < STEP_DEFAULT_AT:
+        return 1000
+    has = has_default_step(commit)
+    return 1000 if has is False else 250
+
+
+def minute_wall(wall_s: float, env: dict) -> float:
+    """A wall per simulated minute: over the length its SIM_SECS_KNOBS
+    variable sets, else the wall itself (a minute's)."""
+    for k, extra in SIM_SECS_KNOBS.items():
+        try:
+            return wall_s * 60 / (float(env[k]) + extra)
+        except (KeyError, ValueError, ZeroDivisionError):
+            pass
+    return wall_s
+
+
+def step_factor(minute_s: float) -> float:
+    """What a job whose 1 ms row took `minute_s` a simulated minute takes at
+    the 250 µs step over that: STEP_FACTORS's, by log wall between its
+    points and held past its ends. The step's cost is four times as much at
+    250 µs, and the less else a simulated second costs, the more of its
+    wall it is."""
+    (w0, f0), *rest = STEP_FACTORS
+    if minute_s <= w0:
+        return f0
+    for w1, f1 in rest:
+        if minute_s <= w1:
+            return f0 + (f1 - f0) * math.log(minute_s / w0) / math.log(w1 / w0)
+        w0, f0 = w1, f1
+    return f0
+
+
+def at_step(rows: list[tuple[str, float, float, int | None]], step: int) -> list[tuple[str, float, bool]]:
+    """Rows of (time, wall, wall a simulated minute, step) as (time, wall,
+    scaled) at a job's `step`: a row of that step as it is, a 1 ms row for a
+    250 µs job times step_factor's, a 250 µs row for a 1 ms job over it,
+    and a row of any other step left out. With STEP_NEW_ROWS rows of the
+    job's step, those alone."""
+    out = []
+    for at, w, per_min, s in rows:
+        if s == step:
+            out.append((at, w, False))
+        elif {s, step} == {1000, 250}:
+            f = step_factor(per_min)
+            out.append((at, w * f if step == 250 else w / f, True))
+    own = [r for r in out if not r[2]]
+    return own if len(own) >= STEP_NEW_ROWS else out
+
+
+def recent_mean(walls: list[tuple[str, float, bool]]) -> tuple[float, float]:
+    """The mean wall of the latest RECENT_ROWS of (time, wall, scaled), and
+    the share of those that were scaled."""
+    got = sorted(walls)[-RECENT_ROWS:]
+    return statistics.fmean(w for _, w, _ in got), sum(o for *_, o in got) / len(got)
 
 
 def priors(owners: dict[str, list[tuple["Matrix", "Job"]]], recs: list[dict],
-           speed: dict[str, float]) -> dict[str, float]:
+           speed: dict[str, float]) -> tuple[dict[str, float], dict[str, float]]:
     """Each job's expected wall at the speed of the generation with the
     most rows (speeds), from past rows (index_walls), if any: the
     mean of the latest RECENT_ROWS rows of its test and environment, seeds
     aside, else of its matrix's cell, the rows of its test whose environment
     is the matrix's [env] but for the axes and what [[derive]] sets (another
     value of an axis), else whose environment has the matrix's [env] among
-    other variables (a knob the matrix doesn't name)."""
-    def wall(r: dict) -> tuple[str, float]:
-        return r.get("at", ""), r["wall_s"] * speed.get(gen_of(r.get("type") or ""), 1.0)
+    other variables (a knob the matrix doesn't name); and the share of
+    those rows scaled from another step. A row of the job's step (step_us)
+    counts as it is, one of 1 ms or 250 µs when the job runs the other
+    scaled by step_factor's, one of any other step not at all, and the rows
+    of an environment with STEP_NEW_ROWS of the job's step those alone
+    (at_step): a 1 ms row would time a 250 µs job short, by up to 1/2.4."""
+    def wall(r: dict) -> tuple[str, float, float, int | None]:
+        w = r["wall_s"] * speed.get(gen_of(r.get("type") or ""), 1.0)
+        return r.get("at", ""), w, minute_wall(w, r["env"]), step_us(r["env"], r.get("commit"), r.get("at", ""))
+
+    def job_step(j) -> int | None:
+        return step_us(dict(j.env), getattr(j, "commit", None))
 
     exact = collections.defaultdict(list)
     for r in recs:
         exact[(r["test"], env_key(r["env"], SEED_KEYS))].append(wall(r))
-    out = {}
+    out, old_share = {}, {}
     missed = collections.defaultdict(list)
     for jid, own in owners.items():
         m, j = own[0]
-        walls = exact.get((j.test, env_key(dict(j.env), SEED_KEYS)))
+        walls = at_step(exact.get((j.test, env_key(dict(j.env), SEED_KEYS)), []), job_step(j))
         if walls:
-            out[jid] = recent_mean(walls)
+            out[jid], old_share[jid] = recent_mean(walls)
         else:
             missed[m].append(j)
     for m, jobs in missed.items():
         drop = SEED_KEYS | set(m.axes) | {k for d in m.derives for k, _ in d.set}
         fixed = {k: v for k, v in m.env.items() if k not in drop}
-        cell, loose = collections.defaultdict(list), collections.defaultdict(list)
-        for r in recs:
-            e = r["env"]
-            if r["test"] in m.tests and all(e.get(k) == v for k, v in fixed.items()):
-                loose[r["test"]].append(wall(r))
+        cell, loose = collections.defaultdict(dict), collections.defaultdict(dict)
+        for key, rows in exact.items():
+            test, e = key[0], dict(key[1])
+            if test in m.tests and all(e.get(k) == v for k, v in fixed.items()):
+                loose[test][key] = rows
                 if all(k in fixed or k in drop for k in e):
-                    cell[r["test"]].append(loose[r["test"]][-1])
-        means = {t: recent_mean(cell[t] or w) for t, w in loose.items()}
+                    cell[test][key] = rows
         for j in jobs:
-            if j.test in means:
-                out[j.id] = means[j.test]
-    return out
+            envs = cell[j.test] or loose[j.test]
+            walls = [w for rows in envs.values() for w in at_step(rows, job_step(j))]
+            if walls:
+                out[j.id], old_share[j.id] = recent_mean(walls)
+    return out, old_share
 
 
 # --- build --------------------------------------------------------------
@@ -3045,11 +3180,12 @@ class Run:
         # the last to finish are short (a stable sort: otherwise matrix by
         # matrix).
         self.prior: dict[str, float] = {}
+        self.prior_old: dict[str, float] = {}  # job id -> its prior's share of rows scaled from another step
         self.speed_ref, self.speeds = None, {}
         if self.testbed is None:
             recs = index_walls()
             self.speed_ref, self.speeds = speeds(recs)
-            self.prior = priors(self.owners, recs, self.speeds)
+            self.prior, self.prior_old = priors(self.owners, recs, self.speeds)
             self.queue = collections.deque(sorted(
                 self.queue, key=lambda i: (i.job.id in self.prior, -self.prior.get(i.job.id, 0))
             ))
@@ -4272,7 +4408,8 @@ class Run:
         and the model's wall time, a boot then the work over their capacity
         (or the longest job, if longer) and two syncs, and their cost for that
         long; then both times what the last runs took over their model's
-        (past_ratios). A testbed run's is testbed_estimate's."""
+        (past_ratios); and the share of the work that rows scaled from
+        another step timed (priors). A testbed run's is testbed_estimate's."""
         if self.testbed is not None:
             return self.testbed_estimate()
         work = self.work_left()
@@ -4284,6 +4421,8 @@ class Run:
         slots = sum(p.spec.slots for p in fleet)
         capacity = sum(p.spec.slots * p.speed for p in fleet)
         longest = max((self.expected(i) for i in items), default=0.0)
+        whole = sum(self.expected(i) for i in items)
+        old = sum(self.expected(i) * self.prior_old.get(i.job.id, 0.0) for i in items)
         wall = b + max(work / capacity, longest) + 2 * TICK if slots else None
         cost = sum(p.price + INSTANCE_EXTRA_HOURLY for p in fleet) * wall / 3600 if slots else None
         wall_x, cost_x, runs = past_ratios()
@@ -4319,6 +4458,7 @@ class Run:
             "wall_s": round(wall * wall_x) if wall else None,
             "cost": round(cost * cost_x, 2) if wall else None,
             "s3_cost": round(s3, 3) if s3 is not None else None,
+            "old_step_share": round(old / whole, 2) if whole else 0.0,
         }
 
     def testbed_walls(self, items: list[Item]) -> dict[str, tuple[float, str]]:
@@ -4410,10 +4550,12 @@ class Run:
         if self.testbed is not None:
             return self.say_testbed_estimate(est)
         timed = f"{est['timed'] / est['jobs']:.0%}" if est["jobs"] else "-"
+        old = est.get("old_step_share")
+        old = f", {old:.0%} of the work by rows scaled from another step" if old else ""
         head = (
             f"{est['jobs']} jobs to run ({est['have_rows']} more have rows), "
             f"{est['work_slot_h']:.1f} slot-h of work ({timed} of the jobs timed by "
-            f"earlier rows), a boot of {est['boot_s']} s, --work-per-boot {self.args.work_per_boot:g}: "
+            f"earlier rows{old}), a boot of {est['boot_s']} s, --work-per-boot {self.args.work_per_boot:g}: "
         )
         if not est["slots"]:
             return head + "no pool fits the budget"
