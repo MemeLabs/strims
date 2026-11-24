@@ -533,11 +533,14 @@ def cmd_forecast_report(a):
 
 
 def cmd_coverage_report(a):
-    from simlab import coverage
+    from simlab import coverage, engine
 
     warned = []
-    got = coverage.report(report_selection(a), a.section or list(coverage.SECTIONS),
-                          warn=warned.append if a.json else None)
+    try:
+        got = coverage.report(report_selection(a), a.section or list(coverage.SECTIONS),
+                              warn=warned.append if a.json else None)
+    except (DuckError, engine.QueryError) as e:
+        sys.exit(f"coverage-report: {e}")
     if a.json:
         print(json.dumps({**{s: r.records() for s, r in got.items()}, "warnings": warned}))
     else:

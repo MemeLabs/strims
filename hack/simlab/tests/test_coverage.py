@@ -63,8 +63,9 @@ publishes the same chunks: two streams, a chunk of each every 250 ms from
                never, are neither late nor on time, unclassed and without
                causes, with a warning
   Cli          simdb.py coverage-report's tables and JSON, as a caller
-               runs it, the seed log's sections among them, and a section
-               the catalog can't answer yet
+               runs it, the seed log's sections among them, a section
+               the catalog can't answer yet, and its refusal of a
+               scoring.sql that doesn't load
   Ties         apart from the fixture catalog, an in-memory run's rows
                that tie on what the macros order them by (subscriptions'
                ends at one ms, a node's rows at one ms, written pushes at
@@ -1236,6 +1237,25 @@ class Cli(Fixture):
         got = json.loads(self.cli(*args, "--json"))
         want = coverage.report(LOG_SEL, ["invariants", "attribution"], warn=[].append)
         self.assertEqual(got, {**{s: r.records() for s, r in want.items()}, "warnings": []})
+
+    def test_a_scoring_sql_that_doesnt_load_is_refused(self):
+        # The report reads this checkout's scoring macros: where they don't
+        # load, it ends saying so (DuckError's message), not in a
+        # traceback.
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("simdb_cli", golden_cli.SIMDB)
+        simdb = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(simdb)
+        broken = self.root / "scoring.sql"
+        broken.write_text(catalog.SCORING.read_text() + "\nCREATE OR REPLACE MACRO broken_one(x) AS (x +;\n")
+        with (mock.patch.object(catalog, "SCORING", broken), mock.patch.object(sys, "argv", [
+                "simdb.py", "coverage-report", "--exp", SRC, "--section", "latency"]),
+              self.assertRaises(SystemExit) as cm):
+            simdb.main()
+        self.assertIsInstance(cm.exception.code, str)
+        self.assertTrue(cm.exception.code.startswith(f"coverage-report: this checkout's scoring macros ({broken}) "
+                                                     "don't load: Parser Error: "), cm.exception.code)
 
 
 # The ties' run: two streams, chunk q of stream q mod 2, one every 250 ms

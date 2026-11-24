@@ -79,7 +79,7 @@ A fold only reads a run dir: the dir is its maker's (a run.sh caller's,
 another session's, a farm run's local copy under target/sim-farm/*/runs),
 and a tables/ in it its maker's too. The fold writes each run's tables in
 a dir of its own under the cache's tmp/ (work_dir), folds them from
-there and removes it, so a run dir comes out of a fold as it went in.
+there and removes them, so a run dir comes out of a fold as it went in.
 
 hack/sim-db/simdb.py testbed, twin, testbed-tier and criterion are its
 command line; `simdb.py index` then takes a source in. A testbed source
@@ -96,6 +96,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -157,6 +158,9 @@ MEASURED = ("STRIMS_SIM_CAL_COMPETE_MS", EPOCH, COST, CPU, STEPS, STAMP, *OFFER)
 # tier's runs spread wider (r6's halve-7-10 34-43 ms past their schedule,
 # halve-7-20 34-39), and pair, each twin seed stepping where its run did.
 STEPS_AGREE_MS = 2
+# How far past its schedule an exec stamp may lie unwarned (exec_steps):
+# past the most an applied stamp or an exec stamp of the tiers' lay (118 ms).
+EXEC_LATE_MS = 200
 
 
 def fresh_out(run_dir, out):
@@ -290,26 +294,57 @@ def cell_of(env):
 
 def ingest(run_dirs, name, binary=None, arm="testbed", knobs=None, replace=False):
     """The runs folded into the cache as source testbed/<name> (see the
-    module docs), each a job of its knobs' cell (cells_of, as the index
-    names it), its tables written in the fold's work_dir; returns the
-    source and the jobs, each with `run`, its run dir. An existing source
-    is refused unless `replace` (its runs and seeds would go)."""
+    module docs), each a job of its knobs' cell (cell_of, as the index
+    names it), numbered in its cell in run order; returns the source and
+    the jobs, each with `run`, its run dir. Each run's tables are written
+    in the fold's work_dir, folded into its store there and removed before
+    the next run's are written, so a fold holds one run's tables at a time
+    however many runs it takes. A run whose steps are late exec stamps
+    is warned of (exec_steps). An existing source is refused unless
+    `replace` (its runs and seeds would go)."""
     src = f"testbed/{name}"
     refuse_existing(src, replace)
     jobs, seeds = [], {}
     with work_dir() as work:
+        db = work / "store.duckdb"
         for i, d in enumerate(run_dirs):
             out = tables(d, work / str(i), binary, knobs)
             job = json.loads((out / "job.json").read_text())
-            jobs.append({**job, "dir": str(out), "run": str(d), "arm": arm, "at": None, "wall_s": None,
-                         "rss_mb": None})
-        for j, c in zip(jobs, cells_of(j["env"] for j in jobs)):
-            seeds[c] = seeds.get(c, 0) + 1
-            j.update(cell=c, seed=seeds[c])
-        export(src, jobs)
-    for j in jobs:
-        del j["dir"]
+            cell = cell_of(job["env"])
+            seeds[cell] = seeds.get(cell, 0) + 1
+            job = {**job, "run": str(d), "arm": arm, "at": None, "wall_s": None, "rss_mb": None, "cell": cell,
+                   "seed": seeds[cell]}
+            if why := exec_steps(job["env"]):
+                print(f"{d}: {why}", file=sys.stderr)
+            store_host.fold(db, [{**job, "dir": str(out)}], src)
+            shutil.rmtree(out)
+            jobs.append(job)
+        store_host.export(db, store_host.cache_root() / "cache" / src)
     return src, jobs
+
+
+def exec_steps(env):
+    """What a run's `env` says of its steps where they're late exec stamps,
+    else None. An exec stamp (STAMP `exec`: steps.log's two columns, each
+    step's docker exec's return here) trails its tc, and a twin seed paired
+    with the run steps at the stamp. A step's tc applies some way past its
+    schedule (STRIMS_SIM_CAL_SEED_UP_SCALE's `<s>:` times): the step loop's
+    wake and docker exec's start, an applied stamp 51-118 ms past over tier
+    r6b's 192 steps, an exec stamp 34-114 ms over the 208 farm runs of
+    them that run.sh stamped by its clock (STAMPS=clock). A stamp more
+    than EXEC_LATE_MS past carries docker exec's own return (run.sh: up
+    to 0.7 s; 0.6-0.9 s in three of the tier's halve runs, strims-sim's
+    testbed::STEPS_STAMP), so the text names the latest step's. A fold
+    records STEPS only where they're as many as the schedule's steps."""
+    if env.get(STAMP) != "exec" or not env.get(STEPS):
+        return None
+    at = [float(s.split(":")[0]) * 1000 for s in env.get("STRIMS_SIM_CAL_SEED_UP_SCALE", "").split()]
+    ms = [float(t) for t in env[STEPS].split()]
+    late = max((t - a for t, a in zip(ms, at)), default=0) if len(at) == len(ms) else 0
+    if late <= EXEC_LATE_MS:
+        return None
+    return (f"its steps are exec stamps ({STAMP}=exec: docker exec's returns, which trail each tc), the latest "
+            f"{late:.0f} ms past its schedule: a twin seed paired with it steps there")
 
 
 def refuse_existing(src, replace):
@@ -337,11 +372,14 @@ def twin_cells(rows):
     but EPOCH, the runs' one where every run holds the same, else left
     out, COST (twin_cost, by the runs' CPU), each of OFFER (twin_offer,
     likewise), STEPS (twin_steps) and CPU (twin_cpu), where every run
-    holds one, and STAMP, which only says which time STEPS are.
-    `rows` come in each cell's run order (1, 2, ...)."""
+    holds one, and STAMP, which only says which time STEPS are, a run of
+    late exec stamps warned of on stderr (exec_steps), as its twin seed
+    steps at them. `rows` come in each cell's run order (1, 2, ...)."""
     out, measured, runs = {}, {}, {}
     for cell, env in rows:
         runs[cell] = runs.get(cell, 0) + 1
+        if why := exec_steps(env):
+            print(f"cell {cell} run {runs[cell]}: {why}", file=sys.stderr)
         odd = sorted(k for k in env if k.startswith("TESTBED_") and k != "TESTBED_QDISC")
         if odd:
             raise ValueError(f"cell {cell}: {', '.join(odd)}, which no twin knob takes: no twin")

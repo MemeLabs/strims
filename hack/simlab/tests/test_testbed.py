@@ -16,10 +16,11 @@ their shaper replays.
   Tier     the tier's cells are hostable, honest, of the robust and
            browsers tiers; hack/sim-farm/matrices/testbed-tier is what
            tier_matrices writes
-  Folds    an ingest folds a run's tables from a dir of its own and leaves
-           the run dirs as they were (a tables/ their maker wrote, a
-           read-only dir); tables() writes inside no run dir and into no
-           dir that is there already
+  Folds    an ingest folds a run's tables from a dir of its own, removed
+           before the next run's are written, warns of a run of late
+           exec stamps, and leaves the run dirs as they were (a tables/ their
+           maker wrote, a read-only dir); tables() writes inside no run
+           dir and into no dir that is there already
   Replays  a run's two shaper replays (simlab.bench), of its every offer
            and of what its link carried, are jobs of its source's cell,
            numbered as an ingest numbers its runs, keyed by their code,
@@ -56,6 +57,8 @@ their shaper replays.
   python3 hack/simlab/tests/test_testbed.py
 """
 
+import contextlib
+import io
 import json
 import math
 import os
@@ -344,6 +347,26 @@ class Measured(unittest.TestCase):
         self.assertEqual(twin("30034 60031", None), base)
         self.assertEqual(testbed.seed_knobs(base, 1), base)
 
+    def test_a_run_of_late_exec_stamps_is_warned_of(self):
+        # An exec stamp more than EXEC_LATE_MS past its schedule carries
+        # docker exec's return: the fold and the twin each say so of a run
+        # of one, with the latest step's; applied stamps, exec stamps
+        # within it, or no steps, pass.
+        base = {"STRIMS_SIM_CAL_SEED_UP_SCALE": "30:0.5 60:1"}
+        steps, stamp = testbed.STEPS, testbed.STAMP
+        late = {**base, steps: "30034 60712.6", stamp: "exec"}
+        why = testbed.exec_steps(late)
+        self.assertIn(f"{stamp}=exec", why)
+        self.assertIn("the latest 713 ms past its schedule", why)
+        self.assertIsNone(testbed.exec_steps({**late, stamp: "applied"}))
+        self.assertIsNone(testbed.exec_steps({**base, stamp: "exec"}))
+        self.assertIsNone(testbed.exec_steps({**late, steps: f"30034 {60000 + testbed.EXEC_LATE_MS}"}))
+        self.assertIsNotNone(testbed.exec_steps({**late, steps: f"30034 {60001 + testbed.EXEC_LATE_MS}"}))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            testbed.twin_cells([("c", {**late, stamp: "applied"}), ("c", late)])
+        self.assertEqual(err.getvalue(), f"cell c run 2: {why}\n")
+
 
 # A stand-in for strims-sim's scenarios binary: its one row names the
 # packet log it ran with, and it writes a packet a host of the log's
@@ -591,11 +614,15 @@ def read_only(root):
 # A stand-in for strims-sim's testbed_tables: writes into its tables dir
 # (made where it isn't there, as the binary's create_dir_all does) a
 # `job.json`, its key `tb-` and the run dir's name, its env the knobs of
-# the run dir's `knobs.json` and its `--knob`s, and one packet.
+# the run dir's `knobs.json` and its `--knob`s, and one packet; with
+# FAKE_SEEN, it first appends there the dirs beside its tables dir.
 FAKE_TABLES = """\
-import json, sys
+import json, os, sys
 from pathlib import Path
 run, out = Path(sys.argv[1]), Path(sys.argv[2])
+if os.environ.get("FAKE_SEEN"):
+    with open(os.environ["FAKE_SEEN"], "a") as f:
+        f.write(json.dumps(sorted(p.name for p in out.parent.iterdir() if p.is_dir())) + "\\n")
 out.mkdir(parents=True, exist_ok=True)
 env = {**json.loads((run / "knobs.json").read_text()), **dict(a.split("=", 1) for a in sys.argv[4::2])}
 (out / "job.json").write_text(json.dumps({"k": "tb-" + run.name, "sim": "testbed", "test": "calibration_star",
@@ -650,6 +677,24 @@ class Folds(unittest.TestCase):
         self.assertEqual((manifest["keys"], manifest["tables"]["packets"]["rows"]), (["tb-a", "tb-b"], 2))
         # The fold's own dirs went with it.
         self.assertEqual(list((self.d / "lake" / "tmp").iterdir()), [])
+
+    def test_a_fold_holds_one_runs_tables_at_a_time(self):
+        # Each run's tables are folded and removed before the next run's
+        # are written: the binary finds no earlier run's dir beside its own.
+        seen = self.d / "seen.jsonl"
+        with mock.patch.dict(os.environ, {"FAKE_SEEN": str(seen)}):
+            _, jobs = testbed.ingest(self.runs, "t", binary=self.fake)
+        self.assertEqual([json.loads(line) for line in seen.read_text().splitlines()], [[], []])
+        manifest = json.loads((self.d / "lake" / "cache" / "testbed" / "t" / "manifest.json").read_text())
+        self.assertEqual((manifest["keys"], manifest["tables"]["packets"]["rows"]), (["tb-a", "tb-b"], 2))
+        self.assertEqual([j["seed"] for j in jobs], [1, 2])
+
+    def test_a_fold_warns_of_a_run_of_late_exec_stamps(self):
+        knobs = {testbed.STEPS: "30712.6", testbed.STAMP: "exec", "STRIMS_SIM_CAL_SEED_UP_SCALE": "30:0.5"}
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            testbed.ingest(self.runs[1:], "t", binary=self.fake, knobs=knobs)
+        self.assertEqual(err.getvalue(), f"{self.runs[1]}: {testbed.exec_steps(knobs)}\n")
 
     def test_a_fold_reads_a_read_only_run_dir(self):
         self.addCleanup(read_only(self.d / "runs"))
