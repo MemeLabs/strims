@@ -5042,10 +5042,13 @@ class Run:
         the first job's end (no fetch starts sooner) and their bytes over
         that rate, and two syncs (`downlink_wall_s`). Past the hosts' last
         job ends (the longest host's), that leaves a tail in which the hosts
-        wait, each holding its last run until its fetch is done: the last
-        wave's fetches end in turn across the tail, so the hosts, in the
-        order their last jobs end, each wait an equal step more of it than
-        the one before, the last all of it, and are billed for the wait. The model's wall and cost are
+        wait, each holding its last run until its fetch is done, and are
+        billed for the wait: the j-th of n hosts in the order their last
+        jobs end waits j/n of the tail (a last wave queued at once is
+        fetched in turn), or, if less, the share of the span its last job
+        ends at, as the fetches queued behind its last run grow across the
+        span (a host done early waits little: an uneven fleet's short hosts
+        are not billed by rank). The model's wall and cost are
         the larger of the hosts' and the downlink's; the quote's are the
         larger of the hosts' scaled and the downlink's, which the ratios
         don't scale (`downlink_set` names the walls the bound set). The
@@ -5088,7 +5091,7 @@ class Run:
             working = sorted((k for k in range(len(fleet)) if busy[k]), key=lambda k: busy[k])
             held = list(busy)
             for j, k in enumerate(working, 1):
-                held[k] = busy[k] + tail * j / len(working)
+                held[k] = busy[k] + tail * min(j / len(working), busy[k] / span)
             host_wall, down_wall = b + span + 2 * TICK, b + max(span, fetch_s) + 2 * TICK
             host_cost = sum(c * max(60.0, b + n + TICK) / 3600 for c, n in zip(hourly, busy))
             held_cost = sum(c * max(60.0, b + n + TICK) / 3600 for c, n in zip(hourly, held))
@@ -6417,7 +6420,9 @@ def spend(farm: Path, csv_dir: Path | None) -> int:
     day = min([*days, *s3_days])
     while day <= max([*days, *s3_days]):
         by = days.get(day, {})
-        out = f"${out_days.get(day, 0.0):.2f}" + ("?" if day in unknown_days else "")
+        # A day of testbed runs of unknown egress alone: "?", not $0.00.
+        out = ("?" if day not in out_days else f"${out_days[day]:.2f}?") if day in unknown_days \
+            else f"${out_days.get(day, 0.0):.2f}"
         line = (f"{day}  {f'${sum(by.values()):.2f}':>8}  {f'${s3_days.get(day, 0.0):.2f}':>8}  {out:>8}"
                 f"  {len(by):4}")
         if by:

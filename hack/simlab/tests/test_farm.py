@@ -1277,6 +1277,8 @@ class S3Ledger(unittest.TestCase):
         day = start.date()
         self.assertEqual(lines[0].split()[:5], ["day", "spend", "S3", "egress", "runs"])
         self.assertEqual(next(x for x in lines if x.startswith(str(day))).split()[3], "$0.18?")
+        # A day of testbed runs whose bytes are all unknown: "?" alone.
+        self.assertEqual(next(x for x in lines if x.startswith("2026-11-18")).split()[3], "?")
         self.assertIn("$0.18 of testbed egress (2.0 GB fetched by 1 runs; 2 testbed runs' bytes unknown, "
                       "uncounted (?); no free tier deducted)", out.getvalue())
         with (farm / "csv" / "runs.csv").open() as f:
@@ -1558,6 +1560,11 @@ class TestbedTables(unittest.TestCase):
                     later = []
                 real_sleep(0.05)
             store.close(0.1)
+            # The folder writes a failed job's done result before it breaks
+            # the store (break_down): it has ended before the test looks.
+            for t in store.workers:
+                t.join(10)
+            self.assertFalse(any(t.is_alive() for t in store.workers))
         done = {j: json.loads(f.read_text()) if (f := root / "done" / f"{j}.json").exists() else None for j in jobs}
         return root, store, done
 
@@ -1632,17 +1639,18 @@ class TestbedTables(unittest.TestCase):
     def test_serve_gives_back_what_waits_once_it_sees_its_store_broken(self):
         root, store, d = self.broken_waiting()
         real_sleep = time.sleep
-        got, stop = collections.Counter(), threading.Event()
+        got, said, stop = collections.Counter(), [], threading.Event()
 
         def take():
-            """The controller: each result counted and acked."""
+            """The controller: each result counted and acked, what it says
+            kept for the test's thread to check."""
             for f in d["done"].glob("*.json"):
                 try:
                     res = json.loads(f.read_text())
                 except (OSError, ValueError):
                     continue
                 f.unlink(missing_ok=True)
-                self.assertEqual((res["requeue"], res["error"]), (True, "its store is broken: fold: disk full"))
+                said.append((res["requeue"], res["error"]))
                 got[res["id"]] += 1
 
         def controller():
@@ -1670,6 +1678,7 @@ class TestbedTables(unittest.TestCase):
         take()
         # Both back once, and serve ends once they're taken, not at its grace.
         self.assertEqual(got, {"j5": 1, "j6": 1})
+        self.assertEqual(said, [(True, "its store is broken: fold: disk full")] * 2)
         self.assertEqual((store.folds(), list(d["queue"].iterdir())), ([], []))
         self.assertLess(took, 5.0)
         self.assertEqual((root / "note").read_text(), "its store is broken: fold: disk full")
