@@ -199,7 +199,10 @@ struct Sched {
     /// what may yet be asked at `t` is assumed. A thread whose host has yet
     /// to run at `t` may ask on as its work ends, so it keeps its vCPU; one
     /// whose slice ends with none waiting may be put behind one that
-    /// becomes runnable at `t`, so it stops. Either vCPU stays unused.
+    /// becomes runnable at `t`, so it stops. Either vCPU stays unused. One
+    /// whose slice ends with others waiting goes behind them and every
+    /// thread that may yet become runnable at `t`, which join the queue
+    /// ahead of it, so it runs no more.
     ahead_of: Option<Duration>,
     /// When each (host, ticket) was done.
     #[cfg(test)]
@@ -274,12 +277,13 @@ impl HostCpus {
     /// is done by the tick's end, as the vCPUs would run it with no more
     /// work asked, else how long to sleep: the least it has left less a
     /// tick, and at least a tick. So the work goes on at the tick it ends
-    /// in, and a thread that runs on does a tick's worth of its work at
-    /// once.
+    /// in or a tick after, never before, and a thread that runs on does a
+    /// tick's worth of its work at once.
     ///
     /// The hosts run one after another at each instant, so more work may
     /// be asked at `now` after this, and the judgement holds whatever is:
-    /// it assumes what may be ([`Sched::ahead_of`]). A thread that became
+    /// it assumes the worst of what may be ([`Sched::ahead_of`]), so work
+    /// that a later ask would put off isn't judged done. A thread that became
     /// runnable at `now` has no place yet: those that become runnable at
     /// one instant join the queue in a turn that rotates
     /// ([`Sched::advance`]). It is judged in the first place among them,
@@ -433,7 +437,9 @@ impl Sched {
                         };
                         *v = Some((h, slice));
                     } else {
-                        self.queue.push_back(h);
+                        if self.ahead_of.is_none() {
+                            self.queue.push_back(h);
+                        }
                         *v = None;
                     }
                 }
@@ -652,6 +658,36 @@ mod tests {
         assert_eq!(t, US(8_000));
         cpus.left(0, k, US(10_000));
         assert_eq!(ends(&cpus)[&(0, k)], US(8_750));
+    }
+
+    /// A thread whose slice ends within the tick, with another waiting,
+    /// doesn't go on at once: a host that asks later in the instant joins
+    /// the queue ahead of it, and its work ends a slice later.
+    #[test]
+    fn a_thread_whose_slice_ends_with_others_waiting_waits_for_later_asks() {
+        // Four vCPUs of 2.25 ms slices; hosts 2 and 3 hog two, D (host 1)
+        // runs from 1 ms, E (host 0) from 2 ms and H (host 4) waits.
+        let cpus = HostCpus::new("AMD EPYC 9R14", 6, 6, US(1_000)).unwrap();
+        // The instants' turn puts E ahead of H at 2 ms.
+        cpus.sched.lock().unwrap().instants = 4;
+        cpus.ask(2, US(0), US(20_000));
+        cpus.ask(3, US(0), US(20_000));
+        let d = cpus.ask(1, US(1_000), US(2_500));
+        let e = cpus.ask(0, US(2_000), US(1_400));
+        cpus.ask(4, US(2_000), US(5_000));
+        let t = US(3_000);
+        // At 3 ms E ends at 3.4 ms, and D's slice at 3.25 ms with hog 3
+        // waiting; C (host 5) then asks in the instant, ahead of D.
+        assert_eq!(cpus.wait(0, e, t), None);
+        let d_went_on = cpus.wait(1, d, t).is_none();
+        let c = cpus.ask(5, t, US(2_000));
+        assert!(cpus.wait(5, c, t).is_some());
+        cpus.left(0, 1, US(50_000));
+        let ends = ends(&cpus);
+        assert_eq!(ends[&(0, e)], US(3_400));
+        // D runs again once H's and hog 2's slices end, at 4.5 ms.
+        assert_eq!(ends[&(1, d)], US(4_750));
+        assert!(!d_went_on, "D went on at 3 ms and ends at 4.75 ms");
     }
 
     /// A start burst, 32 hosts' 31 dials of 60 µs each asked at once on 8
