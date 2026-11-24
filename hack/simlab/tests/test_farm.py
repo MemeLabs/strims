@@ -1567,6 +1567,100 @@ class TestbedTables(unittest.TestCase):
         self.assertFalse((d["done"] / "j6.json").exists())
         self.assertTrue(self.worker.broken_done(d, store, now, now))
 
+    def broken_waiting(self):
+        """A broken store whose results the controller has taken, with j6
+        ended into it since (waiting in fold/) and j5 queued."""
+        def fold(store, wids):
+            raise RuntimeError("disk full")
+
+        root, store, _ = self.broken_store(fold, ["j8", "j7"], batch=1)
+        self.assertIn("disk full", store.broken)
+        d = self.worker.dirs(root)
+        for f in d["done"].glob("*.json"):
+            f.unlink()
+        out = root / "work" / "j6" / "out"
+        out.mkdir(parents=True)
+        store.add("j6", {"id": "j6"}, {"id": "j6", "row": {}}, {}, out)
+        (d["queue"] / "j5.json").write_text(json.dumps({"id": "j5"}))
+        return root, store, d
+
+    def test_serve_gives_back_what_waits_once_it_sees_its_store_broken(self):
+        root, store, d = self.broken_waiting()
+        real_sleep = time.sleep
+        got, stop = collections.Counter(), threading.Event()
+
+        def take():
+            """The controller: each result counted and acked."""
+            for f in d["done"].glob("*.json"):
+                try:
+                    res = json.loads(f.read_text())
+                except (OSError, ValueError):
+                    continue
+                f.unlink(missing_ok=True)
+                self.assertEqual((res["requeue"], res["error"]), (True, "its store is broken: fold: disk full"))
+                got[res["id"]] += 1
+
+        def controller():
+            while not stop.is_set():
+                take()
+                real_sleep(0.02)
+
+        for s in (signal.SIGTERM, signal.SIGINT):
+            self.addCleanup(signal.signal, s, signal.getsignal(s))
+        args = argparse.Namespace(dir=root, slots=1, job_timeout=60, idle_minutes=60, imds=False, imds_url=None,
+                                  poweroff=False, run="r1", end_at=None, min_free_mb=0)
+        t = threading.Thread(target=controller)
+        t.start()
+        try:
+            with mock.patch.object(self.worker, "Store", return_value=store), \
+                    mock.patch.object(self.worker, "BROKEN_GRACE_S", 5.0), \
+                    mock.patch.object(self.worker.time, "sleep", lambda s: real_sleep(0.01)), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                began = time.monotonic()
+                self.worker.serve(args)
+                took = time.monotonic() - began
+        finally:
+            stop.set()
+            t.join()
+        take()
+        # Both back once, and serve ends once they're taken, not at its grace.
+        self.assertEqual(got, {"j5": 1, "j6": 1})
+        self.assertEqual((store.folds(), list(d["queue"].iterdir())), ([], []))
+        self.assertLess(took, 5.0)
+        self.assertEqual((root / "note").read_text(), "its store is broken: fold: disk full")
+        self.assertTrue((root / "ending").exists())
+
+    def test_two_give_backs_of_a_waiting_job_write_one_result(self):
+        # break_down's on the folder's thread and serve's give_back_waiting
+        # can give back one job at once: the second waits for the first
+        # (Store.giving) and finds it taken.
+        root, store, d = self.broken_waiting()
+        real = self.worker.write_atomic
+        entered, release, writes = threading.Event(), threading.Event(), []
+
+        def write(path, text):
+            if path.parent == d["done"]:
+                writes.append(json.loads(text)["error"])
+                if len(writes) == 1:
+                    entered.set()
+                    release.wait(10)
+            real(path, text)
+
+        with mock.patch.object(self.worker, "write_atomic", write):
+            first = threading.Thread(target=store.give_back, args=(["j6"], "first", True))
+            first.start()
+            self.assertTrue(entered.wait(10))
+            second = threading.Thread(target=store.give_back, args=(["j6"], "second", True))
+            second.start()
+            second.join(0.5)
+            self.assertTrue(second.is_alive())
+            release.set()
+            first.join(10)
+            second.join(10)
+        self.assertEqual(writes, ["first"])
+        self.assertEqual(json.loads((d["done"] / "j6.json").read_text())["error"], "first")
+        self.assertEqual(store.folds(), [])
+
     def broken_host(self, fp, hid, **kw):
         return fp.Host(hid, "local", "-", fp.Spec(1, 1, 0, 1), 0.0, time.time(), state="ready", **kw)
 
@@ -2066,6 +2160,56 @@ class TestbedTables(unittest.TestCase):
         run.lose.assert_not_called()
         run.give_back.assert_not_called()
         self.assertEqual((a.broken, a.deadline, a.ends_itself()), (None, None, False))
+
+    def test_a_job_given_back_that_its_worker_still_lists_stays_given(self):
+        fp = load_farm_py()
+        broken = {"broken": "fold: disk full", "error": None}
+        q1, y = fp.Item(mock.Mock(id="q1")), fp.Item(mock.Mock(id="y"))
+        a, b = self.broken_host(fp, "i-a"), self.broken_host(fp, "i-b")
+        run = self.broken_run(fp, [a, b], [q1, y])
+        a.assigned.update(q1=q1, y=y)
+        ending = time.time() + 300
+        self.absorb(fp, run, a, queued=["q1"], folding=["y"], store=broken, ending=ending)
+        self.assertEqual((list(run.queue), a.drop), ([q1, y], ["q1", "y"]))
+        # B takes both before A's drop lands and its worker gives y back: A's
+        # next sync still lists q1 queued and y folding, which the
+        # reconciling leaves A's given (Host.given), not its own again for
+        # the drain to give back a second time, B's runs beside.
+        run.queue.clear()
+        b.assigned.update(q1=q1, y=y)
+        self.absorb(fp, run, a, queued=["q1"], folding=["y"], store=broken, ending=ending)
+        self.assertEqual((a.assigned, list(run.queue), a.given, a.drop), ({}, [], {"q1", "y"}, ["q1", "y"]))
+        self.assertNotIn("i-a", run.took["q1"] | run.took["y"])
+
+    def test_a_host_whose_syncs_fail_past_ssh_grace_is_terminated_unless_it_ends_itself(self):
+        fp = load_farm_py()
+        now = time.time()
+        hosts = [self.broken_host(fp, "i-ok"),
+                 self.broken_host(fp, "i-broken", broken="fold: disk full", deadline=now + 300),
+                 self.broken_host(fp, "i-noticed", broken="fold: disk full", deadline=now + 100, interrupted=now),
+                 self.broken_host(fp, "i-hours", deadline=now + 300)]
+
+        def failed(*_):
+            f = cf.Future()
+            f.set_exception(RuntimeError("ssh: connect timed out"))
+            return f
+
+        run = mock.Mock(hosts=hosts, local=False, priced=now, testbed=None, queue=collections.deque(), peak_slots=0)
+        run.take.return_value = []
+        run.pool.submit.side_effect = failed
+        run.lose.side_effect = lambda *a, **kw: fp.Run.lose(run, *a, **kw)
+        with mock.patch.object(fp, "terminate") as terminate, \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            fp.Run.tick(run, now)
+            fp.Run.tick(run, now + fp.SSH_GRACE)
+            run.lose.assert_not_called()
+            fp.Run.tick(run, now + fp.SSH_GRACE + 1)
+        # Each is lost; AWS ends one with a notice, the instance one at its
+        # --hours end, and the rest, a broken store's without a notice among
+        # them, are terminated.
+        self.assertEqual([c.args[0] for c in run.lose.call_args_list], hosts)
+        self.assertEqual([c.kwargs["terminate_it"] for c in run.lose.call_args_list], [True, True, False, False])
+        self.assertEqual(terminate.call_args_list, [mock.call("", ["i-ok"]), mock.call("", ["i-broken"])])
 
     def poison(self, batch):
         def fold(store, wids):

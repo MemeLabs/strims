@@ -76,6 +76,12 @@ bills by UTC day.
   estimated wall is about 15 minutes.
 - One `farm.py run` of several matrices shares one queue, boot and
   canary: run a tier, or several, as one run.
+- Testbed matrices of different `host_cores` can't share a run (farm.py
+  refuses them together). Launch their runs one after another, never
+  concurrently: each one's estimate prices it on the cheapest pools with
+  the room the budgets have now, as if it ran alone, and concurrent runs
+  take that room from each other, so they spill to dearer pools and
+  regions and cost more than their quotes.
 
 ## Running and watching
 

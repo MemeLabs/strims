@@ -4,7 +4,7 @@
 """The sim farm's worker: runs farm.py's jobs on one host.
 
   worker.py serve [--dir D] --slots N [--job-timeout MIN] [--idle-minutes MIN]
-                  [--imds [--imds-url URL]] [--poweroff]
+                  [--imds [--imds-url URL]] [--poweroff] [--min-free-mb MB]
                   [--run RUN --instance ID --policy FILE [--rotate-mb N]
                    [--end-at T] [--duckdb PATH]]
   worker.py sync [--dir D]
@@ -16,7 +16,10 @@ test (TEST_ARGS: `--exact <test> --include-ignored --nocapture
 D/work/<id>/, its output in out.log there. A finished job
 leaves D/done/<id>.json: its exit, the single `ROW {json}` it printed,
 its wall and CPU time, its peak RSS, and the tail of its log if it
-failed. A job past --job-timeout minutes is killed.
+failed. A job past --job-timeout minutes is killed. With --min-free-mb
+it starts no test job beside running ones while the host's available
+memory (MemAvailable) is under MB, a slot's: the jobs running took more
+than theirs, and another could run the host out.
 
 A test job also writes its tables (hack/sim-db) into an out dir, its
 sim's knob (the job's `out`) naming D/work/<id>/out, and the worker keeps
@@ -27,7 +30,9 @@ done/, its `row` thinned to what the controller reads (trace, frames,
 bytes, and the job's `fields`) and `flush` naming the generation. A
 generation is closed when it reaches --rotate-mb, when the controller
 asks for a flush with nothing left here to run (its sync's `flush`), at
---end-at, and on an interruption notice; another thread then exports
+--end-at, on an interruption notice or a wind-down, when the store
+breaks, before an idle exit, and as serve stops (which uploads for a
+minute, an interruption's until its cut-off); another thread then exports
 each closed one, one at a time, to zstd Parquet with a manifest
 (the store's export) and uploads its files by the --policy file's
 presigned POST policies (s3sign.py) while jobs run on: the tables to
@@ -49,7 +54,10 @@ once, and a fold whose jobs all fail on their own data is none), or a
 thread of the store dies, the store is broken (status.json's `broken`).
 Its jobs waiting to fold go back (a `requeue` result: no attempt spent),
 as do the running ones (killed), the queued ones and any that ended into
-it before serve saw it broken (give_back_waiting); it tells the
+it before serve saw it broken (give_back_waiting), each a requeue result
+once: a give-back of jobs waiting to fold holds the store's lock
+(Store.giving) and skips one whose fold file is gone, so break_down's, on
+the folder's thread, and serve's never both send one; it tells the
 controller (sync's `ending`) and its note says why; and once the
 controller has taken its results and its flushes are up, or
 BROKEN_GRACE_S on, it exits (powering the host off with --poweroff),
@@ -106,25 +114,29 @@ an upload still going NOTICE_ABORT_S before the notice's time is cut off.
 A killed job's result says `requeue`. The controller winding down (an
 exception, a signal: its sync's `wind_down`, a time) takes the same path
 to that time, but as no interruption, so it's not told back as one. With
-nothing running, queued or
-left to fold or upload and no sync for --idle-minutes it exits, and with
---poweroff it powers the host off first; farm.py launches instances that
-terminate on shutdown, so a host whose controller went away stops costing
-money.
+nothing running or queued and no sync for --idle-minutes it closes its
+store's open generation and exits once nothing is left to fold or upload,
+with --poweroff powering the host off first; farm.py launches instances
+that terminate on shutdown, so a host whose controller went away stops
+costing money.
 
 `sync` is the controller's one round trip per tick. It reads one JSON
 object from stdin, {"ack": [ids], "jobs": [jobs], "drop": [ids],
 "ack_flushes": [seqs], "flush": bool, "wind_down": time or null}: it
 deletes the acked results and flush records (the controller has stored
-them), queues the jobs, deletes the dropped ones from the queue if serve
-hasn't started them, with `flush` asks serve to close the open generation
+them; a testbed run's tarball goes with its result), queues the jobs it
+doesn't hold already (queued, running, folding or with a result not
+acked: one sent again runs once), deletes the dropped ones from the
+queue if serve hasn't started them, with `flush` asks serve to close the open generation
 once nothing is left to run, and with `wind_down` to stop and flush by
 then. It prints one JSON object: the results not yet acked, the queued,
 running and folding ids, when each running job started, the flushes that
 landed and the store's state, the store's S3 POSTs by flush (each attempt,
 the bytes it sent, and those that landed: `s3`, which farm.py prices),
 whether serve is up, when the host will be
-interrupted (the notice's time, or null), and why serve waits, if it
+interrupted (the notice's time, or null), when serve ends itself
+(`ending`: --end-at's shutdown, a broken store's grace, or null), the load
+average and the available memory in MiB, and why serve waits, if it
 does. A result stays until it is acked, which the controller does for a
 stored job once its flush has landed, so a sync whose reply is lost, or a
 controller that restarts, loses nothing.

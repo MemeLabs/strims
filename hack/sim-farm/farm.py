@@ -6232,8 +6232,11 @@ def hold_run(name: str, matrices: list[str]) -> int:
     time, command line and checkout, and when. Children don't inherit the fd
     (os.open's aren't inheritable), so a worker or an SSH master left behind
     doesn't keep a run live. The file is written in place, never replaced: a
-    lock is an inode's. Exits naming the holder when another process holds
-    the lock."""
+    lock is an inode's. It stays once the process exits, a run that ended
+    (held: no process holds it): unlinked, a run that opened it just before
+    would lock the old inode while the next to open the path locked a new
+    one, both live. Exits naming the holder when another process holds the
+    lock."""
     path = lock_path(name)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
