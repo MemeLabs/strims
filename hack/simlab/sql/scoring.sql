@@ -833,7 +833,13 @@ CREATE OR REPLACE MACRO coverage_seed_logs_of(jobs) AS TABLE
 -- node's rows of a stream at one ms are ordered as they can have
 -- happened: a @{reason_switch} first, an @{reason_open} after the ends if
 -- the node had a parent before that ms (an open needs none) and before
--- them if not. A subscription of no length is none.
+-- them if not; parents keeps whole ms of the sim's 250 µs step, so a ms
+-- can hold several passes' rows, which the rule orders alike. parents.n,
+-- the node's own count of its changes, gives a pass's exact order on
+-- both sides (the sim's and a testbed node's); the rule stands until a
+-- correctness fix orders a node's rows by (t_ms, n), which changes the
+-- coverage measure (test_coverage's Ties: host 3's subscription at
+-- 20 s). A subscription of no length is none.
 -- needs: parents
 CREATE OR REPLACE MACRO seed_subscriptions_in(runs) AS TABLE
     WITH cv_r AS (SELECT unnest(runs, recursive := true)),
@@ -901,7 +907,10 @@ CREATE OR REPLACE MACRO seed_children_of(jobs) AS TABLE
 -- and, for a judged late chunk of a run with parents rows (NULL for the
 -- others, every chunk of a run of no interval among them), the seed's
 -- children of its stream at its publication
--- (seed_children_in's, no dishonest viewer): children (how many),
+-- (seed_children_in's, no dishonest viewer; a subscription from its
+-- open_ms to before its close_ms, whole ms of the sim's 250 µs step as
+-- pub_ms is, so one opened in the publication's ms counts, as one opened
+-- in its step did at a 1 ms step): children (how many),
 -- dishonest_children (how many dishonest viewers were subscribed to the
 -- seed on its stream then, seed_subscriptions_in's),
 -- class (the first that holds: no_seed_child; released, a child's hold
@@ -1458,8 +1467,11 @@ CREATE OR REPLACE MACRO side_window_of(side, who, lo_s := 10, hi_s := -1) AS TAB
 --   viewer_rtt_p50_ms, viewer_cto_p50_ms
 --                       the request windows' round trips and timeouts: the
 --                       seed's channels', the viewers' to the seed, and the
---                       viewers' among themselves (samples with a round
---                       trip)
+--                       viewers' among themselves, over the samples with a
+--                       round trip (rtt_ms above 0, which also drops a mean
+--                       round trip under a ms, as_millis() truncating it to
+--                       0; no testbed cell has one, and peer_samples keeps
+--                       no µs round trip)
 --   viewer_requests_s   the viewers' REQUESTs out a second (summed)
 --   seed_requests_in_s  the REQUESTs the seed's peers sent it a second
 --                       (summed over its channels' requests_in)
@@ -2280,19 +2292,26 @@ CREATE OR REPLACE MACRO link_opens_of(jobs) AS TABLE
 -- links); diff (b less a); spread, the testbed's repeat spread (its runs'
 -- own medians, the largest less the smallest; 0 for one run); bound,
 -- spread plus floor_ms; and pass, |diff| within the bound. A cell, class
--- or measure one side lacks fails. floor_ms, by default 10 ms, is the
--- ms the opens are stamped in and the sim's whole-ms steps: about a
--- millisecond for each of the dozen deliveries of a browser link's setup
--- to its open (the offer and the answer through the relay, two checks,
--- DTLS 1.3's two flights, SCTP's four chunks and vnic's PeerInit; the
--- link-setup scenario, browser_links_take_their_stacks_trips, finds its
--- links 2-14 ms past their trips). A native link's setup over TCP takes
--- a handful, so a native cell's links take a smaller floor_ms. A fold
+-- or measure one side lacks fails. floor_ms, by default 4 ms, is the ms
+-- the opens are stamped in and the sim's steps: each of the dozen
+-- deliveries of a browser link's setup to its open (the offer and the
+-- answer through the relay, two checks, DTLS 1.3's two flights, SCTP's
+-- four chunks and vnic's PeerInit) lands on the first step at or past
+-- its due time, and at strims-sim's 250 µs default (`Scenario::tick`)
+-- those add about 2 ms to an open, so 4 with the stamp's ms. A twin made
+-- at a 1 ms step (before c22e1da96, or at STRIMS_SIM_TICK_US=1000) takes
+-- 10, about 7 ms of the step's with the stamp's: testbed/h7c8-twin, one
+-- such, fails at 4 (the viewer class's open_ms -15 against a bound of
+-- 13, its peer_open_ms -16 against 15) and passes at 10. A twin at
+-- another step takes a floor_ms of its own. 4 is fit on browsers cells
+-- alone; a native cell's floor_ms is unfit: a native link's setup over
+-- TCP takes a handful of deliveries, but its work on the host's vCPUs
+-- resumes on tokio's whole ms (setup_cost's `HostCpus`). A fold
 -- made before testbed runs carried the NEIGHBOURS marker keys its runs
 -- whose containers resolved their peers by ARP as static ones, pooling
 -- both in one cell until it is folded again.
 -- needs: events haves jobs.env jobs.stored_cell
-CREATE OR REPLACE MACRO link_open_fit_of(a_side, b_side, floor_ms := 10) AS TABLE
+CREATE OR REPLACE MACRO link_open_fit_of(a_side, b_side, floor_ms := 4) AS TABLE
     WITH sides AS (
         SELECT 'a' AS side, j.stored_cell AS cell, w.k
         FROM side_window_of(a_side, 'link_open_fit_of a_side') w JOIN jobs j ON j.k = w.k
@@ -2890,7 +2909,9 @@ CREATE OR REPLACE MACRO sctp_events_or_none() AS TABLE FROM sctp_events;
 --   `1 push: released 6-8 ms`, the share of them written 6 to 8 ms after
 --   they were queued (a hold's first poll a ms or more late or begun past
 --   its period's ms), a value a run (n its held pushes, p50 and p90 the
---   share);
+--   share). seed_sends keeps whole ms of finer clocks on both sides (a
+--   testbed node's, the sim's 250 µs step), so these cuts take a wait up
+--   to a ms either side of them alike on both;
 -- - each write of the node's links (link_writes): `2 driver queue`,
 --   queued_us to t_us; `3 held: channel`, `4 held: host`, `5 notsent` (a
 --   TCP socket's mark) and `5 unheld`, t_us to done_us, by its wait;
@@ -3136,8 +3157,11 @@ CREATE OR REPLACE MACRO write_fit_of(a_side, b_side, at_node := 0, lo_s := 20, h
 --   seed's flight as each packet of DATA left it.
 -- The bases: with the log off a testbed seed's back to back packets to a
 -- peer enter its uplink 8-32 µs apart (what its host spends a packet; the
--- model's leave at one instant), its pauses between sends from 0.4 ms,
--- and few gaps fall between: `short_gap_us` and `long_gap_us`, 100 and
+-- model's Chromium seed spends its host CPU's cost a packet,
+-- STRIMS_SIM_CAL_PACKET_COST_US), its pauses between sends from 0.4 ms,
+-- and few gaps fall between (the model's pauses keep off the valley at
+-- its 250 µs step as at 1 ms, and its gaps are off the step's grid):
+-- `short_gap_us` and `long_gap_us`, 100 and
 -- 400 µs, are that valley's edges, both read as a train's count moves
 -- with its gap (two gaps, not a list: a macro's list default breaks
 -- DuckLake's attach of a catalog that serves it);

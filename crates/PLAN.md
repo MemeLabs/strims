@@ -223,6 +223,9 @@ on it is in `CONVENTIONS.md`.
   - Where the code differs only in strims-sim's harness, which should
     leave the timeline alone, rerun the base at a couple of the run's
     seeds and reuse the rest only if their traces match.
+- Order a node's parents rows in the sim lab's `seed_subscriptions_in`
+  (hack/simlab/sql/scoring.sql) by (t_ms, n), the node's own order of
+  its changes, in place of its same-ms rule.
 - Retire the vendored turmoil (`third_party/turmoil`). Check back on
   upstream (tokio-rs/turmoil) once its turmoil-net stack lands: the
   harness API (#299) and the swap onto it (#296). Then drive turmoil-net

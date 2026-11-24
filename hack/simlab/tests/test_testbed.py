@@ -954,12 +954,12 @@ class LinkOpens(unittest.TestCase):
         rows = self.fit(self.side("m1"), self.side("t1", "t2"))
         # Viewer 2's links: the testbed's opens 300 and 320 ms after its
         # join (the seed's), 200 and 220 (viewer 1's), a median of two the
-        # lower, its spread 20; the model's 50 ms past t1's, past 20 + 10.
+        # lower, its spread 20; the model's 50 ms past t1's, past 20 + 4.
         self.assertEqual(rows, [
-            ("seed", "open_ms", 1, 2, 350.0, 300.0, -50.0, 20.0, 30.0, False),
-            ("seed", "peer_open_ms", 1, 2, 360.0, 310.0, -50.0, 20.0, 30.0, False),
-            ("viewer", "open_ms", 1, 2, 250.0, 200.0, -50.0, 20.0, 30.0, False),
-            ("viewer", "peer_open_ms", 1, 2, 240.0, 190.0, -50.0, 20.0, 30.0, False),
+            ("seed", "open_ms", 1, 2, 350.0, 300.0, -50.0, 20.0, 24.0, False),
+            ("seed", "peer_open_ms", 1, 2, 360.0, 310.0, -50.0, 20.0, 24.0, False),
+            ("viewer", "open_ms", 1, 2, 250.0, 200.0, -50.0, 20.0, 24.0, False),
+            ("viewer", "peer_open_ms", 1, 2, 240.0, 190.0, -50.0, 20.0, 24.0, False),
         ])
         # A floor that covers the rest passes.
         rows = self.fit(self.side("m1"), self.side("t1", "t2"), cols="pass", floor_ms=30)
@@ -981,7 +981,7 @@ class LinkOpens(unittest.TestCase):
         # 50; the cell is each run's job's, whatever the side names.
         rows = self.fit(self.side("n1", cell="x"), self.side("u1", "u2", cell="x"),
                         cols="cell, nb, measure, a_links, b_links, a_median, b_median, spread, bound, pass")
-        self.assertEqual(rows, [("d", "seed", "open_ms", 2, 4, 100.0, 100.0, 0.0, 10.0, True)])
+        self.assertEqual(rows, [("d", "seed", "open_ms", 2, 4, 100.0, 100.0, 0.0, 4.0, True)])
 
     def test_a_side_of_no_runs_fails(self):
         import duckdb

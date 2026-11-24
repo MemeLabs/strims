@@ -564,7 +564,11 @@ def columns(paths):
 
 # An ask's truth, as spec_requests' (catalog.NORMALIZED's asks), from h.held_ms: the
 # peer's first hold of the chunk in its incarnation then; all NULL for a
-# job whose holds the views lack (known).
+# job whose holds the views lack (known). The holds, the asks and the
+# channels' opens keep whole ms of finer clocks (the sim's 250 µs step, a
+# testbed node's), as HAVE_TRUTH's do, so a hold in the ms its channel
+# opened reads live and not a backlog, and an err_ms of 0 (spec_late's) is
+# a hold within about a ms of the ask's arrival either way.
 ASK_TRUTH = {
     "held_ms": "h.held_ms",
     "live": "coalesce(h.held_ms >= a.since_ms AND h.held_ms >= a.channel_open_ms, false)",
