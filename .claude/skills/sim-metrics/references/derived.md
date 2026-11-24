@@ -93,10 +93,10 @@ printed places would print differently from the Python scoring's.
   squares, arm_score_of's geometric means and fisher_p's sum; and
   sctp_fit_of's shares and total variation distances and timer_shares_of's
   means over runs and cells, each of a list in an order of its own.
-- These sums of floats add plainly, as no golden compares them with a
-  reference to the bit: dynamics' means (DuckDB's avg) and a metric's own
-  SQL in metrics.toml (depth_mean's terms).
-- Most other macros' sums are of integers.
+- Every other sum adds plainly: of integers, most of them, or of floats
+  that no golden compares with a reference to the bit, as dynamics' means
+  (DuckDB's avg) and a metric's own SQL in metrics.toml (depth_mean's
+  terms) are.
 
 A new sum of floats that a scorecard prints takes `compensated_sum`. So
 does one that a rule's pass or bound reads, over a list ordered by a key

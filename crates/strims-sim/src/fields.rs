@@ -340,8 +340,7 @@ pub(crate) enum RowInt {
     ///
     /// strims-sim: With arrivals or departures (`Scenario::profiled`,
     /// `Report::joins`), a join's clock from its reader's start or the
-    /// stream's, whichever came later, the bound `CAUGHT_UP_MS`. Older runs
-    /// hold these names over every join, the later ones in.
+    /// stream's, whichever came later, the bound `CAUGHT_UP_MS`.
     ///
     /// Unit: ms.
     EventPPMs(u16),
@@ -392,8 +391,7 @@ pub(crate) enum RowInt {
     ///
     /// strims-sim: With arrivals or departures (`Scenario::profiled`,
     /// `Report::joins`), a join's clock from its reader's start or the
-    /// stream's, whichever came later, the bound `CAUGHT_UP_MS`. Older runs
-    /// hold these names over every join, the later ones in.
+    /// stream's, whichever came later, the bound `CAUGHT_UP_MS`.
     CaughtUpNever,
     /// The transport chunks the first swarm's honest viewers read, summed over
     /// them: those watching at the run's end and those that left for good.
@@ -443,9 +441,6 @@ pub(crate) enum RowInt {
     /// sample counts none): `declined_idle`'s denominator.
     ///
     /// strims-sim: At its meter samples, each stats tick (Report::declined).
-    /// Older runs hold this name over every host's samples, the seeds' and
-    /// hostile ones' in, an incarnation's first sample counting its declines
-    /// since it started.
     Declined,
     /// Of `declined`, the STREAM_REQUESTs declined idle: at a sample at which
     /// the bytes the viewer sent since its previous one, per second, were under
@@ -536,10 +531,8 @@ pub(crate) enum RowInt {
     ///
     /// strims-sim: `Scenario::epoch_phase`: drawn from the run's rng, or set by
     /// the scenario (STRIMS_SIM_CAL_EPOCH_MS in calibration_star, a testbed
-    /// run's twin taking its run's); 0 at a set phase of 0, the clocks as they
-    /// were before the phase. Older runs lack it, so a NULL isn't always 0:
-    /// those from before 9e7c41dee ran at 0, and those from 9e7c41dee until the
-    /// field drew a phase they don't record.
+    /// run's twin taking its run's); 0 at a set phase of 0. A run without it
+    /// records no phase: its NULL is unknown, not 0.
     ///
     /// Unit: ms.
     EpochPhaseMs,
@@ -624,8 +617,7 @@ pub(crate) enum RowInt {
     ///
     /// strims-sim: With arrivals or departures (`Scenario::profiled`,
     /// `Report::joins`), a join's clock from its reader's start or the
-    /// stream's, whichever came later, the bound `CAUGHT_UP_MS`. Older runs
-    /// hold these names over every join, the later ones in.
+    /// stream's, whichever came later, the bound `CAUGHT_UP_MS`.
     JoinUnread,
     /// 1 when any host was told its upload capacity (HostSpec::upload_capacity,
     /// STRIMS_SIM_KNOWN_UPLINK), else 0.
@@ -724,10 +716,6 @@ pub(crate) enum RowInt {
     LoopsTapLost,
     /// The first swarm's honest viewers (the seed aside) in each population
     /// (`meter_{pop}_p{p}`'s): `n_accepting`, `n_delivering`, `n_others`.
-    ///
-    /// strims-sim: Older runs hold `n_others` over other hosts: every host but
-    /// the seeds that never answered a STREAM_REQUEST, hostile ones and every
-    /// swarm's in.
     NPop(u16),
     /// The p50 and p90 (`meter_seed_outage_over_bps_p50`,
     /// `meter_seed_outage_over_bps_p90`) of the first swarm's seed's upload
@@ -2833,10 +2821,11 @@ pub(crate) enum RowNums {
     /// own charge is at least `NEAR_SATURATED`, 0.8, of what its link could
     /// carry for it): the bytes its transports took of its messages over what
     /// its link charged their first transmissions as they went to it (resends,
-    /// pure acknowledgements and competing uploads apart), or a full message's
-    /// before any such window (a TCP segment of two full packets, or a data
-    /// channel's full datagram, at its framing); and its runner's channel bytes
-    /// over what it handed vnic (1 before any such window).
+    /// pure acknowledgements and competing uploads apart), and before any such
+    /// window what a full message carries of its link's charge (a TCP segment
+    /// of two full packets, or a data channel's full datagram, at its framing);
+    /// and its runner's channel bytes over what it handed vnic (1 before any
+    /// such window).
     MeterBucketSeeds,
     /// How the upload meter tracked each change of the host's available upload
     /// while a swarm streamed: a step of its uplink's rate, a competing
@@ -3424,7 +3413,11 @@ pub(crate) mod cols {
         /// carried before, at its capture time less the node's egress delay: a
         /// segment lost past its queue, as the window model's are its path's
         /// losses, a resend of what its own queue dropped counting in drops
-        /// alone. A testbed run's drops are its own queue's, each in the bin
+        /// alone, and a spurious resend (a tail-loss probe's or an early
+        /// timeout's of a segment that had arrived) counting here and not in
+        /// the sim; a browser's, its data channels' resends inside DTLS, are
+        /// empty, as are a native node's with a data channel to a browser
+        /// (WebRTC). A testbed run's drops are its own queue's, each in the bin
         /// its packet was offered in, as the sim counts its as they come to its
         /// queue, which comes before its path's delay and takes each at its
         /// offer (the testbed's tbf, behind the node's egress delay, takes it
@@ -3438,11 +3431,7 @@ pub(crate) mod cols {
         /// window model counts a full downlink queue's loss as the sender's
         /// drop (with SEED_LOSS_PCT too, the seed's resends to it are that
         /// loss's as well: its drops and retransmits are empty; and a data
-        /// channel's to it can't be told: its sender's drops are empty); a
-        /// spurious resend (a tail-loss probe's or an early timeout's of a
-        /// segment that had arrived) counts there and not in the sim; a
-        /// browser's, its data channels' resends inside DTLS, are empty, as are
-        /// a native node's with a data channel to a browser (WebRTC). What a
+        /// channel's to it can't be told: its sender's drops are empty). What a
         /// bin's waits give: pushes written and answers sent in it, and the p50
         /// and p99 of their waits, of the node's WaitHistogram, quarter-octave
         /// buckets read at their lower bound (never above the wait, at most a
@@ -4241,7 +4230,11 @@ pub(crate) mod cols {
         /// carried before, at its capture time less the node's egress delay: a
         /// segment lost past its queue, as the window model's are its path's
         /// losses, a resend of what its own queue dropped counting in drops
-        /// alone. A testbed run's drops are its own queue's, each in the bin
+        /// alone, and a spurious resend (a tail-loss probe's or an early
+        /// timeout's of a segment that had arrived) counting here and not in
+        /// the sim; a browser's, its data channels' resends inside DTLS, are
+        /// empty, as are a native node's with a data channel to a browser
+        /// (WebRTC). A testbed run's drops are its own queue's, each in the bin
         /// its packet was offered in, as the sim counts its as they come to its
         /// queue, which comes before its path's delay and takes each at its
         /// offer (the testbed's tbf, behind the node's egress delay, takes it
@@ -4255,11 +4248,7 @@ pub(crate) mod cols {
         /// window model counts a full downlink queue's loss as the sender's
         /// drop (with SEED_LOSS_PCT too, the seed's resends to it are that
         /// loss's as well: its drops and retransmits are empty; and a data
-        /// channel's to it can't be told: its sender's drops are empty); a
-        /// spurious resend (a tail-loss probe's or an early timeout's of a
-        /// segment that had arrived) counts there and not in the sim; a
-        /// browser's, its data channels' resends inside DTLS, are empty, as are
-        /// a native node's with a data channel to a browser (WebRTC). What a
+        /// channel's to it can't be told: its sender's drops are empty). What a
         /// bin's waits give: pushes written and answers sent in it, and the p50
         /// and p99 of their waits, of the node's WaitHistogram, quarter-octave
         /// buckets read at their lower bound (never above the wait, at most a
@@ -4566,21 +4555,21 @@ pub(crate) mod cols {
         /// 0.8, of what its link could carry for it): the bytes its transports
         /// took of its messages over what its link charged their first
         /// transmissions as they went to it (resends, pure acknowledgements and
-        /// competing uploads apart), or a full message's before any such window
-        /// (a TCP segment of two full packets, or a data channel's full
-        /// datagram, at its framing); and its runner's channel bytes over what
-        /// it handed vnic (1 before any such window, and on a testbed run whose
-        /// node lines don't record their channel bytes: `channel_bytes` empty).
-        /// On a testbed run, a host whose capture holds datagrams (a data
-        /// channel's, whose payload DTLS hides) takes a datagram's transports'
-        /// bytes from its length less its stack's fixed headers, leaves a SACK
-        /// alone out of both sides, and takes its dropped datagrams (offered
-        /// against carried) as resent once, their payloads and charges off; it
-        /// keeps what DTLS hides: a chunk resent that had arrived counts on
-        /// both sides, and a packet of two chunks, a chunk's padding and a
-        /// bundled SACK read as payload. It is 0 over a second its link carries
-        /// nothing for the host (an outage), and empty with neither a site nor
-        /// a limit.
+        /// competing uploads apart), and before any such window what a full
+        /// message carries of its link's charge (a TCP segment of two full
+        /// packets, or a data channel's full datagram, at its framing); and its
+        /// runner's channel bytes over what it handed vnic (1 before any such
+        /// window, and on a testbed run whose node lines don't record their
+        /// channel bytes: `channel_bytes` empty). On a testbed run, a host
+        /// whose capture holds datagrams (a data channel's, whose payload DTLS
+        /// hides) takes a datagram's transports' bytes from its length less its
+        /// stack's fixed headers, leaves a SACK alone out of both sides, and
+        /// takes its dropped datagrams (offered against carried) as resent
+        /// once, their payloads and charges off; it keeps what DTLS hides: a
+        /// chunk resent that had arrived counts on both sides, and a packet of
+        /// two chunks, a chunk's padding and a bundled SACK read as payload. It
+        /// is 0 over a second its link carries nothing for the host (an
+        /// outage), and empty with neither a site nor a limit.
         ///
         /// Unit: bytes/s. None is written as an empty field.
         AvailBps,
@@ -6514,14 +6503,16 @@ pub(crate) mod cols {
         /// What the event was: `data` (DATA its sender sent for the first
         /// time), `sack` (a SACK alone), `data_sack` (first-sent DATA with a
         /// SACK bundled), `rtx` (a packet that resent DATA), `fast_rtx` (a fast
-        /// retransmission: resent DATA alone, past the window, at the SACK that
-        /// found it missing), `t3` (the retransmission timer fired), `control`
-        /// (any other packet: the handshake's, a heartbeat, a stream reset).
+        /// retransmission: a packet of resent DATA alone, its sender's next
+        /// after the SACK that found the DATA missing), `t3` (the
+        /// retransmission timer fired), `control` (any other packet: the
+        /// handshake's, a heartbeat, a stream reset).
         ///
-        /// strims-sim: The model knows a fast retransmission's packet; a
+        /// strims-sim: The model knows a fast retransmission's packet (a
+        /// chunk's third miss outside fast recovery, sent past the window); a
         /// testbed run's `fast_rtx` is a packet of resent DATA alone sent next
-        /// after a SACK with gap blocks, its other resends `rtx`. A testbed run
-        /// has no `t3` rows: its timers aren't in the log.
+        /// after any SACK with gap blocks, its other resends `rtx`. A testbed
+        /// run has no `t3` rows: its timers aren't in the log.
         What,
         /// The first TSN of the DATA the packet carried, counted from its
         /// direction's initial TSN (0 its first chunk); empty for a packet

@@ -577,8 +577,9 @@ pub enum What {
     DataSack,
     /// A packet that resent DATA.
     Rtx,
-    /// A fast retransmission: resent DATA alone, past the window, at the
-    /// SACK that found it missing.
+    /// A fast retransmission: a packet of resent DATA alone, its sender's
+    /// next after the SACK that found the DATA missing (here, any SACK
+    /// with gap blocks).
     FastRtx,
     /// The retransmission timer fired.
     T3,

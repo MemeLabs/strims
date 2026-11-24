@@ -251,13 +251,13 @@ crates differ from those the page was built from builds its own page.
   host no cell's runs hold is refused before any twin runs. A
   fit none of whose model runs holds a row of a table a reading takes (a
   twin without that log) fails the query, naming the table and its knob,
-  rather than score the reading a fail. A table no run of the catalog
-  holds (a tier's lake, its runs PCAP=1 without TRACE_SCTP or LINK_LOG)
-  leaves its readings unscored, the rest scoring: a row each of pass
-  NULL whose `caveat` names the table and its settings, or an index older
-  than the lab's registration of it (`bench_logs`). sctp_fit_of's
-  unruled readings have pass NULL too, their caveat NULL: tell the two
-  apart by caveat.
+  rather than fail the reading. A table the catalog lacks, which none of
+  its runs logs (a tier's lake, its runs PCAP=1 without TRACE_SCTP or
+  LINK_LOG), leaves its readings unscored and the rest scoring: each of
+  them a row, pass NULL, whose `caveat` names the table and the settings
+  that keep it, or an index older than the lab's registration of it
+  (`bench_logs`). sctp_fit_of's unruled readings have pass NULL too,
+  their caveat NULL: tell the two apart by caveat.
   sctp_fit_of's model side is the twin of the testbed's logged cell
   (TRACE_SCTP), whose wire is the log-off cell's twin's (the sim's SCTP
   log moves nothing).
@@ -374,7 +374,8 @@ a sizing decision rests on them.
   `host_cores` from the per-node CPU at the run's peer count, leaving the
   host about half idle.
 - PCAP=1's captures come back in each farm run's out dir, at about
-  0.16 MB per viewer-second (a 31-viewer mesh6 run of 60 s, 300 MB):
+  0.16-0.4 MB per viewer-second (a 31-viewer mesh6 run of 60 s, 300 MB,
+  at the low end):
   size a matrix's transfer and target/ disk by its viewers, seconds and
   runs.
 - run.sh keeps browser profiles on tmpfs. Profile writes to the host's

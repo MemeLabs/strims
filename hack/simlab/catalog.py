@@ -452,10 +452,11 @@ def connected(write=False, threads=None, memory=None, scoring=False):
     latest snapshot as it opens, or at pinned()'s) unless `write`, the
     indexer's writer (engine.writer: new data under lake/data/, none of it
     inlined), spilling to a dir of its own (store_host.spilling);
-    store_host.DuckError when it doesn't attach. A reader of a process
-    whose verdicts aren't the ones the catalog serves reads its own
-    (privately), and with `scoring` its own scoring objects wherever the
-    catalog's aren't the ones it makes (scoring_served); one inside
+    store_host.DuckError when it doesn't attach, or when with `scoring`
+    this checkout's scoring macros don't load (privately). A reader of a
+    process whose verdicts aren't the ones the catalog serves reads its
+    own (privately), and with `scoring` its own scoring objects wherever
+    the catalog's aren't the ones it makes (scoring_served); one inside
     latest() reads the catalog as it is."""
     with store_host.spilling() as tmp:
         try:
@@ -2690,9 +2691,9 @@ TABLE_DOCS = {
         "view", "a farm run's cost line", "farm_run", "experiments' farm_runs",
         "The farm's cost of each run (target/sim-farm/costs.jsonl), a controller's run a row: cost_usd (boot, "
         "busy and idle), its jobs, wall time, instances, s3_usd (the S3 its line holds: the ledger's from its "
-        "controller's start to its end; a line farm.py wrote before it recorded its began holds every run of its "
-        "name's until its end, so a rerun of the same matrices reads high there; experiments' s3_usd windows each "
-        "run) and the estimate's cost."),
+        "controller's start, its began, to its end; a line without its began holds every run of its name's until "
+        "its end, so a rerun of the same matrices reads high there, where experiments' s3_usd takes each run's own "
+        "window of the ledger) and the estimate's cost."),
     "s3": (
         "view", "a farm run's S3 use", "farm_run", "costs USING (farm_run)",
         "The farm's S3 ledger (target/sim-farm/s3.jsonl) as farm.py reads it (s3_uses), a row a use, its "
@@ -4008,8 +4009,9 @@ def privately(conn, scoring=False):
     (scoring_served): each of VERDICT_TABLES (and its _all) a TEMP view of
     the private copy's (made_private), of the jobs' own sources (jobs.src)
     as the catalog's are, and the scoring objects TEMP (simlab.scoring.load)
-    over them. A TEMP object comes first in a name's lookup, the catalog's
-    views and macros' own included. Without a copy of this process's
+    over them, store_host.DuckError where they don't load. A TEMP object
+    comes first in a name's lookup, the catalog's views and macros' own
+    included. Without a copy of this process's
     derived_version (an index from this checkout makes one) the catalog's
     are read, and a copy lacking sources the catalog holds has no verdicts
     of theirs; verdicts the catalog serves this process (owns) that an
@@ -4265,7 +4267,8 @@ class Readers:
 
     def query(self, sql, params=None, max_rows=None, timeout_s=None, text=False):
         """`sql`'s rows as engine.Pool.query gives them; store_host.DuckError
-        where the catalog doesn't attach."""
+        where the catalog doesn't attach or this checkout's scoring macros
+        don't load (connected)."""
         with connected(scoring=True) as conn:
             return engine.run(conn, sql, params, max_rows=max_rows, timeout_s=timeout_s, guard=True, text=text)
 
@@ -4273,7 +4276,7 @@ class Readers:
         """The Results of the statements of the script `sql` that the CLI
         prints, as engine.script gives them through the gate (`guard`), on
         one connection; store_host.DuckError where the catalog doesn't
-        attach."""
+        attach or this checkout's scoring macros don't load (connected)."""
         with connected(scoring=True) as conn:
             return engine.script(conn, sql, params, text=text, guard=True)
 
