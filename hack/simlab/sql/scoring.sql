@@ -3339,20 +3339,23 @@ CREATE OR REPLACE MACRO sctp_logged_side(side, who, logged) AS (
 --   bound and 2 se: a model as near the testbed as its own repeats are
 --   to each other passes where those differ by more than the plan's
 --   bound (b_tv none, one testbed run, counts as 0);
--- - resends a drop: the model's median within the testbed's runs' range
---   widened at each end by twice its ratio's counting noise,
---   r·√(1/resends + 1/drops), as write_fit_of widens a count by 2√n (of
---   the runs at one ratio at an end, the widest's: the range each of
---   them would widen it to, together). That treats resends and drops as
---   independent counts; resends follow drops, and given the drops the
---   ratio's noise is r·√(1/resends), which the bound's noise exceeds by
+-- - resends a drop: the model's median within the union of the testbed's
+--   runs' range and each run's band, its ratio r widened by twice its
+--   counting noise, r·√(1/resends + 1/drops), as write_fit_of widens a
+--   count by 2√n: from the least r − 2·noise of the runs to the greatest
+--   r + 2·noise. Each run widens the range as far as its own band reaches,
+--   at an end or not, so the band moves with each run's ratio and counts
+--   and never jumps where one run's ratio passes another's (a run of no
+--   resends, its noise none, adds its ratio alone). That treats resends and
+--   drops as independent counts; resends follow drops, and given the drops
+--   the ratio's noise is r·√(1/resends), which the bound's noise exceeds by
 --   √(1 + r), about 2.6 times at r ≈ 6: the bound is conservative. The
 --   plan's rule is resends within ±10 %, a count; a run's resends follow
 --   its drops, which the log moves (431-479 a run with it on against
 --   761-878 off at 20 Mbit/s) and which a model's run need not share, so
---   the bench judges resends a drop, against the logged runs' range, the
---   only runs that count resends, the log having perhaps moved the ratio
---   too (their wire bytes put the log-off runs' lower).
+--   the bench judges resends a drop against the logged runs, the only runs
+--   that count resends, the log having perhaps moved the ratio too (their
+--   wire bytes put the log-off runs' lower).
 -- The other readings (4, 5, 6, 8, 10, 11) carry no rule (pass NULL):
 -- the plan rules none of them. A ruled reading either side lacks fails. A
 -- reading the testbed's runs have whose table none of the model's runs
@@ -3413,7 +3416,7 @@ CREATE OR REPLACE MACRO sctp_fit_of(a_side, b_side, t_side, at_node := 0, lo_s :
         SELECT reading, any_value(source) AS source, any_value(against) AS against, count(*) AS runs,
                list(p50 ORDER BY k) AS p50s, list(p90 ORDER BY k) AS p90s, list(n ORDER BY k) AS ns,
                min(p50) AS lo50, max(p50) AS hi50, min(p90) AS lo90, max(p90) AS hi90,
-               min_by(noise, (p50, -noise)) AS lo_noise, max_by(noise, (p50, noise)) AS hi_noise
+               least(min(p50), min(p50 - 2 * noise)) AS lo_band, greatest(max(p50), max(p50 + 2 * noise)) AS hi_band
         FROM (SELECT *, p50 * sqrt(1.0 / nullif(n, 0) + p50 / nullif(n, 0)) AS noise FROM b) GROUP BY reading),
     sh AS (
         SELECT 'a' AS side, k, reading, x.v, x.share * n AS c FROM a, unnest(dist) AS u(x) WHERE dist IS NOT NULL
@@ -3460,7 +3463,7 @@ CREATE OR REPLACE MACRO sctp_fit_of(a_side, b_side, t_side, at_node := 0, lo_s :
                coalesce(bm.against, CASE WHEN am.source = 'log' THEN 'log on' ELSE 'log off' END) AS against,
                am.runs AS a_runs, bm.runs AS b_runs, bm.p50s AS b_p50s, am.p50 AS a_p50, bm.p90s AS b_p90s,
                am.p90 AS a_p90, bm.ns AS b_ns, am.n AS a_n, tv.tv, spread.tv AS b_tv,
-               bm.lo50, bm.hi50, bm.lo90, bm.hi90, bm.lo_noise, bm.hi_noise
+               bm.lo50, bm.hi50, bm.lo90, bm.hi90, bm.lo_band, bm.hi_band
         FROM am FULL JOIN bm USING (reading) LEFT JOIN tv USING (reading) LEFT JOIN spread USING (reading)),
     g AS (
         SELECT *, split_part(reading, ' ', 1) AS num,
@@ -3509,7 +3512,7 @@ CREATE OR REPLACE MACRO sctp_fit_of(a_side, b_side, t_side, at_node := 0, lo_s :
                         THEN coalesce(a_p50 BETWEEN lo50 - fl AND hi50 + fl AND a_p90 BETWEEN lo90 - fl AND hi90 + fl,
                                       false)
                     WHEN num IN ('3', '7', '12') THEN coalesce(tv <= tv_bound, false)
-                    WHEN num = '9' THEN coalesce(a_p50 BETWEEN lo50 - 2 * lo_noise AND hi50 + 2 * hi_noise, false)
+                    WHEN num = '9' THEN coalesce(a_p50 BETWEEN lo_band AND hi_band, false)
                END AS pass, NULL::VARCHAR AS caveat
         FROM g, missing
         WHERE CASE WHEN missing.what IS NULL THEN true

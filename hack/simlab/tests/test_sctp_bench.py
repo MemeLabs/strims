@@ -13,8 +13,8 @@ the pass: delays and
 buffered amounts within the log-off runs' range widened by their floors,
 both quantiles; the counts' and the send gaps' total variation within the
 plan's bound or the testbed's own, the larger; resends a drop within
-the logged runs' range widened by counting noise, the widest of the runs
-at one ratio at an end, whichever run has it; the resend spacing
+the union of the logged runs' bands, each run's ratio widened by its
+counting noise, an end's run or not; the resend spacing
 unruled; a ruled reading either side lacks failing; and a side of no runs
 refused. Over the fixture as a catalog without the SCTP log and the
 writes, and without the packets too (Lacking), the readings of what it
@@ -563,12 +563,14 @@ class SctpBench(unittest.TestCase):
             self.assertAlmostEqual(got["9 resends a drop"][2], twin, delta=0.02)
             self.assertIs(got["9 resends a drop"][-1], want, twin)
 
-    def test_resends_a_drop_at_a_tied_end_widen_by_its_widest_noise(self):
-        # The logged runs at one ratio, 2: 100 resends over 50 drops
-        # (noise 2·√(1/100 + 1/50) ≈ 0.346) and 50 over 25 (≈ 0.490), so
-        # both are each end and the wider noise widens it, from 1.02 to
-        # 2.98, whichever run has which counts and whatever the rows'
-        # order; the narrower's would fail the twin at 1.2 and at 2.8.
+    def test_resends_a_drop_within_the_union_of_the_runs_bands(self):
+        # The logged runs: 50 resends over 25 drops, 2 (noise
+        # 2·√(1/50 + 1/25) ≈ 0.490, a band of 1.02 to 2.98), and 100 over
+        # 50 at the same ratio (≈ 0.346) or 99 over 50 just below it, 1.98
+        # (≈ 0.344, its band from 1.29). The wider band widens the range at
+        # either, from 1.02 to 2.98, whichever run has which counts and
+        # whatever the rows' order: the twin at 1.2 passes where the band of
+        # the run at the low end, 1.98, alone would fail it, and at 1.0 fails.
         def counts(k, resends, drops):
             return [("UPDATE bins SET seed_drops = ? WHERE t_ms = 30000 AND k = ?", drops, k),
                     ("INSERT INTO sctp_events SELECT x.* REPLACE (x.n + 100 * (r.range + 1) AS n, x.t_us + 10 * "
@@ -577,17 +579,20 @@ class SctpBench(unittest.TestCase):
 
         reorder = [("CREATE OR REPLACE TABLE sctp_events AS FROM sctp_events ORDER BY hash(k, n) DESC",),
                    ("CREATE OR REPLACE TABLE bins AS FROM bins ORDER BY k DESC",)]
+        twins = {1.0: False, 1.2: True, 2.8: True}
         got = {}
-        for twin in (1.2, 2.8):
+        for twin in twins:
             tw = [s for k in ("tw1", "tw2") for s in counts(k, round(50 * twin), 50)]
-            for wide in ("tb1", "tb2"):
-                narrow = "tb2" if wide == "tb1" else "tb1"
-                tb = counts(wide, 50, 25) + counts(narrow, 100, 50)
-                for name, order in (("as made", []), ("reordered", reorder)):
-                    row = self.rolled_back(*tw, *tb, *order)["9 resends a drop"]
-                    got[twin, wide, name] = (round(row[2], 3), row[-1])
+            for narrow_resends in (100, 99):
+                for wide in ("tb1", "tb2"):
+                    narrow = "tb2" if wide == "tb1" else "tb1"
+                    tb = counts(wide, 50, 25) + counts(narrow, narrow_resends, 50)
+                    for name, order in (("as made", []), ("reordered", reorder)):
+                        row = self.rolled_back(*tw, *tb, *order)["9 resends a drop"]
+                        got[twin, narrow_resends, wide, name] = (round(row[2], 3), row[-1])
         self.maxDiff = None
-        self.assertEqual(got, {(twin, wide, name): (twin, True) for twin in (1.2, 2.8) for wide in ("tb1", "tb2")
+        self.assertEqual(got, {(twin, narrow_resends, wide, name): (twin, ok) for twin, ok in twins.items()
+                               for narrow_resends in (100, 99) for wide in ("tb1", "tb2")
                                for name in ("as made", "reordered")})
 
     def test_a_run_of_no_resends_reads_none(self):
