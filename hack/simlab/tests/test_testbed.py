@@ -367,6 +367,18 @@ class Measured(unittest.TestCase):
             testbed.twin_cells([("c", {**late, stamp: "applied"}), ("c", late)])
         self.assertEqual(err.getvalue(), f"cell c run 2: {why}\n")
 
+    def test_a_schedule_that_doesnt_parse_leaves_exec_stamps_unchecked(self):
+        # A malformed STRIMS_SIM_CAL_SEED_UP_SCALE: the warning says the
+        # check was skipped, and the twin's cells go on.
+        bad = {"STRIMS_SIM_CAL_SEED_UP_SCALE": "30s:0.5 60:1", testbed.STEPS: "30034 60712.6",
+               testbed.STAMP: "exec"}
+        why = testbed.exec_steps(bad)
+        self.assertIn("STRIMS_SIM_CAL_SEED_UP_SCALE ('30s:0.5 60:1') doesn't parse", why)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertIn("c", testbed.twin_cells([("c", bad)]))
+        self.assertEqual(err.getvalue(), f"cell c run 1: {why}\n")
+
 
 # A stand-in for strims-sim's scenarios binary: its one row names the
 # packet log it ran with, and it writes a packet a host of the log's

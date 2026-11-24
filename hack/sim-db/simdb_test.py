@@ -23,6 +23,7 @@ Needs the pinned DuckDB CLI (simdb.py duckdb fetches it); runs under
 hack/'s uv venv (the catalog's in the duckdb module)."""
 
 import argparse
+import collections
 import datetime
 import fnmatch
 import importlib.util
@@ -33,6 +34,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -1665,6 +1667,45 @@ class OneRun(unittest.TestCase):
         self.assertEqual(seen, [("sync", True), ("rm", True), ("rm", True)])
         self.assertEqual(self.held(), {"i-n1/0", "i-k/1"})
         self.assertFalse(held())
+
+    def test_a_prune_waits_out_a_flushs_sample_gets(self):
+        # A prune begun as a flush's samples come waits for them, then
+        # removes the flush whole.
+        self.cli("pull", "--run", RUN_T)
+        old, kept = f"farm/{RUN_T}/i-o1/0", [f"farm/{RUN_T}/i-n1/0", f"farm/{RUN_T}/i-k/1"]
+        seen, aws, rmtree = [], self.aws, shutil.rmtree
+        prune = threading.Thread(target=store.prune, args=(RUN_T, kept))
+
+        def get(args, region, profile):
+            prune.start()
+            prune.join(0.5)
+            seen.append(("waits", prune.is_alive()))
+            return aws(args, region, profile)
+
+        def rm(path, *a, **kw):
+            seen.append(("rm", Path(path).relative_to(self.dest).as_posix(), (Path(path) / "reads.parquet").exists()))
+            return rmtree(path, *a, **kw)
+
+        with mock.patch.object(store, "aws", get), mock.patch.object(store.shutil, "rmtree", rm):
+            gone = store.fetch_samples({old: (["reads"], 0, 2)}, collections.Counter(), collections.Counter())
+            prune.join()
+        self.assertEqual(gone, set())
+        self.assertEqual(seen, [("waits", True), ("rm", "i-k/0", False), ("rm", "i-o1/0", True)])
+        self.assertEqual(self.held(), {"i-n1/0", "i-k/1"})
+        self.assertFalse((self.dest / "i-o1").exists())
+
+    def test_a_sample_get_skips_a_flush_pruned_since_its_plan(self):
+        # A plan made before a prune: the pruned flush is skipped, nothing
+        # of it fetched or made again, and the kept one's samples come.
+        self.cli("pull", "--run", RUN_T)
+        old, kept = f"farm/{RUN_T}/i-o1/0", f"farm/{RUN_T}/i-n1/0"
+        plan = {old: (["reads"], 0, 2), kept: (["reads"], 0, 2)}
+        store.prune(RUN_T, [kept, f"farm/{RUN_T}/i-k/1"])
+        self.calls.clear()
+        self.assertEqual(store.fetch_samples(plan, collections.Counter(), collections.Counter()), set())
+        self.assertEqual(self.gets(), {f"sim-samples/{RUN_T}/i-n1/0/reads.parquet"})
+        self.assertTrue((self.dest / "i-n1" / "0" / "reads.parquet").exists())
+        self.assertFalse((self.dest / "i-o1").exists())
 
 
 def audience(secs, stays, sim="ppspp", tree_secs=3, stay_info=True):

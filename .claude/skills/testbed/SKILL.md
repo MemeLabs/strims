@@ -247,7 +247,8 @@ crates differ from those the page was built from builds its own page.
   where its runs hold them in the catalog (a PCAP=1 run's every node:
   `STRIMS_SIM_PACKET_LOG`, which `testbed.cells_in` adds), which the wire
   fits read at their `at_node`; `--packet-hosts all` (or host numbers)
-  logs more of the hosts the runs hold, a log held to the run's end. A
+  logs more of the hosts the runs hold, a log held to the run's end; a
+  host no cell's runs hold is refused before any twin runs. A
   fit none of whose model runs holds a row of a table a reading takes (a
   twin without that log) fails the query, naming the table and its knob,
   rather than score the reading a fail. A table no run of the catalog

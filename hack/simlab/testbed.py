@@ -39,7 +39,9 @@ its knobs (`tb-<hash>`).
                  testbed/<name>; each run a job of its knobs' cell
                  (cell_of's) and `arm`, its seed its place among
                  the runs of its cell (1, 2, ...), as a twin's seeds pair
-                 with it, `run` its run dir
+                 with it, `run` its run dir; one run's tables at a time,
+                 each folded as it lands and removed before the next's,
+                 a run of late exec stamps warned of (exec_steps)
   twins(src, binary, name, seeds=8, arm="twin", env=None, kind="one",
         side_arm="one", replace=False, packet_hosts="seed") -> (src, [job])
                  each cell's twin of the runs testbed_side(src, kind,
@@ -335,10 +337,17 @@ def exec_steps(env):
     than EXEC_LATE_MS past carries docker exec's own return (run.sh: up
     to 0.7 s; 0.6-0.9 s in three of the tier's halve runs, strims-sim's
     testbed::STEPS_STAMP), so the text names the latest step's. A fold
-    records STEPS only where they're as many as the schedule's steps."""
+    records STEPS only where they're as many as the schedule's steps. A
+    schedule whose times don't parse leaves the stamps unchecked, the text
+    saying so, rather than end the fold or twin that asked."""
     if env.get(STAMP) != "exec" or not env.get(STEPS):
         return None
-    at = [float(s.split(":")[0]) * 1000 for s in env.get("STRIMS_SIM_CAL_SEED_UP_SCALE", "").split()]
+    scale = env.get("STRIMS_SIM_CAL_SEED_UP_SCALE", "")
+    try:
+        at = [float(s.split(":")[0]) * 1000 for s in scale.split()]
+    except ValueError:
+        return (f"its steps are exec stamps ({STAMP}=exec), but its STRIMS_SIM_CAL_SEED_UP_SCALE ({scale!r}) "
+                "doesn't parse: how late they lie is unchecked")
     ms = [float(t) for t in env[STEPS].split()]
     late = max((t - a for t, a in zip(ms, at)), default=0) if len(at) == len(ms) else 0
     if late <= EXEC_LATE_MS:

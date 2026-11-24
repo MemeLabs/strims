@@ -129,10 +129,11 @@ matrices for its id (suite.py's write_matrices: <id>-NN):
   fetch_samples(plan, gets, got) -> set
                  the tables of sample_plan's `plan`, a GET a file, each
                  checked against its flush's manifest (size and sha256) and
-                 put in place whole; returns the flushes S3 no longer
-                 holds, its GETs and their bytes counted by run in `gets`
-                 and `got` (Counters) for the caller's ledger line, however
-                 it ends
+                 put in place whole, a flush's under its run's lock
+                 (run_lock), a flush pruned by then skipped; returns the
+                 flushes S3 no longer holds, its GETs and their bytes
+                 counted by run in `gets` and `got` (Counters) for the
+                 caller's ledger line, however it ends
   flushes_plan(srcs) -> ({src: (tables, bytes, jobs)}, lost)
                  what the cache's flushes `srcs` lack of the sample tables
                  their manifests list, and the jobs of those whose samples
@@ -199,7 +200,8 @@ the times two runs of one commit, and both pick the jobs one run ran.
                  the cache's flushes of the run but `keep` (sources)
                  removed with their derived tables, or with `dry_run`
                  listed, under the run's lock (run_lock)
-  run_lock(run)  the lock a pull and a prune of farm run `run` take
+  run_lock(run)  the lock a pull, a prune and a sample GET of farm run
+                 `run` take
 
 Refused is an operation refused, its message why: uncaught, it ends a
 script as sys.exit(message) does, and a caller that serves several (the
@@ -939,8 +941,8 @@ def prune(run, keep, dry_run=False):
     leave empty; with `dry_run` removes nothing. Returns the run's flushes
     in the cache it kept and those it removed (or would), each sorted. An
     index (simdb.py index) then drops them from the catalog. Under the
-    run's lock (run_lock), so no pull of the run's syncs into a flush as
-    it goes."""
+    run's lock (run_lock), so no pull's sync or sample GET (fetch_samples)
+    writes into a flush as it goes: it waits out the one under way."""
     root = store_host.cache_root()
     keep = set(keep)
     with run_lock(run):
@@ -964,8 +966,10 @@ def run_lock(run):
     the cache: a prune beside a sync would remove files the sync then
     writes again, leaving part of a flush it removed, and a pull's removal
     of the dir it left empty would race the prune's of the dirs it
-    empties. A GET of a sample (fetch_samples) takes none: one into a
-    flush a prune removed fails, the prune standing."""
+    empties. A sample GET (fetch_samples) holds it through a flush's GETs:
+    a GET into a flush the prune is removing would leave its dir behind
+    (the rmtree failing on the file the GET put there) and the cache half
+    pruned."""
     return store_host.locked(store_host.cache_root() / "locks" / f"farm~{run.replace('/', '~')}.lock")
 
 
@@ -1089,34 +1093,40 @@ def fetch_samples(plan, gets, got):
     """Fetches `plan`'s tables (sample_plan's) from S3 into the cache, a
     GET a file (s3api get-object: one request whatever the size), each
     checked against its flush's manifest and put in place whole; returns
-    the flushes S3 no longer holds. Counts each run's GETs (a missing
-    key's too) in `gets` and their bytes in `got`, however it ends."""
+    the flushes S3 no longer holds. A flush's GETs, from the read of its
+    manifest to its last table's put, hold its run's lock (run_lock), so a
+    prune waits them out; a flush whose manifest is gone by then (pruned
+    since `plan` was made) is skipped, as the cache no longer holds it.
+    Counts each run's GETs (a missing key's too) in `gets` and their bytes
+    in `got`, however it ends."""
     bucket, region, profile = farm_bucket()
     root = store_host.cache_root() / "cache"
     gone = set()
     for src, (tables, _, _) in plan.items():
         _, run, flush = src.split("/", 2)
-        want = manifest_of(src)["tables"]
-        for t in tables:
-            dest = root / src / f"{t}.parquet"
-            part = dest.with_name(f".{dest.name}.tmp{os.getpid()}")
-            gets[run] += 1
-            try:
+        with run_lock(run):
+            if not (want := manifest_of(src).get("tables")):
+                continue
+            for t in tables:
+                dest = root / src / f"{t}.parquet"
+                part = dest.with_name(f".{dest.name}.tmp{os.getpid()}")
+                gets[run] += 1
                 try:
-                    p = aws(["s3api", "get-object", "--bucket", bucket, "--key",
-                             f"sim-samples/{run}/{flush}/{t}.parquet", str(part)], region, profile)
+                    try:
+                        p = aws(["s3api", "get-object", "--bucket", bucket, "--key",
+                                 f"sim-samples/{run}/{flush}/{t}.parquet", str(part)], region, profile)
+                    finally:
+                        got[run] += part.stat().st_size if part.exists() else 0
+                    if p.returncode:
+                        if "NoSuchKey" in p.stderr or "(404)" in p.stderr:
+                            gone.add(src)
+                            break
+                        sys.exit(f"{src}: {t}: {p.stderr.strip()}")
+                    if part.stat().st_size != want[t]["bytes"] or store_host.sha256(part) != want[t]["sha256"]:
+                        sys.exit(f"{src}: S3's {t}.parquet ({part.stat().st_size} bytes) isn't its manifest's")
+                    part.replace(dest)
                 finally:
-                    got[run] += part.stat().st_size if part.exists() else 0
-                if p.returncode:
-                    if "NoSuchKey" in p.stderr or "(404)" in p.stderr:
-                        gone.add(src)
-                        break
-                    sys.exit(f"{src}: {t}: {p.stderr.strip()}")
-                if part.stat().st_size != want[t]["bytes"] or store_host.sha256(part) != want[t]["sha256"]:
-                    sys.exit(f"{src}: S3's {t}.parquet ({part.stat().st_size} bytes) isn't its manifest's")
-                part.replace(dest)
-            finally:
-                part.unlink(missing_ok=True)
+                    part.unlink(missing_ok=True)
     return gone
 
 
@@ -1163,7 +1173,8 @@ def pull_samples(views, tables, limit_mb=None, say=None):
     """Pulls what the jobs the views `views` select lack of the sample
     `tables` (sample_plan), noting its size (on stderr, or to `say`), and
     refusing it past `limit_mb`; where S3 no longer holds a flush, another
-    copy of its jobs stands in. Each run's GETs and bytes go to its line
+    copy of its jobs stands in, and a flush a prune removes meanwhile is
+    skipped (fetch_samples). Each run's GETs and bytes go to its line
     of the farm's S3 ledger, however the pull ends. Returns whether it
     fetched any. Its lines name the tables the jobs' flushes hold
     (listed_samples). `tables` bring their truth (with_truth)."""
