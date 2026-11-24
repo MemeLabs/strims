@@ -546,7 +546,9 @@ host holds the run, taking no next group and not retiring, until it's
 here. It comes as runs/.<id>.<host>/, moved into place once the run is
 stored, so a fetch that ends after its host was lost puts nothing where
 the run's next host's goes: a run whose host is lost before its fetch
-ends runs again. A fetch that fails starts again a tick on, and one that
+ends runs again, and one whose fetch ended since its host's last sync
+is stored as the host goes (a notice's time, a wind-down's end). A
+fetch that fails starts again a tick on, and one that
 fails FETCH_TRIES (5) times fails the run. A run's out dir no
 controller stored (its host gone) and fetches cut short are cleared as
 a run starts, but a kept host's (--keep), which reports its runs again.
@@ -2719,9 +2721,10 @@ class Host:
     given: set[str] = dataclasses.field(default_factory=set)
     drained: int = 0
     # The jobs its worker ran at the last sync, and its finished testbed
-    # runs whose out dirs weren't here yet (exchange's `held`).
+    # runs whose out dirs weren't here yet, each its result as reported, by
+    # wid (exchange's `held`).
     running: set[str] = dataclasses.field(default_factory=set)
-    held: set[str] = dataclasses.field(default_factory=set)
+    held: dict[str, dict] = dataclasses.field(default_factory=dict)
     # Its store (worker.py): the stored jobs whose flush hasn't landed, by
     # wid, each flush's index lines waiting for it, the flushes landed (with
     # their records), and those to ack; whether it's asked to flush; its
@@ -3661,6 +3664,7 @@ class Run:
         host.assigned.clear()
 
     def lose(self, host: Host, why: str, terminate_it: bool = True) -> None:
+        self.take_fetched(host)
         if host.deadline is not None:
             why += f"; {host.drained} jobs ran while it drained"
         log(f"lost {host.id} ({host.type} in {host.zone}): {why}; {len(host.assigned)} jobs requeued")
@@ -3675,10 +3679,25 @@ class Run:
             except AwsError as e:
                 log(f"terminating {host.id}: {e}")
 
+    def take_fetched(self, host: Host) -> None:
+        """Takes `host`'s held runs (Host.held) whose out dirs have come
+        since its last sync, as a sync would have (take_done), before it
+        goes (lose; a wind-down's end, wind_down): its last sync may have
+        come before them, and end_host would remove them, running them
+        again. One still on its way, or whose fetch failed, isn't waited
+        for: it runs again."""
+        with self.fetch_lock:
+            here = [res for wid, res in host.held.items()
+                    if self.staged(host, self.items[wid]).is_dir()]
+        for res in here:
+            del host.held[res["id"]]
+            self.take_done(host, res)
+
     def end_host(self, host: Host) -> None:
         """Marks `host` lost: its fetches queued never start, one under way
         ends without putting its dir in place (fetch), and the dirs fetched
-        but not stored go. Its runs held for them run again (requeue)."""
+        but not stored go. Its runs held for them run again (requeue): lose
+        takes those whose dirs came first (take_fetched)."""
         with self.fetch_lock:
             host.state, host.ended = "lost", time.time()
             for key in [k for k in self.fetching if k[0] == host.id]:
@@ -3799,7 +3818,7 @@ class Run:
                 if self.fetched(host, res):
                     done.append(res)
                 else:
-                    reply.setdefault("held", []).append(res["id"])
+                    reply.setdefault("held", []).append(res)
             reply["done"] = done
         return reply
 
@@ -3923,41 +3942,47 @@ class Run:
         host.drop = [w for w in host.drop if w not in drop]
         return reply
 
+    def take_done(self, host: Host, res: dict) -> None:
+        """A finished job `res` its host reports (absorb; a held run's
+        whose out dir came since, take_fetched): stored, failed, or
+        acked as nothing more."""
+        wid = res["id"]
+        # A stored job's result is acked once its flush lands (land).
+        if wid in host.stored:
+            return
+        item = host.assigned.pop(wid, None)
+        if item is None:
+            item = self.items.get(wid)
+            if item is None or wid in self.done:
+                host.acks.append(wid)
+                if item is not None and self.testbed is not None:
+                    self.unstage(host, item)
+                return
+        if item.copy == "canary":
+            host.acks.append(wid)
+            return  # the boot's, whose ack didn't arrive
+        if res.get("requeue"):
+            # Killed for an interruption or the host's end: no attempt
+            # spent, and back to the queue unless given back already.
+            host.acks.append(wid)
+            if wid not in host.given and item not in self.queue:
+                self.queue.appendleft(item)
+            host.given.discard(wid)
+            return
+        host.busy_s += res.get("wall_s") or 0
+        if res.get("row") is not None:
+            if host.deadline is not None:
+                host.drained += 1
+            self.store(host, item, res)
+            if res.get("flush") is None:
+                host.acks.append(wid)
+        else:
+            host.acks.append(wid)
+            self.fail(host, item, res)
+
     def absorb(self, host: Host, reply: dict) -> None:
         for res in reply["done"]:
-            wid = res["id"]
-            # A stored job's result is acked once its flush lands (land).
-            if wid in host.stored:
-                continue
-            item = host.assigned.pop(wid, None)
-            if item is None:
-                item = self.items.get(wid)
-                if item is None or wid in self.done:
-                    host.acks.append(wid)
-                    if item is not None and self.testbed is not None:
-                        self.unstage(host, item)
-                    continue
-            if item.copy == "canary":
-                host.acks.append(wid)
-                continue  # the boot's, whose ack didn't arrive
-            if res.get("requeue"):
-                # Killed for an interruption or the host's end: no attempt
-                # spent, and back to the queue unless given back already.
-                host.acks.append(wid)
-                if wid not in host.given and item not in self.queue:
-                    self.queue.appendleft(item)
-                host.given.discard(wid)
-                continue
-            host.busy_s += res.get("wall_s") or 0
-            if res.get("row") is not None:
-                if host.deadline is not None:
-                    host.drained += 1
-                self.store(host, item, res)
-                if res.get("flush") is None:
-                    host.acks.append(wid)
-            else:
-                host.acks.append(wid)
-                self.fail(host, item, res)
+            self.take_done(host, res)
         for f in reply.get("flushes", []):
             self.land(host, f["seq"], f)
         if reply.get("s3"):
@@ -3977,8 +4002,8 @@ class Run:
         if broke:
             host.broken = st["broken"].strip().splitlines()[-1]
         host.running = set(reply["running"])
-        host.held = set(reply.get("held", []))
-        there = set(reply["queued"]) | set(reply["running"]) | set(reply.get("folding", [])) | host.held
+        host.held = {res["id"]: res for res in reply.get("held", [])}
+        there = set(reply["queued"]) | set(reply["running"]) | set(reply.get("folding", [])) | set(host.held)
         note = reply.get("note")
         if note != host.note:
             if note:
@@ -4103,9 +4128,10 @@ class Run:
         what it holds, as on an interruption notice but by WIND_DOWN_S from
         now (or its own notice's time, if sooner). Its syncs, a DRAIN_TICK
         apart, take what ends and land what lands (index lines written)
-        until nothing is left or that time; a flush not seen to land then
-        is looked for in S3 (recover), and what isn't there is lost with its
-        instance."""
+        until nothing is left or that time; testbed runs whose out dirs came
+        after the last are taken then (take_fetched), a flush not seen to
+        land is looked for in S3 (recover), and what isn't there is lost
+        with its instance."""
         live = [h for h in self.hosts
                 if h.state == "ready" and (h.stored or any(i.copy != "canary" for i in h.assigned.values()))]
         if not live:
@@ -4138,6 +4164,9 @@ class Run:
             self.flush_rows()
             self.flush_s3()
             time.sleep(max(0.0, (2 if self.local else DRAIN_TICK) - (time.time() - now)))
+        for h in live:
+            if h.state == "ready":
+                self.take_fetched(h)
         held = sum(len(h.stored) for h in live if h.state == "ready")
         for h in live:
             if h.state == "ready" and h.unlanded:

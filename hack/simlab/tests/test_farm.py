@@ -1584,6 +1584,7 @@ class TestbedTables(unittest.TestCase):
     def absorb(self, fp, run, host, **reply):
         base = {"done": [], "flushes": [], "running": [], "queued": [], "folding": [], "started": {},
                 "store": None, "ending": None, "interrupting": None, "serving": True}
+        run.take_done.side_effect = lambda *a: fp.Run.take_done(run, *a)
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             fp.Run.absorb(run, host, {**base, **reply})
 
@@ -1614,7 +1615,7 @@ class TestbedTables(unittest.TestCase):
             t0 = time.monotonic()
             reply = fp.Run.exchange(run, host, [], [])
             self.assertLess(time.monotonic() - t0, 2)
-            return [r["id"] for r in reply["done"]], reply.get("held", [])
+            return [r["id"] for r in reply["done"]], [r["id"] for r in reply.get("held", [])]
 
         # One fetcher thread: w2 waits behind w1, and the sync waits for neither.
         with mock.patch.object(fp, "FETCH_RETRY_S", 0):
@@ -1671,10 +1672,14 @@ class TestbedTables(unittest.TestCase):
         """A failed fetch wakes no one, and starts again only FETCH_RETRY_S
         after the sync that found it failed: syncs sooner (another fetch's
         end, a boot) start none. The sync that finds FETCH_TRIES failures
-        fails the run, which absorb takes as a failed run."""
+        fails the run, which absorb takes as a failed run (fail): one
+        attempt spent, and the job queued again."""
         fp = farm_of(self.dir)
         run, _ = self.fetch_run(fp, ["w1"])
+        run.attempts, run.queue = collections.Counter(), collections.deque()
+        run.fail.side_effect = lambda *a: fp.Run.fail(run, *a)
         host = self.broken_host(fp, "i-1", dir=self.dir / "h1")  # no done/: each fetch fails at once
+        host.assigned["w1"] = run.items["w1"]
         clock = [1000.0]
 
         def sync():
@@ -1699,6 +1704,67 @@ class TestbedTables(unittest.TestCase):
             self.assertRegex(res["error"], rf"didn't come from i-1 in {fp.FETCH_TRIES} tries: .*No such file")
         self.assertFalse(run.wake.is_set())
         self.assertEqual((run.fetching, run.fetch_failed), ({}, {}))
+        self.absorb(fp, run, host, done=[res])
+        run.store.assert_not_called()
+        self.assertEqual((run.attempts, list(run.queue), host.assigned, host.acks),
+                         ({"w1": 1}, [run.items["w1"]], {}, ["w1"]))
+
+    def test_a_fetch_that_ends_after_the_last_sync_is_stored_as_its_host_goes(self):
+        """A held run whose out dir comes after its host's last sync, before
+        its notice's time, is stored as the host is lost then (drained), not
+        run again; one still on its way runs again."""
+        fp = farm_of(self.dir)
+        a = self.broken_host(fp, "i-a")
+        gate = threading.Event()
+
+        def fetch(host, res, staged):
+            if res["id"] == "w2":
+                gate.wait(10)
+            if host.state != "lost":
+                staged.mkdir(parents=True)
+
+        run, m = self.fetch_run(fp, ["w1", "w2"], fetch, hosts=[a])
+        run.env_of.return_value = "e"
+        self.addCleanup(gate.set)
+        for name in ("lose", "requeue", "take_fetched", "take_done"):
+            getattr(run, name).side_effect = lambda *a, f=getattr(fp.Run, name), **kw: f(run, *a, **kw)
+        run.queue = collections.deque()
+        a.assigned.update(w1=run.items["w1"], w2=run.items["w2"])
+        done = [{"id": "w1", "row": {"trace": "t"}}, {"id": "w2", "row": {"trace": "t"}}]
+        run.sync.side_effect = lambda *a: {"done": [dict(r) for r in done]}
+        notice = time.time() + 120
+        # The host's last sync: both held, their fetches started. w1's
+        # comes after it; w2's is still on its way at the notice's time.
+        self.absorb(fp, run, a, **fp.Run.exchange(run, a, [], []), interrupting=notice)
+        self.assertEqual((sorted(a.held), a.deadline), (["w1", "w2"], notice))
+        run.lose.assert_not_called()
+        run.fetching[("i-a", "w1")].result(10)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            fp.Run.drained(run, notice)
+        self.assertEqual(a.state, "lost")
+        self.assertEqual((set(run.rows), run.done, run.ran), ({"w1"}, {"w1"}, 1))
+        self.assertEqual((list(run.queue), a.drained), ([run.items["w2"]], 1))
+        self.assertEqual(sorted(p.name for p in (m.state / "runs").iterdir()), ["w1"])
+
+    def test_a_wind_down_drops_queued_runs_and_takes_fetched_ones_at_its_end(self):
+        """A wind-down drops a testbed host's queued runs but not its running
+        one or its held ones (their out dirs on their way), and at its end
+        stores a held run whose out dir came after the last sync."""
+        fp = farm_of(self.dir)
+        a = self.broken_host(fp, "i-a")
+        run, m = self.fetch_run(fp, ["w1", "w2", "w3", "w4"], hosts=[a])
+        run.env_of.return_value = "e"
+        for name in ("take_fetched", "take_done"):
+            getattr(run, name).side_effect = lambda *a, f=getattr(fp.Run, name): f(run, *a)
+        a.assigned.update({w: run.items[w] for w in ("w1", "w2", "w3", "w4")})
+        a.running = {"w3"}
+        a.held = {w: {"id": w, "row": {"trace": "t"}} for w in ("w1", "w2")}
+        (m.state / "runs" / ".w1.i-a").mkdir(parents=True)
+        with mock.patch.object(fp, "WIND_DOWN_S", 0), contextlib.redirect_stdout(io.StringIO()):
+            fp.Run.wind_down(run, "the run ends")
+        self.assertEqual(a.drop, ["w4"])
+        self.assertEqual((set(run.rows), sorted(a.assigned), sorted(a.held)), ({"w1"}, ["w2", "w3"], ["w2"]))
+        self.assertEqual(sorted(p.name for p in (m.state / "runs").iterdir()), ["w1"])
 
     def test_a_fetch_that_ends_after_its_host_is_lost_puts_nothing_in_place(self):
         """A host lost with a fetch under way (a notice's, a wind-down's, no
@@ -1863,14 +1929,15 @@ class TestbedTables(unittest.TestCase):
         a.assigned.update(w1=w1, w2=w2)
         now = time.time()
         notice = now + 120
-        self.absorb(fp, run, a, held=["w1"], running=["w2"], started={"w2": now - 10}, interrupting=notice)
+        held = [{"id": "w1", "row": {}}]
+        self.absorb(fp, run, a, held=held, running=["w2"], started={"w2": now - 10}, interrupting=notice)
         run.lose.assert_not_called()
         self.assertEqual((a.deadline, list(a.assigned), list(run.queue), a.drop), (notice, ["w1"], [w2], []))
         self.assertEqual(fp.Run.take(run, a), [])
         # w2 killed, given back once; w1 still on its way.
-        self.absorb(fp, run, a, done=[{"id": "w2", "row": None, "requeue": True}], held=["w1"],
+        self.absorb(fp, run, a, done=[{"id": "w2", "row": None, "requeue": True}], held=held,
                     interrupting=notice)
-        self.absorb(fp, run, a, held=["w1"], interrupting=notice)
+        self.absorb(fp, run, a, held=held, interrupting=notice)
         run.lose.assert_not_called()
         self.assertEqual((list(a.assigned), list(run.queue), a.drop), (["w1"], [w2], []))
         # w1 is in: stored, and the host, holding nothing, is AWS's.
@@ -1884,7 +1951,7 @@ class TestbedTables(unittest.TestCase):
         b = self.broken_host(fp, "i-b")
         run = self.broken_run(fp, [b], [w1], testbed=mock.Mock())
         b.assigned["w1"] = w1
-        self.absorb(fp, run, b, held=["w1"], interrupting=notice)
+        self.absorb(fp, run, b, held=held, interrupting=notice)
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             fp.Run.drained(run, notice - 1)
             run.lose.assert_not_called()
