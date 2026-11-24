@@ -2097,45 +2097,64 @@ spend AS (
 -- them. Each run of a farm run's name (a costs line: one controller's, as
 -- the same matrices run again share their name), from when it began to
 -- its end: its line's began, its controller's start. A line from before
--- farm.py wrote one began at the ledger's first controller line of its
--- name past the end of the line before it (the binaries its controller
--- put before it launched), or at its end less its wall_s (its first
--- launch) where that is earlier, but never before the line before it
--- ended (a controller that adopted its hosts times its wall from their
--- launch).
+-- farm.py wrote one began at its controller's first ledger line or its
+-- first launch (its end less its wall_s), the earlier, where it launched
+-- after the line before it ended: its controller's first line is the
+-- first of its name past that end and past the name's last host line
+-- before its launch (a controller that died there, its hosts' lines).
+-- One that launched before then (it adopted that line's hosts and times
+-- its wall from their launch) began at its name's first controller line
+-- past that end, or that end.
 lines AS (
-    SELECT run AS farm_run, cost, TRY_CAST("at" AS TIMESTAMPTZ) AS ended, TRY_CAST(began AS TIMESTAMPTZ) AS began,
-           TRY_CAST("at" AS TIMESTAMPTZ) - to_seconds(coalesce(wall_s, 0)) AS launched,
-           lag(TRY_CAST("at" AS TIMESTAMPTZ)) OVER (PARTITION BY run ORDER BY TRY_CAST("at" AS TIMESTAMPTZ), cost)
-               AS before
-    FROM raw.costs),
+    SELECT farm_run, cost, ended, began, launched,
+           coalesce(lag(ended) OVER (PARTITION BY farm_run ORDER BY ended, cost), '-infinity'::TIMESTAMPTZ) AS before
+    FROM (SELECT run AS farm_run, cost, TRY_CAST("at" AS TIMESTAMPTZ) AS ended, TRY_CAST(began AS TIMESTAMPTZ) AS began,
+                 TRY_CAST("at" AS TIMESTAMPTZ) - to_seconds(coalesce(wall_s, 0)) AS launched
+          FROM raw.costs)),
 ctl AS (SELECT run AS farm_run, source, TRY_CAST("at" AS TIMESTAMPTZ) AS at_ FROM raw.s3_ledger
         WHERE source IN ('controller', 'host')),
--- A run of its name with no costs line yet (live, or a controller that
--- died before writing one), once a testbed run of its ran: from the
--- ledger's first controller or host line of its name past its lines'
--- last end, its end and cost NULL.
+timed AS (
+    SELECT farm_run, cost, ended, before, coalesce(began, CASE
+               WHEN launched >= before THEN least(launched, (
+                   SELECT min(c.at_) FROM ctl c
+                   WHERE c.farm_run = l.farm_run AND c.source = 'controller' AND c.at_ <= l.ended
+                     AND c.at_ > greatest(l.before, coalesce((
+                         SELECT max(h.at_) FROM ctl h
+                         WHERE h.farm_run = l.farm_run AND h.source = 'host' AND h.at_ > l.before
+                           AND h.at_ < l.launched), l.before))))
+               ELSE coalesce((SELECT min(c.at_) FROM ctl c
+                              WHERE c.farm_run = l.farm_run AND c.source = 'controller' AND c.at_ > l.before
+                                AND c.at_ <= l.ended), before) END) AS began
+    FROM lines l),
+-- A run of its name with no costs line (live, or a controller that died
+-- before writing one), once a testbed run of its ran: one in each gap
+-- between its name's runs (before the first's start, between one's end
+-- and the next's start, past the last's end), from the ledger's first
+-- controller or host line there to the next run's start, its end and
+-- cost NULL.
+gaps AS (
+    SELECT farm_run, before AS lo, began AS hi FROM timed
+    UNION ALL
+    SELECT farm_run, max(ended), 'infinity'::TIMESTAMPTZ FROM timed GROUP BY farm_run
+    UNION ALL
+    SELECT DISTINCT farm_run, '-infinity'::TIMESTAMPTZ, 'infinity'::TIMESTAMPTZ FROM ctl
+    WHERE farm_run NOT IN (SELECT farm_run FROM lines)),
 live AS (
-    SELECT c.farm_run, c.began FROM (
-        SELECT l.farm_run, min(l.at_) AS began FROM ctl l
-        LEFT JOIN (SELECT farm_run, max(ended) AS last FROM lines GROUP BY ALL) e USING (farm_run)
-        WHERE e.last IS NULL OR l.at_ > e.last GROUP BY ALL) c
+    SELECT g.farm_run, g.began, g.hi FROM (
+        SELECT g.farm_run, g.hi, min(c.at_) AS began FROM gaps g
+        JOIN ctl c ON c.farm_run = g.farm_run AND c.at_ > g.lo AND c.at_ < g.hi GROUP BY ALL) g
     WHERE EXISTS (SELECT 1 FROM main.experiment_jobs x JOIN main.jobs j USING (k)
-                  WHERE x.exp_id = 'farm/' || c.farm_run AND j.ran_at >= c.began)),
+                  WHERE x.exp_id = 'farm/' || g.farm_run AND j.ran_at >= g.began AND j.ran_at < g.hi)),
 -- Each run's S3 is the ledger's from when it began (the name's first
--- run's, from the ledger's start) to the next run of its name's.
+-- run's, from the ledger's start) to the next run of its name's; its
+-- testbed runs those that ran from its start to its end (an unlined
+-- run's, to the next run's start).
 inv AS (
     SELECT *, CASE WHEN n = 1 THEN '-infinity'::TIMESTAMPTZ ELSE began END AS s3_from
-    FROM (SELECT *, row_number() OVER (PARTITION BY farm_run ORDER BY ended NULLS LAST, cost) AS n
-          FROM (SELECT farm_run, cost, ended,
-                       coalesce(began, greatest(before, least(launched, (
-                           SELECT min(c.at_) FROM ctl c
-                           WHERE c.farm_run = lines.farm_run AND c.source = 'controller'
-                             AND c.at_ > coalesce(lines.before, '-infinity'::TIMESTAMPTZ)
-                             AND c.at_ <= lines.ended)))) AS began
-                FROM lines
+    FROM (SELECT *, row_number() OVER (PARTITION BY farm_run ORDER BY coalesce(ended, began), cost) AS n
+          FROM (SELECT farm_run, cost, ended, began, ended AS until, true AS lined FROM timed
                 UNION ALL BY NAME
-                SELECT farm_run, began FROM live))),
+                SELECT farm_run, began, hi AS until, false AS lined FROM live))),
 -- A run's S3: the ledger's lines in its window (its pulls after it too),
 -- each line of the latest run of its name begun by then; a host's use its
 -- largest running total in the run less the largest it held in the runs
@@ -2192,15 +2211,15 @@ LEFT JOIN (
           WHERE {local} AND arm IS NOT NULL AND commit IS NOT NULL GROUP BY ALL)
     GROUP BY exp_id) USING (exp_id)
 -- A farm run's testbed runs: each run of its name that ran one of them,
--- whole, its cost and S3 (s3_in's).
+-- whole, its cost (NULL while one of them has no line) and S3 (s3_in's).
 LEFT JOIN (
     SELECT 'farm/' || i.farm_run AS exp_id, [i.farm_run] AS farm_runs,
-           sum(i.cost) FILTER (WHERE r.n IS NOT NULL) AS cost_usd,
+           CASE WHEN bool_and(i.lined) FILTER (WHERE r.n IS NOT NULL)
+                THEN sum(i.cost) FILTER (WHERE r.n IS NOT NULL) END AS cost_usd,
            sum(coalesce(x.s3, 0)) FILTER (WHERE r.n IS NOT NULL) AS s3_usd
     FROM inv i
     LEFT JOIN (SELECT DISTINCT i.farm_run, i.n FROM main.experiment_jobs e JOIN main.jobs j USING (k)
-               JOIN inv i ON e.exp_id = 'farm/' || i.farm_run AND j.ran_at >= i.began
-                AND j.ran_at <= coalesce(i.ended, 'infinity'::TIMESTAMPTZ)) r
+               JOIN inv i ON e.exp_id = 'farm/' || i.farm_run AND j.ran_at >= i.began AND j.ran_at <= i.until) r
            USING (farm_run, n)
     LEFT JOIN s3_in x USING (farm_run, n)
     GROUP BY i.farm_run)
@@ -2641,12 +2660,15 @@ TABLE_DOCS = {
         "binaries are the same bytes share ran once, for the matrix of the job that ran it); a farm run's testbed "
         "runs', the runs of its name that ran one of the testbed runs the catalog holds (the same matrices run "
         "again share their name), each whole: a costs line (one controller's, from its start, its line's began, or "
-        "for a line from before farm.py wrote one its controller's first ledger line or its first launch, its end "
-        "less its wall_s, the earlier, to its end) with the S3 the ledger holds from its start to the next run of "
-        "its name's (its pulls after it too; the name's first run's from the ledger's start; a host's use its "
-        "largest running total there less the largest it held in the runs before). A run with no costs line yet "
-        "(still running) that ran one of them is one from its first controller or host line in the ledger, its "
-        "S3 its own and its cost NULL until its line."),
+        "for a line from before farm.py wrote one its controller's first ledger line past the line before it and "
+        "past the hosts' lines before its first launch, or that launch, its end less its wall_s, the earlier; a "
+        "controller that adopted the line before's hosts from that line's end, its own first line where it wrote "
+        "one; to its end) with the S3 the ledger holds from its start to the next run of its name's (its pulls "
+        "after it too; the name's first run's from the ledger's start; a host's use its largest running total "
+        "there less the largest it held in the runs before). A run with no costs line (still running, or a "
+        "controller that died before writing one) that ran one of them is one in each gap between the name's "
+        "runs, from the ledger's first controller or host line there to the next run's start, its S3 its own; "
+        "cost_usd is NULL while a run it takes has no line."),
     "experiment_cells": (
         "table", "an experiment's cell", "exp_id, cell", "experiments USING (exp_id); experiment_jobs USING (exp_id, cell)",
         "A cell as the experiment ran it: sim, test, why, env (its settings), mem_gib (the farm slot's), and the "
@@ -4082,7 +4104,8 @@ def served_note():
     if info.get("scoring_behind"):
         what.append("made before data an index of other code added")
     again = ("simdb.py index from this checkout makes them again" if owns(info)["scoring"]
-             else "main's next index makes them again (this checkout's code isn't main's)")
+             else "run simdb.py index from the main checkout to make them again (this checkout's code isn't "
+                  "main's, and its index leaves them)")
     return (f"catalog: the console serves the catalog's scoring macros ({'; '.join(what)}), not those simdb.py "
             f"lake and view run from this checkout: {again}")
 

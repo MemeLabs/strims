@@ -1228,15 +1228,20 @@ class RunSpend(Fixture):
             line("tb-run", "2026-11-02T11:30:00+00:00", "host", "i-t2", tier1={"post": 3000}),
             line("tb-run", "2026-11-02T11:40:00+00:00", "host", "i-t1", tier1={"post": 7500})]))
         # The testbed run's second run's flush, its job run at 11:45 (the
-        # class's tests share the root).
-        src = "farm/tb-run/i-t2/0"
-        d = self.root / "jobs-tables" / "tb-run"
+        # class's tests share the root: each clears the flushes before).
+        shutil.rmtree(store_host.cache_root() / "cache" / "farm" / "tb-run", ignore_errors=True)
+        self.flush("i-t2", "tb-0123", "2026-11-02T11:45:00Z")
+
+    def flush(self, host, k, at):
+        """A flush of farm/tb-run from `host`, of one job `k` run `at`."""
+        src = f"farm/tb-run/{host}/0"
+        d = self.root / "jobs-tables" / f"tb-run-{host}"
+        db = self.root / "jobs-tables" / f"tb-run-{host}.duckdb"
         shutil.rmtree(d, ignore_errors=True)
-        (self.root / "jobs-tables" / "tb-run.duckdb").unlink(missing_ok=True)
-        meta = golden_cli.job_dir(d, (src, "tb-0123", "testbed", "calibration_star", "tb", "main", 1,
+        db.unlink(missing_ok=True)
+        meta = golden_cli.job_dir(d, (src, k, "testbed", "calibration_star", "tb", "main", 1,
                                       golden_cli.STAR_ENV, golden_cli.TRICKLE, None))
-        meta["at"] = "2026-11-02T11:45:00Z"
-        db = self.root / "jobs-tables" / "tb-run.duckdb"
+        meta["at"] = at
         store_host.fold(db, [meta], src)
         store_host.export(db, store_host.cache_root() / "cache" / src)
 
@@ -1280,6 +1285,70 @@ class RunSpend(Fixture):
         r = self.spend()
         self.assertAlmostEqual(r["cost_usd"], 0.5, places=12)
         self.assertAlmostEqual(r["s3_usd"], (200 + 3000 + 500) * 0.0055 / 1000, places=12)
+
+    def died_between(self, old_last=False):
+        """A run of tb-run between its two lines whose controller died
+        before writing one: its binaries at 10:00 on 2026-11-01, a host
+        at 10:10 and a job of its at 10:30. With `old_last`, the second
+        line is from before farm.py wrote began: its first launch at
+        11:30 (its end less its wall_s), its controller's binaries at
+        11:20."""
+        add = []
+        if old_last:
+            self.edit("costs.jsonl", lambda r: not (r["run"] == "tb-run" and r.get("began")),
+                      [{"run": "tb-run", "kind": "testbed", "at": "2026-11-02T12:00:00+00:00", "cost": 0.5,
+                        "jobs": 1, "wall_s": 1800}])
+            add = [{"run": "tb-run", "at": "2026-11-02T11:20:00+00:00", "source": "controller", "region": "r",
+                    "tier1": {"bin_put": 200}, "tier2": {}, "up": {}, "down": {}, "stored": 0}]
+        line = {"run": "tb-run", "region": "r", "tier2": {}, "up": {}, "down": {}, "stored": 0}
+        self.edit("s3.jsonl", lambda r: True, [
+            {**line, "at": "2026-11-01T10:00:00+00:00", "source": "controller", "tier1": {"bin_put": 400}},
+            {**line, "at": "2026-11-01T10:10:00+00:00", "source": "host", "host": "i-b", "tier1": {"post": 2000}},
+            *add])
+        self.flush("i-b", "tb-0456", "2026-11-01T10:30:00Z")
+        return self.spend()
+
+    def test_a_dead_controllers_run_between_lines_is_its_own(self):
+        # Its S3 its own, not the first line's; its job its run's, which
+        # has no line, so the cost is unknown.
+        r = self.died_between()
+        self.assertIsNone(r["cost_usd"])
+        self.assertAlmostEqual(r["s3_usd"], (400 + 2000 + 3000 + 500) * 0.0055 / 1000, places=12)
+
+    def test_a_dead_controllers_run_before_an_old_line_is_its_own(self):
+        # The old line begins at its own controller's binaries, past the
+        # dead run's host line, not at the dead run's binaries: the dead
+        # run stays one of its own, its cost unknown.
+        r = self.died_between(old_last=True)
+        self.assertIsNone(r["cost_usd"])
+        self.assertAlmostEqual(r["s3_usd"], (400 + 2000 + 200 + 3000 + 500) * 0.0055 / 1000, places=12)
+
+    def test_an_adopters_old_line_begins_at_its_controllers_first_line(self):
+        # The second line from before farm.py wrote began, its wall_s
+        # reaching past the first line's end (it adopted its hosts): it
+        # began at its controller's first line (11:20), not that end, and
+        # the first run's pull at 2026-11-01 09:00 stays the first's.
+        self.edit("costs.jsonl", lambda r: not (r["run"] == "tb-run" and r.get("began")),
+                  [{"run": "tb-run", "kind": "testbed", "at": "2026-11-02T12:00:00+00:00", "cost": 0.5, "jobs": 1,
+                    "wall_s": 4 * 86400}])
+        line = {"run": "tb-run", "region": "r", "tier2": {}, "up": {}, "down": {}, "stored": 0}
+        self.edit("s3.jsonl", lambda r: True, [
+            {**line, "at": "2026-11-01T09:00:00+00:00", "source": "pull", "tier1": {"pull_list": 9}},
+            {**line, "at": "2026-11-02T11:20:00+00:00", "source": "controller", "tier1": {"bin_put": 200}}])
+        r = self.spend()
+        self.assertAlmostEqual(r["cost_usd"], 0.5, places=12)
+        self.assertAlmostEqual(r["s3_usd"], (200 + 3000 + 500) * 0.0055 / 1000, places=12)
+
+    def test_a_live_run_leaves_the_cost_unknown(self):
+        # The second line's job and a live run's after it (a host at
+        # 13:00, a job at 13:30): the cost NULL, not the line's alone.
+        self.edit("s3.jsonl", lambda r: True, [
+            {"run": "tb-run", "at": "2026-11-02T13:00:00+00:00", "source": "host", "host": "i-t3", "region": "r",
+             "tier1": {"post": 600}, "tier2": {}, "up": {}, "down": {}, "stored": 0}])
+        self.flush("i-t3", "tb-0789", "2026-11-02T13:30:00Z")
+        r = self.spend()
+        self.assertIsNone(r["cost_usd"])
+        self.assertAlmostEqual(r["s3_usd"], (3000 + 500 + 600) * 0.0055 / 1000, places=12)
 
     def test_a_live_runs_s3_is_its_own(self):
         # The testbed run's second run has written no costs line yet: from
@@ -2456,7 +2525,8 @@ class Served(DocsFixture):
             self.assertFalse(catalog.owns(self.info())["scoring"])
             self.assertEqual(self.reads()["lake"], 0.125)
             self.assertTrue(catalog.served_note().endswith(
-                ": main's next index makes them again (this checkout's code isn't main's)"))
+                ": run simdb.py index from the main checkout to make them again (this checkout's code isn't "
+                "main's, and its index leaves them)"))
 
     def test_the_reports_readers_take_this_checkouts_sketch_macros(self):
         # forecast.connected, simlab.regimes' and simlab.coverage's reader

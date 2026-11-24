@@ -250,13 +250,18 @@ def derive(srcs):
         raise Refused("\n".join(f"verdicts: {s}: {e}" for s, e in sorted(got.failed.items())))
 
 
+def derived_paths(table, srcs):
+    """Derived `table`'s files of the sources `srcs` that have one."""
+    d = derived_dir(table)
+    return [str(d / name) for name in (s.replace("/", "~") + ".parquet" for s in srcs) if (d / name).exists()]
+
+
 def derived_files(table, srcs):
     """SQL reading derived `table`'s files of the sources `srcs`, as `x`,
     else None. The `v=` directory isn't a hive partition, and a `v` column
     a file holds (DuckDB's, from a file written there with hive
     partitioning on) is left out."""
-    d = derived_dir(table)
-    f = [str(d / name) for name in (s.replace("/", "~") + ".parquet" for s in srcs) if (d / name).exists()]
+    f = derived_paths(table, srcs)
     if not f:
         return None
     return (f"(SELECT COLUMNS(lambda c: c <> 'v') FROM read_parquet({plist(f)}, union_by_name=true, "
@@ -517,9 +522,15 @@ def views(sel, derived=True, fetch=True, say=None):
                 sql.append(f"CREATE VIEW {t} AS SELECT x.* FROM {f} SEMI JOIN runs USING (k, src);")
                 have.add(t)
     # macros.sql's call scoring.sql's: those first.
-    # A column need is judged by the table's files: a view that adds
+    # A column need is judged by the table's files, a derived table's by
+    # its derived files (derived_files leaves `v` out): a view that adds
     # columns (the asks' truth) holds more than they do.
-    sql += scoring_macros(have, lambda t: columns(files(srcs, t)))
+    def cols(t):
+        if derived and t in JUDGED:
+            return columns(derived_paths(t, srcs)) - {"v"}
+        return columns(files(srcs, t))
+
+    sql += scoring_macros(have, cols)
     sql += macros(have)
     return Views("\n".join(sql), have)
 

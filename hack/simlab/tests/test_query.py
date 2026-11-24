@@ -104,6 +104,23 @@ class Views(Fixture):
             self.assertEqual(v.run("SELECT 1 AS one;").names, ["one"])
         self.assertIsNone(v.conn)
 
+    def test_a_column_need_of_a_derived_table_reads_its_derived_files(self):
+        # scoring_statements asks the views' columns of a table it judges
+        # a column need by: a derived table's are its view's, not its
+        # name's raw files'.
+        asked = {}
+        real = query.scoring_macros
+
+        def spy(have, cols=None):
+            asked["cols"] = cols
+            return real(have, cols)
+
+        with mock.patch.object(query, "scoring_macros", spy), query.views(SUITE) as v:
+            for t in ("verdicts", "derived_events"):
+                want = {r["column_name"] for r in v.records(f"DESCRIBE {t};")}
+                self.assertTrue(want)
+                self.assertEqual(asked["cols"](t), want)
+
     def test_the_runs_leave_out_the_columns_older_stores_wrote(self):
         # A runs file an older store wrote, with frames and bytes, beside
         # one without them.
