@@ -1193,9 +1193,13 @@ class RunSpend(Fixture):
     farm run's testbed runs take those that ran the runs the catalog holds,
     from their start to their end, both included, each run's S3 its own
     window of the ledger, from its start, included, to the next run of its
-    name's (the first's from the ledger's start)."""
+    name's (the first's from the ledger's start). A case that edits a
+    name's lines takes a name of its own (two_runs)."""
 
     RUN = golden_cli.FARM.split("/")[1]
+    # The testbed names: the fixture's two, and two_runs' of each case.
+    RUNS = ("tb-run", "tb-bare", "tb-old", "tb-dead", "tb-dead-old", "tb-adopt", "tb-live", "tb-unlined", "tb-first",
+            "tb-gap", "tb-dead-host", "tb-tie", "tb-adopt-bare")
 
     def setUp(self):
         super().setUp()
@@ -1253,42 +1257,50 @@ class RunSpend(Fixture):
             line("tb-run", "2026-11-03T11:50:00+00:00", None, tier1={"pull_list": 3}),
             line("tb-run", "2026-11-03T13:00:00+00:00", "pull", tier2={"pull_get": 10000})]))
 
-        def flush(run, host, jobs):
-            # Host `host`'s flush of farm run `run`'s jobs, (seed, when it
-            # ran) each.
-            src = f"farm/{run}/{host}/0"
-            metas = [{**golden_cli.job_dir(self.root / "jobs-tables" / run / f"{host}-{seed}",
-                                           (src, f"{run}-{seed}", "testbed", "calibration_star", "tb", "main", seed,
-                                            golden_cli.STAR_ENV, golden_cli.TRICKLE, None)), "at": at}
-                     for seed, at in jobs]
-            db = self.root / "jobs-tables" / f"{run}-{host}.duckdb"
-            store_host.fold(db, metas, src)
-            store_host.export(db, store_host.cache_root() / "cache" / src)
-
-        # The testbed run's first run's job, run when it began (its end
-        # less its wall_s), and its third's, run when it ended.
-        # (the class's tests share the root: each clears the flushes before)
-        for run in ("tb-run", "tb-bare"):
+        # The class's tests share the root: each clears the flushes before.
+        for run in self.RUNS:
             shutil.rmtree(store_host.cache_root() / "cache" / "farm" / run, ignore_errors=True)
             shutil.rmtree(self.root / "jobs-tables" / run, ignore_errors=True)
         for db in (self.root / "jobs-tables").glob("tb-*.duckdb"):
             db.unlink()
-        flush("tb-run", "i-t1", [(1, "2026-10-30T11:55:00Z")])
-        flush("tb-run", "i-t3", [(3, "2026-11-03T12:00:00Z")])
-        flush("tb-bare", "i-b", [(1, "2026-11-04T10:30:00Z"), (2, "2026-11-05T11:30:00Z")])
+        # The testbed run's first run's job, run when it began (its end
+        # less its wall_s), and its third's, run when it ended.
+        self.flush("tb-run", "i-t1", [(1, "2026-10-30T11:55:00Z")])
+        self.flush("tb-run", "i-t3", [(3, "2026-11-03T12:00:00Z")])
+        self.flush("tb-bare", "i-b", [(1, "2026-11-04T10:30:00Z"), (2, "2026-11-05T11:30:00Z")])
 
-    def flush(self, host, k, at):
-        """A flush of farm/tb-run from `host`, of one job `k` run `at`."""
-        src = f"farm/tb-run/{host}/0"
-        d = self.root / "jobs-tables" / f"tb-run-{host}"
-        db = self.root / "jobs-tables" / f"tb-run-{host}.duckdb"
-        shutil.rmtree(d, ignore_errors=True)
-        db.unlink(missing_ok=True)
-        meta = golden_cli.job_dir(d, (src, k, "testbed", "calibration_star", "tb", "main", 1,
-                                      golden_cli.STAR_ENV, golden_cli.TRICKLE, None))
-        meta["at"] = at
-        store_host.fold(db, [meta], src)
+    def flush(self, run, host, jobs):
+        """Host `host`'s flush of farm run `run`'s jobs, (seed, when it ran)
+        each."""
+        src = f"farm/{run}/{host}/0"
+        metas = [{**golden_cli.job_dir(self.root / "jobs-tables" / run / f"{host}-{seed}",
+                                       (src, f"{run}-{seed}", "testbed", "calibration_star", "tb", "main", seed,
+                                        golden_cli.STAR_ENV, golden_cli.TRICKLE, None)), "at": at}
+                 for seed, at in jobs]
+        db = self.root / "jobs-tables" / f"{run}-{host}.duckdb"
+        store_host.fold(db, metas, src)
         store_host.export(db, store_host.cache_root() / "cache" / src)
+
+    def two_runs(self, run, held=True):
+        """Farm run `run`, a testbed one of two runs: the first's costs line
+        from before farm.py wrote began (2.0), its host i-t1 (7000) and its
+        controller's last line, the second its line ended (50); the
+        second's line (0.5, began at 11:00 on 2026-11-02), its host i-t2
+        (3000), i-t1 adopted (7500, the first's 7000 in it), and with
+        `held` its job's flush, run at 11:45. The cases that edit a name's
+        lines each take a name of their own, apart from tb-run's."""
+        cost = {"run": run, "kind": "test", "jobs": 1, "wall_s": 300}
+        self.edit("costs.jsonl", lambda r: True, [
+            {**cost, "at": "2026-10-30T12:00:00+00:00", "cost": 2.0},
+            {**cost, "at": "2026-11-02T12:00:00+00:00", "cost": 0.5, "began": "2026-11-02T11:00:00+00:00"}])
+        line = {"run": run, "source": "host", "region": "r", "tier2": {}, "up": {}, "down": {}, "stored": 0}
+        self.edit("s3.jsonl", lambda r: True, [
+            {**line, "at": "2026-10-30T11:58:00+00:00", "host": "i-t1", "tier1": {"post": 7000}},
+            {**line, "at": "2026-10-30T12:00:00+00:00", "source": "controller", "tier1": {"pull_list": 50}},
+            {**line, "at": "2026-11-02T11:30:00+00:00", "host": "i-t2", "tier1": {"post": 3000}},
+            {**line, "at": "2026-11-02T11:40:00+00:00", "host": "i-t1", "tier1": {"post": 7500}}])
+        if held:
+            self.flush(run, "i-t2", [(1, "2026-11-02T11:45:00Z")])
 
     def test_each_run_counts_its_own_window(self):
         catalog.index(workers=0)
@@ -1314,9 +1326,9 @@ class RunSpend(Fixture):
         lines = catalog.lake(f"SELECT cost_usd FROM costs WHERE farm_run = {catalog.q(self.RUN)} ORDER BY finished_at;")
         self.assertEqual([r["cost_usd"] for r in lines], [1.0, 0.25])
 
-    def spend(self):
+    def spend(self, run):
         catalog.index(workers=0)
-        (r,) = catalog.lake("SELECT cost_usd, s3_usd FROM experiments WHERE exp_id = 'farm/tb-run';")
+        (r,) = catalog.lake(f"SELECT cost_usd, s3_usd FROM experiments WHERE exp_id = {catalog.q('farm/' + run)};")
         return r
 
     def edit(self, name, keep, add=()):
@@ -1329,42 +1341,44 @@ class RunSpend(Fixture):
         # The testbed run's second line from before farm.py wrote began:
         # its controller put its binaries at 11:20, before its first
         # launch at 11:30 (its end less its wall_s).
-        self.edit("costs.jsonl", lambda r: not (r["run"] == "tb-run" and r.get("began")),
-                  [{"run": "tb-run", "kind": "testbed", "at": "2026-11-02T12:00:00+00:00", "cost": 0.5, "jobs": 1,
+        self.two_runs("tb-old")
+        self.edit("costs.jsonl", lambda r: not (r["run"] == "tb-old" and r.get("began")),
+                  [{"run": "tb-old", "kind": "testbed", "at": "2026-11-02T12:00:00+00:00", "cost": 0.5, "jobs": 1,
                     "wall_s": 1800}])
         self.edit("s3.jsonl", lambda r: True,
-                  [{"run": "tb-run", "at": "2026-11-02T11:20:00+00:00", "source": "controller", "region": "r",
+                  [{"run": "tb-old", "at": "2026-11-02T11:20:00+00:00", "source": "controller", "region": "r",
                     "tier1": {"bin_put": 200}, "tier2": {}, "up": {}, "down": {}, "stored": 0}])
-        r = self.spend()
+        r = self.spend("tb-old")
         self.assertAlmostEqual(r["cost_usd"], 0.5, places=12)
         self.assertAlmostEqual(r["s3_usd"], (200 + 3000 + 500) * 0.0055 / 1000, places=12)
 
-    def died_between(self, old_last=False):
-        """A run of tb-run between its two lines whose controller died
+    def died_between(self, run, old_last=False):
+        """A run of two_runs' `run` between its two lines whose controller died
         before writing one: its binaries at 10:00 on 2026-11-01, a host
         at 10:10 and a job of its at 10:30. With `old_last`, the second
         line is from before farm.py wrote began: its first launch at
         11:30 (its end less its wall_s), its controller's binaries at
         11:20."""
+        self.two_runs(run)
         add = []
         if old_last:
-            self.edit("costs.jsonl", lambda r: not (r["run"] == "tb-run" and r.get("began")),
-                      [{"run": "tb-run", "kind": "testbed", "at": "2026-11-02T12:00:00+00:00", "cost": 0.5,
+            self.edit("costs.jsonl", lambda r: not (r["run"] == run and r.get("began")),
+                      [{"run": run, "kind": "testbed", "at": "2026-11-02T12:00:00+00:00", "cost": 0.5,
                         "jobs": 1, "wall_s": 1800}])
-            add = [{"run": "tb-run", "at": "2026-11-02T11:20:00+00:00", "source": "controller", "region": "r",
+            add = [{"run": run, "at": "2026-11-02T11:20:00+00:00", "source": "controller", "region": "r",
                     "tier1": {"bin_put": 200}, "tier2": {}, "up": {}, "down": {}, "stored": 0}]
-        line = {"run": "tb-run", "region": "r", "tier2": {}, "up": {}, "down": {}, "stored": 0}
+        line = {"run": run, "region": "r", "tier2": {}, "up": {}, "down": {}, "stored": 0}
         self.edit("s3.jsonl", lambda r: True, [
             {**line, "at": "2026-11-01T10:00:00+00:00", "source": "controller", "tier1": {"bin_put": 400}},
             {**line, "at": "2026-11-01T10:10:00+00:00", "source": "host", "host": "i-b", "tier1": {"post": 2000}},
             *add])
-        self.flush("i-b", "tb-0456", "2026-11-01T10:30:00Z")
-        return self.spend()
+        self.flush(run, "i-b", [(2, "2026-11-01T10:30:00Z")])
+        return self.spend(run)
 
     def test_a_dead_controllers_run_between_lines_is_its_own(self):
         # Its S3 its own, not the first line's; its job its run's, which
         # has no line, so the cost is unknown.
-        r = self.died_between()
+        r = self.died_between("tb-dead")
         self.assertIsNone(r["cost_usd"])
         self.assertAlmostEqual(r["s3_usd"], (400 + 2000 + 3000 + 500) * 0.0055 / 1000, places=12)
 
@@ -1372,7 +1386,7 @@ class RunSpend(Fixture):
         # The old line begins at its own controller's binaries, past the
         # dead run's host line, not at the dead run's binaries: the dead
         # run stays one of its own, its cost unknown.
-        r = self.died_between(old_last=True)
+        r = self.died_between("tb-dead-old", old_last=True)
         self.assertIsNone(r["cost_usd"])
         self.assertAlmostEqual(r["s3_usd"], (400 + 2000 + 200 + 3000 + 500) * 0.0055 / 1000, places=12)
 
@@ -1381,35 +1395,120 @@ class RunSpend(Fixture):
         # reaching past the first line's end (it adopted its hosts): it
         # began at its controller's first line (11:20), not that end, and
         # the first run's pull at 2026-11-01 09:00 stays the first's.
-        self.edit("costs.jsonl", lambda r: not (r["run"] == "tb-run" and r.get("began")),
-                  [{"run": "tb-run", "kind": "testbed", "at": "2026-11-02T12:00:00+00:00", "cost": 0.5, "jobs": 1,
+        self.two_runs("tb-adopt")
+        self.edit("costs.jsonl", lambda r: not (r["run"] == "tb-adopt" and r.get("began")),
+                  [{"run": "tb-adopt", "kind": "testbed", "at": "2026-11-02T12:00:00+00:00", "cost": 0.5, "jobs": 1,
                     "wall_s": 4 * 86400}])
-        line = {"run": "tb-run", "region": "r", "tier2": {}, "up": {}, "down": {}, "stored": 0}
+        line = {"run": "tb-adopt", "region": "r", "tier2": {}, "up": {}, "down": {}, "stored": 0}
         self.edit("s3.jsonl", lambda r: True, [
             {**line, "at": "2026-11-01T09:00:00+00:00", "source": "pull", "tier1": {"pull_list": 9}},
             {**line, "at": "2026-11-02T11:20:00+00:00", "source": "controller", "tier1": {"bin_put": 200}}])
-        r = self.spend()
+        r = self.spend("tb-adopt")
         self.assertAlmostEqual(r["cost_usd"], 0.5, places=12)
         self.assertAlmostEqual(r["s3_usd"], (200 + 3000 + 500) * 0.0055 / 1000, places=12)
 
     def test_a_live_run_leaves_the_cost_unknown(self):
         # The second line's job and a live run's after it (a host at
         # 13:00, a job at 13:30): the cost NULL, not the line's alone.
+        self.two_runs("tb-live")
         self.edit("s3.jsonl", lambda r: True, [
-            {"run": "tb-run", "at": "2026-11-02T13:00:00+00:00", "source": "host", "host": "i-t3", "region": "r",
+            {"run": "tb-live", "at": "2026-11-02T13:00:00+00:00", "source": "host", "host": "i-t3", "region": "r",
              "tier1": {"post": 600}, "tier2": {}, "up": {}, "down": {}, "stored": 0}])
-        self.flush("i-t3", "tb-0789", "2026-11-02T13:30:00Z")
-        r = self.spend()
+        self.flush("tb-live", "i-t3", [(3, "2026-11-02T13:30:00Z")])
+        r = self.spend("tb-live")
         self.assertIsNone(r["cost_usd"])
         self.assertAlmostEqual(r["s3_usd"], (3000 + 500 + 600) * 0.0055 / 1000, places=12)
 
     def test_a_live_runs_s3_is_its_own(self):
         # The testbed run's second run has written no costs line yet: from
         # its first host line (11:30), its S3 its own, its cost unknown.
-        self.edit("costs.jsonl", lambda r: not (r["run"] == "tb-run" and r.get("began")))
-        r = self.spend()
+        self.two_runs("tb-unlined")
+        self.edit("costs.jsonl", lambda r: not (r["run"] == "tb-unlined" and r.get("began")))
+        r = self.spend("tb-unlined")
         self.assertIsNone(r["cost_usd"])
         self.assertAlmostEqual(r["s3_usd"], (3000 + 500) * 0.0055 / 1000, places=12)
+
+    def s3(self, run, at, source, tier1, host=None):
+        """A ledger line of `run` at `at`."""
+        return {"run": run, "at": at, "source": source, "region": "r", "tier1": tier1, "tier2": {}, "up": {},
+                "down": {}, "stored": 0, **({"host": host} if host else {})}
+
+    def test_a_names_run_before_any_line_is_its_own(self):
+        # A name with no costs line yet, a controller line, a host and a
+        # job: one run, its S3 its own, its cost unknown.
+        self.edit("s3.jsonl", lambda r: True, [
+            self.s3("tb-first", "2026-11-06T10:00:00+00:00", "controller", {"bin_put": 100}),
+            self.s3("tb-first", "2026-11-06T10:10:00+00:00", "host", {"post": 1000}, "i-f")])
+        self.flush("tb-first", "i-f", [(1, "2026-11-06T10:30:00Z")])
+        r = self.spend("tb-first")
+        self.assertIsNone(r["cost_usd"])
+        self.assertAlmostEqual(r["s3_usd"], (100 + 1000) * 0.0055 / 1000, places=12)
+
+    def test_a_hosts_line_between_runs_with_no_job_is_the_earlier_runs(self):
+        # The first run's job held too (at 11:57, after its launch at
+        # 11:55), and its host i-t1's line between the runs (7200): no run
+        # of its own, since no job ran there, so the first run's, and the
+        # second's i-t1 counts 300 past it.
+        self.two_runs("tb-gap")
+        self.edit("s3.jsonl", lambda r: True,
+                  [self.s3("tb-gap", "2026-11-01T10:00:00+00:00", "host", {"post": 7200}, "i-t1")])
+        self.flush("tb-gap", "i-t1", [(2, "2026-10-30T11:57:00Z")])
+        r = self.spend("tb-gap")
+        self.assertAlmostEqual(r["cost_usd"], 2.5, places=12)
+        self.assertAlmostEqual(r["s3_usd"], (50 + 7200 + 3000 + 300) * 0.0055 / 1000, places=12)
+
+    def test_a_dead_runs_host_adopted_after_it_counts_in_its_order(self):
+        # A dead controller's run between the lines (binaries at 10:00 on
+        # 2026-11-01, its job at 10:30) whose host is the first run's i-t1
+        # (7200), which the second adopts (7500), and no job of the other
+        # runs held: the dead run's i-t1 counts past the first's 7000, not
+        # past the second's later total.
+        self.two_runs("tb-dead-host", held=False)
+        self.edit("s3.jsonl", lambda r: True, [
+            self.s3("tb-dead-host", "2026-11-01T10:00:00+00:00", "controller", {"bin_put": 400}),
+            self.s3("tb-dead-host", "2026-11-01T10:10:00+00:00", "host", {"post": 7200}, "i-t1")])
+        self.flush("tb-dead-host", "i-t1", [(2, "2026-11-01T10:30:00Z")])
+        r = self.spend("tb-dead-host")
+        self.assertIsNone(r["cost_usd"])
+        self.assertAlmostEqual(r["s3_usd"], (400 + 200) * 0.0055 / 1000, places=12)
+
+    def test_an_old_line_launched_as_the_line_before_ended_begins_there(self):
+        # The second line from before farm.py wrote began, its first launch
+        # (its end less its wall_s) the second the first line ended: it
+        # begins at its launch, not its controller's binaries (11:20), so
+        # the pull between (9) and the first controller's last line at that
+        # second (50) are its.
+        self.two_runs("tb-tie")
+        self.edit("costs.jsonl", lambda r: not (r["run"] == "tb-tie" and r.get("began")),
+                  [{"run": "tb-tie", "kind": "testbed", "at": "2026-11-02T12:00:00+00:00", "cost": 0.5, "jobs": 1,
+                    "wall_s": 3 * 86400}])
+        self.edit("s3.jsonl", lambda r: True, [
+            self.s3("tb-tie", "2026-11-01T09:00:00+00:00", "pull", {"pull_list": 9}),
+            self.s3("tb-tie", "2026-11-02T11:20:00+00:00", "controller", {"bin_put": 200})])
+        r = self.spend("tb-tie")
+        self.assertAlmostEqual(r["cost_usd"], 0.5, places=12)
+        self.assertAlmostEqual(r["s3_usd"], (50 + 9 + 200 + 3000 + 500) * 0.0055 / 1000, places=12)
+
+    def test_an_adopters_old_line_with_no_controller_line_begins_at_the_line_befores_end(self):
+        # The adopter's old line (its wall_s reaching past the first line's
+        # end) with no controller line of its own, and a third run (began
+        # 11:00 on 2026-11-03, its binaries then): it begins where the first
+        # line ended, not at the third's controller or its own hosts' lines,
+        # so the pull between (9) and the first controller's last line (50)
+        # are its.
+        self.two_runs("tb-adopt-bare")
+        self.edit("costs.jsonl", lambda r: not (r["run"] == "tb-adopt-bare" and r.get("began")), [
+            {"run": "tb-adopt-bare", "kind": "testbed", "at": "2026-11-02T12:00:00+00:00", "cost": 0.5, "jobs": 1,
+             "wall_s": 4 * 86400},
+            {"run": "tb-adopt-bare", "kind": "testbed", "at": "2026-11-03T12:00:00+00:00", "cost": 0.125, "jobs": 1,
+             "wall_s": 300, "began": "2026-11-03T11:00:00+00:00"}])
+        self.edit("s3.jsonl", lambda r: True, [
+            self.s3("tb-adopt-bare", "2026-11-01T09:00:00+00:00", "pull", {"pull_list": 9}),
+            self.s3("tb-adopt-bare", "2026-11-03T11:00:00+00:00", "controller", {"bin_put": 100})])
+        r = self.spend("tb-adopt-bare")
+        self.assertAlmostEqual(r["cost_usd"], 0.5, places=12)
+        self.assertAlmostEqual(r["s3_usd"], (50 + 9 + 3000 + 500) * 0.0055 / 1000, places=12)
+
 
 
 class Tiers(Fixture):
