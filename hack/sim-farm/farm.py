@@ -382,13 +382,17 @@ or launching anything, a testbed run's too (below): run it with --regions and wi
 more regions buy. With --json it prints the estimate as one JSON object
 (Run.estimate's: jobs, have_rows, timed, work_slot_h, boot_s, instances,
 slots, slots_by_region, model_wall_s, model_cost, past_runs, wall_s,
-cost, s3_cost), and its text and log on stderr. Once it's done a run
+cost, s3_cost; a testbed run's also host_wall_s, host_cost, fetch_bytes,
+downlink_bytes_s, downlink_runs, downlink_wall_s, downlink_set and
+egress_cost), and its text and log on stderr. Once it's done a run
 logs what it took (launch to finish), what it cost, per 1,000 jobs and
 as instances booting, running jobs (their walls) and idle, and each
 region's mean boot, and adds that, when its controller began (`began`),
 its estimate, and each instance AWS interrupted (its id, type, zone,
-launch, notice and how it ended, which the run asks once more as it ends)
-as a line of target/sim-farm/costs.jsonl.
+launch, notice and how it ended, which the run asks once more as it ends),
+and of a testbed run the out dirs it fetched here (`fetches`, their
+`fetch_bytes`, and `fetch_active_s`, the seconds any was under way), as a
+line of target/sim-farm/costs.jsonl.
 
 A run's S3 use goes to target/sim-farm/s3.jsonl (S3_LEDGER) as it goes,
 priced by the bucket region's list prices (S3_TIER1 and the rest):
@@ -415,16 +419,23 @@ spend reads what the farm has spent from the matrices' farm.log files:
 each run once (each of its matrices' logs holds all of it), and its
 running cost at each status line from its start, and S3's from its ledger,
 on the day of each line. It prints each local day from the first run to
-the last, with the day's spend on EC2 and on S3, its runs and the one
-that spent most on EC2, then the totals, and S3's requests and bytes. A run's first line is the date it
+the last, with the day's spend on EC2, on S3 and on egress (the testbed
+runs' out dirs fetched here, on the day each run ended, at
+EGRESS_USD_PER_GB), its runs and the one that spent most on EC2, then the
+totals, and S3's requests and bytes. A testbed run's egress is its
+costs.jsonl line's `fetch_bytes`; one whose line records none, or that has
+none, is unknown: left out of the sums and counted, and its day's egress
+marked "?". Neither egress nor S3's bytes out to here deduct AWS's free
+100 GB a month, which the account shares and spend can't see. A run's first line is the date it
 started, as the log's times are local times of day; a run without it is
 dated by the first row one of its instances wrote, and a run with neither
 is left out and counted. A run whose matrices' state is gone
 isn't there, but for those costs.jsonl lists, taken as spending evenly
 from the first launch to the end. --csv DIR also writes runs.csv (a run a
 row: name, start, end, cost, instances, the logs it's in, whether it came
-from farm.log or costs.jsonl, and its S3 cost, Tier1 and Tier2 requests,
-and bytes across regions and out to here) and steps.csv (each run's running cost
+from farm.log or costs.jsonl, its S3 cost, Tier1 and Tier2 requests,
+and bytes across regions and out to here, and its egress bytes and cost,
+blank when unknown) and steps.csv (each run's running cost
 at each of its status lines), times in UTC. Like the run's own figures
 these are estimates, not what AWS bills, whose days are UTC.
 
@@ -528,7 +539,15 @@ a node past four, and with a browser 20 s and 1 s a browser more), the
 stream's SECS and its 15 s tail, TABLES_S for its tables with a
 TABLES_BIN, and on a host's first job its images' build (IMAGES_S). It
 says how many jobs each way timed, and scales by what the last testbed
-runs took over their estimates, as a test run's does.
+runs took over their estimates, as a test run's does. The out dirs come
+back over this host's downlink, which bounds the wall and bills the hosts
+that wait on it (testbed_estimate): a job's tarball is expected to be as
+big as its matrix's earlier fetches of its environment, else its
+viewer-seconds at the recorded fetches' bytes per viewer-second, else at
+FETCH_BYTES_PER_VIEWER_S, and they come at the median rate of the last
+testbed runs' fetches, else DOWNLINK_BYTES_S. Their bytes are egress, a
+line of the quote of its own; the quote says which of its walls the
+bound set.
 
 With `paired`, the jobs of one environment and repeat, one per arm, go to
 one instance together and run there one after another, the arms' order
@@ -555,7 +574,8 @@ a run starts, but a kept host's (--keep), which reports its runs again.
 Its row records its arm, commit, environment, repeat, group (the jobs
 that went to one host together) and order there, the instance (id, type,
 zone, CPU model, kernel, Docker version), when it started, its wall time
-and exit, and in `row` the host's numbers: wall_s, the host's steal and
+and exit, its tarball's bytes and the transfer's seconds (fetch_bytes,
+fetch_s), and in `row` the host's numbers: wall_s, the host's steal and
 busy shares of CPU time over the run (steal_pct, busy_pct), steal's worst
 10 s (steal_peak_pct), the 1-minute load's mean and max (load_mean, load_max),
 and node-<i>.jsonl's line counts (node_lines, node_lines_min). A run that
@@ -793,6 +813,23 @@ FETCH_THREADS = 6
 # again as any failed run does.
 FETCH_RETRY_S = TICK
 FETCH_TRIES = 5
+# What AWS bills a GB (2^30 bytes) out of EC2 to the internet: the testbed
+# out dirs fetched here. The AWSDataTransfer price list S3_INTERNET_GB
+# cites, the first 10 TB a month out to the internet, $0.09 from each of
+# the farm's regions. AWS's free 100 GB a month is left out: the account
+# shares it across its services and regions, and the farm can't see what
+# else took it.
+EGRESS_USD_PER_GB = 0.09
+# This host's downlink, in bytes a second, while no testbed run has
+# recorded its fetches (past_downlink): about what testbed-r6b's 96-job
+# run's fetch windows moved, 42 to 47 MB/s.
+DOWNLINK_BYTES_S = 45e6
+# A testbed job's out dir in bytes per viewer-second (VIEWERS times SECS)
+# while no fetch has recorded its bytes (testbed_bytes): that run's,
+# about 350 MB for a 31-viewer run of SECS 70 with PCAP. Those are the
+# out dirs' sizes here; their tarballs, which gzip shrinks by about a
+# fifth, cross the link, so it errs high.
+FETCH_BYTES_PER_VIEWER_S = 350e6 / (31 * 70)
 # How long an instance's master SSH connection outlives its last use.
 CONTROL_PERSIST_S = 300
 # How long a binary's presigned URL lasts (a boot signs its own).
@@ -1394,7 +1431,10 @@ def past_ratios(kind: str = "test") -> tuple[float, float, int]:
     step timed for the most part (old_step_share over a half; unsaid, any
     run since STEP_DEFAULT_AT, which took them unscaled) is left out: its
     ratio is step_factor's error, which the scaled rows of later runs would
-    count again."""
+    count again. A testbed run's ratio is over its hosts' model
+    (`host_wall_s`, `host_cost`: testbed_estimate's before the downlink
+    bound), and a run whose model's wall the downlink bound set is left
+    out: its wall is the downlink's, which the bound counts."""
     def step_clean(r: dict) -> bool:
         share = r["estimate"].get("old_step_share")
         if share is None:
@@ -1406,17 +1446,56 @@ def past_ratios(kind: str = "test") -> tuple[float, float, int]:
         if r.get("kind") == kind and not r.get("interrupted") and r.get("jobs")
         and r.get("wall_s") and r.get("cost")
         and (r.get("estimate") or {}).get("model_wall_s", (r.get("estimate") or {}).get("wall_s"))
-        and step_clean(r)
+        and step_clean(r) and "model" not in r["estimate"].get("downlink_set", ())
     ][-5:]
     if not past:
         return 1.0, 1.0, 0
-    model = [(r["estimate"].get("model_wall_s", r["estimate"]["wall_s"]),
-              r["estimate"].get("model_cost", r["estimate"]["cost"])) for r in past]
+    model = [(r["estimate"].get("host_wall_s", r["estimate"].get("model_wall_s", r["estimate"]["wall_s"])),
+              r["estimate"].get("host_cost", r["estimate"].get("model_cost", r["estimate"]["cost"])))
+             for r in past]
     return (
         statistics.median(r["wall_s"] / w for r, (w, _) in zip(past, model)),
         statistics.median(r["cost"] / c for r, (_, c) in zip(past, model)),
         len(past),
     )
+
+
+def active_s(spans: list[tuple[float, float, int]]) -> float:
+    """The seconds at least one of the transfers `spans` (start, end,
+    bytes) was under way: their union's length."""
+    total, until = 0.0, -math.inf
+    for a, b, _ in sorted(spans):
+        if b > until:
+            total += b - max(a, until)
+            until = b
+    return total
+
+
+def past_downlink() -> tuple[float, int]:
+    """This host's downlink in bytes a second, the median of the last few
+    testbed runs' (costs.jsonl: the bytes they fetched over the seconds a
+    fetch was under way), and how many runs; DOWNLINK_BYTES_S and 0 while
+    none recorded any."""
+    rates = [r["fetch_bytes"] / r["fetch_active_s"] for r in read_jsonl(COSTS)
+             if r.get("kind") == "testbed" and r.get("fetch_bytes") and r.get("fetch_active_s")][-5:]
+    return (statistics.median(rates), len(rates)) if rates else (DOWNLINK_BYTES_S, 0)
+
+
+def viewer_s(env: dict[str, str]) -> int:
+    """A testbed job's viewer-seconds: VIEWERS times SECS, run.sh's
+    defaults (3, 180) where unset."""
+    return int(env.get("VIEWERS", "3")) * int(env.get("SECS", "180"))
+
+
+def fetched_rows() -> list[dict]:
+    """Every testbed row that recorded its fetch's bytes, in any matrix's
+    rows.jsonl, each run once (a run of several matrices is in each)."""
+    seen: dict[tuple, dict] = {}
+    for path in sorted(FARM.glob("*/rows.jsonl")):
+        for r in read_jsonl(path):
+            if r.get("kind") == "testbed" and r.get("fetch_bytes"):
+                seen.setdefault((r.get("id"), r.get("host")), r)
+    return list(seen.values())
 
 
 def past_stored_per_job(kind: str = "test") -> float:
@@ -3186,6 +3265,11 @@ class Run:
         self.fetcher = cf.ThreadPoolExecutor(max_workers=FETCH_THREADS)
         self.fetching: dict[tuple[str, str], cf.Future] = {}
         self.fetch_failed: dict[tuple[str, str], tuple[int, float, str]] = {}
+        # Each tarball that came (its transfer's start, end and bytes), for
+        # the run's costs.jsonl line, and each run's (bytes, seconds) by
+        # host and id until store_testbed takes them into its row.
+        self.fetch_spans: list[tuple[float, float, int]] = []
+        self.fetch_of: dict[tuple[str, str], tuple[int, float]] = {}
         self.fetch_lock = threading.Lock()
         # The binaries in S3, when the run puts them there (setup_aws).
         self.s3_bins: Binaries | None = None
@@ -3419,6 +3503,11 @@ class Run:
         self.ran += 1
         at = datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds")
         seq = res.get("flush")
+        # Its tarball's bytes and the transfer's seconds (fetch), what an
+        # estimate's bytes take.
+        with self.fetch_lock:
+            got = self.fetch_of.pop((host.id, item.wid), None)
+        fetch = {"fetch_bytes": got[0], "fetch_s": round(got[1], 3)} if got else {}
         for m, j in self.owners[jid]:
             self.share_run(jid, m)
             rec = {
@@ -3436,6 +3525,7 @@ class Run:
                 **{k: res.get(k) for k in ("cpu_model", "kernel", "docker", "started", "wall_s", "exit")},
                 "at": at,
                 "run_dir": f"runs/{jid}",
+                **fetch,
             }
             if seq is not None:
                 rec["key"] = res.get("key")
@@ -3888,6 +3978,7 @@ class Run:
             if fut is not None:
                 fut.cancel()
             self.fetch_failed.pop(key, None)
+            self.fetch_of.pop(key, None)
         shutil.rmtree(self.staged(host, item), ignore_errors=True)
 
     def fetch(self, host: Host, res: dict, staged: Path) -> str | None:
@@ -3895,7 +3986,10 @@ class Run:
         user, as `staged` (staged): None once it's there, else why not. One
         whose host was lost before it started (end_host) fetches nothing,
         one whose host was lost meanwhile isn't put there, and one whose
-        run is done meanwhile (on another host) neither."""
+        run is done meanwhile (on another host) neither. A tarball that came
+        whole counts in fetch_spans, its bytes having crossed whatever
+        follows, and its bytes and transfer's seconds go to fetch_of for
+        its row."""
         with self.fetch_lock:
             if host.state == "lost":
                 return "its host is lost"
@@ -3903,10 +3997,15 @@ class Run:
         tar = staged.with_name(staged.name + ".tar.gz")
         try:
             staged.parent.mkdir(parents=True, exist_ok=True)
+            t0 = time.time()
             if self.local:
                 shutil.copyfile(host.dir / "done" / f"{res['id']}.tar.gz", tar)
             else:
                 self.ssh.get(host, f"farm/done/{res['id']}.tar.gz", tar)
+            t1, size = time.time(), tar.stat().st_size
+            with self.fetch_lock:
+                self.fetch_spans.append((t0, t1, size))
+                self.fetch_of[(host.id, res["id"])] = (size, t1 - t0)
             shutil.rmtree(tmp, ignore_errors=True)
             with tarfile.open(tar) as t:
                 t.extractall(tmp, filter="data")
@@ -4867,14 +4966,62 @@ class Run:
                 testbed_model_s(self.env_of(i.job), "TABLES_BIN" in m.artifacts), "run.sh")
         return out
 
+    def testbed_bytes(self, items: list[Item]) -> dict[str, tuple[float, str]]:
+        """Each testbed item's expected tarball, in bytes, and what sized
+        it: the mean of its matrix's earlier fetches of its environment
+        ("rows", keyed as testbed_walls keys walls), else its viewer-seconds
+        (viewer_s) at the bytes per viewer-second of every recorded fetch
+        of its PCAP setting, else of every one ("rate", fetched_rows), else
+        at FETCH_BYTES_PER_VIEWER_S ("default")."""
+        rows = fetched_rows()
+        seen: dict[tuple[str, str], list[int]] = {}
+        for m in self.ms:
+            for r in read_jsonl(m.state / "rows.jsonl"):
+                if r.get("fetch_bytes"):
+                    env = {k: v for k, v in (r.get("env") or {}).items() if k not in m.repeat_env}
+                    seen.setdefault((m.name, json.dumps(env, sort_keys=True)), []).append(r["fetch_bytes"])
+        rate: dict[str | None, float] = {}
+        for pcap in {(r.get("env") or {}).get("PCAP") for r in rows} | {None}:
+            got = [r for r in rows if pcap is None or (r.get("env") or {}).get("PCAP") == pcap]
+            vs = sum(viewer_s(r.get("env") or {}) for r in got)
+            if vs:
+                rate[pcap] = sum(r["fetch_bytes"] for r in got) / vs
+        out = {}
+        for i in items:
+            m = self.owners[i.job.id][0][0] if i.job.id in self.owners else self.ms[0]
+            env = self.env_of(i.job)
+            past = seen.get((m.name, json.dumps({k: v for k, v in env.items() if k not in m.repeat_env},
+                                                 sort_keys=True)))
+            r = rate.get(env.get("PCAP"), rate.get(None))
+            out[i.wid] = ((statistics.fmean(past), "rows") if past else (viewer_s(env) * r, "rate") if r
+                          else (viewer_s(env) * FETCH_BYTES_PER_VIEWER_S, "default"))
+        return out
+
     def testbed_estimate(self) -> dict:
         """A testbed run's estimate (the module docs): its jobs' walls
         (testbed_walls), a host per group of the first launch's type where
         the budgets have room (plan_fleet), the groups longest first onto
         the least loaded host, a host's first job building its images
         (IMAGES_S), each host billed from its launch through its boot and
-        its jobs, the wall the last host's and two syncs; then both times
-        what the last testbed runs took over their estimates."""
+        its jobs, the wall the last host's and two syncs (the hosts'
+        model, `host_wall_s` and `host_cost`); then both times what the
+        last testbed runs took over their hosts' models (past_ratios).
+
+        The out dirs come back over this host's downlink, at the rate the
+        last runs' fetches moved (past_downlink): its jobs' tarballs
+        (testbed_bytes, `fetch_bytes`) can't all be here before the boot,
+        the first job's end (no fetch starts sooner) and their bytes over
+        that rate, and two syncs (`downlink_wall_s`). Past the hosts' last
+        job ends (the longest host's), that leaves a tail in which the hosts
+        wait, each holding its last run until its fetch is done: the last
+        wave's fetches end in turn across the tail, so the hosts, in the
+        order their last jobs end, each wait an equal step more of it than
+        the one before, the last all of it, and are billed for the wait. The model's wall and cost are
+        the larger of the hosts' and the downlink's; the quote's are the
+        larger of the hosts' scaled and the downlink's, which the ratios
+        don't scale (`downlink_set` names the walls the bound set). The
+        bytes are egress to the internet, billed apart (`egress_cost`,
+        EGRESS_USD_PER_GB)."""
         items = [i for i in self.queue if i.wid not in self.done]
         walls = self.testbed_walls(items)
         groups: dict[str, list[Item]] = {}
@@ -4887,6 +5034,7 @@ class Run:
         budgets = {n: r.budget - self.live_vcpus(n) for n, r in self.regions.items()}
         fleet = plan_fleet(self.pools, budgets, self.args.max_vcpus, len(groups), testbed=True)
         busy = [0.0] * len(fleet)
+        first = [0.0] * len(fleet)
         images = [set() for _ in fleet]
         for g in sorted(load, key=lambda g: -load[g]):
             if not fleet:
@@ -4895,12 +5043,32 @@ class Run:
             kind = "browser" if browser[g] else "native"
             # An earlier run's wall holds its images' build already.
             build = kind not in images[h] and walls[groups[g][0].wid][1] == "run.sh"
+            if not busy[h]:
+                first[h] = walls[groups[g][0].wid][0] + (IMAGES_S[kind] if build else 0)
             busy[h] += load[g] + (IMAGES_S[kind] if build else 0)
             images[h].add(kind)
-        wall = b + max(busy) + 2 * TICK if fleet else None
-        cost = sum((p.price + INSTANCE_EXTRA_HOURLY) * max(60.0, b + busy[k] + TICK) / 3600
-                   for k, p in enumerate(fleet)) if fleet else None
+        sized = self.testbed_bytes(items)
+        self.sized_by = collections.Counter(how for _, how in sized.values())
+        nbytes = sum(n for n, _ in sized.values())
+        rate, rate_runs = past_downlink()
+        hourly = [p.price + INSTANCE_EXTRA_HOURLY for p in fleet]
+        if fleet:
+            span = max(busy)
+            fetch_s = min((f for f, n in zip(first, busy) if n), default=0.0) + nbytes / rate
+            tail = max(0.0, fetch_s - span)
+            working = sorted((k for k in range(len(fleet)) if busy[k]), key=lambda k: busy[k])
+            held = list(busy)
+            for j, k in enumerate(working, 1):
+                held[k] = busy[k] + tail * j / len(working)
+            host_wall, down_wall = b + span + 2 * TICK, b + max(span, fetch_s) + 2 * TICK
+            host_cost = sum(c * max(60.0, b + n + TICK) / 3600 for c, n in zip(hourly, busy))
+            held_cost = sum(c * max(60.0, b + n + TICK) / 3600 for c, n in zip(hourly, held))
+            wall, cost = max(host_wall, down_wall), max(host_cost, held_cost)
         wall_x, cost_x, runs = past_ratios("testbed")
+        if fleet:
+            down = [w for w, past in (("model", host_wall), ("quote", host_wall * wall_x)) if down_wall > past]
+        else:
+            wall = cost = None
         by_region = collections.Counter(p.region for p in fleet)
         names = list(dict.fromkeys([*self.bins, *([self.duckdb] if self.stores else [])]))
         built = {n: (BIN / n).stat().st_size for n in names if (BIN / n).exists()}
@@ -4926,9 +5094,17 @@ class Run:
             "model_wall_s": round(wall) if wall else None,
             "model_cost": round(cost, 3) if wall else None,
             "past_runs": runs,
-            "wall_s": round(wall * wall_x) if wall else None,
-            "cost": round(cost * cost_x, 2) if wall else None,
+            "wall_s": round(max(host_wall * wall_x, down_wall)) if wall else None,
+            "cost": round(max(host_cost * cost_x, held_cost), 2) if wall else None,
             "s3_cost": round(s3, 3) if s3 is not None else None,
+            "host_wall_s": round(host_wall) if wall else None,
+            "host_cost": round(host_cost, 3) if wall else None,
+            "fetch_bytes": round(nbytes),
+            "downlink_bytes_s": round(rate),
+            "downlink_runs": rate_runs,
+            "downlink_wall_s": round(down_wall) if wall else None,
+            "downlink_set": down if wall else [],
+            "egress_cost": round(nbytes / GB * EGRESS_USD_PER_GB, 2),
         }
 
     def say_estimate(self, est: dict) -> str:
@@ -4976,9 +5152,23 @@ class Run:
         )
         if est["past_runs"]:
             out += (
-                f" (the model's {est['model_wall_s'] / 60:.1f} min and ${est['model_cost']:.2f}, scaled as "
-                f"the last {est['past_runs']} testbed runs took over theirs)"
+                f" (the model's {est['model_wall_s'] / 60:.1f} min and ${est['model_cost']:.2f}, the hosts' "
+                f"scaled as the last {est['past_runs']} testbed runs took over theirs)"
             )
+        sized = getattr(self, "sized_by", collections.Counter())
+        gb = est["fetch_bytes"] / GB
+        out += (
+            f"; ${est['egress_cost']:.2f} of egress, {gb:.1f} GB of out dirs to fetch here ({sized['rows']} sized "
+            f"by their matrices' earlier fetches, {sized['rate']} by the recorded bytes per viewer-second, "
+            f"{sized['default']} by FETCH_BYTES_PER_VIEWER_S) at {est['downlink_bytes_s'] / 1e6:.0f} MB/s ("
+            + (f"the last {est['downlink_runs']} testbed runs' fetches" if est["downlink_runs"]
+               else "DOWNLINK_BYTES_S")
+            + f"), no sooner than {est['downlink_wall_s'] / 60:.1f} min: "
+        )
+        down = est["downlink_set"]
+        out += ({(): "the downlink bound sets neither wall", ("model",): "the downlink bound sets the model's wall",
+                 ("quote",): "the downlink bound sets the quote's wall",
+                 ("model", "quote"): "the downlink bound sets the model's wall and the quote's"}[tuple(down)])
         return head + out
 
     def account(self, now: float, interrupted: bool) -> None:
@@ -5032,6 +5222,14 @@ class Run:
             "work_per_boot": self.args.work_per_boot,
             "estimate": self.estimated,
         }
+        if self.testbed is not None:
+            # The out dirs fetched here: their bytes, egress to the internet,
+            # over the seconds any fetch was under way, the downlink's rate
+            # (past_downlink).
+            with self.fetch_lock:
+                spans = list(self.fetch_spans)
+            rec.update(fetches=len(spans), fetch_bytes=sum(n for *_, n in spans),
+                       fetch_active_s=round(active_s(spans), 1))
         # S3, from the ledger since this controller started: its own, its
         # instances' (an adopted one's from then) and pulls meanwhile. An
         # earlier run of its name (its matrices run before, or this run
@@ -5051,6 +5249,11 @@ class Run:
         msg += f"; boots ${boot:.2f}, jobs ${busy:.2f} ({rec['busy_slot_h']:.1f} slot-h), idle ${idle:.2f}"
         if boots:
             msg += "; boot " + ", ".join(f"{r} {s} s" for r, s in rec["boot_s_by_region"].items())
+        if rec.get("fetches"):
+            gb = rec["fetch_bytes"] / GB
+            msg += (f"; fetched {rec['fetches']} out dirs, {gb:.1f} GB (${gb * EGRESS_USD_PER_GB:.2f} of egress)"
+                    + (f" at {rec['fetch_bytes'] / rec['fetch_active_s'] / 1e6:.0f} MB/s"
+                       if rec["fetch_active_s"] else ""))
         est = self.estimated
         if est and est.get("wall_s"):
             msg += f"; estimated {est['wall_s'] / 60:.1f} min, ${est['cost']:.2f}"
@@ -5961,6 +6164,15 @@ class Spent:
     # When a log it ends was last written, the earliest such log's: when it
     # ended, give or take a write.
     ended_at: float | None = None
+    # A testbed run's, and the bytes of the out dirs it fetched here
+    # (egress; None: unknown, as for a run whose costs.jsonl line records
+    # none or that has no line).
+    testbed: bool = False
+    egress_bytes: int | None = None
+
+    @property
+    def egress_usd(self) -> float | None:
+        return None if self.egress_bytes is None else self.egress_bytes / GB * EGRESS_USD_PER_GB
 
     @property
     def cost(self) -> float:
@@ -6098,8 +6310,32 @@ def costs_spends(farm: Path, runs: list[Spent]) -> list[Spent]:
             continue
         wall = float(c.get("wall_s") or 0)
         start = end - datetime.timedelta(seconds=wall)
-        out.append(Spent(c["run"], start, [(0.0, 0.0), (wall, float(c["cost"]))], wall, c.get("instances", 0), 0))
+        out.append(Spent(c["run"], start, [(0.0, 0.0), (wall, float(c["cost"]))], wall, c.get("instances", 0), 0,
+                         testbed=c.get("kind") == "testbed", egress_bytes=c.get("fetch_bytes")))
     return out
+
+
+def egress_of(farm: Path, runs: list[Spent]) -> None:
+    """Marks the logs' testbed runs and their egress: a run's costs.jsonl
+    line (of its name, ending within SPEND_MATCH_S of it) says its kind
+    and the bytes it fetched (`fetch_bytes`); a run without a line is a
+    testbed run if a matrix of its name keeps testbed rows. A testbed run
+    whose line records no bytes, or that has no line, has unknown egress:
+    the out dirs here are extracted, larger than the tarballs that came by
+    what gzip took, so they can't stand in."""
+    costs = collections.defaultdict(list)
+    for c in read_jsonl(farm / "costs.jsonl"):
+        costs[c["run"]].append(c)
+    for r in runs:
+        if not r.logs or r.start is None:
+            continue
+        c = min(costs.get(r.name, []), default=None,
+                key=lambda c: abs((datetime.datetime.fromisoformat(c["at"]) - r.end).total_seconds()))
+        if c is not None and abs((datetime.datetime.fromisoformat(c["at"]) - r.end).total_seconds()) < SPEND_MATCH_S:
+            r.testbed, r.egress_bytes = c.get("kind") == "testbed", c.get("fetch_bytes")
+        else:
+            r.testbed = any(next(iter(read_jsonl(farm / m / "rows.jsonl")), {}).get("kind") == "testbed"
+                            for m in r.name.split("+") if (farm / m / "rows.jsonl").is_file())
 
 
 def run_label(name: str) -> str:
@@ -6114,6 +6350,7 @@ def spend(farm: Path, csv_dir: Path | None) -> int:
     date_by_rows(farm, runs)
     date_by_costs(farm, runs)
     runs += costs_spends(farm, runs)
+    egress_of(farm, runs)
     undated = [r for r in runs if r.start is None]
     runs = sorted((r for r in runs if r.start is not None), key=lambda r: r.start)
     # S3, from its ledger: each run's requests and bytes, on the day of each
@@ -6135,11 +6372,22 @@ def spend(farm: Path, csv_dir: Path | None) -> int:
         for s, c in r.points:
             days[(r.start + datetime.timedelta(seconds=s)).astimezone().date()][n] += c - prev
             prev = c
-    print(f"{'day':10}  {'spend':>8}  {'S3':>8}  {'runs':>4}  costliest run that day")
+    # Each testbed run's egress on the local day it ended, and the days a
+    # testbed run of unknown egress ended ("?").
+    out_days: dict[datetime.date, float] = collections.defaultdict(float)
+    unknown_days = set()
+    for r in runs:
+        if r.testbed and r.egress_bytes is None:
+            unknown_days.add(r.end.astimezone().date())
+        elif r.testbed:
+            out_days[r.end.astimezone().date()] += r.egress_usd
+    print(f"{'day':10}  {'spend':>8}  {'S3':>8}  {'egress':>8}  {'runs':>4}  costliest run that day")
     day = min([*days, *s3_days])
     while day <= max([*days, *s3_days]):
         by = days.get(day, {})
-        line = f"{day}  {f'${sum(by.values()):.2f}':>8}  {f'${s3_days.get(day, 0.0):.2f}':>8}  {len(by):4}"
+        out = f"${out_days.get(day, 0.0):.2f}" + ("?" if day in unknown_days else "")
+        line = (f"{day}  {f'${sum(by.values()):.2f}':>8}  {f'${s3_days.get(day, 0.0):.2f}':>8}  {out:>8}"
+                f"  {len(by):4}")
         if by:
             n = max(by, key=by.get)
             line += f"  {run_label(runs[n].name)} ${by[n]:.2f}"
@@ -6148,8 +6396,13 @@ def spend(farm: Path, csv_dir: Path | None) -> int:
     total = S3Use()
     for use in s3_runs.values():
         total.add(use)
-    note = (f"{len(runs)} runs, ${sum(r.cost for r in runs):.2f} on EC2 and ${total.cost():.4f} on S3 "
-            "(farm.py's estimates, not billed amounts)")
+    known = [r for r in runs if r.testbed and r.egress_bytes is not None]
+    unknown = [r for r in runs if r.testbed and r.egress_bytes is None]
+    out_gb = sum(r.egress_bytes for r in known) / GB
+    note = (f"{len(runs)} runs, ${sum(r.cost for r in runs):.2f} on EC2, ${total.cost():.4f} on S3 and "
+            f"${out_gb * EGRESS_USD_PER_GB:.2f} of testbed egress ({out_gb:.1f} GB fetched by {len(known)} runs"
+            + (f"; {len(unknown)} testbed runs' bytes unknown, uncounted (?)" if unknown else "")
+            + "; no free tier deducted) (farm.py's estimates, not billed amounts)")
     if undated:
         note += (f"; {len(undated)} undated left out, ${sum(r.cost for r in undated):.2f}: "
                  + ", ".join(run_label(r.name) for r in undated))
@@ -6165,7 +6418,8 @@ def spend(farm: Path, csv_dir: Path | None) -> int:
         with (csv_dir / "runs.csv").open("w", newline="") as f, (csv_dir / "steps.csv").open("w", newline="") as g:
             rw, sw = csv.writer(f, lineterminator="\n"), csv.writer(g, lineterminator="\n")
             rw.writerow(["run_id", "run", "start", "end", "cost_usd", "instances", "matrices", "logged_in",
-                         "s3_usd", "s3_tier1", "s3_tier2", "s3_cross_region_bytes", "s3_internet_bytes"])
+                         "s3_usd", "s3_tier1", "s3_tier2", "s3_cross_region_bytes", "s3_internet_bytes",
+                         "egress_bytes", "egress_usd"])
             sw.writerow(["run_id", "t", "run_cost_usd"])
             # A run's S3 is its name's, every attempt's: on its last row.
             last = {r.name: n for n, r in enumerate(runs, 1)}
@@ -6174,7 +6428,8 @@ def spend(farm: Path, csv_dir: Path | None) -> int:
                 u = s3_runs.get(r.name, S3Use()) if last[r.name] == n else S3Use()
                 rw.writerow([rid, r.name, utc(r.start), utc(r.end), f"{r.cost:.4f}", r.instances, r.logs or "",
                              r.source, f"{u.cost():.4f}", sum(u.tier1.values()), sum(u.tier2.values()), u.cross(),
-                             u.down["internet"]])
+                             u.down["internet"], *(("", "") if r.testbed and r.egress_bytes is None else
+                                                    (r.egress_bytes or 0, f"{r.egress_usd or 0.0:.4f}"))])
                 for s, c in r.points:
                     sw.writerow([rid, utc(r.start + datetime.timedelta(seconds=s)), f"{c:.4f}"])
         print(f"wrote {csv_dir / 'runs.csv'} and {csv_dir / 'steps.csv'}")

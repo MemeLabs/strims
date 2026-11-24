@@ -86,6 +86,7 @@ import argparse
 import collections
 import concurrent.futures as cf
 import contextlib
+import csv
 import datetime
 import functools
 import http.server
@@ -1232,12 +1233,51 @@ class S3Ledger(unittest.TestCase):
                        ready_at=launched + 40, busy_s=60.0)
         run = object.__new__(fp.Run)
         run.__dict__.update(local=False, hosts=[host], testbed=object(), name="m1", began=began, regions={"r1": None},
-                            ran=1, peak_slots=1, args=mock.Mock(work_per_boot=2), estimated=None)
+                            ran=1, peak_slots=1, args=mock.Mock(work_per_boot=2), estimated=None,
+                            fetch_lock=threading.Lock(), fetch_spans=[(10.0, 20.0, 400), (15.0, 25.0, 500),
+                                                                     (40.0, 42.0, 100)])
         with mock.patch.object(fp, "COSTS", costs), mock.patch.object(fp, "log", lambda msg: None):
             run.account(launched + 300, False)
         rec = json.loads(costs.read_text())
         self.assertEqual((rec["run"], rec["began"], rec["s3"]["tier1"], rec["s3"]["stored"]),
                          ("m1", "2026-11-17T21:00:00+00:00", {"post": 9}, 900))
+        # A testbed run's line holds its fetches: their bytes over the 17 s
+        # any was under way (10 to 25 s, 40 to 42 s).
+        self.assertEqual((rec["fetches"], rec["fetch_bytes"], rec["fetch_active_s"]), (3, 1000, 17.0))
+
+    def test_spend_counts_testbed_egress_and_unknown_bytes_apart(self):
+        """spend's egress: a testbed run's fetched bytes from its costs.jsonl
+        line, on the day it ended; a testbed run whose line has none, or
+        with no line (its rows say testbed), unknown, never 0; a test run
+        none."""
+        farm = self.ledger.parent / "farm"
+        start = datetime.datetime(2026, 11, 17, 21, 0).astimezone()
+        for name, at in (("m-tb", "21:00"), ("m-old", "22:00")):
+            (farm / name).mkdir(parents=True)
+            (farm / name / "farm.log").write_text(
+                f"[{at}:00] 2026-11-17\n[{at}:01] {name}: 2 jobs over 1 arms\n"
+                f"[{at}:05] launched i-0{name[2:]}a: c7a.xlarge\n"
+                f"[{at[:3]}10:00] 2 jobs in 10.0 min on 1 instances (1 slots at most): $0.50\n")
+            fp.append_jsonl(farm / name / "rows.jsonl", [{"id": "j", "kind": "testbed"}])
+        end = (start + datetime.timedelta(minutes=10)).astimezone(datetime.UTC)
+        fp.append_jsonl(farm / "costs.jsonl", [
+            {"run": "m-tb", "kind": "testbed", "at": end.isoformat(), "wall_s": 600, "cost": 0.5,
+             "fetch_bytes": 2 * fp.GB, "fetch_active_s": 40},
+            {"run": "old-tb", "kind": "testbed", "at": "2026-11-18T20:00:00+00:00", "wall_s": 600, "cost": 0.25},
+            {"run": "sim", "kind": "test", "at": "2026-11-18T21:00:00+00:00", "wall_s": 600, "cost": 0.25}])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            fp.spend(farm, farm / "csv")
+        lines = out.getvalue().splitlines()
+        day = start.date()
+        self.assertEqual(lines[0].split()[:5], ["day", "spend", "S3", "egress", "runs"])
+        self.assertEqual(next(x for x in lines if x.startswith(str(day))).split()[3], "$0.18?")
+        self.assertIn("$0.18 of testbed egress (2.0 GB fetched by 1 runs; 2 testbed runs' bytes unknown, "
+                      "uncounted (?); no free tier deducted)", out.getvalue())
+        with (farm / "csv" / "runs.csv").open() as f:
+            rows = {r["run"]: (r["egress_bytes"], r["egress_usd"]) for r in csv.DictReader(f)}
+        self.assertEqual(rows, {"m-tb": (str(2 * fp.GB), "0.1800"), "m-old": ("", ""), "old-tb": ("", ""),
+                                "sim": ("0", "0.0000")})
 
     def test_past_stored_per_job_skips_interrupted_runs(self):
         costs = self.ledger.with_name("costs.jsonl")
@@ -1735,7 +1775,8 @@ class TestbedTables(unittest.TestCase):
         fetcher = cf.ThreadPoolExecutor(max_workers=1)
         self.addCleanup(fetcher.shutdown, cancel_futures=True)
         run = mock.Mock(testbed=object(), ms=[m], items=items, owners={w: [(m, i.job)] for w, i in items.items()},
-                        fetching={}, fetch_failed={}, fetch_lock=threading.Lock(), fetcher=fetcher,
+                        fetching={}, fetch_failed={}, fetch_spans=[], fetch_of={}, fetch_lock=threading.Lock(),
+                        fetcher=fetcher,
                         wake=threading.Event(), local=True, hosts=list(hosts), done=set(), rows={},
                         ran=0, order={}, pending_rows={}, seen=collections.defaultdict(list))
         run.name = "r"
@@ -1907,6 +1948,25 @@ class TestbedTables(unittest.TestCase):
         with mock.patch.object(fp, "live_runs", return_value=[other]):
             fp.Run.sweep_fetches(run)
         self.assertEqual(sorted(p.name for p in runs.iterdir()), [".w1.i-b", "w6"])
+
+    def test_a_fetched_runs_row_records_its_tarballs_bytes_and_seconds(self):
+        """A testbed run's row holds its tarball's bytes and its transfer's
+        seconds, and the run's spans count it for its costs.jsonl line."""
+        fp = farm_of(self.dir)
+        host = self.broken_host(fp, "i-a", dir=self.dir / "ha")
+        run, m = self.fetch_run(fp, ["w1"], hosts=[host])
+        run.env_of.side_effect = lambda j: {"SECS": "30"}
+        size = self.pack(host.dir / "done" / "w1.tar.gz").stat().st_size
+        res = {"id": "w1", "row": {"trace": "t"}, "wall_s": 5.0}
+        self.assertFalse(fp.Run.fetched(run, host, res))
+        self.settle(run)
+        self.assertTrue(fp.Run.fetched(run, host, res))
+        host.assigned["w1"] = run.items["w1"]
+        fp.Run.store(run, host, run.items["w1"], res)
+        row = fp.read_jsonl(m.state / "rows.jsonl")[0]
+        self.assertEqual(row["fetch_bytes"], size)
+        self.assertGreaterEqual(row["fetch_s"], 0.0)
+        self.assertEqual(([n for *_, n in run.fetch_spans], run.fetch_of), ([size], {}))
 
     def test_a_run_done_already_is_not_fetched_again(self):
         """A run reported again once it's done (a duplicate run's, its flush
@@ -2489,7 +2549,40 @@ class TestbedTables(unittest.TestCase):
         self.assertIn("4 instances of 4 cores", text)
         self.assertEqual(set(est), {"jobs", "have_rows", "timed", "work_slot_h", "boot_s", "instances", "slots",
                                     "slots_by_region", "model_wall_s", "model_cost", "past_runs", "wall_s",
-                                    "cost", "s3_cost"})
+                                    "cost", "s3_cost", "host_wall_s", "host_cost", "fetch_bytes",
+                                    "downlink_bytes_s", "downlink_runs", "downlink_wall_s", "downlink_set",
+                                    "egress_cost"})
+        # 12 small runs: the downlink bound sets neither wall, and holds no
+        # host.
+        self.assertEqual((est["downlink_set"], est["wall_s"] >= est["downlink_wall_s"]), ([], True))
+        self.assertEqual((est["model_wall_s"], est["model_cost"]), (est["host_wall_s"], est["host_cost"]))
+        self.assertIn("the downlink bound sets neither wall", text)
+        self.assertIn("12 by FETCH_BYTES_PER_VIEWER_S", text)
+        # Recorded fetches: 2 GB for a 3-viewer run of SECS 30, which sizes
+        # the 3-viewer jobs and, per viewer-second, the 15-viewer ones, at
+        # the 10 MB/s the last run's fetches moved: the downlink sets both
+        # walls, the hosts wait out its tail, and the bytes are egress.
+        fp.append_jsonl(m.state / "rows.jsonl", [{"id": "f", "kind": "testbed", "arm": "main", "wall_s": 100.0,
+                                                  "host": "h", "fetch_bytes": 2_000_000_000, "fetch_s": 50.0,
+                                                  "env": {"SECS": "30", "VIEWERS": "3", "JOINS": "y"}}])
+        fp.append_jsonl(fp.COSTS, [{"run": "x", "kind": "testbed", "fetch_bytes": 10**9, "fetch_active_s": 100}])
+        with contextlib.redirect_stdout(io.StringIO()):
+            big = fp.Run([m], args)
+        big.pools, big.regions = run.pools, run.regions
+        est = big.estimate()
+        nbytes = 6 * 2_000_000_000 + 6 * 15 * 30 * 2_000_000_000 / 90
+        self.assertEqual((est["fetch_bytes"], est["downlink_bytes_s"], est["downlink_runs"]),
+                         (round(nbytes), 10**7, 1))
+        self.assertEqual(est["downlink_set"], ["model", "quote"])
+        self.assertEqual((est["model_wall_s"], est["wall_s"]), (est["downlink_wall_s"], est["downlink_wall_s"]))
+        self.assertGreaterEqual(est["downlink_wall_s"], round(b + nbytes / 10**7 + 2 * fp.TICK))
+        self.assertGreater(est["model_cost"], est["host_cost"])
+        self.assertEqual(est["cost"], round(est["model_cost"], 2))
+        self.assertEqual(est["egress_cost"], round(nbytes / fp.GB * fp.EGRESS_USD_PER_GB, 2))
+        text = big.say_estimate(est)
+        self.assertIn(f"${est['egress_cost']:.2f} of egress", text)
+        self.assertIn("6 sized by their matrices' earlier fetches, 6 by the recorded bytes per viewer-second", text)
+        self.assertIn("the downlink bound sets the model's wall and the quote's", text)
         # Two host_cores in one set: refused, as run refuses it.
         (d / "f.toml").write_text(TESTBED_MATRIX.format(commit=commit).replace("host_cores = 4", "host_cores = 8"))
         f = fp.Matrix(str(d / "f.toml"))

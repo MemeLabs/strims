@@ -57,6 +57,11 @@ bills by UTC day.
    `--job-timeout` and the ~15-minute splits room (the longest
    calibration_star job, 34 min at 1 ms and `STRIMS_SIM_CAL_SECS` 240,
    scales to about 44 min).
+   A testbed quote also holds its wall to this host's downlink, which
+   every out dir crosses (about 0.3 GB a 31-viewer run with PCAP), bills
+   the hosts that wait on it, and prices those bytes as egress, a line of
+   its own with no free tier deducted. Quote the egress with the EC2 and
+   S3; `spend` counts it from the runs' recorded fetches.
 3. Give the user the quote, the question the run answers, and why a
    narrower run can't answer it. Nothing runs without their explicit
    approval, unless it fits farm spend they already granted for the
