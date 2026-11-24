@@ -68,9 +68,16 @@ failing so stops after AWS_RETRIES' tries; an AccessDenied, a 403 or any
 other answer but a throttle or a service-side error (a listed code, or a
 bare 5xx) fails at once, its code kept, as does a launch's throttle. A
 launch that failed after a try went unanswered keeps the instance its
-client token finds, else fails with its last answer; Run.scale backs a
-region off for a launch that failed unanswered past its tries, as for a
-throttle. Stdlib alone:
+client token finds, else fails with its last answer and the token, as
+does one whose last answer throttled or failed on the service's side,
+and one with a final answer has none; Run.scale backs a region off for a
+launch that failed unanswered past its tries, as for a throttle. A lost
+launch's token is looked for at its region's budget readings: its
+instance, found late (the describe lagged), is adopted while the run
+wants capacity, and terminated once it wants none (nothing queued: only
+the regions holding tokens are read); a reading begun LOST_LAUNCH_S
+after the failure that misses it drops the token, and a failed one ages
+nothing. Stdlib alone:
 
   python3 hack/simlab/tests/test_farm.py
 """
@@ -80,6 +87,7 @@ import collections
 import concurrent.futures as cf
 import contextlib
 import datetime
+import functools
 import http.server
 import importlib.util
 import io
@@ -2599,10 +2607,12 @@ class BootFailures(unittest.TestCase):
         run.boots_held.return_value = None
         run.wanted.return_value = 5.0
         run.pick.return_value = None
+        run.take_lost.return_value = 0.0
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             fp.Run.scale(run, time.time())
-            run.read_budgets.assert_not_called()
+            # Only the lost launches' readings (take_lost of none wanted).
+            run.take_lost.assert_called_once_with(mock.ANY, 0.0)
             run.pick.assert_not_called()
             # A job queued again: the same instance's needs launch, and a
             # pick of none, with an instance up, says it when failed boots
@@ -3103,6 +3113,17 @@ class AwsRetries(unittest.TestCase):
         got, tries, said = self.launch((254, "", self.THROTTLED))
         self.assertIsInstance(got, fp.AwsError)
         self.assertEqual((got.code, got.unanswered, len(tries), said), ("RequestLimitExceeded", False, 1, []))
+        # An earlier attempt of the CLI's may have gone through unanswered,
+        # the throttle its last: the failure carries its client token, for
+        # the budget readings to look for (Run.take_lost). So does a
+        # service-side error; a final answer launched nothing.
+        self.assertEqual(got.token, tries[0][tries[0].index("--client-token") + 1])
+        unavailable = self.THROTTLED.replace("RequestLimitExceeded", "Unavailable")
+        got, tries, _ = self.launch(*[(254, "", unavailable)] * 4)
+        self.assertEqual((got.code, got.token), ("Unavailable", tries[0][tries[0].index("--client-token") + 1]))
+        no_room = self.THROTTLED.replace("RequestLimitExceeded", "InsufficientInstanceCapacity")
+        got, tries, _ = self.launch((254, "", no_room))
+        self.assertEqual((got.code, got.token, len(tries)), ("InsufficientInstanceCapacity", None, 1))
 
     def test_launch_unanswered_then_failed_keeps_what_it_launched(self):
         # The first try launched, its answer lost; the second is throttled.
@@ -3118,19 +3139,23 @@ class AwsRetries(unittest.TestCase):
         self.assertEqual(tries[2][1:3], ["ec2", "describe-instances"])
         self.assertIn(f"Name=client-token,Values={token}", tries[2])
         self.assertIn("then RequestLimitExceeded, launched i-1 (its client token); keeping it", said[-1])
-        # None found: the launch fails with its last answer.
+        # None found: the launch fails with its last answer, and its token
+        # for the budget readings (the describe lags).
         got, tries, _ = self.launch((255, "", self.TIMEOUT), (254, "", self.THROTTLED), (0, '{"Reservations": []}', ""))
         self.assertIsInstance(got, fp.AwsError)
         self.assertEqual((got.code, got.unanswered, len(tries)), ("RequestLimitExceeded", True, 3))
+        self.assertEqual(got.token, tries[0][tries[0].index("--client-token") + 1])
         # Its describe failing too: the same, said.
         denied = self.DENIED.replace("RunInstances", "DescribeInstances")
         got, tries, said = self.launch((255, "", self.TIMEOUT), (254, "", self.THROTTLED), (254, "", denied))
         self.assertEqual((got.code, len(tries)), ("RequestLimitExceeded", 3))
+        self.assertEqual(got.token, tries[0][tries[0].index("--client-token") + 1])
         self.assertIn("finding what its client token launched: UnauthorizedOperation", said[-1])
         # Its describe unanswered: one try, not aws_cli's four, as the tag
         # sweep covers a miss.
         got, tries, said = self.launch((255, "", self.TIMEOUT), (254, "", self.THROTTLED), (255, "", self.TIMEOUT))
         self.assertEqual((got.code, len(tries)), ("RequestLimitExceeded", 3))
+        self.assertEqual(got.token, tries[0][tries[0].index("--client-token") + 1])
         self.assertIn("finding what its client token launched: no answer", said[-1])
 
     def test_transient_gives_out(self):
@@ -3165,6 +3190,7 @@ class AwsRetries(unittest.TestCase):
             run.boots_held.return_value = None
             run.wanted.return_value = 4.0
             run.pick.side_effect = [self.POOL, None]
+            run.take_lost.return_value = 0.0
             said = []
             with mock.patch.object(fp, "launch", launch), mock.patch.object(fp, "record_region"), \
                     mock.patch.object(fp.time, "time", lambda: clock[0]), mock.patch.object(fp, "log", said.append):
@@ -3181,6 +3207,141 @@ class AwsRetries(unittest.TestCase):
         self.assertEqual(said, [f"eu-north-1: RequestLimitExceeded; no launches there for {fp.THROTTLE_BACKOFF} s"])
         with self.assertRaises(fp.AwsError):
             scale(fp.AwsError("", "Unable to locate credentials."))
+
+    def lost_run(self, clock, budgets=("eu-north-1",)):
+        """A Run over a stand-in AWS, for its lost launches: one job queued,
+        wanting 4 slots, its regions `budgets` (the first REGION's pools),
+        each budget read for real (read_budgets, take_lost) from a quota of
+        64 vCPUs and the spot instances `listing` holds (an exception
+        fails the describe), terminations kept. The run, its listing, the
+        terminations, and the regions each reading asked."""
+        regions = {name: fp.Region(name, "key", {}, "sg-1", ("ami-1", "/dev/sda1"),
+                                   [self.POOL] if name == self.REGION.name else [], budget=16)
+                   for name in budgets}
+        run = mock.MagicMock(
+            hosts=[], testbed=None, queue=collections.deque([fp.Item(mock.Mock(id="j1"))]), waiting={},
+            done=set(), launches_held=False, pools=[self.POOL], regions=regions, backoff={}, last_stuck=0.0,
+            launcher=cf.ThreadPoolExecutor(1), args=argparse.Namespace(max_region_vcpus=None, max_vcpus=None),
+        )
+        self.addCleanup(run.launcher.shutdown)
+        run.boots_held.return_value = None
+        run.boot_skipped.return_value = False
+        run.wanted.return_value = 4.0
+        run.pick.return_value = None
+        for name in ("read_budgets", "take_lost", "live_vcpus"):
+            setattr(run, name, functools.partial(getattr(fp.Run, name), run))
+        other = {"InstanceId": "i-x", "ClientToken": "", "State": {"Name": "running"},
+                 "CpuOptions": {"CoreCount": 2, "ThreadsPerCore": 2}}
+        listing, gone, asked = [[other]], [], []
+
+        def aws(region, *args, **kw):
+            if args[0] == "service-quotas":
+                return {"Quota": {"Value": 64.0}}
+            if args[1] == "terminate-instances":
+                gone.extend(args[3:])
+                return {}
+            asked.append((clock[0], region))
+            if isinstance(listing[0], Exception):
+                raise listing[0]
+            return {"Reservations": [{"Instances": listing[0]}]}
+
+        for obj, name, value in ((fp, "aws", aws), (fp, "record_region", lambda r: None),
+                                 (fp.time, "time", lambda: clock[0])):
+            p = mock.patch.object(obj, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        return run, listing, gone, asked
+
+    def orphan(self, token, state="pending"):
+        return {"InstanceId": f"i-{token}", "ClientToken": token, "State": {"Name": state},
+                "CpuOptions": {"CoreCount": 2, "ThreadsPerCore": 2}, "LaunchTime": "1970-01-01T00:16:40+00:00"}
+
+    def test_a_lost_launchs_instance_is_adopted_when_a_later_budget_reading_finds_it(self):
+        # Case 2: a launch throttled, an earlier attempt of its CLI's maybe
+        # through unanswered; its token is kept. Case 1: the describe lags,
+        # so the next reading misses it, and the one after finds it, which
+        # the run, still wanting capacity, adopts as a launched instance
+        # (Host.found) in the deficit's place: nothing is launched then.
+        clock = [1000.0]
+        run, listing, gone, asked = self.lost_run(clock)
+        r = run.regions[self.REGION.name]
+        err = fp.AwsError("RequestLimitExceeded", self.THROTTLED)
+        err.token = "tk1"
+        launch = mock.Mock(side_effect=err)
+        run.pick.side_effect = [self.POOL] + [None] * 10
+        said = []
+        with mock.patch.object(fp, "launch", launch), mock.patch.object(fp, "log", said.append):
+            fp.Run.scale(run, clock[0])
+            self.assertEqual((launch.call_count, run.hosts), (1, []))
+            self.assertEqual(r.lost, {"tk1": (self.POOL, 1000.0)})
+            for t in (1060.0, 1120.0):  # not due; due, and the describe lags
+                clock[0] = t
+                fp.Run.scale(run, t)
+            self.assertEqual((asked, r.budget), ([(1000.0, r.name), (1120.0, r.name)], 60))
+            self.assertIn("tk1", r.lost)
+            picked = run.pick.call_count
+            clock[0] = 1240.0
+            listing[0] = [listing[0][0], self.orphan("tk1")]
+            fp.Run.scale(run, 1240.0)
+        self.assertEqual(r.lost, {})
+        [h] = run.hosts
+        self.assertEqual((h.id, h.type, h.zone, h.region, h.state, h.found, h.adopted, h.launched),
+                         ("i-tk1", self.POOL.type, self.POOL.zone, r.name, "booting", True, False, 1000.0))
+        run.start_boot.assert_called_once_with(h)
+        # The run's own: not in the budget's other instances.
+        self.assertEqual((r.budget, run.pick.call_count, launch.call_count, gone), (60, picked, 1, []))
+        self.assertIn("eu-north-1: a lost launch made i-tk1 (r7a.xlarge in eu-north-1a), found by its client "
+                      "token; keeping it", said)
+        # Its boot's time holds the wait: none is taken from it.
+        h.ready_at = 1300.0
+        self.assertIsNone(h.boot_s())
+
+    def test_a_lost_launchs_instance_the_run_no_longer_wants_is_terminated(self):
+        # Nothing queued: only the regions holding tokens are read, and
+        # the instance found is terminated, its vCPUs counting against the
+        # budget until the next reading. One shutting down already is
+        # dropped.
+        clock = [1120.0]
+        run, listing, gone, asked = self.lost_run(clock, budgets=("eu-north-1", "eu-west-1"))
+        r = run.regions[self.REGION.name]
+        run.queue.clear()
+        r.lost = {"tk2": (self.POOL, 1000.0), "tk3": (self.POOL, 1000.0)}
+        listing[0] = [listing[0][0], self.orphan("tk2", "running"), self.orphan("tk3", "shutting-down")]
+        said = []
+        with mock.patch.object(fp, "log", said.append):
+            fp.Run.scale(run, clock[0])
+            run.launcher.shutdown(wait=True)
+        self.assertEqual((gone, run.hosts, r.lost, asked), (["i-tk2"], [], {}, [(1120.0, r.name)]))
+        # 64 less i-x's 4 and i-tk3's 4, less i-tk2's 4 terminated.
+        self.assertEqual((r.budget, run.regions["eu-west-1"].budget), (52, 16))
+        self.assertIn("terminating i-tk2: a lost launch made it (r7a.xlarge in eu-north-1a), and the run "
+                      "wants no more", said)
+        self.assertIn("eu-north-1: a lost launch made i-tk3 (r7a.xlarge in eu-north-1a), shutting-down "
+                      "already", said)
+        run.start_boot.assert_not_called()
+
+    def test_a_lost_launchs_token_ages_out_after_lost_launch_s_of_readings(self):
+        # A reading begun under LOST_LAUNCH_S after the failure keeps a
+        # token it misses; a failed one ages nothing, however late; the
+        # first that misses it LOST_LAUNCH_S after drops it.
+        clock = [1000.0 + fp.LOST_LAUNCH_S - 1]
+        run, listing, gone, asked = self.lost_run(clock)
+        r = run.regions[self.REGION.name]
+        r.lost = {"tk4": (self.POOL, 1000.0)}
+        said = []
+        with mock.patch.object(fp, "log", said.append):
+            fp.Run.scale(run, clock[0])
+            self.assertIn("tk4", r.lost)
+            listing[0] = fp.AwsError("", self.TIMEOUT, unanswered=True)
+            clock[0] += fp.BUDGET_REFRESH
+            fp.Run.scale(run, clock[0])
+            self.assertIn("tk4", r.lost)
+            listing[0] = [self.orphan("tk5")]
+            clock[0] += fp.BUDGET_REFRESH
+            fp.Run.scale(run, clock[0])
+        self.assertEqual((r.lost, run.hosts, gone, len(asked)), ({}, [], [], 3))
+        self.assertIn("eu-north-1: no instance of a lost launch's client token 10 min after it failed "
+                      "(r7a.xlarge in eu-north-1a); looking no more", said)
 
     def test_ensure_key_takes_its_duplicate_as_imported(self):
         # The import's first try went through unanswered; the second finds

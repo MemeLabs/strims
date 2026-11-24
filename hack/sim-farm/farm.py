@@ -580,8 +580,13 @@ transiently (no answer, a throttle, a service-side error) past the CLI's
 own 5 attempts is tried again after 2, 5 and 15 s (aws_cli), but for a
 launch's throttle, which backs the region off for a minute at once; a
 launch that still fails so backs its region off for 10 minutes, from
-its failure, and one that went through unanswered keeps the instance
-its client token finds. In
+its failure. A failed launch that may have gone through (a try
+unanswered, or a last answer that throttled or failed on the service's
+side, which may follow an attempt that went through) keeps the instance
+its client token finds, then or at one of its region's budget readings
+(every 2 minutes) over the next 10 (LOST_LAUNCH_S), which list the
+region's spot instances anyway; one found once the run wants no more is
+terminated. In
 each region, the farm needs
 subnets that map public IPs on launch; on first use there it imports the
 key pair and creates the security group, and each run finds that
@@ -744,6 +749,17 @@ SLOW_BOOT_S = 60
 THROTTLE_BACKOFF = 60
 PRICE_REFRESH = 600
 BUDGET_REFRESH = 120
+# A failed launch that may have launched all the same (AwsError.token) is
+# looked for by its client token at each budget reading of its region
+# (Run.read_budgets) until one finds its instance or one begun LOST_LAUNCH_S
+# after the failure misses it. EC2's describes lag its launches by seconds,
+# a few minutes at worst (its eventual consistency), so a reading that late
+# finds none because there is none, or because it's gone already; five
+# readings fit in the window. A reading that fails ages nothing: the outage
+# that lost the launch's answer can outlast the window. What a dropped
+# token's instance would have been is the tag sweep's (Run.terminate_all),
+# or its user-data's shutdown at --hours.
+LOST_LAUNCH_S = 600
 SYSTEM_GIB = 4
 # What a job is taken to need, in seconds of its slot, when no row says,
 # and an instance's boot (launch to its canary passed) before any is
@@ -1997,12 +2013,14 @@ def build_testbed(matrix: Matrix) -> None:
 class AwsError(Exception):
     """A failed aws CLI call (aws): its answer's code, none without an
     answer, and whether any of its tries went unanswered, which may have
-    gone through all the same."""
+    gone through all the same. A failed launch that may have launched
+    sets `token`, its client token (launch)."""
 
     def __init__(self, code: str, msg: str, unanswered: bool = False) -> None:
         super().__init__(msg)
         self.code = code
         self.unanswered = unanswered
+        self.token: str | None = None
 
 
 def aws_code(stderr: str) -> str:
@@ -2286,20 +2304,26 @@ def spot_quota(region: str) -> int | None:
         return None
 
 
-def spot_vcpus_outside(region: str, mine: set[str]) -> int:
+def spot_vcpus_outside(region: str, mine: set[str], tokens: Collection[str] = ()) -> tuple[int, dict[str, dict]]:
     """The spot vCPUs the region's quota counts, but for the instances
-    `mine`. Instances shutting down still count."""
+    `mine` and the pending or running ones launched by the client tokens
+    `tokens` (the run's lost launches, Region.lost); and every instance a
+    token launched, by its token. Instances shutting down still count."""
     r = aws(
         region, "ec2", "describe-instances", "--filters", "Name=instance-lifecycle,Values=spot",
         "Name=instance-state-name,Values=pending,running,shutting-down",
     )
-    total = 0
+    total, found = 0, {}
     for res in r["Reservations"]:
         for i in res["Instances"]:
+            if (token := i.get("ClientToken")) in tokens:
+                found[token] = i
+                if i["State"]["Name"] in ("pending", "running"):
+                    continue
             if i["InstanceId"] not in mine:
                 c = i["CpuOptions"]
                 total += c["CoreCount"] * c["ThreadsPerCore"]
-    return total
+    return total, found
 
 
 @dataclasses.dataclass(frozen=True)
@@ -2332,7 +2356,10 @@ class Pool:
 @dataclasses.dataclass(eq=False)
 class Region:
     """A region the run launches in: what its instances launch with, its
-    pools, and its share of its spot quota (None until read)."""
+    pools, and its share of its spot quota (None until read); and the
+    client tokens of its failed launches that may have launched all the
+    same, each with its launch's pool and when it failed, until a budget
+    reading finds the instance or LOST_LAUNCH_S has passed."""
 
     name: str
     key_name: str
@@ -2342,6 +2369,7 @@ class Region:
     pools: list[Pool] = dataclasses.field(default_factory=list)
     budget: int | None = None
     next_budget: float = 0.0
+    lost: dict[str, tuple[Pool, float]] = dataclasses.field(default_factory=dict)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -2545,16 +2573,26 @@ def launch(run: str, pool: Pool, region: Region, user_data: Path) -> str:
     fails at once (THROTTLE_ERRORS), for Run.scale to back the region off
     rather than ask again here. A launch that failed after a try went
     unanswered may have launched all the same: the instance its client
-    token finds is kept and boots as a launched one does, and one the
-    describe misses (it lags, or it too goes unanswered) is the run's tag
-    sweep's (Run.terminate_all). That sweep covers a miss, so the describe
-    makes one try, not aws_cli's four, after the launch's held the tick
-    for minutes."""
+    token finds is kept and boots as a launched one does. So may one whose
+    last answer is a throttle or a service-side error (aws_transient): the
+    CLI says only its last attempt's error, and an earlier attempt of the
+    same invocation may have gone through unanswered. Such a failure
+    carries its client token (AwsError.token) when the describe misses
+    (it lags, or it too goes unanswered) or isn't made (no try was seen
+    unanswered, and a throttled region would throttle it too); Run.scale
+    keeps it for the region's budget readings to look for (Run.take_lost),
+    so the describe makes one try, not aws_cli's four, after the launch
+    held the tick for minutes. A final answer (no capacity, the quota, a
+    bad request) with no try seen unanswered launched nothing: a retry of
+    a token that went through answers as the first did."""
     tags = f"{{Key={TAG},Value={run}}},{{Key=Name,Value=sim-farm-{run}}}"
     token = uuid.uuid4().hex
     try:
         return launch_once(region, pool, tags, user_data, token)
     except AwsError as e:
+        if not (e.unanswered or aws_transient(str(e))):
+            raise
+        e.token = token
         if not e.unanswered:
             raise
         why = e.code or "no answer"
@@ -2657,6 +2695,12 @@ class Host:
     ready_at: float | None = None
     busy_s: float = 0.0  # its jobs' walls, summed
     adopted: bool = False
+    # Launched by a launch of this run whose answer was lost, and found by
+    # its client token minutes later (Run.take_lost): it boots as a launched
+    # one, canary and all, and counts in its pool's failed boots, but its
+    # boot's time, from its launch, holds that wait, so none is taken from it
+    # (boot_s).
+    found: bool = False
     speed: float = 1.0  # a slot's work (speeds)
     # Its spot interruption notice, and whether AWS has reclaimed it since
     # (True: it ended as a spot termination), or it ended otherwise or the
@@ -2731,8 +2775,9 @@ class Host:
         return self.hourly * max(MIN_BILLED_S, (self.ended or now) - self.launched) / 3600
 
     def boot_s(self) -> float | None:
-        """Launch to ready, for an instance this run launched."""
-        return None if self.ready_at is None or self.adopted else self.ready_at - self.launched
+        """Launch to ready, for an instance this run launched and tracked
+        from its launch."""
+        return None if self.ready_at is None or self.adopted or self.found else self.ready_at - self.launched
 
     def steps(self) -> str:
         """Its boot's steps, in seconds after its launch."""
@@ -4537,20 +4582,28 @@ class Run:
             return f"boots failed in {len(pools)} pools since one last passed, skipping all {len(self.pools)}"
         return None
 
-    def read_budgets(self, now: float) -> None:
-        """The budgets of the regions whose reading is due: each region's
-        spot quota less what else counts against it there (or, if the quota
-        can't be read, --max-region-vcpus or --max-vcpus), at most
-        --max-region-vcpus."""
-        due = [r for r in self.regions.values() if now >= r.next_budget]
+    def read_budgets(self, now: float, launching: bool = True) -> list[tuple[Region, Pool, dict]]:
+        """The budgets of the regions whose reading is due (only those
+        holding lost launches' tokens, Region.lost, unless `launching`):
+        each region's spot quota less what else counts against it there (or,
+        if the quota can't be read, --max-region-vcpus or --max-vcpus), at
+        most --max-region-vcpus. The describe that counts a region's spot
+        instances finds its lost launches' too, by their client tokens: the
+        instances found, each with its region and its launch's pool, are
+        returned and their tokens dropped, as are those a reading begun
+        LOST_LAUNCH_S or more after their failure missed."""
+        due = [r for r in self.regions.values() if now >= r.next_budget and (launching or r.lost)]
         if not due:
-            return
+            return []
         mine = {h.id for h in self.hosts if h.state != "lost"}
-        got = in_regions(lambda r: (spot_quota(r), spot_vcpus_outside(r, mine)), [r.name for r in due])
+        asked = time.time()
+        got = in_regions(lambda r: (spot_quota(r), spot_vcpus_outside(r, mine, self.regions[r].lost)),
+                         [r.name for r in due])
         # From the reading, not the tick's start: a reading tried through an
         # outage takes minutes (aws_cli).
         read_at = time.time()
         cap = self.args.max_region_vcpus
+        lost = []
         for r in due:
             r.next_budget = read_at + BUDGET_REFRESH
             res = got[r.name]
@@ -4559,7 +4612,15 @@ class Run:
                     sys.exit(f"{r.name}: reading the spot budget: {res}")
                 log(f"{r.name}: reading the spot budget: {res}; it stays {r.budget} vCPUs")
                 continue
-            quota, outside = res
+            quota, (outside, found) = res
+            for token, (pool, failed_at) in list(r.lost.items()):
+                if token in found:
+                    del r.lost[token]
+                    lost.append((r, pool, found[token]))
+                elif asked - failed_at >= LOST_LAUNCH_S:
+                    del r.lost[token]
+                    log(f"{r.name}: no instance of a lost launch's client token {LOST_LAUNCH_S // 60} min "
+                        f"after it failed ({pool.type} in {pool.zone}); looking no more")
             if quota is not None:
                 budget = quota - outside
             elif cap is not None or self.args.max_vcpus is not None:
@@ -4573,6 +4634,39 @@ class Run:
             if budget != r.budget:
                 log(f"{r.name}: budget {budget} vCPUs (quota {quota}, {outside} in other spot instances)")
             r.budget = budget
+        return lost
+
+    def take_lost(self, now: float, want: float) -> float:
+        """The instances of the run's lost launches that the due budget
+        readings find (read_budgets, every due region's when `want` is
+        positive, else only those holding tokens'): each pending or running
+        one adopted while the run wants capacity (`want`, scale's deficit,
+        counted as its launches are), as a launched one (Host.found), and
+        the rest terminated, their vCPUs counting against the region's
+        budget until its next reading, as a shutting-down instance's do.
+        What it adopted, in `want`'s units."""
+        took = 0.0
+        for r, pool, i in self.read_budgets(now, launching=want > 0):
+            iid, state = i["InstanceId"], i["State"]["Name"]
+            if state not in ("pending", "running"):
+                log(f"{r.name}: a lost launch made {iid} ({pool.type} in {pool.zone}), {state} already")
+                continue
+            if want - took > 0:
+                launched = datetime.datetime.fromisoformat(i["LaunchTime"]).timestamp()
+                h = Host(iid, pool.type, pool.zone, pool.spec, pool.price, launched, region=r.name,
+                         speed=pool.speed, found=True)
+                self.hosts.append(h)
+                self.start_boot(h)
+                took += pool.spec.slots * pool.speed
+                log(f"{r.name}: a lost launch made {iid} ({pool.type} in {pool.zone}), found by its client "
+                    f"token; keeping it")
+                continue
+            log(f"terminating {iid}: a lost launch made it ({pool.type} in {pool.zone}), and the run wants "
+                f"no more")
+            r.budget -= pool.spec.vcpus
+            f = self.launcher.submit(terminate, r.name, [iid])
+            f.add_done_callback(lambda f, iid=iid: f.exception() and log(f"terminating {iid}: {f.exception()}"))
+        return took
 
     def live_vcpus(self, region: str | None = None) -> int:
         return sum(
@@ -4954,7 +5048,10 @@ class Run:
         live = [h for h in self.hosts if h.state != "lost"]
         # A new instance takes only queued jobs (take): with none queued or
         # waiting it would boot to nothing, and retire_idle terminates it.
+        # Nor would a lost launch's instance: take_lost terminates any it
+        # finds, here and while launches wait.
         if not (self.queue or self.waiting):
+            self.take_lost(now, 0.0)
             return
         if self.testbed is not None:
             # A host per group, and a host with nothing assigned takes one.
@@ -4978,6 +5075,7 @@ class Run:
             if not live:
                 raise SystemExit(f"instances keep failing to bootstrap: {held}, and none is up; "
                                  f"the last: {self.boot_why}; stopping")
+            self.take_lost(now, 0.0)
             if not self.launches_held:
                 self.launches_held = True
                 booting = sum(1 for h in live if h.state == "booting")
@@ -4986,8 +5084,9 @@ class Run:
                     + (f" until one of the {booting} booting passes" if booting else "")
                     + (f", the {up} instances up running what's left" if up else ""))
             return
-        if deficit > 0:
-            self.read_budgets(now)
+        # The budgets the launches read, and the lost launches' instances
+        # they find, which take the deficit's first share.
+        deficit -= self.take_lost(now, deficit)
         # The tick's launches, planned first: each counts against the
         # budgets the next pick reads, as a host not yet launched.
         plan: list[tuple[Pool, Region, Host]] = []
@@ -5031,6 +5130,8 @@ class Run:
                     # through an outage fails minutes after it (aws_cli),
                     # and a skip from the start would have lapsed already.
                     failed_at = time.time()
+                    if e.token is not None:
+                        r.lost[e.token] = (pool, failed_at)
                     if e.code in CAPACITY_ERRORS:
                         log(f"{pool.type} in {pool.zone}: {e.code}; skipping it for {POOL_BACKOFF // 60} min")
                         self.backoff[pool.key] = failed_at + POOL_BACKOFF
@@ -5046,8 +5147,8 @@ class Run:
                         # aws_cli's tries (no answer, a 5xx), which minutes
                         # of tries didn't outlast: the region waits as a
                         # pool AWS has no capacity in does (POOL_BACKOFF).
-                        # An instance a launch unanswered made is launch's
-                        # to find, else terminate_all's tag sweep's.
+                        # An instance it may have made is launch's to find,
+                        # else its token's (take_lost).
                         wait = THROTTLE_BACKOFF if e.code in THROTTLE_ERRORS else POOL_BACKOFF
                         until = failed_at + wait
                         for p in r.pools:
