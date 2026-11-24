@@ -2379,15 +2379,17 @@ class Fleet:
 class BootFailures(unittest.TestCase):
     """A run whose instances' boots fail: a launched one's pool is skipped,
     and its zone, region or type once boots failed in two of its types,
-    zones or regions within a boot's timeout and a skip since one passed
-    there, twice as long each time it fails again once its skip lapsed; the
+    zones or regions within a boot's timeout, a skip and their latency
+    since one passed there (one holding every pool, once in three pools),
+    twice as long each time it fails again once its skip lapsed; the
     instances up keep their jobs, queued ones go to other pools, and the
     run ends once they're done. Booting ones nothing needs (nothing queued
     or waiting) are retired, which is no failed boot. Failures since a boot
-    last passed that span two regions and two types, or skip every pool,
-    stop the launches, instances up or not, and with none up or booting,
-    the run, its jobs left undone and said so. An adopted instance's boot
-    counts for and against nothing. Run.run's loop over a Fleet of
+    last passed in three pools that span two regions and two types, or
+    skip every pool, stop the launches, instances up or not, and with none
+    up or booting, the run, its jobs left undone and said so; two bad
+    pools stop nothing. A slow boot skips its pool. An adopted instance's
+    boot counts for and against nothing. Run.run's loop over a Fleet of
     stand-ins: AWS's calls, the boots and the workers' syncs."""
 
     def setUp(self):
@@ -2605,10 +2607,10 @@ class BootFailures(unittest.TestCase):
         fleet = Fleet({"r2c", "r1c", "r2a"}, job_s=1.0)
         run, got, log = self.run_with(fleet)
         self.assertIsInstance(got, SystemExit)
-        self.assertRegex(str(got.code), r"^instances keep failing to bootstrap: (\d+ boots failed since one last "
-                                        r"passed, in 2 regions and 2 types|failed boots since one last passed skip "
-                                        r"all 3 pools), and none is up; the last: no SSH after 10 minutes: ; "
-                                        r"stopping$")
+        self.assertRegex(str(got.code), r"^instances keep failing to bootstrap: (\d+ boots failed in 3 pools since "
+                                        r"one last passed, in 2 regions and 2 types|boots failed in 3 pools since "
+                                        r"one last passed, skipping all 3), and none is up; the last: no SSH after "
+                                        r"10 minutes: ; stopping$")
         # Nothing launched once held (r2a, the one pool with room, at most
         # twice more), and the run stopped once every boot had ended.
         self.assertEqual([held for *_, held in fleet.launched if held], [])
@@ -2645,17 +2647,17 @@ class BootFailures(unittest.TestCase):
         self.assertEqual((skipped(run), len(run.boot_since_pass)), ([("t1", "r1a")], 1))
         # A second type in r1a: the zone, t2's pool there too.
         self.assertEqual(fail(run, "t2", "r1a", "r1"), "skipping every pool of r1a for 10 min (boots of 2 types "
-                                                       "failed in r1a within 20 min, with none passing since)")
+                                                       "failed in r1a within 22 min, with none passing since)")
         self.assertEqual(skipped(run), [("t1", "r1a"), ("t2", "r1a")])
         # A second zone of r1: the region, t4's untried pool in r1c too.
         self.assertEqual(fail(run, "t3", "r1b", "r1"), "skipping every pool of r1 for 10 min (boots failed in 2 "
-                                                       "zones of r1 within 20 min, with none passing since)")
+                                                       "zones of r1 within 22 min, with none passing since)")
         self.assertEqual(skipped(run), [("t1", "r1a"), ("t2", "r1a"), ("t3", "r1b"), ("t4", "r1c")])
         # t1 in a second region: t1 everywhere, r3's too, but not r2's t2.
         # It counts with an instance up as without.
         run.hosts = [self.boot_host("t2", "r2b", "r2", state="ready")]
         self.assertEqual(fail(run, "t1", "r2a", "r2"), "skipping t1 in every region for 10 min (t1's failed in 2 "
-                                                       "regions within 20 min, with none passing since)")
+                                                       "regions within 22 min, with none passing since)")
         self.assertEqual(set(skipped(run)) - {("t1", "r1a"), ("t2", "r1a"), ("t3", "r1b"), ("t4", "r1c")},
                          {("t1", "r2a"), ("t1", "r3a")})
         self.assertEqual(len(run.boot_since_pass), 4)
@@ -2669,20 +2671,24 @@ class BootFailures(unittest.TestCase):
         # A boot timeout and a skip later, the failures before count no
         # more: r1b fails alone, and its pool, failing again once its skip
         # lapsed, is skipped twice as long.
-        later = 1000.0 + fp.BOOT_TIMEOUT_S + fp.POOL_BACKOFF + 5
+        later = 1000.0 + fp.BOOT_WINDOW_S + 5
         self.assertEqual(skipped(run, later), [])
         self.assertEqual(fail(run, "t3", "r1b", "r1", at=later), "skipping t3 in r1b for 20 min")
         self.assertEqual(skipped(run, later + 1), [("t3", "r1b")])
 
     def test_a_second_wave_failing_a_boot_timeout_after_the_first_counts_with_it(self):
-        # t1 fails in z1 at 1000 s; a second wave launched once its skip
-        # lapsed fails a boot timeout later, at 1602 s: z1 is skipped.
+        # t1 fails in z1 at 1000 s; a second wave, launched a tick after its
+        # skip lapsed, fails a boot timeout and its last SSH try's 30 s
+        # later: z1 is skipped.
+        fp = self.fp
+        at = 1000.0 + fp.POOL_BACKOFF + fp.TICK + fp.BOOT_TIMEOUT_S + 32
+        self.assertGreater(at, 1000.0 + fp.BOOT_TIMEOUT_S + fp.POOL_BACKOFF)
         run = self.boot_run(("t1", "z1", "r1"), ("t2", "z1", "r1"), ("t1", "z2", "r1"))
         self.fail_boot(run, "t1", "z1", "r1", at=1000.0)
-        self.assertEqual(self.fail_boot(run, "t2", "z1", "r1", at=1602.0),
-                         "skipping every pool of z1 for 10 min (boots of 2 types failed in z1 within 20 min, with "
+        self.assertEqual(self.fail_boot(run, "t2", "z1", "r1", at=at),
+                         "skipping every pool of z1 for 10 min (boots of 2 types failed in z1 within 22 min, with "
                          "none passing since)")
-        self.assertEqual(self.skipped(run, 1603.0), [("t1", "z1"), ("t2", "z1")])
+        self.assertEqual(self.skipped(run, at + 1), [("t1", "z1"), ("t2", "z1")])
 
     def test_a_scope_failing_again_once_its_skip_lapsed_is_skipped_twice_as_long(self):
         run = self.boot_run(("t1", "z1", "r1"), ("t2", "z2", "r1"))
@@ -2709,19 +2715,101 @@ class BootFailures(unittest.TestCase):
         self.assertIsNone(fp.Run.boots_held(run, 1001.0))
         # And a second type: the launches wait.
         self.fail_boot(run, "t2", "r2a", "r2")
-        self.assertEqual(fp.Run.boots_held(run, 1001.0), "6 boots failed since one last passed, in 2 regions and 2 "
-                                                         "types")
+        self.assertEqual(fp.Run.boots_held(run, 1001.0), "6 boots failed in 3 pools since one last passed, in 2 "
+                                                         "regions and 2 types")
         # A pass ends that, and the skips set before it hold nothing.
         fp.Run.boot_passed(run, self.boot_host("t1", "r1b", "r1"), 1002.0)
         self.assertIsNone(fp.Run.boots_held(run, 1003.0))
-        # One region, one type: once every pool is skipped, they wait; once
-        # the skips lapse, no more.
+        # One region, one type, two pools: once both failed, every pool is
+        # skipped and they wait; once the skips lapse, no more.
         run = self.boot_run(("t1", "z1", "r1"), ("t1", "z2", "r1"))
         self.fail_boot(run, "t1", "z1", "r1")
         self.assertIsNone(fp.Run.boots_held(run, 1001.0))
         self.fail_boot(run, "t1", "z2", "r1")
-        self.assertEqual(fp.Run.boots_held(run, 1001.0), "failed boots since one last passed skip all 2 pools")
+        self.assertEqual(fp.Run.boots_held(run, 1001.0),
+                         "boots failed in 2 pools since one last passed, skipping all 2")
         self.assertIsNone(fp.Run.boots_held(run, 1000.0 + fp.POOL_BACKOFF + 1))
+
+    def test_two_bad_pools_hold_nothing_however_many_boots_a_wave_put_in_them(self):
+        # A wave's three boots in t1/r1a and two in t2/r2b fail at once, in
+        # two regions and of two types: the two pools' skips explain them,
+        # and the launches go to the others. A third pool failing with them
+        # holds the launches.
+        fp = self.fp
+        run = self.boot_run(("t1", "r1a", "r1"), ("t2", "r2b", "r2"), ("t3", "r1b", "r1"), ("t3", "r2a", "r2"))
+        for at, (t, z, r) in enumerate([("t1", "r1a", "r1")] * 3 + [("t2", "r2b", "r2")] * 2):
+            self.assertEqual(self.fail_boot(run, t, z, r, at=1000.0 + at / 10), f"skipping {t} in {z} for 10 min")
+        self.assertIsNone(fp.Run.boots_held(run, 1001.0))
+        self.assertEqual(self.skipped(run), [("t1", "r1a"), ("t2", "r2b")])
+        self.fail_boot(run, "t3", "r2a", "r2", at=1000.6)
+        self.assertEqual(fp.Run.boots_held(run, 1001.0), "6 boots failed in 3 pools since one last passed, in 2 "
+                                                         "regions and 3 types")
+
+    def test_a_run_of_one_region_skips_only_two_bad_pools_and_launches_on(self):
+        # Two zones' unrelated failures in a run of one region skip their
+        # pools, not the region, which would leave none and hold the
+        # launches (stopping a run with none up): r1c and its t1 take them.
+        # A third pool failing since the last pass skips the region, and
+        # the launches wait.
+        fp = self.fp
+        run = self.boot_run(("t1", "r1a", "r1"), ("t2", "r1b", "r1"), ("t1", "r1c", "r1"), ("t2", "r1c", "r1"))
+        self.assertEqual(self.fail_boot(run, "t1", "r1a", "r1"), "skipping t1 in r1a for 10 min")
+        self.assertEqual(self.fail_boot(run, "t2", "r1b", "r1"), "skipping t2 in r1b for 10 min")
+        self.assertEqual(self.skipped(run), [("t1", "r1a"), ("t2", "r1b")])
+        self.assertIsNone(fp.Run.boots_held(run, 1001.0))
+        self.assertEqual(self.fail_boot(run, "t1", "r1c", "r1"), "skipping every pool of r1 for 10 min (boots failed "
+                                                                 "in 3 zones of r1 within 22 min, with none passing "
+                                                                 "since)")
+        self.assertEqual(len(self.skipped(run)), 4)
+        self.assertEqual(fp.Run.boots_held(run, 1001.0),
+                         "boots failed in 3 pools since one last passed, skipping all 4")
+        # A type that is every pool's, alike: t1 failing in two regions of a
+        # run of t1 alone skips its two pools, not t1.
+        run = self.boot_run(("t1", "r1a", "r1"), ("t1", "r2a", "r2"), ("t1", "r3a", "r3"))
+        self.fail_boot(run, "t1", "r1a", "r1")
+        self.assertEqual(self.fail_boot(run, "t1", "r2a", "r2"), "skipping t1 in r2a for 10 min")
+        self.assertEqual(self.skipped(run), [("t1", "r1a"), ("t1", "r2a")])
+        self.assertIsNone(fp.Run.boots_held(run, 1001.0))
+
+    def test_a_slow_boot_skips_its_pool_as_one_out_of_capacity_is(self):
+        fp = self.fp
+
+        def booted(t, z, took, adopted=False):
+            h = fp.Host(f"i-{z}-{t}-{took}", t, z, fp.Spec(4, 4, 32, 1), 0.03, 0.0, region="r1", state="ready",
+                        adopted=adopted)
+            h.launched, h.ready_at = 1000.0, 1000.0 + took
+            return h
+
+        run = mock.Mock(hosts=[], backoff={})
+        slow = booted("t1", "r1c", 400.0)
+        # No other pool's boot to time it against: none is slow, nor are
+        # this pool's own or adopted ones.
+        run.hosts = [slow, booted("t1", "r1c", 60.0), booted("t2", "r1a", 40.0, adopted=True)]
+        self.assertIsNone(fp.Run.boot_slow(run, slow, 1400.0))
+        # Over three times the median of the other pools' (60, 70, 80 s).
+        run.hosts += [booted("t1", "r1a", 60.0), booted("t2", "r1a", 70.0), booted("t1", "r1b", 80.0)]
+        self.assertEqual(fp.Run.boot_slow(run, slow, 1400.0), "its boot took 400 s, other pools' 70 s (their "
+                                                              "median); skipping t1 in r1c for 10 min")
+        self.assertEqual(run.backoff, {("t1", "r1c"): 1400.0 + fp.POOL_BACKOFF})
+        # A later skip stays; a boot within three times passes.
+        run.backoff[("t1", "r1c")] = 9999.0
+        fp.Run.boot_slow(run, slow, 1400.0)
+        self.assertEqual(run.backoff[("t1", "r1c")], 9999.0)
+        self.assertIsNone(fp.Run.boot_slow(run, booted("t1", "r1c", 210.0), 1400.0))
+        # Nor one under a minute over the median, however many times it.
+        fast = mock.Mock(hosts=[booted("t2", "r1a", 1.0), booted("t2", "r1b", 2.0)], backoff={})
+        self.assertIsNone(fp.Run.boot_slow(fast, booted("t1", "r1c", 61.5), 1400.0))
+        self.assertIsNotNone(fp.Run.boot_slow(fast, booted("t1", "r1c", 62.0), 1400.0))
+        # The pool is skipped as one out of capacity is: pick leaves it out.
+        pools = [fp.Pool("t1", "r1c", "s", fp.Spec(4, 4, 32, 1), 0.01, "r1"),
+                 fp.Pool("t1", "r1a", "s", fp.Spec(4, 4, 32, 1), 0.02, "r1")]
+        run = mock.Mock(hosts=[], backoff={("t1", "r1c"): 2000.0}, pools=pools, boot_skips={},
+                        regions={"r1": fp.Region("r1", "", {}, "", ("", ""), pools, budget=64)},
+                        args=mock.Mock(max_vcpus=None), pinned=None)
+        run.boot_skipped.return_value = False
+        run.room.return_value, run.pool_cap.return_value = 64, 32
+        self.assertEqual(fp.Run.pick(run, 4.0, 1999.0).zone, "r1a")
+        self.assertEqual(fp.Run.pick(run, 4.0, 2000.0).zone, "r1c")
 
     def test_an_adopted_instances_boot_counts_for_and_against_nothing(self):
         fp = self.fp
@@ -2742,6 +2830,7 @@ class BootFailures(unittest.TestCase):
             fp.Run.boots(run)
         run.boot_failed.assert_not_called()
         self.assertEqual([c.args[0].id for c in run.boot_passed.call_args_list], ["i-c"])
+        self.assertEqual([c.args[0].id for c in run.boot_slow.call_args_list], ["i-c"])
         run.lose.assert_called_once_with(hosts[1], "bootstrap failed: it's stopped")
         self.assertEqual([h.state for h in hosts], ["ready", "adopting", "ready"])
 

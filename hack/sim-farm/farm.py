@@ -215,7 +215,7 @@ speed. A run logs the speeds before its best pools.
   instances; a quota error there holds it at what the run has in it until
   then, and the run launches in the others meanwhile. A pool out of
   capacity, that took an instance back (a spot interruption) or whose
-  instance's boot failed (below) is skipped for 10 minutes.
+  instance's boot failed or was slow (below) is skipped for 10 minutes.
 - Instances are one-time spot instances, tagged strims-sim-farm=<run>,
   that terminate when they shut down. Each shuts itself down after
   --hours (6), and its worker powers it off after --idle-minutes (15) with
@@ -234,24 +234,30 @@ speed. A run logs the speeds before its best pools.
   steps when it's ready: running with an address, SSH answering, its
   worker started, ready, each after its launch. One whose boot fails (not
   running or no SSH within 10 minutes, its setup failed, its canary's
-  sync kept failing) is terminated and its pool skipped for 10 minutes.
-  Failed boots of two types in a zone skip every pool of the zone, in two
-  zones of a region every pool of the region, and of a type in two
-  regions the type in every region, each counting those of the last 20
-  minutes (a boot's 10 and a skip's) since one last passed there; a boot
-  that passes there lifts those skips (its pool's own stays). A pool,
-  zone, region or type that fails again once its skip lapsed, none
-  passing there between, is skipped twice as long as it last was (10,
-  20, 40 minutes...). The run's instances up keep their jobs, and the
-  queued ones go to the pools not skipped. Launches wait only for what
-  no one scope explains: three or more failures since one of the run's
-  boots last passed, in two regions and of two types, or failed boots
-  since then skipping every pool (a run of one region or one type): what
-  fails every boot (the image, the binaries, user-data, SSH). The run
-  then launches no more until one still booting passes (or, the second
-  way, the skips lapse), its instances up running what's left, and with
-  none up or booting it stops, its jobs undone. An adopted instance's
-  boot counts towards none of this: an earlier run launched it.
+  sync kept failing) is terminated and its pool skipped for 10 minutes;
+  one whose boot passes, but took over three times, and a minute over,
+  the median boot of the run's other pools' instances, keeps its jobs,
+  and its pool is skipped for 10 minutes. Failed boots of two types in a
+  zone skip every pool of the zone, in two zones of a region every pool
+  of the region, and of a type in two regions the type in every region,
+  each counting those of the last 22 minutes (a skip's 10, a boot's 10,
+  and 2 for the relaunch and the boot's last SSH try) since one last
+  passed there; a boot that passes there lifts those skips (its pool's
+  own stays). A pool, zone, region or type that fails again once its
+  skip lapsed, none passing there between, is skipped twice as long as
+  it last was (10, 20, 40 minutes...). The run's instances up keep their
+  jobs, and the queued ones go to the pools not skipped. Launches wait
+  only for what no one scope explains: failures since one of the run's
+  boots last passed in three pools or more, in two regions and of two
+  types, or in three pools (every pool, if fewer) and skipping every
+  pool (as in a run of one region or one type, whose region or type is
+  skipped only then): what fails every boot (the image, the binaries,
+  user-data, SSH). Two bad pools hold nothing, however many boots a wave
+  launched in them. The run then launches no more until one still
+  booting passes (or, the second way, the skips lapse), its instances up
+  running what's left, and with none up or booting it stops, its jobs
+  undone. An adopted instance's boot counts towards none of this: an
+  earlier run launched it.
 - Every 15 s the controller syncs each instance over SSH (worker.py
   sync), every instance at once over its master connection (opened at
   its boot), at once when an instance's boot ends, and again at once each
@@ -709,17 +715,31 @@ BOOT_TIMEOUT_S = 600
 # one AWS takes back does. Failed boots of BOOT_SPREAD types in a zone skip
 # the zone, in BOOT_SPREAD zones of a region the region, and of a type in
 # BOOT_SPREAD regions the type, each counting those of the last
-# BOOT_TIMEOUT_S + POOL_BACKOFF since one last passed there (a second wave
-# fails a boot timeout after the first's skip lapsed). A scope that fails
-# again once its skip lapsed, with none passing there between, is skipped
-# twice as long as it last was. Launches wait while the failures since the
-# run's last passing boot number BOOT_FAILURES across BOOT_SPREAD regions
-# and BOOT_SPREAD types, which no one scope's skip explains, or while
-# failed boots since then skip every pool: what fails every boot (the
-# image, the binaries, user-data, SSH). With none up or booting then, the
-# run stops.
+# BOOT_WINDOW_S since one last passed there: a second wave, launched once
+# the first's skip lapsed, fails a boot timeout after its launch, and
+# BOOT_LATENCY_S covers the tick it waits to launch, the launch, and the
+# last SSH try's 30 s that the timeout ends. A scope that fails again once
+# its skip lapsed, with none passing there between, is skipped twice as
+# long as it last was. Launches wait while the failures since the run's
+# last passing boot are in BOOT_POOLS pools across BOOT_SPREAD regions and
+# BOOT_SPREAD types, which no one scope's skip explains, or in BOOT_POOLS
+# pools (every pool, if fewer) and skip every pool: what fails every boot
+# (the image, the binaries, user-data, SSH); a zone, region or type that
+# holds every pool of the run is skipped only on that too. A bad pool fails
+# each boot there, however many a wave launched in it, so two bad pools
+# hold nothing, and in a run of one region skip only themselves. With none
+# up or booting while launches wait, the run stops.
 BOOT_SPREAD = 2
-BOOT_FAILURES = 3
+BOOT_POOLS = 3
+BOOT_LATENCY_S = 120
+BOOT_WINDOW_S = BOOT_TIMEOUT_S + POOL_BACKOFF + BOOT_LATENCY_S
+# A launched instance whose boot passes, but took over SLOW_BOOT times the
+# median boot of the run's other pools, and SLOW_BOOT_S more, skips its pool
+# for POOL_BACKOFF, as one out of capacity does: it bills its boot, and a
+# pool that boots slowly does so boot after boot (minutes, where others take
+# a minute). Under SLOW_BOOT_S more costs little, whatever the ratio.
+SLOW_BOOT = 3
+SLOW_BOOT_S = 60
 THROTTLE_BACKOFF = 60
 PRICE_REFRESH = 600
 BUDGET_REFRESH = 120
@@ -3146,7 +3166,7 @@ class Run:
         self.boot_prior = past_boot_s("testbed" if matrices[0].kind == "testbed" else "test")
         # The run's instances' failed boots since one of them last passed,
         # and when that was, and the last failure's why (boots_held); their
-        # failed boots of the last BOOT_TIMEOUT_S + POOL_BACKOFF, when one
+        # failed boots of the last BOOT_WINDOW_S, when one
         # last passed in each scope, and what failed boots skip, by scope
         # (boot_failed): ("pool", type, zone), ("zone", zone), ("region",
         # region), ("type", type); whether launches wait (scale).
@@ -4381,7 +4401,8 @@ class Run:
         once its canary's trace is the one here), or lost, a launched one's
         pool skipped (boot_failed). An adopted one's boot counts for and
         against nothing: an earlier run launched it, and it boots with no
-        setup. Those that passed come first, as having passed before."""
+        setup. Those that passed come first, as having passed before. A
+        launched one that booted slowly skips its pool (boot_slow)."""
         ended = [h for h in self.hosts
                  if h.state in ("booting", "adopting") and h.boot is not None and h.boot.done()]
         for h in sorted(ended, key=lambda h: h.boot.exception() is not None):
@@ -4398,6 +4419,27 @@ class Run:
                 log(f"{h.id} ({h.type} in {h.zone}) is ready; {h.steps()}")
             if not h.adopted:
                 self.boot_passed(h, time.time())
+                if slow := self.boot_slow(h, time.time()):
+                    log(f"{h.id}: {slow}")
+
+    def boot_slow(self, h: Host, now: float) -> str | None:
+        """Whether a launched instance's boot that passed was slow: over
+        SLOW_BOOT times, and SLOW_BOOT_S over, the median boot of the run's
+        other pools' instances, which boot as it does (the same binaries and
+        canary); never while no other pool's boot has passed. A slow one
+        skips its pool for POOL_BACKOFF, as a pool out of capacity is
+        (pick), and counts for nothing in the skips of failed boots: it
+        passed. Says so, or None."""
+        took, key = h.boot_s(), (h.type, h.zone)
+        others = [b for o in self.hosts if (o.type, o.zone) != key and (b := o.boot_s()) is not None]
+        if took is None or not others:
+            return None
+        typical = statistics.median(others)
+        if took <= max(SLOW_BOOT * typical, typical + SLOW_BOOT_S):
+            return None
+        self.backoff[key] = max(self.backoff.get(key, 0.0), now + POOL_BACKOFF)
+        return (f"its boot took {took:.0f} s, other pools' {typical:.0f} s (their median); skipping {h.type} in "
+                f"{h.zone} for {span(POOL_BACKOFF)}")
 
     def boot_failed(self, h: Host, why: str, now: float) -> str:
         """A launched instance's boot failed (`why`): it counts towards
@@ -4405,23 +4447,31 @@ class Run:
         POOL_BACKOFF first; its zone too once boots of BOOT_SPREAD types
         failed there, its region once they failed in BOOT_SPREAD of its
         zones, and its type in every region once its failed in BOOT_SPREAD
-        regions, each counting the failures of the last BOOT_TIMEOUT_S +
-        POOL_BACKOFF since one last passed there. A scope that fails again
-        once its skip lapsed, none passing there between, is skipped twice
-        as long as it last was; one failing while skipped, as it was. Says
-        what it skips."""
+        regions, each counting the failures of the last BOOT_WINDOW_S since
+        one last passed there. A zone, region or type that holds every pool
+        of the run (a run of one region, say) leaves no pool when skipped,
+        as launches waiting do (boots_held), and so is skipped only on what
+        makes them wait: failures there in BOOT_POOLS pools (every pool, if
+        fewer). Two unrelated bad pools there skip only themselves. A scope
+        that fails again once its skip lapsed, none passing there between,
+        is skipped twice as long as it last was; one failing while skipped,
+        as it was. Says what it skips."""
         self.boot_since_pass.append(BootFail(now, h.type, h.zone, h.region))
         self.boot_why = why
-        self.boot_fails = [f for f in self.boot_fails if f.at > now - BOOT_TIMEOUT_S - POOL_BACKOFF]
+        self.boot_fails = [f for f in self.boot_fails if f.at > now - BOOT_WINDOW_S]
         self.boot_fails.append(BootFail(now, h.type, h.zone, h.region))
         # Each scope's spread: the types failing in its zone, the zones in
         # its region, the regions of its type.
-        spread = {}
+        spread, wide = {}, []
         for scope, of in (("zone", "type"), ("region", "zone"), ("type", "region")):
             name = getattr(h, scope)
             passed = self.boot_passes.get((scope, name), float("-inf"))
-            spread[scope] = {getattr(f, of) for f in self.boot_fails if getattr(f, scope) == name and f.at > passed}
-        wide = [s for s, got in spread.items() if len(got) >= BOOT_SPREAD]
+            fails = [f for f in self.boot_fails if getattr(f, scope) == name and f.at > passed]
+            spread[scope] = {getattr(f, of) for f in fails}
+            every = all(getattr(p, scope) == name for p in self.pools)
+            if len(spread[scope]) >= BOOT_SPREAD and (
+                    not every or len({(f.type, f.zone) for f in fails}) >= min(BOOT_POOLS, len(self.pools))):
+                wide.append(scope)
         lengths = {}
         for key in [("pool", h.type, h.zone)] + [(s, getattr(h, s)) for s in wide]:
             prev = self.boot_skips.get(key)
@@ -4438,7 +4488,7 @@ class Run:
                    "type": f"{h.type}'s failed in {len(spread['type'])} regions"}
         shown = [s for s in wide if not (s == "zone" and "region" in wide)] or ["pool"]
         return ("skipping " + " and ".join(f"{where[s]} for {span(lengths[s])}" for s in shown)
-                + (f" ({'; '.join(because[s] for s in wide)} within {span(BOOT_TIMEOUT_S + POOL_BACKOFF)}, "
+                + (f" ({'; '.join(because[s] for s in wide)} within {span(BOOT_WINDOW_S)}, "
                    "with none passing since)" if wide else ""))
 
     def boot_passed(self, h: Host, now: float) -> None:
@@ -4464,16 +4514,22 @@ class Run:
 
     def boots_held(self, now: float) -> str | None:
         """Why launches wait (scale), or None: the failures since one of the
-        run's boots last passed number BOOT_FAILURES or more, in BOOT_SPREAD
-        regions and of BOOT_SPREAD types, which a bad pool, zone, region or
-        type doesn't explain (their skips handle those); or failed boots since
-        then skip every pool, as they do a run of one region or one type."""
+        run's boots last passed are in BOOT_POOLS pools or more, in
+        BOOT_SPREAD regions and of BOOT_SPREAD types, which a bad pool, zone,
+        region or type doesn't explain (their skips handle those); or they
+        are in BOOT_POOLS pools (every pool, if the run has fewer) and skip
+        every pool, as they can in a run of one region or one type. Pools,
+        not boots: a bad pool fails every boot a wave launched in it, and two
+        bad pools' own skips explain them, whatever wider ones they set."""
         fails = self.boot_since_pass
+        pools = {(f.type, f.zone) for f in fails}
         regions, types = {f.region for f in fails}, {f.type for f in fails}
-        if len(fails) >= BOOT_FAILURES and len(regions) >= BOOT_SPREAD and len(types) >= BOOT_SPREAD:
-            return f"{len(fails)} boots failed since one last passed, in {len(regions)} regions and {len(types)} types"
-        if self.pools and all(self.boot_skipped(p, now, self.last_pass) for p in self.pools):
-            return f"failed boots since one last passed skip all {len(self.pools)} pools"
+        if len(pools) >= BOOT_POOLS and len(regions) >= BOOT_SPREAD and len(types) >= BOOT_SPREAD:
+            return (f"{len(fails)} boots failed in {len(pools)} pools since one last passed, in {len(regions)} "
+                    f"regions and {len(types)} types")
+        if (self.pools and len(pools) >= min(BOOT_POOLS, len(self.pools))
+                and all(self.boot_skipped(p, now, self.last_pass) for p in self.pools)):
+            return f"boots failed in {len(pools)} pools since one last passed, skipping all {len(self.pools)}"
         return None
 
     def read_budgets(self, now: float) -> None:
