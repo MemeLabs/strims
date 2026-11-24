@@ -239,29 +239,29 @@ speed. A run logs the speeds before its best pools.
   sync kept failing) is terminated and its pool skipped for 10 minutes;
   one whose boot passes, but took over three times, and a minute over,
   the median boot of the run's other pools' instances, keeps its jobs,
-  and its pool is skipped for 10 minutes, unless no other pool fits.
-  Failed boots of two types in a
-  zone skip every pool of the zone, in two zones of a region every pool
-  of the region, and of a type in two regions the type in every region,
-  each counting those of the last 22 minutes (a skip's 10, a boot's 10,
-  and 2 for the relaunch and the boot's last SSH try) since one last
-  passed there (a zone, region or type that holds every pool of the
-  run, all of those since one passed); a boot that passes there lifts
-  those skips (its pool's own stays). A pool, zone, region or type that fails again once its
-  skip lapsed, none passing there between, is skipped twice as long as
-  it last was (10, 20, 40 minutes...). The run's instances up keep their
-  jobs, and the queued ones go to the pools not skipped. Launches wait
-  only for what no one scope explains: failures since one of the run's
-  boots last passed in three pools or more, in two regions and of two
-  types, or in three pools (every pool, if fewer) and skipping every
-  pool (as in a run of one region or one type, whose region or type is
-  skipped only then): what fails every boot (the image, the binaries,
-  user-data, SSH). Two bad pools hold nothing, however many boots a wave
-  launched in them. The run then launches no more until one still
-  booting passes (or, the second way, the skips lapse), its instances up
-  running what's left, and with none up or booting it stops, its jobs
-  undone. An adopted instance's boot counts towards none of this: an
-  earlier run launched it.
+  and its pool is skipped for 10 minutes, unless no other pool fits; a
+  boot there that isn't slow lifts the skip. Failed boots of two types
+  in a zone skip every pool of the zone, in two zones of a region every
+  pool of the region, and of a type in two regions the type in every
+  region, each counting those of the last 22 minutes (a skip's 10, a
+  boot's 10, and 2 for the relaunch and the boot's last SSH try) since
+  one last passed there (a zone, region or type that holds every pool of
+  the run, all of those since one passed); a boot that passes there
+  lifts those skips (its pool's own stays). A pool, zone, region or type
+  that fails again once its skip lapsed, none passing there between, is
+  skipped twice as long as it last was (10, 20, 40 minutes...). The
+  run's instances up keep their jobs, and the queued ones go to the
+  pools not skipped. Launches wait only for what no one scope explains:
+  failures since one of the run's boots last passed in three pools or
+  more, in two regions and of two types, or in three pools (every pool,
+  if fewer) and skipping every pool (as in a run of one region or one
+  type, whose region or type is skipped only then): what fails every
+  boot (the image, the binaries, user-data, SSH). Two bad pools hold
+  nothing, however many boots a wave launched in them. The run then
+  launches no more until one still booting passes (or, the second way,
+  the skips lapse), its instances up running what's left, and with none
+  up or booting it stops, its jobs undone. An adopted instance's boot
+  counts towards none of this: an earlier run launched it.
 - Every 15 s the controller syncs each instance over SSH (worker.py
   sync), every instance at once over its master connection (opened at
   its boot), at once when an instance's boot ends, and again at once each
@@ -612,16 +612,16 @@ side, which may follow an attempt that went through) keeps the instance
 its client token finds, then or at one of its region's budget readings
 (every 2 minutes) over the next 10 (LOST_LAUNCH_S), which list the
 region's spot instances anyway; one found once the run wants no more,
-while launches are held for failed boots, or with no room for it in its
-region's budget, --max-vcpus or its pool's share is terminated. In
-each region, the farm needs
-subnets that map public IPs on launch; on first use there it imports the
-key pair and creates the security group, and each run finds that
-region's Ubuntu image and spot quota. target/sim-farm/regions lists
-every region the farm has launched in from this checkout: status, down,
-and a run's adoption and cleanup look in those too, so an instance in a
-region since dropped from the config isn't missed. report reads only
-local files. The user needs, in each region,
+while launches are held for failed boots, in a pool they skip, or with
+no room for it in its region's budget, --max-vcpus or its pool's share
+is terminated. In each region, the farm needs subnets that map public
+IPs on launch; on first use there it imports the key pair and creates
+the security group, and each run finds that region's Ubuntu image and
+spot quota. target/sim-farm/regions lists every region the farm has
+launched in from this checkout: status, down, and a run's adoption and
+cleanup look in those too, so an instance in a region since dropped from
+the config isn't missed. report reads only local files. The user needs,
+in each region,
 ec2:RunInstances (spot, with tags on launch), ec2:TerminateInstances on
 tagged instances, ec2:ImportKeyPair, ec2:CreateSecurityGroup,
 ec2:AuthorizeSecurityGroupIngress, the Describe calls for instances,
@@ -2529,6 +2529,21 @@ def cheapest(pools: list[Pool], rooms: dict[str, float], caps: dict[str, float],
         ),
         default=None,
     )
+
+
+def tail_waits(busy: list[float], tail: float) -> list[float]:
+    """Each host's wait past its own jobs for the downlink's `tail` past
+    the longest host's (Run.testbed_estimate), the hosts busy for
+    `busy`: the j-th of the n working ones in the order their jobs end
+    waits j/n of the tail, or, if less, the share of the span its jobs
+    end at. A host with no jobs waits none; none waits more than the
+    tail."""
+    working = sorted((k for k in range(len(busy)) if busy[k]), key=lambda k: busy[k])
+    span = max(busy, default=0.0)
+    waits = [0.0] * len(busy)
+    for j, k in enumerate(working, 1):
+        waits[k] = tail * min(j / len(working), busy[k] / span)
+    return waits
 
 
 def plan_fleet(pools: list[Pool], budgets: dict[str, int], max_vcpus: int | None,
@@ -4622,18 +4637,20 @@ class Run:
         other pools' instances, which boot as it does (the same binaries and
         canary); never while no other pool's boot has passed. A slow one
         skips its pool for POOL_BACKOFF (Run.slow), but for when no other
-        pool fits (pick): a slow boot beats none. It counts for nothing in
-        the skips of failed boots: it passed. Says so, or None."""
+        pool fits (pick): a slow boot beats none; one there that isn't
+        lifts it. It counts for nothing in the skips of failed boots: it
+        passed. Says so, or None."""
         took, key = h.boot_s(), (h.type, h.zone)
         others = [b for o in self.hosts if (o.type, o.zone) != key and (b := o.boot_s()) is not None]
         if took is None or not others:
             return None
         typical = statistics.median(others)
         if took <= max(SLOW_BOOT * typical, typical + SLOW_BOOT_S):
+            self.slow.pop(key, None)
             return None
         self.slow[key] = max(self.slow.get(key, 0.0), now + POOL_BACKOFF)
         return (f"its boot took {took:.0f} s, other pools' {typical:.0f} s (their median); skipping {h.type} in "
-                f"{h.zone} for {span(POOL_BACKOFF)}")
+                f"{h.zone} for {span(POOL_BACKOFF)}, unless no other pool fits")
 
     def boot_failed(self, h: Host, why: str, now: float) -> str:
         """A launched instance's boot failed (`why`): it counts towards
@@ -4648,10 +4665,11 @@ class Run:
         makes them wait: failures there in BOOT_POOLS pools (every pool, if
         fewer), all of them since one of the run's boots last passed, as
         boots_held counts them: waves launched one a boot cycle apart fail
-        their third pool past any window sized to two. Two unrelated bad pools there skip only themselves. A scope
-        that fails again once its skip lapsed, none passing there between,
-        is skipped twice as long as it last was; one failing while skipped,
-        as it was. Says what it skips."""
+        their third pool past any window sized to two. Two unrelated bad
+        pools there skip only themselves. A scope that fails again once its
+        skip lapsed, none passing there between, is skipped twice as long
+        as it last was; one failing while skipped, as it was. Says what it
+        skips."""
         self.boot_since_pass.append(BootFail(now, h.type, h.zone, h.region))
         self.boot_why = why
         self.boot_fails = [f for f in self.boot_fails if f.at > now - BOOT_WINDOW_S]
@@ -4788,18 +4806,19 @@ class Run:
             r.budget = budget
         return lost
 
-    def take_lost(self, now: float, want: float) -> float:
+    def take_lost(self, now: float, want: float, held: bool = False) -> float:
         """The instances of the run's lost launches that the due budget
         readings find (read_budgets, every due region's when `want` is
         positive, else only those holding tokens'): each pending or running
         one adopted while the run wants capacity (`want`, scale's deficit,
-        counted as its launches are; none while launches are held) and has
+        counted as its launches are; none while launches are `held`) and has
         room for it as a launch would (cheapest: its region's room after
         the reading, which --max-vcpus and --max-region-vcpus bound, and
-        its pool's share), as a launched one (Host.found), and the rest
-        terminated, their vCPUs counting against the region's
-        budget until its next reading, as a shutting-down instance's do.
-        What it adopted, in `want`'s units."""
+        its pool's share) in a pool failed boots don't skip (boot_skipped),
+        as a launched one (Host.found), and the rest terminated, their
+        vCPUs counting against the region's budget until its next reading,
+        as a shutting-down instance's do. What it adopted, in `want`'s
+        units."""
         took = 0.0
         for r, pool, i in self.read_budgets(now, launching=want > 0):
             iid, state = i["InstanceId"], i["State"]["Name"]
@@ -4808,7 +4827,8 @@ class Run:
                 continue
             room = self.room(r) >= pool.spec.vcpus and (
                 pool_vcpus(self.hosts)[pool.key] + pool.spec.vcpus <= max(self.pool_cap(r), pool.spec.vcpus))
-            if want - took > 0 and room:
+            skipped = self.boot_skipped(pool, now)
+            if want - took > 0 and room and not skipped:
                 launched = datetime.datetime.fromisoformat(i["LaunchTime"]).timestamp()
                 h = Host(iid, pool.type, pool.zone, pool.spec, pool.price, launched, region=r.name,
                          speed=pool.speed, found=True)
@@ -4818,8 +4838,11 @@ class Run:
                 log(f"{r.name}: a lost launch made {iid} ({pool.type} in {pool.zone}), found by its client "
                     f"token; keeping it")
                 continue
-            log(f"terminating {iid}: a lost launch made it ({pool.type} in {pool.zone}), and the run "
-                + ("has no room for it" if want - took > 0 else "wants no more"))
+            if want - took > 0:
+                why = "failed boots skip its pool" if skipped else "the run has no room for it"
+            else:
+                why = "the run holds its launches for failed boots" if held else "the run wants no more"
+            log(f"terminating {iid}: a lost launch made it ({pool.type} in {pool.zone}), and {why}")
             r.budget -= pool.spec.vcpus
             f = self.launcher.submit(terminate, r.name, [iid])
             f.add_done_callback(lambda f, iid=iid: f.exception() and log(f"terminating {iid}: {f.exception()}"))
@@ -5048,7 +5071,7 @@ class Run:
         fetched in turn), or, if less, the share of the span its last job
         ends at, as the fetches queued behind its last run grow across the
         span (a host done early waits little: an uneven fleet's short hosts
-        are not billed by rank). The model's wall and cost are
+        are not billed by rank: tail_waits). The model's wall and cost are
         the larger of the hosts' and the downlink's; the quote's are the
         larger of the hosts' scaled and the downlink's, which the ratios
         don't scale (`downlink_set` names the walls the bound set). The
@@ -5088,10 +5111,7 @@ class Run:
             span = max(busy)
             fetch_s = min((f for f, n in zip(first, busy) if n), default=0.0) + nbytes / rate
             tail = max(0.0, fetch_s - span)
-            working = sorted((k for k in range(len(fleet)) if busy[k]), key=lambda k: busy[k])
-            held = list(busy)
-            for j, k in enumerate(working, 1):
-                held[k] = busy[k] + tail * min(j / len(working), busy[k] / span)
+            held = [n + w for n, w in zip(busy, tail_waits(busy, tail))]
             host_wall, down_wall = b + span + 2 * TICK, b + max(span, fetch_s) + 2 * TICK
             host_cost = sum(c * max(60.0, b + n + TICK) / 3600 for c, n in zip(hourly, busy))
             held_cost = sum(c * max(60.0, b + n + TICK) / 3600 for c, n in zip(hourly, held))
@@ -5339,7 +5359,7 @@ class Run:
             if not live:
                 raise SystemExit(f"instances keep failing to bootstrap: {held}, and none is up; "
                                  f"the last: {self.boot_why}; stopping")
-            self.take_lost(now, 0.0)
+            self.take_lost(now, 0.0, held=True)
             if not self.launches_held:
                 self.launches_held = True
                 booting = sum(1 for h in live if h.state == "booting")

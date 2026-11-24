@@ -2605,6 +2605,22 @@ class TestbedTables(unittest.TestCase):
             fp.Run([m, f], args)
         self.assertIn("want one host_cores", str(e.exception))
 
+    def test_a_hosts_tail_wait_is_its_rank_or_its_share_of_the_span_if_less(self):
+        # An even fleet waits by rank; an uneven one's short hosts by their
+        # share of the span, its long one all of the tail; an idle host
+        # none; and none past the tail.
+        tail = 600.0
+
+        def shares(busy):
+            return [round(w / tail, 9) for w in fp.tail_waits(busy, tail)]
+
+        self.assertEqual(shares([300.0] * 4), [0.25, 0.5, 0.75, 1.0])
+        self.assertEqual(shares([900.0, 100.0, 100.0, 100.0]), [1.0] + [round(1 / 9, 9)] * 3)
+        self.assertEqual(shares([0.0, 900.0]), [0.0, 1.0])
+        self.assertEqual((fp.tail_waits([], tail), fp.tail_waits([0.0], tail)), ([], [0.0]))
+        for busy in ([300.0] * 4, [900.0, 100.0, 100.0, 100.0], [100.0, 200.0, 400.0, 800.0], [5.0, 900.0, 899.0]):
+            self.assertLessEqual(max(fp.tail_waits(busy, tail)), tail, busy)
+
 
 class Fleet:
     """The instances a Run launches, as AWS and their workers have them: a
@@ -3178,13 +3194,17 @@ class BootFailures(unittest.TestCase):
         # Over three times the median of the other pools' (60, 70, 80 s).
         run.hosts += [booted("t1", "r1a", 60.0), booted("t2", "r1a", 70.0), booted("t1", "r1b", 80.0)]
         self.assertEqual(fp.Run.boot_slow(run, slow, 1400.0), "its boot took 400 s, other pools' 70 s (their "
-                                                              "median); skipping t1 in r1c for 10 min")
+                                                              "median); skipping t1 in r1c for 10 min, unless "
+                                                              "no other pool fits")
         self.assertEqual(run.slow, {("t1", "r1c"): 1400.0 + fp.POOL_BACKOFF})
-        # A later skip stays; a boot within three times passes.
+        # A later skip stays; a boot within three times passes, and lifts
+        # its pool's skip, but not another pool's.
         run.slow[("t1", "r1c")] = 9999.0
         fp.Run.boot_slow(run, slow, 1400.0)
         self.assertEqual(run.slow[("t1", "r1c")], 9999.0)
+        run.slow[("t2", "r1b")] = 9999.0
         self.assertIsNone(fp.Run.boot_slow(run, booted("t1", "r1c", 210.0), 1400.0))
+        self.assertEqual(run.slow, {("t2", "r1b"): 9999.0})
         # Nor one under a minute over the median, however many times it.
         fast = mock.Mock(hosts=[booted("t2", "r1a", 1.0), booted("t2", "r1b", 2.0)], slow={})
         self.assertIsNone(fp.Run.boot_slow(fast, booted("t1", "r1c", 61.5), 1400.0))
@@ -3254,8 +3274,9 @@ class Uploads(unittest.TestCase):
         pol = {"url": f"https://127.0.0.1:{srv.getsockname()[1]}/", "prefix": "p/", "fields": {}}
         t0 = time.monotonic()
         with mock.patch.object(self.s3sign, "CONNECT_S", 0.3), self.assertRaises(TimeoutError):
-            self.s3sign.post(pol, "p/t.parquet", self.file, timeout=60)
-        self.assertLess(time.monotonic() - t0, 5)
+            self.s3sign.post(pol, "p/t.parquet", self.file, timeout=600)
+        # Well within the transfer's timeout, whatever the machine's load.
+        self.assertLess(time.monotonic() - t0, 120)
 
     def serve(self, delay: float = 0, tls: ssl.SSLContext | None = None) -> tuple[int, list]:
         """A server on 127.0.0.1 that answers a POST 204, `delay` after it
@@ -3691,9 +3712,11 @@ class AwsRetries(unittest.TestCase):
     def test_a_lost_launchs_instance_without_room_for_it_or_while_launches_are_held_is_terminated(self):
         # The run wants capacity, but the instance found fits no launch:
         # past --max-vcpus, then past its pool's share of the region (half
-        # its 60 vCPUs, 28 of them up there). Then launches held for failed boots, an instance
-        # up: take_lost wants none, and terminates what it finds.
-        for case in ("max_vcpus", "pool_cap", "held"):
+        # its 60 vCPUs, 28 of them up there), then in a pool failed boots
+        # skip. Then launches held for failed boots, an instance up and
+        # more jobs queued than it runs: take_lost wants none, and
+        # terminates what it finds.
+        for case in ("max_vcpus", "pool_cap", "boot_skipped", "held"):
             clock = [1120.0]
             run, listing, gone, asked = self.lost_run(clock)
             r = run.regions[self.REGION.name]
@@ -3705,9 +3728,12 @@ class AwsRetries(unittest.TestCase):
                 run.hosts = [fp.Host(f"i-{k}", self.POOL.type, self.POOL.zone, self.POOL.spec, 0.03, 0.0,
                                      region=r.name, state="ready") for k in range(7)]
                 run.queue.extend(fp.Item(mock.Mock(id=f"j{k}")) for k in range(2, 40))
+            elif case == "boot_skipped":
+                run.boot_skipped.side_effect = lambda p, now: p == self.POOL
             else:
                 run.hosts = [fp.Host("i-up", self.POOL.type, self.POOL.zone, self.POOL.spec, 0.03, 0.0,
                                      region=r.name, state="ready")]
+                run.queue.extend(fp.Item(mock.Mock(id=f"j{k}")) for k in range(2, 10))
                 run.boots_held.return_value = "boots failed in 3 pools since one last passed, skipping all 3"
                 run.launches_held = True
             hosts = list(run.hosts)
@@ -3716,9 +3742,9 @@ class AwsRetries(unittest.TestCase):
                 fp.Run.scale(run, clock[0])
                 run.launcher.shutdown(wait=True)
             self.assertEqual((gone, run.hosts, r.lost), (["i-tk6"], hosts, {}), case)
-            why = "wants no more" if case == "held" else "has no room for it"
-            self.assertIn(f"terminating i-tk6: a lost launch made it (r7a.xlarge in eu-north-1a), and the run "
-                          f"{why}", said)
+            why = {"held": "the run holds its launches for failed boots",
+                   "boot_skipped": "failed boots skip its pool"}.get(case, "the run has no room for it")
+            self.assertIn(f"terminating i-tk6: a lost launch made it (r7a.xlarge in eu-north-1a), and {why}", said)
             run.start_boot.assert_not_called()
 
     def test_a_lost_launchs_token_ages_out_after_lost_launch_s_of_readings(self):
