@@ -10,7 +10,8 @@ writes (ArmLabels); which copy of a key the views take (Canon); its
 queries and joins over a scratch cache of both sims' tables (Queries);
 its pulls of a farm run's samples from a scratch S3, the aws CLI stubbed
 (SamplesPull), and of one run of a name S3 holds two runs of, by commit
-and time, with the prune of the other's flushes (OneRun); the derived
+and time, with the prune of the other's flushes, each under the run's
+lock (OneRun); the derived
 tables' columns and versions (Derived); the events load_series gives the phase rule, retired ids read as
 current ones and a source without events implying them (RuleEvents);
 macros.sql's playback() against the sims' own stalls (Playback); and
@@ -1241,7 +1242,7 @@ class OneRun(unittest.TestCase):
         return {a[a.index("--key") + 1] for a in self.calls if a[:2] == ["s3api", "get-object"]}
 
     def syncs(self):
-        """The syncs the stub ran, each its source and the seqs its
+        """The syncs the stub ran, each its source and the flushes its
         filters take (None: all), and forgets every call."""
         out = set()
         for a in self.calls:
@@ -1265,16 +1266,16 @@ class OneRun(unittest.TestCase):
         out, _ = self.cli("pull", "--run", RUN_T, "--commit", "abcd2")
         self.assertEqual(out, f"{RUN_T}: 2 of the 4 flushes its matrices' lines name, those of its jobs of commit "
                               f"{NEW[:12]}\n{RUN_T}: 2 sources in {self.dest}\n")
-        # A sync an instance, of its seqs the run's: the adopted i-k's 1
-        # alone.
-        self.assertEqual(self.syncs(), {(f"sim-data/{RUN_T}/i-n1/", ("0",)), (f"sim-data/{RUN_T}/i-k/", ("1",))})
+        # One sync of the run's prefix, a filter a flush of the run's: the
+        # adopted i-k's 1 alone.
+        self.assertEqual(self.syncs(), {(f"sim-data/{RUN_T}/", ("i-k/1", "i-n1/0"))})
         self.assertEqual(self.held(), {"i-n1/0", "i-k/1"})
         self.assertEqual(self.cells(), {("tb-x", 1): ["n1"], ("tb-y", 1): ["n2"], ("tb-x", 2): ["n3"],
                                         ("tb-y", 2): ["n4"]})
-        # a LIST an instance's prefix, a GET a file (each flush's runs and
+        # a LIST of the prefix, a GET a file (each flush's runs and
         # manifest)
         line = self.ledger()[-1]
-        self.assertEqual((line["run"], line["tier1"], line["tier2"]), (RUN_T, {"pull_list": 2}, {"pull_get": 4}))
+        self.assertEqual((line["run"], line["tier1"], line["tier2"]), (RUN_T, {"pull_list": 1}, {"pull_get": 4}))
         self.assertEqual(line["down"]["internet"], sum(f.stat().st_size for f in self.dest.rglob("*") if f.is_file()))
         # Pulled again, nothing new comes; the other run's pull says the
         # cache holds this one's, which prune removes.
@@ -1286,7 +1287,7 @@ class OneRun(unittest.TestCase):
             f"{RUN_T}: 2 sources in {self.dest}",
             f"{RUN_T}: the cache also holds 2 flushes of the run that those lines don't name (an earlier run's of its "
             f"name, say): simdb.py prune --run {RUN_T} --commit {OLD[:12]} removes them"])
-        self.assertEqual(self.syncs(), {(f"sim-data/{RUN_T}/i-o1/", ("0",)), (f"sim-data/{RUN_T}/i-k/", ("0",))})
+        self.assertEqual(self.syncs(), {(f"sim-data/{RUN_T}/", ("i-k/0", "i-o1/0"))})
 
     def test_an_unfiltered_pull_takes_every_run_of_the_name(self):
         # As before: the whole prefix in one sync, both runs' jobs keyed
@@ -1342,7 +1343,7 @@ class OneRun(unittest.TestCase):
         shutil.rmtree(self.dest)
         self.calls.clear()
         self.cli("pull", "--run", RUN_T, "--since", "2026-11-18T12:00:00+01:00")
-        self.assertEqual(self.syncs(), {(f"sim-data/{RUN_T}/i-m1/", ("0",))})
+        self.assertEqual(self.syncs(), {(f"sim-data/{RUN_T}/", ("i-m1/0",))})
         self.assertEqual(self.cells(), {("tb-x", 1): ["m1"], ("tb-x", 2): ["m2"]})
         # The prune a pull names gives the time as the lines compare it.
         self.cli("pull", "--run", RUN_T, "--commit", "abcd2")
@@ -1372,13 +1373,13 @@ class OneRun(unittest.TestCase):
         self.cli("pull", "--run", RUN_T, "--commit", "abcd2", "--reads", "--cell", "tb-x")
         got = {a[a.index("--key") + 1] for a in self.calls if a[:2] == ["s3api", "get-object"]}
         self.assertEqual(got, {f"sim-samples/{RUN_T}/{f}/reads.parquet" for f in ("i-n1/0", "i-k/1")})
-        # The whole run's reads: its tables first (a sync an instance, of
-        # sim-data), then a GET a flush's samples.
+        # The whole run's reads: its tables first (a sync of sim-data, a
+        # filter a flush), then a GET a flush's samples.
         shutil.rmtree(self.dest)
         self.calls.clear()
         self.cli("pull", "--run", RUN_T, "--commit", "abcd2", "--reads")
         self.assertEqual(self.gets(), {f"sim-samples/{RUN_T}/{f}/reads.parquet" for f in ("i-n1/0", "i-k/1")})
-        self.assertEqual(self.syncs(), {(f"sim-data/{RUN_T}/i-n1/", ("0",)), (f"sim-data/{RUN_T}/i-k/", ("1",))})
+        self.assertEqual(self.syncs(), {(f"sim-data/{RUN_T}/", ("i-k/1", "i-n1/0"))})
         self.assertEqual({p.relative_to(self.dest).as_posix() for p in self.dest.rglob("reads.parquet")},
                          {"i-n1/0/reads.parquet", "i-k/1/reads.parquet"})
         # A dry run of those flushes, the cache lacking one: what it would
@@ -1512,7 +1513,7 @@ class OneRun(unittest.TestCase):
         self.assertEqual(out.splitlines()[1], f"{RUN_T}: 2 sources in {self.dest}; fetched 2 files, 0.0 MB, for 4 "
                                               "jobs' reads")
         self.assertEqual(self.gets(), {f"sim-samples/{RUN_T}/{f}/reads.parquet" for f in ("i-n1/0", "i-k/1")})
-        self.assertEqual(self.syncs(), {(f"sim-data/{RUN_T}/i-k/", ("1",))})
+        self.assertEqual(self.syncs(), {(f"sim-data/{RUN_T}/", ("i-k/1",))})
         # One S3 no longer holds the manifest of: its samples left out.
         (self.dest / "i-k" / "1" / "manifest.json").unlink()
         (self.s3 / "sim-data" / RUN_T / "i-k" / "1" / "manifest.json").unlink()
@@ -1545,8 +1546,7 @@ class OneRun(unittest.TestCase):
         # farm jobs) pulls the flushes it's given, never the other flushes
         # under their run's name: a prune stays.
         pulls, gone = store.pull_sources([f"farm/{RUN_T}/i-n1/0", f"farm/{RUN_T}/i-k/1", f"farm/{RUN_T}/i-z/0"])
-        self.assertEqual(self.syncs(), {(f"sim-data/{RUN_T}/i-n1/", ("0",)), (f"sim-data/{RUN_T}/i-k/", ("1",)),
-                                        (f"sim-data/{RUN_T}/i-z/", ("0",))})
+        self.assertEqual(self.syncs(), {(f"sim-data/{RUN_T}/", ("i-k/1", "i-n1/0", "i-z/0"))})
         self.assertEqual((self.held(), gone), ({"i-n1/0", "i-k/1"}, [f"farm/{RUN_T}/i-z/0"]))
         self.assertEqual([p.run for p in pulls], [RUN_T])
         # What the cache holds isn't pulled again.
@@ -1574,7 +1574,7 @@ class OneRun(unittest.TestCase):
                          f"--commit abcd: 2 of the commits {RUN_T}'s lines record start with it: {OLD[:12]}, "
                          f"{NEW[:12]}")
         self.assertEqual(self.refused("--run", RUN_T, "--commit", "abc"),
-                         "--commit abc: not a commit's sha or a prefix of one, 4 to 40 lowercase hex digits")
+                         "--commit abc: not a commit's sha or a prefix of one, 4 to 40 hex digits")
         listed = (f"  {NEW[:12]}: 2 flushes, their jobs ran at 2026-11-18 10:00:00 UTC\n"
                   f"  {OLD[:12]}: 2 flushes, their jobs ran at 2026-11-16 10:00:00 UTC")
         self.assertEqual(self.refused("--run", RUN_T, "--commit", "cafe"),
@@ -1583,7 +1583,9 @@ class OneRun(unittest.TestCase):
                          f"{RUN_T}: none of its matrices' lines is of a job of commit {NEW[:12]} that ran since "
                          f"2026-11-19 00:00:00 UTC; the commits they record:\n{listed}")
         self.assertEqual(self.refused("--run", RUN_T, "--commit", "AB34"),
-                         "--commit AB34: not a commit's sha or a prefix of one, 4 to 40 lowercase hex digits")
+                         f"{RUN_T}: none of its matrices' lines is of commit AB34; the commits they record:\n{listed}")
+        self.assertEqual(self.refused("--run", RUN_T, "--commit", "abcg"),
+                         "--commit abcg: not a commit's sha or a prefix of one, 4 to 40 hex digits")
         self.assertEqual(self.refused("--run", RUN_T, "--since", "yesterday"),
                          "yesterday: not an ISO 8601 time (2026-11-18T16:32, UTC where it names no zone)")
         with self.assertRaises(SystemExit) as cm:
@@ -1598,6 +1600,71 @@ class OneRun(unittest.TestCase):
         self.assertTrue(self.refused("--run", RUN_T, "--commit", "abcd2").startswith(
             f"{RUN_T}: no line of its matrices' rows.jsonl or index.jsonl in {self.farm} names a flush of it"))
         self.assertEqual(self.calls, [])
+
+    def test_a_commit_in_capitals_and_lines_naming_no_flush(self):
+        # Capitals name the commit, as git takes them.
+        head = f"{RUN_T}: 2 of the 4 flushes its matrices' lines name, those of its jobs of commit {NEW[:12]}"
+        out, _ = self.cli("pull", "--run", RUN_T, "--commit", "ABCD2")
+        self.assertEqual(out.splitlines()[0], head)
+        self.assertEqual(self.held(), {"i-n1/0", "i-k/1"})
+        # A line whose src is no flush of the run (an instance or a seq
+        # missing or empty, a part past the seq, no text) is no line of
+        # its: the pull takes the others', and asks S3 for none of those.
+        with open(self.farm / "tb-x" / "rows.jsonl", "a") as f:
+            for src in (f"farm/{RUN_T}/i-x", f"farm/{RUN_T}//0", f"farm/{RUN_T}/i-x/", f"farm/{RUN_T}/i-x/0/y", 7):
+                f.write(json.dumps({"id": "x", "commit": NEW, "started": "2026-11-18T13:00:00+00:00", "src": src})
+                        + "\n")
+        shutil.rmtree(self.dest)
+        self.calls.clear()
+        out, _ = self.cli("pull", "--run", RUN_T, "--commit", "abcd2")
+        self.assertEqual(out.splitlines()[0], head)
+        self.assertEqual(self.syncs(), {(f"sim-data/{RUN_T}/", ("i-k/1", "i-n1/0"))})
+
+    def test_a_time_keeps_its_fraction_of_a_second(self):
+        # The third run's jobs started at 12:00:00: half a second before
+        # takes them, half a second after none, and the options a pull
+        # names take the same flushes back.
+        self.run_of(*THIRD)
+        flushes = store.run_flushes(RUN_T, ["abcd2"], store.instant("2026-11-18T11:59:59.5"))
+        self.assertEqual(flushes.srcs, [f"farm/{RUN_T}/i-m1/0"])
+        self.assertEqual(flushes.args(), f"--commit {NEW[:12]} --since 2026-11-18T11:59:59.500000Z")
+        self.assertEqual(flushes.what(), f"of commit {NEW[:12]} that ran since 2026-11-18 11:59:59.500000 UTC")
+        since = flushes.args().split("--since ")[1]
+        self.assertEqual(store.run_flushes(RUN_T, ["abcd2"], store.instant(since)).srcs, flushes.srcs)
+        with self.assertRaises(store.Refused) as cm:
+            store.run_flushes(RUN_T, ["abcd2"], store.instant("2026-11-18T12:00:00.5"))
+        self.assertTrue(str(cm.exception).startswith(
+            f"{RUN_T}: none of its matrices' lines is of a job of commit {NEW[:12]} that ran since 2026-11-18 "
+            "12:00:00.500000 UTC;"), str(cm.exception))
+        # A whole second as before.
+        self.assertEqual(store.run_flushes(RUN_T, ["abcd2"], store.instant("2026-11-18T12:00")).args(),
+                         f"--commit {NEW[:12]} --since 2026-11-18T12:00:00Z")
+
+    def test_a_pull_and_a_prune_hold_the_runs_lock(self):
+        lock = simdb.cache_root() / "locks" / f"farm~{RUN_T}.lock"
+
+        def held():
+            with store_host.locked(lock, block=False) as mine:
+                return not mine
+
+        seen, aws, rmtree = [], self.aws, shutil.rmtree
+
+        def sync(args, region, profile):
+            if args[:2] == ["s3", "sync"]:
+                seen.append(("sync", held()))
+            return aws(args, region, profile)
+
+        def rm(path, *a, **kw):
+            seen.append(("rm", held()))
+            return rmtree(path, *a, **kw)
+
+        with mock.patch.object(store, "aws", sync):
+            self.cli("pull", "--run", RUN_T)
+        with mock.patch.object(store.shutil, "rmtree", rm):
+            self.cli("prune", "--run", RUN_T, "--commit", "abcd2")
+        self.assertEqual(seen, [("sync", True), ("rm", True), ("rm", True)])
+        self.assertEqual(self.held(), {"i-n1/0", "i-k/1"})
+        self.assertFalse(held())
 
 
 def audience(secs, stays, sim="ppspp", tree_secs=3, stay_info=True):

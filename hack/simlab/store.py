@@ -97,10 +97,11 @@ matrices for its id (suite.py's write_matrices: <id>-NN):
                  farm/<run>/, its LISTs, GETs and bytes a line of the
                  farm's S3 ledger; a sync that wrote nothing leaves no
                  directory; with `flushes` (sources, run_flushes') those
-                 flushes alone, a sync of each instance's that takes its
-                 seqs among them. A flush's samples come a file at a
-                 time, for the flushes the cache holds (flushes_plan,
-                 sample_plan), so a pull's quote is what it fetches
+                 flushes alone, the sync's filters taking each. A
+                 flush's samples come a file at a time, for the flushes
+                 the cache holds (flushes_plan, sample_plan), so a pull's
+                 quote is what it fetches. Under the run's lock
+                 (run_lock), as a prune is
   pull_sources(srcs) -> ([Pull], gone)
                  the pulls of the farm flushes among the sources `srcs`
                  the cache lacks, those alone (a run's pull of `flushes`),
@@ -169,11 +170,12 @@ the times two runs of one commit, and both pick the jobs one run ran.
                  its `at` (stamped as the job's result came back)
   run_lines(run, runs=None) -> [line]
                  the lines of the run's matrices (farm_runs') naming a
-                 flush of it
+                 flush of it (farm/<run>/<instance>/<seq>)
   run_flushes(run, commits=(), since=None, runs=None) -> Flushes
                  the run's flushes the lines name of any of `commits`
-                 (hex prefixes) that ran at or after `since` (a datetime),
-                 Refused where no line names a flush of the run, a prefix
+                 (hex prefixes, either case) that ran at or after `since`
+                 (a datetime), Refused where no line names a flush of
+                 the run, a prefix
                  matches two of their commits or none, or no flush is
                  left, naming the commits the lines hold; a Flushes holds
                  them sorted (`srcs`), the commits' shas, `since`, how
@@ -196,7 +198,8 @@ the times two runs of one commit, and both pick the jobs one run ran.
   prune(run, keep, dry_run=False) -> (kept, removed)
                  the cache's flushes of the run but `keep` (sources)
                  removed with their derived tables, or with `dry_run`
-                 listed
+                 listed, under the run's lock (run_lock)
+  run_lock(run)  the lock a pull and a prune of farm run `run` take
 
 Refused is an operation refused, its message why: uncaught, it ends a
 script as sys.exit(message) does, and a caller that serves several (the
@@ -205,7 +208,6 @@ console's server) catches it.
 
 import ast
 import collections
-import concurrent.futures
 import contextlib
 import dataclasses
 import datetime
@@ -655,63 +657,51 @@ def unpulled(named, flushes=None, runs=None):
             "its flushes")
 
 
-# The syncs a pull of some flushes runs at once, an instance's each.
-PULL_SYNCS = 8
-
-
 def pull(run, flushes=None):
     """Copies farm run `run`'s flushes from S3 into the cache
     (farm/<run>/<instance>/<seq>/), less their samples (sim-samples/,
     which come a file at a time: sample_plan, fetch_plan): every flush
     under the run's name, or with `flushes` (sources,
-    farm/<run>/<instance>/<seq>) those alone, a sync of each instance's
-    prefix taking its seqs among them (PULL_SYNCS at once). What it cost
-    S3 goes to the run's line of the farm's S3 ledger: a LIST a thousand
-    of a synced prefix's keys, a GET a file it downloaded (a part each past
-    CLI_PART), and the bytes, out to the internet."""
+    farm/<run>/<instance>/<seq>) those alone: one sync of the run's
+    prefix, an include filter a flush, so S3 lists the prefix once, as a
+    pull of all of it does. What it cost S3 goes to the run's line of the
+    farm's S3 ledger: a LIST a thousand of the prefix's keys (those the
+    cache holds of it after: all that S3 lists where the pull took every
+    flush), a GET a file it downloaded (a part each past CLI_PART), and
+    the bytes, out to the internet. Under the run's lock (run_lock), so
+    a prune removes nothing while it writes."""
     bucket, region, profile = farm_bucket()
     cache = store_host.cache_root() / "cache"
     dest = cache / "farm" / run
-    # Each sync's part of the run's prefix, and the seqs it takes there
-    # (None: all).
-    parts = {"": None}
-    if flushes is not None:
-        parts = collections.defaultdict(list)
-        for s in sorted(flushes):
-            farm, r, inst, seq = (s.split("/") + [""] * 4)[:4]
-            if (farm, r) != ("farm", run) or not inst or not seq or s.count("/") != 3:
-                raise ValueError(f"{s} isn't a flush of farm run {run} (farm/{run}/<instance>/<seq>)")
-            parts[f"{inst}/"].append(seq)
-
-    def sync(part, seqs):
-        only = [] if seqs is None else ["--exclude", "*", *(x for n in seqs for x in ("--include", f"{n}/*"))]
-        p = aws(["s3", "sync", f"s3://{bucket}/sim-data/{run}/{part}", str(dest / part), "--no-progress", *only],
-                region, profile)
-        p.check_returncode()
-        return p.stdout
-
+    only = []
+    for s in sorted(flushes or ()):
+        if not is_flush(s, run):
+            raise ValueError(f"{s} isn't a flush of farm run {run} (farm/{run}/<instance>/<seq>)")
+        only += ["--include", f"{s.split('/', 2)[2]}/*"]
     lists = gets = got = 0
     pulled = set()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=PULL_SYNCS) as ex:
-        outs = list(ex.map(lambda kv: sync(*kv), parts.items()))
-    for line in (x for out in outs for x in out.splitlines()):
-        if line.startswith("download: ") and " to " in line:
-            # The CLI names the file relative to its working directory,
-            # this process's.
-            to = Path(os.path.abspath(line.rsplit(" to ", 1)[1]))
-            size = to.stat().st_size
-            gets += 1 if size < CLI_PART else math.ceil(size / CLI_PART)
-            got += size
-            pulled.add(to.parent.relative_to(os.path.abspath(cache)).as_posix())
-    for part in parts:
-        keys = sum(1 for f in (dest / part).glob("**/*") if f.is_file() and f.stem not in store_host.SAMPLE_TABLES)
-        lists += max(1, math.ceil(keys / 1000))
-    # The CLI makes its destination for a prefix S3 holds nothing under.
-    for d in [*(dest / part for part in parts if part), dest]:
-        if d.is_dir() and not any(d.iterdir()):
-            d.rmdir()
-    use = {"region": region or "", "tier1": {"pull_list": lists}, "tier2": {"pull_get": gets}, "up": {},
-           "down": {"internet": got}, "stored": 0}
+    with run_lock(run):
+        if flushes is None or only:
+            p = aws(["s3", "sync", f"s3://{bucket}/sim-data/{run}/", str(dest), "--no-progress",
+                     *(["--exclude", "*", *only] if only else [])], region, profile)
+            p.check_returncode()
+            for line in p.stdout.splitlines():
+                if line.startswith("download: ") and " to " in line:
+                    # The CLI names the file relative to its working
+                    # directory, this process's.
+                    to = Path(os.path.abspath(line.rsplit(" to ", 1)[1]))
+                    size = to.stat().st_size
+                    gets += 1 if size < CLI_PART else math.ceil(size / CLI_PART)
+                    got += size
+                    pulled.add(to.parent.relative_to(os.path.abspath(cache)).as_posix())
+            keys = sum(1 for f in dest.glob("**/*") if f.is_file() and f.stem not in store_host.SAMPLE_TABLES)
+            lists = max(1, math.ceil(keys / 1000))
+        # The CLI makes its destination for a prefix S3 holds nothing
+        # under.
+        if dest.is_dir() and not any(dest.iterdir()):
+            dest.rmdir()
+    use = {"region": region or "", "tier1": {"pull_list": lists}, "tier2": {"pull_get": gets},
+           "up": {}, "down": {"internet": got}, "stored": 0}
     farm_ledger(run, use)
     return Pull(run, dest, sorted(pulled), use)
 
@@ -752,8 +742,10 @@ def instant(text):
 
 
 def utc(t):
-    """Aware datetime `t` as the lines print it: UTC to the second."""
-    return f"{t.astimezone(datetime.UTC):%Y-%m-%d %H:%M:%S} UTC"
+    """Aware datetime `t` as the lines print it: UTC to the second, with
+    the fraction of one it holds (a --since's; the lines' stamps hold
+    none)."""
+    return t.astimezone(datetime.UTC).replace(tzinfo=None).isoformat(sep=" ") + " UTC"
 
 
 def run_lines(run, runs=None):
@@ -775,9 +767,16 @@ def run_lines(run, runs=None):
                 for text in (farm_state() / m / name).read_text().splitlines():
                     with contextlib.suppress(ValueError):
                         r = json.loads(text)
-                        if isinstance(r, dict) and str(r.get("src") or "").startswith(f"farm/{run}/"):
+                        if isinstance(r, dict) and is_flush(r.get("src"), run):
                             out.append(r)
     return out
+
+
+def is_flush(src, run):
+    """Whether `src` names a flush of farm run `run`,
+    farm/<run>/<instance>/<seq>, its instance and seq parts not empty."""
+    parts = src.split("/") if isinstance(src, str) else []
+    return len(parts) == 4 and parts[:2] == ["farm", run] and all(parts[2:])
 
 
 def ran_text(times):
@@ -884,19 +883,22 @@ class Flushes:
                 f"jobs {self.what()}")
 
     def args(self):
-        """The options of simdb.py's pull and prune that pick them."""
-        since = [f"--since {self.since.astimezone(datetime.UTC):%Y-%m-%dT%H:%M:%SZ}"] if self.since else []
+        """The options of simdb.py's pull and prune that pick them, the
+        time with the fraction of a second it holds."""
+        since = self.since and self.since.astimezone(datetime.UTC).replace(tzinfo=None).isoformat()
+        since = [f"--since {since}Z"] if since else []
         return " ".join([*(f"--commit {c[:12]}" for c in self.commits), *since])
 
 
 def run_flushes(run, commits=(), since=None, runs=None):
     """The flushes of farm run `run` (Flushes) that its matrices' lines
-    (run_lines) of jobs of any of `commits` (prefixes of their shas; any
-    commit for none) that ran (line_time) at or after `since` (an aware
-    datetime; None for any time) name. Refused where no line names a flush
-    of the run, a prefix isn't one or matches two of the commits its lines
-    record or none, or no line is left; the refusals list the commits the
-    lines record (commits_text)."""
+    (run_lines) of jobs of any of `commits` (prefixes of their shas, in
+    either case, as git takes them; any commit for none) that ran
+    (line_time) at or after `since` (an aware datetime; None for any time)
+    name. Refused where no line names a flush of the run, a prefix isn't
+    one or matches two of the commits its lines record or none, or no line
+    is left; the refusals list the commits the lines record
+    (commits_text)."""
     lines = run_lines(run, runs)
     if not lines:
         raise Refused(f"{run}: no line of its matrices' {' or '.join(LINES)} in {farm_state()} names a flush of it, "
@@ -904,9 +906,9 @@ def run_flushes(run, commits=(), since=None, runs=None):
     held = sorted({r.get("commit") or "" for r in lines} - {""})
     full = []
     for c in commits:
-        if not COMMIT_PREFIX.fullmatch(c):
-            raise Refused(f"--commit {c}: not a commit's sha or a prefix of one, 4 to 40 lowercase hex digits")
-        hits = [h for h in held if h.startswith(c)]
+        if not COMMIT_PREFIX.fullmatch(c.lower()):
+            raise Refused(f"--commit {c}: not a commit's sha or a prefix of one, 4 to 40 hex digits")
+        hits = [h for h in held if h.startswith(c.lower())]
         if len(hits) > 1:
             raise Refused(f"--commit {c}: {len(hits)} of the commits {run}'s lines record start with it: "
                           + ", ".join(h[:12] for h in hits))
@@ -936,31 +938,45 @@ def prune(run, keep, dry_run=False):
     tables (every derived_version's), and the instance and run dirs they
     leave empty; with `dry_run` removes nothing. Returns the run's flushes
     in the cache it kept and those it removed (or would), each sorted. An
-    index (simdb.py index) then drops them from the catalog."""
+    index (simdb.py index) then drops them from the catalog. Under the
+    run's lock (run_lock), so no pull of the run's syncs into a flush as
+    it goes."""
     root = store_host.cache_root()
-    have = sources([f"farm/{run}"])
     keep = set(keep)
-    removed = [s for s in have if s not in keep]
-    if not dry_run:
-        for s in removed:
-            shutil.rmtree(root / "cache" / s)
-            name = s.replace("/", "~") + ".parquet"
-            for d in (root / "derived").glob("*/v=*"):
-                (d / name).unlink(missing_ok=True)
-            for d in ((root / "cache" / s).parent, (root / "cache" / s).parents[1]):
-                with contextlib.suppress(OSError):
-                    d.rmdir()
+    with run_lock(run):
+        have = sources([f"farm/{run}"])
+        removed = [s for s in have if s not in keep]
+        if not dry_run:
+            for s in removed:
+                shutil.rmtree(root / "cache" / s)
+                name = s.replace("/", "~") + ".parquet"
+                for d in (root / "derived").glob("*/v=*"):
+                    (d / name).unlink(missing_ok=True)
+                for d in ((root / "cache" / s).parent, (root / "cache" / s).parents[1]):
+                    with contextlib.suppress(OSError):
+                        d.rmdir()
     return [s for s in have if s in keep], removed
+
+
+def run_lock(run):
+    """The lock (store_host.locked, under the cache's locks/) that a pull
+    and a prune of farm run `run` hold while they change its flushes in
+    the cache: a prune beside a sync would remove files the sync then
+    writes again, leaving part of a flush it removed, and a pull's removal
+    of the dir it left empty would race the prune's of the dirs it
+    empties. A GET of a sample (fetch_samples) takes none: one into a
+    flush a prune removed fails, the prune standing."""
+    return store_host.locked(store_host.cache_root() / "locks" / f"farm~{run.replace('/', '~')}.lock")
 
 
 def pull_sources(srcs):
     """Pulls the farm flushes among the sources `srcs` (farm/<run>/
     <instance>/<seq>) that the cache lacks, those alone (pull's `flushes`:
-    a sync of each instance's, a run at a time, so the other flushes under
-    a run's name, a pruned earlier run's, stay out), less their samples
-    (pull_samples); returns their Pulls and the sources still missing
-    (expired from S3, or never uploaded)."""
-    want = sorted({s for s in srcs if s.startswith("farm/") and s.count("/") == 3 and not have_src(s)})
+    a sync of a run's at a time, its filters taking them, so the other
+    flushes under a run's name, a pruned earlier run's, stay out), less
+    their samples (pull_samples); returns their Pulls and the sources
+    still missing (expired from S3, or never uploaded)."""
+    want = sorted({s for s in srcs if s.startswith("farm/") and is_flush(s, s.split("/")[1]) and not have_src(s)})
     runs = collections.defaultdict(list)
     for s in want:
         runs[s.split("/")[1]].append(s)

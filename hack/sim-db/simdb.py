@@ -510,19 +510,22 @@ def report_selection(a):
 
 
 def cmd_forecast_report(a):
-    from simlab import forecast, regimes
+    from simlab import engine, forecast, regimes
 
     sel = report_selection(a)
     sections = a.section or list(forecast.SECTIONS)
     say = lambda m: print(m, file=sys.stderr)  # noqa: E731
     sql = [s for s in sections if s != "regimes"]
-    got = forecast.report(sel, sql) if sql else {}
-    out = {s: r.records() for s, r in got.items()}
-    text = forecast.report_text(got) if got and not a.json else ""
-    if "regimes" in sections:
-        tables, _ = regimes.regimes(sel, sample=a.sample, decode_sample=a.decode_sample, iters=a.iters, say=say)
-        out["regimes"] = tables
-        text += regimes.regimes_text(tables) if not a.json else ""
+    try:
+        got = forecast.report(sel, sql) if sql else {}
+        out = {s: r.records() for s, r in got.items()}
+        text = forecast.report_text(got) if got and not a.json else ""
+        if "regimes" in sections:
+            tables, _ = regimes.regimes(sel, sample=a.sample, decode_sample=a.decode_sample, iters=a.iters, say=say)
+            out["regimes"] = tables
+            text += regimes.regimes_text(tables) if not a.json else ""
+    except (DuckError, engine.QueryError) as e:
+        sys.exit(f"forecast-report: {e}")
     if a.json:
         print(json.dumps(out))
     else:
@@ -586,9 +589,8 @@ def cmd_twin(a):
     from simlab import testbed
 
     env = dict(kv.split("=", 1) for kv in a.env or [])
-    hosts = a.packet_hosts if a.packet_hosts in ("seed", "all") else [int(h) for h in a.packet_hosts.split(",")]
     src, jobs = testbed.twins(a.src, a.bin, a.name, seeds=a.seeds, arm=a.arm, env=env, kind=a.kind,
-                              side_arm=a.side_arm, replace=a.replace, packet_hosts=hosts)
+                              side_arm=a.side_arm, replace=a.replace, packet_hosts=a.packet_hosts)
     for j in jobs:
         print(f"{src} {j['k']} {j['cell']} {j['arm']} seed {j['seed']}")
     print("simdb.py index takes them in")
@@ -764,7 +766,8 @@ def main():
     w.add_argument("--env", action="append", help="a sim setting KEY=VALUE every twin takes too")
     w.add_argument("--packet-hosts", default="seed",
                    help="the hosts whose packets a twin logs, of those its cell's runs hold (PCAP=1's): seed (the "
-                        "default, the wire fits' at_node), all, or host numbers N,... (simlab.testbed.logged_hosts)")
+                        "default, the wire fits' at_node), all, or host numbers N,..., each one some cell's runs hold "
+                        "(simlab.testbed.logged_hosts)")
     about = ("the meter search's resume criterion (crates/PLAN.md): a testbed source's runs against their cells' "
              "twins, per group (all, arrivals, at once) and measure (truth_bps, seed_upload, seed_budget), the "
              "readings, each bar's pass, seed_budget within each of its states (floor and upper: each state's ratio "

@@ -55,7 +55,8 @@ its knobs (`tb-<hash>`).
                  (twin_cells refuses what no one twin stands for), a cell
                  whose runs hold packets (PCAP=1's) logging those of
                  `packet_hosts` (logged_hosts: the seed, all, or host
-                 numbers) that they hold (PACKET_LOG, packet_log)
+                 numbers, a host no cell's runs hold refused) that they
+                 hold (PACKET_LOG, packet_log)
   tier_cells() -> [(kind, cell)]
                  the testbed tier: the robust tier's calibration_star cells
                  a testbed hosts on native nodes and the browsers tier's on
@@ -439,7 +440,7 @@ def twin_steps(values):
             ts = sorted(ts)
             mid = len(ts) // 2
             med = ts[mid] if len(ts) % 2 else (ts[mid - 1] + ts[mid]) / 2
-            out.append(f"{round(med, 1):g}")
+            out.append(f"{med:.1f}")
         return " ".join(out)
     return "|".join(values)
 
@@ -485,9 +486,14 @@ def cells_in(src_like, kind="one", arm="one", packet_hosts="seed"):
     run's farm/<run>/%), {cell: env}, their twins' knobs (twin_cells), each
     with PACKET_LOG naming those of `packet_hosts` (logged_hosts) whose
     packets its runs hold (the macro packet_hosts_of), where any; the
-    catalog's, so `simdb.py index` first."""
+    catalog's, so `simdb.py index` first. Refused where `packet_hosts`
+    names a host whose packets no cell's runs hold: a cell whose runs
+    hold some of those named logs those alone, but a host none holds is
+    one no twin logs."""
     from . import catalog
+    from .store import Refused
 
+    want = wanted_hosts(packet_hosts)
     side = (f"testbed_side({store_host.q(src_like)}, kind := {store_host.q(kind)}, "
             f"arm := {store_host.q(arm)})")
     rows = catalog.lake(f"SELECT DISTINCT j.stored_cell AS cell, j.seed, j.env FROM jobs j SEMI JOIN (SELECT "
@@ -495,9 +501,15 @@ def cells_in(src_like, kind="one", arm="one", packet_hosts="seed"):
     envs = [r["env"] if isinstance(r["env"], dict) else dict(r["env"]) for r in rows]
     out = twin_cells([(r["cell"], {k: v for k, v in e.items() if k not in JOB_KNOBS}) for r, e in zip(rows, envs)])
     if out:
+        held = set()
         for r in catalog.lake(f"SELECT cell, hosts FROM packet_hosts_of({side}) ORDER BY cell;"):
-            if hosts := logged_hosts(r["hosts"], packet_hosts):
+            held.update(r["hosts"])
+            if hosts := logged_hosts(r["hosts"], want):
                 out[r["cell"]][PACKET_LOG] = packet_log(hosts)
+        if want not in ("seed", "all") and (unheld := [h for h in want if h not in held]):
+            holds = f"those of hosts {', '.join(map(str, sorted(held)))}" if held else "none: no PCAP=1 run"
+            raise Refused(f"packet hosts {', '.join(map(str, unheld))}: no cell's runs of {src_like} hold their "
+                          f"packets (they hold {holds})")
     return out
 
 
@@ -516,15 +528,36 @@ PACKET_LOG = "STRIMS_SIM_PACKET_LOG"
 SEED_HOST = 0
 
 
+def wanted_hosts(want):
+    """The hosts `want` names (logged_hosts'): `seed` or `all` as given,
+    else host numbers, a list of them or their text (`0,3`; `12` is host
+    12), sorted; Refused naming what isn't a host number."""
+    from .store import Refused
+
+    if want in ("seed", "all"):
+        return want
+
+    def host(h):
+        if isinstance(h, int) and not isinstance(h, bool) and h >= 0:
+            return h
+        if isinstance(h, str) and h.strip().isascii() and h.strip().isdigit():
+            return int(h)
+        raise Refused(f"packet hosts {want!r}: {h!r} isn't a host number (seed, all, or host numbers N,...)")
+
+    return sorted({host(h) for h in (want.split(",") if isinstance(want, str) else want)})
+
+
 def logged_hosts(held, want="seed"):
     """The hosts of `held` (those whose packets a cell's runs hold) that
-    `want` names: `seed` (SEED_HOST), `all`, or host numbers; in order."""
+    `want` names (wanted_hosts): `seed` (SEED_HOST), `all`, or host
+    numbers; in order."""
+    want = wanted_hosts(want)
     if want == "all":
         names = set(held)
     elif want == "seed":
         names = {SEED_HOST}
     else:
-        names = {int(h) for h in want}
+        names = set(want)
     return sorted(h for h in held if h in names)
 
 

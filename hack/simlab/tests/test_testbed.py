@@ -78,7 +78,7 @@ from simlab import bootstrap  # noqa: E402
 if __name__ == "__main__":
     bootstrap.engine(__file__)
 
-from simlab import suite, testbed  # noqa: E402
+from simlab import store, suite, testbed  # noqa: E402
 
 
 class Cells(unittest.TestCase):
@@ -326,9 +326,11 @@ class Measured(unittest.TestCase):
         self.assertEqual(a, testbed.cells_of([base])[0])
         # Runs within STEPS_AGREE_MS of each other a step: its median, to a
         # tenth of a ms; the stamp no twin knob.
-        self.assertEqual(twin("30034 60031"), {**base, steps: "30034 60031"})
-        self.assertEqual(twin("30034 60031", "30035 60033")[steps], "30034.5 60032")
-        self.assertEqual(twin("30034 60031", "30036 60033", "30035 60031")[steps], "30035 60031")
+        self.assertEqual(twin("30034 60031"), {**base, steps: "30034.0 60031.0"})
+        self.assertEqual(twin("30034 60031", "30035 60033")[steps], "30034.5 60032.0")
+        self.assertEqual(twin("30034 60031", "30036 60033", "30035 60031")[steps], "30035.0 60031.0")
+        # Past 100 s, and past 1000 s, still to a tenth of a ms.
+        self.assertEqual(twin("130034.4 1060031", "130034.6 1060031.2")[steps], "130034.5 1060031.1")
         # Wider apart in any step: each run's, a seed its run's.
         spread = twin("30034 60031", "30043 60032", "30035 60031")
         self.assertEqual(spread[steps], "30034 60031|30043 60032|30035 60031")
@@ -449,11 +451,39 @@ class Twins(unittest.TestCase):
         _, jobs = testbed.twins("testbed/x", self.fake, "x-twin", seeds=1, packet_hosts="all")
         self.assertEqual(self.logs(jobs), {("a", 1): ("0,1,2", "0,1,2"), ("b", 1): (None, None),
                                            ("c", 1): ("1,1", "1,1")})
-        _, jobs = testbed.twins("testbed/x", self.fake, "x-twin", seeds=1, packet_hosts=[2, 5], replace=True)
+        _, jobs = testbed.twins("testbed/x", self.fake, "x-twin", seeds=1, packet_hosts=[2], replace=True)
         self.assertEqual(self.logs(jobs), {("a", 1): ("2", "2"), ("b", 1): (None, None), ("c", 1): (None, None)})
+        # Host numbers as the CLI gives them, text: cell c's runs hold
+        # none of hosts 0 and 2, cell a's both.
+        _, jobs = testbed.twins("testbed/x", self.fake, "x-twin", seeds=1, packet_hosts="0, 2", replace=True)
+        self.assertEqual(self.logs(jobs), {("a", 1): ("0,2", "0,2"), ("b", 1): (None, None), ("c", 1): (None, None)})
         self.assertEqual(testbed.logged_hosts([0, 1, 2], "seed"), [0])
         self.assertEqual(testbed.logged_hosts([1, 2], "seed"), [])
         self.assertEqual(testbed.logged_hosts([0, 1, 2], ["2", 0]), [0, 2])
+        # A number of two digits is one host, not two.
+        self.assertEqual(testbed.logged_hosts([1, 2, 12], "12"), [12])
+        self.assertEqual(testbed.logged_hosts([0, 1, 2, 12], "12,1"), [1, 12])
+
+    def test_packet_hosts_that_are_no_hosts_or_held_by_no_run_are_refused(self):
+        # Refused before any twin runs: a host no cell's runs hold (5 is
+        # another source's), and what isn't a host number.
+        self.lake()
+        with self.assertRaises(store.Refused) as cm:
+            testbed.twins("testbed/x", self.fake, "x-twin", seeds=1, packet_hosts=[2, 5, 7])
+        self.assertEqual(str(cm.exception), "packet hosts 5, 7: no cell's runs of testbed/x hold their packets (they "
+                                            "hold those of hosts 0, 1, 2)")
+        for bad, part in (("0,x", "'x'"), ("", "''"), ("0,,1", "''"), ("-1", "'-1'"), ([True], "True"),
+                          ([-1], "-1"), ([1.0], "1.0")):
+            with self.assertRaises(store.Refused) as cm:
+                testbed.twins("testbed/x", self.fake, "x-twin", seeds=1, packet_hosts=bad)
+            self.assertEqual(str(cm.exception), f"packet hosts {bad!r}: {part} isn't a host number (seed, all, or "
+                                                "host numbers N,...)")
+        self.assertFalse((self.d / "sim-db" / "cache" / "testbed" / "x-twin").exists())
+        # Where no run holds packets, any host named is refused.
+        self.lake(packets=False)
+        with self.assertRaisesRegex(store.Refused, r"^packet hosts 0: no cell's runs of testbed/x hold their packets "
+                                                   r"\(they hold none: no PCAP=1 run\)$"):
+            testbed.twins("testbed/x", self.fake, "x-twin", seeds=1, packet_hosts="0")
 
     def test_a_lake_without_packets_twins_without_a_log(self):
         # No source holds packets: the catalog has no such table, and the

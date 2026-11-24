@@ -24,7 +24,7 @@ the first has it), indexed by the catalog:
                with, once in each; the ppspp sim's job reads as decl's
                seed 1
   Cli          simdb.py forecast-report's tables and JSON, as a caller runs
-               it
+               it, and its refusal of a scoring.sql that doesn't load
   Hsmm         the forward-backward against enumerating every
                segmentation; a fit to two plain regimes finds them; dwell
                runs; lag classes
@@ -439,6 +439,25 @@ class Cli(Fixture):
         got = json.loads(self.cli("--exp", SRC, *names, "--section", "bound", "--json"))
         self.assertEqual(sorted(got), ["bound"])
         self.assertEqual(got["bound"], self.results["bound"])
+
+    def test_a_scoring_sql_that_doesnt_load_is_refused(self):
+        # The report reads this checkout's scoring macros: where they don't
+        # load, it ends saying so (DuckError's message), not in a
+        # traceback.
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("simdb_cli", golden_cli.SIMDB)
+        simdb = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(simdb)
+        broken = self.root / "scoring.sql"
+        broken.write_text(catalog.SCORING.read_text() + "\nCREATE OR REPLACE MACRO broken_one(x) AS (x +;\n")
+        with (mock.patch.object(catalog, "SCORING", broken), mock.patch.object(sys, "argv", [
+                "simdb.py", "forecast-report", "--exp", SRC, "--section", "bound"]),
+              self.assertRaises(SystemExit) as cm):
+            simdb.main()
+        self.assertIsInstance(cm.exception.code, str)
+        self.assertTrue(cm.exception.code.startswith(f"forecast-report: this checkout's scoring macros ({broken}) "
+                                                     "don't load: Parser Error: "), cm.exception.code)
 
 
 class Hsmm(unittest.TestCase):
