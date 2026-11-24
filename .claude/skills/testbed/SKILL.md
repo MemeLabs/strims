@@ -205,8 +205,10 @@ crates differ from those the page was built from builds its own page.
   browsers cell's relay's) link dials and link-setup
   messages each take its thread that CPU's time on the testbed host's
   vCPUs, which all its native nodes share (4 up to 16 nodes, else 8, as
-  `testbed.HOST_CORES`) in the kernel's 3 ms slices (2.25 ms on 4), round
-  robin, before it handles the message, its pass's writes after its last
+  `testbed.HOST_CORES`) in the kernel's 3 ms slices (2.25 ms on 4), 1 ms
+  either side, round robin, the threads that become runnable together in
+  an order of the run's draw, before it handles the message, its pass's
+  writes after its last
   (strims-sim's `setup_cost`:
   `SETUP_BY_CPU`, EPYC 9R14's alone, and `HostCpus`), unless
   `STRIMS_SIM_SETUP_CPU=off`. The fold records the model for every run,

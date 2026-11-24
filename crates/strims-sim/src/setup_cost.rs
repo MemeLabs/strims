@@ -29,9 +29,11 @@
 //! still 2 to 15 ms after about every tenth, mid-pass, as the host's
 //! scheduler runs the other nodes' threads; its viewers wait as long. A
 //! node's thread then does its passes' and dials' work in the turns the
-//! host's scheduler gives it ([`HostCpus`]): a slice at a time, the
+//! host's scheduler gives it ([`HostCpus`]): a slice at a time, about the
 //! kernel's base slice, behind the other runnable threads, so a long pass
-//! stops mid-way while three others a vCPU run theirs. The stops come from
+//! stops mid-way while three others a vCPU run theirs; the run's order of
+//! the threads that become runnable together, and its slices' lengths, are
+//! drawn, so its nodes' setups end apart, as a real host's do. The stops come from
 //! how many nodes are setting links up at once, not from a fit of one
 //! node's: a node with the host to itself waits its work's time alone. A
 //! wait ends on one of the sim's ticks, the first at or after the work's
@@ -94,14 +96,14 @@ pub(crate) struct StepCosts {
 /// seed's own to 70), a viewer's read of the seed's AES init and
 /// `PeerInit` 0.75 ms (its reply to the seed's first data 6.1/11.0 ms at
 /// p50/90, the testbed's 5.4/14.4) and the seed's of the viewer's
-/// `PeerInit` 0.15 ms (its next). The twin's viewers' tick phases are then
-/// near the testbed's (47/51/58 ms at p10/50/90, the testbed's 45/50/60)
-/// and its seed's a little later (61 to 62, the testbed's 56 to 61), but
-/// its seed reads its links over 23 ms, not 37, and replies 23 ms after
-/// their first data at p50 and p90 alike, not 27 and 36: its viewers'
-/// first data reach it within 2 ms, the testbed's over 27, a spread no
-/// step's time gives while every viewer's work is alike. They are the
-/// fit's weights under the sim's tick, not a node's measured times.
+/// `PeerInit` 0.15 ms (its next). With [`HostCpus`]' drawn orders and
+/// slices, at 8 seeds, the twin's viewers' tick phases are near the
+/// testbed's (46/51/58 ms at p10/50/90, the testbed's 45/50/60; 12.6
+/// distinct a run, the testbed's 16.3), its seed reads its links over 34 ms
+/// (37) with 4.5 stops of 25 ms in all (3.1, 26) and replies to their first
+/// data 24/43 ms after it at p50/90 (27/36), but its viewers' first data
+/// reach it within 5 ms, the testbed's over 27. They are the fit's weights
+/// under the sim's 1 ms tick, not a node's measured times.
 pub(crate) const SETUP_BY_CPU: &[(&str, StepCosts)] = &[(
     "EPYC 9R14",
     StepCosts {
@@ -158,16 +160,41 @@ pub(crate) fn base_slice(vcpus: usize) -> Duration {
     Duration::from_micros(750 * scale)
 }
 
+/// How far a slice's length falls either side of the base slice, uniform:
+/// it ends at the host's scheduler tick after its base slice (1 ms on the
+/// testbed's Ubuntu kernel, `CONFIG_HZ=1000`), or sooner, as a thread
+/// woken meanwhile preempts it. The spread is fitted to the farm's
+/// `ramp-spec-native-halve-31-20` (8 runs): the tick alone, the base slice
+/// to 1 ms more, left the twin's setups as bunched as even slices (its
+/// viewers' burst asks to the seed 247/250/257 ms at p10/50/90 over 4
+/// seeds, even slices' 247/250/255, the testbed's 245/250/260); 1 ms
+/// either side gives 246/250/258, and the seed's first reads span 34 ms
+/// (even slices' 23, the testbed's 37). 2 ms either side or more holds the
+/// seed's reply to a viewer's first data past the testbed's (its p90 51 to
+/// 53 ms, the testbed's 36).
+pub(crate) const SLICE_SPREAD: Duration = Duration::from_micros(1_000);
+
 /// A testbed host's vCPUs, which every native node's dials and link setups
 /// take their time on, as its scheduler shares them: a node's thread with
 /// work is runnable, in one queue; a free vCPU runs the queue's first for
-/// a slice ([`base_slice`]), and at the slice's end, while others wait, the
-/// thread goes behind them with what work it has left. A thread's work
-/// runs in the order it asked. Threads that become runnable at one instant
-/// (the sim's tick) join the queue in turn, from a host one further along
-/// at each such instant, so no host's place among them is fixed; but one
-/// that goes on within the instant has taken its place first, ahead of
-/// every other that becomes runnable then ([`HostCpus::wait`]).
+/// a slice, and at the slice's end, while others wait, the thread goes
+/// behind them with what work it has left. A thread's work runs in the
+/// order it asked. Threads that become runnable at one instant (the sim's
+/// tick) join the queue in an order of the instant's own; but one that
+/// goes on within the instant has taken its place first, ahead of every
+/// other that becomes runnable then ([`HostCpus::wait`]). Each slice's
+/// length is the base slice ([`base_slice`]) give or take
+/// [`SLICE_SPREAD`].
+///
+/// The orders and the lengths are the run's: keyed by one draw of its rng
+/// ([`HostCpus::new`]), as a real host's scheduler gives each run an order
+/// of its own, set by when each thread's wake-up lands and by the
+/// scheduler's tick, which the nodes' work doesn't see. With an even slice
+/// and a fixed turn, the twin's viewers, each doing alike work, finished
+/// their setups together, their messages to the seed within 3 ms of one
+/// another where the testbed's spread over 20. A key, not a stream: a
+/// lookahead ([`HostCpus::wait`]) then draws what the vCPUs will, whatever
+/// order the hosts ask in.
 #[derive(Debug)]
 pub(crate) struct HostCpus {
     costs: &'static StepCosts,
@@ -192,8 +219,8 @@ struct Sched {
     /// Threads of `woken` whose work went on within the instant, in turn,
     /// which join the queue before the rest: their places are taken.
     claimed: Vec<usize>,
-    /// The instants threads woke at so far, which turn their order.
-    instants: usize,
+    /// The instants threads woke at so far, which key their orders.
+    instants: u64,
     threads: Vec<Thread>,
     /// In a lookahead from instant `t` ([`HostCpus::wait`]), `Some(t)`:
     /// what may yet be asked at `t` is assumed. A thread whose host has yet
@@ -204,6 +231,12 @@ struct Sched {
     /// thread that may yet become runnable at `t`, which join the queue
     /// ahead of it, so it runs no more.
     ahead_of: Option<Duration>,
+    /// The run's draw ([`HostCpus::new`]), which keys each instant's order
+    /// and each slice's length ([`mix`]).
+    seed: u64,
+    /// How far a slice's length falls either side of `slice`
+    /// ([`SLICE_SPREAD`]).
+    spread: Duration,
     /// When each (host, ticket) was done.
     #[cfg(test)]
     ends: Vec<(usize, u64, Duration)>,
@@ -218,6 +251,8 @@ struct Thread {
     asked: u64,
     done: u64,
     polled: Option<Duration>,
+    /// The slices it has begun.
+    slices: u64,
 }
 
 /// The slice end of a vCPU a lookahead keeps from use ([`Sched::ahead_of`]).
@@ -226,11 +261,20 @@ const HELD: Duration = Duration::MAX;
 impl HostCpus {
     /// The vCPUs of a testbed host of CPU model `cpu` and `nodes` native
     /// nodes ([`host_cpus`]), for a run of `hosts` hosts on a tick of
-    /// `tick`, if the model has a fit.
-    pub(crate) fn new(cpu: &str, nodes: usize, hosts: usize, tick: Duration) -> Option<HostCpus> {
+    /// `tick`, if the model has a fit: then with one draw of the run's
+    /// `rng`, which keys its orders and slices, else with none.
+    pub(crate) fn new(
+        cpu: &str,
+        nodes: usize,
+        hosts: usize,
+        tick: Duration,
+        rng: &mut strims_base::rng::DetRng,
+    ) -> Option<HostCpus> {
         let vcpus = host_cpus(nodes);
+        let costs = costs(cpu)?;
+        let seed = rand_core::Rng::next_u64(rng);
         Some(HostCpus {
-            costs: costs(cpu)?,
+            costs,
             tick,
             sched: Mutex::new(Sched {
                 slice: base_slice(vcpus),
@@ -242,6 +286,8 @@ impl HostCpus {
                 instants: 0,
                 threads: (0..hosts).map(|_| Thread::default()).collect(),
                 ahead_of: None,
+                seed,
+                spread: SLICE_SPREAD,
                 #[cfg(test)]
                 ends: Vec::new(),
             }),
@@ -285,12 +331,12 @@ impl HostCpus {
     /// it assumes the worst of what may be ([`Sched::ahead_of`]), so work
     /// that a later ask would put off isn't judged done. A thread that became
     /// runnable at `now` has no place yet: those that become runnable at
-    /// one instant join the queue in a turn that rotates
-    /// ([`Sched::advance`]). It is judged in the first place among them,
+    /// one instant join the queue in the instant's order
+    /// ([`Sched::order`]). It is judged in the first place among them,
     /// and if its work is done by the tick's end there, it takes that
     /// place: it joins the queue ahead of the instant's other threads, in
     /// the order such threads went on, so none that asks after it can take
-    /// its vCPU. One whose work isn't done keeps the turn.
+    /// its vCPU. One whose work isn't done keeps its place in the order.
     fn wait(&self, host: usize, ticket: u64, now: Duration) -> Option<Duration> {
         let mut s = self.sched.lock().unwrap_or_else(PoisonError::into_inner);
         s.advance(now);
@@ -366,19 +412,25 @@ impl Sched {
         })
     }
 
+    /// Puts `woken`, threads that became runnable at the instant, in the
+    /// instant's order: by a key of the run's draw, the instant and the
+    /// host, so each instant has an order of its own.
+    fn order(&self, woken: &mut [usize]) {
+        let (seed, at) = (self.seed, self.instants);
+        woken.sort_by_key(|&h| mix(seed, at, key(h)));
+    }
+
     /// Runs the vCPUs from `now` to `to`. The threads that woke at `now`
     /// join the queue first: those that took their places, in turn, then
-    /// the others, in turn from a host one further along at each instant.
+    /// the others, in the instant's order ([`Sched::order`]).
     fn advance(&mut self, to: Duration) {
         if to <= self.now {
             return;
         }
         if !self.woken.is_empty() || !self.claimed.is_empty() {
-            let hosts = self.threads.len().max(1);
-            let first = self.instants % hosts;
-            self.instants += 1;
             let mut woken = std::mem::take(&mut self.woken);
-            woken.sort_by_key(|&h| (h + hosts - first) % hosts);
+            self.order(&mut woken);
+            self.instants += 1;
             self.queue.extend(self.claimed.drain(..));
             self.queue.extend(woken);
         }
@@ -387,7 +439,8 @@ impl Sched {
                 let Some(h) = self.queue.pop_front() else {
                     break;
                 };
-                *v = Some((h, self.now + self.slice));
+                let len = next_slice((self.slice, self.spread, self.seed), h, &mut self.threads);
+                *v = Some((h, self.now + len));
             }
             let next = self
                 .vcpus
@@ -433,7 +486,8 @@ impl Sched {
                         let slice = if self.ahead_of.is_some() {
                             HELD
                         } else {
-                            self.now + self.slice
+                            let at = (self.slice, self.spread, self.seed);
+                            self.now + next_slice(at, h, &mut self.threads)
                         };
                         *v = Some((h, slice));
                     } else {
@@ -448,12 +502,72 @@ impl Sched {
     }
 }
 
+/// The length of the next slice host `h`'s thread begins, of `threads`:
+/// `slice` give or take `spread`, uniform, by a key of the run's draw
+/// `seed`, the host and its slices so far, so a lookahead draws the slice
+/// the vCPUs run ([`Sched::spread`]).
+fn next_slice(
+    (slice, spread, seed): (Duration, Duration, u64),
+    h: usize,
+    threads: &mut [Thread],
+) -> Duration {
+    let Some(t) = threads.get_mut(h) else {
+        return slice;
+    };
+    t.slices += 1;
+    let u = i128::from(mix(seed ^ SLICE_KEY, key(h), t.slices) >> 32);
+    let span = i128::from(spread.as_nanos()) * 2;
+    let off = i64::try_from((span * u) >> 32).unwrap_or_default();
+    slice - spread + Duration::from_nanos(off)
+}
+
+/// Host `h` as a key's part.
+fn key(h: usize) -> u64 {
+    u64::try_from(h).unwrap_or(u64::MAX)
+}
+
+/// Keys slices apart from instants ([`next_slice`]).
+const SLICE_KEY: u64 = 0x5eed_511c;
+
+/// A key of `seed` and `a`, `b`: splitmix64's finalizer over their mix.
+fn mix(seed: u64, a: u64, b: u64) -> u64 {
+    let mut z = seed
+        ^ a.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ b.wrapping_add(1).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
 #[cfg(test)]
 #[allow(clippy::indexing_slicing, clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use strims_base::rng::det_rng;
 
     const US: fn(i64) -> Duration = Duration::from_micros;
+
+    /// The vCPUs of a host of `nodes` nodes for `hosts` hosts on a 1 ms
+    /// tick, keyed by `draw`'s rng, their slices even (no spread).
+    fn even_of(nodes: usize, hosts: usize, draw: u64) -> HostCpus {
+        let cpus =
+            HostCpus::new("AMD EPYC 9R14", nodes, hosts, US(1_000), &mut det_rng(draw)).unwrap();
+        cpus.sched.lock().unwrap().spread = Duration::ZERO;
+        cpus
+    }
+
+    fn even(nodes: usize, hosts: usize) -> HostCpus {
+        even_of(nodes, hosts, 1)
+    }
+
+    /// `hosts` in the order of instant `at` ([`Sched::order`]).
+    fn order_at(cpus: &HostCpus, at: u64, hosts: &[usize]) -> Vec<usize> {
+        let mut s = cpus.sched.lock().unwrap().clone();
+        s.instants = at;
+        let mut v = hosts.to_vec();
+        s.order(&mut v);
+        v
+    }
 
     #[test]
     fn a_cpu_model_names_its_part_and_others_have_none() {
@@ -464,7 +578,8 @@ mod tests {
                 "AMD Ryzen Threadripper PRO 5955WX 16-Cores",
                 32,
                 32,
-                US(1_000)
+                US(1_000),
+                &mut det_rng(1)
             )
             .is_none()
         );
@@ -513,7 +628,7 @@ mod tests {
     /// thread's before it, though a vCPU is free.
     #[test]
     fn work_alone_takes_its_time_after_its_thread_s() {
-        let cpus = HostCpus::new("AMD EPYC 9R14", 8, 8, US(1_000)).unwrap();
+        let cpus = even(8, 8);
         let a = cpus.ask(0, US(10_000), US(1_000));
         let b = cpus.ask(0, US(10_000), US(300));
         assert_eq!(cpus.left(0, b, US(10_000)), Some(US(1_300)));
@@ -528,34 +643,67 @@ mod tests {
     #[test]
     fn a_thread_runs_a_slice_then_goes_behind_the_waiting() {
         // 4 vCPUs, a 2.25 ms slice; five threads of 3 ms each at once.
-        let cpus = HostCpus::new("AMD EPYC 9R14", 8, 8, US(1_000)).unwrap();
-        let t: Vec<_> = (0..5).map(|h| (h, cpus.ask(h, US(0), US(3_000)))).collect();
-        // Hosts 0-3 run first; at 2.25 ms host 4 takes a vCPU and host 3,
-        // last of those whose slices ended, waits until 0-2 finish at 3 ms.
-        // Host 4 runs on alone past its slice: no one waits.
+        let cpus = even(8, 8);
+        let o = order_at(&cpus, 0, &[0, 1, 2, 3, 4]);
+        let t: Vec<_> = o
+            .iter()
+            .map(|&h| (h, cpus.ask(h, US(0), US(3_000))))
+            .collect();
+        // The instant's first four run first; at 2.25 ms its fifth takes a
+        // vCPU and its fourth, last of those whose slices ended, waits until
+        // the first three finish at 3 ms. The fifth runs on alone past its
+        // slice: no one waits.
         assert_eq!(
             finish(&cpus, &t, US(0)),
             [US(3_000), US(3_000), US(3_000), US(3_750), US(5_250)]
         );
     }
 
-    /// Threads woken at one instant join the queue from a host one further
-    /// along at each instant.
+    /// Threads woken at one instant join the queue in the instant's order,
+    /// each instant's its own and each run's its own.
     #[test]
-    fn each_instant_s_woken_join_from_the_next_host() {
-        let cpus = HostCpus::new("AMD EPYC 9R14", 8, 8, US(1_000)).unwrap();
-        let first: Vec<_> = (0..5).map(|h| (h, cpus.ask(h, US(0), US(1_000)))).collect();
-        assert_eq!(
-            finish(&cpus, &first, US(0)),
-            [US(1_000), US(1_000), US(1_000), US(1_000), US(2_000)]
+    fn each_instant_s_woken_join_in_an_order_of_its_own() {
+        let cpus = even(8, 8);
+        let hosts = [0, 1, 2, 3, 4];
+        for (at, from) in [(0, US(0)), (1, US(10_000))] {
+            let o = order_at(&cpus, at, &hosts);
+            let t: Vec<_> = hosts
+                .iter()
+                .map(|&h| (h, cpus.ask(h, from, US(1_000))))
+                .collect();
+            let ends = finish(&cpus, &t, from);
+            for (h, end) in hosts.iter().zip(ends) {
+                let last = o.last() == Some(h);
+                assert_eq!(
+                    end - from,
+                    US(if last { 2_000 } else { 1_000 }),
+                    "{h} {o:?}"
+                );
+            }
+        }
+        let lasts: std::collections::BTreeSet<_> =
+            (0..16).map(|at| order_at(&cpus, at, &hosts)[4]).collect();
+        assert!(lasts.len() > 1, "{lasts:?}");
+        let all: Vec<usize> = (0..32).collect();
+        assert_ne!(
+            order_at(&even_of(32, 32, 1), 0, &all),
+            order_at(&even_of(32, 32, 2), 0, &all)
         );
-        let next: Vec<_> = (0..5)
-            .map(|h| (h, cpus.ask(h, US(10_000), US(1_000))))
+    }
+
+    /// A slice's length is the base slice give or take its spread, drawn
+    /// apart for each slice.
+    #[test]
+    fn a_slice_s_length_falls_within_its_spread() {
+        let cpus = HostCpus::new("AMD EPYC 9R14", 32, 32, US(1_000), &mut det_rng(1)).unwrap();
+        let mut s = cpus.sched.lock().unwrap().clone();
+        let at = (s.slice, s.spread, s.seed);
+        let lens: Vec<_> = (0..64)
+            .map(|i| next_slice(at, i % 4, &mut s.threads))
             .collect();
-        assert_eq!(
-            finish(&cpus, &next, US(10_000)),
-            [US(12_000), US(11_000), US(11_000), US(11_000), US(11_000)]
-        );
+        let (lo, hi) = (US(3_000) - SLICE_SPREAD, US(3_000) + SLICE_SPREAD);
+        assert!(lens.iter().all(|&l| lo <= l && l < hi), "{lens:?}");
+        assert!(lens.iter().any(|&l| l < US(2_500)) && lens.iter().any(|&l| l > US(3_500)));
     }
 
     /// A thread's work done within the tick it waits in goes on at once, so
@@ -563,7 +711,7 @@ mod tests {
     /// in a later tick goes on at that tick.
     #[test]
     fn work_goes_on_at_the_tick_it_ends_in() {
-        let cpus = HostCpus::new("AMD EPYC 9R14", 8, 8, US(1_000)).unwrap();
+        let cpus = even(8, 8);
         let mut ends = Vec::new();
         let mut t = US(10_000);
         for _ in 0..6 {
@@ -586,7 +734,7 @@ mod tests {
         // 4 vCPUs, a 2.25 ms slice: hosts 0-3 run 3 ms each from 0; host 4,
         // runnable from 1 ms, waits for the first slice's end, 2.25 ms, then
         // runs two 0.5 ms pieces, the second asked as the first goes on.
-        let cpus = HostCpus::new("AMD EPYC 9R14", 8, 8, US(1_000)).unwrap();
+        let cpus = even(8, 8);
         for h in 0..4 {
             cpus.ask(h, US(0), US(3_000));
         }
@@ -610,9 +758,13 @@ mod tests {
         s.ends.iter().map(|&(h, k, at)| ((h, k), at)).collect()
     }
 
-    /// Four vCPUs and five hosts, the instants' turn starting at host 1.
+    /// Four vCPUs and five hosts, past an instant, of a draw whose next
+    /// instant puts host 0 last.
     fn turned_at_host_1() -> HostCpus {
-        let cpus = HostCpus::new("AMD EPYC 9R14", 8, 5, US(1_000)).unwrap();
+        let cpus = (1..)
+            .map(|draw| even_of(8, 5, draw))
+            .find(|c| order_at(c, 1, &[0, 1, 2, 3, 4])[4] == 0)
+            .unwrap();
         let k = cpus.ask(2, US(0), US(10));
         assert_eq!(cpus.wait(2, k, US(0)), None);
         cpus.left(2, k, US(1_000));
@@ -621,8 +773,8 @@ mod tests {
 
     /// A thread woken first in an instant whose work is done within the
     /// tick goes on at once and keeps that place: the hosts that ask after
-    /// it in the instant join the queue behind it, though the turn puts
-    /// them first.
+    /// it in the instant join the queue behind it, though the instant's
+    /// order puts them first.
     #[test]
     fn a_thread_that_goes_on_at_once_keeps_its_place_in_the_instant() {
         let cpus = turned_at_host_1();
@@ -630,18 +782,21 @@ mod tests {
         assert_eq!(cpus.wait(0, k, US(5_000)), None);
         let others = [1, 2, 3, 4].map(|h| (h, cpus.ask(h, US(5_000), US(3_000))));
         cpus.left(0, k, US(10_000));
+        let last = *order_at(&cpus, 1, &[1, 2, 3, 4]).last().unwrap();
         let ends = ends(&cpus);
-        // Host 0 runs 5-5.5 ms; hosts 1-3 5-8 ms; host 4 from 5.5 ms.
+        // Host 0 runs 5-5.5 ms; three of hosts 1-4 5-8 ms; the instant's
+        // last of them from 5.5 ms.
         assert_eq!(ends[&(0, k)], US(5_500));
-        assert_eq!(
-            others.map(|t| ends[&t]),
-            [8_000, 8_000, 8_000, 8_500].map(US)
-        );
+        for t in others {
+            let end = if t.0 == last { 8_500 } else { 8_000 };
+            assert_eq!(ends[&t], US(end), "{t:?}");
+        }
     }
 
     /// A thread woken first in an instant whose work isn't done within the
-    /// tick keeps the instant's turn, and those that ask after it go ahead
-    /// of it; it goes on at the tick its work then ends in.
+    /// tick keeps its place in the instant's order, and those that ask
+    /// after it go ahead of it; it goes on at the tick its work then ends
+    /// in.
     #[test]
     fn a_later_ask_in_the_instant_displaces_a_thread_that_waits() {
         let cpus = turned_at_host_1();
@@ -667,9 +822,11 @@ mod tests {
     fn a_thread_whose_slice_ends_with_others_waiting_waits_for_later_asks() {
         // Four vCPUs of 2.25 ms slices; hosts 2 and 3 hog two, D (host 1)
         // runs from 1 ms, E (host 0) from 2 ms and H (host 4) waits.
-        let cpus = HostCpus::new("AMD EPYC 9R14", 6, 6, US(1_000)).unwrap();
-        // The instants' turn puts E ahead of H at 2 ms.
-        cpus.sched.lock().unwrap().instants = 4;
+        // A draw whose instant at 2 ms puts E ahead of H.
+        let cpus = (1..)
+            .map(|draw| even_of(6, 6, draw))
+            .find(|c| order_at(c, 2, &[0, 4])[0] == 0)
+            .unwrap();
         cpus.ask(2, US(0), US(20_000));
         cpus.ask(3, US(0), US(20_000));
         let d = cpus.ask(1, US(1_000), US(2_500));
@@ -693,13 +850,12 @@ mod tests {
     /// A start burst, 32 hosts' 31 dials of 60 µs each asked at once on 8
     /// vCPUs, each dial waiting in turn (`HostCpus::run`): every one goes
     /// on at the tick its work ends in or the next, never before, whatever
-    /// the instant's turn.
+    /// the run's draw, its slices spread.
     #[test]
     fn a_start_burst_s_dials_go_on_at_the_ticks_they_end_in() {
         let tick = US(1_000);
-        for turn in [0, 13] {
-            let cpus = HostCpus::new("AMD EPYC 9R14", 32, 32, tick).unwrap();
-            cpus.sched.lock().unwrap().instants = turn;
+        for draw in [1, 2, 3] {
+            let cpus = HostCpus::new("AMD EPYC 9R14", 32, 32, tick, &mut det_rng(draw)).unwrap();
             let mut went_on = Vec::new();
             let mut waiting = Vec::new();
             for h in 0..32 {

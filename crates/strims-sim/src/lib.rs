@@ -124,7 +124,12 @@
 //!   browsers' metronome phases (one for all without clock skew) and a
 //!   stream forked for each, which its links' setups draw from as its
 //!   node's commands come, from the same rng after the epoch phase, before
-//!   the controller's choices; without them nothing is drawn.
+//!   the controller's choices; without them nothing is drawn;
+//! - with a testbed host's shared vCPUs ([`Scenario::setup_by_cpu`], a
+//!   [`Scenario::testbed_cpu`] of a fit and a native seed or viewer), the
+//!   key of their scheduler's orders and slices (`setup_cost`), one
+//!   draw from the same rng after the link setups', before the
+//!   controller's choices; without them nothing is drawn.
 //!
 //! The schedule stays fixed because every host, the controller and every
 //! task run on the turmoil thread, shared state is `Rc<RefCell<…>>` over

@@ -571,6 +571,23 @@ impl World {
             .unwrap_or_else(|| draw_epoch_phase(&mut rng))
             .into();
         let setup_draws = draw_setups(&spec, &mut rng);
+        let natives = (0..spec.hosts.len())
+            .filter(|&h| crate::setup_cost::charged(&spec, h))
+            .count();
+        let setup_cpus = spec
+            .testbed_cpu
+            .as_deref()
+            .filter(|_| spec.setup_by_cpu && natives > 0)
+            .and_then(|cpu| {
+                crate::setup_cost::HostCpus::new(
+                    cpu,
+                    natives,
+                    spec.hosts.len(),
+                    spec.tick.into(),
+                    &mut rng,
+                )
+            })
+            .map(Arc::new);
         let st = WorldState {
             trace: Vec::new(),
             hosts: (0..spec.hosts.len())
@@ -610,17 +627,6 @@ impl World {
                     .then(|| crate::net::PageClock::new(spec.page_answers, spec.tick.into()))
             })
             .collect();
-        let natives = (0..spec.hosts.len())
-            .filter(|&h| crate::setup_cost::charged(&spec, h))
-            .count();
-        let setup_cpus = spec
-            .testbed_cpu
-            .as_deref()
-            .filter(|_| spec.setup_by_cpu && natives > 0)
-            .and_then(|cpu| {
-                crate::setup_cost::HostCpus::new(cpu, natives, spec.hosts.len(), spec.tick.into())
-            })
-            .map(Arc::new);
         let (parent_tx, parent_rx) = mpsc::channel();
         let (stopped_tx, stopped_rx) = mpsc::channel();
         let (checks_tx, checks_rx) = mpsc::channel();
