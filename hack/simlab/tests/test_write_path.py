@@ -37,7 +37,8 @@ from simlab import catalog  # noqa: E402
 
 MACROS = ("sketch_exp", "sketch_lo", "sketch_floor", "sketch_quantile", "twin_window_of", "side_window_of",
           "bench_lacking", "bench_logs", "packets_or_none", "seed_sends_or_none", "link_writes_or_none",
-          "link_reads_or_none", "link_samples_or_none", "entry_folds_of", "write_stages_of", "write_fit_of")
+          "link_reads_or_none", "link_samples_or_none", "entry_folds_of", "write_stage_tables", "write_stages_of",
+          "write_fit_of")
 HAVE = {"link_writes", "link_reads", "link_samples", "seed_sends", "packets", "hosts", "jobs.sim", "jobs.env"}
 T = 20_000_000
 TB, TW = [{"k": "tb1"}, {"k": "tb2"}], [{"k": "tw"}]

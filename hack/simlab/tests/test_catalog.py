@@ -1227,9 +1227,12 @@ class RunSpend(Fixture):
             # first's, adopted, whose running total holds the first's 7000.
             line("tb-run", "2026-11-02T11:30:00+00:00", "host", "i-t2", tier1={"post": 3000}),
             line("tb-run", "2026-11-02T11:40:00+00:00", "host", "i-t1", tier1={"post": 7500})]))
-        # The testbed run's second run's flush, its job run at 11:45.
+        # The testbed run's second run's flush, its job run at 11:45 (the
+        # class's tests share the root).
         src = "farm/tb-run/i-t2/0"
         d = self.root / "jobs-tables" / "tb-run"
+        shutil.rmtree(d, ignore_errors=True)
+        (self.root / "jobs-tables" / "tb-run.duckdb").unlink(missing_ok=True)
         meta = golden_cli.job_dir(d, (src, "tb-0123", "testbed", "calibration_star", "tb", "main", 1,
                                       golden_cli.STAR_ENV, golden_cli.TRICKLE, None))
         meta["at"] = "2026-11-02T11:45:00Z"
@@ -1252,6 +1255,39 @@ class RunSpend(Fixture):
         # The costs view holds each line as it is.
         lines = catalog.lake(f"SELECT cost_usd FROM costs WHERE farm_run = {catalog.q(self.RUN)} ORDER BY finished_at;")
         self.assertEqual([r["cost_usd"] for r in lines], [1.0, 0.25])
+
+    def spend(self):
+        catalog.index(workers=0)
+        (r,) = catalog.lake("SELECT cost_usd, s3_usd FROM experiments WHERE exp_id = 'farm/tb-run';")
+        return r
+
+    def edit(self, name, keep, add=()):
+        """Rewrite target/sim-farm's `name` with the lines `keep` takes, then `add`."""
+        f = self.root / "target" / "sim-farm" / name
+        lines = [json.loads(s) for s in f.read_text().splitlines()]
+        f.write_text("".join(json.dumps(r) + "\n" for r in [r for r in lines if keep(r)] + list(add)))
+
+    def test_an_old_lines_run_begins_at_its_controllers_first_line(self):
+        # The testbed run's second line from before farm.py wrote began:
+        # its controller put its binaries at 11:20, before its first
+        # launch at 11:30 (its end less its wall_s).
+        self.edit("costs.jsonl", lambda r: not (r["run"] == "tb-run" and r.get("began")),
+                  [{"run": "tb-run", "kind": "testbed", "at": "2026-11-02T12:00:00+00:00", "cost": 0.5, "jobs": 1,
+                    "wall_s": 1800}])
+        self.edit("s3.jsonl", lambda r: True,
+                  [{"run": "tb-run", "at": "2026-11-02T11:20:00+00:00", "source": "controller", "region": "r",
+                    "tier1": {"bin_put": 200}, "tier2": {}, "up": {}, "down": {}, "stored": 0}])
+        r = self.spend()
+        self.assertAlmostEqual(r["cost_usd"], 0.5, places=12)
+        self.assertAlmostEqual(r["s3_usd"], (200 + 3000 + 500) * 0.0055 / 1000, places=12)
+
+    def test_a_live_runs_s3_is_its_own(self):
+        # The testbed run's second run has written no costs line yet: from
+        # its first host line (11:30), its S3 its own, its cost unknown.
+        self.edit("costs.jsonl", lambda r: not (r["run"] == "tb-run" and r.get("began")))
+        r = self.spend()
+        self.assertIsNone(r["cost_usd"])
+        self.assertAlmostEqual(r["s3_usd"], (3000 + 500) * 0.0055 / 1000, places=12)
 
 
 class Tiers(Fixture):
@@ -2840,6 +2876,28 @@ class Needed(unittest.TestCase):
                                                               "link_samples", "sctp_events"})
         conn.execute(made[0])
         self.assertEqual(conn.execute("FROM bench_lacking()").fetchall(), [])
+
+    def test_scoring_statements_judge_a_column_need_by_its_tables_columns(self):
+        # channel_counted_of needs meter_samples.channel_bytes: its body
+        # where the table's columns hold it, its fallback where they don't
+        # or none are given, and asked of no table but its need's.
+        asked = []
+
+        def columns(t):
+            asked.append(t)
+            return {"k", "src", "channel_bytes"} if t == "meter_samples" else set()
+
+        def made(have, cols):
+            (s,) = catalog.scoring_statements({"channel_counted_of"}, have, cols)
+            return "WHERE false" in s
+
+        self.assertFalse(made({"meter_samples"}, columns))
+        self.assertEqual(asked, ["meter_samples"])
+        self.assertTrue(made({"meter_samples"}, lambda t: {"k", "src"}))
+        self.assertTrue(made({"meter_samples"}, None))
+        self.assertTrue(made(set(), columns))
+        # A name `have` gives holds the column whatever the columns.
+        self.assertFalse(made({"meter_samples", "meter_samples.channel_bytes"}, None))
 
     def test_scoring_statements_take_a_statement_whole(self):
         # A `;` in a string ends no statement there either.

@@ -2814,6 +2814,31 @@ CREATE OR REPLACE MACRO bench_logs() AS TABLE
                  ('link_samples', 'STRIMS_SIM_LINK_LOG', 'LINK_LOG'),
                  ('sctp_events', 'STRIMS_SIM_TRACE_SCTP', 'TRACE_SCTP')) AS t(tbl, knob, setting);
 
+-- The write path bench's stages (write_stages_of's) with the log tables
+-- each reads (bench_logs'), a row per stage and table: write_stages_of's
+-- caveats and write_fit_of's check of the model's runs take it.
+CREATE OR REPLACE MACRO write_stage_tables() AS TABLE
+    SELECT t.stage, u.tbl
+    FROM (VALUES ('1 push: runner', ['seed_sends']), ('1 push: held', ['seed_sends']),
+                 ('1 push: released 6-8 ms', ['seed_sends']), ('2 driver queue', ['link_writes']),
+                 ('3 held: channel', ['link_writes']), ('4 held: host', ['link_writes']),
+                 ('5 notsent', ['link_writes']), ('5 unheld', ['link_writes']),
+                 ('6 low reading', ['link_samples']), ('7 done to read', ['link_writes', 'link_reads']),
+                 ('7a empty: to first packet', ['link_writes', 'link_reads', 'packets']),
+                 ('7b empty: packet to arrival', ['link_writes', 'link_reads', 'packets']),
+                 ('7c empty: arrival to read', ['link_writes', 'link_reads', 'packets']),
+                 ('8 read to take', ['link_writes', 'link_reads'])) AS t(stage, tbls),
+         unnest(t.tbls) AS u(tbl);
+
+-- The log table (bench_logs') that the SCTP bench's reading `reading`
+-- (sctp_stages_of's) reads, by its number; NULL for the bins' queue
+-- drops, which read none: sctp_stages_of's caveats and sctp_fit_of's
+-- check of the model's runs take it.
+CREATE OR REPLACE MACRO sctp_reading_table(reading) AS
+    CASE WHEN split_part(reading, ' ', 1) IN ('1', '3', '4', '5', '12') THEN 'packets'
+         WHEN split_part(reading, ' ', 1) = '2' THEN 'link_writes'
+         WHEN split_part(reading, ' ', 1) IN ('7', '8', '9', '10', '11') THEN 'sctp_events' END;
+
 -- The bench macros' packets: the table's rows, or in a catalog without it
 -- none, of the columns they read (bench_logs).
 -- needs: packets
@@ -2969,18 +2994,7 @@ CREATE OR REPLACE MACRO write_stages_of(side, at_node := 0, lo_s := 20, hi_s := 
         UNION ALL SELECT k, '8 read to take', (taken_us - read_us) / 1000.0 FROM arr WHERE taken_us IS NOT NULL),
     -- Each stage with the tables it reads, and the stages of a table the
     -- catalog lacks, with their caveats.
-    sd AS (
-        SELECT t.stage, u.tbl
-        FROM (VALUES ('1 push: runner', ['seed_sends']), ('1 push: held', ['seed_sends']),
-                     ('1 push: released 6-8 ms', ['seed_sends']), ('2 driver queue', ['link_writes']),
-                     ('3 held: channel', ['link_writes']), ('4 held: host', ['link_writes']),
-                     ('5 notsent', ['link_writes']), ('5 unheld', ['link_writes']),
-                     ('6 low reading', ['link_samples']), ('7 done to read', ['link_writes', 'link_reads']),
-                     ('7a empty: to first packet', ['link_writes', 'link_reads', 'packets']),
-                     ('7b empty: packet to arrival', ['link_writes', 'link_reads', 'packets']),
-                     ('7c empty: arrival to read', ['link_writes', 'link_reads', 'packets']),
-                     ('8 read to take', ['link_writes', 'link_reads'])) AS t(stage, tbls),
-             unnest(t.tbls) AS u(tbl)),
+    sd AS (FROM write_stage_tables()),
     gone AS (
         SELECT stage, 'this catalog holds no ' || string_agg(tbls || ' (' || kept_by || ')', ' or ' ORDER BY tbls)
                    AS caveat
@@ -3082,11 +3096,7 @@ CREATE OR REPLACE MACRO write_fit_of(a_side, b_side, at_node := 0, lo_s := 20, h
     -- Each such table with the stages of it the testbed's runs have: those
     -- have no model side.
     need AS (
-        SELECT b.stage, t.tbl
-        FROM b, unnest(CASE WHEN b.stage LIKE '1 %' THEN ['seed_sends'] WHEN b.stage LIKE '6 %' THEN ['link_samples']
-                            WHEN b.stage LIKE '7 %' OR b.stage LIKE '8 %' THEN ['link_writes', 'link_reads']
-                            WHEN b.stage LIKE '7%' THEN ['link_writes', 'link_reads', 'packets']
-                            ELSE ['link_writes'] END) AS t(tbl)),
+        SELECT b.stage, t.tbl FROM b JOIN write_stage_tables() t USING (stage)),
     missing AS (
         SELECT string_agg(l.runs || ' hold no ' || l.tbl || ' rows at node ' || at_node || ' (' || l.how
                           || '), which ' || n.stages || ' read', ', and ' ORDER BY l.tbl) AS what
@@ -3274,13 +3284,12 @@ CREATE OR REPLACE MACRO sctp_stages_of(side, at_node := 0, lo_s := 20, hi_s := -
     -- none), with its source and that table, and those whose table the
     -- catalog lacks, with their caveats.
     rd AS (
-        SELECT * FROM (VALUES ('1 one-way delay', 'wire', 'packets'), ('2 buffered at write', 'writes', 'link_writes'),
-                              ('4 drain', 'wire', 'packets'), ('5 drain rate', 'wire', 'packets'),
-                              ('7 packets a SACK', 'log', 'sctp_events'), ('8 SACK delay', 'log', 'sctp_events'),
-                              ('9 resends a drop', 'log', 'sctp_events'), ('10 resend spacing', 'log', 'sctp_events'),
-                              ('11 flight at sends', 'log', 'sctp_events'), ('12 send gaps', 'wire', 'packets'))
-            AS t(reading, source, tbl)
-        UNION ALL SELECT '3 packets a send opportunity, ' || gap::VARCHAR || ' µs', 'wire', 'packets' FROM gp),
+        SELECT reading, source, sctp_reading_table(reading) AS tbl FROM (
+            SELECT * FROM (VALUES ('1 one-way delay', 'wire'), ('2 buffered at write', 'writes'), ('4 drain', 'wire'),
+                                  ('5 drain rate', 'wire'), ('7 packets a SACK', 'log'), ('8 SACK delay', 'log'),
+                                  ('9 resends a drop', 'log'), ('10 resend spacing', 'log'),
+                                  ('11 flight at sends', 'log'), ('12 send gaps', 'wire')) AS t(reading, source)
+            UNION ALL SELECT '3 packets a send opportunity, ' || gap::VARCHAR || ' µs', 'wire' FROM gp)),
     gone AS (
         SELECT rd.reading, rd.source, 'this catalog holds no ' || rd.tbl || ' (' || l.kept_by || ')' AS caveat
         FROM rd JOIN bench_logs() l USING (tbl) WHERE NOT l.held),
@@ -3475,9 +3484,7 @@ CREATE OR REPLACE MACRO sctp_fit_of(a_side, b_side, t_side, at_node := 0, lo_s :
                CASE split_part(reading, ' ', 1) WHEN '1' THEN floor_ms WHEN '2' THEN floor_bytes END AS fl,
                CASE WHEN split_part(reading, ' ', 1) IN ('3', '7', '12')
                     THEN greatest(max_tv::DOUBLE, coalesce(b_tv, 0)) END AS tv_bound,
-               CASE WHEN split_part(reading, ' ', 1) IN ('1', '3', '4', '5', '12') THEN 'packets'
-                    WHEN split_part(reading, ' ', 1) = '2' THEN 'link_writes'
-                    WHEN split_part(reading, ' ', 1) IN ('7', '8', '9', '10', '11') THEN 'sctp_events' END AS tbl
+               sctp_reading_table(reading) AS tbl
         FROM f),
     -- The log tables the readings take that none of the model's runs
     -- holds a row of at the node, in their window or not (twins made

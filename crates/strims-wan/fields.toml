@@ -1882,6 +1882,12 @@ type = "int"
 unit = "bytes"
 description = "With vnic's uplink trains (`STRIMS_SIM_EXP=trains`, `trains-seed` or `trains-slow`, a meter line's), the bytes of their filler records every host wrote on its keepalive port behind a train's probes, a part of `up_wire` that `up_vnic` left out."
 
+[rows.gap_liars]
+sims = []
+retired = ["strims-sim"]
+type = "int"
+description = "With vnic's uplink trains (a meter line's), the first swarm's dishonest viewers of hostile kind liar+gap: liars whose links echo each timed probe's gap divided, so a train sender's legs to them read its uplink wider than it is; `liars` doesn't count them, and 0 in a run without any."
+
 [rows.meter_budget_seeds]
 sims = []
 retired = ["strims-sim"]

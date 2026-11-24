@@ -110,8 +110,10 @@ def _star(viewers, mbit, secs, **env):
 
 # The default cells: each kind of host, link and audience the logs record
 # (overload, a halved seed, thin relays, joins, departures, viewers that
-# crash and restart, mobile links over the WAN), cut short. star-31-5's
-# overload writes the largest logs.
+# crash and restart, mobile links over the WAN, browser hosts), cut short.
+# star-31-5's overload writes the largest logs. firefox-15-10's hosts are
+# Firefox alone: a change to the Chromium model's timing moves every cell
+# with a Chromium host, and the browser stack's logs stay checked here.
 AUDIT = [
     lab.cell("star-31-5", lab.SIM, "calibration_star", _star(31, 5, 30), lab.MEASURE_MEM_GIB,
              "31 viewers behind a 5 Mbit/s seed: overload, the largest logs"),
@@ -126,6 +128,8 @@ AUDIT = [
     lab.cell("viewer-churn", lab.SIM, "viewer_churn_hybrid", lab.SS_BASE, 2, "viewers crashing and restarting"),
     lab.cell("wan-mobile-viewers", lab.SIM, "wan_mobile_viewers_adaptive_uncapped",
              {**lab.SS_BASE, "STRIMS_SIM_STREAM_SECS": "30"}, 2, "mobile viewers over the WAN"),
+    lab.cell("firefox-15-10", lab.SIM, "calibration_star", _star(15, 10, 30, STRIMS_SIM_RTC="firefox"),
+             2, "15 viewers behind a 10 Mbit/s seed, every host Firefox"),
 ]
 # The vocabulary's cells: AUDIT's, and every writer the audit leaves off
 # (media, clock skew, hostile viewers, browsers and discovery), so a change

@@ -1,25 +1,26 @@
 # The answer gate's screen (branch answer-gate), main's arm: the collapse
 # cells of collapse-fm.toml (calibration_star, full mesh, uplinks unknown,
 # 4 KiB chunks, the window model). Read it in the lake as
-# collapse-map.toml says, its jobs' stored_cell 'gate-collapse', and a
-# matrix of the gate's arms on the same cells (GATE below) against it
-# seed by seed with scoring.sql's effects_of: each side a matrix's jobs
-# of its latest commit, in cell and seed order, a cell their test and env
-# but the seed and the gate:
+# collapse-map.toml says, its jobs' stored_cell 'gate-collapse', and an
+# arm (ARM below) of a matrix of the gate's arms on the same cells (GATE
+# below) against it seed by seed with scoring.sql's effects_of: each side
+# a matrix's arm, its jobs of that arm's latest commit (a matrix's arms
+# run together, each at its own commit or at one), in cell and seed
+# order, a cell their test and env but the seed and the gate:
 #
-#   simdb.py lake "WITH side AS (SELECT stored_cell AS m, commit, ran_at,
-#     seed, k, src, test || ' ' || array_to_string(list_sort(list_transform(
-#       list_filter(map_entries(env), lambda e: e.key NOT IN
+#   simdb.py lake "WITH side AS (SELECT stored_cell AS m, stored_arm AS arm,
+#     commit, ran_at, seed, k, src, test || ' ' || array_to_string(list_sort(
+#       list_transform(list_filter(map_entries(env), lambda e: e.key NOT IN
 #       ('STRIMS_SIM_SEED', 'STRIMS_SIM_GATE')),
 #       lambda e: e.key || '=' || e.value)), ' ') AS cell FROM jobs),
-#     latest AS (SELECT m, arg_max(commit, ran_at) AS commit FROM side
-#       GROUP BY m),
+#     latest AS (SELECT m, arm, arg_max(commit, ran_at) AS commit FROM side
+#       GROUP BY m, arm),
 #     a AS (SELECT list({'cell': cell, 'seed': seed, 'k': k, 'src': src}
-#       ORDER BY cell, seed) AS s FROM side JOIN latest USING (m, commit)
-#       WHERE m = 'gate-collapse'),
+#       ORDER BY cell, seed) AS s FROM side JOIN latest USING (m, arm, commit)
+#       WHERE m = 'gate-collapse' AND arm = 'main'),
 #     b AS (SELECT list({'cell': cell, 'seed': seed, 'k': k, 'src': src}
-#       ORDER BY cell, seed) AS s FROM side JOIN latest USING (m, commit)
-#       WHERE m = 'GATE')
+#       ORDER BY cell, seed) AS s FROM side JOIN latest USING (m, arm, commit)
+#       WHERE m = 'GATE' AND arm = 'ARM')
 #     SELECT * FROM effects_of((SELECT list(DISTINCT cell) FROM side
 #       WHERE m = 'gate-collapse'), (FROM a), (FROM b))"
 

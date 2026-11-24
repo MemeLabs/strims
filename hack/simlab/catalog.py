@@ -2094,18 +2094,47 @@ spend AS (
     FROM share LEFT JOIN cost USING (farm_run) LEFT JOIN s3 USING (farm_run) GROUP BY exp_id),
 -- A farm run's testbed runs (below) take the runs of its name that ran
 -- them. Each run of a farm run's name (a costs line: one controller's, as
--- the same matrices run again share their name): from when it began (its
--- line's began; a line from before farm.py wrote one, its end less its
--- wall_s, launch to finish) to its end; its S3 from then (the name's
--- first run's, from the ledger's start) to the next run of its name's.
+-- the same matrices run again share their name), from when it began to
+-- its end: its line's began, its controller's start. A line from before
+-- farm.py wrote one began at the ledger's first controller line of its
+-- name past the end of the line before it (the binaries its controller
+-- put before it launched), or at its end less its wall_s (its first
+-- launch) where that is earlier, but never before the line before it
+-- ended (a controller that adopted its hosts times its wall from their
+-- launch).
+lines AS (
+    SELECT run AS farm_run, cost, TRY_CAST("at" AS TIMESTAMPTZ) AS ended, TRY_CAST(began AS TIMESTAMPTZ) AS began,
+           TRY_CAST("at" AS TIMESTAMPTZ) - to_seconds(coalesce(wall_s, 0)) AS launched,
+           lag(TRY_CAST("at" AS TIMESTAMPTZ)) OVER (PARTITION BY run ORDER BY TRY_CAST("at" AS TIMESTAMPTZ), cost)
+               AS before
+    FROM raw.costs),
+ctl AS (SELECT run AS farm_run, source, TRY_CAST("at" AS TIMESTAMPTZ) AS at_ FROM raw.s3_ledger
+        WHERE source IN ('controller', 'host')),
+-- A run of its name with no costs line yet (live, or a controller that
+-- died before writing one), once a testbed run of its ran: from the
+-- ledger's first controller or host line of its name past its lines'
+-- last end, its end and cost NULL.
+live AS (
+    SELECT c.farm_run, c.began FROM (
+        SELECT l.farm_run, min(l.at_) AS began FROM ctl l
+        LEFT JOIN (SELECT farm_run, max(ended) AS last FROM lines GROUP BY ALL) e USING (farm_run)
+        WHERE e.last IS NULL OR l.at_ > e.last GROUP BY ALL) c
+    WHERE EXISTS (SELECT 1 FROM main.experiment_jobs x JOIN main.jobs j USING (k)
+                  WHERE x.exp_id = 'farm/' || c.farm_run AND j.ran_at >= c.began)),
+-- Each run's S3 is the ledger's from when it began (the name's first
+-- run's, from the ledger's start) to the next run of its name's.
 inv AS (
     SELECT *, CASE WHEN n = 1 THEN '-infinity'::TIMESTAMPTZ ELSE began END AS s3_from
-    FROM (SELECT run AS farm_run, cost, began, ended,
-                 row_number() OVER (PARTITION BY run ORDER BY began NULLS FIRST, ended NULLS FIRST, cost) AS n
-          FROM (SELECT run, cost, TRY_CAST("at" AS TIMESTAMPTZ) AS ended,
-                       coalesce(TRY_CAST(began AS TIMESTAMPTZ),
-                                TRY_CAST("at" AS TIMESTAMPTZ) - to_seconds(coalesce(wall_s, 0))) AS began
-                FROM raw.costs))),
+    FROM (SELECT *, row_number() OVER (PARTITION BY farm_run ORDER BY ended NULLS LAST, cost) AS n
+          FROM (SELECT farm_run, cost, ended,
+                       coalesce(began, greatest(before, least(launched, (
+                           SELECT min(c.at_) FROM ctl c
+                           WHERE c.farm_run = lines.farm_run AND c.source = 'controller'
+                             AND c.at_ > coalesce(lines.before, '-infinity'::TIMESTAMPTZ)
+                             AND c.at_ <= lines.ended)))) AS began
+                FROM lines
+                UNION ALL BY NAME
+                SELECT farm_run, began FROM live))),
 -- A run's S3: the ledger's lines in its window (its pulls after it too),
 -- each line of the latest run of its name begun by then; a host's use its
 -- largest running total in the run less the largest it held in the runs
@@ -2169,7 +2198,8 @@ LEFT JOIN (
            sum(coalesce(x.s3, 0)) FILTER (WHERE r.n IS NOT NULL) AS s3_usd
     FROM inv i
     LEFT JOIN (SELECT DISTINCT i.farm_run, i.n FROM main.experiment_jobs e JOIN main.jobs j USING (k)
-               JOIN inv i ON e.exp_id = 'farm/' || i.farm_run AND j.ran_at >= i.began AND j.ran_at <= i.ended) r
+               JOIN inv i ON e.exp_id = 'farm/' || i.farm_run AND j.ran_at >= i.began
+                AND j.ran_at <= coalesce(i.ended, 'infinity'::TIMESTAMPTZ)) r
            USING (farm_run, n)
     LEFT JOIN s3_in x USING (farm_run, n)
     GROUP BY i.farm_run)
@@ -2610,11 +2640,12 @@ TABLE_DOCS = {
         "binaries are the same bytes share ran once, for the matrix of the job that ran it); a farm run's testbed "
         "runs', the runs of its name that ran one of the testbed runs the catalog holds (the same matrices run "
         "again share their name), each whole: a costs line (one controller's, from its start, its line's began, or "
-        "for a line from before farm.py wrote one its end less its wall_s, to its end) with the S3 the ledger holds "
-        "from its start to the next run of its name's (its pulls after it too; the name's first run's from the "
-        "ledger's start; a host's use its largest running total there less the largest it held in the runs "
-        "before). A run with no costs line yet (still running) has no cost, and its S3 counts to the run of its "
-        "name before it."),
+        "for a line from before farm.py wrote one its controller's first ledger line or its first launch, its end "
+        "less its wall_s, the earlier, to its end) with the S3 the ledger holds from its start to the next run of "
+        "its name's (its pulls after it too; the name's first run's from the ledger's start; a host's use its "
+        "largest running total there less the largest it held in the runs before). A run with no costs line yet "
+        "(still running) that ran one of them is one from its first controller or host line in the ledger, its "
+        "S3 its own and its cost NULL until its line."),
     "experiment_cells": (
         "table", "an experiment's cell", "exp_id, cell", "experiments USING (exp_id); experiment_jobs USING (exp_id, cell)",
         "A cell as the experiment ran it: sim, test, why, env (its settings), mem_gib (the farm slot's), and the "
@@ -3521,20 +3552,31 @@ SELECT k, src, metric, value FROM (UNPIVOT (
     return TEMP.sub(lambda m: f"CREATE OR REPLACE TEMP {m.group(1)} ", sql) if temp else sql
 
 
-def scoring_statements(names, have):
+def scoring_statements(names, have, columns=None):
     """scoring.sql's statements making the objects `names`, their @{...}
-    constants filled in, each one whose `-- needs:` tables are all in
-    `have` (a set of table names), and of a table macro with a fallback
-    (fallback's) its fallback where they aren't, as needed makes it: the
-    macros simlab.query's views over the cache take from it, so a
-    definition both read is one."""
+    constants filled in, each one whose `-- needs:` are all held, and of a
+    table macro with a fallback (fallback's) its fallback where they
+    aren't, as needed makes it: the macros simlab.query's views over the
+    cache take from it, so a definition both read is one. A table is held
+    where `have` (a set of names) names it, a column (`table.col`) where
+    `have` names it or its table is held and `columns(table)`, the table's
+    columns, holds it; `columns` is asked only for the column needs of
+    `names`' statements."""
     text = scoring_text(scoring_consts())
+    have = set(have)
+
+    def lacks(need):
+        table, _, col = need.partition(".")
+        if need in have:
+            return False
+        return not col or table not in have or columns is None or col not in columns(table)
+
     out = []
     for m in MACRO.finditer(text):
-        needs = [n for line in comment_above(text, m.start()) if (x := NEEDS.match(line)) for n in x.group(1).split()]
-        missing = [n for n in needs if n not in set(have)]
         if m.group(2) not in names:
             continue
+        needs = [n for line in comment_above(text, m.start()) if (x := NEEDS.match(line)) for n in x.group(1).split()]
+        missing = [n for n in needs if lacks(n)]
         if not missing:
             out.append(text[m.start():STATEMENT_END.search(text, m.end()).start() + 1])
         elif m.group(1) == "MACRO" and (body := fallback(text, m, missing)):

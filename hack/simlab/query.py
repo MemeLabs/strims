@@ -517,7 +517,9 @@ def views(sel, derived=True, fetch=True, say=None):
                 sql.append(f"CREATE VIEW {t} AS SELECT x.* FROM {f} SEMI JOIN runs USING (k, src);")
                 have.add(t)
     # macros.sql's call scoring.sql's: those first.
-    sql += scoring_macros(have)
+    # A column need is judged by the table's files: a view that adds
+    # columns (the asks' truth) holds more than they do.
+    sql += scoring_macros(have, lambda t: columns(files(srcs, t)))
     sql += macros(have)
     return Views("\n".join(sql), have)
 
@@ -720,12 +722,13 @@ def knobs_text(table):
     return " or ".join(f"STRIMS_SIM_{k}=1" for k in TABLE_KNOBS[table]) if table in TABLE_KNOBS else None
 
 
-def scoring_macros(have):
-    """scoring.sql's SCORING_MACROS whose `-- needs:` tables the views
-    have (simlab.catalog's scoring_statements)."""
+def scoring_macros(have, cols=None):
+    """scoring.sql's SCORING_MACROS whose `-- needs:` the views have
+    (simlab.catalog's scoring_statements): the tables `have`, their
+    columns `cols(table)`."""
     from . import catalog
 
-    return catalog.scoring_statements(SCORING_MACROS, have)
+    return catalog.scoring_statements(SCORING_MACROS, have, cols)
 
 
 def need(have, *tables):

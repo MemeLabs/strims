@@ -42,7 +42,7 @@ from simlab import catalog  # noqa: E402
 
 MACROS = ("sketch_exp", "sketch_lo", "sketch_floor", "sketch_quantile", "compensated_sum", "twin_window_of",
           "side_window_of", "bench_lacking", "bench_logs", "packets_or_none", "link_writes_or_none", "sctp_events_or_none",
-          "entry_folds_of", "sctp_stages_of", "sctp_logged_side", "sctp_fit_of")
+          "entry_folds_of", "sctp_reading_table", "sctp_stages_of", "sctp_logged_side", "sctp_fit_of")
 HAVE = {"packets", "hosts", "bins", "sctp_events", "link_writes", "jobs.sim", "jobs.env"}
 T = 20_000_000
 TB, TC, TW = [{"k": "tb1"}, {"k": "tb2"}], [{"k": "tc1"}, {"k": "tc2"}], [{"k": "tw1"}, {"k": "tw2"}]
@@ -199,7 +199,8 @@ class SctpBench(unittest.TestCase):
     def test_the_macros_load(self):
         names = {r[0] for r in self.q("SELECT DISTINCT function_name FROM duckdb_functions() "
                                        "WHERE function_name LIKE 'sctp_%'")}
-        self.assertEqual(names, {"sctp_stages_of", "sctp_logged_side", "sctp_fit_of", "sctp_events_or_none"})
+        self.assertEqual(names, {"sctp_reading_table", "sctp_stages_of", "sctp_logged_side", "sctp_fit_of",
+                                 "sctp_events_or_none"})
 
     def test_a_log_off_runs_readings(self):
         got = self.readings("tc1")
