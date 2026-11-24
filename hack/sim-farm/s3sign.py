@@ -44,6 +44,9 @@ CHUNK = 1 << 20
 # name's lookup before them is the system resolver's, bounded by its own
 # timeouts (resolv.conf's: 5 s a try, 2 tries a server, by default).
 CONNECT_S = 20
+# An address's connect has this long at least, of what's left of CONNECT_S:
+# a few round trips from the farthest region.
+CONNECT_TRY_S = 1.0
 
 
 def credentials(profile: str | None = None) -> dict:
@@ -121,29 +124,41 @@ def form_tail(boundary: str) -> bytes:
     return f"\r\n--{boundary}--\r\n".encode()
 
 
-def connect(scheme: str, netloc: str, within: float, timeout: float) -> socket.socket:
-    """A socket to `netloc` (host[:port]), connected, and for https its TLS
-    handshake done, within `within` seconds in all, over each address its
-    name resolves to in turn; then `timeout` for each read and write."""
+def connect(name: str, port: int, within: float, timeout: float,
+            tls: ssl.SSLContext | None = None) -> socket.socket:
+    """A socket to `name`:`port`, connected, and with `tls` its handshake
+    done (the certificate checked against `name`), within `within` seconds
+    in all; then `timeout` for each read and write.
+
+    The addresses `name` resolves to are tried in turn, each within an
+    even share of what's left (the last within all of it), but no less than
+    CONNECT_TRY_S, if that much is left: one that drops the connect's
+    packets leaves the rest their time, one that refuses at once leaves its
+    share to those after it, and a small budget over many addresses still
+    gives those it reaches time for a few round trips. Once one connects,
+    Nagle's algorithm is off for it (as http.client has it), and the
+    handshake has what's left."""
     deadline = time.monotonic() + within
-    parts = urllib.parse.urlsplit(f"{scheme}://{netloc}")
-    name, port = parts.hostname, parts.port or (443 if scheme == "https" else 80)
 
     def left() -> float:
         rest = deadline - time.monotonic()
         if rest <= 0:
-            raise TimeoutError(f"{netloc}: not connected within {within:g} s")
+            raise TimeoutError(f"{name}:{port}: not connected within {within:g} s")
         return rest
 
+    addrs = socket.getaddrinfo(name, port, type=socket.SOCK_STREAM)
     sock, err = None, None
-    for family, kind, proto, _, addr in socket.getaddrinfo(name, port, type=socket.SOCK_STREAM):
-        s = socket.socket(family, kind, proto)
+    for i, (family, kind, proto, _, addr) in enumerate(addrs):
+        rest = left()
+        share = min(rest, max(rest / (len(addrs) - i), CONNECT_TRY_S))
         try:
-            s.settimeout(left())
+            s = socket.socket(family, kind, proto)
+        except OSError as e:
+            err = e
+            continue
+        try:
+            s.settimeout(share)
             s.connect(addr)
-        except TimeoutError:
-            s.close()
-            raise  # the deadline's
         except OSError as e:
             s.close()
             err = e
@@ -151,11 +166,12 @@ def connect(scheme: str, netloc: str, within: float, timeout: float) -> socket.s
         sock = s
         break
     if sock is None:
-        raise err or OSError(f"{netloc}: no address")
+        raise err or OSError(f"{name}:{port}: no address")
     try:
-        if scheme == "https":
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        if tls is not None:
             sock.settimeout(left())
-            sock = ssl.create_default_context().wrap_socket(sock, server_hostname=name)
+            sock = tls.wrap_socket(sock, server_hostname=name)
         sock.settimeout(timeout)
     except BaseException:
         sock.close()
@@ -163,23 +179,51 @@ def connect(scheme: str, netloc: str, within: float, timeout: float) -> socket.s
     return sock
 
 
+class HTTPConnection(http.client.HTTPConnection):
+    """An HTTP connection to `host` (host[:port]) that connects (`connect`)
+    within `within` seconds, each time it opens."""
+
+    def __init__(self, host: str, within: float, timeout: float):
+        super().__init__(host, timeout=timeout)
+        self.within = within
+
+    def connect(self) -> None:
+        self.sock = connect(self.host, self.port, self.within, self.timeout)
+
+
+class HTTPSConnection(http.client.HTTPSConnection):
+    """An HTTPS connection to `host` (host[:port]) that connects and shakes
+    hands (`connect`) within `within` seconds, each time it opens, checking
+    the server's certificate and name by the system's CAs (ssl's default
+    context)."""
+
+    def __init__(self, host: str, within: float, timeout: float):
+        self.tls = ssl.create_default_context()
+        super().__init__(host, timeout=timeout, context=self.tls)
+        self.within = within
+
+    def connect(self) -> None:
+        self.sock = connect(self.host, self.port, self.within, self.timeout, self.tls)
+
+
 def post(pol: dict, key: str, path: Path, timeout: float = 120) -> None:
     """Uploads the file `path` as `key` (under the policy's prefix) by the
     policy `pol`, streamed: connected within CONNECT_S (connect), then each
-    read and write of the transfer within `timeout`. Raises RuntimeError on
-    a refusal, TimeoutError on a timeout."""
+    read and write of the transfer within `timeout`. Raises RuntimeError
+    when S3 refuses the POST, and OSError when it can't connect or a read
+    or write fails: TimeoutError when one times out, ssl.SSLError when the
+    handshake fails (ssl.SSLCertVerificationError on an unchecked
+    certificate)."""
     if not key.startswith(pol["prefix"]):
         raise ValueError(f"{key} is outside the policy's prefix {pol['prefix']}")
     boundary = uuid.uuid4().hex
     head, tail = form_head(pol, key, path.name, boundary), form_tail(boundary)
     size = os.path.getsize(path)
-    scheme, _, rest = pol["url"].partition("://")
-    host, _, base = rest.partition("/")
-    # The request over the socket connect made, TLS's or not.
-    conn = http.client.HTTPConnection(host, timeout=timeout)
+    url = urllib.parse.urlsplit(pol["url"])
+    kind = {"https": HTTPSConnection, "http": HTTPConnection}[url.scheme]
+    conn = kind(url.netloc, min(timeout, CONNECT_S), timeout)
     try:
-        conn.sock = connect(scheme, host, min(timeout, CONNECT_S), timeout)
-        conn.putrequest("POST", "/" + base)
+        conn.putrequest("POST", url.path or "/")
         conn.putheader("Content-Type", f"multipart/form-data; boundary={boundary}")
         conn.putheader("Content-Length", str(len(head) + size + len(tail)))
         conn.endheaders()

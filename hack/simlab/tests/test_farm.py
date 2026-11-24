@@ -56,7 +56,9 @@ region's once two of its pools failed, its type's once two regions did,
 until a boot there passes; boots failing three in a row with none up stop
 the launches, and the run once none is left booting, exiting with its
 undone jobs said. A POST's stalled TLS
-handshake times out within s3sign's CONNECT_S, and the worker tries again
+handshake times out within s3sign's CONNECT_S, each address its host
+resolves to connecting within its share of it; its TLS checks the
+server's certificate and name, and reopens as TLS; the worker tries again
 within its window.
 
 AWS calls, farm.py's aws over a stand-in CLI: a call whose first try
@@ -87,6 +89,7 @@ import re
 import shutil
 import signal
 import socket
+import ssl
 import subprocess
 import sys
 import tarfile
@@ -2745,8 +2748,10 @@ class BootFailures(unittest.TestCase):
 
 class Uploads(unittest.TestCase):
     """A POST's connect and TLS handshake time out together within s3sign's
-    CONNECT_S, whatever its transfer's timeout, which its transfer keeps;
-    the worker tries the upload again within its window."""
+    CONNECT_S, whatever its transfer's timeout, which its transfer keeps,
+    each address its host resolves to within its share of it; its TLS
+    checks the server's certificate and name, and a connection reopened is
+    TLS's again; the worker tries the upload again within its window."""
 
     def setUp(self):
         spec = importlib.util.spec_from_file_location("sim_farm_s3sign", FARM_PY.parent / "s3sign.py")
@@ -2769,33 +2774,146 @@ class Uploads(unittest.TestCase):
             self.s3sign.post(pol, "p/t.parquet", self.file, timeout=60)
         self.assertLess(time.monotonic() - t0, 5)
 
-    def test_the_transfer_keeps_its_own_timeout(self):
-        # A server that answers a POST 0.6 s after it has it all: past
-        # CONNECT_S, within the transfer's timeout, and past a shorter one.
+    def serve(self, delay: float = 0, tls: ssl.SSLContext | None = None) -> tuple[int, list]:
+        """A server on 127.0.0.1 that answers a POST 204, `delay` after it
+        has it all, over `tls` if given: its port, and the bodies it had."""
         got = []
 
-        class Slow(http.server.BaseHTTPRequestHandler):
+        class Answer(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
                 got.append(self.rfile.read(int(self.headers["Content-Length"])))
-                time.sleep(0.6)
+                time.sleep(delay)
                 self.send_response(204)
                 self.end_headers()
 
             def log_message(self, *args):
                 pass
 
-        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Slow)
-        srv.handle_error = lambda request, address: None  # the short timeout's client has gone
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Answer)
+        if tls is not None:
+            srv.socket = tls.wrap_socket(srv.socket, server_side=True)
+        srv.handle_error = lambda request, address: None  # a client that timed out or refused it has gone
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
-        pol = {"url": f"http://127.0.0.1:{srv.server_address[1]}/", "prefix": "p/", "fields": {"policy": "x"}}
+        return srv.server_address[1], got
+
+    def test_the_transfer_keeps_its_own_timeout(self):
+        # A server that answers a POST 0.6 s after it has it all: past
+        # CONNECT_S, within the transfer's timeout, and past a shorter one.
+        port, got = self.serve(0.6)
+        pol = {"url": f"http://127.0.0.1:{port}/", "prefix": "p/", "fields": {"policy": "x"}}
         with mock.patch.object(self.s3sign, "CONNECT_S", 0.2):
             self.s3sign.post(pol, "p/t.parquet", self.file, timeout=5)
             self.assertEqual(len(got), 1)
             self.assertIn(b'name="key"\r\n\r\np/t.parquet\r\n', got[0])
             with self.assertRaises(TimeoutError):
                 self.s3sign.post(pol, "p/t.parquet", self.file, timeout=0.3)
+
+    def test_a_dead_address_leaves_the_rest_their_share(self):
+        # The host resolves to addresses that drop the connect's packets
+        # ("dead"), refuse it at once ("refused"), or are the server's
+        # ("live"), on a clock a dropped connect runs on by its timeout: a
+        # POST connecting within `within` (CONNECT_S), and each connect's
+        # timeout, in turn.
+        port, got = self.serve()
+        clock, tried, kinds = [0.0], [], {}
+
+        class Sock(socket.socket):
+            def connect(self, addr):
+                tried.append(self.gettimeout())
+                if kinds[addr] == "dead":
+                    clock[0] += self.gettimeout()
+                    raise TimeoutError("timed out")
+                if kinds[addr] == "refused":
+                    raise ConnectionRefusedError(111, "Connection refused")
+                return super().connect(addr)
+
+        def post(within, *ks):
+            addrs = [("127.0.0.1", port) if k == "live" else (f"192.0.2.{i + 1}", 443) for i, k in enumerate(ks)]
+            kinds.clear()
+            kinds.update(zip(addrs, ks))
+            clock[0] = 0.0
+            tried.clear()
+            infos = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", a) for a in addrs]
+            net = SimpleNamespace(getaddrinfo=lambda *a, **k: infos, socket=Sock, SOCK_STREAM=socket.SOCK_STREAM,
+                                  IPPROTO_TCP=socket.IPPROTO_TCP, TCP_NODELAY=socket.TCP_NODELAY)
+            pol = {"url": f"http://127.0.0.1:{port}/", "prefix": "p/", "fields": {}}
+            with (mock.patch.object(self.s3sign, "CONNECT_S", within), mock.patch.object(self.s3sign, "socket", net),
+                  mock.patch.object(self.s3sign, "time", SimpleNamespace(monotonic=lambda: clock[0]))):
+                self.s3sign.post(pol, "p/t.parquet", self.file, timeout=60)
+            return tried
+
+        # Two dead before the server's: each connect has a third, and the
+        # POST goes through.
+        self.assertEqual(post(6, "dead", "dead", "live"), [2, 2, 2])
+        self.assertEqual(len(got), 1)
+        # A refused one passes its third on to those after it.
+        self.assertEqual(post(6, "refused", "dead", "live"), [2, 3, 3])
+        self.assertEqual(len(got), 2)
+        # Every one dead: each has its third, and the connect fails at
+        # CONNECT_S.
+        with self.assertRaises(TimeoutError):
+            post(6, "dead", "dead", "dead")
+        self.assertEqual((tried, clock[0]), ([2, 2, 2], 6))
+        # Eight with too little for each to have CONNECT_TRY_S: the first
+        # it reaches have it, the last it reaches what's left, and the
+        # connect fails at CONNECT_S.
+        with mock.patch.object(self.s3sign, "CONNECT_TRY_S", 1.0), self.assertRaises(TimeoutError):
+            post(2.5, *["dead"] * 8)
+        self.assertEqual((tried, clock[0]), ([1, 1, 0.5], 2.5))
+        self.assertEqual(len(got), 2)
+
+    @unittest.skipUnless(shutil.which("openssl"), "no openssl to make a certificate")
+    def test_tls_checks_the_certificate_and_name_and_reopens_as_tls(self):
+        # A self-signed certificate for 127.0.0.1, and a server with it.
+        tmp = Path(tempfile.mkdtemp(prefix="simlab-farm-tls-"))
+        self.addCleanup(shutil.rmtree, tmp)
+        cert, key = tmp / "cert.pem", tmp / "key.pem"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+                        "-nodes", "-days", "1", "-subj", "/CN=127.0.0.1", "-keyout", str(key), "-out", str(cert),
+                        "-addext", "subjectAltName=IP:127.0.0.1",
+                        "-addext", "keyUsage=critical,digitalSignature,keyCertSign",
+                        "-addext", "extendedKeyUsage=serverAuth"],
+                       check=True, capture_output=True)
+        server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server.load_cert_chain(cert, key)
+        port, got = self.serve(tls=server)
+        made = ssl.create_default_context
+
+        def trusting():
+            ctx = made()
+            ctx.load_verify_locations(cert)
+            return ctx
+
+        def post(host):
+            pol = {"url": f"https://{host}:{port}/", "prefix": "p/", "fields": {}}
+            self.s3sign.post(pol, "p/t.parquet", self.file, timeout=5)
+
+        # Untrusted, and trusted under another name: refused, unsent.
+        with self.assertRaises(ssl.SSLCertVerificationError):
+            post("127.0.0.1")
+        with mock.patch.object(ssl, "create_default_context", trusting):
+            with self.assertRaises(ssl.SSLCertVerificationError):
+                post("localhost")
+            post("127.0.0.1")
+            self.assertEqual(len(got), 1)
+
+            # The connection, closed and opened again, is TLS's, with its
+            # transfer's timeout and Nagle's algorithm off, and so is one
+            # that opens for a request.
+            conn = self.s3sign.HTTPSConnection(f"127.0.0.1:{port}", 2, 7)
+            self.addCleanup(conn.close)
+            for _ in range(2):
+                conn.connect()
+                self.assertIsInstance(conn.sock, ssl.SSLSocket)
+                self.assertEqual(conn.sock.gettimeout(), 7)
+                self.assertTrue(conn.sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY))
+                conn.close()
+            conn.request("POST", "/", body=b"x")
+            self.assertIsInstance(conn.sock, ssl.SSLSocket)
+            self.assertEqual(conn.getresponse().status, 204)
+            self.assertEqual(got[1:], [b"x"])
 
     def test_an_upload_that_times_out_is_tried_again_within_its_window(self):
         spec = importlib.util.spec_from_file_location("sim_farm_worker_up", FARM_PY.parent / "worker.py")
