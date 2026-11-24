@@ -236,10 +236,8 @@ greatest over the group's runs, `*_runs`):
              pushes in the second before that write (answer_bytes,
              push_bytes, pushes)
 
-Rows of `parents` at one ms of one node and stream are ordered as they
-can have happened (seed_subscriptions_in): a `switch` first, an `open`
-after an end if the node had a parent before that ms (an open needs
-none) and before it if not, the ends between.
+A node's rows of `parents` of a stream are in its order of its changes,
+(t_ms, n) (seed_subscriptions_in).
 """
 
 import sys

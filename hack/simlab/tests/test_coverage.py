@@ -202,24 +202,37 @@ def arrivals(seed):
     return rows
 
 
-PARENT_COLS = [("t_ms", "BIGINT"), ("node", "BIGINT"), ("stream", "BIGINT"), ("parent", "BIGINT"),
-               ("reason", "VARCHAR")]
+PARENT_COLS = [("t_ms", "BIGINT"), ("node", "BIGINT"), ("n", "BIGINT"), ("stream", "BIGINT"),
+               ("parent", "BIGINT"), ("reason", "VARCHAR")]
+
+
+def numbered(rows):
+    """The parents rows (t_ms, node, stream, parent, reason) as the sims
+    write them, each with its n: its place among its node's, in time
+    order, a ms's rows in the order listed."""
+    made = {}
+    out = []
+    for t, node, *rest in sorted(rows, key=lambda r: (r[1], r[0])):
+        out.append((t, node, made.get(node, 0), *rest))
+        made[node] = made.get(node, 0) + 1
+    return out
 
 
 def parents(seed):
     """The push trees: host 1 the seed's child of both streams from the
     start (stream 1 from 21 s at seed 2), pruning stream 1 at 32 s and
     back at 33 s; host 2 host 1's child; host 3 the seed's child of
-    stream 0 from 34 s, lost at 35 s; host 4 opening to the seed and shed
-    at one ms (36 s), which ends no subscription; host 5 host 1's child of
-    stream 1, shed by it and opening to the seed at one ms (37 s): the
-    seed's child to the end."""
+    stream 0 from 34 s, lost at 35 s; host 4 opening to the seed and then
+    shed at one ms (36 s), which ends no subscription; host 5 host 1's
+    child of stream 1, shed by it and then opening to the seed at one ms
+    (37 s): the seed's child to the end. A node's rows at one ms are
+    listed in its order (numbered's n)."""
     rows = [(0 if seed == 1 else 21000, 1, 1, 0, "open"), (0, 1, 0, 0, "open"),
             (32000, 1, 1, -1, "prune"), (33000, 1, 1, 0, "open"),
             (0, 2, 0, 1, "open"), (0, 2, 1, 1, "open"),
             (34000, 3, 0, 0, "open"), (35000, 3, 0, -1, "lost"),
-            (36000, 4, 0, -1, "shed"), (36000, 4, 0, 0, "open"),
-            (0, 5, 1, 1, "open"), (37000, 5, 1, 0, "open"), (37000, 5, 1, -1, "shed")]
+            (36000, 4, 0, 0, "open"), (36000, 4, 0, -1, "shed"),
+            (0, 5, 1, 1, "open"), (37000, 5, 1, -1, "shed"), (37000, 5, 1, 0, "open")]
     return rows
 
 
@@ -402,7 +415,7 @@ def build(root):
                 (d / f).unlink()
             golden_cli.write_table(d, "asks", ASK_COLS, [(26000, 1, True, 0, "flight", 0, True, True, 1, 81)])
         else:
-            golden_cli.write_table(d, "parents", PARENT_COLS, parents(seed))
+            golden_cli.write_table(d, "parents", PARENT_COLS, numbered(parents(seed)))
         if (arm, seed) == ("main", 2):
             meta = json.loads((d / "series_meta.json").read_text())
             (d / "series_meta.json").write_text(json.dumps(meta | {"seed": SEED, "streams": 2}))
@@ -429,7 +442,7 @@ def build(root):
         rec = golden_cli.job_dir(d, (src, f"strims-sim-{arm}:star-5:1", "strims-sim", "calibration_star", "star-5",
                                      f"strims-sim-{arm}", 1, golden_cli.SS_ENV, golden_cli.T0, None))
         golden_cli.write_table(d, "arrivals", ARRIVAL_COLS, holds)
-        golden_cli.write_table(d, "parents", PARENT_COLS, trees)
+        golden_cli.write_table(d, "parents", PARENT_COLS, numbered(trees))
         head, *lines = (d / "viewers.csv").read_text().splitlines()
         cols = head.split(",")
         viewers = [line.split(",") for line in lines]
@@ -457,7 +470,7 @@ def build(root):
     rec = golden_cli.job_dir(d, (UNIT, "strims-sim-unit:star-5:1", "strims-sim", "calibration_star", "star-5",
                                  "strims-sim-unit", 1, golden_cli.SS_ENV, golden_cli.T0, None))
     golden_cli.write_table(d, "arrivals", ARRIVAL_COLS, unit_arrivals())
-    golden_cli.write_table(d, "parents", PARENT_COLS, parents(1))
+    golden_cli.write_table(d, "parents", PARENT_COLS, numbered(parents(1)))
     meta = json.loads((d / "series_meta.json").read_text())
     (d / "series_meta.json").write_text(json.dumps(meta | {"seed": SEED, "streams": 2}))
     sm.fold(db, [rec], UNIT)
@@ -469,7 +482,7 @@ def build(root):
     rec = golden_cli.job_dir(d, (ONCE, "strims-sim-once:star-5:1", "strims-sim", "calibration_star", "star-5",
                                  "strims-sim-once", 1, golden_cli.SS_ENV, golden_cli.T0, None))
     golden_cli.write_table(d, "arrivals", ARRIVAL_COLS, once_arrivals())
-    golden_cli.write_table(d, "parents", PARENT_COLS, parents(1))
+    golden_cli.write_table(d, "parents", PARENT_COLS, numbered(parents(1)))
     meta = json.loads((d / "series_meta.json").read_text())
     (d / "series_meta.json").write_text(json.dumps(meta | {"seed": SEED, "streams": 2}))
     sm.fold(db, [rec], ONCE)
@@ -602,9 +615,10 @@ class Prepare(Fixture):
             coverage.prepare(c, SEL)
             subs = c.execute("SELECT node, stream, open_ms, close_ms, end_reason FROM cv_subs "
                              "JOIN cv_jobs USING (k, src) WHERE arm = 'decl' AND seed = 1 ORDER BY ALL").fetchall()
-        # Host 4 had no parent at 36 s: its open came first, then the shed,
-        # a subscription of no length. Host 5 had host 1: shed, then the
-        # open, the seed's child to the end (end_reason NULL).
+        # Host 4 opened to the seed at 36 s and was shed then, in its
+        # order (n): a subscription of no length. Host 5 was shed by host 1
+        # and then opened to the seed, the seed's child to the end
+        # (end_reason NULL).
         self.assertEqual(subs, [(1, 0, 0, END_MS, None), (1, 1, 0, 32000, "prune"), (1, 1, 33000, END_MS, None),
                                 (3, 0, 34000, 35000, "lost"), (5, 1, 37000, END_MS, None)])
 
@@ -623,7 +637,8 @@ class Prepare(Fixture):
                       got["coverage_chunks_in"]["description"])
         # The vocabulary's names, filled in; the fallback's columns line
         # isn't its doc.
-        self.assertIn("a 'switch' first, an 'open' after", got["seed_subscriptions_in"]["description"])
+        self.assertIn("in the node's order of its changes, (t_ms, n)", got["seed_subscriptions_in"]["description"])
+        self.assertIn("an events row of kind 'depart' or 'crash'", got["coverage_causes_in"]["description"])
         self.assertIn("every node but the dishonest viewers", got["seed_children_in"]["description"])
         self.assertNotIn("else none", got["coverage_ask_streams_of"]["description"])
         self.assertIn("I1, the invariant that every stream a viewer watches", got["seed_cover_in"]["description"])
@@ -1276,26 +1291,37 @@ class Ties(unittest.TestCase):
                start, ending at 10 s by a prune and a loss: chunk 44's
                `after`, its stream without a seed child at its
                publication (12 s) and the chunk never held, is the least
-               node's end; host 3 the seed's child of stream 1 from the
-               start, lost, opening to the seed and lost again at 20 s,
-               ends its subscription there and opens it again, as it had
-               a parent before that ms
-      sends    the seed's two written pushes of chunk 61 (stream 1, at
-               16.25 s) to host 3, at one ms: its first, the earlier in
-               the seed's log, waited 10 ms and host 3's incarnation then
-               held it 30 ms after its publication; the other waited 40
-               and its next incarnation held it 90 after"""
+               node's end; hosts 3 and 4 the seed's children of stream 1
+               from the start, their rows at 20 s taken in each one's
+               order (n), which neither their reasons nor the table's
+               order give: host 3, lost, opening to the seed and lost
+               again, ends its subscription there and has none after;
+               host 4, shed and then opening to the seed, ends it by the
+               shed and is the seed's child again to the end
+      sends    the seed's three written pushes of chunk 61 (stream 1, at
+               16.25 s), at one ms: its first, the earliest in the seed's
+               log, to host 4, the greater node, waited 20 ms and host 4
+               held it 50 ms after its publication; the two to host 3
+               waited 10 and 40, its incarnations holding it 30 and 90
+               after"""
 
-    # (t_ms, node, stream, parent, reason)
-    PARENTS = [(0, 1, 0, SEED, "open"), (10000, 1, 0, None, "prune"), (0, 2, 0, SEED, "open"),
-               (10000, 2, 0, None, "lost"), (0, 3, 1, SEED, "open"), (20000, 3, 1, None, "lost"),
-               (20000, 3, 1, SEED, "open"), (20000, 3, 1, None, "lost")]
+    # (t_ms, node, n, stream, parent, reason)
+    PARENTS = [(0, 1, 0, 0, SEED, "open"), (10000, 1, 1, 0, None, "prune"), (0, 2, 0, 0, SEED, "open"),
+               (10000, 2, 1, 0, None, "lost"), (0, 3, 0, 1, SEED, "open"), (20000, 3, 1, 1, None, "lost"),
+               (20000, 3, 2, 1, SEED, "open"), (20000, 3, 3, 1, None, "lost"), (0, 4, 0, 1, SEED, "open"),
+               (20000, 4, 1, 1, None, "shed"), (20000, 4, 2, 1, SEED, "open")]
+    # The crowd's rows of stream 1, host 3's pattern and host 4's: (n,
+    # t_ms, parent, reason).
+    CROWD_ROWS = {3: [(0, 0, SEED, "open"), (1, 20000, None, "lost"), (2, 20000, SEED, "open"),
+                      (3, 20000, None, "lost")],
+                  4: [(0, 0, SEED, "open"), (1, 20000, None, "shed"), (2, 20000, SEED, "open")]}
     # Chunk 61, published at 16.25 s: host 3's holds of it (t_ms, node,
     # seq, how, peer, incarnation) and the seed's pushes (t_ms, n, peer,
     # peer_incarnation, seq, queued_ms).
     PUSHED = 61
-    HOLDS = [(16280, 3, PUSHED, "push", SEED, 0), (16340, 3, PUSHED, "push", SEED, 1)]
-    SENDS = [(16270, 7, 3, 0, PUSHED, 16260), (16270, 8, 3, 1, PUSHED, 16230)]
+    HOLDS = [(16280, 3, PUSHED, "push", SEED, 0), (16340, 3, PUSHED, "push", SEED, 1),
+             (16300, 4, PUSHED, "push", SEED, 0)]
+    SENDS = [(16270, 7, 3, 0, PUSHED, 16260), (16270, 8, 3, 1, PUSHED, 16230), (16270, 6, 4, 0, PUSHED, 16250)]
     # The row orders each table is made in.
     ORDERS = {"as made": "i", "reversed": "i DESC", **{f"shuffle {s}": f"hash(i + {s})" for s in (1, 2, 3)}}
     CROWD = 2000
@@ -1309,11 +1335,11 @@ class Ties(unittest.TestCase):
         c.execute("CREATE SCHEMA raw")
         c.execute("CREATE TABLE viewers (k VARCHAR, src VARCHAR, viewer BIGINT, node BIGINT, hostile BOOLEAN)")
         c.execute("INSERT INTO viewers VALUES " + ", ".join(f"('tie', '{TIE_RUN['src']}', {n - 1}, {n}, false)"
-                                                            for n in (1, 2, 3)))
+                                                            for n in (1, 2, 3, 4)))
         c.execute("CREATE TABLE verdict_seconds (k VARCHAR, src VARCHAR, sec BIGINT, phase VARCHAR)")
         c.execute("CREATE TABLE parents_src (i BIGINT, k VARCHAR, src VARCHAR, t_ms BIGINT, node BIGINT, "
-                  "stream BIGINT, parent BIGINT, reason VARCHAR)")
-        c.executemany("INSERT INTO parents_src VALUES (?, 'tie', ?, ?, ?, ?, ?, ?)",
+                  "n BIGINT, stream BIGINT, parent BIGINT, reason VARCHAR)")
+        c.executemany("INSERT INTO parents_src VALUES (?, 'tie', ?, ?, ?, ?, ?, ?, ?)",
                       [(i, TIE_RUN["src"], *r) for i, r in enumerate(cls.PARENTS)])
         c.execute("CREATE TABLE arrivals_src (i BIGINT, k VARCHAR, src VARCHAR, t_ms BIGINT, node BIGINT, seq BIGINT, "
                   "how VARCHAR, peer BIGINT, released_ms BIGINT, incarnation BIGINT)")
@@ -1352,30 +1378,33 @@ class Ties(unittest.TestCase):
         got = self.each_order("SELECT seq, class, after FROM coverage_chunks_in(?) WHERE seq = 44")
         self.assertEqual(got, {name: {((44, "no_seed_child", "prune"),)} for name in self.ORDERS})
 
-    def test_an_open_between_two_ends_at_one_ms_follows_them(self):
-        # Host 3 and a crowd of CROWD hosts with its parents rows, many
-        # partitions to sort: each one's subscription ends at 20 s and
-        # opens again there.
+    def test_a_nodes_rows_at_one_ms_are_in_its_order(self):
+        # Hosts 3 and 4 and a crowd of CROWD hosts with each one's parents
+        # rows, many partitions to sort: host 3's subscription ends at
+        # 20 s, its open there none; host 4's ends there and opens again.
         self.conn.execute("BEGIN")
         try:
-            self.conn.execute(
-                "INSERT INTO parents_src SELECT ? + 4 * r.range + x.j, 'tie', ?, x.t_ms, 100 + r.range, 1, x.parent, "
-                "x.reason FROM range(?) r, (VALUES (0, 0, ?, 'open'), (1, 20000, NULL, 'lost'), "
-                "(2, 20000, ?, 'open'), (3, 20000, NULL, 'lost')) x(j, t_ms, parent, reason)",
-                [len(self.PARENTS), TIE_RUN["src"], self.CROWD, SEED, SEED])
+            for host, rows in self.CROWD_ROWS.items():
+                first = self.conn.execute("SELECT max(i) + 1 FROM parents_src").fetchone()[0]
+                self.conn.executemany(
+                    "INSERT INTO parents_src SELECT ? + 4 * r.range + ?, 'tie', ?, ?, ? + r.range, ?, 1, ?, ? "
+                    "FROM range(?) r",
+                    [[first, n, TIE_RUN["src"], t, 10000 * host, n, parent, reason, self.CROWD]
+                     for n, t, parent, reason in rows])
             got = self.each_order("SELECT spans, count(*) FROM ("
                                   "SELECT node, list((open_ms, close_ms, end_reason) ORDER BY open_ms) AS spans "
                                   "FROM seed_subscriptions_in(?) WHERE stream = 1 GROUP BY node) GROUP BY spans "
                                   "ORDER BY spans")
         finally:
             self.conn.execute("ROLLBACK")
-        want = ((((0, 20000, "lost"), (20000, 60000, None)), self.CROWD + 1),)
+        want = ((((0, 20000, "lost"),), self.CROWD + 1),
+                (((0, 20000, "shed"), (20000, 60000, None)), self.CROWD + 1))
         self.assertEqual(got, {name: {want} for name in self.ORDERS})
 
-    def test_the_first_written_push_at_one_ms_is_the_earlier_in_the_seed_log(self):
-        got = self.each_order("SELECT seq, push_ms, push_wait_ms, push_held_ms FROM seed_writes_in(?) "
-                              f"WHERE seq = {self.PUSHED}")
-        self.assertEqual(got, {name: {((self.PUSHED, 16270, 10, 16280),)} for name in self.ORDERS})
+    def test_the_first_written_push_at_one_ms_is_the_earliest_in_the_seed_log(self):
+        got = self.each_order("SELECT seq, children, written, push_ms, push_wait_ms, push_held_ms "
+                              f"FROM seed_writes_in(?) WHERE seq = {self.PUSHED}")
+        self.assertEqual(got, {name: {((self.PUSHED, 2, 3, 16270, 20, 16300),)} for name in self.ORDERS})
 
 
 if __name__ == "__main__":

@@ -830,45 +830,24 @@ CREATE OR REPLACE MACRO coverage_seed_logs_of(jobs) AS TABLE
 -- row's reason, NULL to the run's end) and dishonest (the node is a
 -- dishonest viewer: the viewers row of its host, viewers.node, is
 -- hostile; a node no viewers row names, the seed or a relay, is none). A
--- node's rows of a stream at one ms are ordered as they can have
--- happened: a @{reason_switch} first, an @{reason_open} after the ends if
--- the node had a parent before that ms (an open needs none) and before
--- them if not; parents keeps whole ms of the sim's 250 µs step, so a ms
--- can hold several passes' rows, which the rule orders alike. parents.n,
--- the node's own count of its changes, gives a pass's exact order on
--- both sides (the sim's and a testbed node's); the rule stands until a
--- correctness fix orders a node's rows by (t_ms, n), which changes the
--- coverage measure (test_coverage's Ties: host 3's subscription at
--- 20 s). A subscription of no length is none.
+-- node's rows of a stream are in the node's order of its changes,
+-- (t_ms, n): parents keeps whole ms of the sim's 250 µs step, so a ms can
+-- hold several passes' rows, and parents.n, the node's own count of its
+-- changes, gives their order on both sides (the sim's and a testbed
+-- node's). An older run's rows without n (n NULL) order a ms's rows by
+-- reason, then parent: a defined order, not always the node's. A
+-- subscription of no length is none.
 -- needs: parents
 CREATE OR REPLACE MACRO seed_subscriptions_in(runs) AS TABLE
     WITH cv_r AS (SELECT unnest(runs, recursive := true)),
     cv_dishonest AS (
         SELECT DISTINCT v.k, v.src, v.node FROM viewers v SEMI JOIN cv_r USING (k, src) WHERE v.hostile),
-    cv_p AS (
-        SELECT p.k, p.src, p.t_ms, p.node, p.stream, p.parent, p.reason,
-               CASE WHEN p.reason = @{reason_switch} THEN 0 WHEN p.parent IS NULL THEN 1 ELSE 2 END AS pre
-        FROM parents p SEMI JOIN cv_r USING (k, src)),
-    -- The node's parent before a ms: the lag of the ms's first row, both
-    -- over one window, so rows that tie in it can't take them apart.
-    cv_before AS (
-        SELECT *, lag(parent) OVER w AS lag_parent, row_number() OVER w AS i
-        FROM cv_p WINDOW w AS (PARTITION BY k, src, node, stream ORDER BY t_ms, pre, reason, parent)),
-    cv_tied AS (
-        SELECT *, first_value(lag_parent) OVER (PARTITION BY k, src, node, stream, t_ms ORDER BY i) AS before
-        FROM cv_before),
-    cv_ordered AS (
-        SELECT k, src, t_ms, node, stream, parent, reason,
-               row_number() OVER (PARTITION BY k, src, node, stream ORDER BY t_ms,
-                                  CASE WHEN reason = @{reason_switch} OR (reason = @{reason_open} AND before IS NULL)
-                                       THEN 0 WHEN parent IS NULL THEN 1 ELSE 2 END, reason, parent) AS ord
-        FROM cv_tied),
     cv_spans AS (
-        SELECT o.k, o.src, o.node, o.stream, o.parent, r.seed_node, o.t_ms AS open_ms,
-               coalesce(lead(o.t_ms) OVER w, greatest(r.end_ms, o.t_ms)) AS close_ms,
-               lead(o.reason) OVER w AS end_reason
-        FROM cv_ordered o JOIN cv_r r USING (k, src)
-        WINDOW w AS (PARTITION BY o.k, o.src, o.node, o.stream ORDER BY o.ord))
+        SELECT p.k, p.src, p.node, p.stream, p.parent, r.seed_node, p.t_ms AS open_ms,
+               coalesce(lead(p.t_ms) OVER w, greatest(r.end_ms, p.t_ms)) AS close_ms,
+               lead(p.reason) OVER w AS end_reason
+        FROM parents p JOIN cv_r r USING (k, src)
+        WINDOW w AS (PARTITION BY p.k, p.src, p.node, p.stream ORDER BY p.t_ms, p.n, p.reason, p.parent))
     SELECT s.k, s.src, s.node, s.stream, s.open_ms, s.close_ms, s.end_reason, d.node IS NOT NULL AS dishonest
     FROM cv_spans s LEFT JOIN cv_dishonest d ON d.k = s.k AND d.src = s.src AND d.node = s.node
     WHERE s.parent = s.seed_node AND s.close_ms > s.open_ms;
@@ -1058,17 +1037,16 @@ CREATE OR REPLACE MACRO seed_cover_of(jobs) AS TABLE
 -- child's CANCEL), fates (each distinct how and fate, as 'push stale',
 -- sorted; empty where none was queued) and cancel_ms (the earliest
 -- cancel_ms of a cancelled one); of the first written push (the earliest
--- written, ties by peer, then by the seed log's order, seed_sends.n; NULL
--- without one), push_ms (its t_ms),
--- push_wait_ms (its wait in the seed's queue, t_ms - queued_ms) and
--- push_held_ms (its child's hold, the seed_sends view's held_ms: the
--- child's earliest arrivals row of the chunk in the push's
--- peer_incarnation; NULL for none); unwritten (I2 broken: a chunk with
--- children none of whose sends to them was written or cancelled; NULL for
--- a chunk with no child, I1's). A send is a push or an answer here: a
--- chunk whose push went stale or was cancelled and whose child was
--- answered keeps I2, where coverage_causes_in's not_written, push-only,
--- counts it.
+-- written, ties in the seed log's order, seed_sends.n: (t_ms, n); NULL
+-- without one), push_ms (its t_ms), push_wait_ms (its wait in the seed's
+-- queue, t_ms - queued_ms) and push_held_ms (its child's hold, the
+-- seed_sends view's held_ms: the child's earliest arrivals row of the
+-- chunk in the push's peer_incarnation; NULL for none); unwritten (I2
+-- broken: a chunk with children none of whose sends to them was written
+-- or cancelled; NULL for a chunk with no child, I1's). A send is a push or
+-- an answer here: a chunk whose push went stale or was cancelled and whose
+-- child was answered keeps I2, where coverage_causes_in's not_written,
+-- push-only, counts it.
 -- needs: arrivals arrivals.released_ms arrivals.incarnation parents seed_decisions seed_sends
 -- else none: k VARCHAR, src VARCHAR, seq BIGINT, stream BIGINT, pub_ms BIGINT, phase VARCHAR, first_ms BIGINT
 -- else none: interval_ms DOUBLE, late BOOLEAN, dishonest_children BIGINT, children BIGINT, sends BIGINT
@@ -1098,7 +1076,7 @@ CREATE OR REPLACE MACRO seed_writes_in(runs) AS TABLE
                list_sort(list(DISTINCT how || ' ' || fate)) AS fates,
                min(cancel_ms) FILTER (WHERE fate = 'cancelled') AS cancel_ms,
                arg_min({'t_ms': t_ms, 'wait_ms': t_ms - queued_ms, 'node': node, 'incarnation': peer_incarnation},
-                       (t_ms, node, n)) FILTER (WHERE how = 'push' AND fate = 'written') AS p
+                       (t_ms, n)) FILTER (WHERE how = 'push' AND fate = 'written') AS p
         FROM cv_sent GROUP BY ALL),
     -- The first written push's delivery: its child's earliest hold of the
     -- chunk in its incarnation then, as the seed_sends view's held_ms.
@@ -3368,13 +3346,13 @@ CREATE OR REPLACE MACRO sctp_logged_side(side, who, logged) AS (
 --   them would widen it to, together). That treats resends and drops as
 --   independent counts; resends follow drops, and given the drops the
 --   ratio's noise is r·√(1/resends), which the bound's noise exceeds by
---   √(1 + r), about 2.6 times at r ≈ 6: the bound is conservative. The plan's rule is resends within ±10 %, a
---   count; a run's resends follow its drops, which the log moves (431-479
---   a run with it on against 761-878 off at 20 Mbit/s) and which a
---   model's run need not share, so the bench judges resends a drop,
---   against the logged runs' range, the only runs that count resends,
---   the log having perhaps moved the ratio too (their wire bytes put the
---   log-off runs' lower).
+--   √(1 + r), about 2.6 times at r ≈ 6: the bound is conservative. The
+--   plan's rule is resends within ±10 %, a count; a run's resends follow
+--   its drops, which the log moves (431-479 a run with it on against
+--   761-878 off at 20 Mbit/s) and which a model's run need not share, so
+--   the bench judges resends a drop, against the logged runs' range, the
+--   only runs that count resends, the log having perhaps moved the ratio
+--   too (their wire bytes put the log-off runs' lower).
 -- The other readings (4, 5, 6, 8, 10, 11) carry no rule (pass NULL):
 -- the plan rules none of them. A ruled reading either side lacks fails. A
 -- reading the testbed's runs have whose table none of the model's runs
