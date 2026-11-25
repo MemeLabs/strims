@@ -410,11 +410,13 @@
 #                          up to 900 ms late in a second's first 100 ms,
 #                          names none, and strims-sim's testbed module keys
 #                          it apart), and JOIN_LINKS, how a node made its
-#                          links at its join (`together`: all at once,
-#                          strims-testbed's topology module; a run before
-#                          run.sh named it made them one at a time, each
-#                          awaited, seed first, names none, and the testbed
-#                          module keys it apart), and NEIGHBOURS, how a
+#                          links at its join, as the binaries that ran the
+#                          nodes say (`--join-links`; `together`: all at
+#                          once, strims-testbed's topology module; a run
+#                          before run.sh named it, or of a binary from
+#                          before they said it, made them one at a time,
+#                          each awaited, seed first, names none, and the
+#                          testbed module keys it apart), and NEIGHBOURS, how a
 #                          container finds its peers' MACs (`static`: from
 #                          its neighbour table, set before its node starts;
 #                          a run before run.sh named it resolved each by
@@ -869,7 +871,14 @@ env | command grep -E '^(VIEWERS|SEED_UP_MBIT|VIEWER_UP_MBIT|QUEUE_MS|SEED_BURST
   > "$out/settings" || true
 echo "QDISC=$SHAPER" >> "$out/settings"
 echo "STAMPS=clock" >> "$out/settings"
-echo "JOIN_LINKS=together" >> "$out/settings"
+# How the nodes made their links at their joins, as the binaries that ran
+# them say (stamp.py join-links): NODE_BIN or BROWSER_BIN may be another
+# commit's, and one from before they said it made them one at a time.
+link_bins=()
+[ "$nbrowsers" -lt "$n" ] && link_bins+=("$bin")
+[ "$browsers" = 1 ] && link_bins+=("$browser_bin")
+join_links=$(python3 "$root/hack/testbed/stamp.py" join-links "${link_bins[@]}")
+[ -z "$join_links" ] || echo "JOIN_LINKS=$join_links" >> "$out/settings"
 echo "NEIGHBOURS=static" >> "$out/settings"
 echo "SWARMS=transfers" >> "$out/settings"
 echo "LINES=apart" >> "$out/settings"

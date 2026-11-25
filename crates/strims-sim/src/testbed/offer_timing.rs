@@ -103,7 +103,7 @@ fn first_offer(err: &str) -> Option<(f64, Value)> {
 fn first_post_ms(dir: &Path, h: usize, gathered: f64) -> Option<f64> {
     let from_us = ((gathered - 1.0) * 1000.0).max(0.0) as u64;
     let me = u8::try_from(10 + h).ok()?;
-    let bytes = std::fs::read(dir.join(format!("pcap-{h}-offered.pcap"))).ok()?;
+    let bytes = super::capture(dir, &format!("pcap-{h}-offered.pcap"))?;
     let us = packets(&bytes)?
         .iter()
         .filter(|p| p.src == Some(me) && p.dst == Some(RELAY))

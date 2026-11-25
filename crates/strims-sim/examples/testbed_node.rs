@@ -177,6 +177,13 @@ fn args() -> Result<Args, String> {
             "--timer-log" => a.timer_log = true,
             "--timer-probe" => a.timer_probe = true,
             "--link-log" => a.link_log = true,
+            // What run.sh stamps the run with (topology::JOIN_LINKS); a
+            // binary from before it, which made its links one at a time,
+            // refuses the flag.
+            "--join-links" => {
+                println!("{}", strims_testbed::topology::JOIN_LINKS);
+                std::process::exit(0);
+            }
             _ => return Err(format!("unknown flag {flag}")),
         }
     }

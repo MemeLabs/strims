@@ -841,6 +841,9 @@ impl Run {
             if let Some(why) = fatal {
                 return Err(format!("node {i}'s harness failed: {why}"));
             }
+            if let Some(bad) = unreadable_captures(dir, i).first() {
+                return Err(format!("{bad} doesn't decode"));
+            }
             if lines.is_empty() {
                 let why = err.lines().find(|l| !l.trim().is_empty());
                 return Err(format!(
@@ -1890,9 +1893,7 @@ fn competing_starts(dir: &Path) -> Vec<Started> {
     let Ok(log) = std::fs::read_to_string(dir.join("compete.log")) else {
         return Vec::new();
     };
-    let pcap = std::fs::read(dir.join("pcap-0.pcap"))
-        .ok()
-        .and_then(|b| packets(&b));
+    let pcap = capture(dir, "pcap-0.pcap").and_then(|b| packets(&b));
     let pcap_end: Option<u64> = std::fs::read_to_string(dir.join("pcap-0.end"))
         .ok()
         .and_then(|t| t.split_whitespace().next()?.parse().ok());
@@ -2070,6 +2071,32 @@ struct Packet {
     tcp: Option<(u16, u16, u32)>,
     ip_id: u16,
     udp: Option<(u16, u16)>,
+}
+
+/// Out dir `dir`'s capture `name` (`pcap-<i>.pcap`, `pcap-<i>-offered.pcap`):
+/// the libpcap file run.sh's tcpdump wrote, else that file stored
+/// zstd-compressed beside it (`<name>.zst`, as the farm's stored run dirs
+/// keep theirs); `None` for neither, or a `.zst` that doesn't decode,
+/// which [`Run::read`] refuses (`unreadable_captures`).
+fn capture(dir: &Path, name: &str) -> Option<Vec<u8>> {
+    std::fs::read(dir.join(name)).ok().or_else(|| {
+        let z = std::fs::File::open(dir.join(format!("{name}.zst"))).ok()?;
+        zstd::stream::decode_all(z).ok()
+    })
+}
+
+/// Node `i`'s captures in out dir `dir` stored compressed that don't
+/// decode: a fold would read them as never taken.
+fn unreadable_captures(dir: &Path, i: usize) -> Vec<String> {
+    [format!("pcap-{i}.pcap"), format!("pcap-{i}-offered.pcap")]
+        .into_iter()
+        .filter(|name| {
+            !dir.join(name).exists()
+                && dir.join(format!("{name}.zst")).exists()
+                && capture(dir, name).is_none()
+        })
+        .map(|name| format!("{name}.zst"))
+        .collect()
 }
 
 /// A libpcap file's frames over Ethernet, each its time (Unix µs), its
@@ -2988,9 +3015,7 @@ impl Network {
                 continue;
             }
             let me = u8::try_from(10 + h).ok();
-            let pcap = std::fs::read(run.dir.join(format!("pcap-{h}.pcap")))
-                .ok()
-                .and_then(|b| packets(&b));
+            let pcap = capture(&run.dir, &format!("pcap-{h}.pcap")).and_then(|b| packets(&b));
             // Its egress delay (its `links` line's netem), ahead of its
             // tbf, where the model's path's delay comes after its queue: a
             // packet its eth0 capture took at t left the queue, in its
@@ -3038,8 +3063,11 @@ impl Network {
                     // the queue and of GSO's split: a segment the queue
                     // dropped is there, and its resend, a tail-loss probe's
                     // too, falls under what its flow had offered), by the
-                    // latest offer holding the carried segment's bytes, else
-                    // from what the link carried.
+                    // latest offer holding the carried segment's bytes; or
+                    // from what the link carried, a segment under its
+                    // flow's highest carried byte, which the link's FIFO
+                    // queue carries only for a resend, its offer in the
+                    // offered capture or not.
                     let framing = site.profile.framing;
                     let own_data = |p: &&Packet| {
                         p.src.is_some()
@@ -3049,8 +3077,7 @@ impl Network {
                             && p.payload > 0
                     };
                     let offered_ps: Option<Vec<Packet>> =
-                        std::fs::read(run.dir.join(format!("pcap-{h}-offered.pcap")))
-                            .ok()
+                        capture(&run.dir, &format!("pcap-{h}-offered.pcap"))
                             .and_then(|b| packets(&b));
                     let offered_own: Option<Vec<&Packet>> = offered_ps
                         .as_ref()
@@ -3087,7 +3114,7 @@ impl Network {
                         .iter()
                         .zip(again)
                         .filter(|(p, _)| !sack_alone(p, stack))
-                        .map(|(p, carried_again)| {
+                        .map(|(p, sent_before)| {
                             let offer = offered.as_ref().and_then(|o| o.resent(p));
                             Send {
                                 us: p.us.saturating_sub(delay_us),
@@ -3097,7 +3124,7 @@ impl Network {
                                     (Some(_), Some(x)) => x.datagram_payload(p.ip_len),
                                     _ => 0,
                                 },
-                                resent: offer.unwrap_or(carried_again),
+                                resent: offer.unwrap_or(false) || sent_before,
                             }
                         })
                         .collect();
@@ -5446,6 +5473,69 @@ mod tests {
         std::fs::write(dir.join("pcap-0-offered.pcap"), pcap(&offered)).unwrap();
         let (got, one) = resent();
         assert_eq!(got, one);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_resend_the_offered_capture_missed_is_one_by_what_the_link_carried() {
+        let dir = fixture("missed-offer");
+        let us = |ms: u64| (START + ms) * 1000;
+        // The link carries three segments and a tail-loss probe's resend of
+        // the second; the offered capture holds the three but not the
+        // probe, so the latest offer holding its bytes is its original.
+        let seg = |seq: u32| tcp_seq(10, 11, 1000, seq);
+        let offered = [
+            (us(1100), seg(0)),
+            (us(1101), seg(1000)),
+            (us(1102), seg(2000)),
+        ];
+        let carried = [
+            (us(1110), seg(0)),
+            (us(1111), seg(1000)),
+            (us(1112), seg(2000)),
+            (us(1312), seg(1000)),
+        ];
+        std::fs::write(dir.join("pcap-0.pcap"), pcap(&carried)).unwrap();
+        std::fs::write(dir.join("pcap-0-offered.pcap"), pcap(&offered)).unwrap();
+        let r = Run::read(&dir, &BTreeMap::new()).unwrap().report();
+        let framing = r.scenario.hosts[0].site.unwrap().profile.framing;
+        let m = &r.hosts[0].runner.meter;
+        assert_eq!(
+            m.last().unwrap().resent_bytes,
+            framing.packet(20 + 32 + 1000) as u64
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_compressed_capture_folds_as_its_file_does() {
+        let dir = fixture("zst");
+        let bins = |dir: &Path| {
+            let r = Run::read(dir, &BTreeMap::new()).unwrap().report();
+            let out = dir.join("tables");
+            r.write_tables(&out, Duration::from_millis(100), true)
+                .unwrap();
+            let got = crate::tables::read_table(&out, "bins").unwrap();
+            std::fs::remove_dir_all(&out).unwrap();
+            got
+        };
+        let raw = bins(&dir);
+        for name in ["pcap-0.pcap", "pcap-1.pcap"] {
+            let bytes = std::fs::read(dir.join(name)).unwrap();
+            let z = zstd::stream::encode_all(&bytes[..], 0).unwrap();
+            std::fs::write(dir.join(format!("{name}.zst")), z).unwrap();
+            std::fs::remove_file(dir.join(name)).unwrap();
+        }
+        assert_eq!(bins(&dir), raw);
+        // One that doesn't decode refuses the run, which would fold as
+        // though its node had no capture.
+        std::fs::write(dir.join("pcap-1.pcap.zst"), b"not zstd").unwrap();
+        let err = Run::read(&dir, &BTreeMap::new()).map(|_| ()).unwrap_err();
+        assert!(err.contains("pcap-1.pcap.zst doesn't decode"), "{err}");
+        // Without them the bins differ: the comparison read the captures.
+        std::fs::remove_file(dir.join("pcap-0.pcap.zst")).unwrap();
+        std::fs::remove_file(dir.join("pcap-1.pcap.zst")).unwrap();
+        assert_ne!(bins(&dir), raw);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

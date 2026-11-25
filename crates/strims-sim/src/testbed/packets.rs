@@ -46,7 +46,9 @@ use std::path::Path;
 use strims_base::time::Duration as SimDuration;
 use strims_wan::framing::Framing;
 
-use super::{DROP_WAIT_US, LEAD, Packet, Run, SINK, SUBNET, frames, links_of, packets, resends};
+use super::{
+    DROP_WAIT_US, LEAD, Packet, Run, SINK, SUBNET, capture, frames, links_of, packets, resends,
+};
 use crate::report::{
     HostReport, HostRow, PacketKind, PacketLoss, PacketProto, PacketRecord, WanReport,
 };
@@ -197,7 +199,7 @@ fn cut(ps: &[&Packet], me: Option<u8>) -> Vec<Offered> {
 /// node's own come from the MAC its IPv4 packets do. Each its time (Unix
 /// µs) and its bytes past the Ethernet header.
 fn others(dir: &Path, name: &str, me: Option<u8>) -> Vec<(u64, u64)> {
-    let Ok(bytes) = std::fs::read(dir.join(name)) else {
+    let Some(bytes) = capture(dir, name) else {
         return Vec::new();
     };
     let fs = frames(&bytes).unwrap_or_default();
@@ -808,7 +810,7 @@ fn kind_estimated(o: &Offered, stack: Option<SctpProfile>) -> (PacketKind, bool)
 
 /// Out dir `dir`'s file `name`'s IPv4 packets, if it is a capture.
 fn read(dir: &Path, name: &str) -> Option<Vec<Packet>> {
-    std::fs::read(dir.join(name)).ok().and_then(|b| packets(&b))
+    capture(dir, name).and_then(|b| packets(&b))
 }
 
 /// Host `h` of the run as the `hosts` table has it: a node's from its

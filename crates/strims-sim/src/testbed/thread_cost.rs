@@ -131,7 +131,7 @@ pub fn packet_cost_us(dir: &Path, chromium: &[usize], start_ms: u64, traced: boo
     let captured = if traced { &[][..] } else { chromium };
     let measured = captured.iter().find_map(|&h| {
         let me = u8::try_from(10 + h).ok()?;
-        let bytes = std::fs::read(dir.join(format!("pcap-{h}-offered.pcap"))).ok()?;
+        let bytes = super::capture(dir, &format!("pcap-{h}-offered.pcap"))?;
         let packets = packets(&bytes)?;
         let mut us: Vec<u64> = packets
             .iter()

@@ -137,7 +137,9 @@ crates differ from those the page was built from builds its own page.
   JOIN_LINKS=together (its nodes made their links at their joins all at
   once, as a deployed viewer does; before, one at a time, each awaited,
   seed first) keys apart (TESTBED_JOIN_LINKS=serial), and has no twin,
-  whose viewers link as the harness now does. So does a run whose
+  whose viewers link as the harness now does. run.sh stamps it from what
+  the run's NODE_BIN and BROWSER_BIN say (`--join-links`, stamp.py
+  join-links), so a local binary from before they said it keys apart too. So does a run whose
   settings don't say NEIGHBOURS=static (TESTBED_NEIGHBOURS=arp): run.sh
   gives every container a MAC of its address and a permanent neighbour
   entry for every other before its node starts, as a deployed node

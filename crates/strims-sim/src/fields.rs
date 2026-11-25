@@ -3403,17 +3403,18 @@ pub(crate) mod cols {
         /// closing the subscription (`shed`) and subscribers closed for a
         /// saturated uplink (`sheds_sent`), outbound message bytes by kind,
         /// payloads and those of HAVEs alone (from the node's
-        /// `NODE_BIN_COUNTERS`), then resends of stream data the path lost,
-        /// each in the bin it left the uplink in (the window model's next
-        /// transmission of a segment its path lost a packet of; without the
-        /// window model, a message that lost a packet, its retransmission delay
+        /// `NODE_BIN_COUNTERS`), then the packets that resent stream data the
+        /// path lost, each in the bin it left the uplink in (with the window
+        /// model, those of a segment's resends that resend the packets its
+        /// uplink carried from the path's first loss of it on; without the
+        /// window model, a message's lost packet, its retransmission delay
         /// after it left), and packets lost (the network's `UP_COUNTERS`). A
-        /// testbed run's retransmits are each native node's TCP segments to a
-        /// swarm node that its capture (`PCAP=1`) saw resend bytes its link had
-        /// carried before, at its capture time less the node's egress delay: a
-        /// segment lost past its queue, as the window model's are its path's
-        /// losses, a resend of what its own queue dropped counting in drops
-        /// alone, and a spurious resend (a tail-loss probe's or an early
+        /// testbed run's retransmits are each of a native node's TCP packets to
+        /// a swarm node that its capture (`PCAP=1`) saw resend bytes its link
+        /// had carried before, at its capture time less the node's egress
+        /// delay: a segment lost past its queue, as the window model's are its
+        /// path's losses, a resend of what its own queue dropped counting in
+        /// drops alone, and a spurious resend (a tail-loss probe's or an early
         /// timeout's of a segment that had arrived) counting here and not in
         /// the sim; a browser's, its data channels' resends inside DTLS, are
         /// empty, as are a native node's with a data channel to a browser
@@ -4220,17 +4221,18 @@ pub(crate) mod cols {
         /// closing the subscription (`shed`) and subscribers closed for a
         /// saturated uplink (`sheds_sent`), outbound message bytes by kind,
         /// payloads and those of HAVEs alone (from the node's
-        /// `NODE_BIN_COUNTERS`), then resends of stream data the path lost,
-        /// each in the bin it left the uplink in (the window model's next
-        /// transmission of a segment its path lost a packet of; without the
-        /// window model, a message that lost a packet, its retransmission delay
+        /// `NODE_BIN_COUNTERS`), then the packets that resent stream data the
+        /// path lost, each in the bin it left the uplink in (with the window
+        /// model, those of a segment's resends that resend the packets its
+        /// uplink carried from the path's first loss of it on; without the
+        /// window model, a message's lost packet, its retransmission delay
         /// after it left), and packets lost (the network's `UP_COUNTERS`). A
-        /// testbed run's retransmits are each native node's TCP segments to a
-        /// swarm node that its capture (`PCAP=1`) saw resend bytes its link had
-        /// carried before, at its capture time less the node's egress delay: a
-        /// segment lost past its queue, as the window model's are its path's
-        /// losses, a resend of what its own queue dropped counting in drops
-        /// alone, and a spurious resend (a tail-loss probe's or an early
+        /// testbed run's retransmits are each of a native node's TCP packets to
+        /// a swarm node that its capture (`PCAP=1`) saw resend bytes its link
+        /// had carried before, at its capture time less the node's egress
+        /// delay: a segment lost past its queue, as the window model's are its
+        /// path's losses, a resend of what its own queue dropped counting in
+        /// drops alone, and a spurious resend (a tail-loss probe's or an early
         /// timeout's of a segment that had arrived) counting here and not in
         /// the sim; a browser's, its data channels' resends inside DTLS, are
         /// empty, as are a native node's with a data channel to a browser

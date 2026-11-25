@@ -8,13 +8,19 @@ that may not speak the node's protocol: one built from other sources,
 whose links come up but no stream flows. It refuses a harness from other
 sources too: the harness drives the page by its control commands
 (strims-wasm's e2e module), which a page of other sources may read
-otherwise.
+otherwise. And what the binaries say they do, which run.sh stamps the
+run's settings with: how their nodes make their links at their joins
+(JOIN_LINKS), which a binary from another commit may do otherwise.
 
     stamp.py sources                      the checkout's sources hash
     stamp.py write ARTIFACT ...           writes ARTIFACT.stamp beside each
     stamp.py check NODE WEB [BROWSER]     exit 1, saying why and how to
                                           rebuild, unless all carry one
                                           sources hash
+    stamp.py join-links BINARY ...        how each binary's nodes make
+                                          their links (`--join-links`),
+                                          where they all say one way;
+                                          else nothing
 
 The sources hash covers what reaches the wire between the node and the
 page:
@@ -221,12 +227,34 @@ def check(node, web, browser=None):
     return None
 
 
+def join_links(binaries):
+    """How every one of `binaries` says its nodes make their links at their
+    joins (its `--join-links` line), where they all say one way; else None.
+    A binary from before the flag (its nodes made them one at a time)
+    refuses it, and says none."""
+    said = set()
+    for b in binaries:
+        try:
+            p = subprocess.run([b, "--join-links"], capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        line = p.stdout.strip()
+        if p.returncode or not line or len(line.split()) != 1:
+            return None
+        said.add(line)
+    return said.pop() if len(said) == 1 else None
+
+
 def main():
     args = sys.argv[1:]
     if args[:1] == ["sources"]:
         print(sources())
     elif args[:1] == ["write"] and len(args) > 1:
         write(args[1:])
+    elif args[:1] == ["join-links"] and len(args) > 1:
+        way = join_links(args[1:])
+        if way:
+            print(way)
     elif args[:1] == ["check"] and len(args) in (3, 4):
         why = check(*args[1:])
         if why:

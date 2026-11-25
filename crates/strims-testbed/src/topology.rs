@@ -232,6 +232,11 @@ pub fn network_key() -> Vec<u8> {
     key_from_seed(&[0xaa; 32]).public
 }
 
+/// How a node makes its links at its join, as testbed_node and
+/// testbed_browser report it (`--join-links`) to run.sh, which stamps the
+/// run's settings with it (`JOIN_LINKS`): all at once, this module's plan.
+pub const JOIN_LINKS: &str = "together";
+
 /// The vpn port the nodes bind every peer to the network on.
 pub const BIND_PORT: u16 = 10_000;
 

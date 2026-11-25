@@ -607,14 +607,16 @@ const HYSTART_LOW_WINDOW: f64 = 16.0 * MSS;
 /// these and those still queued, and those a crash's queue forgot, which
 /// never left.
 ///
-/// A resend counts once it has left: the window model's next transmission
-/// of a segment its path lost a packet of (the tail from that packet, or
-/// the whole segment from its first), the bytes its uplink carried before,
-/// as a testbed capture sees a resend; a resend of what its own queue
-/// dropped is no retransmit (that frame counts in the packets lost).
-/// Without the window model, a stream message that lost a packet arrives
-/// late by its [`retransmission`](strims_wan::network::retransmission)
-/// delay, and its resend counts that delay after the message left.
+/// A resend counts once it has left, a packet at a time: the packets of
+/// the window model's next transmissions of a segment its path lost a
+/// packet of (the tail from that packet, or the whole segment from its
+/// first) that resend what its uplink carried before, as a testbed capture
+/// counts each packet that resends bytes its link had carried; a resend of
+/// what its own queue dropped is no retransmit (that frame counts in the
+/// packets lost). Without the window model, a stream message that lost a
+/// packet arrives late by its
+/// [`retransmission`](strims_wan::network::retransmission) delay, and its
+/// resend, that packet's, counts that delay after the message left.
 /// [`EndStats::retransmits`](strims_wan::network::EndStats::retransmits)
 /// counts the losses themselves, as their messages were handed over.
 ///
@@ -764,10 +766,11 @@ struct Flow {
     /// The packets of each piece acknowledged past the cumulative ack
     /// point (SACKed). Bound: the pieces in flight.
     sacked: BTreeMap<Pk, usize>,
-    /// Segments the path lost a packet of, by sequence number, until the
-    /// uplink sends them again: their next transmission resends bytes it
-    /// carried. Bound: the segments in flight.
-    path_lost: BTreeSet<u64>,
+    /// Segments the path lost a packet of, by sequence number, each with
+    /// the packets its uplink carried from that loss on, until the uplink
+    /// has sent those again: their resends resend bytes it carried. Bound:
+    /// the segments in flight.
+    path_lost: BTreeMap<u64, u32>,
     /// The bytes of the connection's stream its new segments have carried:
     /// the next one's first byte, as an offset from the stream's first.
     off_end: u64,
@@ -885,7 +888,7 @@ impl Default for Flow {
             recovery: None,
             loss_high: None,
             sacked: BTreeMap::new(),
-            path_lost: BTreeSet::new(),
+            path_lost: BTreeMap::new(),
             off_end: 0,
         }
     }
@@ -4118,12 +4121,19 @@ impl Scheduler {
         let t = self
             .net
             .send(at, from, to, head_wire, took, Carrier::Lossless);
-        if self
-            .flows
-            .get_mut(&conn)
-            .is_some_and(|f| f.path_lost.remove(&seq))
-        {
-            self.retransmitted(from, at, t.depart);
+        let again = self.flows.get_mut(&conn).map_or(0, |f| {
+            let Some(left) = f.path_lost.get_mut(&seq) else {
+                return 0;
+            };
+            let again = took.min(*left);
+            *left -= again;
+            if *left == 0 {
+                f.path_lost.remove(&seq);
+            }
+            again
+        });
+        if again > 0 {
+            self.retransmitted(from, at, t.depart, u64::from(again));
         }
         // What went out of the segment: a tail the queue dropped goes again
         // as a resend.
@@ -4134,10 +4144,10 @@ impl Scheduler {
             self.resent(from, charge);
         }
         let lost = self.net.first_lost(t.depart, from, to, took);
-        if lost.is_some()
+        if let Some(k) = lost
             && let Some(f) = self.flows.get_mut(&conn)
         {
-            f.path_lost.insert(seq);
+            f.path_lost.insert(seq, took - k);
         }
         offer.transit = Some((t.depart, t.arrival));
         offer.path_lost = lost;
@@ -4684,7 +4694,7 @@ impl Scheduler {
         }
         if t.retransmit > Duration::ZERO {
             // Its resend arrives the delay late, so leaves the delay late.
-            self.retransmitted(from, at, t.depart + t.retransmit);
+            self.retransmitted(from, at, t.depart + t.retransmit, 1);
         }
         offer.transit = Some((t.depart, t.arrival + t.retransmit));
         offer.path_lost = t.dropped.then_some(0);
@@ -4727,7 +4737,7 @@ impl Scheduler {
         let held = self.held(from, t);
         let back = self.net.send(t, from, to, wire, 1, Carrier::Stream);
         if back.retransmit > Duration::ZERO {
-            self.retransmitted(from, t, back.depart + back.retransmit);
+            self.retransmitted(from, t, back.depart + back.retransmit, 1);
         }
         self.offered(&Offered {
             at: t,
@@ -5102,16 +5112,16 @@ impl Scheduler {
         }
     }
 
-    /// `h` resent, at `depart`, stream data its path had lost of a message
-    /// handed to its uplink at `at`.
-    fn retransmitted(&mut self, h: usize, at: Time, depart: Time) {
+    /// `h` resent, at `depart`, `packets` packets of stream data its path
+    /// had lost of a message handed to its uplink at `at`.
+    fn retransmitted(&mut self, h: usize, at: Time, depart: Time, packets: u64) {
         let settled = self.settled(at);
         if let Some(d) = self.retx_out.get_mut(h) {
-            let one = Carried {
-                packets: 1,
+            let resent = Carried {
+                packets,
                 ..Carried::default()
             };
-            d.add(settled, depart, one);
+            d.add(settled, depart, resent);
         }
     }
 
@@ -7390,17 +7400,25 @@ mod tests {
         b_up: Option<u64>,
         seed: u64,
     ) -> (Sim<'static>, Scheduler, Scenario, Rc<Cell<i64>>) {
+        let a = Site::new(City::Frankfurt, Access::Fiber)
+            .with_up(1_250_000)
+            .with_loss(loss);
+        upload_from(a, loss > 0.0, bytes, compete, b_up, seed)
+    }
+
+    /// [`upload`] from a 10 Mbit/s `a` at site `a`, its path's loss on
+    /// where `lossy`.
+    fn upload_from(
+        a: Site,
+        lossy: bool,
+        bytes: usize,
+        compete: (HostIx, (u64, u64)),
+        b_up: Option<u64>,
+        seed: u64,
+    ) -> (Sim<'static>, Scheduler, Scenario, Rc<Cell<i64>>) {
         let mut sim = build();
         let b = Site::new(City::Frankfurt, Access::Fiber).with_loss(0.0);
-        let sites = [
-            (
-                "a",
-                Site::new(City::Frankfurt, Access::Fiber)
-                    .with_up(1_250_000)
-                    .with_loss(loss),
-            ),
-            ("b", b_up.map_or(b, |up| b.with_up(up))),
-        ];
+        let sites = [("a", a), ("b", b_up.map_or(b, |up| b.with_up(up)))];
         let buffers = SendBuffers::new(SendBuffer {
             uplink_queue: StdDuration::from_millis(100),
             window: true,
@@ -7440,7 +7458,7 @@ mod tests {
         }];
         let options = Options {
             jitter: false,
-            loss: loss > 0.0,
+            loss: lossy,
         };
         let mut wan = Scheduler::new(&sim, &spec, options, seed, Some(buffers)).unwrap();
         wan.set_latency(0, 1, Duration::from_millis(15));
@@ -7594,12 +7612,12 @@ mod tests {
         assert_eq!(got(&wan, d), (0, 0, 0));
         assert_eq!(got(&wan, d + ns), (1, 0, 0));
         // A resend handed over at `d` that leaves 300 ms later.
-        wan.retransmitted(1, d, d + ms(300));
+        wan.retransmitted(1, d, d + ms(300), 1);
         assert_eq!(got(&wan, d + ms(300)), (1, 0, 0));
         assert_eq!(got(&wan, d + ms(300) + ns), (1, 0, 1));
         let t1 = d + ms(400);
         let d1 = sack(&mut wan, t1);
-        wan.retransmitted(1, t1, t1 + ms(300));
+        wan.retransmitted(1, t1, t1 + ms(300), 1);
         wan.crashed(1, t1 + ms(50));
         assert!(d1 > t1 + ms(50), "{d1:?}");
         assert_eq!(got(&wan, Time::MAX), (1, 0, 1));
@@ -7607,12 +7625,15 @@ mod tests {
 
     #[test]
     fn a_retransmit_counts_once_its_resend_has_left() {
-        // Over 5 % site loss and a queue that never fills, a segment the
-        // path lost counts as a retransmit once its resend has left, so read
-        // after each step's walk no more have counted than the trace's
-        // resends handed over before then; the stats count each loss as its
-        // segment went, so at least as many by the end.
-        let mut counted = 0;
+        // Over 5 % site loss and a queue that never fills, the packets of a
+        // segment's resend that resend what the path lost count as
+        // retransmits once they have left, so read after each step's walk
+        // no more have counted than the packets of the trace's resends
+        // handed over before then. The stats count each loss once, as its
+        // segment went; a loss of a segment's first packet resends both of
+        // its packets, two resends on a testbed's capture, so more count
+        // than the losses, and at most a segment's packets each.
+        let (mut counted, mut losses) = (0, 0);
         for seed in 1..=2 {
             let (mut sim, mut wan, _, _) = upload(289_600, (0, (30, 30)), 0.05, None, seed);
             let rtx = up_ix("retransmits");
@@ -7622,23 +7643,56 @@ mod tests {
                 let now = sim_time(sim.elapsed());
                 let trace = wan.tcp_trace.as_deref().unwrap_or_default();
                 for e in trace.get(seen..).unwrap_or_default() {
-                    resends += u64::from(e.from == 0 && e.what == "rtx");
+                    if e.from == 0 && e.what == "rtx" {
+                        resends += u64::from(strims_wan::wire::tcp_wire(e.len).1);
+                    }
                 }
                 seen = trace.len();
                 let got = wan.up_counters(0, now)[rtx];
                 assert!(
                     got <= resends,
-                    "seed {seed}: {got} counted, {resends} resent by {now:?}"
+                    "seed {seed}: {got} counted, {resends} packets resent by {now:?}"
                 );
                 if sim.step().unwrap() {
                     break;
                 }
             }
             let end = wan.up_counters(0, Time::MAX)[rtx];
-            assert!(end <= wan.net.stats(0).retransmits, "seed {seed}");
+            let lost = wan.net.stats(0).retransmits;
+            let per_segment = (crate::spec::WINDOW_SEGMENT as f64 / MSS).ceil() as u64;
+            assert!(end <= per_segment * lost, "seed {seed}: {end} of {lost}");
             counted += end;
+            losses += lost;
         }
-        assert!(counted > 0, "no resend of a path's loss");
+        assert!(counted > losses, "{counted} counted of {losses} losses");
+    }
+
+    #[test]
+    fn a_resend_of_a_segment_the_path_lost_whole_is_a_retransmit_a_packet() {
+        // The path loses every packet that leaves in a burst from 1.1 s,
+        // during the upload, and none outside it: each loss is a whole
+        // two-packet segment's, its resend two packets, each a retransmit,
+        // as a testbed capture counts a resend of carried bytes.
+        let every = Duration::from_secs(10);
+        let at = sim_time(StdDuration::from_millis(1100)).unix_nanos();
+        let mut a = Site::new(City::Frankfurt, Access::Fiber)
+            .with_up(1_250_000)
+            .with_loss(0.0);
+        a.profile.bursts = Some(strims_wan::access::Bursts {
+            every,
+            phase: Some(Duration::from_nanos(at.rem_euclid(every.as_nanos()))),
+            length: Duration::from_millis(50),
+            loss: 1.0,
+        });
+        let (mut sim, mut wan, _, got) = upload_from(a, true, 289_600, (0, (30, 30)), None, 1);
+        while !sim.step().unwrap() {
+            wan.walk(&sim).unwrap();
+        }
+        assert!(got.get() > 0, "the upload never finished");
+        let lost = wan.net.stats(0).retransmits;
+        assert!(lost > 0, "no loss in the burst");
+        let rtx = wan.up_counters(0, Time::MAX)[up_ix("retransmits")];
+        assert_eq!(rtx, 2 * lost);
     }
 
     /// Bytes `a`'s competing uploads had sent `s` seconds in.
