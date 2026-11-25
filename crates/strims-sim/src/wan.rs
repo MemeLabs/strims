@@ -8777,6 +8777,78 @@ mod tests {
         }
     }
 
+    /// A browser's held SACK that goes alone, ahead of chunks marked for
+    /// retransmission that are each too large to share its packet, is its
+    /// send opportunity's first packet, as dcSCTP's `SendBufferedPackets`
+    /// counts it: `max_burst` less one packets of chunks follow it, though
+    /// the window has room for more. The sender's log has the SACK go with
+    /// the flight from before them.
+    #[test]
+    fn a_lone_sack_is_its_bursts_first_packet() {
+        for p in [SctpProfile::CHROMIUM, SctpProfile::FIREFOX] {
+            let (_sim, mut wan, conns) = channels_of(p, 1);
+            let (ab, ba) = (conns[0], (conns[0].1, conns[0].0));
+            wan.open_channel(ba, p);
+            wan.sctp_log[1] = true;
+            let (mut a_id, mut b_id) = (0, 1 << 20);
+            let t0 = sim_time(StdDuration::from_secs(1));
+            // A chunk of a packet's most bytes: its MTU less the common
+            // header, rounded down to 4, less the chunk's header.
+            let full = (p.mtu - 12) / 4 * 4 - 16;
+            let max_burst = p.max_burst.unwrap();
+            // b sends five full chunks, a window's room for them all, the
+            // fifth past its first send opportunity's burst, ...
+            wan.assocs.get_mut(&ba).unwrap().set_cwnd(1 << 20);
+            write_sized(&mut wan, &mut b_id, t0, ba, 1, 5, full);
+            take_posts(&mut wan, t0 + sctp::POST_WAKE);
+            wan.sctp_pump(t0 + sctp::POST_WAKE, ba);
+            // ... and a sends two packets of a chunk each: b acknowledges the
+            // first DATA at once and holds back the second's SACK.
+            write_sized(&mut wan, &mut a_id, t0, ab, 1, 2, full);
+            let holds = |wan: &Scheduler| {
+                wan.events
+                    .values()
+                    .any(|e| matches!(e, Event::SctpDelSack { conn } if *conn == ab))
+            };
+            let mut now = t0;
+            while !holds(&wan) {
+                now += Duration::from_micros(100);
+                assert!(now < t0 + Duration::from_secs(1), "{p:?}");
+                wan.run_events(now);
+            }
+            // Before a's SACKs of b's chunks reach b, the chunks are marked
+            // for retransmission, as fast recovery marks them.
+            let sent: Vec<(u64, usize, u32)> = wan.assocs[&ba].chunks();
+            assert_eq!(sent.len(), 5, "{p:?}");
+            for &(seq, len, n) in &sent {
+                assert_eq!((len, n), (full, 1), "{p:?}");
+                wan.assocs.get_mut(&ba).unwrap().mark_retransmit(seq);
+            }
+            let (cwnd, flight) = (wan.assocs[&ba].cwnd(), wan.assocs[&ba].in_flight());
+            wan.sctp_pump(now, ba);
+            wan.run_events(now + Duration::from_micros(500));
+            assert_eq!(wan.assocs[&ba].chunks().len(), 5, "{p:?}");
+            let since = now - epoch();
+            let ip = |sctp: usize| (sctp + p.packet_overhead) as u32;
+            let b: Vec<(PacketKind, u32)> = wan.packets[1]
+                .iter()
+                .filter(|r| r.proto == PacketProto::Udp && r.at >= since)
+                .map(|r| (r.kind, r.ip_bytes))
+                .collect();
+            let full_packet = (PacketKind::Data, ip(12 + 16 + full));
+            let mut want = vec![(PacketKind::Sack, ip(12 + 16))];
+            want.extend(std::iter::repeat_n(full_packet, max_burst - 1));
+            assert_eq!(b, want, "{p:?}");
+            let sacks: Vec<(Option<u64>, Option<u64>)> = wan.sctp_events[1]
+                .values()
+                .flatten()
+                .filter(|e| e.dir == Some(Dir::Out) && e.chunks == 0 && e.at >= since)
+                .map(|e| (e.cwnd_bytes, e.flight_bytes))
+                .collect();
+            assert_eq!(sacks, [(Some(cwnd as u64), Some(flight as u64))], "{p:?}");
+        }
+    }
+
     /// A dcSCTP association cuts a message into chunks as it sends them,
     /// each numbered on as it is cut and as large as the room its packet
     /// and its window leave: a window of 600 bytes takes a chunk of 584

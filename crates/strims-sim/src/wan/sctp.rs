@@ -1389,8 +1389,10 @@ impl Scheduler {
     /// SACK alone (socket/packet_sender.cc:28-35). There the chunk at the
     /// head of the queue is cut to that room as it goes; here chunks are
     /// cut as they are written ([`Chunking`]), so one that the SACK leaves
-    /// no room for goes in the next packet, and a SACK that goes alone
-    /// ahead of chunks takes none of the burst's packets. The fast
+    /// no room for goes in the next packet. A SACK that goes alone is still
+    /// the burst's first packet, as it is dcSCTP's (`packet_idx` 0 of the
+    /// loop, which counts a packet whether chunks joined it or not), so
+    /// `max_burst` less one packets of chunks follow it. The fast
     /// retransmission's packet carries no SACK
     /// (`TransmissionControlBlock::MaybeSendFastRetransmit`, :191-216, a
     /// builder of its own).
@@ -1524,16 +1526,7 @@ impl Scheduler {
                         resend: false,
                     });
                 }
-                if packet.is_empty() {
-                    if rides.is_some() {
-                        packets.push(Out {
-                            chunks: packet,
-                            fast: false,
-                            flight: a.in_flight,
-                            sack: true,
-                        });
-                        continue;
-                    }
+                if packet.is_empty() && rides.is_none() {
                     break;
                 }
                 packets.push(Out {
@@ -1556,7 +1549,7 @@ impl Scheduler {
         let mut done = at;
         for packet in packets {
             done = if packet.chunks.is_empty() {
-                self.sctp_send_sack(at, back)
+                self.sctp_send_sack(at, back, Some(packet.flight))
             } else {
                 self.sctp_transmit(at, conn, &packet)
             };
@@ -2187,7 +2180,7 @@ impl Scheduler {
             || immediate
             || (p.stack == Stack::DcSctp && marked);
         if at_once {
-            self.sctp_send_sack(t, conn);
+            self.sctp_send_sack(t, conn, None);
             return;
         }
         let delay = match (p.stack, own_rto) {
@@ -2241,7 +2234,7 @@ impl Scheduler {
     /// `t`.
     pub(super) fn sctp_delayed_sack(&mut self, t: Time, conn: ConnKey) {
         if self.rcvs.get(&conn).is_some_and(|r| r.due == Some(t)) {
-            self.sctp_send_sack(t, conn);
+            self.sctp_send_sack(t, conn, None);
         }
     }
 
@@ -2284,9 +2277,12 @@ impl Scheduler {
     /// it ([`Scheduler::thread_send`]), and hands it to its uplink as the
     /// thread hands it over ([`Scheduler::hand_over`],
     /// [`Scheduler::sack_handed`]). Its log, if on, logs it as it is
-    /// handed over, with the window and flight of its own association.
-    /// Returns when it went.
-    fn sctp_send_sack(&mut self, t: Time, conn: ConnKey) -> Time {
+    /// handed over, with the window of its own association and the flight
+    /// it went with: `flight`, that association's as of the send
+    /// opportunity the SACK leads ([`Scheduler::rfc_pump`], which builds
+    /// the opportunity's packets before it sends them), or else the
+    /// association's own. Returns when it went.
+    fn sctp_send_sack(&mut self, t: Time, conn: ConnKey, flight: Option<usize>) -> Time {
         let (Some(_), Some(&to)) = (
             self.ip_host.get(&conn.0.ip()),
             self.ip_host.get(&conn.1.ip()),
@@ -2302,7 +2298,10 @@ impl Scheduler {
         let t = self.thread_send(to, t, &p);
         let log = self.sctp_logs(to).then(|| {
             let back = (conn.1, conn.0);
-            let state = self.assocs.get(&back).map(|a| (a.cwnd, a.in_flight));
+            let state = self
+                .assocs
+                .get(&back)
+                .map(|a| (a.cwnd, flight.unwrap_or(a.in_flight)));
             let tsns = self.sack_tsns(conn, &sack);
             sack_alone(sack.chunk_bytes()).event(t, Dir::Out, Some(tsns), state)
         });
