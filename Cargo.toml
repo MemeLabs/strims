@@ -7,6 +7,7 @@ members = [
   "crates/strims-proto",
   "crates/strims-crypto",
   "crates/strims-qos",
+  "crates/strims-looped",
   "crates/strims-kademlia",
   "crates/strims-mpc",
   "crates/strims-ppspp",
@@ -68,6 +69,7 @@ strims-chunkstream = { path = "crates/strims-chunkstream" }
 strims-proto = { path = "crates/strims-proto" }
 strims-crypto = { path = "crates/strims-crypto" }
 strims-qos = { path = "crates/strims-qos" }
+strims-looped = { path = "crates/strims-looped" }
 strims-kademlia = { path = "crates/strims-kademlia" }
 strims-mpc = { path = "crates/strims-mpc" }
 strims-ppspp = { path = "crates/strims-ppspp" }

@@ -2177,6 +2177,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "strims-looped"
+version = "0.1.0"
+
+[[package]]
 name = "strims-mpc"
 version = "0.1.0"
 dependencies = [

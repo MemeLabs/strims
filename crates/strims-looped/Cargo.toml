@@ -1,0 +1,12 @@
+[package]
+name = "strims-looped"
+description = "A deterministic looped transformer runner for hand-written weights"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
