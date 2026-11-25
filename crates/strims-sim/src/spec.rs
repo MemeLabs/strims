@@ -685,7 +685,9 @@ pub struct Scenario {
     /// a resend) keep their order, where a whole-ms step lands them on one
     /// instant. A native twin's setup work that waits on its host's vCPUs
     /// still resumes on tokio's whole ms (`crate::setup_cost`'s
-    /// `HostCpus`), so it can go on up to a ms late.
+    /// `HostCpus`), so it can go on up to a ms late. A WAN run that keeps
+    /// [`wire_bins`](Self::wire_bins) takes a step that divides a ms
+    /// ([`tick_divides_ms`]), as `STRIMS_SIM_TICK_US` does everywhere.
     pub tick: Duration,
     /// Capture every node's ppspp traffic, decisions included, into
     /// `<host>-<incarnation>.ppcap` files in this directory. Capture
@@ -1100,6 +1102,22 @@ pub struct SendBuffer {
     pub uplink_queue: Duration,
     /// Congestion windows and bounded access queues.
     pub window: bool,
+}
+
+/// Whether `tick` divides a millisecond, as a run's step
+/// ([`Scenario::tick`]) must where it keeps wire bins. The run loop reads
+/// each bin edge in the walk of the step that ends on or past it, after
+/// the writes stamped before the step's start and their events, and
+/// before the step's own events (`Scheduler::walk_reading`). An edge on a
+/// step's end is read in the next walk, once every event before it is
+/// in. An edge strictly inside a step would be read before the step's
+/// events earlier than it, which would land in the bin after it. Bins are
+/// whole ms wide from the first swarm's start, a whole ms, so every edge
+/// falls on a step's end exactly when the step divides a ms. Making the
+/// walk stop at an edge inside its step would need it to hand over the
+/// step's writes in two parts, around the edge.
+pub fn tick_divides_ms(tick: Duration) -> bool {
+    !tick.is_zero() && 1_000_000 % tick.as_nanos() == 0
 }
 
 impl Scenario {

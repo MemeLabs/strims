@@ -569,6 +569,16 @@ impl World {
                 "Scenario::epoch_phase {p:?}: a whole ms under a second"
             );
         }
+        // A run that reads wire bins steps by a divisor of a ms, so that
+        // every bin edge falls on a step's end (`tick_divides_ms`).
+        if spec.wan.is_some() && spec.wire_bins.is_some() {
+            assert!(
+                crate::spec::tick_divides_ms(spec.tick),
+                "Scenario::tick {:?} doesn't divide 1 ms: the wire bins' edges, whole ms apart, \
+                 would fall inside steps",
+                spec.tick
+            );
+        }
         // A page timing's list holds one entry for every host of its kind,
         // or one a host.
         for (what, xs, kind) in spec.page_timing.lists() {
@@ -2582,6 +2592,32 @@ mod tests {
                 "str0m ({stack:?}) draws nothing"
             );
             assert_eq!(next(&on), next(&without));
+        }
+    }
+
+    /// A WAN run that reads wire bins takes a step that divides a ms and
+    /// refuses any other, whose steps a bin's edge would fall inside; a
+    /// run without bins takes any step.
+    #[test]
+    fn a_run_with_wire_bins_refuses_a_step_that_does_not_divide_a_ms() {
+        let star = |us: u64, bins: bool| {
+            let mut s = crate::calibration::calibration_star(
+                &crate::calibration::Calibration::from_knobs(|_| None),
+            );
+            assert!(s.wan.is_some());
+            s.tick = Duration::from_micros(us);
+            s.wire_bins = bins.then_some(Duration::from_millis(100));
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                drop(World::new(s, 1, None, None));
+            }))
+            .is_ok()
+        };
+        for us in [100, 250, 500, 1000] {
+            assert!(star(us, true), "{us} µs");
+        }
+        for us in [300, 1500, 2000] {
+            assert!(!star(us, true), "{us} µs");
+            assert!(star(us, false), "{us} µs without bins");
         }
     }
 

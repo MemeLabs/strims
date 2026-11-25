@@ -173,9 +173,11 @@
 //!   answer freed at the next step's instant; `on`, or unset, past the
 //!   answer within the step ([`Scenario::page_answers`]).
 //! - `STRIMS_SIM_TICK_US=<µs>` sets turmoil's step
-//!   ([`Scenario::tick`]), which needn't be whole milliseconds: each step
-//!   advances every host's clock by it, its timers still firing on tokio's
-//!   whole milliseconds; the testbed and meter benches take it too.
+//!   ([`Scenario::tick`]), which needn't be whole milliseconds but must
+//!   divide one, so that every wire bin's edge falls on a step's end
+//!   ([`crate::spec::tick_divides_ms`]): each step advances every host's
+//!   clock by it, its timers still firing on tokio's whole milliseconds;
+//!   the testbed and meter benches take it too.
 //!   Unset, a scenario keeps its own, 250 µs unless it says otherwise,
 //!   which takes a big cell about 1.3 times the wall of a 1 ms step and
 //!   a small window-model cell 1.7 to 2.4 times.
@@ -599,14 +601,27 @@ fn on_off_knob(name: &str) -> Option<bool> {
     }
 }
 
-/// `STRIMS_SIM_TICK_US` ([`Scenario::tick`]): a step of at least a µs.
+/// `STRIMS_SIM_TICK_US` ([`Scenario::tick`]): a step that divides a ms
+/// ([`tick_of_us`]).
 #[allow(clippy::panic)] // a mistyped setting fails its test
 pub(crate) fn tick_knob() -> Option<Duration> {
     let us = knob::<u64>("STRIMS_SIM_TICK_US")?;
-    if us == 0 {
-        panic!("STRIMS_SIM_TICK_US=0: a step of at least 1 µs");
+    Some(tick_of_us(us).unwrap_or_else(|e| panic!("STRIMS_SIM_TICK_US={us}: {e}")))
+}
+
+/// A step of `us` µs, refused unless it divides a ms
+/// ([`crate::spec::tick_divides_ms`]): every run the knob sets keeps wire
+/// bins, whose whole-ms edges would otherwise fall inside steps.
+fn tick_of_us(us: u64) -> Result<Duration, String> {
+    let tick = Duration::from_micros(us);
+    if crate::spec::tick_divides_ms(tick) {
+        Ok(tick)
+    } else {
+        Err(format!(
+            "a step of {us} µs doesn't divide 1 ms: the wire bins' edges, whole ms apart, \
+             would fall inside steps (take a divisor of 1000 µs, as 100, 250, 500 or 1000)"
+        ))
     }
-    Some(Duration::from_micros(us))
 }
 
 /// `STRIMS_SIM_TIMER_LOG` ([`Scenario::timer_log`], [`HostSet::parse`]).
@@ -1259,6 +1274,19 @@ mod tests {
         assert_eq!(set(""), Ok(vec![]));
         for bad in ["4", "0,x", "seeds", "-1"] {
             assert!(set(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// A step that divides a ms is taken, any other refused, as a wire
+    /// bin's edge would fall inside one of its steps.
+    #[test]
+    fn tick_knob_takes_a_step_that_divides_a_ms() {
+        for us in [100, 250, 500, 1000] {
+            assert_eq!(tick_of_us(us), Ok(Duration::from_micros(us)), "{us}");
+        }
+        for us in [0, 300, 1500, 2000] {
+            let e = tick_of_us(us).unwrap_err();
+            assert!(e.contains("doesn't divide 1 ms"), "{us}: {e}");
         }
     }
 
