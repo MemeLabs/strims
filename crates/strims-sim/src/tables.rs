@@ -1774,7 +1774,8 @@ impl Report {
         }
         // A parent's loss at its departure (the `depart` event's time and
         // how, as the `viewers` table's `depart_ms`), then the viewer's
-        // notice, if it came.
+        // notice, if it came, never before the departure
+        // (`World::parent_gone`).
         for l in &self.parent_losses {
             let (at, how) = match self.departure(l.parent) {
                 Some((at, Departure::Graceful)) => (at, "graceful"),
@@ -1790,12 +1791,13 @@ impl Report {
                 how,
             );
             if let Some(n) = l.noticed_ms {
+                debug_assert!(n >= l.departed_ms, "a notice before its departure: {l:?}");
                 push(
                     Duration::from_millis(n),
                     Kind::ParentNoticed,
                     l.viewer as i64,
                     l.parent as i64,
-                    n.saturating_sub(l.departed_ms) as i64,
+                    n as i64 - l.departed_ms as i64,
                     "",
                 );
             }

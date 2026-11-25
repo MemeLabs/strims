@@ -335,7 +335,7 @@ export const KINDS = [
     id: "parent_noticed",
     class: "observation",
     sims: ["strims-sim"],
-    description: "A viewer stopped counting on a push parent that departed (`parent_departed`): its link to it closed, or a stats sample named it parent of no stream (`Report::parent_losses`). None while the viewer never did: it left first, or the run ended.",
+    description: "A viewer stopped counting on a push parent that departed (`parent_departed`): its link to it closed, or a stats sample named it parent of no stream (`Report::parent_losses`). Never before the departure: a sample answered before the departure and folded after it is noticed at the departure, with lag 0. None while the viewer never did: it left first, or the run ended.",
     node: "the viewer",
     peer: "the parent that departed",
     value: "the time since the departure",

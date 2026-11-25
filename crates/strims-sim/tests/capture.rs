@@ -590,6 +590,13 @@ fn a_runs_events_are_its_scenarios_and_losses() {
             .iter()
             .filter_map(|l| {
                 let n = l.noticed_ms?;
+                assert!(
+                    n >= l.departed_ms,
+                    "{how}: viewer {} noticed parent {} at {n} ms, before it departed at {} ms",
+                    l.viewer,
+                    l.parent,
+                    l.departed_ms,
+                );
                 let t = us(Duration::from_millis(n));
                 Some((
                     t,

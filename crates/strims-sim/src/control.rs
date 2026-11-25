@@ -19,6 +19,7 @@ use tokio::task::spawn_local;
 use crate::APP_PORT;
 use crate::report::LookupPhase;
 use crate::spec::{HostIx, VpnProbes};
+use crate::stats::Answer;
 use crate::world::{HASH_TABLE_SALT, PEER_INDEX_KEY, World, sim_now, sim_now_ms};
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(2);
@@ -71,8 +72,8 @@ pub(crate) async fn controller(w: Rc<World>) -> turmoil::Result {
 /// a testbed node's line stamps its meter at its own answer. A host that
 /// departed before the round isn't sampled: its node's last snapshot, as
 /// the node went, holds its counters and logs from its last sample on
-/// (`World::observe_stopped`). One that leaves during the round and
-/// answers is folded, since its answer took its logs.
+/// (`World::observe_stopped`). One that stops or leaves during the round
+/// is folded as [`fold`] says.
 async fn sample(w: &World, full: bool, last: bool) {
     // A host the live oracle tells is told the truth for the second before
     // now, which its node takes at once, before its sample.
@@ -84,20 +85,16 @@ async fn sample(w: &World, full: bool, last: bool) {
     };
     let asks = (0..w.spec.hosts.len()).filter_map(|h| {
         let node = w.node(h).filter(|_| !w.departed(h))?;
-        Some((h, ask(node, w.oracle(h))))
+        let inc = w.incarnation(h);
+        let ask = ask(node, w.oracle(h));
+        Some((h, async move { (inc, ask.await) }))
     });
     in_host_order(
         asks,
         |h| w.answer(h),
-        |h, answer, at| {
-            let Ok(Ok(m)) = answer else {
-                return;
-            };
-            w.observe_stats(h, &m, at);
-            if full {
-                w.log("ctl", metrics_line(w.name(h), &m, last));
-                w.log("ctl", runner_line(w.name(h), &m, &w.swarm_keys(h)));
-                w.store_metrics(h, m);
+        |h, (inc, answer), at| {
+            if let Ok(Ok(m)) = answer {
+                fold(w, h, inc, m, at, full, last);
             }
         },
     )
@@ -106,6 +103,30 @@ async fn sample(w: &World, full: bool, last: bool) {
     if full {
         w.check_invariants();
     }
+}
+
+/// Folds host `h`'s answer `m` to a round that asked its incarnation
+/// `inc`, stamped `at` ([`World::observe_stats`]); a `full` sample's also
+/// logs its lines and stores its metrics. An answer that came after its
+/// incarnation's last snapshot was folded (a crash or an abrupt departure
+/// landed between the answer and its fold, or the host departed before it
+/// answered) is no sample: only its logs are kept, the snapshot's counters
+/// already holding its own.
+pub(crate) fn fold(
+    w: &World,
+    h: HostIx,
+    inc: u32,
+    m: NodeMetrics,
+    at: Answer,
+    full: bool,
+    last: bool,
+) {
+    if !w.observe_stats(h, &m, at, inc) || !full {
+        return;
+    }
+    w.log("ctl", metrics_line(w.name(h), &m, last));
+    w.log("ctl", runner_line(w.name(h), &m, &w.swarm_keys(h)));
+    w.store_metrics(h, m);
 }
 
 /// Waits on every host's ask in `asks` at once, and hands `fold` each

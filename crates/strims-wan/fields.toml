@@ -4276,13 +4276,13 @@ knobs = ["SPEC"]
 sample = false
 zstd = false
 description = "Every probe each node's path meter wrote on its links, with the frame it went beside, its link's bytes written at it, and the delivery rate its echo gave, over the span the meter took against its earlier probe (`strims_base::path`: the bytes delivered between the probes its echoes acknowledged in the last `RATE_WINDOW`, over the longer of the time between their sends and between their echoes)."
-notes.strims-sim = "Written with `STRIMS_SIM_SPEC=1` (`Scenario::request_logs`, `NodeConfig::request_log`), as the node's vnic keeps them (`strims_vnic::Host::take_probes`), taken at its stats samples. A testbed run's are its nodes' (run.sh's `SPEC=1`, their lines' records' logs, `crate::testbed`), native and browser, by the node's clock, in µs of true time from the stream's start as the run's other tables read it. A probe a link still had unanswered as the run ended, or as its node left, has no row."
+notes.strims-sim = "Written with `STRIMS_SIM_SPEC=1` (`Scenario::request_logs`, `NodeConfig::request_log`), as the node's vnic keeps them (`strims_vnic::Host::take_probes`), taken at its stats samples. A testbed run's are its nodes' (run.sh's `SPEC=1`, their lines' records' logs, `crate::testbed`), native and browser, by the node's clock, which reads whole ms (`Clock::now`, floored), set in µs from the stream's start as the run's other tables read it. A probe a link still had unanswered as the run ended, or as its node left, has no row."
 
 [columns.path_probes.sent_us]
 sims = ["strims-sim"]
 type = "int"
 unit = "us"
-description = "When the node committed the probe to its link's stream, in µs of true time from the stream's start."
+description = "When the node committed the probe to its link's stream, as its clock read it, in µs from the stream's start: the node's clock reads whole ms (`Clock::now`, floored), so the time is up to 1 ms before the instant, and a delay between two of them (`acked_us` less `sent_us`) is a difference of two floors, off by up to 1 ms either way."
 
 [columns.path_probes.node]
 sims = ["strims-sim"]
@@ -4311,7 +4311,7 @@ sims = ["strims-sim"]
 type = "int"
 unit = "us"
 none = "empty"
-description = "When the probe's own echo arrived, in µs of true time from the stream's start; empty for a probe a later probe's echo answered, one an unknown echo voided, or one unanswered when its link closed."
+description = "When the probe's own echo arrived, as the node's clock read it, in whole ms floored as `sent_us`, in µs from the stream's start; empty for a probe a later probe's echo answered, one an unknown echo voided, or one unanswered when its link closed."
 
 [columns.path_probes.reading_bps]
 sims = ["strims-sim"]

@@ -363,7 +363,8 @@ impl TimerHostRecord {
 
 /// A probe of a host's path meter ([`HostReport::path_probes`]): its
 /// link's other host, and the record ([`strims_base::path::ProbeRecord`]),
-/// its times in µs of true time from the run's start.
+/// its times the node's clock's, which reads whole ms (`Clock::now`,
+/// floored), in µs from the run's start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PathProbeHostRecord {
     pub peer: Option<HostIx>,
@@ -1182,7 +1183,10 @@ impl ParentCheckRecord {
 /// last stats sample before: when it left, how many streams it parented,
 /// and when the viewer stopped counting on it (its link to it closed, or a
 /// stats sample named it parent of no stream), in ms of run time; `None`
-/// if it never did (it left first, or the run ended).
+/// if it never did (it left first, or the run ended). A notice is never
+/// before its departure: a sample answered before the departure and folded
+/// after it, already naming it parent of no stream, is noticed at the
+/// departure, with lag 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParentLoss {
     pub viewer: HostIx,

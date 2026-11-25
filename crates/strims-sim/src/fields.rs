@@ -5269,8 +5269,11 @@ pub(crate) mod cols {
     /// go (its own echo, a later probe's echo, a void or its link's close).
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub(crate) enum PathProbes {
-        /// When the node committed the probe to its link's stream, in µs of
-        /// true time from the stream's start.
+        /// When the node committed the probe to its link's stream, as its clock
+        /// read it, in µs from the stream's start: the node's clock reads whole
+        /// ms (`Clock::now`, floored), so the time is up to 1 ms before the
+        /// instant, and a delay between two of them (`acked_us` less `sent_us`)
+        /// is a difference of two floors, off by up to 1 ms either way.
         ///
         /// Unit: us.
         SentUs,
@@ -5299,9 +5302,10 @@ pub(crate) mod cols {
         /// viewer's frames of batched control messages can run 66-311 bytes,
         /// which is `burst`.
         Rode,
-        /// When the probe's own echo arrived, in µs of true time from the
-        /// stream's start; empty for a probe a later probe's echo answered, one
-        /// an unknown echo voided, or one unanswered when its link closed.
+        /// When the probe's own echo arrived, as the node's clock read it, in
+        /// whole ms floored as `sent_us`, in µs from the stream's start; empty
+        /// for a probe a later probe's echo answered, one an unknown echo
+        /// voided, or one unanswered when its link closed.
         ///
         /// Unit: us. None is written as an empty field.
         AckedUs,

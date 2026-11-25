@@ -268,6 +268,19 @@ impl HostState {
         r
     }
 
+    /// Whether an answer of incarnation `inc` to a stats sample, answered
+    /// at `at`, comes after the incarnation's last snapshot
+    /// ([`World::observe_stopped`]): the incarnation stopped (a crash or an
+    /// abrupt departure folded its snapshot as it went, then retired it),
+    /// or the host departed by `at` (its final snapshot, folded as the run
+    /// ends, is stamped at the departure).
+    fn sampled_out(&self, inc: u32, at: Duration) -> bool {
+        self.stopped.iter().any(|&(i, _)| i == inc)
+            || self
+                .departed
+                .is_some_and(|d| at >= Duration::from_millis(d))
+    }
+
     /// The incarnation ended: fold its last sample into the totals.
     pub fn retire(&mut self) {
         if let Some(m) = self.last.take() {
@@ -438,9 +451,12 @@ pub(crate) struct World {
     /// holds a sample's at most.
     parent_tx: mpsc::Sender<(HostIx, u32, ParentLogEntry)>,
     parent_rx: mpsc::Receiver<(HostIx, u32, ParentLogEntry)>,
-    /// With the tables, the nodes' last snapshots' channel
-    /// ([`NodeConfig::last_metrics`]): a node task sends its own as it
-    /// goes, which [`World::observe_stopped`] takes.
+    /// The nodes' last snapshots' channel ([`NodeConfig::last_metrics`]):
+    /// a node task sends its own as it goes, which
+    /// [`World::observe_stopped`] takes. Every run takes them, with tables
+    /// or without: a row holds the counters a node's crash or departure
+    /// carried past its last sample, and [`World::observe_stats`] drops an
+    /// answer that came after that snapshot, its counters there.
     stopped_tx: mpsc::Sender<(HostIx, NodeMetrics)>,
     stopped_rx: mpsc::Receiver<(HostIx, NodeMetrics)>,
     /// With [`Scenario::parent_checks`], the nodes' decision logs' channel,
@@ -828,11 +844,11 @@ impl World {
                 Some(Some(page)) => page.sink(l.sink()),
                 _ => l.sink(),
             });
-            let tx = self.stopped_tx.clone();
-            c.last_metrics = Some(MetricsSink(Arc::new(move |m| {
-                let _ = tx.send((h, m));
-            })));
         }
+        let tx = self.stopped_tx.clone();
+        c.last_metrics = Some(MetricsSink(Arc::new(move |m| {
+            let _ = tx.send((h, m));
+        })));
         let tables = self.spec.wire_bins.is_some() && !self.spec.swarms.is_empty();
         if tables || self.spec.loops {
             let records = tables.then(|| self.parent_tx.clone());
@@ -957,6 +973,11 @@ impl World {
         self.st.borrow().ids.get(id).copied()
     }
 
+    /// `h`'s current incarnation (0 before its first).
+    pub fn incarnation(&self, h: HostIx) -> u32 {
+        self.st.borrow().hosts.get(h).map_or(0, |s| s.incarnation)
+    }
+
     pub fn node(&self, h: HostIx) -> Option<Node> {
         self.st.borrow().hosts.get(h).and_then(|s| s.node.clone())
     }
@@ -1077,6 +1098,12 @@ impl World {
             .is_some_and(|s| matches!(s.class, crate::HostClass::Hostile(_)))
     }
 
+    /// When `h` left for good ([`crate::Fault::Depart`]), if it did.
+    fn departed_at(&self, h: HostIx) -> Option<Duration> {
+        let st = self.st.borrow();
+        st.hosts.get(h)?.departed.map(Duration::from_millis)
+    }
+
     /// Whether `h` left for good ([`crate::Fault::Depart`]).
     pub fn departed(&self, h: HostIx) -> bool {
         self.st
@@ -1124,7 +1151,10 @@ impl World {
 
     /// `h` stopped counting on push parent `parent` at `now`: its link to
     /// it closed, or a stats sample named no stream of it. Notes the loss
-    /// of a parent that departed, once, and logs it.
+    /// of a parent that departed, once, and logs it. A `now` before the
+    /// departure is a sample answered before it and folded after it, which
+    /// already named no stream of the parent: the viewer had let go of it
+    /// as it left, and notices it there.
     fn parent_gone(&self, h: HostIx, parent: HostIx, now: u64) {
         let pending = self
             .st
@@ -1140,8 +1170,9 @@ impl World {
                 .parent_losses
                 .iter_mut()
                 .find(|l| l.viewer == h && l.parent == parent && l.noticed_ms.is_none())?;
-            l.noticed_ms = Some(now);
-            Some(now.saturating_sub(l.departed_ms))
+            let noticed = now.max(l.departed_ms);
+            l.noticed_ms = Some(noticed);
+            Some(noticed - l.departed_ms)
         });
         if let Some(after) = after {
             self.log(
@@ -1508,6 +1539,12 @@ impl World {
     /// hands them over once, so every caller of `Node::metrics` passes its
     /// snapshot here.
     pub fn observe_bins(&self, h: HostIx, m: &NodeMetrics) {
+        self.observe_logs(h, m, None);
+    }
+
+    /// [`World::observe_bins`] of a snapshot of incarnation `inc`, its
+    /// first swarm's key the one it registered, or of the current one.
+    fn observe_logs(&self, h: HostIx, m: &NodeMetrics, inc: Option<u32>) {
         self.observe_timers(h);
         self.observe_links(h);
         let (Some(width), Some(swarm)) = (self.spec.wire_bins, self.spec.swarms.first()) else {
@@ -1537,7 +1574,13 @@ impl World {
             let Some(hs) = st.hosts.get_mut(h) else {
                 return;
             };
-            let key = hs.swarms.first().copied().flatten();
+            let (key, incarnation) = match inc {
+                None => (hs.swarms.first().copied().flatten(), hs.incarnation),
+                Some(i) => {
+                    let first = hs.first_swarm.iter().find(|&&(j, _)| j == i);
+                    (first.and_then(|&(_, k)| k), i)
+                }
+            };
             for b in &m.bins {
                 let Some(sw) = b.swarms.iter().find(|s| Some(s.swarm) == key) else {
                     continue;
@@ -1548,7 +1591,7 @@ impl World {
                 }
                 hs.node_bins.push(NodeBinRecord {
                     bin: (since / width) as u64,
-                    incarnation: hs.incarnation,
+                    incarnation,
                     counters: strims_testbed::record::bin_counters(b, sw),
                     waits: strims_testbed::record::bin_waits(sw),
                 });
@@ -1685,9 +1728,13 @@ impl World {
     /// the logs ([`World::observe_bins`]; not the bins: a departed host's
     /// end at its last sample), the counters ([`HostStats`]) and the
     /// metrics its incarnation's totals take. A crash's, taken as it drops
-    /// the node, before the host's incarnation retires; and once the run
-    /// `ended` at `at` (the simulation dropped every node), those of the
-    /// hosts that departed, which no sample asked since they left. The
+    /// the node, before the host's incarnation retires, at `at`; and once
+    /// the run `ended` (the simulation dropped every node), those of the
+    /// hosts that departed, which no sample asked since they left, each at
+    /// its departure. A departed host's snapshot, its swarms left and its
+    /// links closed as it went ([`crate::Fault::Depart`]), takes no meter
+    /// sample and adds no link time: it adds the counters its departure
+    /// carried past its last sample, closing its links among them. The
     /// others' ran to the final sample, and what came past it is left out.
     /// `wan` is the run's scheduler, which the caller may hold locked.
     pub(crate) fn observe_stopped(
@@ -1698,9 +1745,11 @@ impl World {
     ) {
         let stopped: Vec<(HostIx, NodeMetrics)> = self.stopped_rx.try_iter().collect();
         for (h, mut m) in stopped {
-            if ended && !self.departed(h) {
-                continue;
-            }
+            let at = match (ended, self.departed_at(h)) {
+                (false, _) => at,
+                (true, Some(d)) => d,
+                (true, None) => continue,
+            };
             m.bins.clear();
             self.observe_bins(h, &m);
             let answer = Answer::of(wan, h, at);
@@ -1806,9 +1855,23 @@ impl World {
     /// is logged once per host. What it records of the sample is stamped
     /// with its `answer`'s time, its meter sample's truth read there
     /// ([`HostStats::gate`]), however much later the controller folds it.
-    pub fn observe_stats(&self, h: HostIx, m: &NodeMetrics, answer: Answer) {
+    /// `inc` is the incarnation the sample asked; an answer that comes
+    /// after that incarnation's last snapshot keeps only its logs, and the
+    /// call says it folded no sample: the incarnation stopped before the
+    /// fold, or the host departed by the answer's time (its final
+    /// snapshot, folded as the run ends, is stamped at the departure). The
+    /// snapshot's counters, cumulative, hold the answer's, and a sample
+    /// stamped before the snapshot's would follow it, into the host's next
+    /// incarnation if it had one.
+    pub fn observe_stats(&self, h: HostIx, m: &NodeMetrics, answer: Answer, inc: u32) -> bool {
         let now = answer.at;
         self.take_checks();
+        let late = (self.st.borrow().hosts.get(h)).is_some_and(|hs| hs.sampled_out(inc, now));
+        if late {
+            self.observe_logs(h, m, Some(inc));
+            self.take_parents();
+            return false;
+        }
         self.observe_bins(h, m);
         self.take_parents();
         if self.spec.departures.is_some() {
@@ -1927,6 +1990,7 @@ impl World {
             self.log("invariant", &f);
             self.record(|st| st.violations.push((at, f)));
         }
+        true
     }
 
     /// Hands what the nodes' parent and decision logs sent to the loop
@@ -2239,12 +2303,191 @@ impl World {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::indexing_slicing)]
+
     use rand_core::Rng;
 
     use super::*;
     use crate::skew::ClockSkew;
     use crate::spec::{SwarmSpec, Transport};
     use crate::wan::SctpProfile;
+
+    /// A seed and a viewer of a hybrid swarm live from 1 s to 60 s, the
+    /// viewer's first incarnation registered with it.
+    fn viewer_world() -> (World, SwarmKey) {
+        let mut s = Scenario::new("fold");
+        let seed = s.host("seed", None);
+        let vs = s.hosts("v", 1, None);
+        s.link(vs[0], seed, Transport::Tcp);
+        s.swarm(SwarmSpec::live(
+            seed,
+            vs,
+            1024,
+            Duration::from_secs(1),
+            Duration::from_secs(60),
+        ));
+        let w = World::new(s, 1, None, None);
+        let key = SwarmKey::default();
+        w.begin_incarnation(1);
+        w.register_swarms(1, &[Some(key)]);
+        (w, key)
+    }
+
+    /// A node's snapshot with `written` bytes written, in a hybrid swarm
+    /// `key`, so its sample takes a meter sample.
+    fn snapshot(key: SwarmKey, written: u64) -> NodeMetrics {
+        let mut m = NodeMetrics::default();
+        m.driver.bytes_written = written;
+        m.runner.swarms.push(strims_node::SwarmInfo {
+            swarm: key,
+            id: strims_node::SwarmId::new(&[1]),
+            label: String::new(),
+            channels: 0,
+            store: strims_node::StoreInfo {
+                ready: true,
+                tail: strims_binmap::Bin(0),
+                next: strims_binmap::Bin(0),
+                window: 0,
+                readable_seq: 0,
+            },
+            scheduler: None,
+            push: Some(strims_ppspp::PushStats {
+                mode: strims_ppspp::PushMode::Hybrid,
+                ..Default::default()
+            }),
+            parent_hosts: Vec::new(),
+            seed_allocation: None,
+            readers: 0,
+            readers_waiting: 0,
+            publishers: 0,
+        });
+        m
+    }
+
+    fn answer(at: Duration) -> Answer {
+        Answer {
+            at,
+            ..Answer::default()
+        }
+    }
+
+    fn meter_times(w: &World, h: HostIx) -> Vec<Duration> {
+        let r = w.st.borrow().hosts[h].report();
+        r.runner.meter.iter().map(|m| m.t).collect()
+    }
+
+    /// A crash that lands between a host's answer and its fold (a host
+    /// before it in host order answering later), alone and with a restart
+    /// before the fold: the crash's snapshot is its incarnation's last
+    /// sample, and the answer, folded after it, is no sample, of the dead
+    /// incarnation or of the next, nor its metrics the host's last.
+    #[test]
+    fn an_answer_folded_after_its_hosts_crash_is_no_sample() {
+        let ms = Duration::from_millis;
+        for restart in [false, true] {
+            let (w, key) = viewer_world();
+            crate::control::fold(&w, 1, 1, snapshot(key, 100), answer(ms(2000)), true, false);
+            let late = snapshot(key, 200);
+            let _ = w.stopped_tx.send((1, snapshot(key, 300)));
+            w.observe_stopped(ms(3004), false, None);
+            w.crashed(1, 3004);
+            if restart {
+                w.restarted(1);
+                w.begin_incarnation(1);
+                w.register_swarms(1, &[Some(key)]);
+            }
+            crate::control::fold(&w, 1, 1, late, answer(ms(3000)), true, false);
+            assert_eq!(
+                meter_times(&w, 1),
+                [ms(2000), ms(3004)],
+                "restart {restart}"
+            );
+            let st = w.st.borrow();
+            assert!(st.hosts[1].last.is_none(), "restart {restart}");
+            assert_eq!(st.hosts[1].report().uploaded, 300, "restart {restart}");
+        }
+    }
+
+    /// A host that departed gracefully, its node dropped as the run ends:
+    /// its last snapshot is a sample at its departure, and an answer that
+    /// came after it left is none. A snapshot still in its hybrid swarm
+    /// takes a meter sample there; one that left it, as a departure does,
+    /// takes none, and its counters all the same.
+    #[test]
+    fn a_departed_hosts_last_sample_is_at_its_departure() {
+        let ms = Duration::from_millis;
+        for held in [true, false] {
+            let (w, key) = viewer_world();
+            crate::control::fold(&w, 1, 1, snapshot(key, 100), answer(ms(2000)), true, false);
+            w.depart(1, 2500, false);
+            crate::control::fold(&w, 1, 1, snapshot(key, 150), answer(ms(2600)), true, false);
+            let mut last = snapshot(key, 200);
+            if !held {
+                last.runner.swarms.clear();
+            }
+            let _ = w.stopped_tx.send((1, last));
+            w.observe_stopped(ms(9000), true, None);
+            let meter: &[Duration] = if held {
+                &[ms(2000), ms(2500)]
+            } else {
+                &[ms(2000)]
+            };
+            assert_eq!(meter_times(&w, 1), meter, "held {held}");
+            assert_eq!(w.st.borrow().hosts[1].report().uploaded, 200, "held {held}");
+        }
+    }
+
+    /// A run without tables still takes each node's last snapshot: a host
+    /// that departed gracefully, an answer folded after it left dropped,
+    /// keeps the counters its departure snapshot holds.
+    #[test]
+    fn a_rows_only_run_keeps_a_departed_hosts_last_counters() {
+        let ms = Duration::from_millis;
+        let (w, key) = viewer_world();
+        assert!(w.spec.wire_bins.is_none());
+        // The node's config reads its address from the simulation.
+        let w = std::rc::Rc::new(w);
+        let got = std::rc::Rc::new(RefCell::new(None));
+        let mut sim = turmoil::Builder::new().build();
+        let (wc, out) = (w.clone(), got.clone());
+        sim.client(w.name(1).to_owned(), async move {
+            *out.borrow_mut() = wc.node_config(1, 1).and_then(|c| c.last_metrics);
+            Ok(())
+        });
+        let _ = sim.run();
+        drop(sim);
+        let sink = got.borrow_mut().take();
+        assert!(sink.is_some(), "a rows-only node's last snapshot sink");
+        crate::control::fold(&w, 1, 1, snapshot(key, 100), answer(ms(2000)), true, false);
+        w.depart(1, 2500, false);
+        crate::control::fold(&w, 1, 1, snapshot(key, 150), answer(ms(2600)), true, false);
+        let mut last = snapshot(key, 200);
+        last.runner.swarms.clear();
+        if let Some(sink) = sink {
+            (sink.0)(last);
+        }
+        w.observe_stopped(ms(9000), true, None);
+        assert_eq!(w.st.borrow().hosts[1].report().uploaded, 200);
+    }
+
+    /// A viewer's sample answered before its parent departed and folded
+    /// after it, already without the parent: the loss is noticed at the
+    /// departure, never before it.
+    #[test]
+    fn a_parent_loss_is_never_noticed_before_its_departure() {
+        let (w, _) = viewer_world();
+        w.record(|st| {
+            st.parent_losses.push(ParentLoss {
+                viewer: 1,
+                parent: 0,
+                departed_ms: 3004,
+                noticed_ms: None,
+                streams: 1,
+            });
+        });
+        w.parent_gone(1, 0, 3000);
+        assert_eq!(w.st.borrow().parent_losses[0].noticed_ms, Some(3004));
+    }
 
     fn world(phase: Option<Duration>, seed: u64) -> World {
         let mut s = Scenario::new("epoch");
