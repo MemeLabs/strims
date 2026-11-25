@@ -635,21 +635,24 @@ impl WebRtcEndpoint {
                 .gather
                 .iter()
                 .position(|t| t.id == txn && t.server == src)?;
-            Some((k, c.gather.swap_remove(i)))
-        });
-        let Some((key, t)) = found else {
-            return false;
-        };
-        if let (Some(c), BindingResponse::Mapped(addr)) = (self.conns.get_mut(key), response) {
+            let t = c.gather.swap_remove(i);
+            // A response ends its transaction and may end gathering, whatever
+            // its outcome, and an answerer then inits its DTLS, SCTP and ICE
+            // at `last_now`.
             c.last_now = c.last_now.max(now);
             // A mapping equal to the host address is redundant (RFC 8445
             // §5.1.3).
-            if addr != t.base
+            if let BindingResponse::Mapped(addr) = response
+                && addr != t.base
                 && let Ok(cand) = Candidate::server_reflexive(addr, t.base, "udp")
             {
                 c.rtc.add_local_candidate(cand);
             }
-        }
+            Some(k)
+        });
+        let Some(key) = found else {
+            return false;
+        };
         self.finish_gathering(key);
         true
     }
@@ -963,6 +966,8 @@ impl WebRtcEndpoint {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used, clippy::panic)]
+
     use super::*;
 
     #[test]
@@ -974,6 +979,55 @@ mod tests {
         );
         assert_eq!(message_mtu("a=max-message-size:1200\r\n"), 1200);
         assert_eq!(message_mtu("a=max-message-size:0\r\n"), DATA_CHANNEL_MTU);
+    }
+
+    impl WebRtcEndpoint {
+        fn last_now(&self, conn: ConnId) -> Option<Time> {
+            self.conns.get(conn).map(|c| c.last_now)
+        }
+    }
+
+    /// An answerer whose only gather response is a `BINDING_ERROR` answers
+    /// at that response's time, the time its DTLS, SCTP and ICE init at.
+    #[test]
+    fn failed_gather_response_moves_last_now() {
+        let t0 = Time::from_unix(1_700_000_000, 0);
+        let mut rng = strims_base::rng::det_rng(1);
+        let offerer_addr: SocketAddr = "10.0.0.1:5000".parse().unwrap();
+        let answerer_addr: SocketAddr = "10.0.0.2:5000".parse().unwrap();
+        let server: SocketAddr = "10.0.0.9:3478".parse().unwrap();
+
+        let mut offerer = WebRtcEndpoint::new(t0, EndpointConfig::default(), fork(&mut rng));
+        offerer.add_local_addr(offerer_addr);
+        let co = offerer.create_connection(t0).unwrap();
+        let Poll::Ready(Ok(offer)) = offerer.poll_local_description(t0, co) else {
+            panic!("an offerer without STUN servers offers at once");
+        };
+
+        let mut answerer = WebRtcEndpoint::new(t0, EndpointConfig::default(), fork(&mut rng));
+        answerer.add_local_addr(answerer_addr);
+        answerer.set_stun_servers(vec![server]);
+        let ca = answerer.create_connection(t0).unwrap();
+        answerer.set_remote_description(t0, ca, &offer).unwrap();
+        assert!(answerer.poll_local_description(t0, ca).is_pending());
+
+        let request = answerer.poll_udp_transmit().unwrap();
+        assert_eq!(request.destination, server);
+        let txn = request.contents.get(8..20).unwrap();
+        let mut error = vec![0x01, 0x11, 0x00, 0x00];
+        error.extend_from_slice(&stun::MAGIC_COOKIE.to_be_bytes());
+        error.extend_from_slice(txn);
+
+        let at = t0 + Duration::from_millis(300);
+        assert!(answerer.handle_udp_input(at, server, answerer_addr, &error));
+        assert_eq!(answerer.last_now(ca), Some(at));
+        assert!(matches!(
+            answerer.poll_local_description(at, ca),
+            Poll::Ready(Ok(SessionDescription {
+                sdp_type: SdpType::Answer,
+                ..
+            }))
+        ));
     }
 
     #[test]

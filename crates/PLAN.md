@@ -232,6 +232,9 @@ on it is in `CONVENTIONS.md`.
 - Retire the vendored sctp-proto (`third_party/sctp-proto`) once
   upstream's `Endpoint::connect` (algesten/sctp-proto) takes the time and
   str0m passes it its own.
+- Keep dimpl's DTLS flight timers counting from their sends
+  (algesten/str0m, algesten/dimpl): have str0m pass dimpl its time before
+  each DTLS receive and poll, or dimpl take `now` in `handle_packet`.
 
 ### Swarm
 Hybrid (`PushMode::Hybrid`) is the design: push trees carry the stream
