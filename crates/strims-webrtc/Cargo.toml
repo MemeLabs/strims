@@ -6,6 +6,12 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+# sctp-proto's chunk maps hash with fixed keys and `seed_str0m_thread_rng`
+# seeds its draws, so a simulation's heap repeats. Only a simulation's build
+# enables it (strims-node's `turmoil`).
+sim = ["dep:sctp-proto", "sctp-proto/sim"]
+
 [dependencies]
 strims-base.workspace = true
 strims-vnic.workspace = true
@@ -29,6 +35,9 @@ aes-gcm.workspace = true
 ctr = "0.10"
 # The thread-local generator str0m draws from (see `seed_str0m_thread_rng`).
 fastrand = "2"
+# str0m's data channels (vendored, third_party/README.md), named only for
+# `sim`.
+sctp-proto = { version = "0.10.8", optional = true }
 
 [dev-dependencies]
 hex.workspace = true

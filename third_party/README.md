@@ -82,4 +82,21 @@ negotiation's time first (`sync_rtc` in
 answer however long the offer waited. `Association::new` takes the time
 as an `Option`, and the tests' calls give it one.
 
-Its tests (`cargo test` in a copy outside this workspace) pass.
+sctp-proto drew its initial TSNs, association ids (and with them the
+verification tags) and state cookies from rand's thread rng, and kept a
+payload queue's chunks (those in flight, and those received out of order)
+in a std `HashMap` keyed by TSN, hashed with `RandomState`. A map's hashes
+decide which of its removals leave a tombstone, and so at which insert its
+table grows, so a strims-sim run over WebRTC read a different heap from one
+thread or process to the next, by a queue's table. The `sim` feature,
+which only a simulation's build enables (strims-webrtc's `sim`, which
+strims-node's `turmoil` enables), draws those values from a thread-local
+generator once `seed_thread_rng` seeds it (`src/util.rs`, which
+strims-webrtc's `seed_str0m_thread_rng` calls) and hashes the chunk map
+with std's `DefaultHasher` at fixed keys (`src/queue/payload_queue.rs`).
+Without the feature the crate draws and hashes as upstream does. Cargo
+unifies features across the packages of one build, so a deployed binary is
+built on its own (`crates/strims-base/src/hash.rs`).
+
+Its tests (`cargo test` in a copy outside this workspace) pass, with the
+`sim` feature and without it.

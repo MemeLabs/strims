@@ -429,8 +429,8 @@ impl ClientConfig {
 /// the remote peer's token.
 pub fn generate_snap_token(config: &TransportConfig) -> Result<Bytes, crate::error::Error> {
     use crate::chunk::{Chunk, chunk_init::ChunkInit};
+    use crate::util::random;
     use core::num::NonZeroU32;
-    use rand::random;
 
     let mut init = ChunkInit {
         initiate_tag: random::<NonZeroU32>().get(),

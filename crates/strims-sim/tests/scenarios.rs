@@ -1568,6 +1568,47 @@ fn restarting_star() -> Scenario {
     s
 }
 
+/// A WAN star over str0m and UDP: sctp-proto keeps an association's chunks
+/// in flight in a map keyed by TSN, whose table grows at an insert its
+/// hashes decide, and an association draws its first TSN at random. A
+/// simulation's build hashes the map with fixed keys and seeds the draws
+/// (sctp-proto's `sim` feature, `third_party/README.md`), so three runs,
+/// each on a thread of its own (whose `RandomState` keys are its own), read
+/// the same heap at every sample.
+#[test]
+fn a_star_over_webrtc_holds_the_same_heap() {
+    let heap = || {
+        let r = std::thread::scope(|s| {
+            s.spawn(|| strims_sim::run(webrtc_star(), 1))
+                .join()
+                .unwrap()
+        });
+        r.unwrap().memory.expect("no allocation counted").samples
+    };
+    let a = heap();
+    for _ in 0..2 {
+        let b = heap();
+        assert_eq!(a.len(), b.len());
+        if let Some(i) = a.iter().zip(&b).position(|(x, y)| x != y) {
+            panic!("at {} ms: {} bytes against {}", a[i].0, a[i].1, b[i].1);
+        }
+    }
+}
+
+/// [`a_star_over_webrtc_holds_the_same_heap`]'s star: a calibration star
+/// of three viewers for 15 s over str0m and UDP, sampled every second.
+fn webrtc_star() -> Scenario {
+    let c = Calibration::from_knobs(|k| match k {
+        "STRIMS_SIM_CAL_VIEWERS" => Some("3".to_owned()),
+        "STRIMS_SIM_CAL_SECS" => Some("15".to_owned()),
+        _ => None,
+    });
+    let mut s = calibration::calibration_star(&c);
+    s.over_webrtc(&[None]);
+    s.sample_every = secs(1);
+    s
+}
+
 /// The live heap of a turmoil simulation after each of its steps, counted
 /// in an allocation group of its own: a client writes 20,000 segments of
 /// 64 bytes to a server over a link of 1 to 50 ms a message, so they

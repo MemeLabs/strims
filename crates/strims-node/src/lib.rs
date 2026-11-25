@@ -64,14 +64,15 @@
 //!   `rand::thread_rng`. That changes wire bytes but not their lengths, so
 //!   a test that hashes raw wire bytes must use TCP.
 //! - str0m's thread-local `fastrand` (SDP session ids, ICE tie-breakers,
-//!   transaction ids) is seeded by [`seed_str0m_thread_rng`], once per
-//!   simulation before it runs; every turmoil host runs on that thread.
-//! - dimpl's ECDHE keys, sctp-proto's tags and TSNs, and the time field of
-//!   DTLS randoms are unseeded. They change datagram contents, and the
-//!   ECDSA signature's DER length changes a few DTLS handshake records by
-//!   up to 2 bytes. A trace with WebRTC must leave out datagram contents
-//!   and sizes, and with them `DriverMetrics::udp_bytes_read` and
-//!   `udp_bytes_written`.
+//!   transaction ids) and, with the `turmoil` feature, sctp-proto's
+//!   generator (tags, TSNs, state cookies) are seeded by
+//!   [`seed_str0m_thread_rng`], once per simulation before it runs; every
+//!   turmoil host runs on that thread.
+//! - dimpl's ECDHE keys and the time field of DTLS randoms are unseeded.
+//!   They change datagram contents, and the ECDSA signatures' DER lengths
+//!   change a few DTLS handshake records by a byte or three. A trace with
+//!   WebRTC must leave out datagram contents and sizes, and with them
+//!   `DriverMetrics::udp_bytes_read` and `udp_bytes_written`.
 //! - rustls draws its keys and randoms from the OS, so `wss://` links'
 //!   bytes differ between runs; [`Node::spawn`]'s listeners take `ws://`.
 //!

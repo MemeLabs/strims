@@ -28,6 +28,55 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && constant_time_ne(a, b) == 0
 }
 
+// The crate's random draws (initial TSNs, association ids and so
+// verification tags, state cookies) come from rand's thread rng, which the
+// OS seeds. Under the `sim` feature, which only a simulation's build
+// enables, a thread whose generator `seed_thread_rng` seeded draws from it
+// instead: a simulated run's TSNs key its payload queues' chunk maps, whose
+// tables grow at inserts the keys' hashes decide.
+#[cfg(feature = "sim")]
+std::thread_local! {
+    static SEEDED: core::cell::RefCell<Option<rand::rngs::StdRng>> =
+        const { core::cell::RefCell::new(None) };
+}
+
+/// Seeds the generator the calling thread's random draws come from: the
+/// initial TSNs, association ids, verification tags and state cookies of
+/// associations made on it afterwards. Only simulations call it, once per
+/// simulated thread.
+#[cfg(feature = "sim")]
+pub fn seed_thread_rng(seed: u64) {
+    use rand::SeedableRng;
+    SEEDED.with(|g| *g.borrow_mut() = Some(rand::rngs::StdRng::seed_from_u64(seed)));
+}
+
+/// A random value, from the thread's seeded generator if it has one.
+pub(crate) fn random<T>() -> T
+where
+    rand::distr::StandardUniform: rand::distr::Distribution<T>,
+{
+    #[cfg(feature = "sim")]
+    if let Some(v) = SEEDED.with(|g| g.borrow_mut().as_mut().map(rand::Rng::random)) {
+        return v;
+    }
+    rand::random()
+}
+
+/// Fills `dest` with random bytes, from the thread's seeded generator if it
+/// has one.
+pub(crate) fn fill_random(dest: &mut [u8]) {
+    #[cfg(feature = "sim")]
+    if SEEDED.with(|g| {
+        g.borrow_mut()
+            .as_mut()
+            .map(|r| rand::Rng::fill(r, &mut *dest))
+            .is_some()
+    }) {
+        return;
+    }
+    rand::Rng::fill(&mut rand::rng(), dest);
+}
+
 /// Generates association id for incoming associations
 pub trait AssociationIdGenerator: Send + Sync {
     /// Generates a new AID
@@ -65,7 +114,7 @@ impl RandomAssociationIdGenerator {
 
 impl AssociationIdGenerator for RandomAssociationIdGenerator {
     fn generate_aid(&mut self) -> AssociationId {
-        rand::random::<u32>()
+        random::<u32>()
     }
 
     fn aid_lifetime(&self) -> Option<Duration> {

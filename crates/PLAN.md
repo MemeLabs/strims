@@ -759,9 +759,11 @@ and dropped are in `TRIED.md`.
 - **Store upgrades.** A node opens only a store at its `STORE_VERSION`,
   and nothing migrates one. Before a first release, decide between
   migrations and export and import.
-- **WebRTC determinism.** DTLS bytes vary between same-seed runs, because
-  dimpl's ECDHE and sctp-proto use OS randomness. Byte-level reproducibility
-  needs seedable rngs upstream.
+- **WebRTC determinism.** DTLS bytes vary between same-seed runs, and with
+  them a heap reading taken during a handshake, because dimpl draws its
+  ECDHE keys from `OsRng` and its DTLS 1.2 randoms carry the wall time.
+  Byte-level reproducibility needs dimpl to take a seedable rng and a
+  settable random time upstream.
 
 ## Wire changes
 

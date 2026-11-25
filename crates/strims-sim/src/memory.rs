@@ -20,15 +20,23 @@
 //! Without the allocator the counters stay at zero and reports carry no
 //! memory section.
 //!
-//! A run's allocations follow its seed (the vendored turmoil's maps,
-//! `third_party/README.md`, and the nodes' maps keyed by peer,
-//! `strims_base::hash`, hash with fixed keys), so a run in a process of its
-//! own repeats its memory numbers, and a violated heap bound
-//! ([`crate::Invariants::max_heap`]) logs its reading in the trace. A
-//! global initialised lazily would count in the group of the run that
-//! first touches it, so before the first group registers, a short
+//! A run's allocations follow its seed: the vendored turmoil's maps and
+//! sctp-proto's payload queues (`third_party/README.md`) and the nodes'
+//! maps keyed by peer (`strims_base::hash`) hash with fixed keys, and
+//! sctp-proto draws the TSNs its queues are keyed by from a seeded
+//! generator. So a run in a process of its own repeats its memory numbers,
+//! and a violated heap bound ([`crate::Invariants::max_heap`]) logs its
+//! reading in the trace. One thing the seed doesn't reach: dimpl's DTLS
+//! handshake records vary by a byte or three from run to run
+//! (`strims_webrtc`'s Determinism), and so do the buffers that hold them,
+//! by up to a word each once the allocator rounds them, so over WebRTC a
+//! reading taken while a handshake is under way can differ by a few bytes.
+//!
+//! A global initialised lazily would count in the group of the run that
+//! first touches it, so before the first group registers, a short TCP
 //! simulation outside any group initialises the run machinery's
-//! (`run::warm`), and a process's first run counts none of them.
+//! (`run::warm`), and a process's first run counts none of the globals a
+//! TCP run initialises.
 
 use std::sync::Once;
 use std::sync::atomic::{AtomicI64, Ordering};

@@ -98,6 +98,8 @@ pub(crate) mod queue;
 pub use crate::queue::reassembly_queue::{Chunk, Chunks};
 
 pub(crate) mod util;
+#[cfg(feature = "sim")]
+pub use crate::util::seed_thread_rng;
 
 /// Fuzz helpers. Not part of the public API.
 #[cfg(feature = "_fuzz")]

@@ -7,10 +7,23 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use std::collections::HashMap;
 
+/// The hasher of a queue's chunk map. A map's hashes decide which of its
+/// removals leave a tombstone, which its table counts as taken until it
+/// next grows or rehashes, and so at which insert the table grows. The
+/// TSNs come off the wire, so a deployed build hashes with `RandomState`,
+/// whose keys std draws for each thread. The `sim` feature, which only a
+/// simulation's build enables, hashes with std's `DefaultHasher` at fixed
+/// keys, and draws the initial TSN from a seeded generator
+/// (`seed_thread_rng`), so a simulated run's heap follows its seed.
+#[cfg(not(feature = "sim"))]
+type ChunkHasher = std::hash::RandomState;
+#[cfg(feature = "sim")]
+type ChunkHasher = std::hash::BuildHasherDefault<std::hash::DefaultHasher>;
+
 #[derive(Default, Debug)]
 pub(crate) struct PayloadQueue {
     // length: usize,
-    chunk_map: HashMap<u32, ChunkPayloadData>,
+    chunk_map: HashMap<u32, ChunkPayloadData, ChunkHasher>,
     pub(crate) sorted: VecDeque<u32>,
     dup_tsn: Vec<u32>,
     n_bytes: usize,
