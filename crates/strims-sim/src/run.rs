@@ -12,7 +12,7 @@ use turmoil::Sim;
 
 use crate::memory::MemoryGroup;
 use crate::report::{HostReport, MemoryReport, Report, ViewerReport, WanReport};
-use crate::spec::{Departure, Fault, HostIx, Scenario};
+use crate::spec::{Departure, Fault, HostIx, Scenario, SwarmSpec, Transport};
 use crate::wan::{Scheduler, sim_time};
 use crate::world::World;
 use crate::{EPOCH_MS, control, host};
@@ -48,6 +48,38 @@ pub fn run(spec: Scenario, seed: u64) -> Result<Report, String> {
         samples: w.st.borrow().memory_samples.clone(),
     });
     Ok(report(&w, sim_secs, wall_secs, memory, wan))
+}
+
+/// Simulates a seed streaming to a viewer over TCP for a few seconds, on a
+/// thread of its own outside any allocation group. The globals the run
+/// machinery initialises lazily, and never frees, are then initialised
+/// before any run counts its heap ([`crate::memory`]): otherwise the
+/// process's first run counts them, and reads higher at every sample than
+/// later runs do. A thread's own lazily initialised state counts in every
+/// run on a fresh thread alike, as each of a sweep's runs is.
+pub(crate) fn warm() {
+    let warm = std::thread::Builder::new().name("warm".into()).spawn(|| {
+        let mut s = Scenario::new("warm");
+        let seed = s.host("seed", None);
+        let viewer = s.host("viewer", None);
+        s.link(viewer, seed, Transport::Tcp);
+        s.swarm(SwarmSpec::live(
+            seed,
+            vec![viewer],
+            32 * 1024,
+            Duration::from_secs(1),
+            Duration::from_secs(3),
+        ));
+        s.duration = Duration::from_secs(4);
+        let w = Rc::new(World::new(s, 1, None, None));
+        // Whatever the warm-up ends in, its globals are initialised.
+        let _ = simulate(&w);
+    });
+    // A warm-up that fails to start or panics only leaves the first run to
+    // count them.
+    if let Ok(warm) = warm {
+        let _ = warm.join();
+    }
 }
 
 fn simulate(w: &Rc<World>) -> Result<(f64, Option<WanReport>), String> {

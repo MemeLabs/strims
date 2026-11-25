@@ -1505,12 +1505,13 @@ fn frame_codec_changes_no_trace() {
 /// which counts as taken until the table next grows or rehashes. Two
 /// simulations of a stream whose segments overtake each other, each on a
 /// thread of its own (whose `RandomState` keys are its own), hold the same
-/// heap at every step. A process's first simulation also initialises its
-/// globals, so the two follow one.
+/// heap at every step. nextest runs each test in a process of its own, so
+/// the first is its process's first simulation, whose globals the
+/// registration of its group has already initialised
+/// (`strims_sim::memory`).
 #[test]
 fn a_stream_whose_segments_overtake_holds_the_same_heap() {
     let heap = || std::thread::scope(|s| s.spawn(reordered_stream_heap).join().unwrap());
-    heap();
     let (a, b) = (heap(), heap());
     assert!(a.iter().any(|&x| x != 0), "no allocation counted");
     assert_eq!(a.len(), b.len());
@@ -1523,9 +1524,11 @@ fn a_stream_whose_segments_overtake_holds_the_same_heap() {
 /// from 6 s to 8 s: the seed's runner drops a crashed viewer's channels
 /// and takes the restarted one's, in maps keyed by peer, whose tables grow
 /// at an insert their hashes decide (`strims_base::hash`). Four runs, each
-/// on a thread of its own (whose `RandomState` keys are its own) after one
-/// that initialises the process's globals, read the same heap at every
-/// sample.
+/// on a thread of its own (whose `RandomState` keys are its own), read the
+/// same heap at every sample. nextest runs each test in a process of its
+/// own, so the first is its process's first run, whose globals the
+/// registration of its group has already initialised
+/// (`strims_sim::memory`).
 #[test]
 fn a_star_whose_viewers_restart_holds_the_same_heap() {
     let heap = || {
@@ -1536,7 +1539,6 @@ fn a_star_whose_viewers_restart_holds_the_same_heap() {
         });
         r.unwrap().memory.expect("no allocation counted").samples
     };
-    heap();
     let a = heap();
     for _ in 0..3 {
         let b = heap();

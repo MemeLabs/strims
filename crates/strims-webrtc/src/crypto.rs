@@ -118,7 +118,8 @@ impl DtlsProvider for Dtls {
         let mut builder = dimpl::Config::builder()
             .use_server_cookie(false)
             .with_crypto_provider(dimpl::crypto::rust_crypto::default_provider())
-            // TODO: seed the ECDHE keys too, once dimpl takes an rng.
+            // TODO: seed the ECDHE keys too, once dimpl takes an rng, and
+            // fix its DTLS 1.2 randoms' time, which the handshake signs.
             .dangerously_set_rng_seed(crate::cert::dtls_rng_seed(&cert.private_key));
         if let Some(mtu) = mtu {
             builder = builder.mtu(mtu);

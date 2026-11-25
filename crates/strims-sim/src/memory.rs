@@ -24,11 +24,11 @@
 //! `third_party/README.md`, and the nodes' maps keyed by peer,
 //! `strims_base::hash`, hash with fixed keys), so a run in a process of its
 //! own repeats its memory numbers, and a violated heap bound
-//! ([`crate::Invariants::max_heap`]) logs its reading in the trace. Runs
-//! that share a process needn't repeat theirs: a global initialised lazily
-//! counts in the group of the run that first touches it: a process's first
-//! run counts the globals it initialises, and of a parallel sweep's runs,
-//! whichever reaches one first as their threads happen to be timed.
+//! ([`crate::Invariants::max_heap`]) logs its reading in the trace. A
+//! global initialised lazily would count in the group of the run that
+//! first touches it, so before the first group registers, a short
+//! simulation outside any group initialises the run machinery's
+//! (`run::warm`), and a process's first run counts none of them.
 
 use std::sync::Once;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -88,8 +88,27 @@ fn install() {
         // at zero (no memory report).
         if AllocationRegistry::set_global_tracker(Tracker).is_ok() {
             AllocationRegistry::enable_tracking();
+            if counts() {
+                crate::run::warm();
+            }
         }
     });
+}
+
+/// Whether the process's allocator reports to the tracker: only
+/// [`Allocator`] does, and without it no group counts anything.
+fn counts() -> bool {
+    let Some(mut token) = register() else {
+        return false;
+    };
+    let counters = GroupCounters {
+        slot: slot(&token.id()),
+    };
+    let _in = token.enter();
+    let probe = std::hint::black_box(Box::new([0u8; 64]));
+    let counted = counters.live() > 0;
+    drop(probe);
+    counted
 }
 
 /// Registers an allocation group, one registration at a time.

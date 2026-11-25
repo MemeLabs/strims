@@ -111,12 +111,13 @@
 //!
 //! Not seedable:
 //!
-//! - dimpl's ECDHE keys come from `OsRng`, so DTLS key material and every
-//!   ciphertext differ per run. The ECDSA signatures over the ephemeral keys
-//!   vary in DER length, so a few handshake datagrams vary by a byte or two.
+//! - dimpl's ECDHE keys come from `OsRng`, and its DTLS 1.2 randoms embed
+//!   the system time, so DTLS key material and every ciphertext differ per
+//!   run. The ECDSA signatures over the ephemeral keys and the randoms vary
+//!   in DER length, so a few handshake datagrams vary by a byte or three;
+//!   seeded keys alone would leave the randoms' time to vary them.
 //! - sctp-proto's initiate tag, initial TSN and state cookie come from the
-//!   OS rng, and dimpl's DTLS 1.2 randoms embed the system time. Only
-//!   encrypted contents change.
+//!   OS rng. Only encrypted contents change.
 //! - Each endpoint reads `Instant::now()` once, as an anchor; only
 //!   differences from it reach str0m. The stack reads no clock of its own
 //!   that its timers follow (`src/clock.rs`), so wall time passing moves
