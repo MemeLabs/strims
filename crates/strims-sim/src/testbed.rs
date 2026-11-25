@@ -790,6 +790,9 @@ pub fn knobs_of(
 
 impl Run {
     /// Reads the out dir `dir`, its knobs [`knobs_of`] and `extra`'s.
+    /// Its logs' hosts are checked against the scenario it builds
+    /// (`Run::scenario`), not a sweep's final one: a host a later knob
+    /// adds, a relay say, isn't covered.
     pub fn read(dir: &Path, extra: &BTreeMap<String, String>) -> Result<Run, String> {
         let read = |name: &str| {
             std::fs::read_to_string(dir.join(name)).map_err(|e| format!("{name}: {e}"))
@@ -6498,7 +6501,7 @@ mod tests {
             let extra = |v: &str| BTreeMap::from([(knob.to_owned(), v.to_owned())]);
             let run = read(&extra("hosts:1")).unwrap();
             assert_eq!(fields(&run)[i], only(&[1]), "{knob}");
-            for v in ["hosts:0,x", "0,1", "2"] {
+            for v in ["hosts:0,x", "0,1", "2", "0"] {
                 let e = read(&extra(v)).err().unwrap();
                 assert!(e.starts_with(&format!("{knob}={v}: ")), "{e}");
             }

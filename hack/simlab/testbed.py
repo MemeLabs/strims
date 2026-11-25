@@ -611,7 +611,7 @@ def logged_hosts(held, want="seed"):
 def packet_log(hosts):
     """PACKET_LOG's value naming `hosts`: `hosts:` and their numbers joined
     by commas, as strims-sim's HostSet::parse reads every log's hosts (a
-    bare number being the knob's on or off, never a host)."""
+    bare number never naming a host)."""
     return "hosts:" + ",".join(str(h) for h in sorted(set(hosts)))
 
 

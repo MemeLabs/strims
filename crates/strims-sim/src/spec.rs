@@ -529,26 +529,38 @@ impl HostSet {
         }
     }
 
-    /// A knob's set: `all` or `1`, `seed`, `viewers`, or `hosts:` and
-    /// host indices split by commas (`hosts:0`, `hosts:0,3`), each written
-    /// as a number is (`7`, never `07`); `None` for `off`, `0` or nothing.
-    /// A bare number is the knob's on and off, never a host's.
+    /// A knob's set: `all`, `seed`, `viewers`, or `hosts:` and host
+    /// indices split by commas (`hosts:0`, `hosts:0,3`), each written as a
+    /// number is (`7`, never `07`); `None` for `off` or nothing. A bare
+    /// `1` reads as `all`. Any other bare number is refused, `0` too, as
+    /// it could mean off or host 0. A refusal leaves the value to its
+    /// caller to name ([`crate::sweep`]'s `log_of`).
     pub fn parse(v: &str) -> Result<Option<HostSet>, String> {
         let list = match v.trim() {
-            "" | "off" | "0" => return Ok(None),
+            "" | "off" => return Ok(None),
             "all" | "1" => return Ok(Some(HostSet::All)),
             "seed" => return Ok(Some(HostSet::Seeds)),
             "viewers" => return Ok(Some(HostSet::Viewers)),
-            x => x.strip_prefix("hosts:").ok_or_else(|| {
-                format!("{x}: all or 1, seed, viewers, off or 0, or hosts: and host indices")
-            })?,
+            "0" => return Err("off, or hosts:0 for host 0".to_owned()),
+            x => match x.strip_prefix("hosts:") {
+                Some(list) => list,
+                None if x
+                    .split(',')
+                    .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) =>
+                {
+                    return Err(format!("write hosts:{x}"));
+                }
+                None => {
+                    return Err("all, seed, viewers, off, or hosts: and host indices".to_owned());
+                }
+            },
         };
         list.split(',')
             .map(|x| {
                 x.parse::<HostIx>()
                     .ok()
                     .filter(|h| h.to_string() == x)
-                    .ok_or_else(|| format!("hosts:{list}: {x} is no host index"))
+                    .ok_or_else(|| format!("{x:?} is no host index"))
             })
             .collect::<Result<BTreeSet<_>, _>>()
             .map(|hs| Some(HostSet::Only(hs)))
@@ -1592,13 +1604,13 @@ mod tests {
     }
 
     /// A host set's knob: its words, `hosts:` and indices as numbers are
-    /// written, and never a bare number for a host.
+    /// written, and never a bare number for a host: `1` is `all`, and `0`
+    /// is refused, neither off nor host 0.
     #[test]
     fn a_host_sets_knob_names_its_hosts_unambiguously() {
         let only = |hs: &[HostIx]| Some(HostSet::Only(hs.iter().copied().collect()));
         assert_eq!(HostSet::parse("1"), Ok(Some(HostSet::All)));
         assert_eq!(HostSet::parse("all"), Ok(Some(HostSet::All)));
-        assert_eq!(HostSet::parse("0"), Ok(None));
         assert_eq!(HostSet::parse(" off "), Ok(None));
         assert_eq!(HostSet::parse(""), Ok(None));
         assert_eq!(HostSet::parse("seed"), Ok(Some(HostSet::Seeds)));
@@ -1606,9 +1618,17 @@ mod tests {
         assert_eq!(HostSet::parse("hosts:0"), Ok(only(&[0])));
         assert_eq!(HostSet::parse("hosts:1"), Ok(only(&[1])));
         assert_eq!(HostSet::parse("hosts:3,0"), Ok(only(&[0, 3])));
+        assert_eq!(
+            HostSet::parse("0"),
+            Err("off, or hosts:0 for host 0".to_owned())
+        );
+        assert_eq!(HostSet::parse("0,3"), Err("write hosts:0,3".to_owned()));
+        assert_eq!(HostSet::parse("2"), Err("write hosts:2".to_owned()));
         for bad in [
+            "0",
             "2",
             "0,2",
+            "0 3",
             "hosts:",
             "hosts:07",
             "hosts:1,",

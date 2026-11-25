@@ -215,8 +215,8 @@
 //!   `STRIMS_SIM_TRACE_SCTP=<hosts>` each packet and timer of those hosts'
 //!   data channels' associations (`sctp_events`: [`Scenario::sctp_log`]).
 //!   Each log takes its hosts as [`HostSet::parse`] reads them (`all` or
-//!   `1`, `seed`, `viewers`, or `hosts:` and host indices, `hosts:0,3`;
-//!   a bare number is the knob's on or off, never a host), and its run
+//!   `1`, `seed`, `viewers`, `off`, or `hosts:` and host indices,
+//!   `hosts:0,3`; any other bare number, `0` too, is refused), and its run
 //!   refuses one naming a host the run lacks ([`Scenario::check_logs`]).
 //!   The logs change no trace. The probe
 //!   runs a task of its own on each host; with lateness off it changes no
@@ -1216,30 +1216,31 @@ mod tests {
 
     use super::*;
 
-    /// Every log's knob reads its hosts alike, the packet log's as the
-    /// others': a bare number is the knob's on or off, a host is named
-    /// after `hosts:`.
+    /// A log knob's value reads as [`HostSet::parse`] reads it, and a
+    /// refusal names the knob and its value once.
     #[test]
-    fn every_logs_knob_takes_its_hosts_alike() {
+    fn a_log_knob_reads_a_host_set_and_names_itself_refusing() {
+        let k = "STRIMS_SIM_PACKET_LOG";
         let only = |hs: &[HostIx]| Ok(Some(HostSet::Only(hs.iter().copied().collect())));
-        for k in [
-            "STRIMS_SIM_PACKET_LOG",
-            "STRIMS_SIM_TIMER_LOG",
-            "STRIMS_SIM_LINK_LOG",
-            "STRIMS_SIM_TRACE_SCTP",
+        assert_eq!(log_of(k, "all"), Ok(Some(HostSet::All)));
+        assert_eq!(log_of(k, "1"), Ok(Some(HostSet::All)));
+        assert_eq!(log_of(k, "seed"), Ok(Some(HostSet::Seeds)));
+        assert_eq!(log_of(k, "viewers"), Ok(Some(HostSet::Viewers)));
+        assert_eq!(log_of(k, "hosts:3,0"), only(&[0, 3]));
+        for off in ["off", ""] {
+            assert_eq!(log_of(k, off), Ok(None), "{off:?}");
+        }
+        for (bad, e) in [
+            ("0", "off, or hosts:0 for host 0"),
+            ("0,3", "write hosts:0,3"),
+            ("2", "write hosts:2"),
+            (
+                "seeds",
+                "all, seed, viewers, off, or hosts: and host indices",
+            ),
+            ("hosts:0,x", "\"x\" is no host index"),
         ] {
-            assert_eq!(log_of(k, "all"), Ok(Some(HostSet::All)), "{k}");
-            assert_eq!(log_of(k, "1"), Ok(Some(HostSet::All)), "{k}");
-            assert_eq!(log_of(k, "seed"), Ok(Some(HostSet::Seeds)), "{k}");
-            assert_eq!(log_of(k, "viewers"), Ok(Some(HostSet::Viewers)), "{k}");
-            assert_eq!(log_of(k, "hosts:3,0"), only(&[0, 3]), "{k}");
-            for off in ["0", "off", ""] {
-                assert_eq!(log_of(k, off), Ok(None), "{k}={off}");
-            }
-            for bad in ["0,3", "2", "seeds", "hosts:x"] {
-                let e = log_of(k, bad).unwrap_err();
-                assert!(e.starts_with(&format!("{k}={bad}: ")), "{e}");
-            }
+            assert_eq!(log_of(k, bad), Err(format!("{k}={bad}: {e}")));
         }
     }
 
