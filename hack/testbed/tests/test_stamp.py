@@ -60,6 +60,17 @@ class JoinLinks(unittest.TestCase):
         a, b = self.says("a", "together"), self.says("b", "serial")
         self.assertIsNone(stamp.join_links([a, b]))
 
+    def test_none_from_a_line_not_utf8(self):
+        # A line that isn't UTF-8 names no way; it must not abort run.sh's
+        # stamp. A stderr that isn't is no matter.
+        bad = self.binary("bad", r"printf '\377\n'")
+        noisy = self.binary("noisy", r"printf '\377\n' >&2; echo together")
+        self.assertIsNone(stamp.join_links([bad]))
+        self.assertEqual(stamp.join_links([noisy]), "together")
+        out = subprocess.run([sys.executable, str(TESTBED / "stamp.py"), "join-links", bad],
+                             capture_output=True, text=True, check=True)
+        self.assertEqual(out.stdout, "")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -840,8 +840,8 @@ impl Run {
             if let Some(why) = fatal {
                 return Err(format!("node {i}'s harness failed: {why}"));
             }
-            if let Some(bad) = unreadable_captures(dir, i).first() {
-                return Err(format!("{bad} doesn't decode"));
+            if let Some(fault) = capture_faults(dir, i).into_iter().next() {
+                return Err(fault);
             }
             if lines.is_empty() {
                 let why = err.lines().find(|l| !l.trim().is_empty());
@@ -2075,8 +2075,9 @@ struct Packet {
 /// Out dir `dir`'s capture `name` (`pcap-<i>.pcap`, `pcap-<i>-offered.pcap`):
 /// the libpcap file run.sh's tcpdump wrote, else that file stored
 /// zstd-compressed beside it (`<name>.zst`, as the farm's stored run dirs
-/// keep theirs); `None` for neither, or a `.zst` that doesn't decode,
-/// which [`Run::read`] refuses (`unreadable_captures`).
+/// keep theirs); `None` for neither, or a `.zst` that doesn't decode. A
+/// dir keeping both, or a `.zst` that doesn't decode, [`Run::read`]
+/// refuses (`capture_faults`).
 fn capture(dir: &Path, name: &str) -> Option<Vec<u8>> {
     std::fs::read(dir.join(name)).ok().or_else(|| {
         let z = std::fs::File::open(dir.join(format!("{name}.zst"))).ok()?;
@@ -2084,17 +2085,29 @@ fn capture(dir: &Path, name: &str) -> Option<Vec<u8>> {
     })
 }
 
-/// Node `i`'s captures in out dir `dir` stored compressed that don't
-/// decode: a fold would read them as never taken.
-fn unreadable_captures(dir: &Path, i: usize) -> Vec<String> {
+/// Node `i`'s captures in out dir `dir` that a fold can't read as taken
+/// or not: one stored compressed that doesn't decode, which a fold would
+/// read as never taken, and one kept both raw and compressed, which may
+/// differ (a raw file cut short, a `.zst` of another run). Each decodes
+/// into a sink, its bytes left to the fold's reads.
+fn capture_faults(dir: &Path, i: usize) -> Vec<String> {
+    let decodes = |z: &Path| {
+        std::fs::File::open(z)
+            .and_then(|f| zstd::stream::copy_decode(f, std::io::sink()))
+            .is_ok()
+    };
     [format!("pcap-{i}.pcap"), format!("pcap-{i}-offered.pcap")]
         .into_iter()
-        .filter(|name| {
-            !dir.join(name).exists()
-                && dir.join(format!("{name}.zst")).exists()
-                && capture(dir, name).is_none()
+        .filter_map(|name| {
+            let z = dir.join(format!("{name}.zst"));
+            if !z.exists() {
+                None
+            } else if dir.join(&name).exists() {
+                Some(format!("{name} and {name}.zst are both kept: keep one"))
+            } else {
+                (!decodes(&z)).then(|| format!("{name}.zst doesn't decode"))
+            }
         })
-        .map(|name| format!("{name}.zst"))
         .collect()
 }
 
@@ -5531,6 +5544,17 @@ mod tests {
         std::fs::write(dir.join("pcap-1.pcap.zst"), b"not zstd").unwrap();
         let err = Run::read(&dir, &BTreeMap::new()).map(|_| ()).unwrap_err();
         assert!(err.contains("pcap-1.pcap.zst doesn't decode"), "{err}");
+        // One kept raw beside its `.zst` is refused, as either could be
+        // the capture, whichever decodes.
+        let z = zstd::stream::encode_all(&b"raw"[..], 0).unwrap();
+        std::fs::write(dir.join("pcap-1.pcap.zst"), z).unwrap();
+        std::fs::write(dir.join("pcap-1.pcap"), b"raw").unwrap();
+        let err = Run::read(&dir, &BTreeMap::new()).map(|_| ()).unwrap_err();
+        assert_eq!(
+            err,
+            "pcap-1.pcap and pcap-1.pcap.zst are both kept: keep one"
+        );
+        std::fs::remove_file(dir.join("pcap-1.pcap")).unwrap();
         // Without them the bins differ: the comparison read the captures.
         std::fs::remove_file(dir.join("pcap-0.pcap.zst")).unwrap();
         std::fs::remove_file(dir.join("pcap-1.pcap.zst")).unwrap();

@@ -231,14 +231,15 @@ def join_links(binaries):
     """How every one of `binaries` says its nodes make their links at their
     joins (its `--join-links` line), where they all say one way; else None.
     A binary from before the flag (its nodes made them one at a time)
-    refuses it, and says none."""
+    refuses it, and says none; so does one whose line isn't UTF-8, which
+    names no way (its stderr, never read, may be anything)."""
     said = set()
     for b in binaries:
         try:
-            p = subprocess.run([b, "--join-links"], capture_output=True, text=True, timeout=30)
-        except (OSError, subprocess.TimeoutExpired):
+            p = subprocess.run([b, "--join-links"], capture_output=True, timeout=30)
+            line = p.stdout.decode().strip()
+        except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError):
             return None
-        line = p.stdout.strip()
         if p.returncode or not line or len(line.split()) != 1:
             return None
         said.add(line)

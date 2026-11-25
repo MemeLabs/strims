@@ -28,10 +28,26 @@ delayed ones' waits from the first byte they acknowledge (ms). A bench run
 (bench.sh) needs PCAP=1.
 """
 import collections, json, os, struct, sys
+from compression import zstd
+
+
+def capture(path):
+    """Capture `path` open for reading: the libpcap file run.sh's tcpdump
+    wrote, else that file stored zstd-compressed beside it (`<path>.zst`,
+    as the farm's stored run dirs keep theirs), decompressed as it's read,
+    as strims-sim's testbed fold reads them. One kept both ways is refused,
+    as either could be the capture."""
+    z = path + ".zst"
+    if not os.path.exists(z):
+        return open(path, "rb")
+    if os.path.exists(path):
+        sys.exit(f"{path} and {z} are both kept: keep one")
+    return zstd.ZstdFile(z)
+
 
 def packets(path):
     """(t seconds, src, sport, dst, dport, proto, length, dtls key or None)."""
-    with open(path, "rb") as f:
+    with capture(path) as f:
         hdr = f.read(24)
         magic = struct.unpack("<I", hdr[:4])[0]
         nano = magic == 0xa1b23c4d
@@ -57,7 +73,7 @@ def packets(path):
 def segments(path):
     """TCP packets: (t seconds, src, sport, dst, dport, seq, ack, flags,
     payload bytes, TCP header bytes)."""
-    with open(path, "rb") as f:
+    with capture(path) as f:
         hdr = f.read(24)
         nano = struct.unpack("<I", hdr[:4])[0] == 0xa1b23c4d
         while True:

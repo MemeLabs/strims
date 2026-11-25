@@ -896,6 +896,29 @@ impl Default for Flow {
 }
 
 impl Flow {
+    /// Of the `took` packets the uplink carried of a send of segment
+    /// `seq`, those that resend packets it carried before from a path loss
+    /// on ([`Flow::path_lost`]), taken off the segment's count.
+    fn resent_carried(&mut self, seq: u64, took: u32) -> u32 {
+        let Some(left) = self.path_lost.get_mut(&seq) else {
+            return 0;
+        };
+        let again = took.min(*left);
+        *left -= again;
+        if *left == 0 {
+            self.path_lost.remove(&seq);
+        }
+        again
+    }
+
+    /// A send of segment `seq` that the path lost `packets` of the uplink's
+    /// packets of, from the loss on: added to those the segment's earlier
+    /// sends left to resend, as a resend the queue admitted in part and
+    /// the path lost again still leaves the rest of the earlier loss.
+    fn lost_carried(&mut self, seq: u64, packets: u32) {
+        *self.path_lost.entry(seq).or_default() += packets;
+    }
+
     /// The retransmission timeout, as Linux sets it: the smoothed round
     /// trip and four times its variation, that at least [`RTO_MIN`].
     fn rto(&self) -> Duration {
@@ -4252,17 +4275,10 @@ impl Scheduler {
         let t = self
             .net
             .send(at, from, to, head_wire, took, Carrier::Lossless);
-        let again = self.flows.get_mut(&conn).map_or(0, |f| {
-            let Some(left) = f.path_lost.get_mut(&seq) else {
-                return 0;
-            };
-            let again = took.min(*left);
-            *left -= again;
-            if *left == 0 {
-                f.path_lost.remove(&seq);
-            }
-            again
-        });
+        let again = self
+            .flows
+            .get_mut(&conn)
+            .map_or(0, |f| f.resent_carried(seq, took));
         if again > 0 {
             self.retransmitted(from, at, t.depart, u64::from(again));
         }
@@ -4278,7 +4294,7 @@ impl Scheduler {
         if let Some(k) = lost
             && let Some(f) = self.flows.get_mut(&conn)
         {
-            f.path_lost.insert(seq, took - k);
+            f.lost_carried(seq, took - k);
         }
         offer.transit = Some((t.depart, t.arrival));
         offer.path_lost = lost;
@@ -8016,6 +8032,23 @@ mod tests {
         assert!(lost > 0, "no loss in the burst");
         let rtx = wan.up_counters(0, Time::MAX)[up_ix("retransmits")];
         assert_eq!(rtx, 2 * lost);
+    }
+
+    #[test]
+    fn a_resend_admitted_in_part_and_lost_again_keeps_the_earlier_loss() {
+        // A segment's 10 packets, the path losing its 4th: 7 carried from
+        // the loss on go again. Their resend's queue admits 2 and the path
+        // loses the 2nd of those: 2 resend carried packets, and 6 are left
+        // to go again, the 5 the queue dropped and the one lost again.
+        let mut f = Flow::default();
+        assert_eq!(f.resent_carried(7, 10), 0);
+        f.lost_carried(7, 10 - 3);
+        assert_eq!(f.resent_carried(7, 2), 2);
+        f.lost_carried(7, 2 - 1);
+        assert_eq!(f.path_lost.get(&7), Some(&6));
+        assert_eq!(f.resent_carried(7, 6), 6);
+        assert_eq!(f.path_lost.get(&7), None);
+        assert_eq!(f.resent_carried(7, 6), 0);
     }
 
     /// Bytes `a`'s competing uploads had sent `s` seconds in.
