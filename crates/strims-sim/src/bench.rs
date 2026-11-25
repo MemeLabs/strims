@@ -2208,7 +2208,8 @@ mod tests {
     /// flight and a packet (`tcp_enter_loss`), never a packet alone while
     /// segments are out, which held their resends behind them: with the
     /// timeout armed from the oldest segment's send, a link losing a tenth
-    /// of its packets times out with segments in flight.
+    /// of its packets times out with segments in flight. A timeout that
+    /// finds nothing lost, its trace of no bytes, leaves the window.
     #[test]
     fn a_retransmission_timeout_keeps_the_flight_in_its_window() {
         let mut bench = Bench::testbed(
@@ -2220,7 +2221,7 @@ mod tests {
         .unwrap();
         let rtos: Vec<(i64, i64)> = tcp_events(&mut bench)
             .iter()
-            .filter(|e| e["k"] == "rto")
+            .filter(|e| e["k"] == "rto" && e["len"] != 0)
             .filter_map(|e| Some((e["cwnd"].as_i64()?, e["flight"].as_i64()?)))
             .collect();
         assert!(

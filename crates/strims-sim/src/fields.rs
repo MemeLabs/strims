@@ -3403,52 +3403,55 @@ pub(crate) mod cols {
         /// closing the subscription (`shed`) and subscribers closed for a
         /// saturated uplink (`sheds_sent`), outbound message bytes by kind,
         /// payloads and those of HAVEs alone (from the node's
-        /// `NODE_BIN_COUNTERS`), then the packets that resent stream data the
-        /// path lost, each in the bin it left the uplink in (with the window
-        /// model, those of a segment's resends that resend the packets its
-        /// uplink carried from the path's first loss of it on; without the
-        /// window model, a message's lost packet, its retransmission delay
+        /// `NODE_BIN_COUNTERS`), then the packets that resent stream data their
+        /// uplink had carried, each in the bin it left the uplink in (with the
+        /// window model, those of a segment's resends that resend the packets
+        /// its uplink carried from the path's first loss of it on, and a
+        /// timeout's or a tail-loss probe's duplicate of a packet that had
+        /// arrived (`Scheduler::rto_resend`, `Scheduler::tail_probe`); without
+        /// the window model, a message's lost packet, its retransmission delay
         /// after it left), and packets lost (the network's `UP_COUNTERS`). A
         /// testbed run's retransmits are each of a native node's TCP packets to
         /// a swarm node that its capture (`PCAP=1`) saw resend bytes its link
         /// had carried before, at its capture time less the node's egress
         /// delay: a segment lost past its queue, as the window model's are its
         /// path's losses, a resend of what its own queue dropped counting in
-        /// drops alone, and a spurious resend (a tail-loss probe's or an early
-        /// timeout's of a segment that had arrived) counting here and not in
-        /// the sim; a browser's, its data channels' resends inside DTLS, are
-        /// empty, as are a native node's with a data channel to a browser
-        /// (WebRTC). A testbed run's drops are its own queue's, each in the bin
-        /// its packet was offered in, as the sim counts its as they come to its
-        /// queue, which comes before its path's delay and takes each at its
-        /// offer (the testbed's tbf, behind the node's egress delay, takes it
-        /// that delay later): with its captures (`PCAP=1`), each of its packets
-        /// its queue had no room for, and past their end, or without them, its
-        /// tc log's count, each sample timed its delay before it, whose samples
-        /// fall at their sampler's own phase, up to an interval before an edge;
-        /// and those of its packets a receiver's downlink queue dropped
-        /// (SLOW_DOWN_KBIT's viewer 1, its ifb's tbf), each its resend of
-        /// carried bytes to that receiver, which isn't a retransmit, as the
-        /// window model counts a full downlink queue's loss as the sender's
-        /// drop (with SEED_LOSS_PCT too, the seed's resends to it are that
-        /// loss's as well: its drops and retransmits are empty; and a data
-        /// channel's to it can't be told: its sender's drops are empty). What a
-        /// bin's waits give: pushes written and answers sent in it, and the p50
-        /// and p99 of their waits, of the node's WaitHistogram, quarter-octave
-        /// buckets read at their lower bound (never above the wait, at most a
-        /// sixth under it below 46 s; empty without any). The window model's
-        /// acknowledgements alone through a host's uplink, as `UP_COUNTERS`
-        /// names them (TCP's pure ACKs and the data channels' SACKs): of each,
-        /// the packets and the bytes their links charge for them (their IP
-        /// bytes, plus their framing at a site that charges it), each in the
-        /// bin its last bit left the uplink's queue in (`Network::up_carried`'s
-        /// count). The row's `packets_ack` and `up_acks` count both kinds, over
-        /// the whole run and every host. A testbed run writes IP bytes there:
-        /// each pure TCP ACK's IP length from its node's capture past the
-        /// queue, at its capture time less the node's egress delay, and no
-        /// SACKs (a data channel's, inside DTLS, count with its data: the
-        /// up_sack columns are empty); the queries add its class's overhead
-        /// (scoring.sql's link_overhead).
+        /// drops alone, and a spurious resend of a packet that had arrived (a
+        /// tail-loss probe's or an early timeout's) counting here, as in the
+        /// sim, whose timeout resends the head alone; a browser's, its data
+        /// channels' resends inside DTLS, are empty, as are a native node's
+        /// with a data channel to a browser (WebRTC). A testbed run's drops are
+        /// its own queue's, each in the bin its packet was offered in, as the
+        /// sim counts its as they come to its queue, which comes before its
+        /// path's delay and takes each at its offer (the testbed's tbf, behind
+        /// the node's egress delay, takes it that delay later): with its
+        /// captures (`PCAP=1`), each of its packets its queue had no room for,
+        /// and past their end, or without them, its tc log's count, each sample
+        /// timed its delay before it, whose samples fall at their sampler's own
+        /// phase, up to an interval before an edge; and those of its packets a
+        /// receiver's downlink queue dropped (SLOW_DOWN_KBIT's viewer 1, its
+        /// ifb's tbf), each its resend of carried bytes to that receiver, which
+        /// isn't a retransmit, as the window model counts a full downlink
+        /// queue's loss as the sender's drop (with SEED_LOSS_PCT too, the
+        /// seed's resends to it are that loss's as well: its drops and
+        /// retransmits are empty; and a data channel's to it can't be told: its
+        /// sender's drops are empty). What a bin's waits give: pushes written
+        /// and answers sent in it, and the p50 and p99 of their waits, of the
+        /// node's WaitHistogram, quarter-octave buckets read at their lower
+        /// bound (never above the wait, at most a sixth under it below 46 s;
+        /// empty without any). The window model's acknowledgements alone
+        /// through a host's uplink, as `UP_COUNTERS` names them (TCP's pure
+        /// ACKs and the data channels' SACKs): of each, the packets and the
+        /// bytes their links charge for them (their IP bytes, plus their
+        /// framing at a site that charges it), each in the bin its last bit
+        /// left the uplink's queue in (`Network::up_carried`'s count). The
+        /// row's `packets_ack` and `up_acks` count both kinds, over the whole
+        /// run and every host. A testbed run writes IP bytes there: each pure
+        /// TCP ACK's IP length from its node's capture past the queue, at its
+        /// capture time less the node's egress delay, and no SACKs (a data
+        /// channel's, inside DTLS, count with its data: the up_sack columns are
+        /// empty); the queries add its class's overhead (scoring.sql's
+        /// link_overhead).
         ///
         /// None is written as -1.
         WhoCounter(u16),
@@ -3479,13 +3482,13 @@ pub(crate) mod cols {
         /// node's TCP counters' TCPTimeouts (run.sh's netstat-\<i\>.log): every
         /// RTO timer that fired and resent, a SYN's too, and a spurious one's
         /// (fired though what it resent had arrived, its acknowledgement late),
-        /// which the window model never fires, over every TCP flow of the
-        /// node's network namespace (in a run with browsers, the twin's links
-        /// being data channels, a native node's TCP links to native nodes have
-        /// none in the twin). Its netstat samples land at their sampler's own
-        /// phase, not on the bins' edges, so a bin holds a count up to one
-        /// interval (100 ms) late. Empty for a browser, and for the seed of a
-        /// run with competing uploads.
+        /// as the window model's, over every TCP flow of the node's network
+        /// namespace (in a run with browsers, the twin's links being data
+        /// channels, a native node's TCP links to native nodes have none in the
+        /// twin). Its netstat samples land at their sampler's own phase, not on
+        /// the bins' edges, so a bin holds a count up to one interval (100 ms)
+        /// late. Empty for a browser, and for the seed of a run with competing
+        /// uploads.
         ///
         /// None is written as -1.
         WhoRtos(u16),
@@ -4221,52 +4224,55 @@ pub(crate) mod cols {
         /// closing the subscription (`shed`) and subscribers closed for a
         /// saturated uplink (`sheds_sent`), outbound message bytes by kind,
         /// payloads and those of HAVEs alone (from the node's
-        /// `NODE_BIN_COUNTERS`), then the packets that resent stream data the
-        /// path lost, each in the bin it left the uplink in (with the window
-        /// model, those of a segment's resends that resend the packets its
-        /// uplink carried from the path's first loss of it on; without the
-        /// window model, a message's lost packet, its retransmission delay
+        /// `NODE_BIN_COUNTERS`), then the packets that resent stream data their
+        /// uplink had carried, each in the bin it left the uplink in (with the
+        /// window model, those of a segment's resends that resend the packets
+        /// its uplink carried from the path's first loss of it on, and a
+        /// timeout's or a tail-loss probe's duplicate of a packet that had
+        /// arrived (`Scheduler::rto_resend`, `Scheduler::tail_probe`); without
+        /// the window model, a message's lost packet, its retransmission delay
         /// after it left), and packets lost (the network's `UP_COUNTERS`). A
         /// testbed run's retransmits are each of a native node's TCP packets to
         /// a swarm node that its capture (`PCAP=1`) saw resend bytes its link
         /// had carried before, at its capture time less the node's egress
         /// delay: a segment lost past its queue, as the window model's are its
         /// path's losses, a resend of what its own queue dropped counting in
-        /// drops alone, and a spurious resend (a tail-loss probe's or an early
-        /// timeout's of a segment that had arrived) counting here and not in
-        /// the sim; a browser's, its data channels' resends inside DTLS, are
-        /// empty, as are a native node's with a data channel to a browser
-        /// (WebRTC). A testbed run's drops are its own queue's, each in the bin
-        /// its packet was offered in, as the sim counts its as they come to its
-        /// queue, which comes before its path's delay and takes each at its
-        /// offer (the testbed's tbf, behind the node's egress delay, takes it
-        /// that delay later): with its captures (`PCAP=1`), each of its packets
-        /// its queue had no room for, and past their end, or without them, its
-        /// tc log's count, each sample timed its delay before it, whose samples
-        /// fall at their sampler's own phase, up to an interval before an edge;
-        /// and those of its packets a receiver's downlink queue dropped
-        /// (SLOW_DOWN_KBIT's viewer 1, its ifb's tbf), each its resend of
-        /// carried bytes to that receiver, which isn't a retransmit, as the
-        /// window model counts a full downlink queue's loss as the sender's
-        /// drop (with SEED_LOSS_PCT too, the seed's resends to it are that
-        /// loss's as well: its drops and retransmits are empty; and a data
-        /// channel's to it can't be told: its sender's drops are empty). What a
-        /// bin's waits give: pushes written and answers sent in it, and the p50
-        /// and p99 of their waits, of the node's WaitHistogram, quarter-octave
-        /// buckets read at their lower bound (never above the wait, at most a
-        /// sixth under it below 46 s; empty without any). The window model's
-        /// acknowledgements alone through a host's uplink, as `UP_COUNTERS`
-        /// names them (TCP's pure ACKs and the data channels' SACKs): of each,
-        /// the packets and the bytes their links charge for them (their IP
-        /// bytes, plus their framing at a site that charges it), each in the
-        /// bin its last bit left the uplink's queue in (`Network::up_carried`'s
-        /// count). The row's `packets_ack` and `up_acks` count both kinds, over
-        /// the whole run and every host. A testbed run writes IP bytes there:
-        /// each pure TCP ACK's IP length from its node's capture past the
-        /// queue, at its capture time less the node's egress delay, and no
-        /// SACKs (a data channel's, inside DTLS, count with its data: the
-        /// up_sack columns are empty); the queries add its class's overhead
-        /// (scoring.sql's link_overhead).
+        /// drops alone, and a spurious resend of a packet that had arrived (a
+        /// tail-loss probe's or an early timeout's) counting here, as in the
+        /// sim, whose timeout resends the head alone; a browser's, its data
+        /// channels' resends inside DTLS, are empty, as are a native node's
+        /// with a data channel to a browser (WebRTC). A testbed run's drops are
+        /// its own queue's, each in the bin its packet was offered in, as the
+        /// sim counts its as they come to its queue, which comes before its
+        /// path's delay and takes each at its offer (the testbed's tbf, behind
+        /// the node's egress delay, takes it that delay later): with its
+        /// captures (`PCAP=1`), each of its packets its queue had no room for,
+        /// and past their end, or without them, its tc log's count, each sample
+        /// timed its delay before it, whose samples fall at their sampler's own
+        /// phase, up to an interval before an edge; and those of its packets a
+        /// receiver's downlink queue dropped (SLOW_DOWN_KBIT's viewer 1, its
+        /// ifb's tbf), each its resend of carried bytes to that receiver, which
+        /// isn't a retransmit, as the window model counts a full downlink
+        /// queue's loss as the sender's drop (with SEED_LOSS_PCT too, the
+        /// seed's resends to it are that loss's as well: its drops and
+        /// retransmits are empty; and a data channel's to it can't be told: its
+        /// sender's drops are empty). What a bin's waits give: pushes written
+        /// and answers sent in it, and the p50 and p99 of their waits, of the
+        /// node's WaitHistogram, quarter-octave buckets read at their lower
+        /// bound (never above the wait, at most a sixth under it below 46 s;
+        /// empty without any). The window model's acknowledgements alone
+        /// through a host's uplink, as `UP_COUNTERS` names them (TCP's pure
+        /// ACKs and the data channels' SACKs): of each, the packets and the
+        /// bytes their links charge for them (their IP bytes, plus their
+        /// framing at a site that charges it), each in the bin its last bit
+        /// left the uplink's queue in (`Network::up_carried`'s count). The
+        /// row's `packets_ack` and `up_acks` count both kinds, over the whole
+        /// run and every host. A testbed run writes IP bytes there: each pure
+        /// TCP ACK's IP length from its node's capture past the queue, at its
+        /// capture time less the node's egress delay, and no SACKs (a data
+        /// channel's, inside DTLS, count with its data: the up_sack columns are
+        /// empty); the queries add its class's overhead (scoring.sql's
+        /// link_overhead).
         ///
         /// None is written as an empty field.
         Counter(u16),
