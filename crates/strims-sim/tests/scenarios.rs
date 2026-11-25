@@ -1571,10 +1571,11 @@ fn restarting_star() -> Scenario {
 /// A WAN star over str0m and UDP: sctp-proto keeps an association's chunks
 /// in flight in a map keyed by TSN, whose table grows at an insert its
 /// hashes decide, and an association draws its first TSN at random. A
-/// simulation's build hashes the map with fixed keys and seeds the draws
-/// (sctp-proto's `sim` feature, `third_party/README.md`), so three runs,
-/// each on a thread of its own (whose `RandomState` keys are its own), read
-/// the same heap at every sample.
+/// simulation seeds its thread's draws, and sctp-proto then hashes the map
+/// with fixed keys (`strims_webrtc::seed_str0m_thread_rng`,
+/// `third_party/README.md`), so three runs, each on a thread of its own
+/// (whose `RandomState` keys are its own), read the same heap at every
+/// sample.
 #[test]
 fn a_star_over_webrtc_holds_the_same_heap() {
     let heap = || {

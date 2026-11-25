@@ -19,6 +19,43 @@ fn create_association(config: TransportConfig) -> Association {
     )
 }
 
+/// A client association's initial TSN and verification tag, and a state
+/// cookie, drawn on a thread of their own whose generator `seed` seeds, if
+/// given.
+fn draws_on_a_thread(seed: Option<u64>) -> (u32, u32, Bytes) {
+    use crate::util::{AssociationIdGenerator, RandomAssociationIdGenerator};
+    std::thread::spawn(move || {
+        if let Some(seed) = seed {
+            crate::util::seed_thread_rng(seed);
+        }
+        let aid = RandomAssociationIdGenerator::new().generate_aid();
+        let a = Association::new(
+            None,
+            Arc::new(TransportConfig::default()),
+            1400,
+            aid,
+            SocketAddr::from_str("0.0.0.0:0").unwrap(),
+            None,
+            Some(Instant::now()),
+        );
+        (
+            a.my_next_tsn,
+            a.my_verification_tag,
+            ParamStateCookie::new().cookie,
+        )
+    })
+    .join()
+    .unwrap()
+}
+
+#[test]
+fn test_assoc_draws_follow_the_thread_seed() {
+    let a = draws_on_a_thread(Some(7));
+    assert_eq!(a, draws_on_a_thread(Some(7)));
+    assert_ne!(a, draws_on_a_thread(Some(8)));
+    assert_ne!(a.2, draws_on_a_thread(None).2);
+}
+
 #[test]
 fn test_assoc_is_closing() {
     let closing_states = [

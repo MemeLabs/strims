@@ -10,15 +10,39 @@ use std::collections::HashMap;
 /// The hasher of a queue's chunk map. A map's hashes decide which of its
 /// removals leave a tombstone, which its table counts as taken until it
 /// next grows or rehashes, and so at which insert the table grows. The
-/// TSNs come off the wire, so a deployed build hashes with `RandomState`,
-/// whose keys std draws for each thread. The `sim` feature, which only a
-/// simulation's build enables, hashes with std's `DefaultHasher` at fixed
-/// keys, and draws the initial TSN from a seeded generator
-/// (`seed_thread_rng`), so a simulated run's heap follows its seed.
-#[cfg(not(feature = "sim"))]
-type ChunkHasher = std::hash::RandomState;
-#[cfg(feature = "sim")]
-type ChunkHasher = std::hash::BuildHasherDefault<std::hash::DefaultHasher>;
+/// TSNs come off the wire, so a queue hashes with `RandomState`, whose keys
+/// std draws for each thread, unless it is made on a thread whose generator
+/// `seed_thread_rng` seeded: only a simulation seeds one, and its queues
+/// hash with std's `DefaultHasher` at fixed keys, so that with the initial
+/// TSNs the generator draws a simulated run's heap follows its seed. Both
+/// arms hash with SipHash-1-3; a queue's arm is fixed when it is made.
+#[derive(Clone, Debug)]
+pub(crate) enum ChunkHasher {
+    Random(std::hash::RandomState),
+    Fixed,
+}
+
+impl Default for ChunkHasher {
+    fn default() -> Self {
+        if thread_seeded() {
+            ChunkHasher::Fixed
+        } else {
+            ChunkHasher::Random(std::hash::RandomState::new())
+        }
+    }
+}
+
+impl core::hash::BuildHasher for ChunkHasher {
+    type Hasher = std::hash::DefaultHasher;
+
+    #[inline]
+    fn build_hasher(&self) -> Self::Hasher {
+        match self {
+            ChunkHasher::Random(s) => s.build_hasher(),
+            ChunkHasher::Fixed => std::hash::DefaultHasher::new(),
+        }
+    }
+}
 
 #[derive(Default, Debug)]
 pub(crate) struct PayloadQueue {
@@ -214,5 +238,25 @@ impl PayloadQueue {
 
     pub(crate) fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A queue made on a thread that never seeds hashes with `RandomState`,
+    /// and one made after `seed_thread_rng` with fixed keys.
+    #[test]
+    fn test_chunk_hasher_is_fixed_only_on_a_seeded_thread() {
+        std::thread::spawn(|| {
+            let q = PayloadQueue::new();
+            assert!(matches!(q.chunk_map.hasher(), ChunkHasher::Random(_)));
+            crate::util::seed_thread_rng(1);
+            let q = PayloadQueue::new();
+            assert!(matches!(q.chunk_map.hasher(), ChunkHasher::Fixed));
+        })
+        .join()
+        .unwrap();
     }
 }

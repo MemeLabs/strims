@@ -64,10 +64,9 @@
 //!   `rand::thread_rng`. That changes wire bytes but not their lengths, so
 //!   a test that hashes raw wire bytes must use TCP.
 //! - str0m's thread-local `fastrand` (SDP session ids, ICE tie-breakers,
-//!   transaction ids) and, with the `turmoil` feature, sctp-proto's
-//!   generator (tags, TSNs, state cookies) are seeded by
-//!   [`seed_str0m_thread_rng`], once per simulation before it runs; every
-//!   turmoil host runs on that thread.
+//!   transaction ids) and sctp-proto's generator (tags, TSNs, state
+//!   cookies) are seeded by [`seed_str0m_thread_rng`], once per simulation
+//!   before it runs; every turmoil host runs on that thread.
 //! - dimpl's ECDHE keys and the time field of DTLS randoms are unseeded.
 //!   They change datagram contents, and the ECDSA signatures' DER lengths
 //!   change a few DTLS handshake records by a byte or three. A trace with

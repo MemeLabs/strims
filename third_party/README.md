@@ -88,15 +88,19 @@ payload queue's chunks (those in flight, and those received out of order)
 in a std `HashMap` keyed by TSN, hashed with `RandomState`. A map's hashes
 decide which of its removals leave a tombstone, and so at which insert its
 table grows, so a strims-sim run over WebRTC read a different heap from one
-thread or process to the next, by a queue's table. The `sim` feature,
-which only a simulation's build enables (strims-webrtc's `sim`, which
-strims-node's `turmoil` enables), draws those values from a thread-local
-generator once `seed_thread_rng` seeds it (`src/util.rs`, which
-strims-webrtc's `seed_str0m_thread_rng` calls) and hashes the chunk map
-with std's `DefaultHasher` at fixed keys (`src/queue/payload_queue.rs`).
-Without the feature the crate draws and hashes as upstream does. Cargo
-unifies features across the packages of one build, so a deployed binary is
-built on its own (`crates/strims-base/src/hash.rs`).
+thread or process to the next, by a queue's table. The patch adds
+`seed_thread_rng` (`src/util.rs`), which only a simulation calls, through
+strims-webrtc's `seed_str0m_thread_rng`. A thread it seeds draws those
+values from a thread-local `StdRng`, and a payload queue made on it hashes
+its chunk map with std's `DefaultHasher` at fixed keys
+(`ChunkHasher::Fixed` in `src/queue/payload_queue.rs`). A thread that never
+seeds draws and hashes as upstream does: rand's thread rng, and
+`RandomState`, the same SipHash-1-3 at keys std draws, since a peer chooses
+the TSNs. The switch is made at run time, not by a cargo feature, because
+cargo unifies features across the packages of one build, and a binary
+built beside strims-sim would then hash a peer's TSNs at fixed keys. rand
+documents `StdRng` as not reproducible across rand releases, so a rand
+bump can change the seeded draws, and with them a simulation's heap
+readings only: otherwise the values reach encrypted contents alone.
 
-Its tests (`cargo test` in a copy outside this workspace) pass, with the
-`sim` feature and without it.
+Its tests (`cargo test` in a copy outside this workspace) pass.

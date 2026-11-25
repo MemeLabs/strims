@@ -107,13 +107,14 @@
 //!
 //! str0m draws the SDP session id, `a=mid`, the ICE tie-breaker and the
 //! connectivity-check transaction ids from `fastrand`'s thread-local
-//! generator, which [`seed_str0m_thread_rng`] seeds. With the `sim`
-//! feature it also seeds the generator sctp-proto draws the initiate tag,
-//! initial TSN and state cookie from (`third_party/README.md`), and
-//! sctp-proto hashes its payload queues' chunk maps with fixed keys. Those
-//! maps are keyed by TSN, and their tables grow at inserts their hashes
-//! decide, so a simulation's heap then repeats. Without the feature the OS
-//! rng draws them, which changes encrypted contents and the heap alone.
+//! generator, which [`seed_str0m_thread_rng`] seeds. It also seeds the
+//! generator sctp-proto draws the initiate tag, initial TSN and state cookie
+//! from (`third_party/README.md`), and sctp-proto's payload queues made on
+//! a seeded thread hash their chunk maps with fixed keys. Those maps are
+//! keyed by TSN, and their tables grow at inserts their hashes decide, so a
+//! simulation's heap repeats. On a thread that never seeds, the OS rng
+//! draws them and the maps' keys, which changes encrypted contents and the
+//! heap alone.
 //!
 //! Not seedable:
 //!
@@ -163,13 +164,12 @@ pub use config::EndpointConfig;
 pub use endpoint::{CloseReason, ConnId, ConnectionState, Error, Event, Transmit, WebRtcEndpoint};
 
 /// Seeds the thread-local generator str0m draws non-cryptographic values
-/// from, and with the `sim` feature sctp-proto's (see
-/// [Determinism](crate#determinism)). It is process state outside any
-/// endpoint, so only simulations should call it: once per simulated thread,
-/// before creating connections.
+/// from, and sctp-proto's, whose payload queues made on the thread then
+/// hash with fixed keys (see [Determinism](crate#determinism)). It is
+/// process state outside any endpoint, so only simulations should call it:
+/// once per simulated thread, before creating connections.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn seed_str0m_thread_rng(seed: u64) {
     fastrand::seed(seed);
-    #[cfg(feature = "sim")]
     sctp_proto::seed_thread_rng(seed);
 }

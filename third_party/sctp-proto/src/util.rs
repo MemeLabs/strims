@@ -30,11 +30,11 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 
 // The crate's random draws (initial TSNs, association ids and so
 // verification tags, state cookies) come from rand's thread rng, which the
-// OS seeds. Under the `sim` feature, which only a simulation's build
-// enables, a thread whose generator `seed_thread_rng` seeded draws from it
-// instead: a simulated run's TSNs key its payload queues' chunk maps, whose
-// tables grow at inserts the keys' hashes decide.
-#[cfg(feature = "sim")]
+// OS seeds, unless `seed_thread_rng` seeded the calling thread's generator.
+// Only a simulation seeds one: its TSNs key its payload queues' chunk maps,
+// whose tables grow at inserts the keys' hashes decide, and a seeded thread
+// hashes those maps with fixed keys too (`ChunkHasher`), so a simulated
+// run's heap follows its seed.
 std::thread_local! {
     static SEEDED: core::cell::RefCell<Option<rand::rngs::StdRng>> =
         const { core::cell::RefCell::new(None) };
@@ -42,12 +42,18 @@ std::thread_local! {
 
 /// Seeds the generator the calling thread's random draws come from: the
 /// initial TSNs, association ids, verification tags and state cookies of
-/// associations made on it afterwards. Only simulations call it, once per
-/// simulated thread.
-#[cfg(feature = "sim")]
+/// associations made on it afterwards. Payload queues made on the thread
+/// afterwards hash their chunk maps with fixed keys. Only simulations call
+/// it, once per simulated thread: the TSNs come off the wire, and fixed
+/// keys let a peer choose TSNs that collide.
 pub fn seed_thread_rng(seed: u64) {
     use rand::SeedableRng;
     SEEDED.with(|g| *g.borrow_mut() = Some(rand::rngs::StdRng::seed_from_u64(seed)));
+}
+
+/// Whether `seed_thread_rng` seeded the calling thread's generator.
+pub(crate) fn thread_seeded() -> bool {
+    SEEDED.with(|g| g.borrow().is_some())
 }
 
 /// A random value, from the thread's seeded generator if it has one.
@@ -55,7 +61,6 @@ pub(crate) fn random<T>() -> T
 where
     rand::distr::StandardUniform: rand::distr::Distribution<T>,
 {
-    #[cfg(feature = "sim")]
     if let Some(v) = SEEDED.with(|g| g.borrow_mut().as_mut().map(rand::Rng::random)) {
         return v;
     }
@@ -65,7 +70,6 @@ where
 /// Fills `dest` with random bytes, from the thread's seeded generator if it
 /// has one.
 pub(crate) fn fill_random(dest: &mut [u8]) {
-    #[cfg(feature = "sim")]
     if SEEDED.with(|g| {
         g.borrow_mut()
             .as_mut()

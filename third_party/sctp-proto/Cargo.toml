@@ -38,11 +38,6 @@ repository = "https://github.com/algesten/sctp-proto"
 
 [features]
 _fuzz = []
-# A simulation's build (strims-webrtc's `sim`, which strims-node's `turmoil`
-# enables): `PayloadQueue`'s chunk map hashes with fixed keys, and
-# `seed_thread_rng` seeds the crate's random draws, so a simulated run's
-# heap repeats.
-sim = []
 
 [lib]
 name = "sctp_proto"
