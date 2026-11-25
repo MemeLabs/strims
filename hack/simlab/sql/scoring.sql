@@ -2583,10 +2583,15 @@ CREATE OR REPLACE MACRO shaper_fit_of(a_jobs, b_jobs, per := 'node') AS TABLE
 -- writes (source `writer`) due in the window off the whole second (a
 -- testbed node's line timer runs in the period of each second's ms 0, and
 -- stalls its page), the earliest first poll of its host pacer (source
--- `pacer`: a poll armed with no other poll of the node's run in the 20 µs
--- before, a hold's rather than a re-poll's) armed from the write's due ms
--- to 20 ms past it: the arming past that ms as its lateness, so its shares
--- are the hold start's whole ms past the period's.
+-- `pacer`) armed from the write's due ms to 20 ms past it: the arming past
+-- that ms as its lateness, so its shares are the hold start's whole ms
+-- past the period's. A poll that fires re-arms at most one, its writer's
+-- re-poll, within 20 µs (a model's at once), so of the polls a node's run
+-- armed at one µs, as many as polls armed before it fired in the 20 µs to
+-- it are re-polls and the rest first polls: a µs at which it armed more
+-- holds a first poll, one that fires as it is armed too. A
+-- poll that fired and freed its writer re-arms none, which no record
+-- says, so a hold armed in its 20 µs reads as its re-poll.
 -- needs: timers hosts jobs.env jobs.stored_cell
 CREATE OR REPLACE MACRO timer_runs_of(side, lo_s := 10, hi_s := -1, by_delay := false) AS TABLE
     WITH w AS (FROM side_window_of(side, 'timer_runs_of', lo_s := lo_s, hi_s := hi_s)),
@@ -2598,10 +2603,13 @@ CREATE OR REPLACE MACRO timer_runs_of(side, lo_s := 10, hi_s := -1, by_delay := 
         WHERE t.requested_us >= 0 AND t.t_us >= w.lo * 1000000 AND t.t_us < w.hi * 1000000),
     pp AS (SELECT t.k, t.src, t.node, t.n, t.t_us, t.armed_us FROM timers t SEMI JOIN w USING (k, src)
            WHERE t.source = 'pacer'),
+    ar AS (SELECT k, src, node, armed_us, count(*) AS arms FROM pp GROUP BY ALL),
     fp AS (
-        SELECT x.* FROM pp x
-        WHERE NOT EXISTS (SELECT 1 FROM pp y WHERE y.k = x.k AND y.src = x.src AND y.node = x.node AND y.n <> x.n
-                                                AND y.t_us BETWEEN x.armed_us - 20 AND x.armed_us)),
+        SELECT ar.k, ar.src, ar.node, ar.armed_us
+        FROM ar LEFT JOIN pp y ON y.k = ar.k AND y.src = ar.src AND y.node = ar.node
+                               AND y.t_us BETWEEN ar.armed_us - 20 AND ar.armed_us AND y.armed_us < ar.armed_us
+        GROUP BY ar.k, ar.src, ar.node, ar.armed_us, ar.arms
+        HAVING ar.arms > count(y.n)),
     wr AS (
         SELECT t.k, t.src, t.node, t.deadline_us // 1000 AS q FROM timers t JOIN w USING (k, src)
         WHERE t.source = 'writer' AND t.deadline_us % 1000000 <> 0 AND t.deadline_us >= w.lo * 1000000

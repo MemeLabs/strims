@@ -12,16 +12,17 @@ as 0 ms, one with no lateness counted missing; the testbed's repeat
 spread of each run's mean and p99 (sketch_quantile's) in a cell; the
 fit's total-variation distance, and its mean and p99 checks within the
 spread and a floor; the hold start, each period's earliest first poll
-past its frame writer's due ms, as a source of its own, a run of fewer
-than min_holds holds in none of its rows; a source the model keeps no
-rows of expected (one it keeps rows of judged, though named) and any
-other one-sided row failing; an empty or NULL side refused; and the
-seed's allocation-check steps of each stream, on time or a tick late
-(each band from its lower edge to below its upper), by its node's kind,
-with their fit within the larger of 5 points and twice the difference's
-standard error, a kind either side lacks failing. Over runs whose scans
-and aggregates run on threads (Repeats), 20 queries of the fit give the
-same bits.
+past its frame writer's due ms (of the polls armed at one µs, those past
+as many as polls armed before it fired in the 20 µs to it), as a source
+of its own, a run of fewer than min_holds holds in none of its rows; a
+source the model keeps no rows of expected (one it keeps rows of
+judged, though named) and any other one-sided row failing; an empty or
+NULL side refused; and the seed's allocation-check steps of each stream,
+on time or a tick late (each band from its lower edge to below its
+upper), by its node's kind, with their fit within the larger of 5 points
+and twice the difference's standard error, a kind either side lacks
+failing. Over runs whose scans and aggregates run on threads (Repeats),
+20 queries of the fit give the same bits.
 
   python3 hack/simlab/tests/test_timers.py
 """
@@ -56,9 +57,11 @@ def connect():
     twin of 40 steps each (`tb4`, `tw2`); and for the host pacer a testbed
     run and a twin of a Chromium seed's polls (`tb5`, `tw4`); for the hold
     start a testbed run and a twin of a Chromium seed's frame writer and
-    its holds, 3 each (`tb6`, `tw6`), and a testbed run of 10 in tb6's
-    cell (`tb7`); and a testbed run of a Firefox seed at node 1 whose
-    steps lie at the bands' edges (`tb8`); every stream 60 s."""
+    its holds, 3 each (`tb6`, `tw6`), a testbed run of 10 in tb6's cell
+    (`tb7`), a twin whose hold's first poll is armed as another poll
+    fires (`tw7`), and one whose hold's first poll fires as it is armed
+    (`tw8`); and a testbed run of a Firefox seed at node 1 whose steps
+    lie at the bands' edges (`tb8`); every stream 60 s."""
     import duckdb
 
     conn = duckdb.connect()
@@ -67,7 +70,8 @@ def connect():
                          ("tw", "testbed/a", "tA"), ("tb4", "testbed/d", "cD"), ("tw2", "testbed/e", "tD"),
                          ("tw3", "testbed/f", "tD"), ("tb5", "testbed/p", "cP"), ("tw4", "testbed/q", "tP"),
                          ("tb6", "testbed/r", "cH"), ("tw6", "testbed/s", "tH"), ("tb7", "testbed/t", "cH"),
-                         ("tb8", "testbed/u", "cE")]:
+                         ("tb8", "testbed/u", "cE"), ("tw7", "testbed/v", "tC"),
+                         ("tw8", "testbed/w", "tZ")]:
         conn.execute("INSERT INTO jobs VALUES (?, ?, MAP {'STRIMS_SIM_CAL_SECS': '60'}, ?)", [k, src, cell])
     conn.execute("CREATE TABLE hosts (k VARCHAR, src VARCHAR, node BIGINT, kind VARCHAR)")
     conn.executemany("INSERT INTO hosts VALUES (?, ?, ?, ?)", [
@@ -78,7 +82,8 @@ def connect():
         ("tb4", "testbed/d", 0, "chromium"), ("tw2", "testbed/e", 0, "chromium"), ("tw3", "testbed/f", 0, "chromium"),
         ("tb5", "testbed/p", 0, "chromium"), ("tw4", "testbed/q", 0, "chromium"),
         ("tb6", "testbed/r", 0, "chromium"), ("tw6", "testbed/s", 0, "chromium"),
-        ("tb7", "testbed/t", 0, "chromium"), ("tb8", "testbed/u", 0, "native"), ("tb8", "testbed/u", 1, "firefox")])
+        ("tb7", "testbed/t", 0, "chromium"), ("tb8", "testbed/u", 0, "native"), ("tb8", "testbed/u", 1, "firefox"),
+        ("tw7", "testbed/v", 0, "chromium"), ("tw8", "testbed/w", 0, "chromium")])
     conn.execute("CREATE TABLE timers (k VARCHAR, src VARCHAR, t_us BIGINT, node BIGINT, n BIGINT, "
                  "source VARCHAR, armed_us BIGINT, deadline_us BIGINT, late_us BIGINT, requested_us BIGINT, "
                  "context VARCHAR)")
@@ -147,6 +152,31 @@ def connect():
     # Ten periods whose holds each start 1.4 ms past their ms.
     for i in range(10):
         period("tb7", "testbed/t", 20_050 + 100 * i, [1400])
+
+    def poll(k, src, armed, fired):
+        rows.append((k, src, fired, 0, len(rows), "pacer", armed, (armed // 1000) * 1000 + 5000,
+                     fired - ((armed // 1000) * 1000 + 5000), 5000, "worker"))
+
+    # A twin's period at 10.25 s whose writers re-poll as their polls
+    # fire: one 0.5 ms past its ms, another 1 ms past, at the instant a
+    # hold's first poll is armed; that hold re-polls once, and another
+    # hold's first poll comes 3 ms past.
+    rows.append(("tw7", "testbed/v", 10_250_300, 0, len(rows), "writer", 10_000_000, 10_250_000, 300, 250_000,
+                 "worker"))
+    poll("tw7", "testbed/v", 10_245_500, 10_250_500)
+    poll("tw7", "testbed/v", 10_250_500, 10_255_500)
+    poll("tw7", "testbed/v", 10_246_000, 10_251_000)
+    poll("tw7", "testbed/v", 10_251_000, 10_256_000)
+    poll("tw7", "testbed/v", 10_251_000, 10_256_000)
+    poll("tw7", "testbed/v", 10_256_000, 10_261_000)
+    poll("tw7", "testbed/v", 10_253_000, 10_258_000)
+    # A twin's period at 10.25 s whose hold's first poll, 1 ms past its
+    # ms, is due as it is armed and fires then, freeing its writer; another
+    # hold's first poll comes 3 ms past.
+    rows.append(("tw8", "testbed/w", 10_250_300, 0, len(rows), "writer", 10_000_000, 10_250_000, 300, 250_000,
+                 "worker"))
+    rows.append(("tw8", "testbed/w", 10_251_000, 0, len(rows), "pacer", 10_251_000, 10_251_000, 0, 0, "worker"))
+    poll("tw8", "testbed/w", 10_253_000, 10_258_000)
     conn.executemany("INSERT INTO timers VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
     conn.execute("CREATE TABLE seed_decisions (k VARCHAR, src VARCHAR, t_ms BIGINT, node BIGINT, n BIGINT, "
                  "kind VARCHAR, why VARCHAR, stream BIGINT)")
@@ -331,6 +361,21 @@ class Timers(unittest.TestCase):
         self.assertEqual(got, [("chromium", [2 / 3, 1 / 3, 0.0, 0.0], [1 / 3, 2 / 3, 0.0, 0.0], 0.333333, False)])
         # A run whose node logs no pacer's polls, or no writer's, has none.
         self.assertEqual(self.q("SELECT count(*) FROM timer_runs_of([{'k': 'tb5'}]) WHERE source = 'hold'"), [(0,)])
+
+    def test_a_hold_armed_as_another_poll_fires_starts_there(self):
+        # Of tw7's two polls armed 1 ms past the period's ms, as a poll
+        # fires, one is that poll's re-poll and the other a hold's first
+        # poll: the hold starts there, not at the next hold's 3 ms. The
+        # re-poll 0.5 ms past, the one poll armed as one fired, starts none.
+        got = self.q("SELECT timers, ms0, ms1, ms3, mean_ms FROM timer_runs_of([{'k': 'tw7'}]) WHERE source = 'hold'")
+        self.assertEqual(got, [(1, 0.0, 1.0, 0.0, 1.0)])
+
+    def test_a_first_poll_that_fires_as_it_is_armed_starts_its_hold(self):
+        # tw8's first poll 1 ms past fires at the µs it is armed: its own
+        # fire is no earlier poll's, so it is no re-poll and its hold starts
+        # there, not at the next hold's 3 ms.
+        got = self.q("SELECT timers, ms0, ms1, ms3, mean_ms FROM timer_runs_of([{'k': 'tw8'}]) WHERE source = 'hold'")
+        self.assertEqual(got, [(1, 0.0, 1.0, 0.0, 1.0)])
 
     def test_a_run_of_few_holds_is_in_no_hold_row(self):
         # tb6's 3 holds are fewer than min_holds' 10 and tb7's 10 aren't:
