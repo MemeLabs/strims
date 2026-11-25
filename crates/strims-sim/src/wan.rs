@@ -9951,6 +9951,45 @@ mod tests {
         assert_eq!(wan.packets[1].len(), 1, "{:?}", wan.packets[1]);
     }
 
+    /// A receiver's cumulative point starts one below its sender's first
+    /// TSN, whichever chunk reaches it first: three one-chunk messages, the
+    /// first lost on its way, the other two through. Their SACKs report
+    /// the first missing, so it stays outstanding, and the sender sends it
+    /// again, its record reaching the reader then.
+    #[test]
+    fn a_lost_first_chunk_stays_outstanding_until_it_goes_again() {
+        let fiber = Site::new(City::Frankfurt, Access::Fiber);
+        let first = |wan: &Scheduler| wan.records.get(&1).map(|r| r.state);
+        for p in [SctpProfile::STR0M, SctpProfile::CHROMIUM] {
+            let (_sim, mut wan, conns) = channels_between(p, 1, fiber, fiber);
+            let ab = conns[0];
+            let mut id = 1;
+            let t0 = sim_time(StdDuration::from_secs(1));
+            write_counted(&mut wan, &mut id, t0, ab, (3, 1, 100), false);
+            // Every packet has left, none arrived.
+            let half_way = t0 + wan.net.one_way(0, 1) / 2;
+            reach(&mut wan, half_way);
+            let before = wan.events.len();
+            wan.events.retain(|&(_, key), e| match e {
+                Event::Arrive => key != 1,
+                Event::SctpChunk { seq, .. } => *seq != 1,
+                _ => true,
+            });
+            assert_eq!(wan.events.len(), before - 1, "{p:?}");
+            wan.sctp_lost(ab, 1);
+            let three = wan.assocs[&ab].in_flight();
+            reach(&mut wan, t0 + Duration::from_millis(200));
+            // 2 and 3 acknowledged past the cumulative point, 1 in flight.
+            let a = &wan.assocs[&ab];
+            let held: Vec<u64> = a.chunks().iter().map(|c| c.0).collect();
+            assert_eq!((held, a.in_flight() * 3), (vec![1, 2, 3], three), "{p:?}");
+            assert_ne!(first(&wan), Some(State::Due), "{p:?}");
+            reach(&mut wan, t0 + Duration::from_secs(5));
+            assert!(wan.assocs[&ab].chunks().is_empty(), "{p:?}");
+            assert_eq!(first(&wan), Some(State::Due), "{p:?}");
+        }
+    }
+
     #[test]
     fn unexpected_queue_changes_fail_the_walk() {
         let mut sim = build();

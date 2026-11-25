@@ -1037,6 +1037,12 @@ impl Assoc {
 /// held its first DATA or a duplicate, which dcSCTP's alone reads.
 #[derive(Debug, Default)]
 pub(super) struct Rcv {
+    /// Its cumulative point, from its first chunk's arrival: one below its
+    /// sender's first TSN, the initial TSN its peer's INIT or INIT ACK gave
+    /// it (sctp-proto's `apply_remote_init_params`, association/mod.rs:1550-1558;
+    /// dcSCTP's `DataTracker`, net/dcsctp/rx/data_tracker.h:51-58), so the
+    /// chunks that arrive past a lost first one hold a gap below them, and
+    /// their SACKs leave it outstanding.
     cum: Option<u64>,
     above: BTreeSet<u64>,
     /// The duplicates received since its last SACK, as many as its SACK
@@ -2153,9 +2159,10 @@ impl Scheduler {
             return;
         };
         let own_rto = self.assocs.get(&(conn.1, conn.0)).map(|a| a.rto);
+        let initial = self.assocs.get(&conn).and_then(|a| a.base).unwrap_or(seq);
         let r = self.rcvs.entry(conn).or_default();
         let first = r.cum.is_none();
-        let cum = *r.cum.get_or_insert(seq.saturating_sub(1));
+        let cum = *r.cum.get_or_insert(initial.saturating_sub(1));
         let duplicate = seq <= cum || r.above.contains(&seq);
         if duplicate {
             r.duplicate(seq, p.sack_report);

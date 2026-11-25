@@ -612,6 +612,31 @@ mod tests {
         assert!((0.45..0.49).contains(&at(19.0)), "{}", at(19.0));
     }
 
+    /// A data channel whose first chunk is lost, and whose next chunks
+    /// arrive before its sender's timer resends it, comes up as the chunk
+    /// goes again. On loss's seed 2002 over str0m's channels the index node
+    /// 1 writes as it dials (`bench::links`) is lost, and node 0, which reads
+    /// each dialer's index before it accepts the next, makes its links once
+    /// the index goes again; on seed 2047 over Chromium's, node 0's first
+    /// chunk to node 4 is lost. Every neighbour takes units or answers from
+    /// node 0.
+    #[test]
+    fn a_channel_whose_first_chunk_is_lost_comes_up() {
+        for (seed, stack) in [(2002, Stack::Str0m), (2047, Stack::Chromium)] {
+            let transport = Transport::Channel(stack);
+            let mut c = Condition::draw(Class::Loss, seed, transport, false, Shaper::Cable);
+            c.secs = 20;
+            let logs = simulate(&c, &["main".to_owned()], false).unwrap();
+            for (i, log) in logs.iter().enumerate().skip(1) {
+                let took = log
+                    .iter()
+                    .filter(|l| l.starts_with(r#"{"ev":"u","#) || l.starts_with(r#"{"ev":"a","#))
+                    .count();
+                assert!(took > 0, "{seed} {stack:?}: node {i} took nothing");
+            }
+        }
+    }
+
     #[test]
     fn the_oracle_reads_the_truth_the_run_logs() {
         let transport = Transport::Channel(Stack::Chromium);
