@@ -8,6 +8,7 @@ meters, and scored.
     hack/looped-meter/test_run.py build
     hack/looped-meter/test_run.py plan --looped NAME=PATH [--looped NAME=PATH ...]
     hack/looped-meter/test_run.py run --looped NAME=PATH [...] --out DIR
+    hack/looped-meter/test_run.py run --restart REASON --looped NAME=PATH [...] --out DIR
     hack/looped-meter/test_run.py score DIR
 
 TEST is fixed here and no flag moves it: seeds 101-132, every class of
@@ -47,8 +48,16 @@ $(git rev-parse --path-format=absolute --git-common-dir)/looped-meter/
 and out of reach of `rm -rf target`): the time, DIR, the looped files'
 names and sha256s, the meter_bench binary's sha256, the commit and
 whether the tree was dirty. Once it holds a start, a start in another DIR
-is refused, as is one in that DIR (whose test.json was lost) with other
-files or another binary; resuming the recorded DIR goes on as before. It
+is refused, as is one in that DIR (whose test.json was lost) once TEST was
+scored, or with other files or another binary than the TEST's latest (its
+start's, or its last restart's). A call on a DIR's test.json, `run`'s
+resume or `score`, is refused in any DIR but the recorded one, and where
+test.json's binary isn't the record's latest (a restart cut short, which
+`--restart` again finishes). Before the first of score.py's outputs is
+written to DIR, by `run` or `score`, a scoring record is appended (the
+time, the command, DIR, the files' sha256s, the binary's sha256, the
+commit and whether the tree was dirty). A line of test.jsonl that isn't a
+record (torn by a kill, or edited) fails every call, naming the line. It
 refuses a DIR that holds a completed TEST (summary.json). A start loads
 every file through the bench (one run of steady at SAMPLE_SEED, in a
 check-* directory deleted unread; a refusal costs nothing and records
@@ -58,8 +67,29 @@ commit and whether the working tree had changes under crates/ or
 hack/meterbench. A later call refuses other files (their names and
 sha256s) and another binary, and runs the drivers and meters in the order
 the start was given. Each call appends its provenance to test.json's
-calls, and deletes any check-* directory a call killed during its start
-left.
+calls, and deletes any check-* or restart-* directory a killed call left.
+
+`run --restart REASON` reruns the whole TEST on a rebuilt meter_bench. A
+restart is for a defect of the bench found while TEST runs (a run that
+can't complete), never for changed weights, and never once any of TEST's
+output has been read: its runs say nothing until scored, and a restart
+after a score would let what TEST said choose the binary that says it. So
+it is refused unless DIR is the recorded TEST's, TEST was never scored (no
+scoring record, and nothing in DIR: summary.json, tables.txt or anything
+under scores/), a cell is still to run, the files are the TEST's (the
+names and sha256s its start recorded, the sources test.json records, DIR's
+snapshots), and the binary is one the TEST's records don't hold. It loads
+the files through the new binary as a start does (a refusal records
+nothing), moves DIR's runs/, staging/ and cells.jsonl into a restart-*
+directory of DIR, each by one rename (one that can't move fails the
+restart, recording nothing), appends a restart record to test.jsonl (the
+time, REASON, DIR, the files' sha256s, the TEST's binary's sha256 and the
+new one's, the cells discarded, the commit and whether the tree was
+dirty), records the new binary and the restart in test.json, deletes the
+restart-* directory, and goes on as a call of `run` does, from the first
+cell. A restart killed after its record leaves test.json on the old
+binary, refused by every resume; `--restart` again, with the recorded
+binary, finishes it, recording nothing more.
 
 A cell is one bench call (its 32 seeds, every driver) into DIR/staging/,
 moved whole to DIR/runs/<cell>/ once every run in it closed its log with
@@ -86,6 +116,8 @@ The summary, DIR/summary.json (written last) and DIR/tables.txt:
   headline    per meter, over the rows (dev_run.py's headline): |e50| and
               in25 in the main-driven traffic; for each looped file and
               main, lag99 driving over main's, failures counted
+  restarts    test.json's restarts, in order (none, or each one's time,
+              REASON, binaries and cells discarded)
 Drivers and meters are named as the bench logs them (main, looped:NAME).
 
 Every child (cargo, meter_bench, score.py) runs without STRIMS_*
@@ -157,6 +189,26 @@ SAMPLE_SCORE_LIMIT = 120
 # A cell starts only if the median cell so far, times this, fits.
 MARGIN = 1.25
 UNFINISHED = 3
+# What a restart sets aside: every cell's runs and what timed them.
+SET_ASIDE = ("runs", "staging", "cells.jsonl")
+# test.json's restarts: these fields of each restart record.
+RESTART_FIELDS = ("time", "restart", "old_bench_sha256", "bench_sha256", "cells_discarded", "commit", "dirty")
+# test.jsonl's records, by kind: the fields each must hold, and their types.
+RECORDS = {
+    "start": {"time": str, "dir": str, "looped": dict, "bench_sha256": str},
+    "restart": {"time": str, "restart": str, "dir": str, "looped": dict, "old_bench_sha256": str, "bench_sha256": str, "cells_discarded": int},
+    "scoring": {"time": str, "scoring": str, "dir": str, "looped": dict, "bench_sha256": str},
+}
+
+
+def kind(record):
+    """A test.jsonl record's kind: scoring, restart or start."""
+    return "scoring" if "scoring" in record else "restart" if "restart" in record else "start"
+
+
+def benches(records):
+    """The records that set the TEST's binary: its starts and restarts."""
+    return [r for r in records if kind(r) != "scoring"]
 
 
 def cells():
@@ -478,8 +530,13 @@ def tables(summary, names, test):
         f" buckets {', '.join(BUCKETS)}; drivers {', '.join(ds)}",
         f"meter_bench {test['bench_sha256'][:12]}, commit {test['commit']}{' (dirty)' if test.get('dirty') else ''}",
         "looped files: " + ", ".join(f"{n} {v['sha256'][:12]} ({v['source']})" for n, v in test["looped"].items()),
-        "",
     ]
+    head += [
+        f"restart {r['time']}: meter_bench {r['old_bench_sha256'][:12]} -> {r['bench_sha256'][:12]},"
+        f" {r.get('cells_discarded')} cells discarded: {r['restart']}"
+        for r in test.get("restarts", [])
+    ] or ["restarts: none"]
+    head.append("")
     note = "(|e50|: median |e50| over rows with readings; in25: share of rows at 0.5 or more, rows without readings under; lag99: driving over main's, median over rows, a row without one +inf)"
     lines = head + headline_table(summary["headline"], "headline, every transport (tracking: main-driven traffic)") + [note, ""]
     for t in TRANSPORTS:
@@ -614,12 +671,15 @@ class Test:
 
     # --- run ---------------------------------------------------------
 
-    def run(self, looped, out):
+    def run(self, looped, out, restart=None):
         out = Path(out).resolve()
         if (out / "summary.json").exists():
             raise Failed(f"{out} holds a completed TEST (summary.json): TEST runs once")
         files = {n: {"source": str(p), "sha256": sha256_file(p)} for n, p in looped.items()}
-        if not (out / "test.json").exists():
+        if restart is not None:
+            # Refused before the build.
+            self.may_restart(out, files, restart)
+        elif not (out / "test.json").exists():
             # A start: refused before DIR is made where the repository's
             # TEST started elsewhere.
             self.may_start(out, files)
@@ -627,21 +687,23 @@ class Test:
         with self.lock(out):
             if (out / "summary.json").exists():
                 raise Failed(f"{out} holds a completed TEST (summary.json): TEST runs once")
-            for d in out.glob("check-*"):
-                shutil.rmtree(d, ignore_errors=True)
-            start = self.clock()
-            sha = self.fresh()
             test = dev_run.read_json(out / "test.json")
-            if test is None:
-                test = self.begin(out, looped, files, sha)
-            else:
+            if restart is None and test is not None:
+                # A resume: refused before the build, changing nothing.
+                self.may_resume(out, test, "resumes")
                 if test["looped"] != files:
                     theirs = ", ".join(f"{n} {v['sha256'][:12]}" for n, v in test["looped"].items())
                     raise Failed(f"{out} holds a TEST of other weights ({theirs}): a TEST resumes with the files it started with")
-                if test["bench_sha256"] != sha:
-                    raise Failed(
-                        f"meter_bench is {sha[:12]}, the TEST in {out} started with {test['bench_sha256'][:12]}: a TEST is one binary"
-                    )
+            start = self.clock()
+            sha = self.fresh()
+            if restart is not None:
+                self.restart(out, looped, files, sha, restart)
+                test = dev_run.read_json(out / "test.json")
+            elif test is None:
+                test = self.begin(out, looped, files, sha)
+            elif test["bench_sha256"] != sha:
+                raise Failed(f"meter_bench is {sha[:12]}, the TEST in {out} started with {test['bench_sha256'][:12]}: a TEST is one binary")
+            self.tidy(out)
             names = names_of(test)
             snaps = {n: out / "weights" / f"{n}.json" for n in names}
             for n, p in snaps.items():
@@ -649,9 +711,11 @@ class Test:
                     raise Failed(f"{p} isn't the snapshot test.json records")
             before = len(self.done_cells(out))
             call = {"time": now(), **provenance(self.repo), "cells_before": before}
+            if restart is not None:
+                call["restart"] = restart
             try:
                 complete = self.sweep(out, snaps, start, test["bench_sha256"])
-                scored = complete and self.score_into(out, names, start + self.limit)
+                scored = complete and self.score_into(out, test, start + self.limit, "run")
             finally:
                 call.update(cells_after=len(self.done_cells(out)), wall=round(self.clock() - start, 1))
                 test["calls"].append(call)
@@ -661,7 +725,7 @@ class Test:
                 what = f"{left} of {len(cells())} cells to run" if left else "scoring to finish"
                 self.say(f"TEST in {out}: {what}; call `run` again with the same arguments to go on")
                 return UNFINISHED
-            return self.finish(out, names, test)
+            return self.finish(out, test, "run")
 
     def lock(self, out, name=".lock"):
         f = open(out / name, "w")
@@ -672,43 +736,255 @@ class Test:
             raise Failed(f"another test_run.py call holds {out / name}")
         return f
 
-    def starts(self):
-        """The repository's TEST starts (test.jsonl), in order."""
+    def records(self):
+        """test.jsonl's records, in order: the TEST's start, its restarts, a
+        start again where test.json was lost, its scoring. A line that isn't
+        a record (torn by a kill, or edited) raises Failed naming it."""
         p = self.state_dir() / "test.jsonl"
         if not p.exists():
             return []
-        return [json.loads(line) for line in p.read_text().splitlines() if line.strip()]
+        out = []
+        for i, line in enumerate(p.read_bytes().split(b"\n"), 1):
+            if not line.strip():
+                continue
+            try:
+                r = json.loads(line)
+                why = None
+            except ValueError as e:
+                r, why = None, str(e)
+            if why is None:
+                fields = RECORDS[kind(r)] if isinstance(r, dict) else None
+                if fields is None or any(not isinstance(r.get(k), t) for k, t in fields.items()):
+                    why = "not a start, restart or scoring record"
+                elif not out and kind(r) != "start":
+                    why = "the first record isn't a start"
+            if why is not None:
+                raise Failed(f"{p}:{i}: a torn or invalid line ({why}): test.jsonl is TEST's record, so no call goes on until it is mended")
+            out.append(r)
+        return out
+
+    def where(self, first):
+        """Where and when the TEST of test.jsonl's `first` record started."""
+        return f"this repository's TEST started in {first['dir']} at {first['time']} ({self.state_dir() / 'test.jsonl'})"
 
     def may_start(self, out, files, sha=None):
         """Refuses a start that isn't the repository's TEST: once
-        test.jsonl holds a start, only its DIR starts again, with its files
-        (names and sha256s) and, where `sha` is given, its binary."""
-        starts = self.starts()
-        if not starts:
+        test.jsonl holds a start, only its DIR starts again, before any of
+        TEST was scored, with its files (names and sha256s) and, where
+        `sha` is given, its latest binary (its start's, or its last
+        restart's)."""
+        records = self.records()
+        if not records:
             return
-        first = starts[0]
-        where = f"this repository's TEST started in {first['dir']} at {first['time']} ({self.state_dir() / 'test.jsonl'})"
+        first = records[0]
+        where = self.where(first)
         if first["dir"] != str(out):
             raise Failed(f"{where}: TEST runs once, and only that DIR resumes")
+        scoring = [r for r in records if kind(r) == "scoring"]
+        if scoring:
+            raise Failed(f"{where} and was scored at {scoring[0]['time']}: TEST runs once, and doesn't start again once any of it was scored")
         mine = {n: v["sha256"] for n, v in files.items()}
         if first["looped"] != mine:
             theirs = ", ".join(f"{n} {v[:12]}" for n, v in first["looped"].items())
             raise Failed(f"{where} on other weights ({theirs}): TEST runs once")
-        if sha is not None and first["bench_sha256"] != sha:
-            raise Failed(f"{where} with meter_bench {first['bench_sha256'][:12]}, not {sha[:12]}: a TEST is one binary")
+        latest = benches(records)[-1]["bench_sha256"]
+        if sha is not None and latest != sha:
+            raise Failed(f"{where} with meter_bench {latest[:12]}, not {sha[:12]}: a TEST is one binary")
 
-    def record_start(self, out, files, sha):
-        entry = {
-            "time": now(),
-            "dir": str(out),
-            "looped": {n: v["sha256"] for n, v in files.items()},
-            "bench_sha256": sha,
-            **provenance(self.repo),
-        }
+    def may_resume(self, out, test, what):
+        """Refuses a call on `out`'s test.json `test` (`run`'s resume, or
+        `score`, the call doing `what`) unless `out` is the recorded TEST's
+        DIR and test.json's binary is the record's latest."""
+        records = self.records()
+        if not records:
+            raise Failed(f"{out} holds a TEST, but no TEST started in this repository ({self.state_dir() / 'test.jsonl'}): TEST runs as recorded")
+        first = records[0]
+        if first["dir"] != str(out):
+            raise Failed(f"{self.where(first)}: TEST runs once, and only that DIR {what}")
+        latest = benches(records)[-1]
+        mine = test["bench_sha256"]
+        if mine != latest["bench_sha256"]:
+            if kind(latest) == "restart" and latest["old_bench_sha256"] == mine:
+                raise Failed(
+                    f"the restart to meter_bench {latest['bench_sha256'][:12]} at {latest['time']} was cut short: {out}'s test.json is"
+                    f" still on {mine[:12]}; `run --restart REASON` again, with meter_bench {latest['bench_sha256'][:12]}, finishes it"
+                )
+            raise Failed(
+                f"{out}'s test.json is on meter_bench {mine[:12]}, the TEST's latest record on {latest['bench_sha256'][:12]}"
+                f" ({self.state_dir() / 'test.jsonl'}): they disagree"
+            )
+
+    def scored(self, out):
+        """What scoring has left in `out`: summary.json, tables.txt and
+        what scores/ holds."""
+        left = [p for p in (out / "summary.json", out / "tables.txt") if p.exists()]
+        if (out / "scores").is_dir():
+            left += sorted(p for p in (out / "scores").rglob("*") if not p.is_dir())
+        return left
+
+    def may_restart(self, out, files, reason, sha=None):
+        """Refuses a restart (the module docstring's rule): REASON given,
+        `out` the recorded TEST's DIR holding its test.json, TEST never
+        scored, a cell to run, `files` the TEST's and DIR's snapshots its
+        own, and, where `sha` (the new binary) is given, a binary the
+        TEST's records don't hold, unless it finishes a restart cut short
+        after its record, on that record's binary. Returns (test.json, the
+        record of the restart cut short or None)."""
+        if not reason.strip():
+            raise Failed("--restart REASON: a restart says why the bench was rebuilt")
+        records = self.records()
+        if not records:
+            raise Failed(f"no TEST started in this repository ({self.state_dir() / 'test.jsonl'}): nothing to restart")
+        first = records[0]
+        where = self.where(first)
+        if first["dir"] != str(out):
+            raise Failed(f"{where}: only that DIR restarts")
+        test = dev_run.read_json(out / "test.json")
+        if test is None:
+            raise Failed(f"{out} holds no test.json: a restart is of a TEST under way")
+        left = self.scored(out)
+        if left:
+            raise Failed(f"{out} holds TEST's scores ({left[0]}): a TEST restarts only before any of it is scored")
+        scoring = [r for r in records if kind(r) == "scoring"]
+        if scoring:
+            raise Failed(f"{where} and was scored at {scoring[0]['time']} (by `{scoring[0]['scoring']}`): a TEST restarts only before any of it is scored")
+        mine = {n: v["sha256"] for n, v in files.items()}
+        recorded = {n: v["sha256"] for n, v in test["looped"].items()}
+        if first["looped"] != mine or recorded != mine or test["looped"] != files:
+            theirs = ", ".join(f"{n} {v[:12]}" for n, v in first["looped"].items())
+            raise Failed(f"{where} on {theirs} (test.json's sources): a restart reruns those files alone, never other weights")
+        for n in names_of(test):
+            p = out / "weights" / f"{n}.json"
+            if not p.is_file() or sha256_file(p) != test["looped"][n]["sha256"]:
+                raise Failed(f"{p} isn't the snapshot test.json records: a restart reruns TEST on its snapshots, never other weights")
+        if len(self.done_cells(out)) == len(cells()):
+            raise Failed(f"every cell of the TEST in {out} is in: a restart is for a defect that stops TEST running, and `run` goes on to score it")
+        latest = benches(records)[-1]
+        old = test["bench_sha256"]
+        if old != latest["bench_sha256"]:
+            if kind(latest) != "restart" or latest["old_bench_sha256"] != old:
+                raise Failed(
+                    f"{out}'s test.json is on meter_bench {old[:12]}, the TEST's latest record on {latest['bench_sha256'][:12]}"
+                    f" ({self.state_dir() / 'test.jsonl'}): they disagree"
+                )
+            if sha is not None and sha != latest["bench_sha256"]:
+                raise Failed(
+                    f"the restart to meter_bench {latest['bench_sha256'][:12]} at {latest['time']} was cut short ({out}'s test.json is"
+                    f" still on {old[:12]}): `--restart` with that binary finishes it, not with {sha[:12]}"
+                )
+            return test, latest
+        if sha == old:
+            raise Failed(f"meter_bench is the TEST's ({sha[:12]}): a restart reruns TEST on a rebuilt bench")
+        held = [r for r in benches(records) if r["bench_sha256"] == sha]
+        if held:
+            raise Failed(
+                f"meter_bench {sha[:12]} is in the TEST's records (its {kind(held[0])} at {held[0]['time']}): a restart is to a binary TEST never ran on"
+            )
+        return test, None
+
+    def restart(self, out, looped, files, sha, reason):
+        """A restart on binary `sha`, under `out`'s lock and test.lock: the
+        refusals again, the weights check, DIR's runs set aside, the record
+        (one cut short already holds it), test.json on the new binary, the
+        runs deleted."""
+        self.state_dir().mkdir(parents=True, exist_ok=True)
+        with self.lock(self.state_dir(), "test.lock"):
+            test, cut = self.may_restart(out, files, reason, sha)
+            self.check(out, looped, "nothing restarted")
+            discarded = len(self.done_cells(out))
+            aside = self.set_aside(out)
+            entry = cut
+            if entry is None:
+                entry = {
+                    "time": now(),
+                    "restart": reason,
+                    "dir": str(out),
+                    "looped": {n: v["sha256"] for n, v in files.items()},
+                    "old_bench_sha256": test["bench_sha256"],
+                    "bench_sha256": sha,
+                    "cells_discarded": discarded,
+                    **provenance(self.repo),
+                }
+                self.record(entry)
+        test["bench_sha256"] = sha
+        test.setdefault("restarts", []).append({k: entry.get(k) for k in RESTART_FIELDS})
+        write_json(out / "test.json", test)
+        self.drop(aside)
+        old, why = entry["old_bench_sha256"], entry["restart"]
+        finished = f", finishing the restart recorded at {entry['time']}" if cut else ""
+        self.say(f"TEST restarted in {out} on meter_bench {sha[:12]} (was {old[:12]}){finished}: {why}; every cell runs again")
+
+    def set_aside(self, out):
+        """Moves DIR's runs/, staging/ and cells.jsonl into a new restart-*
+        directory of `out`, each by one rename, and returns it; one that
+        can't move moves back those that had and raises Failed."""
+        try:
+            aside = Path(tempfile.mkdtemp(prefix="restart-", dir=out))
+        except OSError as e:
+            raise Failed(f"{out}: nowhere to set its runs aside ({e}): nothing restarted") from None
+        moved = []
+        try:
+            for name in SET_ASIDE:
+                if os.path.lexists(out / name):
+                    os.rename(out / name, aside / name)
+                    moved.append(name)
+        except OSError as e:
+            for n in reversed(moved):
+                os.rename(aside / n, out / n)
+            aside.rmdir()
+            raise Failed(f"{out / name} can't be set aside ({e.strerror or e}): nothing restarted") from None
+        return aside
+
+    def drop(self, path):
+        """Deletes `path`, runs a restart set aside, which nothing reads,
+        saying so where it can't."""
+        try:
+            shutil.rmtree(path)
+        except OSError as e:
+            self.say(f"{path}, runs a restart set aside (read by nothing), wasn't deleted: {e}")
+
+    def tidy(self, out):
+        """Deletes, unread, any check-* or restart-* directory a killed call
+        left."""
+        for d in out.glob("check-*"):
+            shutil.rmtree(d, ignore_errors=True)
+        for d in out.glob("restart-*"):
+            self.drop(d)
+
+    def check(self, out, looped, nothing):
+        """Loads the files `looped` through the bench in a check-* directory
+        of `out`, deleted unread; a refusal raises Failed, `nothing` saying
+        what it leaves undone."""
+        check = Path(tempfile.mkdtemp(prefix="check-", dir=out))
+        try:
+            snaps = {}
+            for n, p in looped.items():
+                snaps[n] = check / f"{n}.json"
+                shutil.copyfile(p, snaps[n])
+            code, err = self.bench.call(check_args(check / "runs", snaps), CHECK_LIMIT)
+        finally:
+            shutil.rmtree(check, ignore_errors=True)
+        if code != 0:
+            why = [line.split(": ", 2)[-1] for line in err.splitlines() if line.startswith("failed ")]
+            raise Failed(f"the bench refused the weights ({nothing}):\n  " + "\n  ".join(why or err.strip().splitlines()[-1:] or ["ran past its limit"]))
+
+    def record(self, entry):
+        """Appends `entry` to test.jsonl, durably."""
         with open(self.state_dir() / "test.jsonl", "a") as f:
             f.write(json.dumps(entry) + "\n")
             f.flush()
             os.fsync(f.fileno())
+
+    def record_start(self, out, files, sha):
+        self.record(
+            {
+                "time": now(),
+                "dir": str(out),
+                "looped": {n: v["sha256"] for n, v in files.items()},
+                "bench_sha256": sha,
+                **provenance(self.repo),
+            }
+        )
 
     def begin(self, out, looped, files, sha):
         """A DIR's first call: the check, the start's record, the
@@ -716,18 +992,7 @@ class Test:
         self.state_dir().mkdir(parents=True, exist_ok=True)
         with self.lock(self.state_dir(), "test.lock"):
             self.may_start(out, files, sha)
-            check = Path(tempfile.mkdtemp(prefix="check-", dir=out))
-            try:
-                snaps = {}
-                for n, p in looped.items():
-                    snaps[n] = check / f"{n}.json"
-                    shutil.copyfile(p, snaps[n])
-                code, err = self.bench.call(check_args(check / "runs", snaps), CHECK_LIMIT)
-            finally:
-                shutil.rmtree(check, ignore_errors=True)
-            if code != 0:
-                why = [line.split(": ", 2)[-1] for line in err.splitlines() if line.startswith("failed ")]
-                raise Failed("the bench refused the weights (nothing started):\n  " + "\n  ".join(why or err.strip().splitlines()[-1:] or ["ran past its limit"]))
+            self.check(out, looped, "nothing started")
             self.record_start(out, files, sha)
         (out / "weights").mkdir(exist_ok=True)
         for n, p in looped.items():
@@ -811,15 +1076,37 @@ class Test:
 
     # --- scoring -----------------------------------------------------
 
-    def score_into(self, out, names, deadline):
-        """Runs the score jobs DIR/scores lacks until `deadline`: whether
-        every one is there."""
+    def note_scoring(self, out, test, cmd):
+        """Appends TEST's scoring record (by `cmd`) to test.jsonl, under
+        test.lock, unless it holds one: called before any of score.py's
+        output reaches DIR."""
+        self.state_dir().mkdir(parents=True, exist_ok=True)
+        with self.lock(self.state_dir(), "test.lock"):
+            if any(kind(r) == "scoring" for r in self.records()):
+                return
+            self.record(
+                {
+                    "time": now(),
+                    "scoring": cmd,
+                    "dir": str(out),
+                    "looped": {n: v["sha256"] for n, v in test["looped"].items()},
+                    "bench_sha256": test["bench_sha256"],
+                    **provenance(self.repo),
+                }
+            )
+
+    def score_into(self, out, test, deadline, cmd):
+        """Runs the score jobs DIR/scores lacks until `deadline`, the
+        scoring record before the first output is written: whether every
+        one is there."""
         scores = out / "scores"
-        jobs = [(k, a) for k, a in score_jobs(out / "runs", names) if not (scores / f"{k}.txt").exists()]
+        jobs = [(k, a) for k, a in score_jobs(out / "runs", names_of(test)) if not (scores / f"{k}.txt").exists()]
         if not jobs:
             return True
         self.say(f"scoring: {len(jobs)} score.py calls on {self.threads} threads")
         done = self.bench.score_many(jobs, deadline, self.threads)
+        if done:
+            self.note_scoring(out, test, cmd)
         for key, text in done.items():
             p = scores / f"{key}.txt"
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -831,8 +1118,10 @@ class Test:
     def texts(self, out, names):
         return {k: (out / "scores" / f"{k}.txt").read_text() for k, _, _, _ in score_keys(names)}
 
-    def finish(self, out, names, test):
-        """The summary from DIR/scores: summary.json (last) and tables.txt."""
+    def finish(self, out, test, cmd):
+        """The summary from DIR/scores: summary.json (last) and tables.txt,
+        the scoring record before them."""
+        names = names_of(test)
         try:
             summary = summarize(self.texts(out, names), names)
         except ValueError as e:
@@ -844,30 +1133,33 @@ class Test:
                 "commit": test["commit"],
                 "dirty": test["dirty"],
                 "runs": test["runs"],
+                "restarts": test.get("restarts", []),
                 "disk": disk(out),
             }
         )
         text = tables(summary, names, test)
+        self.note_scoring(out, test, cmd)
         (out / "tables.txt").write_text(text)
         write_json(out / "summary.json", summary)
         self.say(text.rstrip(), "", f"TEST complete: {out / 'summary.json'}, {out / 'tables.txt'}")
         return 0
 
     def score(self, out):
-        """`score DIR`: the scoring a complete DIR lacks, then the summary."""
+        """`score DIR`: the scoring a complete DIR, the recorded TEST's,
+        lacks, then the summary."""
         out = Path(out).resolve()
         test = dev_run.read_json(out / "test.json")
         if test is None:
             raise Failed(f"{out} holds no TEST (test.json)")
+        self.may_resume(out, test, "is scored")
         left = len(cells()) - len(self.done_cells(out))
         if left:
             raise Failed(f"{out}: {left} of {len(cells())} cells to run; `run` goes on with them")
-        names = names_of(test)
         with self.lock(out):
-            if not self.score_into(out, names, self.clock() + self.limit):
+            if not self.score_into(out, test, self.clock() + self.limit, "score"):
                 self.say(f"scoring of {out} to finish: call `score` again")
                 return UNFINISHED
-            return self.finish(out, names, test)
+            return self.finish(out, test, "score")
 
 
 def now():
@@ -906,6 +1198,7 @@ def main(argv=None, test=None):
     r = sub.add_parser("run", help="run TEST into DIR (resumable; once)", allow_abbrev=False)
     r.add_argument("--looped", action="append", metavar="NAME=PATH", required=True)
     r.add_argument("--out", required=True, metavar="DIR")
+    r.add_argument("--restart", metavar="REASON", help="rerun the whole TEST on a rebuilt bench (the module docstring's rule)")
     s = sub.add_parser("score", help="score a DIR whose runs are complete and write its summary", allow_abbrev=False)
     s.add_argument("dir")
     a = p.parse_args(argv)
@@ -916,7 +1209,7 @@ def main(argv=None, test=None):
         if a.cmd == "plan":
             return test.plan(parse_looped(a.looped))
         if a.cmd == "run":
-            return test.run(parse_looped(a.looped), a.out)
+            return test.run(parse_looped(a.looped), a.out, restart=a.restart)
         return test.score(a.dir)
     except Failed as e:
         print(f"test_run.py: {e}", file=sys.stderr)

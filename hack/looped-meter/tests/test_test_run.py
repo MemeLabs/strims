@@ -5,12 +5,23 @@ nothing else, a TEST in calls that each stop inside their limit and resume
 where the last stopped (a cell cut short or left half-written runs again,
 from nothing, and a check a killed start left is removed), the drivers'
 order kept across calls, the run-once refusal, for a DIR and for the
-repository (the starts' record in its shared git directory), a resume
-refused other weights or another binary, a call failed by a binary rebuilt
-under it, the weights check that starts nothing, and the summary of
-score.py's output (testdata/score-test-*.txt, captured from a sweep of
-steady, byzantine and byzclean over tcp and cable at the sample seed,
-driven by main and two sanity-weight files, hand and trained), each
+repository (the record in its shared git directory: no start again once
+scored, a torn or invalid line stopping every call), a resume refused
+other weights, another binary or another DIR, a copy neither run nor
+scored, the scoring record written before any score, a call failed by a
+binary rebuilt under it, the weights check that starts nothing, a restart
+on a rebuilt bench (the whole TEST run again from nothing, its record and
+the cells it discarded, a lost test.json taking the restart's binary, a
+symlinked runs/ set aside as a link, a restart killed after its record
+refused by every resume and finished by a restart, one killed before it
+leaving the TEST on its binary) and its refusals (once anything is scored,
+in DIR or by the record, once every cell is in, other weights or the same
+bytes at another path, other snapshots, another DIR or none started, a
+binary the records hold, no reason, weights the new bench refuses, runs/
+or staging/ that can't be set aside), each changing nothing, and the
+summary of score.py's output (testdata/score-test-*.txt, captured from a
+sweep of steady, byzantine and byzclean over tcp and cable at the sample
+seed, driven by main and two sanity-weight files, hand and trained), each
 score.py call over its scope's cells (the fake answers with the captured
 rows of those cells alone, their n telling the transports apart, and the
 byzantine sensitivity only beside byzclean); and the real Bench's score.py
@@ -20,14 +31,18 @@ calls side by side, cut at their deadline.
 """
 
 import contextlib
+import fcntl
 import io
 import json
 import math
+import os
+import shutil
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 TOOLS = HERE.parent
@@ -115,10 +130,12 @@ class FakeBench:
     with its first seed's runs half written; the check fails with
     fail="check"; swap=(k, sha) rebuilds the binary as `sha` during the
     k-th cell's call. Scoring takes a second a call and answers with
-    fake_score of its driver's captured output over its --cells."""
+    fake_score of its driver's captured output over its --cells; with
+    noscore, it finishes none."""
 
-    def __init__(self, clock, slow=None, fail=None, sha="b" * 64, swap=None):
+    def __init__(self, clock, slow=None, fail=None, sha="b" * 64, swap=None, noscore=False):
         self.clock = clock
+        self.noscore = noscore
         self.slow = slow or {}
         self.fail = fail
         self.sha = sha
@@ -167,7 +184,7 @@ class FakeBench:
 
     def score_many(self, jobs, deadline, threads):
         done = {}
-        for key, argv in jobs:
+        for key, argv in [] if self.noscore else jobs:
             if self.clock.t >= deadline:
                 break
             self.clock.t += 1.0
@@ -218,7 +235,7 @@ class Case(unittest.TestCase):
     def run_cli(self, *names, bench=None, limit=test_run.CALL_LIMIT, out=None):
         return self.cli(["run", *self.looped(*names), "--out", str(out or self.out)], bench, limit)
 
-    def starts(self):
+    def records(self):
         p = self.state / "test.jsonl"
         return [json.loads(line) for line in p.read_text().splitlines()] if p.exists() else []
 
@@ -465,12 +482,12 @@ class Once(Case):
         code, _, err, _ = self.run_cli(out=other)
         self.assertEqual(code, 1)
         self.assertIn("TEST runs once", err)
-        self.assertEqual(len(self.starts()), 1)
+        self.assertEqual([test_run.kind(r) for r in self.records()], ["start", "scoring"])
 
     def test_the_start_is_recorded_for_the_repository(self):
         code, _, err, _ = self.run_cli("hand", "trained")
         self.assertEqual(code, 3, err)
-        (start,) = self.starts()
+        (start,) = self.records()
         self.assertEqual(start["dir"], str(self.out.resolve()))
         self.assertEqual(list(start["looped"].items()), [(n, test_run.sha256_file(self.files[n])) for n in ("hand", "trained")])
         self.assertEqual(start["bench_sha256"], "b" * 64)
@@ -496,7 +513,53 @@ class Once(Case):
         # Its own files and binary start it again, a second start recorded.
         code, _, err, _ = self.run_cli()
         self.assertEqual(code, 3, err)
-        self.assertEqual([s["dir"] for s in self.starts()], [str(self.out.resolve())] * 2)
+        self.assertEqual([s["dir"] for s in self.records()], [str(self.out.resolve())] * 2)
+
+    def test_a_dir_deleted_once_scored_starts_nothing_again(self):
+        bench = FakeBench(self.clock, slow={c[3]: 4.0 for c in test_run.cells()})
+        code, out, _, _ = self.run_cli(bench=bench)
+        self.assertEqual(code, 3)
+        self.assertIn("scoring to finish", out)
+        shutil.rmtree(self.out)
+        for call, needle in (
+            (self.run_cli, "and was scored at"),
+            (lambda: self.cli(["run", "--restart", "x", *self.looped(), "--out", str(self.out)], FakeBench(self.clock, sha="c" * 64)), "holds no test.json"),
+        ):
+            code, _, err, b = call()
+            self.assertEqual(code, 1, err)
+            self.assertIn(needle, err)
+            self.assertEqual((b.builds, b.calls), ([], []))
+            self.assertFalse(self.out.exists())
+        self.assertEqual([test_run.kind(r) for r in self.records()], ["start", "scoring"])
+
+    def test_a_torn_record_stops_every_call_naming_its_line(self):
+        code, _, _, _ = self.run_cli()
+        self.assertEqual(code, 3)
+        record = self.state / "test.jsonl"
+        good = record.read_text()
+        other = self.tmp / "other"
+        calls = (
+            self.run_cli,
+            lambda: self.run_cli(out=other),
+            lambda: self.cli(["run", "--restart", "x", *self.looped(), "--out", str(self.out)], FakeBench(self.clock, sha="c" * 64)),
+            lambda: self.cli(["score", str(self.out)]),
+        )
+        for line, why in (
+            ('{"time": "2026-11-25T00:00:00+00:00", "restart": "x", "dir"', "Expecting"),
+            ('{"time": "2026-11-25T00:00:00+00:00", "restart": "x"}', "not a start, restart or scoring record"),
+            ("[]", "not a start, restart or scoring record"),
+        ):
+            record.write_text(good + line)
+            for call in calls:
+                code, _, err, b = call()
+                self.assertEqual(code, 1, err)
+                self.assertIn(f"{record}:2: a torn or invalid line ({why}", err)
+                self.assertEqual(b.calls, [])
+            self.assertEqual(record.read_text(), good + line)
+        record.write_text(good.replace('"dir"', '"scoring": "run", "dir"'))
+        code, _, err, _ = self.run_cli()
+        self.assertEqual(code, 1, err)
+        self.assertIn(f"{record}:1: a torn or invalid line (the first record isn't a start)", err)
 
     def test_a_resume_refuses_other_weights(self):
         code, _, _, bench = self.run_cli()
@@ -527,11 +590,11 @@ class Once(Case):
         self.assertFalse((self.out / "test.json").exists())
         self.assertFalse((self.out / "runs").exists())
         self.assertEqual(bench.bench_calls(), [])
-        self.assertEqual(self.starts(), [])
+        self.assertEqual(self.records(), [])
         self.assertEqual(list(self.out.glob("check-*")), [])
         code, _, err, _ = self.run_cli()
         self.assertEqual(code, 3)
-        self.assertEqual(len(self.starts()), 1)
+        self.assertEqual(len(self.records()), 1)
 
     def test_the_snapshot_and_provenance_are_recorded(self):
         self.complete("hand", "trained")
@@ -554,6 +617,328 @@ class Once(Case):
         code, _, err, _ = self.cli(["run", *self.looped("hand", "hand"), "--out", str(self.out)])
         self.assertIn("named twice", err)
         self.assertFalse(self.out.exists())
+
+
+class Restart(Case):
+    REASON = "loss-str0m-state-cable hangs: a lost first chunk"
+
+    def restart_cli(self, *names, bench=None, out=None, reason=REASON, limit=test_run.CALL_LIMIT):
+        argv = ["run", "--restart", reason, *self.looped(*names), "--out", str(out or self.out)]
+        return self.cli(argv, bench, limit)
+
+    def tree(self):
+        """Every file under DIR and the record: {path: bytes}."""
+        files = {p: p.read_bytes() for p in self.out.rglob("*") if p.is_file()} if self.out.exists() else {}
+        record = self.state / "test.jsonl"
+        if record.exists():
+            files[record] = record.read_bytes()
+        return files
+
+    def started(self, **kw):
+        """A TEST under way on binary b…: some of its cells run."""
+        code, _, err, _ = self.run_cli(limit=300, **kw)
+        self.assertEqual(code, 3, err)
+        self.assertGreater(len(list((self.out / "runs").iterdir())), 0)
+
+    def refused(self, call, *needles):
+        """`call` (returning cli's tuple) fails with each of `needles` in its
+        error, and changes nothing in DIR or the record."""
+        before = self.tree()
+        code, _, err, bench = call()
+        self.assertEqual(code, 1, err)
+        for n in needles:
+            self.assertIn(n, err)
+        self.assertEqual(self.tree(), before)
+        self.assertEqual(bench.bench_calls(), [])
+        return bench
+
+    def test_a_restart_reruns_the_whole_test_on_the_rebuilt_bench(self):
+        self.started()
+        discarded = len(list((self.out / "runs").iterdir()))
+        (self.out / "staging" / "x-tcp-state-cable").mkdir(parents=True)
+        bench = FakeBench(self.clock, sha="c" * 64)
+        code, out, err, _ = self.restart_cli(bench=bench)
+        self.assertEqual(code, 3, err)
+        self.assertIn(f"TEST restarted in {self.out.resolve()} on meter_bench cccccccccccc (was bbbbbbbbbbbb)", out)
+        # The new binary loaded the files first, then every cell ran from
+        # the first, none kept from before.
+        self.assertEqual(flags(bench.calls[0])["--threads"], "1")
+        cells = [dev_run.cell(*conditions(a)[0][:3]) for a in bench.bench_calls()]
+        self.assertEqual(cells, [c[3] for c in test_run.cells()[: len(cells)]])
+        self.assertEqual(sorted(p.name for p in (self.out / "runs").iterdir()), sorted(cells))
+        walls = [json.loads(line)["cell"] for line in (self.out / "cells.jsonl").read_text().splitlines()]
+        self.assertEqual(walls, cells)
+        self.assertFalse((self.out / "staging" / "x-tcp-state-cable").exists())
+        t = self.read_test()
+        self.assertEqual(t["bench_sha256"], "c" * 64)
+        (r,) = t["restarts"]
+        self.assertEqual((r["restart"], r["old_bench_sha256"], r["bench_sha256"]), (self.REASON, "b" * 64, "c" * 64))
+        self.assertEqual(r["cells_discarded"], discarded)
+        self.assertEqual(r, {k: self.records()[-1][k] for k in test_run.RESTART_FIELDS})
+        self.assertEqual(list(self.out.glob("restart-*")), [])
+        self.assertEqual(t["calls"][-1]["restart"], self.REASON)
+        self.assertEqual(t["calls"][-1]["cells_before"], 0)
+        # It goes on as a TEST of the new binary: the old one is refused.
+        self.refused(self.run_cli, "a TEST is one binary")
+        self.complete(bench=bench)
+        cells = [dev_run.cell(*conditions(a)[0][:3]) for a in bench.bench_calls()]
+        self.assertEqual(sorted(cells), sorted(c[3] for c in test_run.cells()))
+        s = json.loads((self.out / "summary.json").read_text())
+        self.assertEqual(s["bench_sha256"], "c" * 64)
+        self.assertEqual(s["restarts"], t["restarts"])
+        self.assertIn(
+            f"\nrestart {r['time']}: meter_bench bbbbbbbbbbbb -> cccccccccccc, {r['cells_discarded']} cells discarded: {self.REASON}\n",
+            (self.out / "tables.txt").read_text(),
+        )
+
+    def test_the_restart_is_recorded_for_the_repository(self):
+        self.started()
+        discarded = len(list((self.out / "runs").iterdir()))
+        code, _, err, _ = self.restart_cli(bench=FakeBench(self.clock, sha="c" * 64), limit=300)
+        self.assertEqual(code, 3, err)
+        start, restart = self.records()
+        self.assertNotIn("restart", start)
+        self.assertEqual(restart["restart"], self.REASON)
+        self.assertEqual(restart["cells_discarded"], discarded)
+        self.assertEqual(restart["dir"], str(self.out.resolve()))
+        self.assertEqual(restart["looped"], start["looped"])
+        self.assertEqual((restart["old_bench_sha256"], restart["bench_sha256"]), ("b" * 64, "c" * 64))
+        for k in ("time", "commit", "dirty"):
+            self.assertIn(k, restart)
+        # A start in the DIR whose test.json was lost takes the restart's
+        # binary, not the start's.
+        (self.out / "test.json").unlink()
+        self.refused(self.run_cli, "with meter_bench cccccccccccc, not bbbbbbbbbbbb: a TEST is one binary")
+        code, _, err, _ = self.run_cli(bench=FakeBench(self.clock, sha="c" * 64), limit=300)
+        self.assertEqual(code, 3, err)
+        # A second defect restarts it again, on a third binary.
+        code, _, err, _ = self.restart_cli(bench=FakeBench(self.clock, sha="d" * 64), reason="another", limit=300)
+        self.assertEqual(code, 3, err)
+        self.assertEqual([s.get("restart") for s in self.records()], [None, self.REASON, None, "another"])
+        self.assertEqual(self.records()[-1]["old_bench_sha256"], "c" * 64)
+        # A binary the records hold, the start's or a restart's, is refused.
+        for sha, was in (("b", "its start at"), ("c", "its restart at")):
+            self.refused(lambda: self.restart_cli(bench=FakeBench(self.clock, sha=sha * 64)), f"meter_bench {sha * 12} is in the TEST's records ({was}")
+
+    def test_a_restart_after_scoring_is_refused(self):
+        bench = FakeBench(self.clock, slow={c[3]: 4.0 for c in test_run.cells()})
+        code, out, _, _ = self.run_cli(bench=bench)
+        self.assertEqual(code, 3)
+        self.assertIn("scoring to finish", out)
+        new = FakeBench(self.clock, sha="c" * 64)
+        self.refused(lambda: self.restart_cli(bench=new), "holds TEST's scores", "before any of it is scored")
+        self.assertEqual((new.builds, new.calls), ([], []))
+        # A score.py output half written, or the tables alone, is scoring too.
+        for p in sorted((self.out / "scores").rglob("*.txt")):
+            p.unlink()
+        (self.out / "scores" / "all" / "steady-main.txt.tmp").write_text("")
+        self.refused(lambda: self.restart_cli(bench=new), "holds TEST's scores")
+        for p in (self.out / "scores").rglob("*"):
+            if p.is_file():
+                p.unlink()
+        (self.out / "tables.txt").write_text("")
+        self.refused(lambda: self.restart_cli(bench=new), "tables.txt")
+        (self.out / "tables.txt").unlink()
+        # With nothing scored left in DIR, the record refuses it.
+        shutil.rmtree(self.out / "scores")
+        self.refused(lambda: self.restart_cli(bench=new), "and was scored at", "(by `run`): a TEST restarts only before any of it is scored")
+        self.assertEqual((new.builds, new.calls), ([], []))
+        self.complete(bench=bench)
+        self.refused(lambda: self.restart_cli(bench=new), "TEST runs once")
+
+    def test_a_restart_on_other_weights_is_refused(self):
+        self.started()
+        new = FakeBench(self.clock, sha="c" * 64)
+        self.refused(lambda: self.restart_cli("hand", "trained", bench=new), "a restart reruns those files alone")
+        self.refused(lambda: self.restart_cli("trained", bench=new), "a restart reruns those files alone")
+        self.files["hand"].write_text("{}")
+        self.refused(lambda: self.restart_cli(bench=new), "a restart reruns those files alone")
+        self.assertEqual((new.builds, new.calls), ([], []))
+
+    def test_a_restart_in_another_dir_is_refused(self):
+        other = self.tmp / "other"
+        # No TEST started: nothing to restart.
+        self.refused(lambda: self.restart_cli(out=other), "nothing to restart")
+        self.assertFalse(other.exists())
+        self.started()
+        new = FakeBench(self.clock, sha="c" * 64)
+        self.refused(lambda: self.restart_cli(bench=new, out=other), f"started in {self.out.resolve()}", "only that DIR restarts")
+        self.assertFalse(other.exists())
+        # The recorded DIR without its test.json holds no TEST under way.
+        (self.out / "test.json").unlink()
+        self.refused(lambda: self.restart_cli(bench=new), "holds no test.json")
+        self.assertEqual((new.builds, new.calls), ([], []))
+
+    def test_a_restart_needs_a_rebuilt_bench_a_reason_and_its_weights_loaded(self):
+        self.started()
+        self.refused(lambda: self.restart_cli(), "meter_bench is the TEST's (bbbbbbbbbbbb)")
+        self.refused(lambda: self.restart_cli(bench=FakeBench(self.clock, sha="c" * 64), reason=" "), "says why")
+        bench = self.refused(lambda: self.restart_cli(bench=FakeBench(self.clock, sha="c" * 64, fail="check")), "the bench refused the weights (nothing restarted)")
+        self.assertEqual(len(bench.calls), 1)
+        self.assertEqual(list(self.out.glob("check-*")), [])
+
+    def test_a_restart_on_the_same_bytes_at_another_path_is_refused(self):
+        self.started()
+        copy = self.tmp / "elsewhere" / self.files["hand"].name
+        copy.parent.mkdir()
+        copy.write_bytes(self.files["hand"].read_bytes())
+        self.files["hand"] = copy
+        new = FakeBench(self.clock, sha="c" * 64)
+        self.refused(lambda: self.restart_cli(bench=new), "(test.json's sources): a restart reruns those files alone")
+        self.assertEqual((new.builds, new.calls), ([], []))
+
+    def test_a_restart_over_other_snapshots_is_refused(self):
+        self.started()
+        snap = self.out / "weights" / "hand.json"
+        new = FakeBench(self.clock, sha="c" * 64)
+        snap.write_text("{}")
+        self.refused(lambda: self.restart_cli(bench=new), f"{snap} isn't the snapshot test.json records")
+        snap.unlink()
+        self.refused(lambda: self.restart_cli(bench=new), f"{snap} isn't the snapshot test.json records")
+        self.assertEqual((new.builds, new.calls), ([], []))
+
+    def test_a_restart_killed_after_its_record_is_finished_by_a_restart_alone(self):
+        self.started()
+        done = sorted(p.name for p in (self.out / "runs").iterdir())
+        write_json = test_run.write_json
+
+        def killed(path, obj):
+            if Path(path).name == "test.json":
+                raise KeyboardInterrupt
+            write_json(path, obj)
+
+        new = FakeBench(self.clock, sha="c" * 64)
+        with mock.patch.object(test_run, "write_json", killed):
+            code, _, err, _ = self.restart_cli(bench=new)
+        self.assertEqual(code, 130, err)
+        # The kill left the runs set aside, the restart recorded and
+        # test.json on the old binary.
+        (aside,) = self.out.glob("restart-*")
+        self.assertEqual(sorted(p.name for p in (aside / "runs").iterdir()), done)
+        self.assertTrue((aside / "cells.jsonl").exists())
+        self.assertFalse((self.out / "runs").exists())
+        self.assertEqual(self.read_test()["bench_sha256"], "b" * 64)
+        start, restart = self.records()
+        self.assertEqual((restart["bench_sha256"], restart["cells_discarded"]), ("c" * 64, len(done)))
+        # Every resume refuses it, on either binary, changing nothing.
+        for sha in ("b", "c"):
+            self.refused(
+                lambda: self.run_cli(bench=FakeBench(self.clock, sha=sha * 64)),
+                "the restart to meter_bench cccccccccccc at",
+                "was cut short",
+                "`run --restart REASON` again, with meter_bench cccccccccccc, finishes it",
+            )
+        self.refused(lambda: self.cli(["score", str(self.out)]), "was cut short")
+        # A restart to another binary is refused; on the recorded one it
+        # finishes, recording nothing more, and the aside is deleted.
+        self.refused(lambda: self.restart_cli(bench=FakeBench(self.clock, sha="d" * 64)), "finishes it, not with dddddddddddd")
+        code, out, err, bench = self.restart_cli(bench=new, reason="again")
+        self.assertEqual(code, 3, err)
+        self.assertIn(f"on meter_bench cccccccccccc (was bbbbbbbbbbbb), finishing the restart recorded at {restart['time']}: {self.REASON}", out)
+        self.assertEqual(list(self.out.glob("restart-*")), [])
+        self.assertEqual(self.records(), [start, restart])
+        t = self.read_test()
+        self.assertEqual(t["bench_sha256"], "c" * 64)
+        self.assertEqual(t["restarts"], [{k: restart[k] for k in test_run.RESTART_FIELDS}])
+        cells = [dev_run.cell(*conditions(a)[0][:3]) for a in bench.bench_calls()]
+        self.assertEqual(cells, [c[3] for c in test_run.cells()[: len(cells)]])
+
+    def test_a_restart_killed_before_its_record_leaves_the_test_on_its_binary(self):
+        self.started()
+        record = test_run.Test.record
+
+        def killed(self_, entry):
+            if "restart" in entry:
+                raise KeyboardInterrupt
+            record(self_, entry)
+
+        with mock.patch.object(test_run.Test, "record", killed):
+            code, _, err, _ = self.restart_cli(bench=FakeBench(self.clock, sha="c" * 64))
+        self.assertEqual(code, 130, err)
+        (aside,) = self.out.glob("restart-*")
+        self.assertEqual(len(self.records()), 1)
+        # A resume on the TEST's binary deletes the runs set aside and runs
+        # every cell again from the first.
+        bench = FakeBench(self.clock)
+        code, _, err, _ = self.run_cli(bench=bench, limit=300)
+        self.assertEqual(code, 3, err)
+        self.assertFalse(aside.exists())
+        self.assertEqual(self.read_test()["calls"][-1]["cells_before"], 0)
+        cells = [dev_run.cell(*conditions(a)[0][:3]) for a in bench.bench_calls()]
+        self.assertEqual(cells, [c[3] for c in test_run.cells()[: len(cells)]])
+
+    @unittest.skipIf(os.geteuid() == 0, "root moves a directory it can't write to")
+    def test_runs_that_cant_be_set_aside_restart_nothing(self):
+        self.started()
+        (self.out / "staging" / "x-tcp-state-cable").mkdir(parents=True)
+        new = FakeBench(self.clock, sha="c" * 64)
+        # A directory without write permission can't move (its .. entry
+        # can't change): runs/, the first, or staging/, after runs/ moved.
+        for name in ("runs", "staging"):
+            d = self.out / name
+            d.chmod(0o555)
+            self.addCleanup(d.chmod, 0o755)
+            self.refused(lambda: self.restart_cli(bench=new), f"{d} can't be set aside (Permission denied): nothing restarted")
+            d.chmod(0o755)
+            self.assertTrue((self.out / "runs").is_dir())
+            self.assertEqual(list(self.out.glob("restart-*")), [])
+            self.assertEqual(self.read_test()["bench_sha256"], "b" * 64)
+            self.assertEqual(len(self.records()), 1)
+        code, _, err, _ = self.restart_cli(bench=new)
+        self.assertEqual(code, 3, err)
+
+    def test_a_symlinked_runs_is_set_aside_as_a_link(self):
+        self.started()
+        elsewhere = self.tmp / "elsewhere-runs"
+        (self.out / "runs").rename(elsewhere)
+        (self.out / "runs").symlink_to(elsewhere)
+        kept = sorted(p.name for p in elsewhere.iterdir())
+        bench = FakeBench(self.clock, sha="c" * 64)
+        code, _, err, _ = self.restart_cli(bench=bench, limit=300)
+        self.assertEqual(code, 3, err)
+        self.assertFalse((self.out / "runs").is_symlink())
+        self.assertEqual(self.records()[-1]["cells_discarded"], len(kept))
+        cells = [dev_run.cell(*conditions(a)[0][:3]) for a in bench.bench_calls()]
+        self.assertEqual(sorted(p.name for p in (self.out / "runs").iterdir()), sorted(cells))
+        self.assertEqual(cells, [c[3] for c in test_run.cells()[: len(cells)]])
+        # The link went with the aside; what it named is untouched.
+        self.assertEqual(sorted(p.name for p in elsewhere.iterdir()), kept)
+
+    def test_a_copy_is_neither_scored_nor_run_and_scoring_is_recorded_first(self):
+        bench = FakeBench(self.clock, noscore=True)
+        self.assertEqual([self.run_cli(bench=bench)[0] for _ in range(3)], [3, 3, 3])
+        self.assertEqual(len(list((self.out / "runs").iterdir())), 180)
+        self.assertEqual(len(self.records()), 1)
+        # Every cell in, the TEST restarts no more.
+        self.refused(lambda: self.restart_cli(bench=FakeBench(self.clock, sha="c" * 64)), "every cell of the TEST", "is in")
+        copy = self.tmp / "copy"
+        shutil.copytree(self.out, copy)
+        for call, needle in (
+            (lambda: self.cli(["score", str(copy)]), "TEST runs once, and only that DIR is scored"),
+            (lambda: self.run_cli(out=copy), "TEST runs once, and only that DIR resumes"),
+        ):
+            code, _, err, b = call()
+            self.assertEqual(code, 1, err)
+            self.assertIn(f"this repository's TEST started in {self.out.resolve()}", err)
+            self.assertIn(needle, err)
+            self.assertEqual((b.calls, b.scored), ([], []))
+        self.assertFalse((copy / "scores").exists())
+        self.assertEqual(len(self.records()), 1)
+        # Scoring the DIR records it before writing its first output: with
+        # the record's lock held elsewhere, nothing is written.
+        with open(self.state / "test.lock", "w") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            code, _, err, _ = self.cli(["score", str(self.out)])
+        self.assertEqual(code, 1)
+        self.assertIn("test.lock", err)
+        self.assertFalse((self.out / "scores").exists())
+        code, _, err, _ = self.cli(["score", str(self.out)])
+        self.assertEqual(code, 0, err)
+        start, scoring = self.records()
+        self.assertEqual(
+            (scoring["scoring"], scoring["dir"], scoring["looped"], scoring["bench_sha256"]),
+            ("score", str(self.out.resolve()), start["looped"], "b" * 64),
+        )
 
 
 class Summary(Case):
@@ -611,9 +996,11 @@ class Summary(Case):
         s = json.loads((self.out / "summary.json").read_text())
         self.assertEqual(s["runs"], 17280)
         self.assertEqual(s["bench_sha256"], "b" * 64)
+        self.assertEqual(s["restarts"], [])
         self.assertAlmostEqual(s["headline"]["looped:hand"]["e50"], 0.14)
         text = (self.out / "tables.txt").read_text()
         self.assertIn("headline, every transport", text)
+        self.assertIn("\nrestarts: none\n", text)
         self.assertIn("headline, firefox", text)
         self.assertIn("lag99 by class-bucket, str0m (ms, each driving)", text)
         self.assertRegex(text, r"\nlooped:hand\s+0\.14\s+0\.04\s+0\.03\s+0  3 of 45 with readings, lag99 over 3\n")
