@@ -1,0 +1,25 @@
+# Copyright 2026 Strims contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# The looped meter's trainer (hack/looped-meter/train): the venv it runs
+# in, hack/looped-meter/train/.venv, which
+# `uv run --project hack/looped-meter/train --locked` makes. torch is the
+# CPU-only build, from PyTorch's own index.
+
+[project]
+name = "looped-train"
+version = "0"
+requires-python = ">=3.14,<3.15"
+dependencies = ["numpy==2.5.4", "torch==2.15.0"]
+
+[tool.uv]
+package = false
+python-preference = "only-system"
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

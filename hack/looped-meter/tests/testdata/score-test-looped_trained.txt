@@ -1,0 +1,38 @@
+tracking against the sims truth (log2 reading/truth; shares of readings; seconds)
+meter           class              n    e10    e50    e90   in25    low   high   drop   rise   over  under
+gcc             byzantine-cable    1  -0.55   0.65   0.67   0.07   0.06   0.78      -      -   0.80   0.00
+looped:hand     byzantine-cable    1  -0.06  -0.01   0.05   0.96   0.03   0.00      -      -   0.00   0.00
+looped:trained  byzantine-cable    1   0.94   0.99   1.05   0.03   0.00   0.96      -      -   0.96   0.00
+main            byzantine-cable    1  -0.03  -0.00   0.03   0.93   0.00   0.07      -      -   0.03   0.00
+main-known      byzantine-cable    1  -0.03  -0.00   0.03   1.00   0.00   0.00      -      -   0.00   0.00
+oracle          byzantine-cable    1   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.00   0.00
+train-pool      byzantine-cable    1  -2.17  -1.51  -1.04   0.02   0.94   0.04      -      -   0.03   0.00
+gcc             byzclean-cable     1   0.03   0.66   0.68   0.08   0.04   0.82      -      -   0.85   0.00
+looped:hand     byzclean-cable     1  -0.06  -0.01   0.04   0.96   0.03   0.00      -      -   0.00   0.00
+looped:trained  byzclean-cable     1   0.94   0.99   1.04   0.03   0.00   0.96      -      -   0.96   0.00
+main            byzclean-cable     1  -0.03  -0.00   0.03   0.93   0.00   0.07      -      -   0.03   0.00
+main-known      byzclean-cable     1  -0.03  -0.00   0.03   1.00   0.00   0.00      -      -   0.00   0.00
+oracle          byzclean-cable     1   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.00   0.00
+train-pool      byzclean-cable     1  -2.10  -1.63  -0.98   0.01   0.93   0.07      -      -   0.03   0.00
+gcc             steady-cable       1  -1.01   0.56   0.77   0.20   0.14   0.42      -      -   0.10   0.06
+looped:hand     steady-cable       1  -3.01  -0.42   0.03   0.49   0.40   0.00      -      -   0.00   0.24
+looped:trained  steady-cable       1  -2.01   0.58   1.03   0.15   0.23   0.49      -      -   0.10   0.10
+main            steady-cable       1  -0.99  -0.02   0.53   0.51   0.12   0.01      -      -   0.00   0.07
+main-known      steady-cable       1  -0.21   0.05   0.05   0.94   0.02   0.00      -      -   0.00   0.00
+oracle          steady-cable       1   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.00   0.00
+train-pool      steady-cable       1  -0.55   1.08   1.23   0.09   0.09   0.78      -      -   0.07   0.00
+
+closed loop (ms; shares)
+driver          class              n   lag50   lag99   late   ans99  slow99 copies oracle  probe
+looped:trained  byzantine-cable    1    4728   43304  0.907     822       -    3.2      -  0.001
+looped:trained  byzclean-cable     1    4670   42066  0.881     757       -    3.3      -  0.001
+looped:trained  steady-cable       1      84   11989  0.287    1051       -    4.6      -  0.000
+
+byzantine sensitivity (median |log2| of the reading with the liars over without, per run)
+gcc                1  med   0.01  max   0.01
+looped:hand        1  med   0.03  max   0.03
+looped:trained     1  med   0.03  max   0.03
+main               1  med   0.02  max   0.02
+main-known         1  med   0.02  max   0.02
+oracle             1  med   0.00  max   0.00
+train-pool         1  med   0.23  max   0.23
