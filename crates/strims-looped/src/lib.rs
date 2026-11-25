@@ -38,7 +38,9 @@
 //! default scale, [`default_scale`], takes IEEE's square root, as
 //! correctly rounded, once when the head is built). Rust never
 //! contracts a·b + c into an FMA, and the crate calls no `mul_add` and no
-//! libm; softmax's exponential is [`exp`]. The orders:
+//! libm; softmax's exponential is [`exp`]. [`log2`] and [`exp2`] are built
+//! the same way, for callers that take a net's inputs and outputs in log₂.
+//! The orders:
 //!
 //! - every matrix product's output is a sum from 0.0 over its inputs in
 //!   index order, each term rounded before it is added;
@@ -106,12 +108,15 @@
 //!     "w2": [d, d_hidden], "b2": [d]
 //!   }],
 //!   "readout": {"w": [out, d], "b": [out]},
-//!   "meta": ...                  // optional, any value, ignored
+//!   "meta": {"schema": "..."}    // optional, any value
 //! }
 //! ```
 //!
-//! (`[r, c]` stands for a tensor of that shape.) Loading reports the
-//! weight count, every stored f64 including each head's scale
+//! (`[r, c]` stands for a tensor of that shape.) No run reads `meta`: where
+//! it is an object, its top-level string values are the net's notes
+//! ([`Net::meta`]), which a caller may check (the schema of the tokens a
+//! net was written for, say), and the rest of it is ignored. Loading
+//! reports the weight count, every stored f64 including each head's scale
 //! ([`Net::weight_count`]). A Python writer needs only the standard
 //! library; `json` writes each float as its shortest round-trip text:
 //!
@@ -127,11 +132,13 @@
 mod error;
 mod exp;
 mod json;
+mod log2;
 mod net;
 mod run;
 
 pub use error::Error;
-pub use exp::{EXP_FLOPS, exp};
+pub use exp::{EXP_FLOPS, exp, exp2};
 pub use json::FORMAT;
+pub use log2::log2;
 pub use net::{Embedding, Head, Layer, Loops, Mask, Matrix, Net, Readout, default_scale};
 pub use run::{Run, Runner, Tokens};

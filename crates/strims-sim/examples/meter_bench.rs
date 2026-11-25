@@ -8,20 +8,30 @@
 //!                 [--transports tcp,chromium,firefox,str0m] [--have off,on]
 //!                 [--buckets off,cable,dsl,powerboost]
 //!                 [--drivers main,oracle] [--meters main,oracle,...]
-//!                 [--threads n] [--record] [--force]
+//!                 [--threads n] [--record] [--dump-tokens] [--force]
 //! meter_bench plan --class <c> --seed <s> [--transport t] [--have]
 //!                  [--bucket b]
+//! meter_bench schema
 //! ```
 //!
 //! `sim` runs every class, seed, transport, traffic mix, bucket on the
 //! node's uplink ([`Shaper`]; default `off`) and driving meter into
 //! `<out>/<class>-<transport>-<have>[-<bucket>]/s<seed>/<driver>/`, the
-//! bucket's suffix left out for `off`: each node's log as `node-<i>.jsonl`
-//! and the condition as `condition.json`. Every run's meters are its
-//! driver and then `--meters` (shadows, read on the same observations). A
-//! run whose directory holds its condition and node 0's log through its
-//! truth lines is kept unless `--force`; one without them is run again.
-//! `plan` prints a condition, its bucket with it.
+//! bucket's suffix left out for `off` and the driver named as it logs
+//! ([`logged_name`]: `looped:<path>` as `looped:<stem>`): each node's log
+//! as `node-<i>.jsonl` and the condition as `condition.json`. Every run's
+//! meters are its driver and then `--meters` (shadows, read on the same
+//! observations; `looped:<path>` the looped meter of the weights at the
+//! path). Two drivers, or two of a run's meters, that log under one name
+//! (weights files of one stem) are refused before any run. `--dump-tokens`
+//! adds the node's looped-meter tokens (`tokens.bin`, `tokens.jsonl`,
+//! `schema.json`: [`dump`]), whichever meters run. A run whose directory
+//! holds its condition and node 0's log through its truth lines (and with
+//! `--dump-tokens` its tokens) is kept unless `--force`; one without them
+//! is run again. `plan` prints a condition, its bucket with it; `schema`
+//! the looped meter's token schema ([`schema`]).
+//!
+//! [`dump`]: strims_sim::bench::meter::dump
 
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 // One run a thread: each sim is its own, on its thread.
@@ -32,8 +42,10 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use strims_ppspp::looped_meter::schema;
+use strims_sim::bench::meter::meters::{distinct_names, logged_name};
 use strims_sim::bench::meter::plan::{Class, Condition, Shaper, Transport};
-use strims_sim::bench::meter::simulate;
+use strims_sim::bench::meter::{Keep, simulate_with};
 
 struct Job {
     class: Class,
@@ -69,14 +81,22 @@ fn seeds(s: &str) -> Result<Vec<u64>, String> {
     Ok(out)
 }
 
-fn run(job: &Job, meters: &[String], record: bool) -> Result<(), String> {
+/// A run's meters: its driver, then `meters` but the driver.
+fn run_meters(driver: &str, meters: &[String]) -> Vec<String> {
+    let mut all = vec![driver.to_owned()];
+    all.extend(meters.iter().filter(|m| *m != driver).cloned());
+    all
+}
+
+fn run(job: &Job, meters: &[String], keep: Keep) -> Result<(), String> {
     let cond = Condition::draw(job.class, job.seed, job.transport, job.have, job.shaper);
-    let mut all = vec![job.driver.clone()];
-    all.extend(meters.iter().filter(|m| **m != job.driver).cloned());
-    let logs = simulate(&cond, &all, record)?;
+    let out = simulate_with(&cond, &run_meters(&job.driver, meters), keep)?;
     std::fs::create_dir_all(&job.dir).map_err(|e| e.to_string())?;
     std::fs::write(job.dir.join("condition.json"), cond.json()).map_err(|e| e.to_string())?;
-    for (i, l) in logs.iter().enumerate() {
+    if let Some(tokens) = &out.tokens {
+        tokens.write(&job.dir).map_err(|e| e.to_string())?;
+    }
+    for (i, l) in out.logs.iter().enumerate() {
         let mut text = l.join("\n");
         text.push('\n');
         std::fs::write(job.dir.join(format!("node-{i}.jsonl")), text).map_err(|e| e.to_string())?;
@@ -100,10 +120,13 @@ fn cell(class: Class, transport: Transport, have: bool, shaper: Shaper) -> Strin
     c
 }
 
-/// Whether `dir` holds a whole run: its condition, and node 0's log
-/// through the truth lines that close it ([`simulate`]).
-fn done(dir: &Path) -> bool {
-    dir.join("condition.json").exists() && closed_by_truth(&dir.join("node-0.jsonl"))
+/// Whether `dir` holds a whole run: its condition, node 0's log through
+/// the truth lines that close it ([`simulate_with`]), and with `tokens` its
+/// tokens.
+fn done(dir: &Path, tokens: bool) -> bool {
+    dir.join("condition.json").exists()
+        && closed_by_truth(&dir.join("node-0.jsonl"))
+        && (!tokens || dir.join("tokens.jsonl").exists())
 }
 
 /// Whether the log at `path` ends in a truth line.
@@ -149,6 +172,10 @@ fn main() -> Result<(), String> {
             );
             Ok(())
         }
+        Some("schema") => {
+            println!("{}", schema());
+            Ok(())
+        }
         Some("sim") => {
             let out = PathBuf::from(flag("--out").ok_or("--out")?);
             let classes: Vec<Class> = match flag("--classes").as_deref() {
@@ -178,13 +205,23 @@ fn main() -> Result<(), String> {
                 .collect::<Result<_, _>>()?;
             let drivers = list(&flag("--drivers").unwrap_or_else(|| "main".to_owned()));
             let meters = list(&flag("--meters").unwrap_or_else(|| "main,oracle".to_owned()));
+            distinct_names(drivers.iter().map(String::as_str))
+                .map_err(|e| format!("--drivers: {e}"))?;
+            for driver in &drivers {
+                let all = run_meters(driver, &meters);
+                distinct_names(all.iter().map(String::as_str))
+                    .map_err(|e| format!("--meters with driver {driver}: {e}"))?;
+            }
             let threads: usize = flag("--threads")
                 .map(|t| t.parse().unwrap_or(1))
                 .unwrap_or_else(|| {
                     std::thread::available_parallelism()
                         .map_or(4, |n| n.get().saturating_sub(2).max(1))
                 });
-            let record = has("--record");
+            let keep = Keep {
+                observations: has("--record"),
+                tokens: has("--dump-tokens"),
+            };
             let force = has("--force");
             let mut jobs = Vec::new();
             for &class in &classes {
@@ -196,8 +233,8 @@ fn main() -> Result<(), String> {
                                     let dir = out
                                         .join(cell(class, transport, have, shaper))
                                         .join(format!("s{seed}"))
-                                        .join(driver);
-                                    if !force && done(&dir) {
+                                        .join(logged_name(driver).as_ref());
+                                    if !force && done(&dir, keep.tokens) {
                                         continue;
                                     }
                                     jobs.push(Job {
@@ -227,7 +264,7 @@ fn main() -> Result<(), String> {
                             let Some(job) = job else {
                                 break;
                             };
-                            if let Err(e) = run(&job, &meters, record)
+                            if let Err(e) = run(&job, &meters, keep)
                                 && let Ok(mut f) = failed.lock()
                             {
                                 f.push(format!("{}: {e}", job.dir.display()));
@@ -247,6 +284,6 @@ fn main() -> Result<(), String> {
                 Err(format!("{} runs failed", failed.len()))
             }
         }
-        _ => Err("usage: meter_bench sim|plan ...".to_owned()),
+        _ => Err("usage: meter_bench sim|plan|schema ...".to_owned()),
     }
 }

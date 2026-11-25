@@ -31,6 +31,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::Notify;
 
 use super::Truth;
+use super::dump::TokenDump;
 use super::meters::{Budget, Class, Ctx, Meter, Obs, Prober, Report, UnitReport};
 use super::plan::{
     Byz, Condition, HAVE_BYTES, NOT_YET_BYTES, PING_BYTES, PING_EVERY, REQUEST_BYTES, Role,
@@ -407,6 +408,26 @@ pub fn bench_nodes(cond: &Condition) -> usize {
     cond.neighbours.len() + 1 + usize::from(cond.role == Role::Relay)
 }
 
+/// The node under test's links: its neighbours', and a relay's feeder's.
+pub fn nut_links(cond: &Condition) -> usize {
+    cond.neighbours.len() + usize::from(cond.role == Role::Relay)
+}
+
+/// Which of the node under test's `links` links are present at the start:
+/// its neighbours' that take part from it, and a relay's feeder's.
+pub fn present_at_start(cond: &Condition, links: usize) -> Vec<bool> {
+    let n = cond.neighbours.len();
+    (0..links)
+        .map(|i| {
+            i >= n
+                || cond
+                    .neighbours
+                    .get(i)
+                    .is_some_and(|nb| nb.present_at(Duration::ZERO))
+        })
+        .collect()
+}
+
 /// What a node runs: the plan's addresses and the bench's.
 pub struct NodeSetup {
     pub me: usize,
@@ -424,6 +445,8 @@ pub struct NodeSetup {
     pub taken: Rc<Cell<Taken>>,
     /// The node under test's truth so far, which its `oracle` meter reads.
     pub truth: Rc<RefCell<Truth>>,
+    /// The node under test's tokens, if they are dumped.
+    pub tokens: Option<Rc<RefCell<TokenDump>>>,
 }
 
 /// The bytes the node under test's links have taken into their streams
@@ -454,13 +477,12 @@ pub async fn node<N: BenchNet, C: BenchClock>(
     );
     let streams = links(&net, &clock, &plan).await?;
     let who = Who::of(me, &cond);
-    let n = cond.neighbours.len();
     let ix_of = |peer: usize| match who {
         Who::Nut => peer - 1,
         _ => 0,
     };
     let links_n = match who {
-        Who::Nut => n + usize::from(cond.role == Role::Relay),
+        Who::Nut => nut_links(&cond),
         _ => 1,
     };
     let links: Vec<Rc<Link>> = (0..links_n).map(Link::new).collect();
@@ -604,6 +626,7 @@ struct Nut {
     names: Vec<String>,
     st: RefCell<NutState>,
     taken: Rc<Cell<Taken>>,
+    tokens: Option<Rc<RefCell<TokenDump>>>,
 }
 
 fn class_ix(c: Class) -> usize {
@@ -623,7 +646,6 @@ impl Nut {
         log: Rc<dyn Fn(String)>,
     ) -> io::Result<Rc<Nut>> {
         let cond = setup.cond.clone();
-        let n = cond.neighbours.len();
         let mut meters = Vec::new();
         for name in &setup.meters {
             meters.push(
@@ -639,6 +661,7 @@ impl Nut {
             end_us: setup.end_us,
             names,
             taken: setup.taken.clone(),
+            tokens: setup.tokens.clone(),
             st: RefCell::new(NutState {
                 meters,
                 prober: Prober::new(links.len()),
@@ -646,15 +669,7 @@ impl Nut {
                 copies: 1,
                 extra: 0,
                 children: Vec::new(),
-                present: (0..links.len())
-                    .map(|i| {
-                        i >= n
-                            || cond
-                                .neighbours
-                                .get(i)
-                                .is_some_and(|nb| nb.present_at(Duration::ZERO))
-                    })
-                    .collect(),
+                present: present_at_start(&cond, links.len()),
                 stored: VecDeque::new(),
                 held: BTreeMap::new(),
                 taken: [0; 5],
@@ -669,6 +684,9 @@ impl Nut {
         let t = time_of(now);
         for m in &mut st.meters {
             m.observe(t, &obs);
+        }
+        if let Some(d) = &self.tokens {
+            d.borrow_mut().observe(t, &obs);
         }
         if self.record {
             (self.log)(obs_line(now, &obs));
@@ -833,6 +851,9 @@ impl Nut {
         let mut st = self.st.borrow_mut();
         let ctx = self.ctx(&mut st, now);
         let t = time_of(now);
+        if let Some(d) = &self.tokens {
+            d.borrow_mut().reading(t, now, &ctx);
+        }
         let mut drive = None;
         let st = &mut *st;
         for (i, m) in st.meters.iter_mut().enumerate() {

@@ -57,13 +57,17 @@ fn a_net_survives_a_json_round_trip() {
         net.loop_rule(),
         net.readout().clone(),
     )
-    .unwrap();
+    .unwrap()
+    .with_meta("schema", "a/1")
+    .with_meta("note", "\"quoted\" \\ tab\t line\n bell\u{7} caf\u{e9}");
 
     let text = net.to_json();
     let back = Net::from_json(&text).unwrap();
     assert_eq!(back, net);
     assert_eq!(back.to_json(), text);
     assert_eq!(back.weight_count(), net.weight_count());
+    assert_eq!(back.meta("schema"), Some("a/1"));
+    assert_eq!(back.meta("note"), net.meta("note"));
 }
 
 /// What `json.dump` writes for a two-field net: integers in the data,
@@ -95,6 +99,25 @@ fn a_file_as_python_writes_it_loads() {
     assert_eq!(head.mask, Mask::None);
     // 2 + 2 + 4 + (3·8 + 1) + 8 + 6 + 3 + 6 + 2 + 2 + 1
     assert_eq!(net.weight_count(), 61);
+}
+
+#[test]
+fn meta_gives_its_top_level_strings_as_notes() {
+    let net = Net::from_json(PYTHON).unwrap();
+    assert_eq!(net.meta("writer"), Some("meter.py"));
+    assert_eq!(net.meta("note"), Some("caf\u{e9} \u{1f600}"));
+    // A value that isn't a string is no note.
+    assert_eq!(net.meta("version"), None);
+    assert_eq!(net.meta("schema"), None);
+    let nested = PYTHON.replace("\"meta\": {", "\"meta\": {\"inner\": {\"schema\": \"x\"}, ");
+    assert_eq!(Net::from_json(&nested).unwrap().meta("schema"), None);
+    // A meta that isn't an object holds none, and loads as before.
+    let head = PYTHON.split("\n \"meta\"").next().unwrap();
+    for other in ["3", "\"writer\"", "[\"writer\", \"x\"]", "null"] {
+        let net = Net::from_json(&format!("{head}\n \"meta\": {other}}}")).unwrap();
+        assert_eq!(net.meta("writer"), None, "{other}");
+        assert_eq!(net.weight_count(), 61);
+    }
 }
 
 fn refused(edit: impl Fn(&str) -> String) -> Error {

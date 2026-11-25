@@ -3,6 +3,8 @@
 
 //! A net's weights, their validation, its loop rule and its cost.
 
+use std::collections::BTreeMap;
+
 use crate::Error;
 use crate::exp::EXP_FLOPS;
 
@@ -251,7 +253,8 @@ fn ceil_log2(n: u64) -> u64 {
 }
 
 /// A validated net: every shape agrees with its dimensions and every weight
-/// is finite.
+/// is finite. It carries its weights file's notes ([`Net::meta`]), which no
+/// run reads.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Net {
     d: usize,
@@ -259,6 +262,8 @@ pub struct Net {
     layers: Vec<Layer>,
     loops: Loops,
     readout: Readout,
+    /// The string values of the weights file's `meta` object, by key.
+    meta: BTreeMap<String, String>,
     /// Per layer, W1 and W2 transposed (d × d_hidden and d_hidden × d), so
     /// the feed-forward reads its weights in order.
     ffn: Vec<(Matrix, Matrix)>,
@@ -335,8 +340,27 @@ impl Net {
             layers,
             loops,
             readout,
+            meta: BTreeMap::new(),
             ffn,
         })
+    }
+
+    /// The net with the note `key` set to `value` ([`Net::meta`]).
+    pub fn with_meta(mut self, key: &str, value: &str) -> Net {
+        self.meta.insert(key.to_owned(), value.to_owned());
+        self
+    }
+
+    /// The note `key`: the string the weights file's `meta` object holds at
+    /// that key, `None` where it holds none (no `meta`, a `meta` that isn't
+    /// an object, no such key, or a value that isn't a string).
+    pub fn meta(&self, key: &str) -> Option<&str> {
+        self.meta.get(key).map(String::as_str)
+    }
+
+    /// Every note, in key order.
+    pub(crate) fn meta_entries(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.meta.iter().map(|(k, v)| (k.as_str(), v.as_str()))
     }
 
     /// The residual stream's width.

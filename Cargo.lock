@@ -2331,10 +2331,12 @@ dependencies = [
  "strims-binmap",
  "strims-crypto",
  "strims-golden",
+ "strims-looped",
  "strims-ppspp-capture",
  "strims-proto",
  "strims-wan",
  "thiserror",
+ "tracking-allocator",
 ]
 
 [[package]]
@@ -2447,6 +2449,7 @@ dependencies = [
  "strims-base",
  "strims-binmap",
  "strims-crypto",
+ "strims-looped",
  "strims-node",
  "strims-ppspp",
  "strims-ppspp-capture",

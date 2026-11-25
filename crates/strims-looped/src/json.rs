@@ -3,7 +3,7 @@
 
 //! The weights file (`strims-looped/1`, described in the crate docs): a
 //! small JSON parser, the decoder that checks every shape against the
-//! declared dimensions, and the encoder.
+//! declared dimensions and reads `meta`'s string notes, and the encoder.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -531,7 +531,15 @@ impl Net {
             w: r.matrix("w", out, d)?,
             b: r.vector("b", out)?,
         };
-        Net::new(d, embedding, layers, loops, readout)
+        let mut net = Net::new(d, embedding, layers, loops, readout)?;
+        if let Some(Value::Object(notes)) = top.get("meta") {
+            for (key, v) in notes {
+                if let Value::String(s) = v {
+                    net = net.with_meta(key, s);
+                }
+            }
+        }
+        Ok(net)
     }
 
     /// Writes the net as a `strims-looped/1` weights file that
@@ -614,7 +622,21 @@ impl Net {
         matrix_json(&mut s, &self.readout().w);
         s.push_str(",\n\"b\": ");
         vector_json(&mut s, &self.readout().b);
-        s.push_str("}}\n");
+        s.push('}');
+        let mut notes = self.meta_entries().peekable();
+        if notes.peek().is_some() {
+            s.push_str(",\n\"meta\": {");
+            for (i, (key, value)) in notes.enumerate() {
+                if i > 0 {
+                    s.push_str(", ");
+                }
+                string_json(&mut s, key);
+                s.push_str(": ");
+                string_json(&mut s, value);
+            }
+            s.push('}');
+        }
+        s.push_str("}\n");
         s
     }
 }
@@ -683,6 +705,26 @@ fn join(s: &mut String, items: impl Iterator<Item = String>) {
         }
         s.push_str(&item);
     }
+}
+
+/// `text` as a JSON string: quotes, backslashes and control characters
+/// escaped, everything else as it is.
+fn string_json(s: &mut String, text: &str) {
+    s.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => s.push_str("\\\""),
+            '\\' => s.push_str("\\\\"),
+            '\n' => s.push_str("\\n"),
+            '\r' => s.push_str("\\r"),
+            '\t' => s.push_str("\\t"),
+            c if u32::from(c) < 0x20 => {
+                let _ = write!(s, "\\u{:04x}", u32::from(c));
+            }
+            c => s.push(c),
+        }
+    }
+    s.push('"');
 }
 
 /// f64's `Debug` form is the shortest text that reads back to the same

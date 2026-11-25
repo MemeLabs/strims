@@ -14,7 +14,10 @@
 //! echoes, and the neighbours' reports. The first meter drives the copies
 //! (children) through main's budget rule ([`meters::Budget`]), the rest
 //! read the same observations alongside, and with `record` every
-//! observation is logged for replays.
+//! observation is logged for replays. A `looped:<path>` meter
+//! ([`meters::Looped`]) runs a looped transformer of the weights at the
+//! path over the observations' tokens (`strims_ppspp::looped_meter`), and
+//! [`Keep::tokens`] dumps the tokens it reads beside the logs ([`dump`]).
 //!
 //! A run's condition ([`plan::Condition`]) is drawn from its class and seed,
 //! and so is its traffic ([`plan::Traffic`]), so one seed is the same run
@@ -74,6 +77,7 @@
 #![allow(clippy::disallowed_types)]
 
 pub mod candidates;
+pub mod dump;
 pub mod meters;
 pub mod node;
 pub mod plan;
@@ -92,7 +96,8 @@ use crate::spec::{Competing, HostSpec, Scenario, SendBuffer};
 use crate::stats::{MeterSample, gated};
 use crate::wan::{Scheduler, SharedWan, sim_time};
 
-use node::{NodeSetup, TICK, Taken, bench_links, bench_nodes};
+use dump::{Dumped, TokenDump};
+use node::{NodeSetup, TICK, Taken, bench_links, bench_nodes, nut_links, present_at_start};
 use plan::{Condition, Traffic};
 
 /// When the bench starts in the sim, after its links connect.
@@ -138,6 +143,37 @@ pub fn simulate(
     meters: &[String],
     record: bool,
 ) -> Result<Vec<Vec<String>>, String> {
+    let keep = Keep {
+        observations: record,
+        tokens: false,
+    };
+    simulate_with(cond, meters, keep).map(|r| r.logs)
+}
+
+/// What a run keeps beside its logs.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Keep {
+    /// Every observation, in node 0's log (`record`).
+    pub observations: bool,
+    /// The node under test's tokens ([`dump`]).
+    pub tokens: bool,
+}
+
+/// What a run of [`simulate_with`] gives.
+#[derive(Clone, Debug, Default)]
+pub struct Output {
+    /// Each node's log lines.
+    pub logs: Vec<Vec<String>>,
+    /// With [`Keep::tokens`], the node under test's tokens.
+    pub tokens: Option<Dumped>,
+}
+
+/// Runs `cond` with `meters` (the driving one first) on the sim, keeping
+/// what `keep` says; neither changes the run. Meters that would log under
+/// one name are refused ([`meters::distinct_names`]).
+pub fn simulate_with(cond: &Condition, meters: &[String], keep: Keep) -> Result<Output, String> {
+    meters::distinct_names(meters.iter().map(String::as_str))?;
+    let record = keep.observations;
     let traffic = Rc::new(Traffic::new(cond));
     let cond = Rc::new(cond.clone());
     let nodes = bench_nodes(&cond);
@@ -215,6 +251,10 @@ pub fn simulate(
         spec.hosts.first().ok_or("no node under test")?,
         &cond,
     )));
+    let tokens = keep.tokens.then(|| {
+        let present = present_at_start(&cond, nut_links(&cond));
+        Rc::new(RefCell::new(TokenDump::new(&present)))
+    });
     for me in 0..nodes {
         let net = SimNet::new(Some(buffers.clone()))
             .with_wan(wan.clone())
@@ -230,6 +270,7 @@ pub fn simulate(
             end_us,
             taken: taken.clone(),
             truth: truth.clone(),
+            tokens: tokens.clone(),
         };
         let logs = logs.clone();
         let log: Rc<dyn Fn(String)> = Rc::new(move |line: String| {
@@ -347,7 +388,15 @@ pub fn simulate(
         }
         truth.borrow().log(cond.secs, l);
     }
-    Ok(logs)
+    let tokens = tokens.and_then(|d| Rc::try_unwrap(d).ok()).map(|d| {
+        let truth = truth.borrow();
+        d.into_inner()
+            .finish(|us| truth.at(Duration::from_micros(us)))
+    });
+    if keep.tokens && tokens.is_none() {
+        return Err("the token dump is still shared after the run".to_owned());
+    }
+    Ok(Output { logs, tokens })
 }
 
 /// The node under test's truth as its run goes (see [Truth](#truth)):
@@ -450,6 +499,8 @@ impl Truth {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
+    use std::collections::BTreeMap;
 
     use super::plan::{Class, Shaper, Stack, Transport};
     use super::*;
@@ -598,5 +649,234 @@ mod tests {
         assert!((0.85..0.95).contains(&at(19.0)), "{}", at(19.0));
         // oracle-static reads the nominal uplink throughout.
         assert!(reads("oracle-static").iter().all(|&(_, r)| r == up));
+    }
+
+    /// The repository's `hack/looped-meter/<script>`.
+    fn tool(script: &str) -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../hack/looped-meter")
+            .join(script)
+    }
+
+    /// `python3 <script> <args>`'s output with `input` on its stdin; `None`
+    /// on a machine without python3, which skips the test.
+    fn python(script: &str, args: &[&str], input: &str) -> Option<String> {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let child = Command::new("python3")
+            .arg(tool(script))
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn();
+        let mut child = match child {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("skipped: no python3 ({e})");
+                return None;
+            }
+        };
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{script}: {:?}", out.status);
+        Some(String::from_utf8(out.stdout).unwrap())
+    }
+
+    /// An empty directory of the test's own.
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let d =
+            std::env::temp_dir().join(format!("strims-meter-bench-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// `looped:<path>` of hack/looped-meter/sanity.py's weights, written into
+    /// `dir`.
+    fn sanity_meter(dir: &std::path::Path) -> Option<String> {
+        let json = python("sanity.py", &[], &strims_ppspp::looped_meter::schema())?;
+        let path = dir.join("sanity.json");
+        std::fs::write(&path, json).unwrap();
+        Some(format!("looped:{}", path.display()))
+    }
+
+    /// `meter`'s readings of `key` in node 0's log.
+    fn readings(logs: &[Vec<String>], meter: &str, key: &str) -> Vec<(f64, f64)> {
+        let tag = format!(r#""meter":"{meter}""#);
+        logs[0]
+            .iter()
+            .filter(|l| l.contains(&tag))
+            .filter_map(|l| Some((field(l, "t")?, field(l, key)?)))
+            .collect()
+    }
+
+    #[test]
+    fn the_sanity_looped_meter_reads_the_write_rate_and_changes_no_run() {
+        let dir = scratch("sanity");
+        let Some(sanity) = sanity_meter(&dir) else {
+            return;
+        };
+        let mut c = Condition::draw(Class::Steady, 3, Transport::Tcp, false, Shaper::Off);
+        c.secs = 20;
+        let plain = ["main".to_owned(), "oracle".to_owned()];
+        let with = ["main".to_owned(), "oracle".to_owned(), sanity];
+        let logs = simulate(&c, &with, false).unwrap();
+        // The same run again is the same run.
+        assert_eq!(simulate(&c, &with, false).unwrap(), logs);
+        // Its lines aside, the run is the run without it.
+        let tag = r#""meter":"looped:sanity""#;
+        let others: Vec<Vec<String>> = logs
+            .iter()
+            .map(|l| l.iter().filter(|x| !x.contains(tag)).cloned().collect())
+            .collect();
+        assert_eq!(others, simulate(&c, &plain, false).unwrap());
+        // It reads every 100 ms, as main does, and at each whole second, when
+        // its net runs, its reading less 1 is the bytes the links took over
+        // the second before, which the bytes lines log.
+        let looped = readings(&logs, "looped:sanity", "cap");
+        assert_eq!(looped.len(), readings(&logs, "main", "rate").len());
+        let at: BTreeMap<i64, f64> = looped.iter().map(|&(t, c)| (t as i64, c)).collect();
+        let mut seconds = 0;
+        for l in logs[0].iter().filter(|l| l.starts_with(r#"{"ev":"b","#)) {
+            let t = field(l, "t").unwrap() as i64;
+            let took: f64 = ["push", "answer", "control"]
+                .iter()
+                .map(|k| field(l, k).unwrap())
+                .sum();
+            let cap = at[&t];
+            assert!((cap - 1.0 - took).abs() < 0.5, "{t}: {cap} {took}");
+            seconds += 1;
+        }
+        assert_eq!(seconds, 19);
+    }
+
+    /// The `numeric` rows of a `tokens.py --json` line, each number read by
+    /// str's parse (serde_json's reads aren't always the nearest f64).
+    fn numeric_rows(line: &str) -> Vec<Vec<f64>> {
+        let rows = line.split(r#""numeric": [["#).nth(1).unwrap();
+        let rows = rows.split("]]").next().unwrap();
+        rows.split("], [")
+            .map(|row| row.split(", ").map(|x| x.parse().unwrap()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn meters_that_log_under_one_name_are_refused() {
+        let c = Condition::draw(Class::Steady, 1, Transport::Tcp, false, Shaper::Off);
+        let meters = [
+            "main".to_owned(),
+            "looped:a/meter.json".to_owned(),
+            "looped:b/meter.json".to_owned(),
+        ];
+        let err = simulate(&c, &meters, false).unwrap_err();
+        assert_eq!(
+            err,
+            "meters looped:a/meter.json and looped:b/meter.json both log as looped:meter"
+        );
+        let err = meters::distinct_names(["oracle", "main", "oracle"]).unwrap_err();
+        assert_eq!(err, "meter oracle is named twice");
+        assert!(meters::distinct_names(["main", "looped:a/x.json", "looped:a/y.json"]).is_ok());
+    }
+
+    #[test]
+    fn the_token_dump_round_trips_through_tokens_py_and_pairs_the_truth() {
+        let dir = scratch("dump");
+        let Some(sanity) = sanity_meter(&dir) else {
+            return;
+        };
+        let transport = Transport::Channel(Stack::Chromium);
+        let mut c = Condition::draw(Class::Churn, 2, transport, false, Shaper::Cable);
+        c.secs = 20;
+        let meters = ["main".to_owned(), sanity];
+        let keep = Keep {
+            observations: false,
+            tokens: true,
+        };
+        let out = simulate_with(&c, &meters, keep).unwrap();
+        // Dumping changes no run.
+        assert_eq!(out.logs, simulate(&c, &meters, false).unwrap());
+        let dumped = out.tokens.unwrap();
+        // Five readings a second, from the first.
+        assert_eq!(dumped.index.lines().count(), 100);
+        dumped.write(&dir).unwrap();
+        let dir_arg = dir.to_str().unwrap();
+        let json = python("tokens.py", &[dir_arg, "--json"], "").unwrap();
+        let schema: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("schema.json")).unwrap())
+                .unwrap();
+        let nf = schema["numeric"].as_array().unwrap().len();
+        let nc = schema["categorical"].as_array().unwrap().len();
+        let f64_at = |at: usize| f64::from_le_bytes(dumped.bin[at..at + 8].try_into().unwrap());
+        let u32_at = |at: usize| u32::from_le_bytes(dumped.bin[at..at + 4].try_into().unwrap());
+        let truth: BTreeMap<i64, Option<f64>> = out.logs[0]
+            .iter()
+            .filter(|l| l.starts_with(r#"{"ev":"truth","#))
+            .map(|l| (field(l, "t").unwrap() as i64, field(l, "cap")))
+            .collect();
+        let sanity: BTreeMap<i64, String> = out.logs[0]
+            .iter()
+            .filter(|l| l.contains(r#""meter":"looped:sanity""#))
+            .map(|l| {
+                let cap = l.split(r#""cap":"#).nth(1).unwrap();
+                (
+                    field(l, "t").unwrap() as i64,
+                    cap.trim_end_matches('}').to_owned(),
+                )
+            })
+            .collect();
+        let taken_1s_lg = strims_ppspp::looped_meter::numeric_field("q_taken_1s_lg").unwrap();
+        let (mut least, mut most) = (usize::MAX, 0);
+        let mut paired = 0;
+        for (line, entry) in json.lines().zip(dumped.index.lines()) {
+            let r: serde_json::Value = serde_json::from_str(line).unwrap();
+            let e: serde_json::Value = serde_json::from_str(entry).unwrap();
+            let (t, n) = (e["t"].as_i64().unwrap(), e["n"].as_u64().unwrap() as usize);
+            assert_eq!(
+                (r["t"].as_i64(), r["n"].as_u64()),
+                (Some(t), Some(n as u64))
+            );
+            least = least.min(n);
+            most = most.max(n);
+            let num = e["numeric"].as_u64().unwrap() as usize;
+            let cat = e["categorical"].as_u64().unwrap() as usize;
+            // tokens.py writes each float as its shortest round-trip text,
+            // which str's parse reads back exactly.
+            let rows = numeric_rows(line);
+            assert_eq!(rows.len(), n);
+            for (k, row) in rows.iter().enumerate() {
+                assert_eq!(row.len(), nf);
+                for (f, theirs) in row.iter().enumerate() {
+                    let ours = f64_at(num + 8 * (k * nf + f));
+                    assert_eq!(
+                        ours.to_bits(),
+                        theirs.to_bits(),
+                        "{t} {k} {f}: {ours} {theirs}"
+                    );
+                }
+            }
+            for (k, row) in r["categorical"].as_array().unwrap().iter().enumerate() {
+                for (f, x) in row.as_array().unwrap().iter().enumerate() {
+                    assert_eq!(x.as_u64(), Some(u64::from(u32_at(cat + 4 * (k * nc + f)))));
+                }
+            }
+            // The truth line at the latest tick at or before the reading.
+            let tick = t / 100_000 * 100_000;
+            let line = truth.get(&tick).copied().flatten();
+            assert_eq!(r["truth"].as_f64(), line, "{t}");
+            paired += usize::from(line.is_some());
+            // The looped meter read the same tokens at the same time.
+            let lg = f64_at(num + 8 * taken_1s_lg);
+            let cap = format!("{:.1}", strims_looped::exp2(lg));
+            assert_eq!(sanity.get(&t), Some(&cap), "{t}");
+        }
+        // Every reading but the first, at 0, has a truth line before it.
+        assert_eq!(paired, 99);
+        eprintln!("tokens per reading: {least}-{most}");
+        assert!(least > 20 && most <= strims_ppspp::looped_meter::MAX_TOKENS);
     }
 }

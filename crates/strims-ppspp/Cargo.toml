@@ -11,6 +11,7 @@ strims-base.workspace = true
 strims-binmap.workspace = true
 strims-proto.workspace = true
 strims-crypto.workspace = true
+strims-looped.workspace = true
 thiserror.workspace = true
 blake2.workspace = true
 blake3.workspace = true
@@ -27,6 +28,7 @@ prost.workspace = true
 proptest.workspace = true
 strims-wan.workspace = true
 strims-ppspp-capture.workspace = true
+tracking-allocator = "0.4"
 
 [lints]
 workspace = true

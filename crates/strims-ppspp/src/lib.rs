@@ -31,6 +31,9 @@
 //!   its pushes leave.
 //! - [`route`]: a hybrid node's requests to whoever is expected to deliver
 //!   first.
+//! - [`meter_obs`]: what an upload meter observes of a node's links, and
+//!   [`looped_meter`]: a meter that reads them through a looped transformer
+//!   of hand-written weights.
 //!
 //! # Driving the runner
 //!
@@ -83,7 +86,9 @@ pub mod controller;
 mod epoch;
 pub mod integrity;
 pub mod ledbat;
+pub mod looped_meter;
 pub mod merkle;
+pub mod meter_obs;
 mod options;
 mod peer;
 mod peer_data_queue;

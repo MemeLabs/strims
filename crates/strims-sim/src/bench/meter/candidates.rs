@@ -261,7 +261,7 @@ impl Meter for Train {
         };
         Reading {
             capacity,
-            diag: vec![("links", links as f64)],
+            diag: vec![("links".into(), links as f64)],
         }
     }
 }
@@ -546,11 +546,11 @@ impl Meter for Gcc {
         Reading {
             capacity: Some(est),
             diag: vec![
-                ("delivered", delivered),
-                ("sent", sent),
-                ("over", f64::from(u8::from(over))),
-                ("margin", quantile(&mut margins, 0.5).unwrap_or(0.0)),
-                ("probing", f64::from(u8::from(probing))),
+                ("delivered".into(), delivered),
+                ("sent".into(), sent),
+                ("over".into(), f64::from(u8::from(over))),
+                ("margin".into(), quantile(&mut margins, 0.5).unwrap_or(0.0)),
+                ("probing".into(), f64::from(u8::from(probing))),
             ],
         }
     }

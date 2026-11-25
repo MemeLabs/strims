@@ -33,6 +33,7 @@ zstd.workspace = true
 tracking-allocator = "0.4"
 
 [dev-dependencies]
+strims-looped.workspace = true
 strims-ppspp-capture.workspace = true
 # testbed_bench's browser nodes: the page's control socket.
 futures-util = { workspace = true, features = ["sink", "std"] }

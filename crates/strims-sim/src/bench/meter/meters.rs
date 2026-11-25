@@ -2,153 +2,32 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Upload meters over what every transport offers ([`Obs`]), the
-//! references among them ([`Main`], [`Oracle`], [`Nominal`]), and the
-//! budget their readings drive ([`Budget`]).
+//! references among them ([`Main`], [`Oracle`], [`Nominal`]), the looped
+//! transformer meter of a weights file ([`Looped`]), and the budget their
+//! readings drive ([`Budget`]).
 
+use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
+use std::path::Path;
 use std::rc::Rc;
 
 use strims_base::path::{LATEST_MAX_AGE, PathMeter, PathReading, aggregate, latest_excess};
 use strims_base::stats::Sma;
 use strims_base::time::{Duration, Time};
+use strims_ppspp::looped_meter::LoopedMeter;
 
 use super::Truth;
 use super::plan::{Condition, Role};
 
-/// What a write carries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Class {
-    /// A unit's frame pushed to a child.
-    Push,
-    /// A chunk's frame that answers a request.
-    Answer,
-    /// The protocol's control frames: STATEs, HAVEs, requests, NOT_YETs,
-    /// pings.
-    Control,
-    /// The link measure's probes and echoes.
-    Probe,
-    /// A meter's padding.
-    Pad,
-}
-
-impl Class {
-    pub fn name(self) -> &'static str {
-        match self {
-            Class::Push => "push",
-            Class::Answer => "answer",
-            Class::Control => "control",
-            Class::Probe => "probe",
-            Class::Pad => "pad",
-        }
-    }
-
-    /// Whether the protocol's runner writes it (its upload meter counts it).
-    pub fn runner(self) -> bool {
-        matches!(self, Class::Push | Class::Answer | Class::Control)
-    }
-}
-
-/// A unit's arrival at a neighbour, as it reports it: its read times in
-/// its own clock (µs), which the node can't relate to its own.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct UnitReport {
-    pub unit: u32,
-    /// When the read that brought the unit's first byte returned, and the
-    /// one that completed its last frame.
-    pub first_us: i64,
-    pub last_us: i64,
-    pub bytes: u32,
-    /// Each frame's completion and bytes, in order.
-    pub frames: Vec<(i64, u32)>,
-}
-
-/// A neighbour's report, in its STATE.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Report {
-    /// Units it completed since its last report.
-    pub units: Vec<UnitReport>,
-    /// Bytes it read from the link since its last report, and when its
-    /// clock read that report's and this one's.
-    pub bytes: u64,
-    pub from_us: i64,
-    pub to_us: i64,
-}
-
-/// One observation, as the node's link layer sees it.
-#[derive(Clone, Copy, Debug)]
-pub enum Obs<'a> {
-    /// The node queued bytes for a link, above its link buffer (the
-    /// runner's queue).
-    Queued {
-        link: usize,
-        bytes: u64,
-        class: Class,
-        unit: Option<u32>,
-    },
-    /// The link's writer took them into the link's stream.
-    Taken {
-        link: usize,
-        bytes: u64,
-        class: Class,
-        unit: Option<u32>,
-    },
-    /// Queued bytes the node dropped (their neighbour left).
-    Dropped {
-        link: usize,
-        bytes: u64,
-    },
-    /// The transport took a write of `bytes` begun at `began`.
-    Wrote {
-        link: usize,
-        bytes: u64,
-        began: Time,
-    },
-    /// A probe went into the link's stream, after the bytes taken so far.
-    Probe {
-        link: usize,
-        nonce: u32,
-    },
-    /// Its echo came back.
-    Echo {
-        link: usize,
-        nonce: u32,
-    },
-    Report {
-        link: usize,
-        report: &'a Report,
-    },
-    /// The transport's unsent bytes (a data channel's buffered amount).
-    Unsent {
-        link: usize,
-        bytes: u64,
-    },
-    /// The link's neighbour joined or left.
-    Present {
-        link: usize,
-        present: bool,
-    },
-}
-
-/// What the node's policy tells its meters at each reading.
-#[derive(Clone, Copy, Debug)]
-pub struct Ctx {
-    pub role: Role,
-    /// The budget was lowered at least once (main's window was cut).
-    pub cut: bool,
-    pub copies: usize,
-    /// A copy's rate, bytes per second.
-    pub copy_rate: f64,
-    /// The run's elapsed time.
-    pub elapsed: Duration,
-}
+pub use strims_ppspp::meter_obs::{Class, Ctx, Obs, Report, UnitReport};
 
 /// A meter's reading: the uplink it reads, bytes per second, and what it
 /// read it from.
 #[derive(Clone, Debug, Default)]
 pub struct Reading {
     pub capacity: Option<f64>,
-    pub diag: Vec<(&'static str, f64)>,
+    pub diag: Vec<(Cow<'static, str>, f64)>,
 }
 
 /// An upload meter.
@@ -187,12 +66,99 @@ pub fn build(
         "oracle-static" => Box::new(Nominal(cond.up_top())),
         "gcc" => Box::new(super::candidates::Gcc::new()),
         _ => {
+            if let Some(path) = name.strip_prefix("looped:") {
+                let present = super::node::present_at_start(cond, links);
+                return Ok(Box::new(Looped::load(Path::new(path), &present)?));
+            }
             if let Some(d) = super::candidates::Train::parse(name) {
                 return Ok(Box::new(d));
             }
             return Err(format!("no meter {name}"));
         }
     })
+}
+
+/// The name the meter [`build`] makes of `name` logs: `looped:<path>`'s is
+/// `looped:<the file's stem>`, every other meter's its own.
+pub fn logged_name(name: &str) -> Cow<'_, str> {
+    match name.strip_prefix("looped:") {
+        Some(path) => Cow::Owned(format!("looped:{}", stem(Path::new(path)))),
+        None => Cow::Borrowed(name),
+    }
+}
+
+/// Refuses `names` if two of them log under one name ([`logged_name`]):
+/// two weights files of one stem, say, or a meter named twice. In one run
+/// their lines couldn't be told apart, and as drivers their runs would
+/// share a directory.
+pub fn distinct_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Result<(), String> {
+    let mut seen: BTreeMap<Cow<'a, str>, &'a str> = BTreeMap::new();
+    for name in names {
+        let logged = logged_name(name);
+        if let Some(&first) = seen.get(&logged) {
+            return Err(if first == name {
+                format!("meter {name} is named twice")
+            } else {
+                format!("meters {first} and {name} both log as {logged}")
+            });
+        }
+        seen.insert(logged, name);
+    }
+    Ok(())
+}
+
+fn stem(path: &Path) -> String {
+    path.file_stem().map_or_else(
+        || path.display().to_string(),
+        |s| s.to_string_lossy().into_owned(),
+    )
+}
+
+/// The looped transformer meter ([`LoopedMeter`]) over a weights file
+/// (`looped:<path>`), read at every reading as the others are: its net runs
+/// every [`PERIOD`](strims_ppspp::looped_meter::PERIOD) and its reading
+/// holds between, its readout past the first output logged as `out1`,
+/// `out2`, ... .
+pub struct Looped {
+    name: String,
+    meter: LoopedMeter,
+}
+
+impl Looped {
+    /// The meter of the weights at `path` over links present at the start
+    /// as `present` says.
+    pub fn load(path: &Path, present: &[bool]) -> Result<Looped, String> {
+        let at = path.display();
+        let json = std::fs::read_to_string(path).map_err(|e| format!("{at}: {e}"))?;
+        let meter = LoopedMeter::new(&json, present).map_err(|e| format!("{at}: {e}"))?;
+        Ok(Looped {
+            name: format!("looped:{}", stem(path)),
+            meter,
+        })
+    }
+}
+
+impl Meter for Looped {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn observe(&mut self, now: Time, obs: &Obs<'_>) {
+        self.meter.observe(now, obs);
+    }
+
+    fn reading(&mut self, now: Time, ctx: &Ctx) -> Reading {
+        let capacity = self.meter.reading(now, ctx);
+        let diag = self
+            .meter
+            .outputs()
+            .iter()
+            .enumerate()
+            .skip(1)
+            .map(|(i, &v)| (Cow::Owned(format!("out{i}")), v))
+            .collect();
+        Reading { capacity, diag }
+    }
 }
 
 /// The truth at each reading ([`Truth::at`]), as the swarm sims' live
@@ -622,13 +588,13 @@ impl Meter for Main {
         Reading {
             capacity,
             diag: vec![
-                ("rate", info.rate as f64),
-                ("busy", info.busy),
-                ("budget_busy", info.budget_busy),
-                ("floor_ms", ms(info.latest_floor)),
-                ("latest_ms", ms(info.latest_delay)),
-                ("drained", info.drained.unwrap_or(-1.0)),
-                ("peak", info.written_peak),
+                ("rate".into(), info.rate as f64),
+                ("busy".into(), info.busy),
+                ("budget_busy".into(), info.budget_busy),
+                ("floor_ms".into(), ms(info.latest_floor)),
+                ("latest_ms".into(), ms(info.latest_delay)),
+                ("drained".into(), info.drained.unwrap_or(-1.0)),
+                ("peak".into(), info.written_peak),
             ],
         }
     }

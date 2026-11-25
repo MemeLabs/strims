@@ -20,6 +20,8 @@ use strims_wan::{Access, City, Site};
 
 use crate::wan::SctpProfile;
 
+pub use strims_ppspp::meter_obs::Role;
+
 /// A stream chunk's bytes.
 pub const CHUNK: u64 = 4096;
 /// Chunks per signed unit.
@@ -289,14 +291,6 @@ impl Neighbour {
     pub fn present_at(&self, t: Duration) -> bool {
         self.present.iter().any(|&(a, b)| a <= t && t < b)
     }
-}
-
-/// Whether the node under test seeds the stream or relays a copy it
-/// receives from a feeder.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Role {
-    Seed,
-    Relay,
 }
 
 /// A step of some links' latency.
