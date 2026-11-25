@@ -5,15 +5,18 @@
 //!
 //! [`Condition::draw`] draws every parameter of a class's condition from
 //! the seed's rng, and [`Traffic::new`] the stream and the neighbours'
-//! requests from the same rng after it, so every transport and meter run
-//! on one seed sees the same units, requests and events.
+//! requests from the same rng after it, so every transport, shaper and
+//! meter run on one seed sees the same units, requests and events.
 
 use std::fmt;
 
 use strims_base::rng::{DetRng, det_rng};
 use strims_base::time::Duration;
+use strims_wan::access::{Bucket, Bursts};
 use strims_wan::live::{CHUNK_HEADER, Deadline, Encoder, Mode, Signer, plan};
 use strims_wan::sample::unit;
+use strims_wan::testbed::DSL_BURST;
+use strims_wan::{Access, City, Site};
 
 use crate::wan::SctpProfile;
 
@@ -187,6 +190,75 @@ impl Transport {
     }
 }
 
+/// The shaper on the node under test's uplink alone: a token bucket
+/// (`strims_wan::network`'s model of one), sized from the uplink's starting
+/// rate and kept through its steps while its tokens fill at the stepped
+/// rate, as `STRIMS_SIM_UPLINK_BURST`'s buckets are in the sims. It takes
+/// no draws: a class and seed draw the same condition under every shaper.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Shaper {
+    /// None: the uplink drains at its rate alone.
+    Off,
+    /// The sims' cable bucket (`STRIMS_SIM_UPLINK_BURST=profiles`,
+    /// [`Access::bucket`]): 125 ms of the rate, sent at a 100 Mbit/s peak.
+    Cable,
+    /// The testbed's `dsl` link class's bucket ([`DSL_BURST`]), its bytes
+    /// leaving at once.
+    Dsl,
+    /// A PowerBoost-like bucket: [`POWERBOOST_BURST`] of the starting
+    /// rate, sent at [`POWERBOOST_PEAK`] times the highest rate the uplink
+    /// reaches, so its peak stays over the rate at every step. For held-out
+    /// tests alone: a bucket of seconds that no sim's profile gives, which
+    /// a meter tuned on the others is checked against.
+    Powerboost,
+}
+
+/// [`Shaper::Powerboost`]'s bucket size: this long of the uplink's starting
+/// rate. A full bucket sends at its peak for its bytes over the peak less
+/// the rate its tokens fill at, so for this long only where the peak is
+/// twice the uplink's rate then (the start of an uplink that starts at its
+/// highest rate). Where it starts at half its highest, a full bucket lasts
+/// 1 s at the start; where it falls from its highest to half, 2 s after.
+pub const POWERBOOST_BURST: Duration = Duration::from_secs(3);
+/// [`Shaper::Powerboost`]'s peak: this multiple of the highest rate the
+/// uplink reaches ([`Condition::up_top`]: its start's or a step's), whatever
+/// its rate then, so the peak stays over the rate at every step.
+pub const POWERBOOST_PEAK: u64 = 2;
+
+impl Shaper {
+    pub const ALL: [Shaper; 4] = [Shaper::Off, Shaper::Cable, Shaper::Dsl, Shaper::Powerboost];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Shaper::Off => "off",
+            Shaper::Cable => "cable",
+            Shaper::Dsl => "dsl",
+            Shaper::Powerboost => "powerboost",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Shaper, String> {
+        Shaper::ALL
+            .into_iter()
+            .find(|b| b.name() == s)
+            .ok_or_else(|| format!("no bucket {s}: off, cable, dsl or powerboost"))
+    }
+
+    /// The bucket on `site`'s uplink, which starts at its rate and reaches
+    /// `top` bytes per second at its highest (its start's or a step's).
+    pub fn bucket(self, site: &Site, top: u64) -> Option<Bucket> {
+        match self {
+            Shaper::Off => None,
+            Shaper::Cable => crate::sweep::profile_bucket(site),
+            Shaper::Dsl => Some(Bucket::of(DSL_BURST)),
+            Shaper::Powerboost => Some(Bucket {
+                bytes: (site.profile.up as f64 * POWERBOOST_BURST.as_secs_f64()) as u64,
+                peak: Some(top * POWERBOOST_PEAK),
+            }),
+        }
+    }
+}
+
 /// How a byzantine neighbour misbehaves.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Byz {
@@ -262,6 +334,8 @@ pub struct Condition {
     pub up: u64,
     /// ... and from given times on.
     pub up_steps: Vec<(Duration, u64)>,
+    /// The shaper on it ([`Condition::site`]).
+    pub shaper: Shaper,
     /// Every access queue, in transmission time.
     pub queue: Duration,
     pub loss: f64,
@@ -310,8 +384,15 @@ fn secs(x: f64) -> Duration {
 pub const MBIT: f64 = 125_000.0;
 
 impl Condition {
-    /// `class`'s condition at `seed`, its links on `transport`.
-    pub fn draw(class: Class, seed: u64, transport: Transport, have: bool) -> Condition {
+    /// `class`'s condition at `seed`, its links on `transport`, the node's
+    /// uplink shaped by `shaper`.
+    pub fn draw(
+        class: Class,
+        seed: u64,
+        transport: Transport,
+        have: bool,
+        shaper: Shaper,
+    ) -> Condition {
         let named = class;
         let class = class.draws_as();
         let mut rng = det_rng(seed ^ 0x4d45_5445_5200 ^ ((class as u64) << 32));
@@ -363,6 +444,7 @@ impl Condition {
             have,
             up,
             up_steps: Vec::new(),
+            shaper,
             queue,
             loss: 0.0,
             bursts: None,
@@ -514,6 +596,31 @@ impl Condition {
             .map_or(self.up, |&(_, r)| r)
     }
 
+    /// The uplink's highest rate: its start's or a step's.
+    pub fn up_top(&self) -> u64 {
+        self.up_steps
+            .iter()
+            .map(|&(_, r)| r)
+            .fold(self.up, u64::max)
+    }
+
+    /// The node under test's site: a cable uplink at the condition's
+    /// starting rate, its loss, bursts and jitter in place of the profile's,
+    /// shaped by its shaper ([`Shaper::bucket`]).
+    pub fn site(&self) -> Site {
+        let mut s = Site::new(City::Chicago, Access::Cable).with_up(self.up);
+        s.profile.loss = self.loss;
+        s.profile.jitter = self.jitter;
+        s.profile.bursts = self.bursts.map(|b| Bursts {
+            every: b.every,
+            phase: b.phase,
+            length: b.length,
+            loss: b.loss,
+        });
+        let bucket = self.shaper.bucket(&s, self.up_top());
+        s.with_bucket(bucket)
+    }
+
     /// The condition as a JSON object, for the scorer.
     pub fn json(&self) -> String {
         let d = |x: Duration| format!("{:.3}", x.as_secs_f64());
@@ -527,6 +634,15 @@ impl Condition {
             .iter()
             .map(|&(t, l)| format!("[{},{}]", d(t), d(t + l)))
             .collect();
+        let bucket = self.site().profile.bucket;
+        let bucket = format!(
+            r#"{{"kind":"{}","bytes":{},"peak":{}}}"#,
+            self.shaper.name(),
+            bucket.map_or("null".to_owned(), |b| b.bytes.to_string()),
+            bucket
+                .and_then(|b| b.peak)
+                .map_or("null".to_owned(), |p| p.to_string()),
+        );
         let lat: Vec<String> = self
             .latency_steps
             .iter()
@@ -556,7 +672,7 @@ impl Condition {
             })
             .collect();
         format!(
-            r#"{{"class":"{}","seed":{},"secs":{},"role":"{}","transport":"{}","have":{},"up":{},"up_steps":[{}],"queue_ms":{:.1},"loss":{},"bursts":{},"jitter_ms":{:.2},"kbit":{},"scene_sigma":{:.2},"compete":[{}],"latency_steps":[{}],"pull_share":{:.3},"neighbours":[{}]}}"#,
+            r#"{{"class":"{}","seed":{},"secs":{},"role":"{}","transport":"{}","have":{},"up":{},"up_steps":[{}],"bucket":{},"queue_ms":{:.1},"loss":{},"bursts":{},"jitter_ms":{:.2},"kbit":{},"scene_sigma":{:.2},"compete":[{}],"latency_steps":[{}],"pull_share":{:.3},"neighbours":[{}]}}"#,
             self.class,
             self.seed,
             self.secs,
@@ -568,6 +684,7 @@ impl Condition {
             self.have,
             self.up,
             steps.join(","),
+            bucket,
             self.queue.as_secs_f64() * 1000.0,
             self.loss,
             self.bursts.is_some(),
@@ -718,8 +835,8 @@ mod tests {
 
     #[test]
     fn a_condition_and_its_traffic_follow_from_the_seed() {
-        let a = Condition::draw(Class::Halve, 3, Transport::Tcp, false);
-        let b = Condition::draw(Class::Halve, 3, Transport::Tcp, false);
+        let a = Condition::draw(Class::Halve, 3, Transport::Tcp, false, Shaper::Off);
+        let b = Condition::draw(Class::Halve, 3, Transport::Tcp, false, Shaper::Off);
         assert_eq!(a, b);
         let ta = Traffic::new(&a);
         let tb = Traffic::new(&b);
@@ -732,18 +849,84 @@ mod tests {
             "{rate} {}",
             a.kbit
         );
-        let c = Condition::draw(Class::Halve, 4, Transport::Tcp, false);
+        let c = Condition::draw(Class::Halve, 4, Transport::Tcp, false, Shaper::Off);
         assert_ne!(a, c);
     }
 
     #[test]
     fn units_are_bursts_of_chunk_frames() {
-        let c = Condition::draw(Class::Steady, 1, Transport::Tcp, false);
+        let c = Condition::draw(Class::Steady, 1, Transport::Tcp, false, Shaper::Off);
         let t = Traffic::new(&c);
         for u in &t.units {
             assert!(!u.frames.is_empty() && u.frames.len() <= UNIT_CHUNKS);
             assert!(u.frames.iter().all(|&f| u64::from(f) <= CHUNK + 1024));
         }
         assert!(t.units.windows(2).all(|w| w[0].at <= w[1].at));
+    }
+
+    #[test]
+    fn every_bucket_draws_the_same_condition_and_traffic() {
+        for class in Class::ALL {
+            for seed in 1..=3 {
+                for transport in [Transport::Tcp, Transport::Channel(Stack::Chromium)] {
+                    let off = Condition::draw(class, seed, transport, false, Shaper::Off);
+                    let traffic = Traffic::new(&off);
+                    for shaper in Shaper::ALL {
+                        let mut c = Condition::draw(class, seed, transport, false, shaper);
+                        assert_eq!(c.shaper, shaper);
+                        let t = Traffic::new(&c);
+                        assert_eq!(t.units, traffic.units, "{class} {seed} {}", shaper.name());
+                        assert_eq!(t.requests, traffic.requests);
+                        c.shaper = Shaper::Off;
+                        assert_eq!(c, off, "{class} {seed} {}", shaper.name());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn each_bucket_is_its_shapers() {
+        // A rise: the uplink starts at half its highest rate.
+        let draw = |s| Condition::draw(Class::Rise, 1, Transport::Tcp, false, s);
+        let c = draw(Shaper::Off);
+        let (up, top) = (c.up, c.up_top());
+        assert_eq!(top, c.up_steps[0].1);
+        let bucket = |s| draw(s).site().profile.bucket;
+        assert_eq!(bucket(Shaper::Off), None);
+        assert_eq!(bucket(Shaper::Cable), Access::Cable.bucket(up));
+        assert_eq!(
+            bucket(Shaper::Cable),
+            Some(Bucket {
+                bytes: up / 8,
+                peak: Some(strims_wan::access::CABLE_PEAK),
+            })
+        );
+        assert_eq!(bucket(Shaper::Dsl), Some(Bucket::of(3500)));
+        assert_eq!(
+            bucket(Shaper::Powerboost),
+            Some(Bucket {
+                bytes: 3 * up,
+                peak: Some(2 * top),
+            })
+        );
+        // The rest of the node's site is the shaper's alone.
+        for s in Shaper::ALL {
+            assert_eq!(draw(s).site().with_bucket(None), c.site());
+        }
+        assert!(
+            c.json()
+                .contains(r#""bucket":{"kind":"off","bytes":null,"peak":null}"#)
+        );
+        let cable = draw(Shaper::Cable).json();
+        let want = format!(
+            r#""bucket":{{"kind":"cable","bytes":{},"peak":12500000}}"#,
+            up / 8
+        );
+        assert!(cable.contains(&want), "{cable}");
+        for s in Shaper::ALL {
+            assert_eq!(Shaper::parse(s.name()), Ok(s));
+        }
+        assert!(Shaper::parse("tbf").is_err());
     }
 }

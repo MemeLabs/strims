@@ -16,7 +16,7 @@
 // The bench's nodes share their state between their tasks on one thread.
 #![allow(clippy::disallowed_types)]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
 use std::io;
@@ -30,6 +30,7 @@ use strims_node::CaptureSample;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::Notify;
 
+use super::Truth;
 use super::meters::{Budget, Class, Ctx, Meter, Obs, Prober, Report, UnitReport};
 use super::plan::{
     Byz, Condition, HAVE_BYTES, NOT_YET_BYTES, PING_BYTES, PING_EVERY, REQUEST_BYTES, Role,
@@ -418,6 +419,20 @@ pub struct NodeSetup {
     /// Logs every observation, for replays.
     pub record: bool,
     pub end_us: i64,
+    /// What the node under test's links have taken, for whoever reads it
+    /// beside its uplink's counters.
+    pub taken: Rc<Cell<Taken>>,
+    /// The node under test's truth so far, which its `oracle` meter reads.
+    pub truth: Rc<RefCell<Truth>>,
+}
+
+/// The bytes the node under test's links have taken into their streams
+/// so far: its runner's ([`Class::runner`]), and all of them, its probes,
+/// echoes and padding with them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Taken {
+    pub runner: u64,
+    pub all: u64,
 }
 
 /// Runs one node of the bench until [`LINGER`] past its end.
@@ -588,6 +603,7 @@ struct Nut {
     end_us: i64,
     names: Vec<String>,
     st: RefCell<NutState>,
+    taken: Rc<Cell<Taken>>,
 }
 
 fn class_ix(c: Class) -> usize {
@@ -611,7 +627,7 @@ impl Nut {
         let mut meters = Vec::new();
         for name in &setup.meters {
             meters.push(
-                super::meters::build(name, &cond, links.len(), time_of(0))
+                super::meters::build(name, &cond, links.len(), time_of(0), &setup.truth)
                     .map_err(io::Error::other)?,
             );
         }
@@ -622,6 +638,7 @@ impl Nut {
             record: setup.record,
             end_us: setup.end_us,
             names,
+            taken: setup.taken.clone(),
             st: RefCell::new(NutState {
                 meters,
                 prober: Prober::new(links.len()),
@@ -1037,6 +1054,12 @@ impl Side for Nut {
             if let Some(slot) = st.taken.get_mut(class_ix(class)) {
                 *slot += bytes;
             }
+            let mut sum = self.taken.get();
+            sum.all += bytes;
+            if class.runner() {
+                sum.runner += bytes;
+            }
+            self.taken.set(sum);
             let unit = (!r.kind.control()).then_some(r.unit);
             self.observe(
                 st,

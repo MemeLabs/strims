@@ -5,11 +5,15 @@
 
     hack/meterbench/timeline.py <run dir> [--every S] [--meters a,b]
 
-Each row is a span of --every seconds (default 5): the true uplink (kB/s),
-the copies, the copy rate (kB/s), what the node wrote (kB/s), each meter's
-mean reading (kB/s), the uplink queue's p50/p90 (ms), and the pushed units'
-lag p50/p99 at the children whose downlinks take a copy (ms), and at the
-narrow ones apart.
+The header gives the condition, its uplink's bucket with it. Each row is a
+span of --every seconds (default 5): the raw uplink at its start (kB/s,
+condition.json's up and up_steps: the access link's rate), the truth the
+meters are scored against (kB/s, the mean of node 0's truth lines in the
+span: the sims' upload_truth, as score.py's default scores; '-' for a run
+without them), the copies, the copy rate (kB/s), what the node wrote
+(kB/s), each meter's mean reading (kB/s), the uplink queue's p50/p90 (ms),
+and the pushed units' lag p50/p99 at the children whose downlinks take a
+copy (ms), and at the narrow ones apart.
 """
 
 import json
@@ -40,13 +44,20 @@ def main():
     run = args[0]
     cond = json.load(open(os.path.join(run, "condition.json")))
     narrow = {i + 1 for i, nb in enumerate(cond["neighbours"]) if nb["down"] is not None}
+    b = cond.get("bucket") or {}
+    bucket = b.get("kind") or "off"
+    if b.get("bytes") is not None:
+        bucket += f" {b['bytes'] / 1e3:.1f} kB"
+        bucket += f" at {b['peak'] / 125000:.1f} Mbit/s" if b.get("peak") is not None else " at once"
     print(
-        f"up {cond['up'] / 125000:.1f} Mbit/s, stream {cond['kbit']} kbit/s, {len(cond['neighbours'])} links, "
-        f"queue {cond['queue_ms']:.0f} ms, class {cond['class']}, narrow {sorted(narrow)}"
+        f"up {cond['up'] / 125000:.1f} Mbit/s, bucket {bucket}, stream {cond['kbit']} kbit/s, "
+        f"{len(cond['neighbours'])} links, queue {cond['queue_ms']:.0f} ms, class {cond['class']}, "
+        f"narrow {sorted(narrow)}"
     )
     span = lambda t: int(t / every)
     caps = defaultdict(lambda: defaultdict(list))
     ks, rates, wrote, queue = defaultdict(list), defaultdict(list), defaultdict(int), defaultdict(list)
+    truth = defaultdict(list)
     for line in open(os.path.join(run, "node-0.jsonl")):
         if not line.startswith("{"):
             continue
@@ -61,6 +72,8 @@ def main():
             wrote[span(t - 0.5)] += sum(m[k] for k in ("push", "answer", "control", "probe", "pad"))
         elif m["ev"] == "q":
             queue[span(t)].append(m["wait"] / 1e3)
+        elif m["ev"] == "truth" and m["cap"] is not None:
+            truth[span(t)].append(m["cap"])
     lags, slow = defaultdict(list), defaultdict(list)
     for name in os.listdir(run):
         if not name.startswith("node-") or name == "node-0.jsonl":
@@ -71,7 +84,7 @@ def main():
                 u = json.loads(line)
                 (slow if i in narrow else lags)[span(u["at"] / 1e6)].append((u["last"] - u["at"]) / 1e3)
     names = meters or sorted(caps)
-    head = f"{'t':>5}{'up':>7}{'k':>5}{'rate':>7}{'wrote':>7}" + "".join(f"{n[:9]:>10}" for n in names)
+    head = f"{'t':>5}{'raw':>7}{'truth':>7}{'k':>5}{'rate':>7}{'wrote':>7}" + "".join(f"{n[:9]:>10}" for n in names)
     print(head + f"{'q50':>6}{'q90':>6}{'lag50':>7}{'lag99':>7}{'slow99':>8}")
     for s in range(int(cond["secs"] / every)):
         t = s * every
@@ -81,7 +94,8 @@ def main():
                 up = r
         k = q(ks[s], 0.5)
         rate = q(rates[s], 0.5)
-        row = f"{t:5.0f}{up / 1e3:7.0f}{k if k is not None else '-':>5}{(rate or 0) / 1e3:7.0f}{wrote[s] / every / 1e3:7.0f}"
+        tr = f"{sum(truth[s]) / len(truth[s]) / 1e3:7.0f}" if truth[s] else f"{'-':>7}"
+        row = f"{t:5.0f}{up / 1e3:7.0f}{tr}{k if k is not None else '-':>5}{(rate or 0) / 1e3:7.0f}{wrote[s] / every / 1e3:7.0f}"
         for n in names:
             v = caps[n][s]
             row += f"{sum(v) / len(v) / 1e3:10.0f}" if v else f"{'-':>10}"

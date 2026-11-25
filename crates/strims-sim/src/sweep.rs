@@ -284,7 +284,7 @@ fn small_bucket(site: &Site) -> Option<String> {
 /// kind's ([`Access::bucket`](strims_wan::Access::bucket)), at least its
 /// kind's largest frame (a cable link's 125 ms of a rate under about
 /// 0.1 Mbit/s is less than a DOCSIS frame).
-fn profile_bucket(site: &Site) -> Option<Bucket> {
+pub(crate) fn profile_bucket(site: &Site) -> Option<Bucket> {
     site.access.bucket(site.profile.up).map(|b| Bucket {
         bytes: b.bytes.max(site.access.framing().packet(1500) as u64),
         ..b

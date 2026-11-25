@@ -18,9 +18,31 @@
 //!
 //! A run's condition ([`plan::Condition`]) is drawn from its class and seed,
 //! and so is its traffic ([`plan::Traffic`]), so one seed is the same run
-//! for every transport and meter. [`simulate`] runs it on the sim's sockets
-//! under the WAN model's window model: TCP, or its data channels sent as
-//! Chromium's, Firefox's or str0m's SCTP sends.
+//! for every transport, shaper and meter. [`simulate`] runs it on the
+//! sim's sockets under the WAN model's window model: TCP, or its data
+//! channels sent as Chromium's, Firefox's or str0m's SCTP sends; the node's
+//! uplink alone shaped by its condition's bucket ([`plan::Shaper`]).
+//!
+//! # Truth
+//!
+//! A reading is scored against the swarm sims' truth
+//! (`report::upload_truth`) for the node under test: what it could upload
+//! over the second before, in the meters' units, the bytes its runner
+//! handed its links (push, answer and control records, [`node::Taken`]).
+//! That is what its uplink carries then (its rate's mean, its steps'
+//! from their times; a bucket's bursts leave it its rate) less what the
+//! uplink charged the competing uploads, times its share of what the link
+//! charges it: its transports' bytes over the link's charge of their first
+//! transmissions, and its runner's bytes over all its links took (with its
+//! probes, echoes and padding), each over its near-saturated windows so far
+//! (`report::NEAR_SATURATED` of what the link could carry for it, between
+//! samples [`SAMPLE_EVERY`] apart, as the sims' stats samples are), else a
+//! full message's share of its transport and 1.
+//!
+//! [`Truth`] holds it as the run goes. The `oracle` meter reads it at each
+//! reading, as the sims' live oracle tells the node, and the run logs it
+//! after it is over, both through [`Truth::at`]: so a reading of the
+//! oracle is the truth line at its time.
 //!
 //! # Logs
 //!
@@ -35,9 +57,18 @@
 //! - neighbours: `{"ev":"u","unit","at","first","last","bytes"}` a pushed
 //!   unit complete (`at` its signing), `{"ev":"a","unit","frame","at","got"}`
 //!   an answer;
-//! - [`simulate`] adds to node 0's the truth: `{"ev":"q","t","wait"}` its
-//!   uplink queue (µs) every 7 ms, `{"ev":"x","t","bytes","cwnd"}` the
-//!   competing uploads' wire bytes, and a `{"ev":"drops",..}` line.
+//! - [`simulate`] adds to node 0's what the link saw: a `{"ev":"drops",..}`
+//!   line, `{"ev":"x","t","bytes","cwnd"}` the competing uploads' wire
+//!   bytes so far every 100 ms, `{"ev":"q","t","wait"}` its uplink queue
+//!   (µs) every 7 ms, `{"ev":"w","t","link","app","resent","runner","taken","window"}`
+//!   every [`SAMPLE_EVERY`] the truth's counters so far (what the uplink
+//!   charged its own messages, the transports' bytes that went out, the
+//!   charge of their resends, the runner's bytes its links took and all
+//!   they took) and whether the window to it was near saturation, and
+//!   `{"ev":"truth","t","cap","avail","st","sc"}` every [`node::TICK`] the
+//!   truth (bytes per second), what the link could carry for it, and its
+//!   transport and runner shares (see [Truth](#truth)); the truth lines
+//!   close the log.
 
 // The bench's nodes share their state between their tasks on one thread.
 #![allow(clippy::disallowed_types)]
@@ -47,26 +78,30 @@ pub mod meters;
 pub mod node;
 pub mod plan;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration as StdDuration;
 
 use strims_base::time::Duration;
-use strims_wan::access::Bursts;
 use strims_wan::{Access, City, Options, Site};
 
 use crate::bench::{BenchClock, LINGER};
 use crate::net::{SendBuffers, SimNet};
-use crate::spec::{Competing, Scenario, SendBuffer};
+use crate::report::{available, channel_share, transport_share, upload_truth};
+use crate::spec::{Competing, HostSpec, Scenario, SendBuffer};
+use crate::stats::{MeterSample, gated};
 use crate::wan::{Scheduler, SharedWan, sim_time};
 
-use node::{NodeSetup, bench_links, bench_nodes};
+use node::{NodeSetup, TICK, Taken, bench_links, bench_nodes};
 use plan::{Condition, Traffic};
 
 /// When the bench starts in the sim, after its links connect.
 const SIM_START: StdDuration = StdDuration::from_secs(2);
 /// How often the sim samples the node's uplink queue.
 const QUEUE_EVERY: StdDuration = StdDuration::from_millis(7);
+/// How often the sim samples the truth's counters: a second, the sims'
+/// stats samples' default (`Scenario::stats_every`).
+pub const SAMPLE_EVERY: StdDuration = StdDuration::from_secs(1);
 /// A relay's feeder's uplink.
 const FEEDER_UP: u64 = 100 * 125_000;
 
@@ -118,16 +153,7 @@ pub fn simulate(
     };
     for i in 0..nodes {
         let site = if i == 0 {
-            let mut s = quiet(Site::new(City::Chicago, Access::Cable).with_up(cond.up));
-            s.profile.loss = cond.loss;
-            s.profile.jitter = cond.jitter;
-            s.profile.bursts = cond.bursts.map(|b| Bursts {
-                every: b.every,
-                phase: b.phase,
-                length: b.length,
-                loss: b.loss,
-            });
-            s
+            cond.site()
         } else if i <= n {
             let mut s = quiet(Site::new(City::Chicago, Access::Fiber));
             if let Some(d) = cond.neighbours.get(i - 1).and_then(|nb| nb.down) {
@@ -184,6 +210,11 @@ pub fn simulate(
     let buffers = SendBuffers::new(window);
     let wan = SharedWan::default();
     let logs: Rc<RefCell<Vec<Vec<String>>>> = Rc::new(RefCell::new(vec![Vec::new(); nodes]));
+    let taken = Rc::new(Cell::new(Taken::default()));
+    let truth = Rc::new(RefCell::new(Truth::new(
+        spec.hosts.first().ok_or("no node under test")?,
+        &cond,
+    )));
     for me in 0..nodes {
         let net = SimNet::new(Some(buffers.clone()))
             .with_wan(wan.clone())
@@ -197,6 +228,8 @@ pub fn simulate(
             meters: meters.to_vec(),
             record,
             end_us,
+            taken: taken.clone(),
+            truth: truth.clone(),
         };
         let logs = logs.clone();
         let log: Rc<dyn Fn(String)> = Rc::new(move |line: String| {
@@ -237,6 +270,7 @@ pub fn simulate(
     }
     events.sort_by_key(|&(t, _)| t);
     let mut next = 0usize;
+    let mut next_sample = SIM_START;
     loop {
         let elapsed = sim.elapsed();
         while let Some((t, e)) = events.get(next) {
@@ -254,6 +288,23 @@ pub fn simulate(
         }
         if let Some(s) = wan.lock().as_mut() {
             s.walk(&sim)?;
+            // Borrowed between steps alone: the oracle reads it in them.
+            let mut live = truth.borrow_mut();
+            live.walked(s.competing_log(0));
+            if elapsed >= next_sample {
+                next_sample += SAMPLE_EVERY;
+                let t = taken.get();
+                live.sample(MeterSample {
+                    t: elapsed,
+                    asked: elapsed,
+                    link_bytes: s.own_up_bytes(0),
+                    app_bytes: s.own_app_bytes(0),
+                    resent_bytes: s.own_resent_bytes(0),
+                    channel_bytes: Some(t.runner),
+                    vnic_bytes: t.all,
+                    ..MeterSample::default()
+                });
+            }
         }
         match sim.step() {
             Ok(true) => break,
@@ -294,15 +345,113 @@ pub fn simulate(
                 wait.as_micros()
             ));
         }
+        truth.borrow().log(cond.secs, l);
     }
     Ok(logs)
+}
+
+/// The node under test's truth as its run goes (see [Truth](#truth)):
+/// its uplink's counters sampled every [`SAMPLE_EVERY`], each gated after
+/// the sample before it as it is taken (`stats::gated`, as the sims' stats
+/// gate theirs), and its competing uploads' log as the run's walk stamps
+/// it. A reading at a time sees the samples asked before it and the log
+/// stamped before it, which a node's task at that time has (it runs before
+/// that time's walk and sample), so the truth read during the run is the
+/// one read after it.
+pub struct Truth {
+    /// The node's host spec, without a rate limit (the bench runs no QoS,
+    /// so `host_at`'s 90 % `uplink` isn't the node's) and with its
+    /// transport's stack (for the full-message fallback share).
+    host: HostSpec,
+    /// Times since the sim's start.
+    samples: Vec<MeterSample>,
+    competing: Vec<(Duration, u64)>,
+}
+
+impl Truth {
+    fn new(host: &HostSpec, cond: &Condition) -> Truth {
+        Truth {
+            host: HostSpec {
+                uplink: None,
+                rtc_stack: cond.transport.profile(),
+                ..host.clone()
+            },
+            samples: Vec::new(),
+            competing: Vec::new(),
+        }
+    }
+
+    /// Takes the competing uploads' log as the walk has stamped it so far,
+    /// which only grows.
+    fn walked(&mut self, log: &[(Duration, u64)]) {
+        if let Some(new) = log.get(self.competing.len()..) {
+            self.competing.extend_from_slice(new);
+        }
+    }
+
+    /// Takes the counters' sample `m`, gated after the one before it.
+    fn sample(&mut self, mut m: MeterSample) {
+        if let Some(prev) = self.samples.last() {
+            let (host, competing) = (&self.host, &self.competing);
+            m.gated = gated(prev, &m, |from, to| available(host, competing, from, to));
+        }
+        self.samples.push(m);
+    }
+
+    /// The last sample asked before `t` (since the sim's start).
+    fn last_before(&self, t: StdDuration) -> Option<&MeterSample> {
+        let k = self.samples.partition_point(|m| m.asked < t);
+        k.checked_sub(1).and_then(|i| self.samples.get(i))
+    }
+
+    /// The truth at `t`, the bench's time (`report::upload_truth`, bytes
+    /// per second): over the second before, from the last sample asked
+    /// before `t` and the competing uploads' log stamped before it.
+    pub fn at(&self, t: Duration) -> Option<u64> {
+        let t = SIM_START + std(t);
+        upload_truth(&self.host, self.last_before(t), &self.competing, t)
+    }
+
+    /// Logs the samples and the truth at each [`node::TICK`] of a run of
+    /// `secs` seconds.
+    fn log(&self, secs: u64, log: &mut Vec<String>) {
+        let us = |t: StdDuration| t.saturating_sub(SIM_START).as_micros();
+        for m in &self.samples {
+            log.push(format!(
+                r#"{{"ev":"w","t":{},"link":{},"app":{},"resent":{},"runner":{},"taken":{},"window":{}}}"#,
+                us(m.asked),
+                m.link_bytes,
+                m.app_bytes,
+                m.resent_bytes,
+                m.channel_bytes.unwrap_or(0),
+                m.vnic_bytes,
+                m.gated.window,
+            ));
+        }
+        let end = Duration::from_secs(i64::try_from(secs).unwrap_or(i64::MAX));
+        let mut b = TICK;
+        while b <= end {
+            let t = SIM_START + std(b);
+            let last = self.last_before(t);
+            let from = t.saturating_sub(crate::report::TRUTH_WINDOW);
+            log.push(format!(
+                r#"{{"ev":"truth","t":{},"cap":{},"avail":{},"st":{:.4},"sc":{:.4}}}"#,
+                us(t),
+                self.at(b).map_or("null".to_owned(), |c| c.to_string()),
+                available(&self.host, &self.competing, from, t),
+                transport_share(&self.host, last),
+                channel_share(last),
+            ));
+            b += TICK;
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
-    use super::plan::{Class, Transport};
+    use super::plan::{Class, Shaper, Stack, Transport};
     use super::*;
 
     /// `key`'s number in a log line.
@@ -317,7 +466,7 @@ mod tests {
 
     #[test]
     fn a_seed_pushes_its_units_and_its_trains_read_its_uplink() {
-        let mut c = Condition::draw(Class::Steady, 2, Transport::Tcp, false);
+        let mut c = Condition::draw(Class::Steady, 2, Transport::Tcp, false, Shaper::Off);
         c.secs = 20;
         let meters = ["oracle".to_owned(), "train".to_owned()];
         let logs = simulate(&c, &meters, false).unwrap();
@@ -338,5 +487,116 @@ mod tests {
         assert!((0.8..1.1).contains(&mid), "{mid}");
         // The same run again is the same run.
         assert_eq!(simulate(&c, &meters, false).unwrap(), logs);
+    }
+
+    /// Node 0's `ev` lines of `logs` from `from` µs on: each line's `key`.
+    fn series(logs: &[Vec<String>], ev: &str, key: &str, from: f64) -> Vec<(f64, f64)> {
+        let head = format!(r#"{{"ev":"{ev}","#);
+        logs[0]
+            .iter()
+            .filter(|l| l.starts_with(&head))
+            .filter_map(|l| Some((field(l, "t")?, field(l, key)?)))
+            .filter(|&(t, _)| t >= from)
+            .collect()
+    }
+
+    #[test]
+    fn a_cable_bucket_sends_a_short_burst_at_its_peak() {
+        let draw = |shaper| {
+            let mut c = Condition::draw(Class::Steady, 15, Transport::Tcp, false, shaper);
+            c.secs = 20;
+            c.copies = Some(vec![(Duration::ZERO, 1)]);
+            c
+        };
+        let meters = ["oracle".to_owned()];
+        let most_wait = |logs: &[Vec<String>]| {
+            series(logs, "q", "wait", 5e6)
+                .into_iter()
+                .map(|(_, w)| w)
+                .fold(0.0, f64::max)
+        };
+        let off = simulate(&draw(Shaper::Off), &meters, false).unwrap();
+        let c = draw(Shaper::Cable);
+        let cable = simulate(&c, &meters, false).unwrap();
+        let bucket = c.site().profile.bucket.unwrap();
+        let peak = bucket.peak.unwrap() as f64;
+        let unit = Traffic::new(&c)
+            .units
+            .iter()
+            .map(plan::Unit::bytes)
+            .max()
+            .unwrap() as f64;
+        assert!(unit * 2.0 < bucket.bytes as f64, "{unit} {bucket:?}");
+        // A unit's burst waits its bytes at the rate in the queue without
+        // the bucket, and at the peak with it.
+        let (at_rate, at_peak) = (unit / c.up as f64 * 1e6, unit / peak * 1e6);
+        let (w_off, w_cable) = (most_wait(&off), most_wait(&cable));
+        assert!(w_off > 0.5 * at_rate, "{w_off} {at_rate}");
+        assert!(w_cable < 1.5 * at_peak, "{w_cable} {at_peak}");
+        // The same run again is the same run.
+        assert_eq!(simulate(&c, &meters, false).unwrap(), cable);
+    }
+
+    #[test]
+    fn a_cable_bucket_sends_a_backlog_at_the_uplinks_rate_through_its_steps() {
+        let mut c = Condition::draw(Class::Halve, 2, Transport::Tcp, false, Shaper::Cable);
+        c.secs = 20;
+        let up = c.up;
+        c.up_steps = vec![(Duration::from_secs(10), up / 2)];
+        c.copies = Some(vec![(Duration::ZERO, c.neighbours.len())]);
+        assert_eq!(c.site().profile.bucket.map(|b| b.bytes), Some(up / 8));
+        let logs = simulate(&c, &["oracle".to_owned()], false).unwrap();
+        let link = series(&logs, "w", "link", 0.0);
+        let rate = |a: f64, b: f64| {
+            let at = |t: f64| link.iter().find(|&&(x, _)| x >= t * 1e6).unwrap().1;
+            (at(b) - at(a)) / (b - a)
+        };
+        let (before, after) = (rate(4.0, 9.0) / up as f64, rate(14.0, 19.0) / up as f64);
+        assert!((0.9..1.02).contains(&before), "{before}");
+        assert!((0.45..0.51).contains(&after), "{after}");
+        // The truth is the link's rate in the runner's bytes.
+        let truth = series(&logs, "truth", "cap", 0.0);
+        let at = |t: f64| truth.iter().find(|&&(x, _)| x >= t * 1e6).unwrap().1 / up as f64;
+        assert!((0.9..0.97).contains(&at(9.0)), "{}", at(9.0));
+        assert!((0.45..0.49).contains(&at(19.0)), "{}", at(19.0));
+    }
+
+    #[test]
+    fn the_oracle_reads_the_truth_the_run_logs() {
+        let transport = Transport::Channel(Stack::Chromium);
+        let mut c = Condition::draw(Class::Compete, 1, transport, false, Shaper::Cable);
+        c.secs = 20;
+        c.compete = vec![(Duration::from_secs(8), Duration::from_secs(6))];
+        let meters = ["oracle".to_owned(), "oracle-static".to_owned()];
+        let logs = simulate(&c, &meters, false).unwrap();
+        let reads = |meter: &str| -> Vec<(f64, f64)> {
+            let tag = format!(r#""meter":"{meter}""#);
+            logs[0]
+                .iter()
+                .filter(|l| l.contains(&tag))
+                .filter_map(|l| Some((field(l, "t")?, field(l, "cap")?)))
+                .collect()
+        };
+        let truth = series(&logs, "truth", "cap", 0.0);
+        assert_eq!(truth.len(), 200);
+        // Every reading is the truth line at its time, the run's end's
+        // alone left unread.
+        let oracle = reads("oracle");
+        for &(t, cap) in truth.iter().filter(|&&(t, _)| t < 20e6) {
+            let read = oracle.iter().find(|&&(x, _)| x == t).map(|&(_, r)| r);
+            assert_eq!(read, Some(cap), "{t}");
+        }
+        // The truth takes the shares of the link's charge off the uplink,
+        // and the competing upload's charge while it runs.
+        let up = c.up as f64;
+        let at = |s: f64| truth.iter().find(|&&(x, _)| x >= s * 1e6).unwrap().1 / up;
+        assert!((0.85..0.95).contains(&at(7.0)), "{}", at(7.0));
+        for s in 9..=13 {
+            let x = at(f64::from(s));
+            assert!(x < 0.8 * at(7.0), "{s} {x} {}", at(7.0));
+        }
+        assert!((0.85..0.95).contains(&at(19.0)), "{}", at(19.0));
+        // oracle-static reads the nominal uplink throughout.
+        assert!(reads("oracle-static").iter().all(|&(_, r)| r == up));
     }
 }

@@ -20,8 +20,8 @@
 //!   (DOCSIS-PIE, the default; the testbed's alone) or `aqm=fifo`,
 //!   DOCSIS's framing, and the upstream's slots ([`CABLE_GRANTS`] unless
 //!   `slot=` says).
-//! - `dsl`: a bucket of 3500 bytes, `line=adsl`'s ATM cells (the default)
-//!   or `line=vdsl`'s PTM ([`Framing::ADSL_PPPOE`],
+//! - `dsl`: a bucket of 3500 bytes ([`DSL_BURST`]), `line=adsl`'s ATM
+//!   cells (the default) or `line=vdsl`'s PTM ([`Framing::ADSL_PPPOE`],
 //!   [`Framing::VDSL_PPPOE`]).
 //! - `fiber`: the run's bucket and peak, an 18-byte frame.
 //! - `trace`: delivery opportunities, `file=` in Mahimahi's format
@@ -354,7 +354,7 @@ impl Spec {
                     }),
                 }
             }
-            Class::Dsl => Ok(Bucket::of(3500)),
+            Class::Dsl => Ok(Bucket::of(DSL_BURST)),
             Class::Tbf | Class::Fiber => given(run),
             Class::Trace => Ok(run),
         }
@@ -386,6 +386,9 @@ impl Spec {
             .with_bucket(bucket))
     }
 }
+
+/// The `dsl` class's bucket, in bytes, whose bytes leave at once.
+pub const DSL_BURST: u64 = 3500;
 
 /// Cable's default peak, a line's: four bonded DOCSIS 3.0 upstream
 /// channels ([`crate::access::CABLE_PEAK`]).

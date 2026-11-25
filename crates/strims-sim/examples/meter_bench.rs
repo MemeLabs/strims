@@ -6,26 +6,33 @@
 //! ```text
 //! meter_bench sim --out <dir> [--classes a,b|all] [--seeds 1-8]
 //!                 [--transports tcp,chromium,firefox,str0m] [--have off,on]
+//!                 [--buckets off,cable,dsl,powerboost]
 //!                 [--drivers main,oracle] [--meters main,oracle,...]
 //!                 [--threads n] [--record] [--force]
 //! meter_bench plan --class <c> --seed <s> [--transport t] [--have]
+//!                  [--bucket b]
 //! ```
 //!
-//! `sim` runs every class, seed, transport, traffic mix and driving meter
-//! into `<out>/<class>-<transport>-<have>/s<seed>/<driver>/`: each node's
-//! log as `node-<i>.jsonl` and the condition as `condition.json`. Every
-//! run's meters are its driver and then `--meters` (shadows, read on the
-//! same observations). A run whose directory holds its logs is kept unless
-//! `--force`. `plan` prints a condition.
+//! `sim` runs every class, seed, transport, traffic mix, bucket on the
+//! node's uplink ([`Shaper`]; default `off`) and driving meter into
+//! `<out>/<class>-<transport>-<have>[-<bucket>]/s<seed>/<driver>/`, the
+//! bucket's suffix left out for `off`: each node's log as `node-<i>.jsonl`
+//! and the condition as `condition.json`. Every run's meters are its
+//! driver and then `--meters` (shadows, read on the same observations). A
+//! run whose directory holds its condition and node 0's log through its
+//! truth lines is kept unless `--force`; one without them is run again.
+//! `plan` prints a condition, its bucket with it.
 
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 // One run a thread: each sim is its own, on its thread.
 #![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use strims_sim::bench::meter::plan::{Class, Condition, Transport};
+use strims_sim::bench::meter::plan::{Class, Condition, Shaper, Transport};
 use strims_sim::bench::meter::simulate;
 
 struct Job {
@@ -33,6 +40,7 @@ struct Job {
     seed: u64,
     transport: Transport,
     have: bool,
+    shaper: Shaper,
     driver: String,
     dir: PathBuf,
 }
@@ -62,7 +70,7 @@ fn seeds(s: &str) -> Result<Vec<u64>, String> {
 }
 
 fn run(job: &Job, meters: &[String], record: bool) -> Result<(), String> {
-    let cond = Condition::draw(job.class, job.seed, job.transport, job.have);
+    let cond = Condition::draw(job.class, job.seed, job.transport, job.have, job.shaper);
     let mut all = vec![job.driver.clone()];
     all.extend(meters.iter().filter(|m| **m != job.driver).cloned());
     let logs = simulate(&cond, &all, record)?;
@@ -76,8 +84,45 @@ fn run(job: &Job, meters: &[String], record: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// A run's cell directory: `<class>-<transport>-<have|state>`, and
+/// `-<bucket>` past it unless the bucket is `off`.
+fn cell(class: Class, transport: Transport, have: bool, shaper: Shaper) -> String {
+    let mut c = format!(
+        "{}-{}-{}",
+        class,
+        transport.name(),
+        if have { "have" } else { "state" }
+    );
+    if shaper != Shaper::Off {
+        c.push('-');
+        c.push_str(shaper.name());
+    }
+    c
+}
+
+/// Whether `dir` holds a whole run: its condition, and node 0's log
+/// through the truth lines that close it ([`simulate`]).
 fn done(dir: &Path) -> bool {
-    dir.join("condition.json").exists() && dir.join("node-0.jsonl").exists()
+    dir.join("condition.json").exists() && closed_by_truth(&dir.join("node-0.jsonl"))
+}
+
+/// Whether the log at `path` ends in a truth line.
+fn closed_by_truth(path: &Path) -> bool {
+    let Ok(mut f) = File::open(path) else {
+        return false;
+    };
+    let len = f.metadata().map_or(0, |m| m.len());
+    let mut tail = Vec::new();
+    if f.seek(SeekFrom::Start(len.saturating_sub(4096))).is_err()
+        || f.read_to_end(&mut tail).is_err()
+    {
+        return false;
+    }
+    String::from_utf8_lossy(&tail)
+        .trim_end()
+        .rsplit('\n')
+        .next()
+        .is_some_and(|l| l.starts_with(r#"{"ev":"truth","#))
 }
 
 fn main() -> Result<(), String> {
@@ -97,7 +142,11 @@ fn main() -> Result<(), String> {
                 .parse()
                 .map_err(|e| format!("{e}"))?;
             let t = Transport::parse(&flag("--transport").unwrap_or_else(|| "tcp".to_owned()))?;
-            println!("{}", Condition::draw(class, seed, t, has("--have")).json());
+            let b = Shaper::parse(&flag("--bucket").unwrap_or_else(|| "off".to_owned()))?;
+            println!(
+                "{}",
+                Condition::draw(class, seed, t, has("--have"), b).json()
+            );
             Ok(())
         }
         Some("sim") => {
@@ -123,6 +172,10 @@ fn main() -> Result<(), String> {
                     _ => Err(format!("--have {h}")),
                 })
                 .collect::<Result<_, _>>()?;
+            let shapers: Vec<Shaper> = list(&flag("--buckets").unwrap_or_else(|| "off".to_owned()))
+                .iter()
+                .map(|b| Shaper::parse(b))
+                .collect::<Result<_, _>>()?;
             let drivers = list(&flag("--drivers").unwrap_or_else(|| "main".to_owned()));
             let meters = list(&flag("--meters").unwrap_or_else(|| "main,oracle".to_owned()));
             let threads: usize = flag("--threads")
@@ -137,28 +190,26 @@ fn main() -> Result<(), String> {
             for &class in &classes {
                 for &transport in &transports {
                     for &have in &haves {
-                        for &seed in &seed_list {
-                            for driver in &drivers {
-                                let dir = out
-                                    .join(format!(
-                                        "{}-{}-{}",
+                        for &shaper in &shapers {
+                            for &seed in &seed_list {
+                                for driver in &drivers {
+                                    let dir = out
+                                        .join(cell(class, transport, have, shaper))
+                                        .join(format!("s{seed}"))
+                                        .join(driver);
+                                    if !force && done(&dir) {
+                                        continue;
+                                    }
+                                    jobs.push(Job {
                                         class,
-                                        transport.name(),
-                                        if have { "have" } else { "state" }
-                                    ))
-                                    .join(format!("s{seed}"))
-                                    .join(driver);
-                                if !force && done(&dir) {
-                                    continue;
+                                        seed,
+                                        transport,
+                                        have,
+                                        shaper,
+                                        driver: driver.clone(),
+                                        dir,
+                                    });
                                 }
-                                jobs.push(Job {
-                                    class,
-                                    seed,
-                                    transport,
-                                    have,
-                                    driver: driver.clone(),
-                                    dir,
-                                });
                             }
                         }
                     }

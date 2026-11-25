@@ -599,6 +599,33 @@ pub struct Echoes {
     pub unknown: u64,
 }
 
+/// Meter sample `k`'s near-saturated windows ([`Gated`]): those of
+/// `prev`, the sample before it, and the window between them if the
+/// host's link charged it at least [`crate::report::NEAR_SATURATED`] of
+/// what `available` says its link could carry for it from `prev`'s ask to
+/// `k`'s, its bytes there summed in.
+pub(crate) fn gated(
+    prev: &MeterSample,
+    k: &MeterSample,
+    available: impl FnOnce(Duration, Duration) -> u64,
+) -> Gated {
+    let mut g = prev.gated;
+    let charged = k.link_bytes.saturating_sub(prev.link_bytes);
+    g.window = prev.asked < k.asked
+        && charged > 0
+        && charged as f64 >= crate::report::NEAR_SATURATED * available(prev.asked, k.asked) as f64;
+    if g.window {
+        g.app += k.app_bytes.saturating_sub(prev.app_bytes);
+        g.link += charged.saturating_sub(k.resent_bytes.saturating_sub(prev.resent_bytes));
+        g.data += k
+            .channel_bytes
+            .unwrap_or(0)
+            .saturating_sub(prev.channel_bytes.unwrap_or(0));
+        g.vnic += k.vnic_bytes.saturating_sub(prev.vnic_bytes);
+    }
+    g
+}
+
 /// What one sample showed that the invariants check.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SampleGauges {
@@ -851,11 +878,8 @@ impl HostStats {
     }
 
     /// Marks the meter sample whose truth is read at `t` (its answer's
-    /// time, `MeterSample::asked`), if one is, as ending a
-    /// near-saturated window when the host's link charged it at least
-    /// [`crate::report::NEAR_SATURATED`] of what `available` says its link
-    /// could carry for it between its sample before and `t`, and sums its
-    /// bytes into its [`Gated`] windows.
+    /// time, `MeterSample::asked`), if one is, as [`gated`] takes it after
+    /// its sample before.
     pub fn gate(&mut self, t: Duration, available: impl FnOnce(Duration, Duration) -> u64) {
         let n = self.meter.len();
         let prev = n
@@ -867,38 +891,14 @@ impl HostStats {
                 } else {
                     None
                 }
-            })
-            .map(|p| {
-                (
-                    p.asked,
-                    p.link_bytes,
-                    p.resent_bytes,
-                    p.app_bytes,
-                    p.channel_bytes,
-                    p.vnic_bytes,
-                    p.gated,
-                )
             });
-        let Some(k) = self.meter.last_mut().filter(|m| m.asked == t) else {
+        let (Some(prev), Some(k)) = (prev, self.meter.last().filter(|m| m.asked == t)) else {
             return;
         };
-        let Some((at, link, resent, app, data, vnic, mut g)) = prev else {
-            return;
-        };
-        let charged = k.link_bytes.saturating_sub(link);
-        g.window = at < t
-            && charged > 0
-            && charged as f64 >= crate::report::NEAR_SATURATED * available(at, t) as f64;
-        if g.window {
-            g.app += k.app_bytes.saturating_sub(app);
-            g.link += charged.saturating_sub(k.resent_bytes.saturating_sub(resent));
-            g.data += k
-                .channel_bytes
-                .unwrap_or(0)
-                .saturating_sub(data.unwrap_or(0));
-            g.vnic += k.vnic_bytes.saturating_sub(vnic);
+        let g = gated(prev, k, available);
+        if let Some(k) = self.meter.last_mut() {
+            k.gated = g;
         }
-        k.gated = g;
     }
 
     /// Records that the live oracle told the node `told` ahead of its

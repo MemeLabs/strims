@@ -6,29 +6,52 @@ the meter_bench example) against the truth.
 
     hack/meterbench/score.py <root> [--drivers a,b] [--meters a,b]
                              [--cells c,...] [--by class|cell] [--warm S]
+                             [--truth sims|raw]
 
-<root> holds meter_bench sim's runs, <cell>/s<seed>/<driver>/. Two tables:
+<root> holds meter_bench sim's runs, <cell>/s<seed>/<driver>/, a cell
+<class>-<transport>-<have|state>[-<bucket>] (--cells takes cells or
+classes). A row pools the runs of a group, which --by sets:
+  class  (default) a class under one bucket, its transports and traffic
+         mixes pooled: <class>, and -<bucket> past it but for off (as
+         condition.json's bucket names it; runs that record none, off)
+  cell   a cell: one class, transport, traffic mix and bucket
+
+The truth a reading at t is scored against is, by default (sims), the swarm
+sims' (strims-sim's report::upload_truth), as the bench logs it in node 0's
+truth lines every 100 ms (bench::meter's docs): what the node's runner could
+upload over (t - 1 s, t], in the meters' units (the bytes its runner hands
+its links): what its uplink carries then (its rate's mean, its steps' from
+their times; a bucket's bursts leave it its rate) less what the uplink
+charged the competing upload, times the node's share of the link's charge
+(its transports' bytes over the link's charge of their first transmissions,
+and its runner's bytes over all its links took, over its near-saturated
+seconds so far; before any, a full message's and 1). A run without truth
+lines stops the scorer: meter_bench sim runs it again, --truth raw scores
+it. raw is the access uplink's
+rate at t, condition.json's up and up_steps, the competing upload and the
+shares left out. Two tables:
 
 tracking, per meter (every meter a run read, driving or alongside) and
-class, over runs and their seeds:
-  e10/e50/e90  log2(reading / true uplink), quantiles over the readings
-               from --warm seconds (default 10) on, outside the 3 s after
-               a step of the uplink (pooled per run, then the median over
+group, over runs and their seeds:
+  e10/e50/e90  log2(reading / truth), quantiles over the readings from
+               --warm seconds (default 10) on, outside the 3 s after a
+               step of the uplink (pooled per run, then the median over
                runs)
-  in25         the share of readings within 25 % of the uplink
-  low          the share under 0.6 of it (a false drop where the uplink
-               held: competition, latency, routes, loss, jitter)
+  in25         the share of readings within 25 % of the truth
+  low          the share under 0.6 of it (a false drop where the truth
+               held: latency, routes, loss, jitter)
   high         the share over 1.5 of it
   drop         seconds from a fall of the uplink to a reading under 1.2
-               of the new rate (median over falls; '>' censored at the
-               next step), and rise: to over 0.8 of a risen one
+               of the truth past it (its second wholly after the fall;
+               median over falls; '>' censored at the next step), and
+               rise: from a rise to over 0.8 of it
   over         the share of readings that say one more copy fits (what
                the node wrote in the last second plus a copy under the
-               reading) where it doesn't (over 0.95 of the uplink)
+               reading) where it doesn't (over 0.95 of the truth)
   under        the share that say it doesn't where it plainly does
-               (under 0.6 of the uplink)
+               (under 0.6 of the truth)
 
-closed loop, per driving meter and class:
+closed loop, per driving meter and group:
   lag50/lag99  pushed units' lag at their children (signing to the last
                byte read), ms, pooled per run, median over runs
   late         the share of pushed units later than 1 s
@@ -43,6 +66,9 @@ import math
 import os
 import sys
 from collections import defaultdict
+
+# The truth's window, seconds: it reads (t - 1 s, t].
+TRUTH_WINDOW = 1.0
 
 
 def flag(args, name, default=None):
@@ -91,6 +117,7 @@ def load(run):
         cond = json.load(f)
     readings = defaultdict(list)
     checks, bytes_, queue = [], [], []
+    truths = {}
     with open(os.path.join(run, "node-0.jsonl")) as f:
         for line in f:
             if not line.startswith('{"ev":"'):
@@ -106,6 +133,9 @@ def load(run):
             elif ev == 'q"':
                 m = json.loads(line)
                 queue.append((m["t"] / 1e6, m["wait"] / 1e3))
+            elif line.startswith('{"ev":"truth"'):
+                m = json.loads(line)
+                truths[tick(m["t"] / 1e6)] = m["cap"]
     units, answers, narrow_units = [], [], []
     narrow = {i + 1 for i, nb in enumerate(cond["neighbours"]) if nb["down"] is not None}
     for name in os.listdir(run):
@@ -120,7 +150,29 @@ def load(run):
                 elif line.startswith('{"ev":"a"'):
                     a = json.loads(line)
                     answers.append((a["at"] / 1e6, (a["got"] - a["at"]) / 1e3))
-    return cond, readings, checks, bytes_, queue, units, answers, narrow_units
+    return cond, readings, checks, bytes_, queue, units, answers, narrow_units, truths
+
+
+def group_of(cond, cell, by):
+    """The row a run is pooled into (the docstring's --by)."""
+    if by == "cell":
+        return cell
+    bucket = (cond.get("bucket") or {}).get("kind") or "off"
+    return cond["class"] if bucket == "off" else f"{cond['class']}-{bucket}"
+
+
+def tick(t):
+    """The bench's 100 ms tick of a time in seconds."""
+    return round(t * 10)
+
+
+def truth_of(run, cond, truths, mode):
+    """The truth at a time in seconds (None where the run logged none)."""
+    if mode == "raw":
+        return lambda t: up_at(cond, t)
+    if not truths:
+        sys.exit(f"{run}: no truth lines; rerun it (meter_bench sim runs it again) or score with --truth raw")
+    return lambda t: truths.get(tick(t))
 
 
 def sensitivity(a, b):
@@ -135,8 +187,9 @@ def written_by_second(bytes_):
     return {round(b["t"] / 1e6): sum(b[k] for k in ("push", "answer", "control", "probe", "pad")) for b in bytes_}
 
 
-def track(cond, rs, checks, wrote, warm):
-    """Tracking scores of one meter's readings in one run."""
+def track(cond, rs, checks, wrote, warm, truth):
+    """Tracking scores of one meter's readings in one run against `truth`,
+    a function of time."""
     st = steps(cond)
     rate_at, room_at = {}, {}
     for k in checks:
@@ -149,7 +202,9 @@ def track(cond, rs, checks, wrote, warm):
             continue
         if any(0 <= t - at < 3 for at, _, _ in st):
             continue
-        c = up_at(cond, t)
+        c = truth(t)
+        if not c:
+            continue
         n += 1
         x = math.log2(max(cap, 1.0) / c)
         e.append(x)
@@ -183,7 +238,11 @@ def track(cond, rs, checks, wrote, warm):
         for t, cap in rs:
             if t < at or t >= nxt or cap is None:
                 continue
-            if (new < old and cap <= 1.2 * new) or (new > old and cap >= 0.8 * new):
+            # The new truth: its second wholly past the step.
+            c = truth(max(t, at + TRUTH_WINDOW))
+            if not c:
+                continue
+            if (new < old and cap <= 1.2 * c) or (new > old and cap >= 0.8 * c):
                 hit = t - at
                 break
         key = "drop" if new < old else "rise"
@@ -213,8 +272,13 @@ def main():
     meters = flag(args, "--meters")
     cells = flag(args, "--cells")
     by = flag(args, "--by", "class")
+    if by not in ("class", "cell"):
+        sys.exit(f"--by {by}: class or cell")
     warm = float(flag(args, "--warm", "10"))
     runs_of = flag(args, "--runs")
+    truth_mode = flag(args, "--truth", "sims")
+    if truth_mode not in ("sims", "raw"):
+        sys.exit(f"--truth {truth_mode}: sims or raw")
     if not args:
         print(__doc__)
         sys.exit(2)
@@ -239,8 +303,9 @@ def main():
                 run = os.path.join(cdir, seed, driver)
                 if not os.path.exists(os.path.join(run, "node-0.jsonl")):
                     continue
-                cond, readings, checks, bytes_, queue, units, answers, narrow_units = load(run)
-                group = cond["class"] if by == "class" else cell
+                cond, readings, checks, bytes_, queue, units, answers, narrow_units, truths = load(run)
+                truth = truth_of(run, cond, truths, truth_mode)
+                group = group_of(cond, cell, by)
                 if cond["class"] in ("byzantine", "byzclean"):
                     pair_key = (cell.split("-", 1)[1], seed, driver)
                     pairs[(cond["class"],) + pair_key] = readings
@@ -248,7 +313,7 @@ def main():
                 for m, rs in readings.items():
                     if meters and m not in meters:
                         continue
-                    s = track(cond, rs, checks, wrote, warm)
+                    s = track(cond, rs, checks, wrote, warm, truth)
                     if runs_of == m:
                         print(
                             f"{cell}/{seed}/{driver}: e10 {fmt(q(s['e'], 0.1))} e50 {fmt(q(s['e'], 0.5))}"
@@ -280,21 +345,22 @@ def main():
                 d["probe"].append(probe / total if total else None)
                 d["runs"].append((cell, seed))
                 copies_by[(cell, seed, driver)] = mean_k
-    print("tracking (log2 reading/uplink; shares of readings; seconds)")
-    print(f"{'meter':<16}{'class':<11}{'n':>4}{'e10':>7}{'e50':>7}{'e90':>7}{'in25':>7}{'low':>7}{'high':>7}{'drop':>7}{'rise':>7}{'over':>7}{'under':>7}")
+    gw = max([11] + [len(g) + 1 for _, g in list(tracking) + list(loop)])
+    print(f"tracking against the {truth_mode} truth (log2 reading/truth; shares of readings; seconds)")
+    print(f"{'meter':<16}{by:<{gw}}{'n':>4}{'e10':>7}{'e50':>7}{'e90':>7}{'in25':>7}{'low':>7}{'high':>7}{'drop':>7}{'rise':>7}{'over':>7}{'under':>7}")
     for (m, g), d in sorted(tracking.items(), key=lambda kv: (kv[0][1], kv[0][0])):
         print(
-            f"{m:<16}{g:<11}{len(d['e50']):>4}{fmt(med(d['e10']), 7)}{fmt(med(d['e50']), 7)}{fmt(med(d['e90']), 7)}"
+            f"{m:<16}{g:<{gw}}{len(d['e50']):>4}{fmt(med(d['e10']), 7)}{fmt(med(d['e50']), 7)}{fmt(med(d['e90']), 7)}"
             f"{fmt(med(d['in25']), 7)}{fmt(med(d['low']), 7)}{fmt(med(d['high']), 7)} {fmt_t(d['drop'])} {fmt_t(d['rise'])}"
             f"{fmt(med(d['over']), 7)}{fmt(med(d['under']), 7)}"
         )
     print()
     print("closed loop (ms; shares)")
-    print(f"{'driver':<16}{'class':<11}{'n':>4}{'lag50':>8}{'lag99':>8}{'late':>7}{'ans99':>8}{'slow99':>8}{'copies':>7}{'oracle':>7}{'probe':>7}")
+    print(f"{'driver':<16}{by:<{gw}}{'n':>4}{'lag50':>8}{'lag99':>8}{'late':>7}{'ans99':>8}{'slow99':>8}{'copies':>7}{'oracle':>7}{'probe':>7}")
     for (drv, g), d in sorted(loop.items(), key=lambda kv: (kv[0][1], kv[0][0])):
         orc = [copies_by.get((c, s, "oracle")) for c, s in d["runs"]]
         print(
-            f"{drv:<16}{g:<11}{len(d['lag50']):>4}{fmt(med(d['lag50']), 8, 0)}{fmt(med(d['lag99']), 8, 0)}"
+            f"{drv:<16}{g:<{gw}}{len(d['lag50']):>4}{fmt(med(d['lag50']), 8, 0)}{fmt(med(d['lag99']), 8, 0)}"
             f"{fmt(med(d['late']), 7, 3)}{fmt(med(d['ans99']), 8, 0)}{fmt(med(d['slow99']), 8, 0)}"
             f"{fmt(med(d['copies']), 7, 1)}{fmt(med(orc), 7, 1)}{fmt(med(d['probe']), 7, 3)}"
         )

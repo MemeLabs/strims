@@ -2,15 +2,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Upload meters over what every transport offers ([`Obs`]), the
-//! references among them ([`Main`], [`Oracle`]), and the budget their
-//! readings drive ([`Budget`]).
+//! references among them ([`Main`], [`Oracle`], [`Nominal`]), and the
+//! budget their readings drive ([`Budget`]).
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::rc::Rc;
 
 use strims_base::path::{LATEST_MAX_AGE, PathMeter, PathReading, aggregate, latest_excess};
 use strims_base::stats::Sma;
 use strims_base::time::{Duration, Time};
 
+use super::Truth;
 use super::plan::{Condition, Role};
 
 /// What a write carries.
@@ -164,19 +167,24 @@ pub trait Meter {
     }
 }
 
-/// The meters by name, for `cond` on `links` links.
+/// The meters by name, for `cond` on `links` links, the bench started at
+/// `start`, its node's truth so far `truth`.
 pub fn build(
     name: &str,
     cond: &Condition,
     links: usize,
     start: Time,
+    truth: &Rc<RefCell<Truth>>,
 ) -> Result<Box<dyn Meter>, String> {
     Ok(match name {
         "main" => Box::new(Main::new(links, None)),
         // Main told its site's uplink, as STRIMS_SIM_KNOWN_UPLINK tells it.
-        "main-known" => Box::new(Main::new(links, Some(Oracle::nominal(cond) as f64))),
-        "oracle" => Box::new(Oracle::new(cond, start, false)),
-        "oracle-static" => Box::new(Oracle::new(cond, start, true)),
+        "main-known" => Box::new(Main::new(links, Some(cond.up_top() as f64))),
+        "oracle" => Box::new(Oracle {
+            truth: truth.clone(),
+            start,
+        }),
+        "oracle-static" => Box::new(Nominal(cond.up_top())),
         "gcc" => Box::new(super::candidates::Gcc::new()),
         _ => {
             if let Some(d) = super::candidates::Train::parse(name) {
@@ -187,58 +195,48 @@ pub fn build(
     })
 }
 
-/// The true uplink at each instant, or with `fixed` the site's nominal
-/// one (`STRIMS_SIM_KNOWN_UPLINK`).
+/// The truth at each reading ([`Truth::at`]), as the swarm sims' live
+/// oracle (`STRIMS_SIM_KNOWN_UPLINK`) tells the node it: from the samples
+/// of the node's counters taken before the reading and the competing
+/// uploads' charge so far. It reads the truth the bench logs and scores
+/// readings against.
 pub struct Oracle {
-    name: &'static str,
-    up: u64,
-    steps: Vec<(Duration, u64)>,
+    truth: Rc<RefCell<Truth>>,
     start: Time,
-}
-
-impl Oracle {
-    /// The site's uplink: the largest the run's steps give it.
-    pub fn nominal(cond: &Condition) -> u64 {
-        cond.up_steps
-            .iter()
-            .map(|&(_, r)| r)
-            .chain([cond.up])
-            .max()
-            .unwrap_or(cond.up)
-    }
-
-    pub fn new(cond: &Condition, start: Time, fixed: bool) -> Oracle {
-        let nominal = Oracle::nominal(cond);
-        Oracle {
-            name: if fixed { "oracle-static" } else { "oracle" },
-            up: if fixed { nominal } else { cond.up },
-            steps: if fixed {
-                Vec::new()
-            } else {
-                cond.up_steps.clone()
-            },
-            start,
-        }
-    }
 }
 
 impl Meter for Oracle {
     fn name(&self) -> &str {
-        self.name
+        "oracle"
     }
 
     fn observe(&mut self, _now: Time, _obs: &Obs<'_>) {}
 
     fn reading(&mut self, now: Time, _ctx: &Ctx) -> Reading {
-        let t = now - self.start;
-        let up = self
-            .steps
-            .iter()
-            .rev()
-            .find(|&&(at, _)| at <= t)
-            .map_or(self.up, |&(_, r)| r);
         Reading {
-            capacity: Some(up as f64),
+            capacity: self.truth.borrow().at(now - self.start).map(|c| c as f64),
+            diag: Vec::new(),
+        }
+    }
+}
+
+/// The site's nominal uplink at every reading (`oracle-static`): its
+/// highest rate, its start's or a step's ([`Condition::up_top`]), in its
+/// access link's bytes. It follows no step and takes off neither the
+/// competing upload nor the transports' and the runner's shares of the
+/// link's charge: a reference at or over the truth.
+pub struct Nominal(u64);
+
+impl Meter for Nominal {
+    fn name(&self) -> &str {
+        "oracle-static"
+    }
+
+    fn observe(&mut self, _now: Time, _obs: &Obs<'_>) {}
+
+    fn reading(&mut self, _now: Time, _ctx: &Ctx) -> Reading {
+        Reading {
+            capacity: Some(self.0 as f64),
             diag: Vec::new(),
         }
     }
