@@ -329,7 +329,7 @@ fn cut_off(sim: &mut Sim<'_>, w: &World, wan: Option<&mut Scheduler>, h: HostIx)
     }
     let wan = wan.map(|s| {
         for x in others(w, h) {
-            s.partition(h, x);
+            s.partition(h, x, sim_time(sim.elapsed()));
         }
         s.crashed(h, sim_time(sim.elapsed()));
         &*s
@@ -356,7 +356,8 @@ fn apply(sim: &mut Sim<'_>, w: &World, wan: Option<&mut Scheduler>, f: &Fault) -
         Fault::Partition(a, b) => {
             for_pairs(w, a, b, |x, y| sim.partition(x, y));
             if let Some(s) = wan {
-                for_ix_pairs(a, b, |x, y| s.partition(x, y));
+                let now = sim_time(sim.elapsed());
+                for_ix_pairs(a, b, |x, y| s.partition(x, y, now));
             }
             format!("partition {} | {}", names(w, a), names(w, b))
         }

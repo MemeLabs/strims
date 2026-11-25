@@ -754,15 +754,18 @@ pub(super) struct Assoc {
     /// bit left the receiver's uplink. Bound: the SACKs a round trip
     /// holds.
     sacks: BTreeMap<u64, (Time, Sack)>,
-    /// Its peer's host crashed since it opened ([`Scheduler::sctp_forget`]):
-    /// the association goes on sending, as its stack has no word of the
-    /// crash, its timer resending at its backoff's cap (WebRTC gives dcSCTP
-    /// no limit on retransmissions, media/sctp/dcsctp_transport.cc:809-811,
-    /// and sctp-proto has none by default), and the host, up again, takes
-    /// none of it, its new stack holding no state for the association (a
-    /// restarted browser's new ICE and DTLS state answer nothing on the old
-    /// 5-tuple).
-    peer_crashed: bool,
+    /// Its peer's stack is gone. Its peer's host crashed since it opened
+    /// ([`Scheduler::sctp_forget`]): the association goes on sending, as
+    /// its stack has no word of the crash, its timer resending at its
+    /// backoff's cap (WebRTC gives dcSCTP no limit on retransmissions,
+    /// media/sctp/dcsctp_transport.cc:809-811, and sctp-proto has none by
+    /// default) until its own node closes the link
+    /// ([`Scheduler::sctp_close`]), and the host, up again, takes none of
+    /// it, its new stack holding no state for the association (a restarted
+    /// browser's new ICE and DTLS state answer nothing on the old 5-tuple).
+    /// Or its peer's node closed the link: what it sends until its own node
+    /// does reaches no stack.
+    peer_gone: bool,
     /// The chunks on their way that a later chunk of their packet follows,
     /// and the last chunks of packets with the I bit: the receiver takes
     /// the packet at its last. Bound: the window.
@@ -858,7 +861,7 @@ impl Assoc {
             t3: None,
             timeouts: 0,
             sacks: BTreeMap::new(),
-            peer_crashed: false,
+            peer_gone: false,
             ends: BTreeSet::new(),
             bundled: BTreeSet::new(),
             immediate: BTreeSet::new(),
@@ -1147,6 +1150,7 @@ impl Scheduler {
 
     /// `conn` carries a data channel from now on, sent as `profile` sends.
     pub(crate) fn open_channel(&mut self, conn: ConnKey, profile: SctpProfile) {
+        self.sctp_closes();
         self.assocs.insert(conn, Assoc::new(profile));
     }
 
@@ -1757,17 +1761,73 @@ impl Scheduler {
     /// (The run cuts its links before the crash, [`Scheduler::partition`],
     /// which loses what was on its way on them too, its chunks' records
     /// and [`Scheduler::sctp_cut`]'s packets.) Its peers' associations with
-    /// it live on ([`Assoc::peer_crashed`]).
+    /// it live on ([`Assoc::peer_gone`]). Its log keeps nothing past the
+    /// crash: the arrivals it logged as their packets were handed over
+    /// ([`Scheduler::data_handed`]) go.
     pub(super) fn sctp_forget(&mut self, h: HostIx, now: Time) {
         let ip_host = &self.ip_host;
         let at = |a: &SocketAddr| ip_host.get(&a.ip()) == Some(&h);
         self.events.retain(|_, e| !sctp_of(e, h, now, ip_host));
         self.assocs.retain(|conn, _| !at(&conn.0));
         for (_, a) in self.assocs.iter_mut().filter(|(conn, _)| at(&conn.1)) {
-            a.peer_crashed = true;
+            a.peer_gone = true;
             a.sacks.retain(|_, (left, _)| *left <= now);
         }
         self.rcvs.retain(|conn, _| !at(&conn.1));
+        if let Some(log) = self.sctp_events.get_mut(h) {
+            let crash = now - epoch();
+            for events in log.values_mut() {
+                events.retain(|e| e.at <= crash);
+            }
+            log.retain(|_, events| !events.is_empty());
+        }
+    }
+
+    /// The channels whose sockets closed since the last walk close
+    /// ([`Scheduler::sctp_close`]).
+    pub(super) fn sctp_closes(&mut self) {
+        let Some(b) = &self.buffers else {
+            return;
+        };
+        for conn in b.take_closed() {
+            self.sctp_close(conn);
+        }
+    }
+
+    /// The node closed the link over `conn`, its local end's socket, and
+    /// with it the link's data channel and peer connection: the stack drops
+    /// the association whole. dcSCTP's `Close`, which libwebrtc's
+    /// `DcSctpTransport` calls as the peer connection goes, sends an ABORT
+    /// and drops its control block, its timers and its queues; str0m's
+    /// association goes with its `Rtc`, which sends nothing. So the
+    /// association goes, with its receiver's state, its timers, the SACKs
+    /// on their way to it, its page's posts, and what its stack had yet to
+    /// hand its network thread ([`Handover`]); its packets in its uplink's
+    /// queue or on their way stay, as the stack had sent them. The peer's
+    /// association, until its own node closes the link, sends to no stack
+    /// ([`Assoc::peer_gone`]). The model sends no ABORT: the peer's node
+    /// learns of the close from the link's own. A crash closes its host's
+    /// sockets in tokio's task order (run.rs `cut_off`), so a close removes
+    /// only what is its own, whatever the order.
+    pub(super) fn sctp_close(&mut self, conn: ConnKey) {
+        let back = (conn.1, conn.0);
+        self.assocs.shift_remove(&conn);
+        self.rcvs.shift_remove(&back);
+        self.events.retain(|_, e| match e {
+            Event::SctpSack { conn: c }
+            | Event::SctpTimeout { conn: c }
+            | Event::SctpPost { conn: c, .. } => *c != conn,
+            Event::SctpDelSack { conn: c } => *c != back,
+            Event::SctpOut(h) => match &**h {
+                Handover::Data(d) => d.conn != conn,
+                Handover::Sack { conn: c, .. } => *c != back,
+                Handover::Datagram { .. } => true,
+            },
+            _ => true,
+        });
+        if let Some(a) = self.assocs.get_mut(&back) {
+            a.peer_gone = true;
+        }
     }
 
     /// The path between hosts `x` and `y` was cut
@@ -1810,8 +1870,9 @@ impl Scheduler {
     /// cut one, [`Scheduler::partition`]), its chunks
     /// passing the receiver's downlink one after another, the first charged
     /// the packet's overhead. The receiver's log, if on, logs it as it
-    /// arrives (with a SACK, as the receiver takes the SACK), and the
-    /// sender's as it is handed over.
+    /// arrives (with a SACK, as the receiver takes the SACK), unless the
+    /// receiver is down or its stack for the association gone
+    /// ([`Assoc::peer_gone`]), and the sender's as it is handed over.
     fn data_handed(&mut self, at: Time, d: DataOut) {
         let DataOut {
             conn,
@@ -1907,7 +1968,12 @@ impl Scheduler {
             }
             return;
         };
-        if !rode && let Some(c) = carried {
+        let taken = !self.down.get(to).copied().unwrap_or(false)
+            && !self.assocs.get(&conn).is_some_and(|a| a.peer_gone);
+        if !rode
+            && taken
+            && let Some(c) = carried
+        {
             self.sctp_event(to, from, conn, c.event(t.arrival, Dir::In, None, None));
         }
         let last = packet.len().saturating_sub(1);
@@ -2074,7 +2140,7 @@ impl Scheduler {
     /// last, and the packet's I bit): the receiver takes the chunk, and at its packet's
     /// last, sends a SACK now or holds a lone packet's. A receiver that
     /// crashed since `conn`'s association opened takes nothing of it, up
-    /// again or not ([`Assoc::peer_crashed`]): the copies its peer's timer
+    /// again or not ([`Assoc::peer_gone`]): the copies its peer's timer
     /// sends come through its downlink and go no further.
     pub(super) fn sctp_received(
         &mut self,
@@ -2084,7 +2150,7 @@ impl Scheduler {
         (packet, last, immediate): (u64, bool, bool),
     ) {
         self.chunk_through(t, conn, seq);
-        if self.assocs.get(&conn).is_some_and(|a| a.peer_crashed) {
+        if self.assocs.get(&conn).is_some_and(|a| a.peer_gone) {
             return;
         }
         let Some(p) = self.receiver_profile(conn) else {

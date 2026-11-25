@@ -308,6 +308,10 @@ struct Buffers {
     conns: FastMap<ConnKey, Conn>,
     /// Each host's paced channels, by its address. Bound: one per host.
     hosts: FastMap<IpAddr, HostChannels>,
+    /// The data channels whose sockets closed since the WAN scheduler last
+    /// took them ([`SendBuffers::take_closed`]). Bound: the channels the
+    /// hosts closed in a step.
+    closed: Vec<ConnKey>,
 }
 
 /// A host's paced channels together.
@@ -375,6 +379,7 @@ impl SendBuffers {
             stamp: 0,
             conns: FastMap::default(),
             hosts: FastMap::default(),
+            closed: Vec::new(),
         })))
     }
 
@@ -384,6 +389,32 @@ impl SendBuffers {
 
     pub fn model(&self) -> SendBuffer {
         self.with(|b| b.model)
+    }
+
+    /// `conn`'s socket closed: its unsent bytes go with it, and a data
+    /// channel's association closes at the WAN scheduler's next walk
+    /// (the scheduler's `sctp_close`).
+    pub(crate) fn close(&self, conn: ConnKey) {
+        self.with(|x| {
+            let Some(c) = x.conns.swap_remove(&conn) else {
+                return;
+            };
+            if c.channel.is_some() {
+                x.closed.push(conn);
+            }
+            if c.pacer.is_some()
+                && let Some(h) = x.hosts.get_mut(&conn.0.ip())
+            {
+                h.channels.retain(|k| *k != conn);
+                h.due.retain(|d| d.conn != conn);
+            }
+        });
+    }
+
+    /// The data channels whose sockets closed since the last take, in the
+    /// order they closed.
+    pub(crate) fn take_closed(&self) -> Vec<ConnKey> {
+        self.with(|x| std::mem::take(&mut x.closed))
     }
 
     /// `conn`'s unsent bytes and `TCP_NOTSENT_LOWAT`, while it is open.
@@ -1556,15 +1587,7 @@ enum ChannelWrite {
 impl Drop for SimTcpStream {
     fn drop(&mut self) {
         if let Some((key, b)) = &self.conn {
-            b.with(|x| {
-                if let Some(c) = x.conns.swap_remove(key)
-                    && c.pacer.is_some()
-                    && let Some(h) = x.hosts.get_mut(&key.0.ip())
-                {
-                    h.channels.retain(|k| k != key);
-                    h.due.retain(|d| d.conn != *key);
-                }
-            });
+            b.close(*key);
         }
     }
 }

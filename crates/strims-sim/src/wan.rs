@@ -244,7 +244,7 @@ use crate::report::{
 };
 use crate::spec::{HostIx, Scenario};
 use crate::world::epoch;
-use strims_testbed::sctp::SctpEvent;
+use strims_testbed::sctp::{Dir, SctpEvent};
 
 mod ack;
 mod sctp;
@@ -2226,6 +2226,7 @@ impl Scheduler {
         // within the step runs in the walk.
         let fresh = self.match_queues(sim, false)?;
         let later = self.send_early(start, fresh);
+        self.sctp_closes();
         read(self);
         self.walked = now;
         self.net.settle(now);
@@ -4979,13 +4980,34 @@ impl Scheduler {
         }
     }
 
-    /// Turmoil partitioned `a` from `b`, which cleared their link: forget
-    /// its messages (a dcSCTP association's bytes of one not yet through
-    /// with them), and lose its data channels' packets on their way
-    /// ([`Scheduler::sctp_cut`]).
-    pub fn partition(&mut self, a: HostIx, b: HostIx) {
+    /// Turmoil partitioned `a` from `b` at `now`, which cleared their link:
+    /// forget its messages (a dcSCTP association's bytes of one not yet
+    /// through with them), and lose its data channels' packets on their way
+    /// ([`Scheduler::sctp_cut`]). The packet logs' rows of the packets on
+    /// their way between them, which no receiver's access link took by
+    /// `now`, take the path as their fate ([`PacketLoss::Path`]), and the
+    /// associations' logs keep none of their arrivals.
+    pub fn partition(&mut self, a: HostIx, b: HostIx, now: Time) {
         if a == b {
             return;
+        }
+        let cut = now - epoch();
+        for (x, y) in [(a, b), (b, a)] {
+            if let Some(rows) = self.packets.get_mut(x) {
+                for r in rows
+                    .iter_mut()
+                    .filter(|r| r.peer == Some(y) && r.arrived.is_some_and(|t| t > cut))
+                {
+                    r.arrived = None;
+                    r.lost = Some(PacketLoss::Path);
+                }
+            }
+            if let Some(log) = self.sctp_events.get_mut(x) {
+                for (_, events) in log.iter_mut().filter(|((peer, _), _)| *peer == y) {
+                    events.retain(|e| e.dir != Some(Dir::In) || e.at <= cut);
+                }
+                log.retain(|_, events| !events.is_empty());
+            }
         }
         if let Some(ls) = self
             .link_of
@@ -5130,7 +5152,10 @@ impl Scheduler {
     /// take the crash as their fate, [`PacketLoss::Crash`]) and reaches no
     /// peer, and its data channels forget the rest
     /// ([`Scheduler::sctp_forget`]), its downlink taking no copy of a chunk
-    /// until its restart.
+    /// until its restart. Its competing uploads end with it, as a power
+    /// loss ends the machine's other uploads: their timers and the
+    /// acknowledgements on their way go, so none takes an acknowledgement
+    /// of a segment its uplink never sent, and they send nothing more.
     pub fn crashed(&mut self, h: HostIx, now: Time) {
         self.sctp_until_crash(h, now);
         self.net.reset(h, now);
@@ -5162,6 +5187,25 @@ impl Scheduler {
         .flatten()
         {
             d.forget(now);
+        }
+        let mut ups = Vec::new();
+        for (i, c) in self
+            .cross
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, c)| c.host == h)
+        {
+            c.stop = c.stop.min(now);
+            ups.push(i);
+        }
+        if !ups.is_empty() {
+            self.events.retain(|_, e| match e {
+                Event::CrossAck { i, .. }
+                | Event::CrossLost { i, .. }
+                | Event::CrossProbe { i }
+                | Event::CrossTrip { i } => !ups.contains(i),
+                _ => true,
+            });
         }
         let ip_host = &self.ip_host;
         self.flows.retain(|(src, dst), _| {
@@ -8219,7 +8263,7 @@ mod tests {
         for step in 0.. {
             if step == 500 {
                 sim.partition("a", "b");
-                wan.partition(0, 1);
+                wan.partition(0, 1, sim_time(sim.elapsed()));
             }
             if step == 1000 {
                 sim.repair("a", "b");
@@ -8819,7 +8863,7 @@ mod tests {
             wan.sctp_events[0]
                 .values()
                 .flatten()
-                .filter(|e| e.dir == Some(strims_testbed::sctp::Dir::Out))
+                .filter(|e| e.dir == Some(Dir::Out))
                 .count()
         };
         let (mut wan, now) = written();
@@ -9422,13 +9466,143 @@ mod tests {
         }
     }
 
+    /// A node that closes its link drops its association, as dcSCTP's
+    /// `Close` and str0m's dropped `Rtc` do, as a Firefox, a Chromium and
+    /// str0m: `b` crashes with `a`'s four packets in its 1 Mbit/s downlink,
+    /// and `a`'s timer resends them until `a` closes the link 5 s on. From
+    /// then on, up to two minutes on, `a` sends `b` nothing.
+    #[test]
+    fn a_closed_link_sends_its_crashed_peer_nothing_after_the_close() {
+        let fiber = Site::new(City::Frankfurt, Access::Fiber);
+        for p in [
+            SctpProfile::FIREFOX,
+            SctpProfile::CHROMIUM,
+            SctpProfile::STR0M,
+        ] {
+            let (_sim, mut wan, conns) = channels_between(p, 1, fiber, fiber.with_down(125_000));
+            let ab = conns[0];
+            let mut id = 1 << 32;
+            let t0 = sim_time(StdDuration::from_secs(1));
+            write_chunks(&mut wan, &mut id, t0, ab, 1, 4);
+            let t1 = t0 + wan.net.one_way(0, 1) + Duration::from_millis(1);
+            reach(&mut wan, t1);
+            wan.crashed(1, t1);
+            let close = t1 + Duration::from_secs(5);
+            reach(&mut wan, close);
+            let sent = wan.packets[0].len();
+            assert!(sent > 4, "{p:?}: `a` resent nothing: {:?}", wan.packets[0]);
+            let b = wan.buffers.clone().unwrap();
+            b.open_test_channel(ab, &p);
+            b.close(ab);
+            wan.sctp_closes();
+            assert!(!wan.assocs.contains_key(&ab), "{p:?}");
+            reach(&mut wan, close + Duration::from_secs(120));
+            assert_eq!(
+                wan.packets[0].len(),
+                sent,
+                "{p:?}: sent after the close: {:?}",
+                &wan.packets[0][sent..]
+            );
+        }
+    }
+
+    /// A receiver's log keeps no arrival past its crash, as a Firefox and
+    /// as a Chromium: `b` in Singapore, logging its associations, crashes
+    /// with `a`'s four packets on their way to it, which `a`'s log took as
+    /// they were handed over, and restarts 5 s on. Neither they nor the
+    /// copies `a`'s timer sends it, down or up again, leave an arrival in
+    /// `b`'s log.
+    #[test]
+    fn a_crashed_receiver_logs_no_arrival_past_its_crash() {
+        let (at_a, at_b) = (
+            Site::new(City::Frankfurt, Access::Fiber),
+            Site::new(City::Singapore, Access::Fiber).with_down(125_000),
+        );
+        let arrivals = |wan: &Scheduler| {
+            wan.sctp_events[1]
+                .values()
+                .flatten()
+                .filter(|e| e.dir == Some(Dir::In))
+                .count()
+        };
+        for p in [SctpProfile::FIREFOX, SctpProfile::CHROMIUM] {
+            let (_sim, mut wan, conns) = channels_between(p, 1, at_a, at_b);
+            wan.sctp_log[1] = true;
+            let mut id = 1 << 32;
+            let t0 = sim_time(StdDuration::from_secs(1));
+            write_chunks(&mut wan, &mut id, t0, conns[0], 1, 4);
+            let t1 = t0 + Duration::from_millis(20);
+            reach(&mut wan, t1);
+            assert!(t0 + wan.net.one_way(0, 1) > t1);
+            assert_eq!(wan.packets[0].len(), 4, "{p:?}: {:?}", wan.packets[0]);
+            assert_eq!(arrivals(&wan), 4, "{p:?}: {:?}", wan.sctp_events[1]);
+            wan.crashed(1, t1);
+            assert_eq!(arrivals(&wan), 0, "{p:?}: {:?}", wan.sctp_events[1]);
+            let t2 = t1 + Duration::from_secs(5);
+            reach(&mut wan, t2);
+            wan.restarted(1);
+            reach(&mut wan, t2 + Duration::from_secs(120));
+            assert!(wan.packets[0].len() > 8, "{p:?}: `a` resent little");
+            assert_eq!(arrivals(&wan), 0, "{p:?}: {:?}", wan.sctp_events[1]);
+        }
+    }
+
+    /// A competing upload ends with its host's crash: `a`'s sends its
+    /// window at 1 s, acknowledged a 30 ms round trip on, and `a` crashes
+    /// 10 ms on. Its timers and the acknowledgements on their way go, and
+    /// up to a minute on it sends nothing more.
+    #[test]
+    fn a_competing_upload_ends_with_its_hosts_crash() {
+        let ms = |n: i64| Duration::from_millis(n);
+        let t0 = Time::EPOCH + ms(1000);
+        let (mut wan, _) = windowed_conn();
+        wan.cross.push(Cross {
+            host: 0,
+            start: t0,
+            stop: t0 + ms(60_000),
+            data_at: t0,
+            rtt: ms(30),
+            flow: Flow {
+                cwnd: 10.0 * MSS,
+                srtt: ms(30),
+                rttvar: ms(5),
+                min_rtt: ms(30),
+                ..Flow::default()
+            },
+            started: true,
+            trips: 0,
+            resend: BTreeMap::new(),
+            acks_lost: Vec::new(),
+            probe_at: Time::NIL,
+        });
+        wan.cross_pump(t0, 0);
+        let crash = t0 + ms(10);
+        reach(&mut wan, crash);
+        let sent = wan.cross_bytes[0];
+        assert!(sent > 0);
+        wan.crashed(0, crash);
+        let cross = |e: &Event| {
+            matches!(
+                e,
+                Event::CrossAck { .. }
+                    | Event::CrossLost { .. }
+                    | Event::CrossProbe { .. }
+                    | Event::CrossTrip { .. }
+            )
+        };
+        assert!(!wan.events.values().any(cross));
+        reach(&mut wan, t0 + ms(60_000));
+        assert_eq!(wan.cross_bytes[0], sent);
+    }
+
     /// A first send on its way when its path is cut reaches no receiver,
     /// as a Firefox and as a Chromium, as the messages on the cut link
     /// don't: `a`'s chunk to `b` in Singapore leaves its uplink within a
     /// millisecond and is a one-way trip from `b`'s downlink. Cut then (a
     /// partition, or the run's cut before `a` crashes), `b` takes nothing
-    /// and SACKs nothing in 2 s, neither the chunk nor its resends; a crash
-    /// alone forgets only what hadn't left, and `b` takes the chunk.
+    /// and SACKs nothing in 2 s, neither the chunk nor its resends, and the
+    /// packet log gives the chunk the path as its fate; a crash alone
+    /// forgets only what hadn't left, and `b` takes the chunk.
     #[test]
     fn a_first_send_on_a_cut_path_reaches_no_receiver() {
         let (at_a, at_b) = (
@@ -9453,7 +9627,14 @@ mod tests {
                     "{p:?}: {log:?}"
                 );
                 if cut {
-                    wan.partition(0, 1);
+                    wan.partition(0, 1, now);
+                    let r = &wan.packets[0][0];
+                    assert!(r.sent.is_some(), "{p:?}: {r:?}");
+                    assert_eq!(
+                        (r.arrived, r.lost),
+                        (None, Some(PacketLoss::Path)),
+                        "{p:?} crash {crash}: {r:?}"
+                    );
                 }
                 if crash {
                     wan.crashed(0, now);
