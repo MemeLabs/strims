@@ -63,7 +63,9 @@ use std::task::{Context, Poll, Waker};
 
 use js_sys::{Array, ArrayBuffer, Object, Reflect, Uint8Array};
 use strims_base::time::Time;
-use strims_node_core::rtc::pace::{ChannelPacer, HOST_POLL, HostPacer, HostSum};
+use strims_node_core::rtc::pace::{
+    ChannelPacer, HOST_POLL, HostCheck, HostHold, HostPacer, HostSum,
+};
 use strims_node_core::rtc::proxy::MAX_CONN_ID;
 use strims_node_core::{
     Input, Inputs, LinkEvent, LinkKey, RtcCommand, RtcConn, RtcInput, RtcSignal, SampleSource,
@@ -703,7 +705,7 @@ impl DcSocket {
     async fn send(&self, buf: &[u8], max_buffered: usize) -> Result<u32, String> {
         let c = &self.0.channel;
         let log = self.0.log.borrow().clone();
-        let mut held = None;
+        let mut hold = HostHold::default();
         let buffered = loop {
             if c.ready_state() != RtcDataChannelState::Open {
                 return Err(self
@@ -732,26 +734,24 @@ impl DcSocket {
                 poll_fn(|cx| self.0.low.poll_wait(cx)).await;
                 continue;
             }
-            match held {
-                None => match self.0.host.admits(now) {
-                    Ok(()) => break b,
-                    Err(mark) => {
-                        log.record(LinkEvent::Held(WriteWait::Host));
-                        held = Some(mark);
-                    }
-                },
-                Some(mark) if self.0.host.at_mark(now, mark) => break b,
-                Some(_) => {}
+            let host = &self.0.host;
+            let repoll = match hold.check(|| host.admits(now), |mark| host.at_mark(now, mark)) {
+                HostCheck::Go => break b,
+                HostCheck::Poll { repoll } => repoll,
+            };
+            if !repoll {
+                log.record(LinkEvent::Held(WriteWait::Host));
             }
-            let armed = self.0.host.timers.as_ref().map(|_| clock::precise_now());
+            let armed = host.timers.as_ref().map(|_| clock::precise_now());
             clock::Sleep::until(now + HOST_POLL).await;
-            if let (Some(log), Some(armed)) = (&self.0.host.timers, armed) {
+            if let (Some(log), Some(armed)) = (&host.timers, armed) {
                 (log.0)(TimerRecord {
                     source: TimerSource::Pacer,
                     armed,
                     deadline: now + HOST_POLL,
                     fired: clock::precise_now(),
                     requested: HOST_POLL,
+                    repoll: Some(repoll),
                 });
             }
         };

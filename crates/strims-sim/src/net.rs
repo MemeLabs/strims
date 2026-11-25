@@ -135,7 +135,8 @@
 //! browser host's writer hands it each poll as it reads the load, as the
 //! browser's records its sleep's end: a timer of source `pacer`, armed at
 //! the hold or the poll before, its deadline [`HOST_POLL`] past that
-//! millisecond.
+//! millisecond, its `repoll` false for the hold's first poll and true for
+//! each after it.
 //!
 //! With the node's link log (`NodeConfig::link_log`, [`Net::log_link`]), a
 //! connection hands it what the browser's writer would read: its buffered
@@ -1182,8 +1183,8 @@ impl PacerTimers {
     }
 
     /// Hands the timer log a poll armed at `armed` that reads the load at
-    /// `fired`, both true time.
-    fn record(&self, armed: Time, fired: Time) {
+    /// `fired`, both true time, a re-poll if `repoll`.
+    fn record(&self, armed: Time, fired: Time, repoll: bool) {
         if let Some((sink, offset)) = &self.log {
             let armed = armed + *offset;
             (sink.0)(TimerRecord {
@@ -1192,6 +1193,7 @@ impl PacerTimers {
                 deadline: armed.truncate(Time::PRECISION) + HOST_POLL,
                 fired: fired + *offset,
                 requested: HOST_POLL,
+                repoll: Some(repoll),
             });
         }
     }
@@ -1336,6 +1338,7 @@ impl SimNet {
             host_poll: None,
             pacer: self.pacer.clone(),
             armed: None,
+            repolls: false,
             due: false,
             write_at: None,
             freed_at: None,
@@ -1550,9 +1553,16 @@ pub(crate) struct SimTcpStream {
     host_poll: Option<Pin<Box<tokio::time::Sleep>>>,
     /// ... how the host's writers poll ...
     pacer: PacerTimers,
-    /// ... the poll's arming, in true time, and its place among the host's
-    /// ([`SendBuffers::arm_poll`]) ...
-    armed: Option<(Time, u64)>,
+    /// ... the poll's arming, in true time, its place among the host's
+    /// ([`SendBuffers::arm_poll`]) and whether it is a re-poll (the
+    /// timer log's `repoll`) ...
+    armed: Option<(Time, u64, bool)>,
+    /// ... whether the write's hold has armed a poll: the host refused it
+    /// at a check, and only its going ends the hold, so every later poll
+    /// is one its predecessor's fire re-arms (a wait on the channel's own
+    /// cap between included, as the browser's writer keeps its hold's mark
+    /// across one) ...
+    repolls: bool,
     /// ... and whether it came, the writer waiting for its turn to read the
     /// load ([`SendBuffers::turn`]).
     due: bool,
@@ -1730,22 +1740,24 @@ impl SimTcpStream {
     /// ([`SendBuffers::turn`]), which it otherwise yields to the host's
     /// other tasks for. One that reads it hands the timer log its poll.
     fn poll_due(&mut self, cx: &Context<'_>) -> bool {
-        if let (true, Some((key, b)), Some((_, poll))) = (self.pacer.turns, &self.conn, self.armed)
+        if let (true, Some((key, b)), Some((_, poll, _))) =
+            (self.pacer.turns, &self.conn, self.armed)
             && !b.turn(key, poll, sim_now())
         {
             cx.waker().wake_by_ref();
             return false;
         }
         self.due = false;
-        if let Some((armed, _)) = self.armed.take() {
-            self.pacer.record(armed, sim_now());
+        if let Some((armed, _, repoll)) = self.armed.take() {
+            self.pacer.record(armed, sim_now(), repoll);
         }
         true
     }
 
     /// Arms the held writer's host poll, unless it has one armed:
     /// [`HOST_POLL`] from now, and as late as the host's pacer timers draw
-    /// it.
+    /// it; its hold's first, or a re-poll once the hold has armed one.
+    /// Neither the draw nor the turns read which.
     fn arm_poll(&mut self, cx: &mut Context<'_>) {
         if self.host_poll.is_none() {
             let now = sim_now();
@@ -1754,7 +1766,8 @@ impl SimTcpStream {
                 (Some((key, b)), true) => b.arm_poll(key),
                 _ => 0,
             };
-            self.armed = Some((now, poll));
+            let repoll = std::mem::replace(&mut self.repolls, true);
+            self.armed = Some((now, poll, repoll));
             let wait = (HOST_POLL + late).to_std().unwrap_or_default();
             self.host_poll = Some(Box::pin(tokio::time::sleep(wait)));
         }
@@ -1914,6 +1927,7 @@ impl AsyncWrite for SimTcpStream {
                 ChannelWrite::Go => {
                     this.host_poll = None;
                     this.armed = None;
+                    this.repolls = false;
                     this.write_at = None;
                     if polled {
                         this.freed_at = Some(now);

@@ -311,11 +311,103 @@ impl HostPacer {
     }
 }
 
+/// A channel writer's hold by its host's pacer: from the check the host
+/// refuses, which sets the mark it holds the writer for
+/// ([`HostPacer::low_mark`]), to the check that finds the channels' load
+/// down to it. The writer polls its host every [`HOST_POLL`] between.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HostHold {
+    mark: Option<usize>,
+}
+
+/// What a writer does after a check of its host ([`HostHold::check`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostCheck {
+    /// It writes: the host admitted it, or the load is at its hold's mark.
+    Go,
+    /// It polls the host again: the hold's first poll, armed by the check
+    /// the host refused (`repoll` false), or one armed as the poll before
+    /// it found the load still over the mark (`repoll`).
+    Poll { repoll: bool },
+}
+
+impl HostHold {
+    /// A check of the host: `admits` the host's answer to a writer it
+    /// doesn't hold (`Ok`, or the mark it holds the writer for), `at_mark`
+    /// whether the load is down to a held writer's mark. A check that
+    /// lets the writer go ends its hold.
+    pub fn check(
+        &mut self,
+        admits: impl FnOnce() -> Result<(), usize>,
+        at_mark: impl FnOnce(usize) -> bool,
+    ) -> HostCheck {
+        match self.mark {
+            None => match admits() {
+                Ok(()) => HostCheck::Go,
+                Err(mark) => {
+                    self.mark = Some(mark);
+                    HostCheck::Poll { repoll: false }
+                }
+            },
+            Some(mark) if at_mark(mark) => {
+                self.mark = None;
+                HostCheck::Go
+            }
+            Some(_) => HostCheck::Poll { repoll: true },
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    /// A hold's first poll is the one the host's refusal arms, each after
+    /// it a re-poll against the refusal's mark, and the poll that finds
+    /// the load at the mark arms none; a check the host admits arms none,
+    /// and the next refusal begins a hold of its own.
+    #[test]
+    fn a_holds_first_poll_is_its_refusals_and_the_rest_re_polls() {
+        let mut hold = HostHold::default();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let check = |hold: &mut HostHold, admits: Result<(), usize>, at: bool| {
+            hold.check(
+                || {
+                    asked.borrow_mut().push(None);
+                    admits
+                },
+                |m| {
+                    asked.borrow_mut().push(Some(m));
+                    at
+                },
+            )
+        };
+        assert_eq!(check(&mut hold, Ok(()), false), HostCheck::Go);
+        assert_eq!(
+            check(&mut hold, Err(7), false),
+            HostCheck::Poll { repoll: false }
+        );
+        assert_eq!(
+            check(&mut hold, Err(9), false),
+            HostCheck::Poll { repoll: true }
+        );
+        assert_eq!(
+            check(&mut hold, Ok(()), false),
+            HostCheck::Poll { repoll: true }
+        );
+        assert_eq!(check(&mut hold, Err(9), true), HostCheck::Go);
+        assert_eq!(
+            check(&mut hold, Err(3), true),
+            HostCheck::Poll { repoll: false }
+        );
+        assert_eq!(hold, HostHold { mark: Some(3) });
+        assert_eq!(
+            *asked.borrow(),
+            [None, None, Some(7), Some(7), Some(7), None]
+        );
+    }
 
     fn t(ms: i64) -> Time {
         Time::from_unix_millis(1_700_000_000_000 + ms)

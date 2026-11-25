@@ -227,6 +227,7 @@ impl Wire for TimerRecord {
         self.deadline.to_wire(out);
         self.fired.to_wire(out);
         self.requested.to_wire(out);
+        self.repoll.to_wire(out);
     }
     fn from_wire(r: &mut &[u8]) -> Option<Self> {
         Some(TimerRecord {
@@ -235,6 +236,7 @@ impl Wire for TimerRecord {
             deadline: Wire::from_wire(r)?,
             fired: Wire::from_wire(r)?,
             requested: Wire::from_wire(r)?,
+            repoll: Wire::from_wire(r)?,
         })
     }
 }
@@ -280,6 +282,7 @@ mod tests {
             deadline: Time::from_unix_millis(2),
             fired: Time::from_unix_millis(3),
             requested: Duration::from_millis(1),
+            repoll: Some(true),
         });
         round(TimerContext::Worker);
         let mut b = Vec::new();

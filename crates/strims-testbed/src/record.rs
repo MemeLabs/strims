@@ -543,7 +543,9 @@ fn us_since(t: Time, origin: Time) -> i64 {
 /// `rows` as a line's records hold them ([`crate::node`]'s `rec.timers`),
 /// with their log's `context` and its `lost` count: `{"context": name,
 /// "lost": n, "rows": [[source, armed_us, deadline_us, fired_us,
-/// requested_us], ...]}`, times in µs from `origin`, floored.
+/// requested_us], ...]}`, times in µs from `origin`, floored; a host
+/// pacer's poll has its `repoll` after them, `[..., requested_us,
+/// repoll]`.
 pub fn timers_json(rows: &[TimerRecord], lost: u64, context: TimerContext, origin: Time) -> String {
     let mut s = String::new();
     put_timers(&mut s, rows, lost, context, origin);
@@ -566,20 +568,26 @@ pub fn put_timers(
     list(out, rows, |s, r| {
         let _ = write!(
             s,
-            "[\"{}\",{},{},{},{}]",
+            "[\"{}\",{},{},{},{}",
             r.source.name(),
             us_since(r.armed, origin),
             us_since(r.deadline, origin),
             us_since(r.fired, origin),
             r.requested.as_nanos().div_euclid(1000),
         );
+        if let Some(repoll) = r.repoll {
+            let _ = write!(s, ",{repoll}");
+        }
+        s.push(']');
     });
     out.push('}');
 }
 
 /// A line's `rec.timers` ([`timers_json`]) read back, times from
 /// `origin`: its rows, its lost count and their context; `None` for one
-/// that isn't that object. A row that doesn't parse is left out.
+/// that isn't that object. A row that doesn't parse is left out; one
+/// without a `repoll` (another source's, or a line written before pacer
+/// polls had one) has none.
 pub fn timers_of(
     v: &serde_json::Value,
     origin: Time,
@@ -599,6 +607,7 @@ pub fn timers_of(
                 deadline: at(n(2)?),
                 fired: at(n(3)?),
                 requested: strims_base::time::Duration::from_micros(n(4)?),
+                repoll: r.get(5).and_then(serde_json::Value::as_bool),
             })
         })
         .collect();
@@ -686,6 +695,7 @@ mod tests {
             deadline: t - Span::from_micros(300),
             fired: t,
             requested: Span::from_millis(2),
+            repoll: (source == TimerSource::Pacer).then_some(true),
         }
     }
 
@@ -769,19 +779,36 @@ mod tests {
     }
 
     /// A line's timers read back as they were written, to the µs, times
-    /// before the origin too.
+    /// before the origin too, a pacer poll's re-poll flag with them; a
+    /// pacer row written without one reads as none.
     #[test]
     fn timers_read_back_as_written() {
         let origin = Time::from_unix_millis(1_700_000_000_010);
-        let rows = [row(TimerSource::Probe, 0), row(TimerSource::Pacer, 25)];
+        let first = TimerRecord {
+            repoll: Some(false),
+            ..row(TimerSource::Pacer, 30)
+        };
+        let rows = [
+            row(TimerSource::Probe, 0),
+            row(TimerSource::Pacer, 25),
+            first,
+        ];
         let json = timers_json(&rows, 7, TimerContext::Worker, origin);
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(v["rows"][0][1], -12_500);
+        assert_eq!(v["rows"][0].as_array().unwrap().len(), 5);
+        assert_eq!(
+            (&v["rows"][1][5], &v["rows"][2][5]),
+            (&true.into(), &false.into())
+        );
         let (back, lost, context) = timers_of(&v, origin).unwrap();
         assert_eq!(
             (back.as_slice(), lost, context),
             (&rows[..], 7, TimerContext::Worker)
         );
+        let older = serde_json::json!({"context": "worker", "lost": 0, "rows": [["pacer", 0, 5000, 5200, 5000]]});
+        let (back, _, _) = timers_of(&older, origin).unwrap();
+        assert_eq!(back.iter().map(|r| r.repoll).collect::<Vec<_>>(), [None]);
     }
 
     /// The log keeps the tap's parent checks alone, up to its cap, and

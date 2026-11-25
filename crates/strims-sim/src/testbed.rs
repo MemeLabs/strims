@@ -6328,8 +6328,9 @@ mod tests {
 
     /// A run whose nodes kept their timers (TIMER_LOG) writes them as the
     /// twin's table has them, the twin keeping the same nodes' (the relay
-    /// none): times from the stream's start, each node's context, and the
-    /// lost count.
+    /// none): times from the stream's start, each node's context, a host
+    /// pacer poll's re-poll flag (another source's empty), and the lost
+    /// count.
     #[test]
     fn a_runs_timer_logs_are_its_twins_table() {
         use strims_node::event::{TimerRecord, TimerSource};
@@ -6343,6 +6344,11 @@ mod tests {
             deadline: at(deadline),
             fired: at(fired),
             requested: strims_base::time::Duration::from_micros(requested),
+            repoll: None,
+        };
+        let poll = |armed, deadline, fired, repoll| TimerRecord {
+            repoll: Some(repoll),
+            ..row(TimerSource::Pacer, armed, deadline, fired, 5_000)
         };
         let rows = [
             (
@@ -6356,7 +6362,10 @@ mod tests {
             ),
             (
                 1,
-                vec![row(TimerSource::Pacer, 9_000, 14_000, 13_900, 5_000)],
+                vec![
+                    poll(9_000, 14_000, 13_900, false),
+                    poll(13_900, 18_000, 18_200, true),
+                ],
                 TimerContext::Worker,
                 3,
             ),
@@ -6405,6 +6414,7 @@ mod tests {
                     "late_us",
                     "requested_us",
                     "context",
+                    "repoll",
                 ]
                 .iter()
                 .map(|c| r[*c].as_str())
@@ -6423,13 +6433,17 @@ mod tests {
                     "4000",
                     "1130",
                     "3000",
-                    "task"
+                    "task",
+                    ""
                 ],
                 [
-                    "1020", "0", "1", "writer", "-400", "0", "1020", "1000", "task"
+                    "1020", "0", "1", "writer", "-400", "0", "1020", "1000", "task", ""
                 ],
                 [
-                    "13900", "1", "0", "pacer", "9000", "14000", "-100", "5000", "worker"
+                    "13900", "1", "0", "pacer", "9000", "14000", "-100", "5000", "worker", "false"
+                ],
+                [
+                    "18200", "1", "1", "pacer", "13900", "18000", "200", "5000", "worker", "true"
                 ],
             ]
         );

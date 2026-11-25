@@ -6017,6 +6017,21 @@ pub(crate) mod cols {
         /// Where the timer ran: `task` (a native node's tokio task, and a
         /// simulated node's) or `worker` (a browser node's worker).
         Context,
+        /// A host pacer poll's (`pacer`): false for a hold's first poll, armed
+        /// by the check its host refused, and true for each later poll of the
+        /// hold, armed as the one before it fired and found the load still over
+        /// the hold's mark, or as the writer checked again after a wait on its
+        /// channel's own cap between (a poll that frees its writer arms none);
+        /// empty for every other source, and for a run recorded before polls
+        /// carried it.
+        ///
+        /// strims-sim: Set where the poll is armed: a simulated browser host's
+        /// writer (`crate::net`'s `SimTcpStream::arm_poll`) and a browser
+        /// node's `DcSocket::send` (strims-wasm's `rtc`), each true once its
+        /// hold has armed a poll. A native node's writer has no host pacer.
+        ///
+        /// None is written as an empty field.
+        Repoll,
     }
 
     impl Timers {
@@ -6032,6 +6047,7 @@ pub(crate) mod cols {
                 Timers::LateUs => "late_us",
                 Timers::RequestedUs => "requested_us",
                 Timers::Context => "context",
+                Timers::Repoll => "repoll",
             }
         }
     }
@@ -6057,6 +6073,7 @@ pub(crate) mod cols {
                 | Timers::LateUs
                 | Timers::RequestedUs => Ty::Int,
                 Timers::Source | Timers::Context => Ty::Text,
+                Timers::Repoll => Ty::Bool,
             }
         }
     }

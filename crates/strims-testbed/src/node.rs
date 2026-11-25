@@ -508,6 +508,7 @@ fn fired(
         deadline: Time::from_unix_millis(ms(deadline_ms)),
         fired: rt.precise_now(),
         requested: Duration::from_millis(ms(deadline_ms) - ms(armed.1)),
+        repoll: None,
     }
 }
 
@@ -1331,6 +1332,7 @@ mod tests {
             deadline: at(ms),
             fired: at(ms) + Duration::from_micros(130),
             requested: Duration::from_micros(2_500),
+            repoll: None,
         };
         let timers = vec![
             timer(TimerSource::Writer, 0),

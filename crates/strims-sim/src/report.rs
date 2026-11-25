@@ -345,6 +345,9 @@ pub struct TimerHostRecord {
     pub deadline_us: i64,
     pub fired_us: i64,
     pub requested_us: i64,
+    /// A host pacer poll's: whether a hold's later poll
+    /// (`strims_node::event::TimerRecord::repoll`).
+    pub repoll: Option<bool>,
 }
 
 impl TimerHostRecord {
@@ -357,6 +360,7 @@ impl TimerHostRecord {
             deadline_us: us(r.deadline),
             fired_us: us(r.fired),
             requested_us: r.requested.as_nanos().div_euclid(1000),
+            repoll: r.repoll,
         }
     }
 }

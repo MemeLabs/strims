@@ -401,6 +401,15 @@ pub struct TimerRecord {
     /// The delay it was armed for: `deadline` less the arming code's own
     /// reading of the time when it armed it.
     pub requested: Duration,
+    /// A host pacer's poll ([`TimerSource::Pacer`]): whether the hold it
+    /// polls for was the writer's before the check that armed it. `false`
+    /// for the hold's first poll, armed by the check the host refused (the
+    /// link log's `Held(Host)`); `true` for each later one, armed by its
+    /// predecessor's fire, as a poll that frees its writer arms none. A
+    /// lab that tells a hold's first poll by its arming's time can't tell
+    /// it from a re-poll armed as another writer's poll fires. `None` for
+    /// every other source.
+    pub repoll: Option<bool>,
 }
 
 /// What a link's I/O did ([`crate::NodeConfig::link_log`]), as the code

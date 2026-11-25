@@ -351,6 +351,7 @@ fn a_run_with_tables_keeps_its_trace() {
             timers_say_what_they_are(&r, &d);
             link_logs_say_what_they_are(&r, &d, name);
             pacer_polls_free_the_hosts_holds(&r, &d);
+            pacer_polls_say_which_begin_a_hold(&r, &d);
             sctp_events_say_what_their_associations_did(&r, &d, name);
             stalls_say_how_playout_went(&d);
             parents_say_how_the_trees_changed(&r, &d);
@@ -1862,6 +1863,87 @@ fn pacer_polls_free_the_hosts_holds(r: &strims_sim::Report, d: &Path) {
                 .is_some_and(|p| p.range(done - step..=done).next().is_some()),
             "{w:?}: no poll of its node at its done"
         );
+    }
+}
+
+/// The host pacer's polls' re-poll flag (`timers.repoll`): a pacer poll's
+/// is `true` or `false`, every other timer's empty. A re-poll is armed at
+/// or after its hold's poll before it fired, so a node's first poll to
+/// fire begins a hold. A write its host held last went at a poll that
+/// re-armed none (`pacer_polls_free_the_hosts_holds`), its hold's first
+/// poll before it or that poll, so a node with the link log has a first
+/// poll at least for each such write: a freed writer's next hold begins
+/// with a first poll of its own. A hold's poll after its first is a
+/// re-poll until its write goes, its own cap's waits within it too, so
+/// each write has one first poll at most: a node's first polls are at
+/// most its writes that the host or their channel held last, and a hold
+/// still open at the run's end on each of its channels.
+fn pacer_polls_say_which_begin_a_hold(r: &strims_sim::Report, d: &Path) {
+    let mut polls: BTreeMap<i64, Vec<bool>> = BTreeMap::new();
+    for t in table_rows(d, "timers") {
+        if t["source"] != "pacer" {
+            assert_eq!(t["repoll"], "", "{t:?}");
+            continue;
+        }
+        let repoll = match t["repoll"].as_str() {
+            "true" => true,
+            "false" => false,
+            other => panic!("{t:?}: repoll {other:?}"),
+        };
+        polls
+            .entry(int(&t, "node").unwrap())
+            .or_default()
+            .push(repoll);
+    }
+    let writes = table_rows(d, "link_writes");
+    let mut freed: BTreeMap<i64, usize> = BTreeMap::new();
+    let mut held: BTreeMap<i64, usize> = BTreeMap::new();
+    for w in &writes {
+        let node = int(w, "node").unwrap();
+        if w["wait"] == "host" {
+            *freed.entry(node).or_default() += 1;
+        }
+        if w["wait"] == "host" || w["wait"] == "channel" {
+            *held.entry(node).or_default() += 1;
+        }
+    }
+    // Each node's data channels: every link its log sampled or wrote (a
+    // hold is a sample of its own), but those it wrote to over TCP or a
+    // WebSocket.
+    let key = |x: &BTreeMap<String, String>| {
+        let i = |c: &str| int(x, c).unwrap();
+        (i("node"), i("peer"), i("link"))
+    };
+    let not_channels: BTreeSet<_> = writes
+        .iter()
+        .filter(|w| w["kind"] != "webrtc")
+        .map(key)
+        .collect();
+    let mut channels: BTreeMap<i64, usize> = BTreeMap::new();
+    let links: BTreeSet<_> = table_rows(d, "link_samples")
+        .iter()
+        .chain(&writes)
+        .map(key)
+        .filter(|k| !not_channels.contains(k))
+        .collect();
+    for (node, _, _) in links {
+        *channels.entry(node).or_default() += 1;
+    }
+    for (node, p) in &polls {
+        assert_eq!(p.first(), Some(&false), "node {node}");
+        let first = p.iter().filter(|&&x| !x).count();
+        let freed = freed.get(node).copied().unwrap_or(0);
+        assert!(
+            first >= freed,
+            "node {node}: {first} first polls, {freed} writes freed"
+        );
+        let held = held.get(node).copied().unwrap_or(0);
+        let open = channels.get(node).copied().unwrap_or(0);
+        assert!(
+            first <= held + open,
+            "node {node}: {first} first polls, {held} writes held, {open} channels"
+        );
+        assert!(browser(r, *node), "node {node}");
     }
 }
 

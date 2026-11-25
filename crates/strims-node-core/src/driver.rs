@@ -745,6 +745,7 @@ impl<I: NodeIo> NodeTask<I> {
             deadline,
             fired: self.io.precise_now(),
             requested,
+            repoll: None,
         });
     }
 

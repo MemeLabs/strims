@@ -1471,6 +1471,7 @@ impl Report {
                 cols::Timers::LateUs,
                 cols::Timers::RequestedUs,
                 cols::Timers::Context,
+                cols::Timers::Repoll,
             ],
         )?;
         let start = i64::try_from(start.as_micros()).unwrap_or(i64::MAX);
@@ -1489,6 +1490,7 @@ impl Report {
                     (r.fired_us - r.deadline_us).to_string(),
                     r.requested_us.to_string(),
                     context.to_owned(),
+                    r.repoll.map_or_else(String::new, |x| x.to_string()),
                 ]);
             }
         }

@@ -4799,6 +4799,13 @@ sims = ["strims-sim"]
 type = "text"
 description = "Where the timer ran: `task` (a native node's tokio task, and a simulated node's) or `worker` (a browser node's worker)."
 
+[columns.timers.repoll]
+sims = ["strims-sim"]
+type = "bool"
+none = "empty"
+description = "A host pacer poll's (`pacer`): false for a hold's first poll, armed by the check its host refused, and true for each later poll of the hold, armed as the one before it fired and found the load still over the hold's mark, or as the writer checked again after a wait on its channel's own cap between (a poll that frees its writer arms none); empty for every other source, and for a run recorded before polls carried it."
+notes.strims-sim = "Set where the poll is armed: a simulated browser host's writer (`crate::net`'s `SimTcpStream::arm_poll`) and a browser node's `DcSocket::send` (strims-wasm's `rtc`), each true once its hold has armed a poll. A native node's writer has no host pacer."
+
 [tables.link_writes]
 sims = ["strims-sim"]
 grain = "write a node's link writer made to its link's transport"

@@ -932,6 +932,7 @@ async fn writer_task(
                 deadline: clock(at),
                 fired: clock(sim_now()),
                 requested: clock(at) - clock(armed).truncate(Time::PRECISION),
+                repoll: None,
             });
         }
         // The pass the write sets off, whose holds, or writes, start late
