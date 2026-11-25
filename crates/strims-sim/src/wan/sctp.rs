@@ -1799,14 +1799,16 @@ impl Scheduler {
     /// the association whole. dcSCTP's `Close`, which libwebrtc's
     /// `DcSctpTransport` calls as the peer connection goes, sends an ABORT
     /// and drops its control block, its timers and its queues; str0m's
-    /// association goes with its `Rtc`, which sends nothing. So the
-    /// association goes, with its receiver's state, its timers, the SACKs
-    /// on their way to it, its page's posts, and what its stack had yet to
-    /// hand its network thread ([`Handover`]); its packets in its uplink's
-    /// queue or on their way stay, as the stack had sent them. The peer's
+    /// `Rtc::close` (strims-webrtc's `Endpoint::close`) sends a SHUTDOWN
+    /// request and a DTLS close_notify, then stops. So the association
+    /// goes, with its receiver's state, its timers, the SACKs on their way
+    /// to it, its page's posts, and what its stack had yet to hand its
+    /// network thread ([`Handover`]); its packets in its uplink's queue or
+    /// on their way stay, as the stack had sent them. The peer's
     /// association, until its own node closes the link, sends to no stack
-    /// ([`Assoc::peer_gone`]). The model sends no ABORT: the peer's node
-    /// learns of the close from the link's own. A crash closes its host's
+    /// ([`Assoc::peer_gone`]). None of the close's packets is modelled,
+    /// neither dcSCTP's ABORT nor str0m's SHUTDOWN and close_notify: the
+    /// peer's node learns of the close from the link's own. A crash closes its host's
     /// sockets in tokio's task order (run.rs `cut_off`), so a close removes
     /// only what is its own, whatever the order.
     pub(super) fn sctp_close(&mut self, conn: ConnKey) {

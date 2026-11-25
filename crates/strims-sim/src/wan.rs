@@ -2226,12 +2226,8 @@ impl Scheduler {
         // within the step runs in the walk.
         let fresh = self.match_queues(sim, false)?;
         let later = self.send_early(start, fresh);
-        self.sctp_closes();
         read(self);
-        self.walked = now;
-        self.net.settle(now);
-        self.send(start, later);
-        self.run_events(now);
+        self.run_step(start, now, later);
         self.match_queues(sim, true)?;
         self.purge(sim);
         self.admit(now);
@@ -2285,6 +2281,20 @@ impl Scheduler {
             }
         }
         Ok(())
+    }
+
+    /// The walk's run from the step's start to its time `now`, past its
+    /// read: the step's writes stamped from `start` on (`later`), the
+    /// events up to `now`, then the channels whose sockets closed in the
+    /// step close ([`Scheduler::sctp_closes`]). A socket closes as its node
+    /// drops it within the step, after its writes there, which its
+    /// association sends.
+    fn run_step(&mut self, start: Time, now: Time, later: Later) {
+        self.walked = now;
+        self.net.settle(now);
+        self.send(start, later);
+        self.run_events(now);
+        self.sctp_closes();
     }
 
     /// Host `h`'s competing uploads' log ([`Scheduler::cross_log`]).
@@ -4980,18 +4990,22 @@ impl Scheduler {
         }
     }
 
-    /// Turmoil partitioned `a` from `b` at `now`, which cleared their link:
-    /// forget its messages (a dcSCTP association's bytes of one not yet
-    /// through with them), and lose its data channels' packets on their way
-    /// ([`Scheduler::sctp_cut`]). The packet logs' rows of the packets on
-    /// their way between them, which no receiver's access link took by
-    /// `now`, take the path as their fate ([`PacketLoss::Path`]), and the
-    /// associations' logs keep none of their arrivals.
-    pub fn partition(&mut self, a: HostIx, b: HostIx, now: Time) {
+    /// Turmoil partitioned `a` from `b`, which cleared their link: forget
+    /// its messages (a dcSCTP association's bytes of one not yet through
+    /// with them), and lose its data channels' packets on their way
+    /// ([`Scheduler::sctp_cut`]). The partition comes before the walk that
+    /// reaches its time, so the cut falls at the last walk's time
+    /// ([`Scheduler::walked`]), which the events have run to: the packet
+    /// logs' rows of the packets on their way between them, which no
+    /// receiver's access link took by then, take the path as their fate
+    /// ([`PacketLoss::Path`]), and the associations' logs keep none of
+    /// their arrivals past it.
+    pub fn partition(&mut self, a: HostIx, b: HostIx) {
         if a == b {
             return;
         }
-        let cut = now - epoch();
+        // Before the first walk, at the sim's start.
+        let cut = self.walked.max(epoch()) - epoch();
         for (x, y) in [(a, b), (b, a)] {
             if let Some(rows) = self.packets.get_mut(x) {
                 for r in rows
@@ -8263,7 +8277,7 @@ mod tests {
         for step in 0.. {
             if step == 500 {
                 sim.partition("a", "b");
-                wan.partition(0, 1, sim_time(sim.elapsed()));
+                wan.partition(0, 1);
             }
             if step == 1000 {
                 sim.repair("a", "b");
@@ -9467,7 +9481,7 @@ mod tests {
     }
 
     /// A node that closes its link drops its association, as dcSCTP's
-    /// `Close` and str0m's dropped `Rtc` do, as a Firefox, a Chromium and
+    /// `Close` and str0m's `Rtc::close` do, as a Firefox, a Chromium and
     /// str0m: `b` crashes with `a`'s four packets in its 1 Mbit/s downlink,
     /// and `a`'s timer resends them until `a` closes the link 5 s on. From
     /// then on, up to two minutes on, `a` sends `b` nothing.
@@ -9501,6 +9515,115 @@ mod tests {
                 wan.packets[0].len(),
                 sent,
                 "{p:?}: sent after the close: {:?}",
+                &wan.packets[0][sent..]
+            );
+        }
+    }
+
+    /// A channel's socket that closes within a step closes after the
+    /// step's writes, as a Firefox, a Chromium and str0m: a message the
+    /// page sent 50 µs into the step goes through the association, a
+    /// datagram, not a TCP segment, and the association goes at the
+    /// walk's end.
+    #[test]
+    fn a_channels_writes_in_its_close_step_go_through_its_association() {
+        for p in [
+            SctpProfile::FIREFOX,
+            SctpProfile::CHROMIUM,
+            SctpProfile::STR0M,
+        ] {
+            let (_sim, mut wan, conns) = channels_of(p, 1);
+            let c = conns[0];
+            let b = wan.buffers.clone().unwrap();
+            b.open_test_channel(c, &p);
+            let profile = wan.assocs[&c].profile();
+            let (from, to) = (wan.ip_host[&c.0.ip()], wan.ip_host[&c.1.ip()]);
+            let t0 = sim_time(StdDuration::from_secs(1));
+            wan.records.insert(
+                100,
+                Record {
+                    src: c.0,
+                    dst: c.1,
+                    from,
+                    to,
+                    what: What::Data {
+                        seq: 100,
+                        len: 1000,
+                    },
+                    wire: profile.data_wire(1000),
+                    packets: 1,
+                    nominal: false,
+                    state: State::InFlight,
+                    link: 0,
+                },
+            );
+            b.wrote(&c, 1000, true, t0, Some(t0 + Duration::from_micros(50)));
+            let later = wan.send_early(t0, vec![100]);
+            b.close(c);
+            wan.run_step(t0, t0 + Duration::from_millis(10), later);
+            assert!(!wan.assocs.contains_key(&c), "{p:?}");
+            assert!(!wan.flows.contains_key(&c), "{p:?}: the write went as TCP");
+            let sent: Vec<_> = wan.packets[0].iter().map(|r| (r.proto, r.kind)).collect();
+            assert_eq!(sent, [(PacketProto::Udp, PacketKind::Data)], "{p:?}");
+        }
+    }
+
+    /// A channel whose socket closes goes at the next walk with its timers
+    /// and the SACKs on their way to it, as a Firefox, a Chromium and
+    /// str0m: `a`'s four packets are out, its retransmission timer armed
+    /// and `b`'s SACK on its way back, when `a`'s socket closes; after the
+    /// walk neither its association nor an event of it is left, and `a`
+    /// sends nothing more.
+    #[test]
+    fn a_closed_channel_goes_at_the_next_walk_with_its_timers() {
+        let fiber = Site::new(City::Frankfurt, Access::Fiber);
+        let ms = StdDuration::from_millis;
+        for p in [
+            SctpProfile::FIREFOX,
+            SctpProfile::CHROMIUM,
+            SctpProfile::STR0M,
+        ] {
+            let (mut sim, mut wan, conns) = channels_between(p, 1, fiber, fiber);
+            let ab = conns[0];
+            let b = wan.buffers.clone().unwrap();
+            b.open_test_channel(ab, &p);
+            let count = |wan: &Scheduler| {
+                let mine = |e: &&Event, sack: bool| match e {
+                    Event::SctpTimeout { conn } => !sack && *conn == ab,
+                    Event::SctpSack { conn } => sack && *conn == ab,
+                    _ => false,
+                };
+                let events = wan.events.values();
+                let timeouts = events.clone().filter(|e| mine(e, false)).count();
+                (timeouts, events.filter(|e| mine(e, true)).count())
+            };
+            while sim.elapsed() < ms(100) {
+                sim.step().unwrap();
+                wan.walk(&sim).unwrap();
+            }
+            let mut id = 1 << 32;
+            write_chunks(&mut wan, &mut id, sim_time(sim.elapsed()), ab, 1, 4);
+            let mut pending = (0, 0);
+            while sim.elapsed() < ms(200) && (pending.0 == 0 || pending.1 == 0) {
+                sim.step().unwrap();
+                wan.walk(&sim).unwrap();
+                pending = count(&wan);
+            }
+            assert!(pending.0 > 0 && pending.1 > 0, "{p:?}: {:?}", wan.events);
+            sim.step().unwrap();
+            b.close(ab);
+            wan.walk(&sim).unwrap();
+            assert!(!wan.assocs.contains_key(&ab), "{p:?}");
+            assert_eq!(count(&wan), (0, 0), "{p:?}: {:?}", wan.events);
+            let sent = wan.packets[0].len();
+            while sim.elapsed() < ms(5000) {
+                sim.step().unwrap();
+                wan.walk(&sim).unwrap();
+            }
+            assert_eq!(
+                wan.packets[0].len(),
+                sent,
+                "{p:?}: {:?}",
                 &wan.packets[0][sent..]
             );
         }
@@ -9627,7 +9750,7 @@ mod tests {
                     "{p:?}: {log:?}"
                 );
                 if cut {
-                    wan.partition(0, 1, now);
+                    wan.partition(0, 1);
                     let r = &wan.packets[0][0];
                     assert!(r.sent.is_some(), "{p:?}: {r:?}");
                     assert_eq!(
@@ -9647,6 +9770,49 @@ mod tests {
                     wan.packets[1]
                 );
             }
+        }
+    }
+
+    /// A partition comes before the walk that reaches its time, so it cuts
+    /// at the last walk's, as a Firefox and as a Chromium: `a`'s chunk to
+    /// `b` in Singapore, through `b`'s downlink half a millisecond past the
+    /// last walk, is lost on the path, its packet row and `b`'s log of its
+    /// arrival with it, though the partition's own time, a step on, is
+    /// past its arrival; `b` never takes it.
+    #[test]
+    fn a_partition_cuts_at_the_last_walks_time() {
+        let (at_a, at_b) = (
+            Site::new(City::Frankfurt, Access::Fiber),
+            Site::new(City::Singapore, Access::Fiber),
+        );
+        let arrivals = |wan: &Scheduler| {
+            wan.sctp_events[1]
+                .values()
+                .flatten()
+                .filter(|e| e.dir == Some(Dir::In))
+                .count()
+        };
+        for p in [SctpProfile::FIREFOX, SctpProfile::CHROMIUM] {
+            let (_sim, mut wan, conns) = channels_between(p, 1, at_a, at_b);
+            wan.sctp_log[1] = true;
+            let mut id = 1 << 32;
+            let t0 = sim_time(StdDuration::from_secs(1));
+            write_chunks(&mut wan, &mut id, t0, conns[0], 1, 1);
+            reach(&mut wan, t0 + Duration::from_millis(1));
+            let arrived = wan.packets[0][0].arrived.map(|d| epoch() + d);
+            let arrived = arrived.expect("on its way");
+            reach(&mut wan, arrived - Duration::from_micros(500));
+            assert_eq!(arrivals(&wan), 1, "{p:?}: {:?}", wan.sctp_events[1]);
+            wan.partition(0, 1);
+            let r = &wan.packets[0][0];
+            assert_eq!(
+                (r.arrived, r.lost),
+                (None, Some(PacketLoss::Path)),
+                "{p:?}: {r:?}"
+            );
+            assert_eq!(arrivals(&wan), 0, "{p:?}: {:?}", wan.sctp_events[1]);
+            reach(&mut wan, arrived + Duration::from_secs(2));
+            assert!(wan.packets[1].is_empty(), "{p:?}: {:?}", wan.packets[1]);
         }
     }
 

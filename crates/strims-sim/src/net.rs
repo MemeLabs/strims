@@ -392,8 +392,9 @@ impl SendBuffers {
     }
 
     /// `conn`'s socket closed: its unsent bytes go with it, and a data
-    /// channel's association closes at the WAN scheduler's next walk
-    /// (the scheduler's `sctp_close`).
+    /// channel's association closes at the end of the WAN scheduler's next
+    /// walk, once the walk has sent the step's writes (the scheduler's
+    /// `sctp_close`).
     pub(crate) fn close(&self, conn: ConnKey) {
         self.with(|x| {
             let Some(c) = x.conns.swap_remove(&conn) else {
