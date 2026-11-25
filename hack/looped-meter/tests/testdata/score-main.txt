@@ -1,0 +1,130 @@
+tracking against the sims truth (log2 reading/truth; shares of readings; seconds)
+meter           class              n    e10    e50    e90   in25    low   high   drop   rise   over  under
+looped:weights  byzantine         16  -1.81  -0.97  -0.35   0.12   0.78   0.00      -      -   0.00   0.09
+main            byzantine         16  -0.90  -0.13   0.21   0.39   0.22   0.00      -      -   0.00   0.00
+oracle          byzantine         16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.00   0.00
+looped:weights  byzantine-cable   16  -1.84  -1.20  -0.46   0.04   0.84   0.00      -      -   0.00   0.09
+main            byzantine-cable   16  -0.98  -0.33   0.34   0.32   0.21   0.00      -      -   0.00   0.00
+oracle          byzantine-cable   16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.00   0.00
+looped:weights  byzclean          16  -1.80  -1.19  -0.46   0.07   0.83   0.00      -      -   0.00   0.06
+main            byzclean          16  -0.90  -0.46   0.28   0.43   0.21   0.00      -      -   0.00   0.00
+oracle          byzclean          16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.00   0.00
+looped:weights  byzclean-cable    16  -1.82  -1.15  -0.46   0.08   0.85   0.00      -      -   0.00   0.06
+main            byzclean-cable    16  -0.90  -0.40   0.34   0.37   0.23   0.04      -      -   0.01   0.00
+oracle          byzclean-cable    16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.00   0.00
+looped:weights  churn             16  -2.26  -1.88  -1.18   0.00   1.00   0.00      -      -   0.00   0.01
+main            churn             16  -1.46  -1.08  -0.20   0.01   0.83   0.00      -      -   0.00   0.00
+oracle          churn             16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.00   0.00
+looped:weights  churn-cable       16  -2.21  -1.62  -0.98   0.00   1.00   0.00      -      -   0.00   0.02
+main            churn-cable       16  -1.34  -1.18   0.13   0.26   0.80   0.04      -      -   0.00   0.00
+oracle          churn-cable       16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.00   0.00
+looped:weights  compete           16  -1.97  -0.85   0.01   0.34   0.54   0.00      -      -   0.00   0.34
+main            compete           16  -1.13  -0.13   0.66   0.37   0.36   0.15      -      -   0.12   0.12
+oracle          compete           16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.01   0.00
+looped:weights  compete-cable     16  -1.85  -0.78   0.08   0.36   0.51   0.01      -      -   0.00   0.32
+main            compete-cable     16  -0.97  -0.10   0.90   0.31   0.32   0.21      -      -   0.18   0.02
+oracle          compete-cable     16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.01   0.00
+looped:weights  halve             16  -2.05  -0.91  -0.07   0.30   0.61   0.00    0.5   > 30   0.00   0.16
+main            halve             16  -1.07  -0.23   0.44   0.40   0.32   0.07    1.6   > 30   0.08   0.01
+oracle          halve             16   0.00   0.00   0.00   1.00   0.00   0.00    0.9    0.7   0.03   0.00
+looped:weights  halve-cable       16  -1.88  -0.75  -0.04   0.32   0.55   0.00    0.0   > 30   0.00   0.06
+main            halve-cable       16  -0.65  -0.07   0.57   0.33   0.31   0.10    3.0    0.0   0.06   0.00
+oracle          halve-cable       16   0.00   0.00   0.00   1.00   0.00   0.00    0.8    0.7   0.03   0.00
+looped:weights  latency           16  -2.16  -1.44  -0.41   0.10   0.79   0.00      -      -   0.00   0.62
+main            latency           16  -1.75  -1.15   0.24   0.17   0.73   0.00      -      -   0.04   0.53
+oracle          latency           16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.01   0.00
+looped:weights  latency-cable     16  -2.07  -1.71  -0.53   0.07   0.86   0.00      -      -   0.00   0.62
+main            latency-cable     16  -1.74  -1.18   0.05   0.17   0.73   0.00      -      -   0.02   0.47
+oracle          latency-cable     16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.01   0.00
+looped:weights  loss              16  -2.50  -1.63  -0.94   0.00   1.00   0.00      -      -   0.00   0.43
+main            loss              16  -1.60  -0.75  -0.17   0.18   0.61   0.00      -      -   0.00   0.04
+oracle          loss              16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.00   0.00
+looped:weights  loss-cable        16  -2.54  -1.58  -0.97   0.00   1.00   0.00      -      -   0.00   0.45
+main            loss-cable        16  -1.63  -0.77   0.40   0.14   0.60   0.05      -      -   0.00   0.01
+oracle          loss-cable        16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.00   0.00
+looped:weights  lte               16  -1.58  -1.13  -0.54   0.05   0.83   0.00      -      -   0.00   0.31
+main            lte               16  -0.84  -0.25   0.29   0.47   0.19   0.00      -      -   0.00   0.05
+oracle          lte               16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.00   0.00
+looped:weights  lte-cable         16  -1.39  -0.82  -0.44   0.08   0.75   0.00      -      -   0.00   0.07
+main            lte-cable         16  -0.52  -0.09   0.43   0.69   0.08   0.03      -      -   0.04   0.00
+oracle          lte-cable         16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.01   0.00
+looped:weights  rise              16  -2.36  -1.79  -0.62   0.05   0.94   0.00      -   > 60   0.00   0.22
+main            rise              16  -1.36  -0.57   0.30   0.38   0.53   0.01      -    0.0   0.01   0.06
+oracle          rise              16   0.00   0.00   0.00   1.00   0.00   0.00      -    0.7   0.03   0.00
+looped:weights  rise-cable        16  -2.33  -1.79  -0.64   0.08   0.92   0.00      -   > 60   0.00   0.19
+main            rise-cable        16  -1.03  -0.45   0.38   0.37   0.44   0.01      -    0.0   0.01   0.03
+oracle          rise-cable        16   0.00   0.00   0.00   1.00   0.00   0.00      -    0.7   0.00   0.00
+looped:weights  route             16  -1.66  -1.14  -0.54   0.07   0.88   0.00      -      -   0.00   0.06
+main            route             16  -1.03  -0.38   0.61   0.39   0.27   0.11      -      -   0.08   0.01
+oracle          route             16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.01   0.00
+looped:weights  route-cable       16  -1.44  -1.04  -0.40   0.10   0.92   0.00      -      -   0.00   0.03
+main            route-cable       16  -0.88  -0.32   0.70   0.37   0.26   0.13      -      -   0.07   0.00
+oracle          route-cable       16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.00   0.00
+looped:weights  slow              16  -3.72  -2.40  -1.47   0.00   1.00   0.00      -      -   0.00   0.79
+main            slow              16  -2.68  -1.95  -1.49   0.00   1.00   0.00      -      -   0.00   0.79
+oracle          slow              16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.00   0.00
+looped:weights  slow-cable        16  -3.93  -2.45  -1.49   0.00   1.00   0.00      -      -   0.00   0.79
+main            slow-cable        16  -2.87  -2.00  -1.50   0.00   1.00   0.00      -      -   0.00   0.79
+oracle          slow-cable        16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.00   0.00
+looped:weights  starlink          16  -1.63  -0.93  -0.36   0.13   0.72   0.00      -      -   0.00   0.05
+main            starlink          16  -0.89  -0.31   0.22   0.51   0.21   0.00      -      -   0.03   0.00
+oracle          starlink          16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.04   0.00
+looped:weights  starlink-cable    16  -1.74  -0.87  -0.06   0.20   0.65   0.00      -      -   0.00   0.05
+main            starlink-cable    16  -0.70  -0.14   0.66   0.59   0.13   0.10      -      -   0.05   0.00
+oracle          starlink-cable    16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.03   0.00
+looped:weights  steady            16  -1.41  -0.79  -0.04   0.26   0.56   0.00      -      -   0.00   0.01
+main            steady            16  -0.44  -0.09   0.41   0.61   0.01   0.03      -      -   0.19   0.00
+oracle          steady            16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.07   0.00
+looped:weights  steady-cable      16  -1.44  -0.85  -0.05   0.21   0.76   0.00      -      -   0.00   0.01
+main            steady-cable      16  -0.47  -0.09   0.39   0.56   0.05   0.02      -      -   0.15   0.00
+oracle          steady-cable      16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.04   0.00
+looped:weights  thin              16  -1.30  -0.83  -0.17   0.19   0.65   0.00      -      -   0.00   0.01
+main            thin              16  -0.46  -0.03   0.87   0.51   0.04   0.26      -      -   0.16   0.00
+oracle          thin              16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.04   0.00
+looped:weights  thin-cable        16  -0.88  -0.53   0.01   0.39   0.30   0.00      -      -   0.00   0.00
+main            thin-cable        16  -0.02   0.43   1.20   0.46   0.00   0.35      -      -   0.16   0.00
+oracle          thin-cable        16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.03   0.00
+looped:weights  wifi              16  -1.72  -1.15  -0.61   0.03   0.80   0.00      -      -   0.00   0.12
+main            wifi              16  -0.82  -0.38   0.17   0.38   0.21   0.00      -      -   0.00   0.01
+oracle          wifi              16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.00   0.00
+looped:weights  wifi-cable        16  -1.58  -1.12  -0.68   0.02   0.89   0.00      -      -   0.00   0.09
+main            wifi-cable        16  -0.67  -0.37   0.20   0.42   0.09   0.00      -      -   0.01   0.00
+oracle          wifi-cable        16   0.00   0.00   0.00   1.00   0.00   0.00      -      -   0.01   0.00
+
+closed loop (ms; shares)
+driver          class              n   lag50   lag99   late   ans99  slow99 copies oracle  probe
+main            byzantine         16      76     439  0.000     733       -    1.9      -  0.000
+main            byzantine-cable   16      24     505  0.000     811       -    2.5      -  0.000
+main            byzclean          16      44     439  0.000     645       -    1.9      -  0.000
+main            byzclean-cable    16      24     519  0.000     578       -    2.1      -  0.000
+main            churn             16      78     235  0.000     556       -    1.9      -  0.001
+main            churn-cable       16      46     312  0.000     537       -    1.2      -  0.001
+main            compete           16     112    1160  0.023    1211       -    2.0      -  0.004
+main            compete-cable     16      83    3338  0.086    2006       -    2.4      -  0.004
+main            halve             16     108    2166  0.087     820       -    1.6      -  0.001
+main            halve-cable       16      69    1779  0.037    1077       -    1.9      -  0.001
+main            latency           16      88    4710  0.097     761       -    1.7      -  0.001
+main            latency-cable     16      40    2480  0.039     794       -    1.6      -  0.001
+main            loss              16     127    2814  0.141    1693       -    2.1      -  0.001
+main            loss-cable        16      80    3466  0.131    2182       -    2.7      -  0.001
+main            lte               16     196    4255  0.127    2298       -    2.3      -  0.004
+main            lte-cable         16     200    4273  0.117    1917       -    2.7      -  0.004
+main            rise              16      70    1538  0.022     611       -    2.0      -  0.003
+main            rise-cable        16      26    1312  0.031    1055       -    2.2      -  0.002
+main            route             16      92    1647  0.026    1347       -    2.0      -  0.001
+main            route-cable       16      39     698  0.000     987       -    2.0      -  0.001
+main            slow              16     234    2370  0.157     478   40119    1.0      -  0.002
+main            slow-cable        16     144    2434  0.081     477   41412    1.0      -  0.003
+main            starlink          16      77    1254  0.024     673       -    2.0      -  0.001
+main            starlink-cable    16      46    2451  0.075    1887       -    2.1      -  0.001
+main            steady            16     116    2558  0.061    1714       -    2.0      -  0.002
+main            steady-cable      16      22    3363  0.123    1722       -    1.9      -  0.002
+main            thin              16     190    2854  0.170    3254       -    2.1      -  0.001
+main            thin-cable        16     122    1864  0.072    2845       -    2.9      -  0.001
+main            wifi              16      76     587  0.000     542       -    2.5      -  0.003
+main            wifi-cable        16      32    1246  0.011     706       -    2.0      -  0.003
+
+byzantine sensitivity (median |log2| of the reading with the liars over without, per run)
+looped:weights    32  med   0.00  max   1.00
+main              32  med   0.00  max   1.60
+oracle            32  med   0.00  max   0.01
