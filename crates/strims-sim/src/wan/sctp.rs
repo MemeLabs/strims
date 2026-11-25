@@ -728,9 +728,10 @@ pub(super) struct Assoc {
     out: BTreeMap<u64, Chunk>,
     in_flight: usize,
     /// The cumulative point, from the first chunk sent, and that first
-    /// chunk's sequence number, which its log counts TSNs from; the
-    /// sequence number past the furthest sent, and the least that samples
-    /// a round trip.
+    /// chunk's sequence number: the initial TSN its peer's receiver starts
+    /// its cumulative point one below ([`Rcv`]), and the one its log counts
+    /// TSNs from. The sequence number past the furthest sent, and the least
+    /// that samples a round trip.
     cum: Option<u64>,
     base: Option<u64>,
     next_seq: u64,
@@ -914,6 +915,17 @@ impl Assoc {
     #[cfg(test)]
     pub(super) fn chunks(&self) -> Vec<(u64, usize, u32)> {
         self.out.iter().map(|(&s, c)| (s, c.len, c.nsent)).collect()
+    }
+
+    /// The TSNs of its chunks outstanding that a SACK acknowledged past a
+    /// gap.
+    #[cfg(test)]
+    pub(super) fn gap_acked(&self) -> Vec<u64> {
+        self.out
+            .iter()
+            .filter(|(_, c)| c.acked)
+            .map(|(&s, _)| s)
+            .collect()
     }
 
     /// Chunk `seq` goes again within the window, as a timeout marks it.

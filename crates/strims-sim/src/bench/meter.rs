@@ -91,8 +91,8 @@ use strims_wan::{Access, City, Options, Site};
 
 use crate::bench::{BenchClock, LINGER};
 use crate::net::{SendBuffers, SimNet};
-use crate::report::{available, channel_share, transport_share, upload_truth};
-use crate::spec::{Competing, HostSpec, Scenario, SendBuffer};
+use crate::report::{SctpAssocs, available, channel_share, transport_share, upload_truth};
+use crate::spec::{Competing, HostSet, HostSpec, Scenario, SendBuffer};
 use crate::stats::{MeterSample, gated};
 use crate::wan::{Scheduler, SharedWan, sim_time};
 
@@ -145,7 +145,7 @@ pub fn simulate(
 ) -> Result<Vec<Vec<String>>, String> {
     let keep = Keep {
         observations: record,
-        tokens: false,
+        ..Keep::default()
     };
     simulate_with(cond, meters, keep).map(|r| r.logs)
 }
@@ -157,6 +157,9 @@ pub struct Keep {
     pub observations: bool,
     /// The node under test's tokens ([`dump`]).
     pub tokens: bool,
+    /// Every node's data channels' SCTP events
+    /// ([`Scenario::sctp_log`](crate::Scenario::sctp_log)).
+    pub sctp: bool,
 }
 
 /// What a run of [`simulate_with`] gives.
@@ -166,10 +169,14 @@ pub struct Output {
     pub logs: Vec<Vec<String>>,
     /// With [`Keep::tokens`], the node under test's tokens.
     pub tokens: Option<Dumped>,
+    /// With [`Keep::sctp`], each node's associations' events by peer and
+    /// link ([`WanHostReport::sctp`](crate::report::WanHostReport::sctp)),
+    /// by node; else none.
+    pub sctp: Vec<SctpAssocs>,
 }
 
 /// Runs `cond` with `meters` (the driving one first) on the sim, keeping
-/// what `keep` says; neither changes the run. Meters that would log under
+/// what `keep` says, none of which changes the run. Meters that would log under
 /// one name are refused ([`meters::distinct_names`]).
 pub fn simulate_with(cond: &Condition, meters: &[String], keep: Keep) -> Result<Output, String> {
     meters::distinct_names(meters.iter().map(String::as_str))?;
@@ -227,6 +234,9 @@ pub fn simulate_with(cond: &Condition, meters: &[String], keep: Keep) -> Result<
         loss: cond.loss > 0.0 || cond.bursts.is_some(),
     };
     spec.wan = Some(options);
+    if keep.sctp {
+        spec.sctp_log = Some(HostSet::All);
+    }
     let segment = spec.segment();
     let end_us = i64::try_from(cond.secs).unwrap_or(0) * 1_000_000;
     strims_node::seed_str0m_thread_rng(cond.seed);
@@ -396,7 +406,11 @@ pub fn simulate_with(cond: &Condition, meters: &[String], keep: Keep) -> Result<
     if keep.tokens && tokens.is_none() {
         return Err("the token dump is still shared after the run".to_owned());
     }
-    Ok(Output { logs, tokens })
+    let sctp = report
+        .filter(|_| keep.sctp)
+        .map(|r| r.hosts.into_iter().map(|h| h.sctp).collect())
+        .unwrap_or_default();
+    Ok(Output { logs, tokens, sctp })
 }
 
 /// The node under test's truth as its run goes (see [Truth](#truth)):
@@ -618,21 +632,59 @@ mod tests {
     /// 1 writes as it dials (`bench::links`) is lost, and node 0, which reads
     /// each dialer's index before it accepts the next, makes its links once
     /// the index goes again; on seed 2047 over Chromium's, node 0's first
-    /// chunk to node 4 is lost. Every neighbour takes units or answers from
-    /// node 0.
+    /// chunk to node 4 is lost. The runs' SCTP logs show it: the link's
+    /// receiver takes a later chunk first, and the first only as its sender
+    /// resends it. Every neighbour takes units or answers from node 0.
     #[test]
     fn a_channel_whose_first_chunk_is_lost_comes_up() {
-        for (seed, stack) in [(2002, Stack::Str0m), (2047, Stack::Chromium)] {
+        use strims_testbed::sctp::{Dir, What};
+        let meters = ["main".to_owned()];
+        for (seed, stack, from, to) in [(2002, Stack::Str0m, 1, 0), (2047, Stack::Chromium, 0, 4)] {
             let transport = Transport::Channel(stack);
             let mut c = Condition::draw(Class::Loss, seed, transport, false, Shaper::Cable);
             c.secs = 20;
-            let logs = simulate(&c, &["main".to_owned()], false).unwrap();
-            for (i, log) in logs.iter().enumerate().skip(1) {
+            let keep = Keep {
+                sctp: true,
+                ..Keep::default()
+            };
+            let out = simulate_with(&c, &meters, keep).unwrap();
+            let case = format!("{seed} {stack:?}, {from} to {to}");
+            // The log changes no run.
+            assert_eq!(out.logs, simulate(&c, &meters, false).unwrap(), "{case}");
+            // The link's DATA as host `h` logged it going `dir`: each
+            // packet's first TSN (0 the link's first chunk) and whether it
+            // resent.
+            let data = |h: usize, peer: usize, dir: Dir| -> Vec<(i64, bool)> {
+                out.sctp[h][&(peer, 0)]
+                    .iter()
+                    .filter(|e| e.dir == Some(dir))
+                    .filter_map(|e| {
+                        let again = matches!(e.what, What::Rtx | What::FastRtx);
+                        e.tsn.map(|(first, _)| (first, again))
+                    })
+                    .collect()
+            };
+            let took = data(to, from, Dir::In);
+            let head = &took[..took.len().min(8)];
+            // A later chunk reached the receiver first, and no first copy
+            // of the first chunk did.
+            assert!(
+                took.first().is_some_and(|&(tsn, _)| tsn > 0),
+                "{case}: {head:?}"
+            );
+            assert!(
+                took.iter().all(|&(tsn, again)| tsn > 0 || again),
+                "{case}: {head:?}"
+            );
+            // The first chunk went again and got through.
+            assert!(data(from, to, Dir::Out).contains(&(0, true)), "{case}");
+            assert!(took.contains(&(0, true)), "{case}: {head:?}");
+            for (i, log) in out.logs.iter().enumerate().skip(1) {
                 let took = log
                     .iter()
                     .filter(|l| l.starts_with(r#"{"ev":"u","#) || l.starts_with(r#"{"ev":"a","#))
                     .count();
-                assert!(took > 0, "{seed} {stack:?}: node {i} took nothing");
+                assert!(took > 0, "{case}: node {i} took nothing");
             }
         }
     }
@@ -819,8 +871,8 @@ mod tests {
         c.secs = 20;
         let meters = ["main".to_owned(), sanity];
         let keep = Keep {
-            observations: false,
             tokens: true,
+            ..Keep::default()
         };
         let out = simulate_with(&c, &meters, keep).unwrap();
         // Dumping changes no run.

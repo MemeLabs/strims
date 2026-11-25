@@ -9979,10 +9979,13 @@ mod tests {
             wan.sctp_lost(ab, 1);
             let three = wan.assocs[&ab].in_flight();
             reach(&mut wan, t0 + Duration::from_millis(200));
-            // 2 and 3 acknowledged past the cumulative point, 1 in flight.
+            // 2 and 3 acknowledged past the cumulative point, 1 outstanding
+            // and unacknowledged, the flight its alone.
             let a = &wan.assocs[&ab];
             let held: Vec<u64> = a.chunks().iter().map(|c| c.0).collect();
-            assert_eq!((held, a.in_flight() * 3), (vec![1, 2, 3], three), "{p:?}");
+            assert_eq!(held, [1, 2, 3], "{p:?}");
+            assert_eq!(a.gap_acked(), [2, 3], "{p:?}");
+            assert_eq!(a.in_flight() * 3, three, "{p:?}");
             assert_ne!(first(&wan), Some(State::Due), "{p:?}");
             reach(&mut wan, t0 + Duration::from_secs(5));
             assert!(wan.assocs[&ab].chunks().is_empty(), "{p:?}");

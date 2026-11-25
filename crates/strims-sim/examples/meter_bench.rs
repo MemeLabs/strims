@@ -221,6 +221,7 @@ fn main() -> Result<(), String> {
             let keep = Keep {
                 observations: has("--record"),
                 tokens: has("--dump-tokens"),
+                sctp: false,
             };
             let force = has("--force");
             let mut jobs = Vec::new();
