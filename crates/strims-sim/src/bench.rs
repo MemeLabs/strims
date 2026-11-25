@@ -1403,7 +1403,7 @@ pub fn simulate(bench: &Bench) -> Result<Vec<Vec<String>>, String> {
     }
     spec.send_buffer = Some(bench.send_buffer);
     if bench.trace_sctp {
-        spec.packet_log.insert(0);
+        spec.packet_log = Some(HostSet::Only([0].into()));
         spec.sctp_log = Some(HostSet::Only([0].into()));
     }
     spec.wan = Some(Options {

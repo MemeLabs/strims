@@ -888,7 +888,7 @@ impl Report {
                 (!w.packets.is_empty()).then_some((h, &w.packets[..]))
             })
             .collect();
-        if !packets.is_empty() || !self.scenario.packet_log.is_empty() {
+        if !packets.is_empty() || self.scenario.packet_log.is_some() {
             write_packets(dir, start.into(), &packets)?;
         }
         if self.scenario.sctp_log.is_some() {

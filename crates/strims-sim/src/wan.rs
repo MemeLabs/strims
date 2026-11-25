@@ -1970,7 +1970,11 @@ impl Scheduler {
             down: vec![false; spec.hosts.len()],
             answers: BTreeMap::new(),
             packet_log: (0..spec.hosts.len())
-                .map(|h| spec.packet_log.contains(&h))
+                .map(|h| {
+                    spec.packet_log
+                        .as_ref()
+                        .is_some_and(|s| s.contains(spec, h))
+                })
                 .collect(),
             packets: vec![Vec::new(); spec.hosts.len()],
             link_ords: BTreeMap::new(),
@@ -5447,7 +5451,7 @@ mod tests {
 
     use crate::net::SimNet;
     use crate::report::WanHostReport;
-    use crate::spec::{Competing, HostSpec, SendBuffer};
+    use crate::spec::{Competing, HostSet, HostSpec, SendBuffer};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use turmoil::net::{TcpListener, TcpStream, UdpSocket};
 
@@ -7331,7 +7335,7 @@ mod tests {
             Ok(())
         });
         let mut s = spec(&sites);
-        s.packet_log = BTreeSet::from([0, 1]);
+        s.packet_log = Some(HostSet::Only([0, 1].into()));
         if window {
             s.wan = Some(QUIET);
             s.send_buffer = Some(SendBuffer {
@@ -7850,7 +7854,7 @@ mod tests {
             Ok(())
         });
         let mut s = spec(&[("a", fiber), ("b", fiber)]);
-        s.packet_log = BTreeSet::from([1]);
+        s.packet_log = Some(HostSet::Only([1].into()));
         let mut wan = Scheduler::new(&sim, &s, QUIET, 1, Some(buffers)).unwrap();
         wan.set_latency_from(0, 1, Duration::ZERO);
         let ack = up_ix("up_ack_packets");
@@ -8425,7 +8429,7 @@ mod tests {
         echo(&mut sim, "b");
         let sites = [("a", at_a), ("b", at_b)];
         let mut s = spec(&sites);
-        s.packet_log = BTreeSet::from([0, 1]);
+        s.packet_log = Some(HostSet::Only([0, 1].into()));
         let buffer = SendBuffer {
             uplink_queue: StdDuration::from_millis(100),
             window: true,

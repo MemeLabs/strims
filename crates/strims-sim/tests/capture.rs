@@ -218,7 +218,7 @@ fn a_run_with_tables_keeps_its_trace() {
             spec.wire_bins = Some(bin);
             spec.forecast_log = true;
             spec.request_logs = true;
-            spec.packet_log = (0..spec.hosts.len()).collect();
+            spec.packet_log = Some(HostSet::All);
             spec.node_bins = true;
             spec.parent_checks = true;
             spec.timer_log = Some(HostSet::All);

@@ -481,6 +481,12 @@ impl World {
         memory: Option<GroupCounters>,
         records: Option<MemoryGroup>,
     ) -> World {
+        if let Err(e) = spec.check_logs() {
+            #[allow(clippy::panic)] // a log of no host fails its run
+            {
+                panic!("{e}");
+            }
+        }
         let profile_keys = (0..spec.hosts.len())
             .map(|i| derive_key(b'P', seed, i))
             .collect();
@@ -2319,7 +2325,7 @@ mod tests {
 
     use super::*;
     use crate::skew::ClockSkew;
-    use crate::spec::{SwarmSpec, Transport};
+    use crate::spec::{HostSet, SwarmSpec, Transport};
     use crate::wan::SctpProfile;
 
     /// A seed and a viewer of a hybrid swarm live from 1 s to 60 s, the
@@ -2515,6 +2521,23 @@ mod tests {
         ));
         s.epoch_phase = phase;
         World::new(s, seed, None, None)
+    }
+
+    /// A timer log naming a host the run lacks (`STRIMS_SIM_TIMER_LOG=
+    /// hosts:99` on a 4-host run) fails the run, where it would keep no
+    /// log and write its table empty.
+    #[test]
+    #[should_panic(
+        expected = "Scenario::timer_log hosts:99: no host 99, the run's hosts being 0 to 3"
+    )]
+    fn the_world_refuses_a_log_of_a_host_it_lacks() {
+        let mut s = crate::calibration::calibration_star(
+            &crate::calibration::Calibration::from_knobs(|_| None),
+        );
+        assert_eq!(s.hosts.len(), 4);
+        s.wire_bins = Some(Duration::from_millis(100));
+        s.timer_log = HostSet::parse("hosts:99").ok().flatten();
+        World::new(s, 1, None, None);
     }
 
     fn browsers(skew: ClockSkew, stack: Option<SctpProfile>, draws: bool, seed: u64) -> World {

@@ -3923,7 +3923,7 @@ fn a_bin_holds_what_its_uplink_sent_in_it_and_no_more_than_its_link_could_carry(
             s.over_webrtc(&[chromium, chromium, chromium, Some(SctpProfile::FIREFOX)]);
         }
         s.wire_bins = Some(width);
-        s.packet_log = (0..s.hosts.len()).collect();
+        s.packet_log = Some(strims_sim::HostSet::All);
         s
     };
     let check = |r: &Report, width: Duration| {

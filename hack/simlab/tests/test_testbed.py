@@ -390,10 +390,10 @@ from pathlib import Path
 out = Path(os.environ["STRIMS_SIM_OUT"])
 out.mkdir(parents=True, exist_ok=True)
 log = os.environ.get("STRIMS_SIM_PACKET_LOG")
-if log and log not in ("seed", "all", "viewers"):
+if log and log.startswith("hosts:"):
     (out / "packets.schema.json").write_text(json.dumps({"columns": [{"name": "node", "type": "BIGINT"},
                                                                      {"name": "n", "type": "BIGINT"}]}))
-    (out / "packets.csv").write_text("node,n\\n" + "".join(f"{h},0\\n" for h in sorted(set(log.split(",")))))
+    (out / "packets.csv").write_text("node,n\\n" + "".join(f"{h},0\\n" for h in sorted(set(log[6:].split(",")))))
 print("ROW " + json.dumps({"packet_log": log}))
 """
 
@@ -472,10 +472,10 @@ class Twins(unittest.TestCase):
         # cell b's none.
         self.lake()
         cells = testbed.cells_in("testbed/x")
-        self.assertEqual({c: e.get("STRIMS_SIM_PACKET_LOG") for c, e in cells.items()}, {"a": "0", "b": None, "c": None})
+        self.assertEqual({c: e.get("STRIMS_SIM_PACKET_LOG") for c, e in cells.items()}, {"a": "hosts:0", "b": None, "c": None})
         src, jobs = testbed.twins("testbed/x", self.fake, "x-twin", seeds=2)
         self.assertEqual(src, "testbed/x-twin")
-        self.assertEqual(self.logs(jobs), {("a", 1): ("0", "0"), ("a", 2): ("0", "0"), ("b", 1): (None, None),
+        self.assertEqual(self.logs(jobs), {("a", 1): ("hosts:0", "hosts:0"), ("a", 2): ("hosts:0", "hosts:0"), ("b", 1): (None, None),
                                            ("b", 2): (None, None), ("c", 1): (None, None), ("c", 2): (None, None)})
         # The twins' packets in the cache: the seed's in each of cell a's
         # two runs.
@@ -485,14 +485,14 @@ class Twins(unittest.TestCase):
     def test_a_twin_logs_the_hosts_it_is_asked_for_that_its_side_holds(self):
         self.lake()
         _, jobs = testbed.twins("testbed/x", self.fake, "x-twin", seeds=1, packet_hosts="all")
-        self.assertEqual(self.logs(jobs), {("a", 1): ("0,1,2", "0,1,2"), ("b", 1): (None, None),
-                                           ("c", 1): ("1,1", "1,1")})
+        self.assertEqual(self.logs(jobs), {("a", 1): ("hosts:0,1,2", "hosts:0,1,2"), ("b", 1): (None, None),
+                                           ("c", 1): ("hosts:1", "hosts:1")})
         _, jobs = testbed.twins("testbed/x", self.fake, "x-twin", seeds=1, packet_hosts=[2], replace=True)
-        self.assertEqual(self.logs(jobs), {("a", 1): ("2", "2"), ("b", 1): (None, None), ("c", 1): (None, None)})
+        self.assertEqual(self.logs(jobs), {("a", 1): ("hosts:2", "hosts:2"), ("b", 1): (None, None), ("c", 1): (None, None)})
         # Host numbers as the CLI gives them, text: cell c's runs hold
         # none of hosts 0 and 2, cell a's both.
         _, jobs = testbed.twins("testbed/x", self.fake, "x-twin", seeds=1, packet_hosts="0, 2", replace=True)
-        self.assertEqual(self.logs(jobs), {("a", 1): ("0,2", "0,2"), ("b", 1): (None, None), ("c", 1): (None, None)})
+        self.assertEqual(self.logs(jobs), {("a", 1): ("hosts:0,2", "hosts:0,2"), ("b", 1): (None, None), ("c", 1): (None, None)})
         self.assertEqual(testbed.logged_hosts([0, 1, 2], "seed"), [0])
         self.assertEqual(testbed.logged_hosts([1, 2], "seed"), [])
         self.assertEqual(testbed.logged_hosts([0, 1, 2], ["2", 0]), [0, 2])
@@ -552,10 +552,12 @@ class Twins(unittest.TestCase):
         self.assertEqual(list(tmp.iterdir()), [])
 
     def test_the_packet_logs_value_names_the_hosts(self):
-        self.assertEqual(testbed.packet_log([2, 0, 1, 0]), "0,1,2")
-        self.assertEqual(testbed.packet_log([3]), "3")
-        # A lone 1 reads as every host (`all`'s `1`): host 1 twice.
-        self.assertEqual(testbed.packet_log([1]), "1,1")
+        self.assertEqual(testbed.packet_log([2, 0, 1, 0]), "hosts:0,1,2")
+        self.assertEqual(testbed.packet_log([3]), "hosts:3")
+        # Host 0 and host 1 alone by number: a bare `0` is the knob's off,
+        # a bare `1` its every host.
+        self.assertEqual(testbed.packet_log([0]), "hosts:0")
+        self.assertEqual(testbed.packet_log([1]), "hosts:1")
 
 
 class Tier(unittest.TestCase):

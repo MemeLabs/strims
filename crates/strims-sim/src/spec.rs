@@ -504,13 +504,17 @@ pub fn max_pending_requests() -> usize {
     strims_ppspp::scheduler_peer::max_pending_requests(LIVE_WINDOW as u64)
 }
 
-/// Some of a scenario's hosts ([`Scenario::timer_log`],
-/// [`Scenario::link_log`]).
+/// Some of a scenario's hosts: those a log keeps
+/// ([`Scenario::timer_log`], [`Scenario::link_log`],
+/// [`Scenario::sctp_log`], [`Scenario::packet_log`]), each refused where
+/// it names a host the scenario lacks ([`Scenario::check_logs`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostSet {
     All,
     /// The hosts that seed a swarm.
     Seeds,
+    /// The hosts that view a swarm.
+    Viewers,
     Only(BTreeSet<HostIx>),
 }
 
@@ -520,21 +524,23 @@ impl HostSet {
         match self {
             HostSet::All => h < s.hosts.len(),
             HostSet::Seeds => s.swarms.iter().any(|w| w.seed == h),
+            HostSet::Viewers => s.swarms.iter().any(|w| w.viewers.contains(&h)),
             HostSet::Only(hs) => hs.contains(&h),
         }
     }
 
-    /// A knob's set: `all` or `1`, `seed`, or `hosts:` and host indices
-    /// split by commas (`hosts:0`, `hosts:0,3`), each written as a number
-    /// is (`7`, never `07`); `None` for `off`, `0` or nothing. A bare
-    /// number is the knob's on and off, never a host's.
+    /// A knob's set: `all` or `1`, `seed`, `viewers`, or `hosts:` and
+    /// host indices split by commas (`hosts:0`, `hosts:0,3`), each written
+    /// as a number is (`7`, never `07`); `None` for `off`, `0` or nothing.
+    /// A bare number is the knob's on and off, never a host's.
     pub fn parse(v: &str) -> Result<Option<HostSet>, String> {
         let list = match v.trim() {
             "" | "off" | "0" => return Ok(None),
             "all" | "1" => return Ok(Some(HostSet::All)),
             "seed" => return Ok(Some(HostSet::Seeds)),
+            "viewers" => return Ok(Some(HostSet::Viewers)),
             x => x.strip_prefix("hosts:").ok_or_else(|| {
-                format!("{x}: all or 1, seed, off or 0, or hosts: and host indices")
+                format!("{x}: all or 1, seed, viewers, off or 0, or hosts: and host indices")
             })?,
         };
         list.split(',')
@@ -548,11 +554,29 @@ impl HostSet {
             .map(|hs| Some(HostSet::Only(hs)))
     }
 
+    /// Refuses a set naming a host past a run's `hosts`: that host's log
+    /// would keep nothing, and the log's table, empty, would read as the
+    /// model failing every fit over it.
+    pub fn check(&self, hosts: usize) -> Result<(), String> {
+        match self {
+            HostSet::Only(hs) => match hs.last() {
+                Some(&h) if h >= hosts => Err(format!(
+                    "{}: no host {h}, the run's hosts being 0 to {}",
+                    self.knob(),
+                    hosts.saturating_sub(1)
+                )),
+                _ => Ok(()),
+            },
+            HostSet::All | HostSet::Seeds | HostSet::Viewers => Ok(()),
+        }
+    }
+
     /// The knob's form of the set ([`HostSet::parse`] reads it back).
     pub fn knob(&self) -> String {
         match self {
             HostSet::All => "all".to_owned(),
             HostSet::Seeds => "seed".to_owned(),
+            HostSet::Viewers => "viewers".to_owned(),
             HostSet::Only(hs) => {
                 let list: Vec<String> = hs.iter().map(HostIx::to_string).collect();
                 format!("hosts:{}", list.join(","))
@@ -731,7 +755,7 @@ pub struct Scenario {
     /// its seed or a few hosts. None by default. Changes no trace.
     ///
     /// [`WanHostReport::packets`]: crate::report::WanHostReport::packets
-    pub packet_log: BTreeSet<HostIx>,
+    pub packet_log: Option<HostSet>,
     /// WAN mode: the tables write each node's bins
     /// (`STRIMS_SIM_BIN_NODES=1`), so the WAN scheduler keeps every host's
     /// offers to its uplink for their `offered_*` columns
@@ -980,6 +1004,23 @@ pub const EXP_FLAGS: &[&str] = &[
 ];
 
 impl Scenario {
+    /// Refuses a log naming a host the scenario lacks
+    /// ([`HostSet::check`]): its timer, link, SCTP and packet logs'.
+    pub fn check_logs(&self) -> Result<(), String> {
+        for (log, set) in [
+            ("timer_log", &self.timer_log),
+            ("link_log", &self.link_log),
+            ("sctp_log", &self.sctp_log),
+            ("packet_log", &self.packet_log),
+        ] {
+            if let Some(set) = set {
+                set.check(self.hosts.len())
+                    .map_err(|e| format!("Scenario::{log} {e}"))?;
+            }
+        }
+        Ok(())
+    }
+
     /// Makes each kind's share of the first swarm's viewers hostile hosts
     /// of that kind (see `hostile.rs`): `round(n share)` of the `n`
     /// viewers each, at most `n` in all, spread evenly over their order
@@ -1185,7 +1226,7 @@ impl Scenario {
             wire_bins: None,
             forecast_log: false,
             request_logs: false,
-            packet_log: BTreeSet::new(),
+            packet_log: None,
             node_bins: false,
             parent_checks: false,
             tcp_segment: None,
@@ -1524,6 +1565,8 @@ impl Scenario {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
 
     /// A Chromium page's measured first setting holds its making of its
@@ -1559,16 +1602,74 @@ mod tests {
         assert_eq!(HostSet::parse(" off "), Ok(None));
         assert_eq!(HostSet::parse(""), Ok(None));
         assert_eq!(HostSet::parse("seed"), Ok(Some(HostSet::Seeds)));
+        assert_eq!(HostSet::parse("viewers"), Ok(Some(HostSet::Viewers)));
         assert_eq!(HostSet::parse("hosts:0"), Ok(only(&[0])));
         assert_eq!(HostSet::parse("hosts:1"), Ok(only(&[1])));
         assert_eq!(HostSet::parse("hosts:3,0"), Ok(only(&[0, 3])));
         for bad in [
-            "2", "0,2", "hosts:", "hosts:07", "hosts:1,", "hosts:x", "seeds",
+            "2",
+            "0,2",
+            "hosts:",
+            "hosts:07",
+            "hosts:1,",
+            "hosts:x",
+            "seeds",
+            "hosts:99999999999999999999",
         ] {
             assert!(HostSet::parse(bad).is_err(), "{bad}");
         }
-        for set in [HostSet::All, HostSet::Seeds, HostSet::Only([0, 5].into())] {
+        for set in [
+            HostSet::All,
+            HostSet::Seeds,
+            HostSet::Viewers,
+            HostSet::Only([0, 5].into()),
+        ] {
             assert_eq!(HostSet::parse(&set.knob()), Ok(Some(set.clone())));
+        }
+    }
+
+    /// A host set names the hosts of its words' roles, and a scenario
+    /// refuses a log of any kind naming a host it lacks.
+    #[test]
+    fn a_log_naming_a_host_the_scenario_lacks_is_refused() {
+        let s = crate::calibration::calibration_star(&crate::calibration::Calibration::from_knobs(
+            |k| (k == "STRIMS_SIM_CAL_VIEWERS").then(|| "3".to_owned()),
+        ));
+        assert_eq!(s.hosts.len(), 4);
+        let named = |v: &str| {
+            let set = HostSet::parse(v).unwrap().unwrap();
+            (0..6).filter(|&h| set.contains(&s, h)).collect::<Vec<_>>()
+        };
+        assert_eq!(named("all"), [0, 1, 2, 3]);
+        assert_eq!(named("seed"), [0]);
+        assert_eq!(named("viewers"), [1, 2, 3]);
+        assert_eq!(named("hosts:0,3"), [0, 3]);
+        assert_eq!(s.check_logs(), Ok(()));
+        let only = |hs: &[HostIx]| Some(HostSet::Only(hs.iter().copied().collect()));
+        type Log = fn(&mut Scenario) -> &mut Option<HostSet>;
+        let logs: [(&str, Log); 4] = [
+            ("timer_log", |s| &mut s.timer_log),
+            ("link_log", |s| &mut s.link_log),
+            ("sctp_log", |s| &mut s.sctp_log),
+            ("packet_log", |s| &mut s.packet_log),
+        ];
+        for (name, log) in logs {
+            let mut s = s.clone();
+            *log(&mut s) = only(&[0, 3]);
+            assert_eq!(s.check_logs(), Ok(()), "{name}");
+            for set in [HostSet::All, HostSet::Seeds, HostSet::Viewers] {
+                *log(&mut s) = Some(set);
+                assert_eq!(s.check_logs(), Ok(()), "{name}");
+            }
+            *log(&mut s) = HostSet::parse("hosts:0,99").unwrap();
+            assert_eq!(
+                s.check_logs(),
+                Err(format!(
+                    "Scenario::{name} hosts:0,99: no host 99, the run's hosts being 0 to 3"
+                ))
+            );
+            *log(&mut s) = only(&[4]);
+            assert!(s.check_logs().is_err(), "{name}");
         }
     }
 }

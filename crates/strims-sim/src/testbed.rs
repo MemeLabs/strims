@@ -293,7 +293,18 @@ pub struct Run {
     pub start_ms: u64,
     /// Each node's lines, node 0 the seed.
     pub nodes: Vec<Vec<Value>>,
+    /// The hosts of the twin's logs its knobs name, each of [`LOGS`].
+    logs: [Option<HostSet>; 3],
 }
+
+/// The twin's knobs that name the hosts of its logs ([`Run::logs`]):
+/// [`Scenario::timer_log`]'s, [`Scenario::link_log`]'s and
+/// [`Scenario::sctp_log`]'s.
+const LOGS: [&str; 3] = [
+    "STRIMS_SIM_TIMER_LOG",
+    "STRIMS_SIM_LINK_LOG",
+    "STRIMS_SIM_TRACE_SCTP",
+];
 
 /// `run.sh`'s `settings` file: `KEY=VALUE` lines.
 pub fn settings_of(text: &str) -> BTreeMap<String, String> {
@@ -350,6 +361,37 @@ fn on_tick_grid(joins: &str) -> bool {
         .map(|s| ((s * 1000.0).round() as i64).rem_euclid(tick))
         .collect();
     phases.len() > 1 && phases.iter().all(|&p| p == 0)
+}
+
+/// The nodes run.sh's log setting `k` names, `v`, as the hosts of the
+/// twin's log: words split by spaces, each `all` (every node of the run's
+/// `all` takes) or a node index written as a number is; `None` where unset
+/// or blank. Refused where one names no node of the run's 0 to `viewers`,
+/// as a sim's log naming a host it lacks is ([`HostSet::check`]). The
+/// twin's knob names them by number ([`HostSet::knob`]'s `hosts:...`,
+/// which no bare number reads as).
+fn logged_nodes(
+    k: &str,
+    v: Option<&str>,
+    viewers: usize,
+    all: impl Fn(usize) -> bool,
+) -> Result<Option<HostSet>, String> {
+    let Some(v) = v.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    let refused = || format!("{k}={v}: all, or node indices of the run's 0 to {viewers}");
+    let mut hosts = std::collections::BTreeSet::new();
+    for w in v.split_whitespace() {
+        if w == "all" {
+            hosts.extend((0..=viewers).filter(|&i| all(i)));
+        } else {
+            let i = w.parse::<usize>().ok().filter(|i| i.to_string() == w);
+            hosts.insert(i.ok_or_else(refused)?);
+        }
+    }
+    let set = HostSet::Only(hosts);
+    set.check(viewers + 1).map_err(|_| refused())?;
+    Ok(Some(set))
 }
 
 /// The knobs of a testbed run's twin, from its `settings` and its
@@ -443,73 +485,27 @@ pub fn knobs_of(
             return Err(format!("{k}={v}: the twin's uplinks are whole Mbit/s"));
         }
     }
-    // The nodes that kept their timers (TIMER_LOG: `all`, or node
-    // indices of the run's), whose hosts the twin's log keeps too, by
-    // number (`hosts:...`, which no bare number reads as): the twin's
-    // other hosts (a relay) keep none, as the testbed's don't.
-    if let Some(v) = get("TIMER_LOG").map(str::trim).filter(|v| !v.is_empty()) {
-        let mut hosts = std::collections::BTreeSet::new();
-        for w in v.split_whitespace() {
-            if w == "all" {
-                hosts.extend(0..=viewers);
-                continue;
-            }
-            let i = w
-                .parse::<usize>()
-                .ok()
-                .filter(|i| i.to_string() == w && *i <= viewers)
-                .ok_or_else(|| {
-                    format!("TIMER_LOG={v}: all, or node indices of the run's 0 to {viewers}")
-                })?;
-            hosts.insert(i);
-        }
-        put("STRIMS_SIM_TIMER_LOG", HostSet::Only(hosts).knob());
+    // The nodes that kept their timers (TIMER_LOG), whose hosts the
+    // twin's log keeps too: the twin's other hosts (a relay) keep none, as
+    // the testbed's don't.
+    if let Some(set) = logged_nodes("TIMER_LOG", get("TIMER_LOG"), viewers, |_| true)? {
+        put("STRIMS_SIM_TIMER_LOG", set.knob());
     }
-    // The nodes that kept their links' I/O (LINK_LOG: `all`, or node
-    // indices of the run's), whose hosts the twin's log keeps too, as
-    // TIMER_LOG's are.
-    if let Some(v) = get("LINK_LOG").map(str::trim).filter(|v| !v.is_empty()) {
-        let mut hosts = std::collections::BTreeSet::new();
-        for w in v.split_whitespace() {
-            if w == "all" {
-                hosts.extend(0..=viewers);
-                continue;
-            }
-            let i = w
-                .parse::<usize>()
-                .ok()
-                .filter(|i| i.to_string() == w && *i <= viewers)
-                .ok_or_else(|| {
-                    format!("LINK_LOG={v}: all, or node indices of the run's 0 to {viewers}")
-                })?;
-            hosts.insert(i);
-        }
-        put("STRIMS_SIM_LINK_LOG", HostSet::Only(hosts).knob());
+    // The nodes that kept their links' I/O (LINK_LOG), whose hosts the
+    // twin's log keeps too.
+    if let Some(set) = logged_nodes("LINK_LOG", get("LINK_LOG"), viewers, |_| true)? {
+        put("STRIMS_SIM_LINK_LOG", set.knob());
     }
-    // The Chromium nodes whose dcSCTP logged its packets (TRACE_SCTP: `all`
-    // of them, or node indices of the run's), whose hosts' associations the
-    // twin's log keeps.
-    if let Some(v) = get("TRACE_SCTP").map(str::trim).filter(|v| !v.is_empty()) {
-        let kinds: Vec<&str> = get("KINDS").unwrap_or("").split_whitespace().collect();
-        let mut hosts = std::collections::BTreeSet::new();
-        for w in v.split_whitespace() {
-            if w == "all" {
-                hosts.extend((0..=viewers).filter(|&i| kinds.get(i) == Some(&"chromium")));
-                continue;
-            }
-            let i = w
-                .parse::<usize>()
-                .ok()
-                .filter(|i| i.to_string() == w && *i <= viewers)
-                .ok_or_else(|| {
-                    format!("TRACE_SCTP={v}: all, or node indices of the run's 0 to {viewers}")
-                })?;
-            hosts.insert(i);
-        }
-        if hosts.is_empty() {
+    // The Chromium nodes whose dcSCTP logged its packets (TRACE_SCTP, `all`
+    // the Chromium ones), whose hosts' associations the twin's log keeps.
+    let kinds: Vec<&str> = get("KINDS").unwrap_or("").split_whitespace().collect();
+    let chromium = |i: usize| kinds.get(i) == Some(&"chromium");
+    if let Some(set) = logged_nodes("TRACE_SCTP", get("TRACE_SCTP"), viewers, chromium)? {
+        if set == HostSet::Only(std::collections::BTreeSet::new()) {
+            let v = get("TRACE_SCTP").unwrap_or("").trim();
             return Err(format!("TRACE_SCTP={v}: no Chromium node"));
         }
-        put("STRIMS_SIM_TRACE_SCTP", HostSet::Only(hosts).knob());
+        put("STRIMS_SIM_TRACE_SCTP", set.knob());
     }
     match get("TIMER_PROBE").map(str::trim) {
         None | Some("" | "0") => {}
@@ -965,13 +961,24 @@ impl Run {
             let ms: Vec<String> = ms.into_iter().map(num).collect();
             knobs.entry(knob.to_owned()).or_insert_with(|| ms.join(","));
         }
-        Ok(Run {
+        // The logs' hosts as a sim's knobs read them, `extra`'s too: one
+        // malformed, or naming a host the twin lacks, is refused.
+        let mut logs = [None, None, None];
+        for (log, k) in logs.iter_mut().zip(LOGS) {
+            if let Some(v) = knobs.get(k) {
+                *log = crate::sweep::log_of(k, v)?;
+            }
+        }
+        let run = Run {
             dir: dir.to_owned(),
             settings,
             knobs,
             start_ms,
             nodes,
-        })
+            logs,
+        };
+        run.scenario().check_logs()?;
+        Ok(run)
     }
 
     /// The run's key: a digest of its nodes' lines.
@@ -1122,19 +1129,8 @@ impl Run {
         s.forecast_log = on("STRIMS_SIM_FORECAST");
         s.request_logs = on("STRIMS_SIM_SPEC");
         s.parent_checks = on("STRIMS_SIM_PARENT_CHECKS");
-        s.timer_log = self
-            .knobs
-            .get("STRIMS_SIM_TIMER_LOG")
-            .and_then(|v| HostSet::parse(v).ok().flatten());
+        [s.timer_log, s.link_log, s.sctp_log] = self.logs.clone();
         s.timer_probe = on("STRIMS_SIM_TIMER_PROBE");
-        s.link_log = self
-            .knobs
-            .get("STRIMS_SIM_LINK_LOG")
-            .and_then(|v| HostSet::parse(v).ok().flatten());
-        s.sctp_log = self
-            .knobs
-            .get("STRIMS_SIM_TRACE_SCTP")
-            .and_then(|v| HostSet::parse(v).ok().flatten());
         // The arrivals profile JOINS drew (a tier matrix's knob), as the
         // twin's row names it; the times are the run's.
         if let Some(a) = self
@@ -6458,6 +6454,68 @@ mod tests {
                     "TIMER_LOG={v}: all, or node indices of the run's 0 to 1"
                 )),
                 "{err}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// run.sh's log settings name their nodes alike, and the twin's log
+    /// knobs, its settings' or a caller's (`extra`), are read as a sim's
+    /// are: one malformed, or naming a host the twin lacks, is refused,
+    /// never dropped.
+    #[test]
+    fn a_runs_logs_are_refused_malformed_or_naming_no_host_of_its() {
+        let dir = fixture("log-knobs");
+        let settings = std::fs::read_to_string(dir.join("settings")).unwrap();
+        let none = BTreeMap::new();
+        let read = |extra: &BTreeMap<String, String>| Run::read(&dir, extra);
+        let fields = |r: &Run| {
+            let s = r.scenario();
+            [s.timer_log, s.link_log, s.sctp_log]
+        };
+        for (i, (setting, knob)) in ["TIMER_LOG", "LINK_LOG", "TRACE_SCTP"]
+            .into_iter()
+            .zip(LOGS)
+            .enumerate()
+        {
+            let set = |v: &str| {
+                std::fs::write(dir.join("settings"), format!("{settings}{setting}={v}\n")).unwrap();
+            };
+            set("1 0");
+            let run = read(&none).unwrap();
+            assert_eq!(run.knobs[knob], "hosts:0,1", "{setting}");
+            let only = |hs: &[HostIx]| Some(HostSet::Only(hs.iter().copied().collect()));
+            assert_eq!(fields(&run)[i], only(&[0, 1]), "{setting}");
+            for v in ["2", "01", "seed", "99999999999999999999"] {
+                set(v);
+                let e = read(&none).err().unwrap();
+                assert_eq!(
+                    e,
+                    format!("{setting}={v}: all, or node indices of the run's 0 to 1")
+                );
+            }
+            std::fs::write(dir.join("settings"), &settings).unwrap();
+            let extra = |v: &str| BTreeMap::from([(knob.to_owned(), v.to_owned())]);
+            let run = read(&extra("hosts:1")).unwrap();
+            assert_eq!(fields(&run)[i], only(&[1]), "{knob}");
+            for v in ["hosts:0,x", "0,1", "2"] {
+                let e = read(&extra(v)).err().unwrap();
+                assert!(e.starts_with(&format!("{knob}={v}: ")), "{e}");
+            }
+            let hosts = read(&none).unwrap().scenario().hosts.len();
+            let e = read(&extra("hosts:0,99")).err().unwrap();
+            let field = ["timer_log", "link_log", "sctp_log"][i];
+            assert_eq!(
+                e,
+                format!(
+                    "Scenario::{field} hosts:0,99: no host 99, the run's hosts being 0 to {}",
+                    hosts - 1
+                )
+            );
+            assert!(read(&extra(&format!("hosts:{hosts}"))).is_err(), "{knob}");
+            assert!(
+                read(&extra(&format!("hosts:{}", hosts - 1))).is_ok(),
+                "{knob}"
             );
         }
         std::fs::remove_dir_all(&dir).unwrap();

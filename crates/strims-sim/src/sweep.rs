@@ -203,20 +203,21 @@
 //!   probes (`path_probes`),
 //!   `STRIMS_SIM_PACKET_LOG=<hosts>` every packet those hosts offered their
 //!   uplinks (`packets`, large and held to the run's end:
-//!   [`Scenario::packet_log`]; `all` or `1`, `seed`, `viewers`, or host
-//!   numbers, [`packet_log_hosts`]), `STRIMS_SIM_PARENT_CHECKS=1` their
+//!   [`Scenario::packet_log`]), `STRIMS_SIM_PARENT_CHECKS=1` their
 //!   parent checks (`parent_checks`: [`Scenario::parent_checks`]), which
 //!   take the tap a capture would, so it fails with `STRIMS_SIM_CAPTURE`,
 //!   and `STRIMS_SIM_TIMER_LOG=<hosts>` those hosts' timers as they fire
-//!   (`timers`: [`Scenario::timer_log`]; `all` or `1`, `seed`, or `hosts:`
-//!   and host indices, `hosts:0,3`, [`HostSet::parse`]), with
+//!   (`timers`: [`Scenario::timer_log`]), with
 //!   `STRIMS_SIM_TIMER_PROBE=1` their timer probe's too
 //!   ([`Scenario::timer_probe`]), and `STRIMS_SIM_LINK_LOG=<hosts>`
 //!   those hosts' links' I/O as it happens (`link_writes`, `link_reads`,
-//!   `link_samples`: [`Scenario::link_log`], as `STRIMS_SIM_TIMER_LOG`
-//!   takes hosts), and `STRIMS_SIM_TRACE_SCTP=<hosts>` each packet and
-//!   timer of those hosts' data channels' associations (`sctp_events`:
-//!   [`Scenario::sctp_log`], hosts as `STRIMS_SIM_TIMER_LOG` takes them).
+//!   `link_samples`: [`Scenario::link_log`]), and
+//!   `STRIMS_SIM_TRACE_SCTP=<hosts>` each packet and timer of those hosts'
+//!   data channels' associations (`sctp_events`: [`Scenario::sctp_log`]).
+//!   Each log takes its hosts as [`HostSet::parse`] reads them (`all` or
+//!   `1`, `seed`, `viewers`, or `hosts:` and host indices, `hosts:0,3`;
+//!   a bare number is the knob's on or off, never a host), and its run
+//!   refuses one naming a host the run lacks ([`Scenario::check_logs`]).
 //!   The logs change no trace. The probe
 //!   runs a task of its own on each host; with lateness off it changes no
 //!   decision, and with it on its lateness streams fork the run's rng
@@ -241,7 +242,6 @@
 //! every run has ended, the reports are printed and checked in seed order,
 //! so a failing sweep reports its lowest failing seed.
 
-use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::thread;
 use std::time::Duration;
@@ -624,25 +624,20 @@ fn tick_of_us(us: u64) -> Result<Duration, String> {
     }
 }
 
-/// `STRIMS_SIM_TIMER_LOG` ([`Scenario::timer_log`], [`HostSet::parse`]).
+/// A log's hosts ([`HostSet::parse`]): `STRIMS_SIM_TIMER_LOG`
+/// ([`Scenario::timer_log`]), `STRIMS_SIM_LINK_LOG`
+/// ([`Scenario::link_log`]), `STRIMS_SIM_TRACE_SCTP`
+/// ([`Scenario::sctp_log`]) or `STRIMS_SIM_PACKET_LOG`
+/// ([`Scenario::packet_log`]).
 #[allow(clippy::panic)] // a mistyped setting fails its test
-fn timer_log_knob() -> Option<HostSet> {
-    let v = env("STRIMS_SIM_TIMER_LOG")?;
-    HostSet::parse(&v).unwrap_or_else(|e| panic!("STRIMS_SIM_TIMER_LOG={v}: {e}"))
+fn log_knob(k: &str) -> Option<HostSet> {
+    let v = env(k)?;
+    log_of(k, &v).unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// `STRIMS_SIM_LINK_LOG` ([`Scenario::link_log`], [`HostSet::parse`]).
-#[allow(clippy::panic)] // a mistyped setting fails its test
-fn link_log_knob() -> Option<HostSet> {
-    let v = env("STRIMS_SIM_LINK_LOG")?;
-    HostSet::parse(&v).unwrap_or_else(|e| panic!("STRIMS_SIM_LINK_LOG={v}: {e}"))
-}
-
-/// `STRIMS_SIM_TRACE_SCTP` ([`Scenario::sctp_log`], [`HostSet::parse`]).
-#[allow(clippy::panic)] // a mistyped setting fails its test
-fn sctp_log_knob() -> Option<HostSet> {
-    let v = env("STRIMS_SIM_TRACE_SCTP")?;
-    HostSet::parse(&v).unwrap_or_else(|e| panic!("STRIMS_SIM_TRACE_SCTP={v}: {e}"))
+/// Log knob `k`'s hosts, from its value `v` ([`log_knob`]).
+pub(crate) fn log_of(k: &str, v: &str) -> Result<Option<HostSet>, String> {
+    HostSet::parse(v).map_err(|e| format!("{k}={v}: {e}"))
 }
 
 /// `STRIMS_SIM_SEED_PIN` ([`crate::seed_pin::SeedPin::parse`]), if set
@@ -651,39 +646,6 @@ fn sctp_log_knob() -> Option<HostSet> {
 fn seed_pin_knob() -> Option<crate::seed_pin::SeedPin> {
     let v = env("STRIMS_SIM_SEED_PIN")?;
     crate::seed_pin::SeedPin::parse(&v).unwrap_or_else(|e| panic!("STRIMS_SIM_SEED_PIN={v}: {e}"))
-}
-
-/// The hosts of `spec` `STRIMS_SIM_PACKET_LOG`'s value `v` names
-/// ([`Scenario::packet_log`]): `all` or `1` every host, `seed` every
-/// swarm's seed, `viewers` every swarm's viewers, or host numbers
-/// (`0,3`); `off` or blank none.
-pub fn packet_log_hosts(spec: &Scenario, v: &str) -> Result<BTreeSet<HostIx>, String> {
-    let all = 0..spec.hosts.len();
-    match v.trim() {
-        "" | "off" => Ok(BTreeSet::new()),
-        "all" | "1" => Ok(all.collect()),
-        "seed" => Ok(spec.swarms.iter().map(|s| s.seed).collect()),
-        "viewers" => Ok(spec
-            .swarms
-            .iter()
-            .flat_map(|s| s.viewers.iter().copied())
-            .collect()),
-        list => list
-            .split(',')
-            .map(|h| {
-                h.trim()
-                    .parse::<HostIx>()
-                    .ok()
-                    .filter(|h| all.contains(h))
-                    .ok_or_else(|| {
-                        format!(
-                            "STRIMS_SIM_PACKET_LOG={v}: all, seed, viewers, off or host numbers under {}",
-                            spec.hosts.len()
-                        )
-                    })
-            })
-            .collect(),
-    }
 }
 
 /// Whether `STRIMS_SIM_SEED_LINKS` is `all`; unset, blank or `off` is
@@ -900,7 +862,7 @@ fn sweep_seeds(
     let bin_nodes = knob::<u32>("STRIMS_SIM_BIN_NODES") == Some(1);
     let forecast = knob::<u32>("STRIMS_SIM_FORECAST") == Some(1);
     let request_logs = knob::<u32>("STRIMS_SIM_SPEC") == Some(1);
-    let packet_log = env("STRIMS_SIM_PACKET_LOG");
+    let packet_log = log_knob("STRIMS_SIM_PACKET_LOG");
     let parent_checks = knob::<u32>("STRIMS_SIM_PARENT_CHECKS") == Some(1);
     let chunk: Option<usize> = knob("STRIMS_SIM_CHUNK");
     let munro: Option<usize> = knob("STRIMS_SIM_MUNRO");
@@ -928,10 +890,10 @@ fn sweep_seeds(
     let tick = tick_knob();
     let page_writes = on_off_knob("STRIMS_SIM_PAGE_WRITES");
     let page_answers = on_off_knob("STRIMS_SIM_PAGE_ANSWERS");
-    let timer_log = timer_log_knob();
+    let timer_log = log_knob("STRIMS_SIM_TIMER_LOG");
     let timer_probe = knob::<u32>("STRIMS_SIM_TIMER_PROBE") == Some(1);
-    let link_log = link_log_knob();
-    let sctp_log = sctp_log_knob();
+    let link_log = log_knob("STRIMS_SIM_LINK_LOG");
+    let sctp_log = log_knob("STRIMS_SIM_TRACE_SCTP");
     let seed_pin = seed_pin_knob();
     let seed_links = seed_links_knob();
     let loops = knob::<u32>("STRIMS_SIM_LOOPS") == Some(1);
@@ -961,6 +923,7 @@ fn sweep_seeds(
             spec.timer_probe = timer_probe;
             spec.link_log.clone_from(&link_log);
             spec.sctp_log.clone_from(&sctp_log);
+            spec.packet_log.clone_from(&packet_log);
         }
         if segment.is_some() {
             spec.tcp_segment = segment;
@@ -1150,12 +1113,6 @@ fn sweep_seeds(
             let run = format!("seed-{seed}{replay}");
             spec.capture = Some(std::path::Path::new(dir).join(test).join(run));
         }
-        // Its hosts as the scenario has them once every knob has added
-        // its own (a signalling relay).
-        if let (Some(v), true) = (&packet_log, out.is_some()) {
-            spec.packet_log =
-                packet_log_hosts(&spec, v).unwrap_or_else(|e| fail(test, seed, &e, &[]));
-        }
         spec
     };
     let first = |seed: u64| with_capture(seed, "");
@@ -1259,21 +1216,30 @@ mod tests {
 
     use super::*;
 
+    /// Every log's knob reads its hosts alike, the packet log's as the
+    /// others': a bare number is the knob's on or off, a host is named
+    /// after `hosts:`.
     #[test]
-    fn packet_log_knob_names_hosts_by_role_or_number() {
-        let s = crate::calibration::calibration_star(&crate::calibration::Calibration::from_knobs(
-            |k| (k == "STRIMS_SIM_CAL_VIEWERS").then(|| "3".to_owned()),
-        ));
-        let set = |v: &str| packet_log_hosts(&s, v).map(|x| x.into_iter().collect::<Vec<_>>());
-        assert_eq!(set("all"), Ok(vec![0, 1, 2, 3]));
-        assert_eq!(set("1"), set("all"));
-        assert_eq!(set("seed"), Ok(vec![0]));
-        assert_eq!(set("viewers"), Ok(vec![1, 2, 3]));
-        assert_eq!(set(" 0,3 "), Ok(vec![0, 3]));
-        assert_eq!(set("off"), Ok(vec![]));
-        assert_eq!(set(""), Ok(vec![]));
-        for bad in ["4", "0,x", "seeds", "-1"] {
-            assert!(set(bad).is_err(), "{bad}");
+    fn every_logs_knob_takes_its_hosts_alike() {
+        let only = |hs: &[HostIx]| Ok(Some(HostSet::Only(hs.iter().copied().collect())));
+        for k in [
+            "STRIMS_SIM_PACKET_LOG",
+            "STRIMS_SIM_TIMER_LOG",
+            "STRIMS_SIM_LINK_LOG",
+            "STRIMS_SIM_TRACE_SCTP",
+        ] {
+            assert_eq!(log_of(k, "all"), Ok(Some(HostSet::All)), "{k}");
+            assert_eq!(log_of(k, "1"), Ok(Some(HostSet::All)), "{k}");
+            assert_eq!(log_of(k, "seed"), Ok(Some(HostSet::Seeds)), "{k}");
+            assert_eq!(log_of(k, "viewers"), Ok(Some(HostSet::Viewers)), "{k}");
+            assert_eq!(log_of(k, "hosts:3,0"), only(&[0, 3]), "{k}");
+            for off in ["0", "off", ""] {
+                assert_eq!(log_of(k, off), Ok(None), "{k}={off}");
+            }
+            for bad in ["0,3", "2", "seeds", "hosts:x"] {
+                let e = log_of(k, bad).unwrap_err();
+                assert!(e.starts_with(&format!("{k}={bad}: ")), "{e}");
+            }
         }
     }
 

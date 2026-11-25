@@ -530,14 +530,24 @@ done
 if [ "${PARENT_CHECKS:-0}" = 1 ] && [ "${CAPTURE:-0}" = 1 ]; then
   echo "PARENT_CHECKS=1 takes the tap CAPTURE=1 would: not both" >&2; exit 1
 fi
+# Refuses a node list (setting $1, its words the rest) naming other than
+# `all` or a node index of the run's 0 to $viewers, written as a number
+# is. An index is compared as a number only once it has no more digits
+# than $viewers: one past the shell's integers (2^63 and up) is refused as
+# any other past the run is, where the shell's test would fail on it.
+run_nodes() {
+  local k=$1 t; shift
+  for t in "$@"; do
+    if [ "$t" != all ] && ! { [[ $t =~ ^(0|[1-9][0-9]*)$ ]] && [ "${#t}" -le "${#viewers}" ] \
+        && [ "$t" -le "$viewers" ]; }; then
+      echo "$k=${!k}: all, or node indices of the run's 0 to $viewers" >&2; exit 1
+    fi
+  done
+}
 # The nodes that keep their timers (TIMER_LOG), as the sim's knob of that
 # name keeps a simulated node's.
 read -r -a timer_nodes <<< "${TIMER_LOG:-}"
-for t in "${timer_nodes[@]}"; do
-  if [ "$t" != all ] && ! { [[ $t =~ ^(0|[1-9][0-9]*)$ ]] && [ "$t" -le "$viewers" ]; }; then
-    echo "TIMER_LOG=$TIMER_LOG: all, or node indices of the run's 0 to $viewers" >&2; exit 1
-  fi
-done
+run_nodes TIMER_LOG "${timer_nodes[@]}"
 case "${TIMER_PROBE:-0}" in
   0) probe_arg="" ;;
   1) probe_arg=" --timer-probe"
@@ -553,11 +563,7 @@ timer_args_of() {
 # The nodes that keep their links' I/O (LINK_LOG), as the sim's knob of
 # that name keeps a simulated node's.
 read -r -a link_nodes <<< "${LINK_LOG:-}"
-for t in "${link_nodes[@]}"; do
-  if ! [[ $t =~ ^(all|0|[1-9][0-9]*)$ ]] || { [ "$t" != all ] && [ "$t" -gt "$viewers" ]; }; then
-    echo "LINK_LOG=$LINK_LOG: all, or node indices of the run's 0 to $viewers" >&2; exit 1
-  fi
-done
+run_nodes LINK_LOG "${link_nodes[@]}"
 link_args_of() {
   local t
   for t in "${link_nodes[@]}"; do
@@ -567,11 +573,7 @@ link_args_of() {
 # The Chromium nodes whose dcSCTP logs its packets (TRACE_SCTP), as the
 # sim's knob of that name keeps a simulated node's.
 read -r -a sctp_nodes <<< "${TRACE_SCTP:-}"
-for t in "${sctp_nodes[@]}"; do
-  if ! [[ $t =~ ^(all|0|[1-9][0-9]*)$ ]] || { [ "$t" != all ] && [ "$t" -gt "$viewers" ]; }; then
-    echo "TRACE_SCTP=$TRACE_SCTP: all, or node indices of the run's 0 to $viewers" >&2; exit 1
-  fi
-done
+run_nodes TRACE_SCTP "${sctp_nodes[@]}"
 sctp_args_of() {
   local t
   for t in "${sctp_nodes[@]}"; do

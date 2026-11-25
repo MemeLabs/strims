@@ -561,7 +561,7 @@ def cells_in(src_like, kind="one", arm="one", packet_hosts="seed"):
 
 
 # The knob a twin logs the packets its hosts offered their uplinks by
-# (`packets`; strims-sim's packet_log_hosts), which a testbed run with
+# (`packets`; strims-sim's HostSet::parse), which a testbed run with
 # PCAP=1 holds of every node and the wire fits compare (sctp_fit_of,
 # write_fit_of, at their at_node). PCAP is no knob of a run's (a capture
 # would key its cell apart), so a twin's hosts are among those whose
@@ -609,10 +609,10 @@ def logged_hosts(held, want="seed"):
 
 
 def packet_log(hosts):
-    """PACKET_LOG's value naming `hosts`, their numbers joined by commas: a
-    lone host 1 named twice, as `1` alone reads as every host."""
-    v = ",".join(str(h) for h in sorted(set(hosts)))
-    return "1,1" if v == "1" else v
+    """PACKET_LOG's value naming `hosts`: `hosts:` and their numbers joined
+    by commas, as strims-sim's HostSet::parse reads every log's hosts (a
+    bare number being the knob's on or off, never a host)."""
+    return "hosts:" + ",".join(str(h) for h in sorted(set(hosts)))
 
 
 # The tables a twin writes beyond a sim job's: each node's bins and
