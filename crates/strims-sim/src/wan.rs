@@ -8782,7 +8782,7 @@ mod tests {
     /// send opportunity's first packet, as dcSCTP's `SendBufferedPackets`
     /// counts it: `max_burst` less one packets of chunks follow it, though
     /// the window has room for more. The sender's log has the SACK go with
-    /// the flight from before them.
+    /// the flight from before them, the one chunk still out unmarked.
     #[test]
     fn a_lone_sack_is_its_bursts_first_packet() {
         for p in [SctpProfile::CHROMIUM, SctpProfile::FIREFOX] {
@@ -8816,15 +8816,19 @@ mod tests {
                 assert!(now < t0 + Duration::from_secs(1), "{p:?}");
                 wan.run_events(now);
             }
-            // Before a's SACKs of b's chunks reach b, the chunks are marked
-            // for retransmission, as fast recovery marks them.
+            // Before a's SACKs of b's chunks reach b, the chunks but the
+            // last are marked for retransmission, as fast recovery marks
+            // them; the last stays in flight.
             let sent: Vec<(u64, usize, u32)> = wan.assocs[&ba].chunks();
             assert_eq!(sent.len(), 5, "{p:?}");
-            for &(seq, len, n) in &sent {
+            for &(_, len, n) in &sent {
                 assert_eq!((len, n), (full, 1), "{p:?}");
+            }
+            for &(seq, _, _) in &sent[..4] {
                 wan.assocs.get_mut(&ba).unwrap().mark_retransmit(seq);
             }
             let (cwnd, flight) = (wan.assocs[&ba].cwnd(), wan.assocs[&ba].in_flight());
+            assert!(flight > 0, "{p:?}");
             wan.sctp_pump(now, ba);
             wan.run_events(now + Duration::from_micros(500));
             assert_eq!(wan.assocs[&ba].chunks().len(), 5, "{p:?}");

@@ -133,7 +133,7 @@
 //! hands it to dcSCTP (media/sctp/dcsctp_transport.cc:386;
 //! net/dcsctp/socket/dcsctp_socket.cc, `Send`, :544-557). Its send
 //! opportunity (transmission_control_block.cc, `SendBufferedPackets`,
-//! :218-275) seals each packet as a DTLS record of its own
+//! :245-313) seals each packet as a DTLS record of its own
 //! (p2p/dtls/dtls_transport.cc:663) and hands it through ICE to the
 //! renderer's socket, which sends it to the network service as a message
 //! of its own (blink's p2p/socket_client_impl.cc:124), whose `sendto` takes
@@ -1382,19 +1382,20 @@ impl Scheduler {
     /// its chunks take the room the SACK leaves within the MTU; with none
     /// of them fitting, the SACK goes alone. dcSCTP's
     /// `TransmissionControlBlock::SendBufferedPackets`
-    /// (net/dcsctp/socket/transmission_control_block.cc:218-275) adds the
+    /// (net/dcsctp/socket/transmission_control_block.cc:245-313) adds the
     /// SACK (`DataTracker::ShouldSendAck`, also a delayed one) to its first
     /// packet's builder before `RetransmissionQueue::GetChunksToSend` fills
     /// the builder's `bytes_remaining`, and sends a builder that holds the
-    /// SACK alone (socket/packet_sender.cc:28-35). There the chunk at the
-    /// head of the queue is cut to that room as it goes; here chunks are
-    /// cut as they are written ([`Chunking`]), so one that the SACK leaves
-    /// no room for goes in the next packet. A SACK that goes alone is still
+    /// SACK alone (socket/packet_sender.cc:28-35). There a resent chunk
+    /// keeps its bytes and goes only where it fits whole, and new data is
+    /// cut to the room; here new chunks are cut as they are written
+    /// ([`Chunking`]), so one that the SACK leaves no room for goes, as a
+    /// resent one does, in the next packet. A SACK that goes alone is still
     /// the burst's first packet, as it is dcSCTP's (`packet_idx` 0 of the
     /// loop, which counts a packet whether chunks joined it or not), so
     /// `max_burst` less one packets of chunks follow it. The fast
     /// retransmission's packet carries no SACK
-    /// (`TransmissionControlBlock::MaybeSendFastRetransmit`, :191-216, a
+    /// (`TransmissionControlBlock::MaybeSendFastRetransmit`, :218-243, a
     /// builder of its own).
     fn rfc_pump(&mut self, at: Time, conn: ConnKey) {
         let mut packets: Vec<Out> = Vec::new();
