@@ -31,8 +31,10 @@
 //!   first read to its last (in its own clock, so its offset cancels) and
 //!   the node's own span from the unit's first push or answer frame taken
 //!   on the link to its last (0 for a unit past the last [`UNIT_SPANS`] it
-//!   took). A change of the link's presence clears its report and units,
-//!   and keeps its path reading, which its echo's age dates;
+//!   took). A change of the link's presence clears its report, its units
+//!   and its current unsent bytes, and keeps its path reading, which its
+//!   echo's age dates, and its windows (`l_unsent_max_1s` is one over its
+//!   rows, so it can span a rejoin);
 //! - **bin**, [`BINS`] of them over the last 2 s, the latest first (see
 //!   Windows for their bounds): its start relative to now, the
 //!   bytes queued, taken by class, written and dropped over every link in
@@ -57,10 +59,11 @@
 //! observation at a reading's instant counts in the next reading's windows
 //! whether it came before the reading or after, and a node whose writes
 //! fall on the readings' instants loses none of them. A level (a link's
-//! unsent bytes) holds from its sample to the next; "now" fields (the
-//! links' unsent bytes, their path readings, their reports) are as of the
-//! latest observation. Observations come in time order; one earlier than an
-//! observation before it counts at the later one's step.
+//! unsent bytes) holds from its sample to the next, or to a change of the
+//! link's presence (a departure or a join), which sets it to 0; "now"
+//! fields (the links' unsent bytes, their path readings, their reports) are
+//! as of the latest observation. Observations come in time order; one
+//! earlier than an observation before it counts at the later one's step.
 //!
 //! # Cost
 //!
@@ -427,7 +430,7 @@ impl<const K: usize> Ring<K> {
 }
 
 // The node's row: counters over every link, then the unsent levels at the
-// step's end (after its last sample).
+// step's end (after its last sample or change of a link's presence).
 const N_QUEUED: usize = 0;
 const N_TAKEN: [usize; 3] = [1, 2, 3];
 const N_WROTE: usize = 4;
@@ -517,18 +520,24 @@ impl LinkState {
     }
 
     /// Starts the link's report and units afresh at a change of its
-    /// presence, a new session's. Its path measure stays: a link's probes
-    /// and echoes carry one prober's nonces for the tokenizer's life, its
-    /// base is the path's, and `l_echo_age` dates its reading. Its rows and
-    /// unsent level stay too, windows over time and a level as of its
-    /// latest sample.
-    fn set_present(&mut self, present: bool) {
-        if present != self.present {
-            self.report = (0.0, 0.0);
-            self.units = [UnitFields::default(); 2];
-            self.spans.clear();
+    /// presence, a new session's, and sets its unsent level to 0 until its
+    /// next sample ([`Obs::Unsent`]), as a transport that closes may sample
+    /// no 0. The next reading's `b_unsent_*` drop by a level cleared, which a
+    /// consumer that takes a drop in unsent bytes as delivered reads as
+    /// delivered bytes: the integration counts them as dropped, or the
+    /// producer sends their [`Obs::Dropped`]. The link's path measure stays:
+    /// its probes and echoes carry one prober's nonces for the tokenizer's
+    /// life, its base is the path's, and `l_echo_age` dates its reading. Its
+    /// rows stay too, windows over time. Returns whether the level changed.
+    fn set_present(&mut self, present: bool) -> bool {
+        if present == self.present {
+            return false;
         }
         self.present = present;
+        self.report = (0.0, 0.0);
+        self.units = [UnitFields::default(); 2];
+        self.spans.clear();
+        std::mem::take(&mut self.unsent) != 0
     }
 
     fn report(&mut self, r: &Report) {
@@ -603,6 +612,26 @@ impl Tokenizer {
         }
     }
 
+    /// Recomputes the node's current unsent aggregates over every link and
+    /// writes them into the newest step's row.
+    fn recompute_unsent(&mut self) {
+        let (mut sum, mut most, mut with) = (0u64, 0u64, 0u64);
+        for l in &self.links {
+            sum = sum.saturating_add(l.unsent);
+            most = most.max(l.unsent);
+            with += u64::from(l.unsent > 0);
+        }
+        self.unsent = [sum, most, with];
+        let init = self.node_init();
+        if let Some(row) = self.rows.head_mut() {
+            for c in [N_UNSENT_SUM, N_UNSENT_MAX, N_UNSENT_LINKS] {
+                if let (Some(v), Some(&x)) = (row.get_mut(c), init.get(c)) {
+                    *v = x;
+                }
+            }
+        }
+    }
+
     /// Takes one observation at `now`. An observation of a link it wasn't
     /// built with is ignored.
     pub fn observe(&mut self, now: Time, obs: &Obs<'_>) {
@@ -666,23 +695,13 @@ impl Tokenizer {
                 if let Some(v) = l.rows.head_mut().and_then(|r| r.get_mut(L_COL_UNSENT)) {
                     *v = (*v).max(bytes);
                 }
-                let (mut sum, mut most, mut with) = (0u64, 0u64, 0u64);
-                for l in &self.links {
-                    sum = sum.saturating_add(l.unsent);
-                    most = most.max(l.unsent);
-                    with += u64::from(l.unsent > 0);
-                }
-                self.unsent = [sum, most, with];
-                let init = self.node_init();
-                if let Some(row) = self.rows.head_mut() {
-                    for c in [N_UNSENT_SUM, N_UNSENT_MAX, N_UNSENT_LINKS] {
-                        if let (Some(v), Some(&x)) = (row.get_mut(c), init.get(c)) {
-                            *v = x;
-                        }
-                    }
+                self.recompute_unsent();
+            }
+            Obs::Present { present, .. } => {
+                if l.set_present(present) {
+                    self.recompute_unsent();
                 }
             }
-            Obs::Present { present, .. } => l.set_present(present),
         }
     }
 

@@ -109,6 +109,21 @@ fn taken(link: usize, bytes: u64, class: Class, unit: Option<u32>) -> Obs<'stati
     }
 }
 
+fn unsent(link: usize, bytes: u64) -> Obs<'static> {
+    Obs::Unsent { link, bytes }
+}
+
+fn presence(link: usize, present: bool) -> Obs<'static> {
+    Obs::Present { link, present }
+}
+
+/// The unsent fields of bin `k` of a reading with `links` link tokens: the
+/// sum, the most and the links with any.
+fn bin_unsent(tokens: &Tokens<'_>, links: usize, k: usize) -> [f64; 3] {
+    ["b_unsent_sum", "b_unsent_max", "b_unsent_links"]
+        .map(|name| field(tokens, 1 + links + k, name))
+}
+
 /// A few seconds of traffic on `links` links: pushes, control, probes and
 /// echoes, unsent samples and a report.
 fn traffic(tk: &mut Tokenizer, links: usize, until_ms: i64) {
@@ -372,6 +387,89 @@ fn a_link_that_leaves_forgets_its_report_and_units_and_keeps_its_path() {
         field(&tk.tokens(t(1_900), &ctx()), 1, "l_unit0_frames"),
         3.0
     );
+}
+
+#[test]
+fn a_link_that_leaves_clears_its_unsent_level() {
+    let mut tk = Tokenizer::new(&[true, true]);
+    tk.observe(t(1_000), &unsent(0, 12_000));
+    tk.observe(t(1_000), &unsent(1, 4_000));
+    // No sample of 0 follows.
+    tk.observe(t(1_050), &presence(0, false));
+    let tokens = tk.tokens(t(1_100), &ctx());
+    assert_eq!(field(&tokens, 0, "q_unsent"), 4_000.0);
+    assert_eq!(bin_unsent(&tokens, 1, 0), [4_000.0, 4_000.0, 1.0]);
+    // The other link's drain leaves none.
+    tk.observe(t(1_150), &unsent(1, 0));
+    let tokens = tk.tokens(t(1_200), &ctx());
+    assert_eq!(field(&tokens, 0, "q_unsent"), 0.0);
+    assert_eq!(bin_unsent(&tokens, 1, 0), [0.0; 3]);
+    // It rejoins with none.
+    tk.observe(t(1_250), &presence(0, true));
+    let tokens = tk.tokens(t(1_300), &ctx());
+    assert_eq!(field(&tokens, 1, "l_unsent"), 0.0);
+}
+
+#[test]
+fn a_departure_in_a_bins_last_step_lowers_the_bin() {
+    let mut tk = Tokenizer::new(&[true, true]);
+    tk.observe(t(1_000), &unsent(0, 12_000));
+    tk.observe(t(1_000), &unsent(1, 4_000));
+    // In [1090, 1100), the last step of the reading's bin 0.
+    tk.observe(t(1_096), &presence(0, false));
+    let tokens = tk.tokens(t(1_100), &ctx());
+    assert_eq!(bin_unsent(&tokens, 1, 0), [4_000.0, 4_000.0, 1.0]);
+    // The step before it keeps its level: bin 1 of this reading ends there.
+    let tokens = tk.tokens(t(1_190), &ctx());
+    assert_eq!(bin_unsent(&tokens, 1, 1), [16_000.0, 12_000.0, 2.0]);
+}
+
+#[test]
+fn a_sample_after_a_departure_is_the_links_level_until_its_presence_changes() {
+    let mut tk = Tokenizer::new(&[true, true]);
+    tk.observe(t(1_000), &unsent(0, 12_000));
+    tk.observe(t(1_050), &presence(0, false));
+    tk.observe(t(1_060), &unsent(0, 9_000));
+    let tokens = tk.tokens(t(1_100), &ctx());
+    assert_eq!(field(&tokens, 0, "q_links"), 1.0);
+    assert_eq!(field(&tokens, 0, "q_unsent"), 9_000.0);
+    assert_eq!(bin_unsent(&tokens, 1, 0), [9_000.0, 9_000.0, 1.0]);
+    // A presence it already has changes nothing.
+    tk.observe(t(1_150), &presence(0, false));
+    let tokens = tk.tokens(t(5_000), &ctx());
+    assert_eq!(field(&tokens, 0, "q_unsent"), 9_000.0);
+    assert_eq!(bin_unsent(&tokens, 1, 0), [9_000.0, 9_000.0, 1.0]);
+    // Its join clears it, in [5090, 5100), the last step of bin 0.
+    tk.observe(t(5_096), &presence(0, true));
+    let tokens = tk.tokens(t(5_100), &ctx());
+    assert_eq!(field(&tokens, 0, "q_links"), 2.0);
+    assert_eq!(field(&tokens, 0, "q_unsent"), 0.0);
+    assert_eq!(field(&tokens, 1, "l_unsent"), 0.0);
+    assert_eq!(field(&tokens, 2, "l_unsent"), 0.0);
+    assert_eq!(bin_unsent(&tokens, 2, 0), [0.0; 3]);
+}
+
+#[test]
+fn a_links_most_unsent_bytes_span_its_rejoin() {
+    let mut tk = Tokenizer::new(&[true]);
+    tk.observe(t(1_000), &unsent(0, 12_000));
+    tk.observe(t(1_055), &presence(0, false));
+    tk.observe(t(1_250), &presence(0, true));
+    tk.observe(t(1_260), &unsent(0, 700));
+    let tokens = tk.tokens(t(1_300), &ctx());
+    assert_eq!(field(&tokens, 0, "q_unsent"), 700.0);
+    assert_eq!(field(&tokens, 1, "l_unsent"), 700.0);
+    assert_eq!(field(&tokens, 1, "l_unsent_max_1s"), 12_000.0);
+    // The bins' ends, 1.3, 1.2 and 1.1 s.
+    assert_eq!(bin_unsent(&tokens, 1, 0), [700.0, 700.0, 1.0]);
+    assert_eq!(bin_unsent(&tokens, 1, 1), [0.0; 3]);
+    assert_eq!(bin_unsent(&tokens, 1, 2), [0.0; 3]);
+    // The departure's step, [1050, 1060), opened at the old level; it leaves
+    // the 1 s after 2.05 s.
+    let tokens = tk.tokens(t(2_050), &ctx());
+    assert_eq!(field(&tokens, 1, "l_unsent_max_1s"), 12_000.0);
+    let tokens = tk.tokens(t(2_060), &ctx());
+    assert_eq!(field(&tokens, 1, "l_unsent_max_1s"), 700.0);
 }
 
 #[test]

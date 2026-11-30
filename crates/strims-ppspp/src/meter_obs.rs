@@ -110,7 +110,11 @@ pub enum Obs<'a> {
         link: usize,
         report: &'a Report,
     },
-    /// The transport's unsent bytes (a data channel's buffered amount).
+    /// The transport's unsent bytes (a data channel's buffered amount). A
+    /// link's producer sends none after the link's transport closed, or a
+    /// last one of 0. A sample of an absent link is otherwise taken as that
+    /// link's level, for a transport that drains on after its neighbour
+    /// left, and holds until the link's next sample or change of presence.
     Unsent {
         link: usize,
         bytes: u64,
