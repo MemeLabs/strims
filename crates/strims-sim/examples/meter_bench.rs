@@ -12,6 +12,8 @@
 //! meter_bench plan --class <c> --seed <s> [--transport t] [--have]
 //!                  [--bucket b]
 //! meter_bench schema
+//! meter_bench replay [--obs <file>] --meters looped:<path>,main,...
+//!                 [--all] [--dump-tokens <dir> --truth <file>]
 //! ```
 //!
 //! `sim` runs every class, seed, transport, traffic mix, bucket on the
@@ -31,20 +33,36 @@
 //! is run again. `plan` prints a condition, its bucket with it; `schema`
 //! the looped meter's token schema ([`schema`]).
 //!
+//! `replay` reads observation lines ([`record`]: a recorded run's
+//! `node-0.jsonl`, or lines in its format) from the file, else stdin,
+//! builds the tokenizer and the meters over their links, and prints each
+//! meter's reading at the `ctx` lines a looped meter's net runs at, every
+//! 200 ms of a node's 100 ms readings, or with `--all` at every one. The
+//! meters are those that read their links alone ([`of_links`]).
+//! `--dump-tokens` writes the readings' tokens into the directory ([`dump`]),
+//! each paired with the truth at its tick from the truth lines
+//! (`{"ev":"truth","t","cap"}`, [`truths`]) of the `--truth` file, which a
+//! run's `node-0.jsonl` is too.
+//!
 //! [`dump`]: strims_sim::bench::meter::dump
+//! [`of_links`]: strims_sim::bench::meter::meters::of_links
+//! [`record`]: strims_sim::bench::meter::record
+//! [`truths`]: strims_sim::bench::meter::record::truths
 
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 // One run a thread: each sim is its own, on its thread.
 #![allow(clippy::disallowed_types, clippy::disallowed_methods)]
 
+use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use strims_ppspp::looped_meter::schema;
 use strims_sim::bench::meter::meters::{distinct_names, logged_name};
 use strims_sim::bench::meter::plan::{Class, Condition, Shaper, Transport};
+use strims_sim::bench::meter::record::{self, Print};
 use strims_sim::bench::meter::{Keep, simulate_with};
 
 struct Job {
@@ -148,6 +166,44 @@ fn closed_by_truth(path: &Path) -> bool {
         .is_some_and(|l| l.starts_with(r#"{"ev":"truth","#))
 }
 
+fn replay(
+    obs: Option<&str>,
+    meters: &[String],
+    print: Print,
+    dump: Option<(&str, &str)>,
+) -> Result<(), String> {
+    let lines: Box<dyn BufRead> = match obs {
+        Some(p) => Box::new(BufReader::new(
+            File::open(p).map_err(|e| format!("{p}: {e}"))?,
+        )),
+        None => Box::new(std::io::stdin().lock()),
+    };
+    let truth = match dump {
+        Some((_, path)) => {
+            let file = File::open(path).map_err(|e| format!("{path}: {e}"))?;
+            record::truths(BufReader::new(file)).map_err(|e| format!("{path}: {e}"))?
+        }
+        None => BTreeMap::new(),
+    };
+    let mut out = BufWriter::new(std::io::stdout().lock());
+    let tokens = record::replay(
+        lines,
+        meters,
+        print,
+        dump.is_some(),
+        |t| truth.get(&t).copied(),
+        &mut out,
+    )?;
+    out.flush().map_err(|e| e.to_string())?;
+    if let (Some(tokens), Some((dir, _))) = (tokens, dump) {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{dir}: {e}"))?;
+        tokens
+            .write(Path::new(dir))
+            .map_err(|e| format!("{dir}: {e}"))?;
+    }
+    Ok(())
+}
+
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |name: &str| {
@@ -175,6 +231,22 @@ fn main() -> Result<(), String> {
         Some("schema") => {
             println!("{}", schema());
             Ok(())
+        }
+        Some("replay") => {
+            let meters = list(&flag("--meters").ok_or("--meters")?);
+            let dir = flag("--dump-tokens");
+            let truth = flag("--truth");
+            let dump = match (&dir, &truth) {
+                (Some(d), Some(t)) => Some((d.as_str(), t.as_str())),
+                (None, None) => None,
+                _ => return Err("--dump-tokens and --truth go together".to_owned()),
+            };
+            let print = if has("--all") {
+                Print::All
+            } else {
+                Print::Scheduled
+            };
+            replay(flag("--obs").as_deref(), &meters, print, dump)
         }
         Some("sim") => {
             let out = PathBuf::from(flag("--out").ok_or("--out")?);
@@ -285,6 +357,6 @@ fn main() -> Result<(), String> {
                 Err(format!("{} runs failed", failed.len()))
             }
         }
-        _ => Err("usage: meter_bench sim|plan|schema ...".to_owned()),
+        _ => Err("usage: meter_bench sim|plan|schema|replay ...".to_owned()),
     }
 }

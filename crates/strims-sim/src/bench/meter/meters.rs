@@ -56,7 +56,6 @@ pub fn build(
     truth: &Rc<RefCell<Truth>>,
 ) -> Result<Box<dyn Meter>, String> {
     Ok(match name {
-        "main" => Box::new(Main::new(links, None)),
         // Main told its site's uplink, as STRIMS_SIM_KNOWN_UPLINK tells it.
         "main-known" => Box::new(Main::new(links, Some(cond.up_top() as f64))),
         "oracle" => Box::new(Oracle {
@@ -64,11 +63,19 @@ pub fn build(
             start,
         }),
         "oracle-static" => Box::new(Nominal(cond.up_top())),
+        _ => return of_links(name, &super::node::present_at_start(cond, links)),
+    })
+}
+
+/// The meters by name that read nothing but their links' observations, on
+/// links present at the start as `present` says.
+pub fn of_links(name: &str, present: &[bool]) -> Result<Box<dyn Meter>, String> {
+    Ok(match name {
+        "main" => Box::new(Main::new(present.len(), None)),
         "gcc" => Box::new(super::candidates::Gcc::new()),
         _ => {
             if let Some(path) = name.strip_prefix("looped:") {
-                let present = super::node::present_at_start(cond, links);
-                return Ok(Box::new(Looped::load(Path::new(path), &present)?));
+                return Ok(Box::new(Looped::load(Path::new(path), present)?));
             }
             if let Some(d) = super::candidates::Train::parse(name) {
                 return Ok(Box::new(d));

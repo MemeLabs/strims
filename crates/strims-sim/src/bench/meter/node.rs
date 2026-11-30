@@ -37,6 +37,7 @@ use super::plan::{
     Byz, Condition, HAVE_BYTES, NOT_YET_BYTES, PING_BYTES, PING_EVERY, REQUEST_BYTES, Role,
     STATE_BYTES, STATE_EVERY, Traffic, Transport,
 };
+use super::record::{ctx_line, links_line, obs_line};
 use crate::bench::{BenchClock, BenchNet, ChannelProbe, LINGER, NodePlan, Schedule, links};
 
 /// A record's header: its kind, length, unit, frame, aux (a probe's
@@ -654,6 +655,10 @@ impl Nut {
             );
         }
         let names = meters.iter().map(|m| m.name().to_owned()).collect();
+        let present = present_at_start(&cond, links.len());
+        if setup.record {
+            log(links_line(&present));
+        }
         Ok(Rc::new(Nut {
             traffic: setup.traffic.clone(),
             log,
@@ -669,7 +674,7 @@ impl Nut {
                 copies: 1,
                 extra: 0,
                 children: Vec::new(),
-                present: present_at_start(&cond, links.len()),
+                present,
                 stored: VecDeque::new(),
                 held: BTreeMap::new(),
                 taken: [0; 5],
@@ -850,6 +855,9 @@ impl Nut {
     fn tick(&self, now: i64) {
         let mut st = self.st.borrow_mut();
         let ctx = self.ctx(&mut st, now);
+        if self.record {
+            (self.log)(ctx_line(now, &ctx));
+        }
         let t = time_of(now);
         if let Some(d) = &self.tokens {
             d.borrow_mut().reading(t, now, &ctx);
@@ -986,75 +994,6 @@ fn num(x: f64) -> String {
         format!("{x:.1}")
     } else {
         "null".to_owned()
-    }
-}
-
-fn obs_line(now: i64, obs: &Obs<'_>) -> String {
-    match *obs {
-        Obs::Queued {
-            link,
-            bytes,
-            class,
-            unit,
-        } => format!(
-            r#"{{"ev":"o","t":{now},"o":"queued","link":{link},"bytes":{bytes},"class":"{}","unit":{}}}"#,
-            class.name(),
-            unit.map_or(-1, i64::from)
-        ),
-        Obs::Taken {
-            link,
-            bytes,
-            class,
-            unit,
-        } => format!(
-            r#"{{"ev":"o","t":{now},"o":"taken","link":{link},"bytes":{bytes},"class":"{}","unit":{}}}"#,
-            class.name(),
-            unit.map_or(-1, i64::from)
-        ),
-        Obs::Dropped { link, bytes } => {
-            format!(r#"{{"ev":"o","t":{now},"o":"dropped","link":{link},"bytes":{bytes}}}"#)
-        }
-        Obs::Wrote { link, bytes, began } => format!(
-            r#"{{"ev":"o","t":{now},"o":"wrote","link":{link},"bytes":{bytes},"began":{}}}"#,
-            (began - time_of(0)).as_micros()
-        ),
-        Obs::Probe { link, nonce } => {
-            format!(r#"{{"ev":"o","t":{now},"o":"probe","link":{link},"nonce":{nonce}}}"#)
-        }
-        Obs::Echo { link, nonce } => {
-            format!(r#"{{"ev":"o","t":{now},"o":"echo","link":{link},"nonce":{nonce}}}"#)
-        }
-        Obs::Report { link, report } => {
-            let units: Vec<String> = report
-                .units
-                .iter()
-                .map(|u| {
-                    let f: Vec<String> =
-                        u.frames.iter().map(|(t, b)| format!("[{t},{b}]")).collect();
-                    format!(
-                        "[{},{},{},{},[{}]]",
-                        u.unit,
-                        u.first_us,
-                        u.last_us,
-                        u.bytes,
-                        f.join(",")
-                    )
-                })
-                .collect();
-            format!(
-                r#"{{"ev":"o","t":{now},"o":"report","link":{link},"bytes":{},"from":{},"to":{},"units":[{}]}}"#,
-                report.bytes,
-                report.from_us,
-                report.to_us,
-                units.join(",")
-            )
-        }
-        Obs::Unsent { link, bytes } => {
-            format!(r#"{{"ev":"o","t":{now},"o":"unsent","link":{link},"bytes":{bytes}}}"#)
-        }
-        Obs::Present { link, present } => {
-            format!(r#"{{"ev":"o","t":{now},"o":"present","link":{link},"present":{present}}}"#)
-        }
     }
 }
 

@@ -14,7 +14,7 @@
 //! echoes, and the neighbours' reports. The first meter drives the copies
 //! (children) through main's budget rule ([`meters::Budget`]), the rest
 //! read the same observations alongside, and with `record` every
-//! observation is logged for replays. A `looped:<path>` meter
+//! observation is logged for replays ([`record`]). A `looped:<path>` meter
 //! ([`meters::Looped`]) runs a looped transformer of the weights at the
 //! path over the observations' tokens (`strims_ppspp::looped_meter`), and
 //! [`Keep::tokens`] dumps the tokens it reads beside the logs ([`dump`]).
@@ -55,8 +55,9 @@
 //!   [`node::TICK`] (`cap` bytes per second, then its diagnostics);
 //!   `{"ev":"k","t","copies","budget","children","rate"}` at each budget
 //!   check; `{"ev":"b","t","push","answer","control","probe","pad"}` the
-//!   bytes its links took each second by class; `{"ev":"o",..}` each
-//!   observation with `record`;
+//!   bytes its links took each second by class; `{"ev":"o",..}` with
+//!   `record` its links, each observation and each reading's context
+//!   ([`record`]);
 //! - neighbours: `{"ev":"u","unit","at","first","last","bytes"}` a pushed
 //!   unit complete (`at` its signing), `{"ev":"a","unit","frame","at","got"}`
 //!   an answer;
@@ -81,6 +82,7 @@ pub mod dump;
 pub mod meters;
 pub mod node;
 pub mod plan;
+pub mod record;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

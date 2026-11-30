@@ -25,6 +25,14 @@ pub enum Class {
 }
 
 impl Class {
+    pub const ALL: [Class; 5] = [
+        Class::Push,
+        Class::Answer,
+        Class::Control,
+        Class::Probe,
+        Class::Pad,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Class::Push => "push",
