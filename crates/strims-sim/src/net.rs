@@ -43,7 +43,7 @@
 //! and the host's channels together under a [`HostPacer`]'s, each waiting
 //! for its mark once refused: one the host holds reads the host's load
 //! again every [`HOST_POLL`] from its hold, as the browser's writer polls
-//! it, against the mark the host held it for, and goes once the load is
+//! it, against its hold's mark ([`HostHold`]), and goes once the load is
 //! at it; nothing else wakes it. On a stack whose page counts a channel's amount itself
 //! ([`SctpProfile::amount_at_sends`]), a node's writer and its host's
 //! pacer read the amount so: each message written adds to it, and each of
@@ -175,8 +175,8 @@ use strims_base::time::{Duration, Time};
 use strims_node::config::{LinkSink, TimerSink};
 use strims_node::event::{LinkEvent, SampleSource, TimerRecord, TimerSource, WriteWait};
 use strims_node::{
-    CaptureSample, ChannelPacer, HOST_POLL, HostPacer, HostSum, LinkProbe, LinkSetup, Net,
-    TcpOptions, TcpSocketConfig, TurmoilNet,
+    CaptureSample, ChannelPacer, HOST_POLL, HostCheck, HostHold, HostPacer, HostSum, LinkProbe,
+    LinkSetup, Net, TcpOptions, TcpSocketConfig, TurmoilNet,
 };
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
@@ -229,9 +229,8 @@ struct Conn {
     low: u64,
     /// The pacer refused the last write: the channel waits on its own cap.
     waits: bool,
-    /// The host's pacer held the writer's write: the host's load it waits
-    /// for, until the write goes.
-    held: Option<usize>,
+    /// The writer's hold by the host's pacer, until its write goes.
+    hold: HostHold,
     /// The channel's `bufferedAmountLowThreshold`: the mark its writer set
     /// at its last refusal, half the channel's cap before one; and whether
     /// its amount was above it at its last reading, so that a fall to it
@@ -1426,11 +1425,11 @@ fn release(b: &mut Buffers, conn: ConnKey, at: Time) -> Option<Waker> {
 
 /// The check of data channel `key`'s writer at `now`, as a browser's
 /// `DcSocket::send` makes it at each turn of its loop: its own pacer first,
-/// which a refusal waits on; then its host's, which holds the write once,
-/// for the mark it sets then, and whose load the writer then reads against
-/// that mark at each poll, sending once it is there. `waker` wakes the
-/// writer left waiting. The link log gets each check's reading and each
-/// hold, as the browser's.
+/// which a refusal waits on; then its host's ([`HostHold::check`], as the
+/// browser's), which holds the write once and whose load the writer then
+/// reads against its hold's mark at each poll, sending once it is there.
+/// `waker` wakes the writer left waiting. The link log gets each check's
+/// reading and each hold, as the browser's.
 fn check(x: &mut Buffers, key: &ConnKey, now: Time, waker: &Waker) -> ChannelWrite {
     let Buffers { conns, hosts, .. } = x;
     let Some(c) = conns.get_mut(key) else {
@@ -1489,35 +1488,21 @@ fn check(x: &mut Buffers, key: &ConnKey, now: Time, waker: &Waker) -> ChannelWri
         page_held(key);
         return ChannelWrite::Wait;
     }
-    let held = c.held;
+    let mut hold = c.hold;
     let Some(h) = hosts.get_mut(&key.0.ip()).filter(|_| paced) else {
         return ChannelWrite::Go;
     };
     let sum = h.sum(conns, now);
-    let at = match held {
-        None => {
-            h.pacer.observe(now, &sum);
-            h.pacer.may_write(now, &sum)
-        }
-        Some(mark) => {
-            let at = sum.load <= mark;
-            if at {
-                h.pacer.observe(now, &sum);
-            }
-            at
-        }
-    };
-    let mark = (held.is_none() && !at).then(|| h.pacer.low_mark(now, &sum));
+    let checked = hold.check(now, &mut h.pacer, &sum);
     let Some(c) = conns.get_mut(key) else {
         return ChannelWrite::Go;
     };
-    if at {
-        c.held = None;
+    c.hold = hold;
+    let HostCheck::Poll { repoll } = checked else {
         return ChannelWrite::Go;
-    }
+    };
     c.waker = Some(waker.clone());
-    if let Some(mark) = mark {
-        c.held = Some(mark);
+    if !repoll {
         c.record(LinkEvent::Held(WriteWait::Host));
     }
     page_held(key);
@@ -1591,7 +1576,7 @@ enum ChannelWrite {
     /// For its own amount to fall to its mark.
     Wait,
     /// For its next host poll ([`HOST_POLL`]), to read the host's load
-    /// against the mark the host held it for.
+    /// against its hold's mark.
     Held,
 }
 
@@ -1624,7 +1609,7 @@ impl SendBuffers {
             c.channel?;
             if c.waker.is_some() {
                 c.waker = Some(waker.clone());
-                return Some(if c.held.is_some() && !c.waits {
+                return Some(if c.hold.is_held() && !c.waits {
                     ChannelWrite::Held
                 } else {
                     ChannelWrite::Wait
@@ -2564,9 +2549,9 @@ mod tests {
     }
 
     /// Each writer the host holds polls on its own time and reads the
-    /// host's load against the mark the host held it for: one at its mark
-    /// goes without the host's admission, and its write holds another whose
-    /// poll comes later, which waits on with no hold more.
+    /// host's load against its hold's mark: one at its mark goes without
+    /// the host's admission, and its write holds another whose poll comes
+    /// later, which waits on with no hold more.
     #[test]
     fn a_held_writer_reads_its_own_mark_at_its_own_poll() {
         let (b, k, log) = channels(&SctpProfile::FIREFOX, 3);
@@ -2584,6 +2569,40 @@ mod tests {
         assert_eq!(b.host_poll(&k[1], ms(8), &w1), Some(ChannelWrite::Held));
         assert_eq!(holds(&log, 0), [WriteWait::Host]);
         assert_eq!(holds(&log, 1), [WriteWait::Host]);
+    }
+
+    /// A small write its host held at a cap of the floor goes once its
+    /// host's cap has grown, though another channel of the host writes on at
+    /// 1 MB/s with more buffered than the mark the floor gave.
+    #[test]
+    fn a_held_write_goes_once_its_hosts_cap_has_grown() {
+        let (b, k, log) = channels(&SctpProfile::FIREFOX, 2);
+        let ((_, small), (_, w)) = (waker(), waker());
+        assert_eq!(b.channel_write(&k[1], ms(0), &w), Some(ChannelWrite::Go));
+        b.wrote(&k[1], FLOOR as usize, true, ms(0), None);
+        assert_eq!(
+            b.channel_write(&k[0], ms(0), &small),
+            Some(ChannelWrite::Held)
+        );
+        let mut went = None;
+        for at in (5..2_000).step_by(5) {
+            // The other channel's 10 kB each 10 ms, sent 30 to 40 ms on.
+            if at % 10 == 0 {
+                b.admit(k[1], 10_000, ms(at));
+                let write = b.channel_write(&k[1], ms(at), &w);
+                assert_eq!(write, Some(ChannelWrite::Go), "at {at} ms");
+                b.wrote(&k[1], 10_000, true, ms(at), None);
+            }
+            assert!(b.buffered(k[1]).unwrap() > LOW, "at {at} ms");
+            if b.host_poll(&k[0], ms(at), &small) == Some(ChannelWrite::Go) {
+                b.wrote(&k[0], 24, true, ms(at), None);
+                went = Some(at);
+                break;
+            }
+        }
+        assert!(went.is_some_and(|at| at < 400), "{went:?}");
+        assert_eq!(holds(&log, 0), [WriteWait::Host]);
+        assert_eq!(b.buffered(k[0]), Some(24));
     }
 
     /// The writers whose polls come at one instant take turns in the order

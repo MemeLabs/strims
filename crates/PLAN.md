@@ -506,6 +506,8 @@ and dropped are in `TRIED.md`.
   `bufferedamountlow` at the pacer's mark, a poll of the amount, or the
   cap alone. Judge it on the testbed's thin stars by the seed's push waits
   and its meter.
+- **Held writers.** Order a host's held writers: a fresh writer can pass one
+  that waits over its mark and under the cap.
 - **Key material hygiene.** Private keys live in prost `Vec<u8>` fields and
   aren't zeroized.
 - **NAT traversal.** WebRTC has no ICE-TCP (RFC 4571) and no TURN, which str0m

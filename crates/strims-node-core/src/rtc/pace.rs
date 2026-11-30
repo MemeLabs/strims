@@ -61,7 +61,8 @@
 //!   its nearest neighbour's, which leave a far one no room for its flight.
 //!
 //! A channel writes while both its own pacer and the host's admit it; one
-//! the host holds waits for the load to fall to the host's mark.
+//! the host holds waits for the load to fall to the host's mark, which
+//! rises with the cap while it waits ([`HostHold`]).
 
 use std::collections::VecDeque;
 
@@ -312,9 +313,21 @@ impl HostPacer {
 }
 
 /// A channel writer's hold by its host's pacer: from the check the host
-/// refuses, which sets the mark it holds the writer for
-/// ([`HostPacer::low_mark`]), to the check that finds the channels' load
-/// down to it. The writer polls its host every [`HOST_POLL`] between.
+/// refuses to the check that finds the channels' load down to the hold's
+/// mark. The writer polls its host every [`HOST_POLL`] between.
+///
+/// The mark is the host's ([`HostPacer::low_mark`]) as the refusal finds
+/// it, raised to what each poll finds and never lowered. Under a steady cap
+/// it is `MIN_WRITE` below it, so the writer it frees has room for a write.
+/// The host's other writers go by the cap of the moment, which grows
+/// several times over in a host's first seconds and as it recovers from a
+/// stall: while they keep the load between the refusal's mark and a grown
+/// cap, a mark that stayed would free nothing.
+///
+/// A fallen cap leaves the hold its mark, and the writer it frees may write
+/// past the cap once: its next check is of the cap. On the meter bench a
+/// mark that fell with the cap held writers longer than one only raised;
+/// the cause isn't measured.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HostHold {
     mark: Option<usize>,
@@ -332,29 +345,32 @@ pub enum HostCheck {
 }
 
 impl HostHold {
-    /// A check of the host: `admits` the host's answer to a writer it
-    /// doesn't hold (`Ok`, or the mark it holds the writer for), `at_mark`
-    /// whether the load is down to a held writer's mark. A check that
-    /// lets the writer go ends its hold.
-    pub fn check(
-        &mut self,
-        admits: impl FnOnce() -> Result<(), usize>,
-        at_mark: impl FnOnce(usize) -> bool,
-    ) -> HostCheck {
-        match self.mark {
-            None => match admits() {
-                Ok(()) => HostCheck::Go,
-                Err(mark) => {
-                    self.mark = Some(mark);
-                    HostCheck::Poll { repoll: false }
-                }
-            },
-            Some(mark) if at_mark(mark) => {
-                self.mark = None;
-                HostCheck::Go
+    /// Whether the host holds the writer.
+    pub fn is_held(&self) -> bool {
+        self.mark.is_some()
+    }
+
+    /// The writer's check of `host` at `now`, its channels at `sum`. A
+    /// check that lets the writer go ends its hold. The host reads `sum`
+    /// ([`HostPacer::observe`]) but at a poll that finds the load over the
+    /// mark.
+    pub fn check(&mut self, now: Time, host: &mut HostPacer, sum: &HostSum) -> HostCheck {
+        if let Some(mark) = self.mark {
+            let mark = mark.max(host.low_mark(now, sum));
+            if sum.load > mark {
+                self.mark = Some(mark);
+                return HostCheck::Poll { repoll: true };
             }
-            Some(_) => HostCheck::Poll { repoll: true },
+            self.mark = None;
+            host.observe(now, sum);
+            return HostCheck::Go;
         }
+        host.observe(now, sum);
+        if host.may_write(now, sum) {
+            return HostCheck::Go;
+        }
+        self.mark = Some(host.low_mark(now, sum));
+        HostCheck::Poll { repoll: false }
     }
 }
 
@@ -364,49 +380,136 @@ mod tests {
 
     use super::*;
 
-    /// A hold's first poll is the one the host's refusal arms, each after
-    /// it a re-poll against the refusal's mark, and the poll that finds
-    /// the load at the mark arms none; a check the host admits arms none,
-    /// and the next refusal begins a hold of its own.
+    /// A host's channels, 40 kB of them buffered, as a load of `load`.
+    fn sum(load: usize) -> HostSum {
+        HostSum {
+            buffered: 40_000,
+            load,
+            ..HostSum::default()
+        }
+    }
+
+    /// Under a cap that stays (the floor, before a round trip), a writer
+    /// the host refuses goes once the load is a write's room under the cap,
+    /// and not at less room than that, which a writer not held goes at. A
+    /// hold's first poll is the one the host's refusal arms, each after it
+    /// a re-poll, and the poll that finds the load at the mark arms none; a
+    /// check the host admits arms none, and the next refusal begins a hold
+    /// of its own.
     #[test]
-    fn a_holds_first_poll_is_its_refusals_and_the_rest_re_polls() {
-        let mut hold = HostHold::default();
-        let asked = std::cell::RefCell::new(Vec::new());
-        let check = |hold: &mut HostHold, admits: Result<(), usize>, at: bool| {
-            hold.check(
-                || {
-                    asked.borrow_mut().push(None);
-                    admits
-                },
-                |m| {
-                    asked.borrow_mut().push(Some(m));
-                    at
-                },
-            )
+    fn a_hold_waits_for_a_writes_room_under_a_steady_cap() {
+        const LOW: usize = FLOOR - MIN_WRITE;
+        let (mut host, mut hold) = (HostPacer::default(), HostHold::default());
+        let mut at = 0;
+        let mut check = |hold: &mut HostHold, load: usize| {
+            at += 5;
+            hold.check(t(at), &mut host, &sum(load))
         };
-        assert_eq!(check(&mut hold, Ok(()), false), HostCheck::Go);
-        assert_eq!(
-            check(&mut hold, Err(7), false),
-            HostCheck::Poll { repoll: false }
-        );
-        assert_eq!(
-            check(&mut hold, Err(9), false),
-            HostCheck::Poll { repoll: true }
-        );
-        assert_eq!(
-            check(&mut hold, Ok(()), false),
-            HostCheck::Poll { repoll: true }
-        );
-        assert_eq!(check(&mut hold, Err(9), true), HostCheck::Go);
-        assert_eq!(
-            check(&mut hold, Err(3), true),
-            HostCheck::Poll { repoll: false }
-        );
-        assert_eq!(hold, HostHold { mark: Some(3) });
-        assert_eq!(
-            *asked.borrow(),
-            [None, None, Some(7), Some(7), Some(7), None]
-        );
+        assert_eq!(check(&mut hold, FLOOR - 1), HostCheck::Go);
+        assert!(!hold.is_held());
+        for k in 0..2 {
+            let refused = check(&mut hold, FLOOR + k);
+            assert_eq!(refused, HostCheck::Poll { repoll: false });
+            for load in [FLOOR + k, FLOOR - 1, LOW + 1, FLOOR - 1] {
+                let poll = check(&mut hold, load);
+                assert_eq!(poll, HostCheck::Poll { repoll: true }, "{load}");
+                assert!(hold.is_held());
+            }
+            assert_eq!(check(&mut hold, LOW), HostCheck::Go);
+            assert!(!hold.is_held());
+        }
+        assert_eq!(check(&mut hold, FLOOR - 1), HostCheck::Go);
+    }
+
+    /// A writer its host refused at a cap of the floor goes at its first
+    /// poll after the host's cap has grown a write's room past the load,
+    /// though another channel keeps the load over the mark the floor gave
+    /// and writes on under the cap the host has now.
+    #[test]
+    fn a_held_writer_goes_under_its_hosts_grown_cap() {
+        let (mut other, mut host) = (ChannelPacer::default(), HostPacer::default());
+        let mut hold = HostHold::default();
+        let refused = hold.check(t(0), &mut host, &sum(FLOOR));
+        assert_eq!(refused, HostCheck::Poll { repoll: false });
+        // The other channel delivers 1 MB/s over a 40 ms round trip, 40 kB
+        // of it buffered.
+        let mut went = None;
+        for k in 0..200 {
+            let at = t(10 * k);
+            other.wrote(at, 10_000);
+            host.wrote(at, 10_000);
+            let buffered = usize::try_from(other.written).unwrap().min(40_000);
+            other.observe(at, buffered);
+            let mut sum = HostSum::default();
+            sum.add(&other, at, buffered.max(FLOOR), false);
+            host.observe(at, &sum);
+            let room = sum.load <= host.low_mark(at, &sum);
+            let check = hold.check(at, &mut host, &sum);
+            assert_eq!(check == HostCheck::Go, room, "{} ms: {sum:?}", 10 * k);
+            if room {
+                went = Some(10 * k);
+                break;
+            }
+        }
+        // A rate window after its first reading.
+        assert!(went.is_some_and(|at| at <= 300), "{went:?}");
+    }
+
+    /// A hold's mark rises with the host's cap and never falls with it: the
+    /// cap a poll found frees the writer at that cap's mark once it has
+    /// fallen again, and the refusal's at the refusal's.
+    #[test]
+    fn a_fallen_cap_leaves_a_hold_its_mark() {
+        let mut grown = HostPacer::default();
+        steady(&mut grown.pacer, 0, 100);
+        let over = 1 << 20;
+        let high = grown.low_mark(t(990), &sum(over));
+        // Nothing delivered for BW_SPAN: the cap is the floor.
+        let mut fallen = grown.clone();
+        fallen.observe(t(4_000), &sum(40_000));
+        assert_eq!(fallen.low_mark(t(4_000), &sum(over)), FLOOR - MIN_WRITE);
+        assert!(high > FLOOR);
+
+        let mut refused_high = HostHold::default();
+        refused_high.check(t(990), &mut grown.clone(), &sum(over));
+        let mut raised = HostHold::default();
+        raised.check(t(0), &mut HostPacer::default(), &sum(over));
+        raised.check(t(990), &mut grown, &sum(over));
+        for hold in [refused_high, raised] {
+            let mut under = hold;
+            let check = under.check(t(4_000), &mut fallen.clone(), &sum(high));
+            assert_eq!(check, HostCheck::Go);
+            let mut over = hold;
+            let check = over.check(t(4_000), &mut fallen.clone(), &sum(high + 1));
+            assert_eq!(check, HostCheck::Poll { repoll: true });
+        }
+    }
+
+    /// The host reads its channels at each check of a writer it doesn't
+    /// hold, admitted or refused, and at the poll that ends a hold; a poll
+    /// that holds on reads nothing.
+    #[test]
+    fn a_poll_that_holds_on_leaves_the_host_unread() {
+        const OVER: usize = 1 << 20;
+        let (mut host, mut hold) = (HostPacer::default(), HostHold::default());
+        host.wrote(t(0), 40_000);
+        // Each check's load, what it finds and whether the host reads.
+        let checks = [
+            (0, HostCheck::Go, true),
+            (OVER, HostCheck::Poll { repoll: false }, true),
+            (OVER, HostCheck::Poll { repoll: true }, false),
+            (OVER, HostCheck::Poll { repoll: true }, false),
+            (0, HostCheck::Go, true),
+            (0, HostCheck::Go, true),
+        ];
+        for (k, (load, want, reads)) in (1..).zip(checks) {
+            // A reading finds 1 kB more delivered than any before.
+            let at = t(5 * k);
+            host.wrote(at, 1_000);
+            assert_eq!(hold.check(at, &mut host, &sum(load)), want, "check {k}");
+            let read = host.pacer.acked.back().map(|&(when, _)| when) == Some(at);
+            assert_eq!(read, reads, "check {k}");
+        }
     }
 
     fn t(ms: i64) -> Time {

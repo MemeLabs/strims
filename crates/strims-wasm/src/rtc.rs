@@ -495,28 +495,11 @@ impl Host {
         sum
     }
 
-    /// Whether a channel may write at `now`, or the mark the host holds it
-    /// for.
-    fn admits(&self, now: Time) -> Result<(), usize> {
+    /// A channel writer's check of the host at `now`, in its hold, if any,
+    /// `hold`.
+    fn check(&self, now: Time, hold: &mut HostHold) -> HostCheck {
         let sum = self.sum(now);
-        let mut pacer = self.pacer.borrow_mut();
-        pacer.observe(now, &sum);
-        if pacer.may_write(now, &sum) {
-            Ok(())
-        } else {
-            Err(pacer.low_mark(now, &sum))
-        }
-    }
-
-    /// Whether the channels' load at `now` is down to `mark`, which frees
-    /// the writer the host held for it.
-    fn at_mark(&self, now: Time, mark: usize) -> bool {
-        let sum = self.sum(now);
-        let at = sum.load <= mark;
-        if at {
-            self.pacer.borrow_mut().observe(now, &sum);
-        }
-        at
+        hold.check(now, &mut self.pacer.borrow_mut(), &sum)
     }
 }
 
@@ -735,9 +718,8 @@ impl DcSocket {
                 continue;
             }
             let host = &self.0.host;
-            let repoll = match hold.check(|| host.admits(now), |mark| host.at_mark(now, mark)) {
-                HostCheck::Go => break b,
-                HostCheck::Poll { repoll } => repoll,
+            let HostCheck::Poll { repoll } = host.check(now, &mut hold) else {
+                break b;
             };
             if !repoll {
                 log.record(LinkEvent::Held(WriteWait::Host));

@@ -637,6 +637,17 @@ burst (star-31-5 lag p99 x1.36). The host's own round trip (its summed
 amounts') is its nearest neighbour's: a cap over it starved an LTE viewer
 of `wan_webrtc_channels` (seed 13: lag p50 2.4 -> 14.6 s).
 
+**A held writer's mark that follows the host's cap down.** (`rtc::pace`'s
+`HostHold`, against 033a5f699; the meter bench's data channels paced,
+behind a DSL bucket, loss, steady, slow and churn on three stacks, 384
+runs at seeds 201-216) In place of a mark each poll raises and never
+lowers: with the mark at the host's current low mark, which falls with the
+cap, the node's blocked writes over 1 s went 3604 -> 3527, against 2353
+(over 5 s 610 -> 176, against 99; churn's over 1 s 271 -> 327, against
+244); the runs don't show by what mechanism. With the higher of the
+refusal's mark and the current one, 2813. Observing the host at the polls
+that refuse too moved its estimates (lag p99 x1.10 at seeds 1-8). Lag p99
+didn't tell the rest apart.
 
 **HAVEs that wait at every node.** (`thin-rtc`, `pace250-ride`, against
 e20aac07, with the pacers' 250 ms rate window) HAVEs that can wait went
