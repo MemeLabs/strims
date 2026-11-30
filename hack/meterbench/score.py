@@ -256,11 +256,20 @@ def fmt(x, w=6, p=2):
     return f"{x:{w}.{p}f}"
 
 
+def med_t(xs):
+    """Median of detection times, censored ones negative (sorted after all
+    uncensored times, ascending by censoring horizon)."""
+    if not xs:
+        return None
+    ordered = sorted(xs, key=lambda x: (x < 0, -x if x < 0 else x))
+    return ordered[min(len(ordered) - 1, int(0.5 * len(ordered)))]
+
+
 def fmt_t(xs):
     """Median of times to detect, censored ones negative."""
-    if not xs:
+    m = med_t(xs)
+    if m is None:
         return "     -"
-    m = q(xs, 0.5)
     if m < 0:
         return f"  >{-m:3.0f}"
     return f"{m:6.1f}"
