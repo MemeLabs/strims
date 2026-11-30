@@ -624,11 +624,28 @@ class Jobs(unittest.TestCase):
         so.lake = lambda sql, **params: rows
 
     def test_load_checks_the_run(self):
-        self.lake([fixture()])
-        self.assertEqual(so.load("k", "s"), fixture())
-        self.lake([dict(fixture(), relinked=2)])
-        with self.assertRaises(ValueError):
+        run = dict(fixture(), k="k")
+        self.lake([run])
+        self.assertEqual(so.load("k", "s"), run)
+        self.lake([dict(run, relinked=2)])
+        with self.assertRaisesRegex(ValueError, "^k: 2 rows of a peer's link"):
             so.load("k", "s")
+
+    def test_load_runs_gives_each_run_asked_for_or_refuses(self):
+        asked = []
+        one, two = dict(fixture(), k="k"), dict(fixture(), k="l", cell="other")
+        saved = so.lake
+        self.addCleanup(setattr, so, "lake", saved)
+
+        def lake(sql, **params):
+            asked.append((sql, params))
+            return [two, one]
+
+        so.lake = lake
+        self.assertEqual(so.load_runs("s", ("k", "l")), {"k": one, "l": two})
+        self.assertEqual(asked, [(so.RUN, {"src": "s", "ks": ["k", "l"]})])
+        with self.assertRaisesRegex(ValueError, r"s has no runs \['m'\]"):
+            so.load_runs("s", ("k", "l", "m"))
 
     def test_jobs_names_each(self):
         self.lake([job(), job(k="k2", arm="x")])
@@ -734,10 +751,15 @@ class Rows(unittest.TestCase):
             for row in mine + others:
                 self.db.execute(f"INSERT INTO {table} VALUES ({row})")
 
+    def runs(self, src, ks):
+        cur = self.db.execute(so.RUN, {"src": src, "ks": ks})
+        names = [d[0] for d in cur.description]
+        return {r["k"]: r for r in (dict(zip(names, row)) for row in cur.fetchall())}
+
     def rows(self):
-        cur = self.db.execute(so.RUN, {"k": "k", "src": "s"})
-        ((*row,),) = cur.fetchall()
-        return dict(zip([d[0] for d in cur.description], row))
+        ((k, run),) = self.runs("s", ["k"]).items()
+        self.assertEqual(run.pop("k"), k)
+        return run
 
     def test_the_runs_rows(self):
         got = self.rows()
@@ -755,6 +777,17 @@ class Rows(unittest.TestCase):
             "meter": [[10, None, 8, None, 9, 1, 0, 0], [20, 1, 2, 3, 4, 5, 6, 7]],
         })
 
+    def test_several_runs_each_with_its_own_rows(self):
+        got = self.runs("s", ["l", "k"])
+        self.assertEqual(sorted(got), ["k", "l"])
+        self.assertEqual({**got["k"], "k": None}, {**self.runs("s", ["k"])["k"], "k": None})
+        self.assertEqual(got["l"], {
+            "k": "l", "cell": "other", "seed": 9, "env": {}, "writes": [[1, 0, 9, 12, 35, 42, 4]], "reads": None,
+            "met": None, "samples": None, "sends": None, "probes": None, "windows": None, "meter": None, "relinked": 0,
+        })
+        self.assertEqual(self.runs("s", ["none"]), {})
+        self.assertEqual([r["cell"] for r in self.runs("t", ["k", "l"]).values()], ["other"])
+
     def test_rows_of_a_later_link_are_counted_and_left_out(self):
         before = self.rows()
         for n, sql in enumerate(("link_writes VALUES ('k','s',30,0,2,1,5,20,10,40,3)",
@@ -767,6 +800,7 @@ class Rows(unittest.TestCase):
                     "link_reads VALUES ('k','s',50,2,1,1,0,20,55)"):
             self.db.execute("INSERT INTO " + sql)
         self.assertEqual(self.rows()["relinked"], 4)
+        self.assertEqual(self.runs("s", ["l"])["l"]["relinked"], 0)
 
 
 if __name__ == "__main__":

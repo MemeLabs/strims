@@ -15,7 +15,8 @@ the seed's and its viewers' links (STRIMS_SIM_LINK_LOG=all) and its
 decisions (STRIMS_SIM_SPEC=1), and stream 32 KiB munros of 4 KiB chunks at
 262144 B/s; a run of another stream, or with a second link to a peer, is
 refused (check). As a library, jobs(where) are the runs, load(k, src) a
-run's rows, lines(run, ...) its lines and tally(run) what its writes held.
+run's rows (load_runs(src, ks) several of a source's, a query for all),
+lines(run, ...) its lines and tally(run) what its writes held.
 
 # How the observations are made
 
@@ -175,35 +176,42 @@ MS = 1000
 STREAM = {"STRIMS_SIM_CHUNK": str(CHUNK), "STRIMS_SIM_MUNRO": str(CHUNK * CHUNKS)}
 OTHER_STREAM = ("STRIMS_SIM_MEDIA", "STRIMS_SIM_SIGN", "STRIMS_SIM_MBIT")
 
+# The rows of some of a source's runs ($ks), a row a run. Each table's source
+# is bound too: the lake prunes by it.
 RUN = """
-WITH j AS (SELECT k, src, stored_cell AS cell, seed, env FROM jobs WHERE k = $k AND src = $src)
-SELECT j.cell, j.seed, j.env,
-  (SELECT list([peer, off, bytes, queued_us, t_us, done_us, unsent_before] ORDER BY peer, off)
-     FROM link_writes x JOIN j USING (k, src) WHERE x.node = 0 AND x.link = 0) AS writes,
-  (SELECT list([node, off, bytes, t_us, taken_us] ORDER BY node, off)
-     FROM link_reads x JOIN j USING (k, src) WHERE x.peer = 0 AND x.link = 0) AS reads,
-  (SELECT list([peer, t_us] ORDER BY peer, t_us) FROM (SELECT peer, min(t_us) AS t_us FROM link_reads x
-     JOIN j USING (k, src) WHERE x.node = 0 AND x.link = 0 GROUP BY peer)) AS met,
-  (SELECT list([peer, t_us, unsent_bytes, unacked_bytes, buffered_bytes,
+WITH j AS (SELECT k, stored_cell AS cell, seed, env FROM jobs WHERE src = $src AND list_contains($ks, k)),
+writes AS (SELECT k, list([peer, off, bytes, queued_us, t_us, done_us, unsent_before] ORDER BY peer, off) AS v
+  FROM link_writes SEMI JOIN j USING (k) WHERE src = $src AND node = 0 AND link = 0 GROUP BY k),
+reads AS (SELECT k, list([node, off, bytes, t_us, taken_us] ORDER BY node, off) AS v
+  FROM link_reads SEMI JOIN j USING (k) WHERE src = $src AND peer = 0 AND link = 0 GROUP BY k),
+met AS (SELECT k, list([peer, t_us] ORDER BY peer, t_us) AS v
+  FROM (SELECT k, peer, min(t_us) AS t_us FROM link_reads SEMI JOIN j USING (k)
+        WHERE src = $src AND node = 0 AND link = 0 GROUP BY k, peer) GROUP BY k),
+samples AS (SELECT k, list([peer, t_us, unsent_bytes, unacked_bytes, buffered_bytes,
                 CASE cause WHEN 'sample' THEN 0 WHEN 'write' THEN 1 ELSE 2 END]
-               ORDER BY t_us, peer, cause, buffered_bytes)
-     FROM link_samples x JOIN j USING (k, src) WHERE x.node = 0 AND x.source <> 'queues' AND x.link = 0) AS samples,
-  (SELECT list([peer, n, t_ms, queued_ms, seq, bytes, CASE how WHEN 'push' THEN 0 ELSE 1 END,
-                CASE fate WHEN 'written' THEN 1 ELSE 0 END] ORDER BY n)
-     FROM seed_sends x JOIN j USING (k, src) WHERE x.node = 0) AS sends,
-  (SELECT list([peer, sent_us, acked_us] ORDER BY peer, sent_us)
-     FROM path_probes x JOIN j USING (k, src) WHERE x.node = 0) AS probes,
-  (SELECT list([t_ms, copies, budget, capacity_bps,
-                (x.why = 'ramp_end' OR x.why = 'check' AND saturated AND overloaded * 2 > pushed)::INT,
-                measured::INT] ORDER BY n)
-     FROM seed_decisions x JOIN j USING (k, src) WHERE x.node = 0 AND x.kind = 'window') AS windows,
-  (SELECT list([t_ms, capacity_bps, avail_bps, budget_capacity_bps, rate_bps, copies, children, channel_bytes]
-               ORDER BY t_ms)
-     FROM meter_samples x JOIN j USING (k, src) WHERE x.node = 0) AS meter,
-  (SELECT count(*) FROM link_writes x JOIN j USING (k, src) WHERE x.node = 0 AND x.link > 0)
-  + (SELECT count(*) FROM link_reads x JOIN j USING (k, src) WHERE 0 IN (x.node, x.peer) AND x.link > 0)
-  + (SELECT count(*) FROM link_samples x JOIN j USING (k, src) WHERE x.node = 0 AND x.link > 0) AS relinked
-FROM j
+               ORDER BY t_us, peer, cause, buffered_bytes) AS v
+  FROM link_samples SEMI JOIN j USING (k) WHERE src = $src AND node = 0 AND source <> 'queues' AND link = 0 GROUP BY k),
+sends AS (SELECT k, list([peer, n, t_ms, queued_ms, seq, bytes, CASE how WHEN 'push' THEN 0 ELSE 1 END,
+                CASE fate WHEN 'written' THEN 1 ELSE 0 END] ORDER BY n) AS v
+  FROM seed_sends SEMI JOIN j USING (k) WHERE src = $src AND node = 0 GROUP BY k),
+probes AS (SELECT k, list([peer, sent_us, acked_us] ORDER BY peer, sent_us) AS v
+  FROM path_probes SEMI JOIN j USING (k) WHERE src = $src AND node = 0 GROUP BY k),
+windows AS (SELECT k, list([t_ms, copies, budget, capacity_bps,
+                (why = 'ramp_end' OR why = 'check' AND saturated AND overloaded * 2 > pushed)::INT,
+                measured::INT] ORDER BY n) AS v
+  FROM seed_decisions SEMI JOIN j USING (k) WHERE src = $src AND node = 0 AND kind = 'window' GROUP BY k),
+meter AS (SELECT k, list([t_ms, capacity_bps, avail_bps, budget_capacity_bps, rate_bps, copies, children, channel_bytes]
+               ORDER BY t_ms) AS v
+  FROM meter_samples SEMI JOIN j USING (k) WHERE src = $src AND node = 0 GROUP BY k),
+relinked AS (SELECT k, count(*) AS n FROM (
+    SELECT k FROM link_writes SEMI JOIN j USING (k) WHERE src = $src AND node = 0 AND link > 0
+    UNION ALL SELECT k FROM link_reads SEMI JOIN j USING (k) WHERE src = $src AND 0 IN (node, peer) AND link > 0
+    UNION ALL SELECT k FROM link_samples SEMI JOIN j USING (k) WHERE src = $src AND node = 0 AND link > 0) GROUP BY k)
+SELECT k, cell, seed, env, writes.v AS writes, reads.v AS reads, met.v AS met, samples.v AS samples, sends.v AS sends,
+  probes.v AS probes, windows.v AS windows, meter.v AS meter, coalesce(relinked.n, 0) AS relinked
+FROM j LEFT JOIN writes USING (k) LEFT JOIN reads USING (k) LEFT JOIN met USING (k) LEFT JOIN samples USING (k)
+  LEFT JOIN sends USING (k) LEFT JOIN probes USING (k) LEFT JOIN windows USING (k) LEFT JOIN meter USING (k)
+  LEFT JOIN relinked USING (k)
 """
 
 
@@ -234,11 +242,22 @@ def name_of(job):
     return name.replace("/", "_")
 
 
+def load_runs(src, ks):
+    """{k: rows} (RUN) of some of a source's runs, each checked."""
+    runs = {r["k"]: r for r in lake(RUN, src=src, ks=list(ks))}
+    if missing := set(ks) - set(runs):
+        raise ValueError(f"{src} has no runs {sorted(missing)}")
+    for k, run in runs.items():
+        try:
+            check(run)
+        except ValueError as e:
+            raise ValueError(f"{k}: {e}") from None
+    return runs
+
+
 def load(k, src):
     """A run's rows (RUN), checked."""
-    (run,) = lake(RUN, k=k, src=src)
-    check(run)
-    return run
+    return load_runs(src, [k])[k]
 
 
 def check(run):
