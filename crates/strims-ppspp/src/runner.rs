@@ -858,6 +858,8 @@ fn handle_payload(
                 }
             }
             Message::HavePace(p) => sched.handle_have_pace(peer, p),
+            // Dropped: nothing reads the spans.
+            Message::PushRead(_) => {}
             // The reader stops at End.
             Message::End => {}
         }

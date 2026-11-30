@@ -13,7 +13,8 @@ use proptest::test_runner::{Config, RngSeed};
 use strims_base::time::Time;
 use strims_binmap::{Bin, Map};
 use strims_ppspp::codec::{
-    ChannelWriter, FrameReader, Message, MessageWriter, Reader, ReaderConfig, Writer as CodecWriter,
+    ChannelWriter, Error, FrameReader, Message, MessageType, MessageWriter, PushRead, PushReadUnit,
+    Reader, ReaderConfig, Writer as CodecWriter,
 };
 use strims_ppspp::integrity::{
     ChannelVerifier, LiveSignatureAlgorithm, ProtectionMethod, VerifierOptions,
@@ -60,6 +61,20 @@ fn corpus() -> &'static [Vec<u8>] {
     CORPUS.get_or_init(build_corpus)
 }
 
+/// A PUSH_READ of one unit, or of `two`: bins 7 and 23, and the units'
+/// bytes and spans in turn.
+fn push_read(v: &[u64; 4], two: bool) -> PushRead {
+    let unit = |bin, bytes, span| PushReadUnit {
+        bin: Bin(bin),
+        bytes,
+        span,
+    };
+    PushRead {
+        older: two.then(|| unit(7, v[0], v[1])),
+        newest: unit(23, v[2], v[3]),
+    }
+}
+
 fn build_corpus() -> Vec<Vec<u8>> {
     let mut out = vec![];
     for pm in METHODS {
@@ -93,6 +108,11 @@ fn build_corpus() -> Vec<Vec<u8>> {
                 .unwrap();
             cw.write(&Message::HavePace(strims_ppspp::codec::HavePace::Lazy))
                 .unwrap();
+            cw.write(&Message::PushRead(push_read(
+                &[33_800, 23_600, 33_812, 2_400],
+                bins.len() > 1,
+            )))
+            .unwrap();
             let n = cw.finish();
             frame.truncate(n);
             out.push(frame);
@@ -315,6 +335,53 @@ proptest! {
         run(&frame, &cfgs(), &mut receivers());
     }
 
+    /// A PUSH_READ body of any count and any fields, each in a varint of any
+    /// length, with any bytes after it: the message decodes exactly when
+    /// its count is 1 or 2 and the units it counts are whole, leaves the
+    /// rest, and reads the values back from the minimal encoding.
+    #[test]
+    fn push_reads_decode_by_their_count(
+        count in prop_oneof![4 => 0..=3u8, 1 => any::<u8>(), 1 => Just(255)],
+        fields in prop::collection::vec((prop_oneof![any::<u64>(), 0..300u64], 0..10usize), 6),
+        tail in prop::collection::vec(any::<u8>(), 0..20),
+        cut in any::<usize>(),
+    ) {
+        let cfg = ReaderConfig::default();
+        let mut b = vec![MessageType::PushRead.as_u8(), count];
+        for &(v, pad) in &fields[..3 * usize::from(count.min(2))] {
+            let start = b.len();
+            let mut rest = v;
+            loop {
+                b.push(rest as u8 & 0x7f | 0x80);
+                rest >>= 7;
+                if rest == 0 {
+                    break;
+                }
+            }
+            // Ten bytes at most, of which the last ends it.
+            b.resize((b.len() + pad).min(start + 10), 0x80);
+            *b.last_mut().unwrap() &= 0x7f;
+        }
+        let whole = b.len();
+        b.extend(&tail);
+        let got = Message::decode(&cfg, &b);
+        if !(1..=2).contains(&count) {
+            prop_assert_eq!(got, Err(Error::InvalidPushRead));
+            return Ok(());
+        }
+        let Ok((Message::PushRead(m), n)) = got else {
+            return Err(TestCaseError::fail(format!("{got:?}")));
+        };
+        prop_assert_eq!(n, whole);
+        let read: Vec<u64> = m.units().flat_map(|u| [u.bin.0, u.bytes, u.span]).collect();
+        let sent: Vec<u64> = fields.iter().take(read.len()).map(|f| f.0).collect();
+        prop_assert_eq!(read.len(), 3 * usize::from(count));
+        prop_assert_eq!(read, sent);
+        check_message(&cfg, &b);
+        // Any cut inside the message is truncated input.
+        prop_assert_eq!(Message::decode(&cfg, &b[..1 + cut % (whole - 1)]), Err(Error::Truncated));
+    }
+
     /// Payloads built from arbitrary messages: whatever the writer accepts,
     /// the reader gives back.
     #[test]
@@ -347,7 +414,11 @@ proptest! {
             .collect();
         let msgs: Vec<Message<'_>> = bins.iter().enumerate().map(|(i, &b)| {
             let bin = Bin(b);
-            match i % 8 {
+            match i % 9 {
+                7 => Message::PushRead(push_read(
+                    &[b, b >> 9, b.rotate_left(3), b.rotate_left(40)],
+                    b % 2 == 0,
+                )),
                 6 => Message::HavePace(match b % 2 {
                     0 => strims_ppspp::codec::HavePace::Prompt,
                     _ => strims_ppspp::codec::HavePace::Lazy,

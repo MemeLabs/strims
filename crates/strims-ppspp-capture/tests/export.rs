@@ -9,7 +9,9 @@
 use serde_json::{Value, json};
 use strims_base::time::{Duration, Time};
 use strims_binmap::Bin;
-use strims_ppspp::codec::{ChannelWriter, Data, Have, Message, MessageWriter, Ping, Pong, Request};
+use strims_ppspp::codec::{
+    ChannelWriter, Data, Have, Message, MessageWriter, Ping, Pong, PushRead, PushReadUnit, Request,
+};
 use strims_ppspp_capture::{
     Clock, Dir, Header, Reader, Record, Sample, SampleRecord, SwarmParams, TapRecord, Writer,
     export, tap_kind,
@@ -272,6 +274,91 @@ fn rows_describe_messages_and_decisions() {
     assert_eq!(got.len(), want.len(), "{got:#?}");
     for (g, w) in got.iter().zip(&want) {
         assert_eq!(g, w);
+    }
+}
+
+#[test]
+fn push_reads_rows_carry_their_units() {
+    let unit = |bin, bytes, span| PushReadUnit {
+        bin: Bin(bin),
+        bytes,
+        span,
+    };
+    let body = frame(&[(
+        3,
+        &[
+            Message::PushRead(PushRead {
+                older: None,
+                newest: unit(7, 300, 5),
+            }),
+            Message::PushRead(PushRead {
+                older: Some(unit(7, 300, 5)),
+                newest: unit(23, u64::MAX, u64::MAX),
+            }),
+        ],
+    )]);
+    let mut w = Writer::new(
+        Vec::new(),
+        &Header {
+            clock: Clock::Node,
+            origin: t(0),
+            file: 0,
+            node: &[1],
+            label: "",
+        },
+    )
+    .unwrap();
+    let recs = [
+        Record::Peer {
+            peer: 1,
+            name: &[2],
+        },
+        Record::Swarm {
+            swarm: 1,
+            id: &[1; 32],
+            params: SwarmParams {
+                chunk_size: 4,
+                integrity_hash_size: 32,
+                integrity_signature_size: 64,
+                stream_count: 2,
+                live_window: 64,
+                ..SwarmParams::default()
+            },
+        },
+        Record::ChannelOpen {
+            peer: 1,
+            swarm: 1,
+            channel: 3,
+            peer_channel: 9,
+        },
+        Record::Frame {
+            dir: Dir::In,
+            peer: 1,
+            len: body.len() as u64,
+            body: &body,
+        },
+    ];
+    for r in &recs {
+        w.write(t(0), r).unwrap();
+    }
+    let got = rows(&w.into_inner());
+    assert_eq!(got.len(), 3, "{got:#?}");
+    let base = json!({
+        "t": t(0).unix_nanos(), "node": "01", "peer": "02", "dir": "in", "frame": 1, "swarm": 1,
+        "channel": 3, "type": "PUSH_READ",
+    });
+    for (g, want) in got[1..].iter().zip([
+        json!({"bin": 7, "first": 0, "last": 7, "len": 6, "bytes": 300, "span": 5_000}),
+        json!({
+            "bin": 23, "first": 8, "last": 15, "len": 27, "bytes": i64::MAX, "span": i64::MAX,
+            "older_bin": 7, "older_bytes": 300, "older_span": 5_000,
+        }),
+    ]) {
+        let mut w = base.clone();
+        for (k, v) in want.as_object().unwrap() {
+            w[k] = v.clone();
+        }
+        assert_eq!(*g, w);
     }
 }
 

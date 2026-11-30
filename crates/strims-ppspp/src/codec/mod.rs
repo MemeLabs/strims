@@ -3,8 +3,9 @@
 
 //! The PPSPP wire format: protocol version 2, plus ANNOUNCE (message type
 //! 18), a report on the sender's parents and its own first copies, or a
-//! request for the receiver's, and HAVE_PACE (19), the pace the sender asks
-//! of the receiver's HAVEs to it.
+//! request for the receiver's, HAVE_PACE (19), the pace the sender asks of
+//! the receiver's HAVEs to it, and PUSH_READ (20), how the sender read the
+//! latest units the receiver pushed to it.
 //!
 //! A frame is a sequence of channel payloads, each behind a
 //! [`ChannelHeader`]. A channel payload is a sequence of messages, each a
@@ -40,9 +41,10 @@ use core::fmt;
 pub use messages::{
     Ack, Announce, AnnounceEntry, AnnounceIter, AnnounceStream, AnnounceStreams, Cancel,
     ChannelHeader, Data, Delays, EpochOption, Handshake, HandshakeOptions, Have, HavePace,
-    Integrity, MAX_ANNOUNCE_ENTRIES, MAX_ANNOUNCE_STREAMS, MAX_DATA_LEN, MAX_PEER_ID, Message,
-    Ping, Pong, ProtocolOption, ProtocolOptions, ProtocolOptionsIter, Request, SignedIntegrity,
-    Stream, StreamCancel, StreamClose, StreamOpen, StreamRequest,
+    Integrity, MAX_ANNOUNCE_ENTRIES, MAX_ANNOUNCE_STREAMS, MAX_DATA_LEN, MAX_PEER_ID,
+    MAX_PUSH_READ_UNITS, Message, Ping, Pong, ProtocolOption, ProtocolOptions, ProtocolOptionsIter,
+    PushRead, PushReadUnit, Request, SignedIntegrity, Stream, StreamCancel, StreamClose,
+    StreamOpen, StreamRequest,
 };
 pub use reader::{FrameReader, Reader, ReaderConfig};
 pub use wire::{uvarint_len, varint_len};
@@ -83,6 +85,9 @@ pub enum Error {
     /// A HAVE_PACE whose pace byte names no [`HavePace`].
     #[error("invalid have pace")]
     InvalidHavePace,
+    /// A PUSH_READ whose count is 0 or more than [`MAX_PUSH_READ_UNITS`].
+    #[error("invalid push read")]
+    InvalidPushRead,
 }
 
 macro_rules! wire_enum {
@@ -144,6 +149,7 @@ wire_enum! {
         StreamClose = 17 => "StreamClose",
         Announce = 18 => "Announce",
         HavePace = 19 => "HavePace",
+        PushRead = 20 => "PushRead",
         /// Ends a channel payload early. The reader stops at it.
         End = 255 => "End",
     }

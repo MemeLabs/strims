@@ -157,6 +157,7 @@ pub struct ChannelMetrics {
     pub stream_close: u64,
     pub announce: u64,
     pub have_pace: u64,
+    pub push_read: u64,
     pub data_bytes: u64,
     /// `Data`'s type byte, bin, timestamp and zeros.
     pub data_header_bytes: u64,
@@ -173,6 +174,7 @@ pub struct ChannelMetrics {
     pub announce_bytes: u64,
     /// HANDSHAKE, RESTART, CHOKE, UNCHOKE and HAVE_PACE.
     pub session_bytes: u64,
+    pub push_read_bytes: u64,
     /// Channel payloads, and their headers' bytes.
     pub payloads: u64,
     pub header_bytes: u64,
@@ -238,6 +240,7 @@ impl ChannelMetrics {
             Message::StreamClose(_) => (&mut self.stream_close, &mut self.stream_bytes),
             Message::Announce(_) => (&mut self.announce, &mut self.announce_bytes),
             Message::HavePace(_) => (&mut self.have_pace, &mut self.session_bytes),
+            Message::PushRead(_) => (&mut self.push_read, &mut self.push_read_bytes),
             Message::End => return,
         };
         add(c, 1);
@@ -271,6 +274,7 @@ impl ChannelMetrics {
             self.stream_close,
             self.announce,
             self.have_pace,
+            self.push_read,
         ];
         self.have > 0 && others.iter().all(|&n| n == 0)
     }
@@ -298,6 +302,7 @@ impl ChannelMetrics {
             stream_close,
             announce,
             have_pace,
+            push_read,
             data_bytes,
             data_header_bytes,
             integrity_bytes,
@@ -309,6 +314,7 @@ impl ChannelMetrics {
             stream_bytes,
             announce_bytes,
             session_bytes,
+            push_read_bytes,
             payloads,
             header_bytes,
             have_only_payloads,
@@ -341,6 +347,7 @@ impl ChannelMetrics {
         add(&mut self.stream_close, *stream_close);
         add(&mut self.announce, *announce);
         add(&mut self.have_pace, *have_pace);
+        add(&mut self.push_read, *push_read);
         add(&mut self.data_bytes, *data_bytes);
         add(&mut self.data_header_bytes, *data_header_bytes);
         add(&mut self.integrity_bytes, *integrity_bytes);
@@ -352,6 +359,7 @@ impl ChannelMetrics {
         add(&mut self.stream_bytes, *stream_bytes);
         add(&mut self.announce_bytes, *announce_bytes);
         add(&mut self.session_bytes, *session_bytes);
+        add(&mut self.push_read_bytes, *push_read_bytes);
         add(&mut self.payloads, *payloads);
         add(&mut self.header_bytes, *header_bytes);
         add(&mut self.have_only_payloads, *have_only_payloads);
@@ -394,6 +402,7 @@ impl ChannelMetrics {
             self.stream_close,
             self.announce,
             self.have_pace,
+            self.push_read,
         ]
         .into_iter()
         .fold(0, u64::saturating_add)
@@ -412,6 +421,7 @@ impl ChannelMetrics {
             self.stream_bytes,
             self.announce_bytes,
             self.session_bytes,
+            self.push_read_bytes,
         ]
         .into_iter()
         .fold(0, u64::saturating_add)
@@ -481,7 +491,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
     use super::*;
-    use crate::codec::{Have, ProtocolOption};
+    use crate::codec::{Have, ProtocolOption, PushRead, PushReadUnit};
     use crate::{SwarmId, SwarmOptions};
     use strims_binmap::Bin;
 
@@ -591,5 +601,35 @@ mod tests {
         assert_eq!(out.have_bytes, 2);
         assert_eq!((out.payloads, out.header_bytes), (1, 3));
         assert_eq!(out.wire_bytes(), n as u64);
+    }
+
+    #[test]
+    fn push_reads_have_their_own_counters() {
+        let unit = PushReadUnit {
+            bin: Bin(7),
+            bytes: 300,
+            span: 5,
+        };
+        let m = Message::PushRead(PushRead {
+            older: None,
+            newest: unit,
+        });
+        let mut got = ChannelMetrics::default();
+        got.count(&m);
+        let want = ChannelMetrics {
+            push_read: 1,
+            push_read_bytes: 6,
+            ..ChannelMetrics::default()
+        };
+        assert_eq!(got, want);
+        assert_eq!((got.messages(), got.message_bytes()), (1, 6));
+        got.merge(&want);
+        assert_eq!((got.push_read, got.push_read_bytes), (2, 12));
+        // A payload of HAVEs with one isn't of HAVEs alone.
+        let mut haves = ChannelMetrics::default();
+        haves.count(&Message::Have(Have { bin: Bin(4) }));
+        assert!(haves.only_haves());
+        haves.count(&m);
+        assert!(!haves.only_haves());
     }
 }

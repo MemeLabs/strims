@@ -426,6 +426,87 @@ impl HavePace {
     }
 }
 
+/// The most units a [`PushRead`] reports.
+pub const MAX_PUSH_READ_UNITS: usize = 2;
+
+/// How the sender of a PUSH_READ read one unit the receiver pushed to it.
+///
+/// `bytes` and `span` are unsigned on the wire and take any value. A reader
+/// that narrows one saturates, `bytes` to `u32::MAX` and `span` to
+/// `i64::MAX`, so no claim wraps to a smaller or a negative one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PushReadUnit {
+    /// The unit's signed bin (its munro), as SIGNED_INTEGRITY names it.
+    pub bin: Bin,
+    /// The bytes of the link frames that carried the unit's pushed chunks,
+    /// their headers (4 bytes each) included.
+    pub bytes: u64,
+    /// Microseconds, by the sender's monotonic clock, from the read that
+    /// brought the first byte of the first of those frames to the read that
+    /// completed the last.
+    pub span: u64,
+}
+
+impl PushReadUnit {
+    pub fn byte_len(&self) -> usize {
+        uvarint_len(self.bin.0) + uvarint_len(self.bytes) + uvarint_len(self.span)
+    }
+
+    fn write(&self, e: &mut Enc<'_>) -> Result<(), Error> {
+        e.uvarint(self.bin.0)?;
+        e.uvarint(self.bytes)?;
+        e.uvarint(self.span)
+    }
+
+    fn decode(d: &mut Dec<'_>) -> Result<PushReadUnit, Error> {
+        Ok(PushReadUnit {
+            bin: Bin(d.uvarint()?),
+            bytes: d.uvarint()?,
+            span: d.uvarint()?,
+        })
+    }
+}
+
+/// A report on the sender's reads of the latest one or two units the
+/// receiver pushed to it.
+///
+/// On the wire: the units' count (a byte, 1..=[`MAX_PUSH_READ_UNITS`]), then
+/// the units, oldest first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PushRead {
+    /// The unit before `newest`, in a report on two.
+    pub older: Option<PushReadUnit>,
+    pub newest: PushReadUnit,
+}
+
+impl PushRead {
+    /// The units, oldest first.
+    pub fn units(&self) -> impl Iterator<Item = PushReadUnit> + use<> {
+        self.older.into_iter().chain([self.newest])
+    }
+
+    pub fn byte_len(&self) -> usize {
+        1 + self.units().map(|u| u.byte_len()).sum::<usize>()
+    }
+
+    fn encode(&self, e: &mut Enc<'_>) -> Result<(), Error> {
+        e.u8(1 + u8::from(self.older.is_some()))?;
+        self.units().try_for_each(|u| u.write(e))
+    }
+
+    fn decode(d: &mut Dec<'_>) -> Result<PushRead, Error> {
+        let older = match usize::from(d.u8()?) {
+            1 => None,
+            MAX_PUSH_READ_UNITS => Some(PushReadUnit::decode(d)?),
+            _ => return Err(Error::InvalidPushRead),
+        };
+        Ok(PushRead {
+            older,
+            newest: PushReadUnit::decode(d)?,
+        })
+    }
+}
+
 /// Withdraws requests for the chunks of `bin`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cancel {
@@ -971,6 +1052,7 @@ pub enum Message<'a> {
     StreamClose(StreamClose),
     Announce(Announce<'a>),
     HavePace(HavePace),
+    PushRead(PushRead),
     End,
 }
 
@@ -996,6 +1078,7 @@ impl<'a> Message<'a> {
             Message::StreamClose(_) => MessageType::StreamClose,
             Message::Announce(_) => MessageType::Announce,
             Message::HavePace(_) => MessageType::HavePace,
+            Message::PushRead(_) => MessageType::PushRead,
             Message::End => MessageType::End,
         }
     }
@@ -1023,6 +1106,7 @@ impl<'a> Message<'a> {
             Message::StreamCancel(_) | Message::StreamClose(_) => 2,
             Message::Announce(m) => m.byte_len(),
             Message::HavePace(_) => 1,
+            Message::PushRead(m) => m.byte_len(),
         }
     }
 
@@ -1085,6 +1169,7 @@ impl<'a> Message<'a> {
             | Message::StreamClose(StreamClose { stream }) => e.u16(stream)?,
             Message::Announce(m) => m.encode(&mut e)?,
             Message::HavePace(p) => e.u8(p.as_u8())?,
+            Message::PushRead(m) => m.encode(&mut e)?,
         }
         Ok(e.pos())
     }
@@ -1172,6 +1257,7 @@ impl<'a> Message<'a> {
             MessageType::HavePace => {
                 Message::HavePace(HavePace::from_u8(d.u8()?).ok_or(Error::InvalidHavePace)?)
             }
+            MessageType::PushRead => Message::PushRead(PushRead::decode(&mut d)?),
             MessageType::End => Message::End,
         };
         Ok((m, d.pos()))

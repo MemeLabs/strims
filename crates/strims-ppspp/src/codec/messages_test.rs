@@ -61,6 +61,19 @@ const FIRST: [AnnounceStream; 2] = [
     },
 ];
 
+const READ: [PushReadUnit; 2] = [
+    PushReadUnit {
+        bin: Bin(16007),
+        bytes: 33_800,
+        span: 23_600,
+    },
+    PushReadUnit {
+        bin: Bin(16023),
+        bytes: 33_812,
+        span: 2_400,
+    },
+];
+
 fn round_trip(m: Message<'_>) {
     let mut buf = vec![0u8; m.encoded_len()];
     assert_eq!(
@@ -165,6 +178,14 @@ fn message_marshal_unmarshal() {
         Message::Announce(Announce::with_streams(&ANNOUNCED, &FIRST).unwrap()),
         Message::HavePace(HavePace::Prompt),
         Message::HavePace(HavePace::Lazy),
+        Message::PushRead(PushRead {
+            older: None,
+            newest: READ[1],
+        }),
+        Message::PushRead(PushRead {
+            older: Some(READ[0]),
+            newest: READ[1],
+        }),
         Message::Choke,
         Message::Unchoke,
         Message::Restart,
@@ -446,7 +467,8 @@ fn type_names_and_wire_values() {
     assert_eq!(MessageType::from_u8(0), None);
     assert_eq!(MessageType::from_u8(18), Some(MessageType::Announce));
     assert_eq!(MessageType::from_u8(19), Some(MessageType::HavePace));
-    assert_eq!(MessageType::from_u8(20), None);
+    assert_eq!(MessageType::from_u8(20), Some(MessageType::PushRead));
+    assert_eq!(MessageType::from_u8(21), None);
     assert_eq!(
         ProtocolOptionType::from_u8(12),
         Some(ProtocolOptionType::Epoch)
@@ -470,6 +492,118 @@ fn have_pace_is_one_byte_of_two_values() {
         );
     }
     assert_eq!(Message::decode(&config(), &[t]), Err(Error::Truncated));
+}
+
+#[test]
+fn push_read_is_a_count_and_its_units_oldest_first() {
+    let t = MessageType::PushRead.as_u8();
+    let older = &[0x87, 0x7d, 0x88, 0x88, 0x02, 0xb0, 0xb8, 0x01][..];
+    let newest = &[0x97, 0x7d, 0x94, 0x88, 0x02, 0xe0, 0x12][..];
+    let one = PushRead {
+        older: None,
+        newest: READ[1],
+    };
+    let two = PushRead {
+        older: Some(READ[0]),
+        newest: READ[1],
+    };
+    assert_eq!(one.units().collect::<Vec<_>>(), READ[1..]);
+    assert_eq!(two.units().collect::<Vec<_>>(), READ);
+    for (m, want) in [
+        (one, [&[t, 1], newest].concat()),
+        (two, [&[t, 2], older, newest].concat()),
+    ] {
+        let mut buf = vec![0u8; 1 + m.byte_len()];
+        assert_eq!(Message::PushRead(m).encode(&mut buf), Ok(want.len()));
+        assert_eq!(buf, want);
+        // What follows the units is the next message's.
+        let mut more = want.clone();
+        more.push(MessageType::Choke.as_u8());
+        assert_eq!(
+            Message::decode(&config(), &more),
+            Ok((Message::PushRead(m), want.len()))
+        );
+        assert_eq!(
+            Reader::new(config(), &more).collect::<Vec<_>>(),
+            vec![Ok(Message::PushRead(m)), Ok(Message::Choke)]
+        );
+        // Missing bytes are truncated input, wherever it ends.
+        for n in 1..want.len() {
+            assert_eq!(
+                Message::decode(&config(), &want[..n]),
+                Err(Error::Truncated),
+                "{n}"
+            );
+        }
+    }
+    // A count past the units is truncated input.
+    assert_eq!(
+        Message::decode(&config(), &[&[t, 2], newest].concat()),
+        Err(Error::Truncated)
+    );
+}
+
+#[test]
+fn push_read_counts_are_one_or_two() {
+    let t = MessageType::PushRead.as_u8();
+    for count in (0..=u8::MAX).filter(|n| !(1..=2).contains(n)) {
+        let mut b = vec![t, count];
+        b.extend([1u8; 3 * 4]);
+        assert_eq!(
+            Message::decode(&config(), &b),
+            Err(Error::InvalidPushRead),
+            "{count}"
+        );
+        // The count alone decides it.
+        assert_eq!(
+            Message::decode(&config(), &b[..2]),
+            Err(Error::InvalidPushRead)
+        );
+    }
+}
+
+/// A non-minimal varint decodes to its value, which encodes minimally; one
+/// past 64 bits is an error.
+#[test]
+fn push_read_varints_are_the_codecs() {
+    let t = MessageType::PushRead.as_u8();
+    let wide = [t, 1, 0x87, 0x80, 0x00, 0x83, 0x80, 0x80, 0x00, 0x80, 0x00];
+    let m = Message::PushRead(PushRead {
+        older: None,
+        newest: PushReadUnit {
+            bin: Bin(7),
+            bytes: 3,
+            span: 0,
+        },
+    });
+    assert_eq!(Message::decode(&config(), &wide), Ok((m, wide.len())));
+    let mut buf = [0u8; 5];
+    assert_eq!(m.encode(&mut buf), Ok(5));
+    assert_eq!(buf, [t, 1, 7, 3, 0]);
+
+    // Every field in turn, of either unit.
+    let mut over = [0xffu8; 10];
+    over[9] = 0x02;
+    for field in 0..6 {
+        let mut b = vec![t, 2];
+        b.extend(vec![1u8; field]);
+        b.extend(over);
+        b.extend([1u8; 5]);
+        assert_eq!(Message::decode(&config(), &b), Err(Error::VarintOverflow));
+    }
+
+    // Any value is in bounds: the longest message is of two all-ones units.
+    let all = PushReadUnit {
+        bin: Bin(u64::MAX),
+        bytes: u64::MAX,
+        span: u64::MAX,
+    };
+    let longest = Message::PushRead(PushRead {
+        older: Some(all),
+        newest: all,
+    });
+    round_trip(longest);
+    assert_eq!(longest.encoded_len(), 62);
 }
 
 #[test]

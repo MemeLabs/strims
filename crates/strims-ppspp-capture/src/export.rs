@@ -15,8 +15,8 @@
 //! | `frame` | the frame's number in the dump, from 1; on a tap or sample row, the last frame's |
 //! | `swarm` | the swarm's id in the dump |
 //! | `channel` | the wire channel id |
-//! | `type` | `FRAME`, a message type (`DATA`, `HAVE`, `ACK`, `REQUEST`, `CANCEL`, `INTEGRITY`, `SIGNED_INTEGRITY`, `HANDSHAKE`, `RESTART`, `CHOKE`, `UNCHOKE`, `PING`, `PONG`, `STREAM_REQUEST`, `STREAM_CANCEL`, `STREAM_OPEN`, `STREAM_CLOSE`, `ANNOUNCE`, `HAVE_PACE`), `UNKNOWN_CHANNEL`, `MALFORMED`, `FRAME_ERROR`, `TapLost`, a tap kind's name ([`TAP_KINDS`](crate::TAP_KINDS)), or a sample source's ([`SAMPLE_KINDS`](crate::SAMPLE_KINDS)) |
-//! | `bin` | the bin |
+//! | `type` | `FRAME`, a message type (`DATA`, `HAVE`, `ACK`, `REQUEST`, `CANCEL`, `INTEGRITY`, `SIGNED_INTEGRITY`, `HANDSHAKE`, `RESTART`, `CHOKE`, `UNCHOKE`, `PING`, `PONG`, `STREAM_REQUEST`, `STREAM_CANCEL`, `STREAM_OPEN`, `STREAM_CLOSE`, `ANNOUNCE`, `HAVE_PACE`, `PUSH_READ`), `UNKNOWN_CHANNEL`, `MALFORMED`, `FRAME_ERROR`, `TapLost`, a tap kind's name ([`TAP_KINDS`](crate::TAP_KINDS)), or a sample source's ([`SAMPLE_KINDS`](crate::SAMPLE_KINDS)) |
+//! | `bin` | the bin; on PUSH_READ, its newest unit's |
 //! | `first`, `last` | its first and last chunk |
 //! | `stream` | the stream: a message's, or a single chunk's (`chunk % stream_count`) |
 //! | `ts` | DATA, SIGNED_INTEGRITY and REQUEST timestamps, ns |
@@ -31,6 +31,8 @@
 //! | `count` | on ANNOUNCE, its entries; on `TapLost`, the events lost |
 //! | `streams` | on ANNOUNCE, its stream items |
 //! | `pace` | on HAVE_PACE, `prompt` or `lazy` |
+//! | `bytes`, `span` | on PUSH_READ, its newest unit's bytes and read span, ns |
+//! | `older_bin`, `older_bytes`, `older_span` | on a PUSH_READ of two units, the older's |
 //!
 //! A tap row carries its decision's fields, and a sample row its
 //! source's, by their tables' names: a peer as its name in hex, a named
@@ -780,6 +782,28 @@ fn message_row(row: Row, m: &Message<'_>, p: &SwarmParams) -> Row {
                 kind: "HAVE_PACE",
                 other,
                 ..row
+            }
+        }
+        Message::PushRead(p) => {
+            let num = |k, v: u64| Some((k, Val::Num(i64::try_from(v).unwrap_or(i64::MAX))));
+            let ns = |us: u64| us.saturating_mul(1000);
+            let n = p.newest;
+            let newest = [num("bytes", n.bytes), num("span", ns(n.span))];
+            let older = p.older.map(|o| {
+                [
+                    num("older_bin", o.bin.0),
+                    num("older_bytes", o.bytes),
+                    num("older_span", ns(o.span)),
+                ]
+            });
+            let mut other = [None; MAX_TAP_FIELDS];
+            let fields = newest.into_iter().chain(older.into_iter().flatten());
+            for (f, v) in other.iter_mut().zip(fields) {
+                *f = v;
+            }
+            Row {
+                other,
+                ..with_bin("PUSH_READ", n.bin)
             }
         }
         Message::End => Row { kind: "END", ..row },

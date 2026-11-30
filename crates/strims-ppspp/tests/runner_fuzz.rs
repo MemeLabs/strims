@@ -15,8 +15,8 @@ use strims_base::time::{Duration, Time};
 use strims_binmap::Bin;
 use strims_ppspp::codec::{
     Ack, Announce, AnnounceEntry, Cancel, ChannelWriter, Data, Delays, Have, HavePace, Integrity,
-    Message, MessageWriter, Ping, Pong, Request, SignedIntegrity, StreamCancel, StreamClose,
-    StreamOpen, StreamRequest,
+    Message, MessageWriter, Ping, Pong, PushRead, PushReadUnit, Request, SignedIntegrity,
+    StreamCancel, StreamClose, StreamOpen, StreamRequest,
 };
 use strims_ppspp::integrity::{ProtectionMethod, VerifierOptions};
 use strims_ppspp::{
@@ -209,6 +209,8 @@ enum Msg {
     Announce(Vec<(u16, u64, u64, u64, u64, Vec<u8>)>),
     /// Lazy, or prompt.
     HavePace(bool),
+    /// The older unit, if any, and the newest: bin, bytes, span.
+    PushRead(Option<(Bin, u64, u64)>, (Bin, u64, u64)),
     Restart,
     Choke,
     Unchoke,
@@ -256,6 +258,11 @@ fn msg() -> impl Strategy<Value = Msg> {
         )
         .prop_map(Msg::Announce),
         2 => any::<bool>().prop_map(Msg::HavePace),
+        2 => (
+            prop::option::of((bin(), any::<u64>(), any::<u64>())),
+            (bin(), any::<u64>(), any::<u64>()),
+        )
+            .prop_map(|(o, n)| Msg::PushRead(o, n)),
         1 => Just(Msg::Restart),
         1 => Just(Msg::Choke),
         1 => Just(Msg::Unchoke),
@@ -333,6 +340,13 @@ fn encode(msgs: &[Msg], channel: u64) -> Vec<u8> {
                 true => HavePace::Lazy,
                 false => HavePace::Prompt,
             }),
+            Msg::PushRead(older, newest) => {
+                let unit = |&(bin, bytes, span): &_| PushReadUnit { bin, bytes, span };
+                Message::PushRead(PushRead {
+                    older: older.as_ref().map(unit),
+                    newest: unit(newest),
+                })
+            }
             Msg::Restart => Message::Restart,
             Msg::Choke => Message::Choke,
             Msg::Unchoke => Message::Unchoke,

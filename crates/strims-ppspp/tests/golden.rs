@@ -37,8 +37,9 @@ use strims_golden::Golden;
 use strims_ppspp::codec::{
     self, Ack, Announce, AnnounceEntry, AnnounceStream, Cancel, ChannelHeader, ChannelWriter, Data,
     Delays, EpochOption, FrameReader, Handshake, Have, HavePace, Integrity, Message, MessageWriter,
-    Ping, Pong, ProtocolOption, ProtocolOptionType, ProtocolOptions, Reader, ReaderConfig, Request,
-    SignedIntegrity, StreamCancel, StreamClose, StreamOpen, StreamRequest, Writer as CodecWriter,
+    Ping, Pong, ProtocolOption, ProtocolOptionType, ProtocolOptions, PushRead, PushReadUnit,
+    Reader, ReaderConfig, Request, SignedIntegrity, StreamCancel, StreamClose, StreamOpen,
+    StreamRequest, Writer as CodecWriter,
 };
 use strims_ppspp::integrity::{
     LiveSignatureAlgorithm, MerkleHashTreeFunction, ProtectionMethod, VerifierOptions,
@@ -167,6 +168,12 @@ fn codec_messages() {
         ProtocolOption::Version(1),
         ProtocolOption::Epoch(EpochOption::new(ms(-5), &sig64).unwrap()),
     ];
+
+    let most = PushReadUnit {
+        bin: Bin(u64::MAX),
+        bytes: u64::MAX,
+        span: u64::MAX,
+    };
 
     let expected: Vec<(&str, Message<'_>)> = vec![
         (
@@ -316,6 +323,39 @@ fn codec_messages() {
         ("announce_ask", Message::Announce(Announce::ASK)),
         ("have_pace_prompt", Message::HavePace(HavePace::Prompt)),
         ("have_pace_lazy", Message::HavePace(HavePace::Lazy)),
+        (
+            "push_read_one",
+            Message::PushRead(PushRead {
+                older: None,
+                newest: PushReadUnit {
+                    bin: Bin(16007),
+                    bytes: 33_800,
+                    span: 23_600,
+                },
+            }),
+        ),
+        (
+            "push_read_two",
+            Message::PushRead(PushRead {
+                older: Some(PushReadUnit {
+                    bin: Bin(16007),
+                    bytes: 33_800,
+                    span: 23_600,
+                }),
+                newest: PushReadUnit {
+                    bin: Bin(16023),
+                    bytes: 33_812,
+                    span: 2_400,
+                },
+            }),
+        ),
+        (
+            "push_read_max",
+            Message::PushRead(PushRead {
+                older: Some(most),
+                newest: most,
+            }),
+        ),
         ("end", Message::End),
     ];
 

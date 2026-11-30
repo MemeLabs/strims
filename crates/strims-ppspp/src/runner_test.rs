@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::answer_gate::BLOCKED_SPAN;
-use crate::codec::{ChannelWriter, Have, MessageWriter};
+use crate::codec::{ChannelWriter, Have, MessageWriter, Ping, PushRead, PushReadUnit};
 use crate::{SwarmId, SwarmOptions, WriterOptions, store};
 use strims_base::rng::det_rng;
 
@@ -547,6 +547,63 @@ fn unknown_channels_are_skipped() {
             .handle_frame(p.leech.peer, t(0), &frame[..n - 1])
             .is_err()
     );
+}
+
+/// A PUSH_READ is counted and dropped, whatever it claims, at a parent and
+/// at a child: the rest of its payload is handled, and nothing else moves.
+#[test]
+fn push_reads_are_dropped() {
+    let unit = PushReadUnit {
+        bin: Bin(7),
+        bytes: 33_800,
+        span: 23_600,
+    };
+    let most = PushReadUnit {
+        bin: Bin(u64::MAX),
+        bytes: u64::MAX,
+        span: u64::MAX,
+    };
+    let read = |older, newest| Message::PushRead(PushRead { older, newest });
+    let reads = [read(None, unit), read(Some(unit), most)];
+    let run = |reads: &[Message<'_>]| {
+        let mut p = Pair::with(hybrid(), hybrid());
+        push_to_leech(&mut p, 2);
+        let ends: Vec<_> = [(1, &mut p.seed), (2, &mut p.leech)]
+            .into_iter()
+            .map(|(channel, n)| {
+                let mut frame = vec![0u8; 256];
+                let mut cw = ChannelWriter::new(&mut frame, channel);
+                for m in reads.iter().chain([&Message::Ping(Ping { nonce: 9 })]) {
+                    cw.write(m).unwrap();
+                }
+                let len = cw.finish();
+                n.runner.handle_frame(n.peer, p.now, &frame[..len]).unwrap();
+                let stats = n.runner.channel_stats(n.peer, n.swarm).unwrap();
+                let events: Vec<_> = core::iter::from_fn(|| n.runner.poll_event()).collect();
+                (stats, events)
+            })
+            .collect();
+        for _ in 0..10 {
+            p.tick(50);
+        }
+        push_to_leech(&mut p, 2);
+        (ends, p.frames)
+    };
+    let (with, frames) = run(&reads);
+    let (without, plain) = run(&[]);
+    assert!(frames.len() > 10);
+    assert_eq!(frames, plain);
+    let len: usize = reads.iter().map(Message::encoded_len).sum();
+    for ((stats, events), (plain, plain_events)) in with.into_iter().zip(without) {
+        let inbound = ChannelMetrics {
+            push_read: 2,
+            push_read_bytes: len as u64,
+            ..plain.inbound
+        };
+        assert_eq!(stats, ChannelStats { inbound, ..plain });
+        assert_eq!(events, plain_events);
+        assert_eq!((stats.inbound.rejected, plain.inbound.push_read), (0, 0));
+    }
 }
 
 #[test]
