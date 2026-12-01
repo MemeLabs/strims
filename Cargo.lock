@@ -2179,6 +2179,9 @@ dependencies = [
 [[package]]
 name = "strims-looped"
 version = "0.1.0"
+dependencies = [
+ "strims-base",
+]
 
 [[package]]
 name = "strims-mpc"
@@ -2323,6 +2326,7 @@ dependencies = [
  "proptest",
  "prost",
  "rand_core 0.10.1",
+ "serde_json",
  "sha1",
  "sha2",
  "sha3",

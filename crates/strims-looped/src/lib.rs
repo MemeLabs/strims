@@ -39,8 +39,8 @@
 //! correctly rounded, once when the head is built). Rust never
 //! contracts a·b + c into an FMA, and the crate calls no `mul_add` and no
 //! libm; softmax's exponential is [`exp`]. [`log2`] and [`exp2`] are built
-//! the same way, for callers that take a net's inputs and outputs in log₂.
-//! The orders:
+//! the same way, for callers that take a net's inputs and outputs in log₂
+//! (all three are [`strims_base::math`]'s). The orders:
 //!
 //! - every matrix product's output is a sum from 0.0 over its inputs in
 //!   index order, each term rounded before it is added;
@@ -130,15 +130,12 @@
 //! ```
 
 mod error;
-mod exp;
 mod json;
-mod log2;
 mod net;
 mod run;
 
 pub use error::Error;
-pub use exp::{EXP_FLOPS, exp, exp2};
 pub use json::FORMAT;
-pub use log2::log2;
 pub use net::{Embedding, Head, Layer, Loops, Mask, Matrix, Net, Readout, default_scale};
 pub use run::{Run, Runner, Tokens};
+pub use strims_base::math::{EXP_FLOPS, exp, exp2, log2};

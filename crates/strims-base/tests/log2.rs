@@ -3,7 +3,7 @@
 
 //! `log2` against std's `f64::log2`.
 
-use strims_looped::log2;
+use strims_base::math::log2;
 
 /// The distance between two finite f64s of the same sign in units in the
 /// last place: the gap between their bit patterns.
@@ -99,7 +99,7 @@ fn digest(f: impl Fn(f64) -> f64, xs: impl Iterator<Item = f64>) -> u64 {
 fn log2_and_exp2_give_pinned_bits() {
     let grid = || (1..=1 << 16).map(|i| f64::from(i) * 0.013_7);
     let log2_bits = digest(log2, grid());
-    let exp2_bits = digest(strims_looped::exp2, grid().map(|x| x - 450.0));
+    let exp2_bits = digest(strims_base::math::exp2, grid().map(|x| x - 450.0));
     assert_eq!(
         (log2_bits, exp2_bits),
         (12_073_270_031_933_155_584, 11_645_318_295_692_603_408)

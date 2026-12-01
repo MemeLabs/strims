@@ -412,7 +412,7 @@ mod tests {
 
     #[test]
     fn a_replayed_record_gives_the_runs_tokens_and_readings() {
-        let meters = [looped(), "main".to_owned(), "train".to_owned()];
+        let meters = [looped(), "main".into(), "train".into(), "uplink".into()];
         for class in [Kind::Steady, Kind::Churn] {
             let mut c = Condition::draw(class, 301, Transport::Tcp, false, Shaper::Off);
             c.secs = 15;

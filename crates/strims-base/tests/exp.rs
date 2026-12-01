@@ -3,7 +3,7 @@
 
 //! `exp` against std's `f64::exp`.
 
-use strims_looped::exp;
+use strims_base::math::exp;
 
 /// The distance between two non-negative finite f64s in units in the last
 /// place: the gap between their bit patterns.

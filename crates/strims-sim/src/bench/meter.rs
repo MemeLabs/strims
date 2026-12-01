@@ -18,6 +18,8 @@
 //! ([`meters::Looped`]) runs a looped transformer of the weights at the
 //! path over the observations' tokens (`strims_ppspp::looped_meter`), and
 //! [`Keep::tokens`] dumps the tokens it reads beside the logs ([`dump`]).
+//! The `uplink` meter ([`meters::Uplink`]) computes the second net's program
+//! over the same fields (`strims_ppspp::uplink_meter`).
 //!
 //! A run's condition ([`plan::Condition`]) is drawn from its class and seed,
 //! and so is its traffic ([`plan::Traffic`]), so one seed is the same run

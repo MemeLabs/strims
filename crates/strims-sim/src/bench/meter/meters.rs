@@ -3,8 +3,8 @@
 
 //! Upload meters over what every transport offers ([`Obs`]), the
 //! references among them ([`Main`], [`Oracle`], [`Nominal`]), the looped
-//! transformer meter of a weights file ([`Looped`]), and the budget their
-//! readings drive ([`Budget`]).
+//! transformer meter of a weights file ([`Looped`]), the uplink meter
+//! ([`Uplink`]), and the budget their readings drive ([`Budget`]).
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -16,6 +16,7 @@ use strims_base::path::{LATEST_MAX_AGE, PathMeter, PathReading, aggregate, lates
 use strims_base::stats::Sma;
 use strims_base::time::{Duration, Time};
 use strims_ppspp::looped_meter::LoopedMeter;
+use strims_ppspp::uplink_meter::UplinkMeter;
 
 use super::Truth;
 use super::plan::{Condition, Role};
@@ -73,6 +74,7 @@ pub fn of_links(name: &str, present: &[bool]) -> Result<Box<dyn Meter>, String> 
     Ok(match name {
         "main" => Box::new(Main::new(present.len(), None)),
         "gcc" => Box::new(super::candidates::Gcc::new()),
+        "uplink" => Box::new(Uplink(UplinkMeter::new(present))),
         _ => {
             if let Some(path) = name.strip_prefix("looped:") {
                 return Ok(Box::new(Looped::load(Path::new(path), present)?));
@@ -164,6 +166,51 @@ impl Meter for Looped {
             .skip(1)
             .map(|(i, &v)| (Cow::Owned(format!("out{i}")), v))
             .collect();
+        Reading { capacity, diag }
+    }
+}
+
+/// The uplink meter ([`UplinkMeter`]), read as the looped one is: its
+/// program runs every [`PERIOD`](strims_ppspp::looped_meter::PERIOD) and its
+/// reading holds between. It logs what the last reading made of its inputs
+/// ([`Trace`](strims_ppspp::uplink_meter::program::Trace)) as `out1`, ...,
+/// under the looped meter's names since a replay's readings may hold no
+/// other keys (`hack/looped-meter/replay_dev.py`'s tests). In log₂ of bytes
+/// per second but for `out6`:
+///
+/// - `out1`: `dl`, what the node delivered over 1.9 s.
+/// - `out2`: `hold`, the copies' capacity.
+/// - `out3`: `cap`, what the units' level is believed up to.
+/// - `out4`: `level`, the uplink the units read; left out where no link
+///   counts.
+/// - `out5`: `estimate`, what the units and the hold read, queue or none.
+/// - `out6`: `queue`, 1 where it read a standing queue, else 0.
+pub struct Uplink(UplinkMeter);
+
+impl Meter for Uplink {
+    fn name(&self) -> &str {
+        "uplink"
+    }
+
+    fn observe(&mut self, now: Time, obs: &Obs<'_>) {
+        self.0.observe(now, obs);
+    }
+
+    fn reading(&mut self, now: Time, ctx: &Ctx) -> Reading {
+        let capacity = self.0.reading(now, ctx);
+        let diag = self.0.trace().map_or_else(Vec::new, |t| {
+            [
+                ("out1", Some(t.dl)),
+                ("out2", Some(t.hold)),
+                ("out3", Some(t.cap)),
+                ("out4", t.level),
+                ("out5", Some(t.estimate)),
+                ("out6", Some(f64::from(u8::from(t.queue)))),
+            ]
+            .into_iter()
+            .filter_map(|(k, v)| Some((Cow::Borrowed(k), v?)))
+            .collect()
+        });
         Reading { capacity, diag }
     }
 }

@@ -9,6 +9,7 @@
 //! their keys decide their allocations, never what they hold or yield.
 
 pub mod hash;
+pub mod math;
 pub mod path;
 pub mod rng;
 pub mod stats;

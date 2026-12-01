@@ -28,6 +28,7 @@ prost.workspace = true
 proptest.workspace = true
 strims-wan.workspace = true
 strims-ppspp-capture.workspace = true
+serde_json.workspace = true
 tracking-allocator = "0.4"
 
 [lints]

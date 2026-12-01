@@ -31,9 +31,10 @@
 //!   its pushes leave.
 //! - [`route`]: a hybrid node's requests to whoever is expected to deliver
 //!   first.
-//! - [`meter_obs`]: what an upload meter observes of a node's links, and
+//! - [`meter_obs`]: what an upload meter observes of a node's links,
 //!   [`looped_meter`]: a meter that reads them through a looped transformer
-//!   of hand-written weights.
+//!   of hand-written weights, and [`uplink_meter`]: one that computes the
+//!   second of those nets' program as plain arithmetic.
 //!
 //! # Driving the runner
 //!
@@ -103,6 +104,7 @@ mod swarm;
 mod swarm_id;
 mod tap;
 mod time_set;
+pub mod uplink_meter;
 mod uri;
 mod windowed;
 mod writer;

@@ -128,16 +128,16 @@ pub const CATEGORICAL: [(&str, &[&str]); 3] = [
     ("role", &["seed", "relay"]),
     ("cut", &["no", "yes"]),
 ];
-const KIND_QUERY: u32 = 0;
-const KIND_LINK: u32 = 1;
-const KIND_BIN: u32 = 2;
+pub(crate) const KIND_QUERY: u32 = 0;
+pub(crate) const KIND_LINK: u32 = 1;
+pub(crate) const KIND_BIN: u32 = 2;
 
 macro_rules! fields {
     ($($id:ident: $name:literal $unit:literal,)*) => {
         /// A raw numeric field, in schema order.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         #[repr(usize)]
-        enum F { $($id,)* }
+        pub(crate) enum F { $($id,)* }
 
         /// Each raw field's name and unit, in schema order.
         const RAW: &[(&str, &str)] = &[$(($name, $unit),)*];
@@ -841,6 +841,11 @@ impl Tokenizer {
             categorical: &self.categorical,
         }
     }
+}
+
+/// A token's raw field `f` among its numeric fields (0 past their end).
+pub(crate) fn raw_field(numeric: &[f64], f: F) -> f64 {
+    numeric.get(2 * f as usize).copied().unwrap_or(0.0)
 }
 
 fn set(raw: &mut [f64; RAW_FIELDS], f: F, v: f64) {

@@ -5,8 +5,9 @@
 
 use std::collections::BTreeMap;
 
+use strims_base::math::EXP_FLOPS;
+
 use crate::Error;
-use crate::exp::EXP_FLOPS;
 
 /// A row-major matrix: entry (r, c) is `data[r * cols + c]`.
 #[derive(Debug, Clone, PartialEq)]

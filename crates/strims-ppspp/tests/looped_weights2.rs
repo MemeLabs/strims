@@ -13,6 +13,7 @@ use strims_ppspp::looped_meter::{
     BINS, CATEGORICAL_FIELDS, LoopedMeter, MAX_FLOPS_PER_READING, MAX_TOKENS, NUMERIC_FIELDS, lg,
     numeric_field,
 };
+use strims_ppspp::uplink_meter::program::{Inputs, read};
 
 const WEIGHTS: &str = include_str!("../meter/looped2.json");
 
@@ -479,6 +480,35 @@ fn committed_weights_read_fixed_readings_as_the_algorithm() {
             "{}: {got} against {}",
             r.name,
             r.want
+        );
+    }
+}
+
+#[test]
+fn the_uplink_program_reads_fixed_readings_as_the_algorithm() {
+    let net = Net::from_json(WEIGHTS).unwrap();
+    let mut runner = Runner::new();
+    let mut inputs = Inputs::default();
+    for r in FIXED {
+        let (numeric, categorical) = tokens(r);
+        let tokens = || Tokens {
+            n: categorical.len() / CATEGORICAL_FIELDS,
+            numeric: &numeric,
+            categorical: &categorical,
+        };
+        inputs.set(&tokens());
+        let got = read(&inputs);
+        assert!(
+            (got - r.want).abs() < 1e-6,
+            "{}: {got} against {}",
+            r.name,
+            r.want
+        );
+        let read = runner.run(&net, tokens()).unwrap().out[0];
+        assert!(
+            (got - read).abs() < TOLERANCE,
+            "{}: {got} against the net's {read}",
+            r.name
         );
     }
 }

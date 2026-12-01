@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+strims-base.workspace = true
 
 [lints]
 workspace = true

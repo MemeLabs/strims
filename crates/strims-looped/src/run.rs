@@ -3,7 +3,8 @@
 
 //! The runner: embedding, R passes of the block, readout.
 
-use crate::exp::exp;
+use strims_base::math::exp;
+
 use crate::net::{
     Mask, Matrix, embed_flops, ffn_flops, out_flops, qkv_flops, query_flops, readout_flops,
 };
