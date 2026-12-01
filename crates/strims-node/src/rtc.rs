@@ -25,7 +25,7 @@ use std::task::Poll;
 
 use slotmap::{Key, KeyData};
 use strims_base::rng::DetRng;
-use strims_base::time::Time;
+use strims_base::time::{Stamp, Time};
 use strims_node_core::rtc::{RtcCloseReason, RtcConn, RtcEndpoint, RtcEvent};
 use strims_node_core::{DriverMetrics, NodeConfig, NodeError};
 use strims_vnic::webrtc::{RemoteDescriptionAction, SessionDescription};
@@ -124,6 +124,8 @@ pub(crate) async fn bind_webrtc<N: Net>(
 pub(crate) struct NativeRtc {
     ep: WebRtcEndpoint,
     sockets: Vec<UdpIo>,
+    /// The stamp of the last datagram handled.
+    read: Stamp,
 }
 
 impl NativeRtc {
@@ -135,6 +137,7 @@ impl NativeRtc {
         NativeRtc {
             ep,
             sockets: setup.sockets,
+            read: Stamp::default(),
         }
     }
 }
@@ -204,9 +207,12 @@ impl RtcEndpoint for NativeRtc {
                 conn: rtc_conn(conn),
                 mtu,
             },
+            // str0m hands a message over while it handles the datagram that
+            // completed it, and the node drains the events after each.
             Event::Data { conn, data } => RtcEvent::Data {
                 conn: rtc_conn(conn),
                 data,
+                read: self.read,
             },
             Event::Writable(c) => RtcEvent::Writable(rtc_conn(c)),
             Event::Closed { conn, reason } => RtcEvent::Closed {
@@ -261,12 +267,14 @@ impl RtcEndpoint for NativeRtc {
         now: Time,
         socket: usize,
         from: SocketAddr,
+        read: Stamp,
         data: &[u8],
         metrics: &mut DriverMetrics,
     ) -> bool {
         let Some(addr) = self.sockets.get(socket).map(|s| s.addr) else {
             return false;
         };
+        self.read = read;
         metrics.udp_datagrams_read += 1;
         metrics.udp_bytes_read += data.len() as u64;
         if !self.ep.handle_udp_input(now, from, addr, data) {
@@ -289,9 +297,124 @@ impl RtcEndpoint for NativeRtc {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use slotmap::SlotMap;
+    use strims_base::rng::det_rng;
+    use strims_base::time::Duration;
 
     use super::*;
+
+    /// An endpoint whose socket the test reads and writes.
+    struct End {
+        rtc: NativeRtc,
+        addr: SocketAddr,
+        sent: mpsc::Receiver<(SocketAddr, Vec<u8>)>,
+        /// The datagrams it was handed, whose numbers are their stamps.
+        handled: i64,
+        /// Its events, each with the stamp of the last of those before it.
+        events: Vec<(RtcEvent, Stamp)>,
+    }
+
+    impl End {
+        fn new(i: u8, now: Time) -> End {
+            let addr = SocketAddr::from(([10, 0, 0, i], 7000));
+            let (send_tx, sent) = mpsc::channel(1024);
+            let setup = RtcSetup {
+                config: EndpointConfig {
+                    ice_servers: Some(vec![]),
+                    ..EndpointConfig::default()
+                },
+                sockets: vec![UdpIo {
+                    addr,
+                    send_tx,
+                    read_free_tx: mpsc::channel(1).0,
+                }],
+            };
+            End {
+                rtc: NativeRtc::new(setup, now, det_rng(u64::from(i))),
+                addr,
+                sent,
+                handled: 0,
+                events: Vec::new(),
+            }
+        }
+
+        /// Drains the endpoint, as the node does after each call into it.
+        fn drain(&mut self) {
+            self.rtc.flush(&mut DriverMetrics::default());
+            while let Some(e) = self.rtc.poll_event() {
+                self.events.push((e, Stamp::from_nanos(self.handled)));
+            }
+        }
+
+        /// Hands `to` the datagrams sent. Returns whether there were any.
+        fn deliver(&mut self, to: &mut End, now: Time) -> bool {
+            self.drain();
+            let mut any = false;
+            while let Ok((dst, data)) = self.sent.try_recv() {
+                assert_eq!(dst, to.addr);
+                any = true;
+                to.handled += 1;
+                let read = Stamp::from_nanos(to.handled);
+                let m = &mut DriverMetrics::default();
+                assert!(to.rtc.handle_datagram(now, 0, self.addr, read, &data, m));
+                to.drain();
+            }
+            any
+        }
+
+        fn describe(&mut self, conn: RtcConn, now: Time) -> SessionDescription {
+            let Poll::Ready(desc) = self.rtc.poll_local_description(now, conn) else {
+                unreachable!("host candidates alone are gathered at once");
+            };
+            desc.unwrap()
+        }
+    }
+
+    /// A message comes with the stamp of the datagram that completed it.
+    #[test]
+    fn a_message_has_the_stamp_of_its_last_datagram() {
+        let mut now = Time::from_unix_millis(1_700_000_000_000);
+        let (mut a, mut b) = (End::new(1, now), End::new(2, now));
+        let ca = a.rtc.create_connection(now).unwrap();
+        let cb = b.rtc.create_connection(now).unwrap();
+        let offer = a.describe(ca, now);
+        b.rtc.set_remote_description(now, cb, &offer).unwrap();
+        let answer = b.describe(cb, now);
+        a.rtc.set_remote_description(now, ca, &answer).unwrap();
+        // Larger than a datagram: several bring it.
+        let message = [7; 4000];
+        let mut written = None;
+        for _ in 0..1000 {
+            while a.deliver(&mut b, now) | b.deliver(&mut a, now) {}
+            let open = |e: &End| {
+                e.events
+                    .iter()
+                    .any(|(e, _)| matches!(e, RtcEvent::Open { .. }))
+            };
+            if written.is_none() && open(&a) && open(&b) {
+                written = Some(b.handled);
+                assert_eq!(a.rtc.write(ca, &message), Ok(message.len()));
+            }
+            now += Duration::from_millis(10);
+            a.rtc.handle_timeout(now);
+            b.rtc.handle_timeout(now);
+        }
+        let data: Vec<_> = b
+            .events
+            .iter()
+            .filter_map(|(e, last)| match e {
+                RtcEvent::Data { data, read, .. } => Some((data.len(), *read, *last)),
+                _ => None,
+            })
+            .collect();
+        let [(len, read, last)] = data[..] else {
+            unreachable!("one message was written: {data:?}");
+        };
+        assert_eq!((len, read), (message.len(), last));
+        assert!(read.as_nanos() >= written.unwrap() + 4, "{read:?}");
+    }
 
     /// Connection ids survive the trip through `RtcConn`, versions
     /// included, so a reused slot is a different connection.

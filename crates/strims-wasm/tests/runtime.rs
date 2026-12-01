@@ -111,6 +111,28 @@ async fn now_holds_within_a_turn_and_moves_between_turns() {
     );
 }
 
+/// Stamps run on within a turn of the event loop, and neither start the
+/// turn's time nor move it.
+#[wasm_bindgen_test]
+async fn stamps_run_on_within_a_turn() {
+    clock::yield_now().await;
+    let wall = Time::from_unix_millis(js_sys::Date::now() as i64);
+    let start = clock::stamp();
+    let mut last = start;
+    while last - start < Duration::from_millis(5) {
+        let s = clock::stamp();
+        assert!(s >= last, "{last:?} then {s:?}");
+        last = s;
+    }
+    let first = clock::now();
+    assert!(
+        first >= wall + Duration::from_millis(4),
+        "{first:?} is not read past {wall:?}"
+    );
+    while clock::stamp() - last < Duration::from_millis(5) {}
+    assert_eq!(clock::now(), first, "the clock moved within a turn");
+}
+
 #[wasm_bindgen_test]
 async fn yield_lets_macrotasks_run() {
     // A message posted on another channel before the yield is delivered

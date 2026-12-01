@@ -17,7 +17,7 @@ mod common;
 use std::collections::VecDeque;
 
 use common::{Node, Tag, now, pump};
-use strims_base::time::Duration;
+use strims_base::time::{Duration, Stamp};
 use strims_proto::vnic::v1::PeerInit;
 use strims_vnic::host::CloseReason;
 use strims_vnic::stream::encode_stream_message;
@@ -147,6 +147,56 @@ fn frames_right_behind_peer_init_wait_for_handlers() {
     b.input(lb, now(), &mut held, &mut on_peer).unwrap();
     let got: Vec<&[u8]> = b.recv.iter().map(|r| r.3.as_slice()).collect();
     assert_eq!(got, vec![&b"one"[..], b"two"]);
+    // Both came in that read.
+    let read = Stamp::from_nanos(b.inputs);
+    assert_eq!(b.stamps, vec![(read, read); 2]);
+}
+
+/// On a plain link and on an encrypted one, a frame carries the stamp of
+/// the input that held its header's first byte and of the one that held its
+/// last byte, one stamp for a frame within an input.
+#[test]
+fn frames_carry_the_stamps_of_the_inputs_that_held_them() {
+    for aes in [false, true] {
+        let mut a = Node::new(1, "a");
+        let mut b = Node::new(2, "b");
+        let mut on_peer = handlers(&[7]);
+        let (la, lb) = if aes {
+            connect_aes(&mut a, &mut b, &mut on_peer)
+        } else {
+            let la = a.host.add_link(now(), plain(1000)).unwrap();
+            let lb = b.host.add_link(now(), plain(1000)).unwrap();
+            pump(&mut a, la, &mut b, lb, now(), usize::MAX, &mut on_peer);
+            (la, lb)
+        };
+        let w = a.host.open_writer(la, 7, a.host.qos_root(), 0).unwrap();
+        // The first egress carries the link's probe.
+        send_all(&mut a, &mut []);
+        pump(&mut a, la, &mut b, lb, now(), usize::MAX, &mut on_peer);
+        let msgs = VecDeque::from(vec![vec![1; 100], vec![2; 200], vec![3; 50]]);
+        send_all(&mut a, &mut [(w, msgs)]);
+        let mut wire = a.take_transmit(la);
+        assert_eq!(wire.len(), 100 + 200 + 50 + 3 * FRAME_HEADER_LEN);
+        // The first frame whole with a byte of the second's header, two
+        // pieces of the second, then its end with the third.
+        let mut rest = wire.as_mut_slice();
+        for n in [105, 50, 100, 107] {
+            let (chunk, tail) = rest.split_at_mut(n);
+            b.input(lb, now(), chunk, &mut on_peer).unwrap();
+            rest = tail;
+        }
+        assert_eq!(b.recv.len(), 3, "aes {aes}");
+        let input = |i: i64| Stamp::from_nanos(b.inputs - 3 + i);
+        assert_eq!(
+            b.stamps,
+            vec![
+                (input(0), input(0)),
+                (input(0), input(3)),
+                (input(3), input(3)),
+            ],
+            "aes {aes}"
+        );
+    }
 }
 
 fn connect_aes(
@@ -293,7 +343,8 @@ fn failed_peer_init_is_reported() {
     );
     assert!(!b.host.has_link(lb));
     assert_eq!(
-        b.host.handle_link_input(lb, now(), &mut [0], &mut |_| {}),
+        b.host
+            .handle_link_input(lb, now(), Stamp::default(), &mut [0], &mut |_| {}),
         Err(Error::UnknownLink)
     );
 

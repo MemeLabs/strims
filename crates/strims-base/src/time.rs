@@ -6,7 +6,8 @@
 //! [`Time`] is nanoseconds since the Unix epoch, kept at millisecond
 //! precision so it round-trips through the wire format. [`Duration`] is
 //! signed because peer timestamps come from other clocks and differences
-//! between them can be negative.
+//! between them can be negative. [`Stamp`] is a driver's reading of its
+//! monotonic clock at an event, for spans a millisecond is too coarse for.
 //!
 //! All arithmetic saturates.
 
@@ -301,9 +302,50 @@ impl fmt::Display for Time {
     }
 }
 
+/// A driver's reading of its platform's monotonic clock, as fine as the
+/// platform gives it, taken as the event it stamps happens.
+///
+/// Its origin is the clock's own, so only the difference of two stamps of
+/// one node's clock means anything: a stamp has no wire form, names no
+/// [`Time`] and no deadline, and never leaves its node. A clock too coarse
+/// to tell two events apart gives them one stamp.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Stamp(i64);
+
+impl Stamp {
+    /// `n` nanoseconds past the clock's origin.
+    pub const fn from_nanos(n: i64) -> Stamp {
+        Stamp(n)
+    }
+
+    /// Nanoseconds past the clock's origin.
+    pub const fn as_nanos(self) -> i64 {
+        self.0
+    }
+}
+
+impl Sub for Stamp {
+    type Output = Duration;
+    fn sub(self, o: Stamp) -> Duration {
+        Duration(self.0.saturating_sub(o.0))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stamps_differ_by_nanoseconds() {
+        let a = Stamp::from_nanos(1_000_000_001);
+        let b = Stamp::from_nanos(1_000_100_000);
+        assert_eq!(b - a, Duration::from_nanos(99_999));
+        assert_eq!(a - b, Duration::from_nanos(-99_999));
+        assert!(a < b);
+        let (min, max) = (Stamp::from_nanos(i64::MIN), Stamp::from_nanos(i64::MAX));
+        assert_eq!(max - min, Duration::MAX);
+        assert_eq!(min - max, Duration::MIN);
+    }
 
     #[test]
     fn wire_round_trip() {

@@ -56,7 +56,7 @@ use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering, fence};
 
-use strims_base::time::{Duration, Time};
+use strims_base::time::{Duration, Stamp, Time};
 use strims_vnic::{DialTarget, LinkConfig, LinkDescription, LinkInterface, PeerKey as LinkKey};
 use tokio::sync::{mpsc, oneshot};
 
@@ -117,11 +117,22 @@ impl fmt::Debug for Command {
 /// Everything the node task hears from the driver's tasks. `T` is the
 /// driver's transport ([`NodeIo::Transport`]).
 pub enum Input<T> {
-    /// `buf[..len]` was read from the link.
+    /// `buf[..len]` was read from the link, at `read`.
     Read {
         link: LinkKey,
         buf: Vec<u8>,
         len: usize,
+        /// The driver's stamp of the bytes' delivery; the last's, for a read
+        /// of bytes delivered apart. A browser takes it as a message's
+        /// callback runs, and a native node as it reads a WebSocket message,
+        /// before the message's bytes wait for a buffer or for the node
+        /// task. A native TCP link or UDP socket is read only into a free
+        /// buffer (`BufferConfig::read_buffers`,
+        /// `WebRtcConfig::udp_read_buffers`), and a WebSocket's next message
+        /// only once this one's bytes have theirs: what comes while a busy
+        /// node holds them all waits in the kernel, and is stamped late, when
+        /// one is back. No read's is before its link's last.
+        read: Stamp,
     },
     /// The writer task wrote `buf` and returns it.
     WriteDone {
@@ -136,7 +147,7 @@ pub enum Input<T> {
     /// A transport is ready for vnic: a dial (`dial`) or an accepted
     /// connection finished its transport handshake (TCP mux init,
     /// WebSocket upgrade), or the data channel of WebRTC connection `rtc`
-    /// opened. `leftover` was read past the handshake.
+    /// opened.
     ///
     /// A data channel becomes a link of `config` (`LinkConfig::webrtc`)
     /// while its connection is live and has none; otherwise the transport
@@ -145,7 +156,7 @@ pub enum Input<T> {
         dial: Option<DialId>,
         transport: T,
         config: LinkConfig,
-        leftover: Vec<u8>,
+        leftover: Leftover,
         /// The socket's `TCP_NOTSENT_LOWAT`, when set: the link's writes
         /// are cut to it.
         notsent_lowat: Option<u32>,
@@ -170,18 +181,29 @@ pub enum Input<T> {
     AcceptFailed {
         error: String,
     },
-    /// `buf[..len]` arrived from `from` on WebRTC UDP socket `socket`
+    /// `buf[..len]` arrived from `from` on WebRTC UDP socket `socket`, read
+    /// at `read` as [`Input::Read`]'s are
     /// ([`RtcEndpoint::handle_datagram`](crate::rtc::RtcEndpoint::handle_datagram)).
     Datagram {
         socket: usize,
         buf: Vec<u8>,
         len: usize,
         from: SocketAddr,
+        read: Stamp,
     },
     /// The WebRTC interface's STUN servers, (re)resolved.
     StunServers(Vec<SocketAddr>),
     /// A signal about a WebRTC connection outside the node task.
     Signal(RtcInput),
+}
+
+/// What a transport's handshake read past its end: the first of its link's
+/// bytes, and the stamp of the read that brought them ([`Input::Read`]'s).
+/// The default is none.
+#[derive(Debug, Default)]
+pub struct Leftover {
+    pub bytes: Vec<u8>,
+    pub read: Stamp,
 }
 
 /// Where the driver's tasks send [`Input`]s. Bounded
@@ -429,7 +451,9 @@ pub trait NodeIo: 'static {
 
     /// The current time at the driver's finest precision, for the timer
     /// log ([`NodeConfig::timer_log`]), which alone reads it: nothing the
-    /// node decides does. By default [`NodeIo::now`].
+    /// node decides does. The one decision that needs less than a
+    /// millisecond, an upload meter's, reads the stamps its frames came
+    /// with ([`Input::Read`]). By default [`NodeIo::now`].
     fn precise_now(&self) -> Time {
         self.now()
     }
@@ -848,12 +872,17 @@ impl<I: NodeIo> NodeTask<I> {
     fn handle_input(&mut self, input: Input<I::Transport>) {
         let now = self.io.now();
         match input {
-            Input::Read { link, mut buf, len } => {
+            Input::Read {
+                link,
+                mut buf,
+                len,
+                read,
+            } => {
                 if let Some(log) = &self.state.link_sink {
                     log.record(link_id(link), LinkEvent::Taken(len));
                 }
                 if let Some(data) = buf.get_mut(..len) {
-                    self.state.handle_read(link, now, data);
+                    self.state.handle_read(link, now, read, data);
                 }
                 self.state.return_read_buf(link, buf);
             }
@@ -863,7 +892,7 @@ impl<I: NodeIo> NodeTask<I> {
                 dial,
                 transport,
                 config,
-                mut leftover,
+                leftover,
                 notsent_lowat,
                 rtc,
                 in_process,
@@ -875,7 +904,7 @@ impl<I: NodeIo> NodeTask<I> {
                     config,
                     notsent_lowat,
                     in_process,
-                    &mut leftover,
+                    leftover,
                     now,
                 );
             }
@@ -889,9 +918,10 @@ impl<I: NodeIo> NodeTask<I> {
                 buf,
                 len,
                 from,
+                read,
             } => {
                 if let Some(data) = buf.get(..len) {
-                    self.state.handle_datagram(socket, from, data, now);
+                    self.state.handle_datagram(socket, from, data, now, read);
                 }
                 self.state.return_udp_buf(socket, buf);
             }
@@ -916,7 +946,7 @@ impl<I: NodeIo> NodeTask<I> {
         mut config: LinkConfig,
         notsent_lowat: Option<u32>,
         in_process: bool,
-        leftover: &mut [u8],
+        mut leftover: Leftover,
         now: Time,
     ) {
         if let Some(conn) = rtc
@@ -965,12 +995,13 @@ impl<I: NodeIo> NodeTask<I> {
         }
         let io = self.spawn_link_io(link, transport, max_write, write_buffers, rtc.is_some());
         self.state.insert_link(link, kind, io, dial, rtc);
-        if !leftover.is_empty() {
+        let bytes = &mut leftover.bytes;
+        if !bytes.is_empty() {
             if let Some(log) = &self.state.link_sink {
-                log.record(link_id(link), LinkEvent::Read(leftover.len()));
-                log.record(link_id(link), LinkEvent::Taken(leftover.len()));
+                log.record(link_id(link), LinkEvent::Read(bytes.len()));
+                log.record(link_id(link), LinkEvent::Taken(bytes.len()));
             }
-            self.state.handle_read(link, now, leftover);
+            self.state.handle_read(link, now, leftover.read, bytes);
         }
     }
 
@@ -1128,11 +1159,32 @@ mod tests {
             dial: None,
             transport: (),
             config: LinkConfig::tcp_accept(),
-            leftover: Vec::new(),
+            leftover: Leftover::default(),
             notsent_lowat: None,
             rtc: None,
             in_process: false,
         }
+    }
+
+    /// What an accepted connection's handshake read of its link's bytes is
+    /// read at that read's stamp.
+    #[test]
+    fn a_leftover_is_read_at_its_own_stamp() {
+        let read = Stamp::from_nanos(1_200_007);
+        let mut a = browser(1);
+        a.task.handle_input(Input::Connected {
+            dial: None,
+            transport: (),
+            config: LinkConfig::tcp_accept(),
+            leftover: Leftover {
+                bytes: vec![0; 8],
+                read,
+            },
+            notsent_lowat: None,
+            rtc: None,
+            in_process: false,
+        });
+        assert_eq!(a.task.state.reads, [read]);
     }
 
     /// Runs a node's loop on `io` over `n` accepted connections queued
@@ -1329,7 +1381,7 @@ mod tests {
             dial: None,
             transport: (),
             config: LinkConfig::webrtc(),
-            leftover: Vec::new(),
+            leftover: Leftover::default(),
             notsent_lowat: None,
             rtc: Some(conn),
             in_process,
@@ -1483,6 +1535,7 @@ mod tests {
                 link: to_link,
                 buf: read,
                 len,
+                read: Stamp::default(),
             });
             from.task.handle_input(Input::WriteDone {
                 link: from_link,
@@ -1666,7 +1719,12 @@ mod tests {
                     }
                     moved = true;
                     s.runner
-                        .handle_frame(self.node_peer, self.now, &buf[..n])
+                        .handle_frame(
+                            self.node_peer,
+                            self.now,
+                            strims_ppspp::FrameRead::default(),
+                            &buf[..n],
+                        )
                         .unwrap();
                 }
                 while s.runner.wants_transmit(self.node_peer) {
@@ -1676,7 +1734,12 @@ mod tests {
                     }
                     moved = true;
                     self.runner
-                        .handle_frame(self.peer, self.now, &buf[..n])
+                        .handle_frame(
+                            self.peer,
+                            self.now,
+                            strims_ppspp::FrameRead::default(),
+                            &buf[..n],
+                        )
                         .unwrap();
                 }
                 s.test_process_events(self.now);

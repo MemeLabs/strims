@@ -18,7 +18,7 @@
 //! ```text
 //! vnic PeerAdded { peer, .. }     vpn.add_peer(&mut vnic, net, peer, src_port, dst_port, Tag::Vpn(net))
 //! vnic PeerRemoved { peer, .. }   vpn.handle_peer_removed(peer)
-//! vnic.handle_link_input(link, now, buf, &mut |f| match f.handler {
+//! vnic.handle_link_input(link, now, read, buf, &mut |f| match f.handler {
 //!     Tag::Vpn(net) => { let _ = vpn.handle_frame(now, net, f.peer, f.body); }
 //!     ..
 //! })

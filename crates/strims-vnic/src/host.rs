@@ -105,7 +105,7 @@ use strims_base::path::{
     Echo, PROBE_INTERVAL, PathMeter, PathReading, PathSample, ProbeRecord, ProbeRide,
 };
 use strims_base::rng::DetRng;
-use strims_base::time::{Duration, Time};
+use strims_base::time::{Duration, Stamp, Time};
 use strims_crypto::{
     CertificateChain, CertificateErrors, Issuer, key_to_curve25519, new_certificate_request,
     new_self_signed_certificate, public_key_to_curve25519, sign_certificate_request,
@@ -414,6 +414,10 @@ pub struct InboundFrame<'a, T> {
     /// The tag given to [`Host::set_handler`] for this port.
     pub handler: T,
     pub body: &'a [u8],
+    /// The stamps of the inputs that held the frame's first byte (its
+    /// header's) and its last, equal for a frame within one input.
+    pub started: Stamp,
+    pub read: Stamp,
 }
 
 /// A send opportunity offered by [`Host::poll_egress`].
@@ -839,7 +843,7 @@ impl<T: Copy> Host<T> {
     /// ```text
     /// let mut off = 0;
     /// while off < n {
-    ///     off += host.handle_link_input(link, now, &mut buf[off..n], &mut dispatch)?;
+    ///     off += host.handle_link_input(link, now, read, &mut buf[off..n], &mut dispatch)?;
     ///     while let Some(event) = host.poll_event() { /* ... */ }
     /// }
     /// ```
@@ -849,6 +853,10 @@ impl<T: Copy> Host<T> {
     /// hasn't run [`Host::handle_timeout`] yet): the link is closed and an
     /// [`Event::LinkClosed`] is queued.
     ///
+    /// `read` is when the driver's transport delivered `data`, the same for
+    /// every call that feeds one read. Frames carry it on
+    /// ([`InboundFrame`]); the host reads it for nothing of its own.
+    ///
     /// Frames on [`ports::KEEPALIVE_PORT`] go to the path measure (see
     /// Path in the module docs) and are counted
     /// ([`HostMetrics::keepalive_read_count`]).
@@ -856,6 +864,7 @@ impl<T: Copy> Host<T> {
         &mut self,
         link: PeerKey,
         now: Time,
+        read: Stamp,
         data: &mut [u8],
         dispatch: &mut impl FnMut(InboundFrame<'_, T>),
     ) -> Result<usize, Error> {
@@ -865,7 +874,7 @@ impl<T: Copy> Host<T> {
             self.metrics.handshake_timeout_count += 1;
             Err(Error::HandshakeTimeout)
         } else {
-            self.link_input(link, now, data, dispatch)
+            self.link_input(link, now, read, data, dispatch)
         };
         if let Err(e) = &res {
             self.close_link(link, Some(CloseReason::Failed(e.clone())));
@@ -877,6 +886,7 @@ impl<T: Copy> Host<T> {
         &mut self,
         key: PeerKey,
         now: Time,
+        read: Stamp,
         data: &mut [u8],
         dispatch: &mut impl FnMut(InboundFrame<'_, T>),
     ) -> Result<usize, Error> {
@@ -934,7 +944,7 @@ impl<T: Copy> Host<T> {
                         &mut link.echo_release,
                         &mut link.echo_rides,
                     );
-                    link.decoder.decode(rest, &mut |f| {
+                    link.decoder.decode(rest, read, &mut |f, started| {
                         if f.port == ports::KEEPALIVE_PORT {
                             metrics.keepalive_read_count += 1;
                             peer.sends_keepalives = true;
@@ -990,6 +1000,8 @@ impl<T: Copy> Host<T> {
                                 port: f.port,
                                 handler,
                                 body: f.body,
+                                started,
+                                read,
                             }),
                             None => metrics.frame_handler_not_found_count += 1,
                         }

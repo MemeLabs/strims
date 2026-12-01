@@ -131,7 +131,7 @@ pub use peer::{MetricsSnapshot, PeerMetricsSnapshot, PeerStats, TransferMetricsS
 pub use peer_data_queue::DATA_QUEUE_CAP;
 pub use push_read::{PushReadReport, ReadUnit};
 pub use runner::{
-    ChannelStats, ChannelTotals, Event, MAX_PEER_QOS_WEIGHT, MIN_PEER_QOS_WEIGHT,
+    ChannelStats, ChannelTotals, Event, FrameRead, MAX_PEER_QOS_WEIGHT, MIN_PEER_QOS_WEIGHT,
     PEER_QOS_UPDATE_INTERVAL, PeerKey, Rewind, Runner, RunnerError, SwarmKey, SwarmMut,
     TICK_INTERVAL,
 };

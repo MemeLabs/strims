@@ -18,14 +18,24 @@
 //!   time it started at.
 //! - [`precise_now`] reads the high-resolution clock,
 //!   `performance.timeOrigin + performance.now()`, at every call, for the
-//!   timer log alone (`NodeConfig::timer_log`): it is as fine as the
-//!   browser lets a page read it (Chromium clamps it to 100 µs, 5 µs in a
-//!   cross-origin isolated page; Firefox to its `privacy.reduceTimerPrecision`
-//!   prefs' resolution). The two clocks needn't agree to the millisecond,
-//!   so it adds the least offset at which every reading so far falls at
-//!   or past the millisecond `Date.now()` read just before it: a deadline
-//!   by [`now`]'s clock is then one by its own, and its readings' whole
-//!   milliseconds converge on `Date.now()`'s.
+//!   timer and link logs alone (`NodeConfig::timer_log`, `link_log`): it is
+//!   as fine as the browser lets a page read it (Chromium clamps it to
+//!   100 µs, 5 µs in a cross-origin isolated page; Firefox to its
+//!   `privacy.reduceTimerPrecision` prefs' resolution, by default 1 ms,
+//!   20 µs in an isolated page; each moves readings up to the next step at
+//!   random. Safari's resolution isn't known here). The two clocks needn't
+//!   agree to the millisecond, so it adds the least offset at which every
+//!   reading so far falls at or past the millisecond `Date.now()` read just
+//!   before it: a deadline by [`now`]'s clock is then one by its own, and
+//!   its readings' whole milliseconds converge on `Date.now()`'s.
+//! - [`stamp`] is the high-resolution clock's own count,
+//!   `performance.now()`, read at every call and as fine: monotonic, and no
+//!   wall time. A socket's callback takes one as the browser hands it each
+//!   message (`Inbox`), so the messages of one turn, and of the turns a
+//!   reader or the node was behind by, keep their own. A message that comes
+//!   while the thread is busy has its callback, and so its stamp, once the
+//!   thread is free: late, and close to those of the messages queued with
+//!   it. It neither reads nor starts a turn's [`now`].
 //! - A [`Sleep`] waits on `setTimeout`. A timer can fire before [`now`]
 //!   reaches its deadline: delays are clamped to 2^31−1 ms, and browsers
 //!   round timers and the clock differently. A sleep woken early arms a
@@ -43,11 +53,11 @@ use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
-use strims_base::time::{Duration, Time};
+use strims_base::time::{Duration, Stamp, Time};
 use strims_rpc::Timer;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
-use web_sys::{MessageChannel, MessagePort};
+use web_sys::{MessageChannel, MessagePort, Performance};
 
 use crate::js;
 
@@ -62,6 +72,9 @@ thread_local! {
     static ALIGN: Cell<f64> = const { Cell::new(f64::NEG_INFINITY) };
 
     static TURN: Turn = Turn::new();
+
+    /// The scope's high-resolution clock, looked up once for [`stamp`].
+    static PERFORMANCE: Option<Performance> = js::scope().performance();
 }
 
 /// The time read in this turn of the event loop, until the microtask that
@@ -114,6 +127,18 @@ pub fn precise_now() -> Time {
     });
     // `as` saturates, and NaN is 0.
     Time::from_unix_nanos(((high + offset) * 1e6) as i64)
+}
+
+/// A stamp taken now, by the high-resolution clock (see the
+/// [module docs](self)); by `Date.now()` where the scope has no
+/// `performance`.
+pub fn stamp() -> Stamp {
+    let ms = PERFORMANCE.with(|p| match p {
+        Some(p) => p.now(),
+        None => js_sys::Date::now(),
+    });
+    // `as` saturates, and NaN is 0.
+    Stamp::from_nanos((ms * 1e6) as i64)
 }
 
 /// A sleep that is already due: the driver loop's timer before its first

@@ -17,7 +17,7 @@ use strims_base::hash::IndexMap;
 use strims_base::path::{PathReading, PathSample};
 use strims_base::rng::{DetRng, fork};
 use strims_base::stats::Sma;
-use strims_base::time::{Duration, Time};
+use strims_base::time::{Duration, Stamp, Time};
 use strims_binmap::Bin;
 
 use crate::answer_gate::{self, AnswerRate};
@@ -63,6 +63,19 @@ pub const PEER_QOS_UPDATE_INTERVAL: Duration = Duration::SECOND;
 pub const MIN_PEER_QOS_WEIGHT: u64 = 50;
 /// The upload weight of the peer that sends us the most useful data.
 pub const MAX_PEER_QOS_WEIGHT: u64 = 1000;
+
+/// When the transport read a frame ([`Runner::handle_frame`]), by the
+/// driver's stamps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameRead {
+    /// The read that brought the frame's first byte ...
+    pub started: Stamp,
+    /// ... and the one that completed it: the same for a frame that came
+    /// in one read.
+    pub read: Stamp,
+    /// The frame's bytes on the link, its header's 4 and its body's.
+    pub len: usize,
+}
 
 /// Runner errors. An error from [`Runner::handle_frame`] means the peer
 /// broke the protocol; see the [driver contract](Runner#driver-contract).
@@ -558,7 +571,8 @@ impl ChannelTotals {
 ///   peer runs at most one channel per swarm, and a channel id names one
 ///   swarm per peer.
 /// - **Ingress.** Pass every frame body from the peer to
-///   [`Runner::handle_frame`]. Payloads for unknown channels are skipped.
+///   [`Runner::handle_frame`], with when the transport read the frame
+///   ([`FrameRead`]). Payloads for unknown channels are skipped.
 ///   An error means the peer broke the protocol: the messages before it
 ///   were handled and the rest of the frame was dropped. Stop that peer's
 ///   channels (each of [`Runner::peer_swarms`]) or remove it; the runner
@@ -1771,12 +1785,18 @@ impl Runner {
     /// each dispatched to its swarm's channel (unknown channels are
     /// skipped). On an error, the messages before it have been handled and
     /// the rest of the frame is dropped.
+    ///
+    /// `read` says when the transport read the frame, for the spans a
+    /// pushed unit's frames take to come, which are a few milliseconds.
+    /// Nothing reads it yet, and every time the runner decides by is `now`.
     pub fn handle_frame(
         &mut self,
         peer: PeerKey,
         now: Time,
+        read: FrameRead,
         body: &[u8],
     ) -> Result<(), RunnerError> {
+        let _ = read;
         self.touch_clock(now);
         let upload = (self.hybrid_swarms > 0).then(|| self.upload_info(now));
         let r = self.handle_frame_inner(peer, now, body, upload);

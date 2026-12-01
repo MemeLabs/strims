@@ -15,7 +15,7 @@
 )]
 
 use strims_base::rng::det_rng;
-use strims_base::time::Time;
+use strims_base::time::{Stamp, Time};
 use strims_crypto::{
     key_from_seed, key_to_curve25519, public_key_to_curve25519, verify_certificate,
 };
@@ -82,8 +82,10 @@ fn frames() {
         for split in 0..=wire.len() {
             let mut d = FrameDecoder::new();
             let mut got = vec![];
-            d.decode(&wire[..split], &mut |f| got.push((f.port, f.body.to_vec())));
-            d.decode(&wire[split..], &mut |f| got.push((f.port, f.body.to_vec())));
+            for c in [&wire[..split], &wire[split..]] {
+                let read = Stamp::default();
+                d.decode(c, read, &mut |f, _| got.push((f.port, f.body.to_vec())));
+            }
             assert_eq!(got, vec![(port, body.clone())]);
         }
         g.check_hex(e, "wire", &wire);
@@ -275,7 +277,7 @@ fn peer_init() {
             .unwrap();
         let mut input = wire.clone();
         assert_eq!(
-            h.handle_link_input(link, now, &mut input, &mut |_| {})
+            h.handle_link_input(link, now, Stamp::default(), &mut input, &mut |_| {})
                 .unwrap(),
             wire.len()
         );

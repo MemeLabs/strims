@@ -12,7 +12,7 @@
 
 use std::collections::VecDeque;
 
-use strims_base::time::BufferTooShort;
+use strims_base::time::{BufferTooShort, Stamp};
 
 /// Header size.
 pub const FRAME_HEADER_LEN: usize = 4;
@@ -114,6 +114,8 @@ impl<'a> Frame<'a> {
 /// Reassembles frames from a byte stream. Frames that lie entirely inside
 /// one input chunk are lent straight from it; only a frame split across
 /// chunks is copied, into a buffer of at most [`MAX_FRAME_BODY_LEN`] bytes.
+/// Each frame comes with the stamp of the chunk that held its first byte
+/// ([`FrameDecoder::decode`]).
 #[derive(Debug, Default)]
 pub struct FrameDecoder {
     header: [u8; FRAME_HEADER_LEN],
@@ -123,6 +125,8 @@ pub struct FrameDecoder {
     body: Vec<u8>,
     /// Body length of the split frame once its header is complete.
     want: Option<usize>,
+    /// The stamp of the chunk that held the split frame's first byte.
+    started: Stamp,
 }
 
 impl FrameDecoder {
@@ -135,17 +139,19 @@ impl FrameDecoder {
         self.header_len + self.body.len()
     }
 
-    /// Feeds the next chunk of the stream and calls `f` for each frame it
-    /// completes, in order.
-    pub fn decode(&mut self, mut data: &[u8], f: &mut impl FnMut(Frame<'_>)) {
+    /// Feeds the next chunk of the stream, read at `read`, and calls `f` for
+    /// each frame it completes, in order, with the stamp of the chunk that
+    /// held the frame's first byte: `read` for a frame wholly in this one.
+    pub fn decode(&mut self, mut data: &[u8], read: Stamp, f: &mut impl FnMut(Frame<'_>, Stamp)) {
         if self.header_len > 0 || self.want.is_some() {
             data = self.continue_split(data, f);
         }
         while let Ok((frame, n)) = Frame::decode(data) {
-            f(frame);
+            f(frame, read);
             data = data.get(n..).unwrap_or_default();
         }
         if !data.is_empty() {
+            self.started = read;
             let rest = self.continue_split(data, f);
             debug_assert!(rest.is_empty());
         }
@@ -156,7 +162,7 @@ impl FrameDecoder {
     fn continue_split<'d>(
         &mut self,
         mut data: &'d [u8],
-        f: &mut impl FnMut(Frame<'_>),
+        f: &mut impl FnMut(Frame<'_>, Stamp),
     ) -> &'d [u8] {
         if self.want.is_none() {
             let need = FRAME_HEADER_LEN - self.header_len;
@@ -182,10 +188,11 @@ impl FrameDecoder {
         self.body.extend_from_slice(src);
         if self.body.len() == want {
             let h = FrameHeader::from_bytes(self.header);
-            f(Frame {
+            let frame = Frame {
                 port: h.port,
                 body: &self.body,
-            });
+            };
+            f(frame, self.started);
             self.body.clear();
             self.header_len = 0;
             self.want = None;
@@ -399,7 +406,8 @@ mod tests {
             let mut d = FrameDecoder::new();
             let mut got = Vec::new();
             for c in wire.chunks(chunk) {
-                d.decode(c, &mut |f| got.push((f.port, f.body.to_vec())));
+                let read = Stamp::default();
+                d.decode(c, read, &mut |f, _| got.push((f.port, f.body.to_vec())));
             }
             assert_eq!(got, frames, "chunk {chunk}");
             assert_eq!(d.buffered(), 0);
@@ -410,10 +418,49 @@ mod tests {
                 let mut d = FrameDecoder::new();
                 let mut got = Vec::new();
                 for c in [&wire[..a], &wire[a..b], &wire[b..]] {
-                    d.decode(c, &mut |f| got.push((f.port, f.body.to_vec())));
+                    let read = Stamp::default();
+                    d.decode(c, read, &mut |f, _| got.push((f.port, f.body.to_vec())));
                 }
                 assert_eq!(got, frames);
             }
+        }
+    }
+
+    /// However the stream is cut, a frame starts at the stamp of the chunk
+    /// that held its first byte and completes in the chunk that held its
+    /// last, an empty chunk between changing neither.
+    #[test]
+    fn a_frame_starts_at_its_first_bytes_stamp() {
+        let frames: Vec<(u16, Vec<u8>)> = vec![
+            (1, b"abc".to_vec()),
+            (2, vec![]),
+            (3, (0..=40u8).collect()),
+            (4, b"z".to_vec()),
+        ];
+        let wire = stream(&frames);
+        let mut ends = vec![0];
+        for (_, body) in &frames {
+            ends.push(ends.last().unwrap() + FRAME_HEADER_LEN + body.len());
+        }
+        for a in 0..=wire.len() {
+            for b in a..=wire.len() {
+                // The chunk that holds byte `i`.
+                let chunk = |i: usize| usize::from(i >= a) + usize::from(i >= b);
+                let want: Vec<(Stamp, usize)> = ends
+                    .windows(2)
+                    .map(|w| (at(chunk(w[0])), chunk(w[1] - 1)))
+                    .collect();
+                let mut d = FrameDecoder::new();
+                let mut got = Vec::new();
+                for (i, c) in [&wire[..a], &wire[a..b], &wire[b..]].iter().enumerate() {
+                    d.decode(c, at(i), &mut |_, started| got.push((started, i)));
+                }
+                assert_eq!(got, want, "cut at {a} and {b}");
+            }
+        }
+
+        fn at(chunk: usize) -> Stamp {
+            Stamp::from_nanos(1 + chunk as i64)
         }
     }
 

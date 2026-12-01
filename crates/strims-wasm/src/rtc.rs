@@ -68,8 +68,8 @@ use strims_node_core::rtc::pace::{
 };
 use strims_node_core::rtc::proxy::MAX_CONN_ID;
 use strims_node_core::{
-    Input, Inputs, LinkEvent, LinkKey, RtcCommand, RtcConn, RtcInput, RtcSignal, SampleSource,
-    TimerRecord, TimerSink, TimerSource, WriteWait,
+    Input, Inputs, Leftover, LinkEvent, LinkKey, RtcCommand, RtcConn, RtcInput, RtcSignal,
+    SampleSource, TimerRecord, TimerSink, TimerSource, WriteWait,
 };
 use strims_vnic::LinkConfig;
 use strims_vnic::webrtc::{DATA_CHANNEL_MTU, SessionDescription};
@@ -324,7 +324,7 @@ impl SignalPort {
             dial: None,
             transport: WasmTransport::Channel(socket),
             config: LinkConfig::webrtc().with_mtu(channel_mtu(mms)),
-            leftover: Vec::new(),
+            leftover: Leftover::default(),
             notsent_lowat: None,
             rtc: Some(RtcConn(conn)),
             in_process: false,
@@ -593,6 +593,7 @@ impl DcSocket {
         let on_message = {
             let (inbox, log, before) = (inbox.clone(), log.clone(), before.clone());
             Closure::<dyn FnMut(MessageEvent)>::new(move |e: MessageEvent| {
+                let read = clock::stamp();
                 match e.data().dyn_into::<ArrayBuffer>() {
                     Ok(b) => {
                         let len = b.byte_length() as usize;
@@ -603,7 +604,7 @@ impl DcSocket {
                             let (n, bytes) = before.get();
                             before.set((n + 1, bytes + len as u64));
                         }
-                        inbox.push(Uint8Array::new(&b));
+                        inbox.push(Uint8Array::new(&b), read);
                     }
                     Err(_) => inbox.end("unexpected text message"),
                 }

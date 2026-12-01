@@ -119,8 +119,9 @@ impl WsSocket {
         let on_message = {
             let inbox = inbox.clone();
             Closure::<dyn FnMut(MessageEvent)>::new(move |e: MessageEvent| {
+                let read = clock::stamp();
                 match e.data().dyn_into::<ArrayBuffer>() {
-                    Ok(b) => inbox.push(Uint8Array::new(&b)),
+                    Ok(b) => inbox.push(Uint8Array::new(&b), read),
                     Err(_) => inbox.end("unexpected text message"),
                 }
             })

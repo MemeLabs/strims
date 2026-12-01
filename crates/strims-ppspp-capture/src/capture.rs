@@ -62,8 +62,8 @@ use strims_base::time::{Duration, Time};
 use strims_binmap::Bin;
 use strims_ppspp::codec::Stream;
 use strims_ppspp::{
-    Admission, AdmitRule, HolderLeft, LagEstimate, ParentAction, PeerKey, PushMode, Runner,
-    SeedAllocation, SeedQos, Shed, Swarm, SwarmKey, TapEvent, TapKind, TapLevel,
+    Admission, AdmitRule, FrameRead, HolderLeft, LagEstimate, ParentAction, PeerKey, PushMode,
+    Runner, SeedAllocation, SeedQos, Shed, Swarm, SwarmKey, TapEvent, TapKind, TapLevel,
 };
 
 use crate::format::{Clock, Dir, Header, Record, SampleRecord, SwarmParams, TapRecord};
@@ -778,11 +778,12 @@ impl<S: Sink> Capture<S> {
         runner: &mut Runner,
         peer: PeerKey,
         now: Time,
+        read: FrameRead,
         body: &[u8],
     ) -> Result<(), strims_ppspp::RunnerError> {
         self.drain(now, runner);
         self.frame(now, Dir::In, peer, body);
-        let r = runner.handle_frame(peer, now, body);
+        let r = runner.handle_frame(peer, now, read, body);
         if let Err(e) = &r {
             self.frame_error(now, peer, e);
         }

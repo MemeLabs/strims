@@ -34,18 +34,19 @@ use std::task::Poll;
 use rand_core::SeedableRng;
 use slotmap::{SecondaryMap, SlotMap};
 use strims_base::rng::{DetRng, det_rng, fork};
-use strims_base::time::{Duration, Time};
+use strims_base::time::{Duration, Stamp, Time};
 use strims_kademlia::ID;
 use strims_ppspp::store::{self, BufferReader};
 use strims_ppspp::{
-    Rewind, RewindError, Runner, RunnerError, SwarmId, SwarmKey, SwarmOptions, TapKind, TapLevel,
-    WriterOptions,
+    FrameRead, Rewind, RewindError, Runner, RunnerError, SwarmId, SwarmKey, SwarmOptions, TapKind,
+    TapLevel, WriterOptions,
 };
 use strims_proto::types::{Cache, Key};
 use strims_qos::ClassId;
 use strims_vnic::{
-    CandidateError, CloseReason, DialTarget, Fill, HostConfig, InboundFrame, LinkCandidatePool,
-    LinkDescription, LinkInterface, LinkKind, PeerInitError, PeerKey as LinkKey, WriterId, ports,
+    CandidateError, CloseReason, DialTarget, FRAME_HEADER_LEN, Fill, HostConfig, InboundFrame,
+    LinkCandidatePool, LinkDescription, LinkInterface, LinkKind, PeerInitError, PeerKey as LinkKey,
+    WriterId, ports,
 };
 use strims_vpn::{
     Event as VpnEvent, ExchangeId, HashTableGetId, HashTableGetOptions, HashTablePublisherId,
@@ -251,6 +252,16 @@ pub(crate) struct ChannelIds {
     pub(crate) peer_channel: u64,
 }
 
+/// When the link read a ppspp frame, and how much: what vnic framed,
+/// whatever an adversary then makes of the body.
+fn frame_read<T>(f: &InboundFrame<'_, T>) -> FrameRead {
+    FrameRead {
+        started: f.started,
+        read: f.read,
+        len: FRAME_HEADER_LEN + f.body.len(),
+    }
+}
+
 /// How an [`Adversary`](crate::adversary::Adversary) sees the peer of a
 /// ppspp frame: by its state, or for a link the node knows no peer of
 /// (before its init, or as it goes down), by the zero id with no swarms,
@@ -435,6 +446,9 @@ pub(crate) struct State {
     /// Set while the endpoint's events are drained, so handlers that drain
     /// events themselves (a data-channel read) don't recurse into it.
     rtc_draining: bool,
+    /// The stamps of the reads handled, in turn.
+    #[cfg(test)]
+    pub(crate) reads: Vec<Stamp>,
     /// The runner's capture, if the config asks for one.
     capture: Option<RunnerCapture>,
     /// See [`NodeConfig::adversary`].
@@ -609,6 +623,8 @@ impl State {
             frame_errors: Vec::new(),
             rtc,
             rtc_draining: false,
+            #[cfg(test)]
+            reads: Vec::new(),
             capture,
             adversary,
             adversary_frame: Vec::new(),
@@ -760,14 +776,16 @@ impl State {
         );
     }
 
-    /// Feeds bytes read from a link to vnic, which dispatches frames to vpn
-    /// and the runner. Events are handled after every vnic call, so owners
-    /// register their handlers on `PeerAdded` before the frames that follow
-    /// the handshake in the same read.
-    pub(crate) fn handle_read(&mut self, link: LinkKey, now: Time, data: &mut [u8]) {
+    /// Feeds bytes read from a link at `read` to vnic, which dispatches
+    /// frames to vpn and the runner. Events are handled after every vnic
+    /// call, so owners register their handlers on `PeerAdded` before the
+    /// frames that follow the handshake in the same read.
+    pub(crate) fn handle_read(&mut self, link: LinkKey, now: Time, read: Stamp, data: &mut [u8]) {
         if !self.links.contains_key(link) {
             return;
         }
+        #[cfg(test)]
+        self.reads.push(read);
         self.metrics.bytes_read += data.len() as u64;
         let mut off = 0;
         while off < data.len() {
@@ -789,53 +807,51 @@ impl State {
                 adversary_wants,
                 ..
             } = self;
-            let res =
-                vnic.handle_link_input(link, now, rest, &mut |f: InboundFrame<'_, Tag>| match f
-                    .handler
-                {
-                    Tag::Vpn(net) => {
-                        if let Err(e) = vpn.handle_frame(now, net, f.peer, f.body) {
-                            metrics.vpn_frame_errors += 1;
-                            tracing::trace!(error = %e, "vpn frame");
+            let res = vnic.handle_link_input(link, now, read, rest, &mut |f| match f.handler {
+                Tag::Vpn(net) => {
+                    if let Err(e) = vpn.handle_frame(now, net, f.peer, f.body) {
+                        metrics.vpn_frame_errors += 1;
+                        tracing::trace!(error = %e, "vpn frame");
+                    }
+                }
+                Tag::Ppspp(pp) => {
+                    let read = frame_read(&f);
+                    let mut body = f.body;
+                    if let Some(a) = adversary.as_mut() {
+                        let ps = peers.get(f.peer);
+                        let peer = adversary_peer(ps);
+                        adversary_frame.clear();
+                        adversary_frame.extend_from_slice(f.body);
+                        let n = a.0.ingress(peer, now, adversary_frame, f.body.len());
+                        body = adversary_frame.get(..n).unwrap_or_default();
+                        if ps.is_some_and(|ps| a.0.wants_transmit(&ps.host_id, now)) {
+                            adversary_wants.push(f.peer);
                         }
                     }
-                    Tag::Ppspp(pp) => {
-                        let mut body = f.body;
-                        if let Some(a) = adversary.as_mut() {
-                            let ps = peers.get(f.peer);
-                            let peer = adversary_peer(ps);
-                            adversary_frame.clear();
-                            adversary_frame.extend_from_slice(f.body);
-                            let n = a.0.ingress(peer, now, adversary_frame, f.body.len());
-                            body = adversary_frame.get(..n).unwrap_or_default();
-                            if ps.is_some_and(|ps| a.0.wants_transmit(&ps.host_id, now)) {
-                                adversary_wants.push(f.peer);
-                            }
-                        }
-                        let res = match capture.as_mut() {
-                            Some(c) => c.handle_frame(runner, pp, now, body),
-                            None => runner.handle_frame(pp, now, body),
-                        };
-                        if let Err(e) = res
-                            && !frame_errors.iter().any(|(p, _)| *p == pp)
-                        {
-                            frame_errors.push((pp, e));
-                        }
+                    let res = match capture.as_mut() {
+                        Some(c) => c.handle_frame(runner, pp, now, read, body),
+                        None => runner.handle_frame(pp, now, read, body),
+                    };
+                    if let Err(e) = res
+                        && !frame_errors.iter().any(|(p, _)| *p == pp)
+                    {
+                        frame_errors.push((pp, e));
                     }
-                    Tag::Rpc(peer, side) => rpc::dispatch(
-                        peers,
-                        rpc_closed,
-                        if side == RpcSide::Broker {
-                            &mut metrics.broker_bytes_read
-                        } else {
-                            &mut metrics.rpc_bytes_read
-                        },
-                        peer_rpc.inbound_buffer,
-                        peer,
-                        side,
-                        f.body,
-                    ),
-                });
+                }
+                Tag::Rpc(peer, side) => rpc::dispatch(
+                    peers,
+                    rpc_closed,
+                    if side == RpcSide::Broker {
+                        &mut metrics.broker_bytes_read
+                    } else {
+                        &mut metrics.rpc_bytes_read
+                    },
+                    peer_rpc.inbound_buffer,
+                    peer,
+                    side,
+                    f.body,
+                ),
+            });
             let n = match res {
                 Ok(n) => n,
                 Err(e) => {
@@ -2760,6 +2776,28 @@ mod tests {
         );
         assert_eq!(upload_hint(Some(500), Some(1000)), Some(500));
         assert_eq!(upload_hint(Some(500), None), Some(500));
+    }
+
+    /// The runner is told vnic's stamps of a frame and all its bytes, its
+    /// header's too.
+    #[test]
+    fn a_frames_read_is_its_stamps_and_its_bytes_on_the_link() {
+        let (started, read) = (Stamp::from_nanos(7), Stamp::from_nanos(1_200_007));
+        let f = InboundFrame {
+            peer: LinkKey::default(),
+            host_id: ID::default(),
+            port: 9,
+            handler: (),
+            body: &[0; 100],
+            started,
+            read,
+        };
+        let want = FrameRead {
+            started,
+            read,
+            len: 104,
+        };
+        assert_eq!(frame_read(&f), want);
     }
 }
 

@@ -14,7 +14,8 @@ use strims_base::time::{Duration, Time};
 use strims_binmap::Bin;
 use strims_ppspp::codec::{FrameReader, Message, Reader as MessageReader, ReaderConfig};
 use strims_ppspp::{
-    PeerKey, PushMode, Runner, Swarm, SwarmId, SwarmKey, SwarmOptions, Writer, WriterOptions,
+    FrameRead, PeerKey, PushMode, Runner, Swarm, SwarmId, SwarmKey, SwarmOptions, Writer,
+    WriterOptions,
 };
 use strims_ppspp_capture::{Capture, Clock, Dir, Options, Reader, Record, SwarmParams, tap_kind};
 
@@ -178,8 +179,16 @@ impl Pair {
                     }
                     moved = true;
                     match b.cap.as_mut() {
-                        Some(c) => c.handle_frame(&mut b.runner, b.peer, now, &buf[..n]),
-                        None => b.runner.handle_frame(b.peer, now, &buf[..n]),
+                        Some(c) => c.handle_frame(
+                            &mut b.runner,
+                            b.peer,
+                            now,
+                            FrameRead::default(),
+                            &buf[..n],
+                        ),
+                        None => b
+                            .runner
+                            .handle_frame(b.peer, now, FrameRead::default(), &buf[..n]),
                     }
                     .unwrap();
                 }

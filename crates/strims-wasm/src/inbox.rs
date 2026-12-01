@@ -10,6 +10,9 @@
 //! shrinks), up to [`INBOX_CAP`] bytes. A message past that fails the link
 //! with "read queue overflow" and drops what was queued.
 //!
+//! Each message keeps the stamp its callback took, however long it waits
+//! here. A read that joins messages has the last's.
+//!
 //! The inbox also records the socket's state: whether it opened, and how
 //! it ended. The reader reports the end after every byte queued before it.
 
@@ -20,6 +23,7 @@ use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
 use js_sys::Uint8Array;
+use strims_base::time::Stamp;
 
 /// The most bytes a link's inbox holds.
 pub const INBOX_CAP: usize = 4 * 1024 * 1024;
@@ -30,8 +34,8 @@ pub(crate) struct Inbox(Rc<RefCell<State>>);
 
 #[derive(Debug, Default)]
 struct State {
-    /// At most `INBOX_CAP` bytes.
-    queue: VecDeque<Uint8Array>,
+    /// Messages and their stamps: at most `INBOX_CAP` bytes.
+    queue: VecDeque<(Uint8Array, Stamp)>,
     /// Bytes in `queue` not yet read.
     bytes: usize,
     /// Bytes of the front message already read.
@@ -48,8 +52,9 @@ impl Inbox {
         Inbox::default()
     }
 
-    /// Queues a message. Ignored once the socket has ended.
-    pub(crate) fn push(&self, data: Uint8Array) {
+    /// Queues a message the socket delivered at `read`. Ignored once the
+    /// socket has ended.
+    pub(crate) fn push(&self, data: Uint8Array, read: Stamp) {
         let len = data.length() as usize;
         let waker = {
             let mut s = self.0.borrow_mut();
@@ -62,7 +67,7 @@ impl Inbox {
                 s.offset = 0;
                 s.end = Some("read queue overflow".to_owned());
             } else {
-                s.queue.push_back(data);
+                s.queue.push_back((data, read));
                 s.bytes += len;
             }
             s.waker.take()
@@ -114,22 +119,29 @@ impl Inbox {
     }
 
     /// Copies queued bytes into `buf`, as many as fit, across messages.
-    /// Resolves with the count once there are any, or with the reason the
-    /// socket ended once nothing queued before the end is left.
+    /// Resolves with the count and the last message's stamp once there are
+    /// any, or with the reason the socket ended once nothing queued before
+    /// the end is left.
     pub(crate) fn read<'a>(
         &'a self,
         buf: &'a mut [u8],
-    ) -> impl Future<Output = Result<usize, String>> + 'a {
+    ) -> impl Future<Output = Result<(usize, Stamp), String>> + 'a {
         poll_fn(move |cx| self.poll_read(cx, buf))
     }
 
-    fn poll_read(&self, cx: &mut Context<'_>, buf: &mut [u8]) -> Poll<Result<usize, String>> {
+    fn poll_read(
+        &self,
+        cx: &mut Context<'_>,
+        buf: &mut [u8],
+    ) -> Poll<Result<(usize, Stamp), String>> {
         let mut s = self.0.borrow_mut();
         let mut n = 0;
+        let mut read = Stamp::default();
         while n < buf.len() {
-            let Some(front) = s.queue.front() else {
+            let Some((front, at)) = s.queue.front() else {
                 break;
             };
+            read = *at;
             let len = front.length() as usize;
             let take = (len - s.offset).min(buf.len() - n);
             let Some(dst) = buf.get_mut(n..n + take) else {
@@ -151,7 +163,7 @@ impl Inbox {
             }
         }
         if n > 0 {
-            return Poll::Ready(Ok(n));
+            return Poll::Ready(Ok((n, read)));
         }
         if let Some(e) = &s.end {
             return Poll::Ready(Err(e.clone()));
@@ -187,24 +199,30 @@ mod tests {
         Uint8Array::from(data)
     }
 
-    fn read_now(inbox: &Inbox, n: usize) -> Option<Result<Vec<u8>, String>> {
-        let mut buf = vec![0; n];
-        let r = inbox.read(&mut buf).now_or_never()?;
-        Some(r.map(|len| buf[..len].to_vec()))
+    fn at(n: i64) -> Stamp {
+        Stamp::from_nanos(n)
     }
 
-    /// Reads fill the buffer across messages and split a message that
-    /// doesn't fit.
+    fn read_now(inbox: &Inbox, n: usize) -> Option<Result<(Vec<u8>, Stamp), String>> {
+        let mut buf = vec![0; n];
+        let r = inbox.read(&mut buf).now_or_never()?;
+        Some(r.map(|(len, read)| (buf[..len].to_vec(), read)))
+    }
+
+    /// Reads fill the buffer across messages, split a message that doesn't
+    /// fit, and carry the stamp of the last message they took bytes of.
     #[wasm_bindgen_test]
     fn reads_join_and_split_messages() {
         let inbox = Inbox::new();
         assert_eq!(read_now(&inbox, 4), None);
-        inbox.push(bytes(&[1, 2, 3]));
-        inbox.push(bytes(&[]));
-        inbox.push(bytes(&[4, 5, 6]));
-        assert_eq!(read_now(&inbox, 4), Some(Ok(vec![1, 2, 3, 4])));
-        assert_eq!(read_now(&inbox, 1), Some(Ok(vec![5])));
-        assert_eq!(read_now(&inbox, 4), Some(Ok(vec![6])));
+        inbox.push(bytes(&[1, 2, 3]), at(10));
+        inbox.push(bytes(&[]), at(20));
+        inbox.push(bytes(&[4, 5, 6]), at(30));
+        inbox.push(bytes(&[7]), at(40));
+        assert_eq!(read_now(&inbox, 3), Some(Ok((vec![1, 2, 3], at(10)))));
+        assert_eq!(read_now(&inbox, 1), Some(Ok((vec![4], at(30)))));
+        assert_eq!(read_now(&inbox, 1), Some(Ok((vec![5], at(30)))));
+        assert_eq!(read_now(&inbox, 4), Some(Ok((vec![6, 7], at(40)))));
         assert_eq!(read_now(&inbox, 4), None);
     }
 
@@ -213,11 +231,11 @@ mod tests {
     #[wasm_bindgen_test]
     fn the_end_follows_the_queued_bytes() {
         let inbox = Inbox::new();
-        inbox.push(bytes(&[1]));
+        inbox.push(bytes(&[1]), at(1));
         inbox.end("connection closed");
-        inbox.push(bytes(&[2]));
+        inbox.push(bytes(&[2]), at(2));
         inbox.end("later");
-        assert_eq!(read_now(&inbox, 4), Some(Ok(vec![1])));
+        assert_eq!(read_now(&inbox, 4), Some(Ok((vec![1], at(1)))));
         let end = Some(Err("connection closed".to_owned()));
         assert_eq!(read_now(&inbox, 4), end);
         assert_eq!(read_now(&inbox, 4), end);
@@ -231,10 +249,10 @@ mod tests {
     #[wasm_bindgen_test]
     fn a_full_inbox_fails_the_link() {
         let inbox = Inbox::new();
-        inbox.push(bytes(&vec![7; INBOX_CAP - 1]));
-        inbox.push(bytes(&[8]));
+        inbox.push(bytes(&vec![7; INBOX_CAP - 1]), at(1));
+        inbox.push(bytes(&[8]), at(2));
         assert_eq!(inbox.ended(), None, "exactly full");
-        inbox.push(bytes(&[9]));
+        inbox.push(bytes(&[9]), at(3));
         assert_eq!(
             read_now(&inbox, 16),
             Some(Err("read queue overflow".to_owned()))

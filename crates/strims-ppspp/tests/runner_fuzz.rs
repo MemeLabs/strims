@@ -20,8 +20,8 @@ use strims_ppspp::codec::{
 };
 use strims_ppspp::integrity::{ProtectionMethod, VerifierOptions};
 use strims_ppspp::{
-    DATA_QUEUE_CAP, MAX_BIN, PeerKey, PushMode, Runner, SeedAllocation, SeedPolicy, SeedQos, Swarm,
-    SwarmId, SwarmKey, SwarmOptions, TAP_CAP, TapLevel, Writer, WriterOptions,
+    DATA_QUEUE_CAP, FrameRead, MAX_BIN, PeerKey, PushMode, Runner, SeedAllocation, SeedPolicy,
+    SeedQos, Swarm, SwarmId, SwarmKey, SwarmOptions, TAP_CAP, TapLevel, Writer, WriterOptions,
 };
 
 const MTU: usize = 4096;
@@ -159,7 +159,9 @@ fn build_corpus(pm: ProtectionMethod) -> Vec<Vec<u8>> {
                     break;
                 }
                 out.push(buf[..n].to_vec());
-                y.runner.handle_frame(y.peer, now, &buf[..n]).unwrap();
+                y.runner
+                    .handle_frame(y.peer, now, FrameRead::default(), &buf[..n])
+                    .unwrap();
             }
             let _ = to;
         }
@@ -398,7 +400,7 @@ fn run(victim: &mut Node, corpus: &[Vec<u8>], handshake: &[u8], actions: &[Actio
     victim.runner.set_tap(TapLevel::All);
     victim
         .runner
-        .handle_frame(victim.peer, now, handshake)
+        .handle_frame(victim.peer, now, FrameRead::default(), handshake)
         .unwrap();
     for a in actions {
         let frame = match a {
@@ -425,7 +427,9 @@ fn run(victim: &mut Node, corpus: &[Vec<u8>], handshake: &[u8], actions: &[Actio
             }
         };
         // Errors are fine (the driver drops the peer); panics are not.
-        let _ = victim.runner.handle_frame(victim.peer, now, &frame);
+        let _ = victim
+            .runner
+            .handle_frame(victim.peer, now, FrameRead::default(), &frame);
         let mut polls = 0;
         while victim.runner.wants_transmit(victim.peer) && polls < 64 {
             victim.runner.poll_transmit(victim.peer, now, &mut buf);

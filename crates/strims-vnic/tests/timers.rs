@@ -14,7 +14,7 @@
 mod common;
 
 use common::{Node, Tag, now, pump};
-use strims_base::time::{Duration, Time};
+use strims_base::time::{Duration, Stamp, Time};
 use strims_vnic::{
     CloseReason, DEFAULT_HANDSHAKE_TIMEOUT, DEFAULT_KEEPALIVE_INTERVAL, DEFAULT_MAX_PENDING_LINKS,
     Error, Event, Fill, FrameDecoder, Host, LinkConfig, LinkKind, PeerKey, TcpMuxAcceptor,
@@ -277,7 +277,10 @@ fn default_bound_evicts_beyond_the_default() {
 /// The frames on a plain link's wire bytes.
 fn frames(wire: &[u8]) -> Vec<(u16, Vec<u8>)> {
     let mut out = Vec::new();
-    FrameDecoder::new().decode(wire, &mut |f| out.push((f.port, f.body.to_vec())));
+    let read = Stamp::default();
+    FrameDecoder::new().decode(wire, read, &mut |f, _| {
+        out.push((f.port, f.body.to_vec()));
+    });
     out
 }
 

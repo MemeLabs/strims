@@ -126,8 +126,8 @@ pub use config::{
     TcpSocketConfig, TimerSink, VpnPortConfig, WebRtcConfig,
 };
 pub use driver::{
-    IdleOk, Input, Inputs, Interfaces, LinkChannels, LinkProbe, LinkTap, LinkTasks, NodeIo,
-    NodeSetup, NodeTask, SetupStep, TaskGuard, link_id, start,
+    IdleOk, Input, Inputs, Interfaces, Leftover, LinkChannels, LinkProbe, LinkTap, LinkTasks,
+    NodeIo, NodeSetup, NodeTask, SetupStep, TaskGuard, link_id, start,
 };
 pub use error::{NodeError, ReadError};
 pub use event::{

@@ -27,7 +27,7 @@
 use std::collections::BTreeMap;
 
 use strims_base::rng::{DetRng, det_rng, fork};
-use strims_base::time::{Duration, Time};
+use strims_base::time::{Duration, Stamp, Time};
 use strims_crypto::key_from_seed;
 use strims_kademlia::ID;
 use strims_vnic::{HostConfig, LinkConfig, LinkKind, PeerKey};
@@ -396,7 +396,8 @@ impl World {
                 frame_errors,
                 ..
             } = &mut nodes[to];
-            let res = vnic.handle_link_input(link, now, &mut data[off..], &mut |f| {
+            let read = Stamp::from_nanos(now.unix_nanos());
+            let res = vnic.handle_link_input(link, now, read, &mut data[off..], &mut |f| {
                 if *loss > 0.0 && rand_f64(rng) < *loss {
                     *frames_lost += 1;
                     return;

@@ -662,7 +662,9 @@ mod mesh {
     use std::collections::BTreeMap;
 
     use strims_base::rng::det_rng;
-    use strims_ppspp::{Event, PeerKey, PushMode, Rewind, RewindError, Runner, SwarmKey};
+    use strims_ppspp::{
+        Event, FrameRead, PeerKey, PushMode, Rewind, RewindError, Runner, SwarmKey,
+    };
 
     use super::*;
 
@@ -873,7 +875,9 @@ mod mesh {
                     let (to, from, frame) = entry.remove();
                     let n = &mut self.nodes[to];
                     let peer = n.peers[&from];
-                    n.runner.handle_frame(peer, now, &frame).unwrap();
+                    n.runner
+                        .handle_frame(peer, now, FrameRead::default(), &frame)
+                        .unwrap();
                     self.drain(to);
                 }
                 while self.next_write <= now {

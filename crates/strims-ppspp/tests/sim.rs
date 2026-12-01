@@ -120,7 +120,7 @@ use std::sync::{Arc, OnceLock};
 use rand_core::Rng;
 use strims_base::path::{Echo, PROBE_INTERVAL, PathMeter, PathReading, PathSample};
 use strims_base::rng::{DetRng, det_rng, fork};
-use strims_base::time::{Duration, Time};
+use strims_base::time::{Duration, Stamp, Time};
 use strims_binmap::Bin;
 use strims_ppspp::codec::{
     Announce, AnnounceEntry, Cancel, ChannelWriter, Data, Delays, FrameReader, Have,
@@ -129,9 +129,9 @@ use strims_ppspp::codec::{
 };
 use strims_ppspp::store::{self, BufferReader, ChunkBytes, ChunkCodec};
 use strims_ppspp::{
-    ChannelTotals, DATA_QUEUE_CAP, DeliveryMode, Event, MAX_BIN, PeerKey, PushMode, PushReadReport,
-    PushStats, Runner, SeedAllocation, SeedPolicy, SeedQos, SwarmId, SwarmKey, SwarmOptions,
-    UploadMeterKind, Writer, WriterOptions,
+    ChannelTotals, DATA_QUEUE_CAP, DeliveryMode, Event, FrameRead, MAX_BIN, PeerKey, PushMode,
+    PushReadReport, PushStats, Runner, SeedAllocation, SeedPolicy, SeedQos, SwarmId, SwarmKey,
+    SwarmOptions, UploadMeterKind, Writer, WriterOptions,
 };
 use strims_ppspp_capture::{Capture, Clock, Dir, Options as CaptureOptions, Sample};
 use strims_wan::live::{self, Encoder, Op, Plan, Sign, Signer};
@@ -165,9 +165,9 @@ const CAUGHT_UP: Duration = Duration::from_millis(1250);
 /// which silent peer is gone, nor have its tracker know.
 const READ_TIMEOUT: Duration = Duration::from_secs(25);
 
-/// A control frame's header, and each of its records
+/// A frame's header on the link, and each record of a control frame
 /// (`strims_vnic::control`).
-const CONTROL_HEADER: usize = 4;
+const FRAME_HEADER: usize = 4;
 const CONTROL_RECORD: usize = 5;
 
 /// The link control records riding with a frame.
@@ -184,7 +184,7 @@ impl Ctl {
         if records == 0 {
             0
         } else {
-            CONTROL_HEADER + CONTROL_RECORD * records
+            FRAME_HEADER + CONTROL_RECORD * records
         }
     }
 }
@@ -2396,19 +2396,26 @@ impl Sim {
             return;
         }
         let local = node.local(now);
+        // The node's monotonic clock is the true one, whatever its skew.
+        let at = Stamp::from_nanos(now.unix_nanos());
+        let read = FrameRead {
+            started: at,
+            read: at,
+            len: FRAME_HEADER + frame.len(),
+        };
         // `Capture::handle_frame`'s steps, the capture in true time.
         let res = match node.cap.as_mut() {
             Some(c) => {
                 c.drain(now, &mut node.runner);
                 c.frame(now, Dir::In, rpeer, frame);
-                let r = node.runner.handle_frame(rpeer, local, frame);
+                let r = node.runner.handle_frame(rpeer, local, read, frame);
                 if let Err(e) = &r {
                     c.frame_error(now, rpeer, e);
                 }
                 c.drain(now, &mut node.runner);
                 r
             }
-            None => node.runner.handle_frame(rpeer, local, frame),
+            None => node.runner.handle_frame(rpeer, local, read, frame),
         };
         if self.cfg.push_read && !node.runner.runs_uplink_meter() {
             let reads = node.runner.take_push_reads();

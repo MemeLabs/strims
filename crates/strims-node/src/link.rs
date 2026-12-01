@@ -46,6 +46,7 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
+use crate::clock::Clock;
 use crate::net::Net;
 
 /// A connected transport, ready for vnic.
@@ -81,11 +82,14 @@ pub(crate) async fn with_timeout<F: Future>(d: Duration, f: F) -> Option<F::Outp
     }
 }
 
-/// Reads a byte stream (TCP) into recycled buffers. A read that times out
-/// while `idle_ok` is set is retried (`read` is cancel safe).
-pub(crate) async fn stream_reader<N: Net, R: AsyncRead + Unpin>(
+/// Reads a byte stream (TCP) into recycled buffers, stamping each read by
+/// `clock` as it returns. A read that times out while `idle_ok` is set is
+/// retried (`read` is cancel safe).
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn stream_reader<N: Net, C: Clock, R: AsyncRead + Unpin>(
     link: LinkKey,
     mut r: R,
+    clock: C,
     mut free: mpsc::Receiver<Vec<u8>>,
     input: mpsc::Sender<Input<N>>,
     read_timeout: Duration,
@@ -107,8 +111,15 @@ pub(crate) async fn stream_reader<N: Net, R: AsyncRead + Unpin>(
             Some(Err(e)) => break e.to_string(),
             Some(Ok(0)) => break "connection closed".to_owned(),
             Some(Ok(len)) => {
+                let read = clock.stamp();
                 log.record(LinkEvent::Read(len));
-                if input.send(Input::Read { link, buf, len }).await.is_err() {
+                let msg = Input::Read {
+                    link,
+                    buf,
+                    len,
+                    read,
+                };
+                if input.send(msg).await.is_err() {
                     return;
                 }
             }
@@ -149,11 +160,13 @@ pub(crate) async fn stream_writer<N: Net, W: AsyncWrite + Unpin>(
 
 /// Reads WebSocket binary messages and concatenates their payloads: the
 /// link is a byte stream, and message boundaries need not match frames. A
-/// text message fails the link. Any message, pongs included, renews the
-/// read deadline.
-pub(crate) async fn ws_reader<N: Net, S: AsyncRead + AsyncWrite + Unpin>(
+/// message is stamped by `clock` once, as it is read, whatever its reads'
+/// wait for buffers. A text message fails the link. Any message, pongs
+/// included, renews the read deadline.
+pub(crate) async fn ws_reader<N: Net, C: Clock, S: AsyncRead + AsyncWrite + Unpin>(
     link: LinkKey,
     mut stream: SplitStream<WebSocketStream<S>>,
+    clock: C,
     mut free: mpsc::Receiver<Vec<u8>>,
     input: mpsc::Sender<Input<N>>,
     read_timeout: Duration,
@@ -166,6 +179,7 @@ pub(crate) async fn ws_reader<N: Net, S: AsyncRead + AsyncWrite + Unpin>(
             Some(Some(Err(e))) => break e.to_string(),
             Some(Some(Ok(m))) => m,
         };
+        let read = clock.stamp();
         let data = match msg {
             Message::Binary(b) => b,
             Message::Text(_) => break "unexpected text message".to_owned(),
@@ -184,7 +198,13 @@ pub(crate) async fn ws_reader<N: Net, S: AsyncRead + AsyncWrite + Unpin>(
             }
             rest = tail;
             log.record(LinkEvent::Read(len));
-            if input.send(Input::Read { link, buf, len }).await.is_err() {
+            let msg = Input::Read {
+                link,
+                buf,
+                len,
+                read,
+            };
+            if input.send(msg).await.is_err() {
                 return;
             }
         }
@@ -268,20 +288,125 @@ pub(crate) const ACCEPT_BACKOFF: StdDuration = StdDuration::from_millis(50);
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::panic)]
+    #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
     use std::net::SocketAddr;
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
 
     use slotmap::KeyData;
+    use strims_base::time::{Stamp, Time};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     use super::*;
+    use crate::clock::{SimClock, SystemClock};
     use crate::net::TokioNet;
 
     fn link() -> LinkKey {
         LinkKey::from(KeyData::from_ffi(1))
+    }
+
+    fn sim_clock() -> SimClock {
+        SimClock::new(Time::from_unix_millis(1_700_000_000_000))
+    }
+
+    /// The next read's bytes and stamp, the buffer given back.
+    async fn next_read(
+        input: &mut mpsc::Receiver<Input<TokioNet>>,
+        free: &mpsc::Sender<Vec<u8>>,
+    ) -> (Vec<u8>, Stamp) {
+        let Some(Input::Read { buf, len, read, .. }) = input.recv().await else {
+            panic!("expected a read");
+        };
+        let data = buf.get(..len).unwrap().to_vec();
+        free.try_send(buf).unwrap();
+        (data, read)
+    }
+
+    /// Runs the simulated clock on by `us`, its tasks run before and after.
+    async fn advance(us: u64) {
+        for d in [0, us] {
+            tokio::time::advance(StdDuration::from_micros(d)).await;
+            for _ in 0..4 {
+                tokio::task::yield_now().await;
+            }
+        }
+    }
+
+    /// A read's stamp is the simulated time it returned at, between
+    /// milliseconds too, however long it then waits for the node.
+    #[tokio::test(start_paused = true)]
+    async fn a_read_is_stamped_as_it_returns() {
+        let (local, mut remote) = tokio::io::duplex(1024);
+        let (free_tx, free_rx) = mpsc::channel(4);
+        for _ in 0..3 {
+            free_tx.try_send(vec![0; 64]).unwrap();
+        }
+        // The node takes nothing meanwhile, and its queue holds one read.
+        let (input_tx, mut input) = mpsc::channel::<Input<TokioNet>>(1);
+        let clock = sim_clock();
+        tokio::spawn(stream_reader(
+            link(),
+            local,
+            clock,
+            free_rx,
+            input_tx,
+            Duration::ZERO,
+            IdleOk::default(),
+            LinkTap::default(),
+        ));
+        let mut at = Vec::new();
+        for (byte, us) in [(1, 250), (2, 1_900)] {
+            advance(us).await;
+            remote.write_all(&[byte; 8]).await.unwrap();
+            at.push(clock.stamp());
+            advance(0).await;
+        }
+        advance(50_000).await;
+        assert_eq!(at[1] - at[0], Duration::from_micros(1_900));
+        for (byte, at) in [(1, at[0]), (2, at[1])] {
+            assert_eq!(
+                next_read(&mut input, &free_tx).await,
+                (vec![byte; 8], at),
+                "{byte}"
+            );
+        }
+    }
+
+    /// A WebSocket message's reads carry one stamp, its own, though the
+    /// second waited for a buffer.
+    #[tokio::test(start_paused = true)]
+    async fn a_messages_reads_share_its_stamp() {
+        use tokio_tungstenite::tungstenite::protocol::Role;
+
+        let (local, remote) = tokio::io::duplex(1024);
+        let ws = WebSocketStream::from_raw_socket(local, Role::Server, Some(ws_config())).await;
+        let mut peer = WebSocketStream::from_raw_socket(remote, Role::Client, None).await;
+        let (_sink, stream) = ws.split();
+        let (free_tx, free_rx) = mpsc::channel(2);
+        free_tx.try_send(vec![0; 64]).unwrap();
+        let (input_tx, mut input) = mpsc::channel::<Input<TokioNet>>(4);
+        let clock = sim_clock();
+        tokio::spawn(ws_reader(
+            link(),
+            stream,
+            clock,
+            free_rx,
+            input_tx,
+            Duration::ZERO,
+            LinkTap::default(),
+        ));
+        advance(300).await;
+        let message = Message::Binary(Bytes::from(vec![7; 100]));
+        peer.send(message).await.unwrap();
+        let at = clock.stamp();
+        // The second piece's buffer comes back 5 ms later.
+        advance(5_000).await;
+        for n in [64, 36] {
+            let got = next_read(&mut input, &free_tx).await;
+            assert_eq!(got, (vec![7; n], at));
+            advance(5_000).await;
+        }
     }
 
     /// The most bytes between the writer task's input and a reader that
@@ -413,6 +538,7 @@ mod tests {
         tokio::spawn(stream_reader(
             link(),
             local,
+            SystemClock,
             free_rx,
             input_tx,
             Duration::from_secs(25),

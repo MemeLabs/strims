@@ -15,7 +15,8 @@
 //!   [`SignalPort`] task, which talks to the window and attaches each
 //!   open data channel as a [`WasmTransport::Channel`].
 //! - **Links.** Each link has a reader task and a writer task. The reader
-//!   copies its socket's `Inbox` into the node's recycled read buffers;
+//!   copies its socket's `Inbox` into the node's recycled read buffers, with
+//!   the stamps its messages came with;
 //!   the writer sends the node's write buffers and returns them, and
 //!   closes the socket when the node drops the link.
 //!
@@ -36,9 +37,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use strims_base::time::{Duration, Time};
 use strims_node_core::{
-    CaptureSample, DialId, IdleOk, Input, Inputs, Interfaces, LinkChannels, LinkEvent, LinkKey,
-    LinkProbe, LinkTap, LinkTasks, NodeConfig, NodeError, NodeIo, NodeSetup, ProxyRtc, RtcCommand,
-    TaskGuard,
+    CaptureSample, DialId, IdleOk, Input, Inputs, Interfaces, Leftover, LinkChannels, LinkEvent,
+    LinkKey, LinkProbe, LinkTap, LinkTasks, NodeConfig, NodeError, NodeIo, NodeSetup, ProxyRtc,
+    RtcCommand, TaskGuard,
 };
 use strims_vnic::ws::WsOptions;
 use strims_vnic::{DialTarget, LinkConfig};
@@ -199,9 +200,15 @@ pub(crate) async fn reader(
         match res {
             None => break "read timeout".to_owned(),
             Some(Err(e)) => break e,
-            Some(Ok(len)) => {
+            Some(Ok((len, read))) => {
                 log.record(LinkEvent::Read(len));
-                if inputs.send(Input::Read { link, buf, len }).await.is_err() {
+                let msg = Input::Read {
+                    link,
+                    buf,
+                    len,
+                    read,
+                };
+                if inputs.send(msg).await.is_err() {
                     return;
                 }
             }
@@ -232,7 +239,7 @@ async fn dial_ws(
             dial: Some(dial),
             transport: WasmTransport::Ws(socket),
             config: LinkConfig::ws(),
-            leftover: Vec::new(),
+            leftover: Leftover::default(),
             notsent_lowat: None,
             rtc: None,
             in_process: false,
@@ -449,10 +456,12 @@ mod tests {
 
         sleep(timeout * 4).await;
         assert!(inputs.try_recv().is_err(), "silence while idle is fine");
-        inbox.push(Uint8Array::from(&b"late"[..]));
+        let late = clock::stamp();
+        inbox.push(Uint8Array::from(&b"late"[..]), late);
         match inputs.recv().await.unwrap() {
-            Input::Read { buf, len, .. } => {
+            Input::Read { buf, len, read, .. } => {
                 assert_eq!(&buf[..len], b"late");
+                assert_eq!(read, late);
                 free_tx.try_send(buf).unwrap();
             }
             _ => panic!("expected a read"),
@@ -487,7 +496,7 @@ mod tests {
         ));
         sleep(Duration::from_millis(20)).await;
         assert!(inputs.try_recv().is_err());
-        inbox.push(Uint8Array::from(&[1u8, 2][..]));
+        inbox.push(Uint8Array::from(&[1u8, 2][..]), clock::stamp());
         inbox.end("data channel closed");
         match inputs.recv().await.unwrap() {
             Input::Read { buf, len, .. } => {

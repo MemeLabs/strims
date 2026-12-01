@@ -12,7 +12,7 @@
 )]
 
 use strims_base::rng::det_rng;
-use strims_base::time::Time;
+use strims_base::time::{Stamp, Time};
 use strims_crypto::key_from_seed;
 use strims_vnic::{Event, Host, HostConfig, PeerKey};
 
@@ -23,6 +23,10 @@ pub struct Node {
     pub host: Host<Tag>,
     /// (peer, port, handler, body) in delivery order.
     pub recv: Vec<(PeerKey, u16, Tag, Vec<u8>)>,
+    /// Each frame's `started` and `read`, in delivery order.
+    pub stamps: Vec<(Stamp, Stamp)>,
+    /// Calls of [`Node::input`], each stamped with its count.
+    pub inputs: i64,
     pub events: Vec<Event>,
 }
 
@@ -35,6 +39,8 @@ impl Node {
         Node {
             host: Host::new(key_from_seed(&[seed; 32]), config, det_rng(u64::from(seed))).unwrap(),
             recv: Vec::new(),
+            stamps: Vec::new(),
+            inputs: 0,
             events: Vec::new(),
         }
     }
@@ -48,11 +54,20 @@ impl Node {
         data: &mut [u8],
         on_peer: &mut dyn FnMut(&mut Host<Tag>, PeerKey),
     ) -> Result<(), strims_vnic::Error> {
+        self.inputs += 1;
+        let read = Stamp::from_nanos(self.inputs);
         let mut off = 0;
         while off < data.len() {
-            let Node { host, recv, events } = self;
-            let res = host.handle_link_input(link, now, &mut data[off..], &mut |f| {
+            let Node {
+                host,
+                recv,
+                stamps,
+                events,
+                ..
+            } = self;
+            let res = host.handle_link_input(link, now, read, &mut data[off..], &mut |f| {
                 recv.push((f.peer, f.port, f.handler, f.body.to_vec()));
+                stamps.push((f.started, f.read));
             });
             while let Some(e) = host.poll_event() {
                 if let Event::PeerAdded { peer, .. } = &e {

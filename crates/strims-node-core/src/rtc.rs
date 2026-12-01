@@ -36,7 +36,7 @@ use std::net::SocketAddr;
 use std::task::Poll;
 
 use strims_base::rng::DetRng;
-use strims_base::time::Time;
+use strims_base::time::{Stamp, Time};
 use strims_vnic::webrtc::{RemoteDescriptionAction, SessionDescription};
 
 use crate::event::DriverMetrics;
@@ -74,8 +74,13 @@ pub enum RtcEvent {
     /// An in-process data channel opened; `mtu` is the most one
     /// [`RtcEndpoint::write`] puts in a message.
     Open { conn: RtcConn, mtu: usize },
-    /// The next bytes of an in-process channel, in order.
-    Data { conn: RtcConn, data: Vec<u8> },
+    /// The next bytes of an in-process channel, in order, completed by the
+    /// datagram read at `read`.
+    Data {
+        conn: RtcConn,
+        data: Vec<u8>,
+        read: Stamp,
+    },
     /// An in-process channel has room again after a short
     /// [`RtcEndpoint::write`].
     Writable(RtcConn),
@@ -164,17 +169,19 @@ pub trait RtcEndpoint: Send + Debug {
         0
     }
 
-    /// A datagram the driver read from its UDP socket `socket`. Returns
-    /// whether the endpoint has that socket (and so may have output).
+    /// A datagram the driver read from its UDP socket `socket` at `read`.
+    /// Returns whether the endpoint has that socket (and so may have
+    /// output).
     fn handle_datagram(
         &mut self,
         now: Time,
         socket: usize,
         from: SocketAddr,
+        read: Stamp,
         data: &[u8],
         metrics: &mut DriverMetrics,
     ) -> bool {
-        let _ = (now, socket, from, data, metrics);
+        let _ = (now, socket, from, read, data, metrics);
         false
     }
 

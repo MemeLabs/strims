@@ -107,7 +107,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use rand_core::Rng;
 use strims_base::rng::DetRng;
-use strims_base::time::{Duration, Time};
+use strims_base::time::{Duration, Stamp, Time};
 use strims_node::{Clock, SimClock};
 use tokio::time::Instant;
 
@@ -580,6 +580,10 @@ impl Clock for LateClock {
 
     fn precise_now(&self) -> Time {
         self.inner.precise_now()
+    }
+
+    fn stamp(&self) -> Stamp {
+        self.inner.stamp()
     }
 
     fn deadline(&self, t: Time) -> Instant {

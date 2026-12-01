@@ -55,8 +55,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use strims_node_core::{
-    Input, Inputs, NodeConfig, NodeError, ProxyRtc, RtcCommand, RtcConn, RtcFactory, RtcInput,
-    RtcSignal,
+    Input, Inputs, Leftover, NodeConfig, NodeError, ProxyRtc, RtcCommand, RtcConn, RtcFactory,
+    RtcInput, RtcSignal,
 };
 use strims_vnic::LinkConfig;
 use strims_vnic::webrtc::{SdpType, SessionDescription};
@@ -1266,7 +1266,7 @@ async fn attach<N: Net>(
             dial: None,
             transport: Transport::Channel(stream),
             config: LinkConfig::webrtc(),
-            leftover: Vec::new(),
+            leftover: Leftover::default(),
             notsent_lowat: None,
             rtc: Some(conn),
             in_process: net.channels_in_process(),

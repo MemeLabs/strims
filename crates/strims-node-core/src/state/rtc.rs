@@ -31,7 +31,7 @@
 use std::collections::BTreeMap;
 use std::task::Poll;
 
-use strims_base::time::Time;
+use strims_base::time::{Stamp, Time};
 use strims_vnic::webrtc::RemoteDescriptionAction;
 use strims_vnic::{CandidateError, LinkCandidatePool, LinkConfig, LinkKind, PeerKey as LinkKey};
 use strims_vpn::ExchangeId;
@@ -253,20 +253,21 @@ impl State {
         }
     }
 
-    /// A datagram the driver read from UDP socket `socket`.
+    /// A datagram the driver read from UDP socket `socket` at `read`.
     pub(crate) fn handle_datagram(
         &mut self,
         socket: usize,
         from: std::net::SocketAddr,
         data: &[u8],
         now: Time,
+        read: Stamp,
     ) {
         let Some(rtc) = &mut self.rtc else {
             return;
         };
         if rtc
             .ep
-            .handle_datagram(now, socket, from, data, &mut self.metrics)
+            .handle_datagram(now, socket, from, read, data, &mut self.metrics)
         {
             self.process_events(now);
         }
@@ -335,9 +336,13 @@ impl State {
                 }
             }
             RtcEvent::Open { conn, mtu } => self.rtc_open(conn, mtu, now),
-            RtcEvent::Data { conn, mut data } => {
+            RtcEvent::Data {
+                conn,
+                mut data,
+                read,
+            } => {
                 if let Some(link) = self.rtc_conn(conn).and_then(|c| c.link) {
-                    self.handle_read(link, now, &mut data);
+                    self.handle_read(link, now, read, &mut data);
                 }
             }
             RtcEvent::Writable(conn) => {

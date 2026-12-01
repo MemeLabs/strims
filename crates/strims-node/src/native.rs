@@ -252,6 +252,7 @@ impl<N: Net, C: Clock> NodeIo for NativeIo<N, C> {
         if let Some(l) = self.tcp_listener.take() {
             let h = tokio::spawn(transport::tcp_accept_loop(
                 self.net.clone(),
+                self.clock.clone(),
                 l,
                 self.io.clone(),
                 inputs.clone(),
@@ -270,6 +271,7 @@ impl<N: Net, C: Clock> NodeIo for NativeIo<N, C> {
         for t in std::mem::take(&mut self.udp_tasks) {
             let h = tokio::spawn(udp::reader(
                 self.net.clone(),
+                self.clock.clone(),
                 t.socket,
                 t.sock.clone(),
                 t.free_rx,
@@ -331,6 +333,7 @@ impl<N: Net, C: Clock> NodeIo for NativeIo<N, C> {
                 let reader = tokio::spawn(link::stream_reader(
                     link,
                     r,
+                    self.clock.clone(),
                     read_free,
                     inputs.clone(),
                     strims_base::time::Duration::ZERO,
@@ -362,6 +365,7 @@ impl<N: Net, C: Clock> NodeIo for NativeIo<N, C> {
                 let reader = tokio::spawn(link::stream_reader(
                     link,
                     r,
+                    self.clock.clone(),
                     read_free,
                     inputs.clone(),
                     self.io.tcp.read_timeout,
@@ -429,6 +433,7 @@ impl<N: Net, C: Clock> NativeIo<N, C> {
         let reader = tokio::spawn(link::ws_reader(
             link,
             stream,
+            self.clock.clone(),
             read_free,
             inputs.clone(),
             self.io.ws.read_timeout,

@@ -33,7 +33,7 @@
 use std::collections::BTreeMap;
 
 use strims_base::rng::{DetRng, det_rng, fork};
-use strims_base::time::{Duration, Time};
+use strims_base::time::{Duration, Stamp, Time};
 use strims_crypto::key_from_seed;
 use strims_kademlia::ID;
 use strims_vnic::{Event, Fill, Host, HostConfig, LinkConfig, LinkKind, PeerKey, WriterId};
@@ -198,6 +198,7 @@ impl Sim {
     fn deliver(&mut self, wire: usize, mut data: Vec<u8>) {
         let (to, link) = (self.wires[wire].to, self.wires[wire].to_link);
         let now = self.now;
+        let read = Stamp::from_nanos(now.unix_nanos());
         let mut off = 0;
         while off < data.len() {
             let SimHost {
@@ -208,7 +209,7 @@ impl Sim {
             } = &mut self.hosts[to];
             let trace = &mut self.trace;
             off += host
-                .handle_link_input(link, now, &mut data[off..], &mut |f| {
+                .handle_link_input(link, now, read, &mut data[off..], &mut |f| {
                     let seq = u64::from_be_bytes(f.body[..8].try_into().unwrap());
                     let next = expect.entry((f.host_id, f.port)).or_insert(0);
                     assert_eq!(

@@ -556,7 +556,7 @@ async fn a_transferred_channel_becomes_a_link() {
         } => {
             assert_eq!(c, conn);
             assert_eq!(config.mtu, 16384);
-            assert!(leftover.is_empty());
+            assert!(leftover.bytes.is_empty());
             transport
         }
         other => panic!("expected the channel, got {}", variant(&other)),
@@ -584,26 +584,40 @@ async fn a_transferred_channel_becomes_a_link() {
     let mut probe = tasks.probe.take().unwrap();
 
     // A message larger than a read buffer is split; queued messages are
-    // read together.
-    fire(
-        &channel,
-        "message",
-        &object(&[("data", bytes(&[1, 2, 3, 4, 5, 6]))]),
-    );
-    fire(&channel, "message", &object(&[("data", bytes(&[7]))]));
+    // read together. A read has the stamp its last message came at, not
+    // when a buffer let it go.
+    let deliver = |data: &[u8]| {
+        let before = clock::stamp();
+        fire(&channel, "message", &object(&[("data", bytes(data))]));
+        before..=clock::stamp()
+    };
+    let first = deliver(&[1, 2, 3, 4, 5, 6]);
+    sleep(Duration::from_millis(10)).await;
+    let second = deliver(&[7]);
+    assert!(*second.start() - *first.end() > Duration::from_millis(5));
+    sleep(Duration::from_millis(10)).await;
     free_tx.try_send(vec![0; 4]).unwrap();
-    let mut read = Vec::new();
-    while read.len() < 7 {
+    let mut reads = Vec::new();
+    let mut data = Vec::new();
+    while data.len() < 7 {
         match next_input(&mut inputs).await {
-            Input::Read { link: l, buf, len } => {
+            Input::Read {
+                link: l,
+                buf,
+                len,
+                read,
+            } => {
                 assert_eq!(l, link);
-                read.extend_from_slice(&buf[..len]);
+                data.extend_from_slice(&buf[..len]);
+                reads.push(read);
                 free_tx.try_send(buf).unwrap();
             }
             other => panic!("expected a read, got {}", variant(&other)),
         }
     }
-    assert_eq!(read, [1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(data, [1, 2, 3, 4, 5, 6, 7]);
+    assert_eq!(reads.len(), 2);
+    assert!(first.contains(&reads[0]) && second.contains(&reads[1]));
 
     // Writes go out while the channel has room, and wait for
     // `bufferedamountlow` once it is full.

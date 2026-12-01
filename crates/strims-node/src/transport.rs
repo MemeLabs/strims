@@ -23,7 +23,7 @@
 
 use std::net::SocketAddr;
 
-use strims_node_core::DialId;
+use strims_node_core::{DialId, Leftover};
 use strims_vnic::ws::ws_path;
 use strims_vnic::{DialTarget, LinkConfig, TcpMux, TcpMuxAcceptor, TcpOptions};
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -32,6 +32,7 @@ use tokio_rustls::{TlsAcceptor, TlsConnector, TlsStream};
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::{StatusCode, Uri};
 
+use crate::clock::Clock;
 use crate::config::TcpSocketConfig;
 use crate::link::{ACCEPT_BACKOFF, Input, Transport, with_timeout, ws_config};
 use crate::link_tls::{LinkTls, server_name};
@@ -66,7 +67,7 @@ pub(crate) async fn dial<N: Net>(
             dial: Some(dial),
             transport,
             config,
-            leftover: Vec::new(),
+            leftover: Leftover::default(),
             notsent_lowat,
             rtc: None,
             in_process: false,
@@ -167,8 +168,9 @@ fn ws_authority(url: &str) -> Result<String, String> {
 }
 
 /// Accepts TCP connections until aborted.
-pub(crate) async fn tcp_accept_loop<N: Net>(
+pub(crate) async fn tcp_accept_loop<N: Net, C: Clock>(
     net: N,
+    clock: C,
     listener: N::TcpListener,
     io: IoConfig,
     input: mpsc::Sender<Input<N>>,
@@ -178,6 +180,7 @@ pub(crate) async fn tcp_accept_loop<N: Net>(
             Ok((stream, addr)) => {
                 tokio::spawn(tcp_accept(
                     net.clone(),
+                    clock.clone(),
                     stream,
                     addr,
                     io.clone(),
@@ -194,8 +197,9 @@ pub(crate) async fn tcp_accept_loop<N: Net>(
 
 /// Reads an accepted connection's `TCPMuxInit` and hands the connection to
 /// the node task, or drops it.
-async fn tcp_accept<N: Net>(
+async fn tcp_accept<N: Net, C: Clock>(
     net: N,
+    clock: C,
     mut stream: N::TcpStream,
     addr: SocketAddr,
     io: IoConfig,
@@ -207,7 +211,7 @@ async fn tcp_accept<N: Net>(
     let notsent_lowat = send_queue(&net, &stream, &io);
     let mut mux = TcpMux::new();
     mux.handle(io.profile_key, ());
-    let res = with_timeout(io.dial_timeout, read_mux_init(&mut stream))
+    let res = with_timeout(io.dial_timeout, read_mux_init(&mut stream, &clock))
         .await
         .unwrap_or_else(|| Err("tcp mux init timeout".to_owned()))
         .and_then(|(key, leftover)| {
@@ -230,12 +234,17 @@ async fn tcp_accept<N: Net>(
 }
 
 /// Reads the dialer's `TCPMuxInit`. Returns the profile key it names and
-/// the bytes read past it (the start of the AES handshake).
-async fn read_mux_init<S: AsyncRead + Unpin>(s: &mut S) -> Result<([u8; 32], Vec<u8>), String> {
+/// the bytes read past it (the start of the AES handshake), stamped by
+/// `clock` as their read returned.
+async fn read_mux_init<S: AsyncRead + Unpin, C: Clock>(
+    s: &mut S,
+    clock: &C,
+) -> Result<([u8; 32], Leftover), String> {
     let mut acceptor = TcpMuxAcceptor::new();
     let mut buf = vec![0u8; 1024];
     loop {
         let n = s.read(&mut buf).await.map_err(|e| e.to_string())?;
+        let read = clock.stamp();
         if n == 0 {
             return Err("connection closed".to_owned());
         }
@@ -244,7 +253,8 @@ async fn read_mux_init<S: AsyncRead + Unpin>(s: &mut S) -> Result<([u8; 32], Vec
             let (c, key) = acceptor.handle_input(data).map_err(|e| e.to_string())?;
             data = data.get(c..).unwrap_or_default();
             if let Some(key) = key {
-                return Ok((key, data.to_vec()));
+                let bytes = data.to_vec();
+                return Ok((key, Leftover { bytes, read }));
             }
             if c == 0 {
                 break;
@@ -321,7 +331,7 @@ async fn ws_accept<N: Net>(
             dial: None,
             transport,
             config: LinkConfig::ws(),
-            leftover: Vec::new(),
+            leftover: Leftover::default(),
             notsent_lowat,
             rtc: None,
             in_process: false,
@@ -339,6 +349,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
     use super::*;
+    use crate::clock::SystemClock;
 
     #[test]
     fn ws_authorities() {
@@ -429,7 +440,8 @@ mod tests {
             let ws = net.tcp_bind("127.0.0.1:0".to_owned()).await.unwrap();
             let ws_addr = net.tcp_listener_addr(&ws).unwrap();
             let (tx, mut rx) = mpsc::channel::<Input<TokioNet>>(4);
-            let tcp_task = tokio::spawn(tcp_accept_loop(net, tcp, io.clone(), tx.clone()));
+            let accept = tcp_accept_loop(net, SystemClock, tcp, io.clone(), tx.clone());
+            let tcp_task = tokio::spawn(accept);
             let ws_task = tokio::spawn(ws_accept_loop(net, ws, io.clone(), tx));
 
             let uri = format!("tcp://{tcp_addr}/{}", hex::encode(key));
@@ -498,10 +510,13 @@ mod tests {
         strims_vnic::tcp::encode_tcp_mux_init(&key, &mut wire).unwrap();
         wire.extend_from_slice(b"aes init");
         let mut r: &[u8] = &wire;
-        let (k, rest) = read_mux_init(&mut r).await.unwrap();
+        let clock = SystemClock;
+        let before = clock.stamp();
+        let (k, rest) = read_mux_init(&mut r, &clock).await.unwrap();
         assert_eq!(k, key);
-        assert_eq!(rest, b"aes init");
+        assert_eq!(rest.bytes, b"aes init");
+        assert!(before <= rest.read && rest.read <= clock.stamp());
         let mut short: &[u8] = &wire[..3];
-        assert!(read_mux_init(&mut short).await.is_err());
+        assert!(read_mux_init(&mut short, &clock).await.is_err());
     }
 }

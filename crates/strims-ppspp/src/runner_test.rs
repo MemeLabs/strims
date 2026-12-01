@@ -111,7 +111,8 @@ impl Pair {
                     }
                     moved = true;
                     self.frames.push(buf[..n].to_vec());
-                    b.runner.handle_frame(b.peer, self.now, &buf[..n])?;
+                    b.runner
+                        .handle_frame(b.peer, self.now, FrameRead::default(), &buf[..n])?;
                 }
                 let _ = to;
             }
@@ -310,7 +311,7 @@ fn run_swarm_errors() {
         Err(RunnerError::UnknownSwarm)
     );
     assert_eq!(
-        r.handle_frame(gone, t(0), &[]),
+        r.handle_frame(gone, t(0), FrameRead::default(), &[]),
         Err(RunnerError::UnknownPeer)
     );
 }
@@ -539,13 +540,13 @@ fn unknown_channels_are_skipped() {
     let n = cw.finish();
     p.leech
         .runner
-        .handle_frame(p.leech.peer, t(0), &frame[..n])
+        .handle_frame(p.leech.peer, t(0), FrameRead::default(), &frame[..n])
         .unwrap();
     // A truncated channel header fails the frame.
     assert!(
         p.leech
             .runner
-            .handle_frame(p.leech.peer, t(0), &frame[..n - 1])
+            .handle_frame(p.leech.peer, t(0), FrameRead::default(), &frame[..n - 1])
             .is_err()
     );
 }
@@ -578,7 +579,9 @@ fn push_reads_are_dropped() {
                     cw.write(m).unwrap();
                 }
                 let len = cw.finish();
-                n.runner.handle_frame(n.peer, p.now, &frame[..len]).unwrap();
+                n.runner
+                    .handle_frame(n.peer, p.now, FrameRead::default(), &frame[..len])
+                    .unwrap();
                 let stats = n.runner.channel_stats(n.peer, n.swarm).unwrap();
                 let events: Vec<_> = core::iter::from_fn(|| n.runner.poll_event()).collect();
                 (stats, events)
@@ -625,7 +628,7 @@ fn events_tell_the_driver_what_to_do() {
     // The leech answers a frame right away (a pong is due).
     p.leech
         .runner
-        .handle_frame(p.leech.peer, t(100), &buf[..n])
+        .handle_frame(p.leech.peer, t(100), FrameRead::default(), &buf[..n])
         .unwrap();
     let events: Vec<_> = core::iter::from_fn(|| p.leech.runner.poll_event()).collect();
     assert!(
@@ -904,7 +907,7 @@ fn chunks_that_never_fit_are_dropped() {
             }
             p.leech
                 .runner
-                .handle_frame(p.leech.peer, p.now, &buf[..n])
+                .handle_frame(p.leech.peer, p.now, FrameRead::default(), &buf[..n])
                 .unwrap();
         }
         while p.leech.runner.wants_transmit(p.leech.peer) {
@@ -914,7 +917,7 @@ fn chunks_that_never_fit_are_dropped() {
             }
             p.seed
                 .runner
-                .handle_frame(p.seed.peer, p.now, &buf[..n])
+                .handle_frame(p.seed.peer, p.now, FrameRead::default(), &buf[..n])
                 .unwrap();
         }
         if p.seed.runner.peer_stats(p.seed.peer).unwrap().queued_data[1] > 0 {
@@ -958,7 +961,7 @@ impl Pair {
             let n = cw.finish();
             self.seed
                 .runner
-                .handle_frame(self.seed.peer, self.now, &frame[..n])
+                .handle_frame(self.seed.peer, self.now, FrameRead::default(), &frame[..n])
                 .unwrap();
         }
     }
@@ -1077,7 +1080,7 @@ fn late_data_behind_the_window_is_ignored_as_stale() {
             }
             p.seed
                 .runner
-                .handle_frame(p.seed.peer, p.now, &buf[..n])
+                .handle_frame(p.seed.peer, p.now, FrameRead::default(), &buf[..n])
                 .unwrap();
         }
         // One frame per tick: a munro takes several, and the leech's HAVEs
@@ -1111,7 +1114,7 @@ fn late_data_behind_the_window_is_ignored_as_stale() {
             } else {
                 p.leech
                     .runner
-                    .handle_frame(p.leech.peer, p.now, &buf[..n])
+                    .handle_frame(p.leech.peer, p.now, FrameRead::default(), &buf[..n])
                     .unwrap();
             }
         }
@@ -1136,7 +1139,7 @@ fn late_data_behind_the_window_is_ignored_as_stale() {
     let before = stats(&p).inbound;
     p.leech
         .runner
-        .handle_frame(p.leech.peer, p.now, &held)
+        .handle_frame(p.leech.peer, p.now, FrameRead::default(), &held)
         .unwrap();
     let after = stats(&p).inbound;
     assert_eq!(after.invalid_data, 0, "{after:?}");
@@ -1611,7 +1614,9 @@ impl Star {
                 break;
             }
             let l = &mut self.leeches[i];
-            l.runner.handle_frame(l.peer, self.now, &buf[..n]).unwrap();
+            l.runner
+                .handle_frame(l.peer, self.now, FrameRead::default(), &buf[..n])
+                .unwrap();
             out.push(buf[..n].to_vec());
         }
         out
@@ -1628,7 +1633,7 @@ impl Star {
                 break;
             }
             self.seed
-                .handle_frame(self.peers[i], self.now, &buf[..n])
+                .handle_frame(self.peers[i], self.now, FrameRead::default(), &buf[..n])
                 .unwrap();
             frames += 1;
         }
@@ -2141,7 +2146,7 @@ fn push_read_frame(p: &mut Pair, m: PushRead) {
     let n = cw.finish();
     p.seed
         .runner
-        .handle_frame(p.seed.peer, p.now, &frame[..n])
+        .handle_frame(p.seed.peer, p.now, FrameRead::default(), &frame[..n])
         .unwrap();
 }
 

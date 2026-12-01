@@ -20,6 +20,7 @@ use std::time::Duration as StdDuration;
 use strims_webrtc::stun::StunServer;
 use tokio::sync::mpsc;
 
+use crate::clock::Clock;
 use crate::link::{Input, with_timeout};
 use crate::net::Net;
 
@@ -31,8 +32,9 @@ const RECV_BACKOFF: StdDuration = StdDuration::from_millis(50);
 const RESOLVE_TIMEOUT: strims_base::time::Duration = strims_base::time::Duration::from_secs(5);
 
 /// Reads datagrams into recycled buffers until aborted.
-pub(crate) async fn reader<N: Net>(
+pub(crate) async fn reader<N: Net, C: Clock>(
     net: N,
+    clock: C,
     socket: usize,
     sock: Arc<N::UdpSocket>,
     mut free: mpsc::Receiver<Vec<u8>>,
@@ -54,6 +56,7 @@ pub(crate) async fn reader<N: Net>(
                     buf,
                     len,
                     from,
+                    read: clock.stamp(),
                 };
                 if input.send(msg).await.is_err() {
                     return;

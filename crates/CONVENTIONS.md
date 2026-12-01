@@ -76,7 +76,9 @@ native and browser drivers can run them:
 ## Determinism
 
 - Time is `strims_base::time::{Time, Duration}` and is always passed in.
-  `Duration` is signed, and all arithmetic saturates.
+  `Duration` is signed, and all arithmetic saturates. What a millisecond is
+  too coarse for, the spans of a link's reads, comes as the driver's
+  `Stamp`s, passed in with the bytes they stamp.
 - Randomness comes from a seeded `strims_base::rng::DetRng` owned by the state
   machine. Derive child rngs with `fork`, and build third-party keys from bytes
   drawn from it.
