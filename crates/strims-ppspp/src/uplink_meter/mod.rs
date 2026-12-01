@@ -1,13 +1,22 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! An upload meter that reads a node's links ([`Obs`]): the second looped
-//! net's program ([`program`]) computed as plain arithmetic over the
-//! tokenizer's raw fields ([`Tokenizer`]), once a
+//! An upload meter that reads a node's links ([`Obs`]): what it keeps of them
+//! over time ([`windows`]) and the second looped net's program ([`program`])
+//! computed over that as plain arithmetic, once a
 //! [`PERIOD`](crate::looped_meter::PERIOD) ([`Schedule`]) as the net's meter
 //! reads. The same observations give the same readings, bit for bit.
+//!
+//! The net reads the two units a link reported last, whatever their age, and
+//! leaves out the link of a released one ([`UnitRule::Latest`]). The meter
+//! reads those the node pushed in the second that the link's share of the
+//! pushed bytes is of ([`UnitRule::Window`]), so that a burst's other units
+//! count and an older burst's don't, and leaves out the released ones and the
+//! one they waited for alone. [`windows`] says what it keeps of them,
+//! [`program`] what that lets a lying neighbour do.
 
 pub mod program;
+pub mod windows;
 
 use strims_base::math::exp2;
 use strims_base::time::Time;
@@ -15,10 +24,11 @@ use strims_looped::Tokens;
 
 use crate::looped_meter::{
     BINS, CATEGORICAL_FIELDS, F, KIND_BIN, KIND_LINK, KIND_QUERY, LINK_TOKENS, NUMERIC_FIELDS,
-    Schedule, Tokenizer, raw_field,
+    Schedule, raw_field,
 };
 use crate::meter_obs::{Ctx, Obs};
-use program::{Inputs, LINKS, Link, Trace, Unit};
+use program::{Inputs, LINKS, Link, Trace, UNITS, Unit, UnitRule};
+use windows::Windows;
 
 const _: () = assert!(LINKS == LINK_TOKENS);
 
@@ -27,7 +37,7 @@ const _: () = assert!(LINKS == LINK_TOKENS);
 /// [`LoopedMeter`](crate::looped_meter::LoopedMeter)'s is.
 #[derive(Debug)]
 pub struct UplinkMeter {
-    tokenizer: Tokenizer,
+    windows: Windows,
     schedule: Schedule,
     inputs: Inputs,
     trace: Option<Trace>,
@@ -35,11 +45,16 @@ pub struct UplinkMeter {
 }
 
 impl UplinkMeter {
-    /// A meter for `present.len()` links ([`Tokenizer::new`]). A reading
-    /// allocates nothing.
+    /// A meter of links 0 to `present.len() - 1`, each present or not as
+    /// `present` says until an [`Obs::Present`] says otherwise. Neither an
+    /// observation nor a reading allocates.
     pub fn new(present: &[bool]) -> Self {
+        let mut windows = Windows::new();
+        for (link, &present) in present.iter().enumerate() {
+            windows.add(link, present);
+        }
         UplinkMeter {
-            tokenizer: Tokenizer::new(present),
+            windows,
             schedule: Schedule::default(),
             inputs: Inputs {
                 links: Vec::with_capacity(LINKS),
@@ -50,16 +65,26 @@ impl UplinkMeter {
         }
     }
 
+    /// Adds link `id`, unless there is one ([`Windows::add`]).
+    pub fn add(&mut self, id: usize, present: bool) -> bool {
+        self.windows.add(id, present)
+    }
+
+    /// Forgets link `id` at `now` ([`Windows::remove`]).
+    pub fn remove(&mut self, now: Time, id: usize) {
+        self.windows.remove(now, id);
+    }
+
     pub fn observe(&mut self, now: Time, obs: &Obs<'_>) {
-        self.tokenizer.observe(now, obs);
+        self.windows.observe(now, obs);
     }
 
     /// The uplink, bytes per second: read at `now` if the schedule says so,
     /// else as last read; none where the reading isn't finite.
     pub fn reading(&mut self, now: Time, ctx: &Ctx) -> Option<f64> {
         if self.schedule.due(now) {
-            let tokens = self.tokenizer.tokens(now, ctx);
-            self.inputs.set(&tokens);
+            self.windows
+                .inputs(now, ctx, UnitRule::Window, &mut self.inputs);
             let trace = program::trace(&self.inputs);
             self.capacity = Some(exp2(trace.reading)).filter(|c| c.is_finite());
             self.trace = Some(trace);
@@ -75,10 +100,11 @@ impl UplinkMeter {
 
 impl Inputs {
     /// Sets the inputs to a reading's raw fields, its links as the tokens
-    /// order them.
+    /// order them, with the units the tokens hold ([`UnitRule::Latest`]).
     pub fn set(&mut self, tokens: &Tokens<'_>) {
         let links = std::mem::take(&mut self.links);
         *self = Inputs {
+            rule: UnitRule::Latest,
             links,
             ..Inputs::default()
         };
@@ -98,22 +124,25 @@ impl Inputs {
                     self.taken_2s = raw(F::QTaken2s);
                     self.taken_10s = raw(F::QTaken10s);
                 }
-                KIND_LINK => self.links.push(Link {
-                    push_1s: raw(F::LTakenPush1s),
-                    rtt: raw(F::LRtt),
-                    base: raw(F::LBase),
-                    echo_age: raw(F::LEchoAge),
-                    units: [
-                        Unit {
-                            bytes: raw(F::LUnit0Bytes),
-                            read_span: raw(F::LUnit0ReadSpan),
-                        },
-                        Unit {
-                            bytes: raw(F::LUnit1Bytes),
-                            read_span: raw(F::LUnit1ReadSpan),
-                        },
-                    ],
-                }),
+                KIND_LINK => {
+                    let mut units = [Unit::default(); UNITS];
+                    let [latest, earlier, ..] = &mut units;
+                    *latest = Unit {
+                        bytes: raw(F::LUnit0Bytes),
+                        read_span: raw(F::LUnit0ReadSpan),
+                    };
+                    *earlier = Unit {
+                        bytes: raw(F::LUnit1Bytes),
+                        read_span: raw(F::LUnit1ReadSpan),
+                    };
+                    self.links.push(Link {
+                        push_1s: raw(F::LTakenPush1s),
+                        rtt: raw(F::LRtt),
+                        base: raw(F::LBase),
+                        echo_age: raw(F::LEchoAge),
+                        units,
+                    });
+                }
                 KIND_BIN => {
                     if bin == 0 {
                         self.unsent_newest = raw(F::BUnsentSum);

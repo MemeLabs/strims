@@ -5,25 +5,36 @@
 //! IEEE + − × ÷ and compares with [`strims_base::math`]'s log₂, so every
 //! target reads the same bits. It is the algorithm of the docstring of
 //! `hack/looped-meter/write_weights2.py` in exact arithmetic, without its
-//! net's chords, gates and ramps: `algorithm()` in
-//! `hack/looped-meter/tests/test_write_weights2.py` is its reference. Rates
-//! are log₂ of bytes per second throughout.
+//! net's chords, gates and ramps, over the units a [`UnitRule`] says:
+//! `algorithm()` in `hack/looped-meter/tests/test_write_weights2.py` is its
+//! reference, and reads [`UnitRule::Latest`]. Rates are log₂ of bytes per
+//! second throughout.
 //!
 //! 1. **Each link bounds the uplink from below and above**, `lo` and `hi`,
-//!    from its two latest reported units. A unit's rate is its bytes past its
-//!    first frame over the neighbour's span from its first read to its last
-//!    (one clock, so its offset cancels). The uplink is at least the faster
-//!    unit's rate, `lo`: a stall, a window or other links' frames between the
-//!    unit's own only lengthen a span. It is at most `E`, the rate over both
-//!    units over the link's share of the bytes pushed in the last second:
-//!    while the link's units drained, the uplink drained them and, where the
-//!    node's writes interleave, the other links' of the same bursts. `hi` is
-//!    the larger of `lo` and `E`. A link drops out that took no push in the
-//!    last second, has no unit that counts, has a released one (its frames
-//!    waited at the neighbour for a lost one, whose stall is on the link's
-//!    spans), or whose `hi` is under a copy's rate (its downlink holds it) or
-//!    under `dl` over `UNDER` (the uplink carried more than the link says
-//!    it could).
+//!    from the units the node pushed on it in the last second that its
+//!    neighbour reported ([`UnitRule::Window`]). A unit's rate is its bytes
+//!    past its first frame over the neighbour's span from its first read to
+//!    its last (one clock, so its offset cancels). The uplink is at least the
+//!    fastest unit's rate, `lo`: a stall, a window or other links' frames
+//!    between the unit's own only lengthen a span. It is at most `E`, the
+//!    rate over all of them (their bytes past their first frames over their
+//!    summed spans) over the link's share of the bytes pushed in the same
+//!    second: while the link's units drained, the uplink drained them and,
+//!    where the node's writes interleave, the other links' of the same bursts,
+//!    so the units and the share are of one second of the node's takes. `hi`
+//!    is the larger of `lo` and `E`. A released unit, whose frames waited at
+//!    the neighbour for a lost one, says nothing of the uplink and doesn't
+//!    count. Nor does the one before a run of released units, the next older
+//!    that would in the order the link took them: delivery in order holds a
+//!    unit back behind the ones before it, so that one is the lost frame's,
+//!    and its span holds the stall, by which `E` would read low. (Where the
+//!    lost frame was the run's own first it is an unharmed one, and the link
+//!    has a unit fewer. A stall whose recovery ends inside the next unit, or a
+//!    second loss, releases no whole unit and leaves its span counting.) A
+//!    link drops out that took no push in the last
+//!    second, has no unit that counts, or whose `hi` is under a copy's rate
+//!    (its downlink holds it) or under `dl` over `UNDER` (the uplink carried
+//!    more than the link says it could).
 //! 2. **The level** is the top of where those bounds agree. At a level m the
 //!    balance is the share of the bytes on links whose `lo` is over m less
 //!    the share on links whose `hi` is under m, each counted in full a
@@ -43,22 +54,30 @@
 //!    or where no link counts, the reading is the cap before the cut and the
 //!    hold after it. Whichever it is, the hold is its floor, but for a `U`
 //!    within the cap with links of over `AGREE` of the bytes under the hold.
-//!    Of a `U` past the cap the units say only that a burst drained that
-//!    fast, one a shaper's bucket passed or links' bursts that left whole
-//!    one after another, so nothing is read under the hold there: a budget
-//!    cut on it would carry smaller bursts, and read fewer again.
+//!    The bytes are those of the second on every link but the ones 1. drops
+//!    for their `hi`: the hold is what all of them pay for, so one whose units
+//!    say nothing (none reported, or none that count) is a vote to keep it,
+//!    and what few links say moves nothing. Of a `U` past the cap the units
+//!    say only that a burst drained that fast, one a shaper's bucket passed or
+//!    links' bursts that left whole one after another, so nothing is read
+//!    under the hold there: a budget cut on it would carry smaller bursts,
+//!    and read fewer again. **Where no link counts before the cut the reading
+//!    is the cap**, as it is of a `U` past it: a node whose units are all
+//!    reported over a second after their takes, or whose links take less than
+//!    a unit a second, grows its budget unread, `EXPLORE` times what it
+//!    carried, until a queue stands.
 //! 4. **A standing queue on the uplink** reads `dl`, the bytes the links took
 //!    over 1.9 s less the rise of what their transports hold unsent. It
 //!    takes three tests: the transports had unsent bytes at the end of each
 //!    of the last ten 100 ms bins; every sensor's latest round trip stood
 //!    at least `THETA` above its base; and the units drained at what the
 //!    uplink delivers, `U` at most `SATURATED` times `dl`, or no link
-//!    counting, or links of 1 − `AGREE` of the bytes with their `lo` within
-//!    `SATURATED` of `dl` either way, or of `UNDER` times a copy's rate where
-//!    that is more. A sensor is a link with a base and a fresh echo: the
-//!    quiet ones (no push in the last second), whose probes ride behind no
-//!    burst of their own, else, without one, any. Without a sensor the other
-//!    two tests decide.
+//!    counting, or of those that count links of 1 − `AGREE` of the bytes with
+//!    their `lo` within `SATURATED` of `dl` either way, or of `UNDER` times a
+//!    copy's rate where that is more. A sensor is a link with a base and a
+//!    fresh echo: the quiet ones (no push in the last second), whose probes
+//!    ride behind no burst of their own, else, without one, any. Without a
+//!    sensor the other two tests decide.
 //!
 //! Otherwise the reading is the larger of `dl` and what 3. reads.
 //!
@@ -69,26 +88,69 @@
 //! segment, so a whole unit reads 0.14 octaves low). k links' equal bursts
 //! that leave whole one after another read k times the uplink, capped as in
 //! 3., and are not told from k times as fast an uplink's interleaved ones.
+//! A link's share is the second's and its units are those of the second that
+//! are reported by now, so where the shares change in it (a link starts or
+//! stops being pushed to) `E` is off by the change until a second after it. A
+//! report's values are taken as given, of units the node pushed on the link:
+//! the node checks that a unit's bytes are no more than it took of the unit on
+//! the link before it observes the report, and a unit that isn't checked is a
+//! lie's as any other is (below).
 //!
 //! # A neighbour that lies
 //!
-//! A link's reported units reach the program as its two units' bytes and
-//! read spans alone, the spans held to `SPAN` and then both to the ranges
-//! they are read in. A unit of more bytes than `RATE_MAX` reads in its
-//! span doesn't count. They reach the reading only through that link's
-//! bounds, in the level's balance and the shares of 3. and 4., weighted by
-//! the bytes the node took for it. A lying link of a share w of the counted
-//! links' bytes moves the level at the furthest down to where the others'
-//! part of the balance is w − `YIELD`, or up to where it is −w − `YIELD`,
-//! and never under the least `hi` that 1. counts.
+//! A link's reported units reach the program as their bytes and read spans
+//! alone, the spans held to `SPAN` and then both to the ranges they are read
+//! in. A unit of more bytes than `RATE_MAX` reads in its span doesn't count.
+//! They reach the reading only through that link's bounds, in the level's
+//! balance and the shares of 3. and 4., weighted by the bytes the node took
+//! for it. Whatever units it reports and however many, its `E` is at most its
+//! `lo` over its share of the pushes, so its `hi` lies between those two. A
+//! lying link of a share w of the counted links' bytes moves the level at the
+//! furthest down to where the others' part of the balance is w − `YIELD`, or
+//! up to where it is −w − `YIELD`, and never under the least `hi` that 1.
+//! counts.
 //!
-//! - **3., and a queue's band,** go by shares. With w at most `AGREE` it
-//!   neither brings what 3. reads under the hold where none of the others'
+//! Here w is of the links that count, so an honest link that drops out raises
+//! it; in 3.'s shares it is of the pushed bytes of the (at most `LINKS`) present
+//! links read, but for those of the ones out for their `hi`, and no link's
+//! silence raises it:
+//!
+//! - A lying link takes none out by its own reports: the others' bounds are of
+//!   their own units and of their shares of every push, its own among them
+//!   whether it counts or not.
+//! - Units it claims released, the one it skips beside them, or units without
+//!   the bytes or the time to count are out of its own `lo` and `E` alone, as
+//!   units it doesn't report are; with none left its link leaves the count,
+//!   and its bytes weigh in 3. for the hold. It reports only units the node
+//!   took on its link, dated by the node: one it claims besides is nothing.
+//! - A loss on an honest link releases units there, and the link drops out
+//!   once no unit of its second counts. Of six equal links, four of which
+//!   have a released unit beside two others, a lying one is a sixth; where
+//!   those four have no other it is half of the count. Under
+//!   [`UnitRule::Latest`] it is half in both.
+//! - An honest neighbour that falls silent drops out a second after the node's
+//!   last take of a unit it reported, and one whose reports come over a second
+//!   after the takes is never in. With every other one out a lying link is all
+//!   of the count. With w of the pushed bytes at most `AGREE` the reading is
+//!   then the hold after the cut, or `dl` where that is more, and anywhere
+//!   from there to the cap before it; with more, anywhere from `dl` to the cap.
+//!   A lying neighbour drops out so too: to hold a claim it has to go on
+//!   reporting it. Under [`UnitRule::Latest`] a last claim counts as long as
+//!   its link is pushed to.
+//!
+//! - **3. goes by shares of the pushed bytes.** With w of them at most `AGREE`
+//!   it neither brings what 3. reads under the hold where none of the others'
 //!   `hi` is, nor raises it off the hold after the cut where all of theirs
-//!   are past the cap, nor makes a band where none of their `lo` is in it,
-//!   nor breaks one where all of theirs are; where the others are split on
-//!   one of these, it can decide it. With more it can raise the reading to
-//!   the cap and bring it down to `dl`.
+//!   are past the cap or say nothing; where the others are split on one of
+//!   these, it can decide it. With more it can raise the reading to the cap
+//!   and bring it down to `dl`.
+//! - **A queue's band goes by shares of the pushed bytes outside it.** With w
+//!   at most `AGREE` it neither makes one where the others outside it are more
+//!   than `AGREE`, nor breaks one where all of theirs are in it: a band needs
+//!   `AGREE` of the pushed bytes or fewer on links that count and have their
+//!   `lo` outside it. Links that say nothing weigh in it as agreeing, so that a
+//!   lying link beside silent ones breaks none; a standing queue keeps their
+//!   units from being read in time.
 //! - **A queue read by the level** (4.: `U` at most `SATURATED` times `dl`)
 //!   has no such bar. Let o be the others' part of the balance at the level
 //!   where `U` is `SATURATED` times `dl`. While the transports are
@@ -121,7 +183,7 @@ const UNIT_MIN: f64 = 1024.0;
 /// cable bucket's 100 Mbit/s.
 const RATE_MAX: f64 = 16_777_216.0;
 /// One read this many s sooner than that was released by the end of a
-/// stall, and its link drops out ...
+/// stall ...
 const RELEASE: f64 = 5e-4;
 /// ... from the middle of a ramp this wide.
 const RELEASE_RAMP: f64 = 1e-4;
@@ -178,6 +240,14 @@ const DL: (f64, f64) = (1024.0, 33_554_432.0);
 /// The most copies the hold counts.
 const HOLD_COPIES: f64 = 64.0;
 
+/// The most units of a link a reading takes, the latest: as many as a copy of
+/// an 8.4 Mbit/s stream pushes in a second (a unit is 8 chunks of 4 KiB). Of
+/// a faster one's the bounds are of the last 32 taken of those reported, a
+/// shorter part of the same second: `lo` is a maximum over fewer, and `E`, a
+/// ratio of their sums, is as large in the mean. The units are one link's, so a neighbour
+/// that reports more takes its own older ones out and no other link's.
+pub const UNITS: usize = 32;
+
 /// A reported unit: its bytes and the neighbour's span from its first read
 /// to its last, in seconds.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -196,13 +266,35 @@ pub struct Link {
     pub rtt: f64,
     pub base: f64,
     pub echo_age: f64,
-    /// Its two latest reported units, the latest first (0 bytes of none).
-    pub units: [Unit; 2],
+    /// Its reported units that the reading's [`UnitRule`] takes, the latest
+    /// first (0 bytes of none).
+    pub units: [Unit; UNITS],
+}
+
+/// Which of a link's reported units its bounds are of, and what a released
+/// one takes out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UnitRule {
+    /// Those the node pushed in the last second, which the link's share of the
+    /// pushed bytes is of, in the order it took them: of the ones reported,
+    /// the latest [`UNITS`]. A released unit doesn't count, nor does the next
+    /// older one that would. A report by a PUSH_READ carries at most
+    /// [`MAX_PUSH_READ_UNITS`](crate::codec::MAX_PUSH_READ_UNITS), so of a
+    /// neighbour that completes more between two of them these are the latest
+    /// of each.
+    #[default]
+    Window,
+    /// The two latest, whatever their age. A released one takes its link out
+    /// with it. The tokens hold these ([`Inputs::set`]), and the reference
+    /// reads them.
+    Latest,
 }
 
 /// What a reading reads. Sizes in bytes; bins are 100 ms, the latest first.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Inputs {
+    /// What [`Link::units`] holds.
+    pub rule: UnitRule,
     /// The copies the policy keeps and a copy's rate, B/s.
     pub copies: f64,
     pub copy_rate: f64,
@@ -245,7 +337,7 @@ pub struct Trace {
     pub queue: bool,
 }
 
-/// A link that counts: its bounds and its bytes in the last second.
+/// A link's bounds, and its bytes in the last second.
 #[derive(Clone, Copy, Debug, Default)]
 struct Bounds {
     lo: f64,
@@ -277,25 +369,33 @@ pub fn trace(inputs: &Inputs) -> Trace {
     let links = inputs.links.get(..LINKS).unwrap_or(&inputs.links);
     let floor = copy.max(dl - log2(UNDER));
     let mut counted = [Bounds::default(); LINKS];
-    let mut n = 0;
-    for (slot, b) in counted.iter_mut().zip(
-        links
-            .iter()
-            .filter_map(|l| bounds(l, inputs.push_1s, floor)),
-    ) {
-        *slot = b;
-        n += 1;
+    // The links that count, and the bytes that 3.'s shares are of.
+    let (mut n, mut pushed) = (0, 0.0);
+    for l in links.iter().filter(|l| l.push_1s != 0.0) {
+        let Some(b) = bounds(l, inputs.rule, inputs.push_1s) else {
+            if inputs.rule == UnitRule::Window {
+                pushed += l.push_1s;
+            }
+            continue;
+        };
+        if b.hi >= floor
+            && let Some(slot) = counted.get_mut(n)
+        {
+            *slot = b;
+            n += 1;
+            pushed += b.bytes;
+        }
     }
     let counted = counted.get(..n).unwrap_or_default();
     let level = (!counted.is_empty()).then(|| level(counted, cap - FOOT, cap + TOP) - RAMP * YIELD);
 
     let band = floor + log2(UNDER / SATURATED)..=floor + log2(UNDER * SATURATED);
     let drained = level.is_none_or(|u| u <= dl + log2(SATURATED))
-        || share(counted, |b| band.contains(&b.lo)) >= 1.0 - AGREE - 1e-9;
+        || share(counted, pushed, |b| !band.contains(&b.lo)) <= AGREE + 1e-9;
     let queue = backlogged(inputs) && !low_sensor(links) && drained;
 
-    let near = !inputs.cut || share(counted, |b| b.hi < plausible) > AGREE;
-    let fell = share(counted, |b| b.hi < hold) > AGREE;
+    let near = !inputs.cut || share(counted, pushed, |b| b.hi < plausible) > AGREE;
+    let fell = share(counted, pushed, |b| b.hi < hold) > AGREE;
     let estimate = match level.filter(|&u| u <= cap && near) {
         Some(u) if fell => u,
         Some(u) => u.max(hold),
@@ -335,21 +435,29 @@ fn low_sensor(links: &[Link]) -> bool {
         .any(|l| l.rtt - l.base < THETA)
 }
 
-/// A link's bounds (1.), or `None` where it drops out; `floor` is the least
-/// its `hi` counts at.
-fn bounds(l: &Link, push: f64, floor: f64) -> Option<Bounds> {
-    if l.push_1s == 0.0 {
-        return None;
-    }
+/// The bounds (1.) of a link that took pushes, or `None` where none of its
+/// units count.
+fn bounds(l: &Link, rule: UnitRule, push: f64) -> Option<Bounds> {
     let (mut lo, mut bytes, mut span) = (f64::NEG_INFINITY, 0.0, 0.0);
     let mut counts = false;
+    // The units so far, the latest first, end in a run of released ones.
+    let mut stalled = false;
     for u in &l.units {
         let b = u.bytes - FIRST;
         let s = u.read_span.clamp(SPAN.0, SPAN.1);
         if b / RATE_MAX - s >= RELEASE + RELEASE_RAMP / 2.0 {
-            return None;
+            match rule {
+                UnitRule::Window => {
+                    stalled = true;
+                    continue;
+                }
+                UnitRule::Latest => return None,
+            }
         }
         if b >= UNIT_MIN && s >= b / RATE_MAX {
+            if std::mem::take(&mut stalled) {
+                continue;
+            }
             let b = b.clamp(UNIT_BYTES.0, UNIT_BYTES.1);
             let s = s.clamp(UNIT_SPAN.0, UNIT_SPAN.1);
             lo = lo.max(log2(b / s));
@@ -362,10 +470,9 @@ fn bounds(l: &Link, push: f64, floor: f64) -> Option<Bounds> {
         return None;
     }
     let e = log2(bytes / span * (1.0 + push) / (1.0 + l.push_1s));
-    let hi = lo.max(e);
-    (hi >= floor).then_some(Bounds {
+    Some(Bounds {
         lo,
-        hi,
+        hi: lo.max(e),
         bytes: l.push_1s,
     })
 }
@@ -375,11 +482,10 @@ fn bytes(counted: &[Bounds]) -> f64 {
     counted.iter().map(|b| b.bytes).sum()
 }
 
-/// The share of the bytes on links that `is` true of; 0 of none.
-fn share(counted: &[Bounds], is: impl Fn(&Bounds) -> bool) -> f64 {
-    let all = bytes(counted);
-    let of: f64 = counted.iter().filter(|b| is(b)).map(|b| b.bytes).sum();
-    if all > 0.0 { of / all } else { 0.0 }
+/// The share of `of` bytes on counted links that `is` true of; 0 of none.
+fn share(counted: &[Bounds], of: f64, is: impl Fn(&Bounds) -> bool) -> f64 {
+    let on: f64 = counted.iter().filter(|b| is(b)).map(|b| b.bytes).sum();
+    if of > 0.0 { on / of } else { 0.0 }
 }
 
 /// What counts of a bound that a level is `by` octaves past: none at 0, all
@@ -530,6 +636,93 @@ mod tests {
         // The ends of the range where the bound is past them.
         assert_eq!(level(&[b], 20.0, 25.0), 20.0);
         assert_eq!(level(&[b], 10.0, 15.0), 15.0);
+    }
+
+    /// A link of a share of 1 MB pushed and of units, the latest first, each of
+    /// 32 KiB past its first frame and read in so many ms.
+    fn link(share: f64, spans: &[f64]) -> Link {
+        let mut units = [Unit::default(); UNITS];
+        for (slot, ms) in units.iter_mut().zip(spans) {
+            *slot = Unit {
+                bytes: 32_768.0 + FIRST,
+                read_span: ms / 1e3,
+            };
+        }
+        Link {
+            push_1s: 1e6 * share,
+            units,
+            ..Link::default()
+        }
+    }
+
+    #[test]
+    fn neither_a_released_unit_nor_the_one_it_waited_for_counts() {
+        // Read in 0.1 ms a unit is released, and in 1.5 ms untimed.
+        let bounds = |spans: &[f64], rule| {
+            bounds(&link(0.5, spans), rule, 1e6).map(|b| (b.lo, b.hi, b.bytes))
+        };
+        let cases: [(&[f64], &[f64]); 9] = [
+            (&[0.1, 300.0, 60.0], &[60.0]),
+            (&[0.1, 0.1, 0.1, 300.0, 60.0, 50.0], &[60.0, 50.0]),
+            (&[0.1, 1.5, 300.0, 60.0], &[60.0]),
+            (&[70.0, 0.1, 300.0, 60.0, 0.1, 400.0], &[70.0, 60.0]),
+            (&[70.0, 0.1, 300.0, 0.1, 400.0, 60.0], &[70.0, 60.0]),
+            (&[300.0, 0.1, 60.0], &[300.0]),
+            (&[1.5, 300.0, 60.0], &[300.0, 60.0]),
+            (&[0.1, 60.0], &[]),
+            (&[0.1], &[]),
+        ];
+        for (spans, count) in cases {
+            let got = bounds(spans, UnitRule::Window);
+            assert_eq!(got, bounds(count, UnitRule::Window), "{spans:?}");
+            assert_eq!(got.is_none(), count.is_empty(), "{spans:?}");
+            let released = spans.contains(&0.1);
+            assert_eq!(bounds(spans, UnitRule::Latest).is_none(), released);
+        }
+    }
+
+    #[test]
+    fn a_link_whose_units_say_nothing_weighs_for_the_hold() {
+        // After the cut, the first link of a share with E at so many times the
+        // hold, and the second of the rest with `then`.
+        let copy_rate = 125_000.0;
+        let hold = 4.5 * copy_rate / UTIL;
+        let reading = |share: f64, times: f64, then: &[f64], rule| {
+            let span = 32_768.0 / (share * times * hold) * 1e3;
+            let i = Inputs {
+                rule,
+                copies: 4.0,
+                present: 8.0,
+                copy_rate,
+                cut: true,
+                push_1s: 1e6,
+                links: vec![link(share, &[span]), link(1.0 - share, then)],
+                ..Inputs::default()
+            };
+            let t = trace(&i);
+            ((t.reading - t.hold) * 100.0).round() / 100.0
+        };
+        let times = |x: f64| (log2(x) * 100.0).round() / 100.0;
+        // Read in 1 s its `hi` is under a copy's rate; released, it isn't read.
+        let (held, released): (&[f64], &[f64]) = (&[1_000.0], &[0.1, 60.0]);
+        for x in [1.5, 0.5] {
+            for rule in [UnitRule::Window, UnitRule::Latest] {
+                // Of more than a third of the bytes it decides ...
+                for then in [&[], held, released] {
+                    assert_eq!(reading(0.4, x, then, rule), times(x), "{x} {rule:?}");
+                }
+                // ... and of less, of those but a link's out for its `hi`; by
+                // the reference's rule of those of links that count.
+                assert_eq!(reading(0.3, x, held, rule), times(x), "{x} {rule:?}");
+                let want = match rule {
+                    UnitRule::Window => 0.0,
+                    UnitRule::Latest => times(x),
+                };
+                for then in [&[], released] {
+                    assert_eq!(reading(0.3, x, then, rule), want, "{x} {rule:?}");
+                }
+            }
+        }
     }
 
     #[test]

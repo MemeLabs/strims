@@ -53,6 +53,8 @@ impl Class {
 /// its own clock (µs), which the node can't relate to its own.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UnitReport {
+    /// The id the node's [`Obs::Taken`] of it gave, one of its own on the
+    /// link.
     pub unit: u32,
     /// When the read that brought the unit's first byte returned, and the
     /// one that completed its last frame.

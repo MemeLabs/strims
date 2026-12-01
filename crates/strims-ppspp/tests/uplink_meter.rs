@@ -16,7 +16,7 @@ use strims_looped::Tokens;
 use strims_ppspp::looped_meter::{BINS, CATEGORICAL_FIELDS, NUMERIC_FIELDS, lg, numeric_field};
 use strims_ppspp::meter_obs::{Class, Ctx, Obs, Report, Role, UnitReport};
 use strims_ppspp::uplink_meter::UplinkMeter;
-use strims_ppspp::uplink_meter::program::{Inputs, Trace, read};
+use strims_ppspp::uplink_meter::program::{Inputs, Link, Trace, UnitRule, read};
 use tracking_allocator::{
     AllocationGroupId, AllocationGroupToken, AllocationRegistry, AllocationTracker, Allocator,
 };
@@ -98,6 +98,47 @@ fn the_program_reads_the_vectors_as_their_reference() {
         worst = worst.max(off);
     }
     println!("{} readings, the worst {worst:e} octaves off", rows.len());
+}
+
+/// Whether a link's unit came over half a millisecond sooner than 2^24 B/s
+/// allow it.
+fn has_released(l: &Link) -> bool {
+    l.units.iter().any(|u| {
+        (u.bytes - 4_312.0) / 16_777_216.0 - u.read_span.clamp(-1.0, 4.0) >= 5e-4 + 1e-4 / 2.0
+    })
+}
+
+#[test]
+fn only_the_vectors_of_a_released_unit_read_otherwise_by_the_other_rule() {
+    let vectors: Value = serde_json::from_str(VECTORS).unwrap();
+    let mut changed = Vec::new();
+    let (mut of, mut released) = (0, 0);
+    for row in vectors["readings"].as_array().unwrap() {
+        let mut i = inputs(&vectors["fields"], row);
+        assert_eq!(i.rule, UnitRule::Latest);
+        let latest = read(&i);
+        i.rule = UnitRule::Window;
+        let off = read(&i) - latest;
+        let any = i.links.iter().any(|l| l.push_1s > 0.0 && has_released(l));
+        assert!(any || off == 0.0, "{}: {off}", row[0]);
+        (of, released) = (of + 1, released + usize::from(any));
+        if off != 0.0 {
+            changed.push((off, row[0].as_str().unwrap()));
+        }
+    }
+    changed.sort_by(|a, b| a.0.abs().total_cmp(&b.0.abs()));
+    let named: Vec<_> = changed
+        .iter()
+        .filter(|c| !c.1.starts_with("random"))
+        .collect();
+    println!(
+        "{of} vectors, {released} with a released unit, {} of which read otherwise, the median by \
+         {:.2} octaves, the most {:.2} (the fixed ones: {named:?})",
+        changed.len(),
+        changed[changed.len() / 2].0.abs(),
+        changed[changed.len() - 1].0,
+    );
+    assert!(changed.len() > 20);
 }
 
 // ---- Streams ----
@@ -463,7 +504,12 @@ fn a_reading_allocates_nothing() {
         30
     ];
     links[4].changes = vec![1_000, 2_500];
-    let events = stream(&links, 6_000);
+    let mut events = stream(&links, 6_000);
+    for (_, event) in &mut events {
+        if let Event::Report(7, report) = event {
+            report.units = report.units.iter().cycle().take(1_000).cloned().collect();
+        }
+    }
     let mut m = UplinkMeter::new(&[true; 30]);
     // The counter counts.
     assert_eq!(allocations(|| drop(std::hint::black_box(vec![0u8; 8]))), 1);

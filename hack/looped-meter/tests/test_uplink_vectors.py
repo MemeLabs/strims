@@ -1,7 +1,8 @@
 # Copyright 2026 Strims contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 """crates/strims-ppspp/tests/uplink_vectors.json, the readings the uplink
-meter's program (crates/strims-ppspp/src/uplink_meter/program.rs) must give:
+meter's program (crates/strims-ppspp/src/uplink_meter/program.rs) must give
+of a link's two latest units, as the reference reads (UnitRule::Latest):
 test_write_weights2.py's fixed readings (its pins among them), RANDOM of its
 random ones and those at the edges that they leave, each with the reading its
 algorithm() gives, to 9 places. The tests check that the file is

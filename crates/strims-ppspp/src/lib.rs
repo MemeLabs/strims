@@ -34,7 +34,8 @@
 //! - [`meter_obs`]: what an upload meter observes of a node's links,
 //!   [`looped_meter`]: a meter that reads them through a looped transformer
 //!   of hand-written weights, and [`uplink_meter`]: one that computes the
-//!   second of those nets' program as plain arithmetic.
+//!   second of those nets' program as plain arithmetic over what it keeps of
+//!   the links.
 //!
 //! # Driving the runner
 //!
@@ -99,6 +100,7 @@ pub mod route;
 mod runner;
 mod scheduler;
 pub mod scheduler_peer;
+mod step_ring;
 pub mod store;
 mod swarm;
 mod swarm_id;

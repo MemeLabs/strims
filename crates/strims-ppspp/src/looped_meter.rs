@@ -81,6 +81,8 @@ use strims_base::time::{Duration, Time};
 use strims_looped::{Net, Runner, Tokens, exp2, log2};
 
 use crate::meter_obs::{Class, Ctx, Obs, Report, Role};
+pub use crate::step_ring::STEP;
+use crate::step_ring::{Ring, STEP_NS, step_of};
 
 /// The schema's name: a weights file names the schema it was written for
 /// in its `meta.schema` ([`Net::meta`]), and [`check`] refuses another.
@@ -102,10 +104,7 @@ pub const BINS: usize = 20;
 pub const BIN: Duration = Duration::from_millis(100);
 /// The most tokens a reading carries: the query, the links and the bins.
 pub const MAX_TOKENS: usize = 1 + LINK_TOKENS + BINS;
-/// The grid every window is summed on.
-pub const STEP: Duration = Duration::from_millis(10);
 
-const STEP_NS: i64 = STEP.as_nanos();
 const BIN_STEPS: i64 = BIN.as_nanos() / STEP_NS;
 /// The query's spans in steps: 0.2, 1, 2 and 10 s.
 const SPANS: [i64; 4] = [20, 100, 200, 1000];
@@ -337,96 +336,12 @@ pub fn lg(v: f64) -> f64 {
     }
 }
 
-/// The step that holds `t`: step j covers [j·STEP, (j+1)·STEP).
-fn step_of(t: Time) -> i64 {
-    t.unix_nanos().div_euclid(STEP_NS)
-}
-
 fn secs(d: Duration) -> f64 {
     d.as_secs_f64()
 }
 
 fn span_us(from: i64, to: i64) -> f64 {
     to.saturating_sub(from) as f64 / 1e6
-}
-
-/// Rows of K counters, one a step, over the last `rows.len()` steps: the
-/// windows' and the step being filled.
-#[derive(Clone, Debug)]
-struct Ring<const K: usize> {
-    rows: Vec<[u64; K]>,
-    /// The newest row's step; `None` before the first.
-    head: Option<i64>,
-}
-
-impl<const K: usize> Ring<K> {
-    fn new(steps: i64) -> Self {
-        Ring {
-            rows: vec![[0; K]; steps.max(1) as usize],
-            head: None,
-        }
-    }
-
-    fn len(&self) -> i64 {
-        self.rows.len() as i64
-    }
-
-    fn slot(&self, step: i64) -> usize {
-        step.rem_euclid(self.len()) as usize
-    }
-
-    /// Opens every row up to `step` as `init`, and returns the newest row's
-    /// step: `step`, or the newest's if it is later.
-    fn advance(&mut self, step: i64, init: [u64; K]) -> i64 {
-        match self.head {
-            Some(head) if step <= head => head,
-            Some(head) if step - head < self.len() => {
-                for s in head + 1..=step {
-                    let i = self.slot(s);
-                    if let Some(row) = self.rows.get_mut(i) {
-                        *row = init;
-                    }
-                }
-                self.head = Some(step);
-                step
-            }
-            _ => {
-                self.rows.fill(init);
-                self.head = Some(step);
-                step
-            }
-        }
-    }
-
-    /// The newest row.
-    fn head_mut(&mut self) -> Option<&mut [u64; K]> {
-        let i = self.slot(self.head?);
-        self.rows.get_mut(i)
-    }
-
-    /// The row of `step`, `None` outside the ring.
-    fn get(&self, step: i64) -> Option<&[u64; K]> {
-        let head = self.head?;
-        if step > head || head - step >= self.len() {
-            return None;
-        }
-        self.rows.get(self.slot(step))
-    }
-
-    /// Column `col` summed over steps `from..=to`.
-    fn sum(&self, col: usize, from: i64, to: i64) -> u64 {
-        (from..=to)
-            .filter_map(|s| self.get(s)?.get(col).copied())
-            .fold(0, u64::saturating_add)
-    }
-
-    /// Column `col`'s most over steps `from..=to`.
-    fn max(&self, col: usize, from: i64, to: i64) -> u64 {
-        (from..=to)
-            .filter_map(|s| self.get(s)?.get(col).copied())
-            .max()
-            .unwrap_or(0)
-    }
 }
 
 // The node's row: counters over every link, then the unsent levels at the
