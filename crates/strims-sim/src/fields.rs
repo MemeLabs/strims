@@ -1199,7 +1199,8 @@ pub(crate) enum RowInt {
     /// Unit: bytes.
     UpPorts,
     /// The honest hosts' outbound PUSH_READ message bytes
-    /// (ChannelMetrics::push_read_bytes), 0 without `STRIMS_SIM_EXP=push-read`.
+    /// (ChannelMetrics::push_read_bytes), 0 without a `STRIMS_SIM_EXP` flag
+    /// that turns them on (`push-read`, `uplink-meter`, `uplink-meter-shadow`).
     /// Only viewers send them: a child's bytes per second are these over the
     /// viewers and the seconds they watched. Their frames and channel headers,
     /// where a PUSH_READ went in a frame of its own, count elsewhere
@@ -4664,7 +4665,9 @@ pub(crate) mod cols {
         /// The capacity reading an adaptive seed's latest allocation check
         /// measured its first-swarm budget from
         /// (`MeterSample::budget_capacity`, `PushStats::seed_budget_capacity`):
-        /// bounded by what it wrote lately; empty at a node that doesn't seed
+        /// bounded by what it wrote lately, or where the budget follows the
+        /// uplink meter (`STRIMS_SIM_EXP=uplink-meter`) that meter's reading
+        /// (`metered_bps`) at the check; empty at a node that doesn't seed
         /// adaptively and before the budget is measured.
         ///
         /// Unit: bytes/s. None is written as an empty field.
@@ -4674,7 +4677,8 @@ pub(crate) mod cols {
         /// `PushStats::seed_latest_floor_ms`): the least latest excess of its
         /// links over the second before the check, which sets the growth over
         /// what it wrote lately; empty before the budget is measured, where the
-        /// check read no fresh round trips, and at other nodes.
+        /// check read no fresh round trips or took the uplink meter's reading,
+        /// and at other nodes.
         ///
         /// Unit: ms. None is written as an empty field.
         LatestFloorMs,
@@ -4714,6 +4718,18 @@ pub(crate) mod cols {
         ///
         /// Unit: bytes/s. None is written as an empty field.
         FirstWaveCapacityBps,
+        /// The seed's uplink meter's latest reading at the sample
+        /// (`MeterSample::metered`, `PushStats::upload_metered`): what its
+        /// uplink carries of its runner's frames, whether its budget follows it
+        /// (`STRIMS_SIM_EXP=uplink-meter`) or not (`uplink-meter-shadow`; a
+        /// node with a second hybrid swarm). Once the stream ended it falls
+        /// within seconds to 1024, the least it reads, as a copy's rate and the
+        /// bytes taken go: it says nothing of the uplink there. Empty before
+        /// its first, in a run of neither flag, and at a node that doesn't seed
+        /// adaptively.
+        ///
+        /// Unit: bytes/s. None is written as an empty field.
+        MeteredBps,
     }
 
     impl MeterSamples {
@@ -4743,6 +4759,7 @@ pub(crate) mod cols {
                 MeterSamples::Copies => "copies",
                 MeterSamples::FirstWave => "first_wave",
                 MeterSamples::FirstWaveCapacityBps => "first_wave_capacity_bps",
+                MeterSamples::MeteredBps => "metered_bps",
             }
         }
     }
@@ -4781,7 +4798,8 @@ pub(crate) mod cols {
                 | MeterSamples::Window
                 | MeterSamples::Copies
                 | MeterSamples::FirstWave
-                | MeterSamples::FirstWaveCapacityBps => Ty::Int,
+                | MeterSamples::FirstWaveCapacityBps
+                | MeterSamples::MeteredBps => Ty::Int,
                 MeterSamples::Role => Ty::Text,
             }
         }

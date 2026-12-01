@@ -197,7 +197,7 @@ use crate::controller::RequestController;
 use crate::integrity::ProtectionMethod;
 use crate::ledbat::Ledbat;
 use crate::options::{DeliveryMode, PushMode, SchedulingMethod, SeedPolicy};
-use crate::push_read::{FrameMark, MIN_STREAMS, PushReads};
+use crate::push_read::{FrameMark, MIN_STREAMS, PushReads, ReadUnit};
 use crate::route::{AnswerTime, PREDICT_SLACK, ROOM_FRESH, ROUTE_MARGIN, Route};
 use crate::runner::{PeerKey, SwarmKey, TICK_INTERVAL};
 use crate::scheduler::{PeerPriority, PeerTaskQueue, stream_bin_offset};
@@ -3601,6 +3601,17 @@ impl PeerSwarmScheduler {
     /// PUSH_READs record, while they are on.
     pub(crate) fn begin_frame(&mut self, frame: FrameMark) {
         self.s.frame = self.s.push_read.then_some(frame);
+    }
+
+    /// The number of the unit of the push `b`, as a PUSH_READ of it names it
+    /// ([`ReadUnit::unit`]).
+    pub(crate) fn push_unit(&self, b: Bin) -> u32 {
+        let read = ReadUnit {
+            bin: self.s.unit_of(b),
+            bytes: 0,
+            span: Duration::ZERO,
+        };
+        read.unit()
     }
 
     /// Turns the parent log on or off ([`crate::Runner::set_parent_log`]).

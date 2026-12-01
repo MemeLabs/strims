@@ -131,7 +131,7 @@ use strims_ppspp::store::{self, BufferReader, ChunkBytes, ChunkCodec};
 use strims_ppspp::{
     ChannelTotals, DATA_QUEUE_CAP, DeliveryMode, Event, MAX_BIN, PeerKey, PushMode, PushReadReport,
     PushStats, Runner, SeedAllocation, SeedPolicy, SeedQos, SwarmId, SwarmKey, SwarmOptions,
-    Writer, WriterOptions,
+    UploadMeterKind, Writer, WriterOptions,
 };
 use strims_ppspp_capture::{Capture, Clock, Dir, Options as CaptureOptions, Sample};
 use strims_wan::live::{self, Encoder, Op, Plan, Sign, Signer};
@@ -616,6 +616,10 @@ struct Config {
     depart: Option<Depart>,
     /// The nodes exchange PUSH_READs (`Runner::set_push_read`).
     push_read: bool,
+    /// The nodes' upload meter (`Runner::set_upload_meter`), which takes the
+    /// PUSH_READs where it runs. The harness has no transport to hold bytes
+    /// unsent, and gives it none.
+    upload_meter: UploadMeterKind,
 }
 
 /// A media run: the seed writes `encoder`'s access units as they arrive,
@@ -838,6 +842,7 @@ impl Config {
             arrivals: Arrivals::T0,
             depart: None,
             push_read: false,
+            upload_meter: UploadMeterKind::Main,
         }
     }
 }
@@ -1298,6 +1303,7 @@ impl Sim {
             .map(|_| {
                 let mut r = Runner::new(fork(&mut rng));
                 r.set_push_read(cfg.push_read);
+                r.set_upload_meter(cfg.upload_meter);
                 r
             })
             .collect();
@@ -1996,6 +2002,7 @@ impl Sim {
         });
         let mut runner = Runner::new(fork(&mut self.rng));
         runner.set_push_read(self.cfg.push_read);
+        runner.set_upload_meter(self.cfg.upload_meter);
         let swarm = strims_ppspp::Swarm::new(self.swarm_id.clone(), self.options.clone()).unwrap();
         let reader = swarm.reader();
         let key = runner.add_swarm(swarm);
@@ -2403,7 +2410,7 @@ impl Sim {
             }
             None => node.runner.handle_frame(rpeer, local, frame),
         };
-        if self.cfg.push_read {
+        if self.cfg.push_read && !node.runner.runs_uplink_meter() {
             let reads = node.runner.take_push_reads();
             self.push_reads.extend(reads.into_iter().map(|r| (to, r)));
         }
@@ -4812,6 +4819,43 @@ fn sim_push_read_floods_leave_bounded_state() {
         })
         .count();
     assert!(floods > 0);
+}
+
+/// The uplink meter runs at the seed alone. Its shadow leaves the run as one
+/// with PUSH_READs alone, and where it drives the budget the run replays; every
+/// honest viewer reads the stream, beside two that forge reports.
+#[test]
+fn sim_uplink_meter_decides_nothing_as_a_shadow_and_replays() {
+    let run = |upload_meter| {
+        let mut cfg = Scenario::FullMesh.config(PushMode::Hybrid, 4);
+        cfg.stream_secs = 10;
+        cfg.munro_chunks = 8;
+        cfg.seed_policy = SeedPolicy {
+            allocation: SeedAllocation::Adaptive,
+            qos: SeedQos::ByAllocation,
+        };
+        cfg.push_read = true;
+        cfg.adversaries = vec![Attack::PushReadFlood; 2];
+        cfg.upload_meter = upload_meter;
+        let mut sim = Sim::new(cfg);
+        let r = sim.run();
+        check_delivery(&r);
+        for n in &sim.nodes {
+            let seed = n.role == Role::Seed;
+            let runs = seed && upload_meter != UploadMeterKind::Main;
+            assert_eq!(n.runner.runs_uplink_meter(), runs, "{:?}", n.role);
+            let stats = n.runner.push_stats(n.swarm).unwrap();
+            assert_eq!(stats.upload_metered.is_some(), runs);
+            if seed {
+                assert!(stats.seed_budget > 0, "{stats:?}");
+            }
+        }
+        (r.trace, r.frames, r.bytes)
+    };
+    let main = run(UploadMeterKind::Main);
+    assert_eq!(run(UploadMeterKind::UplinkShadow), main);
+    let driven = run(UploadMeterKind::Uplink);
+    assert_eq!(run(UploadMeterKind::Uplink), driven);
 }
 
 #[test]

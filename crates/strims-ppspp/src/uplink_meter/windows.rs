@@ -23,13 +23,27 @@
 //! Every window is summed from steps of [`STEP`], and a reading's windows end
 //! at the grid point g at or before it: they count every observation before g
 //! and none at or after it. A link's unsent level holds from its sample to the
-//! next or to a change of its presence; that, a link's path reading
-//! ([`PathMeter`]) and what its neighbour reported of its units are as of the
-//! latest observation. Observations come in time order; one earlier than an
+//! next or to a change of its presence; that, a link's path reading and what
+//! its neighbour reported of its units are as of the latest observation.
+//! Observations come in time order; one earlier than an
 //! observation before it counts at the later one's step. Over the same
 //! observations of links that don't rejoin, the inputs are the raw fields of
 //! the [`Tokenizer`]'s tokens ([`Inputs::set`]) but for the units, and with
 //! [`UnitRule::Latest`]'s those too.
+//!
+//! # Paths
+//!
+//! A link's path reading gives a reading three values: the latest round trip
+//! ([`PathReading::rtt`]), the least of the base window ([`PathReading::base`],
+//! 0 without one) and the latest echo's age at the reading
+//! ([`PathReading::age`]), all 0 before the first echo. It is that of the
+//! link's own [`PathMeter`] over its [`Obs::Taken`], [`Obs::Probe`] and
+//! [`Obs::Echo`], read at the reading, until the owner, one that measures its
+//! links' paths itself, gives one ([`Windows::path`]): from there on it is the
+//! one given last, and the link keeps no measure of its own. A path measure of
+//! the same bytes, probes and echoes gives the same values, whichever it is:
+//! the base window moves with the clock alone, so an owner gives a reading's
+//! path as its measure reads it then.
 //!
 //! # Units
 //!
@@ -68,21 +82,21 @@
 //! # Bounds
 //!
 //! A link holds 201 rows of two counters (the 2 s it is ranked over and the
-//! step being filled), a [`PathMeter`] and the record of the last `PUSHED`
-//! units it was pushed in the last second, about 10 KB; the node 1001 rows of
-//! four, 32 KB. A reading's [`Inputs`] are 13 KB. The links are those the owner
-//! added and hasn't removed, as many as its connections: no observation adds
-//! one, no report adds a unit, and no push grows a record. An observation costs
-//! a constant (a push a pass over the record, a report one for each of its last
-//! [`UNITS`] units, an unsent level or a change of presence a pass over the
-//! links), a reading a pass over the windows' steps. Neither allocates;
-//! [`Windows::add`] does.
+//! step being filled), a [`PathMeter`] or the path reading given it, and the
+//! record of the last `PUSHED` units it was pushed in the last second, about
+//! 10 KB; the node 1001 rows of four, 32 KB. A reading's [`Inputs`] are 13 KB.
+//! The links are those the owner added and hasn't removed, as many as its
+//! connections: no observation adds one, no report adds a unit, and no push
+//! grows a record. An observation costs a constant (a push a pass over the
+//! record, a report one for each of its last [`UNITS`] units, an unsent level
+//! or a change of presence a pass over the links), a reading a pass over the
+//! windows' steps. Neither allocates; [`Windows::add`] does.
 //!
 //! [`Tokenizer`]: crate::looped_meter::Tokenizer
 
 use std::collections::VecDeque;
 
-use strims_base::path::PathMeter;
+use strims_base::path::{PathMeter, PathReading};
 use strims_base::time::{Duration, Time};
 
 use super::program::{Inputs, LINKS, Link, QUEUE_BINS, UNITS, Unit, UnitRule};
@@ -97,7 +111,7 @@ const fn steps(d: Duration) -> i64 {
 
 /// The second the shares of the pushed bytes are of, and the units pushed in
 /// it.
-const SHARE: i64 = steps(Duration::SECOND);
+pub(super) const SHARE: i64 = steps(Duration::SECOND);
 /// The spans of the node's bytes taken. Links are ranked by theirs over the
 /// first.
 const TAKEN_2S: i64 = steps(Duration::from_secs(2));
@@ -129,7 +143,7 @@ fn add<const K: usize>(rows: &mut Ring<K>, col: usize, v: u64) {
 /// The most pushed units a link's record holds: as many as a 33.5 Mbit/s copy
 /// pushes in the second it is kept for (a unit is 8 chunks of 4 KiB). Of a
 /// faster copy's the oldest go first.
-const PUSHED: usize = 128;
+pub(super) const PUSHED: usize = 128;
 
 /// A unit the node pushed on a link: the step its last bytes were taken in,
 /// and what the neighbour reported of it last, if it has.
@@ -144,7 +158,10 @@ struct Pushed {
 struct LinkState {
     id: usize,
     present: bool,
-    path: PathMeter,
+    /// The link's own measure of its path, until the owner gives a reading.
+    path: Option<PathMeter>,
+    /// The path reading the owner gave last, from then on.
+    given: Option<PathReading>,
     unsent: u64,
     rows: Ring<L_COLS>,
     /// The units pushed in the last second, in the order of their first
@@ -159,7 +176,8 @@ impl LinkState {
         LinkState {
             id,
             present,
-            path: PathMeter::new(),
+            path: Some(PathMeter::new()),
+            given: None,
             unsent: 0,
             rows: Ring::new(TAKEN_2S + 1),
             pushed: VecDeque::with_capacity(PUSHED),
@@ -176,7 +194,8 @@ impl LinkState {
         self.pushed.clear();
         self.latest = [Unit::default(); 2];
         if !present {
-            self.path = PathMeter::new();
+            self.path = self.path.take().map(|_| PathMeter::new());
+            self.given = None;
             self.rows.clear();
         }
         std::mem::take(&mut self.unsent) != 0
@@ -296,6 +315,14 @@ impl Windows {
         }
     }
 
+    /// Link `id`'s path as its owner measures it, as of now; `None` before
+    /// its first echo. Of an id that isn't there it is ignored.
+    pub fn path(&mut self, id: usize, reading: Option<PathReading>) {
+        if let Some(l) = self.find(id).ok().and_then(|i| self.links.get_mut(i)) {
+            (l.path, l.given) = (None, reading);
+        }
+    }
+
     /// Opens the node's rows up to `now`'s step, and returns the newest's.
     fn advance(&mut self, now: Time) -> i64 {
         let [sum, links] = self.unsent;
@@ -339,7 +366,9 @@ impl Windows {
             Obs::Taken {
                 bytes, class, unit, ..
             } => {
-                l.path.wrote(bytes, class != Class::Probe);
+                if let Some(p) = &mut l.path {
+                    p.wrote(bytes, class != Class::Probe);
+                }
                 add(&mut l.rows, L_ALL, bytes);
                 if class == Class::Push {
                     add(&mut l.rows, L_PUSH, bytes);
@@ -352,9 +381,13 @@ impl Windows {
                     add(&mut self.rows, N_TAKEN, bytes);
                 }
             }
-            Obs::Probe { nonce, .. } => l.path.probe(nonce, now),
+            Obs::Probe { nonce, .. } => {
+                if let Some(p) = &mut l.path {
+                    p.probe(nonce, now);
+                }
+            }
             Obs::Echo { nonce, .. } => {
-                let _ = l.path.echo(nonce, now);
+                let _ = l.path.as_mut().map(|p| p.echo(nonce, now));
             }
             Obs::Report { report, .. } => l.report(report),
             Obs::Unsent { bytes, .. } => {
@@ -396,7 +429,7 @@ impl Windows {
             .filter_map(|&(_, i)| self.links.get(i))
         {
             let secs = |d: Option<Duration>| d.map_or(0.0, Duration::as_secs_f64);
-            let path = l.path.reading(now);
+            let path = l.path.as_ref().map_or(l.given, |p| p.reading(now));
             links.push(Link {
                 push_1s: l.rows.sum(L_PUSH, last - SHARE + 1, last) as f64,
                 rtt: secs(path.map(|p| p.rtt)),
@@ -476,5 +509,102 @@ mod tests {
         assert_eq!(l.pushed.len(), PUSHED);
         l.took(2_001, 2 + SHARE);
         assert_eq!(l.pushed.len(), 2);
+    }
+
+    /// The path inputs of a link, for an hour of writes, probes and echoes,
+    /// some lost, some forged, with silences in which a base goes: of its own
+    /// measure, and of an owner's given at each reading.
+    #[test]
+    fn a_path_its_owner_gives_reads_as_the_links_own() {
+        let ms = Duration::from_millis;
+        let mut now = Time::from_unix_millis(1_700_000_000_000);
+        let ctx = Ctx {
+            role: crate::meter_obs::Role::Seed,
+            cut: false,
+            copies: 1,
+            copy_rate: 250_000.0,
+            elapsed: Duration::ZERO,
+        };
+        let mut state = 7u64;
+        let mut draw = |n: u64| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            (state >> 33) % n
+        };
+        let (mut own, mut given) = (Windows::new(), Windows::new());
+        for w in [&mut own, &mut given] {
+            assert!(w.add(3, true));
+        }
+        let mut path = PathMeter::new();
+        // Echoes on their way, by when they come.
+        let mut echoes: VecDeque<(Time, u32)> = VecDeque::new();
+        let (mut a, mut b) = (Inputs::default(), Inputs::default());
+        let (mut based, mut baseless) = (0, 0);
+        for k in 0..40_000u32 {
+            now += if draw(4_000) == 0 {
+                Duration::from_secs(700)
+            } else {
+                ms(1 + draw(120) as i64)
+            };
+            while echoes.front().is_some_and(|e| e.0 <= now) {
+                let Some((at, nonce)) = echoes.pop_front() else {
+                    break;
+                };
+                let _ = path.echo(nonce, at);
+                own.observe(at, &Obs::Echo { link: 3, nonce });
+            }
+            let taken = Obs::Taken {
+                link: 3,
+                bytes: 1 + draw(6_000),
+                class: Class::Push,
+                unit: Some(k / 8),
+            };
+            let Obs::Taken { bytes, .. } = taken else {
+                return;
+            };
+            path.wrote(bytes, true);
+            own.observe(now, &taken);
+            given.observe(now, &taken);
+            if path.probe_due(now, ms(200)) {
+                let probe = Obs::Taken {
+                    link: 3,
+                    bytes: 9,
+                    class: Class::Probe,
+                    unit: None,
+                };
+                path.wrote(9, false);
+                path.probe(k, now);
+                own.observe(now, &probe);
+                own.observe(now, &Obs::Probe { link: 3, nonce: k });
+                given.observe(now, &probe);
+                // One in ten is lost and one in forty answered by a nonce of
+                // no probe.
+                let nonce = if draw(40) == 0 { k + 1_000_000 } else { k };
+                let due = now + ms(20 + draw(300) as i64);
+                if draw(10) > 0 && echoes.back().is_none_or(|e| e.0 < due) {
+                    echoes.push_back((due, nonce));
+                }
+            }
+            given.path(3, path.reading(now));
+            own.inputs(now, &ctx, UnitRule::Window, &mut a);
+            given.inputs(now, &ctx, UnitRule::Window, &mut b);
+            assert_eq!(a, b, "{k}");
+            let l = a.links.first().copied().unwrap_or_default();
+            based += u32::from(l.base > 0.0);
+            baseless += u32::from(l.base == 0.0 && l.rtt > 0.0);
+            assert!(l.base <= l.rtt || l.base == 0.0, "{l:?}");
+        }
+        assert!(based > 30_000 && baseless > 0, "{based} {baseless}");
+        // A departure takes the path along.
+        for w in [&mut own, &mut given] {
+            let present = false;
+            w.observe(now, &Obs::Present { link: 3, present });
+            let present = true;
+            w.observe(now, &Obs::Present { link: 3, present });
+            w.inputs(now, &ctx, UnitRule::Window, &mut a);
+            let l = a.links.first().copied().unwrap_or_default();
+            assert_eq!((l.rtt, l.base, l.echo_age), (0.0, 0.0, 0.0));
+        }
     }
 }

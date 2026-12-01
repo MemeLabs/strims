@@ -24,8 +24,8 @@ use slotmap::KeyData;
 use strims_base::time::Duration;
 use strims_crypto::key_from_seed;
 use strims_node_core::{
-    Input, Interfaces, LinkChannels, LinkKey, NodeConfig, NodeError, NodeIo, ProxyRtc, RtcConn,
-    RtcEndpoint, RtcEvent, RtcInput, RtcSignal, WebRtcConfig,
+    CaptureSample, Input, Interfaces, LinkChannels, LinkKey, NodeConfig, NodeError, NodeIo,
+    ProxyRtc, RtcConn, RtcEndpoint, RtcEvent, RtcInput, RtcSignal, WebRtcConfig,
 };
 use strims_rpc::Timer;
 use strims_vnic::webrtc::{
@@ -570,17 +570,18 @@ async fn a_transferred_channel_becomes_a_link() {
     let (free_tx, read_free) = mpsc::channel(2);
     let (writes_tx, writes) = mpsc::channel(2);
     let (inputs_tx, mut inputs) = mpsc::channel(8);
-    let _tasks = io.spawn_link(
+    let mut tasks = io.spawn_link(
         link,
         transport,
         LinkChannels {
             read_free,
             writes,
             inputs: inputs_tx,
-            probe: false,
+            probe: true,
             log: None,
         },
     );
+    let mut probe = tasks.probe.take().unwrap();
 
     // A message larger than a read buffer is split; queued messages are
     // read together.
@@ -611,10 +612,18 @@ async fn a_transferred_channel_becomes_a_link() {
         Input::WriteDone { buf, .. } => assert_eq!(buf, [9, 9]),
         other => panic!("expected a write, got {}", variant(&other)),
     }
+    // Its probe tells the amount it holds now, as the channel drains, and not
+    // the last send's alone.
     set(&channel, "bufferedAmount", &(256 * 1024).into());
+    assert_eq!(probe.unsent(clock::now()), Some(256 * 1024));
     writes_tx.try_send(vec![8]).unwrap();
     quiet(&mut inputs).await;
     set(&channel, "bufferedAmount", &0.into());
+    assert_eq!(probe.unsent(clock::now()), Some(0));
+    assert!(matches!(
+        probe.sample(clock::now()),
+        Some(CaptureSample::WebRtc { buffered: 2 })
+    ));
     fire(&channel, "bufferedamountlow", &JsValue::UNDEFINED);
     match next_input(&mut inputs).await {
         Input::WriteDone { buf, .. } => assert_eq!(buf, [8]),
@@ -630,6 +639,7 @@ async fn a_transferred_channel_becomes_a_link() {
     drop(writes_tx);
     sleep(Duration::from_millis(20)).await;
     assert_eq!(get(&channel, "closed"), JsValue::TRUE);
+    assert_eq!(probe.unsent(clock::now()), None);
 }
 
 /// A text message fails a channel link, after the bytes before it.

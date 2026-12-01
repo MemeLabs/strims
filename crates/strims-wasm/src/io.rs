@@ -306,6 +306,7 @@ impl NodeIo for WasmIo {
         let gauge = probe.then(|| Arc::new(AtomicU64::new(0)));
         match transport {
             WasmTransport::Ws(socket) => {
+                let id = SocketId::Ws(socket.id());
                 let flag = IdleOk::default();
                 let reader = runtime::spawn(reader(
                     link,
@@ -328,12 +329,13 @@ impl NodeIo for WasmIo {
                 LinkTasks {
                     reader: guard(reader),
                     idle_ok: Some(flag),
-                    probe: gauge.map(|g| BufferedProbe::boxed(g, true)),
+                    probe: gauge.map(|g| BufferedProbe::boxed(g, id)),
                 }
             }
             // ICE and the connection state end a dead channel: no read
             // timeout.
             WasmTransport::Channel(channel) => {
+                let id = SocketId::Channel(channel.id());
                 channel.set_log(log.clone());
                 let reader = runtime::spawn(reader(
                     link,
@@ -356,7 +358,7 @@ impl NodeIo for WasmIo {
                 LinkTasks {
                     reader: guard(reader),
                     idle_ok: None,
-                    probe: gauge.map(|g| BufferedProbe::boxed(g, false)),
+                    probe: gauge.map(|g| BufferedProbe::boxed(g, id)),
                 }
             }
         }
@@ -365,28 +367,45 @@ impl NodeIo for WasmIo {
     fn stop(&mut self) {}
 }
 
-/// A link's socket or data channel as its writer last saw it: the
-/// `bufferedAmount` after its latest send, for the capture.
+/// A link's socket or data channel: the `bufferedAmount` as its writer last
+/// saw it, after its latest send, for the capture, and as it is now, for the
+/// uplink meter.
 #[derive(Debug)]
 struct BufferedProbe {
     buffered: Arc<AtomicU64>,
-    ws: bool,
+    socket: SocketId,
+}
+
+/// A socket by its key in its worker's registry, as a probe, which is `Send`,
+/// names it.
+#[derive(Clone, Copy, Debug)]
+enum SocketId {
+    Ws(u64),
+    Channel(u64),
 }
 
 impl BufferedProbe {
-    fn boxed(buffered: Arc<AtomicU64>, ws: bool) -> Box<dyn LinkProbe> {
-        Box::new(BufferedProbe { buffered, ws })
+    fn boxed(buffered: Arc<AtomicU64>, socket: SocketId) -> Box<dyn LinkProbe> {
+        Box::new(BufferedProbe { buffered, socket })
     }
 }
 
 impl LinkProbe for BufferedProbe {
     fn sample(&mut self, _: Time) -> Option<CaptureSample> {
         let buffered = self.buffered.load(Ordering::Relaxed);
-        Some(if self.ws {
-            CaptureSample::WebSocket { buffered }
-        } else {
-            CaptureSample::WebRtc { buffered }
+        Some(match self.socket {
+            SocketId::Ws(_) => CaptureSample::WebSocket { buffered },
+            SocketId::Channel(_) => CaptureSample::WebRtc { buffered },
         })
+    }
+
+    /// The `bufferedAmount` now, not the last send's, which the drain since
+    /// left behind; `None` once the socket went.
+    fn unsent(&mut self, _: Time) -> Option<u64> {
+        match self.socket {
+            SocketId::Ws(id) => ws::buffered_amount(id),
+            SocketId::Channel(id) => crate::rtc::buffered_amount(id),
+        }
     }
 }
 

@@ -11,7 +11,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use strims_ppspp::{DeliveryMode, PushMode, SeedPolicy, SwarmOptions};
+use strims_ppspp::{DeliveryMode, PushMode, SeedPolicy, SwarmOptions, UploadMeterKind};
 use strims_testbed::shape::LiveShape;
 use strims_vpn::Routing;
 use strims_wan::live::{Encoder, Sign};
@@ -994,6 +994,10 @@ pub struct Scenario {
 /// - `push-read`: every node exchanges PUSH_READs (`NodeConfig::push_read`),
 ///   which move the swarm by their sends (`Runner::set_push_read`): the
 ///   control of an arm that reads the reports is `push-read` alone, not off.
+/// - `uplink-meter`: every node's seed budgets on the uplink meter
+///   (`NodeConfig::upload_meter`'s `Uplink`), where it has no other hybrid
+///   swarm, and `uplink-meter-shadow` only runs it (`UplinkShadow`;
+///   `uplink-meter` beside it wins). Either turns `push-read` on.
 pub const EXP_FLAGS: &[&str] = &[
     "cap6",
     "cap8",
@@ -1017,6 +1021,8 @@ pub const EXP_FLAGS: &[&str] = &[
     "pool-find",
     "index-sample",
     "push-read",
+    "uplink-meter",
+    "uplink-meter-shadow",
 ];
 
 impl Scenario {
@@ -1129,6 +1135,17 @@ impl Scenario {
         self.exp
             .iter()
             .find_map(|f| f.strip_prefix("cap").and_then(|n| n.parse().ok()))
+    }
+
+    /// The upload meter the experiment flags give every node.
+    pub fn exp_upload_meter(&self) -> UploadMeterKind {
+        if self.exp.contains("uplink-meter") {
+            UploadMeterKind::Uplink
+        } else if self.exp.contains("uplink-meter-shadow") {
+            UploadMeterKind::UplinkShadow
+        } else {
+            UploadMeterKind::Main
+        }
     }
 }
 

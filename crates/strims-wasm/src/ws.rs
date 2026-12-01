@@ -51,8 +51,8 @@ pub const MAX_BUFFERED: u32 = 256 * 1024;
 const WRITE_POLL: Duration = Duration::from_millis(5);
 
 thread_local! {
-    /// Every live socket, for [`hang_up`]. An entry lives as long as its
-    /// socket's [`WsSocket`].
+    /// Every live socket, for [`hang_up`] and [`buffered_amount`]. An entry
+    /// lives as long as its socket's [`WsSocket`].
     static SOCKETS: RefCell<Registry> = RefCell::default();
 }
 
@@ -166,6 +166,11 @@ impl WsSocket {
         self.0.inbox.clone()
     }
 
+    /// The socket's name in this thread ([`buffered_amount`]).
+    pub(crate) fn id(&self) -> u64 {
+        self.0.id
+    }
+
     /// Sends `buf` as one binary message once the socket holds at most
     /// [`MAX_BUFFERED`] bytes, waiting at most `write_timeout` (none when
     /// it isn't positive). Returns the `bufferedAmount` it sent at.
@@ -199,6 +204,16 @@ impl WsSocket {
             .map(|()| buffered)
             .map_err(|e| js::describe(&e))
     }
+}
+
+/// The `bufferedAmount` of this thread's socket `id`
+/// ([`WsSocket::id`]), while it lives.
+pub(crate) fn buffered_amount(id: u64) -> Option<u64> {
+    SOCKETS.with(|r| {
+        let r = r.borrow();
+        let (socket, _) = r.sockets.get(&id)?;
+        Some(u64::from(socket.buffered_amount()))
+    })
 }
 
 /// Writes the node's buffers to the socket, returning each, and closes it

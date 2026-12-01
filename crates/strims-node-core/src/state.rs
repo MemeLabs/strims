@@ -449,6 +449,10 @@ pub(crate) struct State {
     /// When the capture last flushed, and last sampled the links.
     capture_flushed: Time,
     capture_sampled: Time,
+    /// [`NodeConfig::upload_meter`] runs the uplink meter in a node that
+    /// seeds, and when the links' unsent bytes were last read for it.
+    meters_uplink: bool,
+    unsent_sampled: Time,
 }
 
 type RunnerCapture = strims_ppspp_capture::Capture<
@@ -530,7 +534,9 @@ impl State {
         let broker_class = vnic.add_qos_class(vnic.qos_root(), rpc::BROKER_QOS_WEIGHT)?;
         let mut runner = Runner::new(fork(&mut rng));
         runner.set_upload_capacity(upload_hint(config.upload_capacity, config.rate_limit));
-        runner.set_push_read(config.push_read);
+        let meters_uplink = config.upload_meter.runs_uplink();
+        runner.set_push_read(config.push_read || meters_uplink);
+        runner.set_upload_meter(config.upload_meter);
         runner.set_forecasts(config.forecast_log);
         runner.set_request_log(config.request_log);
         runner.set_parent_log(config.parent_log.is_some());
@@ -610,6 +616,8 @@ impl State {
             echo_greed: config.echo_greed,
             capture_flushed: now,
             capture_sampled: Time::EPOCH,
+            meters_uplink,
+            unsent_sampled: Time::EPOCH,
         })
     }
 
@@ -675,6 +683,7 @@ impl State {
         }
         self.drain_capture(now);
         self.sample_links(now);
+        self.sample_unsent(now);
         if let Some(rtc) = &mut self.rtc
             && rtc.ep.poll_timeout().is_some_and(|t| t <= now)
         {
@@ -999,9 +1008,10 @@ impl State {
         }
     }
 
-    /// Whether the runner is captured.
-    pub(crate) fn capturing(&self) -> bool {
-        self.capture.is_some()
+    /// Whether something reads the transports under the links: a capture,
+    /// the link log or the uplink meter.
+    pub(crate) fn probes_links(&self) -> bool {
+        self.capture.is_some() || self.link_sink.is_some() || self.meters_uplink
     }
 
     /// Samples for the capture and the link log, at most every
@@ -1084,6 +1094,36 @@ impl State {
                 );
                 c.sample(now, Some(ps.pp), &sample);
             }
+        }
+    }
+
+    /// Tells the runner, while it runs the uplink meter, what each ppspp
+    /// peer's transport holds unsent, at most every runner's tick. A link
+    /// without a reading has none to tell.
+    fn sample_unsent(&mut self, now: Time) {
+        let State {
+            peers,
+            links,
+            runner,
+            rtc,
+            unsent_sampled,
+            ..
+        } = self;
+        if !runner.runs_uplink_meter() || now - *unsent_sampled < strims_ppspp::TICK_INTERVAL {
+            return;
+        }
+        *unsent_sampled = now;
+        for (link, ps) in peers.iter() {
+            let unsent = match links.get_mut(link).map(|s| (&mut s.io, s.rtc)) {
+                Some((LinkTransport::Stream(io), _)) => {
+                    io.probe.as_mut().and_then(|p| p.unsent(now))
+                }
+                Some((LinkTransport::DataChannel(_), Some(conn))) => {
+                    rtc.as_mut().map(|r| r.ep.buffered_amount(conn) as u64)
+                }
+                _ => None,
+            };
+            runner.set_peer_unsent(ps.pp, unsent, now);
         }
     }
 

@@ -3950,6 +3950,76 @@ fn collapse_case(viewers: usize, seed_up_mbit: u64, secs: u64) -> Calibration {
     }
 }
 
+/// With an uplink meter flag the seed reads its uplink from two seconds into
+/// the stream to its end, near what it is (within a factor of 3: a smoke
+/// test, no score of it), and the viewers none; without one no node does. A
+/// run replays, its row whole; the shadow decides nothing: its run is the one
+/// with PUSH_READs alone, but for the reading; and driving the budget, the
+/// meter moves the run. A 10 Mbit/s seed's star of three viewers, which the
+/// nodes don't know the uplinks of, over TCP and over each data channel
+/// stack, whose amounts the meter reads each in its way.
+#[test]
+fn the_uplink_meter_reads_at_the_seed_with_its_flags_alone() {
+    let c = collapse_case(3, 10, 8);
+    // The run's row, its seed's readings beside what they are of, and its
+    // meter samples without the readings.
+    let run = |flag: &'static str, links: Option<Option<SctpProfile>>| {
+        let mut s = calibration_star_scenario(1, &c);
+        if let Some(stack) = links {
+            s.over_webrtc(&[stack; 4]);
+        }
+        s.exp.insert(flag);
+        let r = strims_sim::run(s, 1).unwrap();
+        let swarm = &r.scenario.swarms[0];
+        let (seed, live) = (swarm.seed, swarm.start + secs(2)..swarm.stop);
+        let mut readings = Vec::new();
+        let mut meters = Vec::new();
+        for (h, host) in r.hosts.iter().enumerate() {
+            for m in &host.runner.meter {
+                let mut m = m.clone();
+                let read = m.metered.take();
+                if h == seed && live.contains(&m.t) {
+                    readings.push((read, r.upload_cap_at(h, m.asked).unwrap()));
+                } else if h != seed {
+                    assert_eq!(read, None, "{}", host.name);
+                }
+                meters.push(m);
+            }
+        }
+        assert!(readings.len() > 4, "{flag}: {readings:?}");
+        let row = r.row("uplink_meter", None);
+        let mut row: serde_json::Value = serde_json::from_str(&row).unwrap();
+        row.as_object_mut().unwrap().remove("wall_secs").unwrap();
+        (row, readings, meters)
+    };
+    let chromium = Some(Some(SctpProfile::CHROMIUM));
+    for (name, links) in [
+        ("tcp", None),
+        ("chromium", chromium),
+        ("firefox", Some(Some(SctpProfile::FIREFOX))),
+        ("str0m's model", Some(Some(SctpProfile::STR0M))),
+        ("str0m", Some(None)),
+    ] {
+        let (shadow, readings, shadowed) = run("uplink-meter-shadow", links);
+        for (read, truth) in &readings {
+            let ratio = read.unwrap() as f64 / *truth as f64;
+            assert!((0.33..3.0).contains(&ratio), "{name}: {readings:?}");
+        }
+        if links.is_none() || links == chromium {
+            let (off, readings, meters) = run("push-read", links);
+            assert!(readings.iter().all(|r| r.0.is_none()), "{name}");
+            assert_eq!(shadow, off, "{name}");
+            assert_eq!(shadowed, meters, "{name}");
+        }
+        if links.is_none() {
+            let on = run("uplink-meter", links);
+            assert!(on.1.iter().all(|r| r.0.is_some()), "{name}");
+            assert_ne!(on.0, shadow, "{name}");
+            assert_eq!(run("uplink-meter", links), on, "{name}");
+        }
+    }
+}
+
 /// A bin's uplink columns count what each uplink carried in it, each
 /// packet from when its last bit left, as a testbed run's capture past its
 /// queue does: they are the packet log's packets that left in the bin

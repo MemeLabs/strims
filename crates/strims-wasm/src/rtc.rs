@@ -503,12 +503,29 @@ impl Host {
     }
 }
 
+thread_local! {
+    /// Every live data channel, for [`buffered_amount`], and the next one's
+    /// key. An entry lives as long as its channel's [`DcSocket`].
+    static CHANNELS: RefCell<(u64, BTreeMap<u64, RtcDataChannel>)> = RefCell::default();
+}
+
+/// The `bufferedAmount` of this thread's channel `id` ([`DcSocket::id`]),
+/// while it lives.
+pub(crate) fn buffered_amount(id: u64) -> Option<u64> {
+    CHANNELS.with(|c| {
+        let c = c.borrow();
+        Some(u64::from(c.1.get(&id)?.buffered_amount()))
+    })
+}
+
 /// A data channel the window transferred. Dropping the last handle closes
 /// it.
 pub struct DcSocket(Rc<Dc>);
 
 struct Dc {
     channel: RtcDataChannel,
+    /// The channel's key in `CHANNELS`.
+    id: u64,
     inbox: Inbox,
     /// The link log, once the channel is a link ([`DcSocket::set_log`]),
     /// and the messages and bytes that arrived before it.
@@ -537,6 +554,7 @@ impl fmt::Debug for DcSocket {
 
 impl Drop for Dc {
     fn drop(&mut self) {
+        let _ = CHANNELS.try_with(|c| c.borrow_mut().1.remove(&self.id));
         let c = &self.channel;
         c.set_onopen(None);
         c.set_onmessage(None);
@@ -634,8 +652,16 @@ impl DcSocket {
         if channel.ready_state() == RtcDataChannelState::Open {
             inbox.set_open();
         }
+        let id = CHANNELS.with(|c| {
+            let (next, channels) = &mut *c.borrow_mut();
+            let id = *next;
+            *next += 1;
+            channels.insert(id, channel.clone());
+            id
+        });
         let dc = Rc::new(Dc {
             channel,
+            id,
             inbox,
             log,
             before,
@@ -655,6 +681,11 @@ impl DcSocket {
 
     pub(crate) fn inbox(&self) -> Inbox {
         self.0.inbox.clone()
+    }
+
+    /// The channel's name in this thread ([`buffered_amount`]).
+    pub(crate) fn id(&self) -> u64 {
+        self.0.id
     }
 
     /// Hands the link log what the channel does from now on: its messages

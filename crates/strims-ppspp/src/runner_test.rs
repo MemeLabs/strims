@@ -2103,13 +2103,18 @@ fn read_pair(streams: u16, seed: bool, leech: bool) -> Pair {
     p
 }
 
+/// A munro pushed to the leech, and 100 ms of ticks.
+fn pushed_one(p: &mut Pair) {
+    p.write(1);
+    for _ in 0..5 {
+        p.tick(20);
+    }
+}
+
 /// Twenty munros pushed to the leech, 20 ms between ticks.
 fn pushed_munros(p: &mut Pair) {
     for _ in 0..20 {
-        p.write(1);
-        for _ in 0..5 {
-            p.tick(20);
-        }
+        pushed_one(p);
     }
 }
 
@@ -2429,4 +2434,403 @@ fn two_swarms_of_a_link_report_units_of_the_same_numbers_apart() {
         })
         .collect();
     assert_eq!(by_swarm.len(), one.len() + two.len());
+}
+
+// --- the uplink meter --------------------------------------------------------
+
+/// A hybrid pair whose ends exchange PUSH_READs and take `kind` for their
+/// upload meter, the seed allocating by its own measurements, and whose leech
+/// subscribed to both streams.
+fn metered_pair(kind: UploadMeterKind) -> Pair {
+    let o = || SwarmOptions {
+        stream_count: 2,
+        ..hybrid()
+    };
+    let mut p = Pair::with(o(), o());
+    for n in [&mut p.seed, &mut p.leech] {
+        n.runner.set_push_read(true);
+        n.runner.set_upload_meter(kind);
+    }
+    p.tick(100);
+    for s in 0..2 {
+        let start = Bin(2 * u64::from(s));
+        p.leech
+            .runner
+            .request_stream(p.leech.peer, p.leech.swarm, s, start)
+            .unwrap();
+    }
+    p.tick(100);
+    p
+}
+
+/// What a reading of the seed's meter would read of what came by `p.now`.
+fn metered_inputs(p: &mut Pair) -> crate::uplink_meter::program::Inputs {
+    let load = SeedLoad {
+        copies: 1,
+        copy_rate: 0.0,
+        lowered: false,
+        elapsed: Duration::ZERO,
+    };
+    let m = p.seed.runner.uplink.as_mut().unwrap();
+    m.inputs(p.now + Duration::from_millis(10), &load)
+}
+
+#[test]
+fn the_uplink_meter_runs_while_the_node_allocates_a_swarms_copies() {
+    use UploadMeterKind::{Main, Uplink, UplinkShadow};
+    for kind in [Main, Uplink, UplinkShadow] {
+        let mut p = metered_pair(kind);
+        let runs = kind != Main;
+        assert_eq!(p.seed.runner.runs_uplink_meter(), runs, "{kind:?}");
+        // A viewer's never does.
+        assert!(!p.leech.runner.runs_uplink_meter());
+        // It runs from the node's first such swarm to its last.
+        let pull = SwarmOptions {
+            push_mode: PushMode::Off,
+            ..options()
+        };
+        let admits = SwarmOptions {
+            seed: crate::SeedPolicy {
+                allocation: SeedAllocation::Admission,
+                ..Default::default()
+            },
+            ..hybrid()
+        };
+        let add = |p: &mut Pair, n: u8, swarm_options| {
+            let key = strims_crypto::key_from_seed(&[n; 32]);
+            let options = WriterOptions { swarm_options, key };
+            let (_, swarm) = Writer::new(options, t(0)).unwrap();
+            p.seed.runner.add_swarm(swarm)
+        };
+        let first = p.seed.swarm;
+        let others = [add(&mut p, 7, pull), add(&mut p, 8, admits)];
+        let second = add(&mut p, 9, hybrid());
+        assert_eq!(p.seed.runner.runs_uplink_meter(), runs);
+        p.seed.runner.remove_swarm(first);
+        assert_eq!(p.seed.runner.runs_uplink_meter(), runs);
+        p.seed.runner.remove_swarm(second);
+        assert!(!p.seed.runner.runs_uplink_meter());
+        add(&mut p, 10, hybrid());
+        assert_eq!(p.seed.runner.runs_uplink_meter(), runs);
+        for k in others {
+            p.seed.runner.remove_swarm(k);
+        }
+        assert_eq!(p.seed.runner.runs_uplink_meter(), runs);
+        p.seed.runner.set_upload_meter(Main);
+        assert!(!p.seed.runner.runs_uplink_meter());
+    }
+}
+
+#[test]
+fn the_uplink_meter_takes_every_byte_of_the_frames_and_the_childs_reports() {
+    let mut p = metered_pair(UploadMeterKind::UplinkShadow);
+    pushed_munros(&mut p);
+    let i = metered_inputs(&mut p);
+    // The seed's frames carry the leech's channel, and each a header of 4.
+    let bytes = |f: &Vec<u8>| f.len() as u64 + FRAME_HEADER_LEN;
+    let from_seed = |f: &&Vec<u8>| FrameReader::new(f).any(|x| x.unwrap().0.channel == 2);
+    let all: u64 = p.frames.iter().filter(from_seed).map(bytes).sum();
+    assert_eq!(i.taken_10s, all as f64);
+    // Most of them are pushes, whose units the leech reported: ten munros a
+    // second, each of 64 KiB and its integrity and headers.
+    let link = &i.links[0];
+    assert_eq!((i.present, i.links.len()), (1.0, 1));
+    assert!(link.push_1s > 0.9 * i.taken_2s / 2.0, "{i:?}");
+    let units: Vec<_> = link.units.iter().filter(|u| u.bytes > 0.0).collect();
+    assert!((4..=11).contains(&units.len()), "{units:?}");
+    for u in units {
+        assert!((65_536.0..80_000.0).contains(&u.bytes), "{u:?}");
+        assert!((0.0..=0.1).contains(&u.read_span), "{u:?}");
+    }
+    // The meter takes the reports: those since its tick wait.
+    assert!(p.seed.runner.take_push_reads().len() <= 1);
+}
+
+#[test]
+fn the_uplink_meter_reads_at_a_seed_alone_and_its_shadow_decides_nothing() {
+    use UploadMeterKind::{Main, Uplink, UplinkShadow};
+    let run = |kind| {
+        let mut p = metered_pair(kind);
+        for _ in 0..3 {
+            pushed_munros(&mut p);
+        }
+        let stats = |n: &Node| n.runner.push_stats(n.swarm).unwrap();
+        let (seed, leech) = (stats(&p.seed), stats(&p.leech));
+        assert_eq!(p.seed.runner.uplink_reading().is_some(), kind != Main);
+        assert_eq!(p.leech.runner.uplink_reading(), None);
+        assert_eq!(leech.upload_metered, None);
+        (p.frames, seed)
+    };
+    let (main, stats) = run(Main);
+    assert_eq!(stats.upload_metered, None);
+    assert!(stats.seed_budget > 0 && stats.seed_budget_capacity > 0);
+    let (shadow, mut shadowed) = run(UplinkShadow);
+    let read = shadowed.upload_metered.take().unwrap();
+    assert!(read > 0);
+    // Frame for frame, and what the node says of itself but the reading.
+    assert_eq!(shadow, main);
+    assert_eq!(shadowed, stats);
+    let (_, stats) = run(Uplink);
+    assert!(stats.upload_metered.is_some() && stats.seed_budget > 0);
+    assert_eq!(stats.seed_latest_floor_ms, None);
+}
+
+/// What the schedulers are told of the seed's uplink meter: the reading its
+/// budgets follow.
+fn driven(p: &mut Pair) -> Option<f64> {
+    p.seed.runner.upload_info(p.now).metered
+}
+
+/// The bytes of the seed's frames since the frame `from`, headers included.
+fn seeds_bytes(p: &Pair, from: usize) -> f64 {
+    // The leech's channels are its 2 and, of a second swarm, 4.
+    let ours = |f: &&Vec<u8>| FrameReader::new(f).any(|x| x.unwrap().0.channel % 2 == 0);
+    let frames = p.frames[from..].iter().filter(ours);
+    frames
+        .map(|f| f.len() as f64 + FRAME_HEADER_LEN as f64)
+        .sum()
+}
+
+#[test]
+fn a_toggled_uplink_meter_goes_on_and_drives_while_it_is_asked_to() {
+    use UploadMeterKind::{Main, Uplink, UplinkShadow};
+    let mut p = metered_pair(Uplink);
+    pushed_munros(&mut p);
+    for (kind, drives) in [(UplinkShadow, false), (Uplink, true), (UplinkShadow, false)] {
+        let before = (metered_inputs(&mut p), p.seed.runner.uplink_reading());
+        assert_eq!(driven(&mut p), before.1.filter(|_| !drives), "{kind:?}");
+        p.seed.runner.set_upload_meter(kind);
+        // The same meter, whatever it decides.
+        let after = (metered_inputs(&mut p), p.seed.runner.uplink_reading());
+        assert_eq!(after, before, "{kind:?}");
+        assert!(after.1.is_some());
+        assert_eq!(driven(&mut p), after.1.filter(|_| drives), "{kind:?}");
+        pushed_munros(&mut p);
+        let units = metered_inputs(&mut p).links[0].units;
+        assert!(units.iter().filter(|u| u.bytes > 0.0).count() > 3);
+        let stats = p.seed.runner.push_stats(p.seed.swarm).unwrap();
+        let reading = p.seed.runner.uplink_reading();
+        assert_eq!(stats.upload_metered, reading.map(|r| r as u64));
+    }
+    // Turned off it goes, and turned on again it is another, with nothing.
+    p.seed.runner.set_upload_meter(Main);
+    assert_eq!(
+        (driven(&mut p), p.seed.runner.uplink_reading()),
+        (None, None)
+    );
+    p.seed.runner.set_upload_meter(Uplink);
+    assert_eq!(
+        (driven(&mut p), p.seed.runner.uplink_reading()),
+        (None, None)
+    );
+    let i = metered_inputs(&mut p);
+    assert_eq!((i.present, i.taken_10s), (1.0, 0.0));
+}
+
+#[test]
+fn an_uplink_meter_started_under_way_counts_from_there() {
+    let mut p = metered_pair(UploadMeterKind::Main);
+    pushed_munros(&mut p);
+    let from = p.frames.len();
+    p.seed.runner.set_upload_meter(UploadMeterKind::Uplink);
+    let i = metered_inputs(&mut p);
+    assert_eq!((i.present, i.links.len(), i.taken_10s), (1.0, 1, 0.0));
+    // The reports of before, which wait for its first tick, are of units it
+    // has no record of. It reads, and with none that counts drives nothing.
+    p.tick(100);
+    assert!(p.seed.runner.uplink_reading().is_some());
+    assert_eq!(driven(&mut p), None);
+    let units = metered_inputs(&mut p).links[0].units;
+    assert!(units.iter().all(|u| u.bytes == 0.0), "{units:?}");
+    pushed_munros(&mut p);
+    let i = metered_inputs(&mut p);
+    assert_eq!(i.taken_10s, seeds_bytes(&p, from));
+    let units = i.links[0].units.iter().filter(|u| u.bytes > 0.0);
+    assert!(units.count() > 3, "{i:?}");
+    assert!(driven(&mut p).is_some());
+    assert_eq!(driven(&mut p), p.seed.runner.uplink_reading());
+}
+
+/// An uplink meter's link with a level, and no report, isn't blind.
+#[test]
+fn a_level_is_enough_for_an_uplink_meter_to_drive() {
+    let mut p = metered_pair(UploadMeterKind::Uplink);
+    p.leech.runner.set_push_read(false);
+    pushed_munros(&mut p);
+    assert!(p.seed.runner.uplink_reading().is_some());
+    assert_eq!(driven(&mut p), None);
+    let peer = p.seed.peer;
+    p.seed.runner.set_peer_unsent(peer, None, p.now);
+    assert_eq!(driven(&mut p), None);
+    p.seed.runner.set_peer_unsent(peer, Some(0), p.now);
+    assert_eq!(driven(&mut p), p.seed.runner.uplink_reading());
+    // It has had one: a stretch without doesn't blind it, its going does.
+    p.seed.runner.set_peer_unsent(peer, None, p.now);
+    assert!(driven(&mut p).is_some());
+    p.seed.runner.remove_peer(peer);
+    assert!(p.seed.runner.uplink_reading().is_some());
+    assert_eq!(driven(&mut p), None);
+}
+
+/// What the meter takes of data that answers requests is no push: of a seed
+/// that gives no copy every byte, and no unit.
+#[test]
+fn the_uplink_meter_takes_answers_as_no_push() {
+    let mut p = Pair::with(hybrid(), hybrid());
+    p.seed.runner.set_push_read(true);
+    p.seed
+        .runner
+        .set_upload_meter(UploadMeterKind::UplinkShadow);
+    p.seed
+        .runner
+        .pin_seed_allocation(p.seed.swarm, Some(vec![vec![]]))
+        .unwrap();
+    p.tick(100);
+    p.tick(100);
+    pushed_munros(&mut p);
+    let stats = p.seed.runner.swarm_stats(p.seed.swarm).unwrap();
+    assert_eq!(stats.pushed_chunks, 0);
+    let i = metered_inputs(&mut p);
+    assert_eq!(i.taken_10s, seeds_bytes(&p, 0));
+    // Ten munros a second, answered.
+    assert!(i.taken_2s > 1.5 * 10.0 * MUNRO as f64, "{i:?}");
+    assert_eq!((i.push_1s, i.links[0].push_1s), (0.0, 0.0));
+    assert!(i.links[0].units.iter().all(|u| u.bytes == 0.0));
+}
+
+/// Of two swarms a node seeds the meter reads the pushes of both, by swarm
+/// where their units' numbers are the same, and drives neither's budget: the
+/// run is its shadow's. Nor does it one beside a swarm the node watches and
+/// may relay, and one beside a swarm that only pulls it does.
+#[test]
+fn the_uplink_meter_drives_the_budget_of_a_lone_hybrid_swarm() {
+    use UploadMeterKind::{Uplink, UplinkShadow};
+    let two = || SwarmOptions {
+        stream_count: 2,
+        ..hybrid()
+    };
+    let run = |kind| {
+        let mut p = metered_pair(kind);
+        let key = strims_crypto::key_from_seed(&[5; 32]);
+        let options = WriterOptions {
+            swarm_options: two(),
+            key: key.clone(),
+        };
+        let (mut writer, swarm) = Writer::new(options, p.now).unwrap();
+        let ss = p.seed.runner.add_swarm(swarm);
+        let swarm = Swarm::new(SwarmId::new(&key.public), two()).unwrap();
+        let ls = p.leech.runner.add_swarm(swarm);
+        let (sp, lp) = (p.seed.peer, p.leech.peer);
+        p.seed.runner.run_swarm(sp, ss, 3, 4, p.now).unwrap();
+        p.leech.runner.run_swarm(lp, ls, 4, 3, p.now).unwrap();
+        p.tick(100);
+        for s in 0..2 {
+            let start = Bin(2 * u64::from(s));
+            p.leech.runner.request_stream(lp, ls, s, start).unwrap();
+        }
+        p.tick(100);
+        let data: Vec<u8> = (0..MUNRO as u64).map(byte).collect();
+        for _ in 0..40 {
+            p.write(1);
+            p.seed.runner.write(ss, &mut writer, p.now, &data).unwrap();
+            for _ in 0..5 {
+                p.tick(20);
+            }
+        }
+        (p, ss)
+    };
+    let (mut p, ss) = run(Uplink);
+    let i = metered_inputs(&mut p);
+    let link = &i.links[0];
+    assert_eq!(i.taken_10s, seeds_bytes(&p, 0));
+    assert!(link.push_1s > 0.9 * i.taken_2s / 2.0, "{i:?}");
+    // Of ten munros a second and swarm: one swarm's would be no more.
+    assert!(link.push_1s > 1.5 * 10.0 * MUNRO as f64, "{i:?}");
+    let units = link.units.iter().filter(|u| u.bytes > 0.0);
+    assert!((12..=22).contains(&units.count()), "{i:?}");
+    let stats = |p: &Pair| {
+        [p.seed.swarm, ss].map(|k| {
+            let mut s = p.seed.runner.push_stats(k).unwrap();
+            assert!(s.seed_budget > 0 && s.seed_budget_capacity > 0, "{s:?}");
+            assert!(s.upload_metered.take().is_some());
+            s
+        })
+    };
+    assert_eq!(driven(&mut p), None);
+    let (shadow, _) = run(UplinkShadow);
+    assert_eq!(p.frames, shadow.frames);
+    assert_eq!(stats(&p), stats(&shadow));
+    // Alone again, or beside a swarm that pulls, it drives.
+    p.seed.runner.remove_swarm(ss);
+    assert!(driven(&mut p).is_some());
+    let watch = |p: &mut Pair, n: u8, push_mode| {
+        let key = strims_crypto::key_from_seed(&[n; 32]);
+        let options = SwarmOptions {
+            push_mode,
+            ..options()
+        };
+        let swarm = Swarm::new(SwarmId::new(&key.public), options).unwrap();
+        p.seed.runner.add_swarm(swarm)
+    };
+    let pulled = watch(&mut p, 6, PushMode::Off);
+    assert!(driven(&mut p).is_some());
+    let relayed = watch(&mut p, 7, PushMode::Hybrid);
+    assert_eq!(driven(&mut p), None);
+    p.seed.runner.remove_swarm(pulled);
+    assert_eq!(driven(&mut p), None);
+    p.seed.runner.remove_swarm(relayed);
+    assert_eq!(driven(&mut p), p.seed.runner.uplink_reading());
+    assert!(driven(&mut p).is_some());
+}
+
+/// A clock that steps back holds the runner's tick, and with it the meter's
+/// reading, until it is past where it was. What the frames take meanwhile
+/// counts then, and the reports of it.
+#[test]
+fn a_step_back_of_the_clock_holds_the_uplink_meters_reading() {
+    let mut p = metered_pair(UploadMeterKind::Uplink);
+    pushed_munros(&mut p);
+    let reading = p.seed.runner.uplink_reading().unwrap();
+    let (from, taken) = (p.frames.len(), metered_inputs(&mut p).taken_10s);
+    p.now -= Duration::from_secs(2);
+    for _ in 0..4 {
+        pushed_one(&mut p);
+        assert_eq!(p.seed.runner.uplink_reading(), Some(reading));
+        assert_eq!(driven(&mut p), Some(reading));
+    }
+    assert!(seeds_bytes(&p, from) > 2.0 * MUNRO as f64);
+    p.now += Duration::from_secs(2);
+    p.tick(100);
+    let i = metered_inputs(&mut p);
+    assert_eq!(i.taken_10s, taken + seeds_bytes(&p, from));
+    pushed_munros(&mut p);
+    let i = metered_inputs(&mut p);
+    let units = i.links[0].units.iter().filter(|u| u.bytes > 0.0);
+    assert!(units.count() > 3, "{i:?}");
+    assert_ne!(p.seed.runner.uplink_reading(), Some(reading));
+    assert_eq!(driven(&mut p), p.seed.runner.uplink_reading());
+}
+
+#[test]
+fn the_uplink_meter_follows_the_peers() {
+    let mut p = metered_pair(UploadMeterKind::Uplink);
+    pushed_munros(&mut p);
+    let before = metered_inputs(&mut p);
+    let gone = p.seed.peer;
+    p.seed.runner.set_peer_unsent(gone, Some(9_000), p.now);
+    p.seed.runner.remove_peer(gone);
+    // Its units and its level go, its bytes stay the node's; what still
+    // comes of it is nothing's.
+    p.seed.runner.set_peer_unsent(gone, Some(9_000), p.now);
+    let i = metered_inputs(&mut p);
+    assert_eq!((i.present, i.links.len(), i.unsent_newest), (0.0, 0, 0.0));
+    assert_eq!(i.taken_10s, before.taken_10s);
+    let back = p.seed.runner.add_peer(b"leech", p.now);
+    assert_ne!(back, gone);
+    let i = metered_inputs(&mut p);
+    assert_eq!((i.present, i.links[0].push_1s), (1.0, 0.0));
+    // A driver that can't tell its level says nothing.
+    p.seed.runner.set_peer_unsent(back, None, p.now);
+    p.seed.runner.handle_timeout(p.now + TICK_INTERVAL);
+    assert!(p.seed.runner.uplink_reading().is_some());
 }

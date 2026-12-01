@@ -423,6 +423,17 @@ impl SendBuffers {
         self.with(|b| b.conns.get(&conn).map(|c| (c.notsent(), c.lowat)))
     }
 
+    /// What `conn`'s socket says it holds: a TCP socket's unsent bytes or a
+    /// data channel's buffered amount, while it is open.
+    fn held(&self, conn: ConnKey) -> Option<u64> {
+        self.with(|b| {
+            b.conns.get(&conn).map(|c| match c.channel {
+                Some(_) => c.amount(),
+                None => c.notsent(),
+            })
+        })
+    }
+
     /// The order of `conn`'s next write the scheduler hasn't taken (writes
     /// on every connection count in the order the hosts made them),
     /// whether it ends a data channel's message, and whether its page
@@ -1383,6 +1394,13 @@ impl LinkProbe for SimProbe {
             uplink_queue: s.uplink_queue,
             uplink_rate: s.uplink_rate,
         })
+    }
+
+    /// What a node would read of the connection's socket: a TCP socket's
+    /// unsent bytes, a data channel's buffered amount as its stack gives it
+    /// to its writer, with its flight where the stack counts it.
+    fn unsent(&mut self, _: Time) -> Option<u64> {
+        self.buffers.as_ref()?.held(self.conn)
     }
 }
 

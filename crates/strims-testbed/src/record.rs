@@ -79,10 +79,11 @@ pub fn put_opt(out: &mut String, v: Option<impl std::fmt::Display>) {
 /// (`UploadInfo::relay_capacity`), a seed's too; an adaptive seed's budget
 /// takes its own, per scenario swarm (`budget_capacity`,
 /// `PushStats::seed_budget_capacity`: the reading its latest allocation
-/// check measured the budget from, zero until measured), and the latest
+/// check measured the budget from, the runner's or the uplink meter's
+/// where the budget follows that, zero until measured), and the latest
 /// floor that check read its growth from (`latest_floor_ms`,
 /// `PushStats::seed_latest_floor_ms`: none until measured, or where it
-/// read no fresh round trips).
+/// read no fresh round trips or took the uplink meter's reading).
 ///
 /// Beside the meter's queueing delay, two from vnic's path measure over
 /// the node's links with a recent round trip, each aggregated as the meter
@@ -107,7 +108,8 @@ pub fn put_opt(out: &mut String, v: Option<impl std::fmt::Display>) {
 /// WAN, 0) and its transports' bytes beside them, which the sim's counters
 /// give and a testbed run's captures (strims-sim's `testbed` module), 0
 /// in a node's records. With the live oracle, what it told the node ahead
-/// of the sample (`told`).
+/// of the sample (`told`). And where the node runs the uplink meter, its
+/// latest reading (`metered`, `PushStats::upload_metered`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MeterSample {
     /// When it was taken: simulated time since the start of the run in
@@ -138,6 +140,7 @@ pub struct MeterSample {
     pub channel_bytes: Option<u64>,
     pub link_bytes: u64,
     pub told: Option<u64>,
+    pub metered: Option<u64>,
     /// What the host's transports took of its uplink's messages so far
     /// (vnic's bytes, counted as each message went to the link), and what
     /// it handed vnic, every incarnation's (`DriverMetrics::bytes_written`).
@@ -210,6 +213,7 @@ pub fn meter_sample(
             queue_delay_ms: push
                 .upload_queue_delay
                 .map(|d| u32::try_from(d.as_millis().max(0)).unwrap_or(u32::MAX)),
+            metered: push.upload_metered,
             ..MeterSample::default()
         });
         ms.children.insert(s, push.children);
@@ -632,7 +636,7 @@ impl MeterSample {
     /// One JSON object, fields named as here, `t` as `t_ms` in ms.
     pub fn json(&self) -> String {
         format!(
-            "{{\"t_ms\":{},\"rate\":{},\"busy_permille\":{},\"queue_delay_ms\":{},\"path_delay_ms\":{},\"path_queued_ms\":{},\"path_latest_ms\":{},\"capacity\":{},\"budget_capacity\":{},\"latest_floor_ms\":{},\"children\":{},\"requests_in\":{},\"rejected\":{},\"pace_channels\":{},\"lazy_out\":{},\"lazy_in\":{},\"bytes_written\":{},\"channel_bytes\":{}}}",
+            "{{\"t_ms\":{},\"rate\":{},\"busy_permille\":{},\"queue_delay_ms\":{},\"path_delay_ms\":{},\"path_queued_ms\":{},\"path_latest_ms\":{},\"capacity\":{},\"budget_capacity\":{},\"latest_floor_ms\":{},\"children\":{},\"requests_in\":{},\"rejected\":{},\"pace_channels\":{},\"lazy_out\":{},\"lazy_in\":{},\"bytes_written\":{},\"channel_bytes\":{},\"metered\":{}}}",
             self.t.as_millis(),
             self.rate,
             self.busy_permille,
@@ -651,6 +655,7 @@ impl MeterSample {
             self.lazy_in,
             self.bytes_written,
             opt(self.channel_bytes),
+            opt(self.metered),
         )
     }
 }

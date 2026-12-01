@@ -4,7 +4,8 @@
 //! What an upload meter observes: a node's links as every transport offers
 //! them ([`Obs`]), and what the node's policy tells its meters at each
 //! reading ([`Ctx`]). The meter bench (strims-sim's `bench::meter`) feeds
-//! its meters these, and [`crate::looped_meter`] reads them.
+//! its meters these, a node its [`crate::uplink_meter`] some of them
+//! ([`crate::uplink_meter::node`]), and [`crate::looped_meter`] reads them.
 
 use strims_base::time::{Duration, Time};
 

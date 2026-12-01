@@ -15,11 +15,16 @@
 //! one they waited for alone. Of those that count a link's lower bound is of the
 //! two newest, as the net's is. [`windows`] says what it keeps of them,
 //! [`program`] what that lets a lying neighbour do.
+//!
+//! [`node`] is the meter in a node: what a [`Runner`](crate::Runner) feeds it
+//! and what it does with the readings ([`UploadMeterKind`]).
 
+pub mod node;
 pub mod program;
 pub mod windows;
 
 use strims_base::math::exp2;
+use strims_base::path::PathReading;
 use strims_base::time::Time;
 use strims_looped::Tokens;
 
@@ -28,6 +33,7 @@ use crate::looped_meter::{
     Schedule, raw_field,
 };
 use crate::meter_obs::{Ctx, Obs};
+pub use node::UploadMeterKind;
 use program::{Inputs, LINKS, Link, Trace, UNITS, Unit, UnitRule};
 use windows::Windows;
 
@@ -78,6 +84,12 @@ impl UplinkMeter {
 
     pub fn observe(&mut self, now: Time, obs: &Obs<'_>) {
         self.windows.observe(now, obs);
+    }
+
+    /// Link `id`'s path as its owner measures it, in place of its own probes
+    /// and echoes ([`Windows::path`]).
+    pub fn path(&mut self, id: usize, reading: Option<PathReading>) {
+        self.windows.path(id, reading);
     }
 
     /// The uplink, bytes per second: read at `now` if the schedule says so,

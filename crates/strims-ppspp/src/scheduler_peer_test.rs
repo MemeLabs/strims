@@ -5341,6 +5341,155 @@ fn push_stats_carry_the_floor_the_seeds_budget_grew_from() {
     assert_eq!(floor(None), (None, None));
 }
 
+/// An adaptive seed at 4 streams past its measuring, with `info` the upload
+/// its checks read, and the time of its first measured check.
+fn measured_seed(info: push::UploadInfo) -> (Fixture, MockQueue, Time) {
+    let mut f = adaptive_seed(4, 2);
+    let mut q = MockQueue::default();
+    let p = ready_channel(&mut f, &mut q);
+    for s in 0..4 {
+        f.sched
+            .handle_stream_request(p, s, Bin(0), Bin(0), now(), &mut q)
+            .unwrap();
+    }
+    f.sched.set_upload(info);
+    let mut t = now() + Duration::from_secs(1);
+    publish(&mut f, now(), t);
+    f.sched.run_push(t, &mut q);
+    assert_eq!(f.sched.push_stats().seed_budget, 0);
+    publish(&mut f, t, t + push::seed::ALLOC_MEASURE);
+    t += push::seed::ALLOC_MEASURE;
+    f.sched.run_push(t, &mut q);
+    (f, q, t)
+}
+
+#[test]
+fn a_seeds_measured_budget_follows_the_uplink_meter_where_it_drives() {
+    // The runner's own reading of this is at most 1.5 times what was written.
+    let runner = push::UploadInfo {
+        rate: 900_000,
+        busy: 1.0,
+        latest_floor: Some(Duration::from_millis(12)),
+        written_peak: 900_000.0,
+        ..Default::default()
+    };
+    let stats = |info| {
+        let (f, _, _) = measured_seed(info);
+        let s = f.sched.push_stats();
+        let read = (s.seed_budget_capacity, s.seed_latest_floor_ms);
+        (read, s.seed_budget, s.seed_copies)
+    };
+    let main = stats(runner);
+    assert_eq!(main.0, (900_000, Some(12)));
+    // Its reading in place of that, with no bound of it ...
+    let metered = Some(9_000_000.0);
+    let up = stats(push::UploadInfo { metered, ..runner });
+    assert_eq!(up.0, (9_000_000, None));
+    assert!((9 * main.1..12 * main.1).contains(&up.1), "{up:?} {main:?}");
+    // ... but the capacity the driver knows ...
+    let hint = Some(1_000_000);
+    let known = stats(push::UploadInfo {
+        metered,
+        hint,
+        ..runner
+    });
+    assert_eq!(known.0, (1_000_000, None));
+    let metered = Some(500_000.0);
+    let known = stats(push::UploadInfo {
+        metered,
+        hint,
+        ..runner
+    });
+    assert_eq!(known.0, (500_000, None));
+    // ... and the runner's before the first.
+    assert_eq!(
+        stats(push::UploadInfo {
+            metered: None,
+            ..runner
+        }),
+        main
+    );
+    // The window's copies are the pushes' waits' word alone either way: one,
+    // with none read.
+    assert_eq!((main.2, up.2), (1, 1));
+}
+
+#[test]
+fn only_a_seeds_budget_takes_the_uplink_meters_reading() {
+    let runner = push::UploadInfo {
+        rate: 900_000,
+        busy: 0.4,
+        written_peak: 900_000.0,
+        ..Default::default()
+    };
+    for metered in [1.0, 1e9] {
+        let info = push::UploadInfo {
+            metered: Some(metered),
+            ..runner
+        };
+        assert_eq!(info.relay_capacity(), runner.relay_capacity());
+        assert_eq!(info.seed_capacity(true), runner.seed_capacity(true));
+        assert_eq!(info.for_budget().metered, Some(metered));
+        assert_eq!(info.budget_capacity(true), Some(metered));
+        let (f, _, _) = measured_seed(info);
+        let stats = f.sched.push_stats();
+        assert_eq!(
+            Some(stats.upload_capacity),
+            runner.relay_capacity().map(|c| c as u64)
+        );
+    }
+}
+
+#[test]
+fn a_seeds_load_says_its_copies_and_whether_a_check_lowered_its_budget() {
+    let info = |metered| push::UploadInfo {
+        rate: 900_000,
+        busy: 1.0,
+        metered: Some(metered),
+        ..Default::default()
+    };
+    // Measured first, the budget isn't lowered, however little it is.
+    let (mut f, mut q, mut t) = measured_seed(info(2_000_000.0));
+    let load = f.sched.seed_load(t).unwrap();
+    assert_eq!((load.copies, load.lowered), (1, false));
+    // A copy's rate is what the budget counts of one: a slot's times 4.
+    let slots = f.sched.push_stats().seed_budget as f64;
+    let pays = 2_000_000.0 * 0.7 / (load.copy_rate / 4.0);
+    assert!(slots <= pays && slots + 1.0 > pays, "{slots} of {pays}");
+    assert!(load.elapsed > push::seed::ALLOC_MEASURE, "{load:?}");
+    // Nor is it when it rises or falls by less than it takes to lower it ...
+    let mut check = |f: &mut Fixture, metered| {
+        f.sched.set_upload(info(metered));
+        publish(f, t, t + push::seed::ALLOC_CHECK_INTERVAL);
+        t += push::seed::ALLOC_CHECK_INTERVAL;
+        f.sched.run_push(t, &mut q);
+        (
+            f.sched.push_stats().seed_budget,
+            f.sched.seed_load(t).unwrap().lowered,
+        )
+    };
+    let (up, lowered) = check(&mut f, 4_000_000.0);
+    assert!(up as f64 > slots && !lowered);
+    assert_eq!(check(&mut f, 3_900_000.0), (up, false));
+    // ... and from its first fall on it was.
+    let (down, lowered) = check(&mut f, 1_000_000.0);
+    assert!(down < up && lowered);
+    let (again, lowered) = check(&mut f, 8_000_000.0);
+    assert!(again > up && lowered);
+    // A pinned seed, an admitting one and a viewer have none.
+    assert!(f.sched.pin_allocation(Some(vec![vec![]; 4]), t, &mut q));
+    assert_eq!(f.sched.seed_load(t), None);
+    assert_eq!(fixture(hybrid(4)).sched.seed_load(t), None);
+    let options = SwarmOptions {
+        seed: crate::SeedPolicy {
+            allocation: crate::SeedAllocation::Admission,
+            qos: crate::SeedQos::ByAllocation,
+        },
+        ..seed_hybrid(4)
+    };
+    assert_eq!(fixture(options).sched.seed_load(t), None);
+}
+
 // --- PUSH_READ ---------------------------------------------------------------
 
 /// A hybrid viewer (4 streams, 8 chunks a unit) with PUSH_READs on and

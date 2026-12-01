@@ -296,6 +296,11 @@ and dropped are in `TRIED.md`.
      meter change after measuring the viewers' gap to a known uplink
      (`STRIMS_SIM_KNOWN_UPLINK=viewers`). A meter reads the uplink whatever
      the node sends, never by probes timed behind its own bursts.
+   - Decide what the uplink meter's program reads after the budget's first
+     cut: it reads nothing past `PLAUSIBLE` times a hold that counts the
+     copies the audience took, so a budget cut while few watch doesn't grow
+     with the audience. Until then `UploadMeterKind::Uplink` is experimental
+     (`uplink_meter::node`).
    - Rescreen on strims-sim's measuring tiers the relay meter changes
      dropped on the ppspp sim's results, which have no queue below the
      runner: a relay reading bounded by a smaller multiple of its peak

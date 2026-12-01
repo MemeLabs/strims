@@ -25,7 +25,8 @@ use crate::channel::{ChannelMetrics, HandshakeError, MeteredWriter, validate_han
 use crate::codec::{self, FrameReader, Message, Reader, ReaderConfig, Stream};
 use crate::epoch::EpochError;
 use crate::integrity::ChannelVerifier;
-use crate::options::PushMode;
+use crate::meter_obs::Class;
+use crate::options::{PushMode, SchedulingMethod, SeedAllocation, SwarmOptions};
 use crate::peer::{
     MetricsSnapshot, PeerMetricsSnapshot, PeerStats, Queues, RunnerPeer, TransferMetrics, Wake,
 };
@@ -43,6 +44,7 @@ use crate::scheduler_peer::{
 use crate::store::{self, BufferReader, RewindError};
 use crate::swarm::{Swarm, SwarmError, SwarmEvent};
 use crate::tap::{Tap, TapEvent, TapKind, TapLevel};
+use crate::uplink_meter::node::{NodeMeter, SeedLoad, UploadMeterKind};
 use crate::writer::Writer;
 
 slotmap::new_key_type! {
@@ -263,6 +265,9 @@ struct Events {
 /// ([`holds_back`]): one child on a narrow downlink, or one that reads
 /// slowly, would read as a full uplink and cut every holder's copy. The
 /// rest of the scheduler reads the whole busy time.
+///
+/// The driver can have the [uplink meter](crate::uplink_meter) run beside it,
+/// and a seed's budget read that one in its place ([`UploadMeterKind`]).
 #[derive(Debug)]
 struct UploadMeter {
     busy_since: Option<Time>,
@@ -505,6 +510,7 @@ impl UploadMeter {
                     + DRAIN_PROBE * (now - at).as_secs_f64() / DRAIN_PROBE_PERIOD.as_secs_f64())
             }),
             draining: self.standing && self.drained.is_some_and(|(_, at)| at == now),
+            metered: None,
         }
     }
 }
@@ -596,6 +602,9 @@ impl ChannelTotals {
 /// - **Paths.** Measure each peer's link as [`strims_base::path`] does
 ///   (vnic's probes), pass every round trip to [`Runner::on_path_sample`]
 ///   as it comes, and the reading to [`Runner::set_peer_path`] every pass.
+///   With the uplink meter on ([`Runner::set_upload_meter`]), pass what each
+///   transport holds unsent to [`Runner::set_peer_unsent`] too, every
+///   [`TICK_INTERVAL`] or so while [`Runner::runs_uplink_meter`].
 /// - **Clock.** Pass wall-clock time with millisecond precision or better.
 ///   Peers' clocks may differ: the congestion controllers use only
 ///   differences of one-way delays.
@@ -658,6 +667,10 @@ pub struct Runner {
     /// handled with them on, which numbers them.
     push_read: bool,
     frames_read: u64,
+    /// The uplink meter's kind ([`Runner::set_upload_meter`]), and the meter
+    /// while it runs.
+    upload_meter: UploadMeterKind,
+    uplink: Option<Box<NodeMeter>>,
 }
 
 /// Hands a swarm's queued events to its scheduler and the driver. Called
@@ -921,6 +934,91 @@ impl Runner {
             next_hold: Time::NIL,
             push_read: false,
             frames_read: 0,
+            upload_meter: UploadMeterKind::Main,
+            uplink: None,
+        }
+    }
+
+    // --- the upload meter -------------------------------------------------
+
+    /// Which upload meter a seed's measured budget follows
+    /// ([`UploadMeterKind::Main`] at first), and whether the uplink meter
+    /// runs beside the runner's: [`crate::uplink_meter::node`]'s docs say
+    /// when it runs, what feeds it and what reads it. It reads the children's
+    /// PUSH_READs, and has none without [`Self::set_push_read`]; while it
+    /// runs it takes them all, at each tick ([`Self::take_push_reads`]).
+    pub fn set_upload_meter(&mut self, kind: UploadMeterKind) {
+        self.upload_meter = kind;
+        self.run_uplink_meter();
+    }
+
+    /// Whether the uplink meter runs: the driver asked for it, and the node
+    /// seeds a swarm it would read for.
+    pub fn runs_uplink_meter(&self) -> bool {
+        self.uplink.is_some()
+    }
+
+    /// The uplink meter's latest reading, bytes per second; `None` before its
+    /// first and while it doesn't run.
+    pub fn uplink_reading(&self) -> Option<f64> {
+        self.uplink.as_ref().and_then(|m| m.reading())
+    }
+
+    /// What `peer`'s transport holds that it hasn't sent, as of now: a
+    /// socket's unsent bytes or a data channel's buffered amount; `None`
+    /// where the driver can't tell. The uplink meter alone reads it.
+    pub fn set_peer_unsent(&mut self, peer: PeerKey, bytes: Option<u64>, now: Time) {
+        if let Some(m) = self.uplink.as_mut() {
+            m.unsent(now, peer, bytes);
+        }
+    }
+
+    /// Starts or stops the uplink meter, as the kind and the swarms say.
+    fn run_uplink_meter(&mut self) {
+        let runs = self.upload_meter.runs_uplink()
+            && self
+                .swarms
+                .values()
+                .any(|rs| seeds_adaptively(rs.swarm.options()));
+        if !runs {
+            self.uplink = None;
+        } else if self.uplink.is_none() {
+            self.uplink = Some(Box::new(NodeMeter::new(self.peers.keys())));
+        }
+    }
+
+    /// The tick of the uplink meter: its children's reports, its links' paths,
+    /// and a reading for what the seeded swarms spend now.
+    fn read_uplink(&mut self, now: Time) {
+        let Some(mut m) = self.uplink.take() else {
+            return;
+        };
+        for r in self.take_push_reads() {
+            m.report(now, &r);
+        }
+        for (key, p) in &self.peers {
+            m.path(key, p.link_path);
+        }
+        let load = self
+            .swarms
+            .values_mut()
+            .filter_map(|rs| rs.scheduler.as_mut()?.seed_load(now))
+            .reduce(SeedLoad::and);
+        if let Some(load) = load {
+            m.read(now, &load);
+        }
+        self.uplink = Some(m);
+    }
+
+    /// The upload as the schedulers take it: the runner's measurement, with
+    /// the uplink meter's reading where a budget follows it: while it isn't
+    /// blind, at a node whose seeded swarm is its one hybrid swarm.
+    fn upload_info(&mut self, now: Time) -> UploadInfo {
+        let drives = self.upload_meter.drives() && self.hybrid_swarms == 1;
+        let meter = self.uplink.as_ref().filter(|_| drives);
+        UploadInfo {
+            metered: meter.and_then(|m| m.sighted()),
+            ..self.upload.info(now)
         }
     }
 
@@ -1112,6 +1210,7 @@ impl Runner {
             committed: 0.0,
             forecast_log: ForecastLog::default(),
         });
+        self.run_uplink_meter();
         self.tap.push(TapEvent {
             swarm: Some(key),
             peer: None,
@@ -1141,6 +1240,7 @@ impl Runner {
         if swarm.options().push_mode == PushMode::Hybrid {
             self.hybrid_swarms = self.hybrid_swarms.saturating_sub(1);
         }
+        self.run_uplink_meter();
         Some(swarm)
     }
 
@@ -1390,6 +1490,9 @@ impl Runner {
         let mut p = RunnerPeer::new(id, now);
         p.qos_weight = Some(weight);
         let key = self.peers.insert(p);
+        if let Some(m) = self.uplink.as_mut() {
+            m.add(key);
+        }
         self.events.weights.insert(key, weight);
         self.tap.push(TapEvent {
             swarm: None,
@@ -1423,6 +1526,9 @@ impl Runner {
             self.stop_channel(key, peer);
         }
         self.peers.remove(peer);
+        if let Some(m) = self.uplink.as_mut() {
+            m.remove(self.last_now, peer);
+        }
         self.best_windows = None;
         self.held.remove(&peer);
         self.events.transmit.remove(&peer);
@@ -1672,7 +1778,7 @@ impl Runner {
         body: &[u8],
     ) -> Result<(), RunnerError> {
         self.touch_clock(now);
-        let upload = (self.hybrid_swarms > 0).then(|| self.upload.info(now));
+        let upload = (self.hybrid_swarms > 0).then(|| self.upload_info(now));
         let r = self.handle_frame_inner(peer, now, body, upload);
         self.observe_upload(now);
         self.refresh_seed_weights(now);
@@ -1773,6 +1879,7 @@ impl Runner {
             events,
             held,
             answer_rate,
+            uplink,
             ..
         } = self;
         let mut detached = match peers.get_mut(peer) {
@@ -1783,6 +1890,7 @@ impl Runner {
         let mut off = 0;
         // The frame's header goes to the first data in it.
         let mut header = FRAME_HEADER_LEN;
+        let mut control = 0;
         // Channels whose HAVEs wait held, and when the first goes.
         let mut held_haves: Vec<SwarmKey> = Vec::new();
         let mut hold_until = Time::NIL;
@@ -1794,6 +1902,7 @@ impl Runner {
             let rest = buf.get_mut(off..).unwrap_or_default();
             let (n, full) = write_channel(swarms, peer, key, now, rest, ride);
             off += n;
+            control += n as u64;
             if full {
                 if let Some(p) = peers.get_mut(peer) {
                     p.rq.push(key);
@@ -1855,8 +1964,15 @@ impl Runner {
                     frame_empty,
                     header,
                 ) {
-                    Ok(n) => {
+                    Ok((n, unit)) => {
                         off += n;
+                        if let Some(m) = uplink.as_mut() {
+                            let bytes = header.saturating_add(n as u64);
+                            match unit {
+                                Some(unit) => m.pushed(now, peer, (key, unit), bytes),
+                                None => m.took(now, peer, Class::Answer, bytes),
+                            }
+                        }
                         header = 0;
                         if gated {
                             answer_rate.spend(n);
@@ -1871,6 +1987,12 @@ impl Runner {
             }
         }
 
+        if let Some(m) = uplink.as_mut()
+            && control > 0
+        {
+            // Without data the header is the control's.
+            m.took(now, peer, Class::Control, control.saturating_add(header));
+        }
         if let Some(p) = peers.get_mut(peer) {
             for key in held_haves {
                 p.rq.push(key);
@@ -1989,7 +2111,8 @@ impl Runner {
             self.upload.update_queue_delay(&self.peers, now);
         }
         self.pace_answers(now);
-        let upload = (self.hybrid_swarms > 0).then(|| self.upload.info(now));
+        self.read_uplink(now);
+        let upload = (self.hybrid_swarms > 0).then(|| self.upload_info(now));
         let Runner {
             swarms,
             peers,
@@ -2431,7 +2554,8 @@ impl Runner {
     /// peer, whatever their swarms. They are sorted by when they were handed
     /// over ([`PushReadReport::at`], the driver's clock, whole ms): a peer's
     /// own in the order they came, unless its clock went back, and those of
-    /// one time by peer, in the peers' order, whichever came first.
+    /// one time by peer, in the peers' order, whichever came first. While the
+    /// uplink meter runs ([`Self::runs_uplink_meter`]) it takes them first.
     pub fn take_push_reads(&mut self) -> Vec<PushReadReport> {
         let mut out: Vec<PushReadReport> = Vec::new();
         for p in self.peers.values_mut() {
@@ -2517,7 +2641,9 @@ impl Runner {
     /// The swarm's push/pull state and counters, while it has channels.
     /// See [`scheduler_peer::push`](crate::scheduler_peer::push).
     pub fn push_stats(&self, swarm: SwarmKey) -> Option<PushStats> {
-        Some(self.swarms.get(swarm)?.scheduler.as_ref()?.push_stats())
+        let mut stats = self.swarms.get(swarm)?.scheduler.as_ref()?.push_stats();
+        stats.upload_metered = self.uplink_reading().map(|r| r as u64);
+        Some(stats)
     }
 
     /// A hybrid seed's view of its neighbours, while it has channels.
@@ -2594,8 +2720,16 @@ fn write_channel(
     (n, r == Err(codec::Error::NotEnoughSpace))
 }
 
+/// Whether a node of these options seeds the swarm and allocates its copies
+/// by its own measurements, unless it is pinned.
+fn seeds_adaptively(o: &SwarmOptions) -> bool {
+    o.scheduling_method == SchedulingMethod::SEED
+        && o.push_mode == PushMode::Hybrid
+        && o.seed.allocation != SeedAllocation::Admission
+}
+
 /// Writes one queued data entry (integrity and data) as one payload into
-/// the frame.
+/// the frame, and returns its bytes and, of a push, its unit's number.
 #[allow(clippy::too_many_arguments)]
 fn write_channel_data(
     swarms: &mut SlotMap<SwarmKey, RunnerSwarm>,
@@ -2608,7 +2742,7 @@ fn write_channel_data(
     buf: &mut [u8],
     frame_empty: bool,
     frame_header: u64,
-) -> Result<usize, WriteDataError> {
+) -> Result<(usize, Option<u32>), WriteDataError> {
     let Some(rs) = swarms.get_mut(key) else {
         return Err(WriteDataError::Dropped);
     };
@@ -2628,14 +2762,16 @@ fn write_channel_data(
     };
     let b = sched.write_data(peer, b, t, pri, now, swarm, &mut cw, frame_empty, &mut q)?;
     let (n, data) = cw.finish(&mut ch.metrics_out);
+    let mut unit = None;
     if pri == PeerPriority::High {
         sched.note_pushed_bytes(peer, b, frame_header.saturating_add(n as u64), now);
+        unit = Some(sched.push_unit(b));
     }
     ch.write.add(data, now);
     if let Some(p) = peers.get_mut(peer) {
         p.write.add(data, now);
     }
-    Ok(n)
+    Ok((n, unit))
 }
 
 /// A swarm borrowed from the [`Runner`] for publishing. When it drops, the

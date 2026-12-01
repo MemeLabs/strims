@@ -23,18 +23,20 @@
 //! - **Budget.** K stream slots (one subscriber of one stream each) are
 //!   what [`ALLOC_UTILIZATION`] of the measured upload capacity carries at
 //!   a subscriber's cost, once the store rate has been measured for
-//!   [`ALLOC_MEASURE`]; they pay for K / streams copies, and at least one:
-//!   every chunk leaves the seed once at least, and one no holder carries
-//!   leaves it as answers, to each neighbour that asks before another has
-//!   it, several times what its push would cost. The slots past the whole
-//!   copies push nothing: a seed that writes more reads a higher capacity,
-//!   and once its uplink falls under that load its links can read no queue
-//!   for seconds, so what it would push there is the headroom that carries
-//!   it until the budget falls. It falls only once it is
-//!   [`OVER_BUDGET`] too high. Its busy time
-//!   leaves out the time data waited only for links that hold it back (the
-//!   runner's meter): a neighbour whose own downlink can't take what it's
-//!   sent, or that reads slowly, backs up its own queue, not the uplink.
+//!   [`ALLOC_MEASURE`] (the capacity is the runner's reading, or the
+//!   [uplink meter](crate::uplink_meter)'s where the driver says so:
+//!   [`UploadMeterKind`](crate::UploadMeterKind)); they pay for K / streams
+//!   copies, and at least one: every chunk leaves the seed once at least,
+//!   and one no holder carries leaves it as answers, to each neighbour that
+//!   asks before another has it, several times what its push would cost.
+//!   The slots past the whole copies push nothing: a seed that writes more
+//!   reads a higher capacity, and once its uplink falls under that load its
+//!   links can read no queue for seconds, so what it would push there is the
+//!   headroom that carries it until the budget falls. It falls only once it
+//!   is [`OVER_BUDGET`] too high. The runner's reading leaves out of its
+//!   busy time the time data waited only for links that hold it back (its
+//!   meter): a neighbour whose own downlink can't take what it's sent, or
+//!   that reads slowly, backs up its own queue, not the uplink.
 //!   Pull answers take what pushes leave of the uplink, so neither they nor
 //!   the time the uplink is busy with them bound it:
 //!   [`SeedQos::ByAllocation`] puts them behind the pushes.
@@ -278,6 +280,7 @@ use crate::scheduler_peer::seed_log::{
     SeedBar, SeedClose, SeedDecisionKind, SeedWindow, WindowPhase,
 };
 use crate::tap::{AdmitRule, HolderLeft, Shed, TapKind};
+use crate::uplink_meter::node::SeedLoad;
 
 #[cfg(doc)]
 use crate::SeedPolicy;
@@ -807,15 +810,18 @@ pub(crate) struct Allocator {
     /// Once measured, the budget in stream slots.
     measured: bool,
     budget: usize,
+    /// A check lowered the measured budget.
+    lowered: bool,
     /// The capacity reading (bytes per second) the latest check measured
-    /// `budget` from: [`seed_capacity`](super::UploadInfo::seed_capacity)
-    /// over the budget's busy time
-    /// ([`for_budget`](super::UploadInfo::for_budget)). Zero until
-    /// measured.
+    /// `budget` from:
+    /// [`budget_capacity`](super::UploadInfo::budget_capacity) over the
+    /// budget's busy time ([`for_budget`](super::UploadInfo::for_budget)).
+    /// Zero until measured.
     capacity: u64,
     /// The least latest excess of the last second that reading's growth
     /// was read from ([`latest_floor`](super::UploadInfo::latest_floor)):
-    /// `None` until measured, and where it read no fresh round trips.
+    /// `None` until measured, where it read no fresh round trips, and for
+    /// the uplink meter's, which is bounded by no growth.
     latest_floor: Option<Duration>,
     /// The copies in effect, and the streams a holder may take: all of
     /// them once the budget is measured, any number before.
@@ -868,6 +874,7 @@ impl Allocator {
             measuring_since: Time::NIL,
             measured: false,
             budget: 0,
+            lowered: false,
             capacity: 0,
             latest_floor: None,
             copies: window.copies,
@@ -1116,6 +1123,27 @@ impl PeerSwarmScheduler {
         self.s.is_seed
             && self.s.seed.allocation != SeedAllocation::Admission
             && self.s.push.as_ref().is_some_and(|p| p.pin.is_none())
+    }
+
+    /// What an adaptive seed's allocation spends of the uplink; `None` of
+    /// any other swarm.
+    pub(crate) fn seed_load(&mut self, now: Time) -> Option<SeedLoad> {
+        if !self.adaptive_seed() {
+            return None;
+        }
+        let rate = self.s.stream_rate(now);
+        let p = self.s.push.as_ref()?;
+        let first = p.first_stored;
+        Some(SeedLoad {
+            copies: p.alloc.as_ref().map_or(1, |a| a.copies),
+            copy_rate: rate * f64::from(self.s.stream_count.max(1)),
+            lowered: p.alloc.as_ref().is_some_and(|a| a.lowered),
+            elapsed: if first.is_nil() {
+                Duration::ZERO
+            } else {
+                (now - first).max(Duration::ZERO)
+            },
+        })
     }
 
     /// Whether `peer`'s request for `stream` waits for the first wave's
@@ -1745,7 +1773,7 @@ impl PeerSwarmScheduler {
         let measuring = !a.measuring_since.is_nil() && now - a.measuring_since >= ALLOC_MEASURE;
         let cut = a.window.ssthresh != usize::MAX;
         if let Some(cap) = upload
-            .seed_capacity(cut)
+            .budget_capacity(cut)
             .filter(|_| measuring && rate > 0.0)
         {
             let target =
@@ -1754,11 +1782,12 @@ impl PeerSwarmScheduler {
                 || target > a.budget
                 || (target as f64) < a.budget as f64 * (1.0 - OVER_BUDGET)
             {
+                a.lowered |= a.measured && target < a.budget;
                 a.budget = target;
             }
             a.measured = true;
             a.capacity = cap as u64;
-            a.latest_floor = upload.latest_floor;
+            a.latest_floor = upload.latest_floor.filter(|_| upload.metered.is_none());
         }
         let before = (a.budget, a.copies, a.streams);
         let paid = if a.measured {

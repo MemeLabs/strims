@@ -1289,6 +1289,7 @@ impl Report {
                 cols::MeterSamples::Copies,
                 cols::MeterSamples::FirstWave,
                 cols::MeterSamples::FirstWaveCapacityBps,
+                cols::MeterSamples::MeteredBps,
             ],
         )?;
         for &h in hosts {
@@ -1346,6 +1347,7 @@ impl Report {
                     of_seed(|x| x.copies as u64),
                     of_seed(|x| x.first_wave as u64),
                     of_seed(|x| x.first_wave_capacity),
+                    opt(m.metered),
                 ]);
             }
         }

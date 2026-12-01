@@ -212,7 +212,8 @@ pub enum TapKind {
     /// (`UploadInfo::capacity` over `UploadInfo::for_budget`), which sizes
     /// the copies before the budget is measured. Not the reading a
     /// measured budget takes, which is bounded by what the seed wrote
-    /// lately ([`PushStats::seed_budget_capacity`](crate::PushStats::seed_budget_capacity)).
+    /// lately, or the uplink meter's where the budget follows that
+    /// ([`PushStats::seed_budget_capacity`](crate::PushStats::seed_budget_capacity)).
     SeedBudget {
         budget: u64,
         copies: u64,

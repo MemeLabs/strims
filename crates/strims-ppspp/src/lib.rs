@@ -35,7 +35,8 @@
 //!   [`looped_meter`]: a meter that reads them through a looped transformer
 //!   of hand-written weights, and [`uplink_meter`]: one that computes the
 //!   second of those nets' program as plain arithmetic over what it keeps of
-//!   the links.
+//!   the links, which a node that seeds runs when its driver asks
+//!   ([`UploadMeterKind`]).
 //! - [`push_read`]: how a child read the units pushed to it, which a hybrid
 //!   node tells its parents when the driver turns it on.
 //!
@@ -121,6 +122,7 @@ pub use options::{
 };
 pub use swarm::{Published, Swarm, SwarmError, SwarmEvent, SwarmHandshake};
 pub use swarm_id::{SwarmId, SwarmIdError};
+pub use uplink_meter::UploadMeterKind;
 pub use uri::{Uri, UriError, UriOptions};
 pub use writer::{Writer, WriterOptions};
 

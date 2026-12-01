@@ -843,6 +843,7 @@ impl World {
             c.vpn.peer_index_answers = strims_vpn::IndexAnswers::Sample;
         }
         c.push_read = self.spec.exp.contains("push-read");
+        c.upload_meter = self.spec.exp_upload_meter();
         c.upload_capacity = if spec.upload_capacity_live {
             self.upload_truth(h)
         } else {

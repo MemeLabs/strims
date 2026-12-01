@@ -207,8 +207,9 @@ pub struct LinkChannels<T> {
     /// ends (the link went), it ends the transport.
     pub writes: mpsc::Receiver<Vec<u8>>,
     pub inputs: Inputs<T>,
-    /// The node captures its ppspp traffic or logs its links: the driver
-    /// returns a [`LinkProbe`] if it can read the transport.
+    /// The node captures its ppspp traffic, logs its links or meters its
+    /// uplink by them ([`NodeConfig::upload_meter`]): the driver returns a
+    /// [`LinkProbe`] if it can read the transport.
     pub probe: bool,
     /// The node's link log ([`NodeConfig::link_log`]): the link's reader
     /// and writer, and the transport under them where it can tell, hand it
@@ -290,17 +291,31 @@ pub struct LinkTasks {
     pub reader: TaskGuard,
     /// Set when the reader honours [`IdleOk`].
     pub idle_ok: Option<IdleOk>,
-    /// Reads the transport for the capture, when [`LinkChannels::probe`]
-    /// asked and the driver can.
+    /// Reads the transport, when [`LinkChannels::probe`] asked and the
+    /// driver can.
     pub probe: Option<Box<dyn LinkProbe>>,
 }
 
-/// Reads the state under a link for a ppspp capture: the socket's or the
-/// channel's, or in a simulation, its model's. The node samples it at
-/// passes it already makes; it must not block.
+/// Reads the state under a link, for a ppspp capture, the link log and the
+/// uplink meter: the socket's or the channel's, or in a simulation, its
+/// model's. The node samples it at passes it already makes; it must not
+/// block.
 pub trait LinkProbe: Send + fmt::Debug {
     /// The state now, if the transport can tell.
     fn sample(&mut self, now: Time) -> Option<strims_ppspp_capture::Sample>;
+
+    /// What the transport holds that it hasn't sent, now, if it can tell: a
+    /// socket's unsent bytes, or a data channel's buffered amount, which on
+    /// a stack that counts its flight holds that too. By default what
+    /// [`Self::sample`] says of it.
+    fn unsent(&mut self, now: Time) -> Option<u64> {
+        use strims_ppspp_capture::Sample as S;
+        match self.sample(now)? {
+            S::Tcp { unsent, .. } | S::SimConn { unsent, .. } => Some(unsent),
+            S::WebRtc { buffered } | S::WebSocket { buffered } => Some(buffered),
+            S::Queues { .. } | S::SimUplink { .. } | S::Path { .. } => None,
+        }
+    }
 }
 
 /// Aborts a task when dropped (or at [`TaskGuard::abort`]).
@@ -984,7 +999,7 @@ impl<I: NodeIo> NodeTask<I> {
                 read_free: read_free_rx,
                 writes: write_rx,
                 inputs: self.input_tx.clone(),
-                probe: self.state.capturing() || self.state.link_sink.is_some(),
+                probe: self.state.probes_links(),
                 log: self.state.link_sink.clone(),
             },
         );
@@ -1042,6 +1057,19 @@ mod tests {
         /// An input its first `busy` sends, as one arriving mid-pass.
         mid_pass: std::cell::Cell<Option<Input<()>>>,
         inputs: Option<Inputs<()>>,
+        /// How often its probes were asked what their links hold unsent.
+        asked: Arc<std::sync::atomic::AtomicU64>,
+    }
+
+    /// The probe of a link whose transport holds 1000 bytes.
+    #[derive(Debug)]
+    struct FakeProbe(Arc<std::sync::atomic::AtomicU64>);
+
+    impl LinkProbe for FakeProbe {
+        fn sample(&mut self, _: Time) -> Option<strims_ppspp_capture::Sample> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Some(strims_ppspp_capture::Sample::WebRtc { buffered: 1_000 })
+        }
     }
 
     impl NodeIo for FakeIo {
@@ -1070,11 +1098,12 @@ mod tests {
 
         fn spawn_link(&mut self, link: LinkKey, (): (), channels: LinkChannels<()>) -> LinkTasks {
             self.log.borrow_mut().push("link");
+            let probe = channels.probe.then(|| FakeProbe(self.asked.clone()));
             self.links.push((link, channels));
             LinkTasks {
                 reader: TaskGuard::new(|| {}),
                 idle_ok: None,
-                probe: None,
+                probe: probe.map(|p| Box::new(p) as Box<dyn LinkProbe>),
             }
         }
 
@@ -1699,6 +1728,72 @@ mod tests {
             assert!(first.is_none() || off == first.unwrap() + out.len() as u64);
             first.get_or_insert(off);
             out.extend_from_slice(&reply.buf[..n]);
+        }
+    }
+
+    /// With an uplink meter a node has its links probed, and while it seeds
+    /// a swarm by its own allocation reads what each holds unsent once a
+    /// tick; a viewer, and a node of the runner's meter, read none.
+    #[test]
+    fn a_seeds_uplink_meter_reads_what_its_links_hold_unsent() {
+        use strims_ppspp::UploadMeterKind::{Main, Uplink, UplinkShadow};
+        for kind in [Main, Uplink, UplinkShadow] {
+            let side = |i: u8| {
+                let mut config = NodeConfig::new(key_from_seed(&[i; 32]), u64::from(i));
+                config.upload_meter = kind;
+                browser_with(config)
+            };
+            let x = ExchangeId::from(KeyData::from_ffi(1));
+            let (mut a, mut b) = (side(1), side(2));
+            let ca = exchange(&mut a, x, SdpType::Answer);
+            let cb = exchange(&mut b, x, SdpType::Offer);
+            connected(&mut a, ca);
+            connected(&mut b, cb);
+            let mut now = epoch();
+            settle(&mut a, &mut b, now);
+            let pa = peer_added(&mut a).expect("a's peer");
+            let pb = peer_added(&mut b).expect("b's peer");
+            for s in [&a, &b] {
+                assert_eq!(s.task.io.links[0].1.probe, kind != Main, "{kind:?}");
+            }
+            let options = strims_ppspp::SwarmOptions {
+                live_window: 1024,
+                ..Default::default()
+            };
+            let asked = |s: &Side| s.task.io.asked.load(Ordering::SeqCst);
+            // No one seeds yet.
+            for _ in 0..5 {
+                now += Duration::from_millis(100);
+                settle(&mut a, &mut b, now);
+            }
+            assert_eq!((asked(&a), asked(&b)), (0, 0));
+            let (reply, _replies) = mpsc::channel(4);
+            let (sa, id, _) = a
+                .task
+                .state
+                .create_swarm(
+                    strims_ppspp::WriterOptions {
+                        swarm_options: options.clone(),
+                        key: key_from_seed(&[9; 32]),
+                    },
+                    now,
+                    reply,
+                )
+                .unwrap();
+            let sb = b.task.state.add_swarm(id, options).unwrap();
+            a.task.state.run_swarm(&pa.host_id, sa, 1, 2, now).unwrap();
+            b.task.state.run_swarm(&pb.host_id, sb, 2, 1, now).unwrap();
+            for _ in 0..10 {
+                now += Duration::from_millis(50);
+                settle(&mut a, &mut b, now);
+            }
+            let want = if kind == Main { 0 } else { 5 };
+            assert_eq!((asked(&a), asked(&b)), (want, 0), "{kind:?}");
+            assert_eq!(a.task.state.runner.runs_uplink_meter(), kind != Main);
+            assert!(!b.task.state.runner.runs_uplink_meter());
+            // The reading a tick makes shows in what the node says of itself.
+            let push = a.task.state.runner.push_stats(sa).unwrap();
+            assert_eq!(push.upload_metered.is_some(), kind != Main);
         }
     }
 

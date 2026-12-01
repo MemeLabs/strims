@@ -474,6 +474,10 @@ pub(crate) struct UploadInfo {
     /// The largest write rate of the last few seconds, in bytes per
     /// second (held while it's newer than the meter's peak span).
     pub(crate) written_peak: f64,
+    /// The uplink meter's reading, bytes per second, where a seed's budget
+    /// follows it ([`crate::uplink_meter::node`]); `None` before its first,
+    /// and while the budget takes the runner's own.
+    pub(crate) metered: Option<f64>,
 }
 
 impl UploadInfo {
@@ -520,10 +524,10 @@ impl UploadInfo {
         self.bounded_capacity(self.latest_delay, RELAY_GROWTH)
     }
 
-    /// The capacity an adaptive seed's measured budget follows:
-    /// [`relay_capacity`](Self::relay_capacity)'s bound, at most
-    /// [`SEED_GROWTH`] once its window was `cut`, its growth read from
-    /// [`latest_floor`](Self::latest_floor). Unbounded, the busy
+    /// The capacity an adaptive seed's measured budget follows, by the
+    /// runner's own measure: [`relay_capacity`](Self::relay_capacity)'s
+    /// bound, at most [`SEED_GROWTH`] once its window was `cut`, its growth
+    /// read from [`latest_floor`](Self::latest_floor). Unbounded, the busy
     /// time's reading ran four to six times a seed's uplink (buffers below
     /// the runner take writes at once, and a bursty stream's queue drains
     /// between bursts, so the drained bound never formed), and a seed whose
@@ -539,6 +543,18 @@ impl UploadInfo {
     pub(crate) fn seed_capacity(&self, cut: bool) -> Option<f64> {
         let most = if cut { SEED_GROWTH } else { RELAY_GROWTH };
         self.bounded_capacity(self.latest_floor, most)
+    }
+
+    /// What an adaptive seed's measured budget takes: the uplink meter's
+    /// reading, at most the capacity the driver knows, or without one
+    /// [`seed_capacity`](Self::seed_capacity) of a seed whose window was cut
+    /// or not, which the meter doesn't go by.
+    pub(crate) fn budget_capacity(&self, window_cut: bool) -> Option<f64> {
+        match (self.metered, self.hint) {
+            (Some(m), Some(h)) => Some(m.min(h as f64)),
+            (Some(m), None) => Some(m),
+            (None, _) => self.seed_capacity(window_cut),
+        }
     }
 
     /// [`capacity_within`](Self::capacity_within) at most a growth over the
@@ -1168,17 +1184,23 @@ pub struct PushStats {
     /// The capacity reading (bytes per second) the latest check measured
     /// `seed_budget` from: `UploadInfo::seed_capacity` over the budget's
     /// busy time (`UploadInfo::for_budget`), bounded by what the seed wrote
-    /// lately and, once its window was cut, by [`SEED_GROWTH`]. Zero until
-    /// measured. Not [`upload_capacity`](Self::upload_capacity), the relay
-    /// reading.
+    /// lately and, once its window was cut, by [`SEED_GROWTH`]; or where the
+    /// budget followed the uplink meter, its reading, at most the capacity
+    /// the driver knows (`UploadInfo::budget_capacity`). Zero until measured.
+    /// Not [`upload_capacity`](Self::upload_capacity), the relay reading.
     pub seed_budget_capacity: u64,
     /// The latest floor (ms) the latest check read
     /// `seed_budget_capacity`'s growth from: the least latest excess of the
     /// seed's links over the last second (`UploadInfo::latest_floor`),
     /// which sets the growth over what it wrote lately ([`SEED_GROWTH`]
     /// while it reads no queue forming, less as one forms). `None` until
-    /// measured, and where the check read no fresh round trips.
+    /// measured, where the check read no fresh round trips, and where it took
+    /// the uplink meter's reading, whose growth nothing bounds.
     pub seed_latest_floor_ms: Option<u64>,
+    /// The node's uplink meter's latest reading, bytes per second, whether
+    /// or not the budget follows it ([`crate::UploadMeterKind`]), in every
+    /// swarm alike. `None` before its first, and without the meter.
+    pub upload_metered: Option<u64>,
     /// Channels, and those whose peer we ask for lazy HAVEs and those whose
     /// peer asked lazy HAVEs of us.
     pub pace_channels: usize,

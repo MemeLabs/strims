@@ -2838,7 +2838,7 @@ impl Report {
     /// | `copies` | the adaptive seed's copies at the second's middle (as of the tick that opens it) |
     /// | `sent`, `pushed` | chunks the seed sent, and of them pushes |
     /// | `seed_ovh`, `viewer_ovh` | bytes the seed and the honest viewers (summed) wrote to their links that weren't chunk data ([`crate::TransferSample::overhead`]; the row's `up_transport` and `up_acks` have the transports') |
-    /// | `budget_capacity` | the capacity reading an adaptive seed's latest allocation check measured its budget from, at `capacity`'s reading (`PushStats::seed_budget_capacity`: bounded by what the seed wrote lately, and once its window was cut by `SEED_GROWTH`; 0 until measured, -1 without a reading or for another seed) |
+    /// | `budget_capacity` | the capacity reading an adaptive seed's latest allocation check measured its budget from, at `capacity`'s reading (`PushStats::seed_budget_capacity`: bounded by what the seed wrote lately, and once its window was cut by `SEED_GROWTH`, or the uplink meter's where the budget follows that; 0 until measured, -1 without a reading or for another seed) |
     /// | `written`, `chunks` | a media swarm's chunks published: those holding media, then with those of padding alone |
     ///
     /// [`Scenario::transfer_samples`]: crate::Scenario::transfer_samples
