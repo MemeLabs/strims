@@ -3265,7 +3265,7 @@ fn bins_whose_integrity_overflows_an_empty_frame_are_split() {
             true,
             &mut q
         ),
-        Ok(())
+        Ok(b.left())
     );
     assert_eq!(q.pushed_front, vec![(p, b.right(), PeerPriority::Low)]);
 
@@ -3314,7 +3314,7 @@ fn pushes_leave_out_the_integrity_the_channel_sent() {
         let r = f
             .sched
             .write_data(p, b, now(), pri, now(), &f.swarm, &mut cw, true, &mut q);
-        assert_eq!(r, Ok(()));
+        assert_eq!(r, Ok(b));
         let (n, _) = cw.finish(&mut ChannelMetrics::default());
         let msgs: Vec<_> = crate::codec::FrameReader::new(&buf[..n])
             .flat_map(|c| Reader::new(cfg, c.unwrap().1).map(Result::unwrap))
@@ -3974,7 +3974,7 @@ fn a_joiner_answers_for_chunks_before_its_read_offset() {
         true,
         &mut q,
     );
-    assert_eq!(r, Ok(()));
+    assert_eq!(r, Ok(Bin(2 * 100)));
     assert!(f.sched.s.sent_bins.filled_at(Bin(2 * 100)));
 }
 
@@ -4268,7 +4268,7 @@ fn dataless_chunks_are_held_but_never_pushed_announced_or_sent() {
                 true,
                 &mut q,
             );
-            assert_eq!(r, Ok(()));
+            assert_eq!(r, Ok(Bin(1)));
         },
         cfg,
     );
@@ -4925,7 +4925,7 @@ fn write_at(
     pri: PeerPriority,
     at: Time,
     room: usize,
-) -> Result<(), WriteDataError> {
+) -> Result<Bin, WriteDataError> {
     let mut buf = vec![0u8; room];
     let mut cw = MeteredWriter::new(&mut buf, 1);
     f.sched
@@ -4952,7 +4952,7 @@ fn the_seed_log_ends_each_send_by_its_fate() {
         write_at(f, q, p, Bin(b), t, pri, at, room)
     };
     let high = PeerPriority::High;
-    assert_eq!(w(&mut f, &mut q, 0, high, t + ms(5), 4096), Ok(()));
+    assert_eq!(w(&mut f, &mut q, 0, high, t + ms(5), 4096), Ok(Bin(0)));
     let stale = t + push::PUSH_STALE + ms(1);
     assert!(w(&mut f, &mut q, 2, high, stale, 4096).is_err());
     let cancel = t + ms(10);
@@ -4963,7 +4963,7 @@ fn the_seed_log_ends_each_send_by_its_fate() {
     assert!(w(&mut f, &mut q, 6, high, t + ms(40), 64).is_err());
     assert!(w(&mut f, &mut q, 14, high, t + ms(40), 4096).is_err());
     let answer = f.sched.s.answer_priority();
-    assert_eq!(w(&mut f, &mut q, 8, answer, t + ms(50), 4096), Ok(()));
+    assert_eq!(w(&mut f, &mut q, 8, answer, t + ms(50), 4096), Ok(Bin(8)));
     // The peer's queue is full for the next signature's pushes.
     q.full = true;
     let later = t + ms(100);
@@ -5339,4 +5339,278 @@ fn push_stats_carry_the_floor_the_seeds_budget_grew_from() {
     // The check reads the floor it was handed, none where it had none.
     assert_eq!(floor(Some(Duration::from_millis(12))), (None, Some(12)));
     assert_eq!(floor(None), (None, None));
+}
+
+// --- PUSH_READ ---------------------------------------------------------------
+
+/// A hybrid viewer (4 streams, 8 chunks a unit) with PUSH_READs on and
+/// `parent` its open parent in streams `0..streams`; `other` is a
+/// neighbour. Flushed of what a new channel writes.
+fn read_fixture(streams: u16) -> (Fixture, MockQueue, PeerKey, PeerKey) {
+    read_fixture_of(4, &(0..streams).collect::<Vec<_>>())
+}
+
+/// [`read_fixture`] of `count` streams, whose parent is the open one in
+/// `streams`.
+fn read_fixture_of(count: usize, streams: &[u16]) -> (Fixture, MockQueue, PeerKey, PeerKey) {
+    let mut f = fixture(SwarmOptions {
+        chunks_per_signature: 8,
+        ..hybrid(count)
+    });
+    let mut q = MockQueue::default();
+    let parent = ready_channel(&mut f, &mut q);
+    let other = add_ready(&mut f, &mut q, 1);
+    f.sched.set_push_read(true);
+    for &s in streams {
+        let start = Bin(2 * u64::from(s));
+        assert!(f.sched.do_stream_sub(parent, s, start));
+        assert_eq!(
+            f.sched.handle_stream_open(parent, s, start, now(), &mut q),
+            Ok(StreamOpenOutcome::Accepted)
+        );
+    }
+    for p in [parent, other] {
+        next_messages(&mut f, p, now());
+    }
+    (f, q, parent, other)
+}
+
+/// `chunk` pushed by `from` in a frame of its own (number `seq`, `body`
+/// bytes) at `ms`.
+fn pushed_chunk(
+    f: &mut Fixture,
+    q: &mut MockQueue,
+    from: PeerKey,
+    chunk: u64,
+    seq: u64,
+    body: usize,
+    ms: i64,
+) {
+    let at = now() + Duration::from_millis(ms);
+    f.sched.begin_frame(FrameMark::new(seq, body));
+    f.sched.handle_data(
+        from,
+        Bin(2 * chunk),
+        at,
+        Some(at),
+        true,
+        true,
+        at,
+        Bin(0),
+        q,
+    );
+}
+
+/// The PUSH_READ `p`'s channel writes at `ms`, if any, riding something
+/// else the frame carries (`ride`) or on its own.
+fn push_read_of(
+    f: &mut Fixture,
+    p: PeerKey,
+    ms: i64,
+    ride: bool,
+) -> Option<crate::codec::PushRead> {
+    let cfg = f.swarm.reader_config();
+    let t = now() + Duration::from_millis(ms);
+    let (sched, swarm) = (&mut f.sched, &f.swarm);
+    let msgs = written(|cw| sched.write(p, t, swarm, cw, ride).unwrap(), cfg);
+    msgs.iter().find_map(|m| match m {
+        Message::PushRead(m) => Some(*m),
+        _ => None,
+    })
+}
+
+/// The runner's tick at `ms`.
+fn read_tick(f: &mut Fixture, q: &mut MockQueue, ms: i64) {
+    let t = now() + Duration::from_millis(ms);
+    let Fixture { swarm, sched, .. } = f;
+    sched.run(t, swarm, q);
+}
+
+/// Whether the runner's tick at `ms` queues `p` for a write.
+fn queued_by_tick(f: &mut Fixture, q: &mut MockQueue, p: PeerKey, ms: i64) -> bool {
+    q.enqueued.clear();
+    read_tick(f, q, ms);
+    q.enqueued.iter().any(|&(x, _)| x == p)
+}
+
+/// Chunks of unit 0 in streams 0 and 1, and when they come.
+const READ_CHUNKS: [(u64, i64); 4] = [(0, 10), (1, 13), (4, 15), (5, 19)];
+
+#[test]
+fn a_push_read_rides_a_frame_or_goes_on_its_own_at_the_tick() {
+    let (mut f, mut q, parent, other) = read_fixture(2);
+    for (seq, &(chunk, ms)) in READ_CHUNKS.iter().enumerate() {
+        pushed_chunk(&mut f, &mut q, parent, chunk, seq as u64, 1000, ms);
+    }
+    // Unit 0 is open: nothing to report, riding or not.
+    assert_eq!(push_read_of(&mut f, parent, 20, true), None);
+    pushed_chunk(&mut f, &mut q, parent, 8, 4, 1000, 25);
+    // It closed, and waits for a frame: not its own.
+    assert_eq!(push_read_of(&mut f, parent, 26, false), None);
+    let m = push_read_of(&mut f, parent, 27, true).unwrap();
+    assert_eq!(m.older, None);
+    let u = m.newest;
+    assert_eq!((u.bin, u.bytes, u.span), (Bin::new(3, 0), 4 * 1004, 9_000));
+    // Nothing more till the tick, and no other peer hears of it.
+    pushed_chunk(&mut f, &mut q, parent, 9, 5, 1000, 28);
+    pushed_chunk(&mut f, &mut q, parent, 16, 6, 1000, 30);
+    pushed_chunk(&mut f, &mut q, parent, 17, 7, 1000, 31);
+    assert_eq!(push_read_of(&mut f, parent, 31, true), None);
+    assert_eq!(push_read_of(&mut f, other, 31, true), None);
+    assert!(queued_by_tick(&mut f, &mut q, parent, 100));
+    let m = push_read_of(&mut f, parent, 100, false).unwrap();
+    assert_eq!((m.older, m.newest.bin), (None, Bin::new(3, 1)));
+    // Unit 2 is open till a tick passes without a frame of it: then it
+    // goes, alone.
+    assert_eq!(push_read_of(&mut f, parent, 150, true), None);
+    assert!(queued_by_tick(&mut f, &mut q, parent, 200));
+    let m = push_read_of(&mut f, parent, 200, false).unwrap();
+    assert_eq!((m.older, m.newest.bin), (None, Bin::new(3, 2)));
+    // With nothing to report the tick queues no one.
+    assert!(!queued_by_tick(&mut f, &mut q, parent, 300));
+    assert_eq!(push_read_of(&mut f, parent, 300, true), None);
+}
+
+/// The units one frame brought aren't reported: the tick queues their peer
+/// for none of them, and no message rides a frame. A relay of two streams
+/// that never meet in a unit is one parent of such.
+#[test]
+fn units_of_one_frame_queue_no_one_and_go_nowhere() {
+    // Of 16 streams and 8 chunks a unit, streams 0 and 8 have no unit in
+    // common.
+    let (mut f, mut q, parent, _) = read_fixture_of(16, &[0, 8]);
+    for (seq, chunk) in [0, 8, 16, 24, 32, 40].into_iter().enumerate() {
+        let ms = 10 + 90 * seq as i64;
+        pushed_chunk(&mut f, &mut q, parent, chunk, seq as u64, 1000, ms);
+        assert!(!queued_by_tick(&mut f, &mut q, parent, ms + 1));
+        assert_eq!(push_read_of(&mut f, parent, ms + 2, true), None);
+    }
+    assert!(!queued_by_tick(&mut f, &mut q, parent, 900));
+    assert_eq!(push_read_of(&mut f, parent, 901, true), None);
+    // Streams 0 and 1 of it share the units: their frames are two.
+    let (mut f, mut q, parent, _) = read_fixture_of(16, &[0, 1]);
+    for (seq, (chunk, ms)) in [(0, 10), (1, 13), (16, 40)].into_iter().enumerate() {
+        pushed_chunk(&mut f, &mut q, parent, chunk, seq as u64, 1000, ms);
+    }
+    assert!(queued_by_tick(&mut f, &mut q, parent, 100));
+    let u = push_read_of(&mut f, parent, 101, false).unwrap().newest;
+    assert_eq!((u.bin, u.bytes, u.span), (Bin::new(3, 0), 2 * 1004, 3_000));
+}
+
+#[test]
+fn a_peer_that_pushes_under_two_streams_is_told_nothing() {
+    let (mut f, mut q, parent, _) = read_fixture(1);
+    for (i, &(chunk, ms)) in [(0, 10), (4, 12), (8, 20), (12, 22)].iter().enumerate() {
+        pushed_chunk(&mut f, &mut q, parent, chunk, i as u64, 1000, ms);
+    }
+    for ms in [30, 100, 200, 300] {
+        read_tick(&mut f, &mut q, ms);
+        assert_eq!(push_read_of(&mut f, parent, ms, true), None);
+    }
+    // What closed meanwhile isn't kept for the second stream.
+    assert!(f.sched.do_stream_sub(parent, 1, Bin(2)));
+    let opened = f.sched.handle_stream_open(parent, 1, Bin(2), now(), &mut q);
+    assert_eq!(opened, Ok(StreamOpenOutcome::Accepted));
+    next_messages(&mut f, parent, now() + Duration::from_millis(305));
+    assert_eq!(push_read_of(&mut f, parent, 310, true), None);
+    // Its pushes count from then on.
+    let later = [(16, 410), (17, 412), (24, 420), (25, 421)];
+    for (i, &(chunk, ms)) in later.iter().enumerate() {
+        pushed_chunk(&mut f, &mut q, parent, chunk, 10 + i as u64, 1000, ms);
+    }
+    let m = push_read_of(&mut f, parent, 422, true).unwrap();
+    assert_eq!((m.older, m.newest.bin), (None, Bin::new(3, 2)));
+}
+
+#[test]
+fn a_unit_counts_its_parents_pushes_and_no_other_data() {
+    let (mut f, mut q, parent, other) = read_fixture(2);
+    // A neighbour that isn't the streams' parent, and a stream it isn't
+    // the parent of.
+    pushed_chunk(&mut f, &mut q, other, 0, 1, 1000, 1);
+    pushed_chunk(&mut f, &mut q, parent, 2, 2, 1000, 2);
+    // An answer to a request of ours.
+    let asked = Bin(2);
+    f.sched.channels[&parent].request_times.set(asked, now());
+    pushed_chunk(&mut f, &mut q, parent, 1, 3, 1000, 3);
+    // Two pushes of unit 0 in one frame: it counts once.
+    pushed_chunk(&mut f, &mut q, parent, 4, 4, 1000, 4);
+    pushed_chunk(&mut f, &mut q, parent, 5, 4, 1000, 4);
+    pushed_chunk(&mut f, &mut q, parent, 0, 5, 1000, 7);
+    pushed_chunk(&mut f, &mut q, parent, 8, 6, 1000, 9);
+    let u = push_read_of(&mut f, parent, 10, true).unwrap().newest;
+    assert_eq!((u.bin, u.bytes, u.span), (Bin::new(3, 0), 2 * 1004, 3_000));
+}
+
+#[test]
+fn with_push_reads_off_nothing_is_recorded() {
+    let (mut f, mut q, parent, _) = read_fixture(2);
+    f.sched.set_push_read(false);
+    for (seq, &(chunk, ms)) in READ_CHUNKS.iter().enumerate() {
+        pushed_chunk(&mut f, &mut q, parent, chunk, seq as u64, 1000, ms);
+    }
+    pushed_chunk(&mut f, &mut q, parent, 8, 4, 1000, 25);
+    read_tick(&mut f, &mut q, 100);
+    assert_eq!(push_read_of(&mut f, parent, 100, true), None);
+    f.sched.note_pushed_bytes(parent, Bin(2), 1500, now());
+    let c = &mut f.sched.channels[&parent];
+    assert!(c.push_reads().is_none());
+    assert!(!c.pushed_to);
+}
+
+#[test]
+fn a_push_read_is_taken_only_from_whom_we_push_to() {
+    use crate::codec::{PushRead, PushReadUnit};
+    use crate::push_read::PushReadOutcome;
+    let (mut f, mut q, parent, other) = read_fixture(2);
+    let claim = |n| PushRead {
+        older: None,
+        newest: PushReadUnit {
+            bin: Bin::new(3, n),
+            bytes: 1_000_000,
+            span: 9_000,
+        },
+    };
+    let t = now() + Duration::from_millis(50);
+    let report = |f: &mut Fixture, n| f.sched.handle_push_read(other, &claim(n), t);
+    // It takes nothing from us.
+    assert_eq!(report(&mut f, 0), PushReadOutcome::Refused);
+    assert_eq!(
+        f.sched.handle_push_read(parent, &claim(0), t),
+        PushReadOutcome::Refused
+    );
+    // A subscriber we pushed nothing to yet claims units we don't know.
+    let streams = &mut f.sched.s.streams;
+    streams[0].add_subscriber(other, Bin(0), false, now());
+    assert_eq!(report(&mut f, 0), PushReadOutcome::Ignored);
+    // What we pushed is what a claim may reach.
+    for (chunk, bytes) in [(0, 1500), (1, 1500), (8, 1500)] {
+        f.sched
+            .note_pushed_bytes(other, Bin(2 * chunk), bytes, now());
+    }
+    let PushReadOutcome::Taken([Some(u), None]) = report(&mut f, 0) else {
+        panic!("not taken");
+    };
+    assert_eq!((u.bin, u.bytes), (Bin::new(3, 0), 3000));
+    // Claims it keeps making are heard for a while after it left: a
+    // report may be on its way.
+    assert!(f.sched.s.streams[0].remove_subscriber(other));
+    assert_eq!(report(&mut f, 0), PushReadOutcome::Ignored);
+    let PushReadOutcome::Taken([Some(u), None]) = report(&mut f, 1) else {
+        panic!("not taken");
+    };
+    assert_eq!((u.bin, u.bytes), (Bin::new(3, 1), 1500));
+    // A restarted stream's channel knows none of it, and isn't a stranger.
+    f.sched.reset(t, &mut q);
+    f.sched.handle_handshake(other, 1 << 16);
+    assert_eq!(report(&mut f, 1), PushReadOutcome::Ignored);
+    // Nor a closed channel's peer.
+    f.sched.close_channel(other, &f.swarm, t, &mut q);
+    assert_eq!(report(&mut f, 1), PushReadOutcome::Ignored);
+    // With PUSH_READs off none is looked at.
+    f.sched.set_push_read(false);
+    assert_eq!(
+        f.sched.handle_push_read(parent, &claim(0), t),
+        PushReadOutcome::Ignored
+    );
 }

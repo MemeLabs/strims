@@ -190,8 +190,9 @@ pub struct ChannelMetrics {
     /// Inbound messages ignored as invalid: a bin past `MAX_BIN` or wider
     /// than the window, a STREAM_OPEN for a stream we never asked the peer
     /// for, or one far past our request, an ANNOUNCE naming its sender as
-    /// its parent, a stream past the count, or more entries than a seed
-    /// takes. Honest peers don't send these.
+    /// its parent, a stream past the count, more entries than a seed
+    /// takes, or a PUSH_READ from a peer that takes no stream from us and
+    /// that we pushed nothing to. Honest peers don't send these.
     pub rejected: u64,
     /// Inbound STREAM_OPENs ignored because they answer a STREAM_REQUEST we
     /// cancelled before the answer arrived: a race between honest peers.

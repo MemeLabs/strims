@@ -702,7 +702,7 @@ fn channel_metrics(m: ChannelMetrics) -> v1::ChannelMetrics {
         stream_close,
         announce,
         have_pace: _,
-        push_read: _,
+        push_read,
         data_bytes,
         data_header_bytes,
         integrity_bytes,
@@ -714,7 +714,7 @@ fn channel_metrics(m: ChannelMetrics) -> v1::ChannelMetrics {
         stream_bytes,
         announce_bytes,
         session_bytes,
-        push_read_bytes: _,
+        push_read_bytes,
         payloads,
         header_bytes,
         have_only_payloads: _,
@@ -768,6 +768,8 @@ fn channel_metrics(m: ChannelMetrics) -> v1::ChannelMetrics {
         header_bytes,
         stale_bytes,
         new_bytes,
+        push_read,
+        push_read_bytes,
     }
 }
 

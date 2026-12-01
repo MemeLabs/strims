@@ -1198,6 +1198,15 @@ pub(crate) enum RowInt {
     ///
     /// Unit: bytes.
     UpPorts,
+    /// The honest hosts' outbound PUSH_READ message bytes
+    /// (ChannelMetrics::push_read_bytes), 0 without `STRIMS_SIM_EXP=push-read`.
+    /// Only viewers send them: a child's bytes per second are these over the
+    /// viewers and the seconds they watched. Their frames and channel headers,
+    /// where a PUSH_READ went in a frame of its own, count elsewhere
+    /// (`up_chan_hdr`, `up_vnic`).
+    ///
+    /// Unit: bytes.
+    UpPushRead,
     /// The honest hosts' outbound REQUEST message bytes
     /// (ChannelMetrics::request_bytes).
     ///
@@ -1535,6 +1544,7 @@ impl RowInt {
             RowInt::UpPayload => "up_payload",
             RowInt::UpPing => "up_ping",
             RowInt::UpPorts => "up_ports",
+            RowInt::UpPushRead => "up_push_read",
             RowInt::UpRequest => "up_request",
             RowInt::UpSession => "up_session",
             RowInt::UpSigned => "up_signed",

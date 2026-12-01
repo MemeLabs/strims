@@ -2727,6 +2727,8 @@ type ChannelMetrics struct {
 	HeaderBytes          uint64                 `protobuf:"varint,38,opt,name=header_bytes,json=headerBytes,proto3" json:"header_bytes,omitempty"`
 	StaleBytes           uint64                 `protobuf:"varint,39,opt,name=stale_bytes,json=staleBytes,proto3" json:"stale_bytes,omitempty"`
 	NewBytes             uint64                 `protobuf:"varint,40,opt,name=new_bytes,json=newBytes,proto3" json:"new_bytes,omitempty"`
+	PushRead             uint64                 `protobuf:"varint,41,opt,name=push_read,json=pushRead,proto3" json:"push_read,omitempty"`
+	PushReadBytes        uint64                 `protobuf:"varint,42,opt,name=push_read_bytes,json=pushReadBytes,proto3" json:"push_read_bytes,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -3037,6 +3039,20 @@ func (x *ChannelMetrics) GetStaleBytes() uint64 {
 func (x *ChannelMetrics) GetNewBytes() uint64 {
 	if x != nil {
 		return x.NewBytes
+	}
+	return 0
+}
+
+func (x *ChannelMetrics) GetPushRead() uint64 {
+	if x != nil {
+		return x.PushRead
+	}
+	return 0
+}
+
+func (x *ChannelMetrics) GetPushReadBytes() uint64 {
+	if x != nil {
+		return x.PushReadBytes
 	}
 	return 0
 }
@@ -5619,7 +5635,7 @@ const file_debug_v1_metrics_proto_rawDesc = "" +
 	"\x11peer_max_have_bin\x18\r \x01(\x04R\x0epeerMaxHaveBin\x12+\n" +
 	"\x12peer_have_map_size\x18\x0e \x01(\x04R\x0fpeerHaveMapSize\x12\"\n" +
 	"\rhave_map_size\x18\x0f \x01(\x04R\vhaveMapSize\x12&\n" +
-	"\x0fcancel_map_size\x18\x10 \x01(\x04R\rcancelMapSize\"\x81\n" +
+	"\x0fcancel_map_size\x18\x10 \x01(\x04R\rcancelMapSize\"\xc6\n" +
 	"\n" +
 	"\x0eChannelMetrics\x12\x1c\n" +
 	"\thandshake\x18\x01 \x01(\x04R\thandshake\x12\x18\n" +
@@ -5668,7 +5684,9 @@ const file_debug_v1_metrics_proto_rawDesc = "" +
 	"\fheader_bytes\x18& \x01(\x04R\vheaderBytes\x12\x1f\n" +
 	"\vstale_bytes\x18' \x01(\x04R\n" +
 	"staleBytes\x12\x1b\n" +
-	"\tnew_bytes\x18( \x01(\x04R\bnewBytes\"\x94\x01\n" +
+	"\tnew_bytes\x18( \x01(\x04R\bnewBytes\x12\x1b\n" +
+	"\tpush_read\x18) \x01(\x04R\bpushRead\x12&\n" +
+	"\x0fpush_read_bytes\x18* \x01(\x04R\rpushReadBytes\"\x94\x01\n" +
 	"\vNetworkInfo\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\x04R\anetwork\x12\x14\n" +
 	"\x05links\x18\x02 \x01(\x04R\x05links\x12!\n" +

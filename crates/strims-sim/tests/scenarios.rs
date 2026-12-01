@@ -896,6 +896,68 @@ fn honest_hybrid_peers_send_nothing_rejected() {
     );
 }
 
+/// The bytes of a row's `up_*` columns, every layer of the uplinks but
+/// their sum, `up_wire`; and that sum.
+fn up_layers(row: &serde_json::Value) -> (BTreeMap<String, u64>, u64) {
+    let mut layers: BTreeMap<String, u64> = row
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(k, _)| k.starts_with("up_"))
+        .map(|(k, v)| (k.clone(), v.as_u64().unwrap()))
+        .collect();
+    let wire = layers.remove("up_wire").unwrap();
+    (layers, wire)
+}
+
+/// With the `push-read` flag viewers tell whoever pushes them streams how
+/// they read it, and no honest node refuses a message; without it none
+/// goes. Either way the row's `up_*` columns make up `up_wire`, and
+/// `up_push_read` is what the hosts sent of them.
+#[test]
+fn push_reads_go_with_their_flag_alone() {
+    let seed = 4;
+    let run = |flag: bool| {
+        let mut s = capped_seed(seed, PushMode::Hybrid);
+        s.swarms[0].options.stream_count = 16;
+        if flag {
+            s.exp.insert("push-read");
+        }
+        strims_sim::run(s, seed).unwrap()
+    };
+    let counts = |r: &Report| {
+        let (mut sent, mut taken) = (0, 0);
+        for h in &r.hosts {
+            sent += h.ppspp.outbound.push_read;
+            taken += h.ppspp.inbound.push_read;
+            assert_eq!(h.runner.swarm(0).rejected, 0, "{}", h.name);
+        }
+        (sent, taken)
+    };
+    let on = run(true);
+    let (sent, taken) = counts(&on);
+    assert!(sent > 20, "{sent}");
+    // Those still on the wire at the end aside.
+    assert!(taken <= sent && taken + 20 >= sent, "{taken} of {sent}");
+    let off = run(false);
+    assert_eq!(counts(&off), (0, 0));
+    assert_ne!(on.trace_hash, off.trace_hash);
+    for (r, flag) in [(&on, true), (&off, false)] {
+        let row: serde_json::Value =
+            serde_json::from_str(&r.row("push_reads_go_with_their_flag_alone", None)).unwrap();
+        let (layers, wire) = up_layers(&row);
+        assert_eq!(layers.values().sum::<u64>(), wire, "{layers:?}");
+        // Every host is honest.
+        let bytes: u64 = r
+            .hosts
+            .iter()
+            .map(|h| h.ppspp.outbound.push_read_bytes)
+            .sum();
+        assert_eq!(layers.get("up_push_read"), Some(&bytes));
+        assert_eq!(bytes > 0, flag);
+    }
+}
+
 // --- 3. viewer churn --------------------------------------------------------
 
 /// (viewer index, crash at, restart at)

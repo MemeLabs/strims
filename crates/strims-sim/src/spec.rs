@@ -991,6 +991,9 @@ pub struct Scenario {
 /// - `index-sample`: peer index searches are answered with a sample of the
 ///   holders, drawn for each search, not the nearest to the requester
 ///   (`strims_vpn::IndexAnswers`).
+/// - `push-read`: every node exchanges PUSH_READs (`NodeConfig::push_read`),
+///   which move the swarm by their sends (`Runner::set_push_read`): the
+///   control of an arm that reads the reports is `push-read` alone, not off.
 pub const EXP_FLAGS: &[&str] = &[
     "cap6",
     "cap8",
@@ -1013,6 +1016,7 @@ pub const EXP_FLAGS: &[&str] = &[
     "pool-near",
     "pool-find",
     "index-sample",
+    "push-read",
 ];
 
 impl Scenario {

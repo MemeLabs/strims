@@ -69,6 +69,13 @@ pub struct NodeConfig {
     /// measurement that reads more (see `Runner::set_upload_capacity`).
     /// `None` takes `rate_limit`, when one below QoS's default is set.
     pub upload_capacity: Option<u64>,
+    /// Exchange PUSH_READs with the peers (`Runner::set_push_read`): the
+    /// node tells its parents how it read the units they push it, and
+    /// takes its children's reports. Off by default: it then sends none and
+    /// drops what comes. On, its sends move others (`Runner::set_push_read`):
+    /// a run that reads the reports is compared with one that has this alone
+    /// on, not with one that has it off.
+    pub push_read: bool,
     /// vnic's peer budget, which gates peer exchange. 0 is unlimited.
     /// Change it at runtime with `Node::set_max_peers`.
     pub max_peers: u32,
@@ -393,6 +400,7 @@ impl NodeConfig {
             rate_limit: None,
             pace_egress: false,
             upload_capacity: None,
+            push_read: false,
             max_peers: 0,
             tcp: TcpOptions::default(),
             tcp_socket: TcpSocketConfig::default(),

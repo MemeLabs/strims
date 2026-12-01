@@ -17,7 +17,7 @@
 //! answers at most a window of them (the scheduler's `handle_request`);
 //! refused entries are counted in [`PeerStats::dropped`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use strims_base::path::PathReading;
 use strims_base::stats::Sma;
@@ -26,6 +26,7 @@ use strims_binmap::Bin;
 
 use crate::peer_data_queue::PeerDataQueue;
 use crate::peer_writer_queue::PeerTaskRunnerQueue;
+use crate::push_read::{PushReadReport, REPORTS_PER_PEER};
 use crate::runner::{PeerKey, SwarmKey};
 use crate::scheduler::{PeerPriority, PeerTaskQueue};
 
@@ -153,6 +154,9 @@ pub(crate) struct RunnerPeer {
     pub(crate) queued_since: Time,
     /// Hybrid answers written to it, in bytes, over the last second.
     pub(crate) answered: Sma,
+    /// The PUSH_READs taken from it that the driver hasn't. Bound:
+    /// [`REPORTS_PER_PEER`].
+    pub(crate) push_reads: VecDeque<PushReadReport>,
 }
 
 impl RunnerPeer {
@@ -172,7 +176,16 @@ impl RunnerPeer {
             pushed: Time::NIL,
             queued_since: Time::NIL,
             answered: Sma::new(10, Duration::from_millis(100), now),
+            push_reads: VecDeque::new(),
         }
+    }
+
+    /// Keeps `r` for the driver, over the oldest kept.
+    pub(crate) fn keep_push_read(&mut self, r: PushReadReport) {
+        if self.push_reads.len() >= REPORTS_PER_PEER {
+            self.push_reads.pop_front();
+        }
+        self.push_reads.push_back(r);
     }
 
     /// The data queue for `pri`.

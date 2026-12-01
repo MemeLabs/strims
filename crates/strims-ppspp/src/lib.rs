@@ -36,6 +36,8 @@
 //!   of hand-written weights, and [`uplink_meter`]: one that computes the
 //!   second of those nets' program as plain arithmetic over what it keeps of
 //!   the links.
+//! - [`push_read`]: how a child read the units pushed to it, which a hybrid
+//!   node tells its parents when the driver turns it on.
 //!
 //! # Driving the runner
 //!
@@ -95,6 +97,7 @@ mod options;
 mod peer;
 mod peer_data_queue;
 mod peer_writer_queue;
+pub mod push_read;
 mod queue_delay;
 pub mod route;
 mod runner;
@@ -124,6 +127,7 @@ pub use writer::{Writer, WriterOptions};
 pub use channel::{ChannelMetrics, HandshakeError};
 pub use peer::{MetricsSnapshot, PeerMetricsSnapshot, PeerStats, TransferMetricsSnapshot};
 pub use peer_data_queue::DATA_QUEUE_CAP;
+pub use push_read::{PushReadReport, ReadUnit};
 pub use runner::{
     ChannelStats, ChannelTotals, Event, MAX_PEER_QOS_WEIGHT, MIN_PEER_QOS_WEIGHT,
     PEER_QOS_UPDATE_INTERVAL, PeerKey, Rewind, Runner, RunnerError, SwarmKey, SwarmMut,

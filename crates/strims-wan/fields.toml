@@ -1655,6 +1655,12 @@ type = "int"
 unit = "bytes"
 description = "The uplinks' bytes by layer over every host (`up_*`, adding up to `up_wire`): the ppspp layers from the honest hosts' runners; `up_hostile`, what hostile hosts wrote; `up_ports`, vnic's other ports (vpn, rpc); `up_vnic`, vnic's frame headers, control frames and link handshakes; and in WAN mode `up_transport`, the transports' framing and resends plus the link framing of each packet that a host's site charges (`strims_wan::framing`; none at a site that charges IP bytes alone, though a data channel's datagrams still carry their own 14 bytes of Ethernet header), and `up_acks`, pure ACKs and SACKs alone, in the bytes their links charge for them."
 
+[rows.up_push_read]
+sims = ["strims-sim"]
+type = "int"
+unit = "bytes"
+description = "The honest hosts' outbound PUSH_READ message bytes (ChannelMetrics::push_read_bytes), 0 without `STRIMS_SIM_EXP=push-read`. Only viewers send them: a child's bytes per second are these over the viewers and the seconds they watched. Their frames and channel headers, where a PUSH_READ went in a frame of its own, count elsewhere (`up_chan_hdr`, `up_vnic`)."
+
 [rows.up_request]
 sims = ["strims-sim"]
 type = "int"

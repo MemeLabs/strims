@@ -2046,6 +2046,7 @@ impl Report {
             .int(RowInt::UpStream, up.stream_bytes)
             .int(RowInt::UpAnnounce, up.announce_bytes)
             .int(RowInt::UpSession, up.session_bytes)
+            .int(RowInt::UpPushRead, up.push_read_bytes)
             .int(RowInt::UpChanHdr, up.header_bytes)
             .int(RowInt::UpHostile, hostile_bytes)
             .int(RowInt::UpVnic, vnic)

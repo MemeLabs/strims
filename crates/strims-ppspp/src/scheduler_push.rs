@@ -137,6 +137,14 @@
 //!   the id its driver gave it. Only an adaptive seed asks ([`seed`]). A
 //!   seed times its neighbours by these, not by their HAVEs, so it asks
 //!   lazy HAVEs of every neighbour it doesn't push to.
+//! - **Push reads.** With PUSH_READs on ([`crate::push_read`]) a child
+//!   follows how it reads its parents' pushes and reports the units to a
+//!   parent of at least two streams, and a parent takes its children's. No
+//!   decision reads a report, but a message that rides no other frame queues
+//!   its peer for a write of its own at the tick, whose frame carries the
+//!   requests and the held HAVEs a later one would have. So the sends move
+//!   the swarm, and what a reader of the reports does is measured against a
+//!   swarm with PUSH_READs on and no reader, not one with them off.
 //!
 //! # Parent side
 //!
@@ -245,6 +253,7 @@ use crate::codec::{
     MAX_ANNOUNCE_STREAMS, MESSAGE_TYPE_LEN, Message, MessageWriter, Stream,
 };
 use crate::options::PushMode;
+use crate::push_read::{MIN_STREAMS, PushReadOutcome, PushReads};
 use crate::route::ROUTE_MARGIN;
 use crate::runner::{PeerKey, SwarmKey};
 use crate::scheduler::{PeerPriority, PeerTaskQueue};
@@ -854,6 +863,9 @@ pub(crate) struct PushChannel {
     holder: seed::Holder,
     /// An adaptive seed's tallies of the peer's reports.
     heard: seed::Heard,
+    /// With PUSH_READs on, how we read the peer's pushes and what we pushed
+    /// it and took of its PUSH_READs; `None` until either happens.
+    reads: Option<Box<PushReads>>,
 }
 
 impl PushChannel {
@@ -877,7 +889,23 @@ impl PushChannel {
             report: Report::default(),
             holder: seed::Holder::default(),
             heard: seed::Heard::default(),
+            reads: None,
         }
+    }
+
+    /// The channel's PUSH_READ state, made on first use.
+    pub(crate) fn reads(&mut self) -> &mut PushReads {
+        self.reads.get_or_insert_default()
+    }
+
+    /// Drops the PUSH_READ state.
+    pub(crate) fn forget_reads(&mut self) {
+        self.reads = None;
+    }
+
+    /// The channel's PUSH_READ state, if it was made.
+    pub(crate) fn reads_made(&mut self) -> Option<&mut PushReads> {
+        self.reads.as_deref_mut()
     }
 
     fn tally(&mut self, stream: Stream) -> Option<&mut Tally> {
@@ -1933,6 +1961,8 @@ impl PeerSwarmScheduler {
         if first == Time::EPOCH {
             first = now;
         }
+        let unit = s.unit_of(b);
+        let frame = s.frame;
         let Some(p) = s.push.as_mut() else {
             return;
         };
@@ -1949,6 +1979,9 @@ impl PeerSwarmScheduler {
                 continue;
             };
             if sub.open.is_some_and(|o| o.peer == peer && bin >= o.start) {
+                if let (Some(frame), Some(pc)) = (frame, c.push.as_mut()) {
+                    pc.reads().read.on_push(unit, frame, now);
+                }
                 let lag = now - first;
                 sub.lag.update(lag, now);
                 sub.pushes = sub.pushes.saturating_add(1);
@@ -1988,6 +2021,69 @@ impl PeerSwarmScheduler {
                     c.extra.push_stream(stream, StreamMessage::Cancel);
                     q.enqueue_now(peer, s.key);
                 }
+            }
+        }
+    }
+
+    /// The tick of the PUSH_READs ([`crate::push_read`]): closes the units
+    /// whose frames stopped, and queues the peers that push us at least
+    /// [`MIN_STREAMS`] streams and have one to report, no others. O(channels),
+    /// and O(streams) for each channel with one to report.
+    fn run_push_reads(&mut self, now: Time, q: &mut impl PeerTaskQueue) {
+        let PeerSwarmScheduler { s, channels } = self;
+        for c in channels.values_mut() {
+            let Some(reads) = c.push.as_mut().and_then(PushChannel::reads_made) else {
+                continue;
+            };
+            if !reads.read.tick(now) {
+                continue;
+            }
+            if s.streams_from(c.peer) >= MIN_STREAMS {
+                reads.read.make_due();
+                q.enqueue(c.peer, s.key);
+            } else {
+                reads.read.forget();
+            }
+        }
+    }
+
+    /// A PUSH_READ from `peer` ([`crate::push_read`], the parent side).
+    pub(crate) fn handle_push_read(
+        &mut self,
+        peer: PeerKey,
+        m: &codec::PushRead,
+        now: Time,
+    ) -> PushReadOutcome {
+        if !self.s.push_read {
+            return PushReadOutcome::Ignored;
+        }
+        let Some(pushed_to) = self.channels.get(&peer).map(|c| c.pushed_to) else {
+            return PushReadOutcome::Ignored;
+        };
+        // Whoever was pushed to needs no look through the subscribers.
+        if !pushed_to && self.subscribed(peer) == 0 {
+            return PushReadOutcome::Refused;
+        }
+        self.channels
+            .get_mut(&peer)
+            .and_then(|c| c.push.as_mut())
+            .and_then(PushChannel::reads_made)
+            .and_then(|r| r.pushed.take(m, now))
+            .map_or(PushReadOutcome::Ignored, PushReadOutcome::Taken)
+    }
+
+    /// With PUSH_READs on, `bytes` of the payload that carried the push of
+    /// `b` were written to `peer` at `now`.
+    pub(crate) fn note_pushed_bytes(&mut self, peer: PeerKey, b: Bin, bytes: u64, now: Time) {
+        let s = &mut self.s;
+        if !s.push_read {
+            return;
+        }
+        let unit = s.unit_of(b);
+        if let Some(c) = self.channels.get_mut(&peer) {
+            c.pushed_to = true;
+            if let Some(pc) = c.push.as_mut() {
+                pc.reads().pushed.pushed(unit, bytes, now);
             }
         }
     }
@@ -2766,6 +2862,9 @@ impl PeerSwarmScheduler {
     pub(crate) fn run_push(&mut self, now: Time, q: &mut impl PeerTaskQueue) {
         if !self.s.hybrid() {
             return;
+        }
+        if self.s.push_read {
+            self.run_push_reads(now, q);
         }
         self.close_silent(now, q);
         if self.adaptive_seed() {

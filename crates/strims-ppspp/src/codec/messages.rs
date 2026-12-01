@@ -441,9 +441,13 @@ pub struct PushReadUnit {
     /// The bytes of the link frames that carried the unit's pushed chunks,
     /// their headers (4 bytes each) included.
     pub bytes: u64,
-    /// Microseconds, by the sender's monotonic clock, from the read that
-    /// brought the first byte of the first of those frames to the read that
-    /// completed the last.
+    /// Microseconds, by the sender's clock, from the first of those frames
+    /// to the last. The design has its monotonic clock, under a millisecond
+    /// fine, from the read that brought the first's first byte to the read
+    /// that completed the last. A sender here gives the times its runner was
+    /// handed the frames: wall-clock whole milliseconds, 0 for frames handed
+    /// over together. That is 0.11 octaves of rms error in a unit's rate at
+    /// 40 Mbit/s and 0.27 at 100 ([`crate::push_read`]'s Clock).
     pub span: u64,
 }
 
@@ -468,13 +472,14 @@ impl PushReadUnit {
 }
 
 /// A report on the sender's reads of the latest one or two units the
-/// receiver pushed to it.
+/// receiver pushed to it that it read in two frames or more
+/// ([`crate::push_read`]).
 ///
 /// On the wire: the units' count (a byte, 1..=[`MAX_PUSH_READ_UNITS`]), then
 /// the units, oldest first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PushRead {
-    /// The unit before `newest`, in a report on two.
+    /// A unit before `newest`, in a report on two: others may come between.
     pub older: Option<PushReadUnit>,
     pub newest: PushReadUnit,
 }

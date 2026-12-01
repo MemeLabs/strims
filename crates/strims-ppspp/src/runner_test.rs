@@ -8,6 +8,7 @@
 use super::*;
 use crate::answer_gate::BLOCKED_SPAN;
 use crate::codec::{ChannelWriter, Have, MessageWriter, Ping, PushRead, PushReadUnit};
+use crate::push_read::ReadUnit;
 use crate::{SwarmId, SwarmOptions, WriterOptions, store};
 use strims_base::rng::det_rng;
 
@@ -2071,4 +2072,361 @@ fn a_seed_asks_its_viewer_for_lazy_haves_then_prompt_ones_once_it_pushes() {
     assert_eq!((st.pace_channels, st.have_lazy_out), (1, 0));
     let st = p.leech.runner.push_stats(p.leech.swarm).unwrap();
     assert_eq!((st.have_lazy_out, st.have_lazy_in), (0, 0));
+}
+
+// --- PUSH_READ ---------------------------------------------------------------
+
+/// A hybrid pair whose seed pushes `streams` streams to the leech, and
+/// whether each end exchanges PUSH_READs.
+fn read_pair(streams: u16, seed: bool, leech: bool) -> Pair {
+    let o = || SwarmOptions {
+        stream_count: usize::from(streams),
+        ..hybrid()
+    };
+    let mut p = Pair::with(o(), o());
+    p.seed.runner.set_push_read(seed);
+    p.leech.runner.set_push_read(leech);
+    let pin = vec![vec![p.seed.peer]; usize::from(streams)];
+    p.seed
+        .runner
+        .pin_seed_allocation(p.seed.swarm, Some(pin))
+        .unwrap();
+    p.tick(100);
+    for s in 0..streams {
+        let start = Bin(2 * u64::from(s));
+        p.leech
+            .runner
+            .request_stream(p.leech.peer, p.leech.swarm, s, start)
+            .unwrap();
+    }
+    p.tick(100);
+    p
+}
+
+/// Twenty munros pushed to the leech, 20 ms between ticks.
+fn pushed_munros(p: &mut Pair) {
+    for _ in 0..20 {
+        p.write(1);
+        for _ in 0..5 {
+            p.tick(20);
+        }
+    }
+}
+
+/// The PUSH_READs in `frames`.
+fn push_reads_in(p: &Pair, frames: &[Vec<u8>]) -> Vec<PushRead> {
+    let cfg = p.leech.runner.swarm(p.leech.swarm).unwrap().reader_config();
+    let mut out = vec![];
+    for f in frames {
+        for (_, payload) in FrameReader::new(f).map(Result::unwrap) {
+            out.extend(Reader::new(cfg, payload).filter_map(|m| match m {
+                Ok(Message::PushRead(m)) => Some(m),
+                _ => None,
+            }));
+        }
+    }
+    out
+}
+
+/// `m` from the leech to the seed, as a frame of its own.
+fn push_read_frame(p: &mut Pair, m: PushRead) {
+    let mut frame = vec![0u8; 256];
+    let mut cw = ChannelWriter::new(&mut frame, 1);
+    cw.write(&Message::PushRead(m)).unwrap();
+    let n = cw.finish();
+    p.seed
+        .runner
+        .handle_frame(p.seed.peer, p.now, &frame[..n])
+        .unwrap();
+}
+
+/// What the leech claims of unit `n` (64 chunks).
+fn claim(n: u64) -> PushRead {
+    PushRead {
+        older: None,
+        newest: PushReadUnit {
+            bin: Bin::new(6, n),
+            bytes: u64::MAX,
+            span: 5_000,
+        },
+    }
+}
+
+#[test]
+fn a_child_tells_its_parent_how_it_read_the_pushes() {
+    let mut p = read_pair(2, true, true);
+    pushed_munros(&mut p);
+    let stats = |n: &Node| n.runner.channel_stats(n.peer, n.swarm).unwrap();
+    let (seed, leech) = (stats(&p.seed), stats(&p.leech));
+    assert!(leech.outbound.push_read > 5, "{leech:?}");
+    // From the child to the parent alone, and it arrives.
+    assert_eq!(seed.inbound.push_read, leech.outbound.push_read);
+    assert_eq!((seed.outbound.push_read, leech.inbound.push_read), (0, 0));
+    assert_eq!((seed.inbound.rejected, leech.inbound.rejected), (0, 0));
+    assert!(leech.outbound.push_read_bytes > 0);
+
+    // The parent takes each, no more than its 16 latest, and in order.
+    let reports = p.seed.runner.take_push_reads();
+    assert!((1..=16).contains(&reports.len()), "{}", reports.len());
+    assert_eq!(p.seed.runner.take_push_reads(), vec![]);
+    assert_eq!(p.leech.runner.take_push_reads(), vec![]);
+    let units: Vec<ReadUnit> = reports
+        .iter()
+        .flat_map(|r| r.units.into_iter().flatten())
+        .collect();
+    assert!(units.len() > 5, "{units:?}");
+    assert!(units.windows(2).all(|w| w[0].bin < w[1].bin), "{units:?}");
+    for r in &reports {
+        assert_eq!((r.peer, r.swarm), (p.seed.peer, p.seed.swarm));
+        assert!(r.at <= p.now);
+    }
+    for u in &units {
+        // A munro's chunks, 64 of 1 KiB, and their integrity and headers.
+        assert!((64 * 1024..80 * 1024).contains(&u.bytes), "{u:?}");
+        assert!(u.span <= Duration::from_millis(100), "{u:?}");
+    }
+}
+
+#[test]
+fn a_push_read_goes_at_most_once_a_tick() {
+    let mut p = read_pair(2, true, true);
+    let mut sent = BTreeMap::new();
+    for i in 0..200 {
+        if i % 2 == 0 {
+            p.write(1);
+        }
+        let before = p.frames.len();
+        p.tick(20);
+        let n = push_reads_in(&p, &p.frames[before..]).len();
+        // The runner ticks every 100 ms from its first clock.
+        let epoch = (p.now - t(0)).as_millis() / 100;
+        *sent.entry(epoch).or_insert(0) += n;
+    }
+    let total: usize = sent.values().sum();
+    assert!(total > 20, "{sent:?}");
+    assert!(sent.values().all(|&n| n <= 1), "{sent:?}");
+}
+
+#[test]
+fn a_child_of_one_stream_sends_no_push_read() {
+    let mut p = read_pair(1, true, true);
+    pushed_munros(&mut p);
+    let s = p
+        .leech
+        .runner
+        .channel_stats(p.leech.peer, p.leech.swarm)
+        .unwrap();
+    assert!(s.inbound.data > 1000, "{s:?}");
+    assert_eq!(s.outbound.push_read, 0);
+}
+
+#[test]
+fn push_reads_go_only_while_they_are_on() {
+    let run = |on: bool| {
+        let mut p = read_pair(2, on, on);
+        pushed_munros(&mut p);
+        let n = push_reads_in(&p, &p.frames).len();
+        (p.frames, n)
+    };
+    let (off, reads) = run(false);
+    assert_eq!(reads, 0);
+    let (again, _) = run(false);
+    assert_eq!(off, again);
+    let (on, reads) = run(true);
+    assert!(reads > 5);
+    assert_ne!(off, on);
+}
+
+#[test]
+fn turned_off_a_node_sends_no_push_read_and_keeps_none() {
+    let mut p = read_pair(2, true, true);
+    pushed_munros(&mut p);
+    p.leech.runner.set_push_read(false);
+    p.seed.runner.set_push_read(false);
+    let before = p.frames.len();
+    pushed_munros(&mut p);
+    assert!(p.frames.len() > before);
+    assert_eq!(push_reads_in(&p, &p.frames[before..]).len(), 0);
+    assert_eq!(p.seed.runner.take_push_reads(), vec![]);
+}
+
+#[test]
+fn a_push_read_from_a_peer_the_node_pushes_nothing_is_refused() {
+    let mut p = Pair::with(hybrid(), hybrid());
+    p.seed.runner.set_push_read(true);
+    p.tick(100);
+    let rejected = |p: &Pair| {
+        let s = p.seed.runner.channel_stats(p.seed.peer, p.seed.swarm);
+        s.unwrap().inbound.rejected
+    };
+    for (n, want) in [(0, 1), (0, 2), (1, 3)] {
+        push_read_frame(&mut p, claim(n));
+        assert_eq!(rejected(&p), want);
+    }
+    assert_eq!(p.seed.runner.take_push_reads(), vec![]);
+    // Off, it is dropped and not counted.
+    p.seed.runner.set_push_read(false);
+    push_read_frame(&mut p, claim(1));
+    assert_eq!(rejected(&p), 3);
+}
+
+#[test]
+fn a_childs_claims_are_held_to_what_the_node_pushed() {
+    // The seed takes PUSH_READs, its leech sends none: the claims are ours.
+    let mut p = read_pair(2, true, false);
+    pushed_munros(&mut p);
+    let rejected = |p: &Pair| {
+        let s = p.seed.runner.channel_stats(p.seed.peer, p.seed.swarm);
+        s.unwrap().inbound.rejected
+    };
+    // Units it never pushed.
+    let claims = [5_000, 1_000_000].map(claim);
+    for m in claims {
+        push_read_frame(&mut p, m);
+    }
+    assert_eq!(p.seed.runner.take_push_reads(), vec![]);
+    // One it did, with the bytes it pushed: it counts headers too.
+    push_read_frame(&mut p, claim(19));
+    let r = p.seed.runner.take_push_reads();
+    assert_eq!(r.len(), 1);
+    let u = r[0].units[0].unwrap();
+    assert_eq!((u.bin, r[0].units[1]), (Bin::new(6, 19), None));
+    assert!((64 * 1024..80 * 1024).contains(&u.bytes), "{u:?}");
+    assert_eq!(u.span, Duration::from_millis(5));
+    // The same claim again, and one before it, get nothing.
+    for m in [claim(19), claim(18)] {
+        push_read_frame(&mut p, m);
+        assert_eq!(p.seed.runner.take_push_reads(), vec![]);
+    }
+    assert_eq!(rejected(&p), 0);
+}
+
+#[test]
+fn a_flood_of_push_reads_leaves_bounded_state() {
+    let mut p = read_pair(2, true, false);
+    pushed_munros(&mut p);
+    let queue = |p: &Pair| p.seed.runner.peers[p.seed.peer].push_reads.len();
+    let mut most = 0;
+    for round in 0..40u64 {
+        for i in 0..50 {
+            // Every claim there is, of units it pushed and of none.
+            push_read_frame(&mut p, claim((round * 50 + i) % 25));
+            push_read_frame(&mut p, claim(u64::MAX >> 8));
+            most = most.max(queue(&p));
+            assert!(queue(&p) <= 16, "{}", queue(&p));
+        }
+        p.now += Duration::from_millis(10);
+    }
+    let reports = p.seed.runner.take_push_reads();
+    assert!(most > 0 && reports.len() <= 16, "{most} {reports:?}");
+}
+
+/// A flood whose every claim could be taken is taken at the rate: a burst of
+/// 8, then one a tick.
+#[test]
+fn a_flood_of_claims_that_could_all_be_taken_is_taken_at_the_rate() {
+    let mut p = read_pair(2, true, false);
+    for _ in 0..2 {
+        pushed_munros(&mut p);
+    }
+    let start = p.now;
+    let (mut next, mut taken) = (0, 0);
+    let mut at = vec![];
+    for _ in 0..60 {
+        for _ in 0..20 {
+            push_read_frame(&mut p, claim(next));
+            // Bounded by the driver's drains, not by the cap of what waits.
+            let n = p.seed.runner.take_push_reads().len();
+            assert!(n <= 1);
+            next += n as u64;
+            taken += n;
+            at.extend((0..n).map(|_| p.now));
+        }
+        p.now += Duration::from_millis(10);
+    }
+    let ticks = (p.now - start).as_millis() as usize / 100;
+    assert_eq!((taken, ticks), (8 + 5, 6));
+    assert_eq!(at.iter().filter(|&&t| t == start).count(), 8);
+    // No two after the burst are closer than a tick.
+    let after: Vec<_> = at[8..].to_vec();
+    assert!(
+        after
+            .windows(2)
+            .all(|w| w[1] - w[0] >= Duration::from_millis(100)),
+        "{after:?}"
+    );
+}
+
+/// A link of two swarms takes reports of each, of units of the same numbers,
+/// which the swarm alone tells apart.
+#[test]
+fn two_swarms_of_a_link_report_units_of_the_same_numbers_apart() {
+    let mut p = read_pair(2, true, true);
+    let options = || SwarmOptions {
+        stream_count: 2,
+        ..hybrid()
+    };
+    let key = strims_crypto::key_from_seed(&[5; 32]);
+    let (mut writer, swarm) = Writer::new(
+        WriterOptions {
+            swarm_options: options(),
+            key: key.clone(),
+        },
+        p.now,
+    )
+    .unwrap();
+    let ss = p.seed.runner.add_swarm(swarm);
+    let swarm = Swarm::new(SwarmId::new(&key.public), options()).unwrap();
+    let ls = p.leech.runner.add_swarm(swarm);
+    p.seed
+        .runner
+        .run_swarm(p.seed.peer, ss, 3, 4, p.now)
+        .unwrap();
+    p.leech
+        .runner
+        .run_swarm(p.leech.peer, ls, 4, 3, p.now)
+        .unwrap();
+    p.seed
+        .runner
+        .pin_seed_allocation(ss, Some(vec![vec![p.seed.peer]; 2]))
+        .unwrap();
+    p.tick(100);
+    for s in 0..2 {
+        p.leech
+            .runner
+            .request_stream(p.leech.peer, ls, s, Bin(2 * u64::from(s)))
+            .unwrap();
+    }
+    p.tick(100);
+    let data: Vec<u8> = (0..MUNRO as u64).map(byte).collect();
+    let mut reports = vec![];
+    for _ in 0..20 {
+        p.write(1);
+        p.seed.runner.write(ss, &mut writer, p.now, &data).unwrap();
+        for _ in 0..5 {
+            p.tick(20);
+            reports.extend(p.seed.runner.take_push_reads());
+        }
+    }
+    let of = |key: SwarmKey| -> Vec<u32> {
+        reports
+            .iter()
+            .filter(|r| r.swarm == key)
+            .flat_map(|r| r.report().units.iter().map(|u| u.unit).collect::<Vec<_>>())
+            .collect()
+    };
+    let (one, two) = (of(p.seed.swarm), of(ss));
+    assert!(one.len() > 5 && two.len() > 5, "{one:?} {two:?}");
+    let both = one.iter().filter(|u| two.contains(u)).count();
+    assert!(both > 5, "{one:?} {two:?}");
+    // By link and swarm every unit is one's, by link and number alone two
+    // swarms' are one.
+    let by_swarm: BTreeMap<(SwarmKey, u32), u32> = reports
+        .iter()
+        .flat_map(|r| {
+            let units = r.report().units;
+            units.into_iter().map(move |u| ((r.swarm, u.unit), u.bytes))
+        })
+        .collect();
+    assert_eq!(by_swarm.len(), one.len() + two.len());
 }

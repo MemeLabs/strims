@@ -29,6 +29,7 @@ use crate::options::PushMode;
 use crate::peer::{
     MetricsSnapshot, PeerMetricsSnapshot, PeerStats, Queues, RunnerPeer, TransferMetrics, Wake,
 };
+use crate::push_read::{FRAME_HEADER_LEN, FrameMark, PushReadOutcome, PushReadReport};
 use crate::queue_delay;
 use crate::scheduler::PeerPriority;
 use crate::scheduler_peer::log::{HaveRecord, Held, RequestRecord};
@@ -653,6 +654,10 @@ pub struct Runner {
     /// The earliest [`Wake::At`] of a peer whose HAVEs are held (`NIL`
     /// while none is).
     next_hold: Time,
+    /// PUSH_READs are on ([`Runner::set_push_read`]), and the frames
+    /// handled with them on, which numbers them.
+    push_read: bool,
+    frames_read: u64,
 }
 
 /// Hands a swarm's queued events to its scheduler and the driver. Called
@@ -858,8 +863,22 @@ fn handle_payload(
                 }
             }
             Message::HavePace(p) => sched.handle_have_pace(peer, p),
-            // Dropped: nothing reads the spans.
-            Message::PushRead(_) => {}
+            Message::PushRead(r) => match sched.handle_push_read(peer, &r, now) {
+                PushReadOutcome::Taken(units) => {
+                    if let Some(p) = q.peers.get_mut(peer) {
+                        p.keep_push_read(PushReadReport {
+                            peer,
+                            swarm: key,
+                            at: now,
+                            units,
+                        });
+                    }
+                }
+                PushReadOutcome::Ignored => {}
+                PushReadOutcome::Refused => {
+                    ch.metrics_in.rejected = ch.metrics_in.rejected.saturating_add(1);
+                }
+            },
             // The reader stops at End.
             Message::End => {}
         }
@@ -900,6 +919,8 @@ impl Runner {
             tapped_rate: None,
             closed: ChannelTotals::default(),
             next_hold: Time::NIL,
+            push_read: false,
+            frames_read: 0,
         }
     }
 
@@ -1449,6 +1470,7 @@ impl Runner {
             forecasts,
             requests,
             parents,
+            push_read,
             ..
         } = self;
         let p = peers.get_mut(peer).ok_or(RunnerError::UnknownPeer)?;
@@ -1474,6 +1496,7 @@ impl Runner {
         sched.set_forecasts(*forecasts);
         sched.set_request_log(*requests);
         sched.set_parent_log(*parents);
+        sched.set_push_read(*push_read);
         tap.push(TapEvent {
             swarm: Some(swarm),
             peer: Some(peer),
@@ -1669,11 +1692,17 @@ impl Runner {
             events,
             touched,
             committed,
+            push_read,
+            frames_read,
             ..
         } = self;
         if !peers.contains_key(peer) {
             return Err(RunnerError::UnknownPeer);
         }
+        let frame = push_read.then(|| {
+            *frames_read = frames_read.wrapping_add(1);
+            FrameMark::new(*frames_read, body.len())
+        });
         touched.clear();
         for item in FrameReader::new(body) {
             let (h, payload) = item?;
@@ -1691,6 +1720,9 @@ impl Runner {
                     others: *committed - rs.committed,
                     ..info
                 });
+            }
+            if let (Some(frame), Some(sched)) = (frame, rs.scheduler.as_mut()) {
+                sched.begin_frame(frame);
             }
             let mut q = Queues {
                 peers,
@@ -1749,6 +1781,8 @@ impl Runner {
         };
 
         let mut off = 0;
+        // The frame's header goes to the first data in it.
+        let mut header = FRAME_HEADER_LEN;
         // Channels whose HAVEs wait held, and when the first goes.
         let mut held_haves: Vec<SwarmKey> = Vec::new();
         let mut hold_until = Time::NIL;
@@ -1819,9 +1853,11 @@ impl Runner {
                     now,
                     rest,
                     frame_empty,
+                    header,
                 ) {
                     Ok(n) => {
                         off += n;
+                        header = 0;
                         if gated {
                             answer_rate.spend(n);
                             if let Some(p) = peers.get_mut(peer) {
@@ -2365,6 +2401,46 @@ impl Runner {
         }
     }
 
+    /// Turns the PUSH_READs on or off (off at first), in every swarm: with
+    /// them on, the node reports to its parents how it read what they push
+    /// it ([`codec::PushRead`]) and takes its children's reports
+    /// ([`Self::take_push_reads`]), as [`crate::push_read`]'s docs say. Off,
+    /// it sends none, drops what comes and keeps nothing of either. No
+    /// decision reads a report, but sending them moves the swarm: a message
+    /// goes with any frame to its peer, and otherwise in one of its own at
+    /// the tick, which queues the peer for a write, its requests and held
+    /// HAVEs included. The control of an experiment whose meter reads the
+    /// reports is one with this alone on, not one with it off. Turn it on
+    /// before the runner's first channel, so that every push counts.
+    pub fn set_push_read(&mut self, on: bool) {
+        self.push_read = on;
+        for rs in self.swarms.values_mut() {
+            if let Some(s) = rs.scheduler.as_mut() {
+                s.set_push_read(on);
+            }
+        }
+        if !on {
+            for p in self.peers.values_mut() {
+                p.push_reads.clear();
+            }
+        }
+    }
+
+    /// The reports children sent that were taken since the last call
+    /// ([`PushReadReport`]), of the peers still added: the latest 16 of a
+    /// peer, whatever their swarms. They are sorted by when they were handed
+    /// over ([`PushReadReport::at`], the driver's clock, whole ms): a peer's
+    /// own in the order they came, unless its clock went back, and those of
+    /// one time by peer, in the peers' order, whichever came first.
+    pub fn take_push_reads(&mut self) -> Vec<PushReadReport> {
+        let mut out: Vec<PushReadReport> = Vec::new();
+        for p in self.peers.values_mut() {
+            out.extend(p.push_reads.drain(..));
+        }
+        out.sort_by_key(|r| r.at);
+        out
+    }
+
     /// Every swarm's parent changes since the last call, in order within a
     /// swarm, and how many the caps ([`crate::PARENT_LOG_CAP`]) left out.
     /// The log outlives the swarms' schedulers, which go with their last
@@ -2531,6 +2607,7 @@ fn write_channel_data(
     now: Time,
     buf: &mut [u8],
     frame_empty: bool,
+    frame_header: u64,
 ) -> Result<usize, WriteDataError> {
     let Some(rs) = swarms.get_mut(key) else {
         return Err(WriteDataError::Dropped);
@@ -2549,8 +2626,11 @@ fn write_channel_data(
         peers,
         transmit: &mut events.transmit,
     };
-    sched.write_data(peer, b, t, pri, now, swarm, &mut cw, frame_empty, &mut q)?;
+    let b = sched.write_data(peer, b, t, pri, now, swarm, &mut cw, frame_empty, &mut q)?;
     let (n, data) = cw.finish(&mut ch.metrics_out);
+    if pri == PeerPriority::High {
+        sched.note_pushed_bytes(peer, b, frame_header.saturating_add(n as u64), now);
+    }
     ch.write.add(data, now);
     if let Some(p) = peers.get_mut(peer) {
         p.write.add(data, now);

@@ -96,6 +96,7 @@ fn victims_seed(pm: ProtectionMethod, push: PushMode, policy: SeedPolicy) -> (No
     )
     .unwrap();
     let mut seed = Runner::new(det_rng(1));
+    seed.set_push_read(true);
     let ss = seed.add_swarm(swarm);
     let sp = seed.add_peer(b"peer", t(0));
     seed.run_swarm(sp, ss, 1, 1, t(0)).unwrap();
@@ -103,6 +104,7 @@ fn victims_seed(pm: ProtectionMethod, push: PushMode, policy: SeedPolicy) -> (No
     seed.write(ss, &mut w, t(1), &data).unwrap();
 
     let mut leech = Runner::new(det_rng(2));
+    leech.set_push_read(true);
     let ls =
         leech.add_swarm(Swarm::new(SwarmId::new(&key.public), options_with(pm, push)).unwrap());
     let lp = leech.add_peer(b"peer", t(0));
@@ -433,6 +435,15 @@ fn run(victim: &mut Node, corpus: &[Vec<u8>], handshake: &[u8], actions: &[Actio
         let mut events = 0;
         victim.runner.drain_tap(|_| events += 1);
         assert!(events <= 2 * TAP_CAP + 1);
+        // One frame, at one time: at most a burst of a message a tick is
+        // taken of it.
+        let reports = victim.runner.take_push_reads();
+        assert!(reports.len() <= 8, "{reports:?}");
+        for u in reports.iter().flat_map(|r| r.units).flatten() {
+            assert!(u.bin < MAX_BIN, "{u:?}");
+            assert!(u.span <= Duration::from_secs(4), "{u:?}");
+            assert!(u.bytes < 1 << 20, "{u:?}");
+        }
     }
 
     let ps = victim.runner.peer_stats(victim.peer).unwrap();

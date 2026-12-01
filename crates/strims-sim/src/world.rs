@@ -842,6 +842,7 @@ impl World {
         if self.spec.exp.contains("index-sample") {
             c.vpn.peer_index_answers = strims_vpn::IndexAnswers::Sample;
         }
+        c.push_read = self.spec.exp.contains("push-read");
         c.upload_capacity = if spec.upload_capacity_live {
             self.upload_truth(h)
         } else {

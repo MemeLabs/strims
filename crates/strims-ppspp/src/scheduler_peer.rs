@@ -197,6 +197,7 @@ use crate::controller::RequestController;
 use crate::integrity::ProtectionMethod;
 use crate::ledbat::Ledbat;
 use crate::options::{DeliveryMode, PushMode, SchedulingMethod, SeedPolicy};
+use crate::push_read::{FrameMark, MIN_STREAMS, PushReads};
 use crate::route::{AnswerTime, PREDICT_SLACK, ROOM_FRESH, ROUTE_MARGIN, Route};
 use crate::runner::{PeerKey, SwarmKey, TICK_INTERVAL};
 use crate::scheduler::{PeerPriority, PeerTaskQueue, stream_bin_offset};
@@ -509,6 +510,10 @@ pub(crate) struct SwarmState {
     pub(crate) parent_log: Option<push::ParentLog>,
     /// Our subscribers changed since the runner last asked.
     subscribers_changed: bool,
+    /// PUSH_READs are on ([`crate::Runner::set_push_read`]) ...
+    push_read: bool,
+    /// ... and then the frame being handled ([`PeerSwarmScheduler::begin_frame`]).
+    frame: Option<FrameMark>,
 
     /// A rewind's backlog ([`PeerSwarmScheduler::open_backlog`]), kept
     /// after it ends until the store's window passes it.
@@ -650,10 +655,7 @@ impl SwarmState {
     /// keeping only recent bins: older ones are ignored and a new maximum
     /// prunes behind it.
     fn set_bin_time(&mut self, b: Bin, t: Time) {
-        let mut b = b;
-        if b.layer() < self.signature_layer {
-            b = b.layer_shift(self.signature_layer);
-        }
+        let b = self.unit_of(b);
         let br = b.base_right();
         if br > self.bin_times_max || self.bin_times_max == Bin::NONE {
             self.bin_times_max = br;
@@ -667,6 +669,25 @@ impl SwarmState {
 
     fn bin_time(&self, b: Bin) -> Time {
         self.bin_times.get(b).map_or(Time::EPOCH, |(_, t)| t)
+    }
+
+    /// The signed unit of the chunk or bin `b`.
+    fn unit_of(&self, b: Bin) -> Bin {
+        if b.layer() < self.signature_layer {
+            b.layer_shift(self.signature_layer)
+        } else {
+            b
+        }
+    }
+
+    /// How many streams `peer` is our open parent of.
+    fn streams_from(&self, peer: PeerKey) -> usize {
+        self.push.as_ref().map_or(0, |p| {
+            p.subs
+                .iter()
+                .filter(|sub| sub.open.is_some_and(|o| o.peer == peer))
+                .count()
+        })
     }
 
     /// The queue answers go to: a hybrid swarm's wait for its pushes
@@ -904,6 +925,8 @@ pub(crate) struct PeerChannelScheduler {
     /// announce as a backlog, not as it arrives ([`LagForecast`]).
     opened: Time,
     pub(crate) unanswered: u32,
+    /// With PUSH_READs on, a push was written to the peer.
+    pub(crate) pushed_to: bool,
     /// With the request log on, when a HAVE first announced each chunk
     /// the peer holds ([`log::RequestChannel::announced`]). Bound: pruned
     /// behind the store's window at GC.
@@ -967,6 +990,7 @@ impl PeerChannelScheduler {
             quiet_since: Time::NIL,
             asked_since: Time::NIL,
             unanswered: 0,
+            pushed_to: false,
             candidate_bins: Vec::new(),
             push: s.push.as_ref().map(|_| PushChannel::new(streams)),
         }
@@ -1384,6 +1408,34 @@ impl PeerChannelScheduler {
         cw.write(&Message::HavePace(self.pace_out))?;
         self.pace_told = self.pace_out;
         Ok(())
+    }
+
+    /// Whether a PUSH_READ waits to go to the peer.
+    fn reads_waiting(&mut self) -> bool {
+        self.push_reads().is_some_and(|r| r.read.is_waiting())
+    }
+
+    /// Whether it goes in a frame of its own.
+    fn reads_due(&mut self) -> bool {
+        self.push_reads().is_some_and(|r| r.read.is_due())
+    }
+
+    /// Writes the PUSH_READ waiting if it is due or `ride` (the frame
+    /// carries something else to the peer).
+    fn write_reads(&mut self, cw: &mut MeteredWriter<'_>, ride: bool) -> Result<(), codec::Error> {
+        let Some(r) = self.push_reads() else {
+            return Ok(());
+        };
+        if let Some(m) = r.read.message(ride) {
+            cw.write(&Message::PushRead(m))?;
+            r.read.wrote();
+        }
+        Ok(())
+    }
+
+    /// The channel's PUSH_READ state, if it has any.
+    fn push_reads(&mut self) -> Option<&mut PushReads> {
+        self.push.as_mut().and_then(PushChannel::reads_made)
     }
 
     /// The first bin worth requesting from the peer: the start of its live
@@ -1805,6 +1857,8 @@ impl PeerSwarmScheduler {
                 seed_log: None,
                 parent_log: None,
                 subscribers_changed: false,
+                push_read: false,
+                frame: None,
                 backlog: None,
                 unannounced: Map::new(),
             },
@@ -3126,8 +3180,15 @@ impl PeerSwarmScheduler {
                 now,
                 c.hold(),
             );
-        c.write_haves(cw, ride || eager || cw.available() < room)?;
-        c.write_pace(cw, ride || cw.available() < room)
+        // One that goes alone is a frame to ride, for HAVEs too.
+        let reads = s.push_read && c.reads_waiting() && s.streams_from(peer) >= MIN_STREAMS;
+        let alone = reads && c.reads_due();
+        c.write_haves(cw, ride || eager || alone || cw.available() < room)?;
+        c.write_pace(cw, ride || alone || cw.available() < room)?;
+        if reads {
+            c.write_reads(cw, ride || cw.available() < room)?;
+        }
+        Ok(())
     }
 
     /// When `peer`'s HAVEs that the last write held go (the channel's
@@ -3141,9 +3202,9 @@ impl PeerSwarmScheduler {
     }
 
     /// Writes integrity and data for `b`, or for the leftmost part of `b`
-    /// that fits, putting the rest back at the front of the queue.
-    /// `frame_empty` says nothing else is in the frame: a chunk that doesn't
-    /// fit then never will, and is dropped.
+    /// that fits, putting the rest back at the front of the queue, and
+    /// returns the bin it wrote. `frame_empty` says nothing else is in the
+    /// frame: a chunk that doesn't fit then never will, and is dropped.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn write_data(
         &mut self,
@@ -3156,7 +3217,7 @@ impl PeerSwarmScheduler {
         cw: &mut MeteredWriter<'_>,
         frame_empty: bool,
         q: &mut impl PeerTaskQueue,
-    ) -> Result<(), WriteDataError> {
+    ) -> Result<Bin, WriteDataError> {
         let push = pri == PeerPriority::High;
         if push && self.push_unwanted(peer, b, t, now) {
             return Err(WriteDataError::Dropped);
@@ -3230,7 +3291,7 @@ impl PeerSwarmScheduler {
         if push {
             self.note_push(peer, b, t, push::seed::PushFate::Written, now);
         }
-        Ok(())
+        Ok(b)
     }
 
     /// Diagnostics for one channel.
@@ -3519,6 +3580,27 @@ impl PeerSwarmScheduler {
     /// call.
     pub(crate) fn take_held_lost(&mut self) -> u64 {
         std::mem::take(&mut self.s.held_lost)
+    }
+
+    /// Turns the PUSH_READs on or off ([`crate::Runner::set_push_read`]).
+    /// Off, nothing of them is kept.
+    pub(crate) fn set_push_read(&mut self, on: bool) {
+        self.s.push_read = on;
+        if !on {
+            self.s.frame = None;
+            for c in self.channels.values_mut() {
+                c.pushed_to = false;
+                if let Some(pc) = c.push.as_mut() {
+                    pc.forget_reads();
+                }
+            }
+        }
+    }
+
+    /// The chunks handled until the next call come in `frame`: for what
+    /// PUSH_READs record, while they are on.
+    pub(crate) fn begin_frame(&mut self, frame: FrameMark) {
+        self.s.frame = self.s.push_read.then_some(frame);
     }
 
     /// Turns the parent log on or off ([`crate::Runner::set_parent_log`]).

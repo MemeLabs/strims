@@ -2271,6 +2271,8 @@ export type IChannelMetrics = {
   headerBytes?: bigint;
   staleBytes?: bigint;
   newBytes?: bigint;
+  pushRead?: bigint;
+  pushReadBytes?: bigint;
 }
 
 export class ChannelMetrics {
@@ -2314,6 +2316,8 @@ export class ChannelMetrics {
   headerBytes: bigint;
   staleBytes: bigint;
   newBytes: bigint;
+  pushRead: bigint;
+  pushReadBytes: bigint;
 
   constructor(v?: IChannelMetrics) {
     this.handshake = v?.handshake || BigInt(0);
@@ -2356,6 +2360,8 @@ export class ChannelMetrics {
     this.headerBytes = v?.headerBytes || BigInt(0);
     this.staleBytes = v?.staleBytes || BigInt(0);
     this.newBytes = v?.newBytes || BigInt(0);
+    this.pushRead = v?.pushRead || BigInt(0);
+    this.pushReadBytes = v?.pushReadBytes || BigInt(0);
   }
 
   static encode(m: ChannelMetrics, w?: Writer): Writer {
@@ -2400,6 +2406,8 @@ export class ChannelMetrics {
     if (m.headerBytes) w.uint32(304).uint64(m.headerBytes);
     if (m.staleBytes) w.uint32(312).uint64(m.staleBytes);
     if (m.newBytes) w.uint32(320).uint64(m.newBytes);
+    if (m.pushRead) w.uint32(328).uint64(m.pushRead);
+    if (m.pushReadBytes) w.uint32(336).uint64(m.pushReadBytes);
     return w;
   }
 
@@ -2530,6 +2538,12 @@ export class ChannelMetrics {
         break;
         case 40:
         m.newBytes = r.uint64();
+        break;
+        case 41:
+        m.pushRead = r.uint64();
+        break;
+        case 42:
+        m.pushReadBytes = r.uint64();
         break;
         default:
         r.skipType(tag & 7, tag >>> 3);

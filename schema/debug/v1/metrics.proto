@@ -366,6 +366,8 @@ message ChannelMetrics {
   uint64 header_bytes = 38;
   uint64 stale_bytes = 39;
   uint64 new_bytes = 40;
+  uint64 push_read = 41;
+  uint64 push_read_bytes = 42;
 }
 
 message NetworkInfo {

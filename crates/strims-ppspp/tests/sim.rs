@@ -124,14 +124,14 @@ use strims_base::time::{Duration, Time};
 use strims_binmap::Bin;
 use strims_ppspp::codec::{
     Announce, AnnounceEntry, Cancel, ChannelWriter, Data, Delays, FrameReader, Have,
-    MAX_ANNOUNCE_ENTRIES, Message, MessageWriter, Pong, Reader, ReaderConfig, Request, Stream,
-    StreamClose, StreamOpen, StreamRequest,
+    MAX_ANNOUNCE_ENTRIES, Message, MessageWriter, Pong, PushRead, PushReadUnit, Reader,
+    ReaderConfig, Request, Stream, StreamClose, StreamOpen, StreamRequest,
 };
 use strims_ppspp::store::{self, BufferReader, ChunkBytes, ChunkCodec};
 use strims_ppspp::{
-    ChannelTotals, DATA_QUEUE_CAP, DeliveryMode, Event, MAX_BIN, PeerKey, PushMode, PushStats,
-    Runner, SeedAllocation, SeedPolicy, SeedQos, SwarmId, SwarmKey, SwarmOptions, Writer,
-    WriterOptions,
+    ChannelTotals, DATA_QUEUE_CAP, DeliveryMode, Event, MAX_BIN, PeerKey, PushMode, PushReadReport,
+    PushStats, Runner, SeedAllocation, SeedPolicy, SeedQos, SwarmId, SwarmKey, SwarmOptions,
+    Writer, WriterOptions,
 };
 use strims_ppspp_capture::{Capture, Clock, Dir, Options as CaptureOptions, Sample};
 use strims_wan::live::{self, Encoder, Op, Plan, Sign, Signer};
@@ -416,6 +416,11 @@ enum Attack {
     /// STREAM_CLOSEs into STREAM_OPENs) and sends only the data it was
     /// asked for, withholding every push.
     WithholdPush,
+    /// Every frame it sends ends in PUSH_READs: of munros (of 64 or 8
+    /// chunks) one after another, from any at the stream's start, and of
+    /// others far from it, with any bytes and spans, the largest there are
+    /// too.
+    PushReadFlood,
 }
 
 /// What a greedy viewer withholds; see [`withhold`].
@@ -609,6 +614,8 @@ struct Config {
     arrivals: Arrivals,
     /// Viewers leaving for good.
     depart: Option<Depart>,
+    /// The nodes exchange PUSH_READs (`Runner::set_push_read`).
+    push_read: bool,
 }
 
 /// A media run: the seed writes `encoder`'s access units as they arrive,
@@ -830,6 +837,7 @@ impl Config {
             clock_skew: ClockSkew::Real,
             arrivals: Arrivals::T0,
             depart: None,
+            push_read: false,
         }
     }
 }
@@ -1092,6 +1100,11 @@ struct Sim {
     withheld_opens: u64,
     /// Messages that named a data-less chunk ([`Sim::dataless_messages`]).
     dataless_on_wire: u64,
+    /// With [`Config::push_read`], the bytes (headers included) of the frames
+    /// each link carried data of a munro in, and every report taken, with
+    /// the node that took it.
+    sent_units: BTreeMap<(usize, Bin), u64>,
+    push_reads: Vec<(usize, PushReadReport)>,
     /// When the incident happened, and to whom.
     incident: Option<(Time, usize)>,
     /// The steps applied so far.
@@ -1280,7 +1293,14 @@ impl Sim {
         // each node's clock: each node's runner, the mesh and its
         // latencies, the churn and the media trace, then the clocks
         // ([`ClockSkew`]), then the arrivals and departures ([`Arrivals`]).
-        let runners: Vec<Runner> = roles.iter().map(|_| Runner::new(fork(&mut rng))).collect();
+        let runners: Vec<Runner> = roles
+            .iter()
+            .map(|_| {
+                let mut r = Runner::new(fork(&mut rng));
+                r.set_push_read(cfg.push_read);
+                r
+            })
+            .collect();
 
         // The mesh: the seed's peers, then each peer's.
         let n = roles.len();
@@ -1577,6 +1597,8 @@ impl Sim {
             grabs: BTreeMap::new(),
             withheld_opens: 0,
             dataless_on_wire: 0,
+            sent_units: BTreeMap::new(),
+            push_reads: Vec::new(),
             incident: None,
             steps_done: 0,
             munro,
@@ -1973,6 +1995,7 @@ impl Sim {
             links[*link].from != i && links[*link].to != i
         });
         let mut runner = Runner::new(fork(&mut self.rng));
+        runner.set_push_read(self.cfg.push_read);
         let swarm = strims_ppspp::Swarm::new(self.swarm_id.clone(), self.options.clone()).unwrap();
         let reader = swarm.reader();
         let key = runner.add_swarm(swarm);
@@ -2380,6 +2403,10 @@ impl Sim {
             }
             None => node.runner.handle_frame(rpeer, local, frame),
         };
+        if self.cfg.push_read {
+            let reads = node.runner.take_push_reads();
+            self.push_reads.extend(reads.into_iter().map(|r| (to, r)));
+        }
         if let Err(e) = res {
             // The driver drops a peer whose frame fails.
             assert!(
@@ -2744,7 +2771,77 @@ impl Sim {
                 }
             }
             let frame = self.buf[..n].to_vec();
+            if self.cfg.push_read {
+                self.note_sent_units(l, &frame);
+            }
             self.send(i, l, frame);
+        }
+    }
+
+    /// Counts `frame` of link `l` to each munro it carries data of.
+    fn note_sent_units(&mut self, l: usize, frame: &[u8]) {
+        let layer = u64::from(self.cfg.munro_chunks.trailing_zeros());
+        let mut units = BTreeSet::new();
+        for c in FrameReader::new(frame) {
+            let Ok((h, payload)) = c else { break };
+            if h.channel >= 1000 {
+                continue;
+            }
+            for m in Reader::new(self.rcfg, payload) {
+                match m {
+                    Ok(Message::Data(d)) => {
+                        units.insert(if d.bin.layer() < layer {
+                            d.bin.layer_shift(layer)
+                        } else {
+                            d.bin
+                        });
+                    }
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
+            }
+        }
+        for u in units {
+            *self.sent_units.entry((l, u)).or_default() += frame.len() as u64 + 4;
+        }
+    }
+
+    /// Asserts that the reports honest nodes took are of units they sent the
+    /// reporter data of, of at most the bytes they sent of them, and no
+    /// faster than a message a runner tick (100 ms) over a burst of 8, from
+    /// each reporter.
+    fn check_push_reads(&self) {
+        let mut times: BTreeMap<(usize, PeerKey), Vec<Time>> = BTreeMap::new();
+        for (i, r) in &self.push_reads {
+            if self.nodes[*i].hostile {
+                continue;
+            }
+            assert_eq!(r.swarm, self.nodes[*i].swarm, "{r:?}");
+            let l = self
+                .links
+                .iter()
+                .position(|l| l.from == *i && l.peer == r.peer)
+                .unwrap();
+            let mut last = None;
+            for u in r.units.into_iter().flatten() {
+                assert!(last.is_none_or(|b| b < u.bin), "{r:?}");
+                last = Some(u.bin);
+                let sent = self.sent_units.get(&(l, u.bin)).copied();
+                assert!(
+                    sent.is_some_and(|b| u64::from(u.bytes) <= b),
+                    "{sent:?} {r:?}"
+                );
+                assert!(u.span <= Duration::from_secs(4), "{u:?}");
+            }
+            times.entry((*i, r.peer)).or_default().push(r.at);
+        }
+        for (who, at) in &times {
+            for (i, a) in at.iter().enumerate() {
+                for (j, b) in at.iter().enumerate().skip(i) {
+                    let ticks = (*b - *a).as_millis() / 100;
+                    assert!((j - i + 1) as i64 <= 8 + ticks, "{who:?} {at:?}");
+                }
+            }
         }
     }
 
@@ -3522,6 +3619,43 @@ fn mutate_old(
 ) -> usize {
     match a {
         Attack::WithholdPush => n,
+        Attack::PushReadFlood => {
+            let mut cw = ChannelWriter::new(&mut buf[n..], channel);
+            let mut munro = rng.next_u64() % 100;
+            loop {
+                let bin = match rng.next_u64() % 4 {
+                    // the next munro (of 64 chunks or 8), or one far ahead
+                    0 => {
+                        munro += 1;
+                        Bin::new([6, 3][rng.next_u64() as usize % 2], munro)
+                    }
+                    1 => Bin::new(6, rng.next_u64() >> 8),
+                    2 => [Bin::ALL, Bin::NONE, MAX_BIN, Bin(0)][rng.next_u64() as usize % 4],
+                    _ => Bin(rng.next_u64()),
+                };
+                let mut v = || match rng.next_u64() % 3 {
+                    0 => rng.next_u64(),
+                    1 => rng.next_u64() % 100_000,
+                    _ => u64::MAX,
+                };
+                let newest = PushReadUnit {
+                    bin,
+                    bytes: v(),
+                    span: v(),
+                };
+                let older = rng.next_u64().is_multiple_of(2).then_some(PushReadUnit {
+                    bin: Bin(bin.0.wrapping_sub(1)),
+                    ..newest
+                });
+                if cw
+                    .write(&Message::PushRead(PushRead { older, newest }))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+            n + cw.finish()
+        }
         Attack::Garbage => {
             let frame = buf[..n].to_vec();
             let mut off = 0;
@@ -4600,6 +4734,84 @@ fn sim_early_signed_units_push() {
     assert_eq!(on_wire, 0);
     check_delivery(&r);
     check_delivery(&whole);
+}
+
+/// With PUSH_READs on, children tell their parents how they read the
+/// pushes: every report a node takes is of units it pushed, and honest
+/// nodes' are never refused; a run replays.
+#[test]
+fn sim_push_reads_tell_parents_of_their_pushes() {
+    let mut cfg = Scenario::FullMesh.config(PushMode::Hybrid, 4);
+    cfg.stream_secs = 6;
+    let off = Sim::new(cfg.clone()).run();
+    cfg.push_read = true;
+    let mut sim = Sim::new(cfg.clone());
+    let r = sim.run();
+    check_delivery(&off);
+    check_delivery(&r);
+    // The messages go to the peers that push, and cost frames.
+    assert_ne!(off.trace, r.trace);
+    let totals =
+        |f: fn(&ChannelTotals) -> u64| sim.nodes.iter().map(|n| f(&n.totals())).sum::<u64>();
+    let sent = totals(|t| t.outbound.push_read);
+    assert!(sent > 100, "{sent}");
+    assert_eq!(totals(|t| t.inbound.rejected), 0);
+    // A last one may be on its way yet.
+    assert!(totals(|t| t.inbound.push_read) + 4 >= sent);
+    // What was taken is of units the node sent the child, at the rate.
+    assert!(sim.push_reads.len() > 100, "{}", sim.push_reads.len());
+    sim.check_push_reads();
+    // Off, none go.
+    let mut off = Sim::new(Config {
+        push_read: false,
+        ..cfg.clone()
+    });
+    off.run();
+    assert!(off.nodes.iter().all(|n| n.totals().outbound.push_read == 0));
+
+    let again = Sim::new(cfg).run();
+    assert_eq!(
+        (again.trace, again.frames, again.bytes),
+        (r.trace, r.frames, r.bytes)
+    );
+}
+
+/// A flood of forged PUSH_READs leaves every honest node's state bounded,
+/// and delivery whole: what it takes of one is of units it pushed, at the
+/// rate.
+#[test]
+fn sim_push_read_floods_leave_bounded_state() {
+    let mut cfg = Scenario::FullMesh.config(PushMode::Hybrid, 4);
+    cfg.push_read = true;
+    cfg.stream_secs = 6;
+    // More units a second than the rate lets through.
+    cfg.munro_chunks = 8;
+    cfg.adversaries = vec![Attack::PushReadFlood, Attack::PushReadFlood];
+    let mut sim = Sim::new(cfg);
+    let r = sim.run();
+    check_delivery(&r);
+    sim.check_push_reads();
+    let mut rejected = 0;
+    for n in sim.nodes.iter().filter(|n| !n.hostile) {
+        for &l in n.links.values() {
+            if let Some(s) = n.runner.channel_stats(sim.links[l].peer, n.swarm) {
+                rejected += s.inbound.rejected;
+            }
+        }
+    }
+    assert!(rejected > 0);
+    // The flood's claims of units it was pushed were taken at the rate too.
+    let floods = sim
+        .push_reads
+        .iter()
+        .filter(|(i, r)| {
+            let from = sim.links.iter().find(|l| l.from == *i && l.peer == r.peer);
+            !sim.nodes[*i].hostile
+                && from
+                    .is_some_and(|l| sim.nodes[l.to].role == Role::Adversary(Attack::PushReadFlood))
+        })
+        .count();
+    assert!(floods > 0);
 }
 
 #[test]
