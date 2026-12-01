@@ -55,6 +55,22 @@ pub(crate) struct TcpState {
     pub(crate) delivery_rate: u64,
 }
 
+/// Opens a socket that queries connections' states.
+fn open() -> io::Result<OwnedFd> {
+    let fd = socket_with(
+        AddressFamily::NETLINK,
+        SocketType::DGRAM,
+        SocketFlags::CLOEXEC | SocketFlags::NONBLOCK,
+        Some(netlink::SOCK_DIAG),
+    )?;
+    Ok(fd)
+}
+
+/// Whether the kernel opens the probes' sockets.
+pub(crate) fn opens() -> bool {
+    open().is_ok()
+}
+
 /// A netlink socket for queries about one TCP connection.
 #[derive(Debug)]
 pub(crate) struct SockDiag {
@@ -68,14 +84,8 @@ pub(crate) struct SockDiag {
 impl SockDiag {
     /// A query socket for the connection from `local` to `peer`.
     pub(crate) fn new(local: SocketAddr, peer: SocketAddr) -> io::Result<SockDiag> {
-        let fd = socket_with(
-            AddressFamily::NETLINK,
-            SocketType::DGRAM,
-            SocketFlags::CLOEXEC | SocketFlags::NONBLOCK,
-            Some(netlink::SOCK_DIAG),
-        )?;
         Ok(SockDiag {
-            fd,
+            fd: open()?,
             local,
             peer,
             seq: 0,

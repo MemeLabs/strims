@@ -23,9 +23,8 @@
 //! - **Budget.** K stream slots (one subscriber of one stream each) are
 //!   what [`ALLOC_UTILIZATION`] of the measured upload capacity carries at
 //!   a subscriber's cost, once the store rate has been measured for
-//!   [`ALLOC_MEASURE`] (the capacity is the runner's reading, or the
-//!   [uplink meter](crate::uplink_meter)'s where the driver says so:
-//!   [`UploadMeterKind`](crate::UploadMeterKind)); they pay for K / streams
+//!   [`ALLOC_MEASURE`] (the capacity is the reading of the node's meter,
+//!   [`crate::upload_meter`]); they pay for K / streams
 //!   copies, and at least one: every chunk leaves the seed once at least,
 //!   and one no holder carries leaves it as answers, to each neighbour that
 //!   asks before another has it, several times what its push would cost.
@@ -33,10 +32,11 @@
 //!   reads a higher capacity, and once its uplink falls under that load its
 //!   links can read no queue for seconds, so what it would push there is the
 //!   headroom that carries it until the budget falls. It falls only once it
-//!   is [`OVER_BUDGET`] too high. The runner's reading leaves out of its
-//!   busy time the time data waited only for links that hold it back (its
-//!   meter): a neighbour whose own downlink can't take what it's sent, or
-//!   that reads slowly, backs up its own queue, not the uplink.
+//!   is [`OVER_BUDGET`] too high. A reading of the busy time leaves out the
+//!   time data waited only for links that hold it back
+//!   (`UploadInfo::for_budget`): a neighbour whose own downlink can't take
+//!   what it's sent, or that reads slowly, backs up its own queue, not the
+//!   uplink.
 //!   Pull answers take what pushes leave of the uplink, so neither they nor
 //!   the time the uplink is busy with them bound it:
 //!   [`SeedQos::ByAllocation`] puts them behind the pushes.
@@ -48,22 +48,24 @@
 //!   the first munros arrive: the first wave, every neighbour asking for
 //!   every stream, is what places whole copies.
 //!
-//!   Without a known capacity, until the uplink was busy, that reading
-//!   means nothing: buffers below the runner take a fresh stream's data at
-//!   once, so the busy time reads near zero and the capacity at up to 20
-//!   times the uplink, and a wave sized from it lands megabytes below the
-//!   runner that every holder's pushes then wait behind. The first wave
-//!   ramps instead, as a transport's slow start: it opens
-//!   [`FIRST_WAVE_UNKNOWN`] copies and every [`RAMP_STEP`] doubles them
-//!   while the links' latest excess stays under half [`RAMP_QUEUE`], or
-//!   adds one under it (HyStart++'s conservative growth). It holds while
-//!   pushes wait in the runner ([`RAMP_BUSY`]) or a copy has no subscribed
-//!   holder, and grows no further than the reading pays for (it over-reads
-//!   a load buffers hide, never under-reads one it saw). The requests its
-//!   copies don't cover wait up to [`PENDING_MAX`]. A queue past
-//!   [`RAMP_QUEUE`] for [`RAMP_OVER`] steps ends it at the copies the
-//!   links delivered (their delivery rates summed, over the store rate a
-//!   copy takes), half at least and one fewer at most, where doubling
+//!   Without a known capacity, until the node's meter shows the uplink, that
+//!   reading means nothing: buffers below the runner take a fresh stream's
+//!   data at once, so the busy time reads near zero and the capacity at up to
+//!   20 times the uplink, and a wave sized from it lands megabytes below the
+//!   runner that every holder's pushes then wait behind. The busy time's meter
+//!   shows it once it was busy, the uplink meter, however busy the runner, once
+//!   it reads units that a holder reported in time, or a queue on the uplink;
+//!   before, the reading is the busy time's of either. The first wave ramps
+//!   instead, as a transport's slow start: it opens [`FIRST_WAVE_UNKNOWN`]
+//!   copies and every [`RAMP_STEP`] doubles them while the links' latest
+//!   excess stays under half [`RAMP_QUEUE`], or adds one under it (HyStart++'s
+//!   conservative growth). It holds while pushes wait in the runner
+//!   ([`RAMP_BUSY`]) or a copy has no subscribed holder, and grows no further
+//!   than the reading pays for (it over-reads a load buffers hide, never
+//!   under-reads one it saw). The requests its copies don't cover wait up to
+//!   [`PENDING_MAX`]. A queue past [`RAMP_QUEUE`] for [`RAMP_OVER`] steps ends
+//!   it at the copies the links delivered (their delivery rates summed, over
+//!   the store rate a copy takes), half at least and one fewer at most, where doubling
 //!   stops; once the budget is measured, or with a copy at every
 //!   neighbour, the window takes over. Half is a slow start's answer to a
 //!   doubling that overshot; a ramp whose last step was smaller, or an
@@ -96,7 +98,8 @@
 //!   child's STREAM_CANCEL is its own decision and counts for nothing.
 //!   Without [`SeedQos::ByAllocation`] a holder's share of the uplink is
 //!   the same whatever the copies, so its waits tell nothing about them:
-//!   the window is the first wave's size, then the budget's copies.
+//!   the window is the first wave's size, then the budget's copies. Where the
+//!   uplink meter has read nothing it stays as it is.
 //! - **Holders.** A neighbour that asks while there are fewer holders than
 //!   copies becomes one, so the first to ask hold the stream. One without
 //!   a subscription is pending: it keeps its copy for [`HOLDER_GRACE`]
@@ -126,9 +129,9 @@
 //!   data rate (a link that keeps carrying its streams reads a queue only
 //!   as latency, as when its acknowledgements wait behind the holder's own
 //!   relaying) at [`SPILL_CHECKS`] checks in a row while no queue stood
-//!   below the runner node-wide and the window held (the uplink isn't what
-//!   is full) spills: it may hold half the streams it could, and half again
-//!   at each check its link still reads behind. Only while the window holds
+//!   below the runner node-wide, by the node's meter, and the window held
+//!   (the uplink isn't what is full) spills: it may hold half the streams it
+//!   could, and half again at each check its link still reads behind. Only while the window holds
 //!   a single copy, past the first wave: that copy rides one connection,
 //!   which must win half the uplink and more against every answer's; with
 //!   more copies each carries less of it, and a window that cuts copies
@@ -268,7 +271,7 @@ use strims_binmap::Bin;
 
 use super::{
     DEADLINE_MARGIN, PRUNE_MISS_RATE, PRUNE_SILENT_MISSES, PUSH_OVERHEAD, PushChannel,
-    SATURATED_BUSY, SHED_UTILIZATION,
+    SHED_UTILIZATION,
 };
 use crate::codec::{Announce, AnnounceEntry, Delays, Stream};
 use crate::controller::RequestController;
@@ -281,6 +284,7 @@ use crate::scheduler_peer::seed_log::{
 };
 use crate::tap::{AdmitRule, HolderLeft, Shed, TapKind};
 use crate::uplink_meter::node::SeedLoad;
+use crate::upload_meter::CapacityReading;
 
 #[cfg(doc)]
 use crate::SeedPolicy;
@@ -289,7 +293,8 @@ use crate::SeedPolicy;
 pub const ALLOC_CHECK_INTERVAL: Duration = Duration::SECOND;
 /// The share of the measured upload capacity the budget spends on pushes.
 pub const ALLOC_UTILIZATION: f64 = 0.7;
-/// How long the store rate is measured before the budget follows it.
+/// How long the store rate is measured before the budget follows it, and an
+/// uplink meter that took over from the busy time's is read.
 pub const ALLOC_MEASURE: Duration = Duration::from_secs(2);
 /// A holder whose pushes all waited longer than this between two checks
 /// is behind: its queue never emptied.
@@ -811,30 +816,33 @@ pub(crate) struct Allocator {
     next_check: Time,
     /// When the store rate was first seen (`NIL` before).
     measuring_since: Time,
+    /// When the uplink meter there is took over from the busy time's
+    /// ([`start_meter`](Allocator::start_meter)). `NIL` of the busy time's, and
+    /// of one that was there from the start.
+    meter_since: Time,
     /// Once measured, the budget in stream slots.
     measured: bool,
     budget: usize,
     /// A check lowered the measured budget for its capacity reading, to fewer
-    /// whole copies than it paid for, and would have at the `load` it was set
+    /// whole copies than it paid for, and would have at the `rate` it was set
     /// at too ([`Allocator::cuts`]). Until the budget binds nothing for
-    /// [`CUT_UNBOUND`].
+    /// [`CUT_UNBOUND`]. The uplink meter alone goes by it, at a node without
+    /// another hybrid swarm, so the other swarms' load is none of it.
     lowered: bool,
-    /// The stream rate and the other swarms' load (bytes per second) the
-    /// budget was last set at. Where the uplink meter drives it, at a node with
-    /// no other swarm that pushes, the second is 0.
-    load: (f64, f64),
+    /// The stream rate (bytes per second) the budget was last set at.
+    rate: f64,
     /// When the budget last bound the copies ([`binds`](Allocator::binds)).
     bound_at: Time,
     /// The capacity reading (bytes per second) the latest check measured
     /// `budget` from:
-    /// [`budget_capacity`](super::UploadInfo::budget_capacity) over the
+    /// [`seed_capacity`](super::UploadInfo::seed_capacity) over the
     /// budget's busy time ([`for_budget`](super::UploadInfo::for_budget)).
     /// Zero until measured.
     capacity: u64,
     /// The least latest excess of the last second that reading's growth
     /// was read from ([`latest_floor`](super::UploadInfo::latest_floor)):
-    /// `None` until measured, where it read no fresh round trips, and for
-    /// the uplink meter's, which is bounded by no growth.
+    /// `None` until measured, where it read no fresh round trips, and where
+    /// no growth bounds it.
     latest_floor: Option<Duration>,
     /// The copies in effect, and the streams a holder may take: all of
     /// them once the budget is measured, any number before.
@@ -885,10 +893,11 @@ impl Allocator {
         Allocator {
             next_check: now,
             measuring_since: Time::NIL,
+            meter_since: Time::NIL,
             measured: false,
             budget: 0,
             lowered: false,
-            load: (0.0, 0.0),
+            rate: 0.0,
             bound_at: Time::NIL,
             capacity: 0,
             latest_floor: None,
@@ -935,6 +944,26 @@ impl Allocator {
     fn cuts(budget: usize, slots: usize, streams: usize) -> bool {
         Allocator::falls(budget, slots)
             && Allocator::whole(slots, streams) < Allocator::whole(budget, streams)
+    }
+
+    /// Another meter reads the capacity from `now` on: until a check measures
+    /// the budget by that, a measured one pays for the copies in effect, uncut.
+    /// The busy time's meter reads what the runner measured all along, so the
+    /// next check does. An uplink meter starts blank: the checks wait for
+    /// [`ALLOC_MEASURE`] of it, as the first one waits for the store rate's. The
+    /// store rate's own wait isn't begun again.
+    fn start_meter(&mut self, uplink: bool, streams: usize, now: Time) {
+        self.budget = self.budget.min(self.copies.saturating_mul(streams));
+        self.lowered = false;
+        self.meter_since = if uplink { now } else { Time::NIL };
+    }
+
+    /// Whether a check at `now` measures the budget.
+    fn measures(&self, now: Time) -> bool {
+        let waited = |since: Time| now - since >= ALLOC_MEASURE;
+        !self.measuring_since.is_nil()
+            && waited(self.measuring_since)
+            && (self.meter_since.is_nil() || waited(self.meter_since))
     }
 
     /// Whether the budget, which pays for `paid` copies, is what keeps the
@@ -1179,6 +1208,17 @@ impl PeerSwarmScheduler {
             && self.s.push.as_ref().is_some_and(|p| p.pin.is_none())
     }
 
+    /// Another meter reads the node's capacity from `now` on, `blank` so far.
+    pub(crate) fn start_meter(&mut self, blank: CapacityReading, now: Time) {
+        let streams = usize::from(self.s.stream_count.max(1));
+        if let Some(p) = self.s.push.as_mut() {
+            p.upload.reading = blank;
+            if let Some(a) = p.alloc.as_mut() {
+                a.start_meter(p.upload.by_uplink(), streams, now);
+            }
+        }
+    }
+
     /// What an adaptive seed's budget says of itself; `None` of any other
     /// swarm.
     pub(crate) fn seed_load(&mut self, now: Time) -> Option<SeedLoad> {
@@ -1322,7 +1362,8 @@ impl PeerSwarmScheduler {
         }
         // The busy-time reading over-reads while buffers below the runner
         // hide a load, and never under-reads one it saw: the copies it pays
-        // for bound the ramp.
+        // for bound the ramp, or those that an uplink meter's does once it
+        // shows the uplink.
         let paid = match (upload.for_budget().capacity(), early) {
             (Some(cap), Some(rate)) => {
                 ((cap * ALLOC_UTILIZATION - upload.others).max(0.0) / rate) as usize / streams
@@ -1580,9 +1621,9 @@ impl PeerSwarmScheduler {
         {
             let paid =
                 ((cap * ALLOC_UTILIZATION - p.upload.others).max(0.0) / rate) as usize / streams;
-            // The reading holds only once the uplink was busy: without a
-            // known capacity, and before, the wave ramps.
-            let unknown = budget.hint.is_none() && budget.busy < SATURATED_BUSY;
+            // Without a known capacity, and until the reading shows the
+            // uplink, the wave ramps.
+            let unknown = budget.hint.is_none() && !budget.shown();
             if unknown && !a.ramping && a.first_wave == 0 {
                 a.ramping = true;
                 a.ramped = true;
@@ -1592,6 +1633,9 @@ impl PeerSwarmScheduler {
                 .min(neighbours)
                 .min(if a.ramping {
                     FIRST_WAVE_UNKNOWN
+                } else if unknown && budget.by_uplink() {
+                    // A reading that no longer shows the uplink.
+                    0
                 } else {
                     usize::MAX
                 })
@@ -1825,30 +1869,32 @@ impl PeerSwarmScheduler {
         if rate > 0.0 && a.measuring_since.is_nil() {
             a.measuring_since = now;
         }
-        let measuring = !a.measuring_since.is_nil() && now - a.measuring_since >= ALLOC_MEASURE;
+        let measuring = a.measures(now);
         let cut = a.window.ssthresh != usize::MAX;
         if let Some(cap) = upload
-            .budget_capacity(cut)
+            .seed_capacity(cut)
             .filter(|_| measuring && rate > 0.0)
         {
-            let pays = |(rate, others): (f64, f64)| {
-                (((cap * ALLOC_UTILIZATION - others).max(0.0) / rate) as usize).max(streams)
+            let pays = |rate: f64| {
+                (((cap * ALLOC_UTILIZATION - upload.others).max(0.0) / rate) as usize).max(streams)
             };
-            let load = (rate, upload.others);
-            let target = pays(load);
+            let target = pays(rate);
             if !a.measured || target > a.budget || Allocator::falls(a.budget, target) {
-                a.lowered |= [target, pays(a.load)]
+                a.lowered |= [target, pays(a.rate)]
                     .into_iter()
                     .all(|slots| Allocator::cuts(a.budget, slots, streams));
-                (a.budget, a.load) = (target, load);
+                (a.budget, a.rate) = (target, rate);
             }
             a.measured = true;
             a.capacity = cap as u64;
-            a.latest_floor = upload.latest_floor.filter(|_| upload.metered.is_none());
+            a.latest_floor = upload.latest_floor();
         }
         let before = (a.budget, a.copies, a.streams);
         let paid = if a.measured {
             a.paid(streams)
+        } else if !follows && upload.by_uplink() && !upload.shown() {
+            // Neither a reading nor the pushes' waits say what more cost.
+            a.window.copies
         } else if let (Some(cap), Some(rate)) = (upload.capacity(), early) {
             (((cap * ALLOC_UTILIZATION - upload.others).max(0.0) / rate) as usize / streams.max(1))
                 .max(a.window.copies)
@@ -1907,7 +1953,7 @@ impl PeerSwarmScheduler {
             .as_ref()
             .and_then(|p| p.alloc.as_ref())
             .is_some_and(|a| a.copies < before.1);
-        self.spill(upload.draining || cut, now, q);
+        self.spill(upload.queue_stands() || cut, now, q);
 
         // A holder announces what it is pushed: the first push written to
         // it in an interval is due announced at the check after next.

@@ -149,12 +149,13 @@ looped-meter/, beside the ledger, once for every checkout:
 
   <split>/<id>.json  what a run is scored against: at each of the sim's
                meter samples in 10-60 s, meter_samples.avail_bps (the truth),
-               capacity_bps and budget_capacity_bps (main's own readings),
-               the links a unit went to (the median over the units whose last
-               push was sent in the second before, 0 with none) and the hand
-               net's reading; and by the second the bytes the seed wrote, its
-               copies, its copy's rate and the links present, for over and
-               under
+               capacity_bps and budget_capacity_bps (main's own readings; a run
+               with STRIMS_SIM_EXP=uplink-meter has its seed's uplink meter's,
+               and is none to score against them), the links a unit went to
+               (the median over the units whose last push was sent in the
+               second before, 0 with none) and the hand net's reading; and by
+               the second the bytes the seed wrote, its copies, its copy's rate
+               and the links present, for over and under
   hand.json    the hand net read: crates/strims-ppspp/meter/looped.json when
                the truth was made, beside whose readings every candidate's are
                put

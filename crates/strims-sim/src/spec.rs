@@ -994,10 +994,10 @@ pub struct Scenario {
 /// - `push-read`: every node exchanges PUSH_READs (`NodeConfig::push_read`),
 ///   which move the swarm by their sends (`Runner::set_push_read`): the
 ///   control of an arm that reads the reports is `push-read` alone, not off.
-/// - `uplink-meter`: every node's seed budgets on the uplink meter
-///   (`NodeConfig::upload_meter`'s `Uplink`), where it has no other hybrid
-///   swarm, and `uplink-meter-shadow` only runs it (`UplinkShadow`;
-///   `uplink-meter` beside it wins). Either turns `push-read` on.
+/// - `uplink-meter`: `NodeConfig::upload_meter`'s `Uplink` at every node: the
+///   uplink meter at a seed that allocates the copies of its one hybrid swarm,
+///   the busy time's at every other node, the viewers among them. It turns
+///   `push-read` on.
 pub const EXP_FLAGS: &[&str] = &[
     "cap6",
     "cap8",
@@ -1022,7 +1022,6 @@ pub const EXP_FLAGS: &[&str] = &[
     "index-sample",
     "push-read",
     "uplink-meter",
-    "uplink-meter-shadow",
 ];
 
 impl Scenario {
@@ -1141,8 +1140,6 @@ impl Scenario {
     pub fn exp_upload_meter(&self) -> UploadMeterKind {
         if self.exp.contains("uplink-meter") {
             UploadMeterKind::Uplink
-        } else if self.exp.contains("uplink-meter-shadow") {
-            UploadMeterKind::UplinkShadow
         } else {
             UploadMeterKind::Main
         }

@@ -1435,7 +1435,9 @@ CREATE OR REPLACE MACRO side_window_of(side, who, lo_s := 10, hi_s := -1) AS TAB
 --                       the share of samples whose links' latest round
 --                       trips stand under 10 ms above their bases
 --   seed_growth_share   the share of samples (with a rate) whose capacity
---                       reads growth_x (3.5) times its rate or more
+--                       reads growth_x (3.5) times its rate or more: of the
+--                       busy time's meter's, whose growth bounds it (with
+--                       STRIMS_SIM_EXP=uplink-meter the seed's is another's)
 --   seed_stream_requests_s
 --                       STREAM_REQUESTs it answered a second (its meter's
 --                       requests_in: subscriptions asked, not chunks)

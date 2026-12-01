@@ -201,6 +201,7 @@ impl<N: Net, C: Clock> NativeIo<N, C> {
                 ws_uri,
                 webrtc_addrs,
                 rtc,
+                reads_unsent: net.reads_unsent(),
             },
             NativeIo {
                 net,

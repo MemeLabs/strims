@@ -20,8 +20,10 @@
 //! [`windows`] says what it keeps of the units, [`program`] what they let a
 //! lying neighbour do.
 //!
-//! [`node`] is the meter in a node: what a [`Runner`](crate::Runner) feeds it
-//! and what it does with the readings ([`UploadMeterKind`]).
+//! [`node`] is the meter in a node whose capacity meter it is, one that
+//! allocates the copies of its one hybrid swarm
+//! ([`UploadMeterKind::Uplink`](crate::UploadMeterKind)): what a
+//! [`Runner`](crate::Runner) feeds it.
 
 pub mod node;
 pub mod program;
@@ -37,7 +39,6 @@ use crate::looped_meter::{
     Schedule, raw_field,
 };
 use crate::meter_obs::{Ctx, Obs};
-pub use node::UploadMeterKind;
 use program::{Inputs, LINKS, Link, Trace, UNITS, Unit, UnitRule};
 use windows::Windows;
 

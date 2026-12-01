@@ -9,10 +9,29 @@
 use super::push::seed::PushFate;
 use super::*;
 use crate::codec::{Announce, AnnounceEntry, AnnounceStream, Delays, Message, Reader};
+use crate::upload_meter::{BusyReading, CapacityReading, UplinkReading};
 use crate::{SwarmId, SwarmOptions};
 use slotmap::SlotMap;
 use std::collections::BTreeMap;
 use strims_base::rng::det_rng;
+
+/// What the busy time's meter reads of a node that wrote `written_peak` at its
+/// most.
+fn wrote(written_peak: f64) -> CapacityReading {
+    CapacityReading::Busy(BusyReading {
+        written_peak,
+        ..Default::default()
+    })
+}
+
+/// An uplink meter's reading, of units, or none.
+fn uplink(capacity: Option<f64>) -> CapacityReading {
+    CapacityReading::Uplink(UplinkReading {
+        capacity,
+        queue: false,
+        shown: capacity.is_some(),
+    })
+}
 
 /// A [`PeerTaskQueue`] that records the calls.
 #[derive(Debug, Default)]
@@ -1744,7 +1763,7 @@ fn alloc_check(
     f.sched.set_upload(push::UploadInfo {
         rate,
         busy,
-        written_peak: rate as f64 / busy.max(0.05),
+        reading: wrote(rate as f64 / busy.max(0.05)),
         ..Default::default()
     });
     f.sched.run_push(next, q);
@@ -2025,6 +2044,14 @@ fn an_adaptive_seed_pushes_whole_copies_to_its_nearest() {
 
 #[test]
 fn a_holder_whose_link_stands_a_queue_spills_its_streams() {
+    for uplink in [false, true] {
+        a_holder_spills(uplink);
+    }
+}
+
+/// What `a_holder_whose_link_stands_a_queue_spills_its_streams` tests, the
+/// uplink's queue read by the busy time's meter, or by the `uplink` meter.
+fn a_holder_spills(uplink: bool) {
     let (mut f, mut q, peers) = adaptive_seed_with_rtts();
     let ms = Duration::from_millis;
     for s in 0..4 {
@@ -2042,20 +2069,32 @@ fn a_holder_whose_link_stands_a_queue_spills_its_streams() {
         f.sched.set_upload(push::UploadInfo {
             rate: 600_000,
             busy: 1.0,
-            draining,
-            drained: Some(600_000.0),
+            reading: match uplink {
+                true => CapacityReading::Uplink(UplinkReading {
+                    capacity: Some(600_000.0),
+                    queue: draining,
+                    shown: draining,
+                }),
+                false => CapacityReading::Busy(BusyReading {
+                    draining,
+                    drained: Some(600_000.0),
+                    ..Default::default()
+                }),
+            },
             ..Default::default()
         });
         f.sched.run_push(next, q);
         next
     };
     let streams = |f: &Fixture, p: PeerKey| (0..4).filter(|&s| subscribed(f, p, s)).count();
-    // A full uplink is no slow link: nothing spills.
+    // A full uplink is no slow link: nothing spills, so no one else takes a
+    // stream of its copy.
     let mut t = now();
     for _ in 0..3 {
         t = check(&mut f, &mut q, t, true);
     }
     assert_eq!(streams(&f, peers[0]), 4);
+    assert!(!ask(&mut f, &mut q, peers[1], 3, t));
     // An uplink with room: after two checks behind, half its streams spill,
     // and it keeps them until a satellite took them.
     for _ in 0..2 {
@@ -2412,7 +2451,7 @@ fn the_budget_leaves_out_the_time_data_waited_only_for_links_that_hold_it_back()
             rate: 900_000,
             busy: 1.0,
             budget_busy,
-            written_peak: 1_800_000.0,
+            reading: wrote(1_800_000.0),
             ..Default::default()
         });
         f.sched.run_push(t, &mut q);
@@ -2444,7 +2483,7 @@ fn push_stats_carry_the_reading_the_seeds_budget_was_measured_from() {
             rate: 900_000,
             busy: 1.0,
             budget_busy,
-            written_peak: 1_800_000.0,
+            reading: wrote(1_800_000.0),
             ..Default::default()
         });
         f.sched.run_push(t, &mut q);
@@ -5329,8 +5368,11 @@ fn push_stats_carry_the_floor_the_seeds_budget_grew_from() {
         f.sched.set_upload(push::UploadInfo {
             rate: 900_000,
             busy: 1.0,
-            latest_floor,
-            written_peak: 1_800_000.0,
+            reading: CapacityReading::Busy(BusyReading {
+                latest_floor,
+                written_peak: 1_800_000.0,
+                ..Default::default()
+            }),
             ..Default::default()
         });
         f.sched.run_push(t, &mut q);
@@ -5369,13 +5411,16 @@ fn measured_seed(info: push::UploadInfo) -> (Fixture, MockQueue, Time) {
 }
 
 #[test]
-fn a_seeds_measured_budget_follows_the_uplink_meter_where_it_drives() {
-    // The runner's own reading of this is at most 1.5 times what was written.
-    let runner = push::UploadInfo {
+fn a_seeds_measured_budget_takes_its_meters_reading() {
+    // The busy time's of this is at most 1.5 times what was written.
+    let main = push::UploadInfo {
         rate: 900_000,
         busy: 1.0,
-        latest_floor: Some(Duration::from_millis(12)),
-        written_peak: 900_000.0,
+        reading: CapacityReading::Busy(BusyReading {
+            latest_floor: Some(Duration::from_millis(12)),
+            written_peak: 900_000.0,
+            ..Default::default()
+        }),
         ..Default::default()
     };
     let stats = |info| {
@@ -5384,73 +5429,274 @@ fn a_seeds_measured_budget_follows_the_uplink_meter_where_it_drives() {
         let read = (s.seed_budget_capacity, s.seed_latest_floor_ms);
         (read, s.seed_budget, s.seed_copies)
     };
-    let main = stats(runner);
-    assert_eq!(main.0, (900_000, Some(12)));
-    // Its reading in place of that, with no bound of it ...
-    let metered = Some(9_000_000.0);
-    let up = stats(push::UploadInfo { metered, ..runner });
-    assert_eq!(up.0, (9_000_000, None));
-    assert!((9 * main.1..12 * main.1).contains(&up.1), "{up:?} {main:?}");
-    // ... but the capacity the driver knows ...
-    let hint = Some(1_000_000);
-    let known = stats(push::UploadInfo {
-        metered,
-        hint,
-        ..runner
-    });
-    assert_eq!(known.0, (1_000_000, None));
-    let metered = Some(500_000.0);
-    let known = stats(push::UploadInfo {
-        metered,
-        hint,
-        ..runner
-    });
-    assert_eq!(known.0, (500_000, None));
-    // ... and the runner's before the first.
-    assert_eq!(
+    let of_main = stats(main);
+    assert_eq!(of_main.0, (900_000, Some(12)));
+    // The uplink meter's, with no bound of it ...
+    let read = |capacity, hint| {
         stats(push::UploadInfo {
-            metered: None,
-            ..runner
-        }),
-        main
+            reading: uplink(capacity),
+            hint,
+            ..main
+        })
+    };
+    let up = read(Some(9_000_000.0), None);
+    assert_eq!(up.0, (9_000_000, None));
+    assert!(
+        (9 * of_main.1..12 * of_main.1).contains(&up.1),
+        "{up:?} {of_main:?}"
     );
+    // ... but the capacity the driver knows, the least of the two ...
+    let hint = Some(1_000_000);
+    assert_eq!(read(Some(9_000_000.0), hint).0, (1_000_000, None));
+    assert_eq!(read(Some(500_000.0), hint).0, (500_000, None));
+    // ... which is the reading where there is none. Without both the budget
+    // isn't measured.
+    assert_eq!(read(None, hint).0, (1_000_000, None));
+    assert_eq!(read(None, None), ((0, None), 0, 1));
     // The window's copies are the pushes' waits' word alone either way: one,
     // with none read.
-    assert_eq!((main.2, up.2), (1, 1));
+    assert_eq!((of_main.2, up.2), (1, 1));
 }
 
+/// A budget once measured outlasts a meter without a reading: a check without
+/// one leaves it, and cuts nothing.
 #[test]
-fn only_a_seeds_budget_takes_the_uplink_meters_reading() {
-    let runner = push::UploadInfo {
-        rate: 900_000,
-        busy: 0.4,
-        written_peak: 900_000.0,
+fn a_check_without_a_reading_leaves_the_budget() {
+    let mut m = Metered::new(2_000.0);
+    let stats = |m: &Metered| {
+        let s = m.f.sched.push_stats();
+        (s.seed_budget, s.seed_budget_capacity)
+    };
+    let before = stats(&m);
+    assert!(before.0 > 4);
+    for _ in 0..5 {
+        let blind = push::UploadInfo {
+            reading: uplink(None),
+            ..reads(1.0).info()
+        };
+        m.f.sched.set_upload(blind);
+        let next = m.t + push::seed::ALLOC_CHECK_INTERVAL;
+        publish(&mut m.f, m.t, next);
+        m.t = next;
+        m.f.sched.run_push(next, &mut m.q);
+        assert_eq!(stats(&m), before);
+        assert!(!m.load().lowered);
+    }
+    assert_eq!(m.check(reads(1_000.0)), (6, true));
+}
+
+/// What a seed's first wave and its ramp open, by an uplink meter's reading of
+/// so many copies and half of one, at 0.7 of the uplink, or none, that is of
+/// units or not (`shown`), the busy time's being of `busy_times` and the uplink
+/// busy so much of the time; and the copies that the wave says sized it.
+fn wave_of(
+    copies: Option<f64>,
+    shown: bool,
+    busy: f64,
+    busy_times: f64,
+) -> (usize, usize, Option<f64>) {
+    let (mut f, mut q, peers) = adaptive_seed_with_rtts();
+    let step = push::seed::RAMP_STEP;
+    publish(&mut f, now() - Duration::SECOND, now());
+    let copy = f.sched.s.early_stream_rate(now()).unwrap() * 4.0;
+    let capacity = |c: f64| (c + 0.5) * copy / 0.7;
+    let info = push::UploadInfo {
+        rate: (capacity(busy_times) * f64::max(busy, 0.05)) as u64,
+        busy,
+        latest_delay: Some(Duration::ZERO),
+        reading: CapacityReading::Uplink(UplinkReading {
+            capacity: copies.map(capacity),
+            queue: false,
+            shown,
+        }),
         ..Default::default()
     };
-    for metered in [1.0, 1e9] {
-        let info = push::UploadInfo {
-            metered: Some(metered),
-            ..runner
-        };
-        assert_eq!(info.relay_capacity(), runner.relay_capacity());
-        assert_eq!(info.seed_capacity(true), runner.seed_capacity(true));
-        assert_eq!(info.for_budget().metered, Some(metered));
-        assert_eq!(info.budget_capacity(true), Some(metered));
-        let (f, _, _) = measured_seed(info);
-        let stats = f.sched.push_stats();
-        assert_eq!(
-            Some(stats.upload_capacity),
-            runner.relay_capacity().map(|c| c as u64)
-        );
+    f.sched.set_upload(info);
+    for &p in &peers {
+        ask(&mut f, &mut q, p, 0, now());
+    }
+    let first = holders(&f).len();
+    let mut t = now();
+    for _ in 0..4 {
+        publish(&mut f, t, t + step);
+        t += step;
+        for &p in &peers {
+            ask(&mut f, &mut q, p, 0, t);
+        }
+        f.sched.run_push(t, &mut q);
+    }
+    let sized = f.sched.push_stats().seed_first_wave_capacity as f64;
+    let sized = (sized > 0.0).then(|| (sized * 0.7 / copy - 0.5).round());
+    (first, holders(&f).len(), sized)
+}
+
+/// A wave is sized at once by an uplink meter's reading that shows the uplink,
+/// and ramps without one as by the busy time's before the uplink was busy,
+/// however busy it is either way.
+#[test]
+fn a_first_wave_takes_an_uplink_meters_reading_that_shows_the_uplink() {
+    for busy in [0.0, 0.4, 1.0] {
+        // What the reading pays for at once, whatever the busy time reads, one
+        // copy at least, and a window that takes over there.
+        for (pays, copies) in [(0.2, 1), (1.0, 1), (3.0, 3), (5.0, 5), (9.0, 6)] {
+            for busy_times in [0.2, 90.0] {
+                let (first, _, sized) = wave_of(Some(pays), true, busy, busy_times);
+                assert_eq!(first, copies, "{pays}");
+                assert_eq!(sized, (copies > 1).then_some(pays), "{pays}");
+            }
+        }
+        // Without one that does, two and a ramp, to what the busy time's pays
+        // for, whatever the meter reads: a busy seed whose transports took what
+        // its uplink can't carry reads four times what they took, and one that
+        // just began what the copy it has cost.
+        for pays in [Some(0.2), Some(1.0), Some(90.0), None] {
+            for (busy_times, first, ramped) in [(0.2, 1, 2), (1.0, 1, 2), (3.0, 2, 3), (9.0, 2, 6)]
+            {
+                let wave = wave_of(pays, false, busy, busy_times);
+                let want = (first, ramped, (first > 1).then_some(busy_times));
+                assert_eq!(wave, want, "{pays:?} {busy}");
+            }
+        }
     }
 }
 
-/// What the uplink meter reads for, the next: the capacity, the other swarms'
-/// load and the chunks published every 200 ms.
+/// A reading that comes to show the uplink as the first wave ramps bounds it
+/// from there, and a wave it sized isn't opened again by one that no longer
+/// does.
+#[test]
+fn a_ramp_takes_an_uplink_meters_reading_once_it_shows_the_uplink() {
+    let step = push::seed::RAMP_STEP;
+    let info = |capacity, shown| push::UploadInfo {
+        rate: 100_000_000,
+        latest_delay: Some(Duration::ZERO),
+        reading: CapacityReading::Uplink(UplinkReading {
+            capacity,
+            queue: false,
+            shown,
+        }),
+        ..Default::default()
+    };
+    // The copies after each step, the reading of so many and half a one shown
+    // from step `from` on.
+    let ramp = |pays: f64, from: usize| {
+        let (mut f, mut q, peers) = adaptive_seed_with_rtts();
+        publish(&mut f, now() - Duration::SECOND, now());
+        let copy = f.sched.s.early_stream_rate(now()).unwrap() * 4.0;
+        let capacity = Some((pays + 0.5) * copy / 0.7);
+        let mut t = now();
+        let mut out = Vec::new();
+        for k in 0..6 {
+            f.sched.set_upload(info(capacity, k >= from));
+            for &p in &peers {
+                ask(&mut f, &mut q, p, 0, t);
+            }
+            f.sched.run_push(t, &mut q);
+            out.push(f.sched.push_stats().seed_copies);
+            publish(&mut f, t, t + step);
+            t += step;
+        }
+        out
+    };
+    assert_eq!(ramp(3.0, 9), [2, 4, 6, 6, 6, 6]);
+    assert_eq!(ramp(3.0, 1), [2, 3, 3, 3, 3, 3]);
+    assert_eq!(ramp(1.0, 1), [2, 2, 2, 2, 2, 2]);
+    // Not below what it opened, and from the start at once.
+    assert_eq!(ramp(3.0, 2), [2, 4, 4, 4, 4, 4]);
+    assert_eq!(ramp(3.0, 0), [3, 3, 3, 3, 3, 3]);
+    // Shown at the first request, and not at the next, where the busy time's
+    // would pay for all.
+    let (mut f, mut q, peers) = adaptive_seed_with_rtts();
+    publish(&mut f, now() - Duration::SECOND, now());
+    let copy = f.sched.s.early_stream_rate(now()).unwrap() * 4.0;
+    f.sched.set_upload(info(Some(3.5 * copy / 0.7), true));
+    ask(&mut f, &mut q, peers[0], 0, now());
+    assert_eq!(f.sched.push_stats().seed_copies, 3);
+    f.sched.set_upload(info(Some(90.5 * copy / 0.7), false));
+    for &p in &peers {
+        ask(&mut f, &mut q, p, 0, now());
+    }
+    assert_eq!(f.sched.push_stats().seed_copies, 3);
+    assert_eq!(holders(&f).len(), 3);
+}
+
+/// Without uplink shares by allocation the window is what a reading pays for,
+/// before the budget is measured too; where the uplink meter has none, or shows
+/// nothing by it, it stays as it is.
+#[test]
+fn a_window_without_shares_stays_where_the_uplink_meter_reads_nothing() {
+    use crate::SeedQos::{ByAllocation, Equal};
+    for qos in [Equal, ByAllocation] {
+        let mut f = adaptive_seed_with(4, 5, qos);
+        let mut q = MockQueue::default();
+        for i in 0..5 {
+            add_ready(&mut f, &mut q, i);
+        }
+        let mut t = now();
+        let mut check = |f: &mut Fixture, q: &mut MockQueue, reading| {
+            f.sched.set_upload(push::UploadInfo {
+                rate: 900_000,
+                reading,
+                ..Default::default()
+            });
+            let next = t + push::seed::ALLOC_CHECK_INTERVAL;
+            publish(f, t, next);
+            t = next;
+            f.sched.run_push(t, q);
+            f.sched.push_stats().seed_window
+        };
+        for _ in 0..6 {
+            assert_eq!(check(&mut f, &mut q, uplink(None)), 1, "{qos:?}");
+        }
+        // Three copies' reading, as a slot is 102.4 kB/s; blind again it stays.
+        let three = uplink(Some(13.5 * 102_400.0 / 0.7));
+        let follows = if qos == Equal { 3 } else { 1 };
+        for reading in [three, three, uplink(None), uplink(None)] {
+            assert_eq!(check(&mut f, &mut q, reading), follows, "{qos:?}");
+        }
+    }
+    // At the two checks before the first measure, at the rate since the first
+    // chunk: so many copies' reading, shown or not.
+    for (readings, windows) in [
+        ([(4.0, false), (3.0, true)], [1, 3]),
+        ([(3.0, true), (2.0, true)], [3, 3]),
+        ([(2.0, true), (4.0, false)], [2, 2]),
+        ([(2.0, true), (4.0, true)], [2, 4]),
+    ] {
+        let mut f = adaptive_seed_with(4, 5, Equal);
+        let mut q = MockQueue::default();
+        for i in 0..5 {
+            add_ready(&mut f, &mut q, i);
+        }
+        let mut t = now();
+        for ((copies, shown), window) in readings.into_iter().zip(windows) {
+            publish(&mut f, t - Duration::SECOND, t);
+            let copy = f.sched.s.early_stream_rate(t).unwrap() * 4.0;
+            f.sched.set_upload(push::UploadInfo {
+                rate: 900_000,
+                reading: CapacityReading::Uplink(UplinkReading {
+                    capacity: Some((copies + 0.5) * copy / 0.7),
+                    queue: false,
+                    shown,
+                }),
+                ..Default::default()
+            });
+            f.sched.run_push(t, &mut q);
+            let stats = f.sched.push_stats();
+            assert_eq!(
+                (stats.seed_budget, stats.seed_window),
+                (0, window),
+                "{readings:?}"
+            );
+            t += push::seed::ALLOC_CHECK_INTERVAL;
+        }
+    }
+}
+
+/// What the uplink meter reads for, the next: the capacity, and the chunks
+/// published every 200 ms.
 #[derive(Clone, Copy)]
 struct Reads {
     metered: f64,
-    others: f64,
     chunks: u64,
 }
 
@@ -5458,7 +5704,6 @@ struct Reads {
 fn reads(kb: f64) -> Reads {
     Reads {
         metered: kb * 1e3,
-        others: 0.0,
         chunks: 64,
     }
 }
@@ -5473,8 +5718,7 @@ impl Reads {
         push::UploadInfo {
             rate: 900_000,
             busy: 1.0,
-            metered: Some(self.metered),
-            others: self.others,
+            reading: uplink(Some(self.metered)),
             ..Default::default()
         }
     }
@@ -5779,7 +6023,7 @@ fn a_cut_lasts_as_long_as_the_neighbours_take_all_that_is_paid_for() {
 }
 
 #[test]
-fn a_fall_the_streams_rate_or_the_other_load_explains_cuts_nothing() {
+fn a_fall_the_streams_rate_explains_cuts_nothing() {
     // A reading that pays for 9 slots of two copies of a stream of 64 chunks,
     // for 7 of one of 85, and for 5 of one of 107.
     let of = |kb: f64, chunks| Reads {
@@ -5815,38 +6059,106 @@ fn a_fall_the_streams_rate_or_the_other_load_explains_cuts_nothing() {
     assert!(!at(1_390.0).0.check(of(1_000.0, 32)).1);
 }
 
+/// A budget measured before an uplink meter starts pays for the copies in effect,
+/// uncut, until that meter has been there for as long as one is measured first;
+/// its own falls cut it from there.
 #[test]
-fn a_copy_the_other_load_takes_is_no_cut() {
-    // What the node's other swarms take of the reading: so many slots.
-    let beside = |r: Reads, others: f64| Reads {
-        others: others * 102_400.0,
-        ..r
+fn another_meter_finds_a_budget_of_the_copies_in_effect() {
+    let wait = Duration::from_millis(20);
+    let blank = uplink(None);
+    let budget = |m: &Metered| m.f.sched.push_stats().seed_budget;
+    // Of 13 copies' budget three neighbours take three.
+    let mut m = Metered::of(3, 8_000.0);
+    assert_eq!((budget(&m), m.load().copies), (54, 13));
+    m.f.sched.start_meter(blank, m.t);
+    assert_eq!((budget(&m), m.load().copies), (12, 3));
+    assert_eq!(m.f.sched.push_stats().seed_copies, 3);
+    // Nothing it reads counts within the two seconds, whatever it is.
+    for r in [slots(40), slots(2)] {
+        let mut m = Metered::of(3, 8_000.0);
+        m.f.sched.start_meter(blank, m.t);
+        assert_eq!(m.served(r, wait), (3, 3, false));
+        assert_eq!(budget(&m), 12);
+    }
+    assert_eq!(m.served(slots(40), wait), (3, 3, false));
+    // Over it a reading raises it, with nothing fallen, where by the budget of
+    // before it would have cut it ...
+    assert_eq!(m.served(slots(14), wait), (3, 3, false));
+    assert_eq!(budget(&m), 14);
+    let mut before = Metered::of(3, 8_000.0);
+    before.leave(2);
+    before.back();
+    assert_eq!(before.served(slots(14), wait).0, 3);
+    // ... and under it lowers it, a cut by what is pushed.
+    assert_eq!(m.served(slots(9), wait), (2, 2, true));
+    // Nor is another's cut its own.
+    m.f.sched.start_meter(blank, m.t);
+    assert_eq!((budget(&m), m.load().lowered), (8, false));
+    for _ in 0..4 {
+        assert_eq!(m.served(slots(9), wait), (2, 2, false));
+    }
+    // A budget that isn't measured yet, and a relay, have nothing to take.
+    let mut f = adaptive_seed(4, 2);
+    let mut q = MockQueue::default();
+    add_ready(&mut f, &mut q, 0);
+    f.sched.start_meter(blank, now());
+    assert_eq!(f.sched.seed_load(now()).unwrap().copies, 1);
+    let mut f = fixture(hybrid(4));
+    f.sched.start_meter(blank, now());
+    assert_eq!(f.sched.push_stats().upload_capacity, 0);
+}
+
+/// A budget that the busy time's meter finds is measured at the next check, as
+/// it reads what the runner measured all along, within an uplink meter's wait or
+/// after it; an uplink meter's wait isn't the store rate's, which is over once.
+#[test]
+fn a_budget_waits_for_an_uplink_meter_alone() {
+    let half = Duration::from_millis(500);
+    let every = push::seed::ALLOC_CHECK_INTERVAL;
+    let (blank, busys) = (uplink(None), CapacityReading::default());
+    let slots = |m: &Metered| m.f.sched.push_stats().seed_budget;
+    // A check at so many slots of the stream by the busy time's meter, a hint's.
+    let busy = |m: &mut Metered, n: usize| {
+        m.f.sched.set_upload(push::UploadInfo {
+            rate: 900_000,
+            hint: Some(((n as f64 + 0.5) * 102_400.0 / 0.7) as u64),
+            ..Default::default()
+        });
+        publish(&mut m.f, m.t, m.t + every);
+        m.t += every;
+        m.f.sched.run_push(m.t, &mut m.q);
+        m.f.sched.push_stats().seed_budget
     };
-    // Four copies' neighbours, the budget measured first at so many slots.
-    let at = |n| {
-        let mut m = Metered::of(4, 100.0);
-        assert_eq!(m.check(slots(n)), (n, false));
-        m
+    let mut m = Metered::of(3, 8_000.0);
+    m.f.sched.start_meter(busys, m.t);
+    assert_eq!((slots(&m), busy(&mut m, 9)), (12, 9));
+    for into in [half, half * 3] {
+        m.f.sched.start_meter(blank, m.t);
+        if into > every {
+            m.check(reads(8_000.0));
+            assert!(slots(&m) < 12);
+        }
+        m.f.sched.start_meter(busys, m.t + half);
+        assert_eq!(busy(&mut m, 14), 14);
+        assert_eq!(busy(&mut m, 9), 9);
+    }
+    // Before the first measure it is the store rate's that counts, whatever
+    // meters start within it.
+    let mut f = adaptive_seed(4, 2);
+    let mut q = MockQueue::default();
+    add_ready(&mut f, &mut q, 0);
+    let mut m = Metered {
+        f,
+        q,
+        t: now(),
+        peers: Vec::new(),
     };
-    // It is no fall of the reading, and from there on a fall of that is.
-    let mut m = at(13);
-    assert_eq!(m.check(beside(slots(13), 2.5)), (11, false));
-    assert_eq!(m.check(beside(slots(13), 2.5)), (11, false));
-    assert_eq!(m.check(beside(slots(9), 2.5)), (7, true));
-    // Nor is one beside a fall of the reading that takes no copy at the load
-    // it was set at, though it would lower the budget ...
-    assert_eq!(at(11).check(slots(9)), (9, false));
-    assert_eq!(at(11).check(beside(slots(9), 2.0)), (7, false));
-    // ... or that takes one, by less than it takes to lower the budget ...
-    assert_eq!(at(12).check(slots(11)), (12, false));
-    assert_eq!(at(12).check(beside(slots(11), 2.0)), (9, false));
-    // ... unlike one that takes one there too.
-    assert_eq!(at(11).check(beside(slots(7), 2.0)), (5, true));
-    // Nor is one that would take a copy beside the load it was set at, and
-    // takes none without it.
-    let mut m = at(13);
-    assert_eq!(m.check(beside(slots(13), 2.5)), (11, false));
-    assert_eq!(m.check(slots(9)), (9, false));
+    for k in 0..4 {
+        m.f.sched.start_meter(blank, m.t + half);
+        m.f.sched.start_meter(busys, m.t + every);
+        let measured = busy(&mut m, 9) > 0;
+        assert_eq!(measured, k >= 2, "{k}");
+    }
 }
 
 // --- PUSH_READ ---------------------------------------------------------------

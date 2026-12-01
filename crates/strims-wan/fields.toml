@@ -842,7 +842,7 @@ sims = ["strims-sim"]
 type = "num"
 params = { pop = ["accepting", "delivering", "others"], p = ["10", "50", "90"] }
 consts.strims-sim = ["p"]
-description = "The upload meter of the first swarm's honest viewers (the seed aside), by population: the p10, p50 and p90 (`meter_accepting_p10`, ..., `meter_others_p90`) of the meter's capacity (the relay busy-time reading, `PushStats::upload_capacity`) over what the viewer could upload (the meter's truth, `Report::upload_cap_at`: see `meter_bucket_seeds`), at each sample from the end of the startup phase to the stream's last write (`meter_seed_p*`'s window). Each viewer is classed over the whole run, and all its samples count: `accepting`, those that accepted a subscription as a parent at least once (`PushStats::accepted`); `delivering`, those that pushed a chunk to a subscriber at least once (`pushed_chunks`); and `others`, those that never accepted one. Left out without a sample. A sample whose truth is 0 (an outage) is left out (`meter_samples` keeps it)."
+description = "The upload meter of the first swarm's honest viewers (the seed aside), by population: the p10, p50 and p90 (`meter_accepting_p10`, ..., `meter_others_p90`) of the capacity its meter reads (`PushStats::upload_capacity`, `meter_samples.capacity_bps`: of a viewer, which allocates no copies, the busy time's with `STRIMS_SIM_EXP=uplink-meter` or not, so the readings of either and the samples there are of them compare, as the seed's `meter_seed_p*` don't) over what the viewer could upload (the meter's truth, `Report::upload_cap_at`: see `meter_bucket_seeds`), at each sample from the end of the startup phase to the stream's last write (`meter_seed_p*`'s window). Each viewer is classed over the whole run, and all its samples count: `accepting`, those that accepted a subscription as a parent at least once (`PushStats::accepted`); `delivering`, those that pushed a chunk to a subscriber at least once (`pushed_chunks`); and `others`, those that never accepted one. Left out without a sample. A sample whose truth is 0 (an outage) is left out (`meter_samples` keeps it)."
 notes.strims-sim = "Each viewer's samples with a capacity (`Report::populations`, `Report::window_readings`), over its incarnations."
 
 [rows."n_{pop}"]
@@ -862,7 +862,7 @@ sims = ["strims-sim"]
 type = "num"
 params = { p = ["10", "50", "90"] }
 consts.strims-sim = ["p"]
-description = "The first swarm's seed's upload meter: the p10, p50 and p90 (`meter_seed_p10`, `meter_seed_p50`, `meter_seed_p90`) of its capacity (the relay busy-time reading that admission and shedding take, `PushStats::upload_capacity`) over what the seed could upload (the meter's truth, `Report::upload_cap_at`: see `meter_bucket_seeds`), at each of its samples from the end of the startup phase (`STARTUP_SECS` after the stream's first write, vocab.toml's `start` horizon) to the stream's last write. Left out without a sample there (a stream no longer than its startup). A sample whose truth is 0 (an outage) has no ratio and is left out (`meter_samples` keeps it); `meter_seed_outage_share` and `meter_seed_outage_over_bps_p{p}` score it."
+description = "The first swarm's seed's upload meter: the p10, p50 and p90 (`meter_seed_p10`, `meter_seed_p50`, `meter_seed_p90`) of the capacity it reads (`PushStats::upload_capacity`, `meter_samples.capacity_bps`: of a seed that allocates the copies of its one hybrid swarm, with `STRIMS_SIM_EXP=uplink-meter` the uplink meter's, which its budget takes, and otherwise the busy time's as a relay's admission takes it; with the flag the busy time's in runs that have `meter_samples.metered_bps`, so don't pool them across the commit that retired it) over what the seed could upload (the meter's truth, `Report::upload_cap_at`: see `meter_bucket_seeds`), at each of its samples from the end of the startup phase (`STARTUP_SECS` after the stream's first write, vocab.toml's `start` horizon) to the stream's last write. Left out without a sample there (a stream no longer than its startup). A sample whose truth is 0 (an outage) has no ratio and is left out (`meter_samples` keeps it); `meter_seed_outage_share` and `meter_seed_outage_over_bps_p{p}` score it."
 notes.strims-sim = "Each sample one with a capacity (`Report::seed_meter`)."
 
 [rows.meter_seed_outage_share]
@@ -878,7 +878,7 @@ type = "int"
 unit = "bytes/s"
 params = { p = ["50", "90"] }
 consts.strims-sim = ["p"]
-description = "The p50 and p90 (`meter_seed_outage_over_bps_p50`, `meter_seed_outage_over_bps_p90`) of the first swarm's seed's upload meter at its samples whose truth is 0 (`meter_seed_outage_share`'s, each with a reading): its capacity (the relay busy-time reading, `PushStats::upload_capacity`) in bytes per second, all of it an over-read of a link that carried nothing for the seed. A sample without a reading (a capacity of 0, which admission and shedding take as none) isn't among them, as `meter_seed_p*` leaves it out. Left out without such a sample."
+description = "The p50 and p90 (`meter_seed_outage_over_bps_p50`, `meter_seed_outage_over_bps_p90`) of the first swarm's seed's upload meter at its samples whose truth is 0 (`meter_seed_outage_share`'s, each with a reading): its capacity (`PushStats::upload_capacity`, `meter_seed_p*`'s) in bytes per second, all of it an over-read of a link that carried nothing for the seed. A sample without a reading (a capacity of 0, which the push policy takes as none) isn't among them, as `meter_seed_p*` leaves it out. Left out without such a sample."
 notes.strims-sim = "`Report::seed_outages`. A told seed (`STRIMS_SIM_KNOWN_UPLINK`) is told 0 there, which the node takes as no capacity known, so its meter measures."
 
 [rows."meter_budget_seed_p{p}"]
@@ -886,12 +886,12 @@ sims = ["strims-sim"]
 type = "num"
 params = { p = ["10", "50", "90"] }
 consts.strims-sim = ["p"]
-description = "The first swarm's seed's budget reading: the capacity its latest allocation check measured its budget from (`PushStats::seed_budget_capacity`) over what the seed could upload (the meter's truth), at each of `meter_seed_p*`'s samples once it was measured: their p10, p50 and p90; left out without one (a seed that isn't adaptive, or never measured there)."
+description = "The first swarm's seed's budget reading: the capacity its latest allocation check measured its budget from (`PushStats::seed_budget_capacity`: of the busy time's meter a reading of its own, of the uplink meter what `meter_seed_p*` read at the check) over what the seed could upload (the meter's truth), at each of `meter_seed_p*`'s samples once it was measured: their p10, p50 and p90; left out without one (a seed that isn't adaptive, or never measured there)."
 
 [rows.meter_bucket_seeds]
 sims = ["strims-sim"]
 type = "nums"
-description = "**meter readings**: the upload meter's capacity, the relay busy-time reading that admission and shedding take (`PushStats::upload_capacity`, `MeterSample::capacity`), ÷ the meter's truth (`Report::upload_cap_at`). They are the seed's quantiles `meter_seed_p*`, the populations' `meter_accepting_p*`, `meter_delivering_p*` and `meter_others_p*`, their median per bucket over the seeds' samples (`meter_bucket_seeds`) and the populations' (`meter_bucket_accepting`, `meter_bucket_delivering`, `meter_bucket_others`), and how the meter tracked changes (`meter_off_{change}_{role}`). The meter's truth is what the host could upload over the second before the sample, in the meter's units: the data bytes its runner writes (`UploadInfo::rate`'s, its channel payloads). It is what the host's uplink carries over that second (its rate's mean, its steps' from their times; with a capacity schedule, its opportunities in that second), less what its link charged its competing uploads in it, times the host's share of its link in channel bytes (`Report::own_share`, a property of its link, its transports and vnic), and at most its rate limit. That share is the product of two ratios, each over the host's near-saturated sample windows so far (those whose own charge is at least `NEAR_SATURATED`, 0.8, of what its link could carry for it): the bytes its transports took of its messages over what its link charged their first transmissions as they went to it (resends, pure acknowledgements and competing uploads apart), and before any such window what a full message carries of its link's charge (a TCP segment of two full packets, or a data channel's full datagram, at its framing); and its runner's channel bytes over what it handed vnic (1 before any such window)."
+description = "**meter readings**: the capacity the node's upload meter reads, the one its role and `NodeConfig::upload_meter` pick (`PushStats::upload_capacity`, `MeterSample::capacity`, `meter_samples.capacity_bps`), ÷ the meter's truth (`Report::upload_cap_at`). They are the seed's quantiles `meter_seed_p*`, the populations' `meter_accepting_p*`, `meter_delivering_p*` and `meter_others_p*`, their median per bucket over the seeds' samples (`meter_bucket_seeds`) and the populations' (`meter_bucket_accepting`, `meter_bucket_delivering`, `meter_bucket_others`), and how the meter tracked changes (`meter_off_{change}_{role}`). The meter's truth is what the host could upload over the second before the sample, in the meter's units: the data bytes its runner writes (`UploadInfo::rate`'s, its channel payloads). It is what the host's uplink carries over that second (its rate's mean, its steps' from their times; with a capacity schedule, its opportunities in that second), less what its link charged its competing uploads in it, times the host's share of its link in channel bytes (`Report::own_share`, a property of its link, its transports and vnic), and at most its rate limit. That share is the product of two ratios, each over the host's near-saturated sample windows so far (those whose own charge is at least `NEAR_SATURATED`, 0.8, of what its link could carry for it): the bytes its transports took of its messages over what its link charged their first transmissions as they went to it (resends, pure acknowledgements and competing uploads apart), and before any such window what a full message carries of its link's charge (a TCP segment of two full packets, or a data channel's full datagram, at its framing); and its runner's channel bytes over what it handed vnic (1 before any such window)."
 
 [rows.msgs_per_payload]
 sims = ["strims-sim"]
@@ -1262,7 +1262,7 @@ description = "An adaptive seed's first wave: the most copies its window opened 
 [rows.seed_first_wave_capacity]
 sims = ["strims-sim"]
 type = "int"
-description = "The first wave's `seed_first_wave_capacity` is the budget's busy time's unbounded reading, neither of them."
+description = "The capacity reading, in bytes per second, that sized an adaptive seed's first wave (`PushStats::seed_first_wave_capacity`, `seed_first_wave`'s): of the busy time's meter its reading over the budget's busy time, which no growth bounds; of the uplink meter its own where that shows the uplink, and else what the busy time's would read there. 0 for another seed and one whose first wave no reading sized."
 
 [rows.seed_nbr_up_p50]
 sims = ["strims-sim"]
@@ -1659,7 +1659,7 @@ description = "The uplinks' bytes by layer over every host (`up_*`, adding up to
 sims = ["strims-sim"]
 type = "int"
 unit = "bytes"
-description = "The honest hosts' outbound PUSH_READ message bytes (ChannelMetrics::push_read_bytes), 0 without a `STRIMS_SIM_EXP` flag that turns them on (`push-read`, `uplink-meter`, `uplink-meter-shadow`). Only viewers send them: a child's bytes per second are these over the viewers and the seconds they watched. Their frames and channel headers, where a PUSH_READ went in a frame of its own, count elsewhere (`up_chan_hdr`, `up_vnic`)."
+description = "The honest hosts' outbound PUSH_READ message bytes (ChannelMetrics::push_read_bytes), 0 without a `STRIMS_SIM_EXP` flag that turns them on (`push-read`, `uplink-meter`). Only viewers send them: a child's bytes per second are these over the viewers and the seconds they watched. Their frames and channel headers, where a PUSH_READ went in a frame of its own, count elsewhere (`up_chan_hdr`, `up_vnic`)."
 
 [rows.up_request]
 sims = ["strims-sim"]
@@ -2270,7 +2270,7 @@ description = "The viewers' median count of streams with an open parent."
 sims = ["strims-sim"]
 type = "int"
 none = "-1"
-description = "the seed's relay busy-time reading, `PushStats::upload_capacity`, at the second's end: its last reading of the second, at the stats tick (the sample) the second's counters come from"
+description = "the capacity the seed's meter reads, `PushStats::upload_capacity`, at the second's end: its last reading of the second, at the stats tick (the sample) the second's counters come from"
 
 [columns.seconds.busy]
 sims = ["strims-sim"]
@@ -2531,7 +2531,7 @@ description = "Small packets through the honest viewers present's uplinks in the
 sims = ["strims-sim"]
 type = "int"
 none = "-1"
-description = "the relay busy-time reading, `PushStats::upload_capacity`"
+description = "the capacity the node's meter reads, `PushStats::upload_capacity`"
 
 [columns.bins.busy]
 sims = ["strims-sim"]
@@ -3027,7 +3027,7 @@ sims = ["strims-sim"]
 type = "int"
 unit = "bytes/s"
 none = "empty"
-description = "The upload meter's capacity at the sample, the relay busy-time reading admission and shedding take (`MeterSample::capacity`, `PushStats::upload_capacity`); empty before the host sent anything, when it reads 0."
+description = "The capacity the node's upload meter reads at the sample (`MeterSample::capacity`, `PushStats::upload_capacity`), of the one meter it has by its role: with `STRIMS_SIM_EXP=uplink-meter` (`NodeConfig::upload_meter`'s `Uplink`) a seed that allocates the copies of its one hybrid swarm has the uplink meter, whose one reading its budget takes; every other node, a viewer, a seed that admits or one of two hybrid swarms, and every node without the flag has the busy time's, whose reading here is the one a relay's admission and shedding take, a seed's too; so has a flagged seed whose links tell its uplink meter nothing (a sim without send buffers, until a child reports). Empty without a reading: before the host sent anything, or of the uplink meter before its first and while it is blind. Of the uplink meter, once the stream ended, it falls within seconds to 1024, the least it reads: it says nothing of the uplink there. Runs that have `metered_bps` read the busy time's here at every node, the flag on or not, and runs from the commit that retired that column the uplink meter's at a flagged seed: don't pool a flagged seed's readings across it."
 
 [columns.meter_samples.avail_bps]
 sims = ["strims-sim"]
@@ -3109,14 +3109,14 @@ sims = ["strims-sim"]
 type = "int"
 unit = "bytes/s"
 none = "empty"
-description = "The capacity reading an adaptive seed's latest allocation check measured its first-swarm budget from (`MeterSample::budget_capacity`, `PushStats::seed_budget_capacity`): bounded by what it wrote lately, or where the budget follows the uplink meter (`STRIMS_SIM_EXP=uplink-meter`) that meter's reading (`metered_bps`) at the check; empty at a node that doesn't seed adaptively and before the budget is measured."
+description = "The capacity reading an adaptive seed's latest allocation check measured its first-swarm budget from (`MeterSample::budget_capacity`, `PushStats::seed_budget_capacity`): of the busy time's meter a reading of its own, bounded by what it wrote lately; of the uplink meter (`STRIMS_SIM_EXP=uplink-meter`) what `capacity_bps` was at the check; empty at a node that doesn't seed adaptively and before the budget is measured."
 
 [columns.meter_samples.latest_floor_ms]
 sims = ["strims-sim"]
 type = "int"
 unit = "ms"
 none = "empty"
-description = "The latest floor the seed's latest allocation check read its first-swarm budget's growth from (`MeterSample::latest_floor_ms`, `PushStats::seed_latest_floor_ms`): the least latest excess of its links over the second before the check, which sets the growth over what it wrote lately; empty before the budget is measured, where the check read no fresh round trips or took the uplink meter's reading, and at other nodes."
+description = "The latest floor the seed's latest allocation check read its first-swarm budget's growth from (`MeterSample::latest_floor_ms`, `PushStats::seed_latest_floor_ms`): the least latest excess of its links over the second before the check, which sets the growth over what it wrote lately; empty before the budget is measured, where the check read no fresh round trips, of the uplink meter, whose growth nothing bounds, and at other nodes."
 
 [columns.meter_samples.budget]
 sims = ["strims-sim"]
@@ -3147,14 +3147,16 @@ sims = ["strims-sim"]
 type = "int"
 unit = "bytes/s"
 none = "empty"
-description = "The unbounded capacity reading that sized the adaptive seed's first wave (`SeedSample::first_wave_capacity`, `PushStats::seed_first_wave_capacity`), as of its latest state change in the first swarm at or before the sample; empty at other nodes."
+description = "The capacity reading that sized the adaptive seed's first wave, the busy time's unbounded one, or of an uplink meter that shows the uplink its own (`SeedSample::first_wave_capacity`, `PushStats::seed_first_wave_capacity`), as of its latest state change in the first swarm at or before the sample; empty at other nodes."
 
 [columns.meter_samples.metered_bps]
-sims = ["strims-sim"]
+sims = []
+retired = ["strims-sim"]
+replaced_by = "capacity_bps"
 type = "int"
 unit = "bytes/s"
 none = "empty"
-description = "The seed's uplink meter's latest reading at the sample (`MeterSample::metered`, `PushStats::upload_metered`): what its uplink carries of its runner's frames, whether its budget follows it (`STRIMS_SIM_EXP=uplink-meter`) or not (`uplink-meter-shadow`; a node with a second hybrid swarm). Once the stream ended it falls within seconds to 1024, the least it reads, as a copy's rate and the bytes taken go: it says nothing of the uplink there. Empty before its first, in a run of neither flag, and at a node that doesn't seed adaptively."
+description = "In older runs only, whose nodes had a second upload meter beside the busy time's: the seed's uplink meter's latest reading at the sample, whether its budget followed it (`STRIMS_SIM_EXP=uplink-meter`, at a node with one hybrid swarm) or not (the flag `uplink-meter-shadow`, which went with it). Everything else the node decided took the busy time's, and `capacity_bps` and the rows' `meter_seed_p*` are the busy time's in those runs. Once the stream ended it falls within seconds to 1024, the least it reads: it says nothing of the uplink there. Empty before its first, in a run of neither flag, and at a node that doesn't seed adaptively."
 
 [tables.forecast]
 sims = ["strims-sim"]

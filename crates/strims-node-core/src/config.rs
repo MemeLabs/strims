@@ -77,14 +77,15 @@ pub struct NodeConfig {
     /// a run that reads the reports is compared with one that has this alone
     /// on, not with one that has it off.
     pub push_read: bool,
-    /// The upload meter the node's seed budgets on
-    /// (`Runner::set_upload_meter`): `Main`, the runner's own, by default.
-    /// With `Uplink`, which is experimental, it budgets on the uplink meter
-    /// while that swarm is the one it pushes, and with `UplinkShadow` that
-    /// meter runs beside the runner's, its readings recorded and nothing
-    /// else. Either turns `push_read` on and, while the node seeds a swarm
-    /// whose copies it allocates, has it read what its transports hold unsent
-    /// every 100 ms; a node that seeds none has no meter.
+    /// The meter of the node's upload capacity (`Runner::set_upload_meter`),
+    /// which everything its push policy decides by one takes: `Main`, the busy
+    /// time's, by default, or `Uplink`, which is experimental, the uplink meter
+    /// while the node allocates the copies of its one hybrid swarm and the busy
+    /// time's otherwise (`strims_ppspp::upload_meter`, "Which meter a node
+    /// has"); where the driver doesn't read every link's unsent bytes
+    /// (`NodeSetup::reads_unsent`), the busy time's too until a link's are read
+    /// or a child reports. `Uplink` turns `push_read` on at every node, and has
+    /// one of that role read what its transports hold unsent every 100 ms.
     pub upload_meter: UploadMeterKind,
     /// vnic's peer budget, which gates peer exchange. 0 is unlimited.
     /// Change it at runtime with `Node::set_max_peers`.

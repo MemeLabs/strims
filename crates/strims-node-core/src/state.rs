@@ -39,7 +39,7 @@ use strims_kademlia::ID;
 use strims_ppspp::store::{self, BufferReader};
 use strims_ppspp::{
     FrameRead, Rewind, RewindError, Runner, RunnerError, SwarmId, SwarmKey, SwarmOptions, TapKind,
-    TapLevel, WriterOptions,
+    TapLevel, UploadMeterKind, WriterOptions,
 };
 use strims_proto::types::{Cache, Key};
 use strims_qos::ClassId;
@@ -463,8 +463,8 @@ pub(crate) struct State {
     /// When the capture last flushed, and last sampled the links.
     capture_flushed: Time,
     capture_sampled: Time,
-    /// [`NodeConfig::upload_meter`] runs the uplink meter in a node that
-    /// seeds, and when the links' unsent bytes were last read for it.
+    /// [`NodeConfig::upload_meter`] may be the uplink meter, and when the
+    /// links' unsent bytes were last read for it.
     meters_uplink: bool,
     unsent_sampled: Time,
 }
@@ -520,6 +520,7 @@ impl State {
         local_ws: Option<LinkDescription>,
         interfaces: Interfaces,
         webrtc: Option<RtcFactory>,
+        reads_unsent: bool,
         now: Time,
         events: mpsc::Sender<NodeEvent>,
         rpc_tx: mpsc::UnboundedSender<Outgoing>,
@@ -548,8 +549,9 @@ impl State {
         let broker_class = vnic.add_qos_class(vnic.qos_root(), rpc::BROKER_QOS_WEIGHT)?;
         let mut runner = Runner::new(fork(&mut rng));
         runner.set_upload_capacity(upload_hint(config.upload_capacity, config.rate_limit));
-        let meters_uplink = config.upload_meter.runs_uplink();
+        let meters_uplink = config.upload_meter == UploadMeterKind::Uplink;
         runner.set_push_read(config.push_read || meters_uplink);
+        runner.set_reads_unsent(reads_unsent);
         runner.set_upload_meter(config.upload_meter);
         runner.set_forecasts(config.forecast_log);
         runner.set_request_log(config.request_log);
@@ -1113,9 +1115,10 @@ impl State {
         }
     }
 
-    /// Tells the runner, while it runs the uplink meter, what each ppspp
-    /// peer's transport holds unsent, at most every runner's tick. A link
-    /// without a reading has none to tell.
+    /// Tells the runner, while its meter is the uplink meter or may be by a
+    /// link's word ([`Runner::wants_unsent`]), what each ppspp peer's transport
+    /// holds unsent, at most every runner's tick. A link without a reading has
+    /// none to tell.
     fn sample_unsent(&mut self, now: Time) {
         let State {
             peers,
@@ -1125,7 +1128,7 @@ impl State {
             unsent_sampled,
             ..
         } = self;
-        if !runner.runs_uplink_meter() || now - *unsent_sampled < strims_ppspp::TICK_INTERVAL {
+        if !runner.wants_unsent() || now - *unsent_sampled < strims_ppspp::TICK_INTERVAL {
             return;
         }
         *unsent_sampled = now;

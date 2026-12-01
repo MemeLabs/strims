@@ -618,7 +618,9 @@ struct Config {
     push_read: bool,
     /// The nodes' upload meter (`Runner::set_upload_meter`), which takes the
     /// PUSH_READs where it runs. The harness has no transport to hold bytes
-    /// unsent, and gives it none.
+    /// unsent, and neither gives it any nor says it would
+    /// (`Runner::set_reads_unsent`): a seed has the uplink meter from its first
+    /// report on.
     upload_meter: UploadMeterKind,
 }
 
@@ -4828,41 +4830,55 @@ fn sim_push_read_floods_leave_bounded_state() {
     assert!(floods > 0);
 }
 
-/// The uplink meter runs at the seed alone. Its shadow leaves the run as one
-/// with PUSH_READs alone, and where it drives the budget the run replays; every
-/// honest viewer reads the stream, beside two that forge reports.
+/// A seed that allocates its one swarm's copies has the uplink meter where the
+/// driver says so, once it is told, and reads its own uplink by it, and its
+/// viewers the busy time's. A run with it replays, and every honest viewer reads
+/// the stream, beside two that forge reports. A seed that admits has the busy
+/// time's as its viewers do, and its run is the one where the driver says
+/// nothing; so is one's that allocates and no one tells.
 #[test]
-fn sim_uplink_meter_decides_nothing_as_a_shadow_and_replays() {
-    let run = |upload_meter| {
+fn sim_the_uplink_meter_runs_at_a_seed_that_allocates_and_replays() {
+    let run = |allocation, upload_meter, push_read| {
         let mut cfg = Scenario::FullMesh.config(PushMode::Hybrid, 4);
         cfg.stream_secs = 10;
-        cfg.munro_chunks = 8;
+        // Units of several frames, whose reads a child reports.
+        (cfg.chunk_size, cfg.munro_chunks) = (4096, 8);
         cfg.seed_policy = SeedPolicy {
-            allocation: SeedAllocation::Adaptive,
+            allocation,
             qos: SeedQos::ByAllocation,
         };
-        cfg.push_read = true;
+        cfg.push_read = push_read;
         cfg.adversaries = vec![Attack::PushReadFlood; 2];
         cfg.upload_meter = upload_meter;
         let mut sim = Sim::new(cfg);
         let r = sim.run();
         check_delivery(&r);
+        let allocates = allocation == SeedAllocation::Adaptive;
+        let mut readings = Vec::new();
         for n in &sim.nodes {
-            let seed = n.role == Role::Seed;
-            let runs = seed && upload_meter != UploadMeterKind::Main;
-            assert_eq!(n.runner.runs_uplink_meter(), runs, "{:?}", n.role);
+            let role = upload_meter == UploadMeterKind::Uplink && n.role == Role::Seed && allocates;
+            assert_eq!(n.runner.wants_unsent(), role, "{:?}", n.role);
+            assert_eq!(n.runner.runs_uplink_meter(), role && push_read);
             let stats = n.runner.push_stats(n.swarm).unwrap();
-            assert_eq!(stats.upload_metered.is_some(), runs);
-            if seed {
-                assert!(stats.seed_budget > 0, "{stats:?}");
+            if n.role == Role::Seed {
+                assert_eq!(stats.seed_budget > 0, allocates, "{stats:?}");
+                assert_eq!(stats.seed_budget_capacity > 0, allocates, "{stats:?}");
+                assert!(stats.upload_capacity > 0, "{stats:?}");
             }
+            readings.push((stats.upload_capacity, stats.seed_budget_capacity));
         }
-        (r.trace, r.frames, r.bytes)
+        ((r.trace, r.frames, r.bytes), readings)
     };
-    let main = run(UploadMeterKind::Main);
-    assert_eq!(run(UploadMeterKind::UplinkShadow), main);
-    let driven = run(UploadMeterKind::Uplink);
-    assert_eq!(run(UploadMeterKind::Uplink), driven);
+    use UploadMeterKind::{Main, Uplink};
+    let main = run(SeedAllocation::Adaptive, Main, true);
+    let uplink = run(SeedAllocation::Adaptive, Uplink, true);
+    assert_eq!(run(SeedAllocation::Adaptive, Uplink, true), uplink);
+    // The seed is the first.
+    assert_ne!(uplink.1[0], main.1[0]);
+    let admits = run(SeedAllocation::Admission, Main, true);
+    assert_eq!(run(SeedAllocation::Admission, Uplink, true), admits);
+    let untold = run(SeedAllocation::Adaptive, Main, false);
+    assert_eq!(run(SeedAllocation::Adaptive, Uplink, false), untold);
 }
 
 /// A seed of 20 viewers, each linked to it, whose budget the uplink meter

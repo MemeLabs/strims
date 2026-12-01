@@ -175,9 +175,8 @@
 //!   since. A CANCEL covers a chunk whatever the child asked for it by: a
 //!   child that cancelled a request doesn't want the chunk's push either. An
 //!   adaptive seed still counts a cancelled push's wait in its queue.
-//! - **Upload measurement** is the runner's, shared by its swarms: bytes
-//!   written over the time any peer had data queued. A rarely busy link
-//!   counts as busy at least 5 % of the time.
+//! - **The upload** is the runner's measurement, shared by its swarms, and
+//!   its capacity the reading of the node's one meter ([`crate::upload_meter`]).
 //!
 //! # Seed allocation
 //!
@@ -260,6 +259,9 @@ use crate::scheduler::{PeerPriority, PeerTaskQueue};
 use crate::tap::{
     Admission, AdmitRule, LagEstimate, ParentAction, ParentChoice, Prune, Shed, TapKind, Upload,
 };
+#[cfg(doc)]
+use crate::upload_meter::SEED_GROWTH;
+pub(crate) use crate::upload_meter::UploadInfo;
 
 #[path = "scheduler_seed.rs"]
 pub mod seed;
@@ -380,30 +382,6 @@ pub const UNMEASURED_FANOUT: usize = 4;
 /// What a subscriber costs relative to the stream's data rate (integrity
 /// messages ride along with pushed chunks).
 pub const PUSH_OVERHEAD: f64 = 1.25;
-/// The busy fraction below which the upload measurement can't tell the
-/// capacity apart from more: the capacity estimate uses at least this.
-const MIN_BUSY: f64 = 0.05;
-/// A relay's capacity reading runs at most this many times the most it
-/// wrote lately ([`UploadInfo::written_peak`], at least [`RELAY_FLOOR`])
-/// while its links show no queue ...
-pub const RELAY_GROWTH: f64 = 4.0;
-/// ... this many once their latest round trips stand [`QUEUE_FORMING`]
-/// above their bases ...
-pub const RELAY_GROWTH_FORMING: f64 = 1.5;
-/// An adaptive seed's growth while its links show no queue, once its
-/// window was cut ([`UploadInfo::seed_capacity`]).
-pub const SEED_GROWTH: f64 = 1.5;
-pub const QUEUE_FORMING: Duration = Duration::from_millis(10);
-/// ... and no more than it wrote from [`QUEUE_FORMED`].
-pub const QUEUE_FORMED: Duration = Duration::from_millis(25);
-/// The write rate a relay's bound starts from while it has written less,
-/// in bytes per second: a relay that has carried nothing yet still reads
-/// enough for its first children.
-pub const RELAY_FLOOR: f64 = 32_000.0;
-/// The busy fraction from which the measurement shows a saturated uplink:
-/// below it a known capacity stands, since a link that isn't saturated
-/// shows only a lower bound.
-pub(crate) const SATURATED_BUSY: f64 = 0.5;
 /// The busy fraction (time with data queued) at which a provider sheds
 /// subscribers ...
 pub const SHED_UTILIZATION: f64 = 0.9;
@@ -429,169 +407,6 @@ pub const UNSOLICITED_CANCEL_INTERVAL: Duration = Duration::SECOND;
 pub const REPORT_INTERVAL: Duration = Duration::SECOND;
 /// A node reports to a neighbour for this long after the neighbour asked.
 pub const REPORT_LEASE: Duration = Duration::from_secs(10);
-
-/// The node's upload as the runner measures it: what admission control and
-/// shedding decide on.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct UploadInfo {
-    /// Data bytes written per second over the meter's window.
-    pub(crate) rate: u64,
-    /// The fraction of the window during which data was queued to send ...
-    pub(crate) busy: f64,
-    /// ... and for a peer whose link doesn't hold it back: what an
-    /// adaptive seed's budget reads ([`for_budget`](Self::for_budget));
-    /// `None`: `busy`.
-    pub(crate) budget_busy: Option<f64>,
-    /// ... and of the last 300 ms, and the fraction of those during which
-    /// pushes were queued.
-    pub(crate) busy_recent: f64,
-    pub(crate) push_busy_recent: f64,
-    /// The capacity the driver knows, in bytes per second.
-    pub(crate) hint: Option<u64>,
-    /// The push rate the node's other swarms commit (their subscriptions
-    /// at their stream rates), in bytes per second: this swarm's
-    /// admission, shedding and seed budget leave it room.
-    pub(crate) others: f64,
-    /// The queueing delay past the runner, from the driver's probes of
-    /// the peers' links ([`crate::queue_delay`]); `None` with too few peers.
-    pub(crate) queue_delay: Option<Duration>,
-    /// The same from the links' latest round trips, which see a queue as
-    /// it forms; `None` without fresh readings.
-    pub(crate) latest_delay: Option<Duration>,
-    /// The least `latest_delay` of the last second: a queue that stands
-    /// through the stream's bursts, where one round trip can read a path's
-    /// jitter or a lossy hop's retransmission.
-    pub(crate) latest_floor: Option<Duration>,
-    /// Those links' delivery rates summed, in bytes per second: while a
-    /// queue stands below the runner, what the uplink carries.
-    pub(crate) delivered: f64,
-    /// The rate the uplink delivered at while a queue last stood below the
-    /// runner (bytes per second), growing slowly since as a probe; `None`
-    /// before one stood ...
-    pub(crate) drained: Option<f64>,
-    /// ... and whether one stands now.
-    pub(crate) draining: bool,
-    /// The largest write rate of the last few seconds, in bytes per
-    /// second (held while it's newer than the meter's peak span).
-    pub(crate) written_peak: f64,
-    /// The uplink meter's reading, bytes per second, where a seed's budget
-    /// follows it ([`crate::uplink_meter::node`]); `None` before its first,
-    /// and while the budget takes the runner's own.
-    pub(crate) metered: Option<f64>,
-}
-
-impl UploadInfo {
-    /// The reading an adaptive seed's budget takes: the busy time without
-    /// the time data waited only for links that hold it back.
-    pub(crate) fn for_budget(&self) -> UploadInfo {
-        UploadInfo {
-            busy: self.budget_busy.unwrap_or(self.busy),
-            ..*self
-        }
-    }
-
-    /// The upload capacity in bytes per second. With the driver's hint, the
-    /// hint, or less while the link is saturated (at least
-    /// [`SATURATED_BUSY`]) at a lower rate. Without, the rate while busy: a
-    /// link that is rarely busy has at least `rate / MIN_BUSY`. `None`
-    /// before anything was sent and without a hint.
-    fn capacity(&self) -> Option<f64> {
-        self.capacity_within(f64::INFINITY)
-    }
-
-    /// The capacity a relay admits and sheds subscribers on:
-    /// [`capacity`](Self::capacity), with the busy time's reading at most
-    /// [`RELAY_GROWTH`] times the most it wrote lately, less once its links
-    /// show a queue forming.
-    ///
-    /// Buffers below the runner (vnic's link buffers, socket buffers, a
-    /// data channel's buffered amount) take writes at once, a few hundred
-    /// kilobytes across a relay's links, so its busy time reads next to
-    /// nothing while its uplink is full and the reading runs to
-    /// `rate / MIN_BUSY`, twenty times what it writes. A relay on a thin
-    /// uplink took children for twice its uplink on that before its links
-    /// showed a queue, and its trees fell apart. Bounding the reading by
-    /// what the relay has carried lets it grow a few times per round of
-    /// admissions, as slow start does, and stop once a queue forms: the
-    /// links' latest round trips show one within a probe interval. A
-    /// relay that has carried nothing yet starts from [`RELAY_FLOOR`].
-    /// The driver's hint stands as it is, and so does the delivered rate
-    /// under a standing queue. The seed's budget has its own ramp and
-    /// window validation and its own bound
-    /// ([`seed_capacity`](Self::seed_capacity)); its first wave takes the
-    /// unbounded reading.
-    pub(crate) fn relay_capacity(&self) -> Option<f64> {
-        self.bounded_capacity(self.latest_delay, RELAY_GROWTH)
-    }
-
-    /// The capacity an adaptive seed's measured budget follows, by the
-    /// runner's own measure: [`relay_capacity`](Self::relay_capacity)'s
-    /// bound, at most [`SEED_GROWTH`] once its window was `cut`, its growth
-    /// read from [`latest_floor`](Self::latest_floor). Unbounded, the busy
-    /// time's reading ran four to six times a seed's uplink (buffers below
-    /// the runner take writes at once, and a bursty stream's queue drains
-    /// between bursts, so the drained bound never formed), and a seed whose
-    /// uplink halved shed its copies, idled, read its capacity high again
-    /// and took them back. A single round trip reads jitter as a queue.
-    /// The seed's window validation grows its copies on its own, and the
-    /// least excess of a bursty seed's links reads no queue most of the
-    /// time: at a relay's growth its budget swung from one copy to eleven
-    /// and back within seconds after its uplink halved. Before the first
-    /// cut it grows as a relay does, as slow start doubles until a loss:
-    /// held to [`SEED_GROWTH`] from the start, seeds on lossy and far links
-    /// never took the copies their uplinks paid for.
-    pub(crate) fn seed_capacity(&self, cut: bool) -> Option<f64> {
-        let most = if cut { SEED_GROWTH } else { RELAY_GROWTH };
-        self.bounded_capacity(self.latest_floor, most)
-    }
-
-    /// What an adaptive seed's measured budget takes: the uplink meter's
-    /// reading, at most the capacity the driver knows, or without one
-    /// [`seed_capacity`](Self::seed_capacity) of a seed whose window was cut
-    /// or not, which the meter doesn't go by.
-    pub(crate) fn budget_capacity(&self, window_cut: bool) -> Option<f64> {
-        match (self.metered, self.hint) {
-            (Some(m), Some(h)) => Some(m.min(h as f64)),
-            (Some(m), None) => Some(m),
-            (None, _) => self.seed_capacity(window_cut),
-        }
-    }
-
-    /// [`capacity_within`](Self::capacity_within) at most a growth over the
-    /// most written lately: `most` while the queue `queue` reads none, less
-    /// as it forms.
-    fn bounded_capacity(&self, queue: Option<Duration>, most: f64) -> Option<f64> {
-        let queue = queue.unwrap_or(Duration::ZERO);
-        let growth = if queue < QUEUE_FORMING {
-            most
-        } else if queue < QUEUE_FORMED {
-            RELAY_GROWTH_FORMING.min(most)
-        } else {
-            1.0
-        };
-        let wrote = self.written_peak.max(self.rate as f64).max(RELAY_FLOOR);
-        self.capacity_within(growth * wrote)
-    }
-
-    /// [`capacity`](Self::capacity) with the busy time's reading at most
-    /// `bound`.
-    fn capacity_within(&self, bound: f64) -> Option<f64> {
-        let measured =
-            (self.rate > 0).then(|| (self.rate as f64 / self.busy.max(MIN_BUSY)).min(bound));
-        match (measured, self.hint.map(|h| h as f64)) {
-            (Some(m), Some(h)) if self.busy >= SATURATED_BUSY => Some(m.min(h)),
-            (_, Some(h)) => Some(h),
-            // Below the runner the data waits unseen by the busy time, which
-            // reads many times the uplink while buffers take writes at once,
-            // and next to nothing while the transport stalls. Under a
-            // standing queue what the links deliver is the capacity; after
-            // one it bounds the busy time's reading.
-            (_, None) if self.draining => self.drained,
-            (Some(m), None) => Some(self.drained.map_or(m, |d| m.min(d))),
-            (None, None) => None,
-        }
-    }
-}
 
 /// An exponentially weighted delay estimate (TCP's RTO estimator: mean
 /// with weight 1/8, mean deviation with weight 1/4), plus a peak that
@@ -1121,11 +936,14 @@ pub struct PushStats {
     /// second, and the busy fraction in thousandths.
     pub upload_rate: u64,
     pub upload_busy_permille: u32,
-    /// The upload capacity admission control and shedding estimated from
-    /// it, in bytes per second (0 before anything was sent): the relay
-    /// busy-time reading (`UploadInfo::relay_capacity`), bounded by what
-    /// the node wrote lately, a seed's too. An adaptive seed's budget
-    /// takes its own reading ([`seed_budget_capacity`](Self::seed_budget_capacity)).
+    /// The upload capacity the node's meter reads, in bytes per second (0
+    /// without a reading), as admission control and shedding take it
+    /// (`UploadInfo::relay_capacity`): of the busy time's meter the relay's
+    /// reading, bounded by what the node wrote lately, a seed's too, whose
+    /// budget takes a reading of its own
+    /// ([`seed_budget_capacity`](Self::seed_budget_capacity)); of the uplink
+    /// meter, where the node has that ([`crate::upload_meter`], "Which meter a
+    /// node has"), the one reading everything takes.
     pub upload_capacity: u64,
     /// The node's queueing delay past the runner, from its peers' ping
     /// round trips; `None` with too few peers.
@@ -1174,7 +992,7 @@ pub struct PushStats {
     /// stream slots (zero until measured), the window and the copies in
     /// effect; and its first wave, the most copies the window opened
     /// before the budget was measured, with the capacity reading (bytes per
-    /// second) that sized them: the budget's busy time's, unbounded
+    /// second) that sized them: the node's meter's
     /// (`UploadInfo::capacity` over `UploadInfo::for_budget`).
     pub seed_budget: usize,
     pub seed_window: usize,
@@ -1182,25 +1000,21 @@ pub struct PushStats {
     pub seed_first_wave: usize,
     pub seed_first_wave_capacity: u64,
     /// The capacity reading (bytes per second) the latest check measured
-    /// `seed_budget` from: `UploadInfo::seed_capacity` over the budget's
-    /// busy time (`UploadInfo::for_budget`), bounded by what the seed wrote
-    /// lately and, once its window was cut, by [`SEED_GROWTH`]; or where the
-    /// budget followed the uplink meter, its reading, at most the capacity
-    /// the driver knows (`UploadInfo::budget_capacity`). Zero until measured.
-    /// Not [`upload_capacity`](Self::upload_capacity), the relay reading.
+    /// `seed_budget` from (`UploadInfo::seed_capacity` over
+    /// `UploadInfo::for_budget`): of the busy time's meter the budget's busy
+    /// time's, bounded by what the seed wrote lately and, once its window was
+    /// cut, by [`SEED_GROWTH`]; of the uplink meter its reading, as at that
+    /// check [`upload_capacity`](Self::upload_capacity) was. Zero until
+    /// measured.
     pub seed_budget_capacity: u64,
     /// The latest floor (ms) the latest check read
     /// `seed_budget_capacity`'s growth from: the least latest excess of the
     /// seed's links over the last second (`UploadInfo::latest_floor`),
     /// which sets the growth over what it wrote lately ([`SEED_GROWTH`]
     /// while it reads no queue forming, less as one forms). `None` until
-    /// measured, where the check read no fresh round trips, and where it took
-    /// the uplink meter's reading, whose growth nothing bounds.
+    /// measured, where the check read no fresh round trips, and of the uplink
+    /// meter, whose growth nothing bounds.
     pub seed_latest_floor_ms: Option<u64>,
-    /// The node's uplink meter's latest reading, bytes per second, whether
-    /// or not the budget follows it ([`crate::UploadMeterKind`]), in every
-    /// swarm alike. `None` before its first, and without the meter.
-    pub upload_metered: Option<u64>,
     /// Channels, and those whose peer we ask for lazy HAVEs and those whose
     /// peer asked lazy HAVEs of us.
     pub pace_channels: usize,
@@ -3343,114 +3157,6 @@ mod tests {
             l.update(Duration::from_secs(5), now);
         }
         assert_eq!(l.deadline(), DEADLINE_MAX);
-    }
-
-    #[test]
-    fn capacity_is_the_rate_while_busy() {
-        let u = UploadInfo {
-            rate: 1000,
-            busy: 0.5,
-            ..Default::default()
-        };
-        assert_eq!(u.capacity(), Some(2000.0));
-        let idle = UploadInfo {
-            rate: 1000,
-            busy: 0.0,
-            ..Default::default()
-        };
-        assert_eq!(idle.capacity(), Some(1000.0 / MIN_BUSY));
-        assert_eq!(UploadInfo::default().capacity(), None);
-    }
-
-    #[test]
-    fn a_relay_reads_at_most_a_few_times_what_it_wrote() {
-        let idle = UploadInfo {
-            rate: 50_000,
-            busy: 0.0,
-            written_peak: 60_000.0,
-            ..Default::default()
-        };
-        assert_eq!(idle.capacity(), Some(50_000.0 / MIN_BUSY));
-        assert_eq!(idle.relay_capacity(), Some(RELAY_GROWTH * 60_000.0));
-        assert_eq!(idle.seed_capacity(false), Some(RELAY_GROWTH * 60_000.0));
-        assert_eq!(idle.seed_capacity(true), Some(SEED_GROWTH * 60_000.0));
-        // Less once a queue forms, and what it wrote once one stands.
-        let forming = UploadInfo {
-            latest_delay: Some(QUEUE_FORMING),
-            ..idle
-        };
-        assert_eq!(
-            forming.relay_capacity(),
-            Some(RELAY_GROWTH_FORMING * 60_000.0)
-        );
-        let formed = UploadInfo {
-            latest_delay: Some(QUEUE_FORMED),
-            ..idle
-        };
-        assert_eq!(formed.relay_capacity(), Some(60_000.0));
-        // A relay that has carried nothing yet starts from the floor, which
-        // bounds the reading without raising it.
-        let new = UploadInfo {
-            rate: 10_000,
-            busy: 0.0,
-            ..Default::default()
-        };
-        assert_eq!(new.relay_capacity(), Some(RELAY_GROWTH * RELAY_FLOOR));
-        let quiet = UploadInfo { rate: 1000, ..new };
-        assert_eq!(quiet.relay_capacity(), Some(1000.0 / MIN_BUSY));
-        // A reading the busy time backs stands.
-        let busy = UploadInfo { busy: 0.8, ..idle };
-        assert_eq!(busy.relay_capacity(), Some(50_000.0 / 0.8));
-    }
-
-    #[test]
-    fn a_relay_keeps_the_hint_and_the_drained_rate() {
-        let idle = UploadInfo {
-            rate: 50_000,
-            busy: 0.0,
-            written_peak: 50_000.0,
-            ..Default::default()
-        };
-        let hinted = UploadInfo {
-            hint: Some(5_000_000),
-            ..idle
-        };
-        assert_eq!(hinted.relay_capacity(), Some(5_000_000.0));
-        let draining = UploadInfo {
-            drained: Some(400_000.0),
-            draining: true,
-            latest_delay: Some(QUEUE_FORMED),
-            ..idle
-        };
-        assert_eq!(draining.relay_capacity(), Some(400_000.0));
-    }
-
-    #[test]
-    fn a_saturated_link_takes_the_smaller_of_hint_and_measurement() {
-        let busy = UploadInfo {
-            rate: 1000,
-            busy: 0.5,
-            ..Default::default()
-        };
-        let hinted = |hint| UploadInfo {
-            hint: Some(hint),
-            ..busy
-        };
-        assert_eq!(hinted(1500).capacity(), Some(1500.0));
-        assert_eq!(hinted(5000).capacity(), Some(2000.0));
-        // A link that isn't saturated shows only a lower bound.
-        let idle = UploadInfo {
-            busy: 0.1,
-            hint: Some(5000),
-            ..busy
-        };
-        assert_eq!(idle.capacity(), Some(5000.0));
-        // Before anything was sent, the hint alone.
-        let unsent = UploadInfo {
-            hint: Some(1500),
-            ..UploadInfo::default()
-        };
-        assert_eq!(unsent.capacity(), Some(1500.0));
     }
 
     #[test]

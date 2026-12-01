@@ -67,6 +67,13 @@ pub trait Net: Clone + Send + Sync + 'static {
         None
     }
 
+    /// Whether a [`link_probe`](Net::link_probe) of any of its streams reads
+    /// what the stream holds unsent (`NodeSetup::reads_unsent`; a WebRTC
+    /// endpoint's data channels say it of themselves). The default doesn't.
+    fn reads_unsent(&self) -> bool {
+        false
+    }
+
     /// Has the transport under link `link` hand the node's link log what
     /// only it can tell (`NodeConfig::link_log`: the holds of its writes,
     /// its readings as it decides them). The default tells nothing.
@@ -283,6 +290,19 @@ impl Net for TokioNet {
         {
             let _ = (stream, ws);
             None
+        }
+    }
+
+    /// On Linux, unless the kernel refuses the probes' netlink sockets (a
+    /// sandbox can).
+    fn reads_unsent(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            crate::sock_diag::opens()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
         }
     }
 

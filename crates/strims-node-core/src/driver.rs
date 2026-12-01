@@ -420,6 +420,12 @@ pub struct NodeSetup {
     pub webrtc_addrs: Vec<SocketAddr>,
     /// Builds the WebRTC endpoint when the interface is enabled.
     pub rtc: Option<RtcFactory>,
+    /// The driver reads what the transport of every link it makes holds
+    /// unsent ([`LinkProbe::unsent`], or the endpoint's
+    /// [`buffered_amount`](crate::rtc::RtcEndpoint::buffered_amount)), which
+    /// says which meter a seed's uplink has
+    /// (`Runner::set_reads_unsent`). `false` where it reads none of a kind.
+    pub reads_unsent: bool,
 }
 
 impl fmt::Debug for NodeSetup {
@@ -432,6 +438,7 @@ impl fmt::Debug for NodeSetup {
             .field("ws_uri", &self.ws_uri)
             .field("webrtc_addrs", &self.webrtc_addrs)
             .field("rtc", &self.rtc.is_some())
+            .field("reads_unsent", &self.reads_unsent)
             .finish()
     }
 }
@@ -589,6 +596,7 @@ pub fn start<I: NodeIo>(
         describe(LinkInterface::Ws, &setup.ws_uri),
         setup.interfaces,
         setup.rtc,
+        setup.reads_unsent,
         io.now(),
         events_tx,
         rpc_tx,
@@ -1088,18 +1096,23 @@ mod tests {
         /// An input its first `busy` sends, as one arriving mid-pass.
         mid_pass: std::cell::Cell<Option<Input<()>>>,
         inputs: Option<Inputs<()>>,
-        /// How often its probes were asked what their links hold unsent.
+        /// How often its probes were asked what their links hold unsent, and
+        /// that they can't tell (else 1000 bytes).
         asked: Arc<std::sync::atomic::AtomicU64>,
+        mute: bool,
     }
 
-    /// The probe of a link whose transport holds 1000 bytes.
     #[derive(Debug)]
-    struct FakeProbe(Arc<std::sync::atomic::AtomicU64>);
+    struct FakeProbe {
+        asked: Arc<std::sync::atomic::AtomicU64>,
+        mute: bool,
+    }
 
     impl LinkProbe for FakeProbe {
         fn sample(&mut self, _: Time) -> Option<strims_ppspp_capture::Sample> {
-            self.0.fetch_add(1, Ordering::SeqCst);
-            Some(strims_ppspp_capture::Sample::WebRtc { buffered: 1_000 })
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            let sample = strims_ppspp_capture::Sample::WebRtc { buffered: 1_000 };
+            (!self.mute).then_some(sample)
         }
     }
 
@@ -1129,7 +1142,10 @@ mod tests {
 
         fn spawn_link(&mut self, link: LinkKey, (): (), channels: LinkChannels<()>) -> LinkTasks {
             self.log.borrow_mut().push("link");
-            let probe = channels.probe.then(|| FakeProbe(self.asked.clone()));
+            let probe = channels.probe.then(|| FakeProbe {
+                asked: self.asked.clone(),
+                mute: self.mute,
+            });
             self.links.push((link, channels));
             LinkTasks {
                 reader: TaskGuard::new(|| {}),
@@ -1209,6 +1225,7 @@ mod tests {
             ws_uri: None,
             webrtc_addrs: Vec::new(),
             rtc: None,
+            reads_unsent: false,
         };
         let (_node, _events, task) = start(&config, setup, io).unwrap();
         for _ in 0..n {
@@ -1373,8 +1390,14 @@ mod tests {
         browser_with(NodeConfig::new(key_from_seed(&[i; 32]), u64::from(i)))
     }
 
-    /// [`browser`] with `config`.
+    /// [`browser`] with `config`, whose driver reads what its links hold.
     fn browser_with(config: NodeConfig) -> Side {
+        browser_of(config, true, FakeIo::default())
+    }
+
+    /// [`browser`] with `config` and the driver `io`, which says that it
+    /// `reads_unsent` or doesn't.
+    fn browser_of(config: NodeConfig, reads_unsent: bool, io: FakeIo) -> Side {
         let (closed_tx, closed) = mpsc::unbounded_channel();
         let setup = NodeSetup {
             interfaces: Interfaces {
@@ -1393,8 +1416,9 @@ mod tests {
                     closed: closed_tx,
                 })
             })),
+            reads_unsent,
         };
-        let (node, events, task) = start(&config, setup, FakeIo::default()).unwrap();
+        let (node, events, task) = start(&config, setup, io).unwrap();
         Side {
             _node: node,
             events,
@@ -1893,17 +1917,30 @@ mod tests {
         }
     }
 
-    /// With an uplink meter a node has its links probed, and while it seeds
-    /// a swarm by its own allocation reads what each holds unsent once a
-    /// tick; a viewer, and a node of the runner's meter, read none.
+    /// With the kind `Uplink` a node has its links probed, and while its role is
+    /// the uplink meter's, as a seed's of one hybrid swarm is, reads what each
+    /// holds unsent once a tick; a viewer, a seed of two and a node of the kind
+    /// `Main` read none. The seed has that meter where its driver says it reads
+    /// them, or once it read one.
     #[test]
-    fn a_seeds_uplink_meter_reads_what_its_links_hold_unsent() {
-        use strims_ppspp::UploadMeterKind::{Main, Uplink, UplinkShadow};
-        for kind in [Main, Uplink, UplinkShadow] {
+    fn an_uplink_meter_reads_what_its_links_hold_unsent() {
+        use strims_ppspp::UploadMeterKind::{Main, Uplink};
+        for (kind, reads, mute) in [
+            (Main, true, false),
+            (Uplink, true, false),
+            (Uplink, true, true),
+            (Uplink, false, false),
+            (Uplink, false, true),
+        ] {
+            let case = format!("{kind:?} {reads} {mute}");
             let side = |i: u8| {
                 let mut config = NodeConfig::new(key_from_seed(&[i; 32]), u64::from(i));
                 config.upload_meter = kind;
-                browser_with(config)
+                let io = FakeIo {
+                    mute,
+                    ..FakeIo::default()
+                };
+                browser_of(config, reads, io)
             };
             let x = ExchangeId::from(KeyData::from_ffi(1));
             let (mut a, mut b) = (side(1), side(2));
@@ -1916,14 +1953,14 @@ mod tests {
             let pa = peer_added(&mut a).expect("a's peer");
             let pb = peer_added(&mut b).expect("b's peer");
             for s in [&a, &b] {
-                assert_eq!(s.task.io.links[0].1.probe, kind != Main, "{kind:?}");
+                assert_eq!(s.task.io.links[0].1.probe, kind != Main, "{case}");
             }
             let options = strims_ppspp::SwarmOptions {
                 live_window: 1024,
                 ..Default::default()
             };
             let asked = |s: &Side| s.task.io.asked.load(Ordering::SeqCst);
-            // No one seeds yet.
+            // No one has a swarm yet.
             for _ in 0..5 {
                 now += Duration::from_millis(100);
                 settle(&mut a, &mut b, now);
@@ -1942,7 +1979,7 @@ mod tests {
                     reply,
                 )
                 .unwrap();
-            let sb = b.task.state.add_swarm(id, options).unwrap();
+            let sb = b.task.state.add_swarm(id, options.clone()).unwrap();
             a.task.state.run_swarm(&pa.host_id, sa, 1, 2, now).unwrap();
             b.task.state.run_swarm(&pb.host_id, sb, 2, 1, now).unwrap();
             for _ in 0..10 {
@@ -1950,12 +1987,42 @@ mod tests {
                 settle(&mut a, &mut b, now);
             }
             let want = if kind == Main { 0 } else { 5 };
-            assert_eq!((asked(&a), asked(&b)), (want, 0), "{kind:?}");
-            assert_eq!(a.task.state.runner.runs_uplink_meter(), kind != Main);
-            assert!(!b.task.state.runner.runs_uplink_meter());
-            // The reading a tick makes shows in what the node says of itself.
-            let push = a.task.state.runner.push_stats(sa).unwrap();
-            assert_eq!(push.upload_metered.is_some(), kind != Main);
+            assert_eq!((asked(&a), asked(&b)), (want, 0), "{case}");
+            let runs = |s: &Side| s.task.state.runner.runs_uplink_meter();
+            let uplink = kind == Uplink && (reads || !mute);
+            assert_eq!((runs(&a), runs(&b)), (uplink, false), "{case}");
+            // The reading a tick makes shows in what the node says of itself:
+            // none of a meter that is told nothing.
+            let push = |s: &Side, k| s.task.state.runner.push_stats(k).unwrap();
+            let blind = uplink && mute;
+            assert_eq!(push(&a, sa).upload_capacity == 0, blind, "{case}");
+            // With a second swarm that pushes it reads none more. Once that
+            // goes the uplink meter is back after a while, meanwhile read only
+            // where the driver doesn't read every link.
+            let key = key_from_seed(&[7; 32]);
+            let second = strims_ppspp::SwarmId::new(&key.public);
+            let second = a.task.state.add_swarm(second, options).unwrap();
+            for _ in 0..10 {
+                now += Duration::from_millis(50);
+                settle(&mut a, &mut b, now);
+            }
+            assert_eq!((asked(&a), asked(&b)), (want, 0), "{case}");
+            assert_eq!((runs(&a), runs(&b)), (false, false), "{case}");
+            a.task.state.remove_swarm(second).unwrap();
+            let back = now + strims_ppspp::upload_meter::RETURN_AFTER;
+            while now < back {
+                now += Duration::from_millis(100);
+                settle(&mut a, &mut b, now);
+                assert!(!runs(&a) || now >= back, "{case}");
+            }
+            let waits = kind == Uplink && !reads;
+            assert_eq!(asked(&a) > want + 90, waits, "{case}");
+            for _ in 0..5 {
+                now += Duration::from_millis(100);
+                settle(&mut a, &mut b, now);
+            }
+            assert_eq!((runs(&a), runs(&b)), (uplink, false), "{case}");
+            assert_eq!(asked(&b), 0);
         }
     }
 
@@ -1988,6 +2055,7 @@ mod tests {
             ws_uri: None,
             webrtc_addrs: Vec::new(),
             rtc: None,
+            reads_unsent: false,
         };
         assert!(matches!(
             start(&config, setup, FakeIo::default()),

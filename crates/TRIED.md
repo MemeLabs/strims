@@ -410,6 +410,40 @@ bursts (wan-super-peer ×1.06), and raw delivery rates (under half the best
 other link's) took far links that TCP holds back under a competing upload
 (seed 4 again), which the window's base round trip corrects.
 
+**The uplink meter at every node, relays too.** (d91412567, on e986683ab)
+One meter for every role: a relay's hold of the subscriptions it serves, never
+cut, and several swarms' of what they pay for together. A relay hears of few
+units, of the pace its parents feed it at and not its uplink's, so it reads the
+hold, or uncut four times what it carried as a queue goes. Against the same
+meter at the seed alone (19 cells, 16 seeds): honest viewers' rejections of
+their requests ×1.3–3.9 in the honest stars, halvings and meshes; and
+thin-15-10's relays, which read 1.25 of a full uplink at the median where the
+busy time's read 0.91, took ×2.1 the subscriptions, with lag p99 ×1.83
+[1.64, 2.05] and stalls of 4.25 s 0.29 → 2.62 a viewer-minute. It won lag p99
+in halve-15-10 (×0.82 [0.69, 0.97]), halve-7-10 (×0.87) and star-31-10 (×0.90).
+The arm also had the next entry's first wave, which alone is ×1.36 in thin-15-10
+and ×0.85 in halve-15-10.
+
+**A first wave bounded by the uplink meter before it shows the uplink, or by
+nothing.** (on 85ac72947, uncommitted) Until units or a queue say, the meter
+reads four times what the node carried over two seconds, most of them before it
+had anything to send, or what its copies cost. As the bound of the ramp that
+stops it at two copies where the rate over the busy time let it take four:
+thin-15-10 lag p99 ×1.36 [1.20, 1.55] (16 seeds; halve-15-10 ×0.85 [0.76, 0.94]
+with rejections ×1.40). Without a bound the wave opened two copies 33 ms into
+the stream: star-31-5 browsers ×1.23 [0.94, 1.61] (8 seeds), 0 → 3 collapsed.
+The bound that landed, the rate over the busy time until the meter shows the
+uplink, was chosen among the three on those seeds; its own check on fresh ones
+is in the commit that landed it.
+
+**A blind seed's uplink meter, with the window alone to hold its copies.** (on
+85ac72947, uncommitted) A seed whose links told its uplink meter nothing (no
+levels, no report) had no reading, so no budget, and its window opened copies as
+its pushes kept up, into a full uplink. Forced so, against the busy time's meter
+(6 seeds, hostile off): lag p99 ×1.84 in star-15-10, ×5.7 in halve-15-10 (stalls
+of 1.25 s 0 → 6.1 a viewer-minute), ×1.23 in star-31-5, the seed's mean copies
+×1.8 to ×4. Such a seed has the busy time's now, run for run.
+
 **1.5 times what was carried, past the cap after a cut.** (the uplink meter's
 program driving a seed's budget, on 22d828bf3, uncommitted) Where a cut budget
 read the hold it read net 1's larger of that and 1.5 times the carried, always

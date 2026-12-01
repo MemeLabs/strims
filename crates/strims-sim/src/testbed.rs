@@ -1469,7 +1469,6 @@ impl Run {
             // the run's.
             channel_bytes: u("channel_bytes"),
             vnic_bytes: u("bytes_written").unwrap_or(0),
-            metered: u("metered"),
             ..MeterSample::default()
         })
     }

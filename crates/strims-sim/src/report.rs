@@ -1699,7 +1699,8 @@ impl Report {
     /// fractions of what the host could upload at each sample
     /// ([`upload_cap_at`](Report::upload_cap_at)):
     /// (capacity ÷ cap, the push rate its subscriptions commit ÷ cap) per
-    /// sample, the capacity the relay busy-time reading
+    /// sample, the capacity the reading of the meter the node has, as
+    /// `PushStats::upload_capacity` gives it
     /// ([`MeterSample::capacity`](crate::stats::MeterSample::capacity)), a
     /// seed's too. A sample whose truth is 0 (an outage) has no ratio and
     /// is left out, as every sample is without a cap: the seed's are

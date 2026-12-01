@@ -256,8 +256,13 @@ fn a_meter_without_a_level_or_a_report_that_counted_is_blind() {
     let [a, b] = swarms();
     let mut m = NodeMeter::new(p.iter().copied());
     m.read(at(0), &load());
-    let reading = m.reading();
+    let reading = m.last();
     assert!(reading.is_some());
+    let sighted = |m: &mut NodeMeter| {
+        let r = m.reading();
+        assert!(!r.queue);
+        r.capacity
+    };
     m.pushed(at(10), p[0], (a, 1), 4_000);
     m.unsent(at(10), p[0], None);
     for r in [
@@ -266,18 +271,18 @@ fn a_meter_without_a_level_or_a_report_that_counted_is_blind() {
     ] {
         m.report(at(20), &r);
     }
-    assert_eq!((m.sighted(), m.reading()), (None, reading));
+    assert_eq!((sighted(&mut m), m.last()), (None, reading));
     m.report(at(20), &report(p[0], a, &[(1, 8_000)]));
-    assert_eq!(m.sighted(), reading);
+    assert_eq!(sighted(&mut m), reading);
     m.remove(at(30), p[0]);
-    assert_eq!((m.sighted(), m.reading()), (None, reading));
+    assert_eq!((sighted(&mut m), m.last()), (None, reading));
     m.unsent(at(30), p[1], Some(0));
-    assert_eq!(m.sighted(), reading);
+    assert_eq!(sighted(&mut m), reading);
     // It has had one.
     m.unsent(at(40), p[1], None);
-    assert_eq!(m.sighted(), reading);
+    assert_eq!(sighted(&mut m), reading);
     m.remove(at(50), p[1]);
-    assert_eq!(m.sighted(), None);
+    assert_eq!(sighted(&mut m), None);
 }
 
 /// What comes at an earlier time than what came before counts at the later
@@ -319,21 +324,17 @@ fn bytes_count_by_their_class() {
     assert_eq!((i.push_1s, i.taken_2s), (4_000.0, 4_320.0));
 }
 
+/// The program goes by what the budget says of itself, a seed's.
 #[test]
-fn several_swarms_copies_are_summed_at_their_mean_rate() {
-    let a = load();
-    let b = SeedLoad {
-        copies: 6,
-        copy_rate: 50_000.0,
-        lowered: true,
-        elapsed: Duration::from_secs(3),
-    };
-    let both = a.and(b);
-    assert_eq!(both.copies, 8);
-    assert_eq!(both.copy_rate, 100_000.0);
-    assert!(both.lowered && both.ctx().cut && !a.ctx().cut);
-    assert_eq!(both.elapsed, Duration::from_secs(3));
-    assert_eq!(a.ctx().role, Role::Seed);
+fn a_seeds_load_is_the_programs_context() {
+    let l = load();
+    let cut = SeedLoad { lowered: true, ..l };
+    for (l, is) in [(l, false), (cut, true)] {
+        let c = l.ctx();
+        assert_eq!((c.role, c.cut), (Role::Seed, is));
+        assert_eq!((c.copies, c.copy_rate), (2, 250_000.0));
+        assert_eq!(c.elapsed, Duration::SECOND);
+    }
 }
 
 #[test]
@@ -341,7 +342,7 @@ fn a_reading_comes_at_every_second_tick() {
     let (_, p) = peers(1);
     let [a, _] = swarms();
     let mut m = NodeMeter::new(p.iter().copied());
-    assert_eq!(m.reading(), None);
+    assert_eq!(m.last(), None);
     let mut seen = Vec::new();
     for tick in 0..20 {
         let now = at(100 * tick);
@@ -350,18 +351,83 @@ fn a_reading_comes_at_every_second_tick() {
             m.pushed(t, p[0], (a, tick as u32), 4_000);
         }
         // A copy so slow that the reading follows what is carried.
-        let copy_rate = 1_000.0;
-        m.read(
-            now,
-            &SeedLoad {
-                copy_rate,
-                ..load()
-            },
-        );
-        let r = m.reading().unwrap();
+        let slow = SeedLoad {
+            copy_rate: 1_000.0,
+            ..load()
+        };
+        m.read(now, &slow);
+        let r = m.last().unwrap();
         assert!(r.is_finite() && r > 0.0);
         seen.push(r);
     }
     assert!(seen.chunks(2).all(|w| w[0] == w[1]), "{seen:?}");
     assert_ne!(seen[0], seen[2]);
+}
+
+/// The program's queue is the node's: standing at the latest reading, and the
+/// reading then what it delivers, which shows the uplink, as it doesn't where
+/// nothing counts and no queue stands.
+#[test]
+fn a_queue_the_program_reads_is_the_nodes() {
+    let (_, p) = peers(1);
+    let [a, _] = swarms();
+    let mut m = NodeMeter::new(p.iter().copied());
+    let mut queued = Vec::new();
+    for tick in 0..30 {
+        let now = at(100 * tick);
+        m.pushed(now, p[0], (a, tick as u32), 20_000);
+        let held = if (5..20).contains(&tick) { 60_000 } else { 0 };
+        m.unsent(now, p[0], Some(held));
+        m.read(now + Duration::from_millis(50), &load());
+        let r = m.reading();
+        let t = *m.meter.trace().unwrap();
+        assert_eq!((r.queue, r.shown), (t.queue, t.queue));
+        assert!(r.capacity.is_some());
+        if r.queue {
+            let dl = strims_base::math::exp2(t.dl);
+            assert_eq!(r.capacity, Some(dl));
+        }
+        queued.push(r.queue);
+    }
+    // From a second of it on, and not once it is gone.
+    assert!(!queued[..14].iter().any(|&q| q), "{queued:?}");
+    assert!(queued[16..20].iter().all(|&q| q), "{queued:?}");
+    assert!(!queued[24..].iter().any(|&q| q), "{queued:?}");
+}
+
+/// A reading shows the uplink while a unit counts that it is then of: not
+/// before the first report, nor a second after the last unit that was reported
+/// in time, nor while the units read past what is believed of them.
+#[test]
+fn a_reading_shows_the_uplink_while_it_is_of_units() {
+    let (_, p) = peers(1);
+    let [a, _] = swarms();
+    // A unit of 32 KiB past its first frame every 100 ms, 0.36 MB/s, read in
+    // so many ms: the cap is of 1.5 MB/s.
+    for (ms, believed) in [(60, true), (30, true), (2, false)] {
+        let mut m = NodeMeter::new(p.iter().copied());
+        let mut shown = Vec::new();
+        for tick in 0..60 {
+            let now = at(100 * tick);
+            m.pushed(now, p[0], (a, tick as u32), 36_864);
+            m.unsent(now, p[0], Some(0));
+            if (20..40).contains(&tick) {
+                let mut r = report(p[0], a, &[(tick as u64, 36_864)]);
+                r.units[0].as_mut().unwrap().span = Duration::from_millis(ms);
+                m.report(now + Duration::from_millis(40), &r);
+            }
+            m.read(now + Duration::from_millis(50), &load());
+            let r = m.reading();
+            let t = m.meter.trace().unwrap();
+            assert_eq!(r.shown, t.shown);
+            assert!(!t.queue && r.capacity.is_some());
+            if r.shown {
+                assert!(t.level.unwrap() <= t.cap, "{t:?}");
+            }
+            shown.push(r.shown);
+        }
+        assert!(!shown[..20].iter().any(|&s| s), "{shown:?}");
+        assert!(shown[22..40].iter().all(|&s| s == believed), "{shown:?}");
+        assert!(!shown[52..].iter().any(|&s| s), "{shown:?}");
+    }
 }

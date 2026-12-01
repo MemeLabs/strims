@@ -149,9 +149,9 @@ pub enum Role {
 pub struct Ctx {
     pub role: Role,
     /// The budget is cut: a check lowered it to fewer copies because its
-    /// capacity reading fell, not the stream's rate or the node's other load
-    /// alone, and it has bound the copies since ([`crate::uplink_meter::node`], "A budget it
-    /// drives"). In the bench one that another meter drives is cut once it was
+    /// capacity reading fell, not the stream's rate alone, and it has bound the
+    /// copies since ([`crate::uplink_meter::node`], "A budget it drives"). In
+    /// the bench one that another meter drives is cut once it was
     /// lowered, and stays so, as main's window does; so is a swarm sim's
     /// replayed (hack/looped-meter's sim_obs.py).
     pub cut: bool,

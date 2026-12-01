@@ -13,7 +13,7 @@
     clippy::indexing_slicing
 )]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use strims_base::rng::{DetRng, det_rng};
@@ -3950,19 +3950,21 @@ fn collapse_case(viewers: usize, seed_up_mbit: u64, secs: u64) -> Calibration {
     }
 }
 
-/// With an uplink meter flag the seed reads its uplink from two seconds into
-/// the stream to its end, near what it is (within a factor of 3: a smoke
-/// test, no score of it), and the viewers none; without one no node does. A
-/// run replays, its row whole; the shadow decides nothing: its run is the one
-/// with PUSH_READs alone, but for the reading; and driving the budget, the
-/// meter moves the run. A 10 Mbit/s seed's star of three viewers, which the
-/// nodes don't know the uplinks of, over TCP and over each data channel
-/// stack, whose amounts the meter reads each in its way.
+/// With the uplink meter flag it is the seed's upload meter: it reads its
+/// uplink from two seconds into the stream to its end, near what it is (within
+/// a factor of 3: a smoke test, no score of it), and its budget takes that
+/// reading. The viewers' is the busy time's, which reads once they wrote
+/// something, relay or not. A run replays, its row whole, and is another than
+/// one with PUSH_READs alone, whose seed's is the busy time's too. A 10 Mbit/s
+/// seed's star of three viewers, which the nodes don't know the uplinks of, over
+/// TCP and over each data channel stack, whose amounts the meter reads each in
+/// its way.
 #[test]
-fn the_uplink_meter_reads_at_the_seed_with_its_flags_alone() {
+fn the_uplink_meter_is_the_seeds_with_its_flag() {
     let c = collapse_case(3, 10, 8);
-    // The run's row, its seed's readings beside what they are of, and its
-    // meter samples without the readings.
+    // The run's row and its meter samples, the seed's readings beside what
+    // they are of and the floor and the budget's, and the viewers' readings
+    // once they wrote.
     let run = |flag: &'static str, links: Option<Option<SctpProfile>>| {
         let mut s = calibration_star_scenario(1, &c);
         if let Some(stack) = links {
@@ -3974,23 +3976,25 @@ fn the_uplink_meter_reads_at_the_seed_with_its_flags_alone() {
         let (seed, live) = (swarm.seed, swarm.start + secs(2)..swarm.stop);
         let mut readings = Vec::new();
         let mut meters = Vec::new();
+        let mut viewers = Vec::new();
         for (h, host) in r.hosts.iter().enumerate() {
             for m in &host.runner.meter {
-                let mut m = m.clone();
-                let read = m.metered.take();
                 if h == seed && live.contains(&m.t) {
-                    readings.push((read, r.upload_cap_at(h, m.asked).unwrap()));
-                } else if h != seed {
-                    assert_eq!(read, None, "{}", host.name);
+                    let budget = m.budget_capacity.get(&0).copied();
+                    let floor = m.latest_floor_ms.get(&0).copied();
+                    let truth = r.upload_cap_at(h, m.asked).unwrap();
+                    readings.push((m.capacity, truth, budget, floor));
+                } else if h != seed && m.rate > 0 {
+                    viewers.push(m.capacity);
                 }
-                meters.push(m);
+                meters.push(m.clone());
             }
         }
         assert!(readings.len() > 4, "{flag}: {readings:?}");
         let row = r.row("uplink_meter", None);
         let mut row: serde_json::Value = serde_json::from_str(&row).unwrap();
         row.as_object_mut().unwrap().remove("wall_secs").unwrap();
-        (row, readings, meters)
+        (row, meters, readings, viewers)
     };
     let chromium = Some(Some(SctpProfile::CHROMIUM));
     for (name, links) in [
@@ -4000,22 +4004,29 @@ fn the_uplink_meter_reads_at_the_seed_with_its_flags_alone() {
         ("str0m's model", Some(Some(SctpProfile::STR0M))),
         ("str0m", Some(None)),
     ] {
-        let (shadow, readings, shadowed) = run("uplink-meter-shadow", links);
-        for (read, truth) in &readings {
-            let ratio = read.unwrap() as f64 / *truth as f64;
+        let up = run("uplink-meter", links);
+        let (_, _, readings, viewers) = &up;
+        let of_seed: BTreeSet<u64> = readings.iter().map(|r| r.0).collect();
+        for (read, truth, _, floor) in readings {
+            let ratio = *read as f64 / *truth as f64;
             assert!((0.33..3.0).contains(&ratio), "{name}: {readings:?}");
+            assert!(floor.is_none(), "{name}: {readings:?}");
         }
+        // Measured after the first.
+        let budgets = readings.iter().skip(1).map(|r| r.2);
+        assert!(
+            budgets.clone().all(|b| b.is_some_and(|b| b > 0)),
+            "{name}: {readings:?}"
+        );
+        assert!(of_seed.len() > 2, "{name}: {readings:?}");
+        // The busy time's reads once a viewer wrote anything.
+        assert!(viewers.len() > 5 && viewers.iter().all(|&c| c > 0));
         if links.is_none() || links == chromium {
-            let (off, readings, meters) = run("push-read", links);
-            assert!(readings.iter().all(|r| r.0.is_none()), "{name}");
-            assert_eq!(shadow, off, "{name}");
-            assert_eq!(shadowed, meters, "{name}");
-        }
-        if links.is_none() {
-            let on = run("uplink-meter", links);
-            assert!(on.1.iter().all(|r| r.0.is_some()), "{name}");
-            assert_ne!(on.0, shadow, "{name}");
-            assert_eq!(run("uplink-meter", links), on, "{name}");
+            let main = run("push-read", links);
+            assert_ne!(main.0, up.0, "{name}");
+            assert!(main.3.iter().all(|&c| c > 0), "{name}");
+            assert!(main.2.iter().any(|r| r.3.is_some()), "{name}: {:?}", main.2);
+            assert_eq!(run("uplink-meter", links), up, "{name}");
         }
     }
 }

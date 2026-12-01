@@ -287,7 +287,8 @@ pub const QUEUE_BINS: usize = 10;
 /// The seconds dl spans (bins 0-18), and the range of it that is read.
 const DL_SPAN: f64 = 1.9;
 const DL: (f64, f64) = (1024.0, 33_554_432.0);
-/// The most copies the hold counts.
+/// The most copies the hold counts, all of a seed's one budget. A budget that
+/// pays for more isn't held at them: it falls to these where it reads the hold.
 const HOLD_COPIES: f64 = 64.0;
 
 /// The most units of a link a reading takes, the latest: as many as a copy of
@@ -395,6 +396,12 @@ pub struct Trace {
     pub estimate: f64,
     /// 4.: a standing queue.
     pub queue: bool,
+    /// The reading is of what a queue's links delivered or of what the units
+    /// read, as far as they are believed: not the cap, nor the hold, for want of
+    /// their word. The cap is four times what the node carried, which its
+    /// transports may have taken and not sent, and past it units say only that a
+    /// burst drained.
+    pub shown: bool,
 }
 
 /// A link's bounds, and its bytes in the last second.
@@ -460,7 +467,8 @@ pub fn trace(inputs: &Inputs) -> Trace {
 
     let near = !inputs.cut || share(counted, pushed, |b| b.hi < plausible) > AGREE;
     let fell = share(counted, pushed, |b| b.hi < hold) > AGREE;
-    let estimate = match level.filter(|&u| u <= cap && near) {
+    let believed = level.filter(|&u| u <= cap && near);
+    let estimate = match believed {
         Some(u) if fell => u,
         Some(u) => u.max(hold),
         None if inputs.cut => hold,
@@ -475,6 +483,7 @@ pub fn trace(inputs: &Inputs) -> Trace {
         level,
         estimate,
         queue,
+        shown: queue || believed.is_some(),
     }
 }
 

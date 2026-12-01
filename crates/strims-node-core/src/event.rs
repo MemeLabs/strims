@@ -287,7 +287,7 @@ pub struct NodeBin {
 /// (`misses`), parents pruned, replaced (`switched`) and lost to their
 /// closing the subscription (`shed`), subscribers closed for a saturated
 /// uplink (`sheds_sent`), streams with an open parent, the upload meter's
-/// capacity (the relay busy-time reading, `PushStats::upload_capacity`)
+/// capacity (`PushStats::upload_capacity`)
 /// and busy thousandths, a seed's copies and the capacity its budget was
 /// measured from (`PushStats::seed_budget_capacity`, zero elsewhere), and
 /// the scheduler's counters.

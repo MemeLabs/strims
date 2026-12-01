@@ -142,6 +142,8 @@ impl WasmIo {
             ws_uri: None,
             webrtc_addrs: Vec::new(),
             rtc,
+            // A browser's sockets and channels all tell their buffered amount.
+            reads_unsent: true,
         };
         let io = WasmIo {
             allow_insecure_ws: config.allow_insecure_ws,

@@ -1,17 +1,24 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The meter in a node ([`UploadMeterKind`]): what its
-//! [`Runner`](crate::Runner) feeds it, and which of its readings decide
-//! anything.
+//! The meter in a node whose capacity meter it is: what its
+//! [`Runner`](crate::Runner) feeds it, what it makes of the seed's budget, and
+//! when it has no reading. Which nodes those are, and what takes the reading,
+//! is [`crate::upload_meter`]'s, as of the other meter.
 //!
 //! # When it runs
 //!
-//! While the kind asks for it and the node seeds a swarm whose copies it
-//! allocates itself (`PushMode::Hybrid`, not `SeedAllocation::Admission`): a
-//! node that seeds none keeps no meter. Its links are the runner's peers, each
-//! present from the moment it is added to the one it is removed, whatever it
-//! says of itself; each takes an id of its own, which no other peer gets.
+//! With [`UploadMeterKind::Uplink`], while the node's one swarm that pushes
+//! (`PushMode::Hybrid`) is one it seeds and whose copies it allocates itself
+//! (not `SeedAllocation::Admission`), by the swarm's options: a pin
+//! ([`Runner::pin_seed_allocation`](crate::Runner::pin_seed_allocation))
+//! neither starts nor stops it. Where the driver doesn't read every link's
+//! unsent bytes, only while a link tells it something ([`crate::upload_meter`],
+//! "A node that can be blind"). Every other node has none, and none is fed. It
+//! starts with nothing of before but the peers there are. Its links are the
+//! runner's peers, each present from the moment it is added to the one it is
+//! removed, whatever it says of itself; each takes an id of its own, which no
+//! other peer gets.
 //!
 //! # What it is fed
 //!
@@ -25,7 +32,8 @@
 //!   link's id, for as long as [`windows`](super::windows) keeps the unit.
 //! - **Reports** ([`Obs::Report`]): the PUSH_READs taken since the tick before
 //!   ([`crate::push_read`]), each unit by the same id. A unit without one is
-//!   left out, as a unit the meter has no record of is.
+//!   left out, as a unit the meter has no record of is, such as one pushed
+//!   before it started.
 //! - **Paths** ([`Windows::path`](super::windows::Windows::path)): the
 //!   driver's reading of each peer's link
 //!   ([`Runner::set_peer_path`](crate::Runner::set_peer_path)).
@@ -36,13 +44,12 @@
 //!
 //! At the runner's tick, before the swarms' checks, with the tick's reports and
 //! paths, at every second tick
-//! ([`Schedule`](crate::looped_meter::Schedule)). Its [`Ctx`] is a seed's: the
-//! copies its measured budget pays for (before it is measured those in effect,
-//! one before the first check), a copy's rate as the budget takes it (a stream
-//! slot's times the streams), and whether the budget is cut ("A budget it
-//! drives" below). Of several swarms the node seeds it is the sum of their
-//! copies at their mean rate, cut where one is. While every such swarm
-//! is pinned or has no channel it doesn't read, and its reading stays the last;
+//! ([`Schedule`](crate::looped_meter::Schedule)). Its [`Ctx`] is its swarm's:
+//! the copies the measured budget pays for (before it is measured those in
+//! effect, one before the first check), a copy's rate as the budget takes it (a
+//! stream slot's times the streams), and whether the budget is cut ("A budget it
+//! drives" below). While the swarm is pinned, whose seed decides nothing by a
+//! reading, or has no channel, it doesn't read, and its reading stays the last;
 //! so it does after a step back of the clock, until the clock is past where it
 //! was and the runner ticks again.
 //!
@@ -56,39 +63,13 @@
 //! for over a second does that as it comes again, where the checks are at the
 //! ticks between two readings: with checks a second apart a cut budget of 4
 //! copies goes to 3 after a pause of 1.2 s, and after one of 2 s or more to 3, 2
-//! or 1, by when in a second it ends. `Allocator::load` doesn't tell it: the
+//! or 1, by when in a second it ends. `Allocator::rate` doesn't tell it: the
 //! rate that rose is the reading's, not the one the budget was set at. Where it
 //! fell in between the hold pays for more copies than it is of, and the next one
 //! is of those. A stream of eight units a second is enough for both, as seven
 //! are read in some seconds: a check between two readings raises three copies or
 //! more by one, nothing read, and takes one of four or more, which cuts a budget
 //! that was set at the higher rate.
-//!
-//! # What reads it
-//!
-//! With [`UploadMeterKind::Uplink`] a seed's measured budget: the reading in
-//! place of `UploadInfo::seed_capacity`, with none of its bounds by what the
-//! seed wrote, at most the capacity the driver knows
-//! ([`Runner::set_upload_capacity`](crate::Runner::set_upload_capacity), the
-//! node's own limit, which the meter can't see). The budget takes the runner's
-//! own reading, as with [`UploadMeterKind::Main`],
-//!
-//! - before the first reading;
-//! - while the node has another swarm that pushes (`PushMode::Hybrid`), one it
-//!   seeds, as a broadcast's renditions are, or one it relays. The program
-//!   knows one budget, and no push the node relays. Of two seeded swarms each
-//!   budget pays for the uplink less what the other's children take. Where
-//!   those take less than it pays for, the sum that the hold is of pays for
-//!   more than the reading did, and the two would grow on it, nothing read;
-//! - while the meter is blind (below).
-//!
-//! Nothing else reads it: admission, shedding, the first wave and its ramp, the
-//! window, the answers and the held HAVEs take the runner's busy time and
-//! delivered rates as without it. With [`UploadMeterKind::UplinkShadow`]
-//! nothing reads it but whoever records it (`PushStats::upload_metered`), and
-//! its hold is of what the runner's own reading paid for.
-//!
-//! It draws no randomness, sets no timer, and sends nothing.
 //!
 //! # A budget it drives
 //!
@@ -110,19 +91,24 @@
 //!   and most of another, with every copy pushed as before and no unit read.
 //!   (Cut there, a `U` over 2.5 times the hold would read the hold, below.) And
 //!   only if its reading would lower it so, by as much and to fewer copies, at
-//!   the rate and the other swarms' load the budget was last set at too: a
-//!   higher bitrate, or another swarm's pushes, cut nothing. (While the meter
-//!   drives there is no such swarm, and the load is 0. A check that takes the
-//!   meter's reading where the last took the runner's, or the reverse, is cut by
-//!   what the two read apart, with nothing fallen.) And once the budget has
-//!   bound nothing for
+//!   the rate the budget was last set at too: a higher bitrate cuts nothing.
+//!   (The meter's node has no other swarm whose pushes could.) And once the
+//!   budget has bound nothing for
 //!   [`CUT_UNBOUND`](crate::scheduler_peer::push::seed::CUT_UNBOUND) it is cut no
-//!   longer, and grows as one that never was. It binds while the copies in
+//!   longer, and grows as before its first cut. It binds while the copies in
 //!   effect are all it pays for and it pays for fewer than there are neighbours,
 //!   takers or not: the window's cap is the least of the two, so where it pays
 //!   for as many, or there are none, a copy more would change nothing.
 //!
-//! What that risks:
+//! A meter that starts while a budget is measured, by the busy time's readings,
+//! takes neither from it: the budget pays for the copies in effect, uncut, and
+//! stays there for [`ALLOC_MEASURE`](crate::scheduler_peer::push::seed::ALLOC_MEASURE),
+//! as long as `dl` is of (a queue of its first second would read low, and what
+//! it carried so far is of no more than it was there for). One that was lost is
+//! back no sooner than [`RETURN_AFTER`](crate::upload_meter::RETURN_AFTER), so
+//! a role that flips leaves the budget to the busy time's.
+//!
+//! What it risks:
 //!
 //! - **A level paid for stays paid for** until links of over `AGREE` of the
 //!   pushed bytes read under it or a queue stands. An uncut budget pays for up
@@ -148,6 +134,9 @@
 //!   starts with one can go on with it. Once it grows it is cut as any is, by
 //!   the units or a queue that then pay for fewer copies, and that can lock
 //!   (below).
+//! - **A budget of over `HOLD_COPIES` copies isn't held.** Where it reads the
+//!   hold, as behind a backlog that no unit tells of, it falls to those, and is
+//!   cut by it.
 //! - **A cut is forgotten** once an audience of no more than the budget pays
 //!   for has it bind nothing: the reading may be four times what the node
 //!   carried again, and as the audience returns the budget may pass the uplink
@@ -166,9 +155,10 @@
 //! Where the hold decides a reading, or the 2.5 times it that cap one while cut,
 //! its score is the program's on those inputs, and says nothing of this node.
 //!
-//! Driving a budget is experimental: the cells that guard a seed's budget, whose
+//! The kind is experimental: the cells that guard a seed's budget, whose
 //! uplinks its copies fill, have not exercised these rules yet (crates/PLAN.md,
-//! Swarm, item 1).
+//! Swarm, item 1). The meter draws no randomness, sets no timer, and sends
+//! nothing.
 //!
 //! # Where it is blind
 //!
@@ -184,7 +174,8 @@
 //!   no one.
 //! - **Unsent levels.** A native node reads a TCP or WebSocket link's from the
 //!   kernel, on Linux alone. Its data channels have one everywhere, as a
-//!   browser's links do.
+//!   browser's links do. The driver says whether it reads them all
+//!   ([`Runner::set_reads_unsent`](crate::Runner::set_reads_unsent)).
 //!
 //! Without reports no link counts: the program reads four times what the node
 //! carried while its transports drain, the hold or `dl` while they are
@@ -193,11 +184,16 @@
 //! while it is cut. Without levels neither a backlog nor a queue stands, and
 //! the units alone bound the reading. Without both nothing does, so a meter
 //! none of whose links, since it joined, has had a level or a report of a unit
-//! it was pushed drives nothing. (A level is the node's own reading. A report
-//! is a neighbour's claim, and a lying one of a blind node's ends this. The
-//! reading is then at most four times what the node carried, as is the runner's
-//! own before its window's first cut, though that shrinks as its links' round
-//! trips show a queue.)
+//! it was pushed is blind: it has no reading, and what the node then does is
+//! [`crate::upload_meter`]'s ("Without a reading"). Where the driver reads every
+//! link it is blind for a tick, or while it has none. Where it doesn't, a node
+//! that nothing tells has the busy time's meter instead: a seed without Linux's
+//! levels, of TCP and WebSocket links alone, whose units no one reports, of one
+//! chunk or of one stream. There this one starts as the first link tells
+//! something, and is blind until one tells it: a level, or a report of a unit
+//! pushed since. (A level is the node's own reading. A report is a neighbour's
+//! claim, and a lying one of a blind node's has it take this meter. The reading is
+//! then at most four times what the node carried.)
 //!
 //! # A neighbour that lies
 //!
@@ -221,6 +217,20 @@
 //!   takes that test out. A queue still needs a second's unsent bytes, which the
 //!   node reads itself, and the units' test.
 //!
+//! A queue that is vetoed, broken or made so is the seed's spill's too, which
+//! takes the meter's word for a full uplink
+//! (`UploadInfo::queue_stands`; the busy time's is the runner's queueing delay,
+//! which one can't move). Where a queue stands and none is read, a seed of a
+//! single copy spills the streams of a holder whose own link reads behind, as if
+//! the uplink had room, and the satellites wait behind the same queue. Where one
+//! is made, it spills none while that is read, however slow a holder's link.
+//! Neither takes a copy or adds one.
+//!
+//! And by a unit it reports in time, whatever it says of it, it shows a reading
+//! ([`Trace::shown`](super::program::Trace)), which then sizes a first wave
+//! with no ramp: the copies that at most the cap pays for, 2.8 times what the
+//! node carried.
+//!
 //! # Bounds
 //!
 //! A link a peer (its windows of about 10 KB and 3 KB of unit ids, both of fixed
@@ -239,36 +249,9 @@ use crate::meter_obs::{Class, Ctx, Obs, Role};
 use crate::push_read::PushReadReport;
 use crate::runner::{PeerKey, SwarmKey};
 use crate::step_ring::step_of;
-
-/// Which meter an adaptive seed's measured budget follows
-/// ([`crate::Runner::set_upload_meter`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum UploadMeterKind {
-    /// The runner's: its busy time, and its links' delivered rates under a
-    /// queue.
-    #[default]
-    Main,
-    /// The [uplink meter](crate::uplink_meter), at a node with one hybrid
-    /// swarm. Experimental: [`crate::uplink_meter::node`] says what the
-    /// readings go by and what that risks ("A budget it drives").
-    Uplink,
-    /// The runner's, the uplink meter running beside it: its readings are
-    /// recorded and decide nothing.
-    UplinkShadow,
-}
-
-impl UploadMeterKind {
-    /// Whether the uplink meter runs, which takes PUSH_READs
-    /// ([`crate::Runner::set_push_read`]).
-    pub fn runs_uplink(self) -> bool {
-        self != UploadMeterKind::Main
-    }
-
-    /// Whether the seed's budget follows it.
-    pub fn drives(self) -> bool {
-        self == UploadMeterKind::Uplink
-    }
-}
+use crate::upload_meter::UplinkReading;
+#[cfg(doc)]
+use crate::upload_meter::UploadMeterKind;
 
 /// What an adaptive seed's budget says of itself, for the meter's [`Ctx`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -284,18 +267,6 @@ pub(crate) struct SeedLoad {
 }
 
 impl SeedLoad {
-    /// Both swarms' copies at their mean rate.
-    pub(crate) fn and(self, o: SeedLoad) -> SeedLoad {
-        let copies = self.copies.saturating_add(o.copies);
-        let rate = self.copies as f64 * self.copy_rate + o.copies as f64 * o.copy_rate;
-        SeedLoad {
-            copies,
-            copy_rate: rate / copies.max(1) as f64,
-            lowered: self.lowered || o.lowered,
-            elapsed: self.elapsed.max(o.elapsed),
-        }
-    }
-
     fn ctx(&self) -> Ctx {
         Ctx {
             role: Role::Seed,
@@ -385,6 +356,9 @@ pub(crate) struct NodeMeter {
     /// The newest step a push was taken in.
     step: i64,
     reading: Option<f64>,
+    /// What it was fed and the readings asked of it.
+    #[cfg(test)]
+    uses: u64,
 }
 
 impl NodeMeter {
@@ -396,6 +370,8 @@ impl NodeMeter {
             next: 0,
             step: i64::MIN,
             reading: None,
+            #[cfg(test)]
+            uses: 0,
         };
         for peer in peers {
             m.add(peer);
@@ -434,6 +410,7 @@ impl NodeMeter {
         (swarm, unit): (SwarmKey, u32),
         bytes: u64,
     ) {
+        self.used();
         let Some(l) = self.links.get_mut(&peer) else {
             return;
         };
@@ -450,6 +427,7 @@ impl NodeMeter {
 
     /// A frame to `peer` took `bytes` of `class`, no push.
     pub(crate) fn took(&mut self, now: Time, peer: PeerKey, class: Class, bytes: u64) {
+        self.used();
         if let Some(l) = self.links.get(&peer) {
             let taken = Obs::Taken {
                 link: l.id,
@@ -465,6 +443,7 @@ impl NodeMeter {
     /// link that never had a reading sends none, and one whose readings end a
     /// last 0.
     pub(crate) fn unsent(&mut self, now: Time, peer: PeerKey, bytes: Option<u64>) {
+        self.used();
         let Some(l) = self.links.get_mut(&peer) else {
             return;
         };
@@ -481,6 +460,7 @@ impl NodeMeter {
 
     /// A child's report, taken from a peer that may have gone since.
     pub(crate) fn report(&mut self, now: Time, r: &PushReadReport) {
+        self.used();
         let Some(l) = self.links.get_mut(&r.peer) else {
             return;
         };
@@ -506,6 +486,7 @@ impl NodeMeter {
 
     /// `peer`'s path as the driver measures it.
     pub(crate) fn path(&mut self, peer: PeerKey, reading: Option<PathReading>) {
+        self.used();
         if let Some(l) = self.links.get(&peer) {
             self.meter.path(l.id, reading);
         }
@@ -513,19 +494,42 @@ impl NodeMeter {
 
     /// Reads the uplink at the tick, if the schedule says so.
     pub(crate) fn read(&mut self, now: Time, load: &SeedLoad) {
+        self.used();
         self.reading = self.meter.reading(now, &load.ctx());
     }
 
-    /// The uplink as last read, bytes per second.
-    pub(crate) fn reading(&self) -> Option<f64> {
+    /// The uplink as last read, unless the meter is blind: none of its links
+    /// has had an unsent level, or a report that counted, since it joined.
+    pub(crate) fn reading(&mut self) -> UplinkReading {
+        self.used();
+        if !self.links.values().any(|l| l.sensed) {
+            return UplinkReading::default();
+        }
+        let trace = self.meter.trace();
+        UplinkReading {
+            capacity: self.reading,
+            queue: trace.is_some_and(|t| t.queue),
+            shown: trace.is_some_and(|t| t.shown),
+        }
+    }
+
+    fn used(&mut self) {
+        #[cfg(test)]
+        {
+            self.uses += 1;
+        }
+    }
+
+    /// What it read last, blind or not.
+    #[cfg(test)]
+    pub(crate) fn last(&self) -> Option<f64> {
         self.reading
     }
 
-    /// The reading, unless the meter is blind: none of its links has had an
-    /// unsent level, or a report that counted, since it joined.
-    pub(crate) fn sighted(&self) -> Option<f64> {
-        let sensed = self.links.values().any(|l| l.sensed);
-        self.reading.filter(|_| sensed)
+    /// How often it was fed, and read by the schedulers' upload.
+    #[cfg(test)]
+    pub(crate) fn uses(&self) -> u64 {
+        self.uses
     }
 
     /// What a reading at `now` would read.

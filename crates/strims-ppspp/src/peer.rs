@@ -157,6 +157,10 @@ pub(crate) struct RunnerPeer {
     /// The PUSH_READs taken from it that the driver hasn't. Bound:
     /// [`REPORTS_PER_PEER`].
     pub(crate) push_reads: VecDeque<PushReadReport>,
+    /// When its link last told something an uplink meter reads: the driver
+    /// read what its transport holds unsent, or a PUSH_READ was taken from it.
+    /// Nil before.
+    pub(crate) sensed: Time,
 }
 
 impl RunnerPeer {
@@ -177,11 +181,13 @@ impl RunnerPeer {
             queued_since: Time::NIL,
             answered: Sma::new(10, Duration::from_millis(100), now),
             push_reads: VecDeque::new(),
+            sensed: Time::NIL,
         }
     }
 
     /// Keeps `r` for the driver, over the oldest kept.
     pub(crate) fn keep_push_read(&mut self, r: PushReadReport) {
+        self.sensed = r.at;
         if self.push_reads.len() >= REPORTS_PER_PEER {
             self.push_reads.pop_front();
         }

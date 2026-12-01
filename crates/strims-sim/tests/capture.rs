@@ -954,8 +954,8 @@ fn starved_wan() -> Scenario {
 /// And its `meter_samples` say what the seed could upload at each sample
 /// ([`meter_samples_say_what_they_are`]): over the second before, its
 /// rate limit, or while starved half the stream's rate in its meter's units
-/// (its share of its link, `own_share`); and what its uplink meter, running
-/// as a shadow, read.
+/// (its share of its link, `own_share`); and what its meter, the uplink
+/// meter, read.
 #[test]
 fn a_starved_runs_stalls_are_its_reads_playout() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
@@ -965,7 +965,7 @@ fn a_starved_runs_stalls_are_its_reads_playout() {
     let _ = std::fs::remove_dir_all(&dir);
     let mut spec = starved_wan();
     spec.wire_bins = Some(Duration::from_secs(1));
-    spec.exp.insert("uplink-meter-shadow");
+    spec.exp.insert("uplink-meter");
     let r = run(spec, 1).unwrap();
     r.write_tables(&dir, Duration::from_secs(1), false).unwrap();
     let stalls = stalls_say_how_playout_went(&dir);
@@ -1001,7 +1001,7 @@ fn a_starved_runs_stalls_are_its_reads_playout() {
     let mut starved_samples = 0;
     for (t, row) in meter_samples_say_what_they_are(&r, &dir) {
         // From its first second with a child on.
-        let reads = int(&row, "metered_bps").is_some_and(|r| r > 0);
+        let reads = int(&row, "capacity_bps").is_some_and(|r| r > 0);
         assert!(reads || t < r.scenario.swarms[0].start + secs(1), "{t:?}");
         let want = if t >= secs(5) && t <= secs(7) {
             starved_samples += 1;
@@ -1300,11 +1300,6 @@ fn meter_samples_say_what_they_are(
                 ],
                 "{at}"
             );
-            let metered = m.metered.map(|r| r as i64);
-            assert_eq!(int(&row, "metered_bps"), metered, "{at}");
-            // A seed alone runs the uplink meter, and only where a flag says.
-            let runs = r.scenario.exp_upload_meter().runs_uplink();
-            assert!(metered.is_none() || runs && h == swarm.seed, "{at}");
             assert!(int(&row, "busy_permille").unwrap() <= 1000, "{at}");
             assert!(int(&row, "rejected") <= int(&row, "requests_in"), "{at}");
             let budget_capacity = m.budget_capacity.get(&0).copied().filter(|&c| c > 0);
@@ -1313,9 +1308,12 @@ fn meter_samples_say_what_they_are(
                 budget_capacity.map(|c| c as i64),
                 "{at}"
             );
-            // A floor is read only where a budget was measured.
+            // A floor is read only where a budget was measured, by the busy
+            // time's meter: no scenario here seeds two swarms with the other.
             if int(&row, "latest_floor_ms").is_some() {
                 assert!(budget_capacity.is_some(), "{at}");
+                let kind = r.scenario.exp_upload_meter();
+                assert_eq!(kind, strims_ppspp::UploadMeterKind::Main, "{at}");
             }
             let state = r.hosts[h]
                 .runner

@@ -107,7 +107,7 @@
 //! peer that asked for it.
 //!
 //! While a queue holds a relay's uplink (its links' latest round trips
-//! stand [`push::QUEUE_FORMED`] above their bases), its HAVEs wait to every
+//! stand [`QUEUE_FORMED`] above their bases), its HAVEs wait to every
 //! peer but those the frame pushes to, and only for a frame that carries
 //! something else to the peer, or the tick: a peer's HAVE starts a write
 //! cycle at once to request what it offers, and one that requests nothing
@@ -205,6 +205,7 @@ use crate::store;
 use crate::swarm::Swarm;
 use crate::tap::{RequestRound, Tap, TapKind};
 use crate::time_set::TimeSet;
+use crate::upload_meter::QUEUE_FORMED;
 
 #[path = "scheduler_log.rs"]
 pub mod log;
@@ -536,15 +537,14 @@ struct Backlog {
 
 impl SwarmState {
     /// Whether a queue holds a relay's uplink: its links' latest round
-    /// trips stand [`push::QUEUE_FORMED`] above their bases. Its HAVEs then
+    /// trips stand [`QUEUE_FORMED`] above their bases. Its HAVEs then
     /// wait for a frame or the tick (see the [module docs](self)).
     fn uplink_queued(&self) -> bool {
         !self.is_seed
-            && self.push.as_ref().is_some_and(|p| {
-                p.upload
-                    .latest_delay
-                    .is_some_and(|d| d >= push::QUEUE_FORMED)
-            })
+            && self
+                .push
+                .as_ref()
+                .is_some_and(|p| p.upload.latest_delay.is_some_and(|d| d >= QUEUE_FORMED))
     }
 
     /// The stream of chunk bin `b`: chunk `i` is stream

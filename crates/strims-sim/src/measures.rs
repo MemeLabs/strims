@@ -7,8 +7,8 @@
 //! - **buckets** ([`Report::buckets`]): a swarm's stream in [`BUCKET`]s of
 //!   stream time from its start.
 //! - **seeds** ([`Report::seeds`]): the swarms' seeds.
-//! - **meter readings**: the upload meter's capacity, the relay busy-time
-//!   reading admission and shedding take (`PushStats::upload_capacity`,
+//! - **meter readings**: the capacity the node's upload meter reads, the one
+//!   its role and `NodeConfig::upload_meter` pick (`PushStats::upload_capacity`,
 //!   [`MeterSample::capacity`]), a seed's too, ÷ the host's uplink at each
 //!   sample while a swarm streams ([`Report::meter_readings`]): its median
 //!   per bucket over the seeds' samples and the populations'
@@ -26,12 +26,13 @@
 //! - **seed meter** ([`Report::seed_meter`]): the first swarm's seed's
 //!   meter readings from the end of the startup phase to the stream's end
 //!   ([`Report::seed_meter_window`]), their p10/p50/p90
-//!   (`meter_seed_p10`, ...), and an adaptive seed's budget's own reading
-//!   ([`MeterSample::budget_capacity`]) ÷ the uplink over the same samples
-//!   once measured (`meter_budget_seed_p10`, ...). The first wave's
-//!   `seed_first_wave_capacity` is the budget's busy time's unbounded
-//!   reading, neither of them. A sample whose truth is 0 (an outage) has
-//!   no ratio: the share of the window's samples that are such
+//!   (`meter_seed_p10`, ...), and the reading an adaptive seed's budget was
+//!   measured from ([`MeterSample::budget_capacity`]) ÷ the uplink over the
+//!   same samples once measured (`meter_budget_seed_p10`, ...): of the busy
+//!   time's meter one of its own, as the first wave's
+//!   `seed_first_wave_capacity` is, which is unbounded, of either meter until
+//!   it shows the uplink. A sample whose truth is
+//!   0 (an outage) has no ratio: the share of the window's samples that are such
 //!   (`meter_seed_outage_share`) and the meter's capacity in bytes per
 //!   second at them (`meter_seed_outage_over_bps_p50`, `_p90`) are its own
 //!   ([`Report::seed_outages`]).
@@ -2834,11 +2835,11 @@ impl Report {
     /// | `present` | the honest viewers' transfer samples in the second: the honest viewers there while the stats tick once a second, more with a finer [`Scenario::stats_every`] (each viewer once per tick) |
     /// | `hits`, `misses`, `pruned` | over the viewers, pushes before their deadline, deadlines released to pull, and parents pruned |
     /// | `parents` | the viewers' median count of streams with an open parent |
-    /// | `capacity`, `busy`, `avail` | the seed's meter at its last reading of the second, the stats tick that closes it (the one the second's counters come from): `capacity` the relay busy-time reading admission and shedding take (`PushStats::upload_capacity`, the seed's too), `busy` in thousandths; and the uplink it had at the second's middle |
+    /// | `capacity`, `busy`, `avail` | the seed's meter at its last reading of the second, the stats tick that closes it (the one the second's counters come from): `capacity` the seed's meter's (`PushStats::upload_capacity`), `busy` in thousandths; and the uplink it had at the second's middle |
     /// | `copies` | the adaptive seed's copies at the second's middle (as of the tick that opens it) |
     /// | `sent`, `pushed` | chunks the seed sent, and of them pushes |
     /// | `seed_ovh`, `viewer_ovh` | bytes the seed and the honest viewers (summed) wrote to their links that weren't chunk data ([`crate::TransferSample::overhead`]; the row's `up_transport` and `up_acks` have the transports') |
-    /// | `budget_capacity` | the capacity reading an adaptive seed's latest allocation check measured its budget from, at `capacity`'s reading (`PushStats::seed_budget_capacity`: bounded by what the seed wrote lately, and once its window was cut by `SEED_GROWTH`, or the uplink meter's where the budget follows that; 0 until measured, -1 without a reading or for another seed) |
+    /// | `budget_capacity` | the capacity reading an adaptive seed's latest allocation check measured its budget from, at `capacity`'s reading (`PushStats::seed_budget_capacity`: of the busy time's meter its own, bounded by what the seed wrote lately, and once its window was cut by `SEED_GROWTH`; of the uplink meter `capacity`'s at the check; 0 until measured, -1 without a reading or for another seed) |
     /// | `written`, `chunks` | a media swarm's chunks published: those holding media, then with those of padding alone |
     ///
     /// [`Scenario::transfer_samples`]: crate::Scenario::transfer_samples

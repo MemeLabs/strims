@@ -2123,6 +2123,11 @@ impl Net for SimNet {
         }))
     }
 
+    /// With send buffers, as a Linux node's or a browser's links are read.
+    fn reads_unsent(&self) -> bool {
+        self.buffers.is_some()
+    }
+
     /// A modelled ICE check's, as the WAN scheduler timed it
     /// ([`Scheduler::take_check_rtt`](crate::wan::Scheduler::take_check_rtt)).
     fn connect_rtt(&self, stream: &SimTcpStream) -> Option<std::time::Duration> {
