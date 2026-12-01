@@ -14,12 +14,12 @@
 //! (a munro, or a chunk where the swarm signs each chunk). Its frames are
 //! those that carried a verified chunk of it from the stream's open parent
 //! that answers no request of ours, each counted whole, header included
-//! (`FRAME_HEADER_LEN`), in every unit it carried chunks of. A unit
+//! ([`FrameRead::len`]), in every unit it carried chunks of. A unit
 //! closes when a frame of the peer's carries a later one, or at the
 //! runner's tick once no frame of it came for a [`TICK_INTERVAL`]; frames
 //! of a closed or an earlier unit count nowhere. A unit that one frame
-//! brought has no bytes after its first frame and no span, so no rate:
-//! closing drops it.
+//! brought has no bytes after its first frame, so no rate: closing drops
+//! it.
 //!
 //! The units closed since the last message, the newest two at most, go to
 //! whoever is our open parent in at least `MIN_STREAMS` streams, relays
@@ -33,32 +33,63 @@
 //!
 //! # Clock
 //!
-//! A unit's first and last reads are the times the runner was given with
-//! the frames that carried its first and its last chunk
-//! ([`Runner::handle_frame`](crate::Runner::handle_frame)'s `now`): when
-//! the driver handed the whole frame over, in the driver's [`Time`], whole
-//! milliseconds. The message's design instead has the child's monotonic
-//! clock at the platform's resolution (under a millisecond), from the read
-//! that brought the first frame's first byte to the one that completed the
-//! last frame. Without it:
+//! A unit spans from the read that brought the first byte of its first frame
+//! ([`FrameRead::started`]) to the one that completed its last
+//! ([`FrameRead::read`]), by the driver's [`Stamp`]s: its monotonic clock,
+//! read as its transport delivered each read's bytes. The time a frame is
+//! handed over at ([`Runner::handle_frame`](crate::Runner::handle_frame)'s
+//! `now`) only closes units. It is whole milliseconds, one for the frames of
+//! a pass, and it comes with a whole frame, where a byte stream brings a
+//! unit's first in pieces: a sender's write blocks interleave across its
+//! links and cut the frame, whose tail comes after the other links' blocks. A
+//! unit timed from its first frame's hand-over leaves that out, and reads
+//! faster than it drained.
 //!
-//! - The clock isn't monotonic: a step of it between a unit's reads is in
-//!   the span, and one back makes the span 0.
-//! - A frame whose start an earlier read brought counts from its
-//!   hand-over.
-//! - Frames handed over together have one time, whatever the gaps between
-//!   their reads: a browser reads its clock once an event-loop turn. A unit
-//!   handed over in one has a span of 0.
-//! - Whole-ms ends each put an error in the span, together of 0.41 ms rms.
-//!   A unit of 28.9 KB past its first frame that drains at the uplink's
-//!   rate, its frames handed over apart, reads its rate with an rms error
-//!   of 0.02 octaves at 10 Mbit/s, 0.11 at 40 and 0.27 at 100. At 150,
-//!   where the span is 1.5 ms, 46 % of units read 1 ms, a rate that
-//!   [`crate::uplink_meter`] takes as not timed (`RATE_MAX`).
-//!
-//! Such spans serve a meter of links without a bucket up to about 40
-//! Mbit/s. A cable's, whose bursts drain at its peak, takes the design's
-//! stamps.
+//! - **When a stamp is taken.** No wait after it is in a span. A browser
+//!   stamps a message as its callback runs, and a native node a WebSocket
+//!   message as it reads it, before the message's bytes wait for a buffer. A
+//!   native TCP link or UDP socket is read only into a free buffer, of the
+//!   link's two or the socket's 32, and a WebSocket's next message only once
+//!   this one's bytes have theirs: what comes while a busy node holds them
+//!   all waits in the kernel and is stamped when one is back. A busy browser
+//!   worker's callbacks wait too, and then run together. A first frame
+//!   stamped late and a last one on time shorten the span, and the unit's
+//!   rate reads over the link's.
+//! - **What shares a stamp.** A read has one for all it brought: what the
+//!   kernel held, in a native node, and in a browser the last message's where
+//!   the read joins several (its `Inbox`), so that the earlier ones' come
+//!   late. Frames of one read have no time between them, and a unit all of
+//!   one read spans 0. The meter ([`crate::uplink_meter::program`]) takes such
+//!   a unit as released, and leaves out the one before a run of them too.
+//! - **WebSocket messages** are stamped whole. A message is a write of the
+//!   sender's, at most 16 KiB of a native node's (`DEFAULT_NOTSENT_LOWAT`,
+//!   about four frames) and 64 KiB of a browser's, and what it brought of a
+//!   unit drained before the stamp the unit starts at. The meter takes off
+//!   one frame's bytes for that (4312), so a unit of 33 KB whose first message
+//!   held 16 KiB of it reads about 1.7 times its rate: the bias of a
+//!   hand-over's time, which the stamps leave on a WebSocket. A WebRTC message
+//!   holds one chunk's frame (`WebRtcConfig::max_message`, 4.5 KB).
+//! - **Resolution.** A native node's stamps are nanoseconds. strims-sim's are
+//!   the steps of its run (`Scenario::tick`, 250 µs), and every span in one is
+//!   a multiple of them. A browser's are `performance.now()`'s: 100 µs in
+//!   Chromium and 1 ms in Firefox, 5 and 20 µs in a cross-origin isolated
+//!   page, each reading rounded down to its step or up to the next at random.
+//!   Safari's, on iOS too, are unknown here. A span is told in whole
+//!   microseconds. Ends floored to steps of r put 0.41 r rms in it, and ends
+//!   rounded at random 0.58 r. A unit of 28.9 KB past its first frame that
+//!   drains at the uplink's rate, as the meter times them, then reads its rate
+//!   with an rms error, in octaves, of 0.07 at 100 Mbit/s in a sim; of 0.014
+//!   at 40 Mbit/s, 0.036 at 100 and 0.054 at 150 in Chromium; and of 0.15 at
+//!   40 and 0.40 at 100 in Firefox, where 5 % of units read 1 ms at 100, which
+//!   the meter takes as released. It counts none that reads over 134 Mbit/s
+//!   (`RATE_MAX`).
+//! - A clock that goes back between a unit's reads makes the span 0, never
+//!   negative. A driver's doesn't, unless its platform has no monotonic one
+//!   (a browser scope without `performance` reads `Date.now()`).
+//! - A unit whose first frame or last came without its stamp isn't timed:
+//!   closing drops it as it does a unit of one frame, since the runner has no
+//!   other time of a read. Every node's frames have both stamps;
+//!   [`FrameRead::default`] has none.
 //!
 //! # Parent side
 //!
@@ -68,9 +99,9 @@
 //! the channel or last pushed `UNIT_MAX_AGE` ago, one at or before the
 //! newest we took, or one with a span past `SPAN_MAX` is left out. The
 //! bytes taken are at most those we pushed, so a lie about them only
-//! lowers the unit's rate, and the span is the peer's to say. A channel
-//! takes a message per [`TICK_INTERVAL`], `BURST` at once; the rest are
-//! dropped (`BURST`'s docs say which). A message on a channel whose peer
+//! lowers the unit's rate, and the span is the peer's to say, 0 too. A
+//! channel takes a message per [`TICK_INTERVAL`], `BURST` at once; the rest
+//! are dropped (`BURST`'s docs say which). A message on a channel whose peer
 //! takes no stream from us and to whom we pushed nothing is refused.
 //!
 //! # Swarms
@@ -82,12 +113,12 @@
 
 use std::collections::VecDeque;
 
-use strims_base::time::{Duration, Time};
+use strims_base::time::{Duration, Stamp, Time};
 use strims_binmap::Bin;
 
 use crate::codec::{MAX_PUSH_READ_UNITS, PushRead, PushReadUnit};
 use crate::meter_obs::{Report, UnitReport};
-use crate::runner::{PeerKey, SwarmKey, TICK_INTERVAL};
+use crate::runner::{FrameRead, PeerKey, SwarmKey, TICK_INTERVAL};
 
 /// The bytes of a link frame's header, before the body the runner reads
 /// and writes.
@@ -100,7 +131,8 @@ pub(crate) const MIN_STREAMS: usize = 2;
 pub(crate) const UNIT_HISTORY: usize = 128;
 /// A report of a unit last pushed this long ago isn't taken.
 pub(crate) const UNIT_MAX_AGE: Duration = Duration::from_secs(10);
-/// The longest read span a unit is taken with.
+/// The longest read span a unit is taken with, its first frame's wait for
+/// its tail included.
 pub(crate) const SPAN_MAX: Duration = Duration::from_secs(4);
 /// The messages a channel takes at once, refilled by one a
 /// [`TICK_INTERVAL`]: a link that stalls delivers several together. Of more
@@ -114,20 +146,21 @@ const BURST: i64 = 8;
 /// The reports a peer keeps for the driver; the oldest goes when full.
 pub(crate) const REPORTS_PER_PEER: usize = 16;
 
-/// A frame the runner handles: which one, and its bytes on the link.
+/// A frame the runner handles: which one, and how it was read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FrameMark {
     /// Numbers the frames the runner handles.
     seq: u64,
-    bytes: u64,
+    read: FrameRead,
 }
 
 impl FrameMark {
-    pub(crate) fn new(seq: u64, body: usize) -> FrameMark {
-        FrameMark {
-            seq,
-            bytes: FRAME_HEADER_LEN.saturating_add(body as u64),
-        }
+    pub(crate) fn new(seq: u64, read: FrameRead) -> FrameMark {
+        FrameMark { seq, read }
+    }
+
+    fn bytes(&self) -> u64 {
+        self.read.len as u64
     }
 }
 
@@ -135,7 +168,10 @@ impl FrameMark {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct OpenUnit {
     bin: Bin,
-    first: Time,
+    /// When the first frame counted started and the last was read.
+    started: Option<Stamp>,
+    read: Option<Stamp>,
+    /// When the last was handed over.
     last: Time,
     bytes: u64,
     /// The first frame counted and the last.
@@ -147,6 +183,13 @@ impl OpenUnit {
     /// Whether one frame brought all of the unit that came.
     fn in_one_frame(&self) -> bool {
         self.first_frame == self.frame
+    }
+
+    /// From the first frame's first byte to the last frame's last, in whole
+    /// µs, if both were stamped.
+    fn span(&self) -> Option<u64> {
+        let span = self.read? - self.started?;
+        Some(span.as_micros().max(0).unsigned_abs())
     }
 }
 
@@ -167,13 +210,14 @@ pub(crate) struct ReadLog {
 }
 
 impl ReadLog {
-    /// `frame`, read at `now`, carried a chunk of the unit `bin` pushed to
-    /// us.
+    /// `frame`, handed over at `now`, carried a chunk of the unit `bin`
+    /// pushed to us.
     pub(crate) fn on_push(&mut self, bin: Bin, frame: FrameMark, now: Time) {
         if let Some(u) = self.open.as_mut() {
             if bin == u.bin {
                 if u.frame != frame.seq {
-                    u.bytes = u.bytes.saturating_add(frame.bytes);
+                    u.bytes = u.bytes.saturating_add(frame.bytes());
+                    u.read = frame.read.read;
                     u.last = now;
                     u.frame = frame.seq;
                 }
@@ -188,15 +232,17 @@ impl ReadLog {
         }
         self.open = Some(OpenUnit {
             bin,
-            first: now,
+            started: frame.read.started,
+            read: frame.read.read,
             last: now,
-            bytes: frame.bytes,
+            bytes: frame.bytes(),
             first_frame: frame.seq,
             frame: frame.seq,
         });
     }
 
-    /// Closes the open unit, to be reported unless one frame brought it.
+    /// Closes the open unit, to be reported unless one frame brought it or
+    /// it wasn't timed.
     fn close(&mut self) {
         let Some(u) = self.open.take() else {
             return;
@@ -205,10 +251,13 @@ impl ReadLog {
         if u.in_one_frame() {
             return;
         }
+        let Some(span) = u.span() else {
+            return;
+        };
         let newest = PushReadUnit {
             bin: u.bin,
             bytes: u.bytes,
-            span: (u.last - u.first).as_micros().max(0).unsigned_abs(),
+            span,
         };
         self.closed = Some(PushRead {
             older: self.closed.map(|c| c.newest),
@@ -282,8 +331,8 @@ pub struct ReadUnit {
     /// The bytes of the frames that brought it, at most those we pushed of
     /// it.
     pub bytes: u32,
-    /// From the first of them to the last by the child's clock, at most
-    /// 4 s.
+    /// From the read that brought the first's first byte to the one that
+    /// completed the last, by the child's clock, as it says: at most 4 s.
     pub span: Duration,
 }
 

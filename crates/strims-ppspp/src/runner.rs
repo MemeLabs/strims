@@ -65,14 +65,14 @@ pub const MIN_PEER_QOS_WEIGHT: u64 = 50;
 pub const MAX_PEER_QOS_WEIGHT: u64 = 1000;
 
 /// When the transport read a frame ([`Runner::handle_frame`]), by the
-/// driver's stamps.
+/// driver's stamps: none by default, of a driver that takes none.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FrameRead {
     /// The read that brought the frame's first byte ...
-    pub started: Stamp,
+    pub started: Option<Stamp>,
     /// ... and the one that completed it: the same for a frame that came
     /// in one read.
-    pub read: Stamp,
+    pub read: Option<Stamp>,
     /// The frame's bytes on the link, its header's 4 and its body's.
     pub len: usize,
 }
@@ -1786,9 +1786,10 @@ impl Runner {
     /// skipped). On an error, the messages before it have been handled and
     /// the rest of the frame is dropped.
     ///
-    /// `read` says when the transport read the frame, for the spans a
-    /// pushed unit's frames take to come, which are a few milliseconds.
-    /// Nothing reads it yet, and every time the runner decides by is `now`.
+    /// `read` says when the transport read the frame, and how many bytes it
+    /// is, for what PUSH_READs tell of a pushed unit's frames
+    /// ([`crate::push_read`]), which come in a few milliseconds. Nothing else
+    /// reads it, and every time the runner decides by is `now`.
     pub fn handle_frame(
         &mut self,
         peer: PeerKey,
@@ -1796,10 +1797,9 @@ impl Runner {
         read: FrameRead,
         body: &[u8],
     ) -> Result<(), RunnerError> {
-        let _ = read;
         self.touch_clock(now);
         let upload = (self.hybrid_swarms > 0).then(|| self.upload_info(now));
-        let r = self.handle_frame_inner(peer, now, body, upload);
+        let r = self.handle_frame_inner(peer, now, read, body, upload);
         self.observe_upload(now);
         self.refresh_seed_weights(now);
         r
@@ -1809,6 +1809,7 @@ impl Runner {
         &mut self,
         peer: PeerKey,
         now: Time,
+        read: FrameRead,
         body: &[u8],
         upload: Option<UploadInfo>,
     ) -> Result<(), RunnerError> {
@@ -1827,7 +1828,7 @@ impl Runner {
         }
         let frame = push_read.then(|| {
             *frames_read = frames_read.wrapping_add(1);
-            FrameMark::new(*frames_read, body.len())
+            FrameMark::new(*frames_read, read)
         });
         touched.clear();
         for item in FrameReader::new(body) {

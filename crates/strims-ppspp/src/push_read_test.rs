@@ -17,8 +17,22 @@ fn unit(n: u64) -> Bin {
     Bin::new(3, n)
 }
 
-fn frame(seq: u64, body: usize) -> FrameMark {
-    FrameMark::new(seq, body)
+fn stamp(us: i64) -> Stamp {
+    Stamp::from_nanos(1_000 * us)
+}
+
+/// A frame of `body` bytes whose first byte a read brought at `started` and
+/// whose last one did at `read`.
+fn frame(seq: u64, body: usize, started: Option<Stamp>, read: Option<Stamp>) -> FrameMark {
+    let len = 4 + body;
+    FrameMark::new(seq, FrameRead { started, read, len })
+}
+
+/// A chunk of unit `n` in frame `seq`, which one read brought at `ms`, handed
+/// over then.
+fn push(log: &mut ReadLog, n: u64, seq: u64, body: usize, ms: i64) {
+    let at = Some(stamp(1_000 * ms));
+    log.on_push(unit(n), frame(seq, body, at, at), t(ms));
 }
 
 fn read(bin: Bin, bytes: u64, span: u64) -> PushReadUnit {
@@ -29,7 +43,7 @@ fn read(bin: Bin, bytes: u64, span: u64) -> PushReadUnit {
 /// `start`, each in a frame of its own.
 fn read_unit(log: &mut ReadLog, n: u64, frames: u64, gap: i64, start: i64) {
     for i in 0..frames {
-        log.on_push(unit(n), frame(100 * n + i, 4000), t(start + gap * i as i64));
+        push(log, n, 100 * n + i, 4000, start + gap * i as i64);
     }
 }
 
@@ -40,17 +54,17 @@ fn a_unit_spans_its_first_frame_to_its_last_and_counts_their_bytes() {
     let mut log = ReadLog::default();
     // Two chunks of the unit a frame: the frame counts once.
     for (seq, ms) in [(1, 10), (1, 10), (2, 14), (3, 19), (3, 19)] {
-        log.on_push(unit(0), frame(seq, 4096), t(ms));
+        push(&mut log, 0, seq, 4096, ms);
     }
     assert!(!log.is_waiting());
     assert_eq!(log.message(true), None);
     // The next unit closes it. A frame that carries both counts in both.
-    log.on_push(unit(1), frame(3, 4096), t(19));
+    push(&mut log, 1, 3, 4096, 19);
     let m = log.message(true).unwrap();
     assert_eq!(m.older, None);
     assert_eq!(m.newest, read(unit(0), 3 * 4100, 9_000));
-    log.on_push(unit(1), frame(4, 100), t(40));
-    log.on_push(unit(2), frame(5, 100), t(50));
+    push(&mut log, 1, 4, 100, 40);
+    push(&mut log, 2, 5, 100, 50);
     let m = log.message(true).unwrap();
     assert_eq!(m.older, Some(read(unit(0), 3 * 4100, 9_000)));
     assert_eq!(m.newest, read(unit(1), 4100 + 104, 21_000));
@@ -61,9 +75,9 @@ fn a_unit_in_one_frame_is_not_reported() {
     let mut log = ReadLog::default();
     // Two chunks of unit 0 in a frame, and one of unit 1: they close as
     // later units come, and at a tick.
-    log.on_push(unit(0), frame(1, 4096), t(10));
-    log.on_push(unit(0), frame(1, 4096), t(10));
-    log.on_push(unit(1), frame(2, 4096), t(11));
+    push(&mut log, 0, 1, 4096, 10);
+    push(&mut log, 0, 1, 4096, 10);
+    push(&mut log, 1, 2, 4096, 11);
     assert_eq!(log.message(true), None);
     assert!(!log.tick(t(300)));
     log.make_due();
@@ -71,15 +85,15 @@ fn a_unit_in_one_frame_is_not_reported() {
     assert_eq!(log.message(false), None);
     // A frame of a dropped one, and of an earlier one, count nowhere.
     for n in [0, 1] {
-        log.on_push(unit(n), frame(3, 4096), t(301));
+        push(&mut log, n, 3, 4096, 301);
         assert_eq!(log.open, None);
     }
     // One that carries the last of one unit and the first of the next
     // gives the first its second frame, and the next one of its own.
-    log.on_push(unit(2), frame(4, 4096), t(310));
-    log.on_push(unit(2), frame(5, 4096), t(318));
-    log.on_push(unit(3), frame(5, 4096), t(318));
-    log.on_push(unit(4), frame(6, 4096), t(330));
+    push(&mut log, 2, 4, 4096, 310);
+    push(&mut log, 2, 5, 4096, 318);
+    push(&mut log, 3, 5, 4096, 318);
+    push(&mut log, 4, 6, 4096, 330);
     let m = log.message(true).unwrap();
     assert_eq!((m.older, m.newest), (None, read(unit(2), 2 * 4100, 8_000)));
 }
@@ -101,32 +115,118 @@ fn a_dropped_unit_keeps_the_ones_waiting_to_be_reported() {
 #[test]
 fn a_clock_that_goes_back_makes_no_span() {
     let mut log = ReadLog::default();
-    log.on_push(unit(1), frame(3, 4096), t(11));
-    log.on_push(unit(1), frame(4, 4096), t(5));
-    log.on_push(unit(2), frame(5, 4096), t(6));
+    push(&mut log, 1, 3, 4096, 11);
+    push(&mut log, 1, 4, 4096, 5);
+    push(&mut log, 2, 5, 4096, 6);
     assert_eq!(log.message(true).unwrap().newest, read(unit(1), 8200, 0));
+    // As far back as a clock goes, and as far ahead.
+    let ends = [i64::MIN, i64::MAX].map(|n| Some(Stamp::from_nanos(n)));
+    for ([first, last], span) in [
+        ([ends[1], ends[0]], 0),
+        (ends, i64::MAX.unsigned_abs() / 1_000),
+    ] {
+        let mut log = ReadLog::default();
+        log.on_push(unit(0), frame(1, 100, first, first), t(1));
+        log.on_push(unit(0), frame(2, 100, last, last), t(2));
+        log.on_push(unit(1), frame(3, 100, last, last), t(3));
+        assert_eq!(log.message(true).unwrap().newest, read(unit(0), 208, span));
+    }
+}
+
+/// A unit's three frames come in five reads: the first holds the first bytes
+/// of its first frame, the second that frame's rest, the third the second
+/// frame and the first bytes of the third, the fourth more of it and the
+/// fifth its end, with all of the next unit.
+#[test]
+fn a_unit_spans_its_first_frames_first_byte_to_its_last_frames_last() {
+    let [r1, r2, r3, _, r5] = [2_013, 20_400, 21_250, 22_000, 23_500].map(|us| Some(stamp(us)));
+    let mut log = ReadLog::default();
+    // The node is handed the first two together, and the third later.
+    log.on_push(unit(0), frame(1, 4096, r1, r2), t(22));
+    log.on_push(unit(0), frame(2, 4096, r3, r3), t(22));
+    log.on_push(unit(0), frame(3, 4096, r3, r5), t(40));
+    log.on_push(unit(1), frame(4, 4096, r5, r5), t(40));
+    log.on_push(unit(1), frame(5, 4096, r5, r5), t(41));
+    log.on_push(unit(2), frame(6, 4096, r5, r5), t(42));
+    let m = log.message(true).unwrap();
+    assert_eq!(m.older, Some(read(unit(0), 3 * 4100, 23_500 - 2_013)));
+    // Unit 1 came in one read, whenever its frames were handed over.
+    assert_eq!(m.newest, read(unit(1), 2 * 4100, 0));
+}
+
+#[test]
+fn frames_each_of_one_read_span_the_first_read_to_the_last() {
+    let mut log = ReadLog::default();
+    // Handed over in one pass, or a pass each: the reads' times stand, in
+    // whole µs.
+    for (n, handed) in [(0, [30, 30, 30]), (1, [40, 60, 90])] {
+        let first = 5_000_700 * n as i64;
+        for (i, ms) in handed.into_iter().enumerate() {
+            let at = Some(Stamp::from_nanos(first + 1_300_999 * i as i64));
+            log.on_push(unit(n), frame(10 * n + i as u64, 100, at, at), t(ms));
+        }
+    }
+    push(&mut log, 2, 99, 100, 100);
+    let m = log.message(true).unwrap();
+    assert_eq!(m.older, Some(read(unit(0), 312, 2_601)));
+    assert_eq!(m.newest, read(unit(1), 312, 2_601));
+}
+
+/// A unit without its first frame's start or its last's read isn't timed, so
+/// it goes nowhere; one without a frame's between them is.
+#[test]
+fn a_unit_without_its_ends_stamps_is_dropped() {
+    let mut log = ReadLog::default();
+    read_unit(&mut log, 0, 2, 3, 0);
+    let (no, at) = (None, |ms: i64| Some(stamp(1_000 * ms)));
+    let units = [
+        // No stamps, as `FrameRead::default()`'s.
+        [(no, no), (no, no), (no, no)],
+        // Not the first's start, then not the last's read.
+        [(no, at(20)), (at(21), at(22)), (at(23), at(24))],
+        [(at(30), at(31)), (at(32), at(33)), (at(34), no)],
+        // Others' alone.
+        [(at(40), no), (no, no), (no, at(46))],
+    ];
+    for (n, frames) in (1..).zip(units) {
+        for (i, (started, read)) in (0..).zip(frames) {
+            let f = frame(10 * n + i, 100, started, read);
+            log.on_push(unit(n), f, t(10 * n as i64 + i as i64));
+        }
+    }
+    push(&mut log, 5, 99, 100, 90);
+    // The unit that waited stays, and the dropped ones are done with.
+    let m = log.message(true).unwrap();
+    assert_eq!(m.older, Some(read(unit(0), 2 * 4004, 3_000)));
+    assert_eq!(m.newest, read(unit(4), 312, 6_000));
+    let mut log = ReadLog::default();
+    log.on_push(unit(3), frame(1, 100, no, no), t(0));
+    log.on_push(unit(3), frame(2, 100, no, no), t(1));
+    assert!(!log.tick(t(200)));
+    push(&mut log, 3, 3, 100, 201);
+    assert_eq!(log.open, None);
 }
 
 #[test]
 fn frames_of_a_closed_or_earlier_unit_count_nowhere() {
     let mut log = ReadLog::default();
-    log.on_push(unit(5), frame(1, 100), t(0));
+    push(&mut log, 5, 1, 100, 0);
     // Before the open one, whatever the channel closed.
-    log.on_push(unit(4), frame(2, 100), t(1));
-    log.on_push(unit(5), frame(3, 100), t(2));
-    log.on_push(unit(6), frame(4, 100), t(3));
+    push(&mut log, 4, 2, 100, 1);
+    push(&mut log, 5, 3, 100, 2);
+    push(&mut log, 6, 4, 100, 3);
     let m = log.message(true).unwrap();
     assert_eq!((m.older, m.newest), (None, read(unit(5), 208, 2_000)));
-    log.on_push(unit(6), frame(5, 100), t(4));
+    push(&mut log, 6, 5, 100, 4);
     // At the tick unit 6 closes; no frame of it or of an earlier one opens
     // a unit again, the next one does.
     assert!(log.tick(t(200)));
     for n in [4, 5, 6] {
-        log.on_push(unit(n), frame(6, 100), t(201));
+        push(&mut log, n, 6, 100, 201);
     }
-    log.on_push(unit(7), frame(7, 100), t(202));
-    log.on_push(unit(7), frame(8, 100), t(203));
-    log.on_push(unit(8), frame(9, 100), t(204));
+    push(&mut log, 7, 7, 100, 202);
+    push(&mut log, 7, 8, 100, 203);
+    push(&mut log, 8, 9, 100, 204);
     let m = log.message(true).unwrap();
     assert_eq!((m.older.unwrap().bin, m.newest.bin), (unit(6), unit(7)));
     assert_eq!(m.newest.bytes, 208);

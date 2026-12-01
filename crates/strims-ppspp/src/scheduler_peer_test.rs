@@ -5525,7 +5525,7 @@ fn read_fixture_of(count: usize, streams: &[u16]) -> (Fixture, MockQueue, PeerKe
 }
 
 /// `chunk` pushed by `from` in a frame of its own (number `seq`, `body`
-/// bytes) at `ms`.
+/// bytes), read at once at `ms`.
 fn pushed_chunk(
     f: &mut Fixture,
     q: &mut MockQueue,
@@ -5536,7 +5536,13 @@ fn pushed_chunk(
     ms: i64,
 ) {
     let at = now() + Duration::from_millis(ms);
-    f.sched.begin_frame(FrameMark::new(seq, body));
+    let stamp = Some(strims_base::time::Stamp::from_nanos(1_000_000 * ms));
+    let read = crate::FrameRead {
+        started: stamp,
+        read: stamp,
+        len: 4 + body,
+    };
+    f.sched.begin_frame(FrameMark::new(seq, read));
     f.sched.handle_data(
         from,
         Bin(2 * chunk),

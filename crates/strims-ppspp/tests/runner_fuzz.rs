@@ -11,7 +11,7 @@
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
 use strims_base::rng::det_rng;
-use strims_base::time::{Duration, Time};
+use strims_base::time::{Duration, Stamp, Time};
 use strims_binmap::Bin;
 use strims_ppspp::codec::{
     Ack, Announce, AnnounceEntry, Cancel, ChannelWriter, Data, Delays, Have, HavePace, Integrity,
@@ -124,6 +124,16 @@ fn victims_seed(pm: ProtectionMethod, push: PushMode, policy: SeedPolicy) -> (No
     )
 }
 
+/// A frame of `body` bytes that came in one read at `now`.
+fn read_at(now: Time, body: usize) -> FrameRead {
+    let stamp = Some(Stamp::from_nanos(now.unix_nanos()));
+    FrameRead {
+        started: stamp,
+        read: stamp,
+        len: 4 + body,
+    }
+}
+
 /// Real traffic both ways between a seed and a leech, starting with the
 /// handshakes. Built once per method.
 fn corpus(pm: ProtectionMethod) -> &'static [Vec<u8>] {
@@ -160,7 +170,7 @@ fn build_corpus(pm: ProtectionMethod) -> Vec<Vec<u8>> {
                 }
                 out.push(buf[..n].to_vec());
                 y.runner
-                    .handle_frame(y.peer, now, FrameRead::default(), &buf[..n])
+                    .handle_frame(y.peer, now, read_at(now, n), &buf[..n])
                     .unwrap();
             }
             let _ = to;
@@ -400,7 +410,7 @@ fn run(victim: &mut Node, corpus: &[Vec<u8>], handshake: &[u8], actions: &[Actio
     victim.runner.set_tap(TapLevel::All);
     victim
         .runner
-        .handle_frame(victim.peer, now, FrameRead::default(), handshake)
+        .handle_frame(victim.peer, now, read_at(now, handshake.len()), handshake)
         .unwrap();
     for a in actions {
         let frame = match a {
@@ -429,7 +439,7 @@ fn run(victim: &mut Node, corpus: &[Vec<u8>], handshake: &[u8], actions: &[Actio
         // Errors are fine (the driver drops the peer); panics are not.
         let _ = victim
             .runner
-            .handle_frame(victim.peer, now, FrameRead::default(), &frame);
+            .handle_frame(victim.peer, now, read_at(now, frame.len()), &frame);
         let mut polls = 0;
         while victim.runner.wants_transmit(victim.peer) && polls < 64 {
             victim.runner.poll_transmit(victim.peer, now, &mut buf);

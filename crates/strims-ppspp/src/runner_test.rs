@@ -45,6 +45,9 @@ struct Pair {
     written: u64,
     /// Every frame sent, in order.
     frames: Vec<Vec<u8>>,
+    /// A frame's first byte comes this long before the read that completes
+    /// it.
+    split: Duration,
 }
 
 impl Pair {
@@ -91,6 +94,7 @@ impl Pair {
             now: t(0),
             written: 0,
             frames: Vec::new(),
+            split: Duration::ZERO,
         }
     }
 
@@ -111,8 +115,13 @@ impl Pair {
                     }
                     moved = true;
                     self.frames.push(buf[..n].to_vec());
-                    b.runner
-                        .handle_frame(b.peer, self.now, FrameRead::default(), &buf[..n])?;
+                    let at = self.now.unix_nanos();
+                    let read = FrameRead {
+                        started: Some(Stamp::from_nanos(at - self.split.as_nanos())),
+                        read: Some(Stamp::from_nanos(at)),
+                        len: 4 + n,
+                    };
+                    b.runner.handle_frame(b.peer, self.now, read, &buf[..n])?;
                 }
                 let _ = to;
             }
@@ -2195,6 +2204,34 @@ fn a_child_tells_its_parent_how_it_read_the_pushes() {
         assert!((64 * 1024..80 * 1024).contains(&u.bytes), "{u:?}");
         assert!(u.span <= Duration::from_millis(100), "{u:?}");
     }
+}
+
+/// The runner tells of the stamps its frames came with: a unit whose frames
+/// were read in pieces spans from the first's first byte, however they are
+/// handed over.
+#[test]
+fn a_push_read_tells_of_the_reads_stamps() {
+    let run = |split: Duration| {
+        let mut p = read_pair(2, true, true);
+        p.split = split;
+        pushed_munros(&mut p);
+        let reports = p.seed.runner.take_push_reads();
+        reports
+            .iter()
+            .flat_map(|r| r.units.into_iter().flatten())
+            .collect::<Vec<_>>()
+    };
+    let split = Duration::from_micros(7_250);
+    let (whole, cut) = (run(Duration::ZERO), run(split));
+    assert!(whole.len() > 5, "{whole:?}");
+    let want: Vec<ReadUnit> = whole
+        .iter()
+        .map(|&u| ReadUnit {
+            span: u.span + split,
+            ..u
+        })
+        .collect();
+    assert_eq!(cut, want);
 }
 
 #[test]

@@ -2399,8 +2399,8 @@ impl Sim {
         // The node's monotonic clock is the true one, whatever its skew.
         let at = Stamp::from_nanos(now.unix_nanos());
         let read = FrameRead {
-            started: at,
-            read: at,
+            started: Some(at),
+            read: Some(at),
             len: FRAME_HEADER + frame.len(),
         };
         // `Capture::handle_frame`'s steps, the capture in true time.

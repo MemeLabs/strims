@@ -256,8 +256,8 @@ pub(crate) struct ChannelIds {
 /// whatever an adversary then makes of the body.
 fn frame_read<T>(f: &InboundFrame<'_, T>) -> FrameRead {
     FrameRead {
-        started: f.started,
-        read: f.read,
+        started: Some(f.started),
+        read: Some(f.read),
         len: FRAME_HEADER_LEN + f.body.len(),
     }
 }
@@ -2793,8 +2793,8 @@ mod tests {
             read,
         };
         let want = FrameRead {
-            started,
-            read,
+            started: Some(started),
+            read: Some(read),
             len: 104,
         };
         assert_eq!(frame_read(&f), want);

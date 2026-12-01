@@ -1304,13 +1304,68 @@ mod tests {
         fn flush(&mut self, _: &mut DriverMetrics) -> bool {
             false
         }
+
+        /// A datagram is the next bytes of the newest connection's channel.
+        fn handle_datagram(
+            &mut self,
+            _: Time,
+            _: usize,
+            _: SocketAddr,
+            read: Stamp,
+            data: &[u8],
+            _: &mut DriverMetrics,
+        ) -> bool {
+            self.events.push_back(RtcEvent::Data {
+                conn: RtcConn(self.next),
+                data: data.to_vec(),
+                read,
+            });
+            true
+        }
     }
+
+    /// What lies between a [`Side`]'s reads.
+    const READ_GAP: Duration = Duration::from_micros(1_130);
 
     struct Side {
         _node: Node,
         events: NodeEvents,
         task: NodeTask<FakeIo>,
         closed: mpsc::UnboundedReceiver<RtcConn>,
+        /// Whether it reads datagrams, not its link.
+        datagrams: bool,
+        /// How often it read.
+        reads: i64,
+    }
+
+    impl Side {
+        /// Reads `data`, a [`READ_GAP`] after the read before.
+        fn read(&mut self, data: &[u8]) {
+            self.reads += 1;
+            let read = Stamp::from_nanos(self.reads * READ_GAP.as_nanos());
+            let (link, ch) = self.task.io.links.last_mut().unwrap();
+            let link = *link;
+            let len = data.len();
+            let input = if self.datagrams {
+                Input::Datagram {
+                    socket: 0,
+                    buf: data.to_vec(),
+                    len,
+                    from: SocketAddr::from(([10, 0, 0, 1], 1)),
+                    read,
+                }
+            } else {
+                let mut buf = ch.read_free.try_recv().unwrap();
+                buf[..len].copy_from_slice(data);
+                Input::Read {
+                    link,
+                    buf,
+                    len,
+                    read,
+                }
+            };
+            self.task.handle_input(input);
+        }
     }
 
     /// A node without TCP, as a browser runs one.
@@ -1345,6 +1400,8 @@ mod tests {
             events,
             task,
             closed,
+            datagrams: false,
+            reads: 0,
         }
     }
 
@@ -1434,6 +1491,60 @@ mod tests {
         }
     }
 
+    /// Links `a` and `b` by a data channel, `a`'s `in_process` or the
+    /// driver's, and has `b` read two 64 KiB munros of 4 KiB chunks of a
+    /// swarm `a` seeds, and take its `streams` push streams. Returns the
+    /// swarm's publisher, `b`'s reader and the time.
+    fn pushing(
+        a: &mut Side,
+        b: &mut Side,
+        in_process: bool,
+        streams: usize,
+    ) -> (PublisherId, TestReader, Time) {
+        let x = ExchangeId::from(KeyData::from_ffi(1));
+        let ca = exchange(a, x, SdpType::Answer);
+        let cb = exchange(b, x, SdpType::Offer);
+        connected_as(a, ca, in_process);
+        connected(b, cb);
+        let mut now = epoch();
+        settle(a, b, now);
+        let pa = peer_added(a).expect("a's peer");
+        let pb = peer_added(b).expect("b's peer");
+        let options = strims_ppspp::SwarmOptions {
+            chunk_size: 4096,
+            chunks_per_signature: 16,
+            stream_count: streams,
+            live_window: 1024,
+            ..Default::default()
+        };
+        let (reply, _replies) = mpsc::channel(4);
+        let (sa, id, publisher) = a
+            .task
+            .state
+            .create_swarm(
+                strims_ppspp::WriterOptions {
+                    swarm_options: options.clone(),
+                    key: key_from_seed(&[9; 32]),
+                },
+                now,
+                reply,
+            )
+            .unwrap();
+        let sb = b.task.state.add_swarm(id, options).unwrap();
+        let reader = open(&mut b.task.state, sb);
+        a.task.state.run_swarm(&pa.host_id, sa, 1, 2, now).unwrap();
+        b.task.state.run_swarm(&pb.host_id, sb, 2, 1, now).unwrap();
+        let data = vec![0x5a; 128 * 1024];
+        a.task
+            .state
+            .write(publisher, WriteOp::Write(data.len()), data, now);
+        for _ in 0..40 {
+            now += Duration::from_millis(50);
+            settle(a, b, now);
+        }
+        (publisher, reader, now)
+    }
+
     /// A pass hands a channel a message for each free write buffer (the
     /// rounds of a pass refill vnic as the channel takes its messages): a
     /// driver channel takes two, and one standing for an in-process channel
@@ -1448,49 +1559,9 @@ mod tests {
         let mtu = LinkConfig::webrtc().mtu;
         let driver = BufferConfig::default().write_buffers;
         for in_process in [false, true] {
-            let x = ExchangeId::from(KeyData::from_ffi(1));
             let mut a = browser(1);
             let mut b = browser(2);
-            let ca = exchange(&mut a, x, SdpType::Answer);
-            let cb = exchange(&mut b, x, SdpType::Offer);
-            connected_as(&mut a, ca, in_process);
-            connected(&mut b, cb);
-            let mut now = epoch();
-            settle(&mut a, &mut b, now);
-            let pa = peer_added(&mut a).expect("a's peer");
-            let pb = peer_added(&mut b).expect("b's peer");
-            let options = strims_ppspp::SwarmOptions {
-                chunk_size: 4096,
-                chunks_per_signature: 16,
-                live_window: 1024,
-                ..Default::default()
-            };
-            let (reply, _replies) = mpsc::channel(4);
-            let (sa, id, publisher) = a
-                .task
-                .state
-                .create_swarm(
-                    strims_ppspp::WriterOptions {
-                        swarm_options: options.clone(),
-                        key: key_from_seed(&[9; 32]),
-                    },
-                    now,
-                    reply,
-                )
-                .unwrap();
-            let sb = b.task.state.add_swarm(id, options).unwrap();
-            let _reader = open(&mut b.task.state, sb);
-            a.task.state.run_swarm(&pa.host_id, sa, 1, 2, now).unwrap();
-            b.task.state.run_swarm(&pb.host_id, sb, 2, 1, now).unwrap();
-            // Two 64 KiB munros, which B reads and takes a push stream of.
-            let data = vec![0x5a; 128 * 1024];
-            a.task
-                .state
-                .write(publisher, WriteOp::Write(data.len()), data, now);
-            for _ in 0..40 {
-                now += Duration::from_millis(50);
-                settle(&mut a, &mut b, now);
-            }
+            let (publisher, _reader, now) = pushing(&mut a, &mut b, in_process, 1);
             let data = vec![0x5a; 256 * 1024];
             a.task
                 .state
@@ -1510,13 +1581,49 @@ mod tests {
         }
     }
 
+    /// The stamps a driver takes of its reads are those B tells of: pushed a
+    /// unit's chunks each in a message of its own and reading each message in
+    /// two, it tells A a span from the first message's first half to the
+    /// last's second, whether it reads its link or datagrams.
+    #[test]
+    fn a_push_read_tells_of_the_driver_s_stamps() {
+        for datagrams in [false, true] {
+            let config = |i: u8| {
+                let mut c = NodeConfig::new(key_from_seed(&[i; 32]), u64::from(i));
+                c.push_read = true;
+                c
+            };
+            let mut a = browser_with(config(1));
+            let mut b = browser_with(config(2));
+            b.datagrams = datagrams;
+            let (publisher, _reader, mut now) = pushing(&mut a, &mut b, true, 2);
+            for _ in 0..5 {
+                let data = vec![0x5a; 64 * 1024];
+                a.task
+                    .state
+                    .write(publisher, WriteOp::Write(data.len()), data, now);
+                now += Duration::from_millis(200);
+                settle(&mut a, &mut b, now);
+            }
+            let reports = a.task.state.runner.take_push_reads();
+            let units: Vec<_> = reports.iter().flat_map(|r| r.units).flatten().collect();
+            let ctx = format!("datagrams {datagrams}: {units:?}");
+            assert!(units.len() >= 3, "{ctx}");
+            for u in &units {
+                // 16 messages, a chunk each, read in 32.
+                assert_eq!(u.bytes / 4096, 16, "{ctx}");
+                assert_eq!(u.span, READ_GAP * 31, "{ctx}");
+            }
+        }
+    }
+
     /// Moves `from`'s link bytes into `to`'s link. Returns whether any
     /// moved.
     fn carry(from: &mut Side, to: &mut Side) -> bool {
         carry_at(from, to, epoch())
     }
 
-    /// [`carry`] with `from`'s pass at `now`.
+    /// [`carry`] with `from`'s pass at `now`. `to` reads each message in two.
     fn carry_at(from: &mut Side, to: &mut Side, now: Time) -> bool {
         from.task.state.pump(now);
         let mut moved = false;
@@ -1526,17 +1633,9 @@ mod tests {
                 return moved;
             };
             let from_link = *from_link;
-            let (to_link, to_ch) = to.task.io.links.last_mut().unwrap();
-            let to_link = *to_link;
-            let mut read = to_ch.read_free.try_recv().unwrap();
-            read[..buf.len()].copy_from_slice(&buf);
-            let len = buf.len();
-            to.task.handle_input(Input::Read {
-                link: to_link,
-                buf: read,
-                len,
-                read: Stamp::default(),
-            });
+            let (head, tail) = buf.split_at(buf.len() / 2);
+            to.read(head);
+            to.read(tail);
             from.task.handle_input(Input::WriteDone {
                 link: from_link,
                 buf,
