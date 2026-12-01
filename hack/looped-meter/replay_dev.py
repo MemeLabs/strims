@@ -614,19 +614,21 @@ def rounded(x):
     return None if x is None else round(x, PLACES) + 0.0
 
 
-def merge(results):
+def merge(results, groups=groups_of, counted="hand", kinds=None, key=None):
     """The summary's groups: {kind: {label: {meter: medians over runs}}}, of
-    MIN_RUNS runs or more."""
+    MIN_RUNS runs or more (by the runs of meter `counted`). `groups` gives a
+    run's groups, `kinds` the kinds in order, `key` a label's sort key
+    within a kind."""
     into = defaultdict(lambda: defaultdict(list))
     for info, parts in results:
         for part, meters in parts.items():
-            for group in groups_of(info, part):
+            for group in groups(info, part):
                 for meter, s in meters.items():
                     if s:
                         into[group][meter].append(s)
     out = defaultdict(dict)
     for (kind, label), meters in into.items():
-        if len(meters["hand"]) < MIN_RUNS:
+        if len(meters[counted]) < MIN_RUNS:
             continue
         out[kind][label] = {
             m: {
@@ -636,7 +638,8 @@ def merge(results):
             }
             for m, ss in meters.items()
         }
-    return {k: dict(sorted(out[k].items(), key=lambda kv: sort_key(k, kv[0]))) for k in KINDS_ORDER if k in out}
+    key = key or sort_key
+    return {k: dict(sorted(out[k].items(), key=lambda kv: key(k, kv[0]))) for k in kinds or KINDS_ORDER if k in out}
 
 
 KINDS_ORDER = ("pooled", "bucket", "stack", "links", "bucket,links", "family", "rate")
@@ -709,18 +712,18 @@ COLUMNS = (
 )
 
 
-def table(groups):
-    out = [f"{'group':<28}{'meter':<15}{'runs':>5}{'rows':>7}" + "".join(f"{c:>{w}}" for c, _, w in COLUMNS)]
+def table(groups, order=METERS, width=28):
+    out = [f"{'group':<{width}}{'meter':<15}{'runs':>5}{'rows':>7}" + "".join(f"{c:>{w}}" for c, _, w in COLUMNS)]
     for kind, labels in groups.items():
         for label, meters in labels.items():
-            for meter in METERS:
+            for meter in order:
                 d = meters.get(meter)
                 if not d:
                     continue
                 name = label if kind == "pooled" else f"{kind}={label}"
-                name = name if meter == next(m for m in METERS if m in meters) else ""
+                name = name if meter == next(m for m in order if m in meters) else ""
                 out.append(
-                    f"{name:<28}{meter:<15}{d['runs']:>5}{d['rows']:>7}" + "".join(num(d[k], 2, w) for _, k, w in COLUMNS)
+                    f"{name:<{width}}{meter:<15}{d['runs']:>5}{d['rows']:>7}" + "".join(num(d[k], 2, w) for _, k, w in COLUMNS)
                 )
     return "\n".join(out)
 
@@ -796,15 +799,15 @@ class Overran(Failed):
     """A pool of children stopped at its limit."""
 
 
-def run_all(tasks, limit, cwd, done=None):
+def run_all(tasks, limit, cwd, done=None, slots=None):
     """Runs children, `tasks` a (name, command, stdout file) of each, threads()
-    at a time and from this thread (a parent-death signal is its thread's),
-    within `limit` s; `done(name)` as each succeeds."""
+    (or `slots`) at a time and from this thread (a parent-death signal is its
+    thread's), within `limit` s; `done(name)` as each succeeds."""
     deadline = time.monotonic() + limit
     todo, live = iter(tasks), {}
     try:
         while True:
-            while len(live) < threads():
+            while len(live) < (slots or threads()):
                 task = next(todo, None)
                 if task is None:
                     break
@@ -836,10 +839,15 @@ class Harness:
     """Over `state` (the repository's shared records) and `work` (this
     checkout's bulky files)."""
 
+    # The lock's file, in `state`, and the tool it names in its refusal.
+    LOCK, TOOL = ".replay-lock", "replay_dev.py"
+    # This checkout's directory of the bulky files, in target/looped-meter/.
+    WORK = "replay-dev"
+
     def __init__(self, state=None, work=None, bench=None, out=sys.stdout, repo=REPO, workers=None):
         self.repo = Path(repo)
         self.state = Path(state) if state is not None else dev_run.state_root(self.repo)
-        self.work = Path(work) if work is not None else self.repo / "target" / "looped-meter" / "replay-dev"
+        self.work = Path(work) if work is not None else self.repo / "target" / "looped-meter" / self.WORK
         self.bench = bench or dev_run.Bench(self.repo)
         self.out = out
         self.truth_root = self.state / "replay-truth"
@@ -868,12 +876,12 @@ class Harness:
 
     def lock(self):
         self.state.mkdir(parents=True, exist_ok=True)
-        f = open(self.state / ".replay-lock", "w")
+        f = open(self.state / self.LOCK, "w")
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             f.close()
-            raise Failed(f"another replay_dev.py call holds {self.state / '.replay-lock'}")
+            raise Failed(f"another {self.TOOL} call holds {self.state / self.LOCK}")
         return f
 
     def tidy(self):
@@ -954,7 +962,7 @@ class Harness:
         listed = dev_run.git(self.repo, "worktree", "list", "--porcelain") or ""
         for line in listed.splitlines():
             if line.startswith("worktree "):
-                root = Path(line.removeprefix("worktree ")) / "target" / "looped-meter" / "replay-dev"
+                root = Path(line.removeprefix("worktree ")) / "target" / "looped-meter" / self.WORK
                 if root.is_dir() and root.resolve() != self.work.resolve():
                     others.append(root)
         left = []
