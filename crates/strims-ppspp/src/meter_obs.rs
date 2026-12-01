@@ -148,8 +148,18 @@ pub enum Role {
 #[derive(Clone, Copy, Debug)]
 pub struct Ctx {
     pub role: Role,
-    /// The budget was lowered at least once (main's window was cut).
+    /// The budget is cut: a check lowered it because its capacity reading
+    /// fell, not the stream's rate or the node's other load alone, and it has
+    /// bound the copies since ([`crate::uplink_meter::node`], "A budget it
+    /// drives"). In the bench one that another meter drives is cut once it was
+    /// lowered, and stays so, as main's window does; so is a swarm sim's
+    /// replayed (hack/looped-meter's sim_obs.py).
     pub cut: bool,
+    /// The copies the budget pays for, rounded down, at least one, whoever
+    /// takes them: more than the neighbours there are, or than the window lets
+    /// them have, where a reading paid for more. Before it is measured those
+    /// in effect, which a replayed swarm sim's are throughout unless its lines
+    /// were made with `copies="paid"`.
     pub copies: usize,
     /// A copy's rate, bytes per second.
     pub copy_rate: f64,

@@ -110,6 +110,7 @@ fn has_released(l: &Link) -> bool {
 
 #[test]
 fn only_the_vectors_of_a_released_unit_read_otherwise_by_the_other_rule() {
+    // But for the hold, which the reference's is of the present links' copies.
     let vectors: Value = serde_json::from_str(VECTORS).unwrap();
     let mut changed = Vec::new();
     let (mut of, mut released) = (0, 0);
@@ -118,6 +119,7 @@ fn only_the_vectors_of_a_released_unit_read_otherwise_by_the_other_rule() {
         assert_eq!(i.rule, UnitRule::Latest);
         let latest = read(&i);
         i.rule = UnitRule::Window;
+        i.copies = i.copies.min(i.present);
         let off = read(&i) - latest;
         let any = i.links.iter().any(|l| l.push_1s > 0.0 && has_released(l));
         assert!(any || off == 0.0, "{}: {off}", row[0]);

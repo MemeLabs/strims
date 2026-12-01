@@ -15,6 +15,7 @@ mod uplink_streams;
 use std::collections::BTreeMap;
 
 use strims_ppspp::meter_obs::{Report, UnitReport};
+use strims_ppspp::scheduler_peer::push::seed::{ALLOC_CHECK_INTERVAL, CUT_UNBOUND};
 use strims_ppspp::uplink_meter::program::{LINKS, Trace, UnitRule};
 use uplink_streams::{
     BURST, Claim, Draw, Event, FIRST, Feed, IDS, PUSH, REPORT, Steady, UNIT, at_rate, claim, held,
@@ -951,31 +952,84 @@ fn a_budget_in_a_queues_loop_comes_down_to_what_its_uplink_pays_for() {
     }
 }
 
+/// A budget as a node's that the meter drives, in whole copies: up at once,
+/// down where a tenth under, and then cut until it has paid for as many as the
+/// `viewers` there are for [`CUT_UNBOUND`]. Its window takes what it pays for.
+#[derive(Clone, Copy, Debug)]
+struct Budget {
+    copies: usize,
+    cut: bool,
+    /// The checks in a row that it has bound nothing.
+    unbound: i64,
+}
+
+impl Budget {
+    fn new(copies: usize, cut: bool) -> Self {
+        Budget {
+            copies,
+            cut,
+            unbound: 0,
+        }
+    }
+
+    fn check(&mut self, reading: f64, viewers: usize) {
+        let pays = ((0.7 * 2f64.powf(reading) / COPY) as usize).max(1);
+        let falls = (pays as f64) < 0.9 * self.copies as f64;
+        if pays > self.copies || falls {
+            (self.copies, self.cut) = (pays, self.cut || falls);
+        }
+        self.unbound = match self.copies < viewers {
+            true => 0,
+            false => self.unbound + 1,
+        };
+        self.cut &= ALLOC_CHECK_INTERVAL * self.unbound < CUT_UNBOUND;
+    }
+}
+
+/// How neighbours report the units they read.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Reports {
+    /// Every [`BURST`], each unit.
+    Each,
+    /// Every 100 ms by PUSH_READ, the latest two units' bytes and spans alone.
+    Two,
+    None,
+}
+
 /// What a budget's checks, a second apart from 3 s on, held and read by a rule
-/// from `n` copies on, over an uplink that carries `rates` B/s each from a
-/// second on: bursts of two units a link, all links' at once and their frames
-/// interleaved, wait in one queue, of which what is over 100 kB stands unsent;
-/// the neighbours report every [`BURST`], by turns, 20 ms on the way, or every
-/// 100 ms by PUSH_READ, the latest two units' bytes and spans alone.
+/// from `budget` on, over an uplink that carries `rates` B/s each from a second
+/// on, to `viewers`, as many as there are from a second on: bursts of two units
+/// a link, all links' at once and their frames interleaved, wait in one queue,
+/// of which what is over 100 kB stands unsent; the neighbours report by turns,
+/// 20 ms on the way.
 fn behind_a_queue(
     rates: &[(i64, f64)],
-    mut n: usize,
+    viewers: &[(i64, usize)],
+    mut budget: Budget,
     rule: UnitRule,
-    push_read: bool,
-) -> Vec<(usize, f64)> {
+    reports: Reports,
+) -> Vec<(Budget, f64)> {
     let mut feed = Feed::new(LINKS);
     for k in 0..LINKS {
         feed.probe(0, k, 30_000);
     }
     let rate = |t: f64| rates.iter().rfind(|r| t >= r.0 as f64).unwrap().1;
+    let there = |s: i64| viewers.iter().rfind(|v| s >= v.0).unwrap().1;
+    let mut present = LINKS;
     let mut free = 0.0f64;
     let mut read: Vec<Vec<UnitReport>> = vec![Vec::new(); LINKS];
     let mut out = Vec::new();
     for k in 0..24 * 4 {
         let us = k * BURST;
+        let now = there(k / 4);
+        for i in now.min(present)..now.max(present) {
+            feed.present(us, i, now > present);
+        }
+        present = now;
+        let n = budget.copies.min(present);
         let begun = (us + PUSH) as f64 / 1e6;
         let mut t = free.max(begun);
-        for i in 0..LINKS {
+        for i in 0..present {
             feed.probe(us + PUSH, i, 30_000 + ((t - begun) * 1e6) as i64);
         }
         let mut reads = vec![[0; 16]; n];
@@ -1005,6 +1059,7 @@ fn behind_a_queue(
             feed.unsent(at + 100, 0, (queued - 100_000.0).max(0.0) as u64);
         }
         for (i, read) in read.iter_mut().enumerate() {
+            let push_read = reports == Reports::Two;
             let every = if push_read { 100_000 } else { BURST };
             let phase = i as i64 * 53_000 + 11_000;
             let grid = (us..us + BURST).step_by(1_000);
@@ -1024,29 +1079,33 @@ fn behind_a_queue(
                     to_us,
                     units,
                 };
-                feed.push(at + 20_000, Event::Report(i, report));
+                if reports != Reports::None {
+                    feed.push(at + 20_000, Event::Report(i, report));
+                }
             }
         }
         if k % 4 != 3 || k < 4 * WARM - 1 {
             continue;
         }
-        let ctx = held(n, (n as f64 + 0.5) * COPY / 0.7, true);
+        let n = budget.copies;
+        let ctx = held(n, (n as f64 + 0.5) * COPY / 0.7, budget.cut);
         let reading = feed.by(us + BURST, &ctx, rule).reading;
-        let pays = ((0.7 * 2f64.powf(reading) / COPY) as usize).clamp(1, LINKS);
-        if pays > n || (pays as f64) < 0.9 * n as f64 {
-            n = pays;
-        }
-        out.push((n, 2f64.powf(reading)));
+        budget.check(reading, present);
+        out.push((budget, 2f64.powf(reading)));
     }
     out
 }
+
+/// A Mbit/s, in B/s.
+const MBIT: f64 = 125_000.0;
+/// Viewers that all take what the budget pays for.
+const ALL: [(i64, usize); 1] = [(0, LINKS)];
 
 #[test]
 fn a_queue_that_drains_after_a_cut_reads_no_lower_than_the_uplink() {
     // The uplink steps down at 10 s: the units of the bursts of before the cut
     // are read after it, slower by the cut copies' share of the uplink, and
     // stand for the second they were taken in.
-    const MBIT: f64 = 125_000.0;
     for (from, to, n) in [
         (24.0, 15.0, 7),
         (30.0, 20.0, 9),
@@ -1056,14 +1115,15 @@ fn a_queue_that_drains_after_a_cut_reads_no_lower_than_the_uplink() {
     ] {
         let rates = [(0, from * MBIT), (10, to * MBIT)];
         let pays = (0.7 * to * MBIT / COPY) as usize;
-        for (rule, push_read) in [
-            (UnitRule::Window, false),
-            (UnitRule::Window, true),
-            (UnitRule::Latest, false),
+        for (rule, reports) in [
+            (UnitRule::Window, Reports::Each),
+            (UnitRule::Window, Reports::Two),
+            (UnitRule::Latest, Reports::Each),
         ] {
-            let got = behind_a_queue(&rates, n, rule, push_read);
+            let got = behind_a_queue(&rates, &ALL, Budget::new(n, true), rule, reports);
             let read = |r: &f64| (r / MBIT * 10.0).round() / 10.0;
-            let (copies, reads): (Vec<usize>, Vec<f64>) = got.into_iter().unzip();
+            let of = got.into_iter().map(|(b, r)| (b.copies, r));
+            let (copies, reads): (Vec<usize>, Vec<f64>) = of.unzip();
             println!(
                 "{from} to {to}, {rule:?}: {copies:?}, {:?}",
                 reads.iter().map(read).collect::<Vec<_>>()
@@ -1078,5 +1138,117 @@ fn a_queue_that_drains_after_a_cut_reads_no_lower_than_the_uplink() {
             assert!(copies[8..].iter().all(|&c| c >= pays), "{copies:?}");
             assert!(copies[11..].iter().all(|&c| c == pays), "{copies:?}");
         }
+    }
+}
+
+/// The copies of a budget's checks behind a queue and whether it is cut at
+/// them, by what its neighbours report: `mbit` its uplink's rates from a second
+/// on.
+fn copies_behind_a_queue(
+    mbit: &[(i64, f64)],
+    viewers: &[(i64, usize)],
+    budget: Budget,
+) -> Vec<(Reports, Vec<usize>, Vec<bool>)> {
+    let rates: Vec<_> = mbit.iter().map(|&(s, m)| (s, m * MBIT)).collect();
+    let of = |reports| {
+        let got = behind_a_queue(&rates, viewers, budget, UnitRule::Window, reports);
+        let (copies, cut): (Vec<_>, Vec<_>) =
+            got.into_iter().map(|(b, _)| (b.copies, b.cut)).unzip();
+        println!("{mbit:?}, {viewers:?}, {budget:?}, {reports:?}: {copies:?}");
+        (reports, copies, cut)
+    };
+    [Reports::Each, Reports::Two, Reports::None].map(of).into()
+}
+
+/// The check that ends second `s`.
+fn check_at(s: i64) -> usize {
+    (s - WARM) as usize
+}
+
+#[test]
+fn a_budget_grows_with_its_audience_on_a_fast_uplink() {
+    // A few viewers of what pays for 30 copies, and 20 from 8 s on. The budget
+    // is uncut, or cut to more than the few take or to just what they do.
+    for (few, start) in [
+        (3, Budget::new(1, false)),
+        (3, Budget::new(3, false)),
+        (3, Budget::new(4, true)),
+        (3, Budget::new(8, true)),
+        (1, Budget::new(1, true)),
+        (3, Budget::new(3, true)),
+        (6, Budget::new(6, true)),
+    ] {
+        let viewers = [(0, few), (8, 20)];
+        for (reports, copies, _) in copies_behind_a_queue(&[(0, 100.0)], &viewers, start) {
+            assert!(copies.is_sorted(), "{reports:?}: {copies:?}");
+            // What the few carry pays for more than they take, and six seconds
+            // after the others came the budget does for all 20.
+            assert!(copies[check_at(8)] > few, "{reports:?}: {copies:?}");
+            assert!(copies[check_at(13)] >= 20, "{reports:?}: {copies:?}");
+        }
+    }
+}
+
+#[test]
+fn a_budget_keeps_what_it_paid_for_while_its_audience_is_away() {
+    // Of twelve viewers some stay from 9 s on, or none, and twelve are there
+    // again at 16 s.
+    for stay in [0, 1, 2, 6] {
+        let viewers = [(0, 12), (9, stay), (16, 12)];
+        for start in [Budget::new(1, false), Budget::new(12, true)] {
+            for (reports, copies, _) in copies_behind_a_queue(&[(0, 100.0)], &viewers, start) {
+                let since = &copies[check_at(9)..];
+                assert!(since[0] >= 12, "{reports:?}: {copies:?}");
+                assert!(since.is_sorted(), "{reports:?}: {copies:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_budget_comes_down_with_its_uplink_whoever_takes_its_copies() {
+    // 40 Mbit/s, which pay for 12 copies, are 20 Mbit/s from 10 s on, which pay
+    // for 6, for 20 viewers, the budget cut or not, or for 2 from 7 s on, whom
+    // they cost little, and 20 again from 15 s on.
+    let halves = [(0, 40.0), (10, 20.0)];
+    let (pays, carries) = (0.7 * 20.0 * MBIT / COPY, 20.0 * MBIT / TOOK);
+    // Read by units it comes to what pays; by a queue alone, to what is
+    // carried at the most.
+    let comes = |reports, copies: &[usize]| {
+        let read = |c: &usize| *c == pays as usize;
+        let queued = |c: &usize| (pays as usize - 1..=carries as usize).contains(c);
+        match reports {
+            Reports::None => assert!(copies.iter().all(queued), "{copies:?}"),
+            _ => assert!(copies.iter().all(read), "{reports:?}: {copies:?}"),
+        }
+    };
+    let all = [(0, 20)];
+    for start in [Budget::new(12, true), Budget::new(12, false)] {
+        for (reports, copies, cut) in copies_behind_a_queue(&halves, &all, start) {
+            comes(reports, &copies[check_at(13)..]);
+            // Of which the 20 take all it pays for, so it stays cut.
+            assert!(
+                cut[check_at(13)..].iter().all(|&c| c),
+                "{reports:?}: {cut:?}"
+            );
+        }
+    }
+    // For as many viewers as it pays for, 6 on 20 Mbit/s, it is cut no longer.
+    // Read by units it pays for no more as 20 come, and with none, it does for
+    // a few seconds, till their queue says it.
+    let come = [(0, 6), (8, 20)];
+    for (reports, copies, _) in copies_behind_a_queue(&[(0, 20.0)], &come, Budget::new(6, true)) {
+        let came = &copies[check_at(8)..check_at(13)];
+        let over = came.iter().any(|&c| c as f64 > carries);
+        assert_eq!(over, reports == Reports::None, "{copies:?}");
+        comes(reports, &copies[check_at(13)..]);
+    }
+    let away = [(0, 20), (7, 2), (15, 20)];
+    for (reports, copies, _) in copies_behind_a_queue(&halves, &away, Budget::new(12, true)) {
+        // The units of the two who stay say it at once. With none, what was
+        // paid for stays until the others are back and their queue stands.
+        let there = copies[check_at(14)] as f64;
+        assert_eq!(there > carries, reports == Reports::None, "{copies:?}");
+        comes(reports, &copies[check_at(19)..]);
     }
 }

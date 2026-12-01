@@ -37,13 +37,27 @@
 //! At the runner's tick, before the swarms' checks, with the tick's reports and
 //! paths, at every second tick
 //! ([`Schedule`](crate::looped_meter::Schedule)). Its [`Ctx`] is a seed's: the
-//! copies in effect (one before the first check), a copy's rate as the budget
-//! takes it (a stream slot's times the streams), and whether a check has
-//! lowered the measured budget. Of several swarms the node seeds it is the sum
-//! of their copies at their mean rate, cut where one is. While every such swarm
+//! copies its measured budget pays for (before it is measured those in effect,
+//! one before the first check), a copy's rate as the budget takes it (a stream
+//! slot's times the streams), and whether the budget is cut ("A budget it
+//! drives" below). Of several swarms the node seeds it is the sum of their
+//! copies at their mean rate, cut where one is. While every such swarm
 //! is pinned or has no channel it doesn't read, and its reading stays the last;
 //! so it does after a step back of the clock, until the clock is past where it
 //! was and the runner ticks again.
+//!
+//! So a budget's check, which comes at any tick, can take a reading of the tick
+//! before (up to a [`PERIOD`](crate::looped_meter::PERIOD) old where ticks are
+//! late), whose hold is of the copies and the copy's rate as of then. (By the
+//! units and by `dl` it reads the uplink, whatever the copies cost.) Where the
+//! rate rose in between by more than the hold's half a copy and `OVER_BUDGET`,
+//! the hold pays for fewer copies at the check than it is of, though nothing
+//! was read, and a cut budget that reads it stays there. A source that pauses
+//! for over a second does that as it comes again, where the checks are at the
+//! ticks between two readings: with checks a second apart a cut budget of 4
+//! copies goes to 3 after a pause of 1.2 s, and after one of 2 s or more to 3, 2
+//! or 1, by when in a second it ends. `Allocator::load` doesn't tell it: the
+//! rate that rose is the reading's, not the one the budget was set at.
 //!
 //! # What reads it
 //!
@@ -57,39 +71,74 @@
 //! - before the first reading;
 //! - while the node has another swarm that pushes (`PushMode::Hybrid`), one it
 //!   seeds, as a broadcast's renditions are, or one it relays. The program
-//!   knows one seed's copies: its hold counts at most one a present link, and
-//!   no push the node relays, so it would pay for less than the budgets do,
-//!   and two seeded swarms could go to a copy each;
+//!   knows one budget, and no push the node relays. Of two seeded swarms each
+//!   budget pays for the uplink less what the other's children take. Where
+//!   those take less than it pays for, the sum that the hold is of pays for
+//!   more than the reading did, and the two would grow on it, nothing read;
 //! - while the meter is blind (below).
 //!
 //! Nothing else reads it: admission, shedding, the first wave and its ramp, the
 //! window, the answers and the held HAVEs take the runner's busy time and
 //! delivered rates as without it. With [`UploadMeterKind::UplinkShadow`]
-//! nothing reads it but whoever records it (`PushStats::upload_metered`).
+//! nothing reads it but whoever records it (`PushStats::upload_metered`), and
+//! its hold is of what the runner's own reading paid for.
 //!
 //! It draws no randomness, sets no timer, and sends nothing.
 //!
-//! # A budget it drives can lock
+//! # A budget it drives
 //!
-//! Driving a budget is experimental until it is decided what the program reads
-//! after a cut (crates/PLAN.md, Swarm, item 1). Of what it goes by then:
+//! The program goes by two things the budget says of itself ([`Ctx`]). The
+//! stream's rate changes neither what the first cost together nor the second
+//! (but for a pause's, above). The audience doesn't change the first, and can
+//! end the second, not begin it:
 //!
-//! - **The cut is any fall of the budget's target** past `OVER_BUDGET`
-//!   (`Allocator::lowered`), for as long as the seed has the swarm: the
-//!   reading's, and one by a higher bitrate, by the node's other pushes or,
-//!   before the cut, by a lull of what the node carried (the cap is four times
-//!   that), with the uplink as it was.
-//! - **The copies are what the audience and the window take**, not what a
-//!   reading paid for: at most the neighbours, and (the program) the present
-//!   links. The seed of one viewer keeps one copy whatever it reads.
+//! - **The copies are what it pays for**, whatever the neighbours and the window
+//!   take of them. The hold doesn't follow an audience down, and a budget that
+//!   grew while few watched is there for those who come.
+//! - **The cut is a fall of the reading, while it binds**
+//!   (`Allocator::lowered`). A check that lowers the budget by `OVER_BUDGET`
+//!   cuts it only if its reading would pay for that much less at the rate and
+//!   the other swarms' load the budget was last set at too, so a higher bitrate,
+//!   or another swarm's pushes, cut nothing. (While the meter drives there is no
+//!   such swarm, and the load is 0. A check that takes the meter's reading where
+//!   the last took the runner's, or the reverse, is cut by what the two read
+//!   apart, with nothing fallen.) And once the budget has bound nothing for
+//!   [`CUT_UNBOUND`](crate::scheduler_peer::push::seed::CUT_UNBOUND) it is cut no
+//!   longer, and grows as before its first cut. It binds while the copies in
+//!   effect are all it pays for and it pays for fewer than there are neighbours,
+//!   takers or not: the window's cap is the least of the two, so where it pays
+//!   for as many, or there are none, a copy more would change nothing.
 //!
-//! After a cut a `U` over 2.5 times the hold reads the hold, which pays for the
-//! copies in effect and no more. So the seed of a small audience keeps its
-//! copies as the audience grows, where its uplink is over 2.5·(copies + ½)/0.7
-//! copies' rates (5.4 at one copy, 12.5 at three) and it delivers no more than
-//! it pushes (`dl`, answers included). A stream of variable bitrate loses
-//! copies at its peaks, and in its lulls, where a copy's rate is small, the `U`
-//! that would give them back is past 2.5 times the hold.
+//! What that risks:
+//!
+//! - **A level paid for stays paid for** until links of over `AGREE` of the
+//!   pushed bytes read under it or a queue stands. An uncut budget pays for up
+//!   to 2.8 times (`EXPLORE`·`UTIL`) what the node carried at its most, with no
+//!   unit's word, and keeps that (`HOLD_COPIES` at most) as the audience
+//!   leaves, as the uplink falls meanwhile, and as a liar whose claim raised it
+//!   goes. Those who come then are given copies as fast as the window opens, by
+//!   the pushes' waits, until the units or a queue show what they cost.
+//! - **A cut is forgotten** once an audience of no more than the budget pays
+//!   for has it bind nothing: the reading may be four times what the node
+//!   carried again, and as the audience returns the budget may pass the uplink
+//!   once more before the units or a queue cut it. While there are more
+//!   neighbours than it pays for, however few the window holds, the cut stands.
+//! - **A cut budget that binds can lock.** While there are more neighbours than
+//!   it pays for, a `U` over 2.5 times the hold reads the hold. So a seed whose
+//!   uplink fell, or was read low, and came back keeps its copies where that is
+//!   over 2.5·(copies + ½)/0.7 copies' rates (5.4 at one copy, 12.5 at three)
+//!   and it delivers no more than it pushes (`dl`, answers included), until no
+//!   more neighbours are left than it pays for, for `CUT_UNBOUND`. Neighbours
+//!   that take nothing count, so some that only join can keep it locked.
+//!
+//! A swarm sim's run replayed (hack/looped-meter's sim_obs.py) has another
+//! `Ctx`: the copies in effect, and a cut that stays from the first lowering on.
+//! Where the hold decides a reading, or the 2.5 times it that cap one while cut,
+//! its score is the program's on those inputs, and says nothing of this node.
+//!
+//! Driving a budget is experimental: the cells that guard a seed's budget, whose
+//! uplinks its copies fill, have not exercised these rules yet (crates/PLAN.md,
+//! Swarm, item 1).
 //!
 //! # Where it is blind
 //!
@@ -104,7 +153,7 @@
 //!
 //! Without reports no link counts: the program reads four times what the node
 //! carried until a queue stands, and once cut the hold or `dl`. So the budget
-//! grows unread, and after its cut no more. Without levels no queue stands, and
+//! grows unread, and no more while it is cut. Without levels no queue stands, and
 //! the units alone bound the reading. Without both nothing does, so a meter
 //! none of whose links, since it joined, has had a level or a report of a unit
 //! it was pushed drives nothing. (A level is the node's own reading. A report
@@ -163,10 +212,8 @@ pub enum UploadMeterKind {
     #[default]
     Main,
     /// The [uplink meter](crate::uplink_meter), at a node with one hybrid
-    /// swarm. Experimental: once a check lowered the budget, for whatever
-    /// reason, the reading can hold it to the copies the audience took, and a
-    /// seed on a fast uplink then keeps one or two as its audience grows
-    /// ([`crate::uplink_meter::node`], "A budget it drives can lock").
+    /// swarm. Experimental: [`crate::uplink_meter::node`] says what the
+    /// readings go by and what that risks ("A budget it drives").
     Uplink,
     /// The runner's, the uplink meter running beside it: its readings are
     /// recorded and decide nothing.
@@ -186,14 +233,14 @@ impl UploadMeterKind {
     }
 }
 
-/// What an adaptive seed's allocation spends of the uplink, for the meter's
-/// [`Ctx`].
+/// What an adaptive seed's budget says of itself, for the meter's [`Ctx`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SeedLoad {
+    /// The copies the budget pays for.
     pub(crate) copies: usize,
     /// A copy's rate, bytes per second.
     pub(crate) copy_rate: f64,
-    /// A check lowered the measured budget.
+    /// The budget is cut.
     pub(crate) lowered: bool,
     /// Since the stream's first chunk.
     pub(crate) elapsed: Duration,

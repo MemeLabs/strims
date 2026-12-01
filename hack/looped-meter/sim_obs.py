@@ -128,9 +128,13 @@ order; a reading (ctx) comes every 100 ms.
   its last, and a one-way trip later (half its link's least round trip).
   A unit on a link is the push frames of it the seed wrote there.
 - present: a link from its first write or read on; a departure is no line.
-- ctx: elapsed from the stream's start; copies the seed's latest window row
-  (its allocation checks', its first wave's and its ramp's steps:
-  seed_decisions' window rows of any why), one before the first; the copy's
+- ctx: elapsed from the stream's start; copies those in effect by the seed's
+  latest window row (its allocation checks', its first wave's and its ramp's
+  steps: seed_decisions' window rows of any why), one before the first, which
+  its window and its neighbours hold down, or with copies="paid" those its
+  budget pays for once it is measured (a check's budget, in slots, over its
+  streams, one at least), as the node's own Ctx has them (strims-ppspp's
+  uplink_meter::node); the copy's
   rate the seed's, the chunks stored over its window (2 s, on a 200 ms grid)
   times PUSH_OVERHEAD, a unit stored at its first send's queueing, one with
   none at the stream's 250 ms cadence; and cut. cut has two meanings, which
@@ -147,6 +151,13 @@ order; a reading (ctx) comes every 100 ms.
     come at different checks.
   A line has one cut for every meter: `cut="window"` (the default) or
   `cut="lowered"`.
+  Neither is the cut a node's uplink meter has, which falls of its reading
+  alone set, and which is forgotten once the budget binds nothing
+  (uplink_meter::node, "A budget it drives"). The window rows have neither the
+  rate the budget was last set at nor the neighbours it is held against, so no
+  lines have that. A replay's score of a meter that goes by the copies or the
+  cut is the program's on these inputs: where its hold decides, or the cap of a
+  multiple of it, the score says nothing of a node that the meter drives.
 
 The corpora replay_dev.py and replay_test.py keep (DEV, VALIDATION, TEST) were
 made when a stream's frames were placed one after another from the write
@@ -257,7 +268,7 @@ probes AS (SELECT k, list([peer, sent_us, acked_us, written] ORDER BY peer, sent
   FROM path_probes SEMI JOIN j USING (k) WHERE src = $src AND node = 0 GROUP BY k),
 windows AS (SELECT k, list([t_ms, copies, budget, capacity_bps,
                 (why = 'ramp_end' OR why = 'check' AND saturated AND overloaded * 2 > pushed)::INT,
-                measured::INT] ORDER BY n) AS v
+                measured::INT, streams] ORDER BY n) AS v
   FROM seed_decisions SEMI JOIN j USING (k) WHERE src = $src AND node = 0 AND kind = 'window' GROUP BY k),
 meter AS (SELECT k, list([t_ms, capacity_bps, avail_bps, budget_capacity_bps, rate_bps, copies, children, channel_bytes]
                ORDER BY t_ms) AS v
@@ -606,16 +617,20 @@ def cut_of(run, cut="window"):
     return None
 
 
-def ctx_of(run, cut="window"):
-    """The seed's Ctx at a time in µs: (cut, copies, rate)."""
+def ctx_of(run, cut="window", copies="in effect"):
+    """The seed's Ctx at a time in µs: (cut, copies, rate), the copies those
+    `in effect` or, once the budget is measured, those it `paid` for."""
+    if copies not in ("in effect", "paid"):
+        raise ValueError(f"copies {copies}: in effect or paid")
     rate, _ = copy_rate_of(run)
     windows = run["windows"] or []
     ts = [w[0] * MS for w in windows]
+    has = [max(1, w[2] // w[6]) if copies == "paid" and w[5] else w[1] for w in windows]
     cut_at = cut_of(run, cut)
 
     def at(t):
         i = bisect.bisect_right(ts, t) - 1
-        return cut_at is not None and t >= cut_at, windows[i][1] if i >= 0 else 1, rate(t)
+        return cut_at is not None and t >= cut_at, has[i] if i >= 0 else 1, rate(t)
 
     return at
 
@@ -752,15 +767,15 @@ def tally(run):
     return out
 
 
-def lines(run, *, unsent="sampled", reports="reads", ctx=None, cut="window", keep=lambda o: True, end_us=None,
-          phase_us=0, read_span=None, taken=False, floor_us=0):
+def lines(run, *, unsent="sampled", reports="reads", ctx=None, cut="window", copies="in effect",
+          keep=lambda o: True, end_us=None, phase_us=0, read_span=None, taken=False, floor_us=0):
     """The run's observation lines (dicts, in order), from the first write
     to `end_us` (the last meter sample's time).
 
     unsent: sampled (the 100 ms readings), or dense (every reading, the
     levels between them interpolated, every 10 ms). reports: none, or
     reads. ctx: (cut, copies, rate) at a time in place of the seed's. cut:
-    whose cut the seed's ctx gives (cut_of).
+    whose cut the seed's ctx gives (cut_of). copies: which copies (ctx_of).
     keep(o): which lines of class-bearing events stay. read_span(unit,
     link, first, last, bytes) replaces a unit's read span. taken: reads
     stamped by the node task's take. floor_us: read stamps floored to
@@ -841,11 +856,11 @@ def lines(run, *, unsent="sampled", reports="reads", ctx=None, cut="window", kee
             for t, o in link_reports(run, p, ix[p], unit_reads[p], reads.get(p, []), base[p], end_us, read_span,
                                      floor_us):
                 put(t, o)
-    at = ctx or ctx_of(run, cut)
+    at = ctx or ctx_of(run, cut, copies)
     for t in range(phase_us, end_us + 1, TICK_US):
-        cut, copies, rate = at(t)
+        is_cut, n, rate = at(t)
         # A reading at the instant of an observation takes none of it.
-        put(t - 1, {"o": "ctx", "t": t, "role": "seed", "cut": cut, "copies": copies, "rate": rate, "elapsed": t})
+        put(t - 1, {"o": "ctx", "t": t, "role": "seed", "cut": is_cut, "copies": n, "rate": rate, "elapsed": t})
     out.sort(key=lambda x: (x[0], x[1]))
     yield {"ev": "o", "t": 0, "o": "links", "present": [False] * len(ps)}
     for _, _, o in out:

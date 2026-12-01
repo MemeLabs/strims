@@ -617,6 +617,13 @@ struct NutState {
     last_bytes_log: i64,
 }
 
+impl NutState {
+    /// The driving meter's [`Meter::forgets_cut`].
+    fn forgets_cut(&self) -> bool {
+        self.meters.first().is_some_and(|m| m.forgets_cut())
+    }
+}
+
 struct Nut {
     cond: Rc<Condition>,
     traffic: Rc<Traffic>,
@@ -845,7 +852,7 @@ impl Nut {
     fn ctx(&self, st: &mut NutState, now: i64) -> Ctx {
         Ctx {
             role: self.cond.role,
-            cut: st.budget.cut,
+            cut: st.budget.is_cut(st.forgets_cut()),
             copies: st.copies,
             copy_rate: self.copy_rate(st, now),
             elapsed: Duration::from_micros(now),
@@ -864,8 +871,10 @@ impl Nut {
         }
         let mut drive = None;
         let st = &mut *st;
+        let forgets = st.forgets_cut();
         for (i, m) in st.meters.iter_mut().enumerate() {
-            let r = m.reading(t, &ctx);
+            let cut = st.budget.is_cut(forgets && m.forgets_cut());
+            let r = m.reading(t, &Ctx { cut, ..ctx });
             if i == 0 {
                 drive = Some(r.capacity);
             }
@@ -882,16 +891,17 @@ impl Nut {
             ));
         }
         if st.budget.due(t) {
+            let present = self.ranked(st).len();
             let copies = match &self.cond.copies {
                 Some(sched) => sched
                     .iter()
                     .rev()
                     .find(|&&(at, _)| us(at) <= now)
                     .map_or(1, |&(_, k)| k),
-                None => st.budget.check(t, drive.flatten(), ctx.copy_rate),
+                None => st.budget.check(t, drive.flatten(), ctx.copy_rate, present),
             };
             if self.cond.copies.is_some() {
-                let _ = st.budget.check(t, None, ctx.copy_rate);
+                let _ = st.budget.check(t, None, ctx.copy_rate, present);
             }
             st.copies = copies;
             self.choose_children(st);

@@ -19,6 +19,7 @@ use strims_ppspp::uplink_meter::program::{Inputs, LINKS, Link, UNITS, Unit, Unit
 use strims_ppspp::uplink_meter::windows::Windows;
 use uplink_streams::{
     BURST, Claim, Draw, Event, FIRST, Feed, IDS, PUSH, REPORT, Steady, UNIT, at, claim, held, lg2,
+    report,
 };
 
 fn ctx() -> Ctx {
@@ -1096,31 +1097,45 @@ fn links_come_and_go_by_any_id() {
 
 #[test]
 fn a_meters_links_come_and_go() {
-    // The hold counts the copies that have a link present.
     let mut m = UplinkMeter::new(&[true, false]);
-    let ctx = held(5, 655_360.0, true);
-    let present = |m: &mut UplinkMeter, us: i64| {
-        m.reading(at(us), &ctx);
-        let half = m.trace().unwrap().hold - (655_360.0f64 / 5.5).log2();
-        (2f64.powf(half) - 0.5).round()
+    let mut k = 0;
+    // Whether what a link is pushed and reports counts, two seconds after what
+    // the last was.
+    let mut counts = |m: &mut UplinkMeter, link| {
+        k += 1;
+        let us = k * 2_000_000;
+        for i in 0..2 {
+            let taken = Obs::Taken {
+                link,
+                bytes: u64::from(UNIT),
+                class: Class::Push,
+                unit: Some((k * IDS + i) as u32),
+            };
+            m.observe(at(us), &taken);
+        }
+        let report = &report(us + 200_000, 0, k, &[claim(UNIT, 20_000); 2]);
+        m.observe(at(us + 200_000), &Obs::Report { link, report });
+        m.reading(at(us + 400_000), &ctx());
+        m.trace().unwrap().level.is_some()
     };
-    assert_eq!(present(&mut m, 0), 1.0);
+    let joins = |m: &mut UplinkMeter, us, link| {
+        let present = true;
+        m.observe(at(us), &Obs::Present { link, present });
+    };
+    let mut of = |m: &mut UplinkMeter| [0, 1, 7, 8].map(|link| counts(m, link));
+    assert_eq!(of(&mut m), [true, false, false, false]);
     assert!(m.add(7, true) && m.add(8, false));
     assert!(!m.add(7, false) && !m.add(8, true) && !m.add(0, false));
-    assert_eq!(present(&mut m, 200_000), 2.0);
-    let joins = |link| Obs::Present {
-        link,
-        present: true,
-    };
-    m.observe(at(250_000), &joins(1));
-    m.observe(at(250_000), &joins(8));
-    assert_eq!(present(&mut m, 400_000), 4.0);
-    m.remove(at(450_000), 0);
-    m.remove(at(450_000), 8);
-    assert_eq!(present(&mut m, 600_000), 2.0);
+    assert_eq!(of(&mut m), [true, false, true, false]);
+    joins(&mut m, 17_000_000, 1);
+    joins(&mut m, 17_000_000, 8);
+    assert_eq!(of(&mut m), [true; 4]);
+    m.remove(at(25_000_000), 0);
+    m.remove(at(25_000_000), 8);
+    assert_eq!(of(&mut m), [false, true, true, false]);
     // A link that isn't there can't join.
-    m.observe(at(650_000), &joins(8));
-    assert_eq!(present(&mut m, 800_000), 2.0);
+    joins(&mut m, 33_000_000, 8);
+    assert_eq!(of(&mut m), [false, true, true, false]);
 }
 
 // ---- Arbitrary streams ----

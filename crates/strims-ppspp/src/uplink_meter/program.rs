@@ -59,17 +59,24 @@
 //!    a byte-weighted median of all the bounds taken at its upper end. `U`,
 //!    the uplink the units read, is the level less `RAMP·YIELD`, by which a
 //!    lone link's level stands over its bound.
-//! 3. **What `U` is believed up to, and down to.** Up to a cap: before the
-//!    budget's first cut `EXPLORE` times what the node carried (the larger
-//!    of its last 2 s' and 10 s' bytes a second), so the budget grows until
-//!    the units or a queue stop it, and after it `PLAUSIBLE` times the
-//!    hold. The **hold** is the budget's memory: the copies the policy keeps
-//!    are what the readings paid for, and (copies + ½)·copy rate/`UTIL`
-//!    reads back as exactly those copies. Past the cap, or after the cut with
-//!    links of `AGREE` of the bytes or fewer having their `hi` within it,
-//!    or where no link counts, the reading is the cap before the cut and the
-//!    hold after it. Whichever it is, the hold is its floor, but for a `U`
-//!    within the cap with links of over `AGREE` of the bytes under the hold.
+//! 3. **What `U` is believed up to, and down to.** Up to a cap: while the
+//!    budget isn't cut (before the cut, [`Ctx::cut`](crate::meter_obs::Ctx))
+//!    `EXPLORE` times what the node carried (the larger of its last 2 s' and
+//!    10 s' bytes a second), so the budget grows until the units or a queue
+//!    stop it, and while it is (after the cut) `PLAUSIBLE` times the hold. The
+//!    **hold** is the budget's memory: the copies it pays for are what the
+//!    readings paid for, and (copies + ½)·copy rate/`UTIL` reads back as
+//!    exactly those, `HOLD_COPIES` at most. Who takes them is no part of it,
+//!    neither the links present nor the copies in effect: an audience that
+//!    leaves leaves the uplink there. (Under [`UnitRule::Latest`] it is of one
+//!    copy a present link at most, as its reference's is.) Past the cap, or
+//!    after the cut with links of `AGREE` of the bytes or fewer having their
+//!    `hi` within it, or where no link counts, the reading is the cap before
+//!    the cut and the hold after it. Whichever it is, the hold is its floor,
+//!    but for a `U` within the cap with links of over `AGREE` of the bytes
+//!    under the hold: a level paid for stays paid for until such links or a
+//!    queue (4.) say otherwise, whatever the node carries meanwhile (what that
+//!    risks is [`node`](super::node)'s, "A budget it drives").
 //!    The bytes are those of the second on every link but the ones 1. drops
 //!    for their `hi`: the hold is what all of them pay for, so one whose units
 //!    say nothing (none reported, or none that count) is a vote to keep it,
@@ -162,7 +169,11 @@
 //!   `hi` is, nor raises it off the hold after the cut where all of theirs
 //!   are past the cap or say nothing; where the others are split on one of
 //!   these, it can decide it. With more it can raise the reading to the cap
-//!   and bring it down to `dl`.
+//!   and bring it down to `dl`. What a reading it raised pays for is the hold
+//!   from then on, its claim there or not, and after the cut the cap goes up
+//!   with it: it can raise the budget reading by reading, past what the
+//!   audience takes of it, until the others' links read under the hold or a
+//!   queue stands.
 //! - **A queue's band goes by shares of the pushed bytes outside it.** With w
 //!   at most `AGREE` it neither makes one where the others outside it are more
 //!   than `AGREE`, nor breaks one where all of theirs are in it: a band needs
@@ -244,8 +255,8 @@ const FRESH_AGE: f64 = 1.0;
 /// past this many times dl says the uplink had room, and links that drain
 /// within it of dl either way say that they did.
 const SATURATED: f64 = 2.0;
-/// Before the first cut, U is believed up to this many times what the node
-/// carried ...
+/// Before the cut, U is believed up to this many times what the node carried
+/// ...
 const EXPLORE: f64 = 4.0;
 /// ... and after it up to this many times the hold: twice for a step of the
 /// uplink up to twice its rate, and a quarter more for the hold's rounding
@@ -293,8 +304,8 @@ pub struct Link {
     pub units: [Unit; UNITS],
 }
 
-/// Which of a link's reported units its bounds are of, and what a released
-/// one takes out.
+/// Which of a link's reported units its bounds are of, what a released one
+/// takes out, and whose copies the hold is of.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum UnitRule {
     /// Those the node pushed in the last second, which the link's share of the
@@ -304,12 +315,13 @@ pub enum UnitRule {
     /// of them. A report by a PUSH_READ carries at most
     /// [`MAX_PUSH_READ_UNITS`](crate::codec::MAX_PUSH_READ_UNITS), so of a
     /// neighbour that completes more between two of them these are the latest
-    /// of each.
+    /// of each. The hold is of the copies the budget pays for.
     #[default]
     Window,
     /// The two latest, whatever their age. A released one takes its link out
-    /// with it. The tokens hold these ([`Inputs::set`]), and the reference
-    /// reads them.
+    /// with it. The hold is of those copies, one a present link at most. The
+    /// tokens hold these units ([`Inputs::set`]), and the reference reads
+    /// them.
     Latest,
 }
 
@@ -318,12 +330,13 @@ pub enum UnitRule {
 pub struct Inputs {
     /// What [`Link::units`] holds.
     pub rule: UnitRule,
-    /// The copies the policy keeps and a copy's rate, B/s.
+    /// The copies the budget pays for, whoever takes them, and a copy's rate,
+    /// B/s.
     pub copies: f64,
     pub copy_rate: f64,
-    /// The links present.
+    /// The links present, which [`UnitRule::Latest`] holds the copies to.
     pub present: f64,
-    /// The budget was lowered at least once.
+    /// The budget is cut ([`Ctx::cut`](crate::meter_obs::Ctx)).
     pub cut: bool,
     /// The bytes every link took of pushed units in the last second, and
     /// those of every class over the last 2 and 10 s.
@@ -348,7 +361,7 @@ pub struct Trace {
     pub reading: f64,
     /// What the node delivered over 1.9 s.
     pub dl: f64,
-    /// The copies' capacity.
+    /// What pays for the copies again.
     pub hold: f64,
     /// What `U` is believed up to.
     pub cap: f64,
@@ -379,8 +392,11 @@ pub fn trace(inputs: &Inputs) -> Trace {
         / DL_SPAN;
     let dl = log2(dl.clamp(DL.0, DL.1));
     let copy = lg(inputs.copy_rate);
-    let copies = inputs.copies.min(inputs.present).min(HOLD_COPIES);
-    let hold = log2(copies + 0.5) + copy - log2(UTIL);
+    let most = match inputs.rule {
+        UnitRule::Window => HOLD_COPIES,
+        UnitRule::Latest => inputs.present.min(HOLD_COPIES),
+    };
+    let hold = log2(inputs.copies.min(most) + 0.5) + copy - log2(UTIL);
     let carried = (lg(inputs.taken_2s) - 1.0).max(lg(inputs.taken_10s) - log2(10.0));
     let plausible = hold + log2(PLAUSIBLE);
     let cap = if inputs.cut {
@@ -786,6 +802,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_hold_is_of_the_copies_paid_for_whoever_is_there() {
+        let hold = |rule, copies: f64, present: f64| {
+            let t = trace(&Inputs {
+                rule,
+                copies,
+                present,
+                copy_rate: 125_000.0,
+                cut: true,
+                ..Inputs::default()
+            });
+            assert_eq!(t.reading, t.hold);
+            // What pays for them, and for no more.
+            (UTIL * 2f64.powf(t.hold) / 125_000.0) as usize
+        };
+        for copies in [1.0, 3.0, 12.0, 64.0] {
+            for present in [0.0, 1.0, 3.0, 200.0] {
+                assert_eq!(hold(UnitRule::Window, copies, present), copies as usize);
+                let most = copies.min(present) as usize;
+                assert_eq!(hold(UnitRule::Latest, copies, present), most);
+            }
+        }
+        assert_eq!(hold(UnitRule::Window, 500.0, 3.0), HOLD_COPIES as usize);
     }
 
     #[test]

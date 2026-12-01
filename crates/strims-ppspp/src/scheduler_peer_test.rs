@@ -1692,10 +1692,15 @@ fn holders(f: &Fixture) -> Vec<PeerKey> {
 /// Publishes about 320 chunks a second after `from` until `to`, so a
 /// stream's subscriber costs about 400 KB/s over the stream count.
 fn publish(f: &mut Fixture, from: Time, to: Time) {
+    publish_chunks(f, 64, from, to);
+}
+
+/// Publishes so many chunks every 200 ms after `from` until `to`.
+fn publish_chunks(f: &mut Fixture, chunks: u64, from: Time, to: Time) {
     let mut at = from;
     while at < to {
         at += Duration::from_millis(200);
-        f.sched.s.push_consumed(Bin(0), 64, at);
+        f.sched.s.push_consumed(Bin(0), chunks, at);
         // The neighbours announce what reaches them: none is silent.
         for c in f.sched.channels.values_mut() {
             c.quiet_since = Time::NIL;
@@ -5440,43 +5445,164 @@ fn only_a_seeds_budget_takes_the_uplink_meters_reading() {
     }
 }
 
+/// What the uplink meter reads for, the next: the capacity, the other swarms'
+/// load and the chunks published every 200 ms.
+#[derive(Clone, Copy)]
+struct Reads {
+    metered: f64,
+    others: f64,
+    chunks: u64,
+}
+
+/// A reading of so many kB/s of [`publish`]'s stream.
+fn reads(kb: f64) -> Reads {
+    Reads {
+        metered: kb * 1e3,
+        others: 0.0,
+        chunks: 64,
+    }
+}
+
+impl Reads {
+    fn info(&self) -> push::UploadInfo {
+        push::UploadInfo {
+            rate: 900_000,
+            busy: 1.0,
+            metered: Some(self.metered),
+            others: self.others,
+            ..Default::default()
+        }
+    }
+}
+
+/// A seed of 4 streams whose budget follows the uplink meter's readings, and
+/// its neighbours.
+struct Metered {
+    f: Fixture,
+    q: MockQueue,
+    t: Time,
+    peers: Vec<PeerKey>,
+}
+
+impl Metered {
+    /// Two neighbours, of which the first takes a copy and the other asks for
+    /// nothing; measured first at the reading `kb`.
+    fn new(kb: f64) -> Metered {
+        let (mut f, mut q, t) = measured_seed(reads(kb).info());
+        let peers = vec![f.peers[0], add_ready(&mut f, &mut q, 1)];
+        Metered { f, q, t, peers }
+    }
+
+    /// So many neighbours, which all ask: measured first at the reading `kb`,
+    /// and checked until they take what it pays for.
+    fn of(n: usize, kb: f64) -> Metered {
+        let mut f = adaptive_seed(4, n.max(1));
+        let mut q = MockQueue::default();
+        let peers = (0..n).map(|i| add_ready(&mut f, &mut q, i)).collect();
+        let t = now();
+        let mut m = Metered { f, q, t, peers };
+        for _ in 0..20 {
+            m.served(reads(kb), Duration::from_millis(20));
+        }
+        m
+    }
+
+    /// The copies the budget pays for and those in effect, and whether it is
+    /// cut, after a check at `r`, the neighbours asking for what they lack and
+    /// a push written to each holder after `wait`.
+    fn served(&mut self, r: Reads, wait: Duration) -> (usize, usize, bool) {
+        for &p in &self.peers {
+            for s in 0..4 {
+                if !subscribed(&self.f, p, usize::from(s)) {
+                    ask(&mut self.f, &mut self.q, p, s, self.t);
+                }
+            }
+        }
+        for p in holders(&self.f) {
+            let announce = Some(Duration::from_millis(20));
+            push_to(&mut self.f, p, self.t, self.t + wait, announce);
+        }
+        let (_, cut) = self.check(r);
+        let paid = self.load().copies;
+        (paid, self.f.sched.push_stats().seed_copies, cut)
+    }
+
+    /// The budget in slots, and whether it is cut, after a check at `r`.
+    fn check(&mut self, r: Reads) -> (usize, bool) {
+        self.f.sched.set_upload(r.info());
+        let next = self.t + push::seed::ALLOC_CHECK_INTERVAL;
+        publish_chunks(&mut self.f, r.chunks, self.t, next);
+        self.t = next;
+        self.f.sched.run_push(next, &mut self.q);
+        (self.f.sched.push_stats().seed_budget, self.load().lowered)
+    }
+
+    /// All but `n` of the neighbours leave, those without a copy first.
+    fn leave(&mut self, n: usize) {
+        let held = holders(&self.f);
+        self.peers.sort_by_key(|p| !held.contains(p));
+        for p in self.peers.drain(n..) {
+            let swarm = &self.f.swarm;
+            self.f.sched.close_channel(p, swarm, self.t, &mut self.q);
+        }
+    }
+
+    /// Those that left are back.
+    fn back(&mut self) {
+        let all = self.f.peers.clone();
+        for (i, p) in all.into_iter().enumerate() {
+            if !self.peers.contains(&p) {
+                self.peers.push(add_ready(&mut self.f, &mut self.q, i));
+            }
+        }
+    }
+
+    fn load(&mut self) -> crate::uplink_meter::node::SeedLoad {
+        self.f.sched.seed_load(self.t).unwrap()
+    }
+}
+
 #[test]
-fn a_seeds_load_says_its_copies_and_whether_a_check_lowered_its_budget() {
-    let info = |metered| push::UploadInfo {
-        rate: 900_000,
-        busy: 1.0,
-        metered: Some(metered),
-        ..Default::default()
-    };
-    // Measured first, the budget isn't lowered, however little it is.
-    let (mut f, mut q, mut t) = measured_seed(info(2_000_000.0));
-    let load = f.sched.seed_load(t).unwrap();
-    assert_eq!((load.copies, load.lowered), (1, false));
+fn a_seeds_load_says_the_copies_its_budget_pays_for() {
+    // Measured first, the budget isn't cut, however little it is.
+    let mut m = Metered::new(2_000.0);
+    let load = m.load();
+    let stats = m.f.sched.push_stats();
+    // It pays for more than the one neighbour takes.
+    assert_eq!((load.copies, load.lowered), (stats.seed_budget / 4, false));
+    assert_eq!((load.copies, stats.seed_copies), (3, 1));
     // A copy's rate is what the budget counts of one: a slot's times 4.
-    let slots = f.sched.push_stats().seed_budget as f64;
+    let slots = stats.seed_budget as f64;
     let pays = 2_000_000.0 * 0.7 / (load.copy_rate / 4.0);
     assert!(slots <= pays && slots + 1.0 > pays, "{slots} of {pays}");
     assert!(load.elapsed > push::seed::ALLOC_MEASURE, "{load:?}");
-    // Nor is it when it rises or falls by less than it takes to lower it ...
-    let mut check = |f: &mut Fixture, metered| {
-        f.sched.set_upload(info(metered));
-        publish(f, t, t + push::seed::ALLOC_CHECK_INTERVAL);
-        t += push::seed::ALLOC_CHECK_INTERVAL;
-        f.sched.run_push(t, &mut q);
-        (
-            f.sched.push_stats().seed_budget,
-            f.sched.seed_load(t).unwrap().lowered,
-        )
-    };
-    let (up, lowered) = check(&mut f, 4_000_000.0);
-    assert!(up as f64 > slots && !lowered);
-    assert_eq!(check(&mut f, 3_900_000.0), (up, false));
-    // ... and from its first fall on it was.
-    let (down, lowered) = check(&mut f, 1_000_000.0);
-    assert!(down < up && lowered);
-    let (again, lowered) = check(&mut f, 8_000_000.0);
-    assert!(again > up && lowered);
+    // Rounded down, one at least.
+    for (kb, copies) in [(8_000.0, 13), (1_100.0, 1), (100.0, 1)] {
+        let (slots, _) = m.check(reads(kb));
+        assert_eq!(m.load().copies, copies, "{kb}: {slots} slots");
+        assert_eq!((slots / 4).max(1), copies);
+        assert_eq!(m.f.sched.push_stats().seed_copies, 1);
+    }
+    // Before the budget is measured, the copies in effect: one before the
+    // first check too.
+    let mut f = adaptive_seed(4, 2);
+    let mut q = MockQueue::default();
+    assert_eq!(f.sched.seed_load(now()).unwrap().copies, 1);
+    let p = ready_channel(&mut f, &mut q);
+    f.sched
+        .handle_stream_request(p, 0, Bin(0), Bin(0), now(), &mut q)
+        .unwrap();
+    let t = now() + Duration::from_secs(1);
+    publish(&mut f, now(), t);
+    f.sched.set_upload(reads(8_000.0).info());
+    f.sched.run_push(t, &mut q);
+    let stats = f.sched.push_stats();
+    assert_eq!((stats.seed_budget, stats.seed_copies), (0, 1));
+    assert_eq!(f.sched.seed_load(t).unwrap().copies, 1);
     // A pinned seed, an admitting one and a viewer have none.
+    let Metered {
+        mut f, mut q, t, ..
+    } = m;
     assert!(f.sched.pin_allocation(Some(vec![vec![]; 4]), t, &mut q));
     assert_eq!(f.sched.seed_load(t), None);
     assert_eq!(fixture(hybrid(4)).sched.seed_load(t), None);
@@ -5488,6 +5614,149 @@ fn a_seeds_load_says_its_copies_and_whether_a_check_lowered_its_budget() {
         ..seed_hybrid(4)
     };
     assert_eq!(fixture(options).sched.seed_load(t), None);
+}
+
+#[test]
+fn a_fall_of_the_reading_cuts_the_budget_while_it_binds() {
+    // Of 7 slots, one copy, which the neighbour takes.
+    let mut m = Metered::new(1_100.0);
+    let (slots, cut) = m.check(reads(1_100.0));
+    assert_eq!((slots, cut), (7, false));
+    // Nothing is cut by less than it takes to lower the budget ...
+    assert_eq!(m.check(reads(1_050.0)), (7, false));
+    // ... and it is from the first fall on, whatever the reading after, while
+    // the neighbour takes all it pays for.
+    assert_eq!(m.check(reads(800.0)), (5, true));
+    for kb in [800.0, 1_100.0, 700.0, 1_050.0, 900.0] {
+        assert!(m.check(reads(kb)).1, "{kb}");
+        assert_eq!(m.load().copies, 1);
+    }
+    // Over two checks in a row of one that pays for more than is taken it is
+    // cut no longer.
+    assert_eq!(m.check(reads(1_400.0)), (9, true));
+    assert_eq!(m.check(reads(1_400.0)), (9, false));
+    for kb in [2_000.0, 8_000.0] {
+        assert!(!m.check(reads(kb)).1);
+    }
+    // Nor is it then by a fall that leaves it so.
+    assert_eq!(m.check(reads(1_400.0)), (9, false));
+    // Bound again in between, it stays cut.
+    assert_eq!(m.check(reads(1_000.0)), (6, true));
+    for _ in 0..4 {
+        assert!(m.check(reads(1_400.0)).1);
+        assert!(m.check(reads(1_000.0)).1);
+    }
+    for (kb, cut) in [(1_400.0, true), (1_400.0, false), (1_000.0, true)] {
+        assert_eq!(m.check(reads(kb)).1, cut, "{kb}");
+    }
+}
+
+#[test]
+fn a_cut_budget_that_pays_for_every_neighbour_is_cut_no_longer() {
+    // What pays for so many copies and half of one.
+    let pays = |copies: usize| reads((copies as f64 + 0.5) * 409.6 / 0.7);
+    let wait = Duration::from_millis(20);
+    // Cut to fewer copies than there are neighbours, which take them all, it
+    // binds. Once there are as few neighbours as those, or none, for two
+    // checks it doesn't.
+    for (n, copies, left) in [(2, 1, 1), (2, 1, 0), (4, 3, 3), (7, 6, 6), (7, 6, 2)] {
+        let mut m = Metered::of(n, 8_000.0);
+        assert_eq!(m.served(reads(8_000.0), wait), (13, n, false));
+        for _ in 0..4 {
+            assert_eq!(m.served(pays(copies), wait), (copies, copies, true));
+        }
+        m.leave(left);
+        let taken = left.clamp(1, copies);
+        for cut in [true, false, false] {
+            assert_eq!(m.served(pays(copies), wait), (copies, taken, cut), "{left}");
+        }
+        // Nor is it cut by a fall that still pays for them all.
+        for more in [2 * copies, copies] {
+            assert_eq!(m.served(pays(more), wait), (more, taken, false));
+        }
+    }
+    // Where they all come back within a check, it stays cut.
+    let mut m = Metered::of(6, 8_000.0);
+    for _ in 0..4 {
+        assert_eq!(m.served(pays(4), wait), (4, 4, true));
+    }
+    for _ in 0..3 {
+        m.leave(3);
+        assert_eq!(m.served(pays(4), wait), (4, 3, true));
+        m.back();
+        assert_eq!(m.served(pays(4), wait), (4, 4, true));
+    }
+}
+
+#[test]
+fn a_cut_lasts_as_long_as_the_neighbours_take_all_that_is_paid_for() {
+    // Of six neighbours, which all ask, four take what a reading that fell
+    // pays for: it is cut, however long.
+    let wait = Duration::from_millis;
+    let mut m = Metered::of(6, 8_000.0);
+    assert_eq!(m.served(reads(8_000.0), wait(20)), (13, 6, false));
+    for _ in 0..30 {
+        assert_eq!(m.served(reads(2_600.0), wait(20)), (4, 4, true));
+    }
+    // Queues that the fall leaves in the runner halve the window under it,
+    // with the audience as it was: the budget still pays for fewer copies than
+    // there are neighbours, so the cut stands.
+    assert_eq!(m.served(reads(2_600.0), wait(600)), (4, 2, true));
+    assert_eq!(m.served(reads(2_600.0), wait(600)), (4, 1, true));
+    for _ in 0..40 {
+        assert!(m.served(reads(2_600.0), wait(20)).2);
+    }
+    assert_eq!(m.f.sched.push_stats().seed_copies, 4);
+    // A further fall lowers it.
+    assert_eq!(m.served(reads(1_500.0), wait(20)), (2, 2, true));
+}
+
+#[test]
+fn a_fall_the_streams_rate_or_the_other_load_explains_cuts_nothing() {
+    // A reading that pays for 7 slots of one copy of a stream of 64 chunks, for
+    // 5 of one of 85, and for 4 of one of 107.
+    let of = |kb: f64, chunks| Reads {
+        chunks,
+        ..reads(kb)
+    };
+    let mut m = Metered::new(1_100.0);
+    assert_eq!(m.check(reads(1_100.0)), (7, false));
+    // The rate's measure takes a check to come up.
+    for (chunks, slots) in [(85, 5), (107, 4), (64, 7), (85, 5), (85, 5)] {
+        m.check(of(1_100.0, chunks));
+        assert_eq!(m.check(of(1_100.0, chunks)), (slots, false), "{chunks}");
+    }
+    // The reading's own fall then does cut, and so it does beside a rate that
+    // falls by less ...
+    assert_eq!(m.check(of(900.0, 85)), (4, true));
+    let mut at = Metered::new(1_100.0);
+    at.check(reads(1_100.0));
+    assert!(at.check(of(600.0, 53)).1);
+    let mut at = Metered::new(1_100.0);
+    at.check(reads(1_100.0));
+    assert!(at.check(of(800.0, 85)).1);
+    // ... but not one that the rate it was set at explains, if by two steps
+    // and the reading falls by less than it takes to lower the budget ...
+    let mut at = Metered::new(1_150.0);
+    assert_eq!(at.check(reads(1_150.0)), (7, false));
+    at.check(of(1_150.0, 69));
+    assert_eq!(at.check(of(1_150.0, 69)), (7, false));
+    assert_eq!(at.check(of(1_080.0, 69)), (6, false));
+    // ... nor one that the rate takes back.
+    let mut at = Metered::new(1_100.0);
+    at.check(reads(1_100.0));
+    assert!(!at.check(of(800.0, 32)).1);
+    // What the node's other swarms take is no fall of the reading either, and
+    // from there on a fall of it is.
+    let others = |kb: f64| Reads {
+        others: 250_000.0,
+        ..reads(kb)
+    };
+    let mut m = Metered::new(1_100.0);
+    assert_eq!(m.check(reads(1_100.0)), (7, false));
+    assert_eq!(m.check(others(1_100.0)), (5, false));
+    assert_eq!(m.check(others(1_100.0)), (5, false));
+    assert_eq!(m.check(others(950.0)), (4, true));
 }
 
 // --- PUSH_READ ---------------------------------------------------------------

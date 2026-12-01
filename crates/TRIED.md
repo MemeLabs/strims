@@ -410,6 +410,17 @@ bursts (wan-super-peer ×1.06), and raw delivery rates (under half the best
 other link's) took far links that TCP holds back under a competing upload
 (seed 4 again), which the window's base round trip corrects.
 
+**1.5 times what was carried, past the cap after a cut.** (the uplink meter's
+program driving a seed's budget, on 22d828bf3, uncommitted) Where a cut budget
+read the hold it read net 1's larger of that and 1.5 times the carried, always
+or only while nothing stood unsent for a second and no sensor was high. On a
+100 Mbit/s seed whose audience grows or dips (6 strims-sim runs, seeds
+4001-4003) either left five as they were, four of them at 1-2 copies where the
+runner's meter had 10-15: one copy carried reads 1.5, which pays for one. In
+the meter bench (720 runs, seeds 601-604) the runs at one copy to the end fell
+from 27 to 9 and 16, for a median lag p99 of 1.95 -> 2.38 s and 2.02 s and late
+units of 14.7 -> 16.8 % and 15.0 %.
+
 ## Request control
 
 **A BBR-like request controller.** (`BbrLike`, retired in 3c40ec37) It

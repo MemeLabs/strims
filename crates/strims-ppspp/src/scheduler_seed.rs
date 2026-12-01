@@ -317,6 +317,10 @@ pub const SPILL_HOLD: Duration = Duration::from_secs(10);
 pub const HOLDER_GRACE: Duration = Duration::from_secs(4);
 /// How far the budget must fall before it is lowered.
 pub const OVER_BUDGET: f64 = 0.1;
+/// A cut budget is cut no longer once it has bound nothing this long: at two
+/// checks in a row, so that a check's dip of the audience or the window leaves
+/// it cut.
+pub const CUT_UNBOUND: Duration = Duration::from_nanos(2 * ALLOC_CHECK_INTERVAL.as_nanos());
 /// Without a known capacity the first wave opens this many copies: before
 /// buffers below the runner fill, the meter reads many times the uplink.
 pub const FIRST_WAVE_UNKNOWN: usize = 2;
@@ -810,8 +814,16 @@ pub(crate) struct Allocator {
     /// Once measured, the budget in stream slots.
     measured: bool,
     budget: usize,
-    /// A check lowered the measured budget.
+    /// A check lowered the measured budget for its capacity reading, which
+    /// pays for that much less at the `load` the budget was set at too. Until
+    /// the budget binds nothing for [`CUT_UNBOUND`].
     lowered: bool,
+    /// The stream rate and the other swarms' load (bytes per second) the
+    /// budget was last set at. Where the uplink meter drives it, at a node with
+    /// no other swarm that pushes, the second is 0.
+    load: (f64, f64),
+    /// When the budget last bound the copies ([`binds`](Allocator::binds)).
+    bound_at: Time,
     /// The capacity reading (bytes per second) the latest check measured
     /// `budget` from:
     /// [`budget_capacity`](super::UploadInfo::budget_capacity) over the
@@ -875,6 +887,8 @@ impl Allocator {
             measured: false,
             budget: 0,
             lowered: false,
+            load: (0.0, 0.0),
+            bound_at: Time::NIL,
             capacity: 0,
             latest_floor: None,
             copies: window.copies,
@@ -892,6 +906,27 @@ impl Allocator {
             spilled: BTreeMap::new(),
             released: BTreeSet::new(),
         }
+    }
+
+    /// The copies the measured budget pays for, one at least, whoever takes
+    /// them; before it is measured those in effect.
+    fn paid(&self, streams: usize) -> usize {
+        if self.measured {
+            (self.budget / streams.max(1)).max(1)
+        } else {
+            self.copies
+        }
+    }
+
+    /// Whether the budget, which pays for `paid` copies, is what keeps the
+    /// copies in effect from being more: the window's cap is the least of
+    /// `paid` and the neighbours, so with as many neighbours as `paid`, or
+    /// fewer (or none), one copy more would change nothing. A window that
+    /// holds fewer than `paid` doesn't count: the queue a fall of the uplink
+    /// leaves halves it under the budget the fall cut, which would forget the
+    /// cut while the uplink stays fallen.
+    fn binds(paid: usize, neighbours: usize) -> bool {
+        paid < neighbours
     }
 
     /// Fills `out`'s seed fields.
@@ -1125,8 +1160,8 @@ impl PeerSwarmScheduler {
             && self.s.push.as_ref().is_some_and(|p| p.pin.is_none())
     }
 
-    /// What an adaptive seed's allocation spends of the uplink; `None` of
-    /// any other swarm.
+    /// What an adaptive seed's budget says of itself; `None` of any other
+    /// swarm.
     pub(crate) fn seed_load(&mut self, now: Time) -> Option<SeedLoad> {
         if !self.adaptive_seed() {
             return None;
@@ -1134,8 +1169,9 @@ impl PeerSwarmScheduler {
         let rate = self.s.stream_rate(now);
         let p = self.s.push.as_ref()?;
         let first = p.first_stored;
+        let streams = usize::from(self.s.stream_count);
         Some(SeedLoad {
-            copies: p.alloc.as_ref().map_or(1, |a| a.copies),
+            copies: p.alloc.as_ref().map_or(1, |a| a.paid(streams)),
             copy_rate: rate * f64::from(self.s.stream_count.max(1)),
             lowered: p.alloc.as_ref().is_some_and(|a| a.lowered),
             elapsed: if first.is_nil() {
@@ -1776,14 +1812,16 @@ impl PeerSwarmScheduler {
             .budget_capacity(cut)
             .filter(|_| measuring && rate > 0.0)
         {
-            let target =
-                (((cap * ALLOC_UTILIZATION - upload.others).max(0.0) / rate) as usize).max(streams);
-            if !a.measured
-                || target > a.budget
-                || (target as f64) < a.budget as f64 * (1.0 - OVER_BUDGET)
-            {
-                a.lowered |= a.measured && target < a.budget;
-                a.budget = target;
+            let pays = |(rate, others): (f64, f64)| {
+                (((cap * ALLOC_UTILIZATION - others).max(0.0) / rate) as usize).max(streams)
+            };
+            let load = (rate, upload.others);
+            let target = pays(load);
+            let least = a.budget as f64 * (1.0 - OVER_BUDGET);
+            let falls = a.measured && (target as f64) < least;
+            if !a.measured || target > a.budget || falls {
+                a.lowered |= falls && (pays(a.load) as f64) < least;
+                (a.budget, a.load) = (target, load);
             }
             a.measured = true;
             a.capacity = cap as u64;
@@ -1791,7 +1829,7 @@ impl PeerSwarmScheduler {
         }
         let before = (a.budget, a.copies, a.streams);
         let paid = if a.measured {
-            (a.budget / streams.max(1)).max(1)
+            a.paid(streams)
         } else if let (Some(cap), Some(rate)) = (upload.capacity(), early) {
             (((cap * ALLOC_UTILIZATION - upload.others).max(0.0) / rate) as usize / streams.max(1))
                 .max(a.window.copies)
@@ -1805,6 +1843,10 @@ impl PeerSwarmScheduler {
             a.window.track(cap, now)
         };
         a.copies = a.window.copies;
+        if Allocator::binds(paid, neighbours) {
+            a.bound_at = now;
+        }
+        a.lowered &= now - a.bound_at < CUT_UNBOUND;
         if a.measured {
             a.streams = streams;
         }

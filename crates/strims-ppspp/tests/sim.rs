@@ -4865,6 +4865,127 @@ fn sim_uplink_meter_decides_nothing_as_a_shadow_and_replays() {
     assert_eq!(run(UploadMeterKind::Uplink), driven);
 }
 
+/// A seed of 20 viewers, each linked to it, whose budget the uplink meter
+/// drives: a stream of 45 s in 32 KiB units, 4 KiB chunks, on 100 Mbit/s.
+fn driven_config(seed: u64, arrivals: Arrivals) -> Config {
+    let mut cfg = audience_config(seed, 20, 45, arrivals);
+    cfg.greedy = Greedy::Nodes(vec![]);
+    cfg.seed_degree = 0;
+    cfg.seed_up = 12_500_000;
+    (cfg.chunk_size, cfg.munro_chunks) = (4096, 8);
+    cfg.seed_policy = SeedPolicy {
+        allocation: SeedAllocation::Adaptive,
+        qos: SeedQos::ByAllocation,
+    };
+    cfg.push_read = true;
+    cfg.upload_meter = UploadMeterKind::Uplink;
+    cfg
+}
+
+/// The viewers linked to the seed and its copies, at the end of each of the
+/// stream's seconds.
+fn driven_copies(cfg: Config) -> Vec<(usize, usize)> {
+    let secs = cfg.stream_secs as i64;
+    let mut sim = Sim::new(cfg);
+    let mut out = Vec::new();
+    while !sim.done() && sim.next_time() <= sim.end {
+        let t = sim.next_time();
+        for s in out.len() as i64 + 1..=secs.min((t - stream_start()).as_secs()) {
+            let n = &sim.nodes[0];
+            let stats = n.runner.push_stats(n.swarm);
+            out.push((n.links.len(), stats.map_or(0, |p| p.seed_copies)));
+            assert_eq!(out.len() as i64, s);
+        }
+        sim.now = sim.now.max(t);
+        sim.step();
+    }
+    check_arrivals(&sim, &sim.report());
+    out
+}
+
+/// A driven seed's copies grow with an audience that comes, of a stream of
+/// variable bitrate.
+#[test]
+fn sim_a_driven_budget_grows_with_its_audience() {
+    let event = Arrivals::Event {
+        warm: 0.15,
+        at: Duration::from_secs(15),
+        window: Duration::from_secs(5),
+    };
+    for seed in [32, 36, 38] {
+        let mut cfg = driven_config(seed, event);
+        let encoder = Encoder::parse("1500v").unwrap();
+        let sign = Sign::parse("u8,t200").unwrap().unwrap();
+        cfg.stream_rate = encoder.rate();
+        cfg.munro_chunks = sign.chunks(encoder.rate(), cfg.chunk_size);
+        cfg.media = Some(Media { encoder, sign });
+        let copies = driven_copies(cfg);
+        println!("{seed}: {copies:?}");
+        assert!(copies[10..15].iter().all(|c| c.1 <= 3), "{copies:?}");
+        assert!(copies[30..].iter().all(|c| c.1 >= 15), "{copies:?}");
+    }
+}
+
+/// A driven seed gives an audience that comes after most of another left a copy
+/// each, as many as there are, however few took one meanwhile.
+#[test]
+fn sim_a_driven_budget_outlasts_an_audience_that_leaves() {
+    let event = Arrivals::Event {
+        warm: 0.6,
+        at: Duration::from_secs(25),
+        window: Duration::from_secs(5),
+    };
+    for seed in [31, 33, 35, 36] {
+        let mut cfg = driven_config(seed, event);
+        cfg.depart = Some(Depart {
+            share: 0.75,
+            at: Duration::from_secs(15),
+            window: Duration::from_secs(3),
+            abrupt: false,
+        });
+        let copies = driven_copies(cfg);
+        println!("{seed}: {copies:?}");
+        // More than ever before.
+        let before = copies[..25].iter().map(|c| c.0).max().unwrap();
+        for (there, copies) in &copies[35..] {
+            assert!(there > &before, "{copies:?}");
+            assert_eq!(copies, there, "{seed}");
+        }
+    }
+}
+
+/// A driven seed's copies come down with its uplink, 20 viewers there to take
+/// more than it pays for, to no fewer than the halved uplink pays for, and the
+/// viewers read on. At most seeds they stay down too. At others they don't, the
+/// budget cut or not: the harness's nodes hold nothing unsent, so no queue is
+/// read, and the units read the uplink several times over. Where a budget
+/// settles, and that it stays cut there, `uplink_liars`'s queue shows.
+#[test]
+fn sim_a_driven_budget_comes_down_with_its_uplink() {
+    // The whole copies that 10 Mbit/s pay for, at 0.7 of them and 2.6 Mbit/s a
+    // copy as the budget counts one, and carry, at the stream's 2.1.
+    let (pays, carries) = (2, 4);
+    // The most copies of the last five seconds.
+    let end = move |seed| {
+        let mut cfg = driven_config(seed, Arrivals::Trickle(None));
+        cfg.seed_up = 20 * 125_000;
+        cfg.steps = vec![(25, SeedStep::Uplink(10 * 125_000))];
+        let copies: Vec<_> = driven_copies(cfg).into_iter().map(|c| c.1).collect();
+        println!("{seed}: {copies:?}");
+        let least = *copies[25..].iter().min().unwrap();
+        assert!(2 * least <= copies[22] && least >= pays, "{copies:?}");
+        *copies[copies.len() - 5..].iter().max().unwrap()
+    };
+    let mut ends: Vec<usize> = std::thread::scope(|s| {
+        let two = |i: u64| s.spawn(move || [31 + i, 36 + i].map(end));
+        let runs: Vec<_> = (0..5).map(two).collect();
+        runs.into_iter().flat_map(|r| r.join().unwrap()).collect()
+    });
+    ends.sort();
+    // More than half of them.
+    assert!(ends[ends.len() / 2] <= carries, "{ends:?}");
+}
+
 #[test]
 fn sim_push_same_seed_same_trace() {
     let mut cfg = Scenario::FullMesh.config(PushMode::Hybrid, 4);

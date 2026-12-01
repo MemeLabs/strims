@@ -1002,7 +1002,7 @@ impl Runner {
     }
 
     /// The tick of the uplink meter: its children's reports, its links' paths,
-    /// and a reading for what the seeded swarms spend now.
+    /// and a reading for what the seeded swarms' budgets pay for now.
     fn read_uplink(&mut self, now: Time) {
         let Some(mut m) = self.uplink.take() else {
             return;

@@ -39,6 +39,12 @@ priority = 90
 filter = 'package(strims-ppspp) & (test(=sim_adversaries_dont_stall_honest_peers) | test(=sim_wan_residential_seed_relays) | test(=sim_wan_seed_policies_deliver_16_streams))'
 priority = 80
 
+# Ten seeds on five threads.
+[[profile.default.overrides]]
+filter = 'package(strims-ppspp) & test(=sim_a_driven_budget_comes_down_with_its_uplink)'
+threads-required = 5
+priority = 80
+
 # The WAN sweeps stream at 2 Mbit/s to up to 16 viewers, several times the
 # work of the other sweeps per thread.
 [[profile.default.overrides]]

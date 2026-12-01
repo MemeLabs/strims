@@ -16,6 +16,7 @@ use strims_base::path::{LATEST_MAX_AGE, PathMeter, PathReading, aggregate, lates
 use strims_base::stats::Sma;
 use strims_base::time::{Duration, Time};
 use strims_ppspp::looped_meter::LoopedMeter;
+use strims_ppspp::scheduler_peer::push::seed::CUT_UNBOUND;
 use strims_ppspp::uplink_meter::UplinkMeter;
 
 use super::Truth;
@@ -44,6 +45,15 @@ pub trait Meter {
     /// with real media (driving meter only).
     fn extra_copies(&mut self, _now: Time, _ctx: &Ctx) -> usize {
         0
+    }
+    /// Whether a run it drives has the cut of a node's budget that the uplink
+    /// meter drives, which can be forgotten ([`Budget::lowered`]), as its
+    /// [`Ctx::cut`]: the run's own, its recorded and its dumped ones, and those
+    /// of its shadows that say so too. Any other reads by the first fall
+    /// ([`Budget::cut`]), as main's window is cut, whose [`SEED_GROWTH`] holds
+    /// from then on.
+    fn forgets_cut(&self) -> bool {
+        false
     }
 }
 
@@ -192,6 +202,10 @@ impl Meter for Uplink {
         "uplink"
     }
 
+    fn forgets_cut(&self) -> bool {
+        true
+    }
+
     fn observe(&mut self, now: Time, obs: &Obs<'_>) {
         self.0.observe(now, obs);
     }
@@ -266,13 +280,23 @@ impl Meter for Nominal {
 /// takes it: every [`ALLOC_CHECK_INTERVAL`], once the stream was measured
 /// for [`ALLOC_MEASURE`], the copies [`ALLOC_UTILIZATION`] of the reading
 /// pays for at a copy's rate, one at least, taken when they rise or fall
-/// past [`OVER_BUDGET`]. A relay takes as many children.
+/// past [`OVER_BUDGET`]. A relay takes as many children. The copies are the
+/// budget's, whoever is there to take them.
 #[derive(Clone, Debug, Default)]
 pub struct Budget {
     pub budget: usize,
     pub measured: bool,
     /// Lowered at least once.
     pub cut: bool,
+    /// Cut as a node's is that the uplink meter drives
+    /// ([`strims_ppspp::uplink_meter::node`]): lowered, and not by the rate
+    /// alone, until it has paid for as many as there are present neighbours,
+    /// of whom there may be none, for [`CUT_UNBOUND`]. Its copies in effect
+    /// are what it pays for: it has no window.
+    pub lowered: bool,
+    /// The rate it was last set at, and when it last bound the copies.
+    rate: f64,
+    bound_at: Option<Time>,
     measuring_since: Option<Time>,
     next_check: Option<Time>,
 }
@@ -288,9 +312,15 @@ impl Budget {
         self.next_check.is_none_or(|t| now >= t)
     }
 
-    /// Checks the budget on `capacity` at `rate` a copy. Returns the
-    /// copies.
-    pub fn check(&mut self, now: Time, capacity: Option<f64>, rate: f64) -> usize {
+    /// The [`Ctx::cut`] of a meter that takes one that can be forgotten, or of
+    /// another.
+    pub fn is_cut(&self, forgets: bool) -> bool {
+        if forgets { self.lowered } else { self.cut }
+    }
+
+    /// Checks the budget on `capacity` at `rate` a copy, `present` neighbours
+    /// there to take them. Returns the copies.
+    pub fn check(&mut self, now: Time, capacity: Option<f64>, rate: f64, present: usize) -> usize {
         self.next_check = Some(now + ALLOC_CHECK_INTERVAL);
         if rate > 0.0 && self.measuring_since.is_none() {
             self.measuring_since = Some(now);
@@ -299,16 +329,21 @@ impl Budget {
             .measuring_since
             .is_some_and(|s| now - s >= ALLOC_MEASURE);
         if let Some(cap) = capacity.filter(|_| measuring && rate > 0.0) {
-            let target = ((cap * ALLOC_UTILIZATION).max(0.0) / rate) as usize;
-            let target = target.max(1);
-            if !self.measured || target > self.budget {
-                self.budget = target;
-            } else if (target as f64) < self.budget as f64 * (1.0 - OVER_BUDGET) {
-                self.budget = target;
-                self.cut = true;
+            let pays = |rate: f64| (((cap * ALLOC_UTILIZATION).max(0.0) / rate) as usize).max(1);
+            let target = pays(rate);
+            let least = self.budget as f64 * (1.0 - OVER_BUDGET);
+            let falls = self.measured && (target as f64) < least;
+            if !self.measured || target > self.budget || falls {
+                self.cut |= falls;
+                self.lowered |= falls && (pays(self.rate) as f64) < least;
+                (self.budget, self.rate) = (target, rate);
             }
             self.measured = true;
         }
+        if self.measured && self.budget < present {
+            self.bound_at = Some(now);
+        }
+        self.lowered &= self.bound_at.is_some_and(|t| now - t < CUT_UNBOUND);
         if self.measured { self.budget.max(1) } else { 1 }
     }
 }
@@ -703,5 +738,95 @@ impl Prober {
         if let Some(m) = self.links.get_mut(link) {
             let _ = m.echo(nonce, now);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::indexing_slicing)]
+
+    use super::*;
+
+    /// A budget's copies and whether it is lowered at each of its checks, a
+    /// second apart from 2 s on: of the copies its reading pays for at a rate
+    /// of 1 kB/s, the rate, and the neighbours there.
+    fn checked(checks: &[(usize, f64, usize)]) -> Vec<(usize, bool)> {
+        let mut b = Budget::default();
+        let at = |s: i64| Time::EPOCH + Duration::from_secs(s);
+        for s in 0..2 {
+            b.check(at(s), None, 1_000.0, 0);
+        }
+        let mut cut = false;
+        checks
+            .iter()
+            .zip(2..)
+            .map(|(&(pays, rate, present), s)| {
+                let capacity = (pays as f64 + 0.5) * 1_000.0 / ALLOC_UTILIZATION;
+                let before = b.budget;
+                let copies = b.check(at(s), Some(capacity), rate, present);
+                // Main's stays cut from its first fall on.
+                cut |= copies < before;
+                assert_eq!((copies, b.cut), (b.budget, cut));
+                (copies, b.lowered)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_budget_is_lowered_by_its_reading_while_it_binds() {
+        let of = |pays, present| (pays, 1_000.0, present);
+        // Measured first, at a fall within OVER_BUDGET and at a rise it isn't.
+        let mut checks = vec![of(10, 12), of(9, 12), of(12, 12)];
+        assert_eq!(checked(&checks), [(10, false), (10, false), (12, false)]);
+        // Nor where it pays for more than there are to take.
+        checks.extend([of(16, 12), of(16, 12), of(14, 12)]);
+        assert!(!checked(&checks)[5].1);
+        // It is from a fall that binds on, whatever is read after ...
+        checks.extend([of(6, 12), of(12, 12), of(6, 12), of(11, 12)]);
+        assert!(checked(&checks)[6..].iter().all(|c| c.1));
+        // ... to the second check it doesn't bind at, as many neighbours left
+        // as it pays for, or none.
+        for left in [11, 5, 0] {
+            let mut checks = checks.clone();
+            checks.extend([of(11, left), of(11, left), of(11, 12)]);
+            let got = checked(&checks);
+            assert_eq!(got[10..], [(11, true), (11, false), (11, false)]);
+        }
+        // At one copy too.
+        for left in [1, 0] {
+            let checks = [(3, 2), (1, 2), (1, 2), (1, left), (1, left)];
+            let got = checked(&checks.map(|(pays, present)| of(pays, present)));
+            let cut: Vec<_> = got.iter().map(|c| c.1).collect();
+            assert_eq!(cut, [false, true, true, true, false], "{left}");
+        }
+        // Its copies are the budget's, whoever is there.
+        assert_eq!(checked(&[of(10, 0), of(10, 3)]), [(10, false); 2]);
+    }
+
+    #[test]
+    fn the_uplink_meter_alone_takes_a_cut_that_is_forgotten() {
+        for (name, forgets) in [("uplink", true), ("main", false), ("gcc", false)] {
+            let m = of_links(name, &[true]).map(|m| m.forgets_cut());
+            assert_eq!(m, Ok(forgets), "{name}");
+        }
+        let b = Budget {
+            cut: true,
+            ..Budget::default()
+        };
+        assert_eq!([true, false].map(|f| b.is_cut(f)), [false, true]);
+    }
+
+    #[test]
+    fn a_budget_is_not_lowered_by_its_rate() {
+        let read = |pays, rate| checked(&[(12, 1_000.0, 20), (pays, rate, 20)])[1];
+        assert_eq!(read(12, 2_000.0), (6, false));
+        assert_eq!(read(6, 1_000.0), (6, true));
+        assert_eq!(read(6, 1_500.0), (4, true));
+        // Nor by a reading that falls with it.
+        assert_eq!(read(6, 500.0), (13, false));
+        // From then on it is by the reading's fall at that rate.
+        let checks = [(12, 1e3, 20), (12, 2e3, 20), (12, 2e3, 20), (6, 2e3, 20)];
+        let got = checked(&checks);
+        assert_eq!(got[1..], [(6, false), (6, false), (3, true)]);
     }
 }

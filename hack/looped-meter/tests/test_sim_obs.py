@@ -830,6 +830,21 @@ class Context(unittest.TestCase):
         self.assertEqual([at(t)[:2] for t in (299_999, 300_000, 499_999, 500_000)],
                          [(False, 1), (False, 2), (False, 2), (True, 3)])
 
+    def test_the_copies_a_measured_budget_paid_for(self):
+        # Whatever the window lets the neighbours take, rounded down, one at
+        # least; before it is measured those in effect.
+        r = run([write(0, 107, 0)], [send(0, 0, 0)],
+                windows=[[100, 3, 0, None, 0, 0, None], [200, 2, 30, 1, 0, 1, 4], [300, 5, 7, 1, 0, 1, 4],
+                         [400, 2, 3, 1, 0, 1, 4]])
+        for copies, want in (("in effect", [1, 3, 2, 5, 2]), ("paid", [1, 3, 7, 1, 1])):
+            at = so.ctx_of(r, copies=copies)
+            self.assertEqual([at(t * 1000)[1] for t in (99, 100, 200, 300, 400)], want)
+            got = [o["copies"] for o in so.lines(r, copies=copies, end_us=400_000) if o["o"] == "ctx"]
+            self.assertEqual(got, want)
+        self.assertEqual([o["copies"] for o in so.lines(r, end_us=400_000) if o["o"] == "ctx"], [1, 3, 2, 5, 2])
+        with self.assertRaises(ValueError):
+            so.ctx_of(r, copies="taken")
+
     def test_the_budgets_cut_is_its_first_lowering(self):
         r = run([write(0, 107, 0)], [send(0, 0, 0)],
                 windows=[[100, 1, 9, None, 1, 0], [200, 1, 7, 1, 0, 1], [300, 1, 7, 1, 0, 1], [400, 1, 9, 1, 0, 1],
@@ -1030,7 +1045,7 @@ CREATE TABLE path_probes (k VARCHAR, src VARCHAR, sent_us BIGINT, node BIGINT, p
   acked_us BIGINT);
 CREATE TABLE seed_decisions (k VARCHAR, src VARCHAR, t_ms BIGINT, node BIGINT, n BIGINT, kind VARCHAR, why VARCHAR,
   copies BIGINT, budget BIGINT, capacity_bps BIGINT, measured BOOLEAN, pushed BIGINT, overloaded BIGINT,
-  saturated BOOLEAN);
+  saturated BOOLEAN, streams BIGINT);
 CREATE TABLE meter_samples (k VARCHAR, src VARCHAR, t_ms BIGINT, node BIGINT, capacity_bps BIGINT, avail_bps BIGINT,
   budget_capacity_bps BIGINT, rate_bps BIGINT, copies BIGINT, children BIGINT, channel_bytes BIGINT);
 INSERT INTO jobs VALUES ('k', 's', 'cell', 7, MAP {'STRIMS_SIM_RTC': 'str0m'}), ('k', 't', 'other', 8, MAP {}),
@@ -1053,13 +1068,13 @@ ROWS = {
                    ["'k','s',5,1,2,0,'push',9,4,'written',100"]),
     "path_probes": (["'k','s',80,0,2,14,NULL", "'k','s',81,0,1,900,91", "'k','s',79,0,1,9,90"],
                     ["'k','s',82,1,0,9,92"]),
-    "seed_decisions": (["'k','s',3,0,5,'window','ramp_end',4,0,NULL,false,NULL,NULL,NULL",
-                        "'k','s',2,0,4,'window','ramp',2,0,NULL,false,NULL,NULL,NULL",
-                        "'k','s',4,0,6,'window','check',3,9,80,true,4,3,true",
-                        "'k','s',5,0,7,'window','check',3,9,81,true,4,2,true",
-                        "'k','s',6,0,8,'window','check',3,9,82,true,4,4,false"],
-                       ["'k','s',1,0,3,'request','seed_holder',9,9,9,true,9,9,true",
-                        "'k','s',1,1,3,'window','check',9,9,9,true,9,9,true"]),
+    "seed_decisions": (["'k','s',3,0,5,'window','ramp_end',4,0,NULL,false,NULL,NULL,NULL,NULL",
+                        "'k','s',2,0,4,'window','ramp',2,0,NULL,false,NULL,NULL,NULL,NULL",
+                        "'k','s',4,0,6,'window','check',3,9,80,true,4,3,true,4",
+                        "'k','s',5,0,7,'window','check',3,9,81,true,4,2,true,4",
+                        "'k','s',6,0,8,'window','check',3,9,82,true,4,4,false,4"],
+                       ["'k','s',1,0,3,'request','seed_holder',9,9,9,true,9,9,true,4",
+                        "'k','s',1,1,3,'window','check',9,9,9,true,9,9,true,4"]),
     "meter_samples": (["'k','s',20,0,1,2,3,4,5,6,7", "'k','s',10,0,NULL,8,NULL,9,1,0,0"],
                       ["'k','s',15,1,9,9,9,9,9,9,9"]),
 }
@@ -1097,8 +1112,8 @@ class Rows(unittest.TestCase):
             "samples": [[1, 69, None, None, 5, 2], [1, 70, None, None, 4, 1], [2, 70, 1, 2, 3, 0]],
             "sends": [[1, 0, 4, 3, 8, None, 0, 0], [2, 1, 5, 4, 9, 100, 1, 1]],
             "probes": [[1, 79, 90, 9], [1, 81, 91, 900], [2, 80, None, 14]],
-            "windows": [[2, 2, 0, None, 0, 0], [3, 4, 0, None, 1, 0], [4, 3, 9, 80, 1, 1], [5, 3, 9, 81, 0, 1],
-                        [6, 3, 9, 82, 0, 1]],
+            "windows": [[2, 2, 0, None, 0, 0, None], [3, 4, 0, None, 1, 0, None], [4, 3, 9, 80, 1, 1, 4],
+                        [5, 3, 9, 81, 0, 1, 4], [6, 3, 9, 82, 0, 1, 4]],
             "meter": [[10, None, 8, None, 9, 1, 0, 0], [20, 1, 2, 3, 4, 5, 6, 7]],
         })
 

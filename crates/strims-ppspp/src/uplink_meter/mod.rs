@@ -13,8 +13,9 @@
 //! pushed bytes is of ([`UnitRule::Window`]), so that a burst's other units
 //! count and an older burst's don't, and leaves out the released ones and the
 //! one they waited for alone. Of those that count a link's lower bound is of the
-//! two newest, as the net's is. [`windows`] says what it keeps of them,
-//! [`program`] what that lets a lying neighbour do.
+//! two newest, as the net's is. Its hold is of the copies the budget pays for,
+//! the net's of those of them that the present links can take. [`windows`] says
+//! what it keeps of the units, [`program`] what they let a lying neighbour do.
 //!
 //! [`node`] is the meter in a node: what a [`Runner`](crate::Runner) feeds it
 //! and what it does with the readings ([`UploadMeterKind`]).
