@@ -10,13 +10,15 @@ writes obs.jsonl and truth.jsonl into
 DIR/<cell>-<stack>-<bucket>-s<seed>-<arm>-<commit> for each run of the jobs
 the condition picks (over the lake's jobs, the lake SIM_DB_ROOT names), and
 prints each directory with its tally, and fails (with the counts, once all
-are written) if a run's sends were left without a message. The runs must log
-the seed's and its viewers' links (STRIMS_SIM_LINK_LOG=all) and its
-decisions (STRIMS_SIM_SPEC=1), and stream 32 KiB munros of 4 KiB chunks at
-262144 B/s; a run of another stream, or with a second link to a peer, is
-refused (check). As a library, jobs(where) are the runs, load(k, src) a
-run's rows (load_runs(src, ks) several of a source's, a query for all),
-lines(run, ...) its lines and tally(run) what its writes held.
+are written) if a run's sends were left without a message or its frames aren't
+where they were placed (WRONG). The runs must log the seed's and its viewers'
+links (STRIMS_SIM_LINK_LOG=all) and its decisions (STRIMS_SIM_SPEC=1), and
+stream 32 KiB munros of 4 KiB chunks at 262144 B/s; a run of another stream,
+with a second link to a peer, or over TCP with a probe whose path_probes.written
+is NULL, is refused (check). As a library, jobs(where) are the runs, load(k,
+src) a run's rows (load_runs(src, ks) several of a source's, a query for all),
+lines(run, ...) its lines, tally(run) what its writes held and wrong(tally)
+what that says against its frames' places.
 
 # How the observations are made
 
@@ -33,7 +35,7 @@ order; a reading (ctx) comes every 100 ms.
     (they are over MESSAGE / 2) and the small frames that went with it. Those
     queued behind the frame that fit follow it, and a probe that is due is
     written ahead of the frame it goes with. No table says where a message's
-    rest lies (path_probes.written says where its probe is, which the lines
+    rest lies (path_probes.written says where its probe is, which its lines
     don't read), so the lines give the frame the message's last bytes, all
     the rest ahead of it, the probe too. A write's bytes are taken at one
     time, so that order is read in two places: the bytes before a probe,
@@ -53,17 +55,45 @@ order; a reading (ctx) comes every 100 ms.
     that closes while the frame waits loses): one that didn't would be given
     the message of a later frame of its size, and those after it the one
     after theirs, until a frame fits no message, which is left out
-    (unplaced). A TCP stream's write is a piece of the stream, up to 16 KiB,
-    which cuts frames: a frame begins at the write handed over at or after
-    its send's ms, or past the frame before it (place_stream).
+    (unplaced).
+    A TCP stream's write is a piece of the stream, up to WRITE bytes, which
+    cuts frames. place_stream finds them between the places where two are
+    known to meet (stretches): the end of a write shorter than WRITE, which
+    took all vnic held, and the end of a probe's frame, which
+    path_probes.written gives (the bytes its link wrote up to it, from the
+    end of the handshake, its first write). A stretch holds the sends next in
+    order, as many as fit of those written by the hand-over of its last
+    write, and ends with the probe's frame where that is its end. What is
+    over is ahead of its first frame's data: the control that frame carries,
+    a payload of its own between the frame's header and the data's (5 to 7
+    bytes for a HAVE of the units just stored, which a viewer's next frame
+    takes), or, at PROBE bytes, an echo's frame ahead of it. A frame's place
+    is the whole frame's, header, control and data, as its reader's decoder
+    has it, and its bytes are those without the control, as the node counts
+    a push's. What is over may lie elsewhere (a control frame behind a
+    stretch's last or between two, an echo's beside control, an echo in the
+    probe's own frame, control of PROBE bytes): a unit in 200 has a frame 5
+    bytes or more off by it. Of a stretch with more than CONTROL over, the
+    next send, which it has no room for, is left out if it was due by the
+    hand-over (unplaced): one a stretch, however many it lacks.
+    Each stretch takes up the sends where the last left off, so one that is
+    missing, or whose ms is past its own stretch's hand-over, puts those
+    behind it out of place too, to the end of the log at the worst. The tally
+    counts what that leaves (misplaced): frames past the link's end, stretches
+    with more than CONTROL over, frames that aren't of the writes' lengths. A
+    new kind of control, CONTROL bytes long or shorter, is taken for a
+    frame's own wherever it lies, and none of those counts it: of it the tally
+    has the most bytes over (most_over; 188 on the runs measured below).
   - probes: PROBE bytes for each of the seed's probes the write holds. A
-    probe rides in the first write handed over at or after its send.
+    probe rides in a data channel's first write handed over at or after its
+    send, and in a stream's that holds the end of its frame.
   - the rest, control or pad. Control is the runner's control records, and
     the seed's echoes of the viewers' probes, which no table tells from
     them. Pad, the class the runner doesn't write and a link's measure
     counts as data, is the rest that isn't the runner's: a link's first
-    write, vnic's handshake (311 B on a data channel, 367 B on TCP), and on
-    a data channel a message's rest past CONTROL bytes. Data channels are
+    write, vnic's handshake (311 B on a data channel; in a tcp run 367 B, and
+    311 B on a WebSocket's link, which is tcp too), and on a data channel a
+    message's rest past CONTROL bytes. Data channels are
     made through a signalling network (TCP's links are dialled), and that
     rest is its frames by their sizes: peer exchanges (291 to 305 B, and
     104 B more for each hop they came) and link announcements (strims-vpn's
@@ -118,6 +148,23 @@ order; a reading (ctx) comes every 100 ms.
   A line has one cut for every meter: `cut="window"` (the default) or
   `cut="lowered"`.
 
+The corpora replay_dev.py and replay_test.py keep (DEV, VALIDATION, TEST) were
+made when a stream's frames were placed one after another from the write
+handed over at or after their send's ms, without the probes' and echoes' frames
+and the control ahead of them. Their TCP runs keep that error, which this
+doesn't change. It was measured on none of them, but on 19 TCP runs at seeds
+5001 and 5002 (219 links, 15 of them WebSockets') against their viewers' vnic
+decoders: a unit's first frame was 6, 9 or 15 bytes early, for the most part,
+in 49 to 98 % of a run's units, and a third of the units' read spans were off,
+at p90 1.2 to 2.3 times the true. Their data channels' runs are placed as they
+were then: a unit's first frame starts 6 to 15 bytes from where its lines have
+it in 55 to 58 % of units (a message's rest is put ahead of its frame, above),
+and no read span is off, a message being read whole. What was settled or scored
+on the corpora was on that. The lines made here of their TCP runs aren't
+theirs, and their manifests refuse them: `corpus` can't make a TCP run's again
+from the lake, and replay_test.py's `sims` stops at its control, where the TCP
+run's lines aren't DEV's.
+
 The tables hold no bytes of the seed's echoes of the viewers' probes, no
 class for a control record, no viewer's turns (its reads' takes are its
 arrivals to the µs), no neighbour's departure, and no bytes of a push that
@@ -139,16 +186,21 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SIMDB = ROOT / "hack" / "sim-db" / "simdb.py"
 
-# A frame's bytes past the seed log's: the ppspp message's and the vnic
-# frame's headers.
-FRAME = 7
+# A vnic frame's header, and a frame's bytes past the seed log's: that and the
+# ppspp payload's header.
+HEADER = 4
+FRAME = HEADER + 3
 # A frame the seed log has no bytes of: a chunk with its integrity.
 NOMINAL = 4096 + 10 + FRAME
 # A probe's control frame, the probe alone.
 PROBE = 9
 # The most bytes of a data channel's message past its frame and probes that
-# are the runner's control (see the docs above).
+# are the runner's control (see the docs above), and of a stretch of a stream
+# past its frames (place_stream).
 CONTROL = 256
+# The most bytes of a TCP link's write (strims-node-core's
+# DEFAULT_NOTSENT_LOWAT): a shorter one held all vnic had, whole frames.
+WRITE = 16384
 # The most bytes of a data channel's message that holds a frame
 # (strims-node-core's WebRtcConfig::max_message; a frame longer than it goes
 # alone, and the stream's are shorter).
@@ -164,6 +216,13 @@ EARLY = {"chromium": 250}
 LOST = 1_000_000
 CHUNKS = 8
 CHUNK = 4096
+# The fewest bytes of control: a payload's header and a message that is its
+# type alone (a control frame of its own is longer).
+LEAST = FRAME - HEADER + 1
+# A tally's counts of its frames' places, 0 where they hold (misplaced).
+WRONG = {"past_end": "sends past their link's last write",
+         "over": f"stretches with over {CONTROL} bytes of no frame",
+         "misfit": "frames or stretches that aren't of the writes' lengths"}
 # The stream's units a cadence interval, and the interval.
 WRITE_UNITS = 2
 CADENCE_US = 250_000
@@ -194,7 +253,7 @@ samples AS (SELECT k, list([peer, t_us, unsent_bytes, unacked_bytes, buffered_by
 sends AS (SELECT k, list([peer, n, t_ms, queued_ms, seq, bytes, CASE how WHEN 'push' THEN 0 ELSE 1 END,
                 CASE fate WHEN 'written' THEN 1 ELSE 0 END] ORDER BY n) AS v
   FROM seed_sends SEMI JOIN j USING (k) WHERE src = $src AND node = 0 GROUP BY k),
-probes AS (SELECT k, list([peer, sent_us, acked_us] ORDER BY peer, sent_us) AS v
+probes AS (SELECT k, list([peer, sent_us, acked_us, written] ORDER BY peer, sent_us) AS v
   FROM path_probes SEMI JOIN j USING (k) WHERE src = $src AND node = 0 GROUP BY k),
 windows AS (SELECT k, list([t_ms, copies, budget, capacity_bps,
                 (why = 'ramp_end' OR why = 'check' AND saturated AND overloaded * 2 > pushed)::INT,
@@ -273,6 +332,9 @@ def check(run):
             raise ValueError(f"{knob} is {env[knob]}: the lines are made for no such stream")
     if run["relinked"]:
         raise ValueError(f"{run['relinked']} rows of a peer's link past its first")
+    if stack(run) == "tcp":
+        for q in run["probes"] or ():
+            written(q)
     late = statistics.median_low([t - cadence(u) for u, t in stored(run).items()] or [0])
     if not 0 <= late < CADENCE_US:
         raise ValueError(f"a unit's first send is {late} µs past the {WRITE_UNITS} units every {CADENCE_US} µs"
@@ -291,12 +353,13 @@ def per_peer(rows):
     return out
 
 
-def place(writes, sends, st):
+def place(writes, sends, st, probes=()):
     """The frames of one link's written sends (in n's order) by their bytes'
     places on the link, [(o0, o1, send), ...], and the sends left without a
-    place; `writes` its writes by offset, `st` its stack."""
+    place; `writes` its writes by offset, `st` its stack, `probes` the seed's
+    probes of it (a stream's frames lie between them)."""
     if st == "tcp":
-        return place_stream(writes, sends), []
+        return place_stream(writes, sends, probes)
     held = place_messages(writes, sends, EARLY.get(st, 0))
     has = {s[1] for _, s in held}
     return ([(w[1] + w[2] - s[5] - FRAME, w[1] + w[2], s) for w, s in held],
@@ -341,25 +404,81 @@ def place_messages(writes, sends, early=0):
     return out[::-1]
 
 
-def place_stream(writes, sends):
-    """The frames on a byte stream (TCP), whose writes cut them."""
-    out = []
-    queued = [w[3] for w in writes]
-    end = writes[0][1] if writes else 0
-    for s in sends:
-        # The bytes handed over before the send's ms were committed before
-        # it, so the frame begins at or past the first write handed over
-        # at or after it; a busy link's frames are one after another.
-        j = bisect.bisect_left(queued, s[2] * MS)
-        if j < len(writes):
-            end = max(end, writes[j][1])
-        out.append((end, end + s[5] + FRAME, s))
-        end += s[5] + FRAME
+def stretches(writes, probes):
+    """A byte stream's stretches between the places where two frames are known
+    to meet, [(start, end, whether a probe's frame ends it, when the write of
+    its last byte was handed over), ...]: the end of a write shorter than
+    WRITE, and that of a probe's frame. What is past the last (a log that ends
+    in a full write) is in none."""
+    if not writes:
+        return []
+    starts = [w[1] for w in writes]
+    ends = {w[1] + w[2]: False for w in writes if w[2] < WRITE}
+    ends.update((z, True) for z in (probe_end(writes, q) for q in probes) if z <= writes[-1][1] + writes[-1][2])
+    out, at = [], starts[0]
+    for end, probe in sorted(ends.items()):
+        out.append((at, end, probe, writes[bisect.bisect_left(starts, end) - 1][3]))
+        at = end
     return out
 
 
+def probe_end(writes, probe):
+    """Where a probe's frame ends on a stream: its link's bytes written up to
+    it, from the end of the handshake (the first write)."""
+    return writes[0][1] + writes[0][2] + written(probe)
+
+
+def written(probe):
+    """A probe's path_probes.written; ValueError where it has none."""
+    if probe[3] is None:
+        raise ValueError(f"path_probes.written is NULL for the probe to {probe[0]} at {probe[1]} µs: nothing else says"
+                         f" where it lies in a TCP stream, whose frames can't be placed without it")
+    return probe[3]
+
+
+def place_stream(writes, sends, probes=()):
+    """The frames on a byte stream (TCP), whose writes cut them, and the sends
+    left without a place. A stretch (stretches) holds the sends next in order
+    that fit, of those written by its hand-over. The bytes over are ahead of
+    its first frame's data: the control that frame carries, or an echo's
+    frame ahead of it (PROBE bytes). Of a stretch with more than control
+    over, the next send, which it had no room for, is left out if it was due
+    by the hand-over: one a stretch."""
+    out, left, i, end = [], [], 0, writes[0][1] if writes else 0
+    for at, end, probe, queued in stretches(writes, probes):
+        room = end - at - (PROBE if probe else 0)
+        n = i
+        while n < len(sends) and sends[n][2] * MS <= queued and frame(sends[n]) <= room:
+            room -= frame(sends[n])
+            n += 1
+        for s in sends[i:n]:
+            start = at + (PROBE if room == PROBE else 0)
+            at += room + frame(s)
+            out.append((start, at, s))
+            room = 0
+        i = n
+        if room > CONTROL and i < len(sends) and sends[i][2] * MS <= queued:
+            left.append(sends[i])
+            i += 1
+    # Past the last stretch one frame follows another, from the write handed
+    # over at or after its send's ms; those the link never took are past it.
+    queued = [w[3] for w in writes]
+    for s in sends[i:]:
+        j = bisect.bisect_left(queued, s[2] * MS)
+        at = max(end, writes[j][1]) if j < len(writes) else end
+        end = at + frame(s)
+        out.append((at, end, s))
+    return out, left
+
+
+def frame(send):
+    """A frame's bytes, without the control it may carry ahead of its data."""
+    return send[5] + FRAME
+
+
 def pieces(writes, placed):
-    """Each write's pieces of frames: [(bytes, send), ...] in order."""
+    """Each write's pieces of frames: [(bytes, send), ...] in order, without
+    the control a frame carries (between its header and its data)."""
     out = [[] for _ in writes]
     i = 0
     for j, w in enumerate(writes):
@@ -368,16 +487,18 @@ def pieces(writes, placed):
             i += 1
         k = i
         while k < len(placed) and placed[k][0] < hi:
-            n = min(hi, placed[k][1]) - max(lo, placed[k][0])
+            o0, o1, s = placed[k]
+            data = o1 - frame(s) + HEADER
+            n = max(0, min(hi, o0 + HEADER) - max(lo, o0)) + max(0, min(hi, o1) - max(lo, data))
             if n > 0:
-                out[j].append((n, placed[k][2]))
+                out[j].append((n, s))
             k += 1
     return out
 
 
 def probe_rides(writes, probes):
-    """The write each probe rides in: the first handed over at or after its
-    send (None for none), as {write index: [probe, ...]}."""
+    """The write each probe rides in on a data channel: the first handed over
+    at or after its send (None for none), as {write index: [probe, ...]}."""
     queued = [w[3] for w in writes]
     out = {}
     for p in probes:
@@ -387,13 +508,25 @@ def probe_rides(writes, probes):
     return out
 
 
+def stream_rides(writes, probes):
+    """The write that holds each probe's last byte on a byte stream, as
+    probe_rides gives them."""
+    ends = [w[1] + w[2] for w in writes]
+    out = {}
+    for p in probes:
+        j = bisect.bisect_left(ends, probe_end(writes, p))
+        if j < len(writes):
+            out.setdefault(j, []).append(p)
+    return out
+
+
 def link_units(placed):
-    """{unit: [(o0, o1), ...]} of a link's push frames (their places), in
-    order."""
+    """{unit: [(o0, o1, bytes), ...]} of a link's push frames (their places
+    and their bytes without the control they carry), in order."""
     out = {}
     for o0, o1, s in placed:
         if s[6] == 0:
-            out.setdefault(s[4] // CHUNKS, []).append((o0, o1))
+            out.setdefault(s[4] // CHUNKS, []).append((o0, o1, frame(s)))
     return out
 
 
@@ -409,16 +542,15 @@ def read_times(reads, units, taken=False):
     out = {}
     for u, x in units.items():
         fs = []
-        for at, end in x:
+        for at, end, n in x:
             j = bisect.bisect_right(offs, at) - 1
             k = bisect.bisect_left(ends, end)
             if j < 0 or k >= len(reads) or reads[k][t] is None or reads[j][t] is None:
                 break
-            fs.append((reads[j][t], reads[k][t], end - at, at))
+            fs.append((reads[j][t], reads[k][t], n))
         else:
-            first = min(f for f, _, _, _ in fs)
-            out[u] = (first, max(l for _, l, _, _ in fs), sum(n for _, _, n, _ in fs),
-                      sorted((l, n) for _, l, n, _ in fs))
+            out[u] = (min(f for f, _, _ in fs), max(l for _, l, _ in fs), sum(n for _, _, n in fs),
+                      sorted((l, n) for _, l, n in fs))
     return out
 
 
@@ -511,7 +643,7 @@ def held(writes, placed, probes, st):
     """What each of a link's writes held: [(pieces of frames, probes and
     whether their bytes are in it, rest, whether the rest is the runner's),
     ...]."""
-    rides = probe_rides(writes, probes)
+    rides = (stream_rides if st == "tcp" else probe_rides)(writes, probes)
     out = []
     for j, (w, hs) in enumerate(zip(writes, pieces(writes, placed))):
         rest = w[2] - sum(n for n, _ in hs)
@@ -525,26 +657,97 @@ def held(writes, placed, probes, st):
     return out
 
 
+def leftover(writes, placed, probes):
+    """The bytes a stream's frames and probe leave over in each of its
+    stretches past the handshake, and in what is past the last, by the frames'
+    places alone, however they came."""
+    last = writes[-1][1] + writes[-1][2]
+    ends = [(end, PROBE if probe else 0) for _, end, probe, _ in stretches(writes, probes)] + [(last, 0)]
+    out, i, at = [], 0, writes[0][1]
+    for end, own in ends:
+        n = end - at - own
+        while i < len(placed) and (placed[i][1] <= end or end == last):
+            # What the log has of a frame that ends past it.
+            n -= max(0, frame(placed[i][2]) - max(0, placed[i][1] - last))
+            i += 1
+        if at > writes[0][1]:
+            out.append(n)
+        at = end
+    return out
+
+
+def misplaced(writes, placed, probes, st):
+    """What a link's writes say against its frames' places: WRONG's counts,
+    which are 0 where its sends, probes and writes are of one another, and the
+    most bytes over in a stretch (most_over).
+
+    - past_end: frames that end past the link's last write.
+    - over: a stream's stretches with more than CONTROL bytes over (leftover),
+      whether or not the next send was due. A stretch's bytes over are its
+      first frame's control, so those of a frame whose send is missing or due
+      later are too, and the frames behind it are out of place up to where the
+      sends and the writes meet again.
+    - misfit: frames whose bytes the writes don't hold, or hold twice, that
+      begin ahead of the end of the one before, or with a stretch's end inside
+      them; and stretches that are shorter than their frames and probe, or
+      longer by fewer bytes than any control (a frame's bytes by its send and
+      FRAME aren't those written)."""
+    last = writes[-1][1] + writes[-1][2] if writes else 0
+    left, meet = [], []
+    if st == "tcp" and writes:
+        left = leftover(writes, placed, probes)
+        meet = [end for _, end, _, _ in stretches(writes, probes)]
+    out = {"past_end": 0, "over": sum(n > CONTROL for n in left),
+           "misfit": sum(n < 0 or 0 < n < LEAST for n in left), "most_over": max([0, *left])}
+    wrote = {}
+    for n, s in (piece for write in pieces(writes, placed) for piece in write):
+        wrote[s[1]] = wrote.get(s[1], 0) + n
+    at = 0
+    for o0, o1, s in placed:
+        i = bisect.bisect_right(meet, o0)
+        if o1 > last:
+            out["past_end"] += 1
+        elif wrote.get(s[1]) != frame(s) or o0 < at or i < len(meet) and meet[i] < o1:
+            out["misfit"] += 1
+        at = o1
+    return out
+
+
+def wrong(counts):
+    """What a tally says of frames that aren't where they were placed, as
+    words: [] where they hold."""
+    return [f"{counts[k]} {what}" for k, what in WRONG.items() if counts[k]]
+
+
 def tally(run):
     """What a run's writes held: its written sends and those left without a
-    message (unplaced), its writes and bytes of control and of other traffic
-    (pad), and the runner's bytes as classed (frames and control, with their
-    headers) beside the channel payload bytes the node counted
+    message or a stretch (unplaced), what its links' writes say against their
+    frames' places (misplaced), its writes and bytes of control and of other
+    traffic (pad), and the runner's bytes as classed (frames and control, with
+    their headers) beside the channel payload bytes the node counted
     (meter_samples.channel_bytes), which they are over by the headers."""
     st = stack(run)
-    out = dict.fromkeys(("sends", "unplaced", "control_writes", "control_bytes", "other_writes", "other_bytes",
-                         "runner_bytes"), 0)
+    out = dict.fromkeys(("sends", "unplaced", *WRONG, "most_over", "control_writes", "control_bytes", "other_writes",
+                         "other_bytes", "runner_bytes"), 0)
     writes, sends = per_peer(run["writes"]), per_peer(s for s in run["sends"] if s[7])
     probes = per_peer(run["probes"])
     for p, ws in writes.items():
-        placed, left = place(ws, sends.get(p, []), st)
+        placed, left = place(ws, sends.get(p, []), st, probes.get(p, []))
         out["sends"] += len(sends.get(p, []))
         out["unplaced"] += len(left)
+        against = misplaced(ws, placed, probes.get(p, []), st)
+        for k in WRONG:
+            out[k] += against[k]
+        out["most_over"] = max(out["most_over"], against["most_over"])
         for hs, _, rest, runner in held(ws, placed, probes.get(p, []), st):
             kind = "control" if runner else "other"
             out[f"{kind}_writes"] += rest > 0
             out[f"{kind}_bytes"] += rest
             out["runner_bytes"] += sum(n for n, _ in hs) + (rest if runner else 0)
+    # A link of whose writes there are none.
+    for p in sends.keys() - writes.keys():
+        out["sends"] += len(sends[p])
+        out["unplaced"] += len(sends[p])
     out["channel_bytes"] = max((r[7] or 0 for r in run["meter"]), default=0)
     return out
 
@@ -580,7 +783,7 @@ def lines(run, *, unsent="sampled", reports="reads", ctx=None, cut="window", kee
         out.append((order, parts, o))
         parts += 1
 
-    on_link = {p: place(writes[p], sends.get(p, []), st) for p in ps}
+    on_link = {p: place(writes[p], sends.get(p, []), st, probes.get(p, [])) for p in ps}
     in_write = {p: held(writes[p], on_link[p][0], probes.get(p, []), st) for p in ps}
     # When each send's first write began, and the sends left out.
     began = {s[1]: w[4] for p in ps for w, (hs, _, _, _) in reversed(list(zip(writes[p], in_write[p]))) for _, s in hs}
@@ -752,16 +955,17 @@ def main():
     names = [name for _, _, name in picked]
     if len(set(names)) < len(names):
         sys.exit(f"jobs of one name: {sorted(n for n in set(names) if names.count(n) > 1)}")
-    left = []
+    bad = []
     for k, src, name in picked:
         run = load(k, src)
         write(run, os.path.join(a.out, name))
         counts = tally(run)
         print(os.path.join(a.out, name), json.dumps(counts), flush=True)
-        if counts["unplaced"]:
-            left.append(f"{name}: {counts['unplaced']} of {counts['sends']}")
-    if left:
-        sys.exit("sends without a message: " + "; ".join(left))
+        lost = [f"{counts['unplaced']} of {counts['sends']} sends without a message"] if counts["unplaced"] else []
+        if why := lost + wrong(counts):
+            bad.append(f"{name}: {', '.join(why)}")
+    if bad:
+        sys.exit("frames that aren't where they were placed: " + "; ".join(bad))
 
 
 if __name__ == "__main__":

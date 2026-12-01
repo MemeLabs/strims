@@ -169,8 +169,13 @@ holds it whole (hard links, checked against the manifest), else makes from the
 lake in DIR (a SIM_DB_ROOT whose catalog holds the corpus's runs; only those
 are read of it, and the truth of a run is written, never printed); a study
 directory is linked or dumped again where its files aren't those it recorded.
-Work needs 60 GB free. A call stops taking work at 12 minutes and exits 3:
-call it again.
+What it makes must be the manifest's, so the lake no longer makes a TCP run's
+lines: the corpus's are of a sim_obs.py that placed a stream's frames otherwise
+(its docs), and this one's are refused. They are linked, or made at the
+manifest's commit; the other stacks' are made as they were. A run whose frames
+aren't where its lines put them (sim_obs.wrong, of its tally) fails the call,
+and none of its files are made. Work needs 60 GB free. A call stops taking work
+at 12 minutes and exits 3: call it again.
 
 `run` spends one of the 20 DEV runs and refuses once the ledger holds 20.
 Before anything is spent it finds the meter's bench (above), loads the meter
@@ -463,9 +468,10 @@ def facts_of(run, info):
     }
 
 
-def truth_of_run(run, hand, wrote, checks):
+def truth_of_run(run, hand, wrote, checks, unplaced):
     """What a run is scored against, `hand` its hand net's readings
-    [(t µs, reading or None), ...]."""
+    [(t µs, reading or None), ...] and `unplaced` its sends without a
+    message."""
     units = unit_links(run)
     ts = [t for t, _ in hand]
     rows = []
@@ -479,7 +485,7 @@ def truth_of_run(run, hand, wrote, checks):
         "rows": rows,
         "wrote": {str(k): v for k, v in sorted(wrote.items())},
         "checks": checks,
-        "unplaced": sim_obs.tally(run)["unplaced"],
+        "unplaced": unplaced,
     }
 
 
@@ -583,9 +589,19 @@ def obs_paths(root, info):
     return base.with_name(base.name + ".jsonl"), base.with_name(base.name + ".json")
 
 
+def unplaced(run, what):
+    """How many of a run's sends its tally leaves without a message; refuses a
+    run whose frames aren't where its lines put them."""
+    counts = sim_obs.tally(run)
+    if why := sim_obs.wrong(counts):
+        raise Failed(f"{what}: its frames aren't where its lines put them ({', '.join(why)})")
+    return counts["unplaced"]
+
+
 def make_run(run, info, root, truth_root, bench, hand):
     """A run's files: its lines and facts under `root`, and with `truth_root`
-    what it is scored against. Returns the unplaced sends' count."""
+    what it is scored against."""
+    lost = unplaced(run, info.id)
     lines, wrote, checks = observations(run)
     obs, facts_path = obs_paths(root, info)
     put(obs, "\n".join(lines) + "\n")
@@ -594,7 +610,7 @@ def make_run(run, info, root, truth_root, bench, hand):
         got = subprocess.run([bench, *replay_args(obs, hand)], capture_output=True, text=True, env=dev_run.child_env())
         if got.returncode:
             raise RuntimeError(f"{info.id}: the hand net's replay failed: {got.stderr.strip()}")
-        truth = truth_of_run(run, read_readings(got.stdout, info.id), wrote, checks)
+        truth = truth_of_run(run, read_readings(got.stdout, info.id), wrote, checks, lost)
         put(Path(truth_root) / info.split / f"{info.id}.json", dumps(truth))
 
 

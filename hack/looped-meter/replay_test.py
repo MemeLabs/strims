@@ -76,19 +76,29 @@ target/looped-meter/replay-test/. It builds the sim binary at CORPUS_COMMIT
 SIM_LABEL), then shows that it makes DEV's runs: a run of star-7-10, a DEV
 cell, per stack (CONTROL) goes through the whole pipeline, sim to lines, and
 its lines and facts must be, byte for byte, the DEV corpus's of the same
-runs (their sha256s in its manifest). Then TEST's runs, a batch at a time:
-sims, folded into a private lake the batch deletes, and the lines, facts
+runs (their sha256s in its manifest). It does so once a binary and sim_obs.py
+(both sha256s, in meta.json's control). DEV's TCP runs are of a sim_obs.py that
+placed a stream's frames otherwise (its docs), so this one's stop at the
+control: no TEST's corpus can be made until DEV's, which it is checked against,
+is made again by this one. A corpus under way is one sim_obs.py's, which its
+meta names, and a call with another is refused. Then TEST's runs, a batch at a
+time: sims, folded into a private lake the batch deletes, and the lines, facts
 and truth made from it by sim_obs.py as DEV's are. A run whose observations
 sim_obs.py refuses (a viewer's link past its first) has no lines: it is left
 out, recorded in refused.json, and counted by group, as is one without a
-sample any meter could be scored on; whatever else is wrong with a run fails
-the call. Once every run is made or left out the manifest is written and the
+sample any meter could be scored on; whatever else is wrong with a run (frames
+that aren't where its lines put them, by its tally: sim_obs.wrong) fails the
+call. Once every run is made or left out the manifest is written and the
 files' order and times made their ids'. With a whole corpus, `sims` makes the
 lines and facts a checkout lacks or has changed again (linked from another,
 else their sims run again after the control) and refuses any that aren't the
-manifest's: the corpus needs no checkout. A file that isn't whole (lines that
-don't reach their end) isn't made, and everything is on disk before the
-manifest is.
+manifest's: the corpus needs no checkout. Another sim_obs.py than the corpus's
+(the manifest's sim_obs_sha256; a corpus without one is of the older placement)
+is held to both the control and the manifest, so nothing it makes otherwise is
+mixed in: those lines can be linked, or made again at a commit whose sim_obs.py
+is the corpus's, and the older placement's TCP runs only so. A file that isn't
+whole (lines that don't reach their end) isn't made, and everything is on disk
+before the manifest is.
 
 It makes:
   obs/test/<id>.jsonl, <id>.json   a run's observation lines and facts
@@ -535,12 +545,13 @@ def make_run(run, info, root, truth_root):
     """A run's files: its lines and facts under `root`, and with `truth_root`
     what it is scored against, but the hand net's readings (replay_dev's
     make_run, whose corpus they are)."""
+    lost = rd.unplaced(run, info.id)
     lines, wrote, checks = rd.observations(run)
     obs, facts = rd.obs_paths(root, info)
     rd.put(obs, "\n".join(lines) + "\n")
     rd.put(facts, rd.dumps(rd.facts_of(run, info)))
     if truth_root is not None:
-        rd.put(Path(truth_root) / info.split / f"{info.id}.json", rd.dumps(rd.truth_of_run(run, [], wrote, checks)))
+        rd.put(Path(truth_root) / info.split / f"{info.id}.json", rd.dumps(rd.truth_of_run(run, [], wrote, checks, lost)))
 
 
 def extract(src, infos, root, truth_root):
@@ -659,12 +670,14 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-# What TEST is scored with.
-TOOL_FILES = (HERE / "replay_test.py", HERE / "replay_dev.py", HERE / "dev_run.py", HERE.parent / "meterbench" / "score.py")
+# What a corpus's lines are made of its runs' rows with.
+EXTRACTOR = HERE / "sim_obs.py"
+# What TEST is made and scored with.
+TOOL_FILES = (HERE / "replay_test.py", HERE / "replay_dev.py", EXTRACTOR, HERE / "dev_run.py", HERE.parent / "meterbench" / "score.py")
 
 
 def tool_sha():
-    """The scoring code's sha256."""
+    """The sha256 of the code that makes and scores TEST."""
     h = hashlib.sha256()
     for f in TOOL_FILES:
         h.update(f.read_bytes())
@@ -1030,13 +1043,19 @@ class Test(rd.Harness):
 
     def meta(self, label, provenance):
         """The meta of a corpus under way, its salt and the binary's provenance:
-        made by the first call, refused where another spec's or commit's began
-        it."""
+        made by the first call, refused where another spec's, commit's or
+        sim_obs.py's began it."""
         meta = read_json(self.truth_root / "meta.json")
-        want = {"spec": spec_sha(), "label": label, "commit": provenance["commit"], "corpus_commit": CORPUS_COMMIT}
+        want = {
+            "spec": spec_sha(),
+            "label": label,
+            "commit": provenance["commit"],
+            "corpus_commit": CORPUS_COMMIT,
+            "sim_obs_sha256": file_sha(EXTRACTOR),
+        }
         if meta and {k: meta.get(k) for k in want} != want:
             raise Failed(
-                f"TEST's corpus is under way from another spec or binary: remove {self.truth_root.name}/ and"
+                f"TEST's corpus is under way from another spec, binary or sim_obs.py: remove {self.truth_root.name}/ and"
                 f" target/looped-meter/{self.WORK}/ to start it again (nothing is charged)"
             )
         if meta is None:
@@ -1071,18 +1090,19 @@ class Test(rd.Harness):
         return infos, manifest
 
     def control(self, sim, meta, deadline):
-        """Shows, once a binary, that the pipeline makes DEV's runs: refuses
-        lines or facts that aren't the DEV corpus's."""
+        """Shows, once a binary and sim_obs.py, that the pipeline makes DEV's
+        runs: refuses lines or facts that aren't the DEV corpus's."""
         _, _, provenance = sim
-        if provenance["binary_sha256"] in meta["control"]:
+        key = [provenance["binary_sha256"], file_sha(EXTRACTOR)]
+        if key in meta["control"]:
             return
         self.say("checking the pipeline against DEV's runs")
         infos, manifest = self.control_runs()
         with tempfile.TemporaryDirectory(prefix=".control-", dir=self.truth_root) as d:
             if self.batch(infos, sim, Path(d), None, deadline):
                 raise Failed("the control runs were refused")
-            self.same(infos, Path(d), manifest, "a control run's lines aren't the DEV corpus's: the sims, the binary or the extraction isn't DEV's")
-        meta["control"] = [*meta["control"], provenance["binary_sha256"]]
+            self.same(infos, Path(d), manifest, "a control run's lines aren't the DEV corpus's: the sims, the binary or sim_obs.py isn't DEV's")
+        meta["control"] = [*meta["control"], key]
         durably(self.truth_root / "meta.json", (json.dumps(meta, indent=1, sort_keys=True) + "\n").encode())
         self.say("the control runs' lines are DEV's")
 
@@ -1093,6 +1113,13 @@ class Test(rd.Harness):
             for key, p in self.files_of(i, root).items():
                 if file_sha(p) != manifest["runs"][n][key]:
                     raise Failed(why)
+
+    def other_maker(self, manifest):
+        """What to say of a corpus another sim_obs.py made."""
+        made = manifest.get("sim_obs_sha256")
+        if made == file_sha(EXTRACTOR):
+            return ""
+        return f": the corpus's lines are of {'a sim_obs.py it has no sha256 of' if made is None else 'sim_obs.py ' + made[:12]}, not of this one"
 
     def batch(self, infos, sim, root, truth_root, deadline):
         """Runs the sims of `infos` ({id: Run}), makes their lines, facts and
@@ -1266,7 +1293,7 @@ class Test(rd.Harness):
                     with tempfile.TemporaryDirectory(prefix=".remade-", dir=self.truth_root) as d:
                         if self.batch(some, sim, Path(d), None, deadline):
                             raise Failed("a run of the corpus was refused when it was made again")
-                        self.same(some, Path(d), truth.manifest, "a run made again isn't the manifest's")
+                        self.same(some, Path(d), truth.manifest, f"a run made again isn't the manifest's{self.other_maker(truth.manifest)}")
                         for i in some.values():
                             for p, made in zip(self.files_of(i).values(), self.files_of(i, Path(d)).values()):
                                 rd.put(p, made.read_bytes())

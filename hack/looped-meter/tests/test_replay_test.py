@@ -340,7 +340,8 @@ class Spec(unittest.TestCase):
         self.assertNotIn("STRIMS_SIM_SEED=10", cmd)
 
     def test_the_tool_is_every_file_it_scores_with(self):
-        self.assertEqual([f.name for f in rt.TOOL_FILES], ["replay_test.py", "replay_dev.py", "dev_run.py", "score.py"])
+        self.assertEqual([f.name for f in rt.TOOL_FILES], ["replay_test.py", "replay_dev.py", "sim_obs.py", "dev_run.py", "score.py"])
+        self.assertEqual(rt.EXTRACTOR, Path(sim_obs.__file__).resolve())
         with tempfile.TemporaryDirectory() as d:
             files = [Path(d) / f.name for f in rt.TOOL_FILES]
             for f, real in zip(files, rt.TOOL_FILES):
@@ -350,7 +351,7 @@ class Spec(unittest.TestCase):
                 for f in files:
                     f.write_bytes(f.read_bytes() + b"#")
                     seen.add(rt.tool_sha())
-        self.assertEqual(len(seen), 5)
+        self.assertEqual(len(seen), 6)
 
     def test_the_ids_are_a_salts(self):
         a, b = rt.everything(b"one"), rt.everything(b"two")
@@ -658,7 +659,124 @@ class Sims(Case):
         # DEV's seed is 1, TEST's are 9.
         self.assertEqual((first[0], second[0]), ([1], [1]))
         self.assertEqual({s for jobs in second[1:] for s in jobs}, {9})
-        self.assertEqual(json.loads((self.truth / "meta.json").read_text())["control"], ["s" * 64, "t" * 64])
+        made = rt.file_sha(rt.EXTRACTOR)
+        self.assertEqual(json.loads((self.truth / "meta.json").read_text())["control"], [["s" * 64, made], ["t" * 64, made]])
+
+    def rewrite(self, name, o):
+        """Writes one of the truth's JSON files, which are read-only."""
+        path = self.truth / name
+        path.unlink()
+        path.write_text(json.dumps(o, sort_keys=True) + "\n")
+
+    def another_sim_obs(self):
+        """Another sim_obs.py than the one a corpus was made by."""
+        path = self.tmp / "sim_obs.py"
+        path.write_bytes(rt.EXTRACTOR.read_bytes() + b"#")
+        return mock.patch.object(rt, "EXTRACTOR", path)
+
+    def test_a_corpus_under_way_is_one_sim_obss(self):
+        self.half()
+        n = len(self.sims_helper.folds)
+        meta = json.loads((self.truth / "meta.json").read_text())
+        self.assertEqual(meta["sim_obs_sha256"], rt.file_sha(rt.EXTRACTOR))
+        with self.another_sim_obs():
+            code, _, err = self.tcli("sims")
+        self.assertEqual(code, 1)
+        self.assertIn("another spec, binary or sim_obs.py", err)
+        # As is one that names none.
+        self.rewrite("meta.json", {k: v for k, v in meta.items() if k != "sim_obs_sha256"})
+        code, _, err = self.tcli("sims")
+        self.assertEqual(code, 1)
+        self.assertIn("another spec, binary or sim_obs.py", err)
+        self.assertEqual(len(self.sims_helper.folds), n)
+        self.assertFalse((self.truth / "manifest.json").exists())
+        self.rewrite("meta.json", meta)
+        self.sims()
+        self.assertEqual(rt.Truth(self.truth).manifest["sim_obs_sha256"], meta["sim_obs_sha256"])
+
+    def test_a_second_sim_obs_is_checked_too(self):
+        self.sims()
+        mine = rt.file_sha(rt.EXTRACTOR)
+        for control in ([["s" * 64, mine]], ["s" * 64]):
+            # A whole corpus's meta, and one of before the sim_obs.py was in it.
+            meta = json.loads((self.truth / "meta.json").read_text())
+            self.rewrite("meta.json", {**meta, "control": control})
+            shutil.rmtree(self.twork)
+            n = len(self.sims_helper.folds)
+            with self.another_sim_obs():
+                theirs = rt.file_sha(rt.EXTRACTOR)
+                self.sims()
+                self.assertEqual([[j["seed"] for j in jobs] for jobs in self.sims_helper.folds[n:]], [[1], [9] * 6])
+                # Once.
+                shutil.rmtree(self.twork)
+                self.sims()
+                self.assertEqual(len(self.sims_helper.folds), n + 3)
+            self.assertEqual(json.loads((self.truth / "meta.json").read_text())["control"], [*control, ["s" * 64, theirs]])
+
+    def test_another_sim_obss_lines_are_neither_devs_nor_the_corpuss(self):
+        self.sims()
+        observations = rd.observations
+        mark = lambda run: (observations(run)[0] + ["{}"], *observations(run)[1:])  # noqa: E731
+        # Those of every run: the control stops it, though the binary's passed.
+        shutil.rmtree(self.twork)
+        n = len(self.sims_helper.folds)
+        with self.another_sim_obs(), mock.patch.object(rt.rd, "observations", mark):
+            code, _, err = self.tcli("sims")
+        self.assertEqual(code, 1)
+        self.assertIn("aren't the DEV corpus's: the sims, the binary or sim_obs.py isn't DEV's", err)
+        self.assertEqual([len(f) for f in self.sims_helper.folds[n:]], [1])
+        # Those of TEST's alone: they aren't the manifest's, which names its own.
+        mine = rt.file_sha(rt.EXTRACTOR)[:12]
+        manifest = json.loads((self.truth / "manifest.json").read_text())
+        for made, said in ((True, f"of sim_obs.py {mine}, not of this one"), (False, "a sim_obs.py it has no sha256 of")):
+            if not made:
+                del manifest["sim_obs_sha256"]
+                self.rewrite("manifest.json", manifest)
+            calls = []
+
+            def tests(run):
+                calls.append(1)
+                return mark(run) if len(calls) > 1 else observations(run)
+
+            meta = json.loads((self.truth / "meta.json").read_text())
+            self.rewrite("meta.json", {**meta, "control": []})
+            with self.another_sim_obs(), mock.patch.object(rt.rd, "observations", tests):
+                code, _, err = self.tcli("sims")
+            self.assertEqual(code, 1)
+            self.assertIn("a run made again isn't the manifest's: the corpus's lines are", err)
+            self.assertIn(said, err)
+            self.assertFalse((self.twork / "obs").exists())
+
+    def test_a_run_whose_frames_are_out_of_place_fails_the_call(self):
+        real = td.run_rows
+
+        def out_of_place(name):
+            run = real(name)
+            return {**run, "env": {**run["env"], "STRIMS_SIM_RTC": "off"}} if name == "star-3-5-tcp-off-s9" else run
+
+        with mock.patch.object(td, "run_rows", out_of_place):
+            code, _, err = self.tcli("sims")
+        self.assertEqual(code, 1)
+        self.assertRegex(err, r"r[0-9a-f]{16}: its frames aren't where its lines put them \(3 stretches with over 256 bytes of no frame")
+        self.assertNotRegex(err, td.NAMED)
+        # It isn't left out.
+        self.assertFalse((self.truth / "refused.json").exists())
+        self.assertFalse((self.truth / "manifest.json").exists())
+        (bad,) = [n for n, i in self.infos().items() if i.name == "star-3-5-tcp-off-s9"]
+        self.assertFalse(list(self.twork.rglob(f"{bad}*")) + list(self.truth.rglob(f"{bad}*")))
+        self.sims()
+
+    def test_a_streams_probe_without_its_bytes_written_fails_the_call(self):
+        real = td.run_rows
+
+        def null(name):
+            run = real(name)
+            return {**run, "env": {**run["env"], "STRIMS_SIM_RTC": "off"}, "probes": [[*q[:3], None] for q in run["probes"]]}
+
+        with mock.patch.object(td, "run_rows", null):
+            code, _, err = self.tcli("sims")
+        self.assertEqual(code, 1)
+        self.assertIn("path_probes.written is NULL", err)
 
     def test_the_control_checks_the_lines_and_the_facts(self):
         observations, facts_of = rd.observations, rd.facts_of
@@ -676,7 +794,7 @@ class Sims(Case):
 
     def test_meta_is_one_binarys_inputs(self):
         self.sims()
-        with self.assertRaisesRegex(Failed, "another spec or binary"):
+        with self.assertRaisesRegex(Failed, "another spec, binary or sim_obs.py"):
             self.make_harness().meta("strims-sim-other", self.sims_helper.provenance)
 
     def test_only_a_second_link_leaves_a_run_out(self):
@@ -855,7 +973,7 @@ class Sims(Case):
         with mock.patch.object(rt.rd, "observations", lambda run: (observations(run)[0] + ["{}"], *observations(run)[1:])):
             code, _, err = self.tcli("sims")
         self.assertEqual(code, 1)
-        self.assertIn("isn't the manifest's", err)
+        self.assertIn("a run made again isn't the manifest's\n", err)
         self.assertFalse((self.twork / "obs").exists())
         self.assertFalse(list(self.truth.glob(".remade-*")))
 

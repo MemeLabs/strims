@@ -149,7 +149,6 @@ def run_rows(name):
     """A run of a fabricated lake: the fixture's lines over 60 s, a truth of
     1 sample a second, halving at 30 s in the halving cells."""
     run = fx.fixture()
-    run["env"]["STRIMS_SIM_RTC"] = "off"
     halve = name.startswith("halve")
     meter = [[400, None, 1_250_000, None, None, 1, 0, 0]]
     for s in range(1, 70):
@@ -158,11 +157,14 @@ def run_rows(name):
     run["meter"] = meter
     # The budget's lowering (cut="lowered") without a cut of the copy window.
     run["windows"] = [[*w[:4], 0, w[5]] for w in run["windows"]]
-    # A push of a unit a second, to one viewer or both.
+    # A push of a unit a second, to one viewer or both, in a message.
     n = len(run["sends"])
+    ends = {w[0]: w[1] + w[2] for w in run["writes"]}
     for s in range(2, 61):
         for peer in ((1, 2) if s % 2 else (1,)):
             run["sends"].append(fx.send(n, 64 * s, s * 1000, peer=peer))
+            run["writes"].append(fx.write(ends[peer], 107, s * 1_000_000, peer=peer))
+            ends[peer] += 107
             n += 1
     return run
 
@@ -513,8 +515,8 @@ class Corpus(Case):
         for o in taken:
             by_second[math.ceil(o["t"] / 1e6)] = by_second.get(math.ceil(o["t"] / 1e6), 0) + o["bytes"]
         self.assertEqual(wrote, by_second)
-        self.assertEqual(list(wrote), [1])
-        self.assertEqual(sum(wrote.values()), sum(w[2] for w in run["writes"]))
+        self.assertEqual(list(wrote), list(range(1, 60)))
+        self.assertEqual(sum(wrote.values()), sum(w[2] for w in run["writes"] if w[4] < 60_000_000))
         self.assertEqual([c[0] for c in checks], list(range(61)))
         self.assertEqual([checks[0][3], checks[1][3], checks[60][3]], [0, 2, 2])
         # The copies of the seed's windows at 600 and 800 ms, then 2.
@@ -530,13 +532,41 @@ class Corpus(Case):
         run = run_rows("star-7-10-tcp-off-s1")
         hand = [(t, float(t)) for t in range(0, 60_000_001, 200_000)]
         run["meter"] = [[10_100, 1, 2, 3, 0, 1, 0, 0]]
-        self.assertEqual(rd.truth_of_run(run, hand, {}, [])["rows"], [[10_100, 2, 1, 3, 1, 10_000_000.0]])
+        self.assertEqual(rd.truth_of_run(run, hand, {}, [], 0)["rows"], [[10_100, 2, 1, 3, 1, 10_000_000.0]])
 
     def test_sends_without_a_message_are_counted(self):
-        with mock.patch.object(sim_obs, "tally", lambda run: {"unplaced": 3}):
+        with mock.patch.object(sim_obs, "tally", lambda run: {"unplaced": 3, **dict.fromkeys(sim_obs.WRONG, 0)}):
             out = self.corpus()
         self.assertIn("sends without a message: 24;", out)
         self.assertEqual(self.harness().manifest()["unplaced"], 24)
+
+    def test_a_run_whose_frames_are_out_of_place_fails_the_call(self):
+        # The fixture's messages as a stream's writes: an announcement, an
+        # exchange, and a frame handed over ahead of its send's ms.
+        bad = lambda name, real=run_rows: {**real(name), "env": {**real(name)["env"], "STRIMS_SIM_RTC": "off"}}  # noqa: E731
+        self.assertEqual(sim_obs.wrong(sim_obs.tally(run_rows("x"))), [])
+        self.assertEqual(sim_obs.tally(bad("x"))["over"], 3)
+        real = lake
+        with mock.patch.object(sim_obs, "lake", lambda sql, **p: [
+                dict(bad(r["k"]), k=r["k"]) if r.get("k") == "star-7-10-tcp-off-s1" and "writes" in r else r for r in real(sql, **p)]):
+            code, _, err = self.cli("corpus", "--db", str(self.db))
+        self.assertEqual(code, 1)
+        self.assertRegex(err, r"r[0-9a-f]{16}: its frames aren't where its lines put them \(3 stretches with over 256 bytes of no frame")
+        self.assertNotRegex(err, NAMED)
+        self.assertFalse((self.state / "replay-truth/manifest.json").exists())
+        for kind in ("obs", "truth"):
+            self.assertFalse(self.at(kind, "star-7-10-tcp-off-s1").exists(), kind)
+        # Each count alone fails it, when lines alone are made again too.
+        self.corpus()
+        for k in sim_obs.WRONG:
+            self.at("obs", "star-7-10-tcp-off-s1").unlink(missing_ok=True)
+            (self.at("study", "star-7-10-tcp-off-s1") / "obs.jsonl").unlink(missing_ok=True)
+            tally = {"unplaced": 0, **dict.fromkeys(sim_obs.WRONG, 0), k: 1}
+            with mock.patch.object(sim_obs, "tally", lambda run, t=tally: t):
+                code, _, err = self.cli("corpus", "--db", str(self.db))
+            self.assertEqual(code, 1, k)
+            self.assertIn(f"aren't where its lines put them (1 {sim_obs.WRONG[k]})", err)
+            self.assertFalse(self.at("obs", "star-7-10-tcp-off-s1").exists(), k)
 
     def test_no_truth_lies_beside_the_lines(self):
         self.corpus()
