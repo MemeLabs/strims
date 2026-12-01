@@ -12,7 +12,8 @@
 //! reads those the node pushed in the second that the link's share of the
 //! pushed bytes is of ([`UnitRule::Window`]), so that a burst's other units
 //! count and an older burst's don't, and leaves out the released ones and the
-//! one they waited for alone. [`windows`] says what it keeps of them,
+//! one they waited for alone. Of those that count a link's lower bound is of the
+//! two newest, as the net's is. [`windows`] says what it keeps of them,
 //! [`program`] what that lets a lying neighbour do.
 
 pub mod program;

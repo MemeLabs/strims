@@ -15,11 +15,11 @@
 //!    neighbour reported ([`UnitRule::Window`]). A unit's rate is its bytes
 //!    past its first frame over the neighbour's span from its first read to
 //!    its last (one clock, so its offset cancels). The uplink is at least the
-//!    fastest unit's rate, `lo`: a stall, a window or other links' frames
-//!    between the unit's own only lengthen a span. It is at most `E`, the
-//!    rate over all of them (their bytes past their first frames over their
-//!    summed spans) over the link's share of the bytes pushed in the same
-//!    second: while the link's units drained, the uplink drained them and,
+//!    rate of the faster of the two newest of them, `lo`: a stall, a window or
+//!    other links' frames between a unit's own only lengthen a span. It is at
+//!    most `E`, the rate over all of them (their bytes past their first frames
+//!    over their summed spans) over the link's share of the bytes pushed in the
+//!    same second: while the link's units drained, the uplink drained them and,
 //!    where the node's writes interleave, the other links' of the same bursts,
 //!    so the units and the share are of one second of the node's takes. `hi`
 //!    is the larger of `lo` and `E`. A released unit, whose frames waited at
@@ -35,6 +35,22 @@
 //!    second, has no unit that counts, or whose `hi` is under a copy's rate
 //!    (its downlink holds it) or under `dl` over `UNDER` (the uplink carried
 //!    more than the link says it could).
+//!
+//!    **`lo` is of the two newest units that count, `E` of all.** A unit's rate
+//!    bounds the uplink from below only where its span wasn't compressed, and a
+//!    receiver that bunches what it reads (a path's jitter, reads in batches)
+//!    compresses some: a unit whose first frame it read late, and its last on
+//!    time, reads fast. A maximum over many units, up to `UNITS`, stands over
+//!    the uplink by that noise, the more the more units there are; over two it
+//!    is biased as much as under [`UnitRule::Latest`], however many the second
+//!    holds. `E`'s sums are of all of them, as a ratio of sums has no such bias
+//!    in their number. The newest are by the order the link took them in (their
+//!    first takes, as [`windows`](super::windows) keeps them), whenever and in
+//!    whatever order they were reported. The skips come first: a released unit
+//!    is none of the two, nor is the one before a run of them, and a link with
+//!    one unit that counts has `lo` of that. A link alone, with all of the
+//!    pushed bytes, has `hi` the larger of `lo` and the rate over all of its
+//!    units, and reads that.
 //! 2. **The level** is the top of where those bounds agree. At a level m the
 //!    balance is the share of the bytes on links whose `lo` is over m less
 //!    the share on links whose `hi` is under m, each counted in full a
@@ -104,8 +120,11 @@
 //! They reach the reading only through that link's bounds, in the level's
 //! balance and the shares of 3. and 4., weighted by the bytes the node took
 //! for it. Whatever units it reports and however many, its `E` is at most its
-//! `lo` over its share of the pushes, so its `hi` lies between those two. A
-//! lying link of a share w of the counted links' bytes moves the level at the
+//! fastest unit's rate over its share of the pushes, so its `hi` lies between
+//! its `lo` and that. It can report older units faster than the two newest, its
+//! `lo`'s, and so set the two further apart than its share does: at a level
+//! between them it weighs for neither side, within the bounds below. A lying
+//! link of a share w of the counted links' bytes moves the level at the
 //! furthest down to where the others' part of the balance is w − `YIELD`, or
 //! up to where it is −w − `YIELD`, and never under the least `hi` that 1.
 //! counts.
@@ -242,11 +261,14 @@ const HOLD_COPIES: f64 = 64.0;
 
 /// The most units of a link a reading takes, the latest: as many as a copy of
 /// an 8.4 Mbit/s stream pushes in a second (a unit is 8 chunks of 4 KiB). Of
-/// a faster one's the bounds are of the last 32 taken of those reported, a
-/// shorter part of the same second: `lo` is a maximum over fewer, and `E`, a
-/// ratio of their sums, is as large in the mean. The units are one link's, so a neighbour
-/// that reports more takes its own older ones out and no other link's.
+/// a faster one's `E` is of the last 32 taken of those reported, a shorter part
+/// of the same second, and as large in the mean, a ratio of their sums; `lo` is
+/// of the same two. The units are one link's, so a neighbour that reports more
+/// takes its own older ones out and no other link's.
 pub const UNITS: usize = 32;
+/// The newest of a link's units that count which its `lo` is of, as many as
+/// [`UnitRule::Latest`] takes.
+const NEWEST: usize = 2;
 
 /// A reported unit: its bytes and the neighbour's span from its first read
 /// to its last, in seconds.
@@ -278,7 +300,8 @@ pub enum UnitRule {
     /// Those the node pushed in the last second, which the link's share of the
     /// pushed bytes is of, in the order it took them: of the ones reported,
     /// the latest [`UNITS`]. A released unit doesn't count, nor does the next
-    /// older one that would. A report by a PUSH_READ carries at most
+    /// older one that would. `lo` is of the two newest that count, `E` of all
+    /// of them. A report by a PUSH_READ carries at most
     /// [`MAX_PUSH_READ_UNITS`](crate::codec::MAX_PUSH_READ_UNITS), so of a
     /// neighbour that completes more between two of them these are the latest
     /// of each.
@@ -439,7 +462,7 @@ fn low_sensor(links: &[Link]) -> bool {
 /// units count.
 fn bounds(l: &Link, rule: UnitRule, push: f64) -> Option<Bounds> {
     let (mut lo, mut bytes, mut span) = (f64::NEG_INFINITY, 0.0, 0.0);
-    let mut counts = false;
+    let mut counted = 0;
     // The units so far, the latest first, end in a run of released ones.
     let mut stalled = false;
     for u in &l.units {
@@ -460,13 +483,15 @@ fn bounds(l: &Link, rule: UnitRule, push: f64) -> Option<Bounds> {
             }
             let b = b.clamp(UNIT_BYTES.0, UNIT_BYTES.1);
             let s = s.clamp(UNIT_SPAN.0, UNIT_SPAN.1);
-            lo = lo.max(log2(b / s));
+            if counted < NEWEST {
+                lo = lo.max(log2(b / s));
+            }
             bytes += b;
             span += s;
-            counts = true;
+            counted += 1;
         }
     }
-    if !counts {
+    if counted == 0 {
         return None;
     }
     let e = log2(bytes / span * (1.0 + push) / (1.0 + l.push_1s));
@@ -678,6 +703,44 @@ mod tests {
             assert_eq!(got.is_none(), count.is_empty(), "{spans:?}");
             let released = spans.contains(&0.1);
             assert_eq!(bounds(spans, UnitRule::Latest).is_none(), released);
+        }
+    }
+
+    #[test]
+    fn the_lower_bound_is_of_the_two_newest_that_count_and_e_of_all() {
+        // The spans of the units, the newest first; the fastest of those `lo`
+        // is of, and those that count.
+        let cases: [(&[f64], f64, &[f64]); 9] = [
+            (&[60.0], 60.0, &[60.0]),
+            (&[60.0, 50.0], 50.0, &[60.0, 50.0]),
+            // Older ones three times as fast are E's alone.
+            (&[60.0, 60.0, 20.0, 20.0], 60.0, &[60.0, 60.0, 20.0, 20.0]),
+            (&[50.0, 60.0, 20.0, 2.0], 50.0, &[50.0, 60.0, 20.0, 2.0]),
+            (&[60.0, 20.0, 50.0], 20.0, &[60.0, 20.0, 50.0]),
+            // Skipped are the released ones, the one each run waited for and
+            // those that weren't timed.
+            (&[0.1, 300.0, 60.0, 50.0, 20.0], 50.0, &[60.0, 50.0, 20.0]),
+            (
+                &[60.0, 0.1, 300.0, 0.1, 400.0, 50.0, 20.0],
+                50.0,
+                &[60.0, 50.0, 20.0],
+            ),
+            (
+                &[1.5, 60.0, 0.1, 1.5, 300.0, 50.0, 20.0],
+                50.0,
+                &[60.0, 50.0, 20.0],
+            ),
+            (&[60.0, 0.1, 20.0], 60.0, &[60.0]),
+        ];
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        for (spans, fastest, count) in cases {
+            let lo = log2(32_768.0 / fastest * 1e3);
+            let share = (1.0 + 5e5) / (1.0 + 1e6);
+            let sum = count.iter().sum::<f64>();
+            let e = log2(32_768.0 * count.len() as f64 / sum * 1e3 / share);
+            let got = bounds(&link(0.5, spans), UnitRule::Window, 1e6);
+            let is = got.is_some_and(|b| near(b.lo, lo) && near(b.hi, lo.max(e)));
+            assert!(is, "{spans:?}: {got:?}, {lo} {e}");
         }
     }
 

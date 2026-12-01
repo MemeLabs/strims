@@ -422,16 +422,14 @@ fn the_inputs_are_the_tokenizers_fields_but_for_the_units() {
 // ---- The units a reading takes ----
 
 /// The bounds the program should make of `claims`, a link of `share` of the
-/// pushed bytes, by its docs.
+/// pushed bytes, by its docs: the units in the order it took them.
 fn bounds(claims: &[Claim], share: f64) -> (f64, f64) {
     let parts: Vec<(f64, f64)> = claims
         .iter()
         .map(|c| (f64::from(c.bytes) - FIRST, c.span as f64 / 1e6))
         .collect();
-    let lo = parts
-        .iter()
-        .map(|(b, s)| lg2(b / s))
-        .fold(f64::MIN, f64::max);
+    let newest = parts.iter().rev().take(2);
+    let lo = newest.map(|(b, s)| lg2(b / s)).fold(f64::MIN, f64::max);
     let sums = parts.iter().fold((0.0, 0.0), |a, p| (a.0 + p.0, a.1 + p.1));
     (lo, lo.max(lg2(sums.0 / sums.1 / share)))
 }
@@ -471,7 +469,7 @@ fn a_reading_takes_every_unit_of_the_shares_second() {
     let spans: Vec<f64> = taken(&got).iter().map(|u| u.read_span).collect();
     assert_eq!(spans, want);
     assert_eq!(want.len(), 11);
-    // The level is of their bounds, `lo` the fastest's and `E` of all: one
+    // The level is of their bounds, `lo` of the two newest and `E` of all: one
     // over 1/3 of the bytes, alike on the three.
     let claims: Vec<Claim> = (12..16).flat_map(of).collect();
     let took = PUSHES[0] as f64;
@@ -484,35 +482,59 @@ fn a_reading_takes_every_unit_of_the_shares_second() {
     assert!((two.level.unwrap() - hi).abs() > 0.05, "{two:?} {hi}");
 }
 
-#[test]
-fn the_fastest_unit_of_the_second_is_the_lower_bound_whichever_it_is() {
-    // A lone link reads its lo, the rate of its fastest unit, and so do two
-    // alike, whose E, twice the rate over their units, is under it: of eight
-    // units, the fastest at each place.
-    for push in [&PUSHES[..1], &PUSHES[..2]] {
+/// The bounds of a lone link and of one of two alike, whose bursts are of as
+/// many units as `claims`, reported so, the oldest first, and the level their
+/// readings read.
+fn levels(claims: &[Claim]) -> Vec<(f64, f64, f64)> {
+    let of = |push: &[u64]| {
         let steady = Steady {
-            units: 8,
+            units: claims.len() as u64,
             ..Steady::new(push)
         };
-        for place in 0..8 {
-            let span = |i: i64| {
-                if i == place {
-                    20_000
-                } else {
-                    60_000 + 1_000 * i
-                }
-            };
-            let claims: Vec<Claim> = (0..8).map(|i| claim(UNIT, span(i))).collect();
-            let ctx = held(1, 3_000_000.0, true);
-            let (traces, _) = steady.read(3, &ctx, &mut |_, _| claims.clone());
-            let took = PUSHES[0] as f64;
-            let share = (1.0 + took) / (1.0 + push.len() as f64 * took);
-            let (lo, hi) = bounds(&claims, share);
-            let t = traces.last().unwrap();
-            assert!((lo - lg2(28_771.0 / 0.02)).abs() < 1e-9 && lo == hi);
-            assert!((t.level.unwrap() - lo).abs() < 1e-6, "{place}: {t:?} {lo}");
+        let ctx = held(1, 600_000.0, true);
+        let (traces, _) = steady.read(3, &ctx, &mut |_, _| claims.to_vec());
+        let took = PUSHES[0] as f64;
+        let share = (1.0 + took) / (1.0 + push.len() as f64 * took);
+        let (lo, hi) = bounds(claims, share);
+        (lo, hi, traces.last().unwrap().level.unwrap())
+    };
+    [&PUSHES[..1], &PUSHES[..2]].map(of).to_vec()
+}
+
+#[test]
+fn the_lower_bound_is_the_faster_of_the_two_newest_units() {
+    // Of eight units a burst, so 32 in the second, the two newest are read in
+    // 45 and 40 ms and the others in 200, but for one of the eight read in 20,
+    // at each place (from the newest on), and none. E is under `lo` wherever it
+    // is, so `lo` is what a lone link and two alike read.
+    for place in 0..=8 {
+        let span = |i: usize| match 7 - i {
+            from if from == place => 20_000,
+            0 => 45_000,
+            1 => 40_000,
+            _ => 200_000,
+        };
+        let claims: Vec<Claim> = (0..8).map(|i| claim(UNIT, span(i))).collect();
+        // In its place the fast one is the `lo`, and an older one changes none.
+        let want = lg2(28_771.0 / if place < 2 { 0.02 } else { 0.04 });
+        for (lo, hi, level) in levels(&claims) {
+            assert!((lo - want).abs() < 1e-9 && lo == hi, "{place}: {lo} {hi}");
+            assert!((level - want).abs() < 1e-6, "{place}: {level} {want}");
         }
     }
+}
+
+#[test]
+fn older_units_of_compressed_spans_raise_no_lower_bound() {
+    // The two newest units of a burst of four are read in 60 ms and the two
+    // before them three times as fast. Alone a link reads E, the rate over all
+    // of them: not the fast ones', nor that of the two newest, a third slower.
+    let claims = [20_000, 20_000, 60_000, 60_000].map(|s| claim(UNIT, s));
+    let (two, e) = (lg2(28_771.0 / 0.06), lg2(4.0 * 28_771.0 / 0.16));
+    let (lo, hi, level) = levels(&claims)[0];
+    assert!((lo - two).abs() < 1e-9 && (hi - e).abs() < 1e-9);
+    assert!((level - e).abs() < 1e-6, "{level} {e}");
+    assert!(level < lg2(28_771.0 / 0.02) - 0.5 && level > two + 0.5);
 }
 
 /// The spans of the units a reading at `us` by `rule` takes, of what is
@@ -869,15 +891,19 @@ fn a_links_units_are_bounded() {
     assert_eq!((n, fast), (12, 4));
     // ... and of 40, 160 and 4000 the latest 32, in which the fast ones that
     // a burst of 10, of 40 or of 1000 begins with are or aren't.
+    let e = |n: usize, fast: usize| {
+        let span = fast as f64 * 0.005 + (n - fast) as f64 * 0.01;
+        lg2(28_771.0 * n as f64 / span)
+    };
     for (n, first, fast) in [(10, 2, 6), (40, 2, 0), (1_000, 968, 0), (1_000, 969, 1)] {
         let got = of(n, first);
         assert_eq!((got.0, got.1), (UNITS, fast));
-        // A lone link reads its lo, the fastest unit's of what is taken: the
-        // fast ones' rate or the others'.
-        let want = lg2(28_771.0 / if fast > 0 { 0.005 } else { 0.01 });
+        // A lone link reads the rate over all that is taken, the fast ones in
+        // it or not, as none is of its two newest.
+        let want = e(UNITS, fast);
         assert!((got.2 - want).abs() < 1e-6, "{n} {first}: {got:?}");
     }
-    assert!((twelve - lg2(28_771.0 / 0.005)).abs() < 1e-6);
+    assert!((twelve - e(12, 4)).abs() < 1e-6);
 }
 
 #[test]
