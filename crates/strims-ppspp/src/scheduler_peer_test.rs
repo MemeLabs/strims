@@ -5463,6 +5463,11 @@ fn reads(kb: f64) -> Reads {
     }
 }
 
+/// One that pays for so many slots of [`publish`]'s stream and half a one.
+fn slots(n: usize) -> Reads {
+    reads((n as f64 + 0.5) * 102.4 / 0.7)
+}
+
 impl Reads {
     fn info(&self) -> push::UploadInfo {
         push::UploadInfo {
@@ -5618,14 +5623,13 @@ fn a_seeds_load_says_the_copies_its_budget_pays_for() {
 
 #[test]
 fn a_fall_of_the_reading_cuts_the_budget_while_it_binds() {
-    // Of 7 slots, one copy, which the neighbour takes.
-    let mut m = Metered::new(1_100.0);
-    let (slots, cut) = m.check(reads(1_100.0));
-    assert_eq!((slots, cut), (7, false));
+    // Of 11 slots, two copies, one for each neighbour.
+    let mut m = Metered::new(1_700.0);
+    assert_eq!(m.check(reads(1_700.0)), (11, false));
     // Nothing is cut by less than it takes to lower the budget ...
-    assert_eq!(m.check(reads(1_050.0)), (7, false));
-    // ... and it is from the first fall on, whatever the reading after, while
-    // the neighbour takes all it pays for.
+    assert_eq!(m.check(reads(1_500.0)), (11, false));
+    // ... and it is from the first fall on that takes a copy, whatever the
+    // reading after, while the neighbour takes all it pays for.
     assert_eq!(m.check(reads(800.0)), (5, true));
     for kb in [800.0, 1_100.0, 700.0, 1_050.0, 900.0] {
         assert!(m.check(reads(kb)).1, "{kb}");
@@ -5648,6 +5652,69 @@ fn a_fall_of_the_reading_cuts_the_budget_while_it_binds() {
     }
     for (kb, cut) in [(1_400.0, true), (1_400.0, false), (1_000.0, true)] {
         assert_eq!(m.check(reads(kb)).1, cut, "{kb}");
+    }
+}
+
+#[test]
+fn a_fall_of_slots_that_takes_no_copy_cuts_nothing() {
+    let wait = Duration::from_millis(20);
+    // What the budget pays for, what it is lowered to, and whether a copy of 4
+    // slots goes with it.
+    for (from, to, cut) in [
+        // 1.75 copies to the one and a half that the meter's hold pays for, and
+        // to one; what pays for less pays for one.
+        (7, 6, false),
+        (7, 4, false),
+        (7, 1, false),
+        // As many of two and more, and one fewer.
+        (11, 9, false),
+        (15, 13, false),
+        (11, 8, false),
+        (11, 7, true),
+        (11, 1, true),
+        (15, 11, true),
+        (15, 5, true),
+        // From whole ones.
+        (8, 7, true),
+        (12, 10, true),
+        (8, 4, true),
+    ] {
+        let mut m = Metered::of(6, 100.0);
+        for _ in 0..4 {
+            m.served(slots(from), wait);
+        }
+        let paid = from / 4;
+        assert_eq!(m.served(slots(from), wait), (paid, paid, false), "{from}");
+        // It is lowered either way, and what is pushed if it is cut.
+        let left = (to / 4).max(1);
+        let got = m.served(slots(to), wait);
+        assert_eq!(got, (left, left, cut), "{from} to {to}");
+        assert_eq!(m.f.sched.push_stats().seed_budget, to.max(4), "{from}");
+        assert_eq!(left < paid, cut);
+    }
+}
+
+#[test]
+fn a_budget_of_one_copy_is_not_cut_however_its_slots_fall() {
+    let wait = Duration::from_millis(20);
+    let mut m = Metered::of(6, 100.0);
+    for n in [7, 5, 7, 4, 1, 7, 6, 7, 5] {
+        assert_eq!(m.served(slots(n), wait), (1, 1, false), "{n}");
+        assert_eq!(m.served(slots(n), wait), (1, 1, false), "{n}");
+    }
+    // By steps it is at the one that takes a copy, and then whatever the
+    // slots, while it binds.
+    for (n, cut) in [
+        (15, false),
+        (13, false),
+        (12, false),
+        (11, true),
+        (9, true),
+        (15, true),
+        (13, true),
+    ] {
+        m.served(slots(n), wait);
+        assert_eq!(m.served(slots(n), wait).2, cut, "{n}");
     }
 }
 
@@ -5713,50 +5780,73 @@ fn a_cut_lasts_as_long_as_the_neighbours_take_all_that_is_paid_for() {
 
 #[test]
 fn a_fall_the_streams_rate_or_the_other_load_explains_cuts_nothing() {
-    // A reading that pays for 7 slots of one copy of a stream of 64 chunks, for
-    // 5 of one of 85, and for 4 of one of 107.
+    // A reading that pays for 9 slots of two copies of a stream of 64 chunks,
+    // for 7 of one of 85, and for 5 of one of 107.
     let of = |kb: f64, chunks| Reads {
         chunks,
         ..reads(kb)
     };
-    let mut m = Metered::new(1_100.0);
-    assert_eq!(m.check(reads(1_100.0)), (7, false));
+    let at = |kb: f64| {
+        let mut m = Metered::new(kb);
+        let (slots, cut) = m.check(reads(kb));
+        assert!(!cut);
+        (m, slots)
+    };
+    let (mut m, slots) = at(1_390.0);
+    assert_eq!(slots, 9);
     // The rate's measure takes a check to come up.
-    for (chunks, slots) in [(85, 5), (107, 4), (64, 7), (85, 5), (85, 5)] {
-        m.check(of(1_100.0, chunks));
-        assert_eq!(m.check(of(1_100.0, chunks)), (slots, false), "{chunks}");
+    for (chunks, slots) in [(85, 7), (107, 5), (64, 9), (85, 7), (64, 9)] {
+        m.check(of(1_390.0, chunks));
+        assert_eq!(m.check(of(1_390.0, chunks)), (slots, false), "{chunks}");
     }
     // The reading's own fall then does cut, and so it does beside a rate that
-    // falls by less ...
-    assert_eq!(m.check(of(900.0, 85)), (4, true));
-    let mut at = Metered::new(1_100.0);
-    at.check(reads(1_100.0));
-    assert!(at.check(of(600.0, 53)).1);
-    let mut at = Metered::new(1_100.0);
-    at.check(reads(1_100.0));
-    assert!(at.check(of(800.0, 85)).1);
+    // falls by less or rises ...
+    assert_eq!(m.check(of(1_100.0, 64)), (7, true));
+    assert!(at(1_390.0).0.check(of(600.0, 53)).1);
+    assert!(at(1_390.0).0.check(of(800.0, 85)).1);
     // ... but not one that the rate it was set at explains, if by two steps
     // and the reading falls by less than it takes to lower the budget ...
-    let mut at = Metered::new(1_150.0);
-    assert_eq!(at.check(reads(1_150.0)), (7, false));
-    at.check(of(1_150.0, 69));
-    assert_eq!(at.check(of(1_150.0, 69)), (7, false));
-    assert_eq!(at.check(of(1_080.0, 69)), (6, false));
+    let (mut m, slots) = at(1_290.0);
+    assert_eq!(slots, 8);
+    m.check(of(1_290.0, 69));
+    assert_eq!(m.check(of(1_290.0, 69)), (8, false));
+    assert_eq!(m.check(of(1_200.0, 69)), (7, false));
     // ... nor one that the rate takes back.
-    let mut at = Metered::new(1_100.0);
-    at.check(reads(1_100.0));
-    assert!(!at.check(of(800.0, 32)).1);
-    // What the node's other swarms take is no fall of the reading either, and
-    // from there on a fall of it is.
-    let others = |kb: f64| Reads {
-        others: 250_000.0,
-        ..reads(kb)
+    assert!(!at(1_390.0).0.check(of(1_000.0, 32)).1);
+}
+
+#[test]
+fn a_copy_the_other_load_takes_is_no_cut() {
+    // What the node's other swarms take of the reading: so many slots.
+    let beside = |r: Reads, others: f64| Reads {
+        others: others * 102_400.0,
+        ..r
     };
-    let mut m = Metered::new(1_100.0);
-    assert_eq!(m.check(reads(1_100.0)), (7, false));
-    assert_eq!(m.check(others(1_100.0)), (5, false));
-    assert_eq!(m.check(others(1_100.0)), (5, false));
-    assert_eq!(m.check(others(950.0)), (4, true));
+    // Four copies' neighbours, the budget measured first at so many slots.
+    let at = |n| {
+        let mut m = Metered::of(4, 100.0);
+        assert_eq!(m.check(slots(n)), (n, false));
+        m
+    };
+    // It is no fall of the reading, and from there on a fall of that is.
+    let mut m = at(13);
+    assert_eq!(m.check(beside(slots(13), 2.5)), (11, false));
+    assert_eq!(m.check(beside(slots(13), 2.5)), (11, false));
+    assert_eq!(m.check(beside(slots(9), 2.5)), (7, true));
+    // Nor is one beside a fall of the reading that takes no copy at the load
+    // it was set at, though it would lower the budget ...
+    assert_eq!(at(11).check(slots(9)), (9, false));
+    assert_eq!(at(11).check(beside(slots(9), 2.0)), (7, false));
+    // ... or that takes one, by less than it takes to lower the budget ...
+    assert_eq!(at(12).check(slots(11)), (12, false));
+    assert_eq!(at(12).check(beside(slots(11), 2.0)), (9, false));
+    // ... unlike one that takes one there too.
+    assert_eq!(at(11).check(beside(slots(7), 2.0)), (5, true));
+    // Nor is one that would take a copy beside the load it was set at, and
+    // takes none without it.
+    let mut m = at(13);
+    assert_eq!(m.check(beside(slots(13), 2.5)), (11, false));
+    assert_eq!(m.check(slots(9)), (9, false));
 }
 
 // --- PUSH_READ ---------------------------------------------------------------

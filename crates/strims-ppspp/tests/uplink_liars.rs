@@ -4,7 +4,8 @@
 //! What a lying neighbour's reports do to the uplink meter's readings, by
 //! streams of observations: the bounds of the program's docs, with whatever
 //! units it reports and whenever, beside honest links that report in time or
-//! don't; what a lost frame's stall does; and a budget that reads the meter
+//! don't; what a lost frame's stall does; what a transport's unsent bytes do
+//! where no unit counts; and a budget that reads the meter
 //! over bursts that interleave, that leave whole, that fit a bucket and that
 //! stand in a queue keeps its copies, beside a liar or not.
 
@@ -684,6 +685,171 @@ fn a_lying_link_beside_seldom_reports_raises_no_reading() {
     }
 }
 
+// ---- A backlog that no unit tells of ----
+
+/// Six links of equal bytes, `total` a second, the budget uncut or cut, the
+/// first's transport with `unsent` bytes, each probe's round trip `excess` µs
+/// past the base and every neighbour's reports `claims`; their readings by
+/// [`UnitRule::Window`], and the last by [`UnitRule::Latest`].
+fn backlog(
+    total: f64,
+    cut: bool,
+    (unsent, excess): (u64, i64),
+    claims: &[Claim],
+) -> (Vec<Trace>, Trace) {
+    let push = pushes(total, &[1.0; 6]);
+    let ctx = held(16, C, cut);
+    let (traces, mut feed) =
+        steady(&push, excess, unsent).read(6, &ctx, &mut |_, _| claims.to_vec());
+    let latest = feed.by(6_000_000, &ctx, UnitRule::Latest);
+    (traces, latest)
+}
+
+#[test]
+fn a_backlog_with_no_link_that_counts_reads_the_hold_while_uncut() {
+    // A low sensor's: no queue. The node carries a half of the hold, the cap
+    // twice it, or three times the hold, which `dl` reads.
+    for total in [C / 2.0, 3.0 * C] {
+        let (traces, latest) = backlog(total, false, (1, 0), &[]);
+        for t in &traces {
+            assert_eq!((t.level, t.queue), (None, false));
+            assert_eq!(t.reading, t.dl.max(t.hold), "{total}: {t:?}");
+            assert_eq!(t.reading == t.dl, total > C, "{t:?}");
+            assert!(t.reading < t.cap - 0.5, "{t:?}");
+        }
+        assert_eq!(latest.reading, latest.cap, "the reference's");
+        // With nothing unsent it is the cap, and while cut the hold.
+        for t in backlog(total, false, (0, 0), &[]).0 {
+            assert_eq!((t.level, t.reading), (None, t.cap), "{total}: {t:?}");
+        }
+        for unsent in [0, 1] {
+            for t in backlog(total, true, (unsent, 0), &[]).0 {
+                assert_eq!(t.reading, t.dl.max(t.hold), "{total} {unsent}: {t:?}");
+            }
+        }
+    }
+    // With every sensor high it is a queue, under the hold.
+    for t in backlog(C / 2.0, false, (1, 80_000), &[]).0 {
+        assert!(t.queue && t.reading == t.dl && t.dl < t.hold, "{t:?}");
+    }
+    // With units that count it is what they say, and past the cap the cap.
+    for (says, want) in [(0.6, 0.6), (1.7, 1.7), (9.0, 2.0)] {
+        for unsent in [0, 1] {
+            let (traces, _) = backlog(C / 2.0, false, (unsent, 0), &two(says * C, 1.0 / 6.0));
+            for t in traces {
+                assert!(
+                    (t.reading - lg2(want * C)).abs() < TOLERANCE,
+                    "{says} {unsent}: {t:?}"
+                );
+            }
+        }
+    }
+    // Reported over a second late they count no more.
+    for (unsent, want) in [(0, 2.0), (1, 1.0)] {
+        let (traces, _) = backlog(C / 2.0, false, (unsent, 0), &late(two(0.6 * C, 1.0 / 6.0)));
+        for t in &traces[5..] {
+            assert!((t.reading - lg2(want * C)).abs() < TOLERANCE, "{t:?}");
+        }
+    }
+}
+
+#[test]
+fn a_bin_that_ends_with_nothing_unsent_ends_a_backlog_for_a_second() {
+    // The first link's transport has none unsent from 4 s to 4.2 s, at the ends
+    // of two bins of the readings from 4.2 s to 5 s.
+    let push = pushes(C / 2.0, &[1.0; 6]);
+    let ctx = held(16, C, false);
+    let mut feed = Feed::new(LINKS);
+    for (us, unsent) in [(0, 1), (4_000_100, 0), (4_200_100, 1)] {
+        feed.unsent(us, 0, unsent);
+    }
+    for k in 0..28 {
+        for (link, &push) in push.iter().enumerate() {
+            feed.burst(k * BURST + PUSH, link, push / 4, k, 2);
+            feed.probe(k * BURST + PUSH, link, 30_000);
+        }
+    }
+    for us in (2_000_000..=6_800_000).step_by(200_000) {
+        let t = feed.read(us, &ctx);
+        let clear = (4_200_000..=5_000_000).contains(&us);
+        let want = if clear { t.cap } else { t.hold };
+        assert_eq!(t.reading, want, "{us}: {t:?}");
+    }
+}
+
+/// A budget at its checks, a second apart from 3 s to 14 s, for 20 viewers on
+/// an uplink with room: what each copy's link takes a second is drained, but
+/// for `unsent` bytes one neighbour leaves, and one reports its units in time
+/// from a second on, if any.
+fn beside_a_backlog(mut budget: Budget, unsent: u64, reports: Option<i64>) -> Vec<Budget> {
+    let mut feed = Feed::new(LINKS);
+    feed.unsent(0, 0, unsent);
+    let mut out = Vec::new();
+    for k in 0..14 * 4 {
+        let us = k * BURST;
+        for link in 0..budget.copies().min(LINKS) {
+            feed.burst(us + PUSH, link, 2 * WHOLE, k, 2);
+            feed.probe(us + PUSH, link, 30_000);
+        }
+        if reports.is_some_and(|s| k >= 4 * s) {
+            feed.report(us + REPORT, 0, k, &[claim(UNIT, 4_000); 2]);
+        }
+        if k % 4 == 3 && k >= 4 * WARM - 1 {
+            let n = budget.copies();
+            let ctx = held(n, (n as f64 + 0.5) * COPY / 0.7, budget.cut);
+            let t = feed.by(us + BURST, &ctx, UnitRule::Window);
+            budget.check(t.reading, 20);
+            out.push(budget);
+        }
+    }
+    out
+}
+
+#[test]
+fn a_backlogged_neighbour_keeps_an_uncut_budgets_copies_and_takes_none() {
+    for start in [1, 4] {
+        for (unsent, reports) in [(1, None), (0, None), (1, Some(0))] {
+            let got = beside_a_backlog(Budget::new(start, false), unsent, reports);
+            assert!(got.iter().all(|b| !b.cut), "{got:?}");
+            let got: Vec<_> = got.iter().map(Budget::copies).collect();
+            println!("{start}, unsent {unsent}, reports {reports:?}: {got:?}");
+            if unsent > 0 && reports.is_none() {
+                assert!(got.iter().all(|&n| n == start), "{got:?}");
+            } else {
+                assert!(got.is_sorted() && got[9] >= 20, "{got:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_budget_that_comes_to_read_the_hold_with_its_copies_kept_grows_again() {
+    // Of 1.8 copies, or 2.9: the hold pays for half a one past the whole ones,
+    // over a tenth less. One neighbour's unsent bytes hold it till 8 s, when
+    // one reports its units in time, at over 2.5 times what one or two pay for.
+    for (slots, copies) in [(29, 1), (31, 1), (46, 2)] {
+        let budget = |slots, cut| Budget {
+            slots,
+            cut,
+            unbound: 0,
+        };
+        let got = beside_a_backlog(budget(slots, false), 1, Some(8));
+        println!("{slots}: {got:?}");
+        assert!(got.iter().all(|b| !b.cut), "{got:?}");
+        let (held, reads) = got.split_at(check_at(9));
+        let half = 16 * copies + 8;
+        for b in held {
+            assert!((half - 1..=half).contains(&b.slots), "{b:?}");
+            assert_eq!(b.copies(), copies);
+        }
+        assert!(reads[4].copies() >= 20, "{got:?}");
+        // Cut as it was lowered, it would stay there.
+        for b in beside_a_backlog(budget(half, true), 1, Some(8)) {
+            assert_eq!((b.copies(), b.cut), (copies, true), "{b:?}");
+        }
+    }
+}
+
 // ---- A budget in a loop ----
 
 /// A frame's bytes after a unit's first, and the first's.
@@ -952,33 +1118,44 @@ fn a_budget_in_a_queues_loop_comes_down_to_what_its_uplink_pays_for() {
     }
 }
 
-/// A budget as a node's that the meter drives, in whole copies: up at once,
-/// down where a tenth under, and then cut until it has paid for as many as the
-/// `viewers` there are for [`CUT_UNBOUND`]. Its window takes what it pays for.
+/// The stream slots of a copy.
+const STREAMS: usize = 16;
+
+/// A budget as a node's that the meter drives, in stream slots of one rate: up
+/// at once, down where a tenth under, and then cut where it pays for fewer
+/// copies, until it has paid for as many as the `viewers` there are for
+/// [`CUT_UNBOUND`]. Its window takes the copies it pays for.
 #[derive(Clone, Copy, Debug)]
 struct Budget {
-    copies: usize,
+    slots: usize,
     cut: bool,
     /// The checks in a row that it has bound nothing.
     unbound: i64,
 }
 
 impl Budget {
+    /// One of so many copies and the half that the hold pays for.
     fn new(copies: usize, cut: bool) -> Self {
         Budget {
-            copies,
+            slots: copies * STREAMS + STREAMS / 2,
             cut,
             unbound: 0,
         }
     }
 
+    fn copies(&self) -> usize {
+        (self.slots / STREAMS).max(1)
+    }
+
     fn check(&mut self, reading: f64, viewers: usize) {
-        let pays = ((0.7 * 2f64.powf(reading) / COPY) as usize).max(1);
-        let falls = (pays as f64) < 0.9 * self.copies as f64;
-        if pays > self.copies || falls {
-            (self.copies, self.cut) = (pays, self.cut || falls);
+        let pays = (0.7 * 2f64.powf(reading) / COPY * STREAMS as f64) as usize;
+        let pays = pays.max(STREAMS);
+        if pays > self.slots || (pays as f64) < 0.9 * self.slots as f64 {
+            let paid = self.copies();
+            self.slots = pays;
+            self.cut |= self.copies() < paid;
         }
-        self.unbound = match self.copies < viewers {
+        self.unbound = match self.copies() < viewers {
             true => 0,
             false => self.unbound + 1,
         };
@@ -1026,7 +1203,7 @@ fn behind_a_queue(
             feed.present(us, i, now > present);
         }
         present = now;
-        let n = budget.copies.min(present);
+        let n = budget.copies().min(present);
         let begun = (us + PUSH) as f64 / 1e6;
         let mut t = free.max(begun);
         for i in 0..present {
@@ -1087,7 +1264,7 @@ fn behind_a_queue(
         if k % 4 != 3 || k < 4 * WARM - 1 {
             continue;
         }
-        let n = budget.copies;
+        let n = budget.copies();
         let ctx = held(n, (n as f64 + 0.5) * COPY / 0.7, budget.cut);
         let reading = feed.by(us + BURST, &ctx, rule).reading;
         budget.check(reading, present);
@@ -1122,7 +1299,7 @@ fn a_queue_that_drains_after_a_cut_reads_no_lower_than_the_uplink() {
         ] {
             let got = behind_a_queue(&rates, &ALL, Budget::new(n, true), rule, reports);
             let read = |r: &f64| (r / MBIT * 10.0).round() / 10.0;
-            let of = got.into_iter().map(|(b, r)| (b.copies, r));
+            let of = got.into_iter().map(|(b, r)| (b.copies(), r));
             let (copies, reads): (Vec<usize>, Vec<f64>) = of.unzip();
             println!(
                 "{from} to {to}, {rule:?}: {copies:?}, {:?}",
@@ -1153,7 +1330,7 @@ fn copies_behind_a_queue(
     let of = |reports| {
         let got = behind_a_queue(&rates, viewers, budget, UnitRule::Window, reports);
         let (copies, cut): (Vec<_>, Vec<_>) =
-            got.into_iter().map(|(b, _)| (b.copies, b.cut)).unzip();
+            got.into_iter().map(|(b, _)| (b.copies(), b.cut)).unzip();
         println!("{mbit:?}, {viewers:?}, {budget:?}, {reports:?}: {copies:?}");
         (reports, copies, cut)
     };

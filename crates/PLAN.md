@@ -299,9 +299,11 @@ and dropped are in `TRIED.md`.
    - Score a seed's budget that the uplink meter drives on the measuring
      tiers, and on cells that exercise its cut (`uplink_meter::node`, "A
      budget it drives"): an audience that grows, or leaves and comes back, a
-     stream of varying bitrate, and an uplink that falls and comes back with
-     more neighbours than copies, where a cut can still lock. Until then
-     `UploadMeterKind::Uplink` is experimental.
+     stream of varying bitrate, an uplink that falls and comes back with
+     more neighbours than copies, where a cut can still lock, and a one-copy
+     seed with a child slower than its pushes, whose backlog can hold an
+     uncut budget and, once it pays for two, end in a cut that locks. Until
+     then `UploadMeterKind::Uplink` is experimental.
    - Rescreen on strims-sim's measuring tiers the relay meter changes
      dropped on the ppspp sim's results, which have no queue below the
      runner: a relay reading bounded by a smaller multiple of its peak

@@ -814,9 +814,10 @@ pub(crate) struct Allocator {
     /// Once measured, the budget in stream slots.
     measured: bool,
     budget: usize,
-    /// A check lowered the measured budget for its capacity reading, which
-    /// pays for that much less at the `load` the budget was set at too. Until
-    /// the budget binds nothing for [`CUT_UNBOUND`].
+    /// A check lowered the measured budget for its capacity reading, to fewer
+    /// whole copies than it paid for, and would have at the `load` it was set
+    /// at too ([`Allocator::cuts`]). Until the budget binds nothing for
+    /// [`CUT_UNBOUND`].
     lowered: bool,
     /// The stream rate and the other swarms' load (bytes per second) the
     /// budget was last set at. Where the uplink meter drives it, at a node with
@@ -912,10 +913,28 @@ impl Allocator {
     /// them; before it is measured those in effect.
     fn paid(&self, streams: usize) -> usize {
         if self.measured {
-            (self.budget / streams.max(1)).max(1)
+            Allocator::whole(self.budget, streams)
         } else {
             self.copies
         }
+    }
+
+    /// The copies that so many slots pay for, one at least.
+    fn whole(slots: usize, streams: usize) -> usize {
+        (slots / streams.max(1)).max(1)
+    }
+
+    /// Whether a budget that falls to `slots` is lowered to them.
+    fn falls(budget: usize, slots: usize) -> bool {
+        (slots as f64) < budget as f64 * (1.0 - OVER_BUDGET)
+    }
+
+    /// Whether one lowered to `slots` is cut: it pays for fewer whole copies.
+    /// The slots past those push nothing, so without them alone everyone is
+    /// pushed what they were.
+    fn cuts(budget: usize, slots: usize, streams: usize) -> bool {
+        Allocator::falls(budget, slots)
+            && Allocator::whole(slots, streams) < Allocator::whole(budget, streams)
     }
 
     /// Whether the budget, which pays for `paid` copies, is what keeps the
@@ -1817,10 +1836,10 @@ impl PeerSwarmScheduler {
             };
             let load = (rate, upload.others);
             let target = pays(load);
-            let least = a.budget as f64 * (1.0 - OVER_BUDGET);
-            let falls = a.measured && (target as f64) < least;
-            if !a.measured || target > a.budget || falls {
-                a.lowered |= falls && (pays(a.load) as f64) < least;
+            if !a.measured || target > a.budget || Allocator::falls(a.budget, target) {
+                a.lowered |= [target, pays(a.load)]
+                    .into_iter()
+                    .all(|slots| Allocator::cuts(a.budget, slots, streams));
                 (a.budget, a.load) = (target, load);
             }
             a.measured = true;

@@ -7,8 +7,9 @@
 //! `hack/looped-meter/write_weights2.py` in exact arithmetic, without its
 //! net's chords, gates and ramps, over the units a [`UnitRule`] says:
 //! `algorithm()` in `hack/looped-meter/tests/test_write_weights2.py` is its
-//! reference, and reads [`UnitRule::Latest`]. Rates are log₂ of bytes per
-//! second throughout.
+//! reference, and reads [`UnitRule::Latest`]. What [`UnitRule::Window`], the
+//! meter's, does otherwise besides is under that rule. Rates are log₂ of bytes
+//! per second throughout.
 //!
 //! 1. **Each link bounds the uplink from below and above**, `lo` and `hi`,
 //!    from the units the node pushed on it in the last second that its
@@ -60,23 +61,24 @@
 //!    the uplink the units read, is the level less `RAMP·YIELD`, by which a
 //!    lone link's level stands over its bound.
 //! 3. **What `U` is believed up to, and down to.** Up to a cap: while the
-//!    budget isn't cut (before the cut, [`Ctx::cut`](crate::meter_obs::Ctx))
-//!    `EXPLORE` times what the node carried (the larger of its last 2 s' and
-//!    10 s' bytes a second), so the budget grows until the units or a queue
-//!    stop it, and while it is (after the cut) `PLAUSIBLE` times the hold. The
-//!    **hold** is the budget's memory: the copies it pays for are what the
+//!    budget is uncut ([`Ctx::cut`](crate::meter_obs::Ctx); it is again once a
+//!    cut is forgotten) `EXPLORE` times what the node carried (the larger of
+//!    its last 2 s' and 10 s' bytes a second), so the budget grows until the
+//!    units or a queue stop it, and while it is cut `PLAUSIBLE` times the hold.
+//!    The **hold** is the budget's memory: the copies it pays for are what the
 //!    readings paid for, and (copies + ½)·copy rate/`UTIL` reads back as
 //!    exactly those, `HOLD_COPIES` at most. Who takes them is no part of it,
 //!    neither the links present nor the copies in effect: an audience that
 //!    leaves leaves the uplink there. (Under [`UnitRule::Latest`] it is of one
 //!    copy a present link at most, as its reference's is.) Past the cap, or
-//!    after the cut with links of `AGREE` of the bytes or fewer having their
-//!    `hi` within it, or where no link counts, the reading is the cap before
-//!    the cut and the hold after it. Whichever it is, the hold is its floor,
-//!    but for a `U` within the cap with links of over `AGREE` of the bytes
-//!    under the hold: a level paid for stays paid for until such links or a
-//!    queue (4.) say otherwise, whatever the node carries meanwhile (what that
-//!    risks is [`node`](super::node)'s, "A budget it drives").
+//!    while cut with links of `AGREE` of the bytes or fewer having their `hi`
+//!    within it, or where no link counts, the reading is the cap while uncut
+//!    and the hold while cut (while uncut too where no link counts behind a
+//!    backlog, below). Whichever it is, the hold is its floor, but for a `U`
+//!    within the cap with links of over `AGREE` of the bytes under the hold: a
+//!    level paid for stays paid for until such links or a queue (4.) say
+//!    otherwise, whatever the node carries meanwhile (what that risks is
+//!    [`node`](super::node)'s, "A budget it drives").
 //!    The bytes are those of the second on every link but the ones 1. drops
 //!    for their `hi`: the hold is what all of them pay for, so one whose units
 //!    say nothing (none reported, or none that count) is a vote to keep it,
@@ -84,11 +86,22 @@
 //!    say only that a burst drained that fast, one a shaper's bucket passed or
 //!    links' bursts that left whole one after another, so nothing is read
 //!    under the hold there: a budget cut on it would carry smaller bursts,
-//!    and read fewer again. **Where no link counts before the cut the reading
-//!    is the cap**, as it is of a `U` past it: a node whose units are all
-//!    reported over a second after their takes, or whose links take less than
-//!    a unit a second, grows its budget unread, `EXPLORE` times what it
-//!    carried, until a queue stands.
+//!    and read fewer again. **Where no link counts while uncut the reading
+//!    is the cap while the transports drain**, as it is of a `U` past it: a
+//!    node whose units are all reported over a second after their takes, or
+//!    whose links take less than a unit a second, grows its budget unread,
+//!    `EXPLORE` times what it carried, as long as some of the last ten bins
+//!    ended with nothing unsent. **While they are backlogged** (4.'s first
+//!    test) **it is the hold**: the cap is for copies that the node hasn't
+//!    carried for want of bytes to send, and where bytes stood unsent all of a
+//!    second it was short of something else. Of what, no unit says: of the
+//!    uplink, or of one link's own window or downlink, the others drained and
+//!    room on the uplink. So the budget stays at the copies it pays for, neither
+//!    cut nor raised (but by a `dl` that pays for more), until a unit counts, a
+//!    bin ends with nothing unsent or a queue is read. A queue that one low
+//!    sensor vetoes reads so, as one does that stood as a link joined, whose
+//!    base is of the queue. ([`UnitRule::Latest`], as its reference, reads the
+//!    cap there.)
 //! 4. **A standing queue on the uplink** reads `dl`, the bytes the links took
 //!    over 1.9 s less the rise of what their transports hold unsent. It
 //!    takes three tests: the transports had unsent bytes at the end of each
@@ -158,19 +171,26 @@
 //!   last take of a unit it reported, and one whose reports come over a second
 //!   after the takes is never in. With every other one out a lying link is all
 //!   of the count. With w of the pushed bytes at most `AGREE` the reading is
-//!   then the hold after the cut, or `dl` where that is more, and anywhere
-//!   from there to the cap before it; with more, anywhere from `dl` to the cap.
+//!   then the hold while cut, or `dl` where that is more, and anywhere from
+//!   there to the cap while uncut (a backlog or not: that link counts); with
+//!   more, anywhere from `dl` to the cap.
 //!   A lying neighbour drops out so too: to hold a claim it has to go on
 //!   reporting it. Under [`UnitRule::Latest`] a last claim counts as long as
 //!   its link is pushed to.
 //!
+//! - **One link's unsent bytes are a backlog.** A neighbour that reads slowly
+//!   or not at all leaves some on its link at every bin's end. Where no link
+//!   counts while uncut the reading is then the hold, and the budget doesn't
+//!   grow: no copy that it pays for goes. One link's units that count, in time,
+//!   end that, so it takes a node whose others' aren't (it is told of none, or
+//!   they are over a second late).
 //! - **3. goes by shares of the pushed bytes.** With w of them at most `AGREE`
 //!   it neither brings what 3. reads under the hold where none of the others'
-//!   `hi` is, nor raises it off the hold after the cut where all of theirs
+//!   `hi` is, nor raises it off the hold while cut where all of theirs
 //!   are past the cap or say nothing; where the others are split on one of
 //!   these, it can decide it. With more it can raise the reading to the cap
 //!   and bring it down to `dl`. What a reading it raised pays for is the hold
-//!   from then on, its claim there or not, and after the cut the cap goes up
+//!   from then on, its claim there or not, and while cut the cap goes up
 //!   with it: it can raise the budget reading by reading, past what the
 //!   audience takes of it, until the others' links read under the hold or a
 //!   queue stands.
@@ -255,10 +275,10 @@ const FRESH_AGE: f64 = 1.0;
 /// past this many times dl says the uplink had room, and links that drain
 /// within it of dl either way say that they did.
 const SATURATED: f64 = 2.0;
-/// Before the cut, U is believed up to this many times what the node carried
+/// While uncut, U is believed up to this many times what the node carried
 /// ...
 const EXPLORE: f64 = 4.0;
-/// ... and after it up to this many times the hold: twice for a step of the
+/// ... and while cut up to this many times the hold: twice for a step of the
 /// uplink up to twice its rate, and a quarter more for the hold's rounding
 /// down to whole copies.
 const PLAUSIBLE: f64 = 2.5;
@@ -305,7 +325,8 @@ pub struct Link {
 }
 
 /// Which of a link's reported units its bounds are of, what a released one
-/// takes out, and whose copies the hold is of.
+/// takes out, whose copies the hold is of, and what a reading without a link
+/// that counts is while uncut.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum UnitRule {
     /// Those the node pushed in the last second, which the link's share of the
@@ -315,12 +336,15 @@ pub enum UnitRule {
     /// of them. A report by a PUSH_READ carries at most
     /// [`MAX_PUSH_READ_UNITS`](crate::codec::MAX_PUSH_READ_UNITS), so of a
     /// neighbour that completes more between two of them these are the latest
-    /// of each. The hold is of the copies the budget pays for.
+    /// of each. The hold is of the copies the budget pays for. Where no link
+    /// counts while uncut the reading is the cap, and the hold while the
+    /// transports are backlogged.
     #[default]
     Window,
     /// The two latest, whatever their age. A released one takes its link out
-    /// with it. The hold is of those copies, one a present link at most. The
-    /// tokens hold these units ([`Inputs::set`]), and the reference reads
+    /// with it. The hold is of those copies, one a present link at most. Where
+    /// no link counts while uncut the reading is the cap, backlogged or not.
+    /// The tokens hold these units ([`Inputs::set`]), and the reference reads
     /// them.
     Latest,
 }
@@ -367,7 +391,7 @@ pub struct Trace {
     pub cap: f64,
     /// `U`, the uplink the units read; none where no link counts.
     pub level: Option<f64>,
-    /// What 3. reads, at least the hold unless `U` fell under it.
+    /// What 3. reads, queue or none, at least the hold unless `U` fell under it.
     pub estimate: f64,
     /// 4.: a standing queue.
     pub queue: bool,
@@ -431,14 +455,17 @@ pub fn trace(inputs: &Inputs) -> Trace {
     let band = floor + log2(UNDER / SATURATED)..=floor + log2(UNDER * SATURATED);
     let drained = level.is_none_or(|u| u <= dl + log2(SATURATED))
         || share(counted, pushed, |b| !band.contains(&b.lo)) <= AGREE + 1e-9;
-    let queue = backlogged(inputs) && !low_sensor(links) && drained;
+    let backlog = backlogged(inputs);
+    let queue = backlog && !low_sensor(links) && drained;
 
     let near = !inputs.cut || share(counted, pushed, |b| b.hi < plausible) > AGREE;
     let fell = share(counted, pushed, |b| b.hi < hold) > AGREE;
     let estimate = match level.filter(|&u| u <= cap && near) {
         Some(u) if fell => u,
         Some(u) => u.max(hold),
-        None => (if inputs.cut { hold } else { cap }).max(hold),
+        None if inputs.cut => hold,
+        None if level.is_none() && backlog && inputs.rule == UnitRule::Window => hold,
+        None => cap.max(hold),
     };
     Trace {
         reading: if queue { dl } else { dl.max(estimate) },
@@ -762,7 +789,7 @@ mod tests {
 
     #[test]
     fn a_link_whose_units_say_nothing_weighs_for_the_hold() {
-        // After the cut, the first link of a share with E at so many times the
+        // While cut, the first link of a share with E at so many times the
         // hold, and the second of the rest with `then`.
         let copy_rate = 125_000.0;
         let hold = 4.5 * copy_rate / UTIL;
@@ -848,5 +875,64 @@ mod tests {
         i.taken_2s = 4_000_000.0;
         let t = trace(&i);
         assert_eq!(t.reading, t.cap);
+    }
+
+    #[test]
+    fn a_backlog_without_a_link_that_counts_reads_the_hold_while_uncut() {
+        let sensor = |excess: f64| Link {
+            base: 0.03,
+            rtt: 0.03 + excess,
+            echo_age: 0.1,
+            ..Link::default()
+        };
+        // 0.2 MB/s carried, or 2: the hold is 0.45 MB/s and the cap 0.8 or 8.
+        let i = |taken: f64, rule| Inputs {
+            rule,
+            copies: 2.0,
+            present: 8.0,
+            copy_rate: 125_000.0,
+            taken_2s: taken,
+            taken_10s: taken,
+            unsent_links: [1.0; QUEUE_BINS],
+            push_1s: 1e6,
+            links: vec![sensor(0.0)],
+            ..Inputs::default()
+        };
+        for taken in [4e5, 4e6] {
+            let backlogged = i(taken, UnitRule::Window);
+            let t = trace(&backlogged);
+            assert_eq!((t.level, t.queue, t.estimate), (None, false, t.hold));
+            assert_eq!(t.reading, if taken > 1e6 { t.dl } else { t.hold });
+            assert!(t.cap > t.reading + 0.5, "{t:?}");
+            // Backlogged in all of the bins, not in some.
+            for bin in 0..QUEUE_BINS {
+                let mut some = backlogged.clone();
+                if let Some(links) = some.unsent_links.get_mut(bin) {
+                    *links = 0.0;
+                }
+                assert_eq!(trace(&some).reading, t.cap, "{bin}");
+            }
+            // While uncut, and by the meter's rule alone.
+            let mut cut = backlogged.clone();
+            cut.cut = true;
+            assert_eq!(trace(&cut).estimate, t.hold);
+            assert_eq!(trace(&i(taken, UnitRule::Latest)).reading, t.cap);
+            // A queue, every sensor high, reads `dl`, the hold or not.
+            let mut queue = backlogged.clone();
+            queue.links = vec![sensor(0.02)];
+            let q = trace(&queue);
+            assert!(q.queue && q.reading == q.dl, "{q:?}");
+        }
+        // Where a link counts its units decide: a U under the cap, over the
+        // hold, and one past it, the cap.
+        for (ms, past) in [(60.0, false), (5.0, true)] {
+            let mut counts = i(4e5, UnitRule::Window);
+            counts.links.push(link(1.0, &[ms]));
+            let t = trace(&counts);
+            let u = t.level.unwrap_or_default();
+            assert_eq!(u > t.cap, past, "{t:?}");
+            assert_eq!(t.reading, if past { t.cap } else { u }, "{t:?}");
+            assert!(u > t.hold && !t.queue, "{t:?}");
+        }
     }
 }

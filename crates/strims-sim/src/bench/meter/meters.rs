@@ -289,10 +289,12 @@ pub struct Budget {
     /// Lowered at least once.
     pub cut: bool,
     /// Cut as a node's is that the uplink meter drives
-    /// ([`strims_ppspp::uplink_meter::node`]): lowered, and not by the rate
-    /// alone, until it has paid for as many as there are present neighbours,
-    /// of whom there may be none, for [`CUT_UNBOUND`]. Its copies in effect
-    /// are what it pays for: it has no window.
+    /// ([`strims_ppspp::uplink_meter::node`]): lowered to fewer copies, and not
+    /// by the rate alone, until it has paid for as many as there are present
+    /// neighbours, of whom there may be none, for [`CUT_UNBOUND`]. Its copies
+    /// in effect are what it pays for: it has no window. They are whole, so
+    /// whatever lowers it takes one, and a reading that falls within a copy,
+    /// which lowers the slots of a node's and cuts nothing, leaves it as it is.
     pub lowered: bool,
     /// The rate it was last set at, and when it last bound the copies.
     rate: f64,
@@ -749,8 +751,17 @@ mod tests {
 
     /// A budget's copies and whether it is lowered at each of its checks, a
     /// second apart from 2 s on: of the copies its reading pays for at a rate
-    /// of 1 kB/s, the rate, and the neighbours there.
+    /// of 1 kB/s and half a one, the rate, and the neighbours there.
     fn checked(checks: &[(usize, f64, usize)]) -> Vec<(usize, bool)> {
+        let of: Vec<_> = checks
+            .iter()
+            .map(|&(pays, rate, present)| (pays as f64 + 0.5, rate, present))
+            .collect();
+        checked_at(&of)
+    }
+
+    /// [`checked`] of the copies and parts of one that the reading pays for.
+    fn checked_at(checks: &[(f64, f64, usize)]) -> Vec<(usize, bool)> {
         let mut b = Budget::default();
         let at = |s: i64| Time::EPOCH + Duration::from_secs(s);
         for s in 0..2 {
@@ -761,7 +772,7 @@ mod tests {
             .iter()
             .zip(2..)
             .map(|(&(pays, rate, present), s)| {
-                let capacity = (pays as f64 + 0.5) * 1_000.0 / ALLOC_UTILIZATION;
+                let capacity = pays * 1_000.0 / ALLOC_UTILIZATION;
                 let before = b.budget;
                 let copies = b.check(at(s), Some(capacity), rate, present);
                 // Main's stays cut from its first fall on.
@@ -801,6 +812,30 @@ mod tests {
         }
         // Its copies are the budget's, whoever is there.
         assert_eq!(checked(&[of(10, 0), of(10, 3)]), [(10, false); 2]);
+    }
+
+    #[test]
+    fn a_budget_is_lowered_only_to_fewer_copies() {
+        let read = |pays: &[f64]| {
+            let of: Vec<_> = pays.iter().map(|&pays| (pays, 1_000.0, 20)).collect();
+            checked_at(&of)
+        };
+        // Within a copy a reading falls by over a tenth and lowers nothing: to
+        // the half past the whole ones that the meter's hold pays for, to a
+        // whole one, or under one.
+        for (pays, copies) in [
+            (vec![1.95, 1.5, 1.95, 1.01, 0.2, 1.8, 1.4], 1),
+            (vec![2.95, 2.5, 2.05], 2),
+            (vec![3.95, 3.5, 3.05], 3),
+        ] {
+            assert_eq!(read(&pays), vec![(copies, false); pays.len()], "{pays:?}");
+        }
+        // It does as it takes one.
+        for (from, to, copies) in [(2.95, 1.95, 1), (2.1, 1.5, 1), (3.95, 2.95, 2)] {
+            let got = read(&[from, from, to]);
+            assert_eq!(got[2], (copies, true), "{from} to {to}");
+            assert!(!got[1].1);
+        }
     }
 
     #[test]

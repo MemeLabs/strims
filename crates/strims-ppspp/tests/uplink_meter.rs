@@ -16,7 +16,7 @@ use strims_looped::Tokens;
 use strims_ppspp::looped_meter::{BINS, CATEGORICAL_FIELDS, NUMERIC_FIELDS, lg, numeric_field};
 use strims_ppspp::meter_obs::{Class, Ctx, Obs, Report, Role, UnitReport};
 use strims_ppspp::uplink_meter::UplinkMeter;
-use strims_ppspp::uplink_meter::program::{Inputs, Link, Trace, UnitRule, read};
+use strims_ppspp::uplink_meter::program::{Inputs, Link, Trace, UnitRule, read, trace};
 use tracking_allocator::{
     AllocationGroupId, AllocationGroupToken, AllocationRegistry, AllocationTracker, Allocator,
 };
@@ -109,21 +109,36 @@ fn has_released(l: &Link) -> bool {
 }
 
 #[test]
-fn only_the_vectors_of_a_released_unit_read_otherwise_by_the_other_rule() {
+fn only_vectors_of_a_released_unit_or_an_unread_backlog_read_otherwise_by_the_other_rule() {
     // But for the hold, which the reference's is of the present links' copies.
     let vectors: Value = serde_json::from_str(VECTORS).unwrap();
     let mut changed = Vec::new();
-    let (mut of, mut released) = (0, 0);
+    let (mut of, mut released, mut held) = (0, 0, 0);
     for row in vectors["readings"].as_array().unwrap() {
         let mut i = inputs(&vectors["fields"], row);
         assert_eq!(i.rule, UnitRule::Latest);
         let latest = read(&i);
         i.rule = UnitRule::Window;
         i.copies = i.copies.min(i.present);
-        let off = read(&i) - latest;
+        let t = trace(&i);
+        let off = t.reading - latest;
         let any = i.links.iter().any(|l| l.push_1s > 0.0 && has_released(l));
-        assert!(any || off == 0.0, "{}: {off}", row[0]);
+        // No link counts while uncut, and the transports are backlogged.
+        let backlogged = i.unsent_links.iter().all(|&links| links >= 1.0);
+        let unread = t.level.is_none() && !i.cut && !t.queue && backlogged;
+        if unread {
+            assert_eq!(t.reading, t.dl.max(t.hold), "{}", row[0]);
+        }
+        if !any {
+            let want = if unread {
+                t.dl.max(t.hold).max(t.cap)
+            } else {
+                t.reading
+            };
+            assert_eq!(latest, want, "{}", row[0]);
+        }
         (of, released) = (of + 1, released + usize::from(any));
+        held += usize::from(unread && !any && off != 0.0);
         if off != 0.0 {
             changed.push((off, row[0].as_str().unwrap()));
         }
@@ -134,13 +149,13 @@ fn only_the_vectors_of_a_released_unit_read_otherwise_by_the_other_rule() {
         .filter(|c| !c.1.starts_with("random"))
         .collect();
     println!(
-        "{of} vectors, {released} with a released unit, {} of which read otherwise, the median by \
-         {:.2} octaves, the most {:.2} (the fixed ones: {named:?})",
+        "{of} vectors, {released} with a released unit, {} read otherwise, {held} of them by a \
+         backlog alone, the median by {:.2} octaves, the most {:.2} (the fixed ones: {named:?})",
         changed.len(),
         changed[changed.len() / 2].0.abs(),
         changed[changed.len() - 1].0,
     );
-    assert!(changed.len() > 20);
+    assert!(changed.len() - held > 20 && held > 0, "{held}");
 }
 
 // ---- Streams ----

@@ -57,7 +57,12 @@
 //! ticks between two readings: with checks a second apart a cut budget of 4
 //! copies goes to 3 after a pause of 1.2 s, and after one of 2 s or more to 3, 2
 //! or 1, by when in a second it ends. `Allocator::load` doesn't tell it: the
-//! rate that rose is the reading's, not the one the budget was set at.
+//! rate that rose is the reading's, not the one the budget was set at. Where it
+//! fell in between the hold pays for more copies than it is of, and the next one
+//! is of those. A stream of eight units a second is enough for both, as seven
+//! are read in some seconds: a check between two readings raises three copies or
+//! more by one, nothing read, and takes one of four or more, which cuts a budget
+//! that was set at the higher rate.
 //!
 //! # What reads it
 //!
@@ -95,16 +100,24 @@
 //! - **The copies are what it pays for**, whatever the neighbours and the window
 //!   take of them. The hold doesn't follow an audience down, and a budget that
 //!   grew while few watched is there for those who come.
-//! - **The cut is a fall of the reading, while it binds**
+//! - **The cut is a fall of the reading that takes a copy, while it binds**
 //!   (`Allocator::lowered`). A check that lowers the budget by `OVER_BUDGET`
-//!   cuts it only if its reading would pay for that much less at the rate and
-//!   the other swarms' load the budget was last set at too, so a higher bitrate,
-//!   or another swarm's pushes, cut nothing. (While the meter drives there is no
-//!   such swarm, and the load is 0. A check that takes the meter's reading where
-//!   the last took the runner's, or the reverse, is cut by what the two read
-//!   apart, with nothing fallen.) And once the budget has bound nothing for
+//!   cuts it only if it then pays for fewer whole copies, as a cut says that
+//!   the uplink fell short of what the node pushes. The budget is in stream
+//!   slots, and those past the whole copies push nothing, so a fall of them
+//!   alone says nothing of that. The hold lowers them so: of n copies it pays
+//!   for n and a half, over `OVER_BUDGET` under a budget of one, two or three
+//!   and most of another, with every copy pushed as before and no unit read.
+//!   (Cut there, a `U` over 2.5 times the hold would read the hold, below.) And
+//!   only if its reading would lower it so, by as much and to fewer copies, at
+//!   the rate and the other swarms' load the budget was last set at too: a
+//!   higher bitrate, or another swarm's pushes, cut nothing. (While the meter
+//!   drives there is no such swarm, and the load is 0. A check that takes the
+//!   meter's reading where the last took the runner's, or the reverse, is cut by
+//!   what the two read apart, with nothing fallen.) And once the budget has
+//!   bound nothing for
 //!   [`CUT_UNBOUND`](crate::scheduler_peer::push::seed::CUT_UNBOUND) it is cut no
-//!   longer, and grows as before its first cut. It binds while the copies in
+//!   longer, and grows as one that never was. It binds while the copies in
 //!   effect are all it pays for and it pays for fewer than there are neighbours,
 //!   takers or not: the window's cap is the least of the two, so where it pays
 //!   for as many, or there are none, a copy more would change nothing.
@@ -114,10 +127,27 @@
 //! - **A level paid for stays paid for** until links of over `AGREE` of the
 //!   pushed bytes read under it or a queue stands. An uncut budget pays for up
 //!   to 2.8 times (`EXPLORE`·`UTIL`) what the node carried at its most, with no
-//!   unit's word, and keeps that (`HOLD_COPIES` at most) as the audience
-//!   leaves, as the uplink falls meanwhile, and as a liar whose claim raised it
-//!   goes. Those who come then are given copies as fast as the window opens, by
-//!   the pushes' waits, until the units or a queue show what they cost.
+//!   unit's word while its transports drain, and keeps that (`HOLD_COPIES` at
+//!   most) as the audience leaves, as the uplink falls meanwhile, and as a liar
+//!   whose claim raised it goes. Those who come then are given copies as fast as
+//!   the window opens, by the pushes' waits, until the units or a queue show what
+//!   they cost.
+//! - **An uncut budget of one copy isn't cut**, as it pays for one whatever is
+//!   read. One whose uplink pays for no more may grow past it, by a `U` up to
+//!   four times what it carried or, its links telling of no unit ("Where it is
+//!   blind", Reports), unread while its transports drain. It is cut as it comes
+//!   back.
+//! - **An uncut budget that no unit tells of waits out a backlog.** While its
+//!   transports hold bytes at the end of each of a second's ten bins it keeps
+//!   the copies it pays for, whatever holds the bytes: a full uplink, or one
+//!   link that is slower than its pushes with room on the uplink. What ends that
+//!   is a unit that counts, on any link, a bin that ends with nothing unsent, a
+//!   `dl` that pays for more (the answers are in it), or a queue. While a slow
+//!   link is pushed more than it takes no bin ends clear, and of one copy the
+//!   other links may report no unit ("Where it is blind", Reports): a seed that
+//!   starts with one can go on with it. Once it grows it is cut as any is, by
+//!   the units or a queue that then pay for fewer copies, and that can lock
+//!   (below).
 //! - **A cut is forgotten** once an audience of no more than the budget pays
 //!   for has it bind nothing: the reading may be four times what the node
 //!   carried again, and as the audience returns the budget may pass the uplink
@@ -146,14 +176,21 @@
 //!   reports none: so no unit of one chunk, which a media swarm signs under
 //!   750 kbit/s nominal and of audio alone (strims-video's
 //!   `UnitSigning::SMALL`). Nor any of a swarm of one stream: a child reports
-//!   to a parent in two or more ([`crate::push_read`]).
+//!   to a parent in two or more ([`crate::push_read`]). In both no unit ends a
+//!   backlog's hold of an uncut budget. Nor does one of a satellite that takes a
+//!   single stream of a spilled copy (`scheduler_seed`, "Spilling"): where a
+//!   seed's one copy is spread over many links, behind the backlog of a slow one
+//!   that spilled it, the holder may be all that reports, over a second late, or
+//!   no one.
 //! - **Unsent levels.** A native node reads a TCP or WebSocket link's from the
 //!   kernel, on Linux alone. Its data channels have one everywhere, as a
 //!   browser's links do.
 //!
 //! Without reports no link counts: the program reads four times what the node
-//! carried until a queue stands, and once cut the hold or `dl`. So the budget
-//! grows unread, and no more while it is cut. Without levels no queue stands, and
+//! carried while its transports drain, the hold or `dl` while they are
+//! backlogged, and once cut these two alone. So the budget grows unread, and no
+//! more while a second's bins all end with bytes unsent, if only on one link, or
+//! while it is cut. Without levels neither a backlog nor a queue stands, and
 //! the units alone bound the reading. Without both nothing does, so a meter
 //! none of whose links, since it joined, has had a level or a report of a unit
 //! it was pushed drives nothing. (A level is the node's own reading. A report
@@ -175,8 +212,8 @@
 //!   needs only take no push to be one. (A link that joined while the queue
 //!   stood, its base of the queue too, is a low sensor without a lie.) The
 //!   reading is then what the units say, as far as they are reported within
-//!   their second, else the cap before the cut and the hold after it, and never
-//!   under `dl`: a budget too high for the uplink stays there. The runner's
+//!   their second, else the hold, and never under `dl`: a budget too high for
+//!   the uplink stays there, though it goes no higher unread. The runner's
 //!   own queueing delay is a low quantile across the links
 //!   ([`strims_base::path::aggregate`]), which one can't move.
 //! - **A high one alone makes none.** Where every other link is pushed to, a

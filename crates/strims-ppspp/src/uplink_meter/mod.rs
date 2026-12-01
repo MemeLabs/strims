@@ -14,8 +14,11 @@
 //! count and an older burst's don't, and leaves out the released ones and the
 //! one they waited for alone. Of those that count a link's lower bound is of the
 //! two newest, as the net's is. Its hold is of the copies the budget pays for,
-//! the net's of those of them that the present links can take. [`windows`] says
-//! what it keeps of the units, [`program`] what they let a lying neighbour do.
+//! the net's of those of them that the present links can take. While the budget
+//! is uncut, with no unit that counts, it reads its hold while the transports
+//! are backlogged, where the net reads four times what the node carried.
+//! [`windows`] says what it keeps of the units, [`program`] what they let a
+//! lying neighbour do.
 //!
 //! [`node`] is the meter in a node: what a [`Runner`](crate::Runner) feeds it
 //! and what it does with the readings ([`UploadMeterKind`]).
