@@ -344,6 +344,8 @@ def provenance(repo=REPO):
 # --- children ------------------------------------------------------------
 
 PR_SET_PDEATHSIG = 1
+# keyctl(2)'s number (x86-64's) and its command for a new session keyring.
+KEYCTL, JOIN_SESSION_KEYRING = 250, 1
 try:
     LIBC = ctypes.CDLL(None, use_errno=True) if sys.platform.startswith("linux") else None
 except OSError:
@@ -357,23 +359,24 @@ def child_env():
 
 def tied(parent):
     """A preexec_fn: the child gets SIGKILL when `parent` (the harness)
-    dies, and dies at once if it already has."""
+    dies, and dies at once if it already has. Its session keyring is its own:
+    the caller's would keep what one child leaves there for the next."""
 
     def setup():
         if LIBC is not None:
             LIBC.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0)
+            LIBC.syscall(KEYCTL, JOIN_SESSION_KEYRING, 0)
         if os.getppid() != parent:
             os.kill(os.getpid(), signal.SIGKILL)
 
     return setup
 
 
-def spawn(cmd, cwd, **kw):
+def spawn(cmd, cwd, env=None, **kw):
     """Starts `cmd` in a process group of its own, without STRIMS_*
-    variables, tied to the harness."""
-    return subprocess.Popen(
-        cmd, cwd=cwd, env=child_env(), start_new_session=True, preexec_fn=tied(os.getpid()), text=True, **kw
-    )
+    variables (or in `env`), tied to the harness."""
+    env = child_env() if env is None else env
+    return subprocess.Popen(cmd, cwd=cwd, env=env, start_new_session=True, preexec_fn=tied(os.getpid()), text=True, **kw)
 
 
 def stop(p):
@@ -649,6 +652,21 @@ class Ledger:
 # --- the bench ---------------------------------------------------------
 
 
+BUILD = ("cargo", "build", "--release", "-p", "strims-sim", "--example", "meter_bench", "--message-format=json-render-diagnostics")
+
+
+def artifact(out):
+    """The meter_bench a BUILD's messages, its stdout, name."""
+    path = None
+    for line in out.splitlines():
+        m = json.loads(line)
+        if m.get("reason") == "compiler-artifact" and m["target"]["name"] == "meter_bench" and m.get("executable"):
+            path = m["executable"]
+    if not path:
+        raise Failed("the build named no meter_bench")
+    return path
+
+
 class Bench:
     """The release meter_bench, built once per call, and score.py."""
 
@@ -661,34 +679,14 @@ class Bench:
         if self.path:
             return self.path
         print("building meter_bench (release)", file=sys.stderr, flush=True)
-        p = spawn(
-            [
-                "cargo",
-                "build",
-                "--release",
-                "-p",
-                "strims-sim",
-                "--example",
-                "meter_bench",
-                "--message-format=json-render-diagnostics",
-            ],
-            self.repo,
-            stdout=subprocess.PIPE,
-        )
+        p = spawn(BUILD, self.repo, stdout=subprocess.PIPE)
         code, out, _ = finish(p, limit)
         if code is None:
             raise Failed(f"the build ran past {limit} s")
         if code:
             raise Failed("the build failed")
-        path = None
-        for line in out.splitlines():
-            m = json.loads(line)
-            if m.get("reason") == "compiler-artifact" and m["target"]["name"] == "meter_bench" and m.get("executable"):
-                path = m["executable"]
-        if not path:
-            raise Failed("the build named no meter_bench")
-        self.path = path
-        return path
+        self.path = artifact(out)
+        return self.path
 
     def sha256(self):
         """The built binary's sha256."""

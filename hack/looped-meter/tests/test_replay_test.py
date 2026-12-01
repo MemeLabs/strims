@@ -5,9 +5,10 @@ test_replay_dev.py's fabricated lake: TEST's spec (the reserved cells,
 unseen rates and new seeds, none of them DEV's, and DEV's corpus refusing
 them), the sims (the control against DEV's runs, their environment, what
 they leave, resuming, a failing sim, a run left out), and the one use: the
-charge, the weights' rules, what a crash, a resume and a restart may do, the
-tables (stack and bucket together, the group) and that nothing is printed on
-a failure.
+charge, the weights' rules, the programs (their benches, sandbox, canary and
+record), what a crash, a resume and a restart may do, the tables (stack and
+bucket together, the group), that nothing is printed on a failure, and that
+another TEST's records and list are its own.
 
   python3 hack/looped-meter/tests/test_replay_test.py
 """
@@ -136,7 +137,7 @@ class Case(td.Case):
         bench.build = lambda limit: bench.path
         return rt.Test(
             state=self.state, work=self.twork, bench=bench, out=out or io.StringIO(), workers=workers, sims=self.sims_helper,
-            clock=clock or Clock(1000.0).__call__, limit=limit,
+            clock=clock or Clock(1000.0).__call__, limit=limit, candidates=self.candidates,
         )
 
     def tcli(self, *argv, harness=None, out=None):
@@ -269,9 +270,38 @@ class Spec(unittest.TestCase):
                 self.assertIn("the runs aren't TEST's", err.getvalue(), argv)
 
     def test_a_run_dev_has_is_refused(self):
-        dev = rt.Run("star-7-10", "tcp", "off", 9)
-        with mock.patch.object(rd, "runs", lambda split, salt: {dev.id: dev}), self.assertRaisesRegex(Failed, "is DEV's, not TEST's"):
-            rt.everything(b"s")
+        real = rd.runs
+        for cell, split in (("star-7-10", "dev"), ("halve-7-20", "validation")):
+            run = rt.Run(cell, "tcp", "off", 9)
+            with mock.patch.object(rd, "runs", lambda s, salt: {**real(s, salt), **({run.id: run} if s == split else {})}):
+                for call in (rt.spec_check, lambda: rt.everything(b"s")):
+                    with self.assertRaisesRegex(Failed, f"^a run of replay-test's is one of {split}'s$"):
+                        call()
+
+    def test_a_run_another_test_has_is_refused(self):
+        self.assertEqual(rt.names(rt.CELLS), {i.name for i in rt.everything(b"s").values()})
+
+        def another(**cells):
+            return mock.patch.dict(rt.TESTS, {"replay-test-2": rt.Spec(("new-seed",), cells, lambda *a: True, "x")})
+
+        # One run of the first's: one cell, one of its seeds.
+        for seeds in ((16, 17), (16,)):
+            with another(**{"thin-15-10": {**REAL_CELLS["thin-15-10"], "seeds": seeds}}), self.assertRaisesRegex(
+                    Failed, "^a run of replay-test's is one of replay-test-2's$"):
+                rt.spec_check()
+        # None of them, and the other's own list.
+        mine = {"thin-15-10": {**REAL_CELLS["thin-15-10"], "seeds": (17, 18)}}
+        with another(**mine):
+            rt.spec_check()
+            before = {k: getattr(rt, k) for k in ("TEST", "GROUPS", "CELLS", "RULE", "SPEC_SHA")}
+            self.addCleanup(lambda: [setattr(rt, k, v) for k, v in before.items()])
+            rt.choose("replay-test-2")
+            with mock.patch.object(rt, "SPEC_SHA", rt.spec_sha()):
+                rt.spec_check()
+            with mock.patch.object(rt, "CELLS", REAL_CELLS), mock.patch.object(rt, "SPEC_SHA", "x"):
+                with mock.patch.object(rt, "SPEC_SHA", rt.spec_sha()), self.assertRaisesRegex(Failed, "^a run of replay-test-2's is one of replay-test's$"):
+                    rt.spec_check()
+            rt.choose("replay-test")
 
     def test_no_seed_is_before_the_reserved_ones(self):
         # A list whose seeds and the constants agree, all of them DEV's: the rule on the seeds.
@@ -830,6 +860,369 @@ class Sims(Case):
         self.assertFalse(list(self.truth.glob(".remade-*")))
 
 
+@td.needs_sandbox
+class Programs(Case):
+    """TEST of a hand net and a program, `uplink` at a commit."""
+
+    def setUp(self):
+        super().setUp()
+        self.sims()
+
+    def run_test(self, *more, meter=f"uplink@{td.COMMIT[:9]}", note="uplink"):
+        return self.tcli("run", "--weights", f"hand={self.hand}", "--meters", meter, "--note", note, *more)
+
+    def score(self):
+        return self.tcli("score", str(self.twork / "run"))
+
+    def crash(self, effect=Failed("a defect")):
+        """A start whose passes of replays raise `effect`."""
+        real = rd.run_all
+
+        def run_all(tasks, *a):
+            tasks = list(tasks)
+            if isinstance(tasks[0][0], tuple):
+                raise effect
+            return real(tasks, *a)
+
+        with mock.patch.object(rt.rd, "run_all", run_all):
+            return self.run_test()
+
+    def per_run(self):
+        return json.loads((self.truth / "per-run.json").read_text())
+
+    def refused(self, code, err, why):
+        self.assertEqual(code, 1)
+        self.assertIn(why, err)
+        self.assertEqual(self.records(), [])
+        self.assertFalse((self.twork / "run").exists())
+
+    def test_a_program_is_scored_beside_the_weights(self):
+        code, out, err = self.run_test()
+        self.assertEqual((code, err), (0, ""))
+        records = self.records()
+        self.assertEqual([r["kind"] for r in records], ["start", "replayed", "scored"])
+        sha = rt.file_sha(self.program)
+        want = {"uplink": {"meter": "uplink", "commit": td.COMMIT, "bench_sha256": sha}}
+        self.assertEqual((records[0]["meters"], records[0]["weights"]), (want, {"hand": rt.sha256(self.hand.read_bytes())}))
+        self.assertEqual(records[0]["bench_sha256"], rt.sha256(td.FAKE.encode()))
+        own = self.twork / "run/benches/uplink"
+        self.assertEqual((own.read_bytes(), own.stat().st_mode & 0o777), (self.program.read_bytes(), 0o555))
+        self.assertEqual((self.twork / "run/meter_bench").read_bytes(), self.fake.read_bytes())
+        # Its readings are its own, the hand net's and main's as ever.
+        for stats in self.per_run().values():
+            for meter, reads in (("uplink", 800_000), ("hand", 600_000), ("main_capacity", 500_000)):
+                self.assertAlmostEqual(stats[meter]["e50"], math.log2(reads / td.TRUTH), places=9, msg=meter)
+        summary = json.loads((self.twork / "run/summary.json").read_text())
+        self.assertEqual((summary["meters"], summary["headline"]["uplink"]["runs"]), (want, 6))
+        self.assertEqual([r["meters"] for r in records], [want] * 3)
+        self.assertEqual((self.candidates.remade, self.candidates.asked), ([(td.COMMIT, sha)], [(td.COMMIT[:9], rt.FRESH_LIMIT)]))
+        self.assertIn(f"program uplink: uplink at {td.COMMIT[:12]}, meter_bench {sha[:12]}", out)
+        self.assertIn("its one use, 6 runs, hand, uplink", out)
+        self.assertIn("canary: looped2.json reads as by the frozen bench on 2 runs, 0 of them", out)
+        # The tables again, by the record alone.
+        self.assertEqual(self.score()[0], 0)
+        self.assertEqual(self.candidates.asked, [(td.COMMIT[:9], rt.FRESH_LIMIT)])
+
+    def test_weights_alone_are_recorded_as_ever(self):
+        self.run_test()
+        first = self.records()[0]
+        shutil.rmtree(self.twork / "run")
+        shutil.rmtree(self.state / "replay-test")
+        for q in (self.state / "replay-test.jsonl", self.truth / "started.json", self.truth / "per-run.json"):
+            q.unlink()
+        self.assertEqual(self.tcli("run", "--weights", f"hand={self.hand}", "--weights", f"cand={self.cand}", "--note", "n")[0], 0)
+        start = self.records()[0]
+        self.assertEqual(set(start), {"kind", "time", "dir", "weights", "note", "hand", "quiet", "spec_sha256", "corpus_sha256", "dev_bench_sha256",
+                                      "bench_sha256", "tool_sha256", "commit", "dirty"})
+        self.assertEqual(set(first) - set(start), {"meters"})
+        replayed, scored = self.records()[1:]
+        self.assertEqual(set(replayed), {"kind", "time", "dir", "bench_sha256", "readings_sha256", "missing"})
+        self.assertEqual(set(scored), {"kind", "time", "dir", "weights", "bench_sha256", "tool_sha256", "readings_sha256", "by", "per_run_sha256",
+                                       "tables_sha256", "summary_sha256"})
+        self.assertNotIn("meters", json.loads((self.twork / "run/summary.json").read_text()))
+        self.assertFalse((self.twork / "run/benches").exists())
+
+    def test_a_program_is_named_by_its_meter_or_another_name(self):
+        code, out, err = self.run_test("--meters", f"base=main@{td.COMMIT}")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(list(self.records()[0]["meters"]), ["uplink", "base"])
+        self.assertEqual({round(x["base"]["e50"], 9) for x in self.per_run().values()}, {round(math.log2(1 / td.TRUTH), 9)})
+
+    def test_what_names_no_program_spends_nothing(self):
+        for meter, why in (("uplink", "[NAME=]METER@SHA"), ("uplink@", "[NAME=]METER@SHA"), ("@x", "1-14 letters"), ("hand=uplink@x", "named twice"),
+                           ("main_budget=main@x", "1-14 letters"), (f"a=looped:w@{td.COMMIT}", "named by one of the bench's meters"),
+                           ("uplink@beef", "beef names no commit here; nothing is spent (`replay_test.py build --commit beef`"),
+                           (f"gcc@{td.COMMIT}", "the bench refused gcc (nothing is spent)")):
+            code, _, err = self.run_test(meter=meter)
+            self.refused(code, err, why)
+        code, _, err = self.tcli("run", "--weights", f"hand={self.hand}", "--note", "n")
+        self.refused(code, err, "two meters or more")
+
+    def test_a_bench_that_reads_the_canary_otherwise_spends_nothing(self):
+        self.change(self.program, td.FAKE.replace("cap + net", "cap * (1 + (weights != meter)) + net"))
+        code, _, err = self.run_test()
+        self.refused(code, err, "doesn't read looped2.json as the frozen one")
+        self.assertIn("nothing is spent", err)
+        # Nor, once charged, is anything called unspent.
+        self.change(self.program, td.FAKE + "# a candidate\n")
+        self.crash()
+        rd.CANARY.write_text('{"cap": 1}\n')
+        with mock.patch.object(rt, "tool_sha", lambda: "another"):
+            code, _, err = self.run_test("--restart", "fixed")
+        self.assertEqual((code, len(self.records())), (1, 3))
+        self.assertIn("isn't the canary's weights", err)
+        self.assertIn("TEST is charged already", err)
+        self.assertNotIn("nothing is spent", err)
+
+    def test_a_meter_that_reads_what_comes_later_spends_nothing(self):
+        start = "for line in open(obs) if obs else sys.stdin:"
+        self.change(self.program, td.FAKE.replace(start, f"given = list(open(obs) if obs else sys.stdin)\ncap += len(given) * (meter == 'uplink')\nfor line in given:"))
+        code, _, err = self.run_test()
+        self.refused(code, err, "the canary: uplink: its readings to 26 s aren't those of the lines to 26 s alone")
+        self.assertIn("nothing is spent", err)
+
+    def test_a_kept_bench_its_commit_doesnt_make_again_spends_nothing(self):
+        self.candidates.rebuilt = "e" * 64
+        code, _, err = self.run_test()
+        self.refused(code, err, f"{td.COMMIT[:12]} built from nothing is eeeeeeeeeeee; nothing is spent")
+        # A commit is built again once, whatever of it is a program.
+        self.candidates.rebuilt, self.candidates.remade = None, []
+        self.crash()
+        self.assertEqual(len(self.candidates.remade), 1)
+        self.assertEqual(self.run_test()[0], 0)
+        self.assertEqual(len(self.candidates.remade), 1)
+
+    def test_one_commits_programs_are_built_again_once(self):
+        self.assertEqual(self.run_test("--meters", f"base=main@{td.COMMIT}")[0], 0)
+        self.assertEqual(len(self.candidates.remade), 1)
+
+    def test_every_replay_of_a_program_is_whole_before_the_charge(self):
+        # A pass over every run but for whose last replay all is well.
+        real, ran = rd.run_all, []
+
+        def run_all(tasks, *a):
+            tasks = list(tasks)
+            ran.append([t[0] for t in tasks])
+            got = real(tasks, *a)
+            if isinstance(tasks[0][0], str) and tasks[0][0].startswith("uplink's") and len(tasks) == len(self.infos()):
+                spoil(tasks[-1])
+            return got
+
+        def short(task):
+            to = Path(task[2])
+            to.write_text("".join(to.read_text().splitlines(keepends=True)[:-1]))
+
+        def crash(task):
+            raise Failed(f"{task[0]}: \x1b")
+
+        for spoil, why in ((short, "uplink's replay of r[0-9a-f]{16} isn't whole; nothing is spent"), (crash, "uplink's r[0-9a-f]{16}: \x1b; nothing is spent")):
+            with mock.patch.object(rt.rd, "run_all", run_all):
+                code, _, err = self.run_test()
+            self.assertRegex(err, why)
+            self.refused(code, err, "")
+            self.assertEqual(list(self.twork.glob("check-*")), [])
+            self.assertEqual(set(ran[-1]), {f"uplink's {n}" for n in self.infos()})
+        with mock.patch.object(rt.rd, "run_all", side_effect=rd.Overran("past")):
+            self.refused(*self.run_test()[::2], "the canary: past; nothing is spent")
+
+        def overran(task):
+            raise rd.Overran("past")
+
+        spoil = overran
+        with mock.patch.object(rt.rd, "run_all", run_all):
+            code, out, err = self.run_test()
+        self.assertEqual((code, err, self.records()), (rt.UNFINISHED, "", []))
+        # Nothing of it stays, and the start's own pass is another.
+        spoil = lambda task: self.assertEqual(self.records(), [])
+        ran.clear()
+        with mock.patch.object(rt.rd, "run_all", run_all):
+            self.assertEqual(self.run_test()[0], 0)
+        self.assertEqual([len(x) for x in ran if isinstance(x[0], str) and x[0].startswith("uplink's")], [6])
+        self.assertEqual([len(x) for x in ran if isinstance(x[0], tuple)], [12])
+
+    def test_a_program_that_crashes_on_a_run_spends_nothing(self):
+        infos = self.infos()
+        (n, *_) = [n for n in infos if n not in rd.one_each(infos)]
+        real = rt.rd.Program.replay
+        for text, why in (("no line", f"uplink's {n}: json.decoder.JSONDecodeError"), ("", f"uplink's replay of {n} isn't whole")):
+            lines = self.tmp / "lines"
+            lines.write_text(text)
+
+            def replay(this, run, path, out):
+                task = real(this, run, path, out)
+                return (*task[:3], lines) if run == n else task
+
+            with mock.patch.object(rt.rd.Program, "replay", replay):
+                code, _, err = self.run_test()
+            self.refused(code, err, why)
+            self.assertTrue(err.endswith("; nothing is spent\n"))
+
+    def test_no_sandbox_spends_nothing(self):
+        with mock.patch.object(rd, "BWRAP", "/no/bwrap"):
+            code, _, err = self.run_test()
+        self.refused(code, err, "the sandbox of a candidate's replays isn't one")
+
+    def test_a_program_reads_no_truth(self):
+        paths = [str(x) for x in (self.truth, self.truth / "salt", self.state, self.twork, rd.REPO / ".git", Path.home())]
+        self.assertTrue(all(map(os.path.exists, paths)))
+        self.change(self.program, td.FAKE.replace("out = []", f"if meter == 'uplink' and any(map(os.path.exists, {paths!r})):\n    cap = 1.0\nout = []"))
+        self.assertEqual(self.run_test()[0], 0)
+        self.assertEqual({round(x["uplink"]["e50"], 9) for x in self.per_run().values()}, {round(math.log2(800_000 / td.TRUTH), 9)})
+
+    def test_a_crash_goes_on_with_the_same_programs_alone(self):
+        self.assertEqual(self.crash()[0], 1)
+        for meter, why in ((f"other=uplink@{td.COMMIT}", "with those programs"), (f"uplink=main@{td.COMMIT}", "with those programs")):
+            code, _, err = self.run_test(meter=meter)
+            self.assertEqual(code, 1)
+            self.assertIn(why, err)
+        code, _, err = self.tcli("run", "--weights", f"hand={self.hand}", "--weights", f"c={self.tmp / 'cand.json'}", "--note", "n")
+        self.assertEqual(code, 1)
+        # Another commit of the program, or another bench of the commit.
+        self.candidates.commit = "d" * 40
+        code, _, err = self.run_test(meter="uplink@dd")
+        self.assertIn(f"with those programs, of those commits and benches", err)
+        self.assertIn(f"on uplink (uplink@{td.COMMIT[:12]}, meter_bench {rt.file_sha(self.program)[:12]}), and these are uplink (uplink@dddddddddddd", err)
+        self.candidates.commit = td.COMMIT
+        self.change(self.program, td.FAKE + "# rebuilt\n")
+        self.assertIn("with those programs, of those commits and benches", self.run_test()[2])
+        self.change(self.program, td.FAKE + "# a candidate\n")
+        self.assertEqual(self.run_test()[0], 0)
+        self.assertEqual([r["kind"] for r in self.records()], ["start", "replayed", "failed", "replayed", "scored"])
+
+    def test_a_failed_calls_reason_is_a_bounded_line_of_the_record(self):
+        for effect, why in ((Failed("a\x1b\nb" + "c" * 1000), "a??bccc"), (ValueError("\u202e" * 1000), "ValueError: ??")):
+            with contextlib.suppress(ValueError):
+                self.crash(effect)
+            reason = self.records()[-1]["reason"]
+            self.assertEqual((reason[: len(why)], len(reason), reason.isprintable()), (why, rd.REASON, True))
+
+    def test_a_restart_is_of_the_same_programs(self):
+        self.crash()
+        before = self.records()
+        self.assertIn("holds this bench and this tool already", self.run_test("--restart", "broken")[2])
+        # Neither another commit's bench, nor another commit of one bench, nor another bench of one commit, nor another meter, nor one more.
+        another = mock.patch.object(rt, "tool_sha", lambda: "another")
+        text = self.program.read_text()
+        for commit, bench, meter, more in (("d" * 40, text.replace("800000.0", "850000.0"), "uplink@dd", ()), ("d" * 40, text, "uplink@dd", ()),
+                                           (td.COMMIT, text.replace("800000.0", "850000.0"), f"uplink@{td.COMMIT}", ()),
+                                           (td.COMMIT, text, f"uplink=main@{td.COMMIT}", ()), (td.COMMIT, text, f"other=uplink@{td.COMMIT}", ()),
+                                           (td.COMMIT, text, f"uplink@{td.COMMIT}", ("--meters", f"base=main@{td.COMMIT}"))):
+            self.candidates.commit = commit
+            self.change(self.program, bench)
+            for tool in (contextlib.nullcontext(), another):
+                with tool:
+                    code, _, err = self.run_test("--restart", "fixed", *more, meter=meter)
+                self.assertEqual(code, 1)
+                self.assertIn("TEST runs once, and with those programs, of those commits and benches", err)
+        self.assertEqual(self.records(), before)
+        self.candidates.commit = td.COMMIT
+        self.change(self.program, text)
+        # And no program is dropped.
+        with another:
+            code, _, err = self.tcli("run", "--weights", f"hand={self.hand}", "--weights", f"cand={self.cand}", "--note", "n", "--restart", "fixed")
+        self.assertIn("with those weights", err)
+        # The tool's defect is mended, and the same programs go on.
+        with another:
+            code, out, err = self.run_test("--restart", "fixed")
+        self.assertEqual((code, err), (0, ""))
+        (restart,) = [r for r in self.records() if r["kind"] == "restart"]
+        self.assertEqual((restart["meters"], restart["tool_sha256"]), (before[0]["meters"], "another"))
+        self.assertNotIn("old_meters", restart)
+        self.assertEqual({round(x["uplink"]["e50"], 9) for x in self.per_run().values()}, {round(math.log2(800_000 / td.TRUTH), 9)})
+        # A bench is built again for a start alone.
+        self.assertEqual(len(self.candidates.remade), 1)
+
+    def test_a_programs_bench_changed_under_its_replays_is_discarded_with_them(self):
+        real, own = rd.run_all, self.twork / "run/benches/uplink"
+
+        def swapped(tasks, limit, cwd, done=None):
+            tasks = list(tasks)
+            if not isinstance(tasks[0][0], tuple):
+                return real(tasks, limit, cwd, done)
+            real(tasks[:3], limit, cwd, done)
+            self.change(own, td.FAKE + "# another\n")
+
+        with mock.patch.object(rt.rd, "run_all", swapped):
+            code, out, err = self.run_test()
+        self.assertEqual(code, 1)
+        self.assertIn("benches/uplink changed under its replays: the 3 of this call are discarded", err)
+        self.assertNotIn("main_capacity", out)
+        self.assertEqual(self.run_test()[0], 0)
+        # And once scored it must still be it.
+        self.change(own, td.FAKE + "# another\n")
+        self.assertIn("isn't the bench TEST's replays are recorded with", self.score()[2])
+
+
+class Another(Case):
+    """A second TEST, of a name and a list of its own."""
+
+    def setUp(self):
+        super().setUp()
+        before = {k: getattr(rt, k) for k in ("TEST", "GROUPS", "CELLS", "RULE", "SPEC_SHA")}
+        self.addCleanup(lambda: [setattr(rt, k, v) for k, v in before.items()])
+        cells = {"star-7-19": {**SMALL_CELLS["star-7-13"], "rates": ((0, "19"),)}}
+        with mock.patch.object(rt, "CELLS", cells):
+            spec = rt.Spec(groups=("new-rate",), cells=cells, rule=lambda cell, c: cell in cells, sha=rt.spec_sha())
+        p = mock.patch.dict(rt.TESTS, {"replay-test-2": spec})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def files(self, *names):
+        return {p: p.read_bytes() for n in names for p in [self.state / n, *(self.state / n).rglob("*")] if p.is_file()}
+
+    def test_it_has_records_files_and_a_list_of_its_own(self):
+        self.sims()
+        first = self.twork
+        self.assertEqual(self.run_test()[0], 0)
+        held = self.files("replay-test", "replay-test.jsonl", "replay-test-truth")
+        self.assertTrue(held)
+        rt.choose("replay-test-2")
+        self.twork, self.truth = self.tmp / "second", self.state / "replay-test-2-truth"
+        h = self.make_harness()
+        self.assertEqual((h.LOCK, h.WORK, h.small.name, h.ledger.path.name), (".replay-test-2-lock", "replay-test-2", "replay-test-2", "replay-test-2.jsonl"))
+        self.assertIn("TEST hasn't been started", self.tcli("plan")[1])
+        self.assertIn("TEST's corpus: 2 runs of 2", self.sims())
+        code, out, err = self.run_test()
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("TEST: 2 runs of 2", out)
+        self.assertEqual([r["spec_sha256"] for r in rt.Ledger(self.state / "replay-test-2.jsonl").records() if r["kind"] == "start"],
+                         [rt.TESTS["replay-test-2"].sha])
+        self.assertTrue((self.state / "replay-test-2/tables.txt").exists())
+        # The first's are untouched, and its own.
+        self.assertEqual(self.files("replay-test", "replay-test.jsonl", "replay-test-truth"), held)
+        self.assertTrue((first / "run/tables.txt").exists())
+        for trace in (self.state / "replay-test", self.state / "replay-test.jsonl"):
+            self.assertTrue(trace.exists())
+
+    def run_test(self):
+        return self.tcli("run", "--weights", f"hand={self.hand}", "--weights", f"cand={self.cand}", "--note", "n")
+
+    def test_the_command_line_names_it_and_a_list_that_isnt_its_is_refused(self):
+        self.assertEqual(rt.TEST, "replay-test")
+        code, out, _ = self.tcli("--test", "replay-test-2", "plan")
+        self.assertEqual((code, rt.TEST), (0, "replay-test-2"))
+        self.assertIn("TEST: 2 runs", out)
+        with mock.patch.object(rt, "CELLS", SMALL_CELLS):
+            self.assertIn("a rate or a seed that isn't TEST's", self.tcli("plan")[2])
+            with mock.patch.object(rt, "RULE", rt.cell_rule):
+                self.assertIn("the runs aren't TEST's", self.tcli("plan")[2])
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            rt.main(["--test", "replay-test-3", "plan"], test=self.make_harness())
+
+    def test_the_first_is_the_default(self):
+        self.assertEqual(list(rt.TESTS)[0], "replay-test")
+        self.assertEqual(rt.TESTS["replay-test"].sha, "75969e2a4adb3377d56030adacdf5964db1d84b701cfc6a17c4a85bac919e164")
+        self.assertEqual((rt.Test(state=self.state, out=io.StringIO()).LOCK, rt.Test(state=self.state).truth_root.name), (".replay-test-lock", "replay-test-truth"))
+
+    def test_the_weights_bench_is_the_frozen_one(self):
+        h = rt.Test(state=self.state, work=self.twork, out=io.StringIO(), workers=0, sims=self.sims_helper)
+        self.assertIs(h.bench, h.frozen)
+        self.assertEqual(h.fresh()["bench_sha256"], rt.sha256(td.FAKE.encode()))
+        self.change(self.frozen, td.FAKE + "# another\n")
+        with self.assertRaisesRegex(Failed, "the frozen bench the manifest names is .*; nothing is spent"):
+            h.fresh()
+
+
 START = {
     "kind": "start",
     "time": "t",
@@ -911,8 +1304,9 @@ class Use(Case):
         info = rt.Run("star-7-13", "tcp", "profiles", 9)
         self.assertEqual(
             rt.groups_of(info, "all"),
-            [("pooled", "all"), ("bucket", "profiles"), ("stack", "tcp"), ("stack,bucket", "tcp,profiles"), ("group", "new-rate"), ("family", "star")],
+            [("pooled", "all"), ("bucket", "profiles"), ("stack", "tcp"), ("stack,bucket", "tcp,profiles"), ("family", "star"), ("group", "new-rate")],
         )
+        self.assertEqual(rt.groups_of(info, ("post-step", "fall")), [("post-step", "fall")])
         self.assertEqual(rt.groups_of(info, ("rate", "13")), [("rate", "13")])
         self.assertEqual(rt.groups_of(info, ("links", "2")), [("links", "2")])
         # A key DEV's tables have and TEST's don't.
@@ -978,7 +1372,7 @@ class Use(Case):
             self.assertEqual(self.records(), [], what)
             return err
 
-        self.assertIn("two weights files", refused("--weights", f"hand={self.hand}", what="one"))
+        self.assertIn("two meters or more", refused("--weights", f"hand={self.hand}", what="one"))
         self.assertIn("NAME=PATH", refused("--weights", f"hand={self.hand}", "--weights", "cand", what="no path"))
         self.assertIn("no file", refused("--weights", f"hand={self.hand}", "--weights", "cand=/no/such", what="no file"))
         self.assertIn("1-14 letters", refused("--weights", f"hand={self.hand}", "--weights", f"a b={self.cand}", what="name"))

@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
 # Copyright 2026 Strims contributors
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The looped meter's replay TEST: weights files that are settled, scored
-once on recorded swarm sims that no weights were written on (replay_dev.py's
-corpus is the one they were).
+"""The upload meters' replay TEST: meters that are settled, scored once on
+recorded swarm sims that none was written on (replay_dev.py's corpus is the
+one they were).
 
-    hack/looped-meter/replay_test.py build
+    hack/looped-meter/replay_test.py build [--commit SHA]
     hack/looped-meter/replay_test.py plan
     hack/looped-meter/replay_test.py sims
-    hack/looped-meter/replay_test.py run --weights NAME=PATH --weights NAME=PATH [...] --note "<what>"
+    hack/looped-meter/replay_test.py run --weights NAME=PATH [...] [--meters [NAME=]METER@SHA ...] --note "<what>"
     hack/looped-meter/replay_test.py run --restart REASON --weights ... --note "<what>"
     hack/looped-meter/replay_test.py score DIR
+
+A meter is a weights file or a program, the meter METER of meter_bench at the
+commit SHA (replay_dev.py's docs): weights are read by the frozen bench, and
+a program's bench is built and runs in replay_dev.py's sandboxes. `--test
+NAME` before the command names one of TESTS, whose name is its records' and
+files'; the rest of this says `replay-test`, the first's.
 
 TEST's runs are constants here and no flag moves them. Each is a strims-sim
 run made new at CORPUS_COMMIT with the DEV corpus's environment
@@ -27,24 +33,24 @@ stacks and two uplink buckets, in three groups:
   new-seed  star-7-10, star-15-10, wan-residential-seed and star-31-20,
             DEV's own cells, seeds 9-12: 128 runs
 
-640 runs, none of them DEV's or VALIDATION's, all of seeds from
-replay_dev.RESERVED_SEED on. Every command runs `spec_check` first, which
+640 runs, none of them DEV's, VALIDATION's or another TEST's, all of seeds
+from replay_dev.RESERVED_SEED on. Every command runs `spec_check` first, which
 refuses a list that isn't these, each run whole (its name, group, family,
-rates, test and settings, by SPEC_SHA), and a corpus made of another is
-refused too. replay_dev.py refuses a corpus that holds one of the reserved
-cells or seeds.
+rates, test and settings, by SPEC_SHA, the sha256 in TESTS), or shares a name
+with those, and a corpus made of another is refused too. replay_dev.py refuses
+a corpus that holds one of the reserved cells or seeds.
 
 # The rules
 
 - TEST runs once for the repository, on one record every checkout shares:
   `run` charges it before any replay, a second is refused whatever the first
   ended with, and it is scored once. A crash counts: the same TEST, with its
-  weights, bench, tool and directory, goes on from the replays its record
-  holds (`run` again with the same arguments, or `score` once the replays
-  are whole), and nothing else does. A record that is lost or cut short is
+  weights, programs, benches, tool and directory, goes on from the replays
+  its record holds (`run` again with the same arguments, or `score` once the
+  replays are whole), and nothing else does. A record that is lost or cut short is
   refused where its traces are (the start's marker and per-run.json beside
   the truth, replay-test/, DIR), never begun again.
-- Weights are settled before `run`, on DEV and VALIDATION alone. TEST says
+- Meters are settled before `run`, on DEV and VALIDATION alone. TEST says
   what they make of cells and seeds they were not written on, and its result
   decides nothing but what is reported.
 - The truth is never printed. A run's numbers are in the truth's directory
@@ -56,8 +62,8 @@ cells or seeds.
 
 # The commands
 
-`build` builds the release meter_bench (up to 14 minutes); `run` gives it 60
-s. `plan` prints TEST's runs, the sims' estimated wall and disk (the batches'
+`build --commit` builds a program's bench (up to 14 minutes); `run` gives it
+60 s. `build` alone names the frozen one. `plan` prints TEST's runs, the sims' estimated wall and disk (the batches'
 sizes and the DEV runs' times) and where the corpus and the record stand,
 and changes nothing.
 
@@ -105,21 +111,27 @@ It makes:
 No study/ is made: nobody studies TEST's inputs. The sims use this checkout's
 target/sim-suite for the binary and 60 GB of free space in all.
 
-`run` takes two weights files or more, one of them looped.json: the hand net
-DEV's corpus was made with (its manifest's hand_sha256), so that main's
+`run` takes two meters or more, one of them the weights looped.json: the hand
+net DEV's corpus was made with (its manifest's hand_sha256), so that main's
 columns and the hand net's are put beside the candidates. NAME is 1-14
-letters, digits, - or _. It refuses before anything is spent: a corpus that
-isn't whole, a file that isn't the manifest's, weights the bench refuses,
-other weights than a TEST already started with, and a second TEST. It replays
-the hand net, and leaves out the runs it reads nothing to score in, counted
-by group in the tables and held by the start's record. Then it
-records the start (the charge) in replay-test.jsonl (below), marks it beside
-the truth (started.json), copies the weights and the bench into DIR (this
-checkout's target/looped-meter/replay-test/run) and replays every run with
-every weights file (`meter_bench replay` by DIR's copy alone, one process a
-run). A pass of replays whose bench isn't the record's when it ends is
-discarded; else the record takes a sha256 of every file of DIR/readings, and
-a call that finds others there discards them all. A call that can't finish
+letters, digits, - or _, a program's its meter's unless another is given. It
+refuses before anything is spent: a corpus that isn't whole, a file that
+isn't the manifest's, a meter its bench refuses, a program whose sandbox or
+canary fails (replay_dev.py's, the canary on TEST's own lines), a program
+whose kept bench isn't what its commit, built again from nothing, makes (some
+90 s a commit, at the start alone), other meters than a TEST already started
+with, and a second TEST. It replays the hand net, and leaves out the runs it
+reads nothing to score in, counted by group in the tables and held by the
+start's record. It replays every program over every run, and each must be
+whole, its readings deleted unread: one that can't finish costs nothing. Then
+it records the start (the charge) in replay-test.jsonl (below), marks it beside
+the truth (started.json), copies the weights and the benches (meter_bench the
+frozen one, benches/NAME a program's) into DIR (this checkout's
+target/looped-meter/replay-test/run) and replays every run with every meter
+(`meter_bench replay` by DIR's copies alone, one process a run). A pass of
+replays whose bench isn't the record's when it ends is discarded; else the
+record takes a sha256 of every file of DIR/readings, and a call that finds
+others there discards them all. A call that can't finish
 the replays in CALL_LIMIT exits 3, and the next with the same arguments goes
 on. Once they are whole they are scored: the record takes the readings'
 sha256 and the scores' files', all on disk before it, then the tables are
@@ -129,22 +141,27 @@ replays a failed call left, and once TEST is scored prints the same tables
 again: other readings, bench, tool, corpus or scores are refused, and no file
 of the scores is written over. A restart (`--restart REASON`) is for a defect
 of the bench or of this tool found before any score (a replay that can't
-complete): it reruns the replays from nothing, with the same weights, on a
-bench or tool the record doesn't hold, and is refused once TEST is scored,
-with other weights or without a change, or with no reason.
+complete): it reruns the replays from nothing, with the same weights and the
+same programs, on a bench or tool the record doesn't hold, and is refused once
+TEST is scored, with other weights or programs or without a change, or with no
+reason. The bench it is for is the frozen one. A program is settled at the
+start, its meter, commit and bench's sha256, and no resume or restart takes
+another: that could be one tuned on the readings the start left.
 
 The record is <git dir>/looped-meter/replay-test.jsonl, appended to and
 never edited: a start, passes of replays, failed calls, restarts and the
-scoring. A line that isn't a record stops every call. Copies of the tables
+scoring. A start, a restart and the scoring hold the weights' sha256s; those
+and a pass of replays hold, of programs, the meter, commit and bench's sha256
+(meters). A line that isn't a record stops every call. Copies of the tables
 and summary are in <git dir>/looped-meter/replay-test/.
 
 # The scores
 
 replay_dev.py's: its samples (the hand net's reading known, read by `run`),
 its scorer (e10, e50, e90, in25, low, high, over, under and |e50| over a
-run, medians over runs), its MIN_RUNS. For each group: pooled, bucket, stack,
-stack and bucket together, links, group (reserved, new-rate, new-seed), rate
-and family, each weights file beside main's capacity and budget.
+run, medians over runs), its MIN_RUNS and groups: pooled, bucket, stack, stack
+and bucket together, links, group (reserved, new-rate, new-seed), rate, family
+and after a step, each meter beside main's capacity and budget.
 """
 
 import argparse
@@ -166,6 +183,7 @@ from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Callable, NamedTuple
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -174,11 +192,10 @@ import dev_run  # noqa: E402
 import replay_dev as rd  # noqa: E402
 import sim_obs  # noqa: E402
 from dev_run import Failed, read_json, sha256, size, spawn  # noqa: E402
-from replay_dev import CORPUS_COMMIT  # noqa: E402
+from replay_dev import CORPUS_COMMIT, file_sha  # noqa: E402
 
 REPO = rd.REPO
 
-GROUPS = ("reserved", "new-rate", "new-seed")
 RESERVED_SEEDS = tuple(range(9, 17))
 NEW_SEEDS = (9, 10, 11, 12)
 NEW_RATES = (11, 13, 16, 22)
@@ -284,30 +301,79 @@ def spec_cells():
     }
 
 
-CELLS = spec_cells()
-# spec_sha() of the runs TEST is: a list that differs in any run's name,
-# group, family, rates, test or settings, or lacks one, isn't TEST's.
-SPEC_SHA = "75969e2a4adb3377d56030adacdf5964db1d84b701cfc6a17c4a85bac919e164"
+# The DEV cell the control's runs are of, whatever the TEST's cells.
+CONTROL_CELL = "star-7-10"
+CONTROL = spec_cells()[CONTROL_CELL]
+
+
+def cell_rule(cell, c):
+    """Whether a cell of a group is one the group may hold."""
+    nominal = {r for _, rates in rd.CELLS.values() for _, r in rates}
+    reserved = cell in rd.RESERVED_CELLS
+    dev = cell in rd.CELLS
+    if c["group"] == "reserved":
+        return reserved and not dev and tuple(c["seeds"]) == RESERVED_SEEDS
+    if c["group"] == "new-rate":
+        v, r = cell.split("-")[1:]
+        ok = not reserved and not dev and int(v) in NEW_RATE_VIEWERS and tuple(c["seeds"]) == NEW_SEEDS
+        return ok and int(r) in NEW_RATES and r not in nominal and c["rates"] == ((0, r),)
+    return c["group"] == "new-seed" and cell in NEW_SEED_CELLS and dev and tuple(c["seeds"]) == NEW_SEEDS
+
+
+class Spec(NamedTuple):
+    """A TEST: the groups of its runs, its cells ({cell: {"group", "family",
+    "rates", "seeds", "test", "env"}}), whether a cell follows its group's
+    rule, and spec_sha() of its runs: a list that differs in any run's name,
+    group, family, rates, test or settings, or lacks one, isn't it."""
+
+    groups: tuple
+    cells: dict
+    rule: Callable
+    sha: str
+
+
+# The TESTs by name. A TEST's name is its lock's, its record's and its files':
+# NAME.jsonl, NAME-truth/ and NAME/ beside the ledger, NAME/ in a checkout.
+TESTS = {
+    "replay-test": Spec(
+        groups=("reserved", "new-rate", "new-seed"),
+        cells=spec_cells(),
+        rule=cell_rule,
+        sha="75969e2a4adb3377d56030adacdf5964db1d84b701cfc6a17c4a85bac919e164",
+    ),
+}
+
+
+def choose(name):
+    """Makes the TEST `name` the one everything here is of."""
+    global TEST, GROUPS, CELLS, RULE, SPEC_SHA
+    TEST, (GROUPS, CELLS, RULE, SPEC_SHA) = name, TESTS[name]
+
+
+choose("replay-test")
+
+
+def names(cells):
+    """The names of the runs of `cells`."""
+    each = ((cell, seed) for cell, c in cells.items() for seed in c["seeds"])
+    return {f"{cell}-{stack}-{bucket}-s{seed}" for cell, seed in each for stack in rd.STACKS for bucket in rd.BUCKETS}
 
 
 def spec_check():
-    """Refuses a TEST that isn't its rules' (the module's docstring)."""
-    nominal = {r for _, rates in rd.CELLS.values() for _, r in rates}
+    """Refuses a TEST that isn't its rules' (the module's docstring), or
+    shares a run with DEV, VALIDATION or another TEST."""
     for cell, c in CELLS.items():
-        reserved = cell in rd.RESERVED_CELLS
-        dev = cell in rd.CELLS
-        if c["group"] == "reserved":
-            ok = reserved and not dev and tuple(c["seeds"]) == RESERVED_SEEDS
-        elif c["group"] == "new-rate":
-            v, r = cell.split("-")[1:]
-            ok = not reserved and not dev and int(v) in NEW_RATE_VIEWERS and tuple(c["seeds"]) == NEW_SEEDS
-            ok = ok and int(r) in NEW_RATES and r not in nominal and c["rates"] == ((0, r),)
-        else:
-            ok = c["group"] == "new-seed" and cell in NEW_SEED_CELLS and dev and tuple(c["seeds"]) == NEW_SEEDS
-        if not ok or min(c["seeds"]) < rd.RESERVED_SEED:
+        if not RULE(cell, c) or min(c["seeds"]) < rd.RESERVED_SEED:
             raise Failed(f"the {c['group']} runs hold a cell, a rate or a seed that isn't TEST's")
     if spec_sha() != SPEC_SHA:
         raise Failed("the runs aren't TEST's: one is missing, or its settings, rates or family are others")
+    mine = names(CELLS)
+    for split in rd.SPLITS:
+        if mine & {i.name for i in rd.runs(split, b"").values()}:
+            raise Failed(f"a run of {TEST}'s is one of {split}'s")
+    for other, spec in TESTS.items():
+        if other != TEST and mine & names(spec.cells):
+            raise Failed(f"a run of {TEST}'s is one of {other}'s")
 
 
 class Run(rd.Run):
@@ -322,25 +388,27 @@ class Run(rd.Run):
         self.id = "r" + hmac.new(salt, self.name.encode(), "sha256").hexdigest()[:16]
 
 
+def settings(cell):
+    """The test and settings of a cell of TEST's, or the control's."""
+    return CONTROL if cell == CONTROL_CELL and cell not in CELLS else CELLS[cell]
+
+
 def sim_env(run):
     """The sim's settings of a run (no STRIMS_ variable but these, the seed
     and the output directory)."""
-    env = CELLS[run.cell]["env"]
+    env = settings(run.cell)["env"]
     return {**env, "STRIMS_SIM_RTC": "off" if run.stack == "tcp" else run.stack, "STRIMS_SIM_UPLINK_BURST": run.bucket}
 
 
 def everything(salt):
     """{id: Run} of TEST, in the ids' order."""
     spec_check()
-    dev = {i.name for split in rd.SPLITS for i in rd.runs(split, b"").values()}
     out = {}
     for cell, c in CELLS.items():
         for stack in rd.STACKS:
             for bucket in rd.BUCKETS:
                 for seed in c["seeds"]:
                     run = Run(cell, stack, bucket, seed, salt)
-                    if run.name in dev:
-                        raise Failed(f"one of the {run.group} runs is DEV's, not TEST's")
                     if run.id in out:
                         raise Failed("two runs have an id")
                     out[run.id] = run
@@ -564,6 +632,7 @@ class Ledger:
             else:
                 fields = RECORDS.get(r.get("kind")) if isinstance(r, dict) else None
                 bad = fields is None or any(not isinstance(r.get(k), t) for k, t in fields.items())
+                bad = bad or not isinstance(r.get("meters", {}), dict)
                 why = "not a start, restart, replayed, failed or scored record" if bad else None
                 why = why or ("the first record isn't a start" if not out and r["kind"] != "start" else None)
                 why = why or ("a second start" if out and r["kind"] == "start" else None)
@@ -604,29 +673,17 @@ def tool_sha():
 
 # --- the scores ----------------------------------------------------------------
 
-KINDS_ORDER = ("pooled", "bucket", "stack", "stack,bucket", "links", "group", "rate", "family")
-TABLE_WIDTH = 34
+KINDS_ORDER = ("pooled", "bucket", "stack", "stack,bucket", "links", "group", "rate", "family", "post-step")
 
 
 def groups_of(info, part):
-    """The groups a run's part is in: [(kind, label), ...]."""
-    if part == "all":
-        return [
-            ("pooled", "all"),
-            ("bucket", info.bucket),
-            ("stack", info.stack),
-            ("stack,bucket", f"{info.stack},{info.bucket}"),
-            ("group", info.group),
-            ("family", info.family),
-        ]
-    kind, label = part
-    return [(kind, label)] if kind in KINDS_ORDER else []
+    """The groups a run's part is in: [(kind, label), ...], replay_dev's of
+    these kinds and the TEST's own."""
+    own = [("group", info.group)] if part == "all" else []
+    return [g for g in rd.groups_of(info, part) if g[0] in KINDS_ORDER] + own
 
 
 def sort_key(kind, label):
-    if kind == "stack,bucket":
-        s, b = label.split(",")
-        return (rd.STACKS.index(s), rd.BUCKETS.index(b))
     if kind == "group":
         return GROUPS.index(label)
     if kind == "stack":
@@ -687,11 +744,6 @@ def meters_of(readings):
 
 
 # --- the harness ---------------------------------------------------------------
-
-def file_sha(path):
-    with open(path, "rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
-
 
 def sync_dir(path):
     """Syncs the file or directory at `path`."""
@@ -776,6 +828,17 @@ def scored_of(records):
     return next((r for r in records if r["kind"] == "scored"), None)
 
 
+def said(programs):
+    """What a refusal says of `programs` ({NAME: {"meter", ...}})."""
+    return ", ".join(f"{n} ({m['meter']}@{m['commit'][:12]}, meter_bench {m['bench_sha256'][:12]})" for n, m in programs.items()) or "no program"
+
+
+def programs_of(records):
+    """TEST's programs, its start's: {NAME: {"meter", "commit",
+    "bench_sha256"}}."""
+    return records[0].get("meters", {})
+
+
 def replayed_of(records):
     """The last record of what DIR's readings are, since TEST's latest start
     or restart (None before a pass of them)."""
@@ -787,15 +850,19 @@ class Test(rd.Harness):
     """TEST over `state` (the repository's shared record) and `work` (this
     checkout's bulky files)."""
 
-    LOCK, TOOL, WORK = ".replay-test-lock", "replay_test.py", "replay-test"
+    TOOL = "replay_test.py"
 
     def __init__(
-        self, state=None, work=None, bench=None, out=sys.stdout, repo=REPO, workers=None, sims=None, clock=time.monotonic, limit=CALL_LIMIT
+        self, state=None, work=None, bench=None, out=sys.stdout, repo=REPO, workers=None, sims=None, clock=time.monotonic, limit=CALL_LIMIT,
+        candidates=None,
     ):
-        super().__init__(state=state, work=work, bench=bench, out=out, repo=repo, workers=workers)
-        self.truth_root = self.state / "replay-test-truth"
-        self.ledger = Ledger(self.state / "replay-test.jsonl")
-        self.small = self.state / "replay-test"
+        self.LOCK, self.WORK = f".{TEST}-lock", TEST
+        super().__init__(state=state, work=work, bench=bench, out=out, repo=repo, workers=workers, candidates=candidates)
+        # The weights' bench is the frozen one.
+        self.bench = self.frozen = bench or self.frozen
+        self.truth_root = self.state / f"{TEST}-truth"
+        self.ledger = Ledger(self.state / f"{TEST}.jsonl")
+        self.small = self.state / TEST
         self.marker = self.truth_root / "started.json"
         self.dir = self.work / "run"
         self.own = self.dir / "meter_bench"
@@ -809,14 +876,35 @@ class Test(rd.Harness):
         try:
             self.bench.build(FRESH_LIMIT)
         except Failed as e:
-            raise Failed(f"{e}; {self.spent()} (`replay_test.py build` builds it)") from None
+            raise Failed(f"{e}; {self.spent()}") from None
         return {"bench_sha256": self.bench.sha256(), **rd.provenance(self.repo)}
 
-    def check(self, raw):
+    def unspent(self, call, *args):
+        """`call(*args)`, replay_dev's, whose refusal says what is spent."""
         try:
-            super().check(raw)
+            return call(*args)
         except Failed as e:
-            raise Failed(str(e).replace(" (nothing spent, nothing logged)", f" ({self.spent()})")) from None
+            why = str(e).replace("nothing spent, nothing logged", self.spent()).replace("nothing is spent", self.spent())
+            raise type(e)(why) from None
+
+    def check(self, raw):
+        self.unspent(super().check, raw)
+
+    def check_sandbox(self):
+        self.unspent(super().check_sandbox)
+
+    def check_program(self, bench, meter):
+        self.unspent(super().check_program, bench, meter)
+
+    def canary(self, bench, meter):
+        self.unspent(super().canary, bench, meter)
+
+    def canary_runs(self):
+        return rd.one_each(Truth(self.truth_root).runs)
+
+    def canaries(self):
+        """No use of the canary's weights left readings of TEST's runs."""
+        return []
 
     def budgets(self):
         self.say(f"record: {self.standing()}")
@@ -831,9 +919,14 @@ class Test(rd.Harness):
             return "TEST hasn't been started"
         return f"{len(records)} lines in {self.ledger.path}: started {records[0]['time']}, {'' if scored_of(records) else 'not '}scored"
 
-    def build(self):
+    def build(self, rev=None):
         spec_check()
-        return super().build()
+        if rev is not None:
+            return super().build(rev)
+        with self.lock():
+            self.budgets()
+            self.say(f"meter_bench: {self.bench.build(BUILD_LIMIT)}", f"sha256 {self.bench.sha256()}, the frozen bench")
+            return 0
 
     def tidy(self):
         """Removes what a killed call left half-made."""
@@ -943,8 +1036,8 @@ class Test(rd.Harness):
         want = {"spec": spec_sha(), "label": label, "commit": provenance["commit"], "corpus_commit": CORPUS_COMMIT}
         if meta and {k: meta.get(k) for k in want} != want:
             raise Failed(
-                "TEST's corpus is under way from another spec or binary: remove replay-test-truth/ and"
-                " target/looped-meter/replay-test/ to start it again (nothing is charged)"
+                f"TEST's corpus is under way from another spec or binary: remove {self.truth_root.name}/ and"
+                f" target/looped-meter/{self.WORK}/ to start it again (nothing is charged)"
             )
         if meta is None:
             self.truth_root.mkdir(parents=True, exist_ok=True)
@@ -966,12 +1059,12 @@ class Test(rd.Harness):
 
     def control_runs(self):
         """The DEV runs TEST's pipeline is checked against, in the DEV
-        corpus's ids: one a stack, star-7-10's, seed 1."""
+        corpus's ids: one a stack, CONTROL_CELL's, seed 1."""
         root = self.state / "replay-truth"
         manifest = read_json(root / "manifest.json")
         if not manifest:
             raise Failed("no DEV corpus: the sims can't be shown to be its")
-        names = {f"star-7-10-{stack}-{rd.BUCKETS[i % len(rd.BUCKETS)]}-s1" for i, stack in enumerate(rd.STACKS)}
+        names = {f"{CONTROL_CELL}-{stack}-{rd.BUCKETS[i % len(rd.BUCKETS)]}-s1" for i, stack in enumerate(rd.STACKS)}
         infos = {i.id: i for i in rd.runs("dev", rd.load_salt(root)).values() if i.name in names}
         if len(infos) != len(names) or any(n not in manifest["runs"] for n in infos):
             raise Failed("DEV's corpus lacks a control run")
@@ -1012,7 +1105,7 @@ class Test(rd.Harness):
             tasks = []
             for run, info in infos.items():
                 (out / run).mkdir(parents=True)
-                cmd = sim_command(path, CELLS[info.cell]["test"], sim_env(info), info.seed, out / run)
+                cmd = sim_command(path, settings(info.cell)["test"], sim_env(info), info.seed, out / run)
                 tasks.append((run, cmd, logs / run))
             try:
                 rd.run_all(tasks, max(1.0, deadline - self.clock()), self.repo, slots=SLOTS)
@@ -1029,7 +1122,7 @@ class Test(rd.Harness):
                         "k": run,
                         "dir": str(out / run),
                         "sim": "strims-sim",
-                        "test": CELLS[info.cell]["test"],
+                        "test": settings(info.cell)["test"],
                         "cell": info.cell,
                         "arm": label,
                         "seed": info.seed,
@@ -1224,9 +1317,47 @@ class Test(rd.Harness):
             if not p.is_file():
                 raise Failed(f"--weights {s}: no file {p}")
             out[name] = p.read_bytes()
-        if len(out) < 2:
-            raise Failed("TEST scores two weights files or more: looped.json and the candidates")
         return out
+
+    def programs(self, specs, weights):
+        """{NAME: rd.Program} of the --meters arguments, its name none of
+        `weights`."""
+        out = {}
+        for s in specs or []:
+            named, sep, program = s.rpartition("=")
+            meter, at, rev = program.partition("@")
+            if not at or not rev:
+                raise Failed(f"--meters {s}: [NAME=]METER@SHA")
+            name = named if sep else meter
+            if not NAME.fullmatch(name) or name in RESERVED_NAMES:
+                raise Failed(f"--meters {s}: a NAME is 1-14 letters, digits, - or _")
+            if name in out or name in weights:
+                raise Failed(f"--meters: {name} is named twice")
+            out[name] = rd.Program(meter, rev)
+            out[name].read()
+        return out
+
+    def built(self, programs):
+        """{NAME: {"meter", "commit", "bench_sha256"}} of `programs`, their
+        benches found."""
+        out = {}
+        for name, p in programs.items():
+            try:
+                commit, p.bench, sha = self.candidates.build(p.rev, FRESH_LIMIT)
+            except Failed as e:
+                raise Failed(f"{e}; {self.spent()} (`replay_test.py build --commit {p.rev}` builds it)") from None
+            out[name] = {"meter": p.meter, "commit": commit, "bench_sha256": sha}
+        return out
+
+    def rebuilt(self, made, deadline):
+        """Refuses a start on a kept bench that its commit, built from
+        nothing, doesn't make again."""
+        for commit, sha in sorted({(m["commit"], m["bench_sha256"]) for m in made.values()}):
+            self.say(f"building {commit[:12]} again")
+            try:
+                self.candidates.again(commit, sha, max(1.0, min(BUILD_LIMIT, deadline - self.clock())))
+            except Failed as e:
+                raise type(e)(f"{e}; {self.spent()}") from None
 
     def hand(self, files):
         """The name of the hand net among a start's `files` ({NAME: sha256}):
@@ -1239,9 +1370,12 @@ class Test(rd.Harness):
             raise Failed(f"one weights file is looped.json, the hand net DEV's corpus was made with (its sha256); {self.spent()}")
         return hand[0], manifest["bench_sha256"]
 
-    def run(self, specs, note, restart=None):
+    def run(self, specs, note, restart=None, meters=()):
         spec_check()
         weights = self.weights(specs)
+        programs = self.programs(meters, weights)
+        if len(weights) + len(programs) < 2:
+            raise Failed("TEST scores two meters or more: looped.json and the candidates")
         files = {n: sha256(raw) for n, raw in weights.items()}
         if not note.strip():
             raise Failed("--note says what the weights are")
@@ -1262,6 +1396,12 @@ class Test(rd.Harness):
                 raise Failed("TEST's corpus changed since it started")
             hand, dev_bench = (None, None) if records else self.hand(files)
             key = self.fresh()
+            made = self.built(programs)
+            if records and programs_of(records) != made:
+                raise Failed(
+                    f"this repository's TEST started at {records[0]['time']} on {said(programs_of(records))}, and these are {said(made)}:"
+                    " TEST runs once, and with those programs, of those commits and benches"
+                )
             tool = tool_sha()
             if bad := self.damaged(truth.manifest, truth.runs):
                 raise Failed(
@@ -1279,12 +1419,19 @@ class Test(rd.Harness):
             else:
                 for raw in weights.values():
                     self.check(raw)
+                for p in programs.values():
+                    p.check(self)
             if restart is not None:
                 self.may_restart(records, key, tool)
+            if not records:
+                self.rebuilt(made, deadline)
             try:
                 quiet = None
                 if not records or restart is not None:
+                    for p in programs.values():
+                        p.canary(self)
                     quiet = self.quiet(weights[records[0]["hand"] if records else hand], truth, deadline)
+                    self.whole(programs, truth, deadline)
             except rd.Overran:
                 return self.unfinished()
             if records and restart is not None:
@@ -1295,6 +1442,7 @@ class Test(rd.Harness):
                     "time": now(),
                     "dir": str(self.dir),
                     "weights": files,
+                    **({"meters": made} if made else {}),
                     "note": note,
                     "hand": hand,
                     "quiet": quiet,
@@ -1309,17 +1457,17 @@ class Test(rd.Harness):
                 self.ledger.append(start)
                 self.charged = True
                 records = [start]
-                self.say(f"TEST charged ({self.ledger.path}): its one use, {len(truth.runs) - len(quiet)} runs, {', '.join(files)}")
+                self.say(f"TEST charged ({self.ledger.path}): its one use, {len(truth.runs) - len(quiet)} runs, {', '.join([*files, *made])}")
             try:
                 self.mark(records[0])
-                return self.replays(records[0], weights, truth, deadline)
+                return self.replays(records[0], weights, programs, truth, deadline)
             except BaseException as e:
                 if isinstance(e, KeyboardInterrupt):
                     reason = "interrupted"
                 else:
                     reason = str(e) if isinstance(e, Failed) else f"{type(e).__name__}: {e}"
                 scored = scored_of(self.ledger.records())
-                self.ledger.append({"kind": "failed", "time": now(), "dir": str(self.dir), "reason": reason})
+                self.ledger.append({"kind": "failed", "time": now(), "dir": str(self.dir), "reason": rd.one_line(reason)})
                 if isinstance(e, Failed):
                     then = f"TEST is scored: `score {self.dir}` writes its tables" if scored else (
                         "TEST is spent: `run` with the same arguments goes on with it")
@@ -1367,6 +1515,23 @@ class Test(rd.Harness):
         self.say(*left_out(truth.infos, dict.fromkeys(out, QUIET)))
         return out
 
+    def whole(self, programs, truth, deadline):
+        """Refuses a program one of whose replays, over every one of TEST's
+        runs, isn't whole, in a directory deleted unread but for that: a
+        program that can't finish costs nothing."""
+        with tempfile.TemporaryDirectory(prefix="check-", dir=self.work) as d:
+            for name, p in programs.items():
+                to = {n: Path(d) / f"{n}.jsonl" for n in truth.runs}
+                tasks = [(f"{name}'s {n}", *p.replay(n, rd.obs_paths(self.work, i)[0], to[n])[1:]) for n, i in truth.runs.items()]
+                try:
+                    rd.run_all(tasks, min(REPLAY_LIMIT, max(1.0, deadline - self.clock())), self.repo)
+                except rd.Overran:
+                    raise
+                except Failed as e:
+                    raise type(e)(f"{e}; {self.spent()}") from None
+                if bad := [n for n in truth.runs if whole_readings(to[n]) is None]:
+                    raise Failed(f"{name}'s replay of {bad[0]} isn't whole; {self.spent()}")
+
     def told(self, records, truth):
         """The runs TEST replays and scores: {id: Run}."""
         quiet = set(latest_of(records)["quiet"])
@@ -1381,7 +1546,7 @@ class Test(rd.Harness):
 
     def restart(self, records, files, reason, key, tool, quiet):
         """Reruns TEST's replays from nothing on another bench or tool."""
-        latest = latest_of(records)
+        latest, programs = latest_of(records), programs_of(records)
         discarded = self.discard("nothing restarted")
         self.ledger.append(
             {
@@ -1390,6 +1555,7 @@ class Test(rd.Harness):
                 "restart": reason,
                 "dir": str(self.dir),
                 "weights": files,
+                **({"meters": programs} if programs else {}),
                 "quiet": quiet,
                 "old_bench_sha256": latest["bench_sha256"],
                 "bench_sha256": key["bench_sha256"],
@@ -1419,30 +1585,53 @@ class Test(rd.Harness):
             out[name] = snap
         return out
 
-    def own_bench(self, want):
-        """DIR's copy of the bench `want` (a sha256) names, which alone
+    def copied(self, own, bench, want):
+        """DIR's copy `own` of the bench `want` (a sha256) names, which alone
         replays. One that isn't it may have made the readings here: they are
-        discarded, and it is copied again."""
-        if not self.own.is_file() or file_sha(self.own) != want:
-            if self.own.exists() and (n := self.discard("its bench was changed")):
-                self.say(f"{self.own} was changed: {n} replays discarded")
-            tmp = self.own.with_name(f".{self.own.name}.{os.getpid()}")
-            shutil.copyfile(self.bench.path, tmp)
+        discarded, and it is copied again from `bench`."""
+        if not own.is_file() or file_sha(own) != want:
+            if own.exists() and (n := self.discard("its bench was changed")):
+                self.say(f"{own} was changed: {n} replays discarded")
+            own.parent.mkdir(parents=True, exist_ok=True)
+            tmp = own.with_name(f".{own.name}.{os.getpid()}")
+            shutil.copyfile(bench, tmp)
             os.chmod(tmp, 0o555)
-            os.replace(tmp, self.own)
-            if file_sha(self.own) != want:
+            os.replace(tmp, own)
+            if file_sha(own) != want:
                 raise Failed("meter_bench isn't the one TEST was charged with")
-        return self.own
+        return own
+
+    def own_bench(self, want):
+        """DIR's copy of the weights' bench."""
+        return self.copied(self.own, self.bench.path, want)
+
+    def program_bench(self, name):
+        """DIR's copy of a program's bench."""
+        return self.dir / "benches" / name
+
+    def wants(self, records):
+        """{DIR's copies of the benches: the sha256 the record holds}."""
+        theirs = {self.program_bench(n): m["bench_sha256"] for n, m in programs_of(records).items()}
+        return {self.own: latest_of(records)["bench_sha256"], **theirs}
 
     def reading(self, name, run):
         return self.dir / "readings" / name / f"{run}.jsonl"
 
-    def replays(self, start, weights, truth, deadline):
+    def replays(self, start, weights, programs, truth, deadline):
         """Replays what TEST lacks, then scores it: 0, or UNFINISHED."""
         records = self.ledger.records()
-        want = latest_of(records)["bench_sha256"]
-        snaps = self.snapshots(weights, start)
-        bench = self.own_bench(want)
+        wants = self.wants(records)
+        meters = {}
+        for name, snap in self.snapshots(weights, start).items():
+            meters[name] = rd.Weights(snap)
+            meters[name].copy = snap
+        own = str(self.own_bench(wants[self.own]))
+        for name, p in programs.items():
+            theirs = self.program_bench(name)
+            meters[name] = rd.Program(p.meter, p.rev)
+            meters[name].bench = str(self.copied(theirs, p.bench, wants[theirs]))
+        for name in weights:
+            meters[name].bench = own
         for p in (self.dir / "readings").rglob("*.part"):
             p.unlink()
         last = replayed_of(records)
@@ -1450,20 +1639,21 @@ class Test(rd.Harness):
             if n := self.discard("they aren't the record's"):
                 self.say(f"{n} replays the record doesn't hold (a killed call's, or changed) discarded")
         infos = self.told(records, truth)
-        paths = {(name, run): self.reading(name, run) for name in snaps for run in infos}
+        paths = {(name, run): self.reading(name, run) for name in meters for run in infos}
         todo = [t for t, p in paths.items() if whole_readings(p) is None]
         if todo:
             limit = min(REPLAY_LIMIT, deadline - self.clock())
             if limit < 30:
                 return self.unfinished()
-            self.say(f"replaying {len(todo)} of {len(paths)} runs with the weights files")
-            if not self.replay(todo, paths, infos, snaps, bench, want, limit):
+            self.say(f"replaying {len(todo)} of {len(paths)} runs with the meters")
+            if not self.replay(todo, paths, infos, meters, wants, programs_of(records), limit):
                 return self.unfinished()
         return self.publish("run", start, truth)
 
-    def replay(self, todo, paths, infos, snaps, bench, want, limit):
-        """A pass of replays, recorded: whether it finished. Those of a bench
-        that isn't `want` by the pass's end are discarded."""
+    def replay(self, todo, paths, infos, meters, wants, programs, limit):
+        """A pass of replays, recorded with the `programs` TEST started on:
+        whether it finished. They are discarded where a bench isn't what
+        `wants` says by its end."""
         made, error = [], None
 
         def part(task):
@@ -1478,26 +1668,26 @@ class Test(rd.Harness):
         for task in todo:
             paths[task].parent.mkdir(parents=True, exist_ok=True)
             paths[task].unlink(missing_ok=True)
-        tasks = [
-            (t, [str(bench), *rd.replay_args(rd.obs_paths(self.work, infos[t[1]])[0], snaps[t[0]])], part(t)) for t in todo
-        ]
+        tasks = [meters[t[0]].replay(t, rd.obs_paths(self.work, infos[t[1]])[0], part(t)) for t in todo]
         try:
             rd.run_all(tasks, limit, self.repo, done)
         except BaseException as e:
             error = e
         for task in todo:
             part(task).unlink(missing_ok=True)
-        if not bench.is_file() or file_sha(bench) != want:
-            for task in made:
-                paths[task].unlink(missing_ok=True)
-            raise Failed(f"{bench} changed under its replays: the {len(made)} of this call are discarded") from error
+        for bench, want in wants.items():
+            if not bench.is_file() or file_sha(bench) != want:
+                for task in made:
+                    paths[task].unlink(missing_ok=True)
+                raise Failed(f"{bench} changed under its replays: the {len(made)} of this call are discarded") from error
         missing = sum(not p.exists() for p in paths.values())
         self.ledger.append(
             {
                 "kind": "replayed",
                 "time": now(),
                 "dir": str(self.dir),
-                "bench_sha256": want,
+                "bench_sha256": wants[self.own],
+                **({"meters": programs} if programs else {}),
                 "readings_sha256": self.readings_sha(),
                 "missing": missing,
             }
@@ -1514,14 +1704,16 @@ class Test(rd.Harness):
         t = self.clock()
         records = self.ledger.records()
         latest, scored, last = latest_of(records), scored_of(records), replayed_of(records)
-        if not self.own.is_file() or file_sha(self.own) != latest["bench_sha256"]:
-            raise Failed(f"{self.own} isn't the bench TEST's replays are recorded with")
+        for bench, want in self.wants(records).items():
+            if not bench.is_file() or file_sha(bench) != want:
+                raise Failed(f"{bench} isn't the bench TEST's replays are recorded with")
         held = scored or last
         if last is None or last["missing"] or last["bench_sha256"] != latest["bench_sha256"]:
             raise Failed(f"the replays of TEST in {self.dir} aren't whole: `run` goes on with them")
         if self.readings_sha() != held["readings_sha256"] or held["readings_sha256"] != last["readings_sha256"]:
             raise Failed(f"the replays in {self.dir} aren't those the record holds: nothing is scored")
-        hand, names = start["hand"], list(start["weights"])
+        programs = programs_of(records)
+        hand, names = start["hand"], [*start["weights"], *programs]
         infos = self.told(records, truth)
         readings = {name: {run: whole_readings(self.reading(name, run)) for run in infos} for name in names}
         if any(x is None for xs in readings.values() for x in xs.values()):
@@ -1531,6 +1723,7 @@ class Test(rd.Harness):
         summary.update(
             {
                 "weights": start["weights"],
+                **({"meters": programs} if programs else {}),
                 "hand": hand,
                 "note": start["note"],
                 "reference": {
@@ -1564,6 +1757,7 @@ class Test(rd.Harness):
                     "time": now(),
                     "dir": str(self.dir),
                     "weights": start["weights"],
+                    **({"meters": programs} if programs else {}),
                     "bench_sha256": latest["bench_sha256"],
                     "tool_sha256": latest["tool_sha256"],
                     "readings_sha256": last["readings_sha256"],
@@ -1585,12 +1779,16 @@ class Test(rd.Harness):
             f"TEST: {summary['runs']} runs of {len(infos)} ({len(out)} left out), {summary['rows']} rows",
             *left_out(infos, out),
             "weights: " + ", ".join(f"{n} {s[:12]}" for n, s in start["weights"].items()) + f"; hand net: {start['hand']}",
+            *(
+                f"program {n}: {m['meter']} at {m['commit'][:12]}, meter_bench {m['bench_sha256'][:12]}"
+                for n, m in start.get("meters", {}).items()
+            ),
             f"sims {CORPUS_COMMIT[:12]}, meter_bench {bench[:12]} ({same}); null readings "
             + ", ".join(f"{n} {k}" for n, k in summary["null_readings"].items()),
             f"groups of fewer than {rd.MIN_RUNS} runs aren't told",
             "",
         ]
-        return "\n".join([*head, rd.table(summary["groups"], names, TABLE_WIDTH)])
+        return "\n".join([*head, rd.table(summary["groups"], names)])
 
     # --- score ---
 
@@ -1668,27 +1866,32 @@ def fold_jobs(path):
 
 def main(argv=None, test=None):
     p = argparse.ArgumentParser(prog="replay_test.py", description="The looped meter's replay TEST, run once.", allow_abbrev=False)
+    p.add_argument("--test", choices=list(TESTS), default=TEST, help="which TEST")
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("build", help="build the release meter_bench (up to 14 minutes)", allow_abbrev=False)
+    b = sub.add_parser("build", help="the frozen meter_bench, or a program's, built (up to 14 minutes)", allow_abbrev=False)
+    b.add_argument("--commit", metavar="SHA", help="the program's commit")
     sub.add_parser("plan", help="TEST's runs, the sims' wall and disk, and the record", allow_abbrev=False)
     sub.add_parser("sims", help="make TEST's corpus (resumable, no scoring)", allow_abbrev=False)
-    r = sub.add_parser("run", help="TEST's one use: replay and score the weights files", allow_abbrev=False)
-    r.add_argument("--weights", action="append", metavar="NAME=PATH", required=True)
-    r.add_argument("--note", required=True, help="what the weights are")
+    r = sub.add_parser("run", help="TEST's one use: replay and score the meters", allow_abbrev=False)
+    r.add_argument("--weights", action="append", metavar="NAME=PATH", required=True, help="a weights file, read by the frozen bench")
+    r.add_argument("--meters", action="append", metavar="[NAME=]METER@SHA", help="a program: a meter of a commit's bench")
+    r.add_argument("--note", required=True, help="what the meters are")
     r.add_argument("--restart", metavar="REASON", help="rerun TEST's replays after a bench or tool defect (the module docstring's rule)")
     s = sub.add_parser("score", help="score the recorded TEST's whole replays again", allow_abbrev=False)
     s.add_argument("dir")
     a = p.parse_args(argv)
     try:
+        if a.test != TEST:
+            choose(a.test)
         test = test or Test()
         if a.cmd == "build":
-            return test.build()
+            return test.build(a.commit)
         if a.cmd == "plan":
             return test.plan()
         if a.cmd == "sims":
             return test.sims()
         if a.cmd == "run":
-            return test.run(a.weights, a.note, restart=a.restart)
+            return test.run(a.weights, a.note, restart=a.restart, meters=a.meters)
         return test.score(a.dir)
     except Failed as e:
         print(f"replay_test.py: {e}", file=sys.stderr)
