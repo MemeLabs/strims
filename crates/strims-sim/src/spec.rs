@@ -9,6 +9,7 @@
 //! Times are simulated time since the start of the run.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -830,6 +831,10 @@ pub struct Scenario {
     /// Every node's meter log (`NodeConfig::meter_log`) goes to this sink.
     /// None by default. Changes no trace.
     pub meter_log: Option<MeterLogs>,
+    /// Every node's meter log goes into a capture file of its own in this
+    /// directory ([`crate::meter_capture`], `STRIMS_SIM_METER_CAPTURE`).
+    /// None by default. Changes no trace.
+    pub meter_capture: Option<PathBuf>,
     /// The network (an index into `networks`) every host publishes its
     /// swarms on and finds their other hosts through ([`Scenario::organic`]):
     /// transfer discovery's peer index searches, then a peer exchange to
@@ -1434,6 +1439,7 @@ impl Scenario {
             tcp_segment: None,
             stored_chunks: false,
             meter_log: None,
+            meter_capture: None,
             discovery: None,
             signal_on_bridge: false,
             exp: BTreeSet::new(),

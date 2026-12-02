@@ -503,6 +503,7 @@ fn start_capture(
         label,
         max_file_bytes: c.max_file_bytes,
         tap: c.tap,
+        meter: c.meter,
     };
     match strims_ppspp_capture::Capture::new(sink, opts, now, runner) {
         Ok(c) => Some(c),
@@ -558,7 +559,8 @@ impl State {
         runner.set_push_read(config.push_read || meters_uplink);
         runner.set_reads_unsent(reads_unsent);
         runner.set_upload_meter(config.upload_meter);
-        runner.set_meter_log(config.meter_log.is_some());
+        let meter_capture = config.ppspp_capture.as_ref().is_some_and(|c| c.meter);
+        runner.set_meter_log(config.meter_log.is_some() || meter_capture);
         runner.set_forecasts(config.forecast_log);
         runner.set_request_log(config.request_log);
         runner.set_parent_log(config.parent_log.is_some());
@@ -1064,7 +1066,8 @@ impl State {
             link_sink,
             ..
         } = self;
-        let mut c = capture.as_mut();
+        // A meter capture takes no samples.
+        let mut c = capture.as_mut().filter(|c| !c.meter_only());
         if c.is_none() && link_sink.is_none() {
             return;
         }
@@ -1174,7 +1177,7 @@ impl State {
     }
 
     /// Writes the runner's tap events to the capture. A capture whose
-    /// writes failed stops here.
+    /// writes failed stops here, a meter capture's log with it.
     fn drain_capture(&mut self, now: Time) {
         let Some(c) = &mut self.capture else {
             return;
@@ -1183,6 +1186,9 @@ impl State {
         if let Some(e) = c.error() {
             tracing::warn!(error = %e, "ppspp capture stopped");
             let _ = c.stop(&mut self.runner);
+            if c.meter_only() && self.meter_sink.is_none() {
+                self.runner.set_meter_log(false);
+            }
             self.capture = None;
         }
     }
@@ -1352,7 +1358,7 @@ impl State {
             log.record(link_id(peer), LinkEvent::Peer(host_id));
         }
         let pp = self.runner.add_peer(&host_id.to_bytes(), now);
-        if self.meter_sink.is_some() {
+        if self.meter_sink.is_some() || self.capture.as_ref().is_some_and(|c| c.meter_only()) {
             let kind = match self.vnic.link_kind(peer) {
                 Some(LinkKind::Tcp) => MeterLinkKind::Tcp,
                 Some(LinkKind::Ws) => MeterLinkKind::WebSocket,
@@ -1964,16 +1970,28 @@ impl State {
     }
 
     /// Hands the runner's meter log since the last call to its sink
-    /// (`NodeConfig::meter_log`).
+    /// (`NodeConfig::meter_log`) and to a meter capture.
     fn drain_meter_log(&mut self) {
-        let Some(sink) = &self.meter_sink else {
+        let sink = self.meter_sink.as_ref();
+        let mut capture = self.capture.as_mut().filter(|c| c.meter_only());
+        if sink.is_none() && capture.is_none() {
             return;
-        };
-        let lost = self
-            .runner
-            .drain_meter_log(|r| (sink.0)(MeterLogEntry::Record(r)));
+        }
+        let lost = self.runner.drain_meter_log(|r| {
+            if let Some(c) = &mut capture {
+                c.meter(&r);
+            }
+            if let Some(sink) = sink {
+                (sink.0)(MeterLogEntry::Record(r));
+            }
+        });
         if lost > 0 {
-            (sink.0)(MeterLogEntry::Lost(lost));
+            if let Some(c) = capture {
+                c.meter_lost(lost);
+            }
+            if let Some(sink) = sink {
+                (sink.0)(MeterLogEntry::Lost(lost));
+            }
         }
     }
 

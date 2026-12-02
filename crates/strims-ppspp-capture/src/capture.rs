@@ -61,14 +61,20 @@ use std::io::{self, Write};
 use strims_base::time::{Duration, Time};
 use strims_binmap::Bin;
 use strims_ppspp::codec::Stream;
+use strims_ppspp::meter_log::MeterRecord;
 use strims_ppspp::{
     Admission, AdmitRule, FrameRead, HolderLeft, LagEstimate, ParentAction, PeerKey, PushMode,
     Runner, SeedAllocation, SeedQos, Shed, Swarm, SwarmKey, TapEvent, TapKind, TapLevel,
 };
 
-use crate::format::{Clock, Dir, Header, Record, SampleRecord, SwarmParams, TapRecord};
+use crate::format::{Clock, Dir, Header, MAX_RECORD, Record, SampleRecord, SwarmParams, TapRecord};
+use crate::meter;
 use crate::sample::Sample;
 use crate::writer::Writer;
+
+/// The most bytes of a meter record's body: a record's, less its kind and its
+/// longest time delta.
+const MAX_METER_BODY: usize = MAX_RECORD - 11;
 
 /// How a field reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -403,6 +409,13 @@ pub struct Options<'a> {
     /// Capture the runner's decisions; without them a capture holds the
     /// frames and the lifecycle.
     pub tap: bool,
+    /// A meter capture: the meter log the driver passes
+    /// ([`Capture::meter`]) and the lifecycle, and no frame, decision or
+    /// sample, whatever `tap` says. It keeps one file, whatever
+    /// `max_file_bytes` says: a log replays from its first record alone. It
+    /// names no one, whatever `node` and `label` say: the header's, the
+    /// peers' names and the swarms' ids are empty, and the channels' ids 0.
+    pub meter: bool,
 }
 
 /// What a capture has written.
@@ -414,6 +427,8 @@ pub struct Stats {
     pub bytes_out: u64,
     pub tap_records: u64,
     pub samples: u64,
+    /// Entries of the meter log.
+    pub meter_records: u64,
     pub files: u64,
     /// Bytes written to every file.
     pub written: u64,
@@ -429,6 +444,12 @@ pub struct Capture<S: Sink> {
     label: String,
     max_file_bytes: u64,
     tap: bool,
+    meter: bool,
+    /// The time of the latest meter record, at which one without a time is
+    /// written.
+    meter_time: Time,
+    /// Scratch for a meter record's body. Bound: the largest entry.
+    meter_body: Vec<u8>,
     /// Bound: the runner's peers (a removed peer leaves).
     peers: BTreeMap<PeerKey, u32>,
     next_peer: u32,
@@ -465,10 +486,21 @@ impl<S: Sink> Capture<S> {
             sink,
             writer: None,
             clock: opts.clock,
-            node: opts.node.to_vec(),
-            label: opts.label.to_owned(),
-            max_file_bytes: opts.max_file_bytes,
-            tap: opts.tap,
+            node: if opts.meter {
+                Vec::new()
+            } else {
+                opts.node.to_vec()
+            },
+            label: if opts.meter {
+                String::new()
+            } else {
+                opts.label.to_owned()
+            },
+            max_file_bytes: if opts.meter { 0 } else { opts.max_file_bytes },
+            tap: opts.tap && !opts.meter,
+            meter: opts.meter,
+            meter_time: now,
+            meter_body: Vec::new(),
             peers: BTreeMap::new(),
             next_peer: 1,
             swarms: BTreeMap::new(),
@@ -479,7 +511,7 @@ impl<S: Sink> Capture<S> {
             error: None,
             tap_stopped: false,
         };
-        runner.set_tap(if opts.tap {
+        runner.set_tap(if c.tap {
             TapLevel::All
         } else {
             TapLevel::Lifecycle
@@ -538,6 +570,11 @@ impl<S: Sink> Capture<S> {
         )?;
         self.writer = Some(w);
         self.stats.files = index + 1;
+        if self.meter {
+            let mut body = Vec::new();
+            meter::encode_version(&mut body);
+            self.write(now, &Record::Meter(&body))?;
+        }
         self.snapshot(now, runner)
     }
 
@@ -545,25 +582,60 @@ impl<S: Sink> Capture<S> {
     fn snapshot(&mut self, now: Time, runner: &Runner) -> io::Result<()> {
         for (key, name) in runner.peers() {
             let peer = self.peer_id(key);
-            self.write(now, &Record::Peer { peer, name })?;
+            self.write_peer(now, peer, name)?;
         }
         for (key, swarm) in runner.swarms() {
             let id = self.swarm_id(key);
-            self.write(now, &swarm_record(id, swarm))?;
+            self.write_swarm(now, id, swarm)?;
         }
         for (peer, swarm, channel, peer_channel) in runner.channels() {
             let (peer, swarm) = (self.peer_id(peer), self.swarm_id(swarm));
-            self.write(
-                now,
-                &Record::ChannelOpen {
-                    peer,
-                    swarm,
-                    channel,
-                    peer_channel,
-                },
-            )?;
+            self.write_channel(now, peer, swarm, channel, peer_channel)?;
         }
         Ok(())
+    }
+
+    /// A peer's record; a meter capture's has no name.
+    fn write_peer(&mut self, now: Time, peer: u32, name: &[u8]) -> io::Result<()> {
+        let name: &[u8] = if self.meter { &[] } else { name };
+        self.write(now, &Record::Peer { peer, name })
+    }
+
+    /// A swarm's record; a meter capture's has no swarm id.
+    fn write_swarm(&mut self, now: Time, id: u32, swarm: &Swarm) -> io::Result<()> {
+        let mut record = swarm_record(id, swarm);
+        if self.meter
+            && let Record::Swarm { id, .. } = &mut record
+        {
+            *id = &[];
+        }
+        self.write(now, &record)
+    }
+
+    /// A channel's record; a meter capture's has no channel ids, which its two
+    /// ends share.
+    fn write_channel(
+        &mut self,
+        now: Time,
+        peer: u32,
+        swarm: u32,
+        channel: u64,
+        peer_channel: u64,
+    ) -> io::Result<()> {
+        let (channel, peer_channel) = if self.meter {
+            (0, 0)
+        } else {
+            (channel, peer_channel)
+        };
+        self.write(
+            now,
+            &Record::ChannelOpen {
+                peer,
+                swarm,
+                channel,
+                peer_channel,
+            },
+        )
     }
 
     fn peer_id(&mut self, key: PeerKey) -> u32 {
@@ -646,7 +718,7 @@ impl<S: Sink> Capture<S> {
                     && let Some(name) = runner.peer_id(key)
                 {
                     let peer = self.peer_id(key);
-                    self.write(now, &Record::Peer { peer, name })?;
+                    self.write_peer(now, peer, name)?;
                 }
             }
             TapKind::PeerRemoved => {
@@ -662,7 +734,7 @@ impl<S: Sink> Capture<S> {
                     && let Some(s) = runner.swarm(key)
                 {
                     let id = self.swarm_id(key);
-                    self.write(now, &swarm_record(id, s))?;
+                    self.write_swarm(now, id, s)?;
                 }
             }
             TapKind::SwarmRemoved => {
@@ -678,15 +750,7 @@ impl<S: Sink> Capture<S> {
                 peer_channel,
             } => {
                 if let (Some(peer), Some(swarm)) = (peer, swarm) {
-                    self.write(
-                        now,
-                        &Record::ChannelOpen {
-                            peer,
-                            swarm,
-                            channel,
-                            peer_channel,
-                        },
-                    )?;
+                    self.write_channel(now, peer, swarm, channel, peer_channel)?;
                 }
             }
             TapKind::ChannelClosed => {
@@ -707,10 +771,56 @@ impl<S: Sink> Capture<S> {
         Ok(())
     }
 
+    /// Whether this is a meter capture ([`Options::meter`]).
+    pub fn meter_only(&self) -> bool {
+        self.meter
+    }
+
+    /// Writes a record of the runner's meter log, in a meter capture. The
+    /// driver drains the log ([`Runner::drain_meter_log`]), which it turned on
+    /// before the runner's first peer, and passes every record in order.
+    pub fn meter(&mut self, record: &MeterRecord) {
+        if !self.meter || !self.live() {
+            return;
+        }
+        if !record.at.is_nil() {
+            self.meter_time = record.at;
+        }
+        let mut body = std::mem::take(&mut self.meter_body);
+        body.clear();
+        meter::encode(record, self.meter_time, &mut body);
+        if body.len() > MAX_METER_BODY {
+            // Past what a reader takes: the log lost it.
+            body.clear();
+            meter::encode_lost(1, &mut body);
+        }
+        self.meter_entry(body);
+    }
+
+    /// Notes that the runner's meter log left `count` records out, in a meter
+    /// capture: such a log doesn't replay.
+    pub fn meter_lost(&mut self, count: u64) {
+        if !self.meter || !self.live() {
+            return;
+        }
+        let mut body = std::mem::take(&mut self.meter_body);
+        body.clear();
+        meter::encode_lost(count, &mut body);
+        self.meter_entry(body);
+    }
+
+    fn meter_entry(&mut self, body: Vec<u8>) {
+        self.stats.meter_records += 1;
+        if let Err(e) = self.write(self.meter_time, &Record::Meter(&body)) {
+            self.fail(e);
+        }
+        self.meter_body = body;
+    }
+
     /// Writes a sample of the state below ppspp: of `peer`'s link, or of
     /// the node.
     pub fn sample(&mut self, now: Time, peer: Option<PeerKey>, sample: &Sample) {
-        if !self.live() {
+        if self.meter || !self.live() {
             return;
         }
         let peer = peer.map_or(0, |p| self.peer_id(p));
@@ -725,7 +835,7 @@ impl<S: Sink> Capture<S> {
     /// Writes a frame. Peers the capture hasn't seen get an id here; the
     /// drains before a frame normally name them first.
     pub fn frame(&mut self, now: Time, dir: Dir, peer: PeerKey, body: &[u8]) {
-        if !self.live() {
+        if self.meter || !self.live() {
             return;
         }
         let peer = self.peer_id(peer);
@@ -755,7 +865,7 @@ impl<S: Sink> Capture<S> {
 
     /// Notes that the runner refused the frame just written.
     pub fn frame_error(&mut self, now: Time, peer: PeerKey, error: &dyn std::fmt::Display) {
-        if !self.live() {
+        if self.meter || !self.live() {
             return;
         }
         let peer = self.peer_id(peer);

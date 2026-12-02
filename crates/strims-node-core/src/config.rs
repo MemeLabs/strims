@@ -339,6 +339,12 @@ pub struct PpsppCapture {
     pub max_file_bytes: u64,
     /// Capture the runner's decisions, not only its frames.
     pub tap: bool,
+    /// A meter capture (`strims_ppspp_capture::Options::meter`): the runner's
+    /// meter log, turned on as [`NodeConfig::meter_log`] turns it on, and the
+    /// lifecycle, without frames, decisions or samples. Its file names no
+    /// one. A node that shuts down writes its last records; one that is
+    /// dropped without leaves a prefix, as the log's sink gets one.
+    pub meter: bool,
 }
 
 impl fmt::Debug for PpsppCapture {
@@ -346,6 +352,7 @@ impl fmt::Debug for PpsppCapture {
         f.debug_struct("PpsppCapture")
             .field("max_file_bytes", &self.max_file_bytes)
             .field("tap", &self.tap)
+            .field("meter", &self.meter)
             .finish_non_exhaustive()
     }
 }

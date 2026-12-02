@@ -32,6 +32,7 @@ use strims_testbed::record::{TimerContext, TimerLog};
 use strims_wan::live::Au;
 
 use crate::memory::{GroupCounters, MemoryGroup};
+use crate::meter_capture::MeterFiles;
 use crate::net::SendBuffers;
 use crate::report::{
     ArrivalHostRecord, ForecastRecord, HaveHostRecord, HostReport, LinkHostKey, LinkHostRows,
@@ -469,6 +470,8 @@ pub(crate) struct World {
     /// takes what came at each stats sample ([`World::take_loops`]).
     loops_tx: mpsc::Sender<(HostIx, u32, LoopEntry)>,
     loops_rx: mpsc::Receiver<(HostIx, u32, LoopEntry)>,
+    /// The nodes' meter captures ([`Scenario::meter_capture`]).
+    pub(crate) meter_files: Option<MeterFiles>,
     pub st: RefCell<WorldState>,
     /// The run's colluders ([`hostile::Group`](crate::hostile::Group)).
     colluders: crate::hostile::Group,
@@ -663,8 +666,13 @@ impl World {
         let (stopped_tx, stopped_rx) = mpsc::channel();
         let (checks_tx, checks_rx) = mpsc::channel();
         let (loops_tx, loops_rx) = mpsc::channel();
+        let meter_files = spec
+            .meter_capture
+            .as_deref()
+            .map(|dir| MeterFiles::new(dir, &spec, seed));
         World {
             seed,
+            meter_files,
             spec,
             profile_keys,
             swarm_keys,
@@ -911,6 +919,11 @@ impl World {
         if let Some(logs) = self.spec.meter_log.clone() {
             c.meter_log = Some(MeterSink(Arc::new(move |e| (logs.0)(h, incarnation, e))));
         }
+        if let Some(files) = &self.meter_files
+            && spec.class != crate::HostClass::Infra
+        {
+            c.ppspp_capture = Some(files.capture(h, incarnation));
+        }
         if let Some(dir) = &self.spec.capture {
             let path = dir.join(format!("{}-{incarnation}.ppcap", spec.name));
             let offset = self.clock_lead(h);
@@ -925,6 +938,7 @@ impl World {
                 }),
                 max_file_bytes: 0,
                 tap: true,
+                meter: false,
             });
         }
         Some(c)
@@ -1082,6 +1096,16 @@ impl World {
                 s.down = true;
             }
         });
+    }
+
+    /// Whether `h`'s `incarnation` stopped without closing its links: a
+    /// crash, an abrupt departure.
+    pub fn stopped(&self, h: HostIx, incarnation: u32) -> bool {
+        self.st
+            .borrow()
+            .hosts
+            .get(h)
+            .is_some_and(|s| s.stopped.iter().any(|&(i, _)| i == incarnation))
     }
 
     /// `h` restarted.

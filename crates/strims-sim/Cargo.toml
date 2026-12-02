@@ -13,6 +13,8 @@ strims-binmap.workspace = true
 strims-crypto.workspace = true
 strims-node = { workspace = true, features = ["turmoil"] }
 strims-ppspp.workspace = true
+strims-ppspp-capture.workspace = true
+strims-qos.workspace = true
 strims-proto.workspace = true
 strims-rpc.workspace = true
 strims-testbed.workspace = true
@@ -34,7 +36,6 @@ tracking-allocator = "0.4"
 
 [dev-dependencies]
 strims-looped.workspace = true
-strims-ppspp-capture.workspace = true
 # testbed_bench's browser nodes: the page's control socket.
 futures-util = { workspace = true, features = ["sink", "std"] }
 serde_json.workspace = true

@@ -42,6 +42,7 @@ const KIND_FRAME_ERROR: u8 = 9;
 const KIND_TAP: u8 = 10;
 const KIND_TAP_LOST: u8 = 11;
 const KIND_SAMPLE: u8 = 12;
+const KIND_METER: u8 = 13;
 
 /// The time source of a capture's records.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -318,6 +319,8 @@ pub enum Record<'a> {
         count: u64,
     },
     Sample(SampleRecord),
+    /// One entry of the node's meter log: the body [`crate::meter`] decodes.
+    Meter(&'a [u8]),
     /// A kind this version doesn't know.
     Unknown {
         kind: u8,
@@ -339,6 +342,7 @@ impl Record<'_> {
             Record::Tap(_) => KIND_TAP,
             Record::TapLost { .. } => KIND_TAP_LOST,
             Record::Sample(_) => KIND_SAMPLE,
+            Record::Meter(_) => KIND_METER,
             Record::Unknown { kind } => *kind,
         }
     }
@@ -405,6 +409,7 @@ impl Record<'_> {
                     put_svarint(buf, f);
                 }
             }
+            Record::Meter(body) => return body,
             Record::Unknown { .. } => {}
         }
         &[]
@@ -507,6 +512,7 @@ impl Record<'_> {
                 }
                 Record::Sample(SampleRecord::new(source, peer, fields))
             }
+            KIND_METER => Record::Meter(d.rest()),
             KIND_HEADER => return Err("a second header"),
             kind => Record::Unknown { kind },
         })

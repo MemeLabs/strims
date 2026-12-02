@@ -17,7 +17,10 @@ use strims_ppspp::{
     FrameRead, PeerKey, PushMode, Runner, Swarm, SwarmId, SwarmKey, SwarmOptions, Writer,
     WriterOptions,
 };
-use strims_ppspp_capture::{Capture, Clock, Dir, Options, Reader, Record, SwarmParams, tap_kind};
+use strims_ppspp_capture::meter::{MeterEntry, VERSION, decode};
+use strims_ppspp_capture::{
+    Capture, Clock, Dir, Options, Reader, Record, Sample, SwarmParams, tap_kind,
+};
 
 const MTU: usize = 16 * 1024 - 4;
 
@@ -149,6 +152,7 @@ impl Pair {
                     label: name,
                     max_file_bytes: max,
                     tap: true,
+                    meter: false,
                 },
                 self.now,
                 &mut n.runner,
@@ -377,6 +381,7 @@ fn a_capture_without_the_tap_keeps_the_lifecycle() {
                 label: "",
                 max_file_bytes: 0,
                 tap: false,
+                meter: false,
             },
             p.now,
             &mut n.runner,
@@ -398,6 +403,77 @@ fn a_capture_without_the_tap_keeps_the_lifecycle() {
         }
     }
     assert!(closed);
+}
+
+#[test]
+fn a_meter_capture_keeps_the_meter_log_and_the_lifecycle_alone() {
+    let files = Files::default();
+    let mut p = Pair::new();
+    let n = &mut p.nodes[1];
+    n.cap = Some(
+        Capture::new(
+            Box::new(files.sink(usize::MAX)) as Box<dyn FnMut(u64) -> io::Result<File>>,
+            Options {
+                clock: Clock::Sim,
+                node: b"leech",
+                label: "",
+                // Ignored: a meter log replays from its first record alone.
+                max_file_bytes: 1,
+                tap: true,
+                meter: true,
+            },
+            p.now,
+            &mut n.runner,
+        )
+        .unwrap(),
+    );
+    // On after the peer came, so the log counts a record lost.
+    n.runner.set_meter_log(true);
+    p.run();
+    let now = p.now;
+    let n = &mut p.nodes[1];
+    n.runner.stop_swarm(n.peer, n.swarm);
+    let c = n.cap.as_mut().unwrap();
+    assert!(c.meter_only());
+    c.drain(now, &mut n.runner);
+    c.sample(now, Some(n.peer), &Sample::WebRtc { buffered: 1 });
+    let mut logged = Vec::new();
+    let lost = n.runner.drain_meter_log(|r| logged.push(r));
+    assert!(lost > 0 && !logged.is_empty());
+    c.meter_lost(lost);
+    for r in &logged {
+        c.meter(r);
+    }
+    assert_eq!(c.stats().meter_records, logged.len() as u64 + 1);
+    assert_eq!(c.stats().files, 1);
+
+    let bytes = files.get().remove(0);
+    let mut r = Reader::new(&bytes[..]).unwrap();
+    assert!(r.header().node.is_empty() && r.header().label.is_empty());
+    let (mut peers, mut closed, mut got) = (0, false, Vec::new());
+    while let Some(e) = r.next_record() {
+        let e = e.unwrap();
+        match e.record {
+            Record::Peer { name, .. } => {
+                assert!(name.is_empty());
+                peers += 1;
+            }
+            Record::Swarm { id, .. } => assert!(id.is_empty()),
+            Record::ChannelOpen {
+                channel,
+                peer_channel,
+                ..
+            } => assert_eq!((channel, peer_channel), (0, 0)),
+            Record::ChannelClose { .. } => closed = true,
+            Record::Meter(body) => got.push(decode(e.time, body).unwrap()),
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(peers == 1 && closed);
+    assert_eq!(got.remove(0), MeterEntry::Version(VERSION));
+    assert_eq!(got.remove(0), MeterEntry::Lost(lost));
+    let want: Vec<MeterEntry> = logged.into_iter().map(MeterEntry::Record).collect();
+    assert_eq!(got, want);
 }
 
 #[test]

@@ -525,6 +525,7 @@ impl Control {
                 }),
                 max_file_bytes,
                 tap,
+                meter: false,
             });
             drop(runtime::spawn(post_capture(self.out.clone(), rx)));
         }

@@ -165,6 +165,7 @@ pub mod link;
 pub mod loops;
 pub mod measures;
 pub mod memory;
+pub mod meter_capture;
 mod net;
 mod pool;
 pub mod report;

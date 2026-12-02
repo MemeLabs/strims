@@ -6,7 +6,8 @@
 //! decisions its runner's tap reports, and samples of the state below
 //! ppspp that those decisions react to ([`sample`]). A dump is one stream
 //! of records per capturing node, and it decodes without the code that
-//! wrote it.
+//! wrote it. A meter capture ([`Options::meter`]) holds instead what the
+//! node's upload meter takes ([`meter`]), and the lifecycle.
 //!
 //! [`Writer`] encodes records into any [`std::io::Write`], and [`Reader`]
 //! decodes them from any [`std::io::Read`]. A dump is untrusted input to
@@ -51,6 +52,7 @@
 //! | 10 | tap | `kind:uvarint peer:uvarint swarm:uvarint n:uvarint field:svarint{n}` |
 //! | 11 | tap lost | `count:uvarint` |
 //! | 12 | sample | `source:uvarint peer:uvarint n:uvarint field:svarint{n}` |
+//! | 13 | meter | `tag:u8 fields`, as [`meter`] lays it out and versions |
 //!
 //! - **Header.** `clock` names the time source ([`Clock`]). `origin` is
 //!   the time the capture started. `file` counts the files of a rotated
@@ -78,6 +80,11 @@
 //! - **Samples** carry one reading of the state below ppspp, of a peer's
 //!   link or (peer 0) of the node, as up to [`MAX_SAMPLE_FIELDS`] signed
 //!   fields. The writer defines the sources ([`SAMPLE_KINDS`]).
+//! - **Meter** records carry one entry each of the runner's meter log, at
+//!   the entry's time: every value the node's meter takes, so that a replay
+//!   reads what the node read ([`strims_ppspp::meter_log`]). Their peers and
+//!   swarms are the runner's keys, not the dump's ids. A meter capture names
+//!   no one in its other records either ([`Options::meter`]).
 //!
 //! Every file of a capture begins, after its header, with records for the
 //! peers, swarms and open channels that exist when it starts, so each file
@@ -86,6 +93,7 @@
 mod capture;
 pub mod export;
 mod format;
+pub mod meter;
 mod reader;
 pub mod sample;
 pub mod swarm;

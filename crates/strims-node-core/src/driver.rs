@@ -2282,6 +2282,7 @@ mod tests {
             open: Arc::new(|_, _| Ok(Box::new(std::io::sink()))),
             max_file_bytes: 0,
             tap: false,
+            meter: false,
         });
         let setup = NodeSetup {
             interfaces: Interfaces {

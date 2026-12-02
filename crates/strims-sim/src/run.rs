@@ -31,6 +31,7 @@ fn wall_clock() -> impl FnOnce() -> f64 {
 /// Runs `spec` with `seed`. `Err` carries turmoil's error (a host task
 /// failed, or the run didn't finish).
 pub fn run(spec: Scenario, seed: u64) -> Result<Report, String> {
+    crate::meter_capture::prepare(&spec)?;
     let mut group = MemoryGroup::new();
     let counters = group.as_ref().map(MemoryGroup::counters);
     let records = MemoryGroup::new();
@@ -42,6 +43,14 @@ pub fn run(spec: Scenario, seed: u64) -> Result<Report, String> {
     let wall_secs = elapsed();
     drop(guard);
     let (sim_secs, wan) = sim_secs?;
+    // The simulation is dropped, and every node's capture with it.
+    if let Some(files) = &w.meter_files {
+        let start = w.spec.swarms.first().map_or(Duration::ZERO, |s| s.start);
+        files.finish(
+            |h| w.clock_at(h, start).unix_nanos(),
+            |h, incarnation| w.stopped(h, incarnation),
+        )?;
+    }
     let memory = counters.filter(|c| c.peak() > 0).map(|c| MemoryReport {
         peak: c.peak(),
         records_peak: records_counters.map_or(0, |r| r.peak()),

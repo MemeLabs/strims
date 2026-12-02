@@ -14,6 +14,7 @@
 //! meter_bench schema
 //! meter_bench replay [--obs <file>] --meters looped:<path>,main,...
 //!                 [--all] [--dump-tokens <dir> --truth <file>]
+//! meter_bench capture <dir>...
 //! ```
 //!
 //! `sim` runs every class, seed, transport, traffic mix, bucket on the
@@ -44,6 +45,14 @@
 //! (`{"ev":"truth","t","cap"}`, [`truths`]) of the `--truth` file, which a
 //! run's `node-0.jsonl` is too.
 //!
+//! `capture` replays meter captures ([`strims_sim::meter_capture`]), of every
+//! run at and below each directory, through main's meter and the uplink meter
+//! as the node picked them, and compares every reading with the live one. It
+//! prints a line of JSON a file ([`Replayed`]) and one of the totals, and fails
+//! on any run [`replay_run`] refuses and any file it finds a problem with.
+//!
+//! [`Replayed`]: strims_sim::meter_capture::Replayed
+//! [`replay_run`]: strims_sim::meter_capture::replay_run
 //! [`dump`]: strims_sim::bench::meter::dump
 //! [`of_links`]: strims_sim::bench::meter::meters::of_links
 //! [`record`]: strims_sim::bench::meter::record
@@ -64,6 +73,7 @@ use strims_sim::bench::meter::meters::{distinct_names, logged_name};
 use strims_sim::bench::meter::plan::{Class, Condition, Shaper, Transport};
 use strims_sim::bench::meter::record::{self, Print};
 use strims_sim::bench::meter::{Keep, simulate_with};
+use strims_sim::meter_capture;
 
 struct Job {
     class: Class,
@@ -204,6 +214,79 @@ fn replay(
     Ok(())
 }
 
+/// Replays every run's captures at and below `paths` and prints what each file
+/// gave.
+fn replay_captures(paths: &[String]) -> Result<(), String> {
+    let mut runs = Vec::new();
+    for p in paths {
+        let before = runs.len();
+        meter_capture::runs(Path::new(p), &mut runs)?;
+        if runs.len() == before {
+            return Err(format!("{p}: no captures"));
+        }
+    }
+    if runs.is_empty() {
+        return Err("no captures".to_owned());
+    }
+    let (mut files, mut records, mut main, mut uplink, mut mismatches, mut failed) =
+        (0, 0, 0, 0, 0, 0);
+    for run in &runs {
+        let replayed = match meter_capture::replay_run(run) {
+            Ok(r) => r,
+            Err(e) => {
+                failed += 1;
+                println!("{}", serde_json::json!({"run": run, "error": e}));
+                continue;
+            }
+        };
+        for f in replayed {
+            files += 1;
+            failed += u64::from(f.problem.is_some());
+            let r = f.replayed.unwrap_or_default();
+            records += r.records;
+            main += r.main;
+            uplink += r.uplink;
+            mismatches += r.mismatches;
+            println!(
+                "{}",
+                serde_json::json!({
+                    "file": run.join(&f.listed.file),
+                    "error": f.problem,
+                    "role": r.role(),
+                    "records": r.records,
+                    "main": r.main,
+                    "uplink": r.uplink,
+                    "uplink_capacity": r.uplink_capacity,
+                    "mismatches": r.mismatches,
+                    "first_mismatch": r.first_mismatch,
+                    "truncated": r.truncated,
+                    "crashed": f.listed.crashed,
+                    "swarms": r.swarms,
+                    "tcp_links": r.tcp_links,
+                    "channel_links": r.channel_links,
+                })
+            );
+        }
+    }
+    println!(
+        "{}",
+        serde_json::json!({
+            "runs": runs.len(),
+            "files": files,
+            "failed": failed,
+            "records": records,
+            "main": main,
+            "uplink": uplink,
+            "mismatches": mismatches,
+        })
+    );
+    if failed == 0 {
+        Ok(())
+    } else {
+        Err(format!("{failed} runs or files don't pass"))
+    }
+}
+
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |name: &str| {
@@ -232,6 +315,7 @@ fn main() -> Result<(), String> {
             println!("{}", schema());
             Ok(())
         }
+        Some("capture") => replay_captures(args.get(1..).unwrap_or_default()),
         Some("replay") => {
             let meters = list(&flag("--meters").ok_or("--meters")?);
             let dir = flag("--dump-tokens");
@@ -357,6 +441,6 @@ fn main() -> Result<(), String> {
                 Err(format!("{} runs failed", failed.len()))
             }
         }
-        _ => Err("usage: meter_bench sim|plan|schema|replay ...".to_owned()),
+        _ => Err("usage: meter_bench sim|plan|schema|replay|capture ...".to_owned()),
     }
 }

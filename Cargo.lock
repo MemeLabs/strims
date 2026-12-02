@@ -2349,6 +2349,7 @@ version = "0.1.0"
 dependencies = [
  "proptest",
  "serde_json",
+ "slotmap",
  "strims-base",
  "strims-binmap",
  "strims-crypto",
@@ -2458,6 +2459,7 @@ dependencies = [
  "strims-ppspp",
  "strims-ppspp-capture",
  "strims-proto",
+ "strims-qos",
  "strims-rpc",
  "strims-testbed",
  "strims-transfer",

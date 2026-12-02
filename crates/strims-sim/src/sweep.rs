@@ -13,6 +13,14 @@
 //! - `STRIMS_SIM_CAPTURE=<dir>` captures every node's ppspp traffic
 //!   ([`Scenario::capture`]) into `<dir>/<test>/seed-<s>/`, and the replay's
 //!   into `seed-<s>-replay/`.
+//! - `STRIMS_SIM_METER_CAPTURE=<dir>` records every node's meter log
+//!   ([`Scenario::meter_capture`]) into `<dir>/<test>/seed-<s>/`, and the
+//!   replay's into `seed-<s>-replay/`, for [`crate::meter_capture`]'s replay;
+//!   each must be empty, and its manifest says whether the row's check passed.
+//!   It fails with a node told its uplink (an upload cap, as `host_at` sets,
+//!   `STRIMS_SIM_KNOWN_UPLINK`), a pinned `STRIMS_SIM_SEED_PIN`,
+//!   `STRIMS_SIM_CAPTURE`, `STRIMS_SIM_LOOPS` or `STRIMS_SIM_PARENT_CHECKS`,
+//!   and if a node's log lost a record.
 //! - `STRIMS_SIM_SEND_BUFFER=<ms>` gives every WAN scenario send buffers
 //!   ([`Scenario::send_buffer`]) with an uplink queue of `ms` milliseconds,
 //!   replacing the scenario's own, for comparisons.
@@ -952,6 +960,9 @@ fn sweep_seeds(
     check: impl Fn(&Report) -> Result<(), String>,
 ) -> Vec<Report> {
     let capture = env("STRIMS_SIM_CAPTURE");
+    let meter_capture = env("STRIMS_SIM_METER_CAPTURE")
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
     let send_buffer = env("STRIMS_SIM_SEND_BUFFER").and_then(|s| s.trim().parse::<u64>().ok());
     let known_uplink = env("STRIMS_SIM_KNOWN_UPLINK").map(|s| s.trim().to_owned());
     let viewer_ups = parsed_knob("STRIMS_SIM_VIEWER_UP_MBIT", parse_up_mbit).flatten();
@@ -1234,6 +1245,18 @@ fn sweep_seeds(
             let run = format!("seed-{seed}{replay}");
             spec.capture = Some(std::path::Path::new(dir).join(test).join(run));
         }
+        if let Some(dir) = &meter_capture {
+            if known_uplink.as_deref().is_some_and(|k| !k.is_empty()) {
+                fail(
+                    test,
+                    seed,
+                    "STRIMS_SIM_METER_CAPTURE records no run with STRIMS_SIM_KNOWN_UPLINK",
+                    &[],
+                );
+            }
+            let run = format!("seed-{seed}{replay}");
+            spec.meter_capture = Some(std::path::Path::new(dir).join(test).join(run));
+        }
         spec
     };
     let first = |seed: u64| with_capture(seed, "");
@@ -1290,6 +1313,30 @@ fn sweep_seeds(
         reports.push(r);
         verdicts.push(verdict);
     }
+    let again = reports
+        .first()
+        .zip(again)
+        .map(|(first, again)| report_of(test, first.seed, again));
+    if let Some(dir) = &meter_capture {
+        let dir = std::path::Path::new(dir).join(test);
+        let judge = |run: String, failure: Option<&str>, seed: u64| {
+            if let Err(e) = crate::meter_capture::judge(&dir.join(run), failure) {
+                fail(test, seed, &e, &[]);
+            }
+        };
+        for (i, (r, verdict)) in reports.iter().zip(&verdicts).enumerate() {
+            // A run whose replay differs from it failed too.
+            let again = again.as_ref().filter(|_| i == 0);
+            let differs = again
+                .filter(|a| a.trace_hash != r.trace_hash)
+                .map(|_| "not deterministic");
+            let failure = verdict.as_ref().err().map(String::as_str).or(differs);
+            judge(format!("seed-{}", r.seed), failure, r.seed);
+            if again.is_some() {
+                judge(format!("seed-{}-replay", r.seed), failure, r.seed);
+            }
+        }
+    }
     for (r, verdict) in reports.iter().zip(verdicts) {
         if let Err(e) = verdict {
             if job {
@@ -1304,7 +1351,6 @@ fn sweep_seeds(
         }
     }
     if let (Some(first), Some(again)) = (reports.first(), again) {
-        let again = report_of(test, first.seed, again);
         if again.trace_hash != first.trace_hash {
             let at = first
                 .trace

@@ -35,6 +35,7 @@ impl CaptureConfig {
             open: Arc::new(move |node, index| open(&dir, node, index)),
             max_file_bytes: (self.max_bytes / CAPTURE_FILES).max(1),
             tap: self.tap,
+            meter: false,
         }
     }
 }

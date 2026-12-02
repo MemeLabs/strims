@@ -1559,6 +1559,7 @@ impl Sim {
                     label: &label,
                     max_file_bytes: 0,
                     tap: to.tap,
+                    meter: false,
                 };
                 n.cap = Some(Capture::new(sink, opts, t0(), &mut n.runner).unwrap());
             }

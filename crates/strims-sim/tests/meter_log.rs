@@ -5,7 +5,8 @@
 //! run without them gives, and a replay of each node's log that reads what its
 //! meter read, to the bit, at a seed, a relay, a leaf and a node of two hybrid
 //! swarms, over TCP, as browsers and over str0m, while a viewer of the seed
-//! leaves.
+//! leaves; and the same logs on disk ([`Scenario::meter_capture`]), of a node
+//! that crashes and comes back too.
 
 #![allow(
     clippy::unwrap_used,
@@ -15,14 +16,21 @@
 )]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
+use sha2::{Digest, Sha256};
 use strims_base::time::Time;
 use strims_node::event::MeterLogEntry;
-use strims_ppspp::meter_log::{MeterInput, MeterLinkKind, MeterReading, MeterRecord, MeterReplay};
+use strims_ppspp::meter_log::{
+    MeterInput, MeterLinkKind, MeterReading, MeterRecord, MeterReplay, MeterTick,
+};
 use strims_ppspp::{PushMode, SeedPolicy};
+use strims_ppspp_capture::{Clock, Header, Reader, Record, Writer, meter};
 use strims_sim::calibration::striped;
+use strims_sim::meter_capture::{self, MANIFEST, UNJUDGED};
+use strims_sim::seed_pin::{self, SeedPin};
 use strims_sim::{
     Departure, Fault, HostIx, MeterLogs, Scenario, SctpProfile, SendBuffer, SwarmSpec, Transport,
     run,
@@ -73,6 +81,10 @@ fn roles(links: Links, exp: &[&'static str]) -> Scenario {
         .map(|name| s.host_at(name, site))
         .collect();
     assert_eq!(hosts, [SEED, RELAY, LEAF, BOTH, OTHER_SEED, LEAVES]);
+    // No node is told its uplink, as a meter capture takes it.
+    for h in &mut s.hosts {
+        h.uplink = None;
+    }
     for (a, b) in [
         (RELAY, SEED),
         (LEAF, RELAY),
@@ -306,4 +318,463 @@ fn a_meter_log_keeps_the_trace_and_replays_as_browsers() {
 #[test]
 fn a_meter_log_keeps_the_trace_and_replays_over_str0m() {
     check(Links::Str0m);
+}
+
+/// A fresh directory for a run's captures.
+fn dir(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+/// The files of the judged run in `dir`: host, incarnation, `t0_ns`, whether it
+/// crashed, and path.
+fn listed(dir: &Path) -> Vec<(HostIx, u32, i64, bool, PathBuf)> {
+    meter_capture::manifest(dir)
+        .unwrap()
+        .files
+        .into_iter()
+        .map(|f| {
+            let path = dir.join(&f.file);
+            (f.host, f.incarnation, f.t0_ns, f.crashed, path)
+        })
+        .collect()
+}
+
+/// The relay crashes and comes back, so it has two files, the first a prefix.
+fn crashing(exp: &[&'static str]) -> Scenario {
+    let mut s = roles(Links::Tcp, exp);
+    s.at(Duration::from_secs(5), Fault::Crash(RELAY));
+    s.at(Duration::from_secs(7), Fault::Restart(RELAY));
+    s
+}
+
+#[test]
+fn a_meter_capture_keeps_the_trace_and_holds_the_log_which_replays() {
+    for (exp, uplink) in [(&["push-read"][..], false), (&["uplink-meter"], true)] {
+        let plain = run(crashing(exp), SIM_SEED).unwrap();
+        let dir = dir(if uplink { "meter-uplink" } else { "meter-main" });
+        let mut spec = crashing(exp);
+        spec.meter_capture = Some(dir.clone());
+        let (tx, rx) = mpsc::channel();
+        spec.meter_log = Some(MeterLogs(Arc::new(move |h, incarnation, entry| {
+            let MeterLogEntry::Record(r) = entry else {
+                panic!("host {h} lost records");
+            };
+            tx.send(((h, incarnation), r)).unwrap();
+        })));
+        let r = run(spec, SIM_SEED).unwrap();
+        assert_eq!(plain.trace_hash, r.trace_hash, "{exp:?}");
+        assert!(!dir.join(MANIFEST).exists());
+        meter_capture::judge(&dir, None).unwrap();
+        assert!(!dir.join(UNJUDGED).exists());
+        let mut logs: BTreeMap<(HostIx, u32), Vec<MeterRecord>> = BTreeMap::new();
+        for (node, r) in rx.try_iter() {
+            logs.entry(node).or_default().push(r);
+        }
+        let files = listed(&dir);
+        let nodes: Vec<_> = files.iter().map(|&(h, i, ..)| (h, i)).collect();
+        assert_eq!(nodes, logs.keys().copied().collect::<Vec<_>>(), "{exp:?}");
+        assert!(nodes.contains(&(RELAY, 1)) && nodes.contains(&(RELAY, 2)));
+        for f in meter_capture::replay_run(&dir).unwrap() {
+            assert_eq!(f.problem, None, "{exp:?} {}", f.listed.host);
+        }
+        for (h, incarnation, t0, crashed, path) in files {
+            assert_eq!(crashed, (h, incarnation) == (RELAY, 1), "{h} {incarnation}");
+            let mut records = Vec::new();
+            let truncated = meter_capture::read(&path, |r| {
+                records.push(r);
+                Ok(())
+            })
+            .unwrap();
+            assert!(!truncated);
+            let log = &logs[&(h, incarnation)];
+            assert_eq!(records.len(), log.len(), "{exp:?} {h}");
+            for (a, b) in records.iter().zip(log) {
+                assert_eq!(format!("{a:?}"), format!("{b:?}"));
+            }
+            // The records are on the node's clock, which reads `t0_ns` at the
+            // swarm's start.
+            let start = crashing(exp).swarms[0].start.as_nanos() as i64;
+            let at: Vec<i64> = records
+                .iter()
+                .filter(|r| !r.at.is_nil())
+                .map(|r| r.at.unix_nanos() - t0 + start)
+                .collect();
+            let (first, last) = (at[0], *at.last().unwrap());
+            let end = (r.sim_secs * 1e9) as i64;
+            assert!((0..=end).contains(&first) && (0..=end).contains(&last));
+            match (h, incarnation) {
+                (RELAY, 1) => assert!((4_000_000_000..=5_100_000_000).contains(&last), "{last}"),
+                (RELAY, 2) => assert!((7_000_000_000..8_000_000_000).contains(&first), "{first}"),
+                _ => assert!(first < 1_000_000_000, "{h}: {first}"),
+            }
+            let replayed = meter_capture::replay(&path).unwrap();
+            assert_eq!(
+                (replayed.records, replayed.mismatches),
+                (log.len() as u64, 0),
+                "{exp:?} {h}: {replayed:?}"
+            );
+            assert!(replayed.main + replayed.uplink > 0);
+            if h == SEED || h == OTHER_SEED {
+                assert_eq!(replayed.role(), "seed", "{replayed:?}");
+                assert_eq!(replayed.uplink > 0, uplink, "{replayed:?}");
+            } else {
+                assert_eq!(replayed.uplink, 0, "{replayed:?}");
+            }
+            // A file names no one: no host of the scenario's, no node's id and
+            // no swarm's.
+            let bytes = std::fs::read(&path).unwrap();
+            let holds = |x: &[u8]| bytes.windows(x.len()).any(|w| w == x);
+            for host in ["relay", "seed2", "leaves"] {
+                assert!(!holds(host.as_bytes()));
+            }
+            let mut reader = Reader::new(&bytes[..]).unwrap();
+            assert!(reader.header().node.is_empty() && reader.header().label.is_empty());
+            while let Some(e) = reader.next_record() {
+                match e.unwrap().record {
+                    Record::Peer { name, .. } => assert!(name.is_empty()),
+                    Record::Swarm { id, .. } => assert!(id.is_empty()),
+                    Record::ChannelOpen {
+                        channel,
+                        peer_channel,
+                        ..
+                    } => assert_eq!((channel, peer_channel), (0, 0)),
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+/// A run of [`roles`] captured into a directory of its own, `name`d.
+fn captured(name: &str) -> (PathBuf, Scenario) {
+    let at = dir(name);
+    let mut s = roles(Links::Tcp, &[]);
+    s.meter_capture = Some(at.clone());
+    (at, s)
+}
+
+#[test]
+fn a_meter_capture_refuses_a_run_that_would_tell_the_truth() {
+    type Tell = fn(&mut Scenario);
+    let tells: [(&str, Tell); 6] = [
+        ("told", |s| s.hosts[RELAY].upload_capacity = Some(1_000_000)),
+        ("live", |s| s.hosts[RELAY].upload_capacity_live = true),
+        // As `host_at` caps a node, at 90 % of its site's uplink.
+        ("capped", |s| s.hosts[SEED].uplink = Some(1_000_000)),
+        ("fault", |s| {
+            s.at(Duration::from_secs(3), Fault::Uplink(RELAY, 1 << 41));
+        }),
+        ("pinned", |s| {
+            seed_pin::apply(s, SeedPin::parse("random:2").unwrap().unwrap());
+        }),
+        ("loops", |s| s.loops = true),
+    ];
+    for (name, tell) in tells {
+        let (at, mut s) = captured(&format!("meter-refused-{name}"));
+        tell(&mut s);
+        let e = run(s, SIM_SEED).unwrap_err();
+        assert!(e.contains("meter capture"), "{name}: {e}");
+        assert!(!at.exists(), "{name}");
+    }
+    // A pin of the policy alone pins no one.
+    let (at, mut admission) = captured("meter-admission");
+    seed_pin::apply(
+        &mut admission,
+        SeedPin::parse("admission").unwrap().unwrap(),
+    );
+    run(admission, SIM_SEED).unwrap();
+    assert!(at.join(UNJUDGED).exists());
+}
+
+/// A meter capture's file of `inputs`.
+fn written(name: &str, inputs: &[MeterInput]) -> PathBuf {
+    let path = dir(name).with_extension("ppcap");
+    let at = Time::from_unix_millis(1_700_000_000_000);
+    let header = Header {
+        clock: Clock::Node,
+        origin: at,
+        file: 0,
+        node: b"",
+        label: "",
+    };
+    let mut w = Writer::new(std::fs::File::create(&path).unwrap(), &header).unwrap();
+    let mut body = Vec::new();
+    meter::encode_version(&mut body);
+    w.write(at, &Record::Meter(&body)).unwrap();
+    for input in inputs {
+        body.clear();
+        let record = MeterRecord {
+            at,
+            input: input.clone(),
+            read: None,
+        };
+        meter::encode(&record, at, &mut body);
+        w.write(at, &Record::Meter(&body)).unwrap();
+    }
+    path
+}
+
+#[test]
+fn a_capacity_the_node_was_told_doesnt_read() {
+    let read =
+        |name, inputs: &[MeterInput]| meter_capture::read(&written(name, inputs), |_| Ok(()));
+    assert_eq!(read("meter-untold", &[MeterInput::Hint(None)]), Ok(false));
+    let tick = MeterTick {
+        links: Vec::new(),
+        reports: Vec::new(),
+        hint: Some(1),
+        reads_unsent: false,
+        swarms: Vec::new(),
+        channels: Vec::new(),
+    };
+    for (name, input) in [
+        ("meter-hint", MeterInput::Hint(Some(1))),
+        ("meter-tick-hint", MeterInput::Tick(Box::new(tick))),
+    ] {
+        let e = read(name, &[input]).unwrap_err();
+        assert!(e.contains("told a capacity"), "{e}");
+    }
+}
+
+/// The run's files fail the gate: a reason of `replay_run`'s, or of a file's.
+fn refused(dir: &Path) -> String {
+    match meter_capture::replay_run(dir) {
+        Err(e) => e,
+        Ok(files) => files
+            .into_iter()
+            .find_map(|f| f.problem)
+            .expect("the run passes"),
+    }
+}
+
+#[test]
+fn a_meter_run_passes_only_whole_judged_and_in_a_directory_of_its_own() {
+    let (at, s) = captured("meter-gate");
+    run(s.clone(), SIM_SEED).unwrap();
+    assert!(refused(&at).contains(MANIFEST));
+    // Its directory is taken, whatever of the run is left in it.
+    let e = run(s.clone(), SIM_SEED).unwrap_err();
+    assert!(e.contains("isn't empty"), "{e}");
+
+    meter_capture::judge(&at, Some("a check")).unwrap();
+    assert!(refused(&at).contains("the run failed: a check"));
+    let manifest = std::fs::read_to_string(at.join(MANIFEST)).unwrap();
+    let passed = manifest.replacen("\"a check\"", "null", 1);
+    std::fs::write(at.join(MANIFEST), &passed).unwrap();
+    let files = meter_capture::replay_run(&at).unwrap();
+    assert!(files.iter().all(|f| f.problem.is_none()), "{files:?}");
+    assert_eq!(files.len(), 6);
+
+    // The same run elsewhere names its files the same; another run doesn't.
+    let (again, mut other) = captured("meter-gate-again");
+    run(other.clone(), SIM_SEED).unwrap();
+    meter_capture::judge(&again, None).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(again.join(MANIFEST)).unwrap(),
+        passed
+    );
+    let (elsewhere, spec) = captured("meter-gate-other");
+    other = spec;
+    other.duration = Duration::from_secs(14);
+    run(other, SIM_SEED).unwrap();
+    meter_capture::judge(&elsewhere, None).unwrap();
+    let names = |d: &Path| -> BTreeSet<String> {
+        let m = meter_capture::manifest(d).unwrap();
+        m.files.into_iter().map(|f| f.file).collect()
+    };
+    assert!(names(&at).is_disjoint(&names(&elsewhere)));
+
+    let path = at.join(&files[0].listed.file);
+    let whole = std::fs::read(&path).unwrap();
+    // The records' ends.
+    let mut ends = Vec::new();
+    let mut reader = Reader::new(&whole[..]).unwrap();
+    while let Some(e) = reader.next_record() {
+        ends.push(e.unwrap().offset as usize);
+    }
+    let half = ends[ends.len() / 2];
+    let (last, before) = (ends[ends.len() - 1], ends[ends.len() - 2]);
+    let mut flipped = whole.clone();
+    flipped[whole.len() - 1] ^= 1;
+    // A record's kind, which a reader would skip.
+    let mut unknown = whole.clone();
+    let mut kind = before;
+    while unknown[kind] & 0x80 != 0 {
+        kind += 1;
+    }
+    unknown[kind + 1] = 99;
+    let mut dropped = whole.clone();
+    dropped.drain(before..last);
+    for (what, bytes) in [
+        ("cut at a record's end", whole[..half].to_vec()),
+        ("cut inside a record", whole[..half + 1].to_vec()),
+        ("a flipped byte", flipped),
+        ("an unknown kind", unknown),
+        ("a record gone", dropped),
+    ] {
+        std::fs::write(&path, bytes).unwrap();
+        println!("{what}: {}", refused(&at));
+    }
+    std::fs::remove_file(&path).unwrap();
+    assert!(refused(&at).contains("missing"));
+    std::fs::write(&path, &whole).unwrap();
+    std::fs::write(at.join("more.ppcap"), &whole).unwrap();
+    assert!(refused(&at).contains("not listed"));
+    std::fs::remove_file(at.join("more.ppcap")).unwrap();
+    assert!(meter_capture::replay_run(&at).is_ok());
+    std::fs::remove_file(at.join(MANIFEST)).unwrap();
+    assert!(refused(&at).contains(MANIFEST));
+    let mut found = Vec::new();
+    meter_capture::runs(&at, &mut found).unwrap();
+    assert_eq!(found, [at]);
+}
+
+#[test]
+fn a_meter_capture_takes_no_signalling_relay() {
+    let at = dir("meter-signalled");
+    let mut s = roles(Links::Str0m, &[]);
+    s.meter_capture = Some(at.clone());
+    run(s, SIM_SEED).unwrap();
+    meter_capture::judge(&at, None).unwrap();
+    let hosts: Vec<HostIx> = listed(&at).iter().map(|f| f.0).collect();
+    assert_eq!(hosts, [SEED, RELAY, LEAF, BOTH, OTHER_SEED, LEAVES]);
+    for f in meter_capture::replay_run(&at).unwrap() {
+        assert_eq!(f.problem, None, "{}", f.listed.host);
+    }
+}
+
+/// The judged, passed run in `dir`, replayed: each file's host, incarnation,
+/// whether it crashed, and its readings. Every file passes.
+fn passing(dir: &Path) -> Vec<(HostIx, u32, bool, u64)> {
+    meter_capture::judge(dir, None).unwrap();
+    meter_capture::replay_run(dir)
+        .unwrap()
+        .into_iter()
+        .map(|f| {
+            let l = f.listed;
+            assert_eq!(f.problem, None, "{} {}", l.host, l.incarnation);
+            (l.host, l.incarnation, l.crashed, l.readings)
+        })
+        .collect()
+}
+
+#[test]
+fn a_meter_run_passes_with_a_node_that_went_or_came_before_its_meter_was_asked() {
+    type Case = fn(&mut Scenario);
+    let end = Duration::from_secs(15);
+    let cases: [(&str, Case, (HostIx, u32, bool)); 3] = [
+        (
+            "crashes",
+            |s| {
+                s.at(
+                    Duration::from_millis(1),
+                    Fault::Depart(RELAY, Departure::Abrupt),
+                );
+            },
+            (RELAY, 1, true),
+        ),
+        (
+            "arrives",
+            |s| s.hosts[RELAY].arrive_at = Some(s.duration - Duration::from_millis(1)),
+            (RELAY, 1, false),
+        ),
+        (
+            "restarts",
+            |s| {
+                s.at(Duration::from_secs(5), Fault::Crash(RELAY));
+                s.at(s.duration - Duration::from_millis(1), Fault::Restart(RELAY));
+            },
+            (RELAY, 2, false),
+        ),
+    ];
+    for (name, case, (host, incarnation, crashed)) in cases {
+        let (at, mut s) = captured(&format!("meter-unasked-{name}"));
+        assert_eq!(s.duration, end);
+        case(&mut s);
+        run(s, SIM_SEED).unwrap();
+        let files = passing(&at);
+        let unasked = (host, incarnation, crashed, 0);
+        assert!(files.contains(&unasked), "{name}: {files:?}");
+    }
+}
+
+/// Takes every question out of the capture of `file` in the run at `dir`, and
+/// lists what is left, as a writer that left the questions out would.
+fn unask(dir: &Path, file: &str) {
+    let path = dir.join(file);
+    let whole = std::fs::read(&path).unwrap();
+    let mut reader = Reader::new(&whole[..]).unwrap();
+    // Each record's start, and whether it is a question.
+    let mut records = Vec::new();
+    while let Some(e) = reader.next_record() {
+        let e = e.unwrap();
+        let question = match e.record {
+            Record::Meter(body) => matches!(
+                meter::decode(e.time, body).unwrap(),
+                meter::MeterEntry::Record(MeterRecord {
+                    input: MeterInput::Info,
+                    ..
+                })
+            ),
+            _ => false,
+        };
+        records.push((e.offset as usize, question));
+    }
+    let mut kept = whole[..records[0].0].to_vec();
+    let ends = records.iter().skip(1).map(|r| r.0).chain([whole.len()]);
+    for (&(from, question), to) in records.iter().zip(ends) {
+        if !question {
+            kept.extend_from_slice(&whole[from..to]);
+        }
+    }
+    std::fs::write(&path, &kept).unwrap();
+    let asked = records.iter().filter(|r| r.1).count() as u64;
+    let manifest = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
+    let lines: Vec<String> = manifest
+        .lines()
+        .map(|line| {
+            let mut v: serde_json::Value = serde_json::from_str(line).unwrap();
+            if v["file"] == file {
+                v["records"] = (v["records"].as_u64().unwrap() - asked).into();
+                v["readings"] = 0.into();
+                v["bytes"] = kept.len().into();
+                v["sha256"] = hex::encode(Sha256::digest(&kept)).into();
+            }
+            v.to_string()
+        })
+        .collect();
+    std::fs::write(dir.join(MANIFEST), lines.join("\n")).unwrap();
+}
+
+#[test]
+fn a_meter_run_without_the_readings_it_should_have_doesnt_pass() {
+    let (at, s) = captured("meter-vacuous");
+    run(s, SIM_SEED).unwrap();
+    let files = passing(&at);
+    assert!(files.iter().all(|f| f.3 > 0), "{files:?}");
+    let names: Vec<String> = meter_capture::manifest(&at)
+        .unwrap()
+        .files
+        .into_iter()
+        .map(|f| f.file)
+        .collect();
+    // One node's log without its questions: it ticked its meter and stayed.
+    unask(&at, &names[RELAY]);
+    let replayed = meter_capture::replay_run(&at).unwrap();
+    for (i, f) in replayed.iter().enumerate() {
+        let problem = f.problem.as_deref().unwrap_or_default();
+        assert_eq!(problem.contains("no reading"), i == RELAY, "{i}: {problem}");
+    }
+    // Every node's, and as of nodes that crashed: no file is at fault, and
+    // the run holds no reading.
+    for name in &names {
+        unask(&at, name);
+    }
+    let manifest = std::fs::read_to_string(at.join(MANIFEST)).unwrap();
+    let crashed = manifest.replace("\"crashed\":false", "\"crashed\":true");
+    std::fs::write(at.join(MANIFEST), crashed).unwrap();
+    let e = meter_capture::replay_run(&at).unwrap_err();
+    assert!(e.contains("no reading to check in any file"), "{e}");
 }

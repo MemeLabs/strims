@@ -326,7 +326,7 @@ impl<S: RowSink> Dump<S> {
                 })?;
             }
             Record::Sample(sr) => self.sample(t, &sr)?,
-            Record::PeerGone { .. } | Record::Unknown { .. } => {}
+            Record::PeerGone { .. } | Record::Meter(_) | Record::Unknown { .. } => {}
         }
         Ok(())
     }

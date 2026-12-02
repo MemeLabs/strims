@@ -8,6 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+slotmap.workspace = true
 strims-base.workspace = true
 strims-binmap.workspace = true
 strims-ppspp.workspace = true
