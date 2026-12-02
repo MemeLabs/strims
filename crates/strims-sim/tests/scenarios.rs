@@ -5324,6 +5324,140 @@ fn wan_residential_two_streams_adaptive_uncapped() {
     );
 }
 
+/// The viewers of [`wan_renditions`] and [`wan_seed_and_relay`] unless
+/// `STRIMS_SIM_VIEWERS` says.
+const SPLIT_VIEWERS: usize = 12;
+
+/// A cable seed in Chicago broadcasting one swarm at each of `rates`, and
+/// `STRIMS_SIM_VIEWERS` residential viewers (default [`SPLIT_VIEWERS`])
+/// split among them in turn, each rendition's seed and viewers a seeded
+/// random mesh of their own; each window holds as long as [`WAN_WINDOW`]
+/// does at [`WAN_RATE`].
+fn wan_renditions(seed: u64, rates: &[u64]) -> Scenario {
+    let n = knob("STRIMS_SIM_VIEWERS").unwrap_or(SPLIT_VIEWERS);
+    renditions(seed, rates, n)
+}
+
+fn renditions(seed: u64, rates: &[u64], n: usize) -> Scenario {
+    assert!(
+        n >= rates.len(),
+        "STRIMS_SIM_VIEWERS={n}: a viewer a rendition at least, {}",
+        rates.len()
+    );
+    let mut s = Scenario::new(&format!("wan_renditions x{}", rates.len()));
+    let mut rng = det_rng(seed);
+    let seed_host = s.host_at("seed", Site::new(City::Chicago, Access::Cable));
+    let vs = s.hosts_at("v", &viewer_sites(seed, n, &atlantic(), RESIDENTIAL));
+    for (i, &rate) in rates.iter().enumerate() {
+        let own: Vec<HostIx> = vs.iter().copied().skip(i).step_by(rates.len()).collect();
+        let all = [&[seed_host], &own[..]].concat();
+        random_mesh(&mut s, &mut rng, &all, 3, 0.4);
+        let window = WAN_WINDOW * rate as usize / WAN_RATE as usize;
+        s.swarm(
+            SwarmSpec::live(seed_host, own, rate, secs(5), secs(65))
+                .with_push_mode(PushMode::Hybrid)
+                .with_live_window(window),
+        );
+    }
+    s.invariants = Invariants {
+        max_heap: Some(16 * MIB * (n as i64 + 1)),
+        ..Invariants::for_window(WAN_WINDOW)
+    };
+    s.duration = secs(75);
+    uncapped(striped(s, STRIPES, ADAPTIVE))
+}
+
+/// A rendition and the second stream each keep a viewer.
+#[test]
+fn split_scenarios_refuse_too_few_viewers() {
+    let rates = [WAN_RATE, WAN_RATE / 4];
+    for build in [
+        Box::new(move || renditions(1, &rates, 1)) as Box<dyn Fn() -> Scenario>,
+        Box::new(|| seed_and_relay(1, 0)),
+        Box::new(|| seed_and_relay(1, 1)),
+    ] {
+        let e = std::panic::catch_unwind(std::panic::AssertUnwindSafe(build)).unwrap_err();
+        let e = e.downcast_ref::<String>().cloned().unwrap_or_default();
+        assert!(e.starts_with("STRIMS_SIM_VIEWERS="), "{e}");
+    }
+    for s in [renditions(1, &rates, 2), seed_and_relay(1, 2)] {
+        assert!(s.swarms.iter().all(|w| !w.viewers.is_empty()));
+    }
+}
+
+#[test]
+#[ignore = "WAN, 13 hosts at 2 and 0.5 Mbit/s; run in release with --include-ignored"]
+fn wan_two_renditions_adaptive_uncapped() {
+    sweep(
+        "wan_two_renditions_adaptive_uncapped",
+        |s| wan_renditions(s, &[WAN_RATE, WAN_RATE / 4]),
+        check_wan_two_streams,
+    );
+}
+
+#[test]
+#[ignore = "WAN, 13 hosts at 2, 1 and 0.5 Mbit/s; run in release with --include-ignored"]
+fn wan_three_renditions_adaptive_uncapped() {
+    sweep(
+        "wan_three_renditions_adaptive_uncapped",
+        |s| wan_renditions(s, &[WAN_RATE, WAN_RATE / 2, WAN_RATE / 4]),
+        check_wan_two_streams,
+    );
+}
+
+/// A cable seed in Chicago streaming to `STRIMS_SIM_VIEWERS` residential
+/// viewers (default [`SPLIT_VIEWERS`]) in a seeded random mesh, the first
+/// of them, on a New York cable uplink, seeding a second stream at half the
+/// rate, which every second one of the others watches too, linked to it.
+fn wan_seed_and_relay(seed: u64) -> Scenario {
+    seed_and_relay(seed, knob("STRIMS_SIM_VIEWERS").unwrap_or(SPLIT_VIEWERS))
+}
+
+fn seed_and_relay(seed: u64, n: usize) -> Scenario {
+    assert!(
+        n >= 2,
+        "STRIMS_SIM_VIEWERS={n}: 2 at least, the second stream's seed and a watcher of it"
+    );
+    let mut sites = viewer_sites(seed, n, &atlantic(), RESIDENTIAL);
+    sites[0] = Site::new(City::NewYork, Access::Cable);
+    let mut s = wan(
+        "wan_seed_and_relay",
+        seed,
+        Site::new(City::Chicago, Access::Cable),
+        &sites,
+        PushMode::Hybrid,
+        (5, 65),
+    )
+    .s;
+    let viewers = s.swarms[0].viewers.clone();
+    let second = viewers[0];
+    let watchers: Vec<HostIx> = viewers.iter().copied().skip(1).step_by(2).collect();
+    for &w in &watchers {
+        let linked = |l: &strims_sim::LinkSpec| {
+            (l.from, l.to) == (w, second) || (l.from, l.to) == (second, w)
+        };
+        if !s.links.iter().any(linked) {
+            s.link(w, second, Transport::Tcp);
+        }
+    }
+    s.swarm(
+        SwarmSpec::live(second, watchers, WAN_RATE / 2, secs(5), secs(65))
+            .with_push_mode(PushMode::Hybrid)
+            .with_live_window(WAN_WINDOW / 2),
+    );
+    uncapped(striped(s, STRIPES, ADAPTIVE))
+}
+
+#[test]
+#[ignore = "WAN, 13 hosts at 2 and 1 Mbit/s; run in release with --include-ignored"]
+fn wan_seed_and_relay_adaptive_uncapped() {
+    sweep(
+        "wan_seed_and_relay_adaptive_uncapped",
+        wan_seed_and_relay,
+        check_wan_two_streams,
+    );
+}
+
 /// [`wan_residential_seed`] with its first viewer behind a 1 Mbit/s
 /// downlink, half the stream: it can't keep up, and whoever sends to it
 /// finds that one connection backed up.

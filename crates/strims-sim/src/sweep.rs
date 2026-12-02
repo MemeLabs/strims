@@ -22,6 +22,19 @@
 //!   most that many bytes ([`Scenario::tcp_segment`]) in place of the
 //!   window model's two packets
 //!   ([`WINDOW_SEGMENT`](crate::spec::WINDOW_SEGMENT)).
+//! - `STRIMS_SIM_VIEWER_UP_MBIT=<m>[,<m>...]` gives the hosts that seed no
+//!   swarm these uplinks round, in host order ([`Scenario::viewer_uplinks`]),
+//!   ahead of the buckets and framing the knobs below size from them.
+//! - `STRIMS_SIM_UP_SCALE=<hosts>@<s>:<factor> ...[;<hosts>@...]` steps
+//!   those hosts' uplinks to `factor` times their sites' rates `s` seconds
+//!   after the first swarm's start ([`Scenario::scale_uplinks`]), and
+//!   `STRIMS_SIM_COMPETE=<hosts>@<s>:<d> ...[;<hosts>@...]` runs another
+//!   app's bulk upload at each from `s` for `d` seconds
+//!   ([`Scenario::compete_at`], to a sink [`COMPETE_RTT`] away; under
+//!   `STRIMS_SIM_TCP=1`). `<hosts>` as [`HostSet::parse`] reads it
+//!   (`viewers`, `seed`, `all`, `hosts:1,3`); `off` changes nothing. A
+//!   setting that would change nothing or not what it says fails the test:
+//!   these knobs' refusals are [`Scenario`]'s methods'.
 //! - `STRIMS_SIM_UPLINK_BURST=<bucket>` gives every WAN host's uplink a
 //!   shaper's token bucket ([`Bucket`]; the network's model of one is in
 //!   `strims_wan::network`): `<bytes>`, at least a full frame
@@ -304,6 +317,108 @@ fn check_buckets(spec: &Scenario) {
             );
         }
     }
+}
+
+/// How far `STRIMS_SIM_COMPETE`'s sink is.
+pub const COMPETE_RTT: Duration = Duration::from_millis(30);
+
+/// `STRIMS_SIM_VIEWER_UP_MBIT`'s uplinks in bytes per second; `None`
+/// blank or `off`.
+fn parse_up_mbit(v: &str) -> Result<Option<Vec<u64>>, String> {
+    let v = v.trim();
+    if v.is_empty() || v == "off" {
+        return Ok(None);
+    }
+    v.split(',')
+        .map(|m| {
+            m.trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|m| m.is_finite() && *m > 0.0)
+                .map(|m| (m * 125_000.0) as u64)
+                .filter(|&b| b > 0)
+                .ok_or_else(|| format!("{m:?} is no rate in Mbit/s of at least a byte per second"))
+        })
+        .collect::<Result<_, _>>()
+        .map(Some)
+}
+
+/// A group of hosts and its `<s>:<x>` pairs, `s` seconds after the first
+/// swarm's start.
+type HostSchedule = (HostSet, Vec<(Duration, f64)>);
+
+/// `s` seconds, at least 0, as a [`Duration`].
+fn seconds(s: f64) -> Result<Duration, String> {
+    Duration::try_from_secs_f64(s).map_err(|e| format!("{s} s: {e}"))
+}
+
+/// `<hosts>@<s>:<x> ...[;<hosts>@...]`, `s` and `x` finite and at least 0;
+/// empty for blank or `off`.
+fn parse_host_schedules(v: &str) -> Result<Vec<HostSchedule>, String> {
+    let v = v.trim();
+    if v.is_empty() || v == "off" {
+        return Ok(Vec::new());
+    }
+    let number = |x: &str| {
+        x.parse::<f64>()
+            .ok()
+            .filter(|x| x.is_finite() && *x >= 0.0)
+            .ok_or_else(|| format!("{x:?} is no number at least 0"))
+    };
+    v.split(';')
+        .map(|group| {
+            let (hosts, pairs) = group
+                .split_once('@')
+                .ok_or_else(|| format!("{group:?} is no <hosts>@<s>:<x> ..."))?;
+            let hosts =
+                HostSet::parse(hosts)?.ok_or_else(|| format!("{group:?} names no hosts"))?;
+            let pairs = pairs
+                .split_whitespace()
+                .map(|p| {
+                    let (at, x) = p
+                        .split_once(':')
+                        .ok_or_else(|| format!("{p:?} is no <s>:<x>"))?;
+                    Ok((seconds(number(at)?)?, number(x)?))
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            if pairs.is_empty() {
+                return Err(format!("{group:?} has no <s>:<x>"));
+            }
+            Ok((hosts, pairs))
+        })
+        .collect()
+}
+
+/// Knob `k`'s value as `parse` reads it, `None` unset.
+#[allow(clippy::panic)] // a mistyped setting fails its test
+fn parsed_knob<T>(k: &str, parse: impl Fn(&str) -> Result<T, String>) -> Option<T> {
+    env(k).map(|v| parse(&v).unwrap_or_else(|e| panic!("{k}={v}: {e}")))
+}
+
+/// Applies the uplink knobs' settings to `spec`.
+fn shape_uplinks(
+    spec: &mut Scenario,
+    ups: Option<&[u64]>,
+    steps: &[HostSchedule],
+    competing: &[HostSchedule],
+) -> Result<(), String> {
+    if let Some(ups) = ups {
+        spec.viewer_uplinks(ups)
+            .map_err(|e| format!("STRIMS_SIM_VIEWER_UP_MBIT: {e}"))?;
+    }
+    for (hosts, pairs) in steps {
+        spec.scale_uplinks(hosts, pairs)
+            .map_err(|e| format!("STRIMS_SIM_UP_SCALE: {e}"))?;
+    }
+    for (hosts, pairs) in competing {
+        pairs
+            .iter()
+            .map(|&(at, secs)| Ok((at, seconds(secs)?)))
+            .collect::<Result<Vec<_>, String>>()
+            .and_then(|uploads| spec.compete_at(hosts, &uploads, COMPETE_RTT))
+            .map_err(|e| format!("STRIMS_SIM_COMPETE: {e}"))?;
+    }
+    Ok(())
 }
 
 /// Seeds per sweep when `STRIMS_SIM_SEEDS` isn't set.
@@ -839,6 +954,9 @@ fn sweep_seeds(
     let capture = env("STRIMS_SIM_CAPTURE");
     let send_buffer = env("STRIMS_SIM_SEND_BUFFER").and_then(|s| s.trim().parse::<u64>().ok());
     let known_uplink = env("STRIMS_SIM_KNOWN_UPLINK").map(|s| s.trim().to_owned());
+    let viewer_ups = parsed_knob("STRIMS_SIM_VIEWER_UP_MBIT", parse_up_mbit).flatten();
+    let up_scale = parsed_knob("STRIMS_SIM_UP_SCALE", parse_host_schedules).unwrap_or_default();
+    let compete = parsed_knob("STRIMS_SIM_COMPETE", parse_host_schedules).unwrap_or_default();
     let uplink_burst = uplink_burst_knob();
     let framing = framing_knob();
     let uplink_slots = uplink_slots_knob();
@@ -960,6 +1078,9 @@ fn sweep_seeds(
             if let Some(n) = streams {
                 s.options.stream_count = n;
             }
+        }
+        if let Err(e) = shape_uplinks(&mut spec, viewer_ups.as_deref(), &up_scale, &compete) {
+            fail(test, seed, &e, &[]);
         }
         if let Some(burst) = uplink_burst {
             for site in spec.hosts.iter_mut().filter_map(|h| h.site.as_mut()) {
@@ -1298,6 +1419,208 @@ mod tests {
         ] {
             assert!(parse_hostile(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn uplink_knobs_take_rates_and_host_schedules() {
+        assert_eq!(parse_up_mbit(" off "), Ok(None));
+        assert_eq!(
+            parse_up_mbit("3, 0.5,20"),
+            Ok(Some(vec![375_000, 62_500, 2_500_000]))
+        );
+        for bad in ["0", "-1", "3,", "x"] {
+            assert!(parse_up_mbit(bad).is_err(), "{bad}");
+        }
+        let secs = Duration::from_secs;
+        assert_eq!(parse_host_schedules(""), Ok(Vec::new()));
+        assert_eq!(
+            parse_host_schedules("viewers@20:0.5 40:1;hosts:2@30:0"),
+            Ok(vec![
+                (HostSet::Viewers, vec![(secs(20), 0.5), (secs(40), 1.0)]),
+                (HostSet::Only([2].into()), vec![(secs(30), 0.0)]),
+            ])
+        );
+        for bad in [
+            "20:0.5",
+            "viewers@",
+            "off@20:1",
+            "viewers@20",
+            "viewers@-1:1",
+            "viewers@1:x",
+        ] {
+            assert!(parse_host_schedules(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// A setting that would change nothing, or not what it says, is
+    /// refused, naming its knob.
+    #[test]
+    #[allow(clippy::indexing_slicing)]
+    fn uplink_knobs_refuse_what_they_cannot_do() {
+        let secs = Duration::from_secs;
+        let site = Site::new(strims_wan::City::Chicago, strims_wan::Access::Cable);
+        let scenario = || {
+            let mut s = Scenario::new("uplinks");
+            let hosts: Vec<HostIx> = (0..3).map(|i| s.host_at(&format!("h{i}"), site)).collect();
+            s.swarm(crate::spec::SwarmSpec::live(
+                hosts[0],
+                hosts[1..].to_vec(),
+                256 * 1024,
+                secs(5),
+                secs(65),
+            ));
+            s.duration = secs(75);
+            s
+        };
+        let refused = |s: &mut Scenario,
+                       ups: Option<&[u64]>,
+                       steps: &str,
+                       compete: &str,
+                       knob: &str,
+                       why: &str| {
+            let steps = parse_host_schedules(steps).unwrap();
+            let compete = parse_host_schedules(compete).unwrap();
+            let e = shape_uplinks(s, ups, &steps, &compete).unwrap_err();
+            assert!(e.starts_with(knob) && e.contains(why), "{e}");
+        };
+        let (up, scale, compete) = (
+            "STRIMS_SIM_VIEWER_UP_MBIT",
+            "STRIMS_SIM_UP_SCALE",
+            "STRIMS_SIM_COMPETE",
+        );
+
+        // Not on the WAN: hosts without sites, or no WAN model.
+        let mut lan = Scenario::new("lan");
+        lan.hosts("h", 2, None);
+        lan.duration = secs(75);
+        refused(&mut lan, None, "", "all@5:5", compete, "WAN site");
+        refused(&mut lan, None, "all@5:0.5", "", scale, "WAN site");
+        let mut s = scenario();
+        s.wan = None;
+        refused(&mut s, None, "", "all@5:5", compete, "WAN site");
+
+        // An uplink that runs by a schedule, not its site's rate.
+        let mut s = scenario();
+        let cap = strims_wan::capacity::Capacity::mahimahi(
+            "1
+", 1514, 1.0,
+        )
+        .unwrap();
+        s.hosts[1].up_capacity = Some(std::sync::Arc::new(cap));
+        refused(&mut s, Some(&[125_000]), "", "", up, "capacity");
+        let mut s = scenario();
+        s.hosts[1].up_steps = vec![(secs(10), 125_000)];
+        refused(&mut s, Some(&[125_000]), "", "", up, "steps");
+
+        // A bucket's peak at or under a raised rate.
+        let peaked = site.with_bucket(Some(Bucket {
+            bytes: 3028,
+            peak: Some(site.profile.up * 2),
+        }));
+        let mut s = scenario();
+        s.hosts[1].site = Some(peaked);
+        refused(&mut s, Some(&[peaked.profile.up * 2]), "", "", up, "peak");
+        refused(&mut s, None, "hosts:1@5:2", "", scale, "peak");
+        let ups = [peaked.profile.up * 3 / 2];
+        assert_eq!(shape_uplinks(&mut s, Some(&ups), &[], &[]), Ok(()));
+
+        // Steps and uploads the run never reaches (it ends 70 s after the
+        // stream's start), and ones that are nothing.
+        let mut s = scenario();
+        refused(
+            &mut s,
+            None,
+            "viewers@70:1",
+            "",
+            scale,
+            "past the run's end",
+        );
+        refused(
+            &mut s,
+            None,
+            "viewers@1e19:1",
+            "",
+            scale,
+            "past the run's end",
+        );
+        refused(
+            &mut s,
+            None,
+            "",
+            "viewers@70:5",
+            compete,
+            "past the run's end",
+        );
+        refused(&mut s, None, "", "viewers@5:0", compete, "no length");
+        refused(&mut s, None, "", "viewers@5:1e20", compete, "Duration");
+        refused(&mut s, None, "viewers@5:1e-9", "", scale, "no whole byte");
+        assert!(parse_host_schedules("viewers@1e20:1").is_err());
+        assert!(parse_up_mbit("1e-9").is_err());
+
+        // Sets that name nobody.
+        let mut s = Scenario::new("seed only");
+        let seed = s.host_at("seed", site);
+        s.swarm(crate::spec::SwarmSpec::live(
+            seed,
+            Vec::new(),
+            256 * 1024,
+            secs(5),
+            secs(65),
+        ));
+        s.duration = secs(75);
+        refused(&mut s, Some(&[125_000]), "", "", up, "no host");
+        refused(&mut s, None, "viewers@5:1", "", scale, "no host");
+        refused(&mut s, None, "", "viewers@5:5", compete, "no host");
+
+        // An upload past the end is one to the end.
+        let mut s = scenario();
+        let long = parse_host_schedules("viewers@69:1e9").unwrap();
+        shape_uplinks(&mut s, None, &[], &long).unwrap();
+        assert!(
+            s.hosts
+                .iter()
+                .skip(1)
+                .all(|h| h.competing[0].stop == s.duration)
+        );
+    }
+
+    /// The uplinks go round the hosts that seed nothing, and steps and
+    /// uploads fall at their seconds of the first swarm's stream.
+    #[test]
+    #[allow(clippy::indexing_slicing)]
+    fn uplink_knobs_shape_the_named_hosts() {
+        let mut s = Scenario::new("uplinks");
+        let site = Site::new(strims_wan::City::Chicago, strims_wan::Access::Cable);
+        let hosts: Vec<HostIx> = (0..4).map(|i| s.host_at(&format!("h{i}"), site)).collect();
+        let secs = Duration::from_secs;
+        s.swarm(crate::spec::SwarmSpec::live(
+            hosts[0],
+            hosts[1..].to_vec(),
+            256 * 1024,
+            secs(5),
+            secs(65),
+        ));
+        s.duration = secs(75);
+        let steps = vec![(HostSet::Only([2].into()), vec![(secs(10), 0.5)])];
+        let compete = vec![(HostSet::Only([3].into()), vec![(secs(20), 30.0)])];
+        shape_uplinks(&mut s, Some(&[1_000_000, 4_000_000]), &steps, &compete).unwrap();
+        let ups: Vec<u64> = s.hosts.iter().map(|h| h.site.unwrap().profile.up).collect();
+        assert_eq!(ups, [2_500_000, 1_000_000, 4_000_000, 1_000_000]);
+        // `host_at`'s rate limit keeps its nine tenths.
+        assert_eq!(s.hosts[1].uplink, Some(900_000));
+        assert_eq!(s.hosts[0].uplink, Some(2_250_000));
+        assert_eq!(s.hosts[2].up_steps, [(secs(15), 2_000_000)]);
+        assert_eq!(
+            s.hosts[3].competing,
+            [crate::spec::Competing {
+                start: secs(25),
+                stop: secs(55),
+                rtt: COMPETE_RTT,
+            }]
+        );
+        assert!(shape_uplinks(&mut s, None, &steps, &[]).is_err());
+        let past = vec![(HostSet::Only([4].into()), vec![(secs(1), 1.0)])];
+        assert!(shape_uplinks(&mut s, None, &past, &[]).is_err());
     }
 
     #[test]

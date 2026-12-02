@@ -39,6 +39,26 @@ pub enum Transport {
     WebRtc(usize),
 }
 
+/// Refuses host `h` where its uplink runs by steps or a capacity schedule.
+fn check_unscheduled(h: HostIx, spec: &HostSpec) -> Result<(), String> {
+    if !spec.up_steps.is_empty() || spec.up_capacity.is_some() {
+        return Err(format!("host {h} has uplink steps or a capacity already"));
+    }
+    Ok(())
+}
+
+/// Refuses `rate` bytes per second on host `h`'s uplink at `site` where its
+/// bucket sends at a peak that isn't over it
+/// ([`strims_wan::testbed::check_peak`]).
+fn check_peak(h: HostIx, site: &Site, rate: u64) -> Result<(), String> {
+    match site.profile.bucket.and_then(|b| b.peak) {
+        Some(peak) => {
+            strims_wan::testbed::check_peak(peak, rate).map_err(|e| format!("host {h}: {e}"))
+        }
+        None => Ok(()),
+    }
+}
+
 /// What a host is in a run, for the measures that split hosts by it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HostClass {
@@ -1127,6 +1147,141 @@ impl Scenario {
             t += every;
             k += 1;
         }
+    }
+
+    /// Uplinks that differ per host: the hosts that seed no swarm and take
+    /// part in one take `ups` (bytes per second) round, in host order, as
+    /// their sites' uplinks, a rate limit keeping its share of them.
+    /// Refuses a scenario without such a host, and such a host without a
+    /// site, with steps or a capacity schedule (which its uplink sends by,
+    /// whatever its site's rate), or whose bucket's peak isn't over its new
+    /// rate.
+    pub fn viewer_uplinks(&mut self, ups: &[u64]) -> Result<(), String> {
+        let hosts: Vec<HostIx> = (0..self.hosts.len())
+            .filter(|&h| self.in_swarms(h) && !HostSet::Seeds.contains(self, h))
+            .collect();
+        if hosts.is_empty() {
+            return Err("no host views a swarm and seeds none".to_owned());
+        }
+        for (&h, &up) in hosts.iter().zip(ups.iter().cycle()) {
+            let Some(spec) = self.hosts.get_mut(h) else {
+                continue;
+            };
+            let site = spec.site.ok_or("a host without a WAN site")?;
+            check_unscheduled(h, spec)?;
+            check_peak(h, &site, up)?;
+            spec.uplink = spec.uplink.map(|limit| {
+                let scaled =
+                    u128::from(limit) * u128::from(up) / u128::from(site.profile.up.max(1));
+                u64::try_from(scaled).unwrap_or(u64::MAX)
+            });
+            spec.site = Some(site.with_up(up));
+        }
+        Ok(())
+    }
+
+    /// Uplink falls and recoveries at `hosts`: each one's uplink steps to
+    /// `factor` times its site's rate at `at` after the first swarm's start,
+    /// for each `(at, factor)` of `steps` ([`HostSpec::up_steps`]).
+    /// Refuses a set naming no host, a step the run doesn't reach, a host
+    /// without a site or with steps or a capacity schedule already, a
+    /// factor over 0 that leaves no whole byte per second, and a step that
+    /// reaches its host's bucket's peak.
+    pub fn scale_uplinks(
+        &mut self,
+        hosts: &HostSet,
+        steps: &[(Duration, f64)],
+    ) -> Result<(), String> {
+        let times: Vec<Duration> = steps
+            .iter()
+            .map(|&(at, _)| self.in_run(at))
+            .collect::<Result<_, _>>()?;
+        for h in self.of_set(hosts)? {
+            let Some(spec) = self.hosts.get_mut(h) else {
+                continue;
+            };
+            let site = spec.site.ok_or("a host without a WAN site")?;
+            check_unscheduled(h, spec)?;
+            spec.up_steps = times
+                .iter()
+                .zip(steps)
+                .map(|(&at, &(_, factor))| {
+                    let rate = (site.profile.up as f64 * factor) as u64;
+                    if rate == 0 && factor > 0.0 {
+                        return Err(format!(
+                            "factor {factor} leaves host {h} no whole byte per second (0 is an outage)"
+                        ));
+                    }
+                    check_peak(h, &site, rate)?;
+                    Ok((at, rate))
+                })
+                .collect::<Result<_, _>>()?;
+        }
+        Ok(())
+    }
+
+    /// Another app's bulk uploads at `hosts`, to a sink `rtt` away
+    /// ([`HostSpec::competing`]): one from `at` after the first swarm's
+    /// start for `len` or to the run's end, for each `(at, len)` of
+    /// `uploads`. They need the window model. Refuses a set naming no host,
+    /// an upload of no length or that starts where the run doesn't reach,
+    /// and a host that isn't on the WAN, whose uploads nothing would carry.
+    pub fn compete_at(
+        &mut self,
+        hosts: &HostSet,
+        uploads: &[(Duration, Duration)],
+        rtt: Duration,
+    ) -> Result<(), String> {
+        let uploads: Vec<Competing> = uploads
+            .iter()
+            .map(|&(at, len)| {
+                if len.is_zero() {
+                    return Err("an upload of no length".to_owned());
+                }
+                let start = self.in_run(at)?;
+                let stop = start.saturating_add(len).min(self.duration);
+                Ok(Competing { start, stop, rtt })
+            })
+            .collect::<Result<_, _>>()?;
+        let wan = self.wan.is_some();
+        for h in self.of_set(hosts)? {
+            let Some(spec) = self.hosts.get_mut(h) else {
+                continue;
+            };
+            if !wan || spec.site.is_none() {
+                return Err("a host without a WAN site".to_owned());
+            }
+            spec.competing.extend_from_slice(&uploads);
+        }
+        Ok(())
+    }
+
+    /// The hosts of `set`, which names at least one and none past the
+    /// scenario's.
+    fn of_set(&self, set: &HostSet) -> Result<Vec<HostIx>, String> {
+        set.check(self.hosts.len())?;
+        let hosts: Vec<HostIx> = (0..self.hosts.len())
+            .filter(|&h| set.contains(self, h))
+            .collect();
+        if hosts.is_empty() {
+            return Err(format!("{} names no host of the scenario", set.knob()));
+        }
+        Ok(hosts)
+    }
+
+    /// The run's time `at` after the first swarm's start, which the run
+    /// reaches.
+    fn in_run(&self, at: Duration) -> Result<Duration, String> {
+        let start = self.swarms.first().map_or(Duration::ZERO, |s| s.start);
+        let t = start.saturating_add(at);
+        if !self.reaches(t) {
+            return Err(format!(
+                "{} s after the first swarm's start is past the run's end, {} s after it",
+                at.as_secs_f64(),
+                self.duration.saturating_sub(start).as_secs_f64()
+            ));
+        }
+        Ok(t)
     }
 
     /// The peer budget the experiment flags give browsers.
