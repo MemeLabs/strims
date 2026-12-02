@@ -85,7 +85,14 @@ for t in range(0, 6000, 1000):
         rows.append(f"{{t}},{{host}},{TRUTH},{{t + host}},,{{t}},{{t}}")
 if mode == "garbled":
     rows.append("7000,0,{TRUTH}x,1,,1,1")
+if mode == "moved" and "CORPUS_LINK" in env:
+    rows[-1] += "1"
 (tables / "meter_samples.csv").write_text("\\n".join(rows) + "\\n")
+# The link figures: what the upload left until it begins, and more after.
+if "CORPUS_LINK" in env and mode != "no-link":
+    under = 1 if mode == "under" else -7
+    Path(env["CORPUS_LINK"]).write_text(json.dumps(
+        {{"1": [[t, {TRUTH} - (under if t > 1000 else 0)] for t in range(0, 6000, 1000)]}}))
 if mode != "silent":
     print('CORPUS_COMPETING {{"1": [[1000, 2000]]}}')
 sys.exit(0)
@@ -110,6 +117,8 @@ else:
         node = json.loads((run / x["file"]).read_text())
         subprocess.run(["zstd", "-q", "-o", out / (x["file"] + ".zst")], input=b"records alone", check=True)
         shift = 500_000_000
+        if os.path.exists(__file__ + ".other"):
+            (out / (x["file"] + ".zst")).write_bytes(b"others")
         print(json.dumps({**x, "records": 3, "readings": 1, "shift_ns": shift,
                           "first_ns": node["first_ns"] - shift, "last_ns": node["last_ns"] - shift}))
 """
@@ -150,6 +159,78 @@ class Fixture(unittest.TestCase):
 
     def files(self, c):
         return sorted(p.relative_to(c.inputs) for p in c.inputs.rglob("*") if p.is_file())
+
+
+class Linking(Fixture):
+    def recorded(self, modes=("", ""), root="c"):
+        c = self.corpus(runs(modes), root=root)
+        self.assertTrue(self.record(c))
+        (c.private / "bin").mkdir(exist_ok=True)
+        shutil.copy2(self.tools["meter_bench"], c.private / "bin" / "meter_bench")
+        return c
+
+    def kept(self, c):
+        return {p: p.read_bytes() for top in (c.private / "truth", c.inputs)
+                for p in top.rglob("*") if p.is_file()}
+
+    def test_link_figures_are_added_beside_the_recorded_corpus(self):
+        c = self.recorded()
+        before = self.kept(c)
+        self.assertTrue(c.link(self.tools["sim"], 2))
+        self.assertEqual(self.kept(c), before)
+        for run in c.runs:
+            rid = c.run_id(run)
+            got = json.loads((c.private / "link" / run.split / f"{rid}.json").read_text())
+            # The nodes of the host with competing uploads alone, a figure a
+            # row of its truth.
+            self.assertEqual(got, {c.node_id(run, 1, 0): [TRUTH], c.node_id(run, 1, 1): [TRUTH + 7] * 3})
+            manifest = json.loads((c.private / f"link-{run.split}.json").read_text())
+            self.assertEqual(manifest, {rid: harness.sha256(c.private / "link" / run.split / f"{rid}.json")})
+        self.assertEqual(list((c.private / "work").iterdir()), [])
+        self.assertNotIn(str(TRUTH)[:6], "\n".join(self.said))
+        # Again, and nothing is run.
+        self.assertTrue(c.link(self.tmp / "no-sim", 2))
+        # A published split's figures stay.
+        rid = c.run_id(c.runs[0])
+        (c.private / "link" / "dev" / f"{rid}.json").write_text("{}")
+        with self.assertRaisesRegex(harness.Failed, "aren't its link manifest's"):
+            c.link(self.tools["sim"], 2)
+
+    def test_link_figures_take_calls_until_whole(self):
+        c = self.recorded()
+        self.assertFalse(c.link(self.tools["sim"], 2, limit=0))
+        self.assertEqual(list(c.private.glob("link-*.json")), [])
+        self.assertTrue(c.link(self.tools["sim"], 2))
+
+    def test_a_run_that_isnt_the_recorded_one_adds_nothing(self):
+        for mode, said in (("moved", "truth isn't the recorded"), ("no-link", "wrote no link figures"),
+                           ("under", "aren't its truth's rows'"), ("", "inputs aren't the recorded")):
+            self.said.clear()
+            c = self.recorded((mode, ""), root=mode or "inputs")
+            other = c.private / "bin" / "meter_bench.other"
+            if not mode:
+                other.touch()
+            with self.assertRaisesRegex(harness.Failed, "link figures failed"):
+                c.link(self.tools["sim"], 2)
+            bad, good = (c.run_id(r) for r in c.runs)
+            text = "\n".join(self.said)
+            self.assertIn(f"{bad}: ", text)
+            self.assertIn(said, text)
+            self.assertNotIn(str(TRUTH)[:6], text)
+            self.assertFalse((c.private / "link" / "dev" / f"{bad}.json").exists())
+            self.assertFalse((c.private / "link-dev.json").exists())
+            self.assertEqual((c.private / "link-test.json").exists(), bool(mode))
+            self.assertTrue((c.private / "link" / "failed" / f"{bad}.log").exists())
+            self.assertEqual(list((c.private / "work").iterdir()), [])
+
+    def test_link_figures_are_of_a_published_corpus_and_its_own_bench(self):
+        c = self.corpus(runs([""]))
+        with self.assertRaisesRegex(harness.Failed, "no corpus"):
+            c.link(self.tools["sim"], 1)
+        c = self.recorded(("",), root="own")
+        (c.private / "bin" / "meter_bench").write_text("another")
+        with self.assertRaisesRegex(harness.Failed, "isn't the one pinned"):
+            c.link(self.tools["sim"], 1)
 
 
 class Recording(Fixture):

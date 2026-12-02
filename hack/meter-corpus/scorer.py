@@ -45,6 +45,14 @@ REPLAY_MEMORY of address space and REPLAY_OUT of /out. So a process is one
 node of one run. Every node is replayed twice, the second time blind
 (scores.py).
 
+# The truth
+
+A meter is judged against the link's figure, whatever else shares the link
+(scores.py): the truth/ files', and for a run with competing uploads the link
+figures `corpus.py link` adds beside them (harness.py), which stand for their
+`avail_bps`. A use and ceiling-export refuse a split whose link figures aren't
+published.
+
 # The reference
 
 main (the busy time's meter) and the uplink meter's program are replayed from
@@ -53,8 +61,9 @@ also reads each node's roles. A candidate's bench gives its readings alone.
 Their readings of each node are deleted once scored.
 
 A charged use records what it was scored against: the reference's commit and
-sha256, corpus_spec.SPEC_SHA, and each published split's manifest and its runs'
-entries of map.json. A later use refuses where one of them is another.
+sha256, corpus_spec.SPEC_SHA, and each published split's manifest, link manifest
+and its runs' entries of map.json. A later use refuses where one of them is
+another.
 
 # The supplement
 
@@ -64,8 +73,8 @@ first `record` writes its meta.json), a split is the corpus's runs and its: a
 use and ceiling-export refuse a split it hasn't published. Their inputs are a
 checkout's target/meter-corpus-supplement, or with `--inputs DIR`, DIR with
 "-supplement" after its name. A use's pins add supplement_spec.SPEC_SHA and
-the supplement's manifests and map entries, as supplement/<split>; the
-corpus's own are what they are without it.
+the supplement's manifests, link manifests and map entries, as
+supplement/<split>; the corpus's own are what they are without it.
 
 The supplement is recorded before the gate is frozen: `freeze-gate` and
 `ceiling-export` refuse until every split of it is published. A use pins
@@ -120,7 +129,7 @@ outside the repository, its worktrees and the corpus, and logged:
     truth/<run>/<node>.csv          a row a truth sample of the node:
         at_ns          its time on the file's clock
         t_ms           and from the first swarm's start
-        avail_bps      the truth
+        truth_bps      the truth: the link's figure
         rate_bytes     what the node was writing, bytes per second
         scored         1 where the scorer scores it (scores.py), and of those:
         role, filled, competing, main, uplink
@@ -284,13 +293,21 @@ class Split:
         # The inputs directories.
         self.roots = [root for _, _, root in parts]
         # By run: its manifest's entry, its settings, and the private and the
-        # split's inputs directories that hold it.
-        self.manifest, self.runs, self.privates, self.dirs = {}, {}, {}, {}
+        # split's inputs directories that hold it; and of the runs with link
+        # figures, their files' sha256s.
+        self.manifest, self.runs, self.privates, self.dirs, self.links = {}, {}, {}, {}, {}
         for whose, private, root in parts:
             manifest = dev_run.read_json(private / f"manifest-{split}.json")
             if not manifest:
                 raise Failed(f"{whose}{split} isn't published: `corpus.py record` makes it")
             mapped = dev_run.read_json(private / "map.json")
+            links = dev_run.read_json(private / f"link-{split}.json")
+            if links is None:
+                of = " --supplement" if whose else ""
+                raise Failed(f"{whose}{split} has no link figures: `corpus.py link{of}` makes them")
+            if set(links) - set(manifest):
+                raise Failed(f"{whose}{split} has link figures of runs that aren't its manifest's")
+            self.links.update(links)
             if set(manifest) & set(self.manifest):
                 raise Failed(f"{whose}{split} holds a run of the corpus's")
             try:
@@ -327,7 +344,8 @@ class Split:
             self.truth(rid)
 
     def truth(self, rid):
-        """A run's truth, its file checked."""
+        """A run's truth, its files checked, each node's `avail` the link's
+        figure."""
         try:
             data = (self.privates[rid] / "truth" / self.name / f"{rid}.json").read_bytes()
         except OSError:
@@ -337,7 +355,27 @@ class Split:
         out = json.loads(data)
         if set(out["nodes"]) != set(self.manifest[rid]["files"]):
             raise Failed(f"{rid}: its truth isn't of its files")
+        if bool(out["competing"]) != (rid in self.links):
+            raise Failed(f"{rid}: its link figures aren't those of a run with competing uploads")
+        if rid in self.links:
+            self.put_link(rid, out)
         return out
+
+    def put_link(self, rid, truth):
+        """Puts a run's link figures in place of its truth's `avail`."""
+        try:
+            data = (self.privates[rid] / "link" / self.name / f"{rid}.json").read_bytes()
+        except OSError:
+            raise Failed(f"{rid}: no link figures") from None
+        if dev_run.sha256(data) != self.links[rid]:
+            raise Failed(f"{rid}: its link figures aren't the link manifest's")
+        linked = json.loads(data)
+        competing = {nid: node for nid, node in truth["nodes"].items() if node["competing"]}
+        if set(linked) != set(competing) or any(len(linked[n]) != len(v["rows"]) for n, v in competing.items()):
+            raise Failed(f"{rid}: its link figures aren't of its truth's rows")
+        for nid, node in competing.items():
+            for row, figure in zip(node["rows"], linked[nid]):
+                row[1] = figure
 
 
 def find_inputs(repo, split, name=INPUTS):
@@ -494,7 +532,7 @@ class Scorer:
         _, meta = self.reference()
         begun = self.supplemented()
         parts = [("", self.private)] + ([(f"{SUPPLEMENT}/", self.private / SUPPLEMENT)] if begun else [])
-        manifests, maps = {}, {}
+        manifests, links, maps = {}, {}, {}
         for prefix, private in parts:
             mapped = dev_run.read_json(private / "map.json")
             for split in sorted(corpus_spec.SPLITS):
@@ -502,10 +540,12 @@ class Scorer:
                 if path.is_file():
                     manifests[prefix + split] = file_sha(path)
                     maps[prefix + split] = map_sha(mapped, dev_run.read_json(path) or {})
+                if (private / f"link-{split}.json").is_file():
+                    links[prefix + split] = file_sha(private / f"link-{split}.json")
         return {"reference_commit": meta["commit"], "reference_sha256": meta["sha256"],
                 "spec_sha256": corpus_spec.SPEC_SHA,
                 "supplement_spec_sha256": supplement_spec.SPEC_SHA if begun else None,
-                "manifests": manifests, "map": maps}
+                "manifests": manifests, "links": links, "map": maps}
 
     def check_pins(self, pins):
         """Refuses `pins` that aren't those a charged use recorded."""
@@ -519,6 +559,9 @@ class Scorer:
             for split, sha in was.get("manifests", {}).items():
                 if pins["manifests"].get(split) != sha:
                     raise Failed(f"{split}'s manifest isn't the one {e['id']} was charged against; nothing is spent")
+            for split, sha in was.get("links", {}).items():
+                if pins["links"].get(split) != sha:
+                    raise Failed(f"{split}'s link figures aren't those {e['id']} was charged against; nothing is spent")
             for split, sha in was.get("map", {}).items():
                 if pins["map"].get(split) != sha:
                     raise Failed(f"the map's {split} runs aren't those {e['id']} was charged against; nothing is spent")
@@ -875,7 +918,7 @@ class Scorer:
             scored = {r["t"]: r for r in scores.node_rows(node, ref, None, host_steps)}
             text = io.StringIO()
             w = csv.writer(text, lineterminator="\n")
-            w.writerow(("at_ns", "t_ms", "avail_bps", "rate_bytes", "scored", "role", "filled", "competing", "main",
+            w.writerow(("at_ns", "t_ms", "truth_bps", "rate_bytes", "scored", "role", "filled", "competing", "main",
                         "uplink"))
             for row in node["rows"]:
                 t = row[0]

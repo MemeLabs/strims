@@ -29,6 +29,15 @@ or print it.
   `Result<bool, String>`, `true` where the file ends inside a record.
 - What you write yourself.
 
+## The target
+
+A reading at a tick is judged against the capacity of the node's uplink: what
+the link could carry for the node over the second then, in the bytes a runner
+writes and within the node's own rate limit, **whatever else shares the
+link**. Another app's upload on it takes nothing off the target: a meter that
+reads what such an upload leaves the node reads low. Readings under one count
+as all others do, and are also scored apart (`competing`).
+
 ## Build and try
 
 A meter is a module in `candidate_meter/`, declared in its `mod.rs`, and its

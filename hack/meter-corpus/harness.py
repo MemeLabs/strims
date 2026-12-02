@@ -75,6 +75,7 @@ mode 0700, one for every checkout:
                      manifest (meter-nodes.jsonl), zstd
     done/<run id>.json     a recorded or refused run
     failed/<run id>.log    a refused run's log; it stays refused
+    link/, link-<split>.json    the link figures (below)
     attempts/        of runs that failed and may pass yet: <run id>.json, why
                      each attempt failed, and the attempts' logs
     manifest-<split>.json  once a split is whole: each run's files' sha256s
@@ -93,10 +94,30 @@ records' first and last times so: a scorer takes its warm-up from these),
 is what they left) and `rows`, `[t_ms, avail_bps, capacity_bps,
 budget_capacity_bps, rate_bps, bytes_written]` of the sim's `meter_samples` of
 its host within its incarnation, a crashed one's to `last_ms` (null where the
-sim has none). `avail_bps` is the truth and `rate_bps` the bytes the node was
-writing: it is filled where `rate_bps >= 0.7 * avail_bps`. `capacity_bps` and
-`budget_capacity_bps` are the live meter's, so main's only where the run's exp
-is push-read.
+sim has none). `avail_bps` is what the link could carry for the node, less what
+the other apps' uploads at its host took, and `rate_bps` the bytes the node was
+writing. `capacity_bps` and `budget_capacity_bps` are the live meter's, so
+main's only where the run's exp is push-read.
+
+# The link figures
+
+A meter's target is the link's capacity, whatever else shares it, not what
+another upload left. That is `avail_bps` at every host but one with competing
+uploads, whose truth holds the leftover alone. `link` adds the figure there,
+changing nothing recorded, of each recorded run with competing uploads:
+
+    link/<split>/<run id>.json   {<node id>: [link_bps, ...]}, of each node whose
+                     host has competing uploads, a figure a row of its truth
+    link-<split>.json    once all of a split's are in: by run, its file's sha256
+
+The run is simulated again with a sim that writes the figure
+(STRIMS_SIM_CORPUS_LINK; `corpus.py link-build`, into link/bin of the corpus's
+private directory, which the supplement's uses too), its inputs extracted by the
+recording's own `meter_bench`: they must be the recorded files bit for bit and
+its truth, made anew, the recorded one, or nothing is kept of it. So the figures
+are of the recorded runs, whatever commit the sim is of. They are truth as much
+as truth/ is: private, never printed, and pinned by the ledger (scorer.py). A
+split's are published whole, and stay.
 
 # Recording
 
@@ -476,9 +497,9 @@ class Corpus:
         shutil.rmtree(work)
         return marker
 
-    def sim(self, run, binary, work, log, run_limit):
-        """Runs `run`'s sim in `work`: (exit status, or None past the limit,
-        wall seconds, peak resident KiB)."""
+    def sim(self, run, binary, work, log, run_limit, more=None):
+        """Runs `run`'s sim in `work`, with the settings `more` besides: (exit
+        status, or None past the limit, wall seconds, peak resident KiB)."""
         env = clean_env()
         settings = dict(run.env)
         if "CAL_TOPOLOGY" in settings:
@@ -486,7 +507,7 @@ class Corpus:
             topology.write_text(settings["CAL_TOPOLOGY"])
             settings["CAL_TOPOLOGY"] = str(topology)
         settings.update({"SEED": str(run.seed), "EXP": run.exp, "METER_CAPTURE": str(work / "meter"),
-                         "OUT": str(work / "tables")})
+                         "OUT": str(work / "tables"), **(more or {})})
         env.update({f"STRIMS_SIM_{k}": v for k, v in settings.items()})
         began = time.monotonic()
         with open(log, "wb") as out:
@@ -521,7 +542,7 @@ class Corpus:
         if len({x["t0_ns"] % GRID_NS for x in extracted}) != 1:
             raise Failed(f"{rid}: its hosts' clocks aren't off by whole grids, which its files would tell")
         competing = competing_of(log, rid)
-        truth = self.truth(run, rid, extracted, roles, competing, work / "tables")
+        truth = self.truth(run, rid, extracted, roles, competing, meter_samples(work / "tables", rid))
 
         staged = self.private / "staged" / run.split / rid
         shutil.rmtree(staged, ignore_errors=True)
@@ -549,8 +570,9 @@ class Corpus:
             "inputs_bytes": sum(p.stat().st_size for p in staged.iterdir()),
         }
 
-    def truth(self, run, rid, extracted, roles, competing, tables):
-        samples = meter_samples(tables, rid)
+    def truth(self, run, rid, extracted, roles, competing, samples):
+        """A run's truth, its nodes' rows those of `samples` ({host: rows, each
+        led by its t_ms, in time order}) within each one's incarnation."""
         nodes = {}
         by_host = {}
         for x in extracted:
@@ -580,6 +602,135 @@ class Corpus:
                     [r for r in samples.get(host, []) if first <= r[0] < until and r[0] <= end],
                 }
         return {"competing": sorted(competing), "nodes": nodes}
+
+    # --- the link figures ----------------------------------------------------
+
+    def link(self, sim, jobs, limit=CALL_LIMIT, run_limit=RUN_LIMIT):
+        """Adds what it can of the link figures in `limit` seconds with the
+        sim binary `sim` (the module docs), then publishes the splits whose
+        figures are whole. Returns whether all are."""
+        began = time.monotonic()
+        self.stopping = False
+        meta = read_json(self.private / "meta.json") if (self.private / "meta.json").exists() else None
+        bench = self.private / "bin" / "meter_bench"
+        if meta is None or meta["spec_sha"] != self.spec_sha:
+            raise Failed("there is no corpus of this spec's runs here")
+        if sha256(bench) != meta["meter_bench"]:
+            raise Failed("the recording's meter_bench isn't the one pinned")
+        wanted = {}
+        for split in self.splits():
+            path = self.private / f"manifest-{split}.json"
+            if not path.exists():
+                raise Failed(f"{split} isn't published: `corpus.py record` comes first")
+            for rid, entry in read_json(path).items():
+                if self.recorded_truth(split, rid, entry)["competing"]:
+                    wanted[rid] = (split, entry)
+
+        def figures(rid):
+            return self.private / "link" / wanted[rid][0] / f"{rid}.json"
+
+        todo = [rid for rid in sorted(wanted) if not figures(rid).exists()]
+        failed, running, new = [], set(), 0
+        with ThreadPoolExecutor(jobs) as pool:
+            try:
+                queue = iter(todo)
+                while True:
+                    while len(running) < jobs and len(failed) < STOP_AFTER and time.monotonic() - began < limit:
+                        rid = next(queue, None)
+                        if rid is None:
+                            break
+                        running.add(pool.submit(self.link_run, rid, *wanted[rid], sim, bench, run_limit))
+                    if not running:
+                        break
+                    finished, running = wait(running, return_when=FIRST_COMPLETED)
+                    for f in finished:
+                        rid, why = f.result()
+                        if why is None:
+                            new += 1
+                        else:
+                            failed.append(f"{rid}: {why}")
+            finally:
+                if running:
+                    self.stop()
+        left = sum(not figures(rid).exists() for rid in wanted)
+        self.say(f"link figures: {new} added, {len(failed)} failed, {left} of {len(wanted)} runs with competing "
+                 f"uploads left, in {time.monotonic() - began:.0f} s")
+        for line in failed[:STOP_AFTER]:
+            self.say(f"  failed, {line}")
+        for split in self.splits():
+            ids = sorted(rid for rid, (s, _) in wanted.items() if s == split)
+            if not all(figures(rid).exists() for rid in ids):
+                continue
+            manifest = self.private / f"link-{split}.json"
+            got = {rid: sha256(figures(rid)) for rid in ids}
+            if not manifest.exists():
+                write(manifest, dumps(got))
+                self.say(f"published {split}'s link figures: {len(got)} runs")
+            elif read_json(manifest) != got:
+                raise Failed(f"{split}'s link figures aren't its link manifest's")
+        if failed:
+            raise Failed(f"{len(failed)} runs' link figures failed (their logs are in link/failed/)")
+        return not left
+
+    def recorded_truth(self, split, rid, entry):
+        """A published run's truth, its file checked."""
+        path = self.private / "truth" / split / f"{rid}.json"
+        if not path.exists() or sha256(path) != entry["truth"]:
+            raise Failed(f"{split}: {rid}'s truth isn't the one recorded")
+        return read_json(path)
+
+    def link_run(self, rid, split, entry, sim, bench, run_limit):
+        """(rid, why its link figures failed or None)."""
+        work = self.private / "work" / f"link-{rid}"
+        try:
+            self.link_attempt(rid, split, entry, sim, bench, work, run_limit)
+        except Exception as e:  # any: one run mustn't end the call
+            if self.stopping:
+                return rid, "the call stopped"
+            why = str(e) if isinstance(e, (Attempt, Failed)) else type(e).__name__
+            if (work / "log").exists():
+                kept = self.private / "link" / "failed" / f"{rid}.log"
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(work / "log", kept)
+            return rid, why.removeprefix(f"{rid}: ")
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        return rid, None
+
+    def link_attempt(self, rid, split, entry, sim, bench, work, run_limit):
+        """Simulates a recorded run again and keeps its link figures, if it is
+        the recorded run."""
+        run = self.by_id[rid]
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir(parents=True)
+        log = work / "log"
+        figures = work / "link.json"
+        deadline = time.monotonic() + run_limit
+        status, _, _ = self.sim(run, sim, work, log, run_limit, {"CORPUS_LINK": str(figures)})
+        if status is None:
+            raise Attempt("the sim ran past its limit")
+        captures = work / "meter" / SWEEP / f"seed-{run.seed}"
+        if status != 0 or run_failure(captures) is not None:
+            raise Failed(f"the sim failed (exit {status}), as the recorded run didn't")
+        extracted = self.tool([bench, "extract", captures, work / "inputs"], work, deadline, "meter_bench extract")
+        nids = {x["file"]: self.node_id(run, x["host"], x["incarnation"]) for x in extracted}
+        if {nid: sha256(work / "inputs" / f"{name}.zst") for name, nid in nids.items()} != entry["files"]:
+            raise Failed("its inputs aren't the recorded ones: this isn't the recorded run")
+        recorded = self.recorded_truth(split, rid, entry)
+        roles = {name: recorded["nodes"][nid]["role"] for name, nid in nids.items()}
+        competing = competing_of(log.read_text(errors="replace"), rid)
+        again = self.truth(run, rid, extracted, roles, competing, meter_samples(work / "tables", rid))
+        if hashlib.sha256(dumps(again).encode()).hexdigest() != entry["truth"]:
+            raise Failed("its truth isn't the recorded one: this isn't the recorded run")
+        if not figures.exists():
+            raise Failed("the sim wrote no link figures: `corpus.py link-build` makes one that does")
+        samples = link_samples(figures, rid)
+        if set(samples) != set(competing):
+            raise Failed("its link figures aren't of the hosts with competing uploads")
+        linked = self.truth(run, rid, extracted, roles, competing, samples)["nodes"]
+        out = {nid: link_column(node, linked[nid]["rows"], rid)
+               for nid, node in recorded["nodes"].items() if node["competing"]}
+        write(self.private / "link" / split / f"{rid}.json", dumps(out))
 
     def write_map(self):
         runs, nodes = {}, {}
@@ -901,6 +1052,29 @@ def meter_samples(tables, rid):
     for rows in out.values():
         rows.sort(key=lambda r: r[0])
     return out
+
+
+def link_samples(path, rid):
+    """{host: [[t_ms, link_bps], ...]} of the sim's STRIMS_SIM_CORPUS_LINK,
+    each in time order. Errors say no value of it."""
+    try:
+        return {int(h): sorted(([int(t), None if v is None else int(v)] for t, v in rows), key=lambda r: r[0])
+                for h, rows in read_json(path).items()}
+    except Exception:  # an exception's message could quote the truth
+        raise Failed(f"{rid}: its link figures don't read") from None
+
+
+def link_column(node, rows, rid):
+    """A node's link figures, one a row of its truth, from `rows` ([t_ms,
+    link_bps]), which must be at its truth's times, never under what the
+    uploads left of the link, and just that until the first begins."""
+    kept = node["rows"]
+    first = min(a for a, _ in node["competing"])
+    if [r[0] for r in rows] != [r[0] for r in kept] or any(
+            (r[1] is None) != (v is None) or (v is not None and (v < r[1] or (r[0] <= first and v != r[1])))
+            for r, (_, v) in zip(kept, rows)):
+        raise Failed(f"{rid}: its link figures aren't its truth's rows'")
+    return [v for _, v in rows]
 
 
 def pack(source, to, rid, limit):

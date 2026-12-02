@@ -4,8 +4,13 @@
 functions of what a split's runs read and of their truth. Nothing here reads a
 file or prints a value of one run.
 
+The truth is the link's: what the node's uplink could carry for it over the
+second to a row, whatever else shares the link. Another app's upload takes
+nothing off it.
+
 A node's rows are its truth's, `[t_ms, avail, capacity, budget capacity,
-rate, bytes]` (harness.py), those scored and each paired with every meter's
+rate, bytes]` (harness.py), `avail` the link's figure where the scorer has put
+that in place of the leftover (harness.py, "The link figures"), those scored and each paired with every meter's
 last reading at or before it, a reading of none (or none yet) counting as
 1 B/s:
 
@@ -14,8 +19,8 @@ last reading at or before it, a reading of none (or none yet) counting as
   whose `avail` is over 0 and whose `rate` is known;
 - not the UP_STEP_MS after a step of its own uplink;
 - those in a window of another app's upload at its host (and the second after
-  it, which the truth's window still covers) are `competing`: reported apart,
-  in no other group.
+  it, which the truth's window still covers) are in every group their node's
+  other rows are, and `competing` besides: reported on their own too.
 
 A row's role is its node's records' over the second to it (ROLE_MS): the most
 hybrid swarms of a tick, whether it seeded one, whether it had a child in one
@@ -31,9 +36,8 @@ group's the medians over its runs. A group of fewer than MIN_RUNS runs isn't
 told.
 
 Every node is also replayed blind (meter_capture's inputs without the unsent
-levels, bench::meter::inputs). Those readings, of the rows without competing
-uploads, are the `blind` groups: reported apart, in no other group and no
-gate.
+levels, bench::meter::inputs). Those readings are the `blind` groups: reported
+apart, in no other group and no gate.
 """
 
 import bisect
@@ -238,10 +242,9 @@ def stats(rows, meter):
 
 def groups_of(row, run):
     """The groups a row is in; `run` has the run's stack, bucket and family."""
-    if row["competing"]:
-        return [("competing", f"{row['role']} {row['filled']}")]
-    return [("pooled", "all"), ("role", f"{row['role']} {row['filled']}"), ("stack", run["stack"]),
-            ("bucket", run["bucket"]), ("family", run["family"])]
+    part = f"{row['role']} {row['filled']}"
+    return [("pooled", "all"), ("role", part), ("stack", run["stack"]), ("bucket", run["bucket"]),
+            ("family", run["family"]), *([("competing", part)] if row["competing"] else [])]
 
 
 class Tally:
@@ -261,8 +264,7 @@ class Tally:
             self.rows += len(rows)
             self.node(rid, run, rows, lambda row: groups_of(row, run))
         for rows in blind:
-            self.node(rid, run, rows, lambda row: [] if row["competing"] else
-                      [("blind", f"{row['role']} {row['filled']}")])
+            self.node(rid, run, rows, lambda row: [("blind", f"{row['role']} {row['filled']}")])
 
     def node(self, rid, run, rows, groups):
         """Takes one node's rows into the groups `groups` gives each."""

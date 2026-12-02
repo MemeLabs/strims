@@ -125,6 +125,7 @@ class Corpus:
                              "held_up": False, "held_kbit": False, "variant": "v"}
                 manifest[rid] = self.run(split, rid, truth)
             (self.private / f"manifest-{split}.json").write_text(json.dumps(manifest))
+            (self.private / f"link-{split}.json").write_text("{}")
         (self.private / "map.json").write_text(json.dumps({"runs": runs, "nodes": {}}))
 
     def run(self, split, rid, truth):
@@ -409,6 +410,7 @@ print(signal.getsignal(signal.SIGHUP) == signal.SIG_IGN, signal.getsignal(signal
                              "variant": False}
                 manifest[rid] = extra.run(split, rid, TRUTH)
             (extra.private / f"manifest-{split}.json").write_text(json.dumps(manifest))
+            (extra.private / f"link-{split}.json").write_text("{}")
         (extra.private / "map.json").write_text(json.dumps({"runs": runs, "nodes": {}}))
         return extra
 
@@ -622,6 +624,93 @@ print(signal.getsignal(signal.SIGHUP) == signal.SIG_IGN, signal.getsignal(signal
             truth.write_bytes(whole)
             manifest.write_bytes(kept)
 
+    @contextlib.contextmanager
+    def competing(self, split, leftover):
+        """Every run of `split` under another upload at both hosts for its
+        whole length, which left each node `leftover`; its link figures are
+        what its truth was."""
+        kept = {p: p.read_bytes() for p in (self.corpus.private / f"manifest-{split}.json",
+                                            self.corpus.private / f"link-{split}.json")}
+        manifest = json.loads((self.corpus.private / f"manifest-{split}.json").read_text())
+        links = {}
+        try:
+            for rid, entry in manifest.items():
+                path = self.corpus.private / "truth" / split / f"{rid}.json"
+                truth = json.loads(path.read_text())
+                kept[path] = path.read_bytes()
+                figures = {}
+                for nid, node in truth["nodes"].items():
+                    figures[nid] = [row[1] for row in node["rows"]]
+                    node["competing"] = [[0, 60_000]]
+                    for row in node["rows"]:
+                        row[1] = leftover
+                truth["competing"] = [0, 1]
+                path.write_text(json.dumps(truth))
+                entry["truth"] = hashlib.sha256(path.read_bytes()).hexdigest()
+                to = self.corpus.private / "link" / split / f"{rid}.json"
+                to.parent.mkdir(parents=True, exist_ok=True)
+                to.write_text(json.dumps(figures))
+                links[rid] = hashlib.sha256(to.read_bytes()).hexdigest()
+            (self.corpus.private / f"manifest-{split}.json").write_text(json.dumps(manifest))
+            (self.corpus.private / f"link-{split}.json").write_text(json.dumps(links))
+            yield links
+        finally:
+            for p, data in kept.items():
+                p.write_bytes(data)
+            shutil.rmtree(self.corpus.private / "link", ignore_errors=True)
+
+    def test_a_competing_upload_takes_nothing_off_the_truth(self):
+        self.gate()
+        with self.competing("dev", 13):
+            self.assertEqual(self.call("run", "good", "--commit", "a", "--note", "n"), 0, self.out.getvalue())
+            self.assert_no_truth()
+            groups = json.loads((self.corpus.private / "score/uses/dev-01/summary.json").read_text())["groups"]
+            # `good` reads the link: right in the gated groups and the
+            # competing ones, filled by the link's figure.
+            for kind in ("role", "competing"):
+                self.assertEqual(groups[kind]["seed filled"]["meters"]["candidate"]["abs_err"], 0, kind)
+                self.assertNotIn("seed unfilled", groups[kind])
+            self.assertEqual(self.entries()[0]["verdict"], [["seed filled", "pass"], ["relay filled", "pass"]])
+            manifest = self.corpus.private / "link-dev.json"
+            self.assertEqual(self.entries()[0]["pins"]["links"]["dev"], scorer.file_sha(manifest))
+            # Other link figures than the use's: nothing more is charged.
+            manifest.write_bytes(manifest.read_bytes() + b" ")
+            self.assertEqual(self.call("run", "good", "--commit", "a", "--note", "n"), 1)
+            self.assertIn("dev's link figures aren't those dev-01 was charged against", self.out.getvalue())
+            self.assertEqual(len(self.entries()), 1)
+
+    def test_a_split_without_its_link_figures_is_refused(self):
+        self.gate()
+
+        def refused(why):
+            self.out.seek(0)
+            self.out.truncate()
+            self.assertEqual(self.call("run", "good", "--commit", "a", "--note", "n"), 1)
+            self.assertIn(why, self.out.getvalue())
+            self.assert_no_truth()
+            self.assertEqual(self.entries(), [])
+
+        manifest = self.corpus.private / "link-dev.json"
+        with self.competing("dev", 13) as links:
+            rid = sorted(links)[0]
+            manifest.unlink()
+            refused("dev has no link figures: `corpus.py link` makes them")
+            manifest.write_text("{}")
+            refused("link figures aren't those of a run with competing uploads")
+            manifest.write_text(json.dumps(links))
+            path = self.corpus.private / "link" / "dev" / f"{rid}.json"
+            path.write_bytes(path.read_bytes() + b" ")
+            refused(f"{rid}: its link figures aren't the link manifest's")
+            path.unlink()
+            refused(f"{rid}: no link figures")
+
+    def test_ceiling_export_gives_the_link_s_figure(self):
+        out = self.root / "ceiling"
+        with self.competing("ceiling", 13):
+            self.assertEqual(self.call("ceiling-export", "--out", str(out)), 0, self.out.getvalue())
+            row = next((out / "truth").rglob("*.csv")).read_text().splitlines()[11].split(",")
+            self.assertEqual((row[2], row[6], row[7]), (str(CEILING_TRUTH), "1", "1"))
+
     def test_the_reference_stays_once_a_use_is_charged(self):
         self.scorer.ledger.append({"n": 1, "id": "dev-01", "kind": "dev", "status": "done"})
         self.assertEqual(self.call("reference", "--commit", "b"), 1)
@@ -647,7 +736,7 @@ print(signal.getsignal(signal.SIGHUP) == signal.SIG_IGN, signal.getsignal(signal
                          [f"rc{k:015d}" for k in range(2)])
         rows = next((out / "truth").rglob("*.csv")).read_text().splitlines()
         self.assertEqual(len(rows), 62)
-        self.assertEqual(rows[0], "at_ns,t_ms,avail_bps,rate_bytes,scored,role,filled,competing,main,uplink")
+        self.assertEqual(rows[0], "at_ns,t_ms,truth_bps,rate_bytes,scored,role,filled,competing,main,uplink")
         self.assertEqual(rows[11].split(",")[:5], [str(T0 + 10_000_000_000), "10000", str(CEILING_TRUTH),
                                                    str(CEILING_TRUTH), "1"])
         self.assertEqual(self.call("ceiling-export", "--out", str(out)), 1)

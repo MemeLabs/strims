@@ -161,12 +161,14 @@ class Aggregation(unittest.TestCase):
         self.assertNotIn("relay filled", scores.table(s))
         self.assertIn("groups of fewer than 32 runs, left out: ", scores.table(s))
 
-    def test_competing_rows_are_apart(self):
-        made = tally(32, lambda k: [[row()] * 12 + [row(candidate=1.0, competing=True)] * 12])
+    def test_competing_rows_count_everywhere_and_are_told_apart_too(self):
+        made = tally(32, lambda k: [[row()] * 12 + [row(candidate=25.0, competing=True)] * 24])
         s = scores.summarize(made)
-        self.assertEqual(s["role"]["relay filled"]["meters"]["candidate"]["abs_e50"], 0)
-        self.assertEqual(s["pooled"]["all"]["rows"], 32 * 12)
-        self.assertEqual(s["competing"]["relay filled"]["rows"], 32 * 12)
+        self.assertEqual(s["role"]["relay filled"]["meters"]["candidate"]["abs_err"], 2)
+        self.assertEqual((s["pooled"]["all"]["rows"], s["role"]["relay filled"]["rows"]), (32 * 36, 32 * 36))
+        self.assertEqual(s["competing"]["relay filled"]["rows"], 32 * 24)
+        self.assertEqual(s["competing"]["relay filled"]["paired"]["abs_err"], 1)
+        self.assertEqual(scores.verdict(s, {"gated": [["relay", "filled"]]}), [("relay filled", "fail")])
 
     def test_blind_rows_are_apart_and_paired(self):
         t = scores.Tally()
@@ -175,8 +177,9 @@ class Aggregation(unittest.TestCase):
                   [[row(candidate=25.0)] * 12 + [row(competing=True)] * 12])
         s = scores.summarize(t)
         self.assertEqual(s["role"]["relay filled"]["meters"]["candidate"]["abs_err"], 0)
-        self.assertEqual((s["pooled"]["all"]["rows"], s["blind"]["relay filled"]["rows"]), (32 * 12, 32 * 12))
+        self.assertEqual((s["pooled"]["all"]["rows"], s["blind"]["relay filled"]["rows"]), (32 * 12, 32 * 24))
         self.assertEqual(s["blind"]["relay filled"]["paired"]["abs_err"], 1)
+        # A blind competing row is a blind one, and no `competing` reading.
         self.assertNotIn("competing", s)
         self.assertIn("blind=relay filled", scores.table(s))
         self.assertEqual(scores.verdict(s, {"gated": [["relay", "filled"]]}), [("relay filled", "pass")])

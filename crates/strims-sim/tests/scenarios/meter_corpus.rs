@@ -64,6 +64,14 @@
 //!
 //! A run that ends prints `CORPUS_COMPETING <json>`: by host, the
 //! `[start, stop]` ms from the first swarm's start of its competing uploads.
+//!
+//! With `STRIMS_SIM_CORPUS_LINK=<path>` it writes, for each of those hosts,
+//! `{"<host>": [[t_ms, link_bps], ...]}` to `<path>`: at each of its rows of
+//! the `meter_samples` table, in their order, what its link could carry for
+//! it with the competing uploads' bytes on it too
+//! ([`Report::ideal_upload_at`], one sharer), where the row's `avail_bps` is
+//! what they left it; `null` where that has none. It changes nothing of the
+//! run.
 
 use strims_sim::meter_capture::EXTRACT_GRID;
 
@@ -371,7 +379,37 @@ fn check_meter_corpus(r: &Report) -> Result<(), String> {
         })
         .collect();
     println!("CORPUS_COMPETING {}", serde_json::json!(competing));
+    if let Some(path) = set("STRIMS_SIM_CORPUS_LINK") {
+        let link = link_figures(r, start);
+        std::fs::write(&path, serde_json::json!(link).to_string())
+            .map_err(|e| format!("{path}: {e}"))?;
+    }
     sound(r)
+}
+
+/// `STRIMS_SIM_CORPUS_LINK`'s figures (see the module docs), the
+/// `meter_samples` table's times counted from `start`.
+fn link_figures(r: &Report, start: Duration) -> BTreeMap<String, Vec<(i64, Option<u64>)>> {
+    r.scenario
+        .hosts
+        .iter()
+        .zip(&r.hosts)
+        .enumerate()
+        .filter(|(_, (spec, _))| !spec.competing.is_empty())
+        .map(|(h, (_, host))| {
+            let rows = host
+                .runner
+                .meter
+                .iter()
+                .filter(|m| m.t >= start)
+                .map(|m| {
+                    let t_ms = (m.t - start).as_millis() as i64;
+                    (t_ms, r.ideal_upload_at(h, 1, m.asked))
+                })
+                .collect();
+            (h.to_string(), rows)
+        })
+        .collect()
 }
 
 #[test]

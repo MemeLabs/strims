@@ -9,13 +9,18 @@ the runs).
     hack/meter-corpus/corpus.py record         the corpus, resumably: exit 3, call it again
     hack/meter-corpus/corpus.py pilot          some of DEV's runs, in directories of their own
     hack/meter-corpus/corpus.py status         what there is
+    hack/meter-corpus/corpus.py link-build     the sim that writes the link figures
+    hack/meter-corpus/corpus.py link           the link figures of a published corpus: exit 3, call it again
     hack/meter-corpus/corpus.py retry          try the stuck runs again
     hack/meter-corpus/corpus.py abandon        refuse the stuck runs
     hack/meter-corpus/corpus.py tally          the pilot's runs by role and filled or not, counts alone,
                                                and what they make of each split's
 
-With `--supplement`, `spec`, `build`, `record`, `status`, `retry` and
-`abandon` are of the supplement (supplement_spec.py): its private directory is
+`link` adds the truth's link figures (harness.py, "The link figures") with the
+sim `link-build` made: once, for the corpus and the supplement alike.
+
+With `--supplement`, `spec`, `build`, `record`, `status`, `retry`, `abandon`
+and `link` are of the supplement (supplement_spec.py): its private directory is
 `meter-corpus/supplement/`, with binaries and a pinned spec of its own, and its
 inputs are `target/meter-corpus-supplement/`. The corpus's own are left as they
 are.
@@ -152,7 +157,7 @@ def interrupt(signum, _frame):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=("spec", "build", "record", "pilot", "status", "retry", "abandon",
-                                            "tally"))
+                                            "tally", "link-build", "link"))
     parser.add_argument("--supplement", action="store_true", help="of the supplement's runs")
     parser.add_argument("--private", type=Path)
     parser.add_argument("--inputs", type=Path)
@@ -169,6 +174,11 @@ def main(argv=None):
         if pilot and args.supplement:
             raise Failed(f"the supplement has no {args.command}")
         root = args.private or private_root() / ("supplement" if args.supplement else "")
+        # The link figures' binaries, in the corpus's directory for both.
+        linker = (args.private or private_root()) / "link"
+        if args.command == "link-build":
+            build(linker)
+            return 0
         if args.command == "build":
             build(root)
             return 0
@@ -194,6 +204,8 @@ def main(argv=None):
                 return 0
             for caught in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
                 signal.signal(caught, interrupt)
+            if args.command == "link":
+                return 0 if corpus.link(tools(linker / "bin")["sim"], args.jobs) else 3
             done = corpus.record(tools(root / "bin"), args.jobs)
             corpus.status()
             if pilot:
