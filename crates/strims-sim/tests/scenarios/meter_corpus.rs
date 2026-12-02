@@ -39,6 +39,9 @@
 //! - `STRIMS_SIM_CORPUS_SECOND=<watch %>:<seeds>` (default `50:1`): the share
 //!   of viewers that watch each further swarm, and how many viewers seed one
 //!   (`seed-and-relay`; `two-streams` takes the share alone).
+//! - `STRIMS_SIM_CORPUS_CROSS=1` (`seed-and-relay`, two seeds or more): each
+//!   further swarm's seed also watches every other further swarm, and so
+//!   takes part in three or more.
 //! - `STRIMS_SIM_CORPUS_SECOND_UP_MBIT`: those seeds' uplinks.
 //! - `STRIMS_SIM_CORPUS_SECOND_ACCESS`: their access, `cable` by default.
 //! - `STRIMS_SIM_CORPUS_ACCESS=<access>:<n>,...`: the viewers of
@@ -265,6 +268,11 @@ fn seed_and_relays(seed: u64, all: &[Encoder]) -> Scenario {
         "STRIMS_SIM_CORPUS_SECOND: {seeds} seeds of {} viewers",
         m.viewers.len()
     );
+    let cross = knob::<u32>("STRIMS_SIM_CORPUS_CROSS") == Some(1);
+    assert!(
+        !cross || seeds >= 2,
+        "STRIMS_SIM_CORPUS_CROSS: one further seed"
+    );
     let (second_seeds, others) = m.viewers.split_at(seeds);
     let mut s = first_media(m.s, encoder(all, 0));
     let up = bytes_per_sec("STRIMS_SIM_CORPUS_SECOND_UP_MBIT");
@@ -275,7 +283,11 @@ fn seed_and_relays(seed: u64, all: &[Encoder]) -> Scenario {
         // Each starts its watchers elsewhere, so a share leaves some others.
         let mut of = others.to_vec();
         of.rotate_left(i * others.len() / seeds);
-        add_swarm(&mut s, from, watchers(&of, share), encoder(all, 1));
+        let mut to = watchers(&of, share);
+        if cross {
+            to.extend(second_seeds.iter().copied().filter(|&h| h != from));
+        }
+        add_swarm(&mut s, from, to, encoder(all, 1));
     }
     s
 }

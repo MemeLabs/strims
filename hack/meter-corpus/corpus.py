@@ -14,6 +14,12 @@ the runs).
     hack/meter-corpus/corpus.py tally          the pilot's runs by role and filled or not, counts alone,
                                                and what they make of each split's
 
+With `--supplement`, `spec`, `build`, `record`, `status`, `retry` and
+`abandon` are of the supplement (supplement_spec.py): its private directory is
+`meter-corpus/supplement/`, with binaries and a pinned spec of its own, and its
+inputs are `target/meter-corpus-supplement/`. The corpus's own are left as they
+are.
+
 `record` takes every run of every split: no flag chooses. `pilot` takes the
 runs corpus_spec.pilot_runs names, in `meter-corpus/pilot/` beside the
 corpus's private files and `target/meter-corpus-pilot/`, with the binaries
@@ -36,6 +42,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import corpus_spec  # noqa: E402
 import harness  # noqa: E402
+import supplement_spec  # noqa: E402
 from harness import Failed  # noqa: E402
 
 REPO = HERE.parent.parent
@@ -48,8 +55,8 @@ def private_root():
     return Path(common) / "meter-corpus"
 
 
-def spec_lines():
-    runs = corpus_spec.runs()
+def spec_lines(spec=corpus_spec):
+    runs = spec.runs()
     yield f"{len(runs)} runs, spec sha {corpus_spec.spec_sha(runs)}"
     for split, seeds in corpus_spec.SPLITS.items():
         rs = [r for r in runs if r.split == split]
@@ -62,7 +69,7 @@ def spec_lines():
             yield f"  {family:16} {n:4}"
         yield "  runs that can show each role:"
         for role in corpus_spec.GATED_ROLES:
-            yield f"    {role:18} {sum(role in corpus_spec.ROLES[r.family] for r in rs):4}"
+            yield f"    {role:18} {sum(role in spec.ROLES[r.family] for r in rs):4}"
 
 
 # What the binaries and the harness are made of.
@@ -146,26 +153,31 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=("spec", "build", "record", "pilot", "status", "retry", "abandon",
                                             "tally"))
+    parser.add_argument("--supplement", action="store_true", help="of the supplement's runs")
     parser.add_argument("--private", type=Path)
     parser.add_argument("--inputs", type=Path)
     parser.add_argument("--jobs", type=int, default=jobs())
     args = parser.parse_args(argv)
+    spec = supplement_spec if args.supplement else corpus_spec
     try:
         if args.command == "spec":
-            print("\n".join(spec_lines()))
+            print("\n".join(spec_lines(spec)))
             return 0
-        if corpus_spec.spec_sha() != corpus_spec.SPEC_SHA:
-            raise Failed("corpus_spec.py's runs aren't the ones SPEC_SHA pins")
+        if corpus_spec.spec_sha(spec.runs()) != spec.SPEC_SHA:
+            raise Failed(f"{spec.__name__}.py's runs aren't the ones SPEC_SHA pins")
         pilot = args.command in ("pilot", "tally")
-        root = args.private or private_root()
+        if pilot and args.supplement:
+            raise Failed(f"the supplement has no {args.command}")
+        root = args.private or private_root() / ("supplement" if args.supplement else "")
         if args.command == "build":
             build(root)
             return 0
         private = root / "pilot" if pilot and not args.private else root
-        inputs = args.inputs or REPO / "target" / ("meter-corpus-pilot" if pilot else "meter-corpus")
-        runs = corpus_spec.pilot_runs() if pilot else corpus_spec.runs()
+        name = "meter-corpus-pilot" if pilot else "meter-corpus-supplement" if args.supplement else "meter-corpus"
+        inputs = args.inputs or REPO / "target" / name
+        runs = corpus_spec.pilot_runs() if pilot else spec.runs()
         limits = {"strict": False, "max_refused": 1, "max_refused_family": 1} if pilot else {}
-        corpus = harness.Corpus(private, inputs, runs, corpus_spec.SPEC_SHA, **limits)
+        corpus = harness.Corpus(private, inputs, runs, spec.SPEC_SHA, **limits)
         corpus.open()
         try:
             if args.command == "status":

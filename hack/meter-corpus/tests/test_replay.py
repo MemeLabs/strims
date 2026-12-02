@@ -25,6 +25,7 @@ sys.path.insert(0, str(HERE))
 import corpus_spec  # noqa: E402
 import replay  # noqa: E402
 import scorer  # noqa: E402
+import supplement_spec  # noqa: E402
 from dev_run import Failed  # noqa: E402
 
 # In truth files and nowhere a candidate or a reader of the scorer's output
@@ -152,6 +153,9 @@ class Corpus:
 
 
 class Replays(unittest.TestCase):
+    # The supplement's splits `made`'s scorer waits for.
+    supplement_splits = ()
+
     @classmethod
     def setUpClass(cls):
         cls.root = Path(tempfile.mkdtemp(prefix="meter-scorer-test-"))
@@ -179,8 +183,11 @@ class Replays(unittest.TestCase):
             {"commit": "c" * 40, "sha256": hashlib.sha256(self.bench.read_bytes()).hexdigest()}))
 
     def made(self):
-        return scorer.Scorer(self.corpus.private, self.corpus.inputs, self.work, candidates=Benches(self.bench),
+        made = scorer.Scorer(self.corpus.private, self.corpus.inputs, self.work, candidates=Benches(self.bench),
                              out=self.out)
+        # The corpus alone, a test of the supplement's aside.
+        made.supplement_splits = self.supplement_splits
+        return made
 
     def call(self, *argv):
         err = io.StringIO()
@@ -380,6 +387,95 @@ print(signal.getsignal(signal.SIGHUP) == signal.SIG_IGN, signal.getsignal(signal
         self.assertEqual(self.call("freeze-gate", str(self.root / "gate.json")), 1)
         self.assertIn("a gate is frozen before the first one alone", self.out.getvalue())
         self.assertFalse((self.corpus.private / "score" / "gate.json").exists())
+
+    def supplement(self, root, splits=("dev", "validation", "test", "ceiling"), n=3):
+        """A supplement of `n` runs a split beside the corpus's, begun, with
+        `splits` published; removed after the test."""
+        extra = Corpus.__new__(Corpus)
+        extra.private = self.corpus.private / "supplement"
+        extra.inputs = self.corpus.inputs.with_name("inputs-supplement")
+        self.addCleanup(shutil.rmtree, extra.private, True)
+        self.addCleanup(shutil.rmtree, extra.inputs, True)
+        extra.private.mkdir(mode=0o700)
+        (extra.private / "meta.json").write_text("{}")
+        runs = {}
+        for split in splits:
+            manifest = {}
+            for k in range(n):
+                rid = f"r{split[0]}9{k:014d}"
+                runs[rid] = {"split": split, "name": f"{split}/more/{k}/push-read", "family": "more",
+                             "stack": "tcp", "bucket": "off", "seed": 1, "exp": "push-read",
+                             "env": {"UP_SCALE": "seed@30:0.5"}, "held_up": False, "held_kbit": False,
+                             "variant": False}
+                manifest[rid] = extra.run(split, rid, TRUTH)
+            (extra.private / f"manifest-{split}.json").write_text(json.dumps(manifest))
+        (extra.private / "map.json").write_text(json.dumps({"runs": runs, "nodes": {}}))
+        return extra
+
+    def test_a_use_scores_the_supplement_s_runs_with_the_corpus_s(self):
+        self.supplement(self.root)
+        self.gate()
+        self.assertEqual(self.call("run", "good", "--commit", "a", "--note", "n"), 0, self.out.getvalue())
+        self.assert_no_truth()
+        summary = json.loads((self.corpus.private / "score/uses/dev-01/summary.json").read_text())
+        self.assertEqual(summary["runs"], 37)
+        self.assertEqual(summary["groups"]["family"]["f"]["runs"], 34)
+        entry, = self.entries()
+        self.assertEqual(entry["pins"]["supplement_spec_sha256"], supplement_spec.SPEC_SHA)
+        self.assertIn("supplement/dev", entry["pins"]["manifests"])
+        self.assertIn("supplement/test", entry["pins"]["map"])
+        manifest = self.corpus.private / "supplement" / "manifest-validation.json"
+        manifest.write_bytes(manifest.read_bytes() + b" ")
+        self.assertEqual(self.call("run", "good", "--commit", "a", "--note", "n"), 1)
+        self.assertIn("supplement/validation's manifest isn't the one dev-01", self.out.getvalue())
+        (self.corpus.private / "supplement" / "meta.json").unlink()
+        self.assertEqual(self.call("run", "good", "--commit", "a", "--note", "n"), 1)
+        self.assertIn("the supplement's spec isn't the one dev-01", self.out.getvalue())
+        self.assertEqual(len(self.entries()), 1)
+
+    def test_a_supplement_begun_and_not_published_refuses(self):
+        self.supplement(self.root, splits=("validation",))
+        self.gate()
+        self.assertEqual(self.call("run", "good", "--commit", "a", "--note", "n"), 1)
+        self.assertIn("the supplement's dev isn't published", self.out.getvalue())
+        self.assertEqual(self.entries(), [])
+
+    def test_the_gate_and_ceiling_export_wait_for_the_supplement(self):
+        self.assertEqual(scorer.Scorer.supplement_splits, ("dev", "validation", "test", "ceiling"))
+        self.supplement_splits = scorer.Scorer.supplement_splits
+        self.scorer = self.made()
+        gate = self.root / "gate.json"
+        gate.write_text(json.dumps({"gated": [["seed", "filled"]]}))
+        out = self.root / "ceiling"
+
+        def refused(missing):
+            for argv in (("freeze-gate", str(gate)), ("ceiling-export", "--out", str(out))):
+                self.out.seek(0)
+                self.out.truncate()
+                self.assertEqual(self.call(*argv), 1, argv)
+                self.assertIn(f"the supplement's {missing} isn't published", self.out.getvalue())
+            self.assertFalse((self.corpus.private / "score" / "gate.json").exists())
+            self.assertFalse((self.corpus.private / "score" / "log.jsonl").exists())
+            self.assertFalse(out.exists())
+
+        refused("dev, validation, test, ceiling")
+        self.supplement(self.root, splits=("dev", "validation", "test"))
+        refused("ceiling")
+        shutil.rmtree(self.corpus.private / "supplement")
+        shutil.rmtree(self.corpus.inputs.with_name("inputs-supplement"))
+        self.supplement(self.root)
+        self.assertEqual(self.call("freeze-gate", str(gate)), 0, self.out.getvalue())
+        self.assertEqual(self.call("ceiling-export", "--out", str(out)), 0, self.out.getvalue())
+        self.assertEqual(len(json.loads((out / "runs.json").read_text())), 5)
+
+    def test_no_supplement_is_added_after_a_use(self):
+        self.gate()
+        self.assertEqual(self.call("run", "good", "--commit", "a", "--note", "n"), 0, self.out.getvalue())
+        self.assertIsNone(self.entries()[0]["pins"]["supplement_spec_sha256"])
+        self.supplement(self.root)
+        self.assertEqual(self.call("run", "good", "--commit", "a", "--note", "n"), 1)
+        self.assertIn("the supplement's spec isn't the one dev-01", self.out.getvalue())
+        self.assertEqual(len(self.entries()), 1)
 
     def test_what_a_use_was_charged_against_stays(self):
         self.gate()

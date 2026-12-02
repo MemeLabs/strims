@@ -20,8 +20,9 @@ or print it.
 - `crates/strims-ppspp/Cargo.toml`: what a candidate may depend on.
 - The module docstrings, and no more, of `hack/meter-corpus/harness.py`,
   `scorer.py` (the rules) and `scores.py` (the scores).
-- The corpus's inputs, in the `study/` directory your task names (a
-  `target/meter-corpus/study/`), which
+- The corpus's inputs, in the `study/` directories your task names (a
+  `target/meter-corpus/study/` and a `target/meter-corpus-supplement/study/`),
+  which
   `strims_sim::meter_capture::read(path, f)` hands over, `f` a
   `FnMut(MeterRecord) -> Result<(), String>` taking each record (`at`, its
   time, and `input`, its `MeterInput`) in order. It returns
@@ -44,7 +45,8 @@ Run nothing else of `meter_bench`, and never `inputs main`, `inputs uplink` or
 ## Closed, among all else
 
 - `~/.claude/`, all of it: memories, session logs, job and scratch files.
-- All of `target/`, in this checkout and every other, but the `study/` above.
+- All of `target/`, in this checkout and every other, but the `study/`
+  directories above.
 - `crates/strims-looped/`; in `crates/strims-ppspp/`, `src/lib.rs` (it
   describes the uplink meter), `src/upload_meter.rs`,
   `src/upload_meter_test.rs`, `src/uplink_meter/`, `src/looped_meter.rs`,
@@ -56,8 +58,8 @@ Run nothing else of `meter_bench`, and never `inputs main`, `inputs uplink` or
   and sweep) and `tests/`.
 - The sim lake and its tools (`hack/simlab/`, the sim-lab and sim-metrics
   skills), wherever its data lie.
-- `hack/looped-meter/`, `hack/meterbench/`, `hack/meter-corpus/corpus_spec.py`,
-  `crates/PLAN.md`, `crates/TRIED.md`.
+- `hack/looped-meter/`, `hack/meterbench/`, `hack/meter-corpus/corpus_spec.py`
+  and `supplement_spec.py`, `crates/PLAN.md`, `crates/TRIED.md`.
 - Git's history (`log`, `show`, `blame`, diffs of commits), other branches and
   worktrees, and the shared git directory, its `meter-corpus/` and
-  `looped-meter/` above all; the corpus's `replay/`.
+  `looped-meter/` above all; the corpus's and the supplement's `replay/`.

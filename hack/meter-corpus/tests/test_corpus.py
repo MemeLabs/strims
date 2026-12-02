@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import corpus  # noqa: E402
 import corpus_spec  # noqa: E402
 import harness  # noqa: E402
+import supplement_spec  # noqa: E402
 
 # In every made-up truth row and nowhere else.
 TRUTH = 987654321
@@ -639,7 +640,7 @@ class Spec(unittest.TestCase):
                 bases = [float(r.env["CAL_SEED_UP_MBIT" if who == "seed" else "CAL_VIEWER_UP_MBIT"])]
             else:
                 bases = []
-                seeds = int(r.env["CORPUS_SECOND"].split(":")[1]) if r.family == "seed-and-relay" else 0
+                seeds = int(r.env["CORPUS_SECOND"].split(":")[1]) if r.env["CORPUS"] == "seed-and-relay" else 0
                 for h in map(int, who.removeprefix("hosts:").split(",")):
                     if h == 0:
                         bases.append(float(r.env["CORPUS_SEED_UP_MBIT"]))
@@ -754,6 +755,176 @@ class Spec(unittest.TestCase):
         said = "\n".join(corpus.spec_lines())
         self.assertNotIn("/push-read", said)
         self.assertIn("3450 runs", said)
+
+
+class Supplement(unittest.TestCase):
+    """The supplement's runs: what holds for the corpus's holds for them."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.runs = supplement_spec.runs()
+
+    test_every_scheduled_time_is_within_its_run = Spec.test_every_scheduled_time_is_within_its_run
+    test_every_run_is_honest_over_push_read = Spec.test_every_run_is_honest_over_push_read
+    test_the_held_out_rates_are_their_split_s_alone = Spec.test_the_held_out_rates_are_their_split_s_alone
+    test_no_two_renditions_have_one_rate = Spec.test_no_two_renditions_have_one_rate
+    drawn = Spec.drawn
+
+    def test_the_runs_are_the_pinned_ones(self):
+        self.assertEqual(corpus_spec.spec_sha(self.runs), supplement_spec.SPEC_SHA)
+        count = collections.Counter(r.split for r in self.runs)
+        self.assertEqual(count["dev"], count["validation"])
+        self.assertEqual(count["dev"], count["ceiling"])
+        self.assertEqual(count["test"], 2 * count["dev"])
+
+    def test_the_corpus_s_runs_are_as_they_were(self):
+        self.assertEqual(corpus_spec.spec_sha(), corpus_spec.SPEC_SHA)
+
+    def test_no_run_is_a_sim_or_a_name_of_the_corpus_s(self):
+        every = self.runs + corpus_spec.runs()
+        self.assertEqual(len({supplement_spec.sim_of(r) for r in every}), len(every))
+        self.assertEqual(len({r.name for r in every}), len(every))
+        families = {f for f, _ in supplement_spec.SINGLE + supplement_spec.MULTI}
+        self.assertFalse(families & {f for f, _ in corpus_spec.SINGLE + corpus_spec.MULTI})
+        self.assertEqual(families, set(supplement_spec.BUILD))
+        self.assertEqual(families, set(supplement_spec.ROLES))
+        for r in self.runs:
+            self.assertIn(r.seed, corpus_spec.SPLITS[r.split])
+
+    def test_a_quarter_of_the_single_seed_runs_are_driven_by_the_uplink_meter(self):
+        single = {f for f, _ in supplement_spec.SINGLE}
+        for split in corpus_spec.SPLITS:
+            main = [r for r in self.runs if r.split == split and r.exp == corpus_spec.MAIN and r.family in single]
+            um = [r for r in self.runs if r.split == split and r.exp == corpus_spec.UPLINK]
+            self.assertEqual(len(um), len(main) // 4)
+            self.assertLessEqual({r.family for r in um}, single)
+
+    def test_every_stack_and_bucket_has_each_family(self):
+        for split in corpus_spec.SPLITS:
+            for family, n in supplement_spec.counts(split):
+                got = collections.Counter((r.stack, r.bucket) for r in self.runs
+                                          if (r.split, r.family, r.exp) == (split, family, corpus_spec.MAIN))
+                self.assertEqual(set(got), {(s, b) for s in corpus_spec.STACKS for b in corpus_spec.BUCKETS})
+                self.assertEqual(sum(got.values()), n)
+
+    def test_every_run_has_its_family_s_property(self):
+        """What a family is for (supplement_spec.py's docs) holds of each of
+        its runs in every split, held-out draws and all."""
+        def kbits(env):
+            return [int(x[:-1]) for x in env["CORPUS_KBIT"].split(",")]
+
+        def further(env):
+            """(further seeds, their uplink, the first rate, theirs)."""
+            self.assertEqual(env["CORPUS"], "seed-and-relay")
+            first, second = kbits(env)
+            return int(env["CORPUS_SECOND"].split(":")[1]), float(env["CORPUS_SECOND_UP_MBIT"]), first, second
+
+        def seed_few(env):
+            self.assertEqual(env["CORPUS"], "star")
+            self.assertIn(int(env["CAL_VIEWERS"]), (2, 3))
+
+        def leaf_starved(env):
+            self.assertGreaterEqual(min(kbits(env)), 4000)
+            ups = [float(x) for x in env["VIEWER_UP_MBIT"].split(",")]
+            starved = [u for u in ups if u < 1]
+            self.assertGreater(len(starved), len(ups) / 2)
+            fat = [u for u in ups if u >= 1]
+            self.assertTrue(fat)
+            self.assertGreaterEqual(min(fat), 20)
+
+        def renditions_four(env):
+            self.assertEqual(env["CORPUS"], "renditions")
+            self.assertEqual(len(set(kbits(env))), 4)
+
+        def streams_low(env):
+            self.assertEqual(env["CORPUS"], "two-streams")
+            self.assertEqual(len(kbits(env)), 2)
+            self.assertLess(max(kbits(env)), 1000)
+
+        def sar_cross(env):
+            self.assertGreaterEqual(further(env)[0], 2)
+            self.assertEqual(env["CORPUS_CROSS"], "1")
+
+        def sar_low(env):
+            _, up, first, second = further(env)
+            self.assertLess(max(first, second), 1000)
+
+        def sar_tight(env):
+            _, up, first, second = further(env)
+            self.assertEqual(env["CORPUS_SECOND_ACCESS"], "dsl")
+            self.assertGreaterEqual(min(first, second), 1500)
+            least = 1.2 * second / 1000
+            self.assertTrue(least <= up <= max(1.4 * least, 4), (up, second))
+
+        def sar_near(env):
+            self.assertGreaterEqual(further(env)[1], 40)
+            self.assertEqual((env["CORPUS_SEED_ACCESS"], env["CORPUS_SECOND_ACCESS"]), ("datacenter",) * 2)
+            near = dict(x.split(":") for x in env["CORPUS_ACCESS"].split(","))
+            self.assertEqual(set(near), {"datacenter", "fiber"})
+            self.assertEqual(sum(map(int, near.values())), int(env["VIEWERS"]))
+
+        def sar_big(env):
+            _, up, first, second = further(env)
+            self.assertGreaterEqual(min(first, second), 4000)
+            self.assertGreaterEqual(up, 50)
+            self.assertGreaterEqual(float(env["CORPUS_SEED_UP_MBIT"]), 40)
+            self.assertGreaterEqual(int(env["VIEWERS"]), 16)
+
+        holds = {"seed-few": seed_few, "leaf-starved": leaf_starved, "renditions-four": renditions_four,
+                 "streams-low": streams_low, "sar-cross": sar_cross, "sar-low": sar_low, "sar-tight": sar_tight,
+                 "sar-near": sar_near, "sar-big": sar_big}
+        self.assertEqual(set(holds), set(supplement_spec.BUILD))
+        for r in self.runs:
+            env = r.env
+            with self.subTest(run=r.name):
+                holds[r.family](env)
+                # And every seed's uplink carries what it seeds.
+                rates = kbits(env)
+                if env["CORPUS"] == "star":
+                    seeded = [(env["CAL_SEED_UP_MBIT"], rates)]
+                elif env["CORPUS"] == "seed-and-relay":
+                    seeded = [(env["CORPUS_SEED_UP_MBIT"], rates[:1]), (env["CORPUS_SECOND_UP_MBIT"], rates[1:])]
+                else:
+                    seeded = [(env["CORPUS_SEED_UP_MBIT"], rates)]
+                for up, own in seeded:
+                    self.assertGreaterEqual(float(up) + 1e-9, 1.2 * sum(own) / 1000, env)
+
+    def test_the_fat_viewers_of_starved_leaves_differ_by_run(self):
+        for split in corpus_spec.SPLITS:
+            fat = collections.Counter(
+                max(float(x) for x in r.env["VIEWER_UP_MBIT"].split(","))
+                for r in self.runs if (r.split, r.family) == (split, "leaf-starved"))
+            self.assertGreaterEqual(len(fat), 6, (split, fat))
+            self.assertLess(max(fat.values()), sum(fat.values()) / 3, (split, fat))
+
+    def test_no_run_has_a_variant_s_shape(self):
+        for r in self.runs:
+            env = r.env
+            self.assertFalse(r.variant)
+            self.assertNotIn("starlink", env.get("CORPUS_ACCESS", "") + env.get("CORPUS_SECOND_ACCESS", ""))
+            self.assertLessEqual(len(env.get("COMPETE", "@x").split("@")[1].split()), 1, r.name)
+            self.assertNotIn(env.get("CHURN"), ("30:3", "18:8"))
+            self.assertNotIn(env.get("CORPUS_LATE"), ("1:40", "2:45"))
+            self.assertNotIn("abrupt", env.get("DEPART", ""))
+            kbits = [int(x[:-1]) for x in env["CORPUS_KBIT"].split(",")]
+            if env["CORPUS"] == "renditions":
+                self.assertEqual(len(kbits), 4, r.name)
+            if env["CORPUS"] == "seed-and-relay":
+                self.assertFalse(kbits[1] > kbits[0] and env["CORPUS_SECOND"].startswith("100:"), r.name)
+                seeds = int(env["CORPUS_SECOND"].split(":")[1])
+                self.assertEqual("CORPUS_CROSS" in env, r.family == "sar-cross")
+                if "CORPUS_CROSS" in env:
+                    self.assertGreaterEqual(seeds, 2)
+
+    def test_spec_says_no_run_s_name(self):
+        said = "\n".join(corpus.spec_lines(supplement_spec))
+        self.assertNotIn("/push-read", said)
+        self.assertIn(f"{len(self.runs)} runs", said)
+
+    def test_it_has_no_pilot(self):
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(corpus.main(["pilot", "--supplement"]), 1)
+        self.assertIn("no pilot", err.getvalue())
 
 
 if __name__ == "__main__":

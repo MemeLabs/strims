@@ -56,6 +56,21 @@ A charged use records what it was scored against: the reference's commit and
 sha256, corpus_spec.SPEC_SHA, and each published split's manifest and its runs'
 entries of map.json. A later use refuses where one of them is another.
 
+# The supplement
+
+Runs added beside the corpus's (supplement_spec.py), recorded into a private
+directory of their own, supplement/ in the corpus's. Once it is begun (its
+first `record` writes its meta.json), a split is the corpus's runs and its: a
+use and ceiling-export refuse a split it hasn't published. Their inputs are a
+checkout's target/meter-corpus-supplement, or with `--inputs DIR`, DIR with
+"-supplement" after its name. A use's pins add supplement_spec.SPEC_SHA and
+the supplement's manifests and map entries, as supplement/<split>; the
+corpus's own are what they are without it.
+
+The supplement is recorded before the gate is frozen: `freeze-gate` and
+`ceiling-export` refuse until every split of it is published. A use pins
+whether it was begun, so no later one scores more runs than it did.
+
 # Before a use is charged
 
 The sandbox is looked at; the split's files are checked against the corpus's
@@ -140,9 +155,14 @@ import dev_run  # noqa: E402
 import harness  # noqa: E402
 import replay_dev  # noqa: E402
 import scores  # noqa: E402
+import supplement_spec  # noqa: E402
 from dev_run import Failed, spawn  # noqa: E402
 
 REPO = HERE.parent.parent
+# The supplement's private directory, in the corpus's, and the name of the
+# corpus's inputs directory.
+SUPPLEMENT = "supplement"
+INPUTS = "meter-corpus"
 KINDS = {"dev": 20, "validation": 2, "test": 1}
 # A candidate's build inside a use, and `build`'s and `reference`'s.
 FRESH_LIMIT = 60
@@ -252,26 +272,40 @@ def passed(verdict):
 
 class Split:
     """A published split: its runs' truth and settings, and its inputs under
-    `inputs`, checked against the corpus's manifest. Errors say no value."""
+    `inputs`, checked against the corpus's manifest. With `supplement`, the
+    supplement's inputs, its runs of the split are the split's too. Errors say
+    no value."""
 
-    def __init__(self, private, inputs, split):
+    def __init__(self, private, inputs, split, supplement=None):
         self.private, self.name = Path(private), split
-        self.manifest = dev_run.read_json(self.private / f"manifest-{split}.json")
-        if not self.manifest:
-            raise Failed(f"{split} isn't published: `corpus.py record` makes it")
-        mapped = dev_run.read_json(self.private / "map.json")
-        try:
-            self.runs = {rid: dict(mapped["runs"][rid]) for rid in sorted(self.manifest)}
-            for r in self.runs.values():
-                if r["split"] != split:
-                    raise Failed(f"{split}'s manifest holds another split's run")
-                r["i"] = int(r["name"].split("/")[2])
-        except (KeyError, TypeError, ValueError, IndexError):
-            raise Failed("the corpus's map doesn't read") from None
-        self.dir = Path(inputs) / harness.split_dir(split)
+        parts = [("", self.private, Path(inputs))]
+        if supplement is not None:
+            parts.append(("the supplement's ", self.private / SUPPLEMENT, Path(supplement)))
+        # The inputs directories.
+        self.roots = [root for _, _, root in parts]
+        # By run: its manifest's entry, its settings, and the private and the
+        # split's inputs directories that hold it.
+        self.manifest, self.runs, self.privates, self.dirs = {}, {}, {}, {}
+        for whose, private, root in parts:
+            manifest = dev_run.read_json(private / f"manifest-{split}.json")
+            if not manifest:
+                raise Failed(f"{whose}{split} isn't published: `corpus.py record` makes it")
+            mapped = dev_run.read_json(private / "map.json")
+            if set(manifest) & set(self.manifest):
+                raise Failed(f"{whose}{split} holds a run of the corpus's")
+            try:
+                for rid in sorted(manifest):
+                    run = dict(mapped["runs"][rid])
+                    if run["split"] != split:
+                        raise Failed(f"{whose}{split}'s manifest holds another split's run")
+                    run["i"] = int(run["name"].split("/")[2])
+                    self.runs[rid], self.manifest[rid] = run, manifest[rid]
+                    self.privates[rid], self.dirs[rid] = private, root / harness.split_dir(split)
+            except (KeyError, TypeError, ValueError, IndexError):
+                raise Failed("the corpus's map doesn't read") from None
 
     def file(self, rid, nid):
-        return self.dir / rid / f"{nid}.ppcap.zst"
+        return self.dirs[rid] / rid / f"{nid}.ppcap.zst"
 
     def nodes(self):
         return [(rid, nid) for rid in self.runs for nid in sorted(self.manifest[rid]["files"])]
@@ -287,14 +321,15 @@ class Split:
         with ThreadPoolExecutor(dev_run.threads()) as ex:
             changed = sum(ex.map(bad, self.nodes()))
         if changed:
-            raise Failed(f"{changed} of {self.name}'s input files are missing or changed under {self.dir}")
+            where = " and ".join(map(str, self.roots))
+            raise Failed(f"{changed} of {self.name}'s input files are missing or changed under {where}")
         for rid in self.runs:
             self.truth(rid)
 
     def truth(self, rid):
         """A run's truth, its file checked."""
         try:
-            data = (self.private / "truth" / self.name / f"{rid}.json").read_bytes()
+            data = (self.privates[rid] / "truth" / self.name / f"{rid}.json").read_bytes()
         except OSError:
             raise Failed(f"{rid}: no truth") from None
         if dev_run.sha256(data) != self.manifest[rid]["truth"]:
@@ -305,22 +340,25 @@ class Split:
         return out
 
 
-def find_inputs(repo, split):
-    """The first of this checkout's target/meter-corpus and the repository's
-    other checkouts' that holds `split`."""
+def find_inputs(repo, split, name=INPUTS):
+    """The first of this checkout's target/`name` and the repository's other
+    checkouts' that holds `split`."""
     roots = [Path(repo)]
     listed = dev_run.git(repo, "worktree", "list", "--porcelain") or ""
     roots += [Path(x.removeprefix("worktree ")) for x in listed.splitlines() if x.startswith("worktree ")]
     for root in roots:
-        found = root / "target" / "meter-corpus"
+        found = root / "target" / name
         if (found / harness.split_dir(split)).is_dir():
             return found
-    raise Failed(f"no checkout's target/meter-corpus holds {split}'s inputs: --inputs names them")
+    raise Failed(f"no checkout's target/{name} holds {split}'s inputs: --inputs names them")
 
 
 class Scorer:
     """Over the corpus's private directory `private` and its `inputs` (found
     where None), with its bulky files in `work`."""
+
+    # The supplement's splits that supplement_spec.py names runs of.
+    supplement_splits = tuple(supplement_spec.SPLITS)
 
     def __init__(self, private, inputs=None, work=None, repo=REPO, candidates=None, out=sys.stdout):
         self.repo, self.private = Path(repo), Path(private)
@@ -377,8 +415,25 @@ class Scorer:
             for d in work.glob("runs/*"):
                 self.clear("dev" if d.name.startswith(("dev-", "dry-dev")) else "test", d)
 
+    def supplemented(self):
+        """Whether the supplement is begun."""
+        return (self.private / SUPPLEMENT / "meta.json").exists()
+
+    def require_supplement(self):
+        """Refuses while a split of the supplement's isn't published."""
+        missing = [s for s in self.supplement_splits
+                   if not (self.supplemented() and (self.private / SUPPLEMENT / f"manifest-{s}.json").is_file())]
+        if missing:
+            raise Failed(f"the supplement's {', '.join(missing)} isn't published: `corpus.py record --supplement` "
+                         "makes it")
+
     def split(self, name):
-        return Split(self.private, self.inputs or find_inputs(self.repo, name), name)
+        inputs = self.inputs or find_inputs(self.repo, name)
+        supplement = None
+        if self.supplemented():
+            supplement = (self.inputs.with_name(f"{self.inputs.name}-{SUPPLEMENT}") if self.inputs
+                          else find_inputs(self.repo, name, f"{INPUTS}-{SUPPLEMENT}"))
+        return Split(self.private, inputs, name, supplement)
 
     # --- the benches, the gate ---------------------------------------------
 
@@ -414,6 +469,7 @@ class Scorer:
                 raise Failed("the gate is frozen already")
             if self.ledger.lines():
                 raise Failed("a use is charged: a gate is frozen before the first one alone")
+            self.require_supplement()
             try:
                 gate = json.loads(Path(path).read_text())
                 groups = scores.gate_groups(gate)
@@ -436,19 +492,25 @@ class Scorer:
     def pins(self):
         """What a use is scored against, which every later one's must be."""
         _, meta = self.reference()
-        mapped = dev_run.read_json(self.private / "map.json")
+        begun = self.supplemented()
+        parts = [("", self.private)] + ([(f"{SUPPLEMENT}/", self.private / SUPPLEMENT)] if begun else [])
         manifests, maps = {}, {}
-        for split in sorted(corpus_spec.SPLITS):
-            path = self.private / f"manifest-{split}.json"
-            if path.is_file():
-                manifests[split] = file_sha(path)
-                maps[split] = map_sha(mapped, dev_run.read_json(path) or {})
+        for prefix, private in parts:
+            mapped = dev_run.read_json(private / "map.json")
+            for split in sorted(corpus_spec.SPLITS):
+                path = private / f"manifest-{split}.json"
+                if path.is_file():
+                    manifests[prefix + split] = file_sha(path)
+                    maps[prefix + split] = map_sha(mapped, dev_run.read_json(path) or {})
         return {"reference_commit": meta["commit"], "reference_sha256": meta["sha256"],
-                "spec_sha256": corpus_spec.SPEC_SHA, "manifests": manifests, "map": maps}
+                "spec_sha256": corpus_spec.SPEC_SHA,
+                "supplement_spec_sha256": supplement_spec.SPEC_SHA if begun else None,
+                "manifests": manifests, "map": maps}
 
     def check_pins(self, pins):
         """Refuses `pins` that aren't those a charged use recorded."""
-        names = {"reference_commit": "reference", "reference_sha256": "reference", "spec_sha256": "corpus's spec"}
+        names = {"reference_commit": "reference", "reference_sha256": "reference", "spec_sha256": "corpus's spec",
+                 "supplement_spec_sha256": "supplement's spec"}
         for e in self.ledger.entries():
             was = e.get("pins") or {}
             for key, what in names.items():
@@ -481,11 +543,11 @@ class Scorer:
             if code:
                 raise Failed(replay_dev.last_line(err, code))
 
-    def check_sandbox(self, inputs):
+    def check_sandbox(self, *inputs):
         """Refuses a machine whose sandbox shows a candidate an environment, a
         network, the corpus, this checkout or the home directory, or lets it
         write outside /out."""
-        hidden = [self.private, inputs, self.repo, self.work, Path.home()]
+        hidden = [self.private, *inputs, self.repo, self.work, Path.home()]
         try:
             for tool in (replay_dev.BWRAP, replay_dev.PRLIMIT, replay_dev.BASH):
                 if not os.access(tool, os.X_OK):
@@ -656,7 +718,7 @@ class Scorer:
                 raise Failed(f"`validate` hasn't passed {name} at {commit[:12]}; nothing is spent")
             split = self.split(kind)
             dev = split if kind == "dev" else self.split("dev")
-            self.check_sandbox(split.dir.parent)
+            self.check_sandbox(*split.roots)
             split.verify()
             entries = self.ledger.entries()
             n = max((e["n"] for e in entries), default=0) + 1
@@ -758,13 +820,13 @@ class Scorer:
         """The CEILING split's inputs joined to its truth into `out`, a new
         directory (the module's docs)."""
         with self.lock():
+            self.require_supplement()
             reference, _ = self.reference()
             self.check_pins(self.pins())
             split = self.split("ceiling")
             split.verify()
             out = Path(out).resolve()
-            held = [self.private.resolve(), split.dir.parent.parent.resolve() if split.dir.parent.name == "replay"
-                    else split.dir.parent.resolve()]
+            held = [self.private.resolve(), *(root.resolve() for root in split.roots)]
             if any(out.is_relative_to(h) for h in held):
                 raise Failed("--out can't lie in the corpus")
             if any(out.is_relative_to(h) for h in self.checkouts()):

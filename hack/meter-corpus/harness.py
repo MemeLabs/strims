@@ -1,13 +1,14 @@
 # Copyright 2026 Strims contributors
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The upload meter's corpus: records the sims corpus_spec.py names, keeps
+"""The upload meter's corpus: records the sims corpus_spec.py names (and the
+supplement's, supplement_spec.py), keeps
 what a meter's designer may read of each node, and hides the truth.
 corpus.py is the command line. Meters are scored on it by scorer.py (command
 line replay.py).
 
 # The rules
 
-- Whoever writes a meter may not read corpus_spec.py,
+- Whoever writes a meter may not read corpus_spec.py, supplement_spec.py,
   crates/strims-sim/tests/scenarios/meter_corpus.rs, nor the sim sources'
   scenario code (strims-sim's tests and its spec, arrivals, skew and sweep):
   they say which hosts have what, and the runs are the seeds'.
@@ -52,6 +53,12 @@ in, in the ids' order and of one time, so that neither their inodes' order
 nor their times are the sims'. Nodes of a run share its directory: their
 errors are correlated.
 
+The supplement (supplement_spec.py) is a corpus of its own beside this one:
+its private directory is supplement/ in this one's, its inputs
+target/meter-corpus-supplement/, with a salt, binaries, pinned spec, refusal
+limits and published splits of its own. What is said of DEV's inputs holds for
+its study/ too.
+
 # The private directory
 
 `$(git rev-parse --path-format=absolute --git-common-dir)/meter-corpus/`,
@@ -74,6 +81,8 @@ mode 0700, one for every checkout:
                      and its truth's
     work/, staged/   of runs under way and splits not yet whole
     score/           the scorer's (scorer.py)
+    supplement/      the supplement's private directory
+    pilot/           the pilot's
 
 A run's truth is `{"competing": [...], "nodes": {<node id>: {...}}}`, a node's
 `host`, `incarnation`, `role` (over its file), `crashed`, `t0_ns` (where its
