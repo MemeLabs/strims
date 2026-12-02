@@ -29,7 +29,7 @@ use strims_ppspp::meter_log::{
 use strims_ppspp::{PushMode, SeedPolicy};
 use strims_ppspp_capture::{Clock, Header, Reader, Record, Writer, meter};
 use strims_sim::calibration::striped;
-use strims_sim::meter_capture::{self, MANIFEST, UNJUDGED};
+use strims_sim::meter_capture::{self, EXTRACT_GRID, EXTRACT_ORIGIN, MANIFEST, Rebase, UNJUDGED};
 use strims_sim::seed_pin::{self, SeedPin};
 use strims_sim::{
     Departure, Fault, HostIx, MeterLogs, Scenario, SctpProfile, SendBuffer, SwarmSpec, Transport,
@@ -777,4 +777,199 @@ fn a_meter_run_without_the_readings_it_should_have_doesnt_pass() {
     std::fs::write(at.join(MANIFEST), crashed).unwrap();
     let e = meter_capture::replay_run(&at).unwrap_err();
     assert!(e.contains("no reading to check in any file"), "{e}");
+}
+
+/// The records of the meter capture at `path`.
+fn records(path: &Path) -> Vec<MeterRecord> {
+    let mut out = Vec::new();
+    let truncated = meter_capture::read(path, |r| {
+        out.push(r);
+        Ok(())
+    })
+    .unwrap();
+    assert!(!truncated);
+    out
+}
+
+/// The budgets' measured slots of a run's records.
+fn measured_slots(records: &[MeterRecord]) -> usize {
+    records
+        .iter()
+        .filter_map(|r| match &r.input {
+            MeterInput::Tick(t) => Some(t),
+            _ => None,
+        })
+        .flat_map(|t| t.swarms.iter().filter_map(|s| s.budget.as_ref()))
+        .map(|b| b.slots)
+        .sum()
+}
+
+#[test]
+fn an_extraction_holds_the_inputs_alone_which_give_the_readings() {
+    let at = dir("meter-extract");
+    let mut s = roles(Links::Tcp, &["uplink-meter"]);
+    s.meter_capture = Some(at.clone());
+    run(s, SIM_SEED).unwrap();
+    meter_capture::judge(&at, None).unwrap();
+    let out = dir("meter-extracted");
+    std::fs::create_dir_all(&out).unwrap();
+    let (mut slots, mut readings) = (0, 0);
+    let origin = EXTRACT_ORIGIN.unix_nanos();
+    for (host, incarnation, _, _, path) in listed(&at) {
+        let dst = out.join(format!("{host}-{incarnation}.ppcap.zst"));
+        let x = meter_capture::extract(&path, &dst).unwrap();
+        let (was, got) = (records(&path), records(&dst));
+        assert_eq!(x.records, was.len() as u64);
+        assert!(x.readings > 0 && !x.truncated);
+        assert_eq!(measured_slots(&got), 0);
+        slots += measured_slots(&was);
+        let times: Vec<i64> = was
+            .iter()
+            .filter(|r| !r.at.is_nil())
+            .map(|r| r.at.unix_nanos())
+            .collect();
+        let moved = |t: &i64| t - x.shift_ns.unwrap();
+        assert_eq!(
+            (x.first_ns, x.last_ns),
+            (times.first().map(moved), times.last().map(moved))
+        );
+        // Everything but what `strip` takes out and `Rebase` moves is as it
+        // was, and the live meter's answers come of it again.
+        let grid = EXTRACT_GRID.as_nanos();
+        assert_eq!(
+            x.shift_ns,
+            Some((times[0] - origin).div_euclid(grid) * grid)
+        );
+        let mut rebase = Rebase::default();
+        assert_eq!(was.len(), got.len());
+        let mut replay = MeterReplay::live();
+        for (a, b) in was.into_iter().zip(&got) {
+            assert!(b.read.is_none());
+            let answer = replay.apply(b);
+            if let Some(read) = a.read {
+                readings += 1;
+                assert!(answer.is_some_and(|got| read.same_bits(&got)), "{host}");
+            }
+            let mut stripped = a;
+            meter_capture::strip(&mut stripped);
+            rebase.apply(&mut stripped).unwrap();
+            assert_eq!(format!("{stripped:?}"), format!("{b:?}"));
+        }
+        // The file is a header that names nothing and the log.
+        let packed = std::fs::read(&dst).unwrap();
+        let bytes = zstd::stream::decode_all(&packed[..]).unwrap();
+        let mut reader = Reader::new(&bytes[..]).unwrap();
+        assert!(reader.header().node.is_empty() && reader.header().label.is_empty());
+        while let Some(e) = reader.next_record() {
+            assert!(matches!(e.unwrap().record, Record::Meter(_)));
+        }
+        // A file is written once.
+        assert!(meter_capture::extract(&path, &dst).is_err());
+    }
+    // The run had both to take out.
+    assert!(slots > 0 && readings > 0);
+}
+
+/// Every time a record holds, and every stamp (ns).
+fn times_of(r: &MeterRecord) -> (Vec<Time>, Vec<i64>) {
+    let (mut times, mut stamps) = (vec![r.at], Vec::new());
+    match &r.input {
+        MeterInput::PeerRemoved { clock, .. } => times.push(*clock),
+        MeterInput::Tick(t) => {
+            times.extend(t.links.iter().filter_map(|(_, p)| Some(p.as_ref()?.at)));
+            times.extend(t.reports.iter().map(|r| r.at));
+        }
+        MeterInput::Received { read, .. } => {
+            stamps.extend(
+                [read.started, read.read]
+                    .into_iter()
+                    .flatten()
+                    .map(|s| s.as_nanos()),
+            );
+        }
+        _ => {}
+    }
+    times.retain(|t| !t.is_nil());
+    (times, stamps)
+}
+
+/// A run's hosts' clocks are off true time, each by its own skew and all by
+/// the run's phase, and their stamps count from their starts: nothing of
+/// either is left in what is extracted but the phase, with the skews cut to
+/// the extraction's grid.
+#[test]
+fn an_extraction_tells_no_host_by_its_clock() {
+    let grid = EXTRACT_GRID.as_nanos();
+    let (mut firsts, mut paths, mut reports) = (BTreeSet::new(), 0, 0);
+    for (name, seed, phase) in [
+        ("meter-clocks-a", SIM_SEED, 37),
+        ("meter-clocks-b", SIM_SEED + 1, 81),
+    ] {
+        let at = dir(name);
+        let mut s = roles(Links::Tcp, &["push-read", "uplink-meter"]);
+        s.meter_capture = Some(at.clone());
+        s.clock_grid = Some(EXTRACT_GRID);
+        s.epoch_phase = Some(Duration::from_millis(phase));
+        let run_ns = s.duration.as_nanos() as i64 + 1_000_000_000;
+        run(s, seed).unwrap();
+        meter_capture::judge(&at, None).unwrap();
+        let out = dir(&format!("{name}-extracted"));
+        std::fs::create_dir_all(&out).unwrap();
+        let listed = listed(&at);
+        // Every host's clock reads the same place in the grid at one instant.
+        let places: BTreeSet<i64> = meter_capture::manifest(&at)
+            .unwrap()
+            .files
+            .iter()
+            .map(|f| f.t0_ns.rem_euclid(grid))
+            .collect();
+        assert_eq!(places.len(), 1, "{places:?}");
+        for (host, incarnation, _, _, path) in listed {
+            let dst = out.join(format!("{host}-{incarnation}.ppcap.zst"));
+            meter_capture::extract(&path, &dst).unwrap();
+            let was = records(&path).into_iter().find(|r| !r.at.is_nil()).unwrap();
+            firsts.insert(was.at.unix_nanos());
+            let bytes = zstd::stream::decode_all(&std::fs::read(&dst).unwrap()[..]).unwrap();
+            assert_eq!(
+                Reader::new(&bytes[..]).unwrap().header().origin,
+                EXTRACT_ORIGIN
+            );
+            let got = records(&dst);
+            let first = got.iter().find(|r| !r.at.is_nil()).unwrap();
+            let left = (first.at - EXTRACT_ORIGIN).as_nanos();
+            assert!((0..grid).contains(&left), "{host}: {left}");
+            let mut stamped = None;
+            for r in &got {
+                let (times, stamps) = times_of(r);
+                if let MeterInput::Tick(t) = &r.input {
+                    paths += usize::from(t.links.iter().any(|(_, p)| p.is_some()));
+                    reports += usize::from(!t.reports.is_empty());
+                }
+                for t in times {
+                    let since = (t - EXTRACT_ORIGIN).as_nanos();
+                    assert!((0..=run_ns).contains(&since), "{host}: {since}");
+                }
+                for s in stamps {
+                    stamped.get_or_insert((s, (r.at - EXTRACT_ORIGIN).as_nanos()));
+                    assert!((-1_000_000_000..=run_ns).contains(&s), "{host}: {s}");
+                }
+            }
+            let (stamp, at) = stamped.unwrap();
+            assert_eq!(stamp, at, "{host}");
+        }
+    }
+    // The nodes' own times differed, and there was something of each to move.
+    assert!(firsts.len() > 2 && paths > 0 && reports > 0);
+}
+
+#[test]
+fn an_extraction_refuses_what_a_replay_cant_check() {
+    let out = dir("meter-extract-refused");
+    std::fs::create_dir_all(&out).unwrap();
+    let unanswered = written("meter-unanswered", &[MeterInput::Info]);
+    let e = meter_capture::extract(&unanswered, &out.join("a.zst")).unwrap_err();
+    assert!(e.contains("without the live answer"), "{e}");
+    let hinted = written("meter-extract-told", &[MeterInput::Hint(Some(1))]);
+    let e = meter_capture::extract(&hinted, &out.join("b.zst")).unwrap_err();
+    assert!(e.contains("told a capacity"), "{e}");
 }

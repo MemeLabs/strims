@@ -15,6 +15,7 @@
 //! meter_bench replay [--obs <file>] --meters looped:<path>,main,...
 //!                 [--all] [--dump-tokens <dir> --truth <file>]
 //! meter_bench capture <dir>...
+//! meter_bench extract <run dir> <out dir>
 //! ```
 //!
 //! `sim` runs every class, seed, transport, traffic mix, bucket on the
@@ -50,6 +51,10 @@
 //! as the node picked them, and compares every reading with the live one. It
 //! prints a line of JSON a file ([`Replayed`]) and one of the totals, and fails
 //! on any run [`replay_run`] refuses and any file it finds a problem with.
+//!
+//! `extract` writes the inputs alone of every file of a run that passed into
+//! `<out dir>/<file>.zst` ([`meter_capture::extract`](strims_sim::meter_capture::extract)),
+//! and prints a line of JSON a file.
 //!
 //! [`Replayed`]: strims_sim::meter_capture::Replayed
 //! [`replay_run`]: strims_sim::meter_capture::replay_run
@@ -214,6 +219,41 @@ fn replay(
     Ok(())
 }
 
+/// Writes the inputs of each file of the passed run in `run` into `out`
+/// ([`meter_capture::extract`]), and a line of JSON a file: what the
+/// manifest says of it and what was written.
+fn extract_run(run: &Path, out: &Path) -> Result<(), String> {
+    let manifest = meter_capture::manifest(run)?;
+    if let Some(f) = manifest.failure {
+        return Err(format!("{}: the run failed: {f}", run.display()));
+    }
+    std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    for f in manifest.files {
+        let to = out.join(format!("{}.zst", f.file));
+        let x = meter_capture::extract(&run.join(&f.file), &to)
+            .map_err(|e| format!("{}: {e}", f.file))?;
+        if (x.records, x.readings) != (f.records, f.readings) {
+            return Err(format!("{}: not the records the manifest lists", f.file));
+        }
+        println!(
+            "{}",
+            serde_json::json!({
+                "file": f.file,
+                "host": f.host,
+                "incarnation": f.incarnation,
+                "t0_ns": f.t0_ns,
+                "crashed": f.crashed,
+                "records": x.records,
+                "readings": x.readings,
+                "first_ns": x.first_ns,
+                "last_ns": x.last_ns,
+                "shift_ns": x.shift_ns,
+            })
+        );
+    }
+    Ok(())
+}
+
 /// Replays every run's captures at and below `paths` and prints what each file
 /// gave.
 fn replay_captures(paths: &[String]) -> Result<(), String> {
@@ -316,6 +356,10 @@ fn main() -> Result<(), String> {
             Ok(())
         }
         Some("capture") => replay_captures(args.get(1..).unwrap_or_default()),
+        Some("extract") => match args.get(1..) {
+            Some([run, out]) => extract_run(Path::new(run), Path::new(out)),
+            _ => Err("extract <run dir> <out dir>".to_owned()),
+        },
         Some("replay") => {
             let meters = list(&flag("--meters").ok_or("--meters")?);
             let dir = flag("--dump-tokens");
@@ -441,6 +485,6 @@ fn main() -> Result<(), String> {
                 Err(format!("{} runs failed", failed.len()))
             }
         }
-        _ => Err("usage: meter_bench sim|plan|schema|replay|capture ...".to_owned()),
+        _ => Err("usage: meter_bench sim|plan|schema|replay|capture|extract ...".to_owned()),
     }
 }

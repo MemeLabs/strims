@@ -37,6 +37,23 @@
 //! [`replay_run`] takes a run only with the manifest of a run that passed,
 //! its files as listed, and a reading in some file of it.
 //!
+//! # Extracted inputs
+//!
+//! [`extract`] makes of a file the one a meter's designer may read
+//! (`<name>.ppcap.zst` in hack/meter-corpus's directories): a zstd stream of
+//! a meter capture, whose header has the source's clock and the origin
+//! [`EXTRACT_ORIGIN`] and nothing else, that holds the layout's version and
+//! every record of the log, in order, without what [`strip`] takes out and
+//! with its times moved ([`Rebase`]), and no other record (no peer, swarm or
+//! channel). A file's first timed record is within an [`EXTRACT_GRID`] after
+//! [`EXTRACT_ORIGIN`], whenever its node's clock read what. [`read`] reads it
+//! as it does any `.zst` file:
+//! `MeterRecord`s whose `read` is `None`. A replay applies them to a meter
+//! ([`MeterReplay`]) and takes a reading at each
+//! [`MeterInput::Info`], at its
+//! record's `at`, the node's time. A file of a node that crashed is a prefix
+//! of its log.
+//!
 //! A file may hold no reading: its node crashed, perhaps before its meter was
 //! first asked, or never ticked it, as one that arrives or restarts just
 //! before the run ends may not. A node that didn't crash and whose log has a
@@ -61,10 +78,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, mpsc};
 
 use sha2::{Digest, Sha256};
+use strims_base::time::{Duration, Stamp, Time};
 use strims_node::config::PpsppCapture;
-use strims_ppspp::meter_log::{MeterInput, MeterLinkKind, MeterRecord, MeterReplay};
-use strims_ppspp_capture::meter::{MeterEntry, VERSION, decode};
-use strims_ppspp_capture::{Error, Reader, Record};
+use strims_ppspp::meter_log::{MeterInput, MeterLinkKind, MeterRecord, MeterReplay, MeterTick};
+use strims_ppspp::{FrameRead, PushReadReport};
+use strims_ppspp_capture::meter::{self, MeterEntry, VERSION, decode};
+use strims_ppspp_capture::{Error, Header, Reader, Record, Writer};
 
 use crate::spec::{Fault, HostClass, HostIx, Scenario};
 
@@ -72,10 +91,6 @@ use crate::spec::{Fault, HostClass, HostIx, Scenario};
 pub const MANIFEST: &str = "meter-nodes.jsonl";
 /// The files' list of a run that ended and wasn't judged.
 pub const UNJUDGED: &str = "meter-nodes.unjudged.jsonl";
-/// The period of the grid on Unix time that a node's meter sums over (its
-/// 100 ms intervals). Hosts whose clocks are off true time by whole grids
-/// ([`Scenario::clock_grid`]) sit alike on it.
-pub const EXTRACT_GRID: strims_base::time::Duration = strims_base::time::Duration::from_millis(100);
 /// The version of the manifest's layout.
 const MANIFEST_VERSION: u64 = 1;
 const EXTENSION: &str = "ppcap";
@@ -370,6 +385,18 @@ impl Drop for Checked {
     }
 }
 
+/// Opens the capture at `path`, unpacking one whose name ends `.zst`.
+fn open(path: &Path) -> Result<Reader<Box<dyn io::Read>>, String> {
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    let source: Box<dyn io::Read> = if path.extension().is_some_and(|x| x == "zst") {
+        let unpacked = zstd::stream::read::Decoder::new(file).map_err(|e| e.to_string())?;
+        Box::new(BufReader::new(unpacked))
+    } else {
+        Box::new(BufReader::new(file))
+    };
+    Reader::new(source).map_err(|e| e.to_string())
+}
+
 /// Reads the meter capture at `path`, handing every record of the log to `f` in
 /// order. Returns whether the file ends inside a record, as one whose writer
 /// was killed may. Errors: a log that lost a record or isn't of this version, a
@@ -378,8 +405,7 @@ pub fn read(
     path: &Path,
     mut f: impl FnMut(MeterRecord) -> Result<(), String>,
 ) -> Result<bool, String> {
-    let file = File::open(path).map_err(|e| e.to_string())?;
-    let mut reader = Reader::new(BufReader::new(file)).map_err(|e| e.to_string())?;
+    let mut reader = open(path)?;
     let mut versioned = false;
     while let Some(entry) = reader.next_record() {
         let entry = match entry {
@@ -418,6 +444,214 @@ pub fn read(
         return Err("a log without its version".to_owned());
     }
     Ok(false)
+}
+
+/// Takes out of `r` what a meter's designer isn't to see: the live meter's
+/// answer ([`MeterRecord::read`]) and each budget's measured slots, the busy
+/// time meter's reading of the uplink. Nothing else in a record names a
+/// node, run or seed, or tells it a capacity ([`read`] refuses a hint).
+pub fn strip(r: &mut MeterRecord) {
+    r.read = None;
+    if let MeterInput::Tick(t) = &mut r.input {
+        for budget in t.swarms.iter_mut().filter_map(|s| s.budget.as_mut()) {
+            budget.slots = 0;
+        }
+    }
+}
+
+/// Where an extracted file's times start.
+pub const EXTRACT_ORIGIN: Time = Time::from_unix_nanos(1_000_000_000_000_000);
+
+/// The period of the grid on Unix time that a node's meter sums over (its
+/// 100 ms intervals): times are moved by whole multiples of it, so that a
+/// replay reads what the node's meter did.
+pub const EXTRACT_GRID: Duration = Duration::from_millis(100);
+
+/// Moves a file's times, record by record in order. A node's clock reads true
+/// time off by its host's skew and its run's epoch phase, and its stamps count
+/// from its start: either would tell hosts and runs apart. Spans of one file's
+/// clock stay as they were, and so do its stamps'.
+///
+/// The first timed record is moved by whole [`EXTRACT_GRID`]s to within one
+/// after [`EXTRACT_ORIGIN`]. What is left of its time is its place in the
+/// node's clock's grid, which tells nothing of the host only where the hosts'
+/// clocks are off true time by whole grids ([`Scenario::clock_grid`]). Stamps
+/// count from [`EXTRACT_ORIGIN`]: the first frame stamped reads, as a time
+/// past it, what its record's time does.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Rebase {
+    /// What is taken off every time: set by the first timed record.
+    shift: Option<Duration>,
+    /// What is taken off every stamp, ns: set by the first stamp.
+    stamps: Option<i64>,
+}
+
+impl Rebase {
+    /// What is taken off the times, once a record had one.
+    pub fn shift(&self) -> Option<Duration> {
+        self.shift
+    }
+
+    /// Moves every time and stamp of `r`.
+    pub fn apply(&mut self, r: &mut MeterRecord) -> Result<(), String> {
+        if !r.at.is_nil() {
+            let shift = *self.shift.get_or_insert_with(|| {
+                let grid = EXTRACT_GRID.as_nanos();
+                let off = (r.at - EXTRACT_ORIGIN).as_nanos();
+                Duration::from_nanos(off.div_euclid(grid) * grid)
+            });
+            r.at -= shift;
+        }
+        let at = r.at;
+        // Every kind and every field, so that a new time can't be left as it
+        // is.
+        match &mut r.input {
+            MeterInput::PeerRemoved { peer: _, clock } => self.time(clock)?,
+            MeterInput::Tick(t) => {
+                let MeterTick {
+                    links,
+                    reports,
+                    hint: _,
+                    reads_unsent: _,
+                    swarms: _,
+                    channels: _,
+                } = &mut **t;
+                for path in links.iter_mut().filter_map(|(_, p)| p.as_mut()) {
+                    self.time(&mut path.at)?;
+                }
+                for PushReadReport {
+                    peer: _,
+                    swarm: _,
+                    at,
+                    units: _,
+                } in reports
+                {
+                    self.time(at)?;
+                }
+            }
+            MeterInput::Received {
+                peer: _,
+                read:
+                    FrameRead {
+                        started,
+                        read,
+                        len: _,
+                    },
+            } => {
+                for stamp in [read, started].into_iter().flatten() {
+                    self.stamp(stamp, at)?;
+                }
+            }
+            MeterInput::Hint(_)
+            | MeterInput::Meter { .. }
+            | MeterInput::PeerAdded(_)
+            | MeterInput::Link { .. }
+            | MeterInput::SwarmAdded { .. }
+            | MeterInput::SwarmRemoved(_)
+            | MeterInput::Taken { .. }
+            | MeterInput::Control { .. }
+            | MeterInput::Wrote { .. }
+            | MeterInput::LinkWritten { .. }
+            | MeterInput::Queued { .. }
+            | MeterInput::Info
+            | MeterInput::Unsent { .. }
+            | MeterInput::Pushed { .. } => {}
+        }
+        Ok(())
+    }
+
+    fn time(&self, t: &mut Time) -> Result<(), String> {
+        if !t.is_nil() {
+            *t -= self.shift.ok_or("a time before the log's first")?;
+        }
+        Ok(())
+    }
+
+    fn stamp(&mut self, s: &mut Stamp, at: Time) -> Result<(), String> {
+        let base = match self.stamps {
+            Some(base) => base,
+            None => {
+                if at.is_nil() {
+                    return Err("a stamp before the log's first time".to_owned());
+                }
+                let base = s.as_nanos().wrapping_sub((at - EXTRACT_ORIGIN).as_nanos());
+                *self.stamps.insert(base)
+            }
+        };
+        *s = Stamp::from_nanos(s.as_nanos().wrapping_sub(base));
+        Ok(())
+    }
+}
+
+/// What [`extract`] wrote of one file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Extracted {
+    pub records: u64,
+    pub readings: u64,
+    /// The first and last times written, of the records that have one ...
+    pub first_ns: Option<i64>,
+    pub last_ns: Option<i64>,
+    /// ... and what was taken off the node's to make them ([`Rebase`]), ns:
+    /// it tells the node's clock, so it is no input of a meter.
+    pub shift_ns: Option<i64>,
+    /// The source ends inside a record.
+    pub truncated: bool,
+}
+
+/// Writes the inputs of the meter capture `src` to `dst`, a new file (see the
+/// module docs). Errors as [`read`] does, and if a meter replaying the
+/// written records doesn't read what the node's did: the inputs left must be
+/// all it took.
+pub fn extract(src: &Path, dst: &Path) -> Result<Extracted, String> {
+    let clock = open(src)?.header().clock;
+    let at = |e: io::Error| format!("{}: {e}", dst.display());
+    let file = File::create_new(dst).map_err(at)?;
+    let packed = zstd::stream::write::Encoder::new(BufWriter::new(file), 3).map_err(at)?;
+    let origin = EXTRACT_ORIGIN;
+    let head = Header {
+        clock,
+        origin,
+        file: 0,
+        node: &[],
+        label: "",
+    };
+    let mut writer = Writer::new(packed, &head).map_err(at)?;
+    let mut body = Vec::new();
+    meter::encode_version(&mut body);
+    writer.write(origin, &Record::Meter(&body)).map_err(at)?;
+    let mut out = Extracted::default();
+    let mut live = MeterReplay::live();
+    let mut time = origin;
+    let mut rebase = Rebase::default();
+    out.truncated = read(src, |mut r| {
+        let was = r.read;
+        strip(&mut r);
+        rebase.apply(&mut r)?;
+        out.records += 1;
+        let answered = live.apply(&r);
+        if matches!(r.input, MeterInput::Info) {
+            out.readings += 1;
+            let was = was.ok_or("a question without the live answer")?;
+            if !answered.is_some_and(|got| was.same_bits(&got)) {
+                return Err(format!(
+                    "record {}: the inputs alone don't give the node's reading",
+                    out.records - 1
+                ));
+            }
+        }
+        if !r.at.is_nil() {
+            time = r.at;
+            out.first_ns.get_or_insert(r.at.unix_nanos());
+            out.last_ns = Some(r.at.unix_nanos());
+        }
+        body.clear();
+        meter::encode(&r, time, &mut body);
+        writer.write(time, &Record::Meter(&body)).map_err(at)
+    })?;
+    let mut done = writer.into_inner().finish().map_err(at)?;
+    done.flush().map_err(at)?;
+    out.shift_ns = rebase.shift().map(|d| d.as_nanos());
+    Ok(out)
 }
 
 /// Whether `input` tells the meter a capacity: truth, in a sim.
