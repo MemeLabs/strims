@@ -894,7 +894,7 @@ impl<I: NodeIo> NodeTask<I> {
                 }
                 self.state.return_read_buf(link, buf);
             }
-            Input::WriteDone { link, buf } => self.state.return_write_buf(link, buf),
+            Input::WriteDone { link, buf } => self.state.return_write_buf(link, buf, now),
             Input::LinkDown { link, error } => self.state.link_down(link, error, now),
             Input::Connected {
                 dial,
@@ -1099,18 +1099,24 @@ mod tests {
         /// How often its probes were asked what their links hold unsent, and
         /// that they can't tell (else 1000 bytes).
         asked: Arc<std::sync::atomic::AtomicU64>,
+        /// Where each of those times goes.
+        asked_at: Option<std::sync::mpsc::Sender<Time>>,
         mute: bool,
     }
 
     #[derive(Debug)]
     struct FakeProbe {
         asked: Arc<std::sync::atomic::AtomicU64>,
+        asked_at: Option<std::sync::mpsc::Sender<Time>>,
         mute: bool,
     }
 
     impl LinkProbe for FakeProbe {
-        fn sample(&mut self, _: Time) -> Option<strims_ppspp_capture::Sample> {
+        fn sample(&mut self, now: Time) -> Option<strims_ppspp_capture::Sample> {
             self.asked.fetch_add(1, Ordering::SeqCst);
+            if let Some(tx) = &self.asked_at {
+                tx.send(now).unwrap();
+            }
             let sample = strims_ppspp_capture::Sample::WebRtc { buffered: 1_000 };
             (!self.mute).then_some(sample)
         }
@@ -1144,6 +1150,7 @@ mod tests {
             self.log.borrow_mut().push("link");
             let probe = channels.probe.then(|| FakeProbe {
                 asked: self.asked.clone(),
+                asked_at: self.asked_at.clone(),
                 mute: self.mute,
             });
             self.links.push((link, channels));
@@ -1270,6 +1277,10 @@ mod tests {
         next: u64,
         events: VecDeque<RtcEvent>,
         closed: mpsc::UnboundedSender<RtcConn>,
+        /// With it, channels are in-process: one opens once its remote
+        /// description is applied, and what is written into it goes here,
+        /// whole.
+        in_process: Option<std::sync::mpsc::Sender<Vec<u8>>>,
     }
 
     impl RtcEndpoint for ProxyLike {
@@ -1289,9 +1300,13 @@ mod tests {
         fn set_remote_description(
             &mut self,
             _: Time,
-            _: RtcConn,
+            conn: RtcConn,
             desc: &SessionDescription,
         ) -> Result<RemoteDescriptionAction, String> {
+            if self.in_process.is_some() {
+                let mtu = LinkConfig::webrtc().mtu;
+                self.events.push_back(RtcEvent::Open { conn, mtu });
+            }
             Ok(match desc.sdp_type {
                 SdpType::Answer => RemoteDescriptionAction::AwaitLink,
                 _ => RemoteDescriptionAction::AwaitInBackground,
@@ -1320,6 +1335,12 @@ mod tests {
 
         fn flush(&mut self, _: &mut DriverMetrics) -> bool {
             false
+        }
+
+        fn write(&mut self, _: RtcConn, data: &[u8]) -> Result<usize, String> {
+            let to = self.in_process.as_ref().ok_or("no in-process channels")?;
+            to.send(data.to_vec()).map_err(|e| e.to_string())?;
+            Ok(data.len())
         }
 
         /// A datagram is the next bytes of the newest connection's channel.
@@ -1353,6 +1374,8 @@ mod tests {
         datagrams: bool,
         /// How often it read.
         reads: i64,
+        /// The bytes of the writes its driver has finished.
+        written: u64,
     }
 
     impl Side {
@@ -1398,6 +1421,17 @@ mod tests {
     /// [`browser`] with `config` and the driver `io`, which says that it
     /// `reads_unsent` or doesn't.
     fn browser_of(config: NodeConfig, reads_unsent: bool, io: FakeIo) -> Side {
+        browser_on(config, reads_unsent, io, None)
+    }
+
+    /// [`browser_of`], whose channels are in-process, writing into
+    /// `in_process`, if any.
+    fn browser_on(
+        config: NodeConfig,
+        reads_unsent: bool,
+        io: FakeIo,
+        in_process: Option<std::sync::mpsc::Sender<Vec<u8>>>,
+    ) -> Side {
         let (closed_tx, closed) = mpsc::unbounded_channel();
         let setup = NodeSetup {
             interfaces: Interfaces {
@@ -1414,6 +1448,7 @@ mod tests {
                     next: 0,
                     events: VecDeque::new(),
                     closed: closed_tx,
+                    in_process,
                 })
             })),
             reads_unsent,
@@ -1426,6 +1461,7 @@ mod tests {
             closed,
             datagrams: false,
             reads: 0,
+            written: 0,
         }
     }
 
@@ -1660,6 +1696,7 @@ mod tests {
             let (head, tail) = buf.split_at(buf.len() / 2);
             to.read(head);
             to.read(tail);
+            from.written += buf.len() as u64;
             from.task.handle_input(Input::WriteDone {
                 link: from_link,
                 buf,
@@ -2023,6 +2060,208 @@ mod tests {
             }
             assert_eq!((runs(&a), runs(&b)), (uplink, false), "{case}");
             assert_eq!(asked(&b), 0);
+        }
+    }
+
+    /// With the meter log on a seed whose driver reads its links has its
+    /// levels read from the start, and once the uplink meter wants them, as it
+    /// does from the node's seeding on, when it would have without the log: the
+    /// two go by periods of their own. The log has each link's kind and what its
+    /// transport took, and a node that shuts down hands over its last records.
+    #[test]
+    fn the_meter_log_leaves_the_meters_samples_where_they_fall() {
+        use strims_ppspp::meter_log::{MeterInput, MeterLinkKind};
+        let run = |log: bool| {
+            let (tx, entries) = std::sync::mpsc::channel();
+            let mut config = NodeConfig::new(key_from_seed(&[1; 32]), 1);
+            config.upload_meter = strims_ppspp::UploadMeterKind::Uplink;
+            config.meter_log = log.then(|| {
+                crate::config::MeterSink(Arc::new(move |e| {
+                    let _ = tx.send(e);
+                }))
+            });
+            let (asked, asked_at) = std::sync::mpsc::channel();
+            let io = FakeIo {
+                asked_at: Some(asked),
+                ..FakeIo::default()
+            };
+            let mut a = browser_of(config, true, io);
+            let mut b = browser(2);
+            let x = ExchangeId::from(KeyData::from_ffi(1));
+            let ca = exchange(&mut a, x, SdpType::Answer);
+            let cb = exchange(&mut b, x, SdpType::Offer);
+            connected(&mut a, ca);
+            connected(&mut b, cb);
+            let mut now = epoch();
+            settle(&mut a, &mut b, now);
+            let pa = peer_added(&mut a).expect("a's peer");
+            let pb = peer_added(&mut b).expect("b's peer");
+            for _ in 0..5 {
+                now += Duration::from_millis(100);
+                settle(&mut a, &mut b, now);
+            }
+            let options = strims_ppspp::SwarmOptions {
+                live_window: 1024,
+                ..Default::default()
+            };
+            let (reply, _replies) = mpsc::channel(4);
+            let writer = strims_ppspp::WriterOptions {
+                swarm_options: options.clone(),
+                key: key_from_seed(&[9; 32]),
+            };
+            let (sa, id, _) = a.task.state.create_swarm(writer, now, reply).unwrap();
+            let sb = b.task.state.add_swarm(id, options).unwrap();
+            a.task.state.run_swarm(&pa.host_id, sa, 1, 2, now).unwrap();
+            b.task.state.run_swarm(&pb.host_id, sb, 2, 1, now).unwrap();
+            for _ in 0..10 {
+                now += Duration::from_millis(50);
+                settle(&mut a, &mut b, now);
+            }
+            let asked_at: Vec<Time> = asked_at.try_iter().collect();
+            let before: Vec<_> = entries.try_iter().collect();
+            a.task.state.close(now);
+            let after: Vec<_> = entries.try_iter().collect();
+            (asked_at, before, after)
+        };
+        let (off, none, _) = run(false);
+        assert!(none.is_empty());
+        let (on, before, after) = run(true);
+        assert_eq!(off.len(), 5);
+        assert!(on.len() > off.len(), "{off:?} {on:?}");
+        assert!(off.iter().all(|t| on.contains(t)), "{off:?} {on:?}");
+        let inputs = |entries: &[crate::event::MeterLogEntry]| -> Vec<MeterInput> {
+            entries
+                .iter()
+                .map(|e| match e {
+                    crate::event::MeterLogEntry::Record(r) => r.input.clone(),
+                    crate::event::MeterLogEntry::Lost(n) => panic!("{n} lost"),
+                })
+                .collect()
+        };
+        let (before, after) = (inputs(&before), inputs(&after));
+        assert!(before.iter().any(|i| matches!(
+            i,
+            MeterInput::Link {
+                kind: MeterLinkKind::DataChannel,
+                ..
+            }
+        )));
+        assert!(
+            before
+                .iter()
+                .any(|i| matches!(i, MeterInput::LinkWritten { bytes, .. } if *bytes > 0))
+        );
+        assert!(
+            after
+                .iter()
+                .any(|i| matches!(i, MeterInput::PeerRemoved { .. })),
+            "{after:?}"
+        );
+    }
+
+    /// The meter log's `LinkWritten` add up to what the transport under the
+    /// link took: the writes a driver finished, or what an in-process channel
+    /// accepted.
+    #[test]
+    fn the_meter_log_has_every_byte_the_transport_took() {
+        use strims_ppspp::meter_log::MeterInput;
+        for in_process in [false, true] {
+            let (tx, entries) = std::sync::mpsc::channel();
+            let mut config = NodeConfig::new(key_from_seed(&[1; 32]), 1);
+            config.meter_log = Some(crate::config::MeterSink(Arc::new(move |e| {
+                let _ = tx.send(e);
+            })));
+            let (to_b, from_a) = std::sync::mpsc::channel();
+            let (to_a, from_b) = std::sync::mpsc::channel();
+            let mut a = browser_on(config, true, FakeIo::default(), in_process.then_some(to_b));
+            let b_config = NodeConfig::new(key_from_seed(&[2; 32]), 2);
+            let mut b = browser_on(
+                b_config,
+                true,
+                FakeIo::default(),
+                in_process.then_some(to_a),
+            );
+            let x = ExchangeId::from(KeyData::from_ffi(1));
+            let ca = exchange(&mut a, x, SdpType::Answer);
+            let cb = exchange(&mut b, x, SdpType::Offer);
+            if !in_process {
+                connected(&mut a, ca);
+                connected(&mut b, cb);
+            }
+            // Runs both until neither writes, and returns the bytes `a`'s
+            // transport took.
+            let run = |a: &mut Side, b: &mut Side, now: Time| -> u64 {
+                let before = a.written;
+                if !in_process {
+                    settle(a, b, now);
+                    return a.written - before;
+                }
+                let mut took = 0;
+                for _ in 0..64 {
+                    let mut moved = false;
+                    for side in [&mut *a, &mut *b] {
+                        side.task.state.handle_timeouts(now);
+                        side.task.state.pump(now);
+                    }
+                    for (wrote, to, of_a) in [(&from_a, &mut *b, true), (&from_b, &mut *a, false)] {
+                        while let Ok(data) = wrote.try_recv() {
+                            moved = true;
+                            took += if of_a { data.len() as u64 } else { 0 };
+                            to.task.handle_input(Input::Datagram {
+                                socket: 0,
+                                len: data.len(),
+                                buf: data,
+                                from: SocketAddr::from(([10, 0, 0, 1], 1)),
+                                read: Stamp::from_nanos(0),
+                            });
+                        }
+                    }
+                    if !moved {
+                        break;
+                    }
+                }
+                took
+            };
+            let mut now = epoch();
+            run(&mut a, &mut b, now);
+            let pa = peer_added(&mut a).expect("a's peer");
+            let pb = peer_added(&mut b).expect("b's peer");
+            for _ in 0..5 {
+                now += Duration::from_millis(100);
+                run(&mut a, &mut b, now);
+            }
+            // What went before the node had the peer is not the log's.
+            entries.try_iter().for_each(drop);
+            let options = strims_ppspp::SwarmOptions {
+                live_window: 1024,
+                ..Default::default()
+            };
+            let (reply, _replies) = mpsc::channel(4);
+            let writer = strims_ppspp::WriterOptions {
+                swarm_options: options.clone(),
+                key: key_from_seed(&[9; 32]),
+            };
+            let (sa, id, _) = a.task.state.create_swarm(writer, now, reply).unwrap();
+            let sb = b.task.state.add_swarm(id, options).unwrap();
+            a.task.state.run_swarm(&pa.host_id, sa, 1, 2, now).unwrap();
+            b.task.state.run_swarm(&pb.host_id, sb, 2, 1, now).unwrap();
+            let mut took = 0;
+            for _ in 0..10 {
+                now += Duration::from_millis(50);
+                took += run(&mut a, &mut b, now);
+            }
+            let logged: u64 = entries
+                .try_iter()
+                .filter_map(|e| match e {
+                    crate::event::MeterLogEntry::Record(r) => match r.input {
+                        MeterInput::LinkWritten { bytes, .. } => Some(bytes),
+                        _ => None,
+                    },
+                    crate::event::MeterLogEntry::Lost(n) => panic!("{n} lost"),
+                })
+                .sum();
+            assert!(took > 0, "in_process {in_process}");
+            assert_eq!(logged, took, "in_process {in_process}");
         }
     }
 

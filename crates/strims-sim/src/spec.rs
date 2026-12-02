@@ -9,8 +9,10 @@
 //! Times are simulated time since the start of the run.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::time::Duration;
 
+use strims_node::event::MeterLogEntry;
 use strims_ppspp::{DeliveryMode, PushMode, SeedPolicy, SwarmOptions, UploadMeterKind};
 use strims_testbed::shape::LiveShape;
 use strims_vpn::Routing;
@@ -697,6 +699,18 @@ impl PageTiming {
     }
 }
 
+/// Where the nodes' meter logs go ([`Scenario::meter_log`]): each entry with
+/// the node's host and incarnation, in the node's order. An entry's times and
+/// peer keys are the node's own.
+#[derive(Clone)]
+pub struct MeterLogs(pub Arc<dyn Fn(HostIx, u32, MeterLogEntry) + Send + Sync>);
+
+impl std::fmt::Debug for MeterLogs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MeterLogs")
+    }
+}
+
 /// A whole scenario.
 #[derive(Clone, Debug)]
 pub struct Scenario {
@@ -813,6 +827,9 @@ pub struct Scenario {
     /// the same run, with every node holding its window of the stream.
     /// Changes no trace.
     pub stored_chunks: bool,
+    /// Every node's meter log (`NodeConfig::meter_log`) goes to this sink.
+    /// None by default. Changes no trace.
+    pub meter_log: Option<MeterLogs>,
     /// The network (an index into `networks`) every host publishes its
     /// swarms on and finds their other hosts through ([`Scenario::organic`]):
     /// transfer discovery's peer index searches, then a peer exchange to
@@ -1416,6 +1433,7 @@ impl Scenario {
             parent_checks: false,
             tcp_segment: None,
             stored_chunks: false,
+            meter_log: None,
             discovery: None,
             signal_on_bridge: false,
             exp: BTreeSet::new(),

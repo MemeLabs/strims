@@ -121,8 +121,8 @@ pub mod vpn_port;
 
 pub use adversary::{Adversary, AdversaryFactory, AdversaryPeer};
 pub use config::{
-    BufferConfig, CaptureOpen, DEFAULT_NOTSENT_LOWAT, DecisionSink, LinkSink, MetricsSink,
-    NetworkOptions, NodeConfig, ParentSink, PeerRpcConfig, PpsppCapture, StatsBins,
+    BufferConfig, CaptureOpen, DEFAULT_NOTSENT_LOWAT, DecisionSink, LinkSink, MeterSink,
+    MetricsSink, NetworkOptions, NodeConfig, ParentSink, PeerRpcConfig, PpsppCapture, StatsBins,
     TcpSocketConfig, TimerSink, VpnPortConfig, WebRtcConfig,
 };
 pub use driver::{
@@ -132,10 +132,10 @@ pub use driver::{
 pub use error::{NodeError, ReadError};
 pub use event::{
     ChannelInfo, DecisionInfo, DecisionLogEntry, DriverMetrics, ForecastInfo, HaveInfo, HeldInfo,
-    LinkEvent, LinkInfo, LinkRecord, LinkState, LogInfo, NetworkInfo, NodeBin, NodeEvent,
-    NodeMetrics, ParentInfo, ParentLogEntry, PathProbeInfo, PeerInfo, RequestInfo, RunnerMetrics,
-    RunnerPeerInfo, SampleSource, SeedAllocationInfo, SeedNeighbourInfo, StoreInfo, SwarmBin,
-    SwarmInfo, TimerRecord, TimerSource, WriteWait, WriterInfo,
+    LinkEvent, LinkInfo, LinkRecord, LinkState, LogInfo, MeterLogEntry, NetworkInfo, NodeBin,
+    NodeEvent, NodeMetrics, ParentInfo, ParentLogEntry, PathProbeInfo, PeerInfo, RequestInfo,
+    RunnerMetrics, RunnerPeerInfo, SampleSource, SeedAllocationInfo, SeedNeighbourInfo, StoreInfo,
+    SwarmBin, SwarmInfo, TimerRecord, TimerSource, WriteWait, WriterInfo,
 };
 pub use handle::{
     HashTableGet, Node, NodeEvents, NodeInfo, PeerIndexSearch, SpawnNode, SwarmReader, SwarmWriter,

@@ -205,10 +205,12 @@ use strims_base::path::{LATEST_MAX_AGE, PathReading, latest_excess};
 use strims_base::stats::Sma;
 use strims_base::time::{Duration, Time};
 
-use crate::push_read::UNIT_MAX_AGE;
+use crate::meter_log::{MeterInput, MeterLog, MeterReading, MeterRecord};
+use crate::push_read::{PushReadReport, UNIT_MAX_AGE};
 use crate::queue_delay;
 use crate::runner::PeerKey;
 use crate::uplink_meter::node::NodeMeter;
+use crate::uplink_meter::node::SeedLoad;
 
 /// Which capacity meter a runner has, by its role
 /// ([`crate::Runner::set_upload_meter`]).
@@ -612,6 +614,8 @@ pub(crate) struct UploadMeter {
     able_since: Time,
     lost: bool,
     capacity: CapacityMeter,
+    /// The log of the inputs ([`crate::meter_log`]), while on.
+    log: Option<Box<MeterLog>>,
     /// The meters made, the first among them: the busy time's, and the uplink
     /// meters.
     #[cfg(test)]
@@ -733,6 +737,7 @@ impl UploadMeter {
             able_since: Time::NIL,
             lost: false,
             capacity: CapacityMeter::Busy(BusyMeter::default()),
+            log: None,
             #[cfg(test)]
             made: (1, 0),
         }
@@ -785,6 +790,13 @@ impl UploadMeter {
             return false;
         }
         self.lost = !uplink && seeds;
+        self.switch(uplink, peers);
+        true
+    }
+
+    /// Makes a new capacity meter: the uplink meter of the links `peers`, or
+    /// the busy time's.
+    fn switch(&mut self, uplink: bool, peers: impl Iterator<Item = PeerKey>) {
         self.capacity = if uplink {
             CapacityMeter::Uplink(Box::new(NodeMeter::new(peers)))
         } else {
@@ -795,7 +807,112 @@ impl UploadMeter {
             let (busy, uplinks) = self.made;
             self.made = (busy + u64::from(!uplink), uplinks + u64::from(uplink));
         }
-        true
+    }
+
+    // --- the inputs ([`crate::meter_log`]) --------------------------------
+
+    /// Takes `input` at `now`, and keeps it if the log is on. Returns the
+    /// reading a [`MeterInput::Info`] asks for.
+    pub(crate) fn feed(&mut self, now: Time, input: MeterInput) -> Option<UploadInfo> {
+        let read = self.apply(now, &input);
+        if let Some(log) = &mut self.log {
+            log.keep(Some(now), input, read.map(MeterReading));
+        }
+        read
+    }
+
+    /// [`feed`](Self::feed) of a call that gets no time: an input whose effect
+    /// goes by none, or by one it carries.
+    pub(crate) fn feed_untimed(&mut self, input: MeterInput) {
+        self.apply(Time::NIL, &input);
+        if let Some(log) = &mut self.log {
+            log.keep(None, input, None);
+        }
+    }
+
+    /// Keeps a pick that [`pick`](Self::pick) made, of the links `peers`.
+    pub(crate) fn log_pick(&mut self, peers: impl Iterator<Item = PeerKey>) {
+        let uplink = self.runs_uplink();
+        if let Some(log) = &mut self.log {
+            let peers = if uplink { peers.collect() } else { Vec::new() };
+            log.keep(None, MeterInput::Meter { uplink, peers }, None);
+        }
+    }
+
+    /// What `input` does to the meter: all that a replay does.
+    pub(crate) fn apply(&mut self, now: Time, input: &MeterInput) -> Option<UploadInfo> {
+        match input {
+            MeterInput::Hint(hint) => self.hint = *hint,
+            MeterInput::Meter { uplink, peers } => self.switch(*uplink, peers.iter().copied()),
+            &MeterInput::Wrote { bytes, .. } => self.wrote(bytes, now),
+            &MeterInput::Queued {
+                backlog,
+                budget,
+                pushes,
+            } => self.observe(now, backlog, budget, pushes),
+            MeterInput::Info => return Some(self.info(now)),
+            MeterInput::Tick(t) => {
+                let links = t.links.iter().copied();
+                self.take_tick(now, links, &t.reports, t.seed_load());
+            }
+            MeterInput::PeerAdded(_)
+            | MeterInput::PeerRemoved { .. }
+            | MeterInput::Taken { .. }
+            | MeterInput::Unsent { .. } => {
+                if let Some(m) = self.uplink() {
+                    m.apply(now, input);
+                }
+            }
+            MeterInput::SwarmAdded { .. }
+            | MeterInput::SwarmRemoved(_)
+            | MeterInput::Received { .. }
+            | MeterInput::Pushed { .. }
+            | MeterInput::Link { .. }
+            | MeterInput::Control { .. }
+            | MeterInput::LinkWritten { .. } => {}
+        }
+        None
+    }
+
+    /// What a [`MeterInput::Tick`] does: of its values, the links' paths, the
+    /// reports and the seed's budget are all the meters take. A tick that is
+    /// kept in no log hands them here as the runner holds them.
+    pub(crate) fn take_tick(
+        &mut self,
+        now: Time,
+        links: impl Iterator<Item = (PeerKey, Option<PathReading>)> + Clone,
+        reports: &[PushReadReport],
+        load: Option<SeedLoad>,
+    ) {
+        self.tick(links.clone().filter_map(|(_, path)| path), now);
+        if let Some(m) = self.uplink() {
+            m.tick(now, links, reports, load);
+        }
+    }
+
+    /// Whether the log is on.
+    pub(crate) fn logging(&self) -> bool {
+        self.log.is_some()
+    }
+
+    /// Turns the log on or off. One turned on has the hint first, and one
+    /// that missed what came before (`late`) counts that as lost.
+    pub(crate) fn set_log(&mut self, on: bool, late: bool, now: Time) {
+        if on == self.logging() {
+            return;
+        }
+        self.log = on.then(|| Box::new(MeterLog::new(now)));
+        if on {
+            self.feed_untimed(MeterInput::Hint(self.hint));
+            if let Some(log) = self.log.as_mut().filter(|_| late) {
+                log.lose(1);
+            }
+        }
+    }
+
+    /// Hands the log's records to `f`, and returns the count lost.
+    pub(crate) fn drain_log(&mut self, f: impl FnMut(MeterRecord)) -> u64 {
+        self.log.as_mut().map_or(0, |log| log.drain(f))
     }
 
     /// The uplink meter, where that is the node's.
@@ -815,8 +932,8 @@ impl UploadMeter {
         self.kind == UploadMeterKind::Uplink && self.allocates
     }
 
-    /// Whether the links' levels are to be read: the uplink meter reads them, or
-    /// they pick it.
+    /// Whether the links' levels are to be read for the meter: the uplink
+    /// meter reads them, or they pick it.
     pub(crate) fn wants_levels(&self) -> bool {
         self.wants_uplink() && (self.runs_uplink() || !self.reads_unsent)
     }
@@ -835,8 +952,12 @@ impl UploadMeter {
         }
     }
 
-    pub(crate) fn set_hint(&mut self, hint: Option<u64>) {
-        self.hint = hint;
+    pub(crate) fn hint(&self) -> Option<u64> {
+        self.hint
+    }
+
+    pub(crate) fn reads_unsent(&self) -> bool {
+        self.reads_unsent
     }
 
     /// `bytes` were written.

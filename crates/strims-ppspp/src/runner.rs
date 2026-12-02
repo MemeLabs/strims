@@ -24,6 +24,7 @@ use crate::channel::{ChannelMetrics, HandshakeError, MeteredWriter, validate_han
 use crate::codec::{self, FrameReader, Message, Reader, ReaderConfig, Stream};
 use crate::epoch::EpochError;
 use crate::integrity::ChannelVerifier;
+use crate::meter_log::{ChannelFacts, MeterInput, MeterLinkKind, MeterRecord, MeterTick};
 use crate::meter_obs::Class;
 use crate::options::{PushMode, SchedulingMethod, SeedAllocation, SwarmOptions};
 use crate::peer::{
@@ -507,6 +508,7 @@ fn handle_payload(
     payload: &[u8],
     q: &mut Queues<'_>,
     readable: &mut BTreeSet<SwarmKey>,
+    mut meter: Option<&mut UploadMeter>,
 ) -> Result<(), RunnerError> {
     let RunnerSwarm {
         swarm,
@@ -550,6 +552,20 @@ fn handle_payload(
                 ch.read.add(n, now);
                 if let Some(p) = q.peers.get_mut(peer) {
                     p.read.add(n, now);
+                }
+                if let Some(meter) = meter.as_deref_mut() {
+                    for c in sched.maybe_pushed(peer, d.bin, d.data.len()) {
+                        let pushed = MeterInput::Pushed {
+                            peer,
+                            swarm: key,
+                            unit: c.unit,
+                            stream: c.stream,
+                            bytes: c.bytes,
+                            requested: c.requested,
+                            parent: c.parent,
+                        };
+                        meter.feed(now, pushed);
+                    }
                 }
                 if !sched.expect_data(peer, d.bin) {
                     continue;
@@ -759,24 +775,68 @@ impl Runner {
     }
 
     /// Whether the driver is to pass what its transports hold unsent
-    /// ([`Self::set_peer_unsent`]): the node has the uplink meter, or would if
-    /// the driver read a level.
+    /// ([`Self::set_peer_unsent`]): the node's meter wants them
+    /// ([`Self::meter_wants_unsent`]), or the meter log is on.
     pub fn wants_unsent(&self) -> bool {
+        self.upload.wants_levels() || self.upload.logging()
+    }
+
+    /// Whether the node's meter wants the unsent levels: it is the uplink
+    /// meter, or would be if the driver read one. A driver that samples them on
+    /// a period of its own keeps this one's apart from the log's, so that the
+    /// log doesn't move when the meter's samples fall.
+    pub fn meter_wants_unsent(&self) -> bool {
         self.upload.wants_levels()
+    }
+
+    /// Turns the meter log ([`crate::meter_log`]) on or off (off at first):
+    /// what the node's meter takes, and the node's facts, kept until
+    /// [`Self::drain_meter_log`]. Turn it on before the runner's first peer
+    /// and swarm: a log that missed what came before counts a record lost.
+    /// It changes nothing the node does.
+    pub fn set_meter_log(&mut self, on: bool) {
+        let late = !self.last_now.is_nil() || !self.swarms.is_empty();
+        self.upload.set_log(on, late, self.last_now);
+    }
+
+    /// Hands the meter log's records since the last call to `f`, in order, and
+    /// returns how many its cap ([`crate::meter_log::METER_LOG_CAP`]) left
+    /// out: drain often enough that it is 0.
+    pub fn drain_meter_log(&mut self, f: impl FnMut(MeterRecord)) -> u64 {
+        self.upload.drain_log(f)
+    }
+
+    /// What carries `peer`'s link, for the meter log
+    /// ([`Self::set_meter_log`]), which alone takes it.
+    pub fn set_peer_link(&mut self, peer: PeerKey, kind: MeterLinkKind, now: Time) {
+        if self.upload.logging() && self.peers.contains_key(peer) {
+            self.upload.feed(now, MeterInput::Link { peer, kind });
+        }
+    }
+
+    /// The transport under `peer`'s link took `bytes` into its send buffer
+    /// ([`MeterInput::LinkWritten`]), for the meter log
+    /// ([`Self::set_meter_log`]), which alone takes it.
+    pub fn note_link_written(&mut self, peer: PeerKey, bytes: u64, now: Time) {
+        if self.upload.logging() && self.peers.contains_key(peer) {
+            self.upload
+                .feed(now, MeterInput::LinkWritten { peer, bytes });
+        }
     }
 
     /// What `peer`'s transport holds that it hasn't sent, as of now: a
     /// socket's unsent bytes or a data channel's buffered amount; `None`
-    /// where the driver can't tell. The uplink meter alone reads it.
+    /// where the driver can't tell. The uplink meter alone reads it; the meter
+    /// log ([`Self::set_meter_log`]) keeps it, and levels asked for it alone
+    /// are no word of the link to the pick.
     pub fn set_peer_unsent(&mut self, peer: PeerKey, bytes: Option<u64>, now: Time) {
         if bytes.is_some()
+            && (!self.upload.logging() || self.upload.wants_levels())
             && let Some(p) = self.peers.get_mut(peer)
         {
             p.sensed = now;
         }
-        if let Some(m) = self.upload.uplink() {
-            m.unsent(now, peer, bytes);
-        }
+        self.upload.feed(now, MeterInput::Unsent { peer, bytes });
     }
 
     /// Makes the node's meter the one its kind, its swarms' options and, where
@@ -797,6 +857,7 @@ impl Runner {
             .upload
             .pick(allocates, seeds, sensed, self.peers.keys(), now)
         {
+            self.upload.log_pick(self.peers.keys());
             let blank = self.upload.blank();
             for s in self.swarms.values_mut() {
                 if let Some(s) = s.scheduler.as_mut() {
@@ -806,30 +867,73 @@ impl Runner {
         }
     }
 
-    /// The tick of the uplink meter, where that is the node's: its children's
-    /// reports, its links' paths, and a reading for what its seeded swarm's
-    /// budget pays for now.
-    fn read_uplink(&mut self, now: Time) {
-        if !self.upload.runs_uplink() {
+    /// The meter's tick, while any swarm is hybrid: the links' paths and, for
+    /// the uplink meter or the log, the children's reports and the swarms'
+    /// facts. With the log off it allocates nothing but the reports it takes.
+    fn tick_meter(&mut self, now: Time) {
+        if self.hybrid_swarms == 0 {
             return;
         }
-        let reports = self.take_push_reads();
-        let load = self
+        let logging = self.upload.logging();
+        let facts = logging || self.upload.runs_uplink();
+        let reports = if facts {
+            self.take_push_reads()
+        } else {
+            Vec::new()
+        };
+        let mut swarms = self
             .swarms
             .values_mut()
-            .find_map(|rs| rs.scheduler.as_mut()?.seed_load(now));
-        let Some(m) = self.upload.uplink() else {
+            .filter(|_| facts)
+            .filter_map(|rs| rs.scheduler.as_mut()?.meter_facts(now, logging));
+        let links = self.peers.iter().map(|(k, p)| (k, p.link_path));
+        if !logging {
+            let load = swarms.find_map(|s| s.seed_load());
+            self.upload.take_tick(now, links, &reports, load);
             return;
+        }
+        let links = links.collect();
+        let swarms = swarms.collect();
+        let tick = MeterTick {
+            links,
+            reports,
+            hint: self.upload.hint(),
+            reads_unsent: self.upload.reads_unsent(),
+            swarms,
+            channels: self.channel_facts(),
         };
-        for r in &reports {
-            m.report(now, r);
+        self.upload.feed(now, MeterInput::Tick(Box::new(tick)));
+    }
+
+    /// Every hybrid swarm's channels, for the meter log.
+    fn channel_facts(&self) -> Vec<ChannelFacts> {
+        let mut out = Vec::new();
+        for (swarm, rs) in &self.swarms {
+            let hybrid = rs.swarm.options().push_mode == PushMode::Hybrid;
+            let Some(sched) = rs.scheduler.as_ref().filter(|_| hybrid) else {
+                continue;
+            };
+            let chunk = rs.swarm.options().chunk_size as u64;
+            for &peer in rs.channels.keys() {
+                let Some(p) = self.peers.get(peer) else {
+                    continue;
+                };
+                let (takes, gives) = sched.channel_streams(peer);
+                let [pushes, answers, scavenged] = &p.dq;
+                out.push(ChannelFacts {
+                    peer,
+                    swarm,
+                    takes,
+                    gives,
+                    queued_push_bytes: pushes.channel_chunks(swarm).saturating_mul(chunk),
+                    queued_answer_bytes: answers
+                        .channel_chunks(swarm)
+                        .saturating_add(scavenged.channel_chunks(swarm))
+                        .saturating_mul(chunk),
+                });
+            }
         }
-        for (key, p) in &self.peers {
-            m.path(key, p.link_path);
-        }
-        if let Some(load) = load {
-            m.read(now, &load);
-        }
+        out
     }
 
     /// The node's upload capacity in bytes per second, when its driver
@@ -842,7 +946,7 @@ impl Runner {
     /// configuration, never from a peer.
     pub fn set_upload_capacity(&mut self, bytes_per_sec: Option<u64>) {
         let hint = bytes_per_sec.filter(|&b| b > 0);
-        self.upload.set_hint(hint);
+        self.upload.feed_untimed(MeterInput::Hint(hint));
         for sched in self
             .swarms
             .values_mut()
@@ -1001,7 +1105,12 @@ impl Runner {
             .peers
             .values()
             .any(|p| !p.queue(PeerPriority::High).is_empty());
-        self.upload.observe(now, backlog, budget, pushes);
+        let queued = MeterInput::Queued {
+            backlog,
+            budget,
+            pushes,
+        };
+        self.upload.feed(now, queued);
     }
 
     // --- swarms ---------------------------------------------------------
@@ -1009,7 +1118,8 @@ impl Runner {
     /// Adds a swarm, e.g. one returned by [`Writer::new`]. Its scheduler
     /// starts with its first channel.
     pub fn add_swarm(&mut self, swarm: Swarm) -> SwarmKey {
-        if swarm.options().push_mode == PushMode::Hybrid {
+        let hybrid = swarm.options().push_mode == PushMode::Hybrid;
+        if hybrid {
             self.hybrid_swarms += 1;
         }
         let key = self.swarms.insert(RunnerSwarm {
@@ -1020,6 +1130,8 @@ impl Runner {
             committed: 0.0,
             forecast_log: ForecastLog::default(),
         });
+        let added = MeterInput::SwarmAdded { swarm: key, hybrid };
+        self.upload.feed_untimed(added);
         self.pick_upload_meter();
         self.tap.push(TapEvent {
             swarm: Some(key),
@@ -1050,6 +1162,8 @@ impl Runner {
         if swarm.options().push_mode == PushMode::Hybrid {
             self.hybrid_swarms = self.hybrid_swarms.saturating_sub(1);
         }
+        let removed = MeterInput::SwarmRemoved(key);
+        self.upload.feed_untimed(removed);
         self.pick_upload_meter();
         Some(swarm)
     }
@@ -1300,9 +1414,7 @@ impl Runner {
         let mut p = RunnerPeer::new(id, now);
         p.qos_weight = Some(weight);
         let key = self.peers.insert(p);
-        if let Some(m) = self.upload.uplink() {
-            m.add(key);
-        }
+        self.upload.feed(now, MeterInput::PeerAdded(key));
         self.events.weights.insert(key, weight);
         self.tap.push(TapEvent {
             swarm: None,
@@ -1336,9 +1448,11 @@ impl Runner {
             self.stop_channel(key, peer);
         }
         self.peers.remove(peer);
-        if let Some(m) = self.upload.uplink() {
-            m.remove(self.last_now, peer);
-        }
+        let removed = MeterInput::PeerRemoved {
+            peer,
+            clock: self.last_now,
+        };
+        self.upload.feed_untimed(removed);
         self.best_windows = None;
         self.held.remove(&peer);
         self.events.transmit.remove(&peer);
@@ -1594,7 +1708,10 @@ impl Runner {
         body: &[u8],
     ) -> Result<(), RunnerError> {
         self.touch_clock(now);
-        let upload = (self.hybrid_swarms > 0).then(|| self.upload.info(now));
+        if self.upload.logging() && self.peers.contains_key(peer) {
+            self.upload.feed(now, MeterInput::Received { peer, read });
+        }
+        let upload = self.upload_info(now);
         let r = self.handle_frame_inner(peer, now, read, body, upload);
         self.observe_upload(now);
         self.refresh_seed_weights(now);
@@ -1617,8 +1734,10 @@ impl Runner {
             committed,
             push_read,
             frames_read,
+            upload: meter,
             ..
         } = self;
+        let mut meter = Some(meter).filter(|m| m.logging());
         if !peers.contains_key(peer) {
             return Err(RunnerError::UnknownPeer);
         }
@@ -1660,6 +1779,7 @@ impl Runner {
                 payload,
                 &mut q,
                 &mut events.readable,
+                meter.as_deref_mut(),
             )?;
         }
 
@@ -1673,6 +1793,14 @@ impl Runner {
             }
         }
         Ok(())
+    }
+
+    /// What the schedulers take of the upload now, while any swarm is hybrid.
+    fn upload_info(&mut self, now: Time) -> Option<UploadInfo> {
+        if self.hybrid_swarms == 0 {
+            return None;
+        }
+        self.upload.feed(now, MeterInput::Info)
     }
 
     // --- output ---------------------------------------------------------
@@ -1720,6 +1848,14 @@ impl Runner {
             let (n, full) = write_channel(swarms, peer, key, now, rest, ride);
             off += n;
             control += n as u64;
+            if n > 0 && upload.logging() {
+                let of = MeterInput::Control {
+                    peer,
+                    swarm: key,
+                    bytes: n as u64,
+                };
+                upload.feed(now, of);
+            }
             if full {
                 if let Some(p) = peers.get_mut(peer) {
                     p.rq.push(key);
@@ -1783,13 +1919,19 @@ impl Runner {
                 ) {
                     Ok((n, unit)) => {
                         off += n;
-                        if let Some(m) = upload.uplink() {
-                            let bytes = header.saturating_add(n as u64);
-                            match unit {
-                                Some(unit) => m.pushed(now, peer, (key, unit), bytes),
-                                None => m.took(now, peer, Class::Answer, bytes),
-                            }
-                        }
+                        let class = if unit.is_some() {
+                            Class::Push
+                        } else {
+                            Class::Answer
+                        };
+                        let taken = MeterInput::Taken {
+                            peer,
+                            class,
+                            bytes: header.saturating_add(n as u64),
+                            swarm: Some(key),
+                            unit,
+                        };
+                        upload.feed(now, taken);
                         header = 0;
                         if gated {
                             answer_rate.spend(n);
@@ -1804,11 +1946,16 @@ impl Runner {
             }
         }
 
-        if let Some(m) = upload.uplink()
-            && control > 0
-        {
+        if control > 0 {
             // Without data the header is the control's.
-            m.took(now, peer, Class::Control, control.saturating_add(header));
+            let taken = MeterInput::Taken {
+                peer,
+                class: Class::Control,
+                bytes: control.saturating_add(header),
+                swarm: None,
+                unit: None,
+            };
+            upload.feed(now, taken);
         }
         if let Some(p) = peers.get_mut(peer) {
             for key in held_haves {
@@ -1830,7 +1977,13 @@ impl Runner {
         }
         self.reopen(now);
         if self.hybrid_swarms > 0 {
-            self.upload.wrote(off as u64, now);
+            if off > 0 {
+                let wrote = MeterInput::Wrote {
+                    peer,
+                    bytes: off as u64,
+                };
+                self.upload.feed(now, wrote);
+            }
             self.answer_rate.wrote(off);
             self.observe_upload(now);
         }
@@ -1927,13 +2080,9 @@ impl Runner {
         if self.upload.pends() {
             self.pick_upload_meter();
         }
-        if self.hybrid_swarms > 0 {
-            let links = self.peers.values().filter_map(|p| p.link_path);
-            self.upload.tick(links, now);
-        }
         self.pace_answers(now);
-        self.read_uplink(now);
-        let upload = (self.hybrid_swarms > 0).then(|| self.upload.info(now));
+        self.tick_meter(now);
+        let upload = self.upload_info(now);
         let Runner {
             swarms,
             peers,
@@ -2377,7 +2526,8 @@ impl Runner {
     /// own in the order they came, unless its clock went back, and those of
     /// one time by peer, in the peers' order, whichever came first. Where the
     /// node's upload meter is the one that reads them
-    /// ([`Self::runs_uplink_meter`]) it takes them first.
+    /// ([`Self::runs_uplink_meter`]), or its meter log is on
+    /// ([`Self::set_meter_log`]), the tick takes them first.
     pub fn take_push_reads(&mut self) -> Vec<PushReadReport> {
         let mut out: Vec<PushReadReport> = Vec::new();
         for p in self.peers.values_mut() {

@@ -686,6 +686,20 @@ pub struct DecisionInfo {
     pub kind: TapKind,
 }
 
+/// What a node's meter log hands its sink
+/// ([`crate::NodeConfig::meter_log`]).
+// A record goes to the sink by value, one at a time, as the decision log's
+// entries do.
+#[allow(clippy::large_enum_variant)]
+#[derive(Clone, Debug, PartialEq)]
+pub enum MeterLogEntry {
+    /// A record of the runner's log, in order.
+    Record(strims_ppspp::meter_log::MeterRecord),
+    /// Records the runner's log left out since the last entry: one that lost
+    /// any doesn't replay.
+    Lost(u64),
+}
+
 /// What a node's decision log hands its sink
 /// ([`crate::NodeConfig::decision_log`]).
 // An entry goes to the sink by value, one at a time: boxing the large

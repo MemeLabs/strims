@@ -212,6 +212,26 @@ pub struct NodeConfig {
     /// them. `None` (the default, and every real node's) records nothing.
     /// It changes no decision.
     pub link_log: Option<LinkSink>,
+    /// Turns the runner's meter log on (`Runner::set_meter_log`) and hands
+    /// its records ([`crate::MeterLogEntry`]) to the sink at the end of the
+    /// node's pass that made them; `None` (the default, and every real
+    /// node's) leaves it off. With it the node reads its links' transports
+    /// and what they hold unsent, every 100 ms, whatever its meter. It
+    /// changes no decision. A node that shuts down hands the sink its last
+    /// records; one that is dropped without, as a crash drops it, leaves out
+    /// those since its last pass, so its log is a prefix
+    /// (`strims_ppspp::meter_log`, "Completeness").
+    pub meter_log: Option<MeterSink>,
+}
+
+/// Where a node's meter log goes ([`NodeConfig::meter_log`]).
+#[derive(Clone)]
+pub struct MeterSink(pub Arc<dyn Fn(crate::event::MeterLogEntry) + Send + Sync>);
+
+impl fmt::Debug for MeterSink {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("MeterSink")
+    }
 }
 
 /// Where a node's parent changes go ([`NodeConfig::parent_log`]), for a
@@ -435,6 +455,7 @@ impl NodeConfig {
             last_metrics: None,
             timer_log: None,
             link_log: None,
+            meter_log: None,
             node_platform: String::new(),
             node_version: "dev".to_owned(),
             ppspp_capture: None,

@@ -832,6 +832,17 @@ struct PushCounters {
     suppressed: u64,
 }
 
+/// A chunk of a DATA that may have been pushed
+/// ([`PeerSwarmScheduler::maybe_pushed`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PushedChunk {
+    pub(crate) unit: u32,
+    pub(crate) stream: Stream,
+    pub(crate) bytes: u32,
+    pub(crate) requested: bool,
+    pub(crate) parent: bool,
+}
+
 /// The swarm side of the hybrid: subscriptions, push deadlines, and the
 /// provider's interior stream and load.
 #[derive(Debug)]
@@ -1906,6 +1917,57 @@ impl PeerSwarmScheduler {
             .and_then(PushChannel::reads_made)
             .and_then(|r| r.pushed.take(m, now))
             .map_or(PushReadOutcome::Ignored, PushReadOutcome::Taken)
+    }
+
+    /// The streams `peer` takes from us, and those we take from it.
+    pub(crate) fn channel_streams(&self, peer: PeerKey) -> (usize, usize) {
+        (
+            usize::from(self.subscribed(peer)),
+            self.s.streams_from(peer),
+        )
+    }
+
+    /// Of the data of a DATA from `peer` at `b`, `len` bytes, in a hybrid
+    /// swarm, the chunks that may have been pushed
+    /// ([`MeterInput::Pushed`](crate::meter_log::MeterInput::Pushed)): those we
+    /// have no request open for with it, and those of a stream we take or ask
+    /// to take from it. The decoder bounds `b` to a frame's payload.
+    pub(crate) fn maybe_pushed(
+        &self,
+        peer: PeerKey,
+        b: Bin,
+        len: usize,
+    ) -> impl Iterator<Item = PushedChunk> + '_ {
+        let chunk_size = self.s.chunk_size.max(1);
+        let c = self.channels.get(&peer).filter(|_| self.s.hybrid());
+        c.into_iter().flat_map(move |c| {
+            (0..b.base_length()).filter_map(move |i| {
+                let bin = Bin(b.base_left().0 + 2 * i);
+                let stream = ((bin.0 >> 1) & self.s.stream_bits) as Stream;
+                let requested = c.request_times.get(bin).is_some();
+                let ours = |o: Parent| o.peer == peer && bin >= o.start;
+                let parent = self
+                    .s
+                    .push
+                    .as_ref()
+                    .and_then(|p| p.subs.get(usize::from(stream)))
+                    .is_some_and(|sub| sub.open.is_some_and(ours) || sub.pending.is_some_and(ours));
+                if requested && !parent {
+                    return None;
+                }
+                let before = usize::try_from(i).unwrap_or(usize::MAX);
+                let bytes = len
+                    .saturating_sub(before.saturating_mul(chunk_size))
+                    .min(chunk_size);
+                Some(PushedChunk {
+                    unit: self.push_unit(bin),
+                    stream,
+                    bytes: u32::try_from(bytes).unwrap_or(u32::MAX),
+                    requested,
+                    parent,
+                })
+            })
+        })
     }
 
     /// With PUSH_READs on, `bytes` of the payload that carried the push of

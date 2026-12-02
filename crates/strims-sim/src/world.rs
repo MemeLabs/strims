@@ -20,7 +20,7 @@ use std::time::Duration;
 use strims_base::rng::{DetRng, det_rng};
 use strims_base::time::Time;
 use strims_crypto::key_from_seed;
-use strims_node::config::{DecisionSink, MetricsSink, ParentSink};
+use strims_node::config::{DecisionSink, MeterSink, MetricsSink, ParentSink};
 use strims_node::event::{DecisionInfo, DecisionLogEntry, ParentInfo, ParentLogEntry};
 use strims_node::{
     ExchangeOutcome, HostId, NetworkId, Node, NodeConfig, NodeMetrics, PpsppCapture, SwarmKey,
@@ -907,6 +907,9 @@ impl World {
                 };
                 let _ = tx.send((h, incarnation, entry));
             })));
+        }
+        if let Some(logs) = self.spec.meter_log.clone() {
+            c.meter_log = Some(MeterSink(Arc::new(move |e| (logs.0)(h, incarnation, e))));
         }
         if let Some(dir) = &self.spec.capture {
             let path = dir.join(format!("{}-{incarnation}.ppcap", spec.name));

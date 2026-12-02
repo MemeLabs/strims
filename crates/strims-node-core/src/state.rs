@@ -36,6 +36,7 @@ use slotmap::{SecondaryMap, SlotMap};
 use strims_base::rng::{DetRng, det_rng, fork};
 use strims_base::time::{Duration, Stamp, Time};
 use strims_kademlia::ID;
+use strims_ppspp::meter_log::MeterLinkKind;
 use strims_ppspp::store::{self, BufferReader};
 use strims_ppspp::{
     FrameRead, Rewind, RewindError, Runner, RunnerError, SwarmId, SwarmKey, SwarmOptions, TapKind,
@@ -58,15 +59,15 @@ use tokio::sync::{mpsc, oneshot};
 use crate::CaptureSample;
 use crate::adversary::{self, AdversaryPeer};
 use crate::config::{
-    DecisionSink, LinkSink, MetricsSink, NetworkOptions, NodeConfig, ParentSink, PeerRpcConfig,
-    PpsppCapture, VpnPortConfig,
+    DecisionSink, LinkSink, MeterSink, MetricsSink, NetworkOptions, NodeConfig, ParentSink,
+    PeerRpcConfig, PpsppCapture, VpnPortConfig,
 };
 use crate::driver::{IdleOk, Interfaces, LinkProbe, TaskGuard, link_id};
 use crate::error::{NodeError, ReadError};
 use crate::event::{
     ChannelInfo, DecisionInfo, DecisionLogEntry, DriverMetrics, ForecastInfo, HaveInfo, HeldInfo,
-    LinkEvent, LinkInfo, LinkState, LogInfo, NetworkInfo, NodeBin, NodeEvent, NodeMetrics,
-    ParentInfo, ParentLogEntry, PathProbeInfo, PeerInfo, RequestInfo, RunnerMetrics,
+    LinkEvent, LinkInfo, LinkState, LogInfo, MeterLogEntry, NetworkInfo, NodeBin, NodeEvent,
+    NodeMetrics, ParentInfo, ParentLogEntry, PathProbeInfo, PeerInfo, RequestInfo, RunnerMetrics,
     RunnerPeerInfo, SeedAllocationInfo, SeedNeighbourInfo, StoreInfo, SwarmBin, SwarmInfo,
     WriterInfo,
 };
@@ -437,6 +438,8 @@ pub(crate) struct State {
     pub(crate) last_metrics: Option<MetricsSink>,
     /// See [`NodeConfig::link_log`].
     pub(crate) link_sink: Option<LinkSink>,
+    /// See [`NodeConfig::meter_log`].
+    meter_sink: Option<MeterSink>,
     /// Reused by `drain_transmit`.
     scratch_links: Vec<LinkKey>,
     /// ppspp frame errors seen inside vnic's dispatch, handled after it.
@@ -467,6 +470,8 @@ pub(crate) struct State {
     /// links' unsent bytes were last read for it.
     meters_uplink: bool,
     unsent_sampled: Time,
+    /// When they were last read for the meter log alone.
+    unsent_logged: Time,
 }
 
 type RunnerCapture = strims_ppspp_capture::Capture<
@@ -553,6 +558,7 @@ impl State {
         runner.set_push_read(config.push_read || meters_uplink);
         runner.set_reads_unsent(reads_unsent);
         runner.set_upload_meter(config.upload_meter);
+        runner.set_meter_log(config.meter_log.is_some());
         runner.set_forecasts(config.forecast_log);
         runner.set_request_log(config.request_log);
         runner.set_parent_log(config.parent_log.is_some());
@@ -621,6 +627,7 @@ impl State {
             decision_sink: config.decision_log.clone(),
             last_metrics: config.last_metrics.clone(),
             link_sink: config.link_log.clone(),
+            meter_sink: config.meter_log.clone(),
             scratch_links: Vec::new(),
             frame_errors: Vec::new(),
             rtc,
@@ -636,6 +643,7 @@ impl State {
             capture_sampled: Time::EPOCH,
             meters_uplink,
             unsent_sampled: Time::EPOCH,
+            unsent_logged: Time::EPOCH,
         })
     }
 
@@ -700,6 +708,7 @@ impl State {
             }
         }
         self.drain_capture(now);
+        self.drain_meter_log();
         self.sample_links(now);
         self.sample_unsent(now);
         if let Some(rtc) = &mut self.rtc
@@ -898,7 +907,11 @@ impl State {
         }
     }
 
-    pub(crate) fn return_write_buf(&mut self, link: LinkKey, buf: Vec<u8>) {
+    /// The writer wrote `buf`, whole, and returns it.
+    pub(crate) fn return_write_buf(&mut self, link: LinkKey, buf: Vec<u8>, now: Time) {
+        if let Some(ps) = self.peers.get(link) {
+            self.runner.note_link_written(ps.pp, buf.len() as u64, now);
+        }
         if let Some(LinkSlot {
             io: LinkTransport::Stream(io),
             ..
@@ -1005,6 +1018,7 @@ impl State {
             let evented = self.process_events(now);
             self.drain_capture(now);
             self.drain_decisions(now, None);
+            self.drain_meter_log();
             if !moved && !evented && !self.vpn.needs_flush() {
                 return false;
             }
@@ -1027,9 +1041,12 @@ impl State {
     }
 
     /// Whether something reads the transports under the links: a capture,
-    /// the link log or the uplink meter.
+    /// the link log, the meter log or the uplink meter.
     pub(crate) fn probes_links(&self) -> bool {
-        self.capture.is_some() || self.link_sink.is_some() || self.meters_uplink
+        self.capture.is_some()
+            || self.link_sink.is_some()
+            || self.meter_sink.is_some()
+            || self.meters_uplink
     }
 
     /// Samples for the capture and the link log, at most every
@@ -1118,7 +1135,8 @@ impl State {
     /// Tells the runner, while its meter is the uplink meter or may be by a
     /// link's word ([`Runner::wants_unsent`]), what each ppspp peer's transport
     /// holds unsent, at most every runner's tick. A link without a reading has
-    /// none to tell.
+    /// none to tell. The meter log asks too, on a period of its own while the
+    /// meter doesn't.
     fn sample_unsent(&mut self, now: Time) {
         let State {
             peers,
@@ -1126,12 +1144,21 @@ impl State {
             runner,
             rtc,
             unsent_sampled,
+            unsent_logged,
             ..
         } = self;
-        if !runner.wants_unsent() || now - *unsent_sampled < strims_ppspp::TICK_INTERVAL {
+        if !runner.wants_unsent() {
             return;
         }
-        *unsent_sampled = now;
+        let last = if runner.meter_wants_unsent() {
+            unsent_sampled
+        } else {
+            unsent_logged
+        };
+        if now - *last < strims_ppspp::TICK_INTERVAL {
+            return;
+        }
+        *last = now;
         for (link, ps) in peers.iter() {
             let unsent = match links.get_mut(link).map(|s| (&mut s.io, s.rtc)) {
                 Some((LinkTransport::Stream(io), _)) => {
@@ -1177,6 +1204,8 @@ impl State {
             metrics,
             rtc,
             link_sink,
+            peers,
+            runner,
             ..
         } = self;
         scratch_links.clear();
@@ -1208,6 +1237,11 @@ impl State {
                         let n = rtc::write_channel(rtc, conn, dc, &mut host, vnic, link, now);
                         metrics.bytes_written += n as u64;
                         moved |= n > 0;
+                        if n > 0
+                            && let Some(ps) = peers.get(link)
+                        {
+                            runner.note_link_written(ps.pp, n as u64, now);
+                        }
                     }
                     continue;
                 }
@@ -1318,6 +1352,15 @@ impl State {
             log.record(link_id(peer), LinkEvent::Peer(host_id));
         }
         let pp = self.runner.add_peer(&host_id.to_bytes(), now);
+        if self.meter_sink.is_some() {
+            let kind = match self.vnic.link_kind(peer) {
+                Some(LinkKind::Tcp) => MeterLinkKind::Tcp,
+                Some(LinkKind::Ws) => MeterLinkKind::WebSocket,
+                Some(LinkKind::WebRtc) => MeterLinkKind::DataChannel,
+                Some(LinkKind::Other) | None => MeterLinkKind::Other,
+            };
+            self.runner.set_peer_link(pp, kind, now);
+        }
         let transfer = match self.vnic.channel(
             peer,
             ports::TRANSFER_PORT,
@@ -1745,6 +1788,7 @@ impl State {
         self.rtc_close_all(now);
         self.process_events(now);
         self.links.clear();
+        self.drain_meter_log();
     }
 
     /// Every counter, in a fixed order (see [`NodeMetrics`]). `&mut` and
@@ -1916,6 +1960,20 @@ impl State {
                 parent,
                 why: c.why,
             }));
+        }
+    }
+
+    /// Hands the runner's meter log since the last call to its sink
+    /// (`NodeConfig::meter_log`).
+    fn drain_meter_log(&mut self) {
+        let Some(sink) = &self.meter_sink else {
+            return;
+        };
+        let lost = self
+            .runner
+            .drain_meter_log(|r| (sink.0)(MeterLogEntry::Record(r)));
+        if lost > 0 {
+            (sink.0)(MeterLogEntry::Lost(lost));
         }
     }
 

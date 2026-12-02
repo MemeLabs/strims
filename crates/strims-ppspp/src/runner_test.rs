@@ -8,6 +8,7 @@
 use super::*;
 use crate::answer_gate::BLOCKED_SPAN;
 use crate::codec::{ChannelWriter, Have, MessageWriter, Ping, PushRead, PushReadUnit};
+use crate::meter_log::{METER_LOG_CAP, MeterLinkKind, MeterReading, MeterReplay, MeterTick};
 use crate::push_read::ReadUnit;
 use crate::upload_meter::{CapacityReading, RETURN_AFTER};
 use crate::{SwarmId, SwarmOptions, WriterOptions, store};
@@ -57,6 +58,15 @@ impl Pair {
     }
 
     fn with(seed_options: SwarmOptions, leech_options: SwarmOptions) -> Pair {
+        Pair::built(seed_options, leech_options, |_| {})
+    }
+
+    /// [`Pair::with`], each runner `set` up before anything is added to it.
+    fn built(
+        seed_options: SwarmOptions,
+        leech_options: SwarmOptions,
+        set: impl Fn(&mut Runner),
+    ) -> Pair {
         let key = strims_crypto::key_from_seed(&[4; 32]);
         let (writer, swarm) = Writer::new(
             WriterOptions {
@@ -67,6 +77,7 @@ impl Pair {
         )
         .unwrap();
         let mut seed = Runner::new(det_rng(1));
+        set(&mut seed);
         let seed_reader = swarm.reader();
         let ss = seed.add_swarm(swarm);
         let sp = seed.add_peer(b"leech", t(0));
@@ -75,6 +86,7 @@ impl Pair {
         let swarm = Swarm::new(SwarmId::new(&key.public), leech_options).unwrap();
         let reader = swarm.reader();
         let mut leech = Runner::new(det_rng(2));
+        set(&mut leech);
         let ls = leech.add_swarm(swarm);
         let lp = leech.add_peer(b"seed", t(0));
         leech.run_swarm(lp, ls, 2, 1, t(0)).unwrap();
@@ -2449,11 +2461,16 @@ fn metered_pair(kind: UploadMeterKind) -> Pair {
 
 /// [`metered_pair`], whose driver reads what the links hold or doesn't.
 fn metered_pair_of(kind: UploadMeterKind, reads_unsent: bool) -> Pair {
+    metered_pair_set(kind, reads_unsent, |_| {})
+}
+
+/// [`metered_pair_of`], each runner `set` up before anything is added to it.
+fn metered_pair_set(kind: UploadMeterKind, reads_unsent: bool, set: impl Fn(&mut Runner)) -> Pair {
     let o = || SwarmOptions {
         stream_count: 2,
         ..hybrid()
     };
-    let mut p = Pair::with(o(), o());
+    let mut p = Pair::built(o(), o(), set);
     for n in [&mut p.seed, &mut p.leech] {
         n.runner.set_push_read(true);
         n.runner.set_reads_unsent(reads_unsent);
@@ -3415,4 +3432,473 @@ fn the_uplink_meter_follows_the_peers() {
     p.seed.runner.handle_timeout(p.now + TICK_INTERVAL);
     assert!(last_reading(&mut p).is_some());
     assert_eq!(driven(&mut p), None);
+}
+
+// --- the meter log -----------------------------------------------------------
+
+/// A metered pair's run with the meter log on or off: the pair, and the two
+/// ends' records, drained as they come. The seed's links are read and measured,
+/// a peer comes, holds data back and goes, a second hybrid swarm takes the
+/// uplink meter's role away and gives it back, and a driver that read the links
+/// or didn't turns to the other.
+fn logged_run(
+    kind: UploadMeterKind,
+    reads_unsent: bool,
+    log: bool,
+) -> (Pair, [Vec<MeterRecord>; 2]) {
+    let mut p = metered_pair_set(kind, reads_unsent, |r| r.set_meter_log(log));
+    let mut logs: [Vec<MeterRecord>; 2] = Default::default();
+    let drain = |p: &mut Pair, logs: &mut [Vec<MeterRecord>; 2]| {
+        let [seed, leech] = logs;
+        assert_eq!(p.seed.runner.drain_meter_log(|r| seed.push(r)), 0);
+        assert_eq!(p.leech.runner.drain_meter_log(|r| leech.push(r)), 0);
+    };
+    let mut second = None;
+    let mut reads = reads_unsent;
+    let mut idle = None;
+    for i in 0..400u32 {
+        pushed_one(&mut p);
+        let now = p.now;
+        let r = &mut p.seed.runner;
+        let peer = p.seed.peer;
+        // As a driver does: while it is asked.
+        if r.wants_unsent() && (reads || i % 50 < 40) {
+            r.set_peer_unsent(peer, Some(u64::from(i % 7 == 0) * 3_000), now);
+            if let Some(idle) = idle {
+                r.set_peer_unsent(idle, Some(200_000), now);
+            }
+        }
+        r.set_peer_path(peer, Some(link(200_000 + u64::from(i), 20, 30, 25)));
+        r.note_link_written(peer, 100 + u64::from(i), now);
+        match i {
+            60 => {
+                let added = r.add_peer(b"idle", now);
+                r.set_peer_link(added, MeterLinkKind::DataChannel, now);
+                idle = Some(added);
+            }
+            90 => r.set_upload_capacity(Some(5_000_000)),
+            120 => r.remove_peer(idle.take().unwrap()),
+            250 => second = Some(Does::Relays.add(r, 9)),
+            280 => {
+                r.remove_swarm(second.unwrap());
+            }
+            320 => {
+                reads = !reads;
+                r.set_reads_unsent(reads);
+            }
+            _ => {}
+        }
+        drain(&mut p, &mut logs);
+    }
+    (p, logs)
+}
+
+fn ticks(log: &[MeterRecord]) -> impl Iterator<Item = &MeterTick> {
+    log.iter().filter_map(|r| match &r.input {
+        MeterInput::Tick(t) => Some(&**t),
+        _ => None,
+    })
+}
+
+/// The meter log changes no frame and no pick, and a replay of it reads what the
+/// node read, to the bit, at the seed and at its viewer, of either kind of meter
+/// and of a driver that reads the links or doesn't. A reading's values make it
+/// again, and the records' times don't step back.
+#[test]
+fn a_meter_log_replays_what_the_node_read() {
+    for kind in [UploadMeterKind::Main, UploadMeterKind::Uplink] {
+        for reads_unsent in [true, false] {
+            let case = format!("{kind:?} {reads_unsent}");
+            let (off, none) = logged_run(kind, reads_unsent, false);
+            let (on, logs) = logged_run(kind, reads_unsent, true);
+            assert!(none.iter().all(Vec::is_empty), "{case}");
+            assert_eq!(off.frames, on.frames, "{case}");
+            assert_eq!(
+                off.seed.runner.upload.uses().0,
+                on.seed.runner.upload.uses().0,
+                "{case}"
+            );
+            for (end, log) in logs.iter().enumerate() {
+                let mut replay = MeterReplay::live();
+                let (mut read, mut uplink) = (0, 0);
+                let mut at = Time::NIL;
+                for (i, r) in log.iter().enumerate() {
+                    assert!(at.is_nil() || r.at >= at, "{case} {end} {i}: {r:?}");
+                    at = r.at;
+                    let answer = replay.apply(r);
+                    if let Some(was) = r.read {
+                        let answer = answer.unwrap();
+                        assert!(answer.same_bits(&was), "{case} {end} {i}");
+                        let again = MeterReading::from_parts(was.parts());
+                        assert_eq!(again, was, "{case} {end} {i}");
+                        read += 1;
+                        uplink += usize::from(was.by_uplink() && was.capacity().is_some());
+                    }
+                }
+                assert!(read > 300, "{case} {end}: {read}");
+                let seeds_by_uplink = end == 0 && kind == UploadMeterKind::Uplink;
+                assert_eq!(uplink > 0, seeds_by_uplink, "{case} {end}: {uplink}");
+            }
+            let has =
+                |end: usize, f: fn(&MeterInput) -> bool| logs[end].iter().any(|r| f(&r.input));
+            assert!(has(
+                0,
+                |x| matches!(x, MeterInput::Tick(t) if !t.reports.is_empty())
+            ));
+            assert!(has(0, |x| matches!(x, MeterInput::Unsent { .. })));
+            assert!(has(0, |x| matches!(x, MeterInput::PeerRemoved { .. })));
+            assert!(has(0, |x| matches!(
+                x,
+                MeterInput::Link {
+                    kind: MeterLinkKind::DataChannel,
+                    ..
+                }
+            )));
+            // What the transport was said to take, whole.
+            let written: u64 = logs[0]
+                .iter()
+                .filter_map(|r| match r.input {
+                    MeterInput::LinkWritten { bytes, .. } => Some(bytes),
+                    _ => None,
+                })
+                .sum();
+            assert_eq!(written, (0..400).map(|i| 100 + i).sum::<u64>(), "{case}");
+            assert!(has(1, |x| matches!(x, MeterInput::Received { .. })));
+            let turned: std::collections::BTreeSet<bool> =
+                ticks(&logs[0]).map(|t| t.reads_unsent).collect();
+            assert_eq!(turned.len(), 2, "{case}");
+            assert_facts(&case, &p_keys(&on), &logs);
+        }
+    }
+}
+
+/// The two ends' keys: the seed's swarm and its viewer, and the viewer's.
+fn p_keys(p: &Pair) -> [(SwarmKey, PeerKey); 2] {
+    [(p.seed.swarm, p.seed.peer), (p.leech.swarm, p.leech.peer)]
+}
+
+/// What the records of a [`logged_run`] say of its two ends.
+fn assert_facts(case: &str, keys: &[(SwarmKey, PeerKey); 2], logs: &[Vec<MeterRecord>; 2]) {
+    let [(swarm, viewer), (leech_swarm, parent)] = *keys;
+    // Who takes streams from whom.
+    let channel = |end: usize, swarm, peer| {
+        ticks(&logs[end])
+            .flat_map(|t| &t.channels)
+            .filter(|c| c.swarm == swarm && c.peer == peer)
+            .map(|c| (c.takes, c.gives))
+            .max()
+            .unwrap()
+    };
+    assert_eq!(channel(0, swarm, viewer), (2, 0), "{case}");
+    assert_eq!(channel(1, leech_swarm, parent), (0, 2), "{case}");
+    // The seed's budget and the push its subscriptions commit.
+    let (mut budgets, mut committed) = (0, 0);
+    for t in ticks(&logs[0]) {
+        for s in t.swarms.iter().filter(|s| s.swarm == swarm) {
+            let children: usize = s.children.iter().sum();
+            assert_eq!(s.committed, children as f64 * s.stream_rate, "{case}");
+            committed += usize::from(s.committed > 0.0);
+            if let Some(b) = s.budget {
+                assert!(b.window >= 1 && b.paid >= 1, "{case}: {b:?}");
+                budgets += 1;
+            }
+        }
+    }
+    assert!(
+        budgets > 100 && committed > 100,
+        "{case}: {budgets} {committed}"
+    );
+    // What the viewer was pushed, chunk by chunk.
+    let pushed: Vec<u32> = logs[1]
+        .iter()
+        .filter_map(|r| match r.input {
+            MeterInput::Pushed {
+                peer,
+                swarm,
+                bytes,
+                parent: true,
+                ..
+            } => {
+                assert_eq!((peer, swarm), (parent, leech_swarm), "{case}");
+                Some(bytes)
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(pushed.len() > 1_000, "{case}: {}", pushed.len());
+    assert!(pushed.iter().all(|&b| b <= 1024), "{case}");
+    let total: u64 = pushed.iter().map(|&b| u64::from(b)).sum();
+    assert!(total > 1000 * pushed.len() as u64, "{case}: {total}");
+    // The seed's frames: data of a swarm, control of several, each peer's.
+    let (mut pushes, mut control, mut of_swarms, mut wrote) = (0, 0, 0, 0);
+    for r in &logs[0] {
+        match r.input {
+            MeterInput::Taken {
+                class: Class::Push,
+                swarm,
+                unit,
+                bytes,
+                ..
+            } => {
+                assert!(swarm.is_some() && unit.is_some(), "{case}");
+                pushes += bytes;
+            }
+            MeterInput::Taken {
+                class: Class::Control,
+                swarm,
+                unit,
+                bytes,
+                ..
+            } => {
+                assert!(swarm.is_none() && unit.is_none(), "{case}");
+                control += bytes;
+            }
+            MeterInput::Control { bytes, .. } => of_swarms += bytes,
+            MeterInput::Wrote { peer, bytes } => {
+                assert!(bytes > 0, "{case}: a frame of nothing");
+                assert_eq!(peer, viewer, "{case}");
+                wrote += bytes;
+            }
+            _ => {}
+        }
+    }
+    assert!(pushes > 0 && of_swarms > 0, "{case}: {pushes} {of_swarms}");
+    assert!(of_swarms <= control, "{case}: {of_swarms} {control}");
+    // A frame's header is counted in what took it, not in what was written.
+    assert!(wrote > pushes - pushes / 100, "{case}: {wrote} {pushes}");
+}
+
+/// A tick's channels say how much each swarm has queued for each peer, in
+/// bytes, and of what class.
+#[test]
+fn a_meter_log_says_what_is_queued() {
+    let mut p = metered_pair_set(UploadMeterKind::Main, true, |r| r.set_meter_log(true));
+    pushed_munros(&mut p);
+    p.seed.runner.drain_meter_log(|_| {});
+    p.write(3);
+    p.now += Duration::from_millis(100);
+    p.seed.runner.handle_timeout(p.now);
+    let mut log = vec![];
+    p.seed.runner.drain_meter_log(|r| log.push(r));
+    let queued: Vec<_> = ticks(&log)
+        .flat_map(|t| &t.channels)
+        .map(|c| (c.queued_push_bytes, c.queued_answer_bytes))
+        .collect();
+    assert_eq!(queued, [(3 * MUNRO as u64, 0)]);
+}
+
+/// A swarm's queued answers, those that wait for a push, are told apart from
+/// its pushes, in bytes.
+#[test]
+fn a_meter_log_says_what_answers_are_queued() {
+    let mut s = Star::new(2);
+    s.subscribe_first();
+    s.seed.set_meter_log(true);
+    // A munro: pushes for leech 0, HAVEs and then requests from leech 1, whose
+    // answers wait.
+    s.write(1);
+    s.down(1);
+    assert!(s.up(1) > 0);
+    let held = s.down(1);
+    assert_eq!(s.data(&held), 0);
+    s.seed.drain_meter_log(|_| {});
+    s.now += Duration::from_millis(100);
+    s.seed.handle_timeout(s.now);
+    let mut log = vec![];
+    s.seed.drain_meter_log(|r| log.push(r));
+    let queued: Vec<_> = ticks(&log)
+        .flat_map(|t| &t.channels)
+        .map(|c| (c.peer, c.queued_push_bytes, c.queued_answer_bytes))
+        .collect();
+    // The push is the munro, the answers the half of it asked so far.
+    let (munro, asked) = (MUNRO as u64, MUNRO as u64 / 2);
+    assert_eq!(queued, [(s.peers[0], munro, 0), (s.peers[1], 0, asked)]);
+    // What was queued is what goes.
+    s.down(0);
+    let answered = s.down(1);
+    assert_eq!(s.data(&answered) * 1024, asked);
+}
+
+/// What the meter log says a frame took is what the frame holds: each
+/// swarm's control bytes, and each data payload with its swarm, the frame's
+/// header in the first data's or else in the control's.
+#[test]
+fn a_meter_log_says_whose_each_frames_bytes_are() {
+    let mut p = Pair::built(hybrid(), hybrid(), |r| r.set_meter_log(true));
+    let key = strims_crypto::key_from_seed(&[5; 32]);
+    let (mut writer, swarm) = Writer::new(
+        WriterOptions {
+            swarm_options: hybrid(),
+            key: key.clone(),
+        },
+        p.now,
+    )
+    .unwrap();
+    let second = p.seed.runner.add_swarm(swarm);
+    let swarm = Swarm::new(SwarmId::new(&key.public), hybrid()).unwrap();
+    let ls = p.leech.runner.add_swarm(swarm);
+    let (sp, lp, first) = (p.seed.peer, p.leech.peer, p.seed.swarm);
+    p.seed.runner.run_swarm(sp, second, 3, 4, p.now).unwrap();
+    p.leech.runner.run_swarm(lp, ls, 4, 3, p.now).unwrap();
+    // The first swarm is pushed, the second pulled.
+    p.seed
+        .runner
+        .pin_seed_allocation(first, Some(vec![vec![sp]]))
+        .unwrap();
+    p.seed
+        .runner
+        .pin_seed_allocation(second, Some(vec![vec![]]))
+        .unwrap();
+    p.tick(100);
+    p.leech
+        .runner
+        .request_stream(lp, p.leech.swarm, 0, Bin(0))
+        .unwrap();
+    p.tick(100);
+    let cfg = p.seed.runner.swarm(first).unwrap().reader_config();
+    let data: Vec<u8> = (0..MUNRO as u64).map(byte).collect();
+    let mut buf = vec![0u8; MTU];
+    // Of each swarm: control bytes, pushed frames and answers.
+    let mut seen: BTreeMap<SwarmKey, (u64, usize, usize)> = BTreeMap::new();
+    for _ in 0..20 {
+        p.write(1);
+        p.seed
+            .runner
+            .write(second, &mut writer, p.now, &data)
+            .unwrap();
+        for _ in 0..5 {
+            p.now += Duration::from_millis(20);
+            p.seed.runner.handle_timeout(p.now);
+            p.leech.runner.handle_timeout(p.now);
+            loop {
+                let mut moved = false;
+                while p.seed.runner.wants_transmit(sp) {
+                    p.seed.runner.drain_meter_log(|_| {});
+                    let n = p.seed.runner.poll_transmit(sp, p.now, &mut buf);
+                    if n == 0 {
+                        break;
+                    }
+                    moved = true;
+                    let (mut control, mut taken) = (Vec::new(), Vec::new());
+                    p.seed.runner.drain_meter_log(|r| match r.input {
+                        MeterInput::Control { swarm, bytes, .. } => control.push((swarm, bytes)),
+                        MeterInput::Taken {
+                            class,
+                            swarm,
+                            unit,
+                            bytes,
+                            ..
+                        } => {
+                            assert_eq!(unit.is_some(), class == Class::Push);
+                            taken.push((class, swarm, bytes));
+                        }
+                        _ => {}
+                    });
+                    let (mut want_control, mut want_data) = (Vec::new(), Vec::new());
+                    let mut header = FRAME_HEADER_LEN;
+                    for (h, payload) in FrameReader::new(&buf[..n]).map(Result::unwrap) {
+                        let of = match h.channel {
+                            2 => first,
+                            4 => second,
+                            c => panic!("channel {c}"),
+                        };
+                        let len = (h.byte_len() + payload.len()) as u64;
+                        let is_data = Reader::new(cfg, payload)
+                            .any(|m| matches!(m.unwrap(), Message::Data(_)));
+                        if is_data {
+                            want_data.push((Some(of), len + std::mem::take(&mut header)));
+                        } else {
+                            want_control.push((of, len));
+                        }
+                    }
+                    assert_eq!(control, want_control);
+                    let sum: u64 = want_control.iter().map(|&(_, b)| b).sum();
+                    if sum > 0 {
+                        let last = taken.pop().unwrap();
+                        assert_eq!(last, (Class::Control, None, sum + header));
+                    }
+                    let got: Vec<_> = taken.iter().map(|&(_, s, b)| (s, b)).collect();
+                    assert_eq!(got, want_data);
+                    for (swarm, bytes) in control {
+                        seen.entry(swarm).or_default().0 += bytes;
+                    }
+                    for (class, swarm, _) in taken {
+                        let of = seen.entry(swarm.unwrap()).or_default();
+                        match class {
+                            Class::Push => of.1 += 1,
+                            Class::Answer => of.2 += 1,
+                            _ => panic!("{class:?} among the data"),
+                        }
+                    }
+                    p.leech
+                        .runner
+                        .handle_frame(lp, p.now, FrameRead::default(), &buf[..n])
+                        .unwrap();
+                }
+                while p.leech.runner.wants_transmit(lp) {
+                    let n = p.leech.runner.poll_transmit(lp, p.now, &mut buf);
+                    if n == 0 {
+                        break;
+                    }
+                    moved = true;
+                    p.seed
+                        .runner
+                        .handle_frame(sp, p.now, FrameRead::default(), &buf[..n])
+                        .unwrap();
+                }
+                if !moved {
+                    break;
+                }
+            }
+        }
+    }
+    let (one, two) = (seen[&first], seen[&second]);
+    assert!(one.0 > 0 && one.1 > 100, "{one:?}");
+    assert!(two.0 > 0 && two.1 == 0 && two.2 > 100, "{two:?}");
+}
+
+/// Levels that only the meter log asks for are no word of a link: a node whose
+/// driver doesn't read them all has the uplink meter no sooner with the log on.
+#[test]
+fn levels_read_for_the_meter_log_alone_pick_no_meter() {
+    for log in [false, true] {
+        let mut p = metered_pair_set(UploadMeterKind::Main, false, |r| r.set_meter_log(log));
+        pushed_one(&mut p);
+        let (peer, now) = (p.seed.peer, p.now);
+        let r = &mut p.seed.runner;
+        assert_eq!(r.wants_unsent(), log);
+        assert!(!r.meter_wants_unsent());
+        // As a driver does: while it is asked.
+        if r.wants_unsent() {
+            r.set_peer_unsent(peer, Some(0), now);
+        }
+        r.set_upload_meter(UploadMeterKind::Uplink);
+        assert!(!r.runs_uplink_meter(), "{log}");
+        // A level the meter asks for is.
+        assert!(r.meter_wants_unsent(), "{log}");
+        r.set_peer_unsent(peer, Some(0), now);
+        pushed_one(&mut p);
+        assert!(p.seed.runner.runs_uplink_meter(), "{log}");
+    }
+}
+
+/// A log turned on after the runner's first peer or swarm, or not drained
+/// within its cap, counts what it lacks.
+#[test]
+fn a_meter_log_counts_what_it_lacks() {
+    let mut r = Runner::new(det_rng(1));
+    r.set_meter_log(true);
+    let peer = r.add_peer(b"a", t(0));
+    assert_eq!(r.drain_meter_log(|_| {}), 0);
+    for _ in 0..METER_LOG_CAP + 3 {
+        r.set_peer_unsent(peer, Some(0), t(0));
+    }
+    let mut kept = 0;
+    assert_eq!(r.drain_meter_log(|_| kept += 1), 3);
+    assert_eq!((kept, r.drain_meter_log(|_| {})), (METER_LOG_CAP, 0));
+
+    let mut r = Runner::new(det_rng(1));
+    r.add_peer(b"a", t(0));
+    r.set_meter_log(true);
+    assert_eq!(r.drain_meter_log(|_| {}), 1);
 }

@@ -38,6 +38,7 @@
 //!   of hand-written weights, and [`uplink_meter`]: one that computes the
 //!   second of those nets' program as plain arithmetic over what it keeps of
 //!   the links.
+//! - [`meter_log`]: what a node's upload meter takes, logged and replayed.
 //! - [`push_read`]: how a child read the units pushed to it, which a hybrid
 //!   node tells its parents when the driver turns it on.
 //!
@@ -94,6 +95,7 @@ pub mod integrity;
 pub mod ledbat;
 pub mod looped_meter;
 pub mod merkle;
+pub mod meter_log;
 pub mod meter_obs;
 mod options;
 mod peer;

@@ -254,6 +254,16 @@ impl<K: Copy + Ord> PeerDataQueue<K> {
         self.live.get(&k).map_or(0, |c| c.n)
     }
 
+    /// The chunks of `k`'s live entries, each entry's counted. Costs a step
+    /// per bin `k` has queued.
+    pub(crate) fn channel_chunks(&self, k: K) -> u64 {
+        self.live.get(&k).map_or(0, |c| {
+            c.bins.iter().fold(0, |sum: u64, (b, e)| {
+                sum.saturating_add(b.base_length().saturating_mul(u64::from(e.n)))
+            })
+        })
+    }
+
     /// The time of the oldest live entry: the front's, once the dead
     /// entries ahead of it are dropped.
     pub(crate) fn front_time(&mut self) -> Option<Time> {
@@ -607,6 +617,9 @@ mod tests {
                     prop_assert_eq!(q.front_time(), model.front().map(|e| e.2));
                     for k in 0..2 {
                         prop_assert_eq!(q.channel_len(k), of(&model, k));
+                        let chunks = model.iter().filter(|e| e.0 == k);
+                        let chunks: u64 = chunks.map(|e| e.1.base_length()).sum();
+                        prop_assert_eq!(q.channel_chunks(k), chunks);
                     }
                     if let Some((_, b)) = op.bin() {
                         for k in 0..2 {

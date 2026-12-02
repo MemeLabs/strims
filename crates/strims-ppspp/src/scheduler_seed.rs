@@ -275,6 +275,7 @@ use super::{
 };
 use crate::codec::{Announce, AnnounceEntry, Delays, Stream};
 use crate::controller::RequestController;
+use crate::meter_log::{BudgetFacts, SwarmFacts};
 use crate::options::{SeedAllocation, SeedQos};
 use crate::runner::{MAX_PEER_QOS_WEIGHT, MIN_PEER_QOS_WEIGHT, PeerKey};
 use crate::scheduler::PeerTaskQueue;
@@ -283,6 +284,7 @@ use crate::scheduler_peer::seed_log::{
     SeedBar, SeedClose, SeedDecisionKind, SeedWindow, WindowPhase,
 };
 use crate::tap::{AdmitRule, HolderLeft, Shed, TapKind};
+#[cfg(test)]
 use crate::uplink_meter::node::SeedLoad;
 use crate::upload_meter::CapacityReading;
 
@@ -1221,23 +1223,74 @@ impl PeerSwarmScheduler {
 
     /// What an adaptive seed's budget says of itself; `None` of any other
     /// swarm.
+    #[cfg(test)]
     pub(crate) fn seed_load(&mut self, now: Time) -> Option<SeedLoad> {
-        if !self.adaptive_seed() {
+        self.meter_facts(now, false)?.seed_load()
+    }
+
+    /// A hybrid swarm's facts for the meter log and the uplink meter
+    /// ([`crate::meter_log`]); `None` of any other. All it moves is the stream
+    /// rate's window, to `now`, as [`committed_push`](Self::committed_push)
+    /// does at every tick. Without `streams_too` the per-stream lists, which no
+    /// meter takes, are left empty, and it allocates nothing.
+    pub(crate) fn meter_facts(&mut self, now: Time, streams_too: bool) -> Option<SwarmFacts> {
+        if !self.s.hybrid() {
             return None;
         }
         let rate = self.s.stream_rate(now);
+        let early_rate = self.s.early_stream_rate(now);
+        let neighbours = self
+            .channels
+            .values()
+            .filter(|c| c.handshake_received)
+            .count();
         let p = self.s.push.as_ref()?;
         let first = p.first_stored;
         let streams = usize::from(self.s.stream_count);
-        Some(SeedLoad {
-            copies: p.alloc.as_ref().map_or(1, |a| a.paid(streams)),
-            copy_rate: rate * f64::from(self.s.stream_count.max(1)),
-            lowered: p.alloc.as_ref().is_some_and(|a| a.lowered),
+        let budget = p.alloc.as_ref().map(|a| {
+            let paid = a.paid(streams);
+            BudgetFacts {
+                measured: a.measured,
+                slots: a.budget,
+                paid,
+                copies: a.copies,
+                window: a.window.copies,
+                cut: a.lowered,
+                window_cut: a.window.ssthresh != usize::MAX,
+                rate: a.rate,
+                binds: Allocator::binds(paid, neighbours),
+            }
+        });
+        Some(SwarmFacts {
+            swarm: self.s.key,
+            seed: self.s.is_seed,
+            allocation: self.s.seed.allocation,
+            pinned: p.pin.is_some(),
+            streams: self.s.stream_count,
+            stream_rate: rate,
+            early_rate,
             elapsed: if first.is_nil() {
                 Duration::ZERO
             } else {
                 (now - first).max(Duration::ZERO)
             },
+            neighbours,
+            budget,
+            children: self
+                .s
+                .streams
+                .iter()
+                .filter(|_| streams_too)
+                .map(|st| st.subscribers.len())
+                .collect(),
+            interior: p.interior.filter(|_| !self.s.is_seed),
+            parents: p
+                .subs
+                .iter()
+                .filter(|_| streams_too)
+                .map(|x| x.open.map(|o| o.peer))
+                .collect(),
+            committed: self.s.children() as f64 * rate,
         })
     }
 

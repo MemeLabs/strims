@@ -6368,6 +6368,49 @@ fn a_unit_counts_its_parents_pushes_and_no_other_data() {
     assert_eq!((u.bin, u.bytes, u.span), (Bin::new(3, 0), 2 * 1004, 3_000));
 }
 
+/// The meter log's data that may have been pushed: any chunk we have no request
+/// open for with its sender, and a parent's whether or not we have, as a push
+/// that comes after we asked the parent for it is; chunk by chunk.
+#[test]
+fn data_that_may_have_been_pushed_is_told_chunk_by_chunk() {
+    let (mut f, _, parent, other) = read_fixture(2);
+    let of = |f: &Fixture, peer, bin, len| -> Vec<(Stream, u32, bool, bool)> {
+        f.sched
+            .maybe_pushed(peer, bin, len)
+            .map(|c| (c.stream, c.bytes, c.requested, c.parent))
+            .collect()
+    };
+    assert_eq!(of(&f, parent, Bin(0), 1024), [(0, 1024, false, true)]);
+    assert_eq!(of(&f, other, Bin(0), 1024), [(0, 1024, false, false)]);
+    // Chunks 0 to 3, of which the parent has streams 0 and 1, the last two
+    // chunks' data cut short.
+    assert_eq!(
+        of(&f, parent, Bin(3), 2 * 1024 + 100),
+        [
+            (0, 1024, false, true),
+            (1, 1024, false, true),
+            (2, 100, false, false),
+            (3, 0, false, false),
+        ]
+    );
+    // Asked of the parent after a miss: its data may still be the late push.
+    f.sched.channels[&parent].request_times.set(Bin(2), now());
+    assert_eq!(of(&f, parent, Bin(2), 1024), [(1, 1024, true, true)]);
+    // A bin's later chunks are looked at too.
+    assert_eq!(
+        of(&f, parent, Bin(1), 2048),
+        [(0, 1024, false, true), (1, 1024, true, true)]
+    );
+    // Asked of a neighbour that is no parent: its answer.
+    f.sched.channels[&other].request_times.set(Bin(2), now());
+    assert_eq!(of(&f, other, Bin(1), 2048), [(0, 1024, false, false)]);
+    // A stream asked of a neighbour and not yet open: from its start on it is
+    // the parent, before it not.
+    assert!(f.sched.do_stream_sub(other, 0, Bin(8)));
+    assert_eq!(of(&f, other, Bin(8), 1024), [(0, 1024, false, true)]);
+    assert_eq!(of(&f, other, Bin(0), 1024), [(0, 1024, false, false)]);
+}
+
 #[test]
 fn with_push_reads_off_nothing_is_recorded() {
     let (mut f, mut q, parent, _) = read_fixture(2);

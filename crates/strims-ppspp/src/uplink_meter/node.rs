@@ -22,6 +22,9 @@
 //!
 //! # What it is fed
 //!
+//! Its calls are [`MeterInput`]s ([`crate::meter_log`]), which a replay of a
+//! node's log hands it as the node did.
+//!
 //! - **Bytes taken** ([`Obs::Taken`]), as
 //!   [`Runner::poll_transmit`](crate::Runner::poll_transmit) writes a frame:
 //!   of a push queue's data the pushes, of the other queues' the answers, of
@@ -245,6 +248,7 @@ use strims_base::time::{Duration, Time};
 
 use super::UplinkMeter;
 use super::windows::{PUSHED, SHARE};
+use crate::meter_log::MeterInput;
 use crate::meter_obs::{Class, Ctx, Obs, Role};
 use crate::push_read::PushReadReport;
 use crate::runner::{PeerKey, SwarmKey};
@@ -377,6 +381,46 @@ impl NodeMeter {
             m.add(peer);
         }
         m
+    }
+
+    /// Takes one input of the node at `now`.
+    pub(crate) fn apply(&mut self, now: Time, input: &MeterInput) {
+        match *input {
+            MeterInput::PeerAdded(peer) => self.add(peer),
+            MeterInput::PeerRemoved { peer, clock } => self.remove(clock, peer),
+            MeterInput::Taken {
+                peer,
+                class,
+                bytes,
+                swarm,
+                unit,
+            } => match swarm.zip(unit) {
+                Some(unit) => self.pushed(now, peer, unit, bytes),
+                None => self.took(now, peer, class, bytes),
+            },
+            MeterInput::Unsent { peer, bytes } => self.unsent(now, peer, bytes),
+            _ => {}
+        }
+    }
+
+    /// The node's tick: its children's reports, its links' paths, and a
+    /// reading for what its seeded swarm's budget pays for, if it has one.
+    pub(crate) fn tick(
+        &mut self,
+        now: Time,
+        links: impl Iterator<Item = (PeerKey, Option<PathReading>)>,
+        reports: &[PushReadReport],
+        load: Option<SeedLoad>,
+    ) {
+        for r in reports {
+            self.report(now, r);
+        }
+        for (peer, path) in links {
+            self.path(peer, path);
+        }
+        if let Some(load) = load {
+            self.read(now, &load);
+        }
     }
 
     /// The runner added `peer`.
