@@ -5734,6 +5734,11 @@ fn wan_cable_seed() {
     sweep_n("wan_cable_seed", 1, wan_cable_seed_scenario, sound);
 }
 
+// 10h. The upload meter's corpus.
+
+#[path = "scenarios/meter_corpus.rs"]
+mod meter_corpus;
+
 // --- sampling -----------------------------------------------------------------
 
 /// A seed and 3 viewers in a chain, Hybrid, uplinks well above the stream.

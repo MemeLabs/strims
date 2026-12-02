@@ -852,6 +852,12 @@ pub struct Scenario {
     /// [`MAX_SKEW`](crate::skew::MAX_SKEW): as user machines' clocks are
     /// ([`ClockSkew::Real`]) by default.
     pub clock_skew: ClockSkew,
+    /// Cuts each host's clock offset to whole multiples of this: clocks
+    /// still differ, but a grid on Unix time of a period that divides it
+    /// sits where it does at every host ([`meter_capture`](crate::meter_capture)'s
+    /// extraction, whose files must not tell hosts apart by their clocks).
+    /// `None`, as drawn.
+    pub clock_grid: Option<strims_base::time::Duration>,
     /// Where the run's start falls in its clocks' second: every host's
     /// clock reads [`EPOCH_MS`](crate::EPOCH_MS) plus this (and its skew)
     /// at the run's start, while the frame writers and everything the
@@ -1444,6 +1450,7 @@ impl Scenario {
             signal_on_bridge: false,
             exp: BTreeSet::new(),
             clock_skew: ClockSkew::Real,
+            clock_grid: None,
             epoch_phase: None,
             packet_cost: None,
             page_timing: PageTiming::default(),

@@ -533,7 +533,12 @@ impl World {
                     })
             })
             .collect();
-        let clock_offsets = crate::skew::offsets(spec.clock_skew, spec.hosts.len(), &mut rng);
+        let mut clock_offsets = crate::skew::offsets(spec.clock_skew, spec.hosts.len(), &mut rng);
+        if let Some(grid) = spec.clock_grid {
+            for o in &mut clock_offsets {
+                *o = o.truncate(grid);
+            }
+        }
         crate::arrivals::resolve(&mut spec, &mut rng);
         crate::hostile::draw_mix(&mut spec, &mut rng);
         crate::seed_pin::resolve(&mut spec, &mut rng);

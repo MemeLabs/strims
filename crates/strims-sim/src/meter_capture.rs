@@ -72,6 +72,10 @@ use crate::spec::{Fault, HostClass, HostIx, Scenario};
 pub const MANIFEST: &str = "meter-nodes.jsonl";
 /// The files' list of a run that ended and wasn't judged.
 pub const UNJUDGED: &str = "meter-nodes.unjudged.jsonl";
+/// The period of the grid on Unix time that a node's meter sums over (its
+/// 100 ms intervals). Hosts whose clocks are off true time by whole grids
+/// ([`Scenario::clock_grid`]) sit alike on it.
+pub const EXTRACT_GRID: strims_base::time::Duration = strims_base::time::Duration::from_millis(100);
 /// The version of the manifest's layout.
 const MANIFEST_VERSION: u64 = 1;
 const EXTENSION: &str = "ppcap";
