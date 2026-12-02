@@ -3795,6 +3795,31 @@ fn wan_residential_seed_adaptive_uncapped() {
     );
 }
 
+/// [`wan_residential_seed_adaptive_uncapped`] with a viewer's uplink out
+/// for 10 s: what it queued meanwhile goes in one burst when the uplink is
+/// back, and honest peers count none of it as rejected.
+#[test]
+#[ignore = "WAN, 17 hosts at 2 Mbit/s; run in release with --include-ignored"]
+fn wan_residential_seed_adaptive_uncapped_viewer_outage() {
+    sweep_from(
+        "wan_residential_seed_adaptive_uncapped_viewer_outage",
+        5600,
+        |s| {
+            let mut s = uncapped(striped(
+                wan_residential_seed(s, PushMode::Hybrid),
+                STRIPES,
+                ADAPTIVE,
+            ));
+            let h = &mut s.hosts[3];
+            if let Some(site) = h.site {
+                h.up_steps = vec![(secs(25), 0), (secs(35), site.profile.up)];
+            }
+            s
+        },
+        sound,
+    );
+}
+
 /// [`wan_residential_seed_adaptive_uncapped`]'s viewers trickling in over
 /// its first 20 s, into its random mesh laid out in their arrival order:
 /// each joins at the live edge and catches up, and then reads every frame

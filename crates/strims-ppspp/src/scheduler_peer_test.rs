@@ -3135,11 +3135,12 @@ fn hybrid_rejects_opens_far_past_the_request() {
             .iter()
             .any(|m| matches!(m, Message::StreamCancel(_)))
     );
-    // A later open from the same peer is unsolicited now.
+    // A later open from the same peer is ignored: we asked it once.
     assert_eq!(
         f.sched.handle_stream_open(p, 0, Bin(0), now(), &mut q),
-        Ok(StreamOpenOutcome::Rejected)
+        Ok(StreamOpenOutcome::Stale)
     );
+    assert_eq!(f.sched.push_stats().opens, 0);
 }
 
 #[test]
@@ -3160,19 +3161,18 @@ fn an_open_that_crossed_our_cancel_is_stale_not_rejected() {
             Ok(StreamOpenOutcome::Stale),
             "hybrid {hybrid}"
         );
-        // Only one answer can cross the cancel; a second open is
-        // unsolicited.
+        // So is a later one on the stream: nothing tells an OPEN's request.
         assert_eq!(
             f.sched.handle_stream_open(p, 0, Bin(0), now(), &mut q),
-            Ok(StreamOpenOutcome::Rejected)
+            Ok(StreamOpenOutcome::Stale),
+            "hybrid {hybrid}"
         );
         // An open for a stream we never asked for stays rejected.
         assert_eq!(
             f.sched.handle_stream_open(p, 1, Bin(0), now(), &mut q),
             Ok(StreamOpenOutcome::Rejected)
         );
-        // A request the peer answered (OPEN, then our cancel) leaves no
-        // open to race.
+        // A request the peer answered (OPEN, then our cancel) was asked too.
         assert!(f.sched.do_stream_sub(p, 2, Bin(0)));
         assert_eq!(
             f.sched.handle_stream_open(p, 2, Bin(0), now(), &mut q),
@@ -3181,9 +3181,10 @@ fn an_open_that_crossed_our_cancel_is_stale_not_rejected() {
         assert!(f.sched.cancel_stream_sub(p, 2, &swarm, now(), &mut q));
         assert_eq!(
             f.sched.handle_stream_open(p, 2, Bin(0), now(), &mut q),
-            Ok(StreamOpenOutcome::Rejected)
+            Ok(StreamOpenOutcome::Stale),
+            "hybrid {hybrid}"
         );
-        // Nor does one it declined (CLOSE) before our cancel.
+        // And one it declined (CLOSE) before our cancel.
         assert!(f.sched.do_stream_sub(p, 3, Bin(0)));
         f.sched
             .handle_stream_close(p, 3, Bin(0), now(), &mut q)
@@ -3191,9 +3192,105 @@ fn an_open_that_crossed_our_cancel_is_stale_not_rejected() {
         f.sched.cancel_stream_sub(p, 3, &swarm, now(), &mut q);
         assert_eq!(
             f.sched.handle_stream_open(p, 3, Bin(0), now(), &mut q),
-            Ok(StreamOpenOutcome::Rejected)
+            Ok(StreamOpenOutcome::Stale),
+            "hybrid {hybrid}"
         );
         f.sched.run(now(), &mut swarm, &mut q);
+    }
+}
+
+/// The STREAM_CANCELs `peer`'s channel writes next.
+fn next_cancels(f: &mut Fixture, peer: PeerKey) -> usize {
+    next_messages(f, peer, now())
+        .iter()
+        .filter(|m| matches!(m, Message::StreamCancel(_)))
+        .count()
+}
+
+#[test]
+fn an_open_after_a_close_of_an_earlier_request_is_cancelled_once() {
+    // Request, cancel, request again: the CLOSE of the first request ends
+    // our wait for the second, whose OPEN then finds the request standing.
+    // The peer holds a subscription we don't take, so it gets one cancel.
+    for options in [eight_streams(), hybrid(8)] {
+        let hybrid = options.push_mode == PushMode::Hybrid;
+        let mut f = fixture(options);
+        let mut q = MockQueue::default();
+        let p = ready_channel(&mut f, &mut q);
+        let swarm = Swarm::new(f.swarm.id().clone(), f.swarm.options().clone()).unwrap();
+        assert!(f.sched.do_stream_sub(p, 0, Bin(0)));
+        next_messages(&mut f, p, now());
+        assert!(f.sched.cancel_stream_sub(p, 0, &swarm, now(), &mut q));
+        next_messages(&mut f, p, now());
+        assert!(f.sched.do_stream_sub(p, 0, Bin(0)));
+        next_messages(&mut f, p, now());
+        f.sched
+            .handle_stream_close(p, 0, Bin(0), now(), &mut q)
+            .unwrap();
+        assert_eq!(next_cancels(&mut f, p), 0, "hybrid {hybrid}");
+
+        q.enqueued_now.clear();
+        assert_eq!(
+            f.sched.handle_stream_open(p, 0, Bin(0), now(), &mut q),
+            Ok(StreamOpenOutcome::Stale),
+            "hybrid {hybrid}"
+        );
+        assert_eq!(q.enqueued_now.len(), 1, "hybrid {hybrid}");
+        assert_eq!(next_cancels(&mut f, p), 1, "hybrid {hybrid}");
+        assert_eq!(f.sched.stats().stream_sources, 0, "hybrid {hybrid}");
+
+        assert_eq!(
+            f.sched.handle_stream_open(p, 0, Bin(0), now(), &mut q),
+            Ok(StreamOpenOutcome::Stale),
+            "hybrid {hybrid}"
+        );
+        assert_eq!(next_cancels(&mut f, p), 0, "hybrid {hybrid}");
+    }
+}
+
+#[test]
+fn answers_to_two_cancelled_requests_are_stale() {
+    for options in [eight_streams(), hybrid(8)] {
+        let hybrid = options.push_mode == PushMode::Hybrid;
+        let mut f = fixture(options);
+        let mut q = MockQueue::default();
+        let p = ready_channel(&mut f, &mut q);
+        let swarm = Swarm::new(f.swarm.id().clone(), f.swarm.options().clone()).unwrap();
+        for _ in 0..2 {
+            assert!(f.sched.do_stream_sub(p, 0, Bin(0)));
+            next_messages(&mut f, p, now());
+            assert!(f.sched.cancel_stream_sub(p, 0, &swarm, now(), &mut q));
+            next_messages(&mut f, p, now());
+        }
+        f.sched
+            .handle_stream_close(p, 0, Bin(0), now(), &mut q)
+            .unwrap();
+        assert_eq!(
+            f.sched.handle_stream_open(p, 0, Bin(0), now(), &mut q),
+            Ok(StreamOpenOutcome::Stale),
+            "hybrid {hybrid}"
+        );
+        assert_eq!(next_cancels(&mut f, p), 0, "hybrid {hybrid}");
+    }
+}
+
+#[test]
+fn an_open_at_none_after_our_cancel_is_stale() {
+    for options in [eight_streams(), hybrid(8)] {
+        let hybrid = options.push_mode == PushMode::Hybrid;
+        let mut f = fixture(options);
+        let mut q = MockQueue::default();
+        let p = ready_channel(&mut f, &mut q);
+        let swarm = Swarm::new(f.swarm.id().clone(), f.swarm.options().clone()).unwrap();
+        assert!(f.sched.do_stream_sub(p, 0, Bin(0)));
+        next_messages(&mut f, p, now());
+        assert!(f.sched.cancel_stream_sub(p, 0, &swarm, now(), &mut q));
+        next_messages(&mut f, p, now());
+        assert_eq!(
+            f.sched.handle_stream_open(p, 0, Bin::NONE, now(), &mut q),
+            Ok(StreamOpenOutcome::Stale),
+            "hybrid {hybrid}"
+        );
     }
 }
 
@@ -3907,16 +4004,37 @@ fn rule_out(shift: i64) {
     let lag = |p| neighbour(&f, p, t).lags[0];
     assert_eq!(lag(far), Some(ms(250 + shift)));
     assert_eq!(lag(holder), None);
+    // An item past the stream count is invalid too.
+    let bad_item = [AnnounceStream {
+        stream: 4,
+        first: at(1, 50),
+    }];
+    let a = Announce::with_streams(&[], &bad_item).unwrap();
+    assert!(!f.sched.handle_announce(far, a, t));
     // Past the per-check entry and item limits, entries and items are
-    // invalid: `near` sent two entries before these.
+    // ignored, and the entries count as invalid: `near` sent two entries
+    // before these.
+    let before = f.sched.seed_allocation(t).unwrap().counters.reports;
     let n = push::seed::report_entry_limit(f.sched.s.stream_count) as usize;
-    let many = vec![entry(ids[0], (5, 200), (0, 0)); n];
+    let many = vec![entry(ids[0], (0, 0), (5, 230)); n];
     assert!(
-        !f.sched
+        f.sched
             .handle_announce(near, Announce::new(&many).unwrap(), t)
     );
     let c = f.sched.seed_allocation(t).unwrap().counters.reports;
-    assert_eq!(c.invalid, 4);
+    assert_eq!(c.invalid, before.invalid + 2);
+    assert_eq!(c.tallied, before.tallied + n as u64 - 2);
+    // Past the limit, so is a report about its sender or past the count.
+    let past = AnnounceEntry {
+        stream: 4,
+        ..entry(ids[0], (5, 200), (0, 0))
+    };
+    for e in [entry(ids[2], (5, 200), (0, 0)), past] {
+        assert!(send(&mut f, near, e));
+    }
+    let c = f.sched.seed_allocation(t).unwrap().counters.reports;
+    assert_eq!(c.invalid, before.invalid + 4);
+    assert_eq!(c.tallied, before.tallied + n as u64 - 2);
     let items: Vec<AnnounceStream> = (0..4)
         .map(|stream| AnnounceStream {
             stream,
@@ -3924,13 +4042,14 @@ fn rule_out(shift: i64) {
         })
         .collect();
     let limit = push::seed::report_stream_limit(f.sched.s.stream_count);
+    // `near` sent an item before these, so the last of them is past the
+    // limit; so is an item past the stream count then.
     for k in 1..=limit / 4 {
         let a = Announce::with_streams(&[], &items).unwrap();
-        // `near` sent an item before these.
-        assert_eq!(f.sched.handle_announce(near, a, t), k < limit / 4, "{k}");
+        assert!(f.sched.handle_announce(near, a, t), "{k}");
     }
-    let a = Announce::with_streams(&[], &items[..1]).unwrap();
-    assert!(f.sched.handle_announce(far, a, t));
+    let a = Announce::with_streams(&[], &bad_item).unwrap();
+    assert!(f.sched.handle_announce(near, a, t));
 }
 
 #[test]

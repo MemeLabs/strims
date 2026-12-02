@@ -261,7 +261,7 @@
 //! holder and stream a spilled stream's satellite or a release. A report
 //! costs O(entries × channels + items), and a reporter's entries past
 //! [`report_entry_limit`] and items past [`report_stream_limit`] per check
-//! are invalid. A check costs O(channels × streams × log channels) plus the
+//! are ignored. A check costs O(channels × streams × log channels) plus the
 //! subscribers; an admission O(channels).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -2575,9 +2575,10 @@ impl PeerSwarmScheduler {
 
     /// An ANNOUNCE from `peer`. Without entries or stream items it asks for
     /// our reports; an adaptive seed keeps the items, then tallies the
-    /// entries that pass its checks. False if an entry or item was invalid:
-    /// about its sender, past the stream count, or past
-    /// [`report_entry_limit`] or [`report_stream_limit`].
+    /// entries that pass its checks. Entries past [`report_entry_limit`] and
+    /// items past [`report_stream_limit`] per check are ignored. False if
+    /// an entry or item within them was invalid: about its sender, or past
+    /// the stream count.
     pub(crate) fn handle_announce(&mut self, peer: PeerKey, a: Announce<'_>, now: Time) -> bool {
         let Some(c) = self.channels.get_mut(&peer) else {
             return true;
@@ -2602,7 +2603,10 @@ impl PeerSwarmScheduler {
         if let Some(pc) = self.channels.get_mut(&peer).and_then(|c| c.push.as_mut()) {
             for x in a.streams() {
                 pc.holder.items = pc.holder.items.saturating_add(1);
-                if pc.holder.items > report_stream_limit(streams) || x.stream >= streams {
+                if pc.holder.items > report_stream_limit(streams) {
+                    continue;
+                }
+                if x.stream >= streams {
                     valid = false;
                     continue;
                 }
@@ -2621,7 +2625,11 @@ impl PeerSwarmScheduler {
                 break;
             };
             h.entries = h.entries.saturating_add(1);
-            if h.entries > limit || e.stream >= streams {
+            if h.entries > limit {
+                counts.invalid += 1;
+                continue;
+            }
+            if e.stream >= streams {
                 valid = false;
                 counts.invalid += 1;
                 continue;

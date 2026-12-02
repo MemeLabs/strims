@@ -103,7 +103,9 @@
 //!   queued those pushes before our cancel, and the deadlines catch what
 //!   doesn't come.
 //! - **Bad answers.** A request answered by neither OPEN nor CLOSE within
-//!   [`OPEN_TIMEOUT`] is cancelled. An OPEN more than a live window past the
+//!   [`OPEN_TIMEOUT`] is cancelled. An OPEN of a stream we asked the peer
+//!   for and aren't waiting on is ignored, and draws one STREAM_CANCEL if
+//!   the request stands uncancelled. An OPEN more than a live window past the
 //!   request would never be expected to deliver anything, so nothing could
 //!   prune it: it counts as a decline. Pushes of a stream from a peer that
 //!   isn't its parent trigger another STREAM_CANCEL, at most once per
@@ -1348,7 +1350,7 @@ impl PeerChannelScheduler {
     /// nothing: chunks requested from other channels stay theirs, and what
     /// this peer was expected to push is released by the caller or its
     /// deadlines.
-    fn push_cancel(&mut self, stream: Stream) {
+    pub(super) fn push_cancel(&mut self, stream: Stream) {
         self.cancel_open_race(stream);
         if let Some(r) = self.request_streams.get_mut(usize::from(stream)) {
             *r = Bin::NONE;

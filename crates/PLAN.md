@@ -809,7 +809,8 @@ stack or a version gate.
 - Make HAVE claims verifiable.
 - Stamp DATA at send time, not after the sender's queue.
 - STREAM_REQUEST: add an expiry or lease plus a rate limit. STREAM_CLOSE:
-  add a reason.
+  add a reason. Number each request and echo the number in STREAM_OPEN and
+  STREAM_CLOSE, so a CLOSE for a superseded request can't close the latest.
 - Announce the interior stream.
 - Mark pushed DATA and echo send times.
 - ANNOUNCE's reach: a report names the reporter's direct parent and

@@ -307,24 +307,25 @@ pub(crate) enum StreamOpenOutcome {
     /// for the open. Ignored without counting: after a restart, answers to
     /// requests from the old stream land here.
     BeforeHandshake,
-    /// It answers a request we cancelled before the answer arrived: a race
-    /// between honest peers, ignored (`ChannelMetrics::stale_stream_open`).
+    /// For a stream we asked the peer for and aren't waiting on: ignored
+    /// (`ChannelMetrics::stale_stream_open`).
     Stale,
     /// Unsolicited or out of bounds, ignored (`ChannelMetrics::rejected`).
     Rejected,
 }
 
-/// Per stream, whether a STREAM_OPEN may still answer a request of ours:
-/// an open that crossed our STREAM_CANCEL is a race between honest peers,
-/// an unsolicited one is invalid input.
+/// Per stream, what we last sent (or queued) the peer about it. Answers
+/// don't change it. A STREAM_OPEN we aren't waiting on is invalid input
+/// only for a stream we never asked the peer for: an OPEN says nothing of
+/// which of our requests it answers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum OpenRace {
-    /// No request is waiting for an answer.
+    /// Never asked on this channel.
     #[default]
     None,
-    /// We sent (or queued) a STREAM_REQUEST and got no OPEN or CLOSE yet.
-    Awaiting,
-    /// We cancelled such a request: one OPEN may still cross the cancel.
+    /// A STREAM_REQUEST, not cancelled since.
+    Requested,
+    /// A STREAM_CANCEL after a request.
     Cancelled,
 }
 
@@ -877,7 +878,7 @@ pub(crate) struct PeerChannelScheduler {
     backoff_until: Time,
     /// Bound: one per stream.
     request_streams: Vec<Bin>,
-    /// Requests whose answer may still arrive. Bound: one per stream.
+    /// What we last sent for each stream. Bound: one per stream.
     open_race: Vec<OpenRace>,
     extra: ExtraMessages,
 
@@ -1184,28 +1185,18 @@ impl PeerChannelScheduler {
             *r = b;
         }
         if let Some(o) = self.open_race.get_mut(usize::from(stream)) {
-            *o = OpenRace::Awaiting;
+            *o = OpenRace::Requested;
         }
         self.extra.push_stream(stream, StreamMessage::Request(b));
     }
 
-    /// We are cancelling our request for `stream`: if the peer hasn't
-    /// answered it, its STREAM_OPEN may still cross our STREAM_CANCEL.
+    /// We are cancelling `stream`: a request for it counts as cancelled.
     pub(crate) fn cancel_open_race(&mut self, stream: Stream) {
         if let Some(o) = self.open_race.get_mut(usize::from(stream))
-            && *o == OpenRace::Awaiting
+            && *o == OpenRace::Requested
         {
             *o = OpenRace::Cancelled;
         }
-    }
-
-    /// The peer answered our request for `stream` (STREAM_OPEN or
-    /// STREAM_CLOSE). Returns whether a cancelled request was waiting for
-    /// that answer.
-    fn answer_open_race(&mut self, stream: Stream) -> bool {
-        self.open_race
-            .get_mut(usize::from(stream))
-            .is_some_and(|o| core::mem::take(o) == OpenRace::Cancelled)
     }
 
     /// Queues a STREAM_CANCEL for `stream` and releases what it was
@@ -3022,11 +3013,14 @@ impl PeerSwarmScheduler {
         Ok(())
     }
 
-    /// The peer opened `stream` from `b`. Accepted only for a stream we
-    /// requested from this peer: a source's chunks are left to it, so an
-    /// unsolicited open could stall the stream. One open answering a request
-    /// we cancelled before the answer arrived is
-    /// [`StreamOpenOutcome::Stale`]: honest peers race there.
+    /// The peer opened `stream` from `b`. Accepted only while we wait on
+    /// the stream from this peer: a source's chunks are left to it, so an
+    /// unsolicited open could stall the stream. An open we aren't waiting on
+    /// is [`StreamOpenOutcome::Rejected`] if we never asked the peer for
+    /// the stream and [`StreamOpenOutcome::Stale`] otherwise. If our request
+    /// stands uncancelled then, the peer holds a subscription of ours that
+    /// we don't take, and a STREAM_CANCEL goes out at once; it marks the
+    /// request cancelled, so each request draws at most one.
     pub(crate) fn handle_stream_open(
         &mut self,
         peer: PeerKey,
@@ -3047,24 +3041,23 @@ impl PeerSwarmScheduler {
             .get(usize::from(stream))
             .copied()
             .unwrap_or(Bin::NONE);
+        if asked.is_none() {
+            let sent = c.open_race.get(usize::from(stream)).copied();
+            return Ok(match sent.unwrap_or_default() {
+                OpenRace::None => StreamOpenOutcome::Rejected,
+                OpenRace::Cancelled => StreamOpenOutcome::Stale,
+                OpenRace::Requested => {
+                    c.push_cancel(stream);
+                    q.enqueue_now(peer, s.key);
+                    StreamOpenOutcome::Stale
+                }
+            });
+        }
         // A parent with nothing stored yet opens at its tail, `NONE`: from
         // wherever its stream will start, which is where we asked.
-        let b = if b.is_none() && !asked.is_none() {
-            asked
-        } else {
-            b
-        };
+        let b = if b.is_none() { asked } else { b };
         if b >= MAX_BIN {
             return Ok(StreamOpenOutcome::Rejected);
-        }
-        let requested = !asked.is_none();
-        let cancelled = c.answer_open_race(stream);
-        if !requested {
-            return Ok(if cancelled {
-                StreamOpenOutcome::Stale
-            } else {
-                StreamOpenOutcome::Rejected
-            });
         }
         // Hybrid: an open far past what we asked for would never be
         // expected to deliver anything, so it could hold the stream
@@ -3100,7 +3093,6 @@ impl PeerSwarmScheduler {
             return Ok(());
         }
         s.check_stream(stream)?;
-        c.answer_open_race(stream);
         if s.push.is_some() {
             // A declined request or a shed subscription. Only what this
             // parent was expected to push goes to pull: chunks requested
