@@ -2214,12 +2214,16 @@ impl PeerSwarmScheduler {
     /// Hybrid check of a STREAM_OPEN from a peer we asked: a start more
     /// than a live window past the request means nothing would ever be
     /// expected from the parent (and nothing could prune it). That counts
-    /// as a decline: STREAM_CANCEL, and the peer is backed off.
+    /// as a decline: STREAM_CANCEL, and the peer is backed off. The window
+    /// is measured from the later of the parent record's start, which an
+    /// OPEN moves, and `requested`, the channel's request: an OPEN for an
+    /// earlier request leaves the record's start behind the latest one.
     pub(crate) fn push_open_acceptable(
         &mut self,
         peer: PeerKey,
         stream: Stream,
         b: Bin,
+        requested: Bin,
         now: Time,
         q: &mut impl PeerTaskQueue,
     ) -> bool {
@@ -2235,7 +2239,7 @@ impl PeerSwarmScheduler {
             .into_iter()
             .flatten()
             .find(|x| x.peer == peer)
-            .map(|x| x.start);
+            .map(|x| x.start.max(requested));
         if asked.is_none_or(|a| b.0 <= a.0.saturating_add(window.0)) {
             return true;
         }

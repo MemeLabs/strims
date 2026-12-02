@@ -876,7 +876,9 @@ pub(crate) struct PeerChannelScheduler {
     /// until `backoff_until`. Bound: those bins in the window.
     backoff_bins: Map,
     backoff_until: Time,
-    /// Bound: one per stream.
+    /// Per stream we wait on the peer for, the latest bin we requested,
+    /// or the bin of its STREAM_OPEN if that is later; else `NONE`. Bound:
+    /// one per stream.
     request_streams: Vec<Bin>,
     /// What we last sent for each stream. Bound: one per stream.
     open_race: Vec<OpenRace>,
@@ -3062,7 +3064,7 @@ impl PeerSwarmScheduler {
         // Hybrid: an open far past what we asked for would never be
         // expected to deliver anything, so it could hold the stream
         // forever; it counts as a decline.
-        if !self.push_open_acceptable(peer, stream, b, now, q) {
+        if !self.push_open_acceptable(peer, stream, b, asked, now, q) {
             return Ok(StreamOpenOutcome::Rejected);
         }
         if let Some(r) = self
@@ -3070,7 +3072,9 @@ impl PeerSwarmScheduler {
             .get_mut(&peer)
             .and_then(|c| c.request_streams.get_mut(usize::from(stream)))
         {
-            *r = b;
+            // An OPEN may answer an earlier request than the latest, whose
+            // own answer is then still to come: the request's bin stays.
+            *r = b.max(asked);
         }
         self.s.set_stream_source(stream, peer, b);
         self.push_open(peer, stream, b, now, q);

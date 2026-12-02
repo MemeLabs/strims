@@ -3144,6 +3144,41 @@ fn hybrid_rejects_opens_far_past_the_request() {
 }
 
 #[test]
+fn hybrid_accepts_the_latest_requests_open_after_an_earlier_ones() {
+    // A parent whose uplink is out answers late: its OPEN for an earlier
+    // request arrives after we asked again, more than a window on, and the
+    // latest request's OPEN follows. Both answer requests of ours.
+    for cancelled in [false, true] {
+        let mut f = fixture(hybrid(1));
+        let mut q = MockQueue::default();
+        let p = ready_channel(&mut f, &mut q);
+        let swarm = Swarm::new(f.swarm.id().clone(), f.swarm.options().clone()).unwrap();
+        let window = f.sched.s.live_window.0;
+        let latest = Bin(window * 2);
+        assert!(f.sched.do_stream_sub(p, 0, Bin(0)));
+        if cancelled {
+            assert!(f.sched.cancel_stream_sub(p, 0, &swarm, now(), &mut q));
+        }
+        assert!(f.sched.do_stream_sub(p, 0, latest));
+        for b in [Bin(0), latest] {
+            assert_eq!(
+                f.sched.handle_stream_open(p, 0, b, now(), &mut q),
+                Ok(StreamOpenOutcome::Accepted),
+                "cancelled {cancelled}, open at {b:?}"
+            );
+        }
+        let st = f.sched.push_stats();
+        assert_eq!((st.parents, st.declined), (vec![Some(p)], 0));
+        // The bound still holds past the latest request.
+        assert_eq!(
+            f.sched
+                .handle_stream_open(p, 0, Bin(latest.0 + window + 2), now(), &mut q),
+            Ok(StreamOpenOutcome::Rejected)
+        );
+    }
+}
+
+#[test]
 fn an_open_that_crossed_our_cancel_is_stale_not_rejected() {
     // A STREAM_REQUEST goes unanswered for the open timeout, we cancel it,
     // and the parent's STREAM_OPEN arrives after the cancel. Honest peers
