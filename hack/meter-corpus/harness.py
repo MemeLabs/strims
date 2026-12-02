@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The upload meter's corpus: records the sims corpus_spec.py names, keeps
 what a meter's designer may read of each node, and hides the truth.
-corpus.py is the command line.
+corpus.py is the command line. Meters are scored on it by scorer.py (command
+line replay.py).
 
 # The rules
 
@@ -12,7 +13,7 @@ corpus.py is the command line.
   they say which hosts have what, and the runs are the seeds'.
 - Study the inputs, never score outside. What is under the inputs directory's
   study/ (DEV's runs) is free to read and to compute over. A meter's error
-  against the truth comes from the scorer alone: the private directory (the
+  against the truth comes from the scorer (replay.py) alone: the private directory (the
   truth, the salt, the id map, the raw captures, which hold main's readings,
   and the sims' logs and tables) is off limits to whoever writes a meter, and
   so are replay/ (the other splits' inputs) and a lake or corpus that holds
@@ -30,11 +31,14 @@ corpus.py is the command line.
 
 A file is a node's meter inputs over one run (one file an incarnation): a zstd
 stream of a meter capture holding the log's version and its records, and
-nothing else. strims-sim's `meter_capture` module docs give the format, and
-`strims_sim::meter_capture::read` reads the file as it is: `MeterRecord`s,
-their live reading (`read`) left out and every budget's measured `slots` 0.
-A meter applies them in order (`MeterReplay`) and is asked at each `Info`, at
-the record's `at`. A crashed node's file ends early.
+nothing else. `strims_sim::meter_capture::read` reads the file as it is:
+`MeterRecord`s, their live reading (`read`) left out and every budget's
+measured `slots` 0. A candidate meter (`strims_ppspp::candidate_meter`, whose
+docs say what each record means) takes them in order and is asked at each
+`Tick`; what its writer may read besides is in the DESIGNER.md beside it. The
+live meters replay them (`MeterReplay`) and are read at each `Info`.
+strims-sim's `meter_capture` module docs give the format. A crashed node's
+file ends early.
 
 Times are the file's own (`meter_capture::Rebase`): its first timed record is
 within 100 ms after `EXTRACT_ORIGIN`, whenever its node started, and its
@@ -69,6 +73,7 @@ mode 0700, one for every checkout:
     manifest-<split>.json  once a split is whole: each run's files' sha256s
                      and its truth's
     work/, staged/   of runs under way and splits not yet whole
+    score/           the scorer's (scorer.py)
 
 A run's truth is `{"competing": [...], "nodes": {<node id>: {...}}}`, a node's
 `host`, `incarnation`, `role` (over its file), `crashed`, `t0_ns` (where its

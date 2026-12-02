@@ -16,6 +16,7 @@
 //!                 [--all] [--dump-tokens <dir> --truth <file>]
 //! meter_bench capture <dir>...
 //! meter_bench extract <run dir> <out dir>
+//! meter_bench inputs [--blind] <candidate>|--reference [<file>]
 //! ```
 //!
 //! `sim` runs every class, seed, transport, traffic mix, bucket on the
@@ -56,6 +57,12 @@
 //! `<out dir>/<file>.zst` ([`meter_capture::extract`](strims_sim::meter_capture::extract)),
 //! and prints a line of JSON a file.
 //!
+//! `inputs` replays one node's extracted inputs, unpacked on stdin or from the
+//! file (unpacked by its `.zst` name), through the candidate meter of that name,
+//! or writes its references; with `--blind`, as a driver that reads no unsent
+//! levels would have logged them ([`inputs`]).
+//!
+//! [`inputs`]: strims_sim::bench::meter::inputs
 //! [`Replayed`]: strims_sim::meter_capture::Replayed
 //! [`replay_run`]: strims_sim::meter_capture::replay_run
 //! [`dump`]: strims_sim::bench::meter::dump
@@ -77,7 +84,7 @@ use strims_ppspp::looped_meter::schema;
 use strims_sim::bench::meter::meters::{distinct_names, logged_name};
 use strims_sim::bench::meter::plan::{Class, Condition, Shaper, Transport};
 use strims_sim::bench::meter::record::{self, Print};
-use strims_sim::bench::meter::{Keep, simulate_with};
+use strims_sim::bench::meter::{Keep, inputs, simulate_with};
 use strims_sim::meter_capture;
 
 struct Job {
@@ -254,6 +261,31 @@ fn extract_run(run: &Path, out: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Replays a node's extracted inputs, from `file` or else stdin, through the
+/// candidate meter `name`, or writes their references (`--reference`), `blind`
+/// or not.
+fn replay_inputs(name: &str, file: Option<&str>, blind: bool) -> Result<(), String> {
+    let source: Box<dyn Read> = match file {
+        Some(p) => {
+            let f = File::open(p).map_err(|e| format!("{p}: {e}"))?;
+            if Path::new(p).extension().is_some_and(|x| x == "zst") {
+                let unpacked = zstd::stream::read::Decoder::new(f).map_err(|e| e.to_string())?;
+                Box::new(BufReader::new(unpacked))
+            } else {
+                Box::new(BufReader::new(f))
+            }
+        }
+        None => Box::new(BufReader::new(std::io::stdin().lock())),
+    };
+    let mut out = std::io::stdout().lock();
+    if name == "--reference" {
+        inputs::reference(source, blind, &mut BufWriter::new(out))
+    } else {
+        let mut meter = inputs::candidate(name)?;
+        inputs::replay(source, blind, meter.as_mut(), &mut out)
+    }
+}
+
 /// Replays every run's captures at and below `paths` and prints what each file
 /// gave.
 fn replay_captures(paths: &[String]) -> Result<(), String> {
@@ -360,6 +392,14 @@ fn main() -> Result<(), String> {
             Some([run, out]) => extract_run(Path::new(run), Path::new(out)),
             _ => Err("extract <run dir> <out dir>".to_owned()),
         },
+        Some("inputs") => {
+            let blind = args.get(1).is_some_and(|x| x == "--blind");
+            match args.get(1 + usize::from(blind)..) {
+                Some([name]) => replay_inputs(name, None, blind),
+                Some([name, file]) => replay_inputs(name, Some(file), blind),
+                _ => Err("inputs [--blind] <candidate>|--reference [<file>]".to_owned()),
+            }
+        }
         Some("replay") => {
             let meters = list(&flag("--meters").ok_or("--meters")?);
             let dir = flag("--dump-tokens");
@@ -485,6 +525,6 @@ fn main() -> Result<(), String> {
                 Err(format!("{} runs failed", failed.len()))
             }
         }
-        _ => Err("usage: meter_bench sim|plan|schema|replay|capture|extract ...".to_owned()),
+        _ => Err("usage: meter_bench sim|plan|schema|replay|capture|extract|inputs ...".to_owned()),
     }
 }

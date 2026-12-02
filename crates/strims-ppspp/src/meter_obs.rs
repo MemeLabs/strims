@@ -9,46 +9,7 @@
 
 use strims_base::time::{Duration, Time};
 
-/// What a write carries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Class {
-    /// A unit's frame pushed to a child.
-    Push,
-    /// A chunk's frame that answers a request.
-    Answer,
-    /// The protocol's control frames: STATEs, HAVEs, requests, NOT_YETs,
-    /// pings.
-    Control,
-    /// The link measure's probes and echoes.
-    Probe,
-    /// A meter's padding.
-    Pad,
-}
-
-impl Class {
-    pub const ALL: [Class; 5] = [
-        Class::Push,
-        Class::Answer,
-        Class::Control,
-        Class::Probe,
-        Class::Pad,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Class::Push => "push",
-            Class::Answer => "answer",
-            Class::Control => "control",
-            Class::Probe => "probe",
-            Class::Pad => "pad",
-        }
-    }
-
-    /// Whether the protocol's runner writes it (its upload meter counts it).
-    pub fn runner(self) -> bool {
-        matches!(self, Class::Push | Class::Answer | Class::Control)
-    }
-}
+pub use crate::candidate_meter::input::Class;
 
 /// A unit's arrival at a neighbour, as it reports it: its read times in
 /// its own clock (µs), which the node can't relate to its own.

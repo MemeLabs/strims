@@ -28,6 +28,7 @@ use strims_ppspp::meter_log::{
 };
 use strims_ppspp::{PushMode, SeedPolicy};
 use strims_ppspp_capture::{Clock, Header, Reader, Record, Writer, meter};
+use strims_sim::bench::meter::inputs;
 use strims_sim::calibration::striped;
 use strims_sim::meter_capture::{self, EXTRACT_GRID, EXTRACT_ORIGIN, MANIFEST, Rebase, UNJUDGED};
 use strims_sim::seed_pin::{self, SeedPin};
@@ -416,6 +417,7 @@ fn a_meter_capture_keeps_the_trace_and_holds_the_log_which_replays() {
                 "{exp:?} {h}: {replayed:?}"
             );
             assert!(replayed.main + replayed.uplink > 0);
+            referenced(&path, &records, uplink && (h == SEED || h == OTHER_SEED));
             if h == SEED || h == OTHER_SEED {
                 assert_eq!(replayed.role(), "seed", "{replayed:?}");
                 assert_eq!(replayed.uplink > 0, uplink, "{replayed:?}");
@@ -444,6 +446,136 @@ fn a_meter_capture_keeps_the_trace_and_holds_the_log_which_replays() {
                 }
             }
         }
+    }
+}
+
+/// [`inputs`]' references of a node's capture at `path`, whose log was
+/// `records`, hold what its meter read; and a replay by name writes a line a
+/// tick, of a capture cut short the start of the whole's.
+fn referenced(path: &Path, records: &[MeterRecord], uplink: bool) {
+    let mut bytes = std::fs::read(path).unwrap();
+    if path.extension().is_some_and(|x| x == "zst") {
+        bytes = zstd::stream::decode_all(&bytes[..]).unwrap();
+    }
+    let replayed = |name: Option<&str>, bytes: &[u8], blind: bool| {
+        let mut out = Vec::new();
+        match name {
+            None => inputs::reference(bytes, blind, &mut out).unwrap(),
+            Some(name) => {
+                let mut meter = inputs::candidate(name).unwrap();
+                inputs::replay(bytes, blind, meter.as_mut(), &mut out).unwrap();
+            }
+        }
+        String::from_utf8(out).unwrap()
+    };
+    let lines = |name: Option<&str>, bytes: &[u8]| replayed(name, bytes, false);
+    blind(records, &bytes, &replayed);
+    let text = |x: Option<f64>| x.map_or_else(|| "null".to_owned(), |x| x.to_string());
+    let reference = lines(None, &bytes);
+    let offsets: Vec<usize> = reference
+        .lines()
+        .filter(|l| l.starts_with("T "))
+        .map(|l| l.rsplit(' ').next().unwrap().parse().unwrap())
+        .collect();
+    let mut reference = reference.lines().map(|l| l.split(' ').collect::<Vec<_>>());
+    let (mut live, mut busy) = (MeterReplay::live(), MeterReplay::busy());
+    let (mut main_at_tick, mut uplink_at_tick) = (Vec::new(), Vec::new());
+    let mut main = "null".to_owned();
+    let mut told = None;
+    let mut by_uplink = false;
+    for r in records {
+        let read = live.apply(r);
+        if !matches!(r.input, MeterInput::Info) {
+            busy.apply(r);
+        }
+        match &r.input {
+            MeterInput::Info => {
+                let read = read.unwrap();
+                by_uplink |= read.by_uplink();
+                // A line where the busy time's answer changes.
+                let answer = text(busy.apply(r).unwrap().relay_capacity());
+                if told.as_ref() != Some(&answer) {
+                    let line = reference.next().unwrap();
+                    assert_eq!(line[..3], ["I", &r.at.unix_nanos().to_string(), &answer]);
+                    told = Some(answer.clone());
+                }
+                main = answer;
+                if !by_uplink {
+                    assert_eq!(main, text(read.relay_capacity()));
+                }
+            }
+            MeterInput::Tick(t) => {
+                let line = reference.next().unwrap();
+                assert_eq!(line[..2], ["T", &r.at.unix_nanos().to_string()]);
+                assert_eq!(line[2], t.swarms.len().to_string());
+                assert_eq!(line[3] == "1", t.swarms.iter().any(|s| s.seed));
+                main_at_tick.push(main.clone());
+                uplink_at_tick.push(line[5].to_owned());
+                if uplink && by_uplink {
+                    assert_eq!(line[5], text(live.uplink_capacity()), "{}", r.at);
+                }
+            }
+            _ => {}
+        }
+    }
+    assert!(reference.next().is_none());
+    // The uplink meter's program reads at a seed whichever meter it had, and
+    // nowhere else.
+    let seeds = records
+        .iter()
+        .any(|r| matches!(&r.input, MeterInput::Tick(t) if t.swarms.iter().any(|s| s.seed)));
+    assert_eq!(seeds, uplink_at_tick.iter().any(|x| x != "null"));
+    for (name, wanted) in [("main", &main_at_tick), ("uplink", &uplink_at_tick)] {
+        let whole = lines(Some(name), &bytes);
+        assert_eq!(&whole.lines().collect::<Vec<_>>(), wanted, "{name}");
+        // Cut before a tick, the ticks before it; cut inside a record, as far
+        // as it goes.
+        for k in [offsets.len() / 3, offsets.len() * 3 / 4] {
+            for cut in [offsets[k], offsets[k] + 1] {
+                let part = lines(Some(name), &bytes[..cut]);
+                assert_eq!(part.lines().count(), k, "{name}");
+                assert!(whole.starts_with(&part), "{name}");
+            }
+        }
+    }
+}
+
+/// What `referenced` replays a capture by: a candidate's name or the
+/// references, the capture, and whether blind.
+type Replayed = dyn Fn(Option<&str>, &[u8], bool) -> String;
+
+/// A blind replay of a capture is the replay of its log without the unsent
+/// levels, its ticks' driver reading none.
+fn blind(records: &[MeterRecord], bytes: &[u8], replayed: &Replayed) {
+    let (mut main, mut uplink) = (MeterReplay::busy(), MeterReplay::uplink());
+    let mut capacity = None;
+    let (mut main_at_tick, mut uplink_at_tick) = (Vec::new(), Vec::new());
+    let text = |x: Option<f64>| x.map_or_else(|| "null".to_owned(), |x| x.to_string());
+    for r in records {
+        let mut r = r.clone();
+        match &mut r.input {
+            MeterInput::Unsent { .. } => continue,
+            MeterInput::Tick(t) => t.reads_unsent = false,
+            _ => {}
+        }
+        if let Some(read) = main.apply(&r) {
+            capacity = read.relay_capacity();
+        }
+        uplink.apply(&r);
+        if matches!(r.input, MeterInput::Tick(_)) {
+            main_at_tick.push(text(capacity));
+            uplink_at_tick.push(text(uplink.uplink_capacity()));
+        }
+    }
+    for (name, wanted) in [("main", &main_at_tick), ("uplink", &uplink_at_tick)] {
+        let got = replayed(Some(name), bytes, true);
+        assert_eq!(&got.lines().collect::<Vec<_>>(), wanted, "blind {name}");
+    }
+    let reference = replayed(None, bytes, true);
+    let ticks: Vec<&str> = reference.lines().filter(|l| l.starts_with("T ")).collect();
+    assert_eq!(ticks.len(), uplink_at_tick.len());
+    for (line, wanted) in ticks.iter().zip(&uplink_at_tick) {
+        assert_eq!(line.split(' ').nth(5), Some(wanted.as_str()));
     }
 }
 

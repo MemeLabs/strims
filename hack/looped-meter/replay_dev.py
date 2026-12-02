@@ -1086,16 +1086,18 @@ def alone(path):
     return words
 
 
-def sandbox(program, files=()):
+def sandbox(program, files=(), memory=None, out_size=None):
     """The words that run `program` where it reads the system's programs and
     libraries, itself, the `files` ((a path there, a file), ...) and its stdin,
     writes its stdout and /out, a directory of its own that goes with it, and
     reaches no network, process, repository or home directory. No file it
-    writes passes OUT_LIMIT. Its arguments follow them."""
-    words = [PRLIMIT, f"--fsize={OUT_LIMIT}", *alone("/usr/bin:/bin")]
+    writes passes OUT_LIMIT; where given, its address space stays within
+    `memory` bytes and /out within `out_size`. Its arguments follow them."""
+    words = [PRLIMIT, f"--fsize={OUT_LIMIT}", *([f"--as={memory}"] if memory else []), *alone("/usr/bin:/bin")]
     for there, file in (("/meter", program), *files):
         words += ["--ro-bind", str(file), there]
-    return [*words, "--tmpfs", "/out", "--chdir", "/out", "--remount-ro", "/", "--", "/meter"]
+    sized = ["--size", str(out_size)] if out_size else []
+    return [*words, *sized, "--tmpfs", "/out", "--chdir", "/out", "--remount-ro", "/", "--", "/meter"]
 
 
 class Frozen(dev_run.Bench):

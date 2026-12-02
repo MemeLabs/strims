@@ -21,6 +21,9 @@
 //! The `uplink` meter ([`meters::Uplink`]) computes the second net's program
 //! over what it keeps of the links itself (`strims_ppspp::uplink_meter`).
 //!
+//! Apart from the bench, [`inputs`] replays a swarm sim node's meter inputs
+//! through candidate meters.
+//!
 //! A run's condition ([`plan::Condition`]) is drawn from its class and seed,
 //! and so is its traffic ([`plan::Traffic`]), so one seed is the same run
 //! for every transport, shaper and meter. [`simulate`] runs it on the
@@ -81,6 +84,7 @@
 
 pub mod candidates;
 pub mod dump;
+pub mod inputs;
 pub mod meters;
 pub mod node;
 pub mod plan;

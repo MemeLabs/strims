@@ -38,7 +38,9 @@
 //!   of hand-written weights, and [`uplink_meter`]: one that computes the
 //!   second of those nets' program as plain arithmetic over what it keeps of
 //!   the links.
-//! - [`meter_log`]: what a node's upload meter takes, logged and replayed.
+//! - [`meter_log`]: what a node's upload meter takes, logged and replayed,
+//!   and [`candidate_meter`]: what a meter proposed for every node is to do
+//!   with it.
 //! - [`push_read`]: how a child read the units pushed to it, which a hybrid
 //!   node tells its parents when the driver turns it on.
 //!
@@ -86,6 +88,7 @@
 pub mod answer_gate;
 mod bin_queue;
 mod bin_range;
+pub mod candidate_meter;
 pub mod channel;
 pub mod codec;
 mod constants;

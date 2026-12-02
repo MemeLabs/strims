@@ -401,11 +401,25 @@ fn open(path: &Path) -> Result<Reader<Box<dyn io::Read>>, String> {
 /// order. Returns whether the file ends inside a record, as one whose writer
 /// was killed may. Errors: a log that lost a record or isn't of this version, a
 /// node that was told a capacity, and any record a meter capture doesn't hold.
-pub fn read(
-    path: &Path,
-    mut f: impl FnMut(MeterRecord) -> Result<(), String>,
+pub fn read(path: &Path, f: impl FnMut(MeterRecord) -> Result<(), String>) -> Result<bool, String> {
+    let mut f = f;
+    records(open(path)?, |_, r| f(r))
+}
+
+/// [`read`] of an unpacked capture, from `source`: `f` takes each record's
+/// byte offset in it too, where the capture cut short holds the records
+/// before it whole.
+pub fn read_from(
+    source: impl io::Read,
+    f: impl FnMut(u64, MeterRecord) -> Result<(), String>,
 ) -> Result<bool, String> {
-    let mut reader = open(path)?;
+    records(Reader::new(source).map_err(|e| e.to_string())?, f)
+}
+
+fn records(
+    mut reader: Reader<impl io::Read>,
+    mut f: impl FnMut(u64, MeterRecord) -> Result<(), String>,
+) -> Result<bool, String> {
     let mut versioned = false;
     while let Some(entry) = reader.next_record() {
         let entry = match entry {
@@ -435,7 +449,7 @@ pub fn read(
                 if told(&r.input) {
                     return Err("the node was told a capacity".to_owned());
                 }
-                f(r)?;
+                f(offset, r)?;
             }
             MeterEntry::Lost(n) => return Err(format!("the log lost {n} records")),
         }
