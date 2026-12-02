@@ -3003,8 +3003,8 @@ keys = "k, node, t_ms"
 joins = "viewers USING (k, src, node)"
 sample = false
 zstd = false
-description = "Each host's upload meter at each of its meter samples, beside what the host could upload then: the readings and the truth the row's `meter_seed_p*` and `meter_{pop}_p*` score, from the stream's start to the run's end, of the first swarm's seed and its viewers, hostile ones in."
-notes.strims-sim = "A host's samples are its stats ticks' (`HostStats::observe`, each `Scenario::stats_every`), its incarnations' in order, and only a runner with a hybrid swarm takes them: a pull run has none (`Report::write_tables`)."
+description = "Each host's upload meter at each of its meter samples, beside what the host could upload then, from the first swarm's stream start to the run's end: every host of any hybrid swarm (seeds, viewers and relays, hostile ones in), a row a host and sample however many swarms it is in. The meter and its truth are the node's, one over all its swarms; `role`, `children` and the seed's budget columns read the first swarm alone and are empty at a host with nothing of the kind there. The row's `meter_seed_p*` and `meter_{pop}_p*` score the readings and the truth of the first swarm's seed and viewers."
+notes.strims-sim = "A host's samples are its stats ticks' (`HostStats::observe`, each `Scenario::stats_every`), its incarnations' in order, and only a runner with a hybrid swarm takes them: a pull run has none (`Report::write_tables`). The first swarm's seed's rows and its viewers' come first, then the other hosts' in host order."
 
 [columns.meter_samples.t_ms]
 sims = ["strims-sim"]
@@ -3020,7 +3020,8 @@ description = "The sampled host, as `events` numbers hosts."
 [columns.meter_samples.role]
 sims = ["strims-sim"]
 type = "text"
-description = "The host's part in the first swarm: `seed`, its seed (series_meta's `seed`, the publisher); `honest`, an honest viewer; `hostile`, a hostile host."
+none = "empty"
+description = "The host's part in the first swarm: `seed`, its seed (series_meta's `seed`, the publisher); `honest`, an honest viewer of it; `hostile`, a hostile host, in whichever swarm. Empty at an honest host that is neither the first swarm's seed nor a viewer of it: another swarm's seed, viewer or relay, or a relay of the first. It says nothing of the host's parts in other swarms."
 
 [columns.meter_samples.capacity_bps]
 sims = ["strims-sim"]
@@ -3079,7 +3080,7 @@ description = "How far the links' latest round trips stand above their bases (`M
 sims = ["strims-sim"]
 type = "int"
 none = "empty"
-description = "The push subscriptions the node served in the first swarm at the sample (`MeterSample::children`, `PushStats::children`); empty where the node ran no hybrid swarm scheduler then."
+description = "The push subscriptions the node served in the first swarm at the sample (`MeterSample::children`, `PushStats::children`); empty where the node ran no hybrid scheduler of the first swarm then, as at a host that isn't in it."
 
 [columns.meter_samples.requests_in]
 sims = ["strims-sim"]
@@ -3102,52 +3103,52 @@ sims = ["strims-sim"]
 type = "int"
 unit = "bytes"
 none = "empty"
-description = "The channel payload bytes the node's runner had written since the run started, every incarnation's (`MeterSample::channel_bytes`: the bytes `UploadInfo::rate` counts, `ChannelMetrics::wire_bytes` of its outbound totals; a testbed node's line records them under the same name). The meter's truth takes its channel share from them: their growth over that of the bytes the node handed vnic, over its near-saturated windows (`avail_bps`). Empty on a testbed run whose node lines don't record them, whose truth takes that share as 1."
+description = "The channel payload bytes the node's runner had written since the run started, every incarnation's (`MeterSample::channel_bytes`: the bytes `UploadInfo::rate` counts, `ChannelMetrics::wire_bytes` of its outbound totals, every swarm's channels', closed ones' in; a testbed node's line records them under the same name). The meter's truth takes its channel share from them: their growth over that of the bytes the node handed vnic, over its near-saturated windows (`avail_bps`). Empty on a testbed run whose node lines don't record them, whose truth takes that share as 1."
 
 [columns.meter_samples.budget_capacity_bps]
 sims = ["strims-sim"]
 type = "int"
 unit = "bytes/s"
 none = "empty"
-description = "The capacity reading an adaptive seed's latest allocation check measured its first-swarm budget from (`MeterSample::budget_capacity`, `PushStats::seed_budget_capacity`): of the busy time's meter a reading of its own, bounded by what it wrote lately; of the uplink meter (`STRIMS_SIM_EXP=uplink-meter`) what `capacity_bps` was at the check; empty at a node that doesn't seed adaptively and before the budget is measured."
+description = "The capacity reading an adaptive seed's latest allocation check measured its first-swarm budget from (`MeterSample::budget_capacity`, `PushStats::seed_budget_capacity`): of the busy time's meter a reading of its own, bounded by what it wrote lately; of the uplink meter (`STRIMS_SIM_EXP=uplink-meter`) what `capacity_bps` was at the check; empty at a node that doesn't seed the first swarm adaptively, another swarm's seed among them, and before the budget is measured."
 
 [columns.meter_samples.latest_floor_ms]
 sims = ["strims-sim"]
 type = "int"
 unit = "ms"
 none = "empty"
-description = "The latest floor the seed's latest allocation check read its first-swarm budget's growth from (`MeterSample::latest_floor_ms`, `PushStats::seed_latest_floor_ms`): the least latest excess of its links over the second before the check, which sets the growth over what it wrote lately; empty before the budget is measured, where the check read no fresh round trips, of the uplink meter, whose growth nothing bounds, and at other nodes."
+description = "The latest floor the seed's latest allocation check read its first-swarm budget's growth from (`MeterSample::latest_floor_ms`, `PushStats::seed_latest_floor_ms`): the least latest excess of its links over the second before the check, which sets the growth over what it wrote lately; empty before the budget is measured, where the check read no fresh round trips, of the uplink meter, whose growth nothing bounds, and at nodes that don't seed the first swarm."
 
 [columns.meter_samples.budget]
 sims = ["strims-sim"]
 type = "int"
 none = "empty"
-description = "The adaptive seed's budget in stream slots at the sample (`SeedSample::budget`, `PushStats::seed_budget`): its latest state change in the first swarm at or before the sample (`RunnerReport::seed_changes`); empty until measured, and at other nodes."
+description = "The adaptive seed's budget in stream slots at the sample (`SeedSample::budget`, `PushStats::seed_budget`): its latest state change in the first swarm at or before the sample (`RunnerReport::seed_changes`); empty until measured, and at nodes that don't seed the first swarm."
 
 [columns.meter_samples.window]
 sims = ["strims-sim"]
 type = "int"
 none = "empty"
-description = "The adaptive seed's copy window at the sample (`SeedSample::window`, `PushStats::seed_window`), as of its latest state change in the first swarm at or before it; empty at other nodes."
+description = "The adaptive seed's copy window at the sample (`SeedSample::window`, `PushStats::seed_window`), as of its latest state change in the first swarm at or before it; empty at nodes that don't seed the first swarm."
 
 [columns.meter_samples.copies]
 sims = ["strims-sim"]
 type = "int"
 none = "empty"
-description = "The copies the adaptive seed had in effect at the sample (`SeedSample::copies`, `PushStats::seed_copies`), as of its latest state change in the first swarm at or before it; empty at other nodes."
+description = "The copies the adaptive seed had in effect at the sample (`SeedSample::copies`, `PushStats::seed_copies`), as of its latest state change in the first swarm at or before it; empty at nodes that don't seed the first swarm."
 
 [columns.meter_samples.first_wave]
 sims = ["strims-sim"]
 type = "int"
 none = "empty"
-description = "The most copies the adaptive seed's window opened before its budget was measured (`SeedSample::first_wave`, `PushStats::seed_first_wave`), as of its latest state change in the first swarm at or before the sample; empty at other nodes."
+description = "The most copies the adaptive seed's window opened before its budget was measured (`SeedSample::first_wave`, `PushStats::seed_first_wave`), as of its latest state change in the first swarm at or before the sample; empty at nodes that don't seed the first swarm."
 
 [columns.meter_samples.first_wave_capacity_bps]
 sims = ["strims-sim"]
 type = "int"
 unit = "bytes/s"
 none = "empty"
-description = "The capacity reading that sized the adaptive seed's first wave, the busy time's unbounded one, or of an uplink meter that shows the uplink its own (`SeedSample::first_wave_capacity`, `PushStats::seed_first_wave_capacity`), as of its latest state change in the first swarm at or before the sample; empty at other nodes."
+description = "The capacity reading that sized the adaptive seed's first wave, the busy time's unbounded one, or of an uplink meter that shows the uplink its own (`SeedSample::first_wave_capacity`, `PushStats::seed_first_wave_capacity`), as of its latest state change in the first swarm at or before the sample; empty at nodes that don't seed the first swarm."
 
 [columns.meter_samples.metered_bps]
 sims = []

@@ -7,7 +7,8 @@
 //! as browsers, seconds that are the series', bins that add up to the
 //! row's totals, events that are the scenario's and the report's, stalls
 //! that are the reads' playout, parents that are the trees' changes and
-//! meter samples that are the meter readings the row scores;
+//! meter samples that are the meter readings the row scores, every hybrid
+//! swarm's hosts';
 //! and the same trace with viewers departing, gracefully and abruptly, whose
 //! nodes hand over what they logged as they go.
 
@@ -25,6 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use strims_base::rng::det_rng;
 use strims_ppspp::PushMode;
+use strims_ppspp::codec::FrameReader;
 use strims_ppspp_capture::{Dir, Reader, Record, sample_kind};
 use strims_sim::tables::UP_COUNTERS;
 use strims_sim::topology::random_mesh;
@@ -2764,4 +2766,207 @@ fn held_truth_meets_the_reads(r: &strims_sim::Report, d: &Path) {
         }
     }
     assert!(truths > 0);
+}
+
+/// A mesh of three swarms: the first's seed, viewers `v0`..`v2` and a relay;
+/// another host's swarm, with a viewer and a relay of its own that `v0`
+/// watches too; and a second stream of the first seed's, which `v1` and
+/// that swarm's viewer watch. The first seed's uplink carries less than its
+/// two streams' copies ask of it.
+fn three_swarms() -> Scenario {
+    let mut s = Scenario::new("capture_swarms");
+    let site = Site::new(City::Chicago, Access::Cable);
+    let src = s.host_at("seed", site.with_up(160 * 1024));
+    let [v0, v1, v2, r0, other, w, r1] =
+        ["v0", "v1", "v2", "r0", "other", "w", "r1"].map(|n| s.host_at(n, site));
+    let all = [src, v0, v1, v2, r0, other, w, r1];
+    for (i, &a) in all.iter().enumerate() {
+        for &b in all.iter().skip(i + 1) {
+            s.link(b, a, Transport::Tcp);
+        }
+    }
+    s.wan = Some(strims_wan::Options {
+        jitter: false,
+        loss: false,
+    });
+    s.send_buffer = Some(SendBuffer {
+        uplink_queue: Duration::from_millis(50),
+        window: true,
+    });
+    let live = |seed, viewers| {
+        SwarmSpec::live(
+            seed,
+            viewers,
+            64 * 1024,
+            Duration::from_secs(2),
+            Duration::from_secs(8),
+        )
+        .with_push_mode(PushMode::Hybrid)
+    };
+    let mut first = live(src, vec![v0, v1, v2]);
+    first.relays = vec![r0];
+    s.swarm(first);
+    let mut second = live(other, vec![v0, w]);
+    second.relays = vec![r1];
+    s.swarm(second);
+    s.swarm(live(src, vec![v1, w]));
+    s.duration = Duration::from_secs(10);
+    s
+}
+
+/// The `meter_samples` table holds every host of any hybrid swarm, a row a
+/// host and sample however many swarms the host is in, its capacity, truth
+/// and channel bytes the node's own; the first swarm's columns are empty at
+/// a host without a part in it, another swarm's seed among them
+/// ([`meter_samples_cover_every_swarm`]). And the channel bytes the truth's
+/// share counts are every swarm's ([`channel_bytes_are_every_swarms`]).
+#[test]
+fn every_hybrid_swarms_hosts_have_meter_samples() {
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "every_hybrid_swarms_hosts_have_meter_samples-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let (tables, dumps) = (tmp.join("tables"), tmp.join("dumps"));
+    let mut spec = three_swarms();
+    spec.capture = Some(dumps.clone());
+    let r = run(spec, 1).unwrap();
+    r.write_tables(&tables, Duration::from_secs(1), false)
+        .unwrap();
+    meter_samples_cover_every_swarm(&r, &tables);
+    channel_bytes_are_every_swarms(&r, &dumps);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// The `meter_samples` rows of a run of [`three_swarms`] against its
+/// hosts' meter samples.
+fn meter_samples_cover_every_swarm(r: &strims_sim::Report, tables: &Path) {
+    let first = &r.scenario.swarms[0];
+    let start = first.start;
+    let rows = table_rows(tables, "meter_samples");
+    let mut seen = 0;
+    for (h, host) in r.scenario.hosts.iter().enumerate() {
+        let name = host.name.as_str();
+        let of: Vec<_> = rows
+            .iter()
+            .filter(|x| int(x, "node") == Some(h as i64))
+            .collect();
+        let meter: Vec<_> = r.hosts[h]
+            .runner
+            .meter
+            .iter()
+            .filter(|m| m.t >= start)
+            .collect();
+        assert!(!meter.is_empty(), "{name}: no sample");
+        assert_eq!(of.len(), meter.len(), "{name}");
+        seen += of.len();
+        let role = match h {
+            _ if h == first.seed => "seed",
+            _ if first.viewers.contains(&h) => "honest",
+            _ => "",
+        };
+        for (row, m) in of.iter().zip(&meter) {
+            let at = format!("{name} at {:?}", m.t);
+            let ms = (m.t - start).as_millis() as i64;
+            assert_eq!(int(row, "t_ms"), Some(ms), "{at}");
+            assert_eq!(row["role"], role, "{at}");
+            let capacity = (m.capacity > 0).then_some(m.capacity as i64);
+            assert_eq!(int(row, "capacity_bps"), capacity, "{at}");
+            let truth = r.upload_cap_at(h, m.asked).map(|c| c as i64);
+            assert_eq!(int(row, "avail_bps"), truth, "{at}");
+            let channel = m.channel_bytes.map(|c| c as i64);
+            assert_eq!(int(row, "channel_bytes"), channel, "{at}");
+            if !first.member(h) {
+                for c in [
+                    "children",
+                    "budget_capacity_bps",
+                    "latest_floor_ms",
+                    "budget",
+                    "window",
+                    "copies",
+                    "first_wave",
+                    "first_wave_capacity_bps",
+                ] {
+                    assert_eq!(row[c], "", "{at}: {c}");
+                }
+            }
+        }
+    }
+    assert_eq!(rows.len(), seen, "a row for no sample");
+    // The other swarm's seed had a budget of its own to leave out.
+    let other = r.scenario.swarms[1].seed;
+    assert!(
+        r.hosts[other]
+            .runner
+            .seed_changes
+            .iter()
+            .any(|&(_, s, x)| s == 1 && x.window > 0),
+        "the other swarm's seed allocated"
+    );
+}
+
+/// The first seed of a run of [`three_swarms`] sends in two swarms, and
+/// the channel bytes of each of its meter samples are those of the frames
+/// its capture holds by then, both swarms' channels': neither alone comes
+/// near them. So the share its truth takes from them over its
+/// near-saturated windows, of what it handed vnic, is nearly all of it.
+fn channel_bytes_are_every_swarms(r: &strims_sim::Report, dumps: &Path) {
+    let seed = r.scenario.swarms[0].seed;
+    let f = std::fs::read(dumps.join("seed-1.ppcap")).unwrap();
+    let mut reader = Reader::new(&f[..]).unwrap();
+    let origin = reader.header().origin;
+    // Each outbound frame's time and bytes, and its channel payloads' bytes
+    // by the capture's swarm.
+    let (mut frames, mut channels) = (Vec::new(), BTreeMap::new());
+    let mut swarms: BTreeMap<u32, u64> = BTreeMap::new();
+    while let Some(e) = reader.next_record() {
+        let e = e.unwrap();
+        match e.record {
+            Record::ChannelOpen {
+                swarm,
+                peer,
+                peer_channel,
+                ..
+            } => {
+                channels.insert((peer, peer_channel), swarm);
+            }
+            Record::Frame {
+                dir: Dir::Out,
+                len,
+                peer,
+                body,
+            } => {
+                for payload in FrameReader::new(body) {
+                    let (h, bytes) = payload.unwrap();
+                    if let Some(&swarm) = channels.get(&(peer, h.channel)) {
+                        *swarms.entry(swarm).or_default() += (h.byte_len() + bytes.len()) as u64;
+                    }
+                }
+                frames.push(((e.time - origin).to_std().unwrap_or_default(), len));
+            }
+            _ => {}
+        }
+    }
+    let meter = &r.hosts[seed].runner.meter;
+    for m in meter {
+        let channel = m.channel_bytes.unwrap();
+        let before: u64 = frames.iter().filter(|f| f.0 < m.asked).map(|f| f.1).sum();
+        let by: u64 = frames.iter().filter(|f| f.0 <= m.asked).map(|f| f.1).sum();
+        assert!(
+            before <= channel && channel <= by,
+            "at {:?}: {channel} channel bytes, {before} to {by} captured",
+            m.t
+        );
+    }
+    let last = meter.last().unwrap();
+    let total = last.channel_bytes.unwrap();
+    assert_eq!(swarms.len(), 2, "{swarms:?}");
+    assert!(
+        swarms.values().all(|&b| b > total / 5 && b < total * 4 / 5),
+        "{swarms:?} of {total}"
+    );
+    let g = last.gated;
+    assert!(g.vnic > 0, "a near-saturated window");
+    let share = strims_sim::report::channel_share(Some(last));
+    assert!(share > 0.9, "channel share {share}: {g:?}");
 }

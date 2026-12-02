@@ -4565,8 +4565,13 @@ pub(crate) mod cols {
         /// The sampled host, as `events` numbers hosts.
         Node,
         /// The host's part in the first swarm: `seed`, its seed (series_meta's
-        /// `seed`, the publisher); `honest`, an honest viewer; `hostile`, a
-        /// hostile host.
+        /// `seed`, the publisher); `honest`, an honest viewer of it; `hostile`,
+        /// a hostile host, in whichever swarm. Empty at an honest host that is
+        /// neither the first swarm's seed nor a viewer of it: another swarm's
+        /// seed, viewer or relay, or a relay of the first. It says nothing of
+        /// the host's parts in other swarms.
+        ///
+        /// None is written as an empty field.
         Role,
         /// The capacity the node's upload meter reads at the sample
         /// (`MeterSample::capacity`, `PushStats::upload_capacity`), of the one
@@ -4663,7 +4668,8 @@ pub(crate) mod cols {
         PathLatestMs,
         /// The push subscriptions the node served in the first swarm at the
         /// sample (`MeterSample::children`, `PushStats::children`); empty where
-        /// the node ran no hybrid swarm scheduler then.
+        /// the node ran no hybrid scheduler of the first swarm then, as at a
+        /// host that isn't in it.
         ///
         /// None is written as an empty field.
         Children,
@@ -4684,11 +4690,12 @@ pub(crate) mod cols {
         /// The channel payload bytes the node's runner had written since the
         /// run started, every incarnation's (`MeterSample::channel_bytes`: the
         /// bytes `UploadInfo::rate` counts, `ChannelMetrics::wire_bytes` of its
-        /// outbound totals; a testbed node's line records them under the same
-        /// name). The meter's truth takes its channel share from them: their
-        /// growth over that of the bytes the node handed vnic, over its
-        /// near-saturated windows (`avail_bps`). Empty on a testbed run whose
-        /// node lines don't record them, whose truth takes that share as 1.
+        /// outbound totals, every swarm's channels', closed ones' in; a testbed
+        /// node's line records them under the same name). The meter's truth
+        /// takes its channel share from them: their growth over that of the
+        /// bytes the node handed vnic, over its near-saturated windows
+        /// (`avail_bps`). Empty on a testbed run whose node lines don't record
+        /// them, whose truth takes that share as 1.
         ///
         /// Unit: bytes. None is written as an empty field.
         ChannelBytes,
@@ -4698,7 +4705,8 @@ pub(crate) mod cols {
         /// of the busy time's meter a reading of its own, bounded by what it
         /// wrote lately; of the uplink meter (`STRIMS_SIM_EXP=uplink-meter`)
         /// what `capacity_bps` was at the check; empty at a node that doesn't
-        /// seed adaptively and before the budget is measured.
+        /// seed the first swarm adaptively, another swarm's seed among them,
+        /// and before the budget is measured.
         ///
         /// Unit: bytes/s. None is written as an empty field.
         BudgetCapacityBps,
@@ -4708,35 +4716,37 @@ pub(crate) mod cols {
         /// links over the second before the check, which sets the growth over
         /// what it wrote lately; empty before the budget is measured, where the
         /// check read no fresh round trips, of the uplink meter, whose growth
-        /// nothing bounds, and at other nodes.
+        /// nothing bounds, and at nodes that don't seed the first swarm.
         ///
         /// Unit: ms. None is written as an empty field.
         LatestFloorMs,
         /// The adaptive seed's budget in stream slots at the sample
         /// (`SeedSample::budget`, `PushStats::seed_budget`): its latest state
         /// change in the first swarm at or before the sample
-        /// (`RunnerReport::seed_changes`); empty until measured, and at other
-        /// nodes.
+        /// (`RunnerReport::seed_changes`); empty until measured, and at nodes
+        /// that don't seed the first swarm.
         ///
         /// None is written as an empty field.
         Budget,
         /// The adaptive seed's copy window at the sample (`SeedSample::window`,
         /// `PushStats::seed_window`), as of its latest state change in the
-        /// first swarm at or before it; empty at other nodes.
+        /// first swarm at or before it; empty at nodes that don't seed the
+        /// first swarm.
         ///
         /// None is written as an empty field.
         Window,
         /// The copies the adaptive seed had in effect at the sample
         /// (`SeedSample::copies`, `PushStats::seed_copies`), as of its latest
-        /// state change in the first swarm at or before it; empty at other
-        /// nodes.
+        /// state change in the first swarm at or before it; empty at nodes that
+        /// don't seed the first swarm.
         ///
         /// None is written as an empty field.
         Copies,
         /// The most copies the adaptive seed's window opened before its budget
         /// was measured (`SeedSample::first_wave`,
         /// `PushStats::seed_first_wave`), as of its latest state change in the
-        /// first swarm at or before the sample; empty at other nodes.
+        /// first swarm at or before the sample; empty at nodes that don't seed
+        /// the first swarm.
         ///
         /// None is written as an empty field.
         FirstWave,
@@ -4744,8 +4754,8 @@ pub(crate) mod cols {
         /// busy time's unbounded one, or of an uplink meter that shows the
         /// uplink its own (`SeedSample::first_wave_capacity`,
         /// `PushStats::seed_first_wave_capacity`), as of its latest state
-        /// change in the first swarm at or before the sample; empty at other
-        /// nodes.
+        /// change in the first swarm at or before the sample; empty at nodes
+        /// that don't seed the first swarm.
         ///
         /// Unit: bytes/s. None is written as an empty field.
         FirstWaveCapacityBps,

@@ -3,8 +3,9 @@
 
 //! A run's tables (`STRIMS_SIM_OUT=<dir>`, [`Report::write_tables`]): its
 //! first swarm second by second, every read and its viewers' stalls, its
-//! push trees' changes, finer bins with the uplinks' queues, its hosts'
-//! upload meter samples beside their uplinks, with `nodes` each node's bins
+//! push trees' changes, finer bins with the uplinks' queues, every hybrid
+//! swarm's hosts' upload meter samples beside their uplinks, with `nodes`
+//! each node's bins
 //! (`node_bins`) and channels with each peer at each transfer sample
 //! (`peer_samples`), its timed events and its
 //! forecast logs, its hosts' timers as they fired (`timers`, with
@@ -76,7 +77,7 @@ use crate::fields::{Column, JsonRow, MetaInt, MetaInts, MetaJson, MetaText, Ty, 
 use crate::report::{
     HostReport, HostRow, NODE_BIN_COUNTERS, NodeBinRecord, PacketRecord, Report, ViewerReport,
 };
-use crate::spec::{Departure, Fault, HostClass, HostIx};
+use crate::spec::{Departure, Fault, HostClass, HostIx, SwarmSpec};
 use crate::stats::SeedSample;
 pub use crate::wan::UP_COUNTERS;
 
@@ -861,7 +862,7 @@ impl Report {
             self.node_bins_table(dir, &hosts, &number, width)?
                 .finish()?;
         }
-        self.meter_samples_table(dir, &hosts, spec.seed, start)?
+        self.meter_samples_table(dir, &hosts, spec, start)?
             .finish()?;
         // Each node's channels, as its bins, with `nodes` alone: a sim
         // matrix's data stays as it was (it scales with nodes, peers and
@@ -1251,16 +1252,22 @@ impl Report {
         self.wan.as_ref()?.hosts.iter().find(|w| w.name == name)
     }
 
-    /// The `meter_samples` table of `hosts`, `seed` the first swarm's:
-    /// each host's meter samples from the stream's `start`, in order, its
-    /// meter's capacity at each beside what it could upload then
-    /// ([`Report::upload_cap_at`]), the readings and the truth the row's
-    /// `meter_seed_p*` and `meter_{pop}_p*` take ([`Report::meter_series`]).
+    /// The `meter_samples` table: each host's meter samples from the first
+    /// swarm's stream `start`, in order, its meter's capacity at each beside
+    /// what it could upload then ([`Report::upload_cap_at`]), the readings
+    /// and the truth the row's `meter_seed_p*` and `meter_{pop}_p*` take
+    /// ([`Report::meter_series`]).
+    ///
+    /// The meter and its truth are a node's, one over all its swarms, so
+    /// every host that took a sample has its rows, once: those of `first`,
+    /// the first swarm's seed and viewers, then the other hosts' in host
+    /// order. The columns of one swarm's state read `swarm`, the first, and
+    /// are empty at a host that has none there.
     fn meter_samples_table(
         &self,
         dir: &Path,
-        hosts: &[HostIx],
-        seed: HostIx,
+        first: &[HostIx],
+        swarm: &SwarmSpec,
         start: Duration,
     ) -> io::Result<Table> {
         let mut t = Table::new(
@@ -1291,14 +1298,16 @@ impl Report {
                 cols::MeterSamples::FirstWaveCapacityBps,
             ],
         )?;
-        for &h in hosts {
+        let others = (0..self.hosts.len()).filter(|h| !first.contains(h));
+        for h in first.iter().copied().chain(others) {
             let Some(host) = self.hosts.get(h) else {
                 continue;
             };
             let role = match self.scenario.hosts.get(h).map(|x| x.class) {
-                _ if h == seed => "seed",
+                _ if h == swarm.seed => "seed",
                 Some(HostClass::Hostile(_)) => "hostile",
-                _ => "honest",
+                _ if swarm.viewers.contains(&h) => "honest",
+                _ => "",
             };
             // The seed's state changes of the first swarm, in time order.
             let changes: Vec<(Duration, SeedSample)> = host
