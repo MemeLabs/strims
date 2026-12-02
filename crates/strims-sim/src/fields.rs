@@ -619,7 +619,8 @@ pub(crate) enum RowInt {
     /// `Report::joins`), a join's clock from its reader's start or the
     /// stream's, whichever came later, the bound `CAUGHT_UP_MS`.
     JoinUnread,
-    /// 1 when any host was told its upload capacity (HostSpec::upload_capacity,
+    /// 1 when any host was told its upload capacity, once or live
+    /// (HostSpec::upload_capacity, HostSpec::upload_capacity_live,
     /// STRIMS_SIM_KNOWN_UPLINK), else 0.
     KnownUplink,
     /// The median lag in ms of every frame the first swarm's viewers read,
@@ -2025,6 +2026,19 @@ pub(crate) enum RowNum {
     ///
     /// Unit: fraction.
     HolderShort,
+    /// With competing uploads (HostSpec::competing), what the hosts' own
+    /// traffic (`node`) and those uploads (`upload`) each took of what the
+    /// hosts' uplinks could carry while an upload sent, from the first swarm's
+    /// start to the last one's stop, over the hosts of `role` with uploads
+    /// (`seeds`, the swarms' seeds; `others`, every other host): both in link
+    /// bytes, the node's as its uplink took them (resends and pure
+    /// acknowledgements in), the uploads' at what the link charges a segment,
+    /// over the link's capacity (its rate's steps or its capacity schedule),
+    /// each summed over the hosts and their contended time before the division
+    /// (Report::contended_shares). Bytes count as the uplink's queue takes
+    /// them, so a share runs up to a queue's bytes over what the link carried.
+    /// Left out where no host of the role had contended time.
+    ContendedShareSideRole(u16),
     /// `lag_p99_ms_weak`: the lag p99 of the weakest quarter;
     ///
     /// Unit: ms.
@@ -2382,6 +2396,7 @@ impl RowNum {
             RowNum::HaveLazyOutShare => "have_lazy_out_share",
             RowNum::HolderCopy => "holder_copy",
             RowNum::HolderShort => "holder_short",
+            RowNum::ContendedShareSideRole(i) => at(&ROWNUM_CONTENDED_SHARE_SIDE_ROLE, i),
             RowNum::LagP99MsWeak => "lag_p99_ms_weak",
             RowNum::LinksDroppedPerHostMin => "links_dropped_per_host_min",
             RowNum::LinksFormedPerHostMin => "links_formed_per_host_min",
@@ -2485,6 +2500,15 @@ impl RowNum {
     /// `fields.toml` doesn't give strims-sim.
     pub(crate) fn depth_hops(hops: impl Display) -> RowNum {
         RowNum::DepthHops(of(&ROWNUM_DEPTH_HOPS, format_args!("depth_{hops}")))
+    }
+
+    /// `contended_share_{side}_{role}`'s name of `side`, `role`: a panic for values
+    /// `fields.toml` doesn't give strims-sim.
+    pub(crate) fn contended_share_side_role(side: impl Display, role: impl Display) -> RowNum {
+        RowNum::ContendedShareSideRole(of(
+            &ROWNUM_CONTENDED_SHARE_SIDE_ROLE,
+            format_args!("contended_share_{side}_{role}"),
+        ))
     }
 
     /// `meter_{pop}_p{p}`'s name of `pop`, `p`: a panic for values
@@ -2647,6 +2671,14 @@ const ROWNUM_DELIVERY_WHO: [&str; 2] = ["delivery_honest", "delivery_dishonest"]
 /// `depth_{hops}`'s names for strims-sim.
 const ROWNUM_DEPTH_HOPS: [&str; 6] = [
     "depth_1", "depth_2", "depth_3", "depth_4", "depth_5", "depth_6",
+];
+
+/// `contended_share_{side}_{role}`'s names for strims-sim.
+const ROWNUM_CONTENDED_SHARE_SIDE_ROLE: [&str; 4] = [
+    "contended_share_node_seeds",
+    "contended_share_node_others",
+    "contended_share_upload_seeds",
+    "contended_share_upload_others",
 ];
 
 /// `meter_{pop}_p{p}`'s names for strims-sim.

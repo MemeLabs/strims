@@ -28,7 +28,7 @@ use strims_sim::topology::{random_graph, random_hub, random_mesh};
 use strims_sim::{
     Arrivals, Binding, ClockSkew, Competing, Fault, HostClass, HostIx, Invariants, NetworkSpec,
     ParentLoss, PeerMessages, Report, Scenario, SctpProfile, SendBuffer, SwarmSpec, Transport,
-    VpnProbes, knob, stream_minutes, sweep, sweep_at, sweep_from, sweep_n,
+    UploadIdeal, VpnProbes, knob, stream_minutes, sweep, sweep_at, sweep_from, sweep_n,
 };
 use strims_vpn::Routing;
 use strims_wan::live::{Encoder, Sign};
@@ -4864,6 +4864,141 @@ fn the_live_oracle_tells_the_truth() {
     c.links = vec![Some(trace.spec()), None, None];
     let r = truth_run("the_live_oracle_tells_the_truth", &c, true);
     let (_, zeros) = check(&r);
+    assert!(zeros >= 2, "{zeros} samples told 0");
+}
+
+/// The live oracle's ideal figures (`HostSpec::upload_ideal`,
+/// `STRIMS_SIM_KNOWN_UPLINK=full` and `half`) tell a node its link's truth
+/// with no competing upload on it, `half` over 1 and the uploads sending at
+/// the ask: past the truth beside an upload, and the truth itself over a
+/// window no upload's bytes are in. The run's row gives what the seed's
+/// traffic and the uploads each took of the link while one ran, and no
+/// such shares of a run without one. What a node is told is its meter's
+/// reading at every sample, at the seed and at the viewers, busy or not,
+/// and 0 through an outage.
+#[test]
+fn the_live_oracle_tells_the_ideal_figures() {
+    let name = "the_live_oracle_tells_the_ideal_figures";
+    // Every sample's capacity is what its host was told ahead of it: the
+    // counts of samples, of those told 0 and of those of a host whose
+    // uplink was busy under half of the time.
+    let metered = |r: &Report| {
+        let (mut samples, mut zeros, mut idle) = (0, 0, 0);
+        for (h, host) in r.hosts.iter().enumerate() {
+            for m in &host.runner.meter {
+                let Some(x) = m.told else {
+                    continue;
+                };
+                assert_eq!(m.capacity, x, "host {h} at {:?}", m.t);
+                samples += 1;
+                zeros += usize::from(x == 0);
+                idle += usize::from(m.busy_permille < 500);
+            }
+        }
+        (samples, zeros, idle)
+    };
+    let run = |c: &Calibration, ideal| {
+        let mut reports = sweep_n(
+            name,
+            1,
+            |seed| {
+                let mut s = calibration_star_scenario(seed, c);
+                for h in &mut s.hosts {
+                    h.upload_capacity_live = true;
+                    h.upload_ideal = Some(ideal);
+                }
+                s
+            },
+            |_| Ok(()),
+        );
+        reports.remove(0)
+    };
+    // Two uploads from 2 s and 4 s into the stream, each for 4 s: one
+    // alone, both, then one.
+    let mut c = collapse_case(2, 10, 12);
+    c.compete = vec![(2.0, 4.0), (4.0, 4.0)];
+    for ideal in [UploadIdeal::Full, UploadIdeal::Half] {
+        let r = run(&c, ideal);
+        let (samples, _, idle) = metered(&r);
+        assert!(samples >= 24 && idle >= 8, "{samples} {idle}");
+        let wan = r.wan.as_ref().unwrap();
+        let seed = &r.scenario.hosts[0].name;
+        let spans: Vec<(Duration, Duration)> = wan
+            .hosts
+            .iter()
+            .find(|h| h.name == *seed)
+            .unwrap()
+            .competing_spans
+            .iter()
+            .map(|&(a, b)| (a.to_std().unwrap(), b.to_std().unwrap()))
+            .collect();
+        // Each upload's data starts past its setup and runs its length.
+        for (u, &(a, b)) in r.scenario.hosts[0].competing.iter().zip(&spans) {
+            assert!(a > u.start && b - a == u.stop - u.start, "{a:?} {b:?}");
+        }
+        let first = spans.iter().map(|s| s.0).min().unwrap();
+        let every = r.scenario.cadences().1;
+        let ask = |t: Duration| every * u32::try_from(t.as_nanos() / every.as_nanos()).unwrap();
+        let (mut alone, mut beside) = (0, [0, 0]);
+        for m in &r.hosts[0].runner.meter {
+            let Some(x) = m.told else {
+                continue;
+            };
+            let at = ask(m.t);
+            let running = spans.iter().filter(|&&(a, b)| a <= at && at < b).count();
+            let sharers = match ideal {
+                UploadIdeal::Full => 1,
+                UploadIdeal::Half => 1 + running as u64,
+            };
+            assert_eq!(
+                Some(x),
+                r.ideal_upload_at(0, sharers, at),
+                "{ideal:?} at {at:?}"
+            );
+            let truth = r.upload_cap_at(0, at).unwrap();
+            if running > 0 {
+                beside[running - 1] += 1;
+                // Once an upload's data has been on the link, the truth is
+                // what it left.
+                if at >= first + Duration::from_secs(2) {
+                    let link = r.ideal_upload_at(0, 1, at).unwrap();
+                    assert!(truth < link, "{truth} of {link} at {at:?}");
+                }
+            } else if at <= first {
+                alone += 1;
+                assert_eq!(x, truth, "{ideal:?} at {at:?}");
+            }
+        }
+        assert!(
+            alone >= 2 && beside[0] >= 3 && beside[1] >= 1,
+            "{alone} {beside:?}"
+        );
+        let [node, upload] = r.contended_shares(&[0]).unwrap();
+        assert!(node > 0.0 && upload > 0.0, "{node} {upload}");
+        assert!((0.5..1.1).contains(&(node + upload)), "{node} {upload}");
+        assert_eq!(r.contended_shares(&[1]), None);
+        let row = r.row(name, None);
+        assert!(row.contains("\"contended_share_node_seeds\":"), "{row}");
+        assert!(row.contains("\"contended_share_upload_seeds\":"), "{row}");
+        for absent in ["node", "upload"] {
+            let key = format!("\"contended_share_{absent}_others\":");
+            assert!(!row.contains(&key), "{row}");
+        }
+    }
+    c.compete = Vec::new();
+    let r = run(&c, UploadIdeal::Half);
+    assert_eq!(r.contended_shares(&[0]), None);
+    assert!(!r.row(name, None).contains("contended_share"));
+    assert!(r.row(name, None).contains("\"known_uplink\":1"));
+    // An opportunity a millisecond but none for 3.5 s from 4 s: the seed is
+    // told 0 for 2.5 s of it, and its meter reads that.
+    let trace = TraceFile::new(
+        "ideal-outage",
+        (1..=12_000).filter(|ms| !(4_001..7_500).contains(ms)),
+    );
+    let mut c = collapse_case(2, 10, 12);
+    c.links = vec![Some(trace.spec()), None, None];
+    let (_, zeros, _) = metered(&run(&c, UploadIdeal::Full));
     assert!(zeros >= 2, "{zeros} samples told 0");
 }
 

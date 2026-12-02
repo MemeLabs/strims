@@ -1238,6 +1238,36 @@ fn the_capacity_hint_bounds_the_measured_capacity() {
 }
 
 #[test]
+fn a_told_capacity_of_nothing_is_the_reading() {
+    // The test meter's reading is what the driver says, above what was
+    // measured or 0, which the other meters drop.
+    let mut p = Pair::with(hybrid(), hybrid());
+    p.seed.runner.set_upload_meter(UploadMeterKind::Told);
+    for _ in 0..15 {
+        p.write(1);
+        p.tick(100);
+    }
+    let capacity = |p: &Pair| {
+        p.seed
+            .runner
+            .push_stats(p.seed.swarm)
+            .unwrap()
+            .upload_capacity
+    };
+    assert_eq!(capacity(&p), 0);
+    for told in [1_000_000_000, 1000, 0, 7_000_000] {
+        p.seed.runner.set_upload_capacity(Some(told));
+        assert_eq!(capacity(&p), told);
+        p.write(1);
+        p.tick(100);
+        assert_eq!(capacity(&p), told);
+        let info = p.seed.runner.upload.info(p.now);
+        assert_eq!(info.hint, Some(told));
+        assert_eq!(info.capacity(), Some(told as f64));
+    }
+}
+
+#[test]
 fn a_known_capacity_takes_effect_at_once() {
     // Between ticks, a hint the driver sets or clears is the capacity at
     // once, and so is the measurement it leaves.

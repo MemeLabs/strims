@@ -194,7 +194,7 @@ pub use skew::ClockSkew;
 pub use spec::{
     Arrivals, Binding, Competing, Departure, Departures, Fault, HostClass, HostIx, HostSet,
     HostSpec, Invariants, LinkSpec, MediaSpec, MeterLogs, NetworkSpec, PageTiming, Scenario,
-    SendBuffer, SwarmSpec, Transport, VpnProbes,
+    SendBuffer, SwarmSpec, Transport, UploadIdeal, VpnProbes,
 };
 pub use stats::{
     Echoes, Peaks, PeerMessages, PeerTransfer, RunnerReport, SwarmCounters, TransferSample,

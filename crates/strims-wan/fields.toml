@@ -687,7 +687,13 @@ notes.strims-sim = "With arrivals or departures (`Scenario::profiled`, `Report::
 [rows.known_uplink]
 sims = ["strims-sim"]
 type = "int"
-description = "1 when any host was told its upload capacity (HostSpec::upload_capacity, STRIMS_SIM_KNOWN_UPLINK), else 0."
+description = "1 when any host was told its upload capacity, once or live (HostSpec::upload_capacity, HostSpec::upload_capacity_live, STRIMS_SIM_KNOWN_UPLINK), else 0."
+
+[rows."contended_share_{side}_{role}"]
+sims = ["strims-sim"]
+type = "num"
+params = { side = ["node", "upload"], role = ["seeds", "others"] }
+description = "With competing uploads (HostSpec::competing), what the hosts' own traffic (`node`) and those uploads (`upload`) each took of what the hosts' uplinks could carry while an upload sent, from the first swarm's start to the last one's stop, over the hosts of `role` with uploads (`seeds`, the swarms' seeds; `others`, every other host): both in link bytes, the node's as its uplink took them (resends and pure acknowledgements in), the uploads' at what the link charges a segment, over the link's capacity (its rate's steps or its capacity schedule), each summed over the hosts and their contended time before the division (Report::contended_shares). Bytes count as the uplink's queue takes them, so a share runs up to a queue's bytes over what the link carried. Left out where no host of the role had contended time."
 
 [rows.lag_p50_ms]
 sims = ["strims-sim"]

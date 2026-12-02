@@ -121,7 +121,10 @@ use sha2::{Digest, Sha256};
 use strims_base::stats::sketch;
 
 use crate::fields::{JsonRow, RowInt, RowInts, RowNum, RowNums, RowText, cols};
-use crate::report::{HostReport, Percentiles, Report, ViewerReport, spearman};
+use crate::report::{
+    HostReport, Percentiles, Report, ViewerReport, available, competing_before, competing_charge,
+    spearman,
+};
 use crate::skew::SkewClass;
 use crate::spec::{HostClass, HostIx};
 use crate::stats::{MeterSample, WindowSamples};
@@ -1042,6 +1045,58 @@ impl Report {
         if n == 0 { 0.0 } else { over as f64 / n as f64 }
     }
 
+    /// What `hosts`' own traffic and the competing uploads on their links
+    /// each took of what those links could carry over the contended time:
+    /// of each host with competing uploads, the time some upload sent
+    /// ([`WanHostReport::competing_spans`](crate::WanHostReport::competing_spans))
+    /// from the first swarm's start to the last one's stop. Both are link
+    /// bytes, the node's as its uplink took them
+    /// ([`up_sent`](crate::WanHostReport::up_sent)) and the uploads' at
+    /// what the link charges a segment, over the link's capacity
+    /// (`report::available` without competing uploads), each summed over
+    /// the hosts first: (the node's, the uploads'). `None` where none of
+    /// `hosts` had contended time its link could carry anything in.
+    pub fn contended_shares(&self, hosts: &[HostIx]) -> Option<[f64; 2]> {
+        let wan = self.wan.as_ref()?;
+        let from = self.scenario.swarms.iter().map(|s| s.start).min()?;
+        let to = self.scenario.swarms.iter().map(|s| s.stop).max()?;
+        let (mut node, mut upload, mut capacity) = (0u64, 0u64, 0u64);
+        for &h in hosts {
+            let Some(spec) = self.scenario.hosts.get(h) else {
+                continue;
+            };
+            let Some(w) = wan.hosts.iter().find(|w| w.name == spec.name) else {
+                continue;
+            };
+            if w.up_sent.is_empty() {
+                continue;
+            }
+            let mut spans: Vec<(Duration, Duration)> = w
+                .competing_spans
+                .iter()
+                .filter_map(|&(a, b)| Some((a.to_std()?.max(from), b.to_std()?.min(to))))
+                .filter(|(a, b)| a < b)
+                .collect();
+            spans.sort_unstable();
+            spans.dedup_by(|next, kept| {
+                let joins = next.0 <= kept.1;
+                if joins {
+                    kept.1 = kept.1.max(next.1);
+                }
+                joins
+            });
+            for (a, b) in spans {
+                let moved = |log: &[(strims_base::time::Duration, u64)]| {
+                    competing_before(log, b.into()) - competing_before(log, a.into())
+                };
+                node += moved(&w.up_sent);
+                upload += competing_charge(w.site.profile.framing, moved(&w.competing));
+                capacity += available(spec, &[], a, b);
+            }
+        }
+        (capacity > 0).then(|| [node, upload].map(|x| x as f64 / capacity as f64))
+    }
+
     /// A queueing delay reading at `hosts` (`read`, in milliseconds, from
     /// each meter sample) against their uplink queues as `truth` takes
     /// them, over the samples that had a delay while a swarm streamed: the
@@ -1482,7 +1537,7 @@ impl Report {
                     self.scenario
                         .hosts
                         .iter()
-                        .any(|h| h.upload_capacity.is_some()),
+                        .any(|h| h.upload_capacity.is_some() || h.upload_capacity_live),
                 ),
             )
             .str(RowText::ClockSkew, &self.scenario.clock_skew.to_string())
@@ -1614,6 +1669,15 @@ impl Report {
                         .num(RowNum::reading_fp_role(reading, name), fp)
                         .num(RowNum::reading_fn_role(reading, name), fneg);
                 }
+            }
+        }
+        let others: Vec<HostIx> = (0..self.scenario.hosts.len())
+            .filter(|h| !seeds.contains(h))
+            .collect();
+        for (role, hosts) in [("seeds", &seeds), ("others", &others)] {
+            if let Some([node, upload]) = self.contended_shares(hosts) {
+                j.num(RowNum::contended_share_side_role("node", role), node)
+                    .num(RowNum::contended_share_side_role("upload", role), upload);
             }
         }
         let (idle, declined) = self.declined(swarm);

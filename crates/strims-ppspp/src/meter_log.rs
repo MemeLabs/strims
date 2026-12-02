@@ -172,6 +172,9 @@ impl MeterReading {
             latest_delay,
             delivered,
             reading,
+            // A test's meter, whose readings no replay makes again: the
+            // parts are its busy time's, with the told figure as the hint.
+            told: _,
         } = self.0;
         let capacity = match reading {
             CapacityReading::Busy(BusyReading {
@@ -246,6 +249,7 @@ impl MeterReading {
             latest_delay: p.latest_delay,
             delivered: p.delivered,
             reading,
+            told: false,
         })
     }
 

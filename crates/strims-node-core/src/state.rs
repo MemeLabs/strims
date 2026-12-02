@@ -554,11 +554,12 @@ impl State {
         let rpc_class = vnic.add_qos_class(vnic.qos_root(), rpc::PEER_RPC_QOS_WEIGHT)?;
         let broker_class = vnic.add_qos_class(vnic.qos_root(), rpc::BROKER_QOS_WEIGHT)?;
         let mut runner = Runner::new(fork(&mut rng));
-        runner.set_upload_capacity(upload_hint(config.upload_capacity, config.rate_limit));
         let meters_uplink = config.upload_meter == UploadMeterKind::Uplink;
         runner.set_push_read(config.push_read || meters_uplink);
         runner.set_reads_unsent(reads_unsent);
         runner.set_upload_meter(config.upload_meter);
+        // After the kind, which says whether a 0 stands.
+        runner.set_upload_capacity(upload_hint(config.upload_capacity, config.rate_limit));
         let meter_capture = config.ppspp_capture.as_ref().is_some_and(|c| c.meter);
         runner.set_meter_log(config.meter_log.is_some() || meter_capture);
         runner.set_forecasts(config.forecast_log);

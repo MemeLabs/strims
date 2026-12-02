@@ -1663,6 +1663,10 @@ pub(crate) struct Scheduler {
     /// Per host with competing uploads, [`Scheduler::cross_bytes`] every
     /// [`QUEUE_SAMPLE_EVERY`]: (time since the start, bytes).
     cross_sent: Vec<Vec<(Duration, u64)>>,
+    /// Per host with competing uploads, what its link had charged its own
+    /// traffic at each of [`Scheduler::cross_sent`]'s samples
+    /// ([`WanHostReport::up_sent`]).
+    up_sent: Vec<Vec<(Duration, u64)>>,
     /// Per host with competing uploads, [`Scheduler::cross_bytes`] after
     /// each walk that moved it, stamped with the walk's time: what they had
     /// sent before a time is the last entry stamped before it, the same
@@ -1956,6 +1960,7 @@ impl Scheduler {
             cross,
             cross_bytes: vec![0; spec.hosts.len()],
             cross_sent: vec![Vec::new(); spec.hosts.len()],
+            up_sent: vec![Vec::new(); spec.hosts.len()],
             cross_log: vec![Vec::new(); spec.hosts.len()],
             cross_cwnd: vec![Vec::new(); spec.hosts.len()],
             drops: vec![0; spec.hosts.len()],
@@ -2285,6 +2290,11 @@ impl Scheduler {
                 };
                 if samples.last().is_none_or(|&(t, _)| t < now - epoch()) {
                     samples.push((now - epoch(), bytes));
+                    let acks = self.ack_bytes.get(c.host).copied().unwrap_or(0);
+                    let own = self.net.stats(c.host).up_bytes + acks;
+                    if let Some(s) = self.up_sent.get_mut(c.host) {
+                        s.push((now - epoch(), own));
+                    }
                     let window = self
                         .cross
                         .iter()
@@ -2322,6 +2332,16 @@ impl Scheduler {
         self.send(start, later);
         self.run_events(now);
         self.sctp_closes();
+    }
+
+    /// How many of host `h`'s competing uploads send data at `t` (time
+    /// since the start): from its first, past its setup, to its stop.
+    pub(crate) fn competing_sending(&self, h: HostIx, t: std::time::Duration) -> usize {
+        let t = sim_time(t);
+        self.cross
+            .iter()
+            .filter(|c| c.host == h && !c.data_at.is_nil() && c.data_at <= t && t < c.stop)
+            .count()
     }
 
     /// Host `h`'s competing uploads' log ([`Scheduler::cross_log`]).
@@ -5403,6 +5423,13 @@ impl Scheduler {
                         up_queue_until: None,
                         competing: self.cross_sent.get(h).cloned().unwrap_or_default(),
                         competing_log: self.cross_log.get(h).cloned().unwrap_or_default(),
+                        up_sent: self.up_sent.get(h).cloned().unwrap_or_default(),
+                        competing_spans: self
+                            .cross
+                            .iter()
+                            .filter(|c| c.host == h && !c.data_at.is_nil())
+                            .map(|c| (c.data_at - epoch(), c.stop - epoch()))
+                            .collect(),
                         queue_drops: self.drops.get(h).copied().unwrap_or(0),
                         queue_drop_packets: self.drop_packets.get(h).copied().unwrap_or(0),
                         acks: self.acks.get(h).copied().unwrap_or(0),

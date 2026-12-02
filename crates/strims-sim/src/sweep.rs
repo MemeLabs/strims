@@ -82,6 +82,13 @@
 //!   capacity schedule's mean) in channel bytes at a full message's share
 //!   ([`full_share`](crate::report::full_share)), within its rate limit
 //!   ([`HostSpec::upload_capacity`](crate::HostSpec::upload_capacity)).
+//!   `=full` and `=half` tell every WAN host live, as `=1` does, an ideal
+//!   figure in place of the truth
+//!   ([`HostSpec::upload_ideal`](crate::HostSpec::upload_ideal)): the truth
+//!   of its link with no competing upload on it, which `=half` divides by 1
+//!   and the competing uploads sending on the host. Where `=1`'s figure
+//!   bounds the node's own meter, these are the whole of it
+//!   ([`UploadIdeal`](crate::UploadIdeal)). They take no `-static`.
 //! - `STRIMS_SIM_MINUTES=<m>` sets the stream length of the scenarios that
 //!   take one ([`stream_minutes`]).
 //! - `STRIMS_SIM_CHUNK=<bytes>` and `STRIMS_SIM_MUNRO=<bytes>` give every
@@ -274,7 +281,7 @@ use strims_wan::live::{Encoder, Sign};
 use crate::report::Report;
 use crate::run::run;
 use crate::skew::ClockSkew;
-use crate::spec::{Arrivals, Departures, HostIx, HostSet, Scenario, SendBuffer};
+use crate::spec::{Arrivals, Departures, HostIx, HostSet, Scenario, SendBuffer, UploadIdeal};
 use crate::wan::SctpProfile;
 
 /// A media swarm's chunk size without `STRIMS_SIM_CHUNK`: a video swarm's.
@@ -476,6 +483,51 @@ fn replay(test: &str, seed: u64) -> String {
     format!(
         "replay: STRIMS_SIM_SEED={seed} cargo test -p strims-sim --release --test scenarios {test} -- --exact --nocapture --include-ignored"
     )
+}
+
+/// `STRIMS_SIM_KNOWN_UPLINK=<which>` (the module docs) on `spec`. A value
+/// it doesn't know tells no host.
+fn tell_uplinks(spec: &mut Scenario, which: &str) -> Result<(), String> {
+    let seeds: Vec<HostIx> = spec.swarms.iter().map(|s| s.seed).collect();
+    let (which, live) = match which.strip_suffix("-static") {
+        Some(w) => (w, false),
+        None => (which, true),
+    };
+    let ideal = match which {
+        "full" => Some(UploadIdeal::Full),
+        "half" => Some(UploadIdeal::Half),
+        _ => None,
+    };
+    if ideal.is_some() && !live {
+        return Err("the ideal figures are told live: no -static".to_owned());
+    }
+    for (i, h) in spec.hosts.iter_mut().enumerate() {
+        let seed = seeds.contains(&i);
+        let told = match which {
+            "1" => true,
+            "seed" => seed,
+            "viewers" => !seed,
+            _ => ideal.is_some(),
+        };
+        if told && let Some(site) = h.site {
+            if live {
+                h.upload_capacity_live = true;
+                h.upload_ideal = ideal;
+            } else {
+                // Told before it sends: what the link carries in channel
+                // bytes, at a full message's share, within its rate limit,
+                // as the truth before any of its windows is near
+                // saturation.
+                let link = h
+                    .up_capacity
+                    .as_ref()
+                    .map_or(site.profile.up, |c| c.mean_rate());
+                let full = (link as f64 * crate::report::full_share(h)) as u64;
+                h.upload_capacity = Some(h.uplink.map_or(full, |l| l.min(full)));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[allow(clippy::panic)] // a failed sweep fails its test
@@ -1124,37 +1176,15 @@ fn sweep_seeds(
                 });
             }
         }
-        if let Some(which) = known_uplink.as_deref() {
-            let seeds: Vec<HostIx> = spec.swarms.iter().map(|s| s.seed).collect();
-            let (which, live) = match which.strip_suffix("-static") {
-                Some(w) => (w, false),
-                None => (which, true),
-            };
-            for (i, h) in spec.hosts.iter_mut().enumerate() {
-                let seed = seeds.contains(&i);
-                let told = match which {
-                    "1" => true,
-                    "seed" => seed,
-                    "viewers" => !seed,
-                    _ => false,
-                };
-                if told && let Some(site) = h.site {
-                    if live {
-                        h.upload_capacity_live = true;
-                    } else {
-                        // Told before it sends: what the link carries in
-                        // channel bytes, at a full message's share, within
-                        // its rate limit, as the truth before any of its
-                        // windows is near saturation.
-                        let link = h
-                            .up_capacity
-                            .as_ref()
-                            .map_or(site.profile.up, |c| c.mean_rate());
-                        let full = (link as f64 * crate::report::full_share(h)) as u64;
-                        h.upload_capacity = Some(h.uplink.map_or(full, |l| l.min(full)));
-                    }
-                }
-            }
+        if let Some(which) = known_uplink.as_deref()
+            && let Err(e) = tell_uplinks(&mut spec, which)
+        {
+            fail(
+                test,
+                seed,
+                &format!("STRIMS_SIM_KNOWN_UPLINK={which}: {e}"),
+                &[],
+            );
         }
         if seed_links {
             spec.link_seed_to_viewers();
@@ -1382,6 +1412,52 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    #[test]
+    #[allow(clippy::indexing_slicing)]
+    fn known_uplink_tells_the_hosts_it_names_the_truth_or_an_ideal() {
+        let site = Site::new(strims_wan::City::Chicago, strims_wan::Access::Cable);
+        let told = |which: &str| {
+            let mut s = Scenario::new("told");
+            for name in ["seed", "viewer"] {
+                let h = s.host(name, None);
+                s.hosts[h].site = Some(site);
+            }
+            s.host("offline", None);
+            s.swarm(crate::spec::SwarmSpec::live(
+                0,
+                vec![1],
+                100_000,
+                Duration::from_secs(1),
+                Duration::from_secs(9),
+            ));
+            tell_uplinks(&mut s, which).map(|()| {
+                s.hosts
+                    .iter()
+                    .map(|h| {
+                        let once = h.upload_capacity.is_some();
+                        (h.upload_capacity_live, h.upload_ideal, once)
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        let (no, live, once) = (
+            (false, None, false),
+            (true, None, false),
+            (false, None, true),
+        );
+        assert_eq!(told("1").unwrap(), [live, live, no]);
+        assert_eq!(told("seed").unwrap(), [live, no, no]);
+        assert_eq!(told("viewers").unwrap(), [no, live, no]);
+        assert_eq!(told("1-static").unwrap(), [once, once, no]);
+        for (which, ideal) in [("full", UploadIdeal::Full), ("half", UploadIdeal::Half)] {
+            let x = (true, Some(ideal), false);
+            assert_eq!(told(which).unwrap(), [x, x, no]);
+            assert!(told(&format!("{which}-static")).is_err());
+        }
+        assert_eq!(told("off").unwrap(), [no, no, no]);
+        assert_eq!(told("0").unwrap(), [no, no, no]);
+    }
 
     /// A log knob's value reads as [`HostSet::parse`] reads it, and a
     /// refusal names the knob and its value once.

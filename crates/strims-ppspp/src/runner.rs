@@ -943,9 +943,12 @@ impl Runner {
     /// shows a saturated link below it (the uplink meter's: where that is
     /// less), from this call on: every swarm's reading takes it at once, the
     /// rest of the reading as of the last tick. It comes from the node's own
-    /// configuration, never from a peer.
+    /// configuration, never from a peer. A test's meter
+    /// ([`UploadMeterKind::Told`]) takes it as the capacity whatever it
+    /// measures, 0 too.
     pub fn set_upload_capacity(&mut self, bytes_per_sec: Option<u64>) {
-        let hint = bytes_per_sec.filter(|&b| b > 0);
+        let told = self.upload.told();
+        let hint = bytes_per_sec.filter(|&b| b > 0 || told);
         self.upload.feed_untimed(MeterInput::Hint(hint));
         for sched in self
             .swarms

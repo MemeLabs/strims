@@ -35,6 +35,9 @@
 //! | Two or more, whatever they are | the busy time's |
 //! | None | the busy time's, which nothing asks |
 //!
+//! [`UploadMeterKind::Told`], a test's, has the busy time's whatever the role,
+//! and answers every question of a capacity with the hint as it stands.
+//!
 //! The uplink meter's program goes by what one budget pays for, whoever takes
 //! it, and by units that leave the node in a burst. A seed that allocates has
 //! both. A relay has no budget: what its admission pays for is what it has
@@ -228,6 +231,17 @@ pub enum UploadMeterKind {
     /// [`crate::uplink_meter::node`] says what its readings go by and what that
     /// risks.
     Uplink,
+    /// For tests and sims alone: a meter with perfect knowledge, that of a
+    /// driver which tells it. The capacity the driver knows
+    /// ([`crate::Runner::set_upload_capacity`]) is the reading of every
+    /// question of a capacity, however busy the uplink and whatever was
+    /// measured: a first wave's, a seed's budget's, a relay's and what
+    /// `PushStats` says. No growth bounds it, and a 0 is a capacity of
+    /// nothing, not an unknown one. Without one there is no reading. The busy
+    /// time's meter runs under it and says the rest (the busy times, the
+    /// queueing delays, whether a queue stands). Set it before the capacity:
+    /// of another kind a 0 is dropped.
+    Told,
 }
 
 /// The busy fraction below which the busy time can't tell the capacity apart
@@ -344,6 +358,8 @@ pub(crate) struct UploadInfo {
     pub(crate) delivered: f64,
     /// What the node's capacity meter reads.
     pub(crate) reading: CapacityReading,
+    /// The hint is the capacity, whoever asks ([`UploadMeterKind::Told`]).
+    pub(crate) told: bool,
 }
 
 /// What a runner's one capacity meter reads, which `UploadInfo`'s questions
@@ -521,6 +537,9 @@ impl UploadInfo {
     /// of the busy time's, which weighs the hint itself, or the uplink meter's,
     /// the same whoever asks.
     fn read(&self, busy: impl FnOnce(&BusyReading) -> Option<f64>) -> Option<f64> {
+        if self.told {
+            return self.hint.map(|h| h as f64);
+        }
         match &self.reading {
             CapacityReading::Busy(m) => busy(m),
             CapacityReading::Uplink(u) => match (u.capacity, self.hint.map(|h| h as f64)) {
@@ -923,6 +942,11 @@ impl UploadMeter {
         }
     }
 
+    /// Whether the kind is [`UploadMeterKind::Told`].
+    pub(crate) fn told(&self) -> bool {
+        self.kind == UploadMeterKind::Told
+    }
+
     pub(crate) fn runs_uplink(&self) -> bool {
         matches!(&self.capacity, CapacityMeter::Uplink(_))
     }
@@ -1034,6 +1058,7 @@ impl UploadMeter {
             queue_delay: self.queue_delay,
             latest_delay: self.latest_delay,
             delivered: self.delivered,
+            told: self.kind == UploadMeterKind::Told,
             reading: match &mut self.capacity {
                 CapacityMeter::Busy(m) => CapacityReading::Busy(m.reading(rate, now)),
                 CapacityMeter::Uplink(m) => CapacityReading::Uplink(m.reading()),

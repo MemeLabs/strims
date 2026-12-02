@@ -3007,6 +3007,8 @@ impl Network {
                 up_queue_until: None,
                 competing: Vec::new(),
                 competing_log: Vec::new(),
+                up_sent: Vec::new(),
+                competing_spans: Vec::new(),
                 queue_drops: 0,
                 queue_drop_packets: 0,
                 acks: 0,

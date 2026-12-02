@@ -96,8 +96,14 @@ pub struct HostSpec {
     /// the truth, or less where the meter's link was busy for at least half
     /// its window (it takes the lower of what it knows and what it
     /// measures); a truth of 0 tells it no capacity, which leaves it none
-    /// known, so its meter measures there.
+    /// known, so its meter measures there. An [`UploadIdeal`] is taken as
+    /// the capacity itself.
     pub upload_capacity_live: bool,
+    /// With [`HostSpec::upload_capacity_live`], what the oracle tells in
+    /// place of the truth: an [`UploadIdeal`], which gives a competing
+    /// upload none of the link's bytes. `None` tells the truth, what such
+    /// an upload leaves.
+    pub upload_ideal: Option<UploadIdeal>,
     pub max_peers: u32,
     /// vpn routing for this host; `None` uses [`Scenario::routing`].
     pub routing: Option<Routing>,
@@ -176,6 +182,30 @@ pub struct Competing {
     pub start: Duration,
     pub stop: Duration,
     pub rtt: Duration,
+}
+
+/// The ideal figure the live oracle tells a node
+/// ([`HostSpec::upload_ideal`]), `STRIMS_SIM_KNOWN_UPLINK`'s `full` and
+/// `half`: the meter's truth of its link with no competing upload on it
+/// ([`Report::ideal_upload_at`](crate::Report::ideal_upload_at)), a
+/// reference for what a swarm would do with the best meter there could be.
+/// The two differ only while a competing upload runs on the host.
+///
+/// The figure is the node's meter, not a bound on one: such a node has
+/// [`UploadMeterKind::Told`], whatever the flags, so every question of a
+/// capacity (a first wave's, a seed's budget's, a relay's admission and
+/// shedding, `PushStats`) is answered by what it was told last, however busy
+/// its uplink, and a 0 (an outage, say) is a capacity of nothing. What its
+/// schedulers go by beside a capacity (queueing delays, standing queues, busy
+/// times, its other swarms' commitments) is as without.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UploadIdeal {
+    /// The link's capacity, whatever else runs on it.
+    Full,
+    /// The capacity over 1 + the competing uploads sending data on the
+    /// host: an even share of it between them and the node. The host's rate limit,
+    /// the node's own, is not shared.
+    Half,
 }
 
 /// The round trips an iperf3 client takes from its start to its first
@@ -1523,6 +1553,7 @@ impl Scenario {
             uplink,
             upload_capacity: None,
             upload_capacity_live: false,
+            upload_ideal: None,
             max_peers: 64,
             routing: None,
             listen: true,

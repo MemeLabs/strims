@@ -788,6 +788,15 @@ pub struct WanHostReport {
     /// its wait in the queue): the truth's competing uploads
     /// (`competing_before`).
     pub competing_log: Vec<(strims_base::time::Duration, u64)>,
+    /// With competing uploads, the bytes its link has charged the node's own
+    /// traffic that its uplink took (`stats.up_bytes` and `ack_bytes`:
+    /// resends and pure acknowledgements in), at the times of `competing`'s
+    /// samples; empty on a testbed run.
+    pub up_sent: Vec<(strims_base::time::Duration, u64)>,
+    /// With competing uploads, the time each sent data over, as the run
+    /// left it: from its first, past its setup, to its stop, which a
+    /// host's loss brings forward. Empty on a testbed run.
+    pub competing_spans: Vec<(strims_base::time::Duration, strims_base::time::Duration)>,
     /// With the window model, the segments its connections lost to a full
     /// access queue, up or down, and the pure acknowledgements (SACKs alone
     /// on a data channel) its uplink carried, with the bytes its link
@@ -1695,6 +1704,19 @@ impl Report {
         upload_truth(spec, last, log, t)
     }
 
+    /// The ideal figure the live oracle tells host `h` at `t` (time since
+    /// the start) with `sharers` on its link
+    /// ([`UploadIdeal`](crate::UploadIdeal)), from its meter samples before
+    /// `t` as [`upload_cap_at`](Report::upload_cap_at) takes them; `None`
+    /// with neither a site nor a rate limit.
+    pub fn ideal_upload_at(&self, h: HostIx, sharers: u64, t: std::time::Duration) -> Option<u64> {
+        let spec = self.scenario.hosts.get(h)?;
+        let samples = self.hosts.get(h).map_or(&[][..], |r| &r.runner.meter[..]);
+        let k = samples.partition_point(|m| m.asked < t);
+        let last = k.checked_sub(1).and_then(|i| samples.get(i));
+        ideal_upload(spec, last, sharers, t)
+    }
+
     /// The upload meter's readings at `h` while a swarm was live, as
     /// fractions of what the host could upload at each sample
     /// ([`upload_cap_at`](Report::upload_cap_at)):
@@ -2230,12 +2252,36 @@ pub(crate) fn upload_truth(
     competing: &[(strims_base::time::Duration, u64)],
     t: std::time::Duration,
 ) -> Option<u64> {
+    shared_upload(spec, last, competing, 1, t)
+}
+
+/// The ideal figure the live oracle tells in place of the truth
+/// ([`UploadIdeal`](crate::spec::UploadIdeal)): [`upload_truth`] with no
+/// competing upload's bytes off the link, and the link's part over
+/// `sharers`, at least 1, before the rate limit.
+pub(crate) fn ideal_upload(
+    spec: &crate::spec::HostSpec,
+    last: Option<&crate::stats::MeterSample>,
+    sharers: u64,
+    t: std::time::Duration,
+) -> Option<u64> {
+    shared_upload(spec, last, &[], sharers, t)
+}
+
+/// [`upload_truth`], with the link's part over `sharers`.
+fn shared_upload(
+    spec: &crate::spec::HostSpec,
+    last: Option<&crate::stats::MeterSample>,
+    competing: &[(strims_base::time::Duration, u64)],
+    sharers: u64,
+    t: std::time::Duration,
+) -> Option<u64> {
     let to = t;
     let from = to.saturating_sub(TRUTH_WINDOW);
     let site = spec.site.map(|_| {
         let avail = available(spec, competing, from, to) as f64 * TRUTH_WINDOW.as_secs_f64()
             / (to - from).as_secs_f64().max(1e-9);
-        (avail * own_share(spec, last)) as u64
+        (avail * own_share(spec, last)) as u64 / sharers.max(1)
     });
     // The rate limit is QoS's, in what vnic hands the transports.
     let limit = spec.uplink.map(|l| (l as f64 * channel_share(last)) as u64);
@@ -2277,10 +2323,15 @@ pub(crate) fn available(
         }
     };
     let framing = s.profile.framing;
-    let w = crate::wan::CROSS_WIRE as u64;
     let cross = competing_before(competing, t) - competing_before(competing, f);
-    let cross = cross * framing.message(crate::wan::CROSS_WIRE, 2) as u64 / w;
-    carried.saturating_sub(cross)
+    carried.saturating_sub(competing_charge(framing, cross))
+}
+
+/// What a link of `framing` charges `bytes` of a competing upload's IP
+/// bytes, at what it charges a segment.
+pub(crate) fn competing_charge(framing: strims_wan::framing::Framing, bytes: u64) -> u64 {
+    let w = crate::wan::CROSS_WIRE as u64;
+    bytes * framing.message(crate::wan::CROSS_WIRE, 2) as u64 / w
 }
 
 /// Host `spec`'s outages that overlap `(from, to)` (times since the
@@ -2437,5 +2488,30 @@ mod tests {
         assert!(spearman(&tied).is_some_and(|r| (r - 0.866_025_4).abs() < 1e-6));
         assert_eq!(spearman(&[(1.0, 1.0), (1.0, 2.0), (1.0, 3.0)]), None);
         assert_eq!(spearman(&[(1.0, 1.0), (2.0, 2.0)]), None);
+    }
+
+    /// The ideal figure is the truth of the link without its competing
+    /// uploads, shared before the rate limit.
+    #[test]
+    #[allow(clippy::unwrap_used, clippy::indexing_slicing)]
+    fn the_ideal_figure_shares_the_link_and_not_the_rate_limit() {
+        use strims_base::time::Duration as D;
+        use strims_wan::{Access, City, Site};
+        let s = std::time::Duration::from_secs;
+        let mut sim = crate::spec::Scenario::new("ideal");
+        let h = sim.host("a", None);
+        let mut spec = sim.hosts[h].clone();
+        spec.site = Some(Site::new(City::Chicago, Access::Cable));
+        let log = [(D::from_secs(1), 0), (D::from_millis(1_500), 200_000)];
+        let alone = upload_truth(&spec, None, &[], s(2)).unwrap();
+        let left = upload_truth(&spec, None, &log, s(2)).unwrap();
+        assert!(left < alone, "{left} {alone}");
+        assert_eq!(ideal_upload(&spec, None, 1, s(2)), Some(alone));
+        assert_eq!(ideal_upload(&spec, None, 0, s(2)), Some(alone));
+        assert_eq!(ideal_upload(&spec, None, 2, s(2)), Some(alone / 2));
+        assert_eq!(ideal_upload(&spec, None, 3, s(2)), Some(alone / 3));
+        spec.uplink = Some(alone * 3 / 4);
+        assert_eq!(ideal_upload(&spec, None, 1, s(2)), spec.uplink);
+        assert_eq!(ideal_upload(&spec, None, 2, s(2)), Some(alone / 2));
     }
 }

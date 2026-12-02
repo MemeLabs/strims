@@ -30,6 +30,49 @@ fn uplink(capacity: Option<f64>) -> CapacityReading {
 }
 
 #[test]
+fn a_told_capacity_is_the_answer_to_every_question_of_one() {
+    // Far above what was written, far under it and 0, with the uplink idle
+    // and saturated, a queue standing or not: where main takes the hint it
+    // is bounded or bounds, here it is the figure.
+    for hint in [5_000_000u64, 200, 0] {
+        for busy in [0.0, 1.0] {
+            for draining in [false, true] {
+                let u = UploadInfo {
+                    rate: 1000,
+                    busy,
+                    hint: Some(hint),
+                    reading: CapacityReading::Busy(BusyReading {
+                        drained: draining.then_some(400.0),
+                        draining,
+                        written_peak: 1000.0,
+                        latest_floor: None,
+                    }),
+                    told: true,
+                    ..Default::default()
+                };
+                let want = Some(hint as f64);
+                assert_eq!(u.capacity(), want);
+                assert_eq!(u.relay_capacity(), want);
+                assert_eq!(u.seed_capacity(false), want);
+                assert_eq!(u.seed_capacity(true), want);
+                assert_eq!(u.for_budget().capacity(), want);
+                // The rest of the reading is as without.
+                assert_eq!(u.queue_stands(), draining);
+                assert_eq!(u.shown(), busy >= SATURATED_BUSY);
+            }
+        }
+    }
+    let unknown = UploadInfo {
+        rate: 1000,
+        busy: 1.0,
+        told: true,
+        ..Default::default()
+    };
+    assert_eq!(unknown.capacity(), None);
+    assert_eq!(unknown.relay_capacity(), None);
+}
+
+#[test]
 fn capacity_is_the_rate_while_busy() {
     let u = UploadInfo {
         rate: 1000,

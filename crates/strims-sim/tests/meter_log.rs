@@ -34,7 +34,7 @@ use strims_sim::meter_capture::{self, EXTRACT_GRID, EXTRACT_ORIGIN, MANIFEST, Re
 use strims_sim::seed_pin::{self, SeedPin};
 use strims_sim::{
     Departure, Fault, HostIx, MeterLogs, Scenario, SctpProfile, SendBuffer, SwarmSpec, Transport,
-    run,
+    UploadIdeal, run,
 };
 use strims_wan::{Access, City, Site};
 
@@ -590,9 +590,17 @@ fn captured(name: &str) -> (PathBuf, Scenario) {
 #[test]
 fn a_meter_capture_refuses_a_run_that_would_tell_the_truth() {
     type Tell = fn(&mut Scenario);
-    let tells: [(&str, Tell); 6] = [
+    let tells: [(&str, Tell); 8] = [
         ("told", |s| s.hosts[RELAY].upload_capacity = Some(1_000_000)),
         ("live", |s| s.hosts[RELAY].upload_capacity_live = true),
+        ("full", |s| {
+            s.hosts[RELAY].upload_capacity_live = true;
+            s.hosts[RELAY].upload_ideal = Some(UploadIdeal::Full);
+        }),
+        ("half", |s| {
+            s.hosts[RELAY].upload_capacity_live = true;
+            s.hosts[RELAY].upload_ideal = Some(UploadIdeal::Half);
+        }),
         // As `host_at` caps a node, at 90 % of its site's uplink.
         ("capped", |s| s.hosts[SEED].uplink = Some(1_000_000)),
         ("fault", |s| {

@@ -40,7 +40,7 @@ use crate::report::{
     RequestHostRecord, SeedDecisionHostRecord, SeedSendHostRecord, TimerHostRecord, VpnReport,
 };
 use crate::skew::OffsetCapture;
-use crate::spec::{HostIx, Scenario, Transport};
+use crate::spec::{HostIx, Scenario, Transport, UploadIdeal};
 use crate::stats::{Answer, HostStats, TransferSample};
 use crate::stream::{FrameParser, JoinRewind, MediaParser, Parsed, SeqSet, ViewerStats};
 use crate::wan::SharedWan;
@@ -856,9 +856,14 @@ impl World {
             c.vpn.peer_index_answers = strims_vpn::IndexAnswers::Sample;
         }
         c.push_read = self.spec.exp.contains("push-read");
-        c.upload_meter = self.spec.exp_upload_meter();
+        // An ideal figure is the node's whole meter, whatever the flags.
+        c.upload_meter = if spec.upload_ideal.is_some() {
+            strims_ppspp::UploadMeterKind::Told
+        } else {
+            self.spec.exp_upload_meter()
+        };
         c.upload_capacity = if spec.upload_capacity_live {
-            self.upload_truth(h)
+            self.told_upload(h)
         } else {
             spec.upload_capacity
         };
@@ -1841,15 +1846,36 @@ impl World {
         crate::report::upload_truth(spec, last, log, sim_now())
     }
 
-    /// The live oracle as a stats sample of host `h` is asked for: the
-    /// truth it tells the node now, ahead of the sample, which records it
+    /// What the live oracle tells host `h` now: the meter's truth
+    /// ([`upload_truth`](World::upload_truth)), or its host's ideal figure
+    /// ([`HostSpec::upload_ideal`](crate::HostSpec::upload_ideal)).
+    fn told_upload(&self, h: HostIx) -> Option<u64> {
+        let spec = self.spec.hosts.get(h)?;
+        let Some(ideal) = spec.upload_ideal else {
+            return self.upload_truth(h);
+        };
+        let now = sim_now();
+        let sharers = match ideal {
+            UploadIdeal::Full => 1,
+            UploadIdeal::Half => {
+                let wan = self.wan.lock();
+                1 + wan.as_ref().map_or(0, |s| s.competing_sending(h, now))
+            }
+        };
+        let st = self.st.borrow();
+        let last = st.hosts.get(h).and_then(|hs| hs.stats.last_meter());
+        crate::report::ideal_upload(spec, last, sharers as u64, now)
+    }
+
+    /// The live oracle as a stats sample of host `h` is asked for: what it
+    /// tells the node now, ahead of the sample, which records it
     /// (its own truth is read at its answer); `None` for a host it doesn't
     /// tell.
     pub fn oracle(&self, h: HostIx) -> Option<u64> {
         if !self.spec.hosts.get(h)?.upload_capacity_live {
             return None;
         }
-        let told = self.upload_truth(h)?;
+        let told = self.told_upload(h)?;
         self.record(|st| {
             if let Some(hs) = st.hosts.get_mut(h) {
                 hs.stats.told(told);
