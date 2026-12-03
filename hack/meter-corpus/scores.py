@@ -407,3 +407,30 @@ def table(summary, meters=METERS, width=44):
     if few:
         out.append(f"groups of fewer than {MIN_RUNS} runs, left out: {few}")
     return "\n".join(out)
+
+
+def designer(summary, judged, nulls, ticks, worst=None):
+    """What a candidate's designer is told of a use (DESIGNER.md, "What comes
+    back"), as text. It is made of what it names alone: of the PAIRED kinds'
+    groups of MIN_RUNS runs or more the candidate's own figures and its paired
+    difference, the verdict, the ticks it read nothing at, and `worst`'s run
+    ids, where given."""
+    width = 44
+    out = [f"{'group':<{width}}{'runs':>5}{'rows':>8}" + "".join(f"{h:>7}" for h, _ in HEADS)
+           + "   candidate - main |err| [95 %]"]
+    for kind in PAIRED:
+        for label, group in summary.get(kind, {}).items():
+            if group.get("few"):
+                continue
+            name = kind if kind == "pooled" else label if kind == "role" else f"{kind}={label}"
+            d, p = group["meters"]["candidate"], group["paired"]
+            out.append(f"{name:<{width}}{group['runs']:>5}{group['rows']:>8}" + "".join(number(d[c]) for _, c in HEADS)
+                       + f"   {number(p['abs_err'], places=3)} [{number(p['lo'], places=3)},"
+                         f"{number(p['hi'], places=3)}]")
+    out += ["", f"the candidate read nothing at {nulls} of {ticks} ticks", "", "verdict:",
+            *(f"  {group:28} {word}" for group, word in judged),
+            "PASS" if all(word == "pass" for _, word in judged) else "FAIL"]
+    if worst is not None:
+        out += ["", f"the runs worst against main ({WORST} at most, worst first):",
+                *([f"  {rid}" for rid in worst] or ["  none is worse"])]
+    return "\n".join(out) + "\n"

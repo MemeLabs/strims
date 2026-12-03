@@ -242,6 +242,34 @@ class Replays(unittest.TestCase):
         self.assertEqual(roles["relay filled"]["rows"], 34 * 51)
         self.assertEqual(roles["seed filled"]["rows"], 34 * 48)
 
+    def test_a_use_writes_the_designers_view(self):
+        self.gate()
+        mapped = self.corpus.private / "map.json"
+        self.addCleanup(mapped.write_bytes, mapped.read_bytes())
+        runs = json.loads(mapped.read_text())
+        for run in runs["runs"].values():
+            run.update(family="secret-family", stack="secret-stack", bucket="secret-bucket")
+        mapped.write_text(json.dumps(runs))
+        for argv in (("run", "good", "--commit", "a", "--note", "secret-note"), ("validate", "good", "--commit", "a")):
+            self.assertEqual(self.call(*argv), 0, self.out.getvalue())
+        uses = self.corpus.private / "score" / "uses"
+        view = (uses / "dev-01" / "designer.txt").read_text()
+        self.assertIn(f"for the designer, this file alone: {uses / 'dev-01' / 'designer.txt'}", self.out.getvalue())
+        self.assertTrue(view.startswith(f"dev-01: good at {'a' * 8}\n"), view)
+        for said in ("seed filled", "blind=relay filled", "read nothing at 0 of", "PASS", "none is worse"):
+            self.assertIn(said, view)
+        # The full report has what the view leaves out.
+        full = (uses / "dev-01" / "tables.txt").read_text()
+        for secret in ("secret-family", "secret-stack", "secret-bucket", "uplink"):
+            self.assertIn(secret, full)
+        for secret in ("secret", "uplink", "stack", "bucket", "family", "c" * 40, str(TRUTH)):
+            self.assertNotIn(secret, view)
+        self.assertEqual([x for x in view.splitlines() if x.split()[:1] == ["main"]], [])
+        held = (uses / "validation-01" / "designer.txt").read_text()
+        self.assertIn("PASS", held)
+        self.assertNotIn("worst", held)
+        self.assertNotIn("secret", held)
+
     def test_a_gate_judges_and_stays(self):
         self.gate()
         self.assertEqual(self.call("run", "good", "--commit", "a", "--note", "n"), 0, self.out.getvalue())
@@ -619,6 +647,8 @@ print(signal.getsignal(signal.SIGHUP) == signal.SIG_IGN, signal.getsignal(signal
             self.assertEqual(self.call("run", "good", "--commit", "a", "--note", "n"), 1)
             self.assertIn(f"{rid}: scoring failed (TypeError); dev-01 is spent", self.out.getvalue())
             self.assertEqual(self.entries()[0]["status"], "failed")
+            view = (self.corpus.private / "score" / "uses" / "dev-01" / "designer.txt").read_text()
+            self.assertEqual(view, f"dev-01: good at {'a' * 8}\n\nthe use failed and is spent: there are no figures\n")
             self.assert_no_truth()
         finally:
             truth.write_bytes(whole)

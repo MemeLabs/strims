@@ -9,6 +9,9 @@ on a budget. replay.py is the command line, scores.py the scores.
   runs), and read no error but what a `run` prints. The private directory,
   replay/ and the sims' scenario code are off limits to whoever writes a
   meter.
+- Whoever writes a meter gets of a use its designer view alone
+  (uses/<id>/designer.txt, scores.designer), never what the call prints or any
+  other file.
 - Only the coordinator spends: `run` one of 20 DEV uses, `validate` one of 2,
   `test` the one TEST use, of a candidate whose commit `validate` passed. A
   use is spent once charged, whatever it ends with.
@@ -112,7 +115,9 @@ Under the corpus's private directory, score/:
     ledger.jsonl  a line a charged use; while a line of it isn't one, no use
                   is charged
     log.jsonl     a line a dry use and a ceiling-export
-    uses/<id>/    a use's summary.json and tables.txt, of aggregates
+    uses/<id>/    a use's summary.json and tables.txt, of aggregates, and
+                  designer.txt, the designer's view (a failed use's says no
+                  more than that it failed)
     works.json    the checkouts' work directories calls have run in
 
 A call that was killed outright can leave readings in its work directory,
@@ -182,6 +187,8 @@ CHECK_LIMIT = 120
 REPLAY_BASE = 30 * 60
 REPLAY_EACH = 0.1
 REFERENCE = "--reference"
+# A use's designer view, beside its tables.
+VIEW = "designer.txt"
 # A replay's address space and its /out.
 REPLAY_MEMORY = 1 << 30
 REPLAY_OUT = 64 << 20
@@ -802,6 +809,8 @@ class Scorer:
                 summary = scores.summarize(tally)
                 judged = scores.verdict(summary, gate)
                 self.keep(kept, entry, summary, judged, tally)
+                self.view(kept, entry, scores.designer(summary, judged, nulls, ticks,
+                                                       scores.worst(tally) if kind == "dev" else None))
                 done = {"status": "done", "wall": round(time.monotonic() - began, 1),
                         "headline": summary.get("pooled", {}).get("all"), "verdict": judged}
                 self.ledger.update(n, done)
@@ -809,6 +818,9 @@ class Scorer:
                 reason = str(e) if isinstance(e, Failed) else type(e).__name__
                 self.ledger.update(n, {"status": "failed", "reason": replay_dev.one_line(reason),
                                        "wall": round(time.monotonic() - began, 1)})
+                with contextlib.suppress(OSError):
+                    self.view(kept, entry, "the use failed and is spent: there are no figures\n")
+                    self.say(f"for the designer, this file alone: {kept / VIEW}")
                 if isinstance(e, Failed):
                     raise Failed(f"{e}; {uid} is spent, marked failed in the ledger") from None
                 if isinstance(e, KeyboardInterrupt):
@@ -831,6 +843,11 @@ class Scorer:
         replay_dev.put(d / "summary.json", json.dumps(out, indent=1) + "\n", 0o600)
         replay_dev.put(d / "tables.txt", scores.table(summary) + "\n", 0o600)
 
+    def view(self, d, entry, text):
+        """Writes a use's designer view: `text` under what names the use."""
+        head = f"{entry['id']}: {entry['candidate']} at {entry['commit']}"
+        replay_dev.put(d / VIEW, f"{head}\n\n{text}", 0o600)
+
     def report(self, kind, uid, split, tally, summary, judged, nulls, ticks):
         self.say("", f"{uid} ({split.name}: {tally.runs} runs, {tally.rows} rows; the candidate read nothing at "
                      f"{nulls} of {ticks} ticks)", scores.table(summary), "")
@@ -840,6 +857,7 @@ class Scorer:
         self.say("verdict:", *(f"  {group:28} {word}" for group, word in judged))
         self.say("PASS" if all(word == "pass" for _, word in judged) else "FAIL")
         self.budgets()
+        self.say(f"for the designer, this file alone: {self.state / 'uses' / uid / VIEW}")
 
     def show_ledger(self):
         # Sweeps, unless another call runs.

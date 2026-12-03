@@ -228,5 +228,52 @@ class Aggregation(unittest.TestCase):
         self.assertEqual(scores.worst(tally(3, lambda k: [[row()] * 12])), [])
 
 
+class DesignerView(unittest.TestCase):
+    def summary(self):
+        """Every group of every kind, with a sentinel wherever the designer is
+        told nothing."""
+        def group(runs=40, rows=900):
+            own = dict.fromkeys(scores.COLS, 0.25)
+            return {"runs": runs, "rows": rows,
+                    "meters": {"candidate": own, "main": dict.fromkeys(scores.COLS, 71.71),
+                               "uplink": dict.fromkeys(scores.COLS, 83.83), "secret-meter": own},
+                    "paired": {"abs_err": -0.5, "lo": -0.75, "hi": -0.125, "clusters": 6543},
+                    "passes": "secret-passes", "secret-key": 91.91}
+
+        few = {"few": True, "secret-few": 92.92}
+        return {
+            "pooled": {"all": group()},
+            "role": {"seed filled": group(41, 901), "relay filled": few},
+            "blind": {"seed filled": group(42, 902), "relay unfilled": few},
+            "competing": {"seed filled": group(43, 903), "leaf filled": few},
+            "stack": {"secret-stack": group(5151, 6161)},
+            "bucket": {"secret-bucket": group(5252, 6262)},
+            "family": {"secret-family": group(5353, 6363), "secret-few-family": few},
+            "secret-kind": {"secret-label": group()},
+        }
+
+    def test_it_holds_the_candidates_figures_and_nothing_else(self):
+        judged = [("seed filled", "pass"), ("relay filled", "fail: too few runs")]
+        text = scores.designer(self.summary(), judged, 12, 3456, ["r0123456789abcdef"])
+        for said in ("pooled", "seed filled", "blind=seed filled", "competing=seed filled", "901", "902", "903",
+                     "0.25", "-0.500", "-0.750", "-0.125", "read nothing at 12 of 3456 ticks",
+                     "fail: too few runs", "FAIL", "r0123456789abcdef"):
+            self.assertIn(said, text)
+        for kept in ("secret", "71.71", "83.83", "91.91", "92.92", "uplink", "6543", "5151", "5252", "5353", "6161",
+                     "stack", "bucket", "family", "relay unfilled", "leaf filled", "left out"):
+            self.assertNotIn(kept, text)
+        # A group too few to be told is named by the verdict alone.
+        self.assertEqual(text.count("relay filled"), 1)
+        # `main` is named of the paired difference and the worst runs alone.
+        self.assertEqual([x for x in text.splitlines() if x.split()[:1] == ["main"]], [])
+
+    def test_only_given_runs_are_named(self):
+        judged = [("seed filled", "pass")]
+        text = scores.designer(self.summary(), judged, 0, 1)
+        self.assertNotIn("worst", text)
+        self.assertIn("\nPASS\n", text)
+        self.assertIn("none is worse", scores.designer(self.summary(), judged, 0, 1, []))
+
+
 if __name__ == "__main__":
     unittest.main()

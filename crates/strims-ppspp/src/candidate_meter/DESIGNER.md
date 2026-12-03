@@ -51,6 +51,7 @@ scored
 - from the warm-up's end, 10 s after the later of the node's first record and
   the first swarm's start, to the stream's end, within the node's life;
 - where the truth is above 0;
+- where what the node wrote over that second is known (it decides the fill);
 - not in the 3 s after a step of the node's own uplink capacity.
 
 **Role**, from the node's inputs over the second up to the row: the most hybrid
@@ -98,6 +99,36 @@ replayed blind (`blind`: no `Unsent` inputs and `reads_unsent` false).
 - **Deterministic**, and it builds for `wasm32` (`mod.rs`, "Rules a candidate
   keeps").
 - **Causal.** A reading depends on the inputs before it alone.
+
+## Types
+
+A candidate is a module of `strims-ppspp`, so its paths begin `crate::`.
+`mod.rs` ("Types from outside this directory") and `input.rs` give the fields.
+
+- `crate::candidate_meter::CandidateMeter`.
+- `crate::candidate_meter::input`: `Delivered`, `MeterInput`, `MeterTick`,
+  `SwarmFacts`, `ChannelFacts`, `Class`, `MeterLinkKind`.
+- `crate::{PeerKey, SwarmKey, FrameRead, PushReadReport, ReadUnit,
+  SeedAllocation}` and `crate::codec::Stream` (`u16`).
+- `strims_base::time::{Time, Duration, Stamp}`, `strims_base::path::PathReading`,
+  `strims_base::math`.
+- `strims_binmap::Bin`, for `ReadUnit::bin`.
+
+A unit test builds its inputs from these, every field public:
+
+- An input as `Delivered::new(input).unwrap()` (`None` of `MeterInput::Meter`
+  alone). `SwarmFacts::budget` is `None`.
+- Distinct keys from a map of its own: `let mut peers =
+  slotmap::SlotMap::<PeerKey, ()>::with_key(); let a = peers.insert(());`, and
+  the same with `SwarmKey`.
+- A unit as `ReadUnit { bin: strims_binmap::Bin::new(layer, offset), bytes,
+  span }`. `Bin::new` is `const fn(layer: u64, offset: u64) -> Bin`, the bin at
+  `offset` in `layer` (up to 63), and `unit()` is that `offset`, saturated at
+  `u32::MAX`: the number `MeterInput::Taken`'s `unit` has of the same unit. 0
+  serves as a test's `layer`.
+- A `PushReadReport`'s `units` as `[Some(older), Some(newer)]`, or
+  `[Some(unit), None]`.
+- `Time::from_unix_nanos`, `Duration::from_millis`, `Stamp::from_nanos`.
 
 ## Write, build, try
 
@@ -168,7 +199,11 @@ environment, files or network, 1 GiB of address space. The check's replays
 have 120 s a round, and a use's replays together half an hour and 0.1 s each.
 A candidate that fails or runs out in the use itself spends it.
 
-**What comes back**, for the whole of DEV: of each gated group, of
+**What comes back** is one file the coordinator hands you, the use's designer
+view. It is all you get of a use: ask for no other output, message or file of
+the scorer's. A use refused before it is charged leaves none (your commit
+failed one of the checks above), and a spent use that failed says only that.
+It holds, for the whole of DEV: of each gated group, of
 `multi-swarm-leaf`, of all rows pooled and of the `competing` and `blind`
 groups with 32 runs or more, the runs and rows, the candidate's |error|, the
 size of its median error (`|e50|`), the 10th, 50th and 90th percentiles of its
