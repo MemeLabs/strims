@@ -13,8 +13,8 @@ use strims_base::path::PathReading;
 use strims_base::time::{Duration, Stamp, Time};
 use strims_binmap::Bin;
 use strims_ppspp::meter_log::{
-    BudgetFacts, CapacityParts, ChannelFacts, MeterInput, MeterLinkKind, MeterReading, MeterRecord,
-    MeterTick, ReadingParts, SwarmFacts,
+    BudgetFacts, CapacityParts, ChannelFacts, MeterInput, MeterLinkKind, MeterPick, MeterReading,
+    MeterRecord, MeterTick, ReadingParts, SwarmFacts,
 };
 use strims_ppspp::meter_obs::Class;
 use strims_ppspp::{FrameRead, PeerKey, PushReadReport, ReadUnit, SeedAllocation, SwarmKey};
@@ -172,14 +172,14 @@ fn records() -> Vec<MeterRecord> {
     let mut inputs = vec![
         MeterInput::Hint(None),
         MeterInput::Hint(Some(u64::MAX)),
-        MeterInput::Meter {
+        MeterInput::Meter(MeterPick {
             uplink: true,
             peers: vec![peer(1), peer(u32::MAX - 1)],
-        },
-        MeterInput::Meter {
+        }),
+        MeterInput::Meter(MeterPick {
             uplink: false,
             peers: Vec::new(),
-        },
+        }),
         MeterInput::PeerAdded(PeerKey::default()),
         MeterInput::PeerRemoved {
             peer: peer(1),

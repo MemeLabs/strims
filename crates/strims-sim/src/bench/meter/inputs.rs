@@ -10,6 +10,9 @@
 //!
 //! [`candidate`] makes a meter by its name: a reference's, or one of
 //! [`strims_ppspp::candidate_meter::registry`], where candidates are named.
+//! A reference takes every record as it was logged; a candidate takes the
+//! inputs that are [`Delivered`]: without any seed's budget, or which meter
+//! drove.
 //! A candidate's replay ([`replay`]) writes one line a
 //! [`MeterInput::Tick`], in order: its reading in bytes per second, as Rust
 //! prints the f64, or `null` for none or one that isn't finite.
@@ -41,6 +44,7 @@
 use std::io::{self, Write};
 
 use strims_base::time::Time;
+use strims_ppspp::candidate_meter::input::Delivered;
 use strims_ppspp::candidate_meter::{CandidateMeter, registry};
 use strims_ppspp::meter_log::{MeterInput, MeterRecord, MeterReplay};
 
@@ -62,14 +66,14 @@ impl Main {
     }
 }
 
-impl CandidateMeter for Main {
+impl Main {
     fn input(&mut self, at: Time, input: &MeterInput) {
         if let Some(read) = self.replay.apply(&record(at, input)) {
             self.capacity = read.relay_capacity();
         }
     }
 
-    fn reading(&mut self, _: Time) -> Option<f64> {
+    fn reading(&self) -> Option<f64> {
         self.capacity
     }
 }
@@ -77,12 +81,12 @@ impl CandidateMeter for Main {
 /// The uplink meter's program ([`strims_ppspp::uplink_meter`]) on any node.
 struct Uplink(MeterReplay);
 
-impl CandidateMeter for Uplink {
+impl Uplink {
     fn input(&mut self, at: Time, input: &MeterInput) {
         self.0.apply(&record(at, input));
     }
 
-    fn reading(&mut self, _: Time) -> Option<f64> {
+    fn reading(&mut self) -> Option<f64> {
         self.0.uplink_capacity()
     }
 }
@@ -95,12 +99,52 @@ fn record(at: Time, input: &MeterInput) -> MeterRecord {
     }
 }
 
+/// A meter of one node that a replay feeds: a reference, or a candidate,
+/// which is handed nothing but [`Delivered`] inputs.
+pub struct Meter(Kind);
+
+enum Kind {
+    Main(Box<Main>),
+    Uplink(Box<Uplink>),
+    Candidate(Box<dyn CandidateMeter>),
+}
+
+impl From<Box<dyn CandidateMeter>> for Meter {
+    fn from(candidate: Box<dyn CandidateMeter>) -> Meter {
+        Meter(Kind::Candidate(candidate))
+    }
+}
+
+impl Meter {
+    fn input(&mut self, at: Time, input: MeterInput) {
+        match &mut self.0 {
+            Kind::Main(m) => m.input(at, &input),
+            Kind::Uplink(m) => m.input(at, &input),
+            Kind::Candidate(m) => {
+                if let Some(input) = Delivered::new(input) {
+                    m.input(at, &input);
+                }
+            }
+        }
+    }
+
+    fn reading(&mut self, at: Time) -> Option<f64> {
+        match &mut self.0 {
+            Kind::Main(m) => m.reading(),
+            Kind::Uplink(m) => m.reading(),
+            Kind::Candidate(m) => m.reading(at),
+        }
+    }
+}
+
 /// A new meter of one node, by `name`.
-pub fn candidate(name: &str) -> Result<Box<dyn CandidateMeter>, String> {
+pub fn candidate(name: &str) -> Result<Meter, String> {
     match name {
-        "main" => Ok(Box::new(Main::new())),
-        "uplink" => Ok(Box::new(Uplink(MeterReplay::uplink()))),
-        _ => registry::candidate(name).ok_or_else(|| format!("{name}: no candidate meter")),
+        "main" => Ok(Meter(Kind::Main(Box::new(Main::new())))),
+        "uplink" => Ok(Meter(Kind::Uplink(Box::new(Uplink(MeterReplay::uplink()))))),
+        _ => registry::candidate(name)
+            .map(Meter::from)
+            .ok_or_else(|| format!("{name}: no candidate meter")),
     }
 }
 
@@ -130,15 +174,16 @@ fn out(w: &mut impl Write, line: std::fmt::Arguments<'_>) -> Result<(), String> 
 pub fn replay(
     source: impl io::Read,
     blind: bool,
-    meter: &mut dyn CandidateMeter,
+    meter: &mut Meter,
     w: &mut impl Write,
 ) -> Result<(), String> {
     meter_capture::read_from(source, |_, r| {
         let Some(r) = (if blind { blinded(r) } else { Some(r) }) else {
             return Ok(());
         };
-        meter.input(r.at, &r.input);
-        if matches!(r.input, MeterInput::Tick(_)) {
+        let tick = matches!(r.input, MeterInput::Tick(_));
+        meter.input(r.at, r.input);
+        if tick {
             let reading = meter.reading(r.at);
             out(w, format_args!("{}", num(reading)))?;
         }
@@ -162,7 +207,7 @@ pub fn reference(source: impl io::Read, blind: bool, w: &mut impl Write) -> Resu
         let at = r.at.unix_nanos();
         match &r.input {
             MeterInput::Info => {
-                let answer = num(main.reading(r.at));
+                let answer = num(main.reading());
                 if told.as_ref() != Some(&answer) {
                     out(w, format_args!("I {at} {answer}"))?;
                     told = Some(answer);
@@ -181,7 +226,7 @@ pub fn reference(source: impl io::Read, blind: bool, w: &mut impl Write) -> Resu
                         t.swarms.len(),
                         u8::from(seeds),
                         u8::from(forwards),
-                        num(uplink.reading(r.at))
+                        num(uplink.reading())
                     ),
                 )?;
             }

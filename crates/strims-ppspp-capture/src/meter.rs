@@ -35,8 +35,8 @@ use strims_base::path::PathReading;
 use strims_base::time::{Duration, Stamp, Time};
 use strims_binmap::Bin;
 use strims_ppspp::meter_log::{
-    BudgetFacts, CapacityParts, ChannelFacts, MeterInput, MeterLinkKind, MeterReading, MeterRecord,
-    MeterTick, ReadingParts, SwarmFacts,
+    BudgetFacts, CapacityParts, ChannelFacts, MeterInput, MeterLinkKind, MeterPick, MeterReading,
+    MeterRecord, MeterTick, ReadingParts, SwarmFacts,
 };
 use strims_ppspp::meter_obs::Class;
 use strims_ppspp::{FrameRead, PeerKey, PushReadReport, ReadUnit, SeedAllocation, SwarmKey};
@@ -233,9 +233,9 @@ impl Enc<'_> {
                 self.opt(*hint, Self::u);
                 HINT
             }
-            MeterInput::Meter { uplink, peers } => {
-                self.flag(*uplink);
-                self.list(peers, |e, &p| e.peer(p));
+            MeterInput::Meter(pick) => {
+                self.flag(pick.uplink);
+                self.list(&pick.peers, |e, &p| e.peer(p));
                 METER
             }
             &MeterInput::PeerAdded(p) => {
@@ -640,10 +640,10 @@ impl Body<'_> {
     fn input(&mut self, kind: u8) -> Result<MeterInput, &'static str> {
         Ok(match kind {
             HINT => MeterInput::Hint(self.opt(Self::u)?),
-            METER => MeterInput::Meter {
+            METER => MeterInput::Meter(MeterPick {
                 uplink: self.flag()?,
                 peers: self.list(Self::peer)?,
-            },
+            }),
             PEER_ADDED => MeterInput::PeerAdded(self.peer()?),
             PEER_REMOVED => MeterInput::PeerRemoved {
                 peer: self.peer()?,

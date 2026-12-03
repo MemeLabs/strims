@@ -282,7 +282,7 @@ fn replay_inputs(name: &str, file: Option<&str>, blind: bool) -> Result<(), Stri
         inputs::reference(source, blind, &mut BufWriter::new(out))
     } else {
         let mut meter = inputs::candidate(name)?;
-        inputs::replay(source, blind, meter.as_mut(), &mut out)
+        inputs::replay(source, blind, &mut meter, &mut out)
     }
 }
 

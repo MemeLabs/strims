@@ -61,9 +61,10 @@
 use strims_base::time::{Duration, Time};
 
 pub use crate::candidate_meter::input::{
-    BudgetFacts, ChannelFacts, MeterInput, MeterLinkKind, MeterTick, SwarmFacts,
+    ChannelFacts, MeterInput, MeterLinkKind, MeterTick, SwarmFacts,
 };
 use crate::options::SeedAllocation;
+use crate::runner::PeerKey;
 use crate::uplink_meter::node::SeedLoad;
 use crate::upload_meter::{BusyReading, CapacityReading, UplinkReading, UploadInfo, UploadMeter};
 
@@ -94,6 +95,38 @@ impl SwarmFacts {
             elapsed: self.elapsed,
         })
     }
+}
+
+/// What a [`MeterInput::Meter`] says: whether the node picked the uplink
+/// meter, and the peers it had.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeterPick {
+    pub uplink: bool,
+    pub peers: Vec<PeerKey>,
+}
+
+/// An adaptive seed's budget at a tick, as its allocator holds it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BudgetFacts {
+    /// A check has measured it.
+    pub measured: bool,
+    /// The measured budget, in stream slots.
+    pub slots: usize,
+    /// The copies it pays for, one at least; before it is measured those in
+    /// effect.
+    pub paid: usize,
+    /// The copies in effect ...
+    pub copies: usize,
+    /// ... and the window's.
+    pub window: usize,
+    /// A check lowered the budget for its reading, and it has bound since.
+    pub cut: bool,
+    /// The window was cut once.
+    pub window_cut: bool,
+    /// The stream rate (bytes per second) the budget was last set at.
+    pub rate: f64,
+    /// It pays for fewer copies than there are neighbours.
+    pub binds: bool,
 }
 
 /// One record of the log.
@@ -357,10 +390,10 @@ impl MeterReplay {
     /// adaptive seed's budget alone.
     pub fn uplink() -> MeterReplay {
         let mut upload = UploadMeter::new();
-        let start = MeterInput::Meter {
+        let start = MeterInput::Meter(MeterPick {
             uplink: true,
             peers: Vec::new(),
-        };
+        });
         upload.apply(Time::NIL, &start);
         MeterReplay {
             upload,
@@ -377,7 +410,7 @@ impl MeterReplay {
     /// Applies the next record; of an [`MeterInput::Info`] returns what this
     /// meter answers.
     pub fn apply(&mut self, r: &MeterRecord) -> Option<MeterReading> {
-        if !self.picks && matches!(r.input, MeterInput::Meter { .. }) {
+        if !self.picks && matches!(r.input, MeterInput::Meter(_)) {
             return None;
         }
         self.upload.apply(r.at, &r.input).map(MeterReading)

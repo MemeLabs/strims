@@ -15,14 +15,18 @@
     clippy::indexing_slicing
 )]
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use strims_base::time::Time;
 use strims_node::event::MeterLogEntry;
+use strims_ppspp::candidate_meter::CandidateMeter;
+use strims_ppspp::candidate_meter::input::Delivered;
 use strims_ppspp::meter_log::{
     MeterInput, MeterLinkKind, MeterReading, MeterRecord, MeterReplay, MeterTick,
 };
@@ -221,7 +225,7 @@ fn replay(h: HostIx, links: Links, records: &[MeterRecord]) -> Seen {
             }
             MeterInput::Unsent { bytes, .. } => seen.levels += usize::from(bytes.is_some()),
             MeterInput::Pushed { .. } => seen.pushed += 1,
-            MeterInput::Meter { uplink, .. } => uplink_runs = *uplink,
+            MeterInput::Meter(pick) => uplink_runs = pick.uplink,
             MeterInput::PeerRemoved { .. } => {
                 seen.removed += 1;
                 seen.removed_under_uplink += usize::from(uplink_runs);
@@ -463,7 +467,7 @@ fn referenced(path: &Path, records: &[MeterRecord], uplink: bool) {
             None => inputs::reference(bytes, blind, &mut out).unwrap(),
             Some(name) => {
                 let mut meter = inputs::candidate(name).unwrap();
-                inputs::replay(bytes, blind, meter.as_mut(), &mut out).unwrap();
+                inputs::replay(bytes, blind, &mut meter, &mut out).unwrap();
             }
         }
         String::from_utf8(out).unwrap()
@@ -1008,6 +1012,83 @@ fn an_extraction_holds_the_inputs_alone_which_give_the_readings() {
     }
     // The run had both to take out.
     assert!(slots > 0 && readings > 0);
+}
+
+/// A candidate that keeps what it is handed.
+#[derive(Clone, Default)]
+struct Probe(Rc<RefCell<Vec<(Time, MeterInput)>>>);
+
+impl CandidateMeter for Probe {
+    fn input(&mut self, at: Time, input: &Delivered) {
+        self.0.borrow_mut().push((at, input.get().clone()));
+    }
+
+    fn reading(&mut self, _: Time) -> Option<f64> {
+        None
+    }
+}
+
+/// Neither a replay nor a study of a node's inputs hands a candidate a seed's
+/// budget or which meter drove, and everything else it is handed is as logged.
+/// The references take the records whole.
+#[test]
+fn a_candidate_is_handed_nothing_of_the_driving_meter() {
+    let at = dir("meter-delivered");
+    let mut s = roles(Links::Tcp, &["push-read", "uplink-meter"]);
+    s.meter_capture = Some(at.clone());
+    run(s, SIM_SEED).unwrap();
+    meter_capture::judge(&at, None).unwrap();
+    let (_, _, _, _, path) = listed(&at).into_iter().find(|f| f.0 == SEED).unwrap();
+    let logged = records(&path);
+    let budgets = |input: &MeterInput| match input {
+        MeterInput::Tick(t) => t.swarms.iter().filter(|s| s.budget.is_some()).count(),
+        _ => 0,
+    };
+    assert!(logged.iter().map(|r| budgets(&r.input)).sum::<usize>() > 0);
+    let pick = |input: &MeterInput| matches!(input, MeterInput::Meter(_));
+    assert!(logged.iter().any(|r| pick(&r.input)));
+    let wanted: Vec<(Time, MeterInput)> = logged
+        .into_iter()
+        .filter(|r| !pick(&r.input))
+        .map(|mut r| {
+            if let MeterInput::Tick(t) = &mut r.input {
+                t.swarms.iter_mut().for_each(|s| s.budget = None);
+            }
+            (r.at, r.input)
+        })
+        .collect();
+
+    let probe = Probe::default();
+    let boxed: Box<dyn CandidateMeter> = Box::new(probe.clone());
+    let bytes = std::fs::read(&path).unwrap();
+    let mut out = Vec::new();
+    inputs::replay(&bytes[..], false, &mut boxed.into(), &mut out).unwrap();
+    assert_eq!(*probe.0.borrow(), wanted);
+
+    let mut studied = Vec::new();
+    meter_capture::study(&path, |at, input| {
+        studied.push((at, input.get().clone()));
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(studied, wanted);
+
+    // The uplink meter's reference reads the node's budget: its readings are
+    // those of a replay of the whole records.
+    let mut whole = MeterReplay::uplink();
+    let mut expected = String::new();
+    for r in records(&path) {
+        whole.apply(&r);
+        if matches!(r.input, MeterInput::Tick(_)) {
+            let read = whole.uplink_capacity().filter(|x| x.is_finite());
+            expected += &read.map_or_else(|| "null".to_owned(), |x| x.to_string());
+            expected.push('\n');
+        }
+    }
+    let mut uplink = inputs::candidate("uplink").unwrap();
+    let mut out = Vec::new();
+    inputs::replay(&bytes[..], false, &mut uplink, &mut out).unwrap();
+    assert_eq!(String::from_utf8(out).unwrap(), expected);
 }
 
 /// Every time a record holds, and every stamp (ns).

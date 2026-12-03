@@ -80,6 +80,7 @@ use std::sync::{Arc, OnceLock, mpsc};
 use sha2::{Digest, Sha256};
 use strims_base::time::{Duration, Stamp, Time};
 use strims_node::config::PpsppCapture;
+use strims_ppspp::candidate_meter::input::Delivered;
 use strims_ppspp::meter_log::{MeterInput, MeterLinkKind, MeterRecord, MeterReplay, MeterTick};
 use strims_ppspp::{FrameRead, PushReadReport};
 use strims_ppspp_capture::meter::{self, MeterEntry, VERSION, decode};
@@ -406,6 +407,19 @@ pub fn read(path: &Path, f: impl FnMut(MeterRecord) -> Result<(), String>) -> Re
     records(open(path)?, |_, r| f(r))
 }
 
+/// [`read`] as a candidate meter is handed the inputs
+/// ([`strims_ppspp::candidate_meter`]): `f` takes the time and input of each
+/// record whose input is [`Delivered`]. For whoever studies a node's inputs
+/// to write one.
+pub fn study(
+    path: &Path,
+    mut f: impl FnMut(Time, Delivered) -> Result<(), String>,
+) -> Result<bool, String> {
+    read(path, |r| {
+        Delivered::new(r.input).map_or(Ok(()), |input| f(r.at, input))
+    })
+}
+
 /// [`read`] of an unpacked capture, from `source`: `f` takes each record's
 /// byte offset in it too, where the capture cut short holds the records
 /// before it whole.
@@ -557,7 +571,7 @@ impl Rebase {
                 }
             }
             MeterInput::Hint(_)
-            | MeterInput::Meter { .. }
+            | MeterInput::Meter(_)
             | MeterInput::PeerAdded(_)
             | MeterInput::Link { .. }
             | MeterInput::SwarmAdded { .. }

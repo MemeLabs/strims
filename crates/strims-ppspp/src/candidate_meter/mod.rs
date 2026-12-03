@@ -3,10 +3,11 @@
 
 //! A candidate upload meter ([`CandidateMeter`]): one meter per node, of
 //! whatever roles and however many swarms, fed the node's meter inputs
-//! ([`MeterInput`]) in order and asked what its uplink carries. These docs
-//! are all a candidate's designer needs of the inputs, with [`input`]'s of
-//! their fields; DESIGNER.md beside them says what else the designer reads
-//! and what not.
+//! ([`MeterInput`], each as [`Delivered`]) in order and asked what its uplink
+//! carries. These docs
+//! are all a candidate's designer needs of the inputs and of the types they
+//! carry, with [`input`]'s of their fields; DESIGNER.md beside them says what
+//! the designer reads and what not, and how a candidate is judged.
 //!
 //! # A candidate
 //!
@@ -15,10 +16,11 @@
 //!
 //! # What is read
 //!
-//! The reading is the node's uplink in bytes per second as its protocol
-//! runner could fill it: channel payload bytes the runner writes, the unit of
-//! [`MeterInput::Taken`]'s `bytes`. Transport framing, resends,
-//! acknowledgements and what other applications upload are not part of it.
+//! The reading is the capacity of the node's uplink in bytes per second as
+//! its protocol runner could fill it: channel payload bytes the runner
+//! writes, the unit of [`MeterInput::Taken`]'s `bytes`, so transport framing,
+//! resends and acknowledgements are not part of it. Other applications'
+//! uploads on the link take nothing off it.
 //! It is asked right after each [`MeterInput::Tick`], every 100 ms while the
 //! node has a swarm that pushes. `None` is no reading; a replay scores it as
 //! 1 byte per second, so a meter can't abstain.
@@ -50,7 +52,33 @@
 //! # Keys
 //!
 //! A peer is its [`PeerKey`], a swarm its [`SwarmKey`]: opaque, ordered,
-//! cheap keys, not reused while the node lives.
+//! cheap keys (`slotmap` keys: `Copy`, `Eq`, `Ord`, `Hash`), not reused while
+//! the node lives.
+//!
+//! # Types from outside this directory
+//!
+//! All that is needed of them is here and under Inputs; their files need not
+//! be read.
+//!
+//! - `strims_ppspp::{PeerKey, SwarmKey}`: the keys.
+//! - `strims_ppspp::codec::Stream`: `u16`, a substream's index.
+//! - `strims_ppspp::SeedAllocation`: [`SwarmFacts`] have `Admission` or
+//!   `Adaptive`.
+//! - `strims_ppspp::FrameRead`: `started: Option<Stamp>`,
+//!   `read: Option<Stamp>`, `len: usize` ([`MeterInput::Received`]).
+//! - `strims_base::time::{Time, Duration, Stamp}`: `time.rs`.
+//! - `strims_ppspp::PushReadReport`: `peer: PeerKey`, `swarm: SwarmKey`,
+//!   `at: Time`, `units: [Option<ReadUnit>; 2]`.
+//! - `strims_ppspp::ReadUnit`: `bin: strims_binmap::Bin`, `bytes: u32`,
+//!   `span: Duration`, and `unit() -> u32`.
+//! - `strims_base::path::PathReading`: `samples: u64`, `at: Time`,
+//!   `rtt: Duration`, `base: Option<Duration>`,
+//!   `recent_min: Option<Duration>`, `in_flight: u64`, `rate: Option<u64>`,
+//!   `queued: Option<u64>`, `written_since: u64`; `excess()` is `recent_min`
+//!   less `base`, `latest_excess()` `rtt` less `base`, `queued_delay()`
+//!   `queued` over `rate`, `queued_bound()` `queued` (`in_flight` without it)
+//!   plus `written_since`, `age(now)` since `at`.
+//! - `strims_base::math::{exp, exp2, log2}`: each `fn(f64) -> f64`.
 //!
 //! # Inputs
 //!
@@ -124,11 +152,16 @@
 //!   `samples` echoes so far; `at` the latest echo's arrival (the node's
 //!   clock); `rtt` its round trip; `base` the least of the last ten minutes;
 //!   `recent_min` of the last 3 s; `in_flight` bytes written during that
-//!   round trip; `rate` bytes per second the link delivered over the last
-//!   second (`None` until two echoes); `queued` bytes in flight beyond
-//!   `rate × base`; `written_since` bytes written since the echo. Link
-//!   bytes, with framing. Probes go every 200 ms on a link that writes, else
-//!   every second.
+//!   round trip; `rate` bytes per second the link delivered between the
+//!   probes echoed in the last second, over the longer of the time between
+//!   their sends and between their echoes (`None` until two echoes);
+//!   `queued` bytes in flight beyond `rate × base`; `written_since` bytes
+//!   written since the echo. Link bytes, with framing. A probe goes into the
+//!   link's byte stream 200 ms or more after the last once 1 KiB was written
+//!   since, and a second or more after it once anything was; none while 16
+//!   are unanswered. The round trip includes however long the peer held its
+//!   echo. A peer can't echo a probe it hasn't read, so by delaying it makes
+//!   its link read farther, fuller and slower, never nearer or emptier.
 //! - `reports`: the PUSH_READs taken since the last tick
 //!   ([`PushReadReport`]): `peer`, one of our children, says how it read the
 //!   `units` (one or two, oldest first) of `swarm` that we pushed it: for
@@ -136,9 +169,24 @@
 //!   `Taken`'s), the `bytes` of the frames that brought it (at most those we
 //!   pushed), and the `span` by its clock from the read that brought the
 //!   first byte to the one that completed the last (its claim, at most 4 s).
-//!   `at` is when the message came. A child reports a unit only if two
-//!   frames or more brought it, and only to a parent in two streams or more.
-//!   Frames of one read have no time between them (span 0).
+//!   `at` is when the message came. A child counts in a unit the frames from
+//!   a stream's parent that brought a pushed chunk of it, each whole. A unit
+//!   closes when a frame brings a later one, or at a tick 100 ms or more
+//!   after its latest; the child reports the newest two closed since its
+//!   last message, only units that two frames or more brought, only to a
+//!   parent in two streams or more, and at most one message a tick. Two
+//!   things about a span:
+//!   - `bytes` over `span` isn't the rate the unit arrived at: `bytes`
+//!     counts all of the first frame, and the span starts at the read that
+//!     brought its first byte, by when all that this read brought had
+//!     arrived. A WebSocket message is read whole (up to 16 KiB of a native
+//!     sender's, 64 KiB of a browser's), a data channel's message holds one
+//!     chunk's frame.
+//!   - The stamps are of the child's reads, taken as its transport delivers
+//!     the bytes. All that one read brought has one stamp (a unit all of one
+//!     read spans 0), a busy child reads late, which can shorten a span as
+//!     well as lengthen it, and clocks step by anything from nanoseconds to
+//!     a millisecond.
 //! - `hint`: a capacity the node is configured with; none in a replay.
 //! - `reads_unsent`: the driver reads every link's unsent bytes.
 //! - `swarms`: every hybrid swarm with channels ([`SwarmFacts`]): `swarm`;
@@ -153,13 +201,9 @@
 //!   served); `interior` the stream a node that doesn't seed forwards;
 //!   `parents` the peer we take each stream from; `committed` the push rate
 //!   the subscriptions commit, bytes per second.
-//!   `budget` ([`BudgetFacts`], adaptive seeds): the seed's allocator state:
-//!   `measured` it has a budget from measurements; `paid` the whole copies
-//!   it pays for (before that, those in effect); `copies` those in effect;
-//!   `window` a congestion window's; `cut` and `window_cut` the budget or
-//!   window was lowered; `rate` the stream rate it was last set at; `binds`
-//!   it pays for fewer copies than there are neighbours. `slots` is 0 in a
-//!   replay. These follow the meter that drove the run.
+//!   `budget` is `None`: no candidate is handed a seed's budget
+//!   ([`Delivered`]), which is made of what the meter that drove the node
+//!   read.
 //! - `channels`: those swarms' channels ([`ChannelFacts`]): `peer`,
 //!   `swarm`, `takes` the streams the peer subscribes to from us, `gives`
 //!   those we take from it, and `queued_push_bytes` and
@@ -168,16 +212,17 @@
 //!
 //! ## The rest
 //!
-//! [`MeterInput::Info`] (the schedulers asked the node's meter),
-//! [`MeterInput::Meter`] (which meter drove changed) and
+//! [`MeterInput::Info`] (the schedulers asked the node's meter) and
 //! [`MeterInput::Hint`] (never a value in a replay) belong to the meter that
-//! drove the run, not to the node: a candidate takes nothing from them. A
+//! drove the run, not to the node: a candidate takes nothing from them.
+//! [`MeterInput::Meter`] (which meter drove changed) is never handed to it
+//! ([`Delivered`]). A
 //! driver may read no unsent levels at all (`reads_unsent` false, `Unsent`
 //! of `None` or none): every node is also replayed blind, as such a driver's
 //! (no `Unsent` inputs, `reads_unsent` false), and scored apart. A log of a
 //! node that crashed ends early.
 //!
-//! [`BudgetFacts`]: input::BudgetFacts
+//! [`Delivered`]: input::Delivered
 //! [`ChannelFacts`]: input::ChannelFacts
 //! [`SwarmFacts`]: input::SwarmFacts
 //! [`MeterTick`]: input::MeterTick
@@ -197,13 +242,15 @@ pub mod registry;
 
 use strims_base::time::Time;
 
+use input::Delivered;
+#[cfg(doc)]
 use input::MeterInput;
 
 /// A candidate upload meter of one node (see the [module docs](self)). A
 /// node's every life has its own, which starts with none of its inputs.
 pub trait CandidateMeter {
     /// Takes the node's next input, at its time `at`.
-    fn input(&mut self, at: Time, input: &MeterInput);
+    fn input(&mut self, at: Time, input: &Delivered);
 
     /// The uplink in bytes per second, asked after the
     /// [`MeterInput::Tick`] just taken, at its time `at`.

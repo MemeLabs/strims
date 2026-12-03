@@ -208,7 +208,7 @@ use strims_base::path::{LATEST_MAX_AGE, PathReading, latest_excess};
 use strims_base::stats::Sma;
 use strims_base::time::{Duration, Time};
 
-use crate::meter_log::{MeterInput, MeterLog, MeterReading, MeterRecord};
+use crate::meter_log::{MeterInput, MeterLog, MeterPick, MeterReading, MeterRecord};
 use crate::push_read::{PushReadReport, UNIT_MAX_AGE};
 use crate::queue_delay;
 use crate::runner::PeerKey;
@@ -854,7 +854,7 @@ impl UploadMeter {
         let uplink = self.runs_uplink();
         if let Some(log) = &mut self.log {
             let peers = if uplink { peers.collect() } else { Vec::new() };
-            log.keep(None, MeterInput::Meter { uplink, peers }, None);
+            log.keep(None, MeterInput::Meter(MeterPick { uplink, peers }), None);
         }
     }
 
@@ -862,7 +862,7 @@ impl UploadMeter {
     pub(crate) fn apply(&mut self, now: Time, input: &MeterInput) -> Option<UploadInfo> {
         match input {
             MeterInput::Hint(hint) => self.hint = *hint,
-            MeterInput::Meter { uplink, peers } => self.switch(*uplink, peers.iter().copied()),
+            MeterInput::Meter(pick) => self.switch(pick.uplink, pick.peers.iter().copied()),
             &MeterInput::Wrote { bytes, .. } => self.wrote(bytes, now),
             &MeterInput::Queued {
                 backlog,

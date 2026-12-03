@@ -35,9 +35,11 @@ stream of a meter capture holding the log's version and its records, and
 nothing else. `strims_sim::meter_capture::read` reads the file as it is:
 `MeterRecord`s, their live reading (`read`) left out and every budget's
 measured `slots` 0. A candidate meter (`strims_ppspp::candidate_meter`, whose
-docs say what each record means) takes them in order and is asked at each
-`Tick`; what its writer may read besides is in the DESIGNER.md beside it. The
-live meters replay them (`MeterReplay`) and are read at each `Info`.
+docs say what each record means) takes their inputs in order, without any
+swarm's budget or which meter drove (`input::Delivered`, which
+`meter_capture::study` hands its writer), and is asked at each `Tick`; what its writer may read besides is in
+the DESIGNER.md beside it. The live meters replay the records whole
+(`MeterReplay`) and are read at each `Info`.
 strims-sim's `meter_capture` module docs give the format. A crashed node's
 file ends early.
 

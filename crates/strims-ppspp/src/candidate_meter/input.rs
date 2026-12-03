@@ -8,6 +8,7 @@ use strims_base::path::PathReading;
 use strims_base::time::{Duration, Time};
 
 use crate::codec::Stream;
+use crate::meter_log::{BudgetFacts, MeterPick};
 use crate::options::SeedAllocation;
 use crate::push_read::PushReadReport;
 use crate::runner::{FrameRead, PeerKey, SwarmKey};
@@ -22,9 +23,10 @@ pub enum Class {
     /// The protocol's control frames: STATEs, HAVEs, requests, NOT_YETs,
     /// pings.
     Control,
-    /// The link measure's probes and echoes.
+    /// The link measure's probes and echoes: not the runner's, so no input
+    /// has it.
     Probe,
-    /// A meter's padding.
+    /// Not the runner's: no input has it.
     Pad,
 }
 
@@ -47,9 +49,39 @@ impl Class {
         }
     }
 
-    /// Whether the protocol's runner writes it (its upload meter counts it).
+    /// Whether the protocol's runner writes it.
     pub fn runner(self) -> bool {
         matches!(self, Class::Push | Class::Answer | Class::Control)
+    }
+}
+
+/// One input as a candidate meter is handed it: the node's [`MeterInput`]
+/// without what tells of the meter that drives the node. Which meter that is
+/// ([`MeterInput::Meter`]) is never one, and no swarm has its budget
+/// ([`SwarmFacts::budget`] is `None`), which is made of what that meter
+/// reads. [`new`](Self::new) alone makes one, so no candidate is handed
+/// either.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Delivered(MeterInput);
+
+impl Delivered {
+    /// `input` as a candidate is handed it; `None` where it isn't.
+    pub fn new(mut input: MeterInput) -> Option<Delivered> {
+        match &mut input {
+            MeterInput::Meter(_) => return None,
+            MeterInput::Tick(t) => {
+                for swarm in &mut t.swarms {
+                    swarm.budget = None;
+                }
+            }
+            _ => {}
+        }
+        Some(Delivered(input))
+    }
+
+    /// The input.
+    pub fn get(&self) -> &MeterInput {
+        &self.0
     }
 }
 
@@ -59,8 +91,8 @@ pub enum MeterInput {
     /// The capacity the driver knows
     /// ([`Runner::set_upload_capacity`](crate::Runner::set_upload_capacity)).
     Hint(Option<u64>),
-    /// Which meter drove the node changed. A candidate takes nothing from it.
-    Meter { uplink: bool, peers: Vec<PeerKey> },
+    /// Which meter drove the node changed. Never [`Delivered`].
+    Meter(MeterPick),
     /// A peer came.
     PeerAdded(PeerKey),
     /// A peer went. The runner's removal gets no time: `clock` is that of
@@ -206,7 +238,9 @@ pub struct SwarmFacts {
     pub elapsed: Duration,
     /// Channels whose handshake arrived.
     pub neighbours: usize,
-    /// An adaptive seed's budget, from its first request or check.
+    /// An adaptive seed's budget, from its first request or check, for the
+    /// runner's own meters and the meter log: `None` in a [`Delivered`]
+    /// input.
     pub budget: Option<BudgetFacts>,
     /// The subscribers of each stream.
     pub children: Vec<usize>,
@@ -216,30 +250,6 @@ pub struct SwarmFacts {
     pub parents: Vec<Option<PeerKey>>,
     /// The push rate the subscriptions commit, bytes per second.
     pub committed: f64,
-}
-
-/// An adaptive seed's budget at a tick, as its allocator holds it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BudgetFacts {
-    /// A check has measured it.
-    pub measured: bool,
-    /// The measured budget, in stream slots.
-    pub slots: usize,
-    /// The copies it pays for, one at least; before it is measured those in
-    /// effect.
-    pub paid: usize,
-    /// The copies in effect ...
-    pub copies: usize,
-    /// ... and the window's.
-    pub window: usize,
-    /// A check lowered the budget for its reading, and it has bound since.
-    pub cut: bool,
-    /// The window was cut once.
-    pub window_cut: bool,
-    /// The stream rate (bytes per second) the budget was last set at.
-    pub rate: f64,
-    /// It pays for fewer copies than there are neighbours.
-    pub binds: bool,
 }
 
 /// A hybrid swarm's channel at a tick.
