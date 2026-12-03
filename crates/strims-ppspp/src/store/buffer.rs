@@ -381,7 +381,9 @@ impl Buffer {
         self.head = self.size;
         self.bins = Map::new();
         self.dataless = Map::new();
-        self.next = Bin(0);
+        // No read offset, as in a new buffer: chunks stored before the next
+        // one is set move no reader.
+        self.next = Bin::NONE;
         self.read_from = Bin(0);
         self.sem += 1;
         self.ready = false;

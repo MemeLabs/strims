@@ -276,6 +276,26 @@ fn buffer_close_and_reset_reach_readers() {
     );
 }
 
+/// Chunks that arrive between a reset and the next read offset move no
+/// reader, however far past the old window they are: a read would otherwise
+/// underrun, recover, and read again what the offset then returns to.
+#[test]
+fn a_reset_buffer_reads_nothing_before_its_new_offset() {
+    let cs = 4;
+    let mut b = Buffer::new(4, cs).unwrap();
+    b.set_offset(Bin(0));
+    b.consume(Bin(0), &[1; 4]).unwrap();
+    b.reset();
+    let mut r = BufferReader::new(&b);
+    for o in 8..11u64 {
+        b.consume(Bin::new(0, o), &[o as u8; 4]).unwrap();
+    }
+    assert_eq!(b.tail(), Bin::NONE);
+    assert_eq!(r.read(&b, &mut [0; 4]), Err(Error::WouldBlock));
+    b.set_offset(Bin::new(0, 9));
+    assert_eq!(read_n(&mut r, &b, 64), [[8u8; 4], [9; 4], [10; 4]].concat());
+}
+
 /// `set_offset` never moves the window back over overwritten chunks.
 #[test]
 fn set_offset_stops_at_tail() {
