@@ -217,7 +217,7 @@ class Aggregation(unittest.TestCase):
         self.assertEqual(g["paired"]["abs_err"], -1)
         self.assertEqual(g["paired"]["hi"], 1)
         self.assertFalse(g["passes"])
-        for bad in ({}, {"gated": []}, {"gated": [["leaf", "filled"]]}, {"gated": [["multi-swarm-leaf", "unfilled"]]},
+        for bad in ({}, {"gated": []}, {"gated": [["multi-swarm-leaf", "unfilled"]]},
                     {"gated": [["relay", "filled"], ["relay", "filled"]]}, {"gated": [["relay"]]}):
             with self.assertRaises(scores.Bad, msg=str(bad)):
                 scores.gate_groups(bad)

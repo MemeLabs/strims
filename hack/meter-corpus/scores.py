@@ -68,9 +68,9 @@ PLACES = 3
 DRAWS = 2000
 ROLES = (*corpus_spec.GATED_ROLES, "multi-swarm-leaf")
 FILLS = ("filled", "unfilled")
-# The groups a gate may name: filled leaves have no runs, multi-swarm leaves
-# aren't gated.
-GATEABLE = tuple((r, f) for r in corpus_spec.GATED_ROLES for f in FILLS if (r, f) != ("leaf", "filled"))
+# The groups a gate may name: multi-swarm leaves aren't gated.
+GATEABLE = tuple((r, f) for r in corpus_spec.GATED_ROLES for f in FILLS)
+
 METERS = ("candidate", "main", "uplink")
 COLS = ("abs_err", "abs_e50", "e10", "e50", "e90", "in25", "low", "high")
 KINDS = ("pooled", "role", "blind", "competing", "stack", "bucket", "family")
