@@ -3115,17 +3115,19 @@ fn hybrid_cancels_unsolicited_pushes() {
 }
 
 #[test]
-fn hybrid_rejects_opens_far_past_the_request() {
+fn hybrid_declines_opens_far_past_the_request() {
     // An open whose start is far past the request would never be expected
     // to deliver, so it could squat on the stream: it counts as a decline.
     let mut f = fixture(hybrid(1));
     let mut q = MockQueue::default();
     let p = ready_channel(&mut f, &mut q);
     assert!(f.sched.do_stream_sub(p, 0, Bin(0)));
+    // An honest parent whose tail is that far on sends it too: it isn't
+    // rejected input.
     let far = Bin(f.sched.s.live_window.0 + 2);
     assert_eq!(
         f.sched.handle_stream_open(p, 0, far, now(), &mut q),
-        Ok(StreamOpenOutcome::Rejected)
+        Ok(StreamOpenOutcome::Stale)
     );
     let st = f.sched.push_stats();
     assert_eq!((st.parents, st.declined, st.opens), (vec![None], 1, 0));
@@ -3173,7 +3175,7 @@ fn hybrid_accepts_the_latest_requests_open_after_an_earlier_ones() {
         assert_eq!(
             f.sched
                 .handle_stream_open(p, 0, Bin(latest.0 + window + 2), now(), &mut q),
-            Ok(StreamOpenOutcome::Rejected)
+            Ok(StreamOpenOutcome::Stale)
         );
     }
 }

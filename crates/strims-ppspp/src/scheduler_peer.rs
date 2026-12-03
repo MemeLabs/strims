@@ -307,7 +307,8 @@ pub(crate) enum StreamOpenOutcome {
     /// for the open. Ignored without counting: after a restart, answers to
     /// requests from the old stream land here.
     BeforeHandshake,
-    /// For a stream we asked the peer for and aren't waiting on: ignored
+    /// For a stream we asked the peer for: one we aren't waiting on,
+    /// ignored, or one in hybrid mode too far past what we asked, a decline
     /// (`ChannelMetrics::stale_stream_open`).
     Stale,
     /// Unsolicited or out of bounds, ignored (`ChannelMetrics::rejected`).
@@ -3022,7 +3023,10 @@ impl PeerSwarmScheduler {
     /// the stream and [`StreamOpenOutcome::Stale`] otherwise. If our request
     /// stands uncancelled then, the peer holds a subscription of ours that
     /// we don't take, and a STREAM_CANCEL goes out at once; it marks the
-    /// request cancelled, so each request draws at most one.
+    /// request cancelled, so each request draws at most one. An open we are
+    /// waiting on that starts too far past the request
+    /// (`push_open_acceptable`) is stale too: a parent opens no earlier
+    /// than its own tail, which may be that far past what we ask for.
     pub(crate) fn handle_stream_open(
         &mut self,
         peer: PeerKey,
@@ -3065,7 +3069,7 @@ impl PeerSwarmScheduler {
         // expected to deliver anything, so it could hold the stream
         // forever; it counts as a decline.
         if !self.push_open_acceptable(peer, stream, b, asked, now, q) {
-            return Ok(StreamOpenOutcome::Rejected);
+            return Ok(StreamOpenOutcome::Stale);
         }
         if let Some(r) = self
             .channels
