@@ -590,6 +590,13 @@
             "filter": {
               "valid": true
             }
+          },
+          {
+            "field": "push_read",
+            "format": ".1f",
+            "filter": {
+              "valid": true
+            }
           }
         ],
         "transform": [
@@ -638,7 +645,8 @@
               "request",
               "announce",
               "ack",
-              "have"
+              "have",
+              "push_read"
             ]
           }
         }
