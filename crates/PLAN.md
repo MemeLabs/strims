@@ -376,6 +376,10 @@ and dropped are in `TRIED.md`.
    - **Liars after a bar.** Each time a bar lapses the liar takes a copy
      again until the reports bar it once more; reports judge only peers
      the seed feeds, so a barred peer can't show it serves first.
+   - **A holder's link decides whether its votes count.** Read whether the
+     seed's pushes kept up from what a holder can't slow, not from its own
+     link, so a liar that holds back the pushes to it can't void its
+     reporters' votes.
    - **Colluders.** A verdict is a majority over a holder's reporters, so
      greedy viewers that praise a liar or defame an honest holder decide
      it where they outnumber its honest reporters: holders with few (far

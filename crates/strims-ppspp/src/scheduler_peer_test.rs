@@ -4850,21 +4850,22 @@ fn a_holder_the_seed_starves_is_not_blamed() {
 
 /// A holder that relays nothing loses its children within a second or two:
 /// each prunes it and backs off for longer than its probation. What they
-/// reported in its first checks, at which the seed's pushes to it kept up,
-/// still bars it once the probation is over.
+/// reported at its first check, the checks before it joined counting as
+/// kept, still bars it once the probation is over.
 #[test]
-fn reports_from_a_new_holders_first_checks_count() {
+fn reports_from_a_new_holders_first_check_count() {
     let (mut f, mut q, peers) = report_seed();
     let ms = Duration::from_millis;
     let lags = [(peers[0], ms(20)), (peers[2], ms(100)), (peers[3], ms(100))];
     let unserved = [(peers[2], &[1u8][..], 0, 4), (peers[3], &[1u8][..], 0, 4)];
     let mut t = now();
-    for u in 1..3 {
-        t = report_check(&mut f, &mut q, t, u, &lags, &peers[..1], ms(5), &unserved);
+    assert!(neighbour(&f, peers[0], t).kept_up);
+    t = report_check(&mut f, &mut q, t, 1, &lags, &peers[..1], ms(5), &unserved);
+    // Its children pruned it: they report nothing more.
+    for u in 2..4 {
         assert_eq!(holders(&f), vec![peers[0]]);
-        assert!(neighbour(&f, peers[0], t).kept_up);
+        t = report_check(&mut f, &mut q, t, u, &lags, &peers[..1], ms(5), &[]);
     }
-    t = report_check(&mut f, &mut q, t, 3, &lags, &peers[..1], ms(5), &[]);
     assert!(holders(&f).is_empty());
     assert!(neighbour(&f, peers[0], t).barred);
 }
