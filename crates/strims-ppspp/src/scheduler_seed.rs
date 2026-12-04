@@ -224,12 +224,16 @@
 //!   as a silent one is when most of them got less than
 //!   [`UNSERVED_SHARE`] of what they expected; most getting
 //!   [`SERVED_SHARE`] as hits proves it. The seed blames a holder only
-//!   after [`KEPT_CHECKS`] checks in a row at which its own pushes to it
-//!   kept up (none stale, one written or cancelled within
-//!   [`PUSH_WAIT_OVERLOAD`]), and drops the reports about it at a check
-//!   that didn't: children miss what the seed was slow to send. A verdict
-//!   is a majority over other nodes' observations, each checked against
-//!   the seed's own. A holder no reporter votes on keeps its copy.
+//!   once its own pushes to it kept up (none stale, one written or
+//!   cancelled within [`PUSH_WAIT_OVERLOAD`]) at the last [`KEPT_CHECKS`]
+//!   checks, and drops the reports about it at each check until they did:
+//!   children miss what the seed was slow to send. The checks before it
+//!   became a holder count as kept, as it was owed nothing then: a holder
+//!   that relays nothing loses its children to their prunes within a
+//!   second or two, so what they report in its first checks is often all
+//!   there is to judge it by. A verdict is a majority over other nodes'
+//!   observations, each checked against the seed's own. A holder no
+//!   reporter votes on keeps its copy.
 //! - **Round trips** are each neighbour's smallest link round trip (the
 //!   driver's path measure, `Runner::on_path_sample`) over the last one or
 //!   two [`RTT_WINDOW`]s, which leaves out queueing.
@@ -387,8 +391,9 @@ pub const UNSERVED_SHARE: f64 = 0.25;
 /// stream may arrive on average: about twice a WAN end's jitter.
 pub const REPORT_JITTER: Duration = Duration::from_millis(40);
 /// The checks in a row at which the seed's pushes to a holder kept up
-/// before its reporters' misses count: a miss is tallied up to a deadline
-/// after the push was due and reported up to a report interval later.
+/// before its reporters' misses count, those before it became a holder
+/// included: a miss is tallied up to a deadline after the push was due and
+/// reported up to a report interval later.
 pub const KEPT_CHECKS: u32 = 3;
 
 /// The report entries a neighbour may send per check interval: twice
@@ -458,7 +463,9 @@ pub(crate) struct Holder {
     fed: Option<Duration>,
     starved: bool,
     /// Whether the pushes to it kept up at each recent check, the latest
-    /// in the lowest bit.
+    /// in the lowest bit. The checks before it last became a holder count
+    /// as kept: it was owed no pushes then, so its children's misses can't
+    /// be ours.
     kept: u8,
     /// At the latest check: the reporters that voted on it, whether most
     /// saw it serve (`None`: too few to tell), and the median of their
@@ -528,6 +535,7 @@ impl Holder {
         self.satellite = false;
         self.active = now;
         self.joined = now;
+        self.kept = u8::MAX;
     }
 
     /// Its pushes kept up at the last [`KEPT_CHECKS`] checks.
