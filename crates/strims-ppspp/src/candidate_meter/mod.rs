@@ -239,6 +239,7 @@
 
 pub mod input;
 pub mod registry;
+pub mod upmeter;
 
 use strims_base::time::Time;
 

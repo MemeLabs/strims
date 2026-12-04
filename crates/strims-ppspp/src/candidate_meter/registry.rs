@@ -10,7 +10,7 @@ type Make = fn() -> Box<dyn CandidateMeter>;
 
 /// Each candidate's name and how it is made. `main` and `uplink` are taken by
 /// the replay's references.
-const CANDIDATES: &[(&str, Make)] = &[];
+const CANDIDATES: &[(&str, Make)] = &[("upmeter", || Box::new(super::upmeter::Meter::new()))];
 
 /// A new meter of one node by `name`, if there is a candidate of it.
 pub fn candidate(name: &str) -> Option<Box<dyn CandidateMeter>> {
