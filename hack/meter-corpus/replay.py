@@ -10,13 +10,18 @@ scores.py: the scores).
     hack/meter-corpus/replay.py run NAME --commit SHA --note "<what changed>" [--dry]
     hack/meter-corpus/replay.py validate NAME --commit SHA [--dry]
     hack/meter-corpus/replay.py test NAME --commit SHA [--dry]
+    hack/meter-corpus/replay.py driven NAME --commit SHA [--note "<why>"]
     hack/meter-corpus/replay.py ledger
     hack/meter-corpus/replay.py ceiling-export --out DIR
 
 `run`, `validate` and `test` each charge a use: only the coordinator calls
 them without `--dry`, in the background with no timeout around the call
-(scorer.py). `--inputs DIR` names the corpus's inputs where they aren't in a
-checkout's target/meter-corpus.
+(scorer.py). `driven` scores the candidate-driven set as `run` scores DEV,
+of the candidate that drove it alone, logged in the ledger and of no budget,
+its tables the coordinator's alone (scorer.py, "The driven set"); it is
+called as a use is. `--inputs DIR`
+names the corpus's inputs where they aren't in a checkout's
+target/meter-corpus.
 """
 
 import argparse
@@ -32,7 +37,7 @@ import harness  # noqa: E402
 import scorer  # noqa: E402
 from dev_run import Failed, Stopped  # noqa: E402
 
-KIND = {"run": "dev", "validate": "validation", "test": "test"}
+KIND = {"run": "dev", "validate": "validation", "test": "test", "driven": scorer.DRIVEN}
 
 
 def stopped(signum, _frame):
@@ -68,6 +73,7 @@ def main(argv=None, made=None):
     add("run", name, commit, ("--note", {"default": ""}), dry, inputs)
     add("validate", name, commit, dry, inputs)
     add("test", name, commit, dry, inputs)
+    add("driven", name, commit, ("--note", {"default": ""}), inputs)
     add("ledger")
     add("ceiling-export", ("--out", {"required": True, "type": Path}), inputs)
     a = parser.parse_args(argv)
@@ -80,7 +86,7 @@ def main(argv=None, made=None):
         elif a.cmd == "freeze-gate":
             s.freeze_gate(a.file)
         elif a.cmd in KIND:
-            s.use(KIND[a.cmd], a.name, a.commit, getattr(a, "note", ""), a.dry)
+            s.use(KIND[a.cmd], a.name, a.commit, getattr(a, "note", ""), getattr(a, "dry", False))
         elif a.cmd == "ledger":
             s.show_ledger()
         else:

@@ -23,16 +23,19 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HERE))
 import corpus_spec  # noqa: E402
+import driven_spec  # noqa: E402
 import replay  # noqa: E402
 import scorer  # noqa: E402
 import supplement_spec  # noqa: E402
 from dev_run import Failed  # noqa: E402
 
 # In truth files and nowhere a candidate or a reader of the scorer's output
-# may see it: every DEV and VALIDATION truth, and CEILING's own.
+# may see it: every DEV and VALIDATION truth, CEILING's own, and the driven
+# set's.
 TRUTH = 887766
 CEILING_TRUTH = 554433
 TEST_TRUTH = 331122
+DRIVEN_TRUTH = 223344
 T0 = 5_000_000_000
 # A node's file: JSON lines of ["T", ms] and ["I", ms, main].
 BENCH = r"""#!/usr/bin/env python3
@@ -103,7 +106,37 @@ class Benches:
     def build(self, rev, limit):
         if rev == "missing":
             raise Failed("missing names no commit here")
-        return rev * 8, str(self.path), hashlib.sha256(self.path.read_bytes()).hexdigest()
+        return rev if len(rev) == 40 else rev * 8, str(self.path), hashlib.sha256(self.path.read_bytes()).hexdigest()
+
+
+def history(root):
+    """A repository and its commits by name: `good`, whose carried kind runs
+    the candidate `good`; `same`, its candidates' source as it was; `file`
+    and `registry`, the candidate's file and then the registry changed; and
+    `leak`, whose carried kind runs `leak`."""
+    repo = root / "repo"
+    git = ["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t"]
+    repo.mkdir()
+    subprocess.run([*git, "init", "-q"], check=True)
+    carried = 'pub const CARRIED: &str = "{}";\n'
+    meters = Path(driven_spec.CANDIDATE_SOURCE)
+
+    def commit(files):
+        for path, text in files.items():
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (repo / path).write_text(text)
+        subprocess.run([*git, "add", "."], check=True)
+        subprocess.run([*git, "commit", "-qm", "c"], check=True)
+        return subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+
+    return repo, {
+        "good": commit({driven_spec.DRIVER_SOURCE: carried.format("good"), meters / "registry.rs": "good\n",
+                        meters / "good.rs": "1\n"}),
+        "same": commit({"elsewhere.rs": "\n"}),
+        "file": commit({meters / "good.rs": "2\n"}),
+        "registry": commit({meters / "good.rs": "1\n", meters / "registry.rs": "good, other\n"}),
+        "leak": commit({driven_spec.DRIVER_SOURCE: carried.format("leak")}),
+    }
 
 
 class Corpus:
@@ -138,7 +171,7 @@ class Corpus:
             for ms in range(0, 60_100, 100):
                 if ms % 1000 == 0:
                     lines.append(json.dumps(["I", ms, truth // 4]))
-                held = "held-" if split in ("validation", "test") else ""
+                held = "held-" if split in ("validation", "test", "driven") else ""
                 lines.append(json.dumps(["T", ms, held + role, truth]))
             path = d / f"{nid}.ppcap.zst"
             subprocess.run(["zstd", "-q", "-o", path], input=("\n".join(lines) + "\n").encode(), check=True)
@@ -156,11 +189,14 @@ class Corpus:
 class Replays(unittest.TestCase):
     # The supplement's splits `made`'s scorer waits for.
     supplement_splits = ()
+    # The checkout `made`'s scorer is called in (a driven set's: `history`'s).
+    checkout = scorer.REPO
 
     @classmethod
     def setUpClass(cls):
         cls.root = Path(tempfile.mkdtemp(prefix="meter-scorer-test-"))
         cls.corpus = Corpus(cls.root)
+        cls.repo, cls.commits = history(cls.root)
         hidden = [str(cls.corpus.private), str(cls.corpus.inputs), str(HERE.parent.parent), str(Path.home())]
         cls.bench = cls.root / "bench.py"
         cls.bench.write_text(BENCH.replace("__HIDDEN__", repr(hidden)).replace("__T0__", str(T0)))
@@ -184,8 +220,8 @@ class Replays(unittest.TestCase):
             {"commit": "c" * 40, "sha256": hashlib.sha256(self.bench.read_bytes()).hexdigest()}))
 
     def made(self):
-        made = scorer.Scorer(self.corpus.private, self.corpus.inputs, self.work, candidates=Benches(self.bench),
-                             out=self.out)
+        made = scorer.Scorer(self.corpus.private, self.corpus.inputs, self.work, repo=self.checkout,
+                             candidates=Benches(self.bench), out=self.out)
         # The corpus alone, a test of the supplement's aside.
         made.supplement_splits = self.supplement_splits
         return made
@@ -213,7 +249,7 @@ class Replays(unittest.TestCase):
                 if p.is_file() and "reference" not in p.parts and p.parent.name not in ("ref", "cand")]
         for p in kept:
             text += p.read_text(errors="replace")
-        for value in (TRUTH, TEST_TRUTH, CEILING_TRUTH):
+        for value in (TRUTH, TEST_TRUTH, CEILING_TRUTH, DRIVEN_TRUTH):
             self.assertNotIn(str(value), text)
 
     def test_a_run_charges_scores_and_judges(self):
@@ -772,6 +808,244 @@ print(signal.getsignal(signal.SIGHUP) == signal.SIG_IGN, signal.getsignal(signal
         self.assertEqual(self.call("ceiling-export", "--out", str(out)), 1)
         self.assertEqual(self.entries(), [])
         self.assertEqual([(e["cmd"], e["out"]) for e in self.logged()], [("ceiling-export", str(out.resolve()))])
+
+    # --- the driven set ------------------------------------------------------
+
+    def driven_set(self, n=34, bench=None, commit="good"):
+        """A driven set of `n` runs beside the corpus, recorded with `bench`
+        (the made-up one where None) built at `commit` of `history`'s, the
+        checkout the scorer is called in; removed after the test."""
+        self.checkout = self.repo
+        extra = Corpus.__new__(Corpus)
+        extra.private = self.corpus.private / "driven"
+        extra.inputs = self.corpus.inputs.with_name("inputs-driven")
+        self.addCleanup(shutil.rmtree, extra.private, True)
+        self.addCleanup(shutil.rmtree, extra.inputs, True)
+        (extra.private / "bin").mkdir(parents=True, mode=0o700)
+        shutil.copy2(bench or self.bench, extra.private / "bin" / "meter_bench")
+        built = {"commit": self.commits[commit], "dirty": False}
+        (extra.private / "bin" / "build.json").write_text(json.dumps(built))
+        (extra.private / "meta.json").write_text(json.dumps({
+            "spec_sha": driven_spec.SPEC_SHA, "sim": "0" * 64, **built,
+            "meter_bench": scorer.file_sha(extra.private / "bin" / "meter_bench")}))
+        runs, manifest = {}, {}
+        for k in range(n):
+            rid = f"rx{k:015d}"
+            runs[rid] = {"split": "driven", "name": f"driven/f/{k}/{driven_spec.EXP}", "family": "f", "stack": "tcp",
+                         "bucket": "off", "seed": driven_spec.SEEDS[0], "exp": driven_spec.EXP,
+                         "env": {"UP_SCALE": "seed@30:0.5"}, "held_up": False, "held_kbit": False, "variant": False}
+            manifest[rid] = extra.run("driven", rid, DRIVEN_TRUTH)
+        (extra.private / "manifest-driven.json").write_text(json.dumps(manifest))
+        (extra.private / "link-driven.json").write_text("{}")
+        (extra.private / "map.json").write_text(json.dumps({"runs": runs, "nodes": {}}))
+        return extra
+
+    def other_bench(self, old, new):
+        """The made-up bench with `old` of its text `new`."""
+        bench = self.root / f"other-{hashlib.sha256(new.encode()).hexdigest()[:8]}.py"
+        bench.write_text(self.bench.read_text().replace(old, new))
+        bench.chmod(0o755)
+        self.addCleanup(bench.unlink)
+        return bench
+
+    def test_driven_scores_the_set_as_run_scores_dev(self):
+        self.gate()
+        self.driven_set()
+        # At a later commit whose candidates' source is the driving one's.
+        same = self.commits["same"]
+        self.assertEqual(self.call("driven", "good", "--commit", same, "--note", "secret-note"), 0, self.out.getvalue())
+        out = self.out.getvalue()
+        for said in ("driven-01 logged (of no budget", "the driven set's bench reads them as the reference does",
+                     "driven: 34 runs", "seed filled", "blind=relay filled", "family=f", "stack=tcp", "PASS",
+                     "the tables are the coordinator's", "20 of 20 dev uses left, 2 of 2 validation uses left, "
+                     "1 of 1 test uses left"):
+            self.assertIn(said, out)
+        for unsaid in ("for the designer", "worst", "rx0"):
+            self.assertNotIn(unsaid, out)
+        self.assert_no_truth()
+        entry, = self.entries()
+        self.assertEqual((entry["id"], entry["kind"], entry["status"], entry["note"], entry["commit"]),
+                         ("driven-01", "driven", "done", "secret-note", same))
+        self.assertEqual(entry["verdict"], [["seed filled", "pass"], ["relay filled", "pass"]])
+        self.assertEqual((entry["headline"]["meters"]["candidate"]["abs_err"],
+                          entry["headline"]["meters"]["main"]["abs_err"]), (0.0, 2.0))
+        # The corpus's pins, as every use's, and the set's own beside them.
+        self.assertEqual(entry["pins"], self.scorer.pins())
+        driven = self.corpus.private / "driven"
+        self.assertEqual(entry["driven"], {
+            "spec_sha256": driven_spec.SPEC_SHA, "commit": self.commits["good"],
+            "bench_sha256": scorer.file_sha(driven / "bin" / "meter_bench"),
+            "manifest": scorer.file_sha(driven / "manifest-driven.json"),
+            "links": scorer.file_sha(driven / "link-driven.json"),
+            "map": scorer.map_sha(json.loads((driven / "map.json").read_text()),
+                                  json.loads((driven / "manifest-driven.json").read_text()))})
+        # Its tables are kept as a use's are, the full ones, and no
+        # designer's view; none of its readings.
+        kept = self.corpus.private / "score" / "uses" / "driven-01"
+        self.assertEqual(sorted(p.name for p in kept.iterdir()), ["summary.json", "tables.txt"])
+        summary = json.loads((kept / "summary.json").read_text())
+        self.assertEqual(summary["runs"], 34)
+        self.assertEqual(summary["groups"]["role"]["seed filled"]["rows"], 34 * 48)
+        self.assertIn("family=f", (kept / "tables.txt").read_text())
+        self.assertFalse((self.work / "runs" / "driven-01").exists())
+
+    def test_driven_spends_no_budget_and_passes_nothing_for_test(self):
+        self.gate()
+        self.driven_set()
+        for n in range(1, 21):
+            self.scorer.ledger.append({"n": n, "id": f"dev-{n:02d}", "kind": "dev", "status": "failed"})
+        for _ in range(2):
+            self.assertEqual(self.call("driven", "good", "--commit", self.commits["good"]), 0, self.out.getvalue())
+        self.assertEqual([e["id"] for e in self.entries()][20:], ["driven-01", "driven-02"])
+        self.assertEqual([self.scorer.ledger.left(k) for k in scorer.KINDS], [0, 2, 1])
+        self.assertEqual(self.call("run", "good", "--commit", "a", "--note", "n"), 1)
+        self.assertIn("that budget is spent", self.out.getvalue())
+        # A driven pass is no validation.
+        self.assertEqual(self.call("test", "good", "--commit", "a"), 1)
+        self.assertIn("`validate` hasn't passed", self.out.getvalue())
+        self.assertEqual(self.call("ledger"), 0)
+        self.assertIn("driven-02", self.out.getvalue())
+        self.assertEqual(len(self.entries()), 22)
+
+    def test_a_driven_use_spends_none_of_dev_s_uses_left(self):
+        self.gate()
+        self.driven_set()
+        self.assertEqual(self.call("driven", "good", "--commit", self.commits["good"]), 0, self.out.getvalue())
+        self.assertEqual([self.scorer.ledger.left(k) for k in scorer.KINDS], [20, 2, 1])
+        self.assertEqual(self.call("run", "good", "--commit", "a", "--note", "n"), 0, self.out.getvalue())
+        self.assertIn("dev-01 charged (19 dev uses left after it)", self.out.getvalue())
+        self.assertEqual([e["id"] for e in self.entries()], ["driven-01", "dev-01"])
+
+    def test_the_set_s_main_is_replayed_by_its_own_bench(self):
+        self.gate()
+        # It reads main twice what the reference does where the set's nodes
+        # are (held ones), and DEV's as the reference does.
+        start = 'if name == "--reference":\n    for r in records:\n        if r[0] == "I":\n'
+        held = 'held = any(r[0] == "T" and r[2].startswith("held-") for r in records)\n'
+        self.driven_set(bench=self.other_bench(start, held + start + "            r[2] *= 2 if held else 1\n"))
+        self.assertEqual(self.call("driven", "good", "--commit", self.commits["good"]), 0, self.out.getvalue())
+        entry, = self.entries()
+        self.assertEqual((entry["headline"]["meters"]["candidate"]["abs_err"],
+                          entry["headline"]["meters"]["main"]["abs_err"]), (0.0, 1.0))
+
+    def test_driven_scores_the_meter_that_drove_the_set_alone(self):
+        self.gate()
+        extra = self.driven_set()
+        good, file, registry = (self.commits[c] for c in ("good", "file", "registry"))
+        source = f"{driven_spec.CANDIDATE_SOURCE}/: the registry and the candidates' files"
+        for name, commit, said in (
+                ("leak", good, f"leak isn't the candidate the driver ran (good) at the set's driving commit "
+                               f"{good[:12]}"),
+                ("good", file, f"good's source at {file[:12]} ({source}) isn't the set's driving commit {good[:12]}'s"),
+                ("good", registry, f"good's source at {registry[:12]} ({source}) isn't the set's driving commit "
+                                   f"{good[:12]}'s")):
+            self.out.seek(0)
+            self.out.truncate()
+            self.assertEqual(self.call("driven", name, "--commit", commit), 1)
+            self.assertIn(f"{said}: a driven use scores the meter that drove the set alone; nothing is spent",
+                          self.out.getvalue())
+            self.assertEqual(self.entries(), [])
+        # Its build.json names the driving commit, the one it was recorded at.
+        (extra.private / "bin" / "build.json").write_text(json.dumps({"commit": file, "dirty": False}))
+        self.assertEqual(self.call("driven", "good", "--commit", file), 1)
+        self.assertIn("the driven set's build.json doesn't name the commit it was recorded at; nothing is spent",
+                      self.out.getvalue())
+        self.assertEqual(self.entries(), [])
+
+    def test_driven_takes_the_recorded_set_alone(self):
+        def refused(why):
+            self.out.seek(0)
+            self.out.truncate()
+            self.assertEqual(self.call("driven", "good", "--commit", self.commits["good"]), 1)
+            self.assertIn(why, self.out.getvalue())
+            self.assertEqual(self.entries(), [])
+            self.assert_no_truth()
+
+        self.gate()
+        refused("there is no driven set")
+        extra = self.driven_set()
+        meta = extra.private / "meta.json"
+        kept = meta.read_bytes()
+        meta.write_text(json.dumps({**json.loads(kept), "spec_sha": "0" * 64}))
+        refused("the driven set isn't of driven_spec.py's runs")
+        meta.write_bytes(kept)
+        bench = extra.private / "bin" / "meter_bench"
+        bench.write_bytes(bench.read_bytes() + b"\n")
+        refused("the driven set's meter_bench isn't the one it was recorded with")
+        shutil.copy2(self.bench, bench)
+        manifest, links = extra.private / "manifest-driven.json", extra.private / "link-driven.json"
+        manifest.rename(manifest.with_suffix(".away"))
+        refused("driven isn't published: `corpus.py record --driven` makes it")
+        manifest.with_suffix(".away").rename(manifest)
+        links.unlink()
+        refused("driven has no link figures: `corpus.py link --driven` makes them")
+        links.write_text("{}")
+        rid = sorted(json.loads(manifest.read_text()))[0]
+        truth = extra.private / "truth" / "driven" / f"{rid}.json"
+        truth.write_bytes(truth.read_bytes() + b" ")
+        refused(f"{rid}: its truth isn't the manifest's")
+
+    def test_driven_needs_a_gate(self):
+        self.driven_set()
+        self.assertEqual(self.call("driven", "good", "--commit", self.commits["good"]), 1)
+        self.assertIn("no frozen gate", self.out.getvalue())
+        self.assertEqual(self.entries(), [])
+
+    def test_the_driven_set_s_bench_reads_dev_as_the_reference_does(self):
+        self.gate()
+        # One reads the uplink otherwise, one says more blind.
+        blind = 'if name == "--reference" and blind:\n    out("I 0 0")\nif name == "--reference":'
+        for bench in (self.other_bench('null {r[4]}")', '0 {r[4]}")'),
+                      self.other_bench('if name == "--reference":', blind)):
+            shutil.rmtree(self.corpus.private / "driven", ignore_errors=True)
+            shutil.rmtree(self.corpus.inputs.with_name("inputs-driven"), ignore_errors=True)
+            self.driven_set(bench=bench)
+            self.out.seek(0)
+            self.out.truncate()
+            self.assertEqual(self.call("driven", "good", "--commit", self.commits["good"]), 1)
+            self.assertIn("the driven set's bench doesn't read DEV as the reference does; nothing is spent",
+                          self.out.getvalue())
+            self.assertEqual(self.entries(), [])
+
+    def test_what_a_candidate_says_of_the_driven_set_isnt_told(self):
+        self.gate()
+        # The set the candidate `leak` drove.
+        self.driven_set(commit="leak")
+        self.assertEqual(self.call("driven", "leak", "--commit", self.commits["leak"]), 1)
+        out = self.out.getvalue()
+        self.assertIn("a replay failed (outside DEV, which and why aren't told); driven-01 is marked failed", out)
+        self.assertNotIn("quoted", out)
+        self.assertNotIn("held-", out)
+        self.assertNotIn("for the designer", out)
+        entry, = self.entries()
+        self.assertEqual(entry["status"], "failed")
+        self.assertNotIn("quoted", json.dumps(entry))
+        self.assertFalse((self.corpus.private / "score" / "uses" / "driven-01").exists())
+        self.assertFalse((self.work / "runs" / "driven-01").exists())
+        self.assert_no_truth()
+
+    def test_no_use_is_held_to_the_driven_set_s_pins(self):
+        self.gate()
+        extra = self.driven_set()
+        good = self.commits["good"]
+        self.assertEqual(self.call("driven", "good", "--commit", good), 0, self.out.getvalue())
+        manifest = extra.private / "manifest-driven.json"
+        manifest.write_bytes(manifest.read_bytes() + b" ")
+        self.assertEqual(self.call("run", "good", "--commit", "a", "--note", "n"), 0, self.out.getvalue())
+        self.assertEqual(self.call("driven", "good", "--commit", good), 0, self.out.getvalue())
+        first, dev, second = self.entries()
+        self.assertEqual(dev["pins"], first["pins"])
+        self.assertNotIn("driven", dev)
+        self.assertNotEqual(first["driven"]["manifest"], second["driven"]["manifest"])
+        # The corpus's pins hold a driven use as any other.
+        mapped = self.corpus.private / "map.json"
+        kept = mapped.read_bytes()
+        self.addCleanup(mapped.write_bytes, kept)
+        other = json.loads(kept)
+        other["runs"][sorted(json.loads((self.corpus.private / "manifest-dev.json").read_text()))[0]]["family"] = "g"
+        mapped.write_text(json.dumps(other))
+        self.assertEqual(self.call("driven", "good", "--commit", good), 1)
+        self.assertIn("the map's dev runs aren't those driven-01 was charged against", self.out.getvalue())
 
 
 if __name__ == "__main__":

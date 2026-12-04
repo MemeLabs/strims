@@ -10,7 +10,7 @@ each setting are dealt out evenly (`Draw.pick`), over the five stacks and the
 two buckets in turn.
 
 Splits and their seeds (SPLITS). Candidate-driven runs take the seeds from
-DRIVEN_SEED on; none are listed here.
+DRIVEN_SEED on (driven_spec.py); none are listed here.
 
 Every run exchanges PUSH_READs with main's meter driving (`push-read`). A
 quarter of each split's single-seed runs (admission's apart, whose seed no

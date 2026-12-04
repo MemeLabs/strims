@@ -61,6 +61,14 @@ target/meter-corpus-supplement/, with a salt, binaries, pinned spec, refusal
 limits and published splits of its own. What is said of DEV's inputs holds for
 its study/ too.
 
+The candidate-driven set (driven_spec.py) is another: driven/ in this one's
+private directory, its inputs target/meter-corpus-driven/, of the one split
+`driven`, under replay/: no one who writes a meter reads it. Its binaries are
+built at a commit (`corpus.py --driven build --commit SHA`) whose sim has the
+driving meter, by a checkout whose hack/meter-corpus is clean (`record`
+refuses them otherwise, as a dirty build), and its link figures are made by
+its own sim, which writes them.
+
 # The private directory
 
 `$(git rev-parse --path-format=absolute --git-common-dir)/meter-corpus/`,
@@ -85,6 +93,7 @@ mode 0700, one for every checkout:
     work/, staged/   of runs under way and splits not yet whole
     score/           the scorer's (scorer.py)
     supplement/      the supplement's private directory
+    driven/          the candidate-driven set's
     pilot/           the pilot's
 
 A run's truth is `{"competing": [...], "nodes": {<node id>: {...}}}`, a node's
@@ -135,8 +144,10 @@ inputs alone give them too), its truth from `meter_samples`, and the sim's raw
 tables, which hold the truth, deleted.
 
 A run is refused, for good, when its sim ran to its end and failed: its check
-or an invariant (a manifest's failure, or the test's panic, exit 101). Its
-log is kept and it is counted and left out. Everything else is a failed
+or an invariant (a manifest's failure, or the test's panic, exit 101); and in
+a set with a driving meter (the driven set's), when `meter_bench capture`
+counts no reading of that meter or one of another at any node. Its log is
+kept and it is counted and left out. Everything else is a failed
 attempt, which a later call makes again: a sim a signal killed or past
 RUN_LIMIT, one out of memory or disk, a failed replay or extraction. A call
 goes on past them (STOP_AFTER of them end it: something is wrong with the
@@ -196,6 +207,9 @@ STAMP = 1_700_000_000
 RUN_ID = re.compile(r"r[0-9a-f]{16}\Z")
 NODE_FILE = re.compile(r"n[0-9a-f]{16}\.ppcap\.zst\Z")
 BINARIES = ("sim", "meter_bench")
+# `meter_bench capture`'s counts of a file's readings by the meter that
+# answered them, which follow the node's picks.
+METERS = ("main", "uplink", "carried")
 
 
 class Failed(Exception):
@@ -204,6 +218,10 @@ class Failed(Exception):
 
 class Attempt(Exception):
     """A run that may pass another time; its text holds no value."""
+
+
+class Refused(Exception):
+    """A run refused for good; its text holds no value."""
 
 
 def sha256(path):
@@ -233,18 +251,43 @@ def split_dir(split):
     return Path("study") if split == "dev" else Path("replay") / split
 
 
+def name_id(salt, prefix, name):
+    """A run's or a node's id: an HMAC of its name by a corpus's salt."""
+    return prefix + hmac.new(salt, name.encode(), "sha256").hexdigest()[:16]
+
+
+def recorded_walls(private, names):
+    """{name: its sim's wall, s} of the runs named `names` that the corpus
+    in `private` has done (recorded or refused) with a wall. Times alone:
+    nothing else of a done marker is read."""
+    try:
+        salt = (Path(private) / "salt").read_bytes()
+    except OSError:
+        return {}
+    out = {}
+    for name in names:
+        try:
+            wall = read_json(Path(private) / "done" / f"{name_id(salt, 'r', name)}.json")["wall"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if type(wall) in (int, float) and wall > 0:
+            out[name] = float(wall)
+    return out
+
+
 class Corpus:
     """The corpus of `runs` (corpus_spec.Run), its private directory
     `private` and its inputs under `inputs`."""
 
     def __init__(self, private, inputs, runs, spec_sha, say=print, strict=True, max_refused=MAX_REFUSED,
-                 max_refused_family=MAX_REFUSED_FAMILY, required=REQUIRED_COMMIT, repo=REPO):
+                 max_refused_family=MAX_REFUSED_FAMILY, required=REQUIRED_COMMIT, repo=REPO, meter=None):
         """`strict`, as a corpus is: it takes binaries of a clean checkout of
-        `repo` that holds `required` alone. A pilot isn't."""
+        `repo` that holds `required` alone. A pilot isn't. `meter`, one of
+        METERS, is the one every node of a recorded run must have had."""
         self.private, self.inputs = Path(private), Path(inputs)
         self.runs, self.spec_sha, self.say = list(runs), spec_sha, say
         self.strict, self.max_refused, self.max_refused_family = strict, max_refused, max_refused_family
-        self.required, self.repo = required, repo
+        self.required, self.repo, self.meter = required, repo, meter
         self.lock_file = None
         self.children, self.stopping, self.mutex = set(), False, threading.Lock()
         if self.inputs.resolve().is_relative_to(self.private.resolve()):
@@ -282,7 +325,7 @@ class Corpus:
             self.lock_file = None
 
     def name_id(self, prefix, name):
-        return prefix + hmac.new(self.salt, name.encode(), "sha256").hexdigest()[:16]
+        return name_id(self.salt, prefix, name)
 
     def run_id(self, run):
         return self.name_id("r", run.name)
@@ -295,7 +338,7 @@ class Corpus:
         if not self.strict:
             return
         if tools.get("dirty") is not False or not tools.get("commit"):
-            raise Failed("these binaries weren't built from a clean checkout: commit, then `corpus.py build`")
+            raise Failed("these binaries weren't built from a clean checkout: commit, then build them again")
         if git(self.repo, "merge-base", "--is-ancestor", self.required, tools["commit"]) is None:
             raise Failed(f"these binaries' commit {tools['commit']} doesn't hold {self.required}: nothing is "
                          "recorded with them")
@@ -486,15 +529,22 @@ class Corpus:
         failure = run_failure(work / "meter" / SWEEP / f"seed-{run.seed}") if status == 0 else text
         if status == 0 and failure is False:
             raise Attempt("the sim wrote no manifest")
+        refused = None
         if failure is not None:
             if OUT_OF.search(failure):
                 raise Attempt("the sim was out of memory, disk or processes")
+            refused = refusal(failure)
+        else:
+            try:
+                marker = {**self.keep(run, rid, tools["meter_bench"], work, text, deadline), "wall": wall,
+                          "rss_kb": rss}
+            except Refused as e:
+                refused = str(e)
+        if refused is not None:
             kept = self.private / "failed" / f"{rid}.log"
             kept.parent.mkdir(exist_ok=True)
             os.replace(log, kept)
-            marker = {"refused": refusal(failure), "wall": wall, "rss_kb": rss}
-        else:
-            marker = {**self.keep(run, rid, tools["meter_bench"], work, text, deadline), "wall": wall, "rss_kb": rss}
+            marker = {"refused": refused, "wall": wall, "rss_kb": rss}
         write(self.private / "done" / f"{rid}.json", dumps(marker))
         shutil.rmtree(work)
         return marker
@@ -538,6 +588,12 @@ class Corpus:
         summary = checked[-1] if checked else {}
         if summary.get("failed") != 0 or summary.get("mismatches") != 0 or len(roles) != summary.get("files"):
             raise Failed(f"{rid}: meter_bench capture didn't pass every file")
+        if self.meter is not None:
+            files = [x for x in checked[:-1] if "file" in x]
+            others = [m for m in METERS if m != self.meter]
+            if (any(x.get(m) != 0 for x in files for m in others)
+                    or not sum(x.get(self.meter) or 0 for x in files)):
+                raise Refused(f"not of the {self.meter} meter alone")
         extracted = self.tool([bench, "extract", captures, work / "inputs"], work, deadline, "meter_bench extract")
         if sorted(x["file"] for x in extracted) != sorted(roles) or not extracted:
             raise Failed(f"{rid}: not an extraction of every file")
@@ -954,7 +1010,8 @@ def published(out, wanted):
 
 def leaks(inputs, words=()):
     """What under `inputs` says more than the node files do: anything but
-    study/ and replay/<split>/ holding run directories of node files, a name
+    study/ and replay/<split>/ (`driven` one of them) holding run directories
+    of node files, a name
     of another form, a time that isn't STAMP, or any of `words` in a path or
     a file's unpacked bytes."""
     inputs = Path(inputs)
@@ -974,7 +1031,7 @@ def leaks(inputs, words=()):
             found.append(f"{top.name}: not study/ or replay/")
             continue
         for split in splits:
-            if split.parent != inputs and split.name not in ("validation", "test", "ceiling"):
+            if split.parent != inputs and split.name not in ("validation", "test", "ceiling", "driven"):
                 found.append(f"{split.relative_to(inputs)}: no split's")
                 continue
             timed(split)

@@ -14,7 +14,8 @@ on a budget. replay.py is the command line, scores.py the scores.
   other file.
 - Only the coordinator spends: `run` one of 20 DEV uses, `validate` one of 2,
   `test` the one TEST use, of a candidate whose commit `validate` passed. A
-  use is spent once charged, whatever it ends with.
+  use is spent once charged, whatever it ends with. `driven` (below) is the
+  coordinator's too, and spends none.
 - `run` is for choosing between meters. `validate` and `test` are of a meter
   already settled; they tell aggregates alone and keep no readings.
 - A use replays every node of its split four times, which takes minutes and
@@ -83,6 +84,35 @@ The supplement is recorded before the gate is frozen: `freeze-gate` and
 `ceiling-export` refuse until every split of it is published. A use pins
 whether it was begun, so no later one scores more runs than it did.
 
+# The driven set
+
+`driven` scores a candidate on the candidate-driven set (driven_spec.py), in
+driven/ in the corpus's private directory, its inputs a checkout's
+target/meter-corpus-driven, or with `--inputs DIR`, DIR with "-driven" after
+its name: every node replayed and scored as `run` scores DEV's, judged by the
+frozen gate, its full tables told and kept (uses/<id>/), and no designer view
+written. Its inputs are a held split's: nothing a candidate writes of them is
+told or kept, and no run of it is named.
+
+It scores the meter that drove the set alone: the candidate its driver runs
+at the set's driving commit (its bin/build.json's; driven_spec.DRIVER_NAME
+in DRIVER_SOURCE), at a commit whose candidates' source
+(driven_spec.CANDIDATE_SOURCE: the registry and every candidate's file) is
+the driving commit's. Any other is refused before anything is logged.
+
+Its uses are the ledger's lines of kind `driven`, of no budget: none of them
+spends or counts as a use of DEV, VALIDATION or TEST, or passes a candidate
+for `test`. Each records what every use does, the corpus's pins and the gate
+among them, and the set's own beside them (its spec, the commit and bench it
+was recorded with, its manifest, link manifest and map entries), to which no
+later use is held.
+
+The set's nodes ran with a meter the reference's bench may not know the
+inputs of, so its own recording bench, pinned in its meta.json, replays main
+and the uplink meter there. Before anything is replayed, the canary checks
+that bench reads each canary node of DEV's as the reference does, plain and
+blind, byte for byte.
+
 # Before a use is charged
 
 The sandbox is looked at; the split's files are checked against the corpus's
@@ -116,8 +146,8 @@ Under the corpus's private directory, score/:
                   is charged
     log.jsonl     a line a dry use and a ceiling-export
     uses/<id>/    a use's summary.json and tables.txt, of aggregates, and
-                  designer.txt, the designer's view (a failed use's says no
-                  more than that it failed)
+                  designer.txt, the designer's view (none of a driven use; a
+                  failed use's says no more than that it failed)
     works.json    the checkouts' work directories calls have run in
 
 A call that was killed outright can leave readings in its work directory,
@@ -151,6 +181,7 @@ import hmac
 import io
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -166,6 +197,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "looped-meter"))
 import corpus_spec  # noqa: E402
 import dev_run  # noqa: E402
+import driven_spec  # noqa: E402
 import harness  # noqa: E402
 import replay_dev  # noqa: E402
 import scores  # noqa: E402
@@ -173,11 +205,14 @@ import supplement_spec  # noqa: E402
 from dev_run import Failed, spawn  # noqa: E402
 
 REPO = HERE.parent.parent
-# The supplement's private directory, in the corpus's, and the name of the
-# corpus's inputs directory.
+# The supplement's and the driven set's private directories, in the corpus's,
+# and the name of the corpus's inputs directory.
 SUPPLEMENT = "supplement"
+DRIVEN = driven_spec.SPLIT
 INPUTS = "meter-corpus"
 KINDS = {"dev": 20, "validation": 2, "test": 1}
+# The kinds of use of no budget.
+UNBUDGETED = (DRIVEN,)
 # A candidate's build inside a use, and `build`'s and `reference`'s.
 FRESH_LIMIT = 60
 BUILD_LIMIT = 14 * 60
@@ -201,9 +236,10 @@ CUTS = ((300, 450), (600, 900))
 
 
 class Ledger(replay_dev.Ledger):
-    """replay_dev.py's, of these kinds, but a line that isn't a use is charged
-    to none: Scorer.use charges nothing while there is one. A line is appended
-    by replacing the file, so that a killed call leaves no torn one."""
+    """replay_dev.py's, of these kinds and UNBUDGETED's, but a line that
+    isn't a use is charged to none: Scorer.use charges nothing while there is
+    one. A line is appended by replacing the file, so that a killed call
+    leaves no torn one."""
 
     def lines(self):
         try:
@@ -218,7 +254,7 @@ class Ledger(replay_dev.Ledger):
                 e = json.loads(line)
             except ValueError:
                 e = None
-            ok = isinstance(e, dict) and e.get("kind") in KINDS and isinstance(e.get("id"), str)
+            ok = isinstance(e, dict) and e.get("kind") in (*KINDS, *UNBUDGETED) and isinstance(e.get("id"), str)
             out.append((line, e if ok and type(e.get("n")) is int else None))
         return out
 
@@ -288,29 +324,29 @@ def passed(verdict):
 
 class Split:
     """A published split: its runs' truth and settings, and its inputs under
-    `inputs`, checked against the corpus's manifest. With `supplement`, the
-    supplement's inputs, its runs of the split are the split's too. Errors say
+    `inputs`, checked against the manifest of the corpus in `private`. With
+    `supplement`, the supplement's inputs, its runs of the split are the
+    split's too. `flag` is corpus.py's of the corpus in `private`. Errors say
     no value."""
 
-    def __init__(self, private, inputs, split, supplement=None):
+    def __init__(self, private, inputs, split, supplement=None, flag=""):
         self.private, self.name = Path(private), split
-        parts = [("", self.private, Path(inputs))]
+        parts = [("", self.private, Path(inputs), flag)]
         if supplement is not None:
-            parts.append(("the supplement's ", self.private / SUPPLEMENT, Path(supplement)))
+            parts.append(("the supplement's ", self.private / SUPPLEMENT, Path(supplement), " --supplement"))
         # The inputs directories.
-        self.roots = [root for _, _, root in parts]
+        self.roots = [root for _, _, root, _ in parts]
         # By run: its manifest's entry, its settings, and the private and the
         # split's inputs directories that hold it; and of the runs with link
         # figures, their files' sha256s.
         self.manifest, self.runs, self.privates, self.dirs, self.links = {}, {}, {}, {}, {}
-        for whose, private, root in parts:
+        for whose, private, root, of in parts:
             manifest = dev_run.read_json(private / f"manifest-{split}.json")
             if not manifest:
-                raise Failed(f"{whose}{split} isn't published: `corpus.py record` makes it")
+                raise Failed(f"{whose}{split} isn't published: `corpus.py record{of}` makes it")
             mapped = dev_run.read_json(private / "map.json")
             links = dev_run.read_json(private / f"link-{split}.json")
             if links is None:
-                of = " --supplement" if whose else ""
                 raise Failed(f"{whose}{split} has no link figures: `corpus.py link{of}` makes them")
             if set(links) - set(manifest):
                 raise Failed(f"{whose}{split} has link figures of runs that aren't its manifest's")
@@ -473,6 +509,10 @@ class Scorer:
                          "makes it")
 
     def split(self, name):
+        if name == DRIVEN:
+            inputs = (self.inputs.with_name(f"{self.inputs.name}-{DRIVEN}") if self.inputs
+                      else find_inputs(self.repo, name, f"{INPUTS}-{DRIVEN}"))
+            return Split(self.private / DRIVEN, inputs, name, flag=" --driven")
         inputs = self.inputs or find_inputs(self.repo, name)
         supplement = None
         if self.supplemented():
@@ -507,6 +547,50 @@ class Scorer:
         if file_sha(d / "meter_bench") != meta["sha256"]:
             raise Failed("the reference's bench isn't the one pinned")
         return d / "meter_bench", meta
+
+    def driven_bench(self):
+        """(path, the set's meta.json) of the bench the driven set was
+        recorded with."""
+        d = self.private / DRIVEN
+        meta = dev_run.read_json(d / "meta.json")
+        if not isinstance(meta, dict):
+            raise Failed("there is no driven set: `corpus.py build --driven --commit SHA`, then `record --driven`")
+        if meta.get("spec_sha") != driven_spec.SPEC_SHA:
+            raise Failed("the driven set isn't of driven_spec.py's runs")
+        bench = d / "bin" / "meter_bench"
+        if not bench.is_file() or file_sha(bench) != meta.get("meter_bench"):
+            raise Failed("the driven set's meter_bench isn't the one it was recorded with")
+        return bench, meta
+
+    def check_driver(self, name, commit, meta):
+        """Refuses a driven use of anything but the meter that drove the set:
+        `name` is the candidate the driver runs at the set's driving commit
+        (bin/build.json's, the one it was recorded with), and the candidates'
+        source at `commit` is that commit's."""
+        built = dev_run.read_json(self.private / DRIVEN / "bin" / "build.json")
+        driving = built.get("commit") if isinstance(built, dict) else None
+        if not driving or driving != meta.get("commit"):
+            raise Failed("the driven set's build.json doesn't name the commit it was recorded at; nothing is spent")
+        why = "a driven use scores the meter that drove the set alone; nothing is spent"
+        source = dev_run.git(self.repo, "show", f"{driving}:{driven_spec.DRIVER_SOURCE}") or ""
+        carried = re.search(driven_spec.DRIVER_NAME, source)
+        if not carried or carried.group(1) != name:
+            ran = f" ({carried.group(1)})" if carried else ""
+            raise Failed(f"{name} isn't the candidate the driver ran{ran} at the set's driving commit {driving[:12]}: "
+                         f"{why}")
+        trees = {dev_run.git(self.repo, "rev-parse", "--verify", "--quiet", "--end-of-options",
+                             f"{c}:{driven_spec.CANDIDATE_SOURCE}") for c in (driving, commit)}
+        if len(trees) != 1 or None in trees:
+            raise Failed(f"{name}'s source at {commit[:12]} ({driven_spec.CANDIDATE_SOURCE}/: the registry and the "
+                         f"candidates' files) isn't the set's driving commit {driving[:12]}'s: {why}")
+
+    def driven_pins(self, split, meta):
+        """What a driven use is scored on of the set's own."""
+        d = self.private / DRIVEN
+        manifest = d / f"manifest-{split.name}.json"
+        return {"spec_sha256": driven_spec.SPEC_SHA, "commit": meta.get("commit"), "bench_sha256": meta["meter_bench"],
+                "manifest": file_sha(manifest), "links": file_sha(d / f"link-{split.name}.json"),
+                "map": map_sha(dev_run.read_json(d / "map.json"), split.manifest)}
 
     def freeze_gate(self, path):
         with self.lock():
@@ -620,9 +704,10 @@ class Scorer:
             out.setdefault((dev.runs[rid]["stack"], dev.runs[rid]["bucket"]), (rid, nid))
         return [out[k] for k in sorted(out)]
 
-    def canary(self, bench, name, reference, dev, use):
-        """The checks of the candidate `name` of `bench` (the module's docs);
-        returns how many files and cuts."""
+    def canary(self, bench, name, reference, dev, use, driven=None):
+        """The checks of the candidate `name` of `bench` (the module's docs),
+        and with `driven`, a driven set's bench, that it reads as `reference`
+        does; returns how many files and cuts."""
         key = (self.private / "salt").read_bytes() + use.encode()
         files = self.canary_files(dev, key)
         for rid, nid in files:
@@ -648,9 +733,17 @@ class Scorer:
                     for what in ("blind", "blind-again"):
                         tasks.append((f"the candidate, blind, on canary {k}", piped(bench, name, source, True),
                                       d / f"{k}.{what}"))
+                    if driven is not None:
+                        tasks.append((f"the driven set's bench on canary {k}", piped(driven, REFERENCE, source),
+                                      d / f"{k}.driven"))
+                        tasks.append((f"the driven set's bench, blind, on canary {k}",
+                                      piped(driven, REFERENCE, source, True), d / f"{k}.bdriven"))
                 replay_dev.run_all(tasks, CHECK_LIMIT, self.repo)
                 tasks, short = [], []
                 for k, (rid, nid) in enumerate(files):
+                    if driven is not None and any((d / f"{k}.{a}").read_bytes() != (d / f"{k}.{b}").read_bytes()
+                                                  for a, b in (("driven", "ref"), ("bdriven", "bref"))):
+                        raise Failed("the driven set's bench doesn't read DEV as the reference does")
                     ref = scores.Reference((d / f"{k}.ref").read_text())
                     n = len(ref.ticks)
                     if scores.readings((d / f"{k}.main").read_text(), n) != ref.main_at_tick:
@@ -739,15 +832,17 @@ class Scorer:
         return tally, nulls, ticks
 
     def use(self, kind, name, rev, note="", dry=False):
-        """One use of `kind` (KINDS) of the candidate `name` at the commit
-        `rev`: its ledger entry. A `dry` one is replayed and no more: None."""
+        """One use of `kind` (KINDS or UNBUDGETED) of the candidate `name` at
+        the commit `rev`: its ledger entry. A `dry` one is replayed and no
+        more: None."""
+        budgeted = kind in KINDS
         with self.lock():
             self.budgets()
             if not replay_dev.METER.fullmatch(name):
                 raise Failed(f"{name}: a candidate is named by one of its bench's")
             if not dry and self.ledger.unreadable():
                 raise Failed(f"a line of {self.ledger.path} isn't a use: nothing is charged until it is seen to")
-            if not dry and self.ledger.left(kind) <= 0:
+            if not dry and budgeted and self.ledger.left(kind) <= 0:
                 raise Failed(f"the ledger holds {KINDS[kind]} {kind} uses: that budget is spent")
             if not dry and kind == "dev" and not note.strip():
                 raise Failed("--note says what changed")
@@ -756,10 +851,16 @@ class Scorer:
                 raise Failed("no frozen gate: `freeze-gate` comes before any charged use; nothing is spent")
             began = time.monotonic()
             reference, ref_meta = self.reference()
+            # The bench that replays main and the uplink meter on the split.
+            replayer, driven = reference, None
+            if kind == DRIVEN:
+                replayer, meta = self.driven_bench()
             try:
                 commit, bench, sha = self.candidates.build(rev, FRESH_LIMIT)
             except Failed as e:
                 raise Failed(f"{e}; nothing is spent (`replay.py build --commit {rev}` builds it)") from None
+            if kind == DRIVEN:
+                self.check_driver(name, commit, meta)
             pins = self.pins()
             self.check_pins(pins)
             if kind == "test" and not dry and not any(
@@ -770,6 +871,9 @@ class Scorer:
             dev = split if kind == "dev" else self.split("dev")
             self.check_sandbox(*split.roots)
             split.verify()
+            if kind == DRIVEN:
+                # The set's own pins.
+                driven = self.driven_pins(split, meta)
             entries = self.ledger.entries()
             n = max((e["n"] for e in entries), default=0) + 1
             k = len(self.ledger.of(kind)) + 1
@@ -778,14 +882,15 @@ class Scorer:
             if dry:
                 uid = f"dry-{kind}"
                 self.log({"cmd": "dry", "kind": kind, "candidate": name, "commit": commit, "bench_sha256": sha})
-            files, cuts = self.canary(bench, name, reference, dev, uid)
+            files, cuts = self.canary(bench, name, reference, dev, uid, replayer if driven else None)
             self.say(f"canary: on {files} DEV nodes main reads as the reference does, and {name} the same twice and "
-                     f"of {cuts} cuts what it does of the whole")
+                     f"of {cuts} cuts what it does of the whole"
+                     + ("; the driven set's bench reads them as the reference does" if driven else ""))
             work = self.work / "runs" / uid
             if dry:
                 shutil.rmtree(work, ignore_errors=True)
                 try:
-                    self.replay(split, bench, name, reference, work)
+                    self.replay(split, bench, name, replayer, work)
                 finally:
                     self.clear(kind, work)
                 self.say(f"dry: {len(split.runs)} runs, {len(split.nodes())} nodes replayed in "
@@ -799,18 +904,22 @@ class Scorer:
                 "time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "commit": commit,
                 "bench_sha256": sha, "reference_commit": ref_meta["commit"], "reference_sha256": ref_meta["sha256"],
                 "pins": pins, "gate_sha256": gate_sha, "harness": provenance(self.repo),
+                **({DRIVEN: driven} if driven else {}),
             }
             self.ledger.append(entry)
             self.charged = True
-            self.say(f"{uid} charged ({self.ledger.left(kind)} {kind} uses left after it)")
+            self.say(f"{uid} charged ({self.ledger.left(kind)} {kind} uses left after it)" if budgeted else
+                     f"{uid} logged (of no budget: it spends no use)")
+            spent = "is spent, marked failed" if budgeted else "is marked failed"
             try:
-                self.replay(split, bench, name, reference, work)
+                self.replay(split, bench, name, replayer, work)
                 tally, nulls, ticks = self.score(split, work)
                 summary = scores.summarize(tally)
                 judged = scores.verdict(summary, gate)
                 self.keep(kept, entry, summary, judged, tally)
-                self.view(kept, entry, scores.designer(summary, judged, nulls, ticks,
-                                                       scores.worst(tally) if kind == "dev" else None))
+                if budgeted:
+                    self.view(kept, entry, scores.designer(summary, judged, nulls, ticks,
+                                                           scores.worst(tally) if kind == "dev" else None))
                 done = {"status": "done", "wall": round(time.monotonic() - began, 1),
                         "headline": summary.get("pooled", {}).get("all"), "verdict": judged}
                 self.ledger.update(n, done)
@@ -818,14 +927,15 @@ class Scorer:
                 reason = str(e) if isinstance(e, Failed) else type(e).__name__
                 self.ledger.update(n, {"status": "failed", "reason": replay_dev.one_line(reason),
                                        "wall": round(time.monotonic() - began, 1)})
-                with contextlib.suppress(OSError):
-                    self.view(kept, entry, "the use failed and is spent: there are no figures\n")
-                    self.say(f"for the designer, this file alone: {kept / VIEW}")
+                if budgeted:
+                    with contextlib.suppress(OSError):
+                        self.view(kept, entry, "the use failed and is spent: there are no figures\n")
+                        self.say(f"for the designer, this file alone: {kept / VIEW}")
                 if isinstance(e, Failed):
-                    raise Failed(f"{e}; {uid} is spent, marked failed in the ledger") from None
+                    raise Failed(f"{e}; {uid} {spent} in the ledger") from None
                 if isinstance(e, KeyboardInterrupt):
                     raise
-                raise Failed(f"{type(e).__name__}; {uid} is spent, marked failed in the ledger") from None
+                raise Failed(f"{type(e).__name__}; {uid} {spent} in the ledger") from None
             finally:
                 self.clear(kind, work)
             self.report(kind, uid, split, tally, summary, judged, nulls, ticks)
@@ -857,7 +967,10 @@ class Scorer:
         self.say("verdict:", *(f"  {group:28} {word}" for group, word in judged))
         self.say("PASS" if all(word == "pass" for _, word in judged) else "FAIL")
         self.budgets()
-        self.say(f"for the designer, this file alone: {self.state / 'uses' / uid / VIEW}")
+        if kind in KINDS:
+            self.say(f"for the designer, this file alone: {self.state / 'uses' / uid / VIEW}")
+        else:
+            self.say(f"the tables are the coordinator's, kept in {self.state / 'uses' / uid}; no designer is told them")
 
     def show_ledger(self):
         # Sweeps, unless another call runs.

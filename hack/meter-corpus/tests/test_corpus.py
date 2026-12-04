@@ -20,11 +20,13 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import corpus  # noqa: E402
 import corpus_spec  # noqa: E402
+import driven_spec  # noqa: E402
 import harness  # noqa: E402
 import supplement_spec  # noqa: E402
 
@@ -66,6 +68,10 @@ if mode == "enospc-row":
 lines = [{{"version": 1, "failure": failure}}]
 files = [("a" * 16, 0, 0, 1_000_000_000), ("b" * 16, 1, 0, 1_000_000_000), ("c" * 16, 1, 1, 1_000_000_000)]
 firsts = {{"a" * 16: 0, "b" * 16: 500, "c" * 16: 3000}}
+# The meter each node had: the driver's where it drives but in "undriven",
+# host 1's the uplink meter in "other-meter", and none that read in "unread".
+meter = "{driven_spec.METER}" if "{driven_spec.DRIVER}" in env["EXP"].split(",") and mode != "undriven" else "main"
+meter = None if mode == "unread" else meter
 for stem, host, incarnation, t0 in files:
     if mode == "off-grid" and host:
         t0 += 1_000_000
@@ -73,7 +79,7 @@ for stem, host, incarnation, t0 in files:
     (out / name).write_text(json.dumps({{"host": host, "incarnation": incarnation, "t0_ns": t0,
         "first_ns": t0 + firsts[stem] * 1_000_000,
         "last_ns": t0 + (firsts[stem] + (1000 if stem[0] == "b" else 2000)) * 1_000_000,
-        "reading": "main's"}}))
+        "reading": "main's", "exp": env["EXP"], "meter": "uplink" if mode == "other-meter" and host else meter}}))
     lines.append({{"file": name, "host": host, "incarnation": incarnation, "t0_ns": t0,
         "crashed": stem[0] == "b"}})
 (out / "meter-nodes.jsonl").write_text("".join(json.dumps(x) + "\\n" for x in lines))
@@ -108,7 +114,9 @@ if os.path.exists(__file__ + ".hang"):
 lines = [json.loads(x) for x in (run / "meter-nodes.jsonl").read_text().splitlines()][1:]
 if command == "capture":
     for x in lines:
-        print(json.dumps({"file": str(run / x["file"]), "role": "relay" if x["host"] else "seed"}))
+        node = json.loads((run / x["file"]).read_text())
+        print(json.dumps({"file": str(run / x["file"]), "role": "relay" if x["host"] else "seed",
+                          **{m: int(node["meter"] == m) for m in ("main", "uplink", "carried")}}))
     print(json.dumps({"runs": 1, "files": len(lines), "failed": 0, "mismatches": 0}))
 else:
     out = Path(sys.argv[3])
@@ -132,6 +140,13 @@ def runs(modes=("", "", "", "", "invalid"), **more):
         out.append(corpus_spec.Run(split, "secretfamily", i, "tcp", "off", 1 + i, "push-read", env,
                                    False, False, False))
     return out
+
+
+def driven_runs(modes=("", "")):
+    """Runs of the driven set's split and driver."""
+    return [corpus_spec.Run(driven_spec.SPLIT, "secretfamily", i, "tcp", "off", driven_spec.SEEDS[i], driven_spec.EXP,
+                            {**corpus_spec.ENV, "CORPUS": "star", **({"MODE": mode} if mode else {})},
+                            False, False, False) for i, mode in enumerate(modes)]
 
 
 class Fixture(unittest.TestCase):
@@ -1006,6 +1021,329 @@ class Supplement(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()) as err:
             self.assertEqual(corpus.main(["pilot", "--supplement"]), 1)
         self.assertIn("no pilot", err.getvalue())
+
+
+class Driven(Fixture):
+    """The candidate-driven set's recording, beside a corpus."""
+
+    def test_each_corpus_has_its_own_directories(self):
+        top, target = self.tmp / "top", corpus.REPO / "target"
+        self.assertEqual(corpus.dirs(top=top), (top, top, target / "meter-corpus", top / "link" / "bin"))
+        self.assertEqual(corpus.dirs(pilot=True, top=top),
+                         (top, top / "pilot", target / "meter-corpus-pilot", top / "link" / "bin"))
+        self.assertEqual(corpus.dirs(supplement=True, top=top),
+                         (top / "supplement", top / "supplement", target / "meter-corpus-supplement",
+                          top / "link" / "bin"))
+        # The driven set's link figures are its own sim's.
+        self.assertEqual(corpus.dirs(driven=True, top=top), (top / "driven", top / "driven",
+                                                             target / "meter-corpus-driven", top / "driven" / "bin"))
+        mine = self.tmp / "mine"
+        self.assertEqual(corpus.dirs(driven=True, private=mine, inputs=self.tmp / "in", top=top),
+                         (mine, mine, self.tmp / "in", mine / "bin"))
+
+    def test_the_driven_set_s_flags(self):
+        for argv, said in ((["record", "--driven", "--supplement"], "not both"), (["pilot", "--driven"], "no pilot"),
+                           (["tally", "--driven"], "no tally"), (["link-build", "--driven"], "no link-build"),
+                           (["build", "--driven"], "takes --commit"), (["build", "--commit", "HEAD"], "takes --commit"),
+                           (["record", "--driven", "--commit", "HEAD"], "takes --commit")):
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(corpus.main(argv), 1, argv)
+            self.assertIn(said, err.getvalue(), argv)
+
+    def test_the_driven_set_records_apart_from_the_corpus(self):
+        c = self.corpus(runs(("", "")))
+        self.assertTrue(self.record(c))
+        c.close()
+
+        def corpus_files():
+            driven = (c.private / "driven", c.inputs.with_name("inputs-driven"))
+            return {p: p.read_bytes() for p in (self.tmp / "c").rglob("*")
+                    if p.is_file() and p.name != ".lock" and not any(p.is_relative_to(x) for x in driven)}
+
+        before = corpus_files()
+        _, private, _, linker = corpus.dirs(driven=True, top=c.private)
+        d = harness.Corpus(private, c.inputs.with_name("inputs-driven"), driven_runs(), "driven-spec",
+                           say=self.said.append, strict=False, meter=driven_spec.METER)
+        d.open()
+        self.addCleanup(d.close)
+        self.assertTrue(d.record(self.tools, 2, free_gb=0))
+        files = sorted(p.relative_to(d.inputs) for p in d.inputs.rglob("*") if p.is_file())
+        self.assertEqual(len(files), 6)
+        self.assertEqual({f.parts[:2] for f in files}, {("replay", "driven")})
+        self.assertEqual(harness.leaks(d.inputs, ["secretfamily", str(TRUTH), driven_spec.DRIVER]), [])
+        self.assertTrue((private / "manifest-driven.json").is_file())
+        # Each sim drove with the driver, PUSH_READs on.
+        for run in d.runs:
+            raw = private / "raw" / "driven" / d.run_id(run) / f"{'a' * 16}.ppcap.zst"
+            node = json.loads(subprocess.run(["zstd", "-dcq", raw], capture_output=True, check=True).stdout)
+            self.assertEqual(node["exp"].split(","), [corpus_spec.MAIN, driven_spec.DRIVER])
+        # Its link figures are its own sim's.
+        self.assertEqual(linker, private / "bin")
+        linker.mkdir()
+        for name in ("sim", "meter_bench"):
+            shutil.copy2(self.tools[name], linker / name)
+        harness.write(linker / "build.json", harness.dumps({"commit": "x", "dirty": False}))
+        self.assertTrue(d.link(corpus.tools(linker)["sim"], 2))
+        self.assertTrue((private / "link-driven.json").is_file())
+        self.assertEqual(corpus_files(), before)
+        self.assertNotIn(str(TRUTH), "\n".join(self.said))
+
+    def test_a_run_not_of_the_driving_meter_alone_is_refused(self):
+        # A node of the uplink meter's beside the driver's, nodes of main's
+        # alone, and no reading of any.
+        c = self.corpus(driven_runs(("", "other-meter", "undriven", "unread")), meter=driven_spec.METER)
+        self.assertTrue(self.record(c))
+        markers = [c.done(c.run_id(r)) for r in c.runs]
+        self.assertNotIn("refused", markers[0])
+        self.assertEqual([m.get("refused") for m in markers[1:]], [f"not of the {driven_spec.METER} meter alone"] * 3)
+        for run in c.runs[1:]:
+            self.assertTrue((c.private / "failed" / f"{c.run_id(run)}.log").is_file())
+            self.assertFalse((c.private / "staged" / "driven" / c.run_id(run)).exists())
+        self.assertEqual(list(harness.read_json(c.private / "manifest-driven.json")), [c.run_id(c.runs[0])])
+        self.assertIn(f"refused, driven secretfamily: 3 of 4 (not of the {driven_spec.METER} meter alone 3)",
+                      "\n".join(self.said))
+
+    def test_the_driven_set_records_with_its_driver_s_limits(self):
+        with mock.patch.object(harness, "Corpus") as made, contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch.object(corpus, "private_root", lambda: self.tmp / "top"):
+            self.assertEqual(corpus.main(["status", "--driven", "--private", str(self.tmp / "p"),
+                                          "--inputs", str(self.tmp / "i")]), 0)
+        (private, _, runs, sha), limits = made.call_args
+        self.assertEqual((private, len(runs), sha), (self.tmp / "p", 1020, driven_spec.SPEC_SHA))
+        self.assertEqual(limits, {"required": driven_spec.REQUIRED_COMMIT, "meter": driven_spec.METER})
+
+    def test_a_driven_build_is_dirty_where_the_harness_is_and_records_nothing(self):
+        repo, plain, _, driver = self.history()
+        _, make = self.built()
+        private, mine = self.tmp / "private", repo / "hack" / "meter-corpus"
+        mine.mkdir(parents=True)
+        git = ["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t"]
+
+        def commit(text):
+            (mine / "corpus.py").write_text(text)
+            subprocess.run([*git, "add", "."], check=True)
+            subprocess.run([*git, "commit", "-qm", text], check=True)
+
+        def dirty(make=make):
+            with mock.patch.object(driven_spec, "REQUIRED_COMMIT", plain), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                corpus.build_driven(private, driver, repo, make)
+            built = harness.read_json(private / "bin" / "build.json")
+            self.assertEqual(built["commit"], driver)
+            self.assertEqual(built["dirty"], "hack/meter-corpus is dirty" in out.getvalue())
+            return built["dirty"]
+
+        def moving(at, rev):
+            commit("moved")
+            return make(at, rev)
+
+        self.assertFalse(dirty())
+        (mine / "corpus.py").write_text("changed")
+        self.assertTrue(dirty())
+        c = harness.Corpus(private, self.tmp / "inputs", driven_runs(), "driven-spec", say=self.said.append,
+                           required=plain, repo=repo, meter=driven_spec.METER)
+        c.open()
+        self.addCleanup(c.close)
+        with self.assertRaisesRegex(harness.Failed, "clean checkout"):
+            c.record(corpus.tools(private / "bin"), 2, free_gb=0)
+        self.assertFalse((private / "meta.json").exists())
+        self.assertIsNone(c.done(c.run_id(c.runs[0])))
+        commit("committed")
+        self.assertFalse(dirty())
+        c.check_tools(corpus.tools(private / "bin"))
+        # A checkout that moved while it built is dirty too.
+        self.assertTrue(dirty(moving))
+
+    def test_spec_reads_the_walls_of_the_private_directory_it_is_given(self):
+        top, rs = self.tmp / "top", driven_spec.runs()
+        for d, run in ((top, rs[0]), (top / "supplement", rs[-1])):
+            harness.write(d / "salt", b"s" * 32)
+            name = harness.name_id(b"s" * 32, "r", driven_spec.dev_name(run))
+            harness.write(d / "done" / f"{name}.json", harness.dumps({"wall": 60}))
+        with mock.patch.object(corpus, "private_root", lambda: self.tmp / "elsewhere"), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(corpus.main(["spec", "--driven", "--private", str(top), "--jobs", "12"]), 0)
+        self.assertIn(f"from DEV's recorded walls (2 of the {len(rs)} runs' own", out.getvalue())
+
+    def test_recorded_walls_are_the_times_of_done_runs(self):
+        c = self.corpus(runs(("", "", "crash")))
+        self.record(c)
+        names = [r.name for r in c.runs] + ["dev/another/0/push-read"]
+        walls = harness.recorded_walls(c.private, names)
+        # A refused run's sim ran too.
+        self.assertEqual(set(walls), {r.name for r in c.runs})
+        self.assertTrue(all(w > 0 for w in walls.values()))
+        # An abandoned run has no wall.
+        harness.write(c.private / "done" / f"{c.run_id(c.runs[0])}.json",
+                      harness.dumps({"refused": "abandoned", "wall": 0, "rss_kb": 0}))
+        self.assertNotIn(c.runs[0].name, harness.recorded_walls(c.private, names))
+        self.assertEqual(harness.recorded_walls(self.tmp / "none", names), {})
+
+    def test_the_wall_is_estimated_from_dev_s(self):
+        rs = driven_spec.runs()
+        again = sum(corpus_spec.competes(r.env) for r in rs)
+        line, = corpus.driven_lines(rs, {driven_spec.dev_name(r): 60.0 for r in rs}, 12)
+        self.assertIn(f"{(len(rs) + again) * 60 / 12 / 3600:.1f} h of sims, {len(rs)} recorded and {again} again",
+                      line)
+        self.assertIn(f"{len(rs)} of the {len(rs)} runs' own", line)
+        # A run without a wall of its own takes its family's mean, or every
+        # run's.
+        one = [r for r in rs if r.family == rs[0].family]
+        walls = {driven_spec.dev_name(one[0]): 7200.0, driven_spec.dev_name(rs[-1]): 3600.0}
+        self.assertNotEqual(rs[-1].family, rs[0].family)
+        line, = corpus.driven_lines(rs, walls, 1)
+        rest = [r for r in rs if r.family not in (rs[0].family, rs[-1].family)]
+        lasts = [r for r in rs if r.family == rs[-1].family]
+        took = sum(2 if r.family == rs[0].family else 1 if r.family == rs[-1].family else 1.5
+                   for r in rs + [r for r in rs if corpus_spec.competes(r.env)])
+        self.assertTrue(one and rest and lasts)
+        self.assertIn(f"{took:.1f} h of sims", line)
+        self.assertIn(f"2 of the {len(rs)} runs' own", line)
+        self.assertIn("no DEV run's wall", "\n".join(corpus.driven_lines(rs, {}, 12)))
+
+    def history(self):
+        """A repository whose sim takes no driver, then one in a comment
+        alone, then in its flags."""
+        repo = self.tmp / "history"
+        (repo / "crates" / "strims-sim" / "src").mkdir(parents=True)
+        git = ["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t"]
+        flags = 'pub const EXP_FLAGS: &[&str] = &[\n    "push-read",\n{}];\n'
+
+        def commit(text):
+            (repo / "crates" / "strims-sim" / "src" / "spec.rs").write_text(text)
+            subprocess.run([*git, "add", "."], check=True)
+            subprocess.run([*git, "commit", "-qm", "c"], check=True)
+            return harness.git(repo, "rev-parse", "HEAD")
+
+        subprocess.run([*git, "init", "-q"], check=True)
+        return (repo, commit(flags.format("")), commit(f"/// {driven_spec.DRIVER}\n" + flags.format("")),
+                commit(flags.format(f'    "{driven_spec.DRIVER}",\n')))
+
+    def built(self):
+        made = []
+
+        def make(repo, commit):
+            made.append(commit)
+            return {"scenarios": self.tools["sim"], "meter_bench": self.tools["meter_bench"]}
+
+        return made, make
+
+    def test_a_driven_build_is_of_a_commit_whose_sim_drives(self):
+        repo, plain, mention, driver = self.history()
+        private = self.tmp / "private"
+        made, make = self.built()
+        with mock.patch.object(driven_spec, "REQUIRED_COMMIT", plain):
+            for rev, said in (("nothing", "names no commit"), (plain, "has no STRIMS_SIM_EXP"),
+                              (mention, "has no STRIMS_SIM_EXP")):
+                with self.assertRaisesRegex(harness.Failed, said):
+                    corpus.build_driven(private, rev, repo, make)
+            with mock.patch.object(driven_spec, "REQUIRED_COMMIT", "0" * 40), \
+                    self.assertRaisesRegex(harness.Failed, "doesn't hold"):
+                corpus.build_driven(private, driver, repo, make)
+            self.assertEqual(made, [])
+            self.assertFalse(private.exists())
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                corpus.build_driven(private, "HEAD", repo, make)
+            self.assertEqual(made, [driver])
+            self.assertIn(f"built {driver}", out.getvalue())
+            self.assertEqual(harness.read_json(private / "bin" / "build.json"), {"commit": driver, "dirty": False})
+            self.assertEqual((private / "bin" / "sim").read_text(), SIM)
+            # Pinned by its first run, it stays.
+            (private / "meta.json").write_text("{}")
+            with self.assertRaisesRegex(harness.Failed, "would replace them"):
+                corpus.build_driven(private, driver, repo, make)
+
+    def test_a_driven_build_is_in_a_worktree_of_its_commit_made_for_it(self):
+        repo, _, _, driver = self.history()
+        room = repo / "target" / corpus.DRIVEN_BUILD
+        seen = {}
+
+        def make(src, env, locked):
+            seen.update(src=src, spec=(src / "crates" / "strims-sim" / "src" / "spec.rs").read_text(), env=env,
+                        locked=locked)
+            return {"scenarios": "sim"}
+
+        def worktrees():
+            return harness.git(repo, "worktree", "list", "--porcelain").count("worktree ")
+
+        with mock.patch.dict(os.environ, {"STRIMS_SIM_EXP": "push-read"}):
+            self.assertEqual(corpus.cargo_at(repo, driver, make), {"scenarios": "sim"})
+        self.assertEqual(seen["src"], room / "src")
+        self.assertIn(f'"{driven_spec.DRIVER}"', seen["spec"])
+        self.assertEqual((seen["env"]["CARGO_TARGET_DIR"], seen["env"]["CARGO_INCREMENTAL"], seen["locked"]),
+                         (str(room / "cargo"), "0", True))
+        self.assertNotIn("STRIMS_SIM_EXP", seen["env"])
+        self.assertFalse((room / "src").exists())
+        self.assertEqual(worktrees(), 1)
+
+        def failing(src, env, locked):
+            raise harness.Failed("the build failed")
+
+        with self.assertRaisesRegex(harness.Failed, "the build failed"):
+            corpus.cargo_at(repo, driver, failing)
+        self.assertFalse((room / "src").exists())
+        self.assertEqual(worktrees(), 1)
+
+
+class DrivenSpec(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.runs = driven_spec.runs()
+        cls.corpus_runs, cls.supplement_runs = corpus_spec.runs(), supplement_spec.runs()
+        cls.dev = [r for r in cls.corpus_runs + cls.supplement_runs if r.split == "dev"]
+
+    def test_the_runs_are_the_pinned_ones(self):
+        self.assertEqual(corpus_spec.spec_sha(self.runs), driven_spec.SPEC_SHA)
+        self.assertEqual(len(self.runs), 1020)
+        self.assertEqual({(r.split, r.exp) for r in self.runs}, {("driven", driven_spec.EXP)})
+        self.assertEqual(driven_spec.EXP.split(","), [corpus_spec.MAIN, driven_spec.DRIVER])
+
+    def test_every_dev_setting_is_driven_once(self):
+        place = corpus_spec.SPLITS["dev"]
+        want = sorted((r.family, r.i, r.stack, r.bucket, driven_spec.SEEDS[place.index(r.seed)], sorted(r.env.items()))
+                      for r in self.dev if r.exp == corpus_spec.MAIN)
+        got = sorted((r.family, r.i, r.stack, r.bucket, r.seed, sorted(r.env.items())) for r in self.runs)
+        self.assertEqual(got, want)
+        self.assertEqual({r.family for r in self.runs}, {r.family for r in self.dev})
+        self.assertEqual({(r.family, r.stack, r.bucket) for r in self.runs},
+                         {(r.family, r.stack, r.bucket) for r in self.dev})
+        self.assertEqual({r.name: driven_spec.dev_name(r) for r in self.runs},
+                         {f"driven/{r.family}/{r.i}/{driven_spec.EXP}": r.name for r in self.dev
+                          if r.exp == corpus_spec.MAIN})
+
+    def test_its_seeds_are_its_own(self):
+        self.assertEqual({r.seed for r in self.runs}, set(driven_spec.SEEDS))
+        self.assertEqual(min(driven_spec.SEEDS), corpus_spec.DRIVEN_SEED)
+        self.assertFalse(set(driven_spec.SEEDS) & {s for seeds in corpus_spec.SPLITS.values() for s in seeds})
+
+    def test_no_run_is_a_sim_or_a_name_of_the_corpus_s_or_the_supplement_s(self):
+        every = self.runs + self.corpus_runs + self.supplement_runs
+        self.assertEqual(len({supplement_spec.sim_of(r) for r in every}), len(every))
+        self.assertEqual(len({r.name for r in every}), len(every))
+
+    def test_the_corpus_and_the_supplement_are_as_they_were(self):
+        self.assertEqual(corpus_spec.spec_sha(self.corpus_runs), corpus_spec.SPEC_SHA)
+        self.assertEqual(corpus_spec.spec_sha(self.supplement_runs), supplement_spec.SPEC_SHA)
+
+    def test_every_gated_role_has_runs_to_show_it(self):
+        for role in corpus_spec.GATED_ROLES:
+            self.assertGreaterEqual(sum(role in driven_spec.ROLES[r.family] for r in self.runs), 64, role)
+
+    def test_spec_says_no_run_s_name(self):
+        said = "\n".join(corpus.spec_lines(driven_spec))
+        self.assertNotIn("/push-read", said)
+        self.assertIn("1020 runs", said)
+        self.assertIn(f"driven: seeds {driven_spec.SEEDS[0]}-{driven_spec.SEEDS[-1]}, 1020 runs", said)
+
+    def test_the_required_commit_is_in_this_repository_and_holds_the_corpus_s(self):
+        self.assertIsNotNone(harness.git(harness.REPO, "merge-base", "--is-ancestor", driven_spec.REQUIRED_COMMIT,
+                                         "HEAD"))
+        self.assertIsNotNone(harness.git(harness.REPO, "merge-base", "--is-ancestor", harness.REQUIRED_COMMIT,
+                                         driven_spec.REQUIRED_COMMIT))
+
+    def test_the_driver_is_read_from_the_sim_s_flags(self):
+        self.assertTrue(corpus.holds_flag(harness.REPO, "HEAD", corpus_spec.MAIN))
+        self.assertFalse(corpus.holds_flag(harness.REPO, "HEAD", "no-such-flag"))
 
 
 if __name__ == "__main__":
