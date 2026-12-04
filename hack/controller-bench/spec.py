@@ -57,11 +57,16 @@ A corpus cell is the least run of its family in the corpus's split whose
 draw holds those values, as the corpus deals it (corpus_spec.split_runs:
 the family's settings at its draw, the bucket it deals that run, its
 phase), on the cell's stack, with the program's own knobs: suite.SS_BASE,
-and the hostile mix where the corpus kept its runs honest.
+and the hostile mix where the corpus kept its runs honest, but in the
+families of HONEST.
 
 Every cell carries the dishonest mix (STRIMS_SIM_HOSTILE=mix) unless it
 names its own hostile setting (suite.with_mix: scale's grabbers and its
-honest twin keep theirs).
+honest twin keep theirs) or is a corpus cell of HONEST's families, which
+run honest as the corpus ran them: in a chain, with no discovery, a viewer
+that serves nothing cuts off every viewer behind it, which the mix's draws
+do in 57 to 98 % of a chain cell's seeds by its chains' depth. That cut is
+the topology's, and no controller can cure it.
 
 FILE_KNOBS are settings whose value is a file's text (a chain's topology):
 the runner writes it to a file and sets the knob to its path, as the
@@ -79,11 +84,15 @@ of its kind at every seed of its range, which every arm must run (a job
 missing fails the use), but DEV-core's, which may declare a subset of its
 cells and seeds (SUBSET_KINDS; the ledger records it).
 
-INFEASIBLE lists the cells no controller could serve from their uplinks:
-those whose margin (feasibility.py's: supply over demand at the cell's
-worst sustained span) is under feasibility.THRESHOLD, 1. They leave the
-primary and stay under the guards (objective.py). `bench.py margins` prints
-every cell's margin.
+INFEASIBLE lists the cells no controller could serve: those whose margin
+(feasibility.py's: supply over demand at the cell's worst sustained span)
+is under feasibility.THRESHOLD, 1, and those whose scenario scripts what no
+controller serves (feasibility.SCRIPTED: a viewer that can't keep up, a
+seed's crash). They leave the primary and stay under the guards
+(objective.py), as do the pairs (cell, seed) of a media cell whose own
+run's stream its uplinks can't carry at that seed (feasibility's docs: A
+VBR stream). `bench.py margins` prints every DEV cell's margin, and of
+VALIDATION and TEST how many are infeasible.
 """
 
 import hashlib
@@ -194,6 +203,10 @@ MULTI = {f for f, _ in corpus_spec.MULTI + supplement_spec.MULTI}
 # star's.
 CROWDS = ("wan-crowd", "wan-cable", "leaf-starved")
 FILE_KNOBS = ("STRIMS_SIM_CAL_TOPOLOGY",)
+# The corpus's families that run honest, as the corpus ran them: the mix
+# cuts a chain structurally, which no controller can cure (the module's
+# docs).
+HONEST = ("chain",)
 
 
 def builder(family):
@@ -229,7 +242,7 @@ def corpus_cell(name, split, family, found, stack):
     i, d, settings = found
     bucket = corpus_spec.BUCKETS[(i // len(corpus_spec.STACKS)) % len(corpus_spec.BUCKETS)]
     env = {**settings, **corpus_spec.STACK_ENV[stack], **corpus_spec.BUCKET_ENV[bucket],
-           **{k: v for k, v in corpus_spec.ENV.items() if k != "HOSTILE"},
+           **{k: v for k, v in corpus_spec.ENV.items() if k != "HOSTILE" or family in HONEST},
            "CORPUS_PHASE_MS": str(corpus_spec.phase(split, family, i))}
     mem = 4 if family in MULTI else 2 if family in CROWDS else 1
     return held(lab.cell(name, lab.SIM, CORPUS_TEST, {**lab.SS_BASE, **knobs(env)}, mem,
@@ -441,7 +454,7 @@ KINDS = {
 TESTBED_SEEDS = (7401, 7499)
 # The kinds whose use may declare a subset of their cells and seeds.
 SUBSET_KINDS = ("dev-core",)
-# The cells no controller could serve from their uplinks: margin under 1.
+# The cells no controller could serve: margin under 1, or scripted.
 INFEASIBLE = feasibility.infeasible(DEV + VALIDATION + TEST)
 
 
@@ -520,4 +533,4 @@ def spec_sha():
     return hashlib.sha256(json.dumps(spec(), separators=(",", ":"), sort_keys=True).encode()).hexdigest()
 
 
-SPEC_SHA = "f241df7d33a6deec3f5005b18cd70b2ea83305dc2e4f3ea55519fd9dfc4bc1c3"
+SPEC_SHA = "522db7408414e4aba5b182e12bf1895f69c8234243be3b68437a09b1cbce4961"

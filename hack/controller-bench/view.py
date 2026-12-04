@@ -3,9 +3,9 @@
 """What a designer sees of a use (ledger.py writes it into the use's line):
 
 - DEV-core, DEV-full and the ceiling: everything. Each judged arm's gate
-  (objective.py: each item, the primary with its interval and collapse
-  test, every break with its cell and p), arm_score's text and the
-  scorecard against the base.
+  (objective.py: each item, the primary with its interval, collapse test
+  and the infeasible pairs it left out, every break with its cell and p),
+  arm_score's text and the scorecard against the base.
 - VALIDATION and TEST: of the judged arm, pass or fail per gate item, the
   primary with its interval, the primary over the novel cells alone (those
   whose shape no DEV cell has: spec.py) with its interval, and the breaks'
@@ -65,8 +65,9 @@ def break_text(b):
 def full(name, base, j, score=None, card=None):
     """A DEV or ceiling arm's view: everything."""
     p = j.primary
+    dropped = f" ({p['dropped']} pairs out, infeasible at their seeds)" if p.get("dropped") else ""
     out = [f"{name} against {base}: {'PASS' if j.passed else 'FAIL'}",
-           f"  primary: {primary_line(p)}; over {p['cells']} cells, collapsed {p['collapsed']} "
+           f"  primary: {primary_line(p)}; over {p['cells']} cells{dropped}, collapsed {p['collapsed']} "
            f"(base {p['base_collapsed']}), stratified p={p['collapse_p']:.3g}",
            f"  wire/useful {ratio(j.wire)} (bound {objective.WIRE_BOUND:.2f})",
            "  gate:"]

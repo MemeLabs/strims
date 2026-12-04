@@ -3,11 +3,22 @@
 """Whether any controller could serve a cell from its uplinks alone (C0):
 each cell's margin, its swarm's supply over its demand at its worst
 sustained span, from the cell's settings and its scenario's definition, with
-no run. spec.INFEASIBLE is the cells whose margin is under THRESHOLD.
+no run; and each (cell, seed) pair's, from what the cell's source wrote at
+that seed. spec.INFEASIBLE is the cells whose margin is under THRESHOLD, or
+that script what no controller could serve (SCRIPTED); objective.py drops
+the pairs whose own margin is under it.
 
-  margin(cell) -> Margin       the cell's margin and what binds it, pure
+  margin(cell, rates=None) -> Margin
+                               the cell's margin and what binds it, pure;
+                               with `rates`, a pair's (A VBR stream, below)
+  rates_of(written, media_kbit) -> [Mbit/s]
+                               a run's first swarm's stream rate each
+                               second, from its seconds table
+  media(cell) -> bool          whether the cell's first swarm streams media,
+                               whose runs record what its source wrote
   margins(cells) -> {name: Margin}
-  infeasible(cells) -> names   the cells whose margin is under THRESHOLD
+  infeasible(cells) -> names   the cells whose margin is under THRESHOLD,
+                               and the scripted ones
   model(cell) -> Model         the hosts, swarms and schedules margin reads
 
 # The bound
@@ -34,8 +45,10 @@ factor of the stream rates the cell could carry by these constraints:
 - receiving: a viewer whose uplink is out (0) acknowledges nothing, so it
   receives nothing;
 - reach: in a fixed topology, hosts that serve nothing (below) cut off
-  the viewers behind them. A cell whose hostile draws do that to an
-  honest viewer more often than CUT_SHARE has margin 0.
+  the viewers behind them. A cell whose hostile setting does that to an
+  honest viewer in every draw has margin 0. One the mix's draws cut in
+  some draws alone is refused (ValueError): which seeds are cut is each
+  seed's draw, which no bound over the cell's settings tells.
 
 Every swarm the cell has is owed its viewers' stream (its test's checks
 say so), but the verdicts and the primary read the first swarm alone: the
@@ -45,10 +58,10 @@ first swarm's factor over what that leaves. Their own seeds' limits bind
 them, never the first swarm.
 
 Demand is the stream's nominal rate (an encoder's `c` or `v` rate, a
-scenario's WAN_RATE or RATE) times WIRE_PER_USEFUL, the wire bytes every
-uplink sent per stream byte an honest viewer read, measured on the base
-rows of the lab's experiments by stack; FRAMING=profiles charges each
-uplink its access's framing on a full packet besides (FRAMED).
+scenario's WAN_RATE or RATE) times WIRE_PER_USEFUL, the least wire bytes
+every uplink sent per stream byte an honest viewer read in any base row of
+the lab's experiments, by stack; FRAMING=profiles charges each uplink its
+access's framing on a full packet besides (FRAMED).
 
 # Who counts
 
@@ -88,12 +101,37 @@ for a stream of any length): it counts at its own ratio.
 Viewers the run draws away and back (STRIMS_SIM_ARRIVALS, DEPART, CHURN)
 take their uplink and their demand away together, each a uniform draw over
 the swarm's viewers, so the bound holds every viewer present: their
-absence relieves it. A VBR stream counts at its nominal rate, its scenes'
-mean (strims-wan's live::Encoder: log-normal scene complexities whose mean
-is the nominal rate). Uplink bursts and slots (UPLINK_BURST, UPLINK_SLOTS)
+absence relieves it. Uplink bursts and slots (UPLINK_BURST, UPLINK_SLOTS)
 shape when an uplink sends, not its rate.
+
+# A VBR stream
+
+A cell's margin counts its stream at the nominal rate. A VBR encoder's
+scenes (strims-wan's live::Encoder) last 0.5 to 10 s, 5 s on average, at
+log-normal complexities whose mean is the nominal rate: a scene well above
+it lasts longer than the buffer often enough that a good share of a cell's
+seeds hold one its uplinks can't carry in time. The stream a seed draws is
+the run's alone, whatever the controller (strims-sim draws its media
+traces from the seed before the run starts), so a pair (cell, seed) is
+judged by its own: `margin(cell, rates)` scales the first swarm's demand
+each second by its run's stream rate that second over the nominal
+(`rates_of`, from the seconds table's `written`, the media chunks by their
+first byte), and counts the nominal rate after the stream's end, the state
+it sustains.
+objective.py takes the rates from the base arm's run at each seed, and
+drops a pair under THRESHOLD from the primary, in both arms. Only the first
+swarm's stream is recorded so: another swarm counts at its nominal rate.
+
+# Scripted cells
+
+SCRIPTED's tests script what no controller serves, which supply against
+demand doesn't show: a viewer built not to keep up with the stream (its
+downlink half of it), and a seed's crash, whose restart and later writer
+reset each start a new epoch that drops what the old one hadn't delivered.
+Their cells are infeasible for their reason, with no margin.
 """
 
+import bisect
 import dataclasses
 import itertools
 import math
@@ -107,27 +145,37 @@ from simlab import verdict  # noqa: E402
 
 # Margins under this are infeasible.
 THRESHOLD = 1.0
-# A cell whose hostile draws cut an honest viewer off its seed more often
-# than this has margin 0: its typical seed can't serve that viewer.
-CUT_SHARE = 0.5
 # The stream the player absorbs, s: its longest playout delay.
 BUFFER_S = verdict.DELIVERY_MAX_MS / 1000
 # The wire bytes of every uplink per stream byte the honest viewers read
-# (`wire/useful`, rows' wire_per_useful), by stack: the median over the base
-# arm's rows of honest-only runs that didn't collapse, of every experiment
-# since 2026-11-10 (tcp: 15502 rows of 13 commits; webrtc: 10484 of 11):
+# (`wire/useful`, rows' wire_per_useful), by stack: a lower bound, the least
+# of any base arm's row of an honest-only run that didn't collapse, of every
+# experiment since 2026-11-10, of the runs whose useful bytes are the
+# stream's (tcp: 15152 rows of 13 commits, their median 1.156; webrtc: 10484
+# of 11, 1.320):
 #
 #   simdb.py lake "SELECT CASE WHEN j.env['STRIMS_SIM_RTC'] IS NULL THEN 'tcp'
-#     ELSE 'webrtc' END AS stack, count(*) AS n, sketch_quantile(r.wire_per_useful, 50)
+#     ELSE 'webrtc' END AS stack, count(*) AS n, min(r.wire_per_useful)
 #     FROM experiment_jobs e JOIN experiments x USING (exp_id) JOIN jobs j USING (k, src)
 #     JOIN rows r USING (k, src) JOIN verdicts v USING (k, src)
-#     WHERE e.arm_label = x.base AND j.ran_at >= '2026-11-10'
+#     WHERE e.arm_label = x.base AND j.ran_at >= '2026-11-10' AND j.env['STRIMS_SIM_MEDIA'] IS NULL
 #       AND j.env['STRIMS_SIM_HOSTILE'] = 'off' AND NOT v.collapsed GROUP BY ALL"
 #
-# Mix runs' rows read higher (1.31 tcp), their uplinks serving the hostile
-# viewers too, which the bound owes nothing. Every WebRTC stack takes the
-# browsers' figure.
-WIRE_PER_USEFUL = {"tcp": 1.15625, "webrtc": 1.3203125}
+# A media run's useful bytes count each chunk whole, and a unit signed early
+# sends its last chunk part-filled, so its rows read lower than its wire per
+# stream byte (1.028 at 128 kbit/s): they are left out. Mix runs' rows read
+# higher, their uplinks serving the hostile viewers too, which the bound
+# owes nothing. Every WebRTC stack takes the browsers' figure.
+WIRE_PER_USEFUL = {"tcp": 1.0682911119962994, "webrtc": 1.1750807444113445}
+# The tests whose cells script what no controller serves (the module's
+# docs: Scripted cells), by their reason.
+SCRIPTED = {
+    "wan_slow_viewer_adaptive_uncapped":
+        "scripted: a viewer built not to keep up, its downlink half the stream (scenarios.rs's wan_slow_viewer)",
+    "seed_restart_hybrid":
+        "scripted: the seed crashes, and its restart's and a writer reset's new epochs drop what the old ones "
+        "hadn't delivered (scenarios.rs's seed_restart)",
+}
 
 # Rates are Mbit/s throughout.
 KIB_S = 1024 * 8 / 1e6
@@ -209,18 +257,18 @@ class Model:
 
 @dataclasses.dataclass
 class Margin:
-    """A cell's margin: its value, the constraint that binds it, the span it
-    binds over ((start, stop) s from the stream's start; stop inf for the
-    state the stream ends in, None for a cut), and the share of the
-    hostile draws that cut an honest viewer off its seed."""
+    """A cell's margin: its value, the constraint that binds it, and the
+    span it binds over ((start, stop) s from the stream's start; stop inf
+    for the state the stream ends in, None for a cut). A scripted cell's
+    (SCRIPTED) has no value, its binding its reason."""
     value: float
     binding: str
     span: tuple
-    cut: float = 0.0
+    scripted: bool = False
 
     @property
     def infeasible(self):
-        return self.value < THRESHOLD
+        return self.scripted or self.value < THRESHOLD
 
 
 def knob(env, key, default=None):
@@ -254,6 +302,13 @@ def framing(h, kind):
 def encoders(env):
     """STRIMS_SIM_CORPUS_KBIT's rates, Mbit/s."""
     return [float(e.strip().rstrip("cv")) / 1000 for e in str(knob(env, "CORPUS_KBIT", "2000c")).split(",")]
+
+
+def media(cell):
+    """Whether cell `cell`'s first swarm streams a live encoder's media at
+    the rate the model gives it (the meter corpus's streams, its encoders'),
+    so that its runs record what its source wrote each second."""
+    return cell["test"] == CORPUS_TEST
 
 
 def pairs(text):
@@ -677,65 +732,133 @@ def constraints(m, t, serve, owed, w, relays):
         if owed[v] > 0 and here(v):
             other = sum(sw[j].rate * w for j in rest if v in sw[j].viewers)
             out[f"downlink of host {v}"] = (m.hosts[v].down - scale * other, sw[0].rate * w)
-            out[f"uplink of host {v}"] = (math.inf if up[v] > 0 else 0.0, 1.0)
+            out[f"uplink of host {v}"] = (math.inf if up[v] > 0 else 0.0, sw[0].rate * w)
     return out
 
 
-def area(segs, k, a, b):
+def integral(segs, k):
     """The integral over [a, b] of field `k` of `segs` [(t0, t1, supply,
-    demand)]."""
-    total = 0.0
-    for seg in segs:
-        lo, hi = max(a, seg[0]), min(b, seg[1])
-        if hi > lo:
-            total += seg[k] * (hi - lo)
-    return total
+    demand)], contiguous from the first's t0 with the last running on, as
+    a function of (a, b): inf where an infinite value spans any of it."""
+    starts = [seg[0] for seg in segs]
+    finite, endless = [0.0], [0.0]
+    for t0, t1, *v in segs[:-1]:
+        x = v[k - 2]
+        finite.append(finite[-1] + (0.0 if math.isinf(x) else x * (t1 - t0)))
+        endless.append(endless[-1] + (t1 - t0 if math.isinf(x) else 0.0))
+
+    def to(x):
+        i = bisect.bisect_right(starts, x) - 1
+        v, d = segs[i][k], x - starts[i]
+        return finite[i] + (0.0 if math.isinf(v) else v * d), endless[i] + (d if math.isinf(v) else 0.0)
+
+    def area(a, b):
+        (fa, ea), (fb, eb) = to(a), to(b)
+        return math.inf if eb > ea else fb - fa
+
+    return area
 
 
 def windowed(segs, buffer):
     """The largest factor k of a demand that `segs` [(t0, t1, supply,
-    demand)], piecewise constant from 0 with the last running on, can carry
-    within `buffer` s: data made at x must arrive by x + buffer, so for
-    every s < t, k times the demand of [s, t - buffer] must fit the supply
-    of [s, t] (a fluid queue fed at k demand and served at supply, all
-    caught up at s). The ratio is least at a segment's start s and at a
-    segment's start or one plus `buffer` t, or as t runs on, at the last
-    segment's own ratio. (k, (s, t))."""
+    demand)], piecewise constant and contiguous from 0 with the last
+    running on, can carry within `buffer` s: data made at x must arrive by
+    x + buffer, so for every s < t, k times the demand of [s, t - buffer]
+    must fit the supply of [s, t] (a fluid queue fed at k demand and served
+    at supply, all caught up at s). The ratio is least at a segment's start
+    s and at a segment's start or one plus `buffer` t, or as t runs on, at
+    the last segment's own ratio. (k, (s, t))."""
     t0, _, b, a = segs[-1]
     best = (b / a if a > 0 else math.inf, (t0, math.inf))
+    supply, demand = integral(segs, 2), integral(segs, 3)
     starts = sorted({seg[0] for seg in segs})
+    ends = sorted({x for p in starts for x in (p, p + buffer)})
     for s in starts:
-        for t in sorted({x for p in starts for x in (p, p + buffer)}):
+        for t in ends:
             if t <= s + buffer:
                 continue
-            den = area(segs, 3, s, t - buffer)
-            if den > 0 and area(segs, 2, s, t) / den < best[0]:
-                best = (area(segs, 2, s, t) / den, (s, t))
+            den = demand(s, t - buffer)
+            if den > 0 and supply(s, t) / den < best[0]:
+                best = (supply(s, t) / den, (s, t))
     return max(0.0, best[0]), best[1]
 
 
-def margin(cell):
-    """Cell `cell`'s Margin (the module's docs)."""
+def floor_of(segs):
+    """A lower bound of windowed's k over `segs`: their least supply over
+    demand, where every supply is at least 0 (then no window's ratio is
+    less); -inf where one isn't."""
+    if any(s < 0 for _, _, s, _ in segs):
+        return -math.inf
+    return min((s / d for _, _, s, d in segs if d > 0), default=math.inf)
+
+
+def rates_of(written, media_kbit):
+    """A run's first swarm's stream rate each second of its stream, Mbit/s,
+    from what its source wrote: `written` the media chunks whose first byte
+    fell in each second from the stream's start (the seconds table's
+    `written`; None as 0), `media_kbit` the run's media rate (its row's,
+    the encoder's bytes over the stream's seconds). Each chunk counts the
+    run's media bytes per chunk: a unit signed early sends its last chunk
+    part-filled, so a whole chunk's bytes would overstate a slow stream (by
+    half at 128 kbit/s in 8-chunk units). The stream's seconds run to the
+    last one with a chunk; the run's tail after it is left out. Empty for a
+    run that wrote none."""
+    written = [w or 0 for w in written]
+    last = max((i for i, w in enumerate(written) if w > 0), default=-1)
+    total = sum(written[:last + 1])
+    if not total or not media_kbit:
+        return []
+    per = media_kbit / 1000 * (last + 1) / total
+    return [w * per for w in written[:last + 1]]
+
+
+def margin(cell, rates=None):
+    """Cell `cell`'s Margin (the module's docs). With `rates` (Mbit/s, each
+    second from the stream's start: rates_of's), a pair's: the first
+    swarm's demand each of those seconds scaled by its rate over the
+    nominal, the nominal after them (the module's docs: A VBR stream)."""
+    if cell["test"] in SCRIPTED:
+        return Margin(None, SCRIPTED[cell["test"]], None, scripted=True)
     m = model(cell)
     w = WIRE_PER_USEFUL[m.stack]
     serve, owed = weights(m)
     cut = cut_share(m, serve, owed)
-    if cut > CUT_SHARE:
-        return Margin(0.0, "hosts that serve nothing cut honest viewers off", None, cut)
+    if cut == 1:
+        return Margin(0.0, "hosts that serve nothing cut honest viewers off", None)
+    if cut > 0:
+        raise ValueError(f"{cell['name']}: its hostile draws cut an honest viewer off its seed in {cut:.0%} of "
+                         "them, at seeds no bound over its settings tells")
     seed = m.swarms[0].seed
     relays = {h: parts(m.links, h, seed) for h in m.links} if m.links else {}
     times = {0.0}
     for h in m.hosts:
         times |= {at for at, _ in h.steps} | {x for c in h.compete for x in c} | {h.arrive}
     times = sorted(t for t in times if 0 <= t < m.stream)
-    spans = list(zip(times, times[1:] + [math.inf]))
-    at = [constraints(m, t0, serve, owed, w, relays) for t0, _ in spans]
-    best = Margin(math.inf, None, None, cut)
+    at = [constraints(m, t, serve, owed, w, relays) for t in times]
+    # Every constraint's demand is the first swarm's stream's: a second of
+    # `rates` scales it by that second's rate over the nominal.
+    rates = list(rates or ())
+    edges = sorted(set(times) | {float(s) for s in range(len(rates) + 1 if rates else 0)})
+    spans = list(zip(edges, edges[1:] + [math.inf]))
+    static = [at[bisect.bisect_right(times, t0) - 1] for t0, _ in spans]
+    scale = [rates[int(t0)] / m.swarms[0].rate if t0 < len(rates) else 1.0 for t0, _ in spans]
+    segs = {}
     for name in dict.fromkeys(k for c in at for k in c):
-        segs = [(t0, t1, *c.get(name, (0.0, 0.0))) for (t0, t1), c in zip(spans, at)]
-        value, span = windowed(segs, BUFFER_S)
+        segs[name] = [(t0, t1, c.get(name, (0.0, 0.0))[0], c.get(name, (0.0, 0.0))[1] * f)
+                      for (t0, t1), c, f in zip(spans, static, scale)]
+    # The least floor's constraint first, whose k bounds every other's: one
+    # whose floor is past it can't bind.
+    floors = {name: floor_of(s) for name, s in segs.items()}
+    known = {}
+    first = min(floors, key=floors.get)
+    known[first] = windowed(segs[first], BUFFER_S)
+    best = Margin(math.inf, None, None)
+    for name, s in segs.items():
+        if floors[name] > known[first][0]:
+            continue
+        value, span = known.get(name) or windowed(s, BUFFER_S)
         if value < best.value:
-            best = Margin(value, name, span, cut)
+            best = Margin(value, name, span)
     return best
 
 

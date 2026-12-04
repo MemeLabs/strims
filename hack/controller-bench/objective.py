@@ -14,13 +14,17 @@ base's and the arm's, paired by cell and seed):
 
   gather(cells, base, arm, title=None, seeds=None) -> Data
                  what the objective reads of the catalog: arm_score's
-                 breaks, collapses and wire, each pair's lag p99 and the
-                 guardrails' effects (simlab.scoring)
+                 breaks, collapses and wire, each pair's lag p99 and
+                 collapses, the guardrails' effects (simlab.scoring), and
+                 what the base's runs of media cells wrote
+  pair_margins(cells, output, infeasible=()) -> {cell: {seed: margin}}
+                 each pair's margin at its seed, from that output
   judge(data, split, infeasible=(), novel=None) -> Judgement
                  the objective over Data, pure
   score(cells, base, arm, split, infeasible=(), title=None, seeds=None, novel=None)
       -> (Judgement, Data)
-                 judge(gather(...)), and what it judged
+                 judge(gather(...)) with its pairs' margins, and what it
+                 judged
 
 # The gate
 
@@ -28,23 +32,27 @@ An arm passes when every gate item passes:
 
 - primary: the geometric mean over the feasible cells (those not in
   `infeasible`) of each cell's lag p99 ratio, arm over base (the geometric
-  mean over its paired seeds of b/a, as effects_of takes a ratio: pairs
-  with both values above 0), with a 95 % percentile interval from a paired
-  bootstrap: BOOTSTRAP resamplings, each of every cell's pairs with
-  replacement within the cell, the RNG seeded BOOTSTRAP_SEED. It passes
-  when the interval's upper bound is under PRIMARY_BOUND, the feasible
-  cells' collapsed runs, pooled, don't rise (the one-sided exact test,
-  stratified by cell: each cell's arm collapses hypergeometric on its
-  margins, as fisher_strata_p's strata, their sum's upper tail, has a p of
-  ALPHA or more), and no pair is missing: every feasible cell has its
-  collapses and, at every seed of the use (Data.seeds), a lag p99 above 0
-  on both sides. A pair missing never leaves the primary unseen.
+  mean over its feasible paired seeds of b/a, as effects_of takes a ratio:
+  pairs with both values above 0), with a 95 % percentile interval from a
+  paired bootstrap: BOOTSTRAP resamplings, each of every cell's pairs with
+  replacement within the cell, the RNG seeded BOOTSTRAP_SEED. A pair is
+  feasible unless its own margin (Data.margins: feasibility.margin over the
+  stream the base's run at that seed wrote, a media cell's, which no
+  controller changes) is under feasibility.THRESHOLD: such a pair leaves the
+  primary in both arms. It passes when the interval's upper bound is under
+  PRIMARY_BOUND, the feasible pairs' collapsed runs, pooled, don't rise
+  (the one-sided exact test, stratified by cell: each cell's arm collapses
+  hypergeometric on its margins, as fisher_strata_p's strata, their sum's
+  upper tail, has a p of ALPHA or more), and no pair is missing: every
+  feasible cell has its collapses and, at every seed of the use
+  (Data.seeds) but its infeasible pairs', a lag p99 above 0 on both sides.
+  A pair missing never leaves the primary unseen.
 - collapsed, and each of suite.GUARDRAILS: arm_score's breaks, its rules
   unchanged (scoring.sql's arm_cells_of, ranked by lag): more collapsed
   runs with a Fisher p under 0.05; delivery marked worse; a guard 'lo'
   metric's ratio interval past GUARD_RATIO in a cell the base never
-  collapsed; defector_gain's under 1. Every cell counts here, feasible or
-  not. In VALIDATION and TEST (HELD) a break counts only where it
+  collapsed; defector_gain's under 1. Every cell and pair counts here,
+  feasible or not. In VALIDATION and TEST (HELD) a break counts only where it
   survives Holm's step-down at ALPHA across the split's cells, a family
   each break rule and metric: each break's p is its own test's (the
   collapse test's Fisher p; a t-interval's, two-sided, or for the one-sided
@@ -67,8 +75,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-if str(ROOT / "hack") not in sys.path:
-    sys.path.append(str(ROOT / "hack"))
+for _p in (HERE, ROOT / "hack"):
+    if str(_p) not in sys.path:
+        sys.path.append(str(_p))
+import feasibility  # noqa: E402
 from simlab import catalog, scoring  # noqa: E402
 from simlab import suite as lab  # noqa: E402
 
@@ -228,8 +238,11 @@ class Data:
     cell both ran's collapses, (ka, kb, n, Fisher p); arm_score's breaks
     (arm_cells_of's dicts) and wire; the guardrails' effects by (cell,
     metric), effects_of's rows; the ArmScore itself (None in a fixture),
-    whose text a DEV view shows; and the use's seeds, each of which every
-    cell owes a pair (None: every seed of `lag`)."""
+    whose text a DEV view shows; the use's seeds, each of which every cell
+    owes a pair (None: every seed of `lag`); each pair's collapses, {cell:
+    {seed: (base's, arm's)}}; what the base's run of each pair of a media
+    cell wrote, {cell: {seed: (its seconds' written, its media_kbit)}}; and
+    those pairs' margins, {cell: {seed: margin}} (pair_margins')."""
     cells: list
     lag: dict
     collapses: dict
@@ -238,12 +251,16 @@ class Data:
     wire: float = None
     arm_score: object = None
     seeds: list = None
+    fell: dict = dataclasses.field(default_factory=dict)
+    output: dict = dataclasses.field(default_factory=dict)
+    margins: dict = dataclasses.field(default_factory=dict)
 
     def json(self):
         return scoring.plain({
             "cells": self.cells, "seeds": self.seeds, "lag": {c: [list(p) for p in v] for c, v in self.lag.items()},
             "collapses": {c: dict(zip(("ka", "kb", "n", "p"), v)) for c, v in self.collapses.items()},
-            "breaks": self.breaks, "effects": list(self.effects.values()), "wire": self.wire})
+            "breaks": self.breaks, "effects": list(self.effects.values()), "wire": self.wire,
+            "margins": {c: {str(s): v for s, v in m.items()} for c, m in self.margins.items()}})
 
 
 @dataclasses.dataclass
@@ -275,20 +292,41 @@ def usable(a, b):
     return a is not None and b is not None and a > 0 and b > 0
 
 
+def dropped(data, c):
+    """The seeds of cell `c` whose pair is infeasible: its margin under
+    feasibility.THRESHOLD."""
+    return {s for s, v in data.margins.get(c, {}).items() if v < feasibility.THRESHOLD}
+
+
+def strata(data, c, out):
+    """Cell `c`'s collapses (ka, kb, n) over its pairs but those of seeds
+    `out`: arm_score's, or with any out its pairs' (Data.fell)."""
+    if not out:
+        return data.collapses[c][:3]
+    kept = [ab for s, ab in data.fell.get(c, {}).items() if s not in out]
+    return sum(1 for a, _ in kept if a), sum(1 for _, b in kept if b), len(kept)
+
+
 def primary_of(data, cells, seeds):
-    """The primary over `cells` (feasible ones) at `seeds`: the module's
-    docs. `missing` counts each seed of a cell without a usable pair, and
-    every seed of a cell without its collapses."""
-    groups, missing = [], 0
+    """The primary over `cells` (feasible ones) at `seeds`, each cell's
+    infeasible pairs left out (dropped): the module's docs. `missing`
+    counts each seed of a cell's feasible pairs without a usable pair, and
+    every one of a cell without its collapses; `dropped` the pairs left
+    out."""
+    groups, missing, out, strata_of = [], 0, 0, []
     for c in cells:
+        drop = dropped(data, c) & set(seeds)
+        kept = [s for s in seeds if s not in drop]
         pairs = {s: (a, b) for s, a, b in data.lag.get(c, ())}
-        groups.append([math.log(pairs[s][1] / pairs[s][0]) for s in seeds if s in pairs and usable(*pairs[s])])
-        missing += len(seeds) - len(groups[-1]) + (0 if c in data.collapses else len(seeds))
+        groups.append([math.log(pairs[s][1] / pairs[s][0]) for s in kept if s in pairs and usable(*pairs[s])])
+        missing += len(kept) - len(groups[-1]) + (0 if c in data.collapses else len(kept))
+        out += len(drop)
+        if c in data.collapses:
+            strata_of.append(strata(data, c, drop))
     point, lo, hi = bootstrap(groups)
-    strata = [data.collapses[c][:3] for c in cells if c in data.collapses]
-    collapse_p = rise_p(strata)
+    collapse_p = rise_p(strata_of)
     return {"ratio": point, "lo": lo, "hi": hi, "cells": sum(1 for g in groups if g), "missing": missing,
-            "collapsed": sum(s[1] for s in strata), "base_collapsed": sum(s[0] for s in strata),
+            "dropped": out, "collapsed": sum(s[1] for s in strata_of), "base_collapsed": sum(s[0] for s in strata_of),
             "collapse_p": collapse_p,
             "passed": hi is not None and hi < PRIMARY_BOUND and collapse_p >= ALPHA and not missing}
 
@@ -330,28 +368,62 @@ def judge(data, split, infeasible=(), guardrails=None, guard_ratio=None, novel=N
 
 def gather(cells, base, arm, title=None, seeds=None):
     """What judge reads of the catalog, side `arm` against side `base` over
-    `cells` ({name, why}) at `seeds` (by default every seed either side
-    ran): arm_score (simlab.scoring, titled `title`), and in the same
-    session's terms each pair's lag p99 (pairs_of) and the guardrails'
-    effects (effects_of)."""
+    `cells` ({name, why}, a media cell's test and env too) at `seeds` (by
+    default every seed either side ran): arm_score (simlab.scoring, titled
+    `title`), and in the same session's terms each pair's lag p99
+    (pairs_of), collapses (verdicts', as collapse_test_of counts them) and
+    the guardrails' effects (effects_of), and of each media cell's pairs
+    (feasibility.media) what the base's run wrote: its seconds' `written`
+    and its row's media_kbit."""
     sc = scoring.arm_score(cells, base, arm, title or "arm against base")
     cl, ab = scoring.cell_list(cells), "(SELECT s FROM side_a), (SELECT s FROM side_b)"
+    sides = "side_jobs((SELECT s FROM side_a)) sa JOIN side_jobs((SELECT s FROM side_b)) sb " \
+            "ON sb.cell = sa.cell AND sb.seed = sa.seed"
+    streams = [c for c in cells if "test" in c and feasibility.media(c)]
+    # A lake that holds no media run has no `written` column: asked of a
+    # media cell's runs alone.
+    output = f""",
+       (SELECT list({{'cell': cell, 'seed': seed, 'written': written, 'media_kbit': media_kbit}} ORDER BY cell, seed)
+        FROM (SELECT sa.cell, sa.seed, list(x.written ORDER BY x.sec) AS written, any_value(r.media_kbit) AS media_kbit
+              FROM side_jobs((SELECT s FROM side_a)) sa JOIN rows r ON r.k = sa.k AND r.src = sa.src
+              JOIN seconds x ON x.k = sa.k AND x.src = sa.src
+              WHERE list_contains({scoring.cell_list(streams)}, sa.cell) GROUP BY sa.cell, sa.seed)) AS output""" \
+        if streams else ", NULL AS output"
     got = scoring.query(scoring.sides_sql(side_a=base, side_b=arm) + f"""
 SELECT (SELECT list({{'cell': cell, 'seed': seed, 'a': a_value, 'b': b_value}} ORDER BY cell, seed)
         FROM pairs_of({ab}) WHERE metric = 'lag_p99_ms' AND list_contains({cl}, cell)) AS lag,
        (SELECT list({{'cell': e.cell, 'metric': e.metric, 'kind': e.kind, 'guard': m.guard, 'effect': e.effect,
                      'lo': e.lo, 'hi': e.hi, 'n': e.n, 'mark': e.mark}} ORDER BY e.cell_ord, e.ord)
         FROM effects_of({cl}, {ab}) e JOIN metric_defs m ON m.name = e.metric
-        WHERE m.guard IS NOT NULL) AS effects;""")[0]
+        WHERE m.guard IS NOT NULL) AS effects,
+       (SELECT list({{'cell': sa.cell, 'seed': sa.seed, 'a': coalesce(va.collapsed, false),
+                     'b': coalesce(vb.collapsed, false)}} ORDER BY sa.cell, sa.seed)
+        FROM {sides} LEFT JOIN verdicts va ON va.k = sa.k AND va.src = sa.src
+        LEFT JOIN verdicts vb ON vb.k = sb.k AND vb.src = sb.src
+        WHERE list_contains({cl}, sa.cell)) AS fell{output};""")[0]
     lag = {}
     for r in got["lag"] or []:
         lag.setdefault(r["cell"], []).append((r["seed"], number(r["a"]), number(r["b"])))
     effects = {(e["cell"], e["metric"]): {**e, **{k: number(e[k]) for k in ("effect", "lo", "hi")}}
                for e in got["effects"] or []}
+    fell, wrote = {}, {}
+    for r in got["fell"] or []:
+        fell.setdefault(r["cell"], {})[r["seed"]] = (r["a"], r["b"])
+    for r in got["output"] or []:
+        wrote.setdefault(r["cell"], {})[r["seed"]] = (r["written"], number(r["media_kbit"]))
     collapses = {c["cell"]: (c["ka"], c["kb"], c["n"], number(c["p"])) for c in sc.cells}
     breaks = [{**b, "x": number(b.get("x"))} for b in sc.breaks]
     seeds = sorted({s for _, s in base} | {s for _, s in arm}) if seeds is None else sorted(seeds)
-    return Data([c["name"] for c in cells], lag, collapses, breaks, effects, number(sc.wire), sc, seeds)
+    return Data([c["name"] for c in cells], lag, collapses, breaks, effects, number(sc.wire), sc, seeds, fell, wrote)
+
+
+def pair_margins(cells, output, infeasible=()):
+    """{cell: {seed: margin}} of `output`'s pairs (Data.output: what the
+    base's run of each wrote) of `cells` but the `infeasible` ones, which
+    leave the primary whole: feasibility.margin over each run's stream."""
+    by = {c["name"]: c for c in cells}
+    return {c: {s: feasibility.margin(by[c], feasibility.rates_of(*o)).value for s, o in runs.items()}
+            for c, runs in output.items() if c in by and c not in set(infeasible)}
 
 
 def number(x):
@@ -364,6 +436,7 @@ def number(x):
 
 def score(cells, base, arm, split, infeasible=(), title=None, seeds=None, novel=None):
     """Side `arm` against side `base` over `cells` at `seeds` in `split`:
-    (its Judgement, the Data it judged)."""
+    (its Judgement, the Data it judged, its pairs' margins in)."""
     data = gather(cells, base, arm, title, seeds)
+    data.margins = pair_margins(cells, data.output, infeasible)
     return judge(data, split, infeasible, novel=novel), data

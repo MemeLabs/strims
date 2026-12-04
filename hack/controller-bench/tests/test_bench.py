@@ -79,10 +79,17 @@ class SpecTest(unittest.TestCase):
         self.assertEqual(len(names), len(spec.DEV))
 
     def test_hostile(self):
+        # Every cell runs the mix but scale's own settings and the corpus's
+        # chains, which run honest as the corpus ran them.
         own = {c["name"]: c["env"]["STRIMS_SIM_HOSTILE"] for c in lab.TIERS["scale"]
                if c["env"]["STRIMS_SIM_HOSTILE"] != "mix"}
+        chains = {c["name"] for c in spec.VALIDATION + spec.TEST if "-chain-" in c["name"]}
+        self.assertEqual(len(chains), 6)
+        for c in spec.VALIDATION + spec.TEST:
+            self.assertEqual("STRIMS_SIM_CAL_TOPOLOGY" in c["env"], c["name"] in chains, c["name"])
         for c in spec.DEV + spec.VALIDATION + spec.TEST:
-            self.assertEqual(c["env"].get("STRIMS_SIM_HOSTILE"), own.get(c["name"], "mix"), c["name"])
+            want = "off" if c["name"] in chains else own.get(c["name"], "mix")
+            self.assertEqual(c["env"].get("STRIMS_SIM_HOSTILE"), want, c["name"])
             self.assertIsNone(c["seeds"])
 
     def test_splits_held_out(self):
@@ -306,44 +313,119 @@ class FeasibilityTest(unittest.TestCase):
                           (3 * 20 + 2 * 10) / (WIRE * (30 - feasibility.BUFFER_S)), "seed copy", (20.0, 50.0))
         self.assertMargin(star(CAL_SEED_UP_MBIT="6", COMPETE="seed@20:2"), 6 / WIRE, "seed copy")
 
+    def test_rates_of(self):
+        # Each chunk counts the run's media bytes per chunk, over the
+        # stream's seconds: those to the last with a chunk, here 4 s at
+        # 120 kbit/s in 60 chunks.
+        rates = feasibility.rates_of([10, 30, None, 20, 0, 0], 120)
+        self.assertEqual(len(rates), 4)
+        for got, want in zip(rates, (0.08, 0.24, 0.0, 0.16)):
+            self.assertAlmostEqual(got, want, places=12)
+        self.assertEqual(feasibility.rates_of([0, 0], 100), [])
+        self.assertEqual(feasibility.rates_of([5, 5], None), [])
+
+    def test_vbr_pairs(self):
+        # A pair's margin takes its run's stream each second: a scene well
+        # above the mean for longer than the buffer can sink a cell whose
+        # margin at the nominal rate is 1.4; a short one the buffer absorbs.
+        # The seed's copy binds (a full mesh's viewers at 20 Mbit/s).
+        cell = star(CAL_SEED_UP_MBIT=repr(1.4 * WIRE))
+        self.assertMargin(cell, 1.4, "seed copy")
+        kbit = feasibility.WAN_RATE * 1000
+        # 40 s at 10 chunks a second, then 20 s at 30: the mean is the
+        # nominal rate, the scene 1.8 times it to the stream's end, the
+        # nominal after.
+        long = feasibility.margin(cell, feasibility.rates_of([10] * 40 + [30] * 20 + [0] * 10, kbit))
+        self.assertEqual(long.binding, "seed copy")
+        self.assertEqual(long.span, (40.0, 60.0 + feasibility.BUFFER_S))
+        self.assertAlmostEqual(long.value, 1.4 * (20 + feasibility.BUFFER_S) / (1.8 * 20), places=9)
+        self.assertTrue(long.infeasible)
+        # 2 s at 30 between 10s: under the buffer's span, it passes.
+        short = feasibility.margin(cell, feasibility.rates_of([10] * 29 + [30] * 2 + [10] * 29, kbit))
+        self.assertFalse(short.infeasible)
+        self.assertGreater(short.value, 1.0)
+        # A steady stream at the nominal rate gives the cell's margin.
+        steady = feasibility.margin(cell, feasibility.rates_of([25] * 60, kbit))
+        self.assertAlmostEqual(steady.value, 1.4, places=9)
+        # A scripted cell stays scripted at any seed.
+        dev = spec.by_name(spec.DEV)
+        self.assertTrue(feasibility.margin(dev["seed-restart"], [1.0] * 60).scripted)
+
     def test_fixed_topology(self):
-        # Chains: the seed sends each its copy, each link the next one; a
-        # host that serves nothing cuts the chain behind it off, which the
-        # mix's one hostile viewer of 7 does in 4 of 7 draws.
+        # Chains: the seed sends each its copy, each link the next one.
         chains = "link 0 1\nlink 1 2\nlink 2 3\nlink 0 4\nlink 4 5\nlink 5 6\nlink 0 7\n"
         cell = star(CAL_VIEWERS="7", CAL_SEED_UP_MBIT="16", CAL_VIEWER_UP_MBIT="2", CAL_TOPOLOGY=chains)
         del cell["env"]["STRIMS_SIM_CAL_MESH"]
         self.assertMargin(cell, 2 / WIRE, "relay copy of host 1")
         cell["env"]["STRIMS_SIM_CAL_VIEWER_UP_MBIT"] = "16"
         self.assertMargin(cell, 16 / (3 * WIRE), "seed copy")
-        cell["env"]["STRIMS_SIM_HOSTILE"] = "mix"
+        # A host that serves nothing cuts the chain behind it off: a fixed
+        # setting's free rider at host 4 in every run, margin 0.
+        cell["env"]["STRIMS_SIM_HOSTILE"] = "free-rider:0.15"
         self.assertMargin(cell, 0.0, "hosts that serve nothing cut honest viewers off")
-        self.assertAlmostEqual(feasibility.margin(cell).cut, 4 / 7)
+        # The mix's one hostile viewer of 7 does it in 4 of 7 draws: which
+        # seeds is each seed's draw, which the bound can't tell, so it
+        # refuses the cell.
+        cell["env"]["STRIMS_SIM_HOSTILE"] = "mix"
+        with self.assertRaisesRegex(ValueError, "in 57% of them"):
+            feasibility.margin(cell)
         # A full mesh leaves no viewer behind another.
-        self.assertEqual(feasibility.margin(star(CAL_VIEWERS="7", HOSTILE="mix")).cut, 0.0)
+        self.assertMargin(star(CAL_VIEWERS="7", HOSTILE="mix"), 10 / WIRE, "seed copy")
+
+    def test_chains_honest(self):
+        # The corpus's chains run honest: their margins are their uplinks'.
+        for c in spec.VALIDATION + spec.TEST:
+            if "STRIMS_SIM_CAL_TOPOLOGY" in c["env"]:
+                m = feasibility.margin(c)
+                self.assertEqual(m.binding, "seed copy", c["name"])
+                self.assertFalse(m.infeasible, c["name"])
 
     def test_scenarios(self):
-        # The slow viewer's downlink can't take the stream; the seed starved
-        # at half the stream for 80 s; a 3 s seed restart the buffer absorbs.
+        # The seed starved at half the stream for 80 s.
         dev = spec.by_name(spec.DEV)
-        self.assertMargin(dev["wan-slow-viewer"], 1 / WIRE, "downlink of host 1")
         m = feasibility.margin(dev["seed-starved"])
         self.assertAlmostEqual(m.value, 0.5 * 80 / ((80 - feasibility.BUFFER_S) * feasibility.WIRE_PER_USEFUL["tcp"]))
-        self.assertFalse(feasibility.margin(dev["seed-restart"]).infeasible)
-        # INFEASIBLE is every split's cells under the threshold.
+        # A viewer that can't keep up and a seed's crash are scripted: out
+        # for their reasons, with no margin.
+        for name, reason in (("wan-slow-viewer", "a viewer built not to keep up"),
+                             ("wan-slow-viewer-browsers", "a viewer built not to keep up"),
+                             ("seed-restart", "the seed crashes")):
+            m = feasibility.margin(dev[name])
+            self.assertEqual((m.value, m.span, m.scripted, m.infeasible), (None, None, True, True), name)
+            self.assertIn(reason, m.binding)
+        # INFEASIBLE is every split's cells under the threshold, and the
+        # scripted ones.
         cells = spec.DEV + spec.VALIDATION + spec.TEST
-        self.assertEqual(spec.INFEASIBLE, tuple(c["name"] for c in cells if feasibility.margin(c).value < 1))
-        self.assertLessEqual({"wan-slow-viewer", "seed-starved", "val-outage-seed-tcp", "test-outage-viewers-tcp",
-                              "val-chain-tcp"}, set(spec.INFEASIBLE))
+        self.assertEqual(spec.INFEASIBLE, tuple(c["name"] for c in cells if c["test"] in feasibility.SCRIPTED
+                                                or feasibility.margin(c).value < 1))
+        self.assertLessEqual({"wan-slow-viewer", "seed-starved", "seed-restart", "val-outage-seed-tcp",
+                              "test-outage-viewers-tcp"}, set(spec.INFEASIBLE))
+
+    def test_overhead_least(self):
+        # A lower bound: the least wire per stream byte of the base rows,
+        # under their median (1.15625 tcp, 1.3203125 WebRTC).
+        self.assertLess(feasibility.WIRE_PER_USEFUL["tcp"], 1.15625)
+        self.assertLess(feasibility.WIRE_PER_USEFUL["webrtc"], 1.3203125)
+        self.assertGreater(min(feasibility.WIRE_PER_USEFUL.values()), 1.0)
 
     def test_report(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             bench.main(["margins"])
-        lines = out.getvalue().splitlines()
-        for c in spec.DEV + spec.VALIDATION + spec.TEST:
+        text = out.getvalue()
+        lines = text.splitlines()
+        # DEV's cells each with its margin or its scripted reason.
+        for c in spec.DEV:
             line = next(x for x in lines if x.split()[:1] == [c["name"]])
             self.assertEqual(line.endswith("infeasible"), c["name"] in spec.INFEASIBLE, line)
+            self.assertEqual("scripted: " in line, c["test"] in feasibility.SCRIPTED, line)
+        # VALIDATION's and TEST's by count: no name, span or constraint.
+        for name, cells in (("VALIDATION", spec.VALIDATION), ("TEST", spec.TEST)):
+            out = sum(1 for c in cells if c["name"] in spec.INFEASIBLE)
+            self.assertIn(f"{name}: {len(cells)} cells, {out} infeasible", lines)
+            for c in cells:
+                self.assertNotIn(c["name"], text)
+        self.assertEqual(len([x for x in lines if x.startswith("  ")]), len(spec.DEV))
 
 
 def base_ms(seed):
@@ -425,6 +507,48 @@ class ObjectiveTest(unittest.TestCase):
         self.assertEqual(j.primary["cells"], 1)
         self.assertEqual([b["counted"] for b in j.breaks], [True, True])
         self.assertEqual([n for n, ok in j.items if not ok], ["collapsed", "delivery"])
+
+    def test_infeasible_pairs_leave_the_primary(self):
+        # Cell c's seeds 3 and 4 hold a scene its uplinks can't carry: the
+        # arm's lag there is 3 times the base's and it collapses where the
+        # base doesn't. Kept, they fail the primary; dropped, in both arms,
+        # the primary pairs each other seed's arm with its base.
+        d = data(["a", "c"], [[0.9] * 8, [0.9, 0.9, 3.0, 3.0, 0.9, 0.9, 0.9, 0.9]],
+                 {"a": (0, 0, 8, 1.0), "c": (0, 2, 8, 0.47)})
+        d.fell = {"a": {s: (False, False) for s in range(1, 9)},
+                  "c": {s: (False, s in (3, 4)) for s in range(1, 9)}}
+        kept = objective.judge(d, "dev", guardrails={})
+        self.assertFalse(kept.primary["passed"])
+        self.assertEqual((kept.primary["dropped"], kept.primary["collapsed"]), (0, 2))
+        d.margins = {"c": {3: 0.7, 4: 0.99, 5: 1.0, 6: 2.5}}
+        j = objective.judge(d, "dev", guardrails={})
+        for k in ("ratio", "lo", "hi"):
+            self.assertAlmostEqual(j.primary[k], 0.9, places=12)
+        self.assertEqual((j.primary["dropped"], j.primary["missing"], j.primary["cells"]), (2, 0, 2))
+        self.assertEqual((j.primary["collapsed"], j.primary["base_collapsed"], j.primary["collapse_p"]), (0, 0, 1.0))
+        self.assertTrue(j.primary["passed"])
+        self.assertIn("2 pairs out", view.full("arm", "base", j))
+        # A dropped pair owes nothing: its lag missing isn't a pair missing.
+        d.lag["c"] = [p for p in d.lag["c"] if p[0] != 3]
+        self.assertEqual(objective.judge(d, "dev", guardrails={}).primary["missing"], 0)
+        # The guards still count the pairs.
+        brk = [{"cell": "c", "kind": "collapsed", "metric": "collapsed", "x": 0.47}]
+        d.breaks = brk
+        self.assertEqual([b["counted"] for b in objective.judge(d, "dev", guardrails={}).breaks], [True])
+
+    def test_pair_margins(self):
+        # Each pair of a cell's base runs by its own stream, the cells
+        # infeasible whole left out.
+        cell = {**star(CAL_SEED_UP_MBIT=repr(1.4 * WIRE)), "name": "v"}
+        kbit = feasibility.WAN_RATE * 1000
+        output = {"v": {7: ([10] * 40 + [30] * 20, kbit), 8: ([25] * 60, kbit)}, "gone": {7: ([1], kbit)}}
+        got = objective.pair_margins([cell, {**cell, "name": "gone"}], output, infeasible=["gone"])
+        self.assertEqual(set(got), {"v"})
+        self.assertLess(got["v"][7], 1)
+        self.assertAlmostEqual(got["v"][8], 1.4, places=9)
+        d = data(["v"], [[0.9] * 2], seeds=[7, 8])
+        d.fell, d.margins = {"v": {7: (False, False), 8: (False, False)}}, got
+        self.assertEqual(objective.judge(d, "dev", guardrails={}).primary["dropped"], 1)
 
     def test_missing_pairs_fail(self):
         # A seed of the use without a pair, or a cell without its

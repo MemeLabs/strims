@@ -9,9 +9,10 @@ objective.py, ledger.py, runner.py and view.py.
   bench.py spec        SPEC_SHA, each kind's cells, seeds and budget, DEV's
                        cells (VALIDATION's and TEST's by count alone, and
                        how many are novel or shared: spec.py's docs)
-  bench.py margins     every cell's margin, what binds it and over which
-                       span, and which are infeasible (feasibility.py's
-                       docs)
+  bench.py margins     every DEV cell's margin, what binds it and over
+                       which span, or the reason a scripted one is out, and
+                       which are infeasible (feasibility.py's docs);
+                       VALIDATION's and TEST's infeasible cells by count
   bench.py freeze      freezes the objective into the ledger's header, once,
                        before any use
   bench.py status      the frozen pins and whether any changed since, the
@@ -97,7 +98,9 @@ def show_spec():
         print(f"  {kind:11} {k['split']:11} {len(spec.cells_of(kind)):3} cells, seeds {first}-{last}, "
               f"budget {k['budget']}")
     print(f"  testbed seeds {spec.TESTBED_SEEDS[0]}-{spec.TESTBED_SEEDS[1]}")
-    print(f"infeasible: {', '.join(spec.INFEASIBLE) or 'none'}")
+    dev = [c["name"] for c in spec.DEV if c["name"] in spec.INFEASIBLE]
+    print(f"infeasible: DEV's {', '.join(dev) or 'none'}; VALIDATION {held_infeasible(spec.VALIDATION)}, "
+          f"TEST {held_infeasible(spec.TEST)}")
     print("\nDEV-core:")
     for c in spec.cells_of("dev-core"):
         print(f"  {c['name']:40} {c['why']}")
@@ -110,17 +113,28 @@ def show_spec():
         print(f"{name}: {len(cells)} cells, {novel} novel, {len(cells) - novel} shared")
 
 
+def held_infeasible(cells):
+    """How many of held `cells` are infeasible, in words: no name."""
+    out = [c for c in cells if c["name"] in spec.INFEASIBLE]
+    scripted = sum(1 for c in out if c["test"] in feasibility.SCRIPTED)
+    return f"{len(out)} infeasible" + (f" ({scripted} scripted)" if scripted else "")
+
+
 def show_margins():
     print(f"margin: supply over demand at the cell's worst sustained span (feasibility.py), "
-          f"infeasible under {feasibility.THRESHOLD:g}")
-    for split, cells in spec.SPLITS.items():
-        print(f"\n{split}:")
-        for name, m in feasibility.margins(cells).items():
-            span = ("" if m.span is None else f" from {m.span[0]:g} s on" if m.span[1] == math.inf
-                    else f" over {m.span[0]:g}-{m.span[1]:g} s")
-            cut = f", hostile draws cut a viewer off in {m.cut:.0%}" if m.cut else ""
-            mark = "  infeasible" if name in spec.INFEASIBLE else ""
-            print(f"  {name:40} {m.value:7.3f}  {m.binding}{span}{cut}{mark}")
+          f"infeasible under {feasibility.THRESHOLD:g} or scripted")
+    print("\nDEV:")
+    for name, m in feasibility.margins(spec.DEV).items():
+        mark = "  infeasible" if name in spec.INFEASIBLE else ""
+        if m.scripted:
+            print(f"  {name:40} {'-':>7}  {m.binding}{mark}")
+            continue
+        span = ("" if m.span is None else f" from {m.span[0]:g} s on" if m.span[1] == math.inf
+                else f" over {m.span[0]:g}-{m.span[1]:g} s")
+        print(f"  {name:40} {m.value:7.3f}  {m.binding}{span}{mark}")
+    print()
+    for name, cells in (("VALIDATION", spec.VALIDATION), ("TEST", spec.TEST)):
+        print(f"{name}: {len(cells)} cells, {held_infeasible(cells)}")
 
 
 def show_status(ledger):
