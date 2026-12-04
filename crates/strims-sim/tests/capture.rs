@@ -2848,7 +2848,7 @@ fn decisions_say_what_they_are(r: &strims_sim::Report, d: &Path) -> BTreeMap<Str
             has("why"),
             matches!(
                 kind,
-                "admitted" | "rejected" | "shed" | "pruned" | "holder_left"
+                "admitted" | "rejected" | "shed" | "pruned" | "holder_left" | "seed_budget"
             ),
             "{x:?}"
         );
@@ -2883,6 +2883,15 @@ fn decisions_say_what_they_are(r: &strims_sim::Report, d: &Path) -> BTreeMap<Str
                 let requested = int(x, "requested").unwrap();
                 assert!(requested >= 1, "{x:?}");
                 assert!(requested <= int(x, "candidates").unwrap(), "{x:?}");
+            }
+            // A check's store rate; the ramp and a meter's start read none.
+            "seed_budget" => {
+                let why = x["why"].as_str();
+                assert!(
+                    ["check", "ramp", "ramp_end", "meter"].contains(&why),
+                    "{x:?}"
+                );
+                assert_eq!(has("stream_bps"), why == "check", "{x:?}");
             }
             _ => {}
         }
@@ -3252,6 +3261,135 @@ fn decisions_name_their_swarm_and_stream() {
     assert_eq!(
         table_rows(&d, "parent_checks").len(),
         of(0, "parent_choice")
+    );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// An adaptive seed's copies over time in the decisions (its seed_budget,
+/// seed_first_wave and seed_window rows') are its seed log's (its window
+/// rows'), change for change, on star-31-5's star (31 viewers behind a
+/// 5 Mbit/s seed whose uplink its node doesn't know), whose first wave
+/// ramps: the ramp's steps and its end, which change the copies outside a
+/// check, are seed_budget rows of their own (why ramp, ramp_end), each at
+/// its seed log row's ms with its copies.
+#[test]
+fn the_decisions_copies_are_the_seed_logs() {
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "the_decisions_copies_are_the_seed_logs-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&d);
+    let bin = Duration::from_millis(1000);
+    let mut c = strims_sim::calibration::Calibration::from_knobs(|k| {
+        match k {
+            "STRIMS_SIM_CAL_VIEWERS" => Some("31"),
+            "STRIMS_SIM_CAL_SEED_UP_MBIT" => Some("5"),
+            "STRIMS_SIM_CAL_MESH" => Some("full"),
+            "STRIMS_SIM_CAL_SECS" => Some("4"),
+            _ => None,
+        }
+        .map(str::to_owned)
+    });
+    c.window = true;
+    c.chunks = Some((4096, 32 * 1024));
+    let mut spec = strims_sim::calibration::calibration_star(&c);
+    spec.wire_bins = Some(bin);
+    spec.request_logs = true;
+    spec.parent_checks = true;
+    spec.decisions = Some(d.clone());
+    let r = run(spec, 1).unwrap();
+    r.write_tables(&d, bin, true).unwrap();
+    decisions_say_what_they_are(&r, &d);
+    let seed = r.scenario.swarms[0].seed as i64;
+    // The seed's rows that say its copies: ms, cause and copies.
+    type Copies = (i64, String, i64);
+    let logged: Vec<Copies> = table_rows(&d, "seed_decisions")
+        .into_iter()
+        .filter(|x| x["kind"] == "window")
+        .map(|x| {
+            (
+                int(&x, "t_ms").unwrap(),
+                x["why"].clone(),
+                int(&x, "copies").unwrap(),
+            )
+        })
+        .collect();
+    let decided: Vec<Copies> = table_rows(&d, "decisions")
+        .into_iter()
+        .filter(|x| int(x, "node") == Some(seed) && int(x, "swarm") == Some(0))
+        .filter(|x| x["kind"].starts_with("seed_"))
+        .map(|x| {
+            (
+                int(&x, "t_ms").unwrap(),
+                x["why"].clone(),
+                int(&x, "copies").unwrap(),
+            )
+        })
+        .collect();
+    // Each change of the copies from a new allocator's one: its ms and the
+    // copies after it.
+    let changes = |rows: &[Copies]| -> Vec<(i64, i64)> {
+        let mut last = 1;
+        rows.iter()
+            .filter(|&&(_, _, c)| std::mem::replace(&mut last, c) != c)
+            .map(|&(t, _, c)| (t, c))
+            .collect()
+    };
+    assert!(changes(&logged).len() > 1, "{logged:?}");
+    assert_eq!(changes(&decided), changes(&logged));
+    // The ramp's rows, row for row.
+    let ramp = |rows: &[Copies]| -> Vec<Copies> {
+        rows.iter()
+            .filter(|x| x.1 == "ramp" || x.1 == "ramp_end")
+            .cloned()
+            .collect()
+    };
+    let ramped = ramp(&logged);
+    for why in ["ramp", "ramp_end"] {
+        assert!(ramped.iter().any(|x| x.1 == why), "no {why}: {logged:?}");
+    }
+    assert_eq!(ramp(&decided), ramped);
+    let meta = std::fs::read_to_string(d.join("series_meta.json")).unwrap();
+    assert!(meta.contains("\"seed_log_lost\":0"), "{meta}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The decisions made after the run's last stats sample are taken once the
+/// nodes are gone: on [`wan_mesh_of`]'s mesh, sampled every second, every
+/// host leaves at 5.5 s, so no sample from 6 s on folds a host, and none
+/// takes what they decided after the one at 5 s. The table holds it: the
+/// viewers' push hits run on past that sample, to their leaving.
+#[test]
+fn the_decisions_keep_what_came_after_the_last_sample() {
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "the_decisions_keep_what_came_after_the_last_sample-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&d);
+    let bin = Duration::from_millis(1000);
+    let (sampled, gone) = (Duration::from_secs(5), Duration::from_millis(5_500));
+    let mut spec = wan_mesh_of(3, None);
+    spec.sample_every = Duration::from_secs(1);
+    spec.stats_every = None;
+    for h in 0..spec.hosts.len() {
+        spec.at(gone, Fault::Depart(h, Departure::Graceful));
+    }
+    spec.wire_bins = Some(bin);
+    spec.decisions = Some(d.clone());
+    let r = run(spec, 1).unwrap();
+    r.write_tables(&d, bin, false).unwrap();
+    // In ms from the stream's start, as the table's times.
+    let start = r.scenario.swarms[0].start;
+    let ms = |t: Duration| (t - start).as_millis() as i64;
+    let last = table_rows(&d, "decisions")
+        .iter()
+        .filter(|x| x["kind"] == "push_hit")
+        .filter_map(|x| int(x, "t_ms"))
+        .max()
+        .unwrap();
+    assert!(
+        last > ms(sampled) + 250 && last <= ms(gone),
+        "the last push hit at {last} ms"
     );
     let _ = std::fs::remove_dir_all(&d);
 }

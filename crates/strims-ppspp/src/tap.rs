@@ -222,11 +222,15 @@ pub enum TapKind {
     HolderUnserved {
         reporters: u64,
     },
-    /// The seed's budget changed: subscriptions its measured upload pays
-    /// for, copies and streams per holder; a subscriber's cost and the
-    /// node's other swarms' push rate it was computed from;
-    /// `budget_capacity`, the capacity reading the latest check measured
-    /// the budget from (`UploadInfo::seed_capacity` over
+    /// The seed's budget, copies or streams per holder changed, or its
+    /// first wave's ramp ended, by `cause`: subscriptions its measured
+    /// upload pays for, copies and streams per holder; `stream_rate`, a
+    /// subscriber's cost a check computed the budget from (`None` of
+    /// another cause, which reads none), `early_rate`, the store rate since
+    /// the first chunk that sizes the copies before the budget is measured
+    /// ([`TapKind::SeedFirstWave`]'s), and the node's other swarms' push
+    /// rate; `budget_capacity`, the capacity reading the latest check
+    /// measured the budget from (`UploadInfo::seed_capacity` over
     /// `UploadInfo::for_budget`, as
     /// [`PushStats::seed_budget_capacity`](crate::PushStats::seed_budget_capacity)),
     /// `None` before the budget is measured; and `capacity`, the node's
@@ -235,12 +239,14 @@ pub enum TapKind {
     /// budget is measured. Of the busy time's meter the two differ: the
     /// budget's is bounded by what the seed wrote lately.
     SeedBudget {
+        cause: BudgetCause,
         budget: u64,
         copies: u64,
         streams: u64,
         capacity: Option<u64>,
         budget_capacity: Option<u64>,
-        stream_rate: u64,
+        stream_rate: Option<u64>,
+        early_rate: Option<u64>,
         others: u64,
     },
     /// An adaptive seed sized its first wave: the `copies` that the
@@ -399,6 +405,33 @@ pub struct Prune {
     pub lag: LagEstimate,
 }
 
+/// What changed an adaptive seed's budget or copies ([`TapKind::SeedBudget`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BudgetCause {
+    /// An allocation check.
+    Check,
+    /// A step of the first wave's ramp grew the copies.
+    Ramp,
+    /// The ramp ended at a queue below the runner, at the copies the links
+    /// delivered.
+    RampEnd,
+    /// Another meter reads the capacity: a measured budget pays for the
+    /// copies in effect, uncut, until a check measures it by that meter.
+    Meter,
+}
+
+impl BudgetCause {
+    /// Its name for a table: `check`, `ramp`, `ramp_end` or `meter`.
+    pub fn name(self) -> &'static str {
+        match self {
+            BudgetCause::Check => "check",
+            BudgetCause::Ramp => "ramp",
+            BudgetCause::RampEnd => "ramp_end",
+            BudgetCause::Meter => "meter",
+        }
+    }
+}
+
 /// Why an adaptive seed took a holder's copy back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HolderLeft {
@@ -509,6 +542,7 @@ pub struct RequestRound {
 /// [`PushStats::upload_capacity`](crate::PushStats::upload_capacity)), the
 /// driver's hint, the node's other swarms' push rate and this swarm's, and
 /// the queueing delay past the runner.
+/// Its `committed` is this swarm's alone, where [`Admission`]'s adds `others`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Upload {
     pub rate: u64,

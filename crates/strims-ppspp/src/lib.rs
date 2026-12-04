@@ -160,8 +160,8 @@ pub use scheduler_peer::{
 };
 pub use store::RewindError;
 pub use tap::{
-    Admission, AdmitRule, HolderLeft, LagEstimate, ParentAction, ParentChoice, Prune, RequestRound,
-    Shed, TAP_CAP, TapEvent, TapKind, TapLevel, Upload,
+    Admission, AdmitRule, BudgetCause, HolderLeft, LagEstimate, ParentAction, ParentChoice, Prune,
+    RequestRound, Shed, TAP_CAP, TapEvent, TapKind, TapLevel, Upload,
 };
 
 /// The first bin a peer may name. Bins at or past it start at chunk 2^61,

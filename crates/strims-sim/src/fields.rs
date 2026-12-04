@@ -4351,11 +4351,12 @@ pub(crate) mod cols {
         /// satellite, other holders' streams), took it back, or barred it for
         /// not announcing what it was pushed or for pushing its reporters
         /// nothing; seed_budget, seed_first_wave and seed_window, an adaptive
-        /// seed's budget, copies or streams per holder changed, its first wave
-        /// sized, its window checked; push_hit, push_late and push_miss, a
-        /// chunk its parent pushed first, pushed after its deadline released it
-        /// to pull, or that missed its deadline; request_round, a write cycle's
-        /// requests of the peer.
+        /// seed's budget, copies or streams per holder changed or its first
+        /// wave's ramp ended (why says by what), its first wave sized, its
+        /// window checked; push_hit, push_late and push_miss, a chunk its
+        /// parent pushed first, pushed after its deadline released it to pull,
+        /// or that missed its deadline; request_round, a write cycle's requests
+        /// of the peer.
         Kind,
         /// A push row's chunk: the one pushed (push_hit, push_late) or missed
         /// (push_miss).
@@ -4370,7 +4371,12 @@ pub(crate) mod cols {
         /// went silent; holder_left, the child stopped holding an adaptive
         /// seed's copy, the holder_left row before it, of the same node, peer
         /// and t_ms, saying why); a pruned row's (silent, lossy or both); a
-        /// holder_left's (silent, unserved, past_copies, idle or closed).
+        /// holder_left's (silent, unserved, past_copies, idle or closed); a
+        /// seed_budget's (`strims_ppspp::BudgetCause`: check, an allocation
+        /// check; ramp, a step of the first wave's ramp grew the copies;
+        /// ramp_end, the ramp ended at a queue below the runner, at the copies
+        /// the links delivered; meter, another meter reads the capacity, and
+        /// the measured budget pays for the copies in effect).
         ///
         /// None is written as an empty field.
         Why,
@@ -4398,7 +4404,8 @@ pub(crate) mod cols {
         /// Unit: bytes/s. None is written as an empty field.
         OthersBps,
         /// A subscriber's cost, the stream's rate, in bytes per second: an
-        /// admitted, rejected or seed_budget row's.
+        /// admitted or rejected row's, and a seed_budget's where a check made
+        /// it (why check); empty at another seed_budget, which reads none.
         ///
         /// Unit: bytes/s. None is written as an empty field.
         StreamBps,
@@ -4607,7 +4614,8 @@ pub(crate) mod cols {
         ///
         /// None is written as an empty field.
         Reporters,
-        /// A seed_budget's subscriptions the seed's measured upload pays for.
+        /// A seed_budget's subscriptions the seed's measured upload pays for (0
+        /// before it is measured).
         ///
         /// None is written as an empty field.
         Budget,
@@ -4620,8 +4628,10 @@ pub(crate) mod cols {
         ///
         /// Unit: bytes/s. None is written as an empty field.
         BudgetCapacityBps,
-        /// A seed_first_wave's store rate since the stream's first chunk, in
-        /// bytes per second.
+        /// The seed's store rate since the stream's first chunk, in bytes per
+        /// second, which sizes its copies before the budget is measured: a
+        /// seed_first_wave's, and a seed_budget's; empty before the seed stored
+        /// a chunk.
         ///
         /// Unit: bytes/s. None is written as an empty field.
         EarlyBps,

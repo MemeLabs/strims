@@ -481,20 +481,24 @@ pub(crate) fn row(r: &DecisionRecord, n: u64, start: Duration) -> Row {
         }
         TapKind::HolderUnserved { reporters } => f.int(C::Reporters, reporters),
         TapKind::SeedBudget {
+            cause,
             budget,
             copies,
             streams,
             capacity,
             budget_capacity,
             stream_rate,
+            early_rate,
             others,
         } => {
+            f.text(C::Why, cause.name());
             f.int(C::Budget, budget);
             f.int(C::Copies, copies);
             f.opt(C::PerHolder, per_holder(streams));
             f.opt(C::CapacityBps, capacity);
             f.opt(C::BudgetCapacityBps, budget_capacity);
-            f.int(C::StreamBps, stream_rate);
+            f.opt(C::StreamBps, stream_rate);
+            f.opt(C::EarlyBps, early_rate);
             f.int(C::OthersBps, others);
         }
         TapKind::SeedFirstWave {
@@ -562,7 +566,9 @@ mod tests {
     use super::*;
     use strims_base::time::Duration as D;
     use strims_binmap::Bin;
-    use strims_ppspp::{HolderLeft, ParentAction, ParentChoice, PeerKey, Prune, RequestRound};
+    use strims_ppspp::{
+        BudgetCause, HolderLeft, ParentAction, ParentChoice, PeerKey, Prune, RequestRound,
+    };
 
     /// The node's clock reads this at run time zero.
     const EPOCH: Time = Time::from_unix_millis(1_700_000_000_000);
@@ -729,12 +735,14 @@ mod tests {
             TapKind::HolderSilent,
             TapKind::HolderUnserved { reporters: 0 },
             TapKind::SeedBudget {
+                cause: BudgetCause::Check,
                 budget: 0,
                 copies: 0,
                 streams: 0,
                 capacity: None,
                 budget_capacity: None,
-                stream_rate: 0,
+                stream_rate: None,
+                early_rate: None,
                 others: 0,
             },
             TapKind::SeedFirstWave {
@@ -1016,12 +1024,14 @@ mod tests {
     #[test]
     fn a_seeds_allocation_rows_hold_its_numbers() {
         let mut r = record(TapKind::SeedBudget {
+            cause: BudgetCause::Check,
             budget: 12,
             copies: 3,
             streams: 4,
             capacity: Some(1_000_000),
             budget_capacity: Some(900_000),
-            stream_rate: 31_250,
+            stream_rate: Some(31_250),
+            early_rate: Some(40_000),
             others: 7_500,
         });
         r.peer = None;
@@ -1038,6 +1048,7 @@ mod tests {
         assert_eq!(
             own_of(&r),
             own(&[
+                ("why", "check"),
                 ("others_bps", "7500"),
                 ("stream_bps", "31250"),
                 ("capacity_bps", "1000000"),
@@ -1045,27 +1056,41 @@ mod tests {
                 ("per_holder", "4"),
                 ("budget", "12"),
                 ("budget_capacity_bps", "900000"),
+                ("early_bps", "40000"),
             ])
         );
-        // Unmeasured: no capacity and no share.
+        // A ramp's step, unmeasured: no capacity, no share and no store
+        // rate, which it doesn't read.
         r.kind = TapKind::SeedBudget {
+            cause: BudgetCause::Ramp,
             budget: 0,
             copies: 2,
             streams: usize::MAX as u64,
             capacity: None,
             budget_capacity: None,
-            stream_rate: 31_250,
+            stream_rate: None,
+            early_rate: Some(40_000),
             others: 7_500,
         };
         assert_eq!(
             own_of(&r),
             own(&[
+                ("why", "ramp"),
                 ("others_bps", "7500"),
-                ("stream_bps", "31250"),
                 ("copies", "2"),
                 ("budget", "0"),
+                ("early_bps", "40000"),
             ])
         );
+        for (cause, name) in [
+            (BudgetCause::RampEnd, "ramp_end"),
+            (BudgetCause::Meter, "meter"),
+        ] {
+            if let TapKind::SeedBudget { cause: c, .. } = &mut r.kind {
+                *c = cause;
+            }
+            assert!(own_of(&r).contains(&("why", name.to_owned())), "{cause:?}");
+        }
         r.kind = TapKind::SeedFirstWave {
             capacity: 1_200_000,
             early_rate: 30_000,

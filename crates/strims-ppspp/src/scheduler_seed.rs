@@ -283,10 +283,10 @@ use crate::scheduler_peer::PeerSwarmScheduler;
 use crate::scheduler_peer::seed_log::{
     SeedBar, SeedClose, SeedDecisionKind, SeedWindow, WindowPhase,
 };
-use crate::tap::{AdmitRule, HolderLeft, Shed, TapKind};
+use crate::tap::{AdmitRule, BudgetCause, HolderLeft, Shed, TapKind};
 #[cfg(test)]
 use crate::uplink_meter::node::SeedLoad;
-use crate::upload_meter::CapacityReading;
+use crate::upload_meter::{CapacityReading, UploadInfo};
 
 #[cfg(doc)]
 use crate::SeedPolicy;
@@ -1215,11 +1215,21 @@ impl PeerSwarmScheduler {
     /// Another meter reads the node's capacity from `now` on, `blank` so far.
     pub(crate) fn start_meter(&mut self, blank: CapacityReading, now: Time) {
         let streams = usize::from(self.s.stream_count.max(1));
-        if let Some(p) = self.s.push.as_mut() {
-            p.upload.reading = blank;
-            if let Some(a) = p.alloc.as_mut() {
-                a.start_meter(p.upload.starts_blank(), streams, now);
-            }
+        let early = self.s.early_stream_rate(now);
+        let Some(p) = self.s.push.as_mut() else {
+            return;
+        };
+        p.upload.reading = blank;
+        let Some(a) = p.alloc.as_mut() else {
+            return;
+        };
+        let was = a.budget;
+        a.start_meter(p.upload.starts_blank(), streams, now);
+        if a.budget != was {
+            let upload = p.upload.for_budget();
+            self.s.tap.emit(self.s.key, None, || {
+                budget_event(a, BudgetCause::Meter, &upload, None, early)
+            });
         }
     }
 
@@ -1392,6 +1402,10 @@ impl PeerSwarmScheduler {
             a.window.probe_at = now + WINDOW_PROBE;
             a.copies = copies;
             let row = window_row(a, WindowPhase::RampEnd, holders, Signals::default());
+            let key = self.s.key;
+            self.s.tap.emit(key, None, || {
+                budget_event(a, BudgetCause::RampEnd, &upload.for_budget(), None, early)
+            });
             self.s
                 .seed_decide(now, None, |_| SeedDecisionKind::Window(row));
             return;
@@ -1441,6 +1455,10 @@ impl PeerSwarmScheduler {
         a.copies = copies;
         a.first_wave = a.first_wave.max(copies);
         let row = window_row(a, WindowPhase::Ramp, holders, Signals::default());
+        let key = self.s.key;
+        self.s.tap.emit(key, None, || {
+            budget_event(a, BudgetCause::Ramp, &upload.for_budget(), None, early)
+        });
         self.s
             .seed_decide(now, None, |_| SeedDecisionKind::Window(row));
     }
@@ -1981,7 +1999,7 @@ impl PeerSwarmScheduler {
         }
         a.unconstrained =
             a.measured && a.budget >= neighbours.saturating_mul(streams) && a.copies >= neighbours;
-        let (copies, holds) = (a.copies, a.streams);
+        let copies = a.copies;
         let key = self.s.key;
         if changed || signals.pushed > 0 {
             self.s.tap.emit(key, None, || TapKind::SeedWindow {
@@ -1992,15 +2010,8 @@ impl PeerSwarmScheduler {
         }
         let after = (a.budget, a.copies, a.streams);
         if before != after || was != after {
-            let (budget, measured, capacity) = (a.budget as u64, a.measured, a.capacity);
-            self.s.tap.emit(key, None, || TapKind::SeedBudget {
-                budget,
-                copies: copies as u64,
-                streams: holds as u64,
-                capacity: upload.capacity().map(|c| c as u64),
-                budget_capacity: measured.then_some(capacity),
-                stream_rate: rate as u64,
-                others: upload.others as u64,
+            self.s.tap.emit(key, None, || {
+                budget_event(a, BudgetCause::Check, &upload, Some(rate), early)
             });
         }
         if let Some(l) = self.s.seed_log.as_mut() {
@@ -2996,6 +3007,29 @@ fn moves_in(relays: u8, rtt: Duration, kept_relays: u8, kept_rtt: Option<Duratio
         std::cmp::Ordering::Greater => true,
         std::cmp::Ordering::Less => false,
         std::cmp::Ordering::Equal => kept_rtt.is_none_or(|f| rtt + NEAR_MARGIN.max(f / 10) < f),
+    }
+}
+
+/// The tap's [`TapKind::SeedBudget`] of `a` as `cause` left it: `upload` the
+/// budget's reading (`UploadInfo::for_budget`), `stream_rate` the store rate
+/// a check read and `early_rate` the store rate since the first chunk.
+fn budget_event(
+    a: &Allocator,
+    cause: BudgetCause,
+    upload: &UploadInfo,
+    stream_rate: Option<f64>,
+    early_rate: Option<f64>,
+) -> TapKind {
+    TapKind::SeedBudget {
+        cause,
+        budget: a.budget as u64,
+        copies: a.copies as u64,
+        streams: a.streams as u64,
+        capacity: upload.capacity().map(|c| c as u64),
+        budget_capacity: a.measured.then_some(a.capacity),
+        stream_rate: stream_rate.map(|r| r as u64),
+        early_rate: early_rate.map(|r| r as u64),
+        others: upload.others as u64,
     }
 }
 

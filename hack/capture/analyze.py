@@ -463,7 +463,7 @@ def holders(a):
                 spans[r["peer"]].append([r["t"], None, None])
             elif spans[r["peer"]]:
                 spans[r["peer"]][-1][1:] = [r["t"], r["why"]]
-    stream = med([r["stream_rate"] for r in rows if r["type"] == "SeedBudget"])
+    stream = med([r["stream_rate"] for r in rows if r["type"] == "SeedBudget" and r["stream_rate"] >= 0])
     per = collections.defaultdict(lambda: collections.defaultdict(list))
     for r in rows:
         k = int(r["t"] // 1000)

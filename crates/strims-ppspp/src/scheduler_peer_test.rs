@@ -2545,6 +2545,48 @@ fn the_ramp_ends_at_the_copies_its_links_delivered() {
     assert_eq!(ramp_end(1.0), 2);
 }
 
+/// The tap gives each step of the first wave's ramp that grew it, and its
+/// end, a budget row of the copies they left, by their cause: with the store
+/// rate since the first chunk, and no store rate or budget reading, which an
+/// unmeasured ramp doesn't read.
+#[test]
+fn the_tap_gives_the_ramps_copies() {
+    let (mut f, mut q, peers) = adaptive_seed_with_rtts();
+    f.sched.s.tap.set(true);
+    let step = push::seed::RAMP_STEP;
+    publish(&mut f, now() - Duration::SECOND, now());
+    ramp_upload(&mut f, 0.0, 0);
+    for &p in &peers {
+        ask(&mut f, &mut q, p, 0, now());
+    }
+    // Doubled, a copy more, held, then ended at half.
+    let mut t = now();
+    for delay in [0, 30, 60, 60] {
+        ramp_upload(&mut f, 0.0, delay);
+        t += step;
+        f.sched.run_push(t, &mut q);
+    }
+    let rows: Vec<_> = tapped(&mut f)
+        .into_iter()
+        .filter_map(|e| match e.kind {
+            TapKind::SeedBudget {
+                cause,
+                copies,
+                budget_capacity: None,
+                stream_rate: None,
+                early_rate: Some(r),
+                ..
+            } if cause != crate::BudgetCause::Check && r > 0 => Some((cause, copies)),
+            TapKind::SeedBudget { cause, .. } if cause != crate::BudgetCause::Check => {
+                panic!("{e:?}")
+            }
+            _ => None,
+        })
+        .collect();
+    use crate::BudgetCause::{Ramp, RampEnd};
+    assert_eq!(rows, vec![(Ramp, 4), (Ramp, 5), (RampEnd, 2)]);
+}
+
 #[test]
 fn the_ramp_grows_only_while_its_copies_are_held() {
     let (mut f, mut q, peers) = adaptive_seed_with_rtts();
@@ -2787,7 +2829,18 @@ fn a_stream_its_holder_cancels_goes_to_a_near_satellite_until_it_asks_again() {
     // as a satellite, and one farther may not.
     f.sched.handle_stream_cancel(peers[1], 3, t).unwrap();
     assert!(!ask(&mut f, &mut q, peers[5], 3, t));
+    f.sched.s.tap.set(true);
     assert!(ask(&mut f, &mut q, peers[0], 3, t));
+    // The tap gives its join as a satellite's.
+    let joined: Vec<_> = tapped(&mut f)
+        .into_iter()
+        .filter(|e| matches!(e.kind, TapKind::HolderJoined { .. }))
+        .map(|e| (e.peer, e.kind))
+        .collect();
+    assert_eq!(
+        joined,
+        vec![(Some(peers[0]), TapKind::HolderJoined { satellite: true })]
+    );
     t = alloc_check(&mut f, &mut q, t, &[peers[1]], ms(5), one_copy);
     assert!(subscribed(&f, peers[0], 3));
     assert_eq!(holders(&f), vec![peers[0], peers[1]]);
@@ -7159,9 +7212,33 @@ fn another_meter_finds_a_budget_of_the_copies_in_effect() {
     // Of 13 copies' budget three neighbours take three.
     let mut m = Metered::of(3, 8_000.0);
     assert_eq!((budget(&m), m.load().copies), (54, 13));
+    m.f.sched.s.tap.set(true);
     m.f.sched.start_meter(blank, m.t);
     assert_eq!((budget(&m), m.load().copies), (12, 3));
     assert_eq!(m.f.sched.push_stats().seed_copies, 3);
+    // The tap gives the cut its cause, and a start that cuts nothing nothing.
+    m.f.sched.start_meter(blank, m.t);
+    let cuts: Vec<_> = tapped(&mut m.f)
+        .into_iter()
+        .filter_map(|e| match e.kind {
+            TapKind::SeedBudget {
+                cause,
+                budget,
+                copies,
+                budget_capacity,
+                stream_rate,
+                ..
+            } => Some((
+                cause,
+                budget,
+                copies,
+                budget_capacity.is_some(),
+                stream_rate,
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cuts, vec![(crate::BudgetCause::Meter, 12, 3, true, None)]);
     // Nothing it reads counts within the two seconds, whatever it is.
     for r in [slots(40), slots(2)] {
         let mut m = Metered::of(3, 8_000.0);

@@ -38,7 +38,7 @@
 //! | 19 | `Shed` | stream, cause (`saturated`, `seed_budget`, `silent`, `holder_left`), busy (thousandths), committed, others, capacity, excess, count, room |
 //! | 20 | `HolderJoined` | satellite |
 //! | 21 | `HolderLeft` | why (`silent`, `unserved`, `past_copies`, `idle`, `closed`), copies, rtt |
-//! | 22 | `SeedBudget` | budget, copies, streams, capacity, stream_rate, others, budget_capacity |
+//! | 22 | `SeedBudget` | budget, copies, streams, capacity, stream_rate, others, budget_capacity, cause (`check`, `ramp`, `ramp_end`, `meter`), early_rate |
 //! | 23 | `SeedWindow` | copies, pushed, behind |
 //! | 24 | `HolderSilent` | |
 //! | 25 | `HolderUnserved` | reporters |
@@ -64,8 +64,8 @@ use strims_binmap::Bin;
 use strims_ppspp::codec::Stream;
 use strims_ppspp::meter_log::MeterRecord;
 use strims_ppspp::{
-    Admission, AdmitRule, FrameRead, HolderLeft, LagEstimate, ParentAction, PeerKey, PushMode,
-    Runner, SeedAllocation, SeedQos, Shed, Swarm, SwarmKey, TapEvent, TapKind, TapLevel,
+    Admission, AdmitRule, BudgetCause, FrameRead, HolderLeft, LagEstimate, ParentAction, PeerKey,
+    PushMode, Runner, SeedAllocation, SeedQos, Shed, Swarm, SwarmKey, TapEvent, TapKind, TapLevel,
 };
 
 use crate::format::{Clock, Dir, Header, MAX_RECORD, Record, SampleRecord, SwarmParams, TapRecord};
@@ -308,6 +308,8 @@ pub const TAP_KINDS: &[KindInfo] = &[
             num("stream_rate"),
             num("others"),
             num("budget_capacity"),
+            named("cause", &["check", "ramp", "ramp_end", "meter"]),
+            num("early_rate"),
         ],
     )
     .since_v1(3),
@@ -1085,25 +1087,37 @@ fn tap_record(
             r(21, &[why, n(copies), od(rtt)])
         }
         TapKind::SeedBudget {
+            cause,
             budget,
             copies,
             streams,
             capacity,
             budget_capacity,
             stream_rate,
+            early_rate,
             others,
-        } => r(
-            22,
-            &[
-                n(budget),
-                n(copies),
-                n(streams),
-                on(capacity),
-                n(stream_rate),
-                n(others),
-                on(budget_capacity),
-            ],
-        ),
+        } => {
+            let cause = match cause {
+                BudgetCause::Check => 0,
+                BudgetCause::Ramp => 1,
+                BudgetCause::RampEnd => 2,
+                BudgetCause::Meter => 3,
+            };
+            r(
+                22,
+                &[
+                    n(budget),
+                    n(copies),
+                    n(streams),
+                    on(capacity),
+                    on(stream_rate),
+                    n(others),
+                    on(budget_capacity),
+                    cause,
+                    on(early_rate),
+                ],
+            )
+        }
         TapKind::SeedWindow {
             copies,
             pushed,
@@ -1357,12 +1371,14 @@ mod tests {
             TapKind::HolderSilent,
             TapKind::HolderUnserved { reporters: 1 },
             TapKind::SeedBudget {
+                cause: BudgetCause::RampEnd,
                 budget: 1,
                 copies: 1,
                 streams: 1,
                 capacity: None,
                 budget_capacity: Some(1),
-                stream_rate: 1,
+                stream_rate: None,
+                early_rate: Some(1),
                 others: 1,
             },
             TapKind::SeedFirstWave {
