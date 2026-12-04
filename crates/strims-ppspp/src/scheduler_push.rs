@@ -955,8 +955,9 @@ pub struct PushStats {
     /// reading, bounded by what the node wrote lately, a seed's too, whose
     /// budget takes a reading of its own
     /// ([`seed_budget_capacity`](Self::seed_budget_capacity)); of the uplink
-    /// meter, where the node has that ([`crate::upload_meter`], "Which meter a
-    /// node has"), the one reading everything takes.
+    /// meter or the carried meter, where the node has one
+    /// ([`crate::upload_meter`], "Which meter a node has"), the one reading
+    /// everything takes.
     pub upload_capacity: u64,
     /// The node's queueing delay past the runner, from its peers' ping
     /// round trips; `None` with too few peers.
@@ -1016,9 +1017,9 @@ pub struct PushStats {
     /// `seed_budget` from (`UploadInfo::seed_capacity` over
     /// `UploadInfo::for_budget`): of the busy time's meter the budget's busy
     /// time's, bounded by what the seed wrote lately and, once its window was
-    /// cut, by [`SEED_GROWTH`]; of the uplink meter its reading, as at that
-    /// check [`upload_capacity`](Self::upload_capacity) was. Zero until
-    /// measured.
+    /// cut, by [`SEED_GROWTH`]; of the uplink meter or the carried meter its
+    /// reading, as at that check [`upload_capacity`](Self::upload_capacity)
+    /// was. Zero until measured.
     pub seed_budget_capacity: u64,
     /// The latest floor (ms) the latest check read
     /// `seed_budget_capacity`'s growth from: the least latest excess of the
@@ -1026,7 +1027,7 @@ pub struct PushStats {
     /// which sets the growth over what it wrote lately ([`SEED_GROWTH`]
     /// while it reads no queue forming, less as one forms). `None` until
     /// measured, where the check read no fresh round trips, and of the uplink
-    /// meter, whose growth nothing bounds.
+    /// meter or the carried meter, whose growth nothing bounds.
     pub seed_latest_floor_ms: Option<u64>,
     /// Channels, and those whose peer we ask for lazy HAVEs and those whose
     /// peer asked lazy HAVEs of us.

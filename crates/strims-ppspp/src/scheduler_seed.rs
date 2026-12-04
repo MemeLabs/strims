@@ -818,7 +818,7 @@ pub(crate) struct Allocator {
     next_check: Time,
     /// When the store rate was first seen (`NIL` before).
     measuring_since: Time,
-    /// When the uplink meter there is took over from the busy time's
+    /// When the meter there is, one that starts blank, took over from another
     /// ([`start_meter`](Allocator::start_meter)). `NIL` of the busy time's, and
     /// of one that was there from the start.
     meter_since: Time,
@@ -951,13 +951,13 @@ impl Allocator {
     /// Another meter reads the capacity from `now` on: until a check measures
     /// the budget by that, a measured one pays for the copies in effect, uncut.
     /// The busy time's meter reads what the runner measured all along, so the
-    /// next check does. An uplink meter starts blank: the checks wait for
-    /// [`ALLOC_MEASURE`] of it, as the first one waits for the store rate's. The
-    /// store rate's own wait isn't begun again.
-    fn start_meter(&mut self, uplink: bool, streams: usize, now: Time) {
+    /// next check does. Another (an uplink meter, the carried meter) starts
+    /// `blank`: the checks wait for [`ALLOC_MEASURE`] of it, as the first one
+    /// waits for the store rate's. The store rate's own wait isn't begun again.
+    fn start_meter(&mut self, blank: bool, streams: usize, now: Time) {
         self.budget = self.budget.min(self.copies.saturating_mul(streams));
         self.lowered = false;
-        self.meter_since = if uplink { now } else { Time::NIL };
+        self.meter_since = if blank { now } else { Time::NIL };
     }
 
     /// Whether a check at `now` measures the budget.
@@ -1216,7 +1216,7 @@ impl PeerSwarmScheduler {
         if let Some(p) = self.s.push.as_mut() {
             p.upload.reading = blank;
             if let Some(a) = p.alloc.as_mut() {
-                a.start_meter(p.upload.by_uplink(), streams, now);
+                a.start_meter(p.upload.starts_blank(), streams, now);
             }
         }
     }

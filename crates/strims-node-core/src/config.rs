@@ -86,6 +86,9 @@ pub struct NodeConfig {
     /// (`NodeSetup::reads_unsent`), the busy time's too until a link's are read
     /// or a child reports. `Uplink` turns `push_read` on at every node, and has
     /// one of that role read what its transports hold unsent every 100 ms.
+    /// `Carried`, which is experimental too, is the carried meter at every
+    /// node whatever its role, which turns `push_read` on and reads what the
+    /// transports hold unsent every 100 ms.
     pub upload_meter: UploadMeterKind,
     /// vnic's peer budget, which gates peer exchange. 0 is unlimited.
     /// Change it at runtime with `Node::set_max_peers`.

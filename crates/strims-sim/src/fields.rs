@@ -955,8 +955,10 @@ pub(crate) enum RowInt {
     /// first wave (`PushStats::seed_first_wave_capacity`, `seed_first_wave`'s):
     /// of the busy time's meter its reading over the budget's busy time, which
     /// no growth bounds; of the uplink meter its own where that shows the
-    /// uplink, and else what the busy time's would read there. 0 for another
-    /// seed and one whose first wave no reading sized.
+    /// uplink, and else what the busy time's would read there; of the carried
+    /// meter (`STRIMS_SIM_EXP=carried-meter`) its one reading, at most the
+    /// upload capacity the host was told, and that before a reading. 0 for
+    /// another seed and one whose first wave no reading sized.
     SeedFirstWaveCapacity,
     /// The first swarm's seed's objective, median over its allocation samples
     /// after the startup, in ms: the p90 over its neighbours of each one's
@@ -1204,9 +1206,9 @@ pub(crate) enum RowInt {
     UpPorts,
     /// The honest hosts' outbound PUSH_READ message bytes
     /// (ChannelMetrics::push_read_bytes), 0 without a `STRIMS_SIM_EXP` flag
-    /// that turns them on (`push-read`, `uplink-meter`). Only viewers send
-    /// them: a child's bytes per second are these over the viewers and the
-    /// seconds they watched. Their frames and channel headers, where a
+    /// that turns them on (`push-read`, `uplink-meter`, `carried-meter`). Only
+    /// viewers send them: a child's bytes per second are these over the viewers
+    /// and the seconds they watched. Their frames and channel headers, where a
     /// PUSH_READ went in a frame of its own, count elsewhere (`up_chan_hdr`,
     /// `up_vnic`).
     ///
@@ -2058,8 +2060,9 @@ pub(crate) enum RowNum {
     /// (`PushStats::upload_capacity`, `meter_samples.capacity_bps`: of a
     /// viewer, which allocates no copies, the busy time's with
     /// `STRIMS_SIM_EXP=uplink-meter` or not, so the readings of either and the
-    /// samples there are of them compare, as the seed's `meter_seed_p*` don't)
-    /// over what the viewer could upload (the meter's truth,
+    /// samples there are of them compare, as the seed's `meter_seed_p*` don't;
+    /// with `STRIMS_SIM_EXP=carried-meter` the carried meter's, which every
+    /// node has) over what the viewer could upload (the meter's truth,
     /// `Report::upload_cap_at`: see `meter_bucket_seeds`), at each sample from
     /// the end of the startup phase to the stream's last write
     /// (`meter_seed_p*`'s window). Each viewer is classed over the whole run,
@@ -2080,7 +2083,9 @@ pub(crate) enum RowNum {
     /// a seed that allocates the copies of its one hybrid swarm, with
     /// `STRIMS_SIM_EXP=uplink-meter` the uplink meter's, which its budget
     /// takes, and otherwise the busy time's as a relay's admission takes it;
-    /// with the flag the busy time's in runs that have
+    /// with `STRIMS_SIM_EXP=carried-meter` the carried meter's, whatever the
+    /// seed's swarms, which its budget and its admission take alike; with
+    /// `uplink-meter` the busy time's in runs that have
     /// `meter_samples.metered_bps`, so don't pool them across the commit that
     /// retired it) over what the seed could upload (the meter's truth,
     /// `Report::upload_cap_at`: see `meter_bucket_seeds`), at each of its
@@ -2109,7 +2114,8 @@ pub(crate) enum RowNum {
     /// The first swarm's seed's budget reading: the capacity its latest
     /// allocation check measured its budget from
     /// (`PushStats::seed_budget_capacity`: of the busy time's meter a reading
-    /// of its own, of the uplink meter what `meter_seed_p*` read at the check)
+    /// of its own, of the uplink meter and the carried meter
+    /// (`STRIMS_SIM_EXP=carried-meter`) what `meter_seed_p*` read at the check)
     /// over what the seed could upload (the meter's truth), at each of
     /// `meter_seed_p*`'s samples once it was measured: their p10, p50 and p90;
     /// left out without one (a seed that isn't adaptive, or never measured
@@ -4610,19 +4616,24 @@ pub(crate) mod cols {
         /// meter it has by its role: with `STRIMS_SIM_EXP=uplink-meter`
         /// (`NodeConfig::upload_meter`'s `Uplink`) a seed that allocates the
         /// copies of its one hybrid swarm has the uplink meter, whose one
-        /// reading its budget takes; every other node, a viewer, a seed that
-        /// admits or one of two hybrid swarms, and every node without the flag
-        /// has the busy time's, whose reading here is the one a relay's
+        /// reading its budget takes; with `STRIMS_SIM_EXP=carried-meter`
+        /// (`Carried`) every node has the carried meter, whatever its roles and
+        /// swarms, whose one reading every question takes, at most the upload
+        /// capacity the host was told; every other node, a viewer, a seed that
+        /// admits or one of two hybrid swarms, and every node without either
+        /// flag has the busy time's, whose reading here is the one a relay's
         /// admission and shedding take, a seed's too; so has a flagged seed
         /// whose links tell its uplink meter nothing (a sim without send
         /// buffers, until a child reports). Empty without a reading: before the
-        /// host sent anything, or of the uplink meter before its first and
-        /// while it is blind. Of the uplink meter, once the stream ended, it
-        /// falls within seconds to 1024, the least it reads: it says nothing of
-        /// the uplink there. Runs that have `metered_bps` read the busy time's
-        /// here at every node, the flag on or not, and runs from the commit
-        /// that retired that column the uplink meter's at a flagged seed: don't
-        /// pool a flagged seed's readings across it.
+        /// host sent anything, of the uplink meter before its first and while
+        /// it is blind, and of the carried meter before its first, where the
+        /// host was told no upload capacity (one it was told stands in). Of the
+        /// uplink meter, once the stream ended, it falls within seconds to
+        /// 1024, the least it reads: it says nothing of the uplink there. Runs
+        /// that have `metered_bps` read the busy time's here at every node, the
+        /// flag on or not, and runs from the commit that retired that column
+        /// the uplink meter's at a flagged seed: don't pool a flagged seed's
+        /// readings across it.
         ///
         /// Unit: bytes/s. None is written as an empty field.
         CapacityBps,
@@ -4736,9 +4747,10 @@ pub(crate) mod cols {
         /// (`MeterSample::budget_capacity`, `PushStats::seed_budget_capacity`):
         /// of the busy time's meter a reading of its own, bounded by what it
         /// wrote lately; of the uplink meter (`STRIMS_SIM_EXP=uplink-meter`)
-        /// what `capacity_bps` was at the check; empty at a node that doesn't
-        /// seed the first swarm adaptively, another swarm's seed among them,
-        /// and before the budget is measured.
+        /// and the carried meter (`carried-meter`) what `capacity_bps` was at
+        /// the check; empty at a node that doesn't seed the first swarm
+        /// adaptively, another swarm's seed among them, and before the budget
+        /// is measured.
         ///
         /// Unit: bytes/s. None is written as an empty field.
         BudgetCapacityBps,
@@ -4747,8 +4759,9 @@ pub(crate) mod cols {
         /// `PushStats::seed_latest_floor_ms`): the least latest excess of its
         /// links over the second before the check, which sets the growth over
         /// what it wrote lately; empty before the budget is measured, where the
-        /// check read no fresh round trips, of the uplink meter, whose growth
-        /// nothing bounds, and at nodes that don't seed the first swarm.
+        /// check read no fresh round trips, of the uplink meter and the carried
+        /// meter, whose growth nothing bounds, and at nodes that don't seed the
+        /// first swarm.
         ///
         /// Unit: ms. None is written as an empty field.
         LatestFloorMs,
@@ -4783,8 +4796,10 @@ pub(crate) mod cols {
         /// None is written as an empty field.
         FirstWave,
         /// The capacity reading that sized the adaptive seed's first wave, the
-        /// busy time's unbounded one, or of an uplink meter that shows the
-        /// uplink its own (`SeedSample::first_wave_capacity`,
+        /// busy time's unbounded one, of an uplink meter that shows the uplink
+        /// its own, or the carried meter's one reading, at most the upload
+        /// capacity the host was told, and that before a reading
+        /// (`SeedSample::first_wave_capacity`,
         /// `PushStats::seed_first_wave_capacity`), as of its latest state
         /// change in the first swarm at or before the sample; empty at nodes
         /// that don't seed the first swarm.

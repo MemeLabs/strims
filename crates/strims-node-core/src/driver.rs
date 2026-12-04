@@ -318,10 +318,10 @@ pub struct LinkTasks {
     pub probe: Option<Box<dyn LinkProbe>>,
 }
 
-/// Reads the state under a link, for a ppspp capture, the link log and the
-/// uplink meter: the socket's or the channel's, or in a simulation, its
-/// model's. The node samples it at passes it already makes; it must not
-/// block.
+/// Reads the state under a link, for a ppspp capture, the link log, the uplink
+/// meter and the carried meter: the socket's or the channel's, or in a
+/// simulation, its model's. The node samples it at passes it already makes; it
+/// must not block.
 pub trait LinkProbe: Send + fmt::Debug {
     /// The state now, if the transport can tell.
     fn sample(&mut self, now: Time) -> Option<strims_ppspp_capture::Sample>;
@@ -2060,6 +2060,72 @@ mod tests {
             }
             assert_eq!((runs(&a), runs(&b)), (uplink, false), "{case}");
             assert_eq!(asked(&b), 0);
+        }
+    }
+
+    /// With the kind `Carried` every node has its links probed and the carried
+    /// meter, whatever its role, a seed's viewer and a node of no swarm among
+    /// them, and reads what each link holds unsent once a tick, whether or not
+    /// its driver says it reads them all.
+    #[test]
+    fn a_carried_meter_reads_every_nodes_links() {
+        for reads in [true, false] {
+            let side = |i: u8| {
+                let mut config = NodeConfig::new(key_from_seed(&[i; 32]), u64::from(i));
+                config.upload_meter = strims_ppspp::UploadMeterKind::Carried;
+                browser_of(config, reads, FakeIo::default())
+            };
+            let x = ExchangeId::from(KeyData::from_ffi(1));
+            let (mut a, mut b) = (side(1), side(2));
+            let ca = exchange(&mut a, x, SdpType::Answer);
+            let cb = exchange(&mut b, x, SdpType::Offer);
+            connected(&mut a, ca);
+            connected(&mut b, cb);
+            let mut now = epoch();
+            settle(&mut a, &mut b, now);
+            let pa = peer_added(&mut a).expect("a's peer");
+            let pb = peer_added(&mut b).expect("b's peer");
+            let asked = |s: &Side| s.task.io.asked.load(Ordering::SeqCst);
+            for s in [&a, &b] {
+                assert!(s.task.io.links[0].1.probe, "{reads}");
+                assert!(s.task.state.runner.runs_carried_meter(), "{reads}");
+                assert!(!s.task.state.runner.runs_uplink_meter(), "{reads}");
+            }
+            for _ in 0..5 {
+                now += Duration::from_millis(100);
+                settle(&mut a, &mut b, now);
+            }
+            let before = (asked(&a), asked(&b));
+            assert!(before.0 >= 4 && before.1 >= 4, "{reads} {before:?}");
+            let options = strims_ppspp::SwarmOptions {
+                live_window: 1024,
+                ..Default::default()
+            };
+            let (reply, _replies) = mpsc::channel(4);
+            let (sa, id, _) = a
+                .task
+                .state
+                .create_swarm(
+                    strims_ppspp::WriterOptions {
+                        swarm_options: options.clone(),
+                        key: key_from_seed(&[9; 32]),
+                    },
+                    now,
+                    reply,
+                )
+                .unwrap();
+            let sb = b.task.state.add_swarm(id, options).unwrap();
+            a.task.state.run_swarm(&pa.host_id, sa, 1, 2, now).unwrap();
+            b.task.state.run_swarm(&pb.host_id, sb, 2, 1, now).unwrap();
+            for _ in 0..10 {
+                now += Duration::from_millis(50);
+                settle(&mut a, &mut b, now);
+            }
+            let after = (asked(&a) - before.0, asked(&b) - before.1);
+            assert_eq!(after, (5, 5), "{reads}");
+            for s in [&a, &b] {
+                assert!(s.task.state.runner.runs_carried_meter(), "{reads}");
+            }
         }
     }
 

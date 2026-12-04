@@ -7,11 +7,11 @@
 //!
 //! # One meter
 //!
-//! A runner has one capacity meter at a time, of two that answer the same
+//! A runner has one capacity meter at a time, of three that answer the same
 //! questions, which the schedulers ask of `UploadInfo`. What it reads is what
 //! the node says of itself ([`PushStats::upload_capacity`],
-//! [`PushStats::seed_budget_capacity`]). The other isn't there: it is fed
-//! nothing and nothing falls back to it.
+//! [`PushStats::seed_budget_capacity`]). The others aren't there: they are fed
+//! nothing and nothing falls back to them.
 //!
 //! - **The busy time's** (`BusyMeter`) reads the bytes written over the time
 //!   data was queued, bounded by what the node wrote lately and by what its
@@ -21,6 +21,11 @@
 //!   [`node`](crate::uplink_meter::node) module's) has one reading for all,
 //!   which no growth bounds, and which a first wave takes only where it shows
 //!   the uplink (`shown`).
+//! - **The carried meter** (the candidate meter [`CARRIED`] names) has one
+//!   reading for all and for every node, whatever its roles and swarms, of
+//!   what its links were shown to have carried, how fast its children read
+//!   what it pushed them, and a copy of each swarm it is in until the uplink
+//!   showed its ceiling.
 //!
 //! # Which meter a node has
 //!
@@ -38,6 +43,27 @@
 //! [`UploadMeterKind::Told`], a test's, has the busy time's whatever the role,
 //! and answers every question of a capacity with the hint as it stands.
 //!
+//! [`UploadMeterKind::Carried`] has the carried meter whatever the node's
+//! swarms, none among them, from the kind on: it is made as the kind is set,
+//! and neither a swarm that comes or goes nor what the driver reads makes
+//! another. Its one reading answers every question below, of a relay's
+//! admission and shedding, a seed's budget, a first wave and what the node
+//! says of itself, at most the hint as the uplink meter's is, and without a
+//! reading each does as before anything was read. A node's swarms share the
+//! one reading as they share any meter's: each budget's room is the capacity
+//! at [`ALLOC_UTILIZATION`] less what the node's other swarms commit
+//! (`others`, their subscriptions at their stream rates), and a relay's
+//! admission and shedding count those beside its own. A queue stands
+//! (`queue_stands`) as the busy time's meter reads one, by the links'
+//! queueing delay at the latest tick, which all share (below). It is handed
+//! every input as the meter log keeps it, log or not, those of a link for a
+//! peer the runner has, each as a candidate is ([`Delivered`]), and read after
+//! each tick as a replay of the log reads it, so a run's readings are a
+//! replay's to the bit: a log turned on at a node that has it keeps the pick
+//! first, so that the carried meter a replay makes there takes the hint that
+//! follows, as the node's does. Its driver reads every link's levels it can,
+//! every tick, and its PUSH_READs are on ([`Runner::set_push_read`]).
+//!
 //! The uplink meter's program goes by what one budget pays for, whoever takes
 //! it, and by units that leave the node in a burst. A seed that allocates has
 //! both. A relay has no budget: what its admission pays for is what it has
@@ -52,23 +78,25 @@
 //! ([`Runner::pin_seed_allocation`]): a pinned seed decides nothing by a
 //! reading. What children send their parents doesn't go by the meter either: a
 //! relay of a run with PUSH_READs on gets them, keeps the last few
-//! ([`crate::push_read`]'s bounds), and nothing reads them.
+//! ([`crate::push_read`]'s bounds), and nothing but the carried meter reads
+//! them.
 //!
 //! The pick is made again as a swarm comes or goes, as the kind is set
 //! ([`Runner::set_upload_meter`]) or whether the driver reads its links
 //! ([`Runner::set_reads_unsent`]), and at the ticks at which a link's word or
-//! time alone can change it. Where it falls on the other meter, that one is new
+//! time alone can change it. Where it falls on another meter, that one is new
 //! and starts blank, whatever the node carries by then, and a seed's measured
-//! budget, which either may start under, pays for the copies in effect and no
+//! budget, which any may start under, pays for the copies in effect and no
 //! more, uncut, until a check measures it by the meter there is:
 //!
 //! - The busy time's has seen no queue and no write rate but the present one.
-//!   It reads at once, as what both share (below) goes on, and the next check
+//!   It reads at once, as what all share (below) goes on, and the next check
 //!   measures.
 //! - The uplink meter has no reading before its first, and has seen no byte,
 //!   unit or unsent level of before. A check measures once it was there for
 //!   [`ALLOC_MEASURE`](crate::scheduler_peer::push::seed::ALLOC_MEASURE), as long
-//!   as a first one waits. (The store rate's own wait is over once.)
+//!   as a first one waits. (The store rate's own wait is over once.) So does a
+//!   carried meter that a kind set later makes.
 //! - An uplink meter that the node lost it has again [`RETURN_AFTER`] of having
 //!   its role, and links that tell, without a break. A young one reads the hold
 //!   of the copies in effect, so a budget whose checks found only such would stay
@@ -118,7 +146,7 @@
 //!
 //! # What asks
 //!
-//! A seed that allocates, of either meter:
+//! A seed that allocates, of any meter:
 //!
 //! | What | Asks for | Without a reading |
 //! |---|---|---|
@@ -131,16 +159,17 @@
 //! `capacity` is the first wave's, of a seed whose budget isn't measured. Until
 //! the meter shows the uplink (`shown`: the busy time's once that was busy, the
 //! uplink meter once it reads units or a queue) it is of the rate written while
-//! data was queued (`while_busy`), which both share: it sizes no wave, as it
-//! over-reads whatever buffers below the runner take, and bounds the ramp, as
+//! data was queued (`while_busy`), which those two share: it sizes no wave, as
+//! it over-reads whatever buffers below the runner take, and bounds the ramp, as
 //! it never under-reads a load it saw, however briefly. The uplink meter's own
 //! reading bounds nothing then. It is four times what the node carried over two
 //! seconds, for most of which it may have had nothing to send, or what the
 //! copies it has cost. From there on it is the meter's. (A window that goes by
 //! no waits, `SeedQos::Equal`'s, stays as it is while an uplink meter shows
-//! nothing.)
+//! nothing.) The carried meter's is its reading, which shows the uplink, as
+//! every question takes it, and the hint before one.
 //!
-//! They share that rate, not all that becomes of it:
+//! The first two share that rate, not all that becomes of it:
 //!
 //! - The busy time's is at most what the links delivered under a queue
 //!   (`drained`) once one stood, and while one stands that; the uplink meter's,
@@ -150,7 +179,8 @@
 //!   the hint. The uplink meter's, until it is shown, is the hint, however busy
 //!   the runner: a busy runner shows nothing of it.
 //!
-//! A relay and a seed that admits, so of the busy time's meter alone:
+//! A relay and a seed that admits, so of the busy time's meter or the carried
+//! meter:
 //!
 //! | What | Asks for | Without a reading |
 //! |---|---|---|
@@ -163,9 +193,9 @@
 //! The capacity the driver knows (the hint) is the reading where there is
 //! none, and bounds it where there is one: a node's own limit is nothing the
 //! uplink shows. The busy time's meter takes the hint over its own reading
-//! until that shows a saturated link below it; of the uplink meter a budget
-//! takes the least of the two, as its reading of a link that isn't full is no
-//! lower bound.
+//! until that shows a saturated link below it; of the uplink meter and the
+//! carried meter every question takes the least of the two, as a reading of a
+//! link that isn't full is no lower bound.
 //!
 //! # Without a reading
 //!
@@ -184,7 +214,7 @@
 //! second or two, as a meter starts: a node that nothing tells has the busy
 //! time's ("A node that can be blind").
 //!
-//! # What both share
+//! # What all share
 //!
 //! These are measurements, no estimates of the capacity, and the runner makes
 //! them whichever meter runs: the rate written; the time data and pushes were
@@ -196,6 +226,9 @@
 //! and the window's halving wait for a busy uplink, a relay's held HAVEs and the
 //! ramp's steps go by the latest round trips.
 //!
+//! [`ALLOC_UTILIZATION`]: crate::scheduler_peer::push::seed::ALLOC_UTILIZATION
+//! [`Delivered`]: crate::candidate_meter::input::Delivered
+//! [`Runner::set_push_read`]: crate::Runner::set_push_read
 //! [`Runner::set_upload_meter`]: crate::Runner::set_upload_meter
 //! [`Runner::set_reads_unsent`]: crate::Runner::set_reads_unsent
 //! [`Runner::pin_seed_allocation`]: crate::Runner::pin_seed_allocation
@@ -208,7 +241,9 @@ use strims_base::path::{LATEST_MAX_AGE, PathReading, latest_excess};
 use strims_base::stats::Sma;
 use strims_base::time::{Duration, Time};
 
-use crate::meter_log::{MeterInput, MeterLog, MeterPick, MeterReading, MeterRecord};
+use crate::candidate_meter::input::Delivered;
+use crate::candidate_meter::{CandidateMeter, registry};
+use crate::meter_log::{MeterInput, MeterLog, MeterPick, MeterReading, MeterRecord, PickedMeter};
 use crate::push_read::{PushReadReport, UNIT_MAX_AGE};
 use crate::queue_delay;
 use crate::runner::PeerKey;
@@ -231,6 +266,14 @@ pub enum UploadMeterKind {
     /// [`crate::uplink_meter::node`] says what its readings go by and what that
     /// risks.
     Uplink,
+    /// The carried meter (the candidate meter [`CARRIED`] names), whatever the
+    /// role: the uplink's capacity from what the node's links were shown to
+    /// have carried, from how fast its children read what it pushed them
+    /// (PUSH_READs, [`crate::Runner::set_push_read`]), and from a copy of each
+    /// swarm it is in until the uplink showed its ceiling. Its one reading
+    /// answers every question of a capacity (the [module docs](self), "Which
+    /// meter a node has"). Experimental.
+    Carried,
     /// For tests and sims alone: a meter with perfect knowledge, that of a
     /// driver which tells it. The capacity the driver knows
     /// ([`crate::Runner::set_upload_capacity`]) is the reading of every
@@ -368,6 +411,7 @@ pub(crate) struct UploadInfo {
 pub(crate) enum CapacityReading {
     Busy(BusyReading),
     Uplink(UplinkReading),
+    Carried(CarriedReading),
 }
 
 impl Default for CapacityReading {
@@ -408,6 +452,18 @@ pub(crate) struct UplinkReading {
     pub(crate) shown: bool,
 }
 
+/// What the carried meter reads, as of its latest tick.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct CarriedReading {
+    /// What the uplink carries, bytes per second; `None` before a tick has a
+    /// reading.
+    pub(crate) capacity: Option<f64>,
+    /// A queue stood below the runner at the latest tick, by the links'
+    /// queueing delay, as the busy time's meter reads one (`draining`): the
+    /// carried meter's reading is of a capacity alone.
+    pub(crate) queue: bool,
+}
+
 impl UploadInfo {
     /// The reading an adaptive seed's budget takes: the busy time without
     /// the time data waited only for links that hold it back.
@@ -428,6 +484,9 @@ impl UploadInfo {
     /// The uplink meter's: its reading, at most the hint, where that is
     /// [`shown`](Self::shown), and else the hint, busy or not, or without one
     /// [`while_busy`], whatever the links delivered.
+    ///
+    /// The carried meter's: its reading, at most the hint, as every question
+    /// of a capacity takes it; without one the hint.
     ///
     /// [`while_busy`]: Self::while_busy
     pub(crate) fn capacity(&self) -> Option<f64> {
@@ -502,20 +561,25 @@ impl UploadInfo {
     /// The busy time's once the uplink was busy ([`SATURATED_BUSY`]): before,
     /// buffers below the runner hide the load. Those don't hide it from the
     /// uplink meter, and a busy runner doesn't show it: its reading does where
-    /// it is of units that its children read, or of a queue.
+    /// it is of units that its children read, or of a queue. The carried
+    /// meter's whenever it reads: its one reading answers every question, a
+    /// first wave's too.
     pub(crate) fn shown(&self) -> bool {
         match &self.reading {
             CapacityReading::Busy(_) => self.busy >= SATURATED_BUSY,
             CapacityReading::Uplink(u) => u.shown,
+            CapacityReading::Carried(c) => c.capacity.is_some(),
         }
     }
 
     /// Whether a queue stands on the node's uplink, as its meter reads one: the
-    /// busy time's at this tick, or the program's at its latest reading.
+    /// busy time's at this tick, as does the carried meter, or the program's at
+    /// its latest reading.
     pub(crate) fn queue_stands(&self) -> bool {
         match &self.reading {
             CapacityReading::Busy(m) => m.draining,
             CapacityReading::Uplink(u) => u.queue,
+            CapacityReading::Carried(c) => c.queue,
         }
     }
 
@@ -529,23 +593,31 @@ impl UploadInfo {
     pub(crate) fn latest_floor(&self) -> Option<Duration> {
         match &self.reading {
             CapacityReading::Busy(m) => m.latest_floor,
-            CapacityReading::Uplink(_) => None,
+            CapacityReading::Uplink(_) | CapacityReading::Carried(_) => None,
         }
     }
 
+    /// Whether the node's meter starts blank where it is new: any but the busy
+    /// time's, whose measurements are the runner's.
+    pub(crate) fn starts_blank(&self) -> bool {
+        !matches!(&self.reading, CapacityReading::Busy(_))
+    }
+
     /// The node's meter's reading, with the capacity the driver knows: `busy`'s
-    /// of the busy time's, which weighs the hint itself, or the uplink meter's,
-    /// the same whoever asks.
+    /// of the busy time's, which weighs the hint itself, or the uplink meter's
+    /// or the carried meter's, the same whoever asks.
     fn read(&self, busy: impl FnOnce(&BusyReading) -> Option<f64>) -> Option<f64> {
         if self.told {
             return self.hint.map(|h| h as f64);
         }
-        match &self.reading {
-            CapacityReading::Busy(m) => busy(m),
-            CapacityReading::Uplink(u) => match (u.capacity, self.hint.map(|h| h as f64)) {
-                (Some(c), Some(h)) => Some(c.min(h)),
-                (c, h) => c.or(h),
-            },
+        let capacity = match &self.reading {
+            CapacityReading::Busy(m) => return busy(m),
+            CapacityReading::Uplink(u) => u.capacity,
+            CapacityReading::Carried(c) => c.capacity,
+        };
+        match (capacity, self.hint.map(|h| h as f64)) {
+            (Some(c), Some(h)) => Some(c.min(h)),
+            (c, h) => c.or(h),
         }
     }
 }
@@ -633,12 +705,17 @@ pub(crate) struct UploadMeter {
     able_since: Time,
     lost: bool,
     capacity: CapacityMeter,
+    /// The latest time any input had: that of an input which gets none, as the
+    /// log keeps it ([`MeterLog::keep`]), for the carried meter.
+    latest: Time,
     /// The log of the inputs ([`crate::meter_log`]), while on.
     log: Option<Box<MeterLog>>,
     /// The meters made, the first among them: the busy time's, and the uplink
-    /// meters.
+    /// meters; and the carried meters.
     #[cfg(test)]
     made: (u64, u64),
+    #[cfg(test)]
+    carried_made: u64,
 }
 
 /// The runner's one capacity meter.
@@ -646,6 +723,55 @@ pub(crate) struct UploadMeter {
 enum CapacityMeter {
     Busy(BusyMeter),
     Uplink(Box<NodeMeter>),
+    Carried(Box<CarriedMeter>),
+}
+
+/// The name of the candidate meter ([`registry`]) that is the carried meter.
+pub const CARRIED: &str = "upmeter";
+
+/// The carried meter ([`UploadMeterKind::Carried`]): the candidate meter
+/// [`CARRIED`], handed every input as a candidate is ([`Delivered`]), and
+/// read after each tick, as a replay of its inputs by that name reads it.
+struct CarriedMeter {
+    meter: Box<dyn CandidateMeter + Send>,
+    /// Its reading after the latest tick.
+    capacity: Option<f64>,
+    /// The inputs it took, and their times.
+    #[cfg(test)]
+    taken: Vec<(Time, MeterInput)>,
+}
+
+impl std::fmt::Debug for CarriedMeter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CarriedMeter")
+            .field("capacity", &self.capacity)
+            .finish_non_exhaustive()
+    }
+}
+
+impl CarriedMeter {
+    fn new() -> CarriedMeter {
+        CarriedMeter {
+            #[allow(clippy::expect_used)] // the registry names it
+            meter: registry::candidate(CARRIED).expect("the carried meter is a candidate"),
+            capacity: None,
+            #[cfg(test)]
+            taken: Vec::new(),
+        }
+    }
+
+    /// Takes `input` at `at`, and after a tick reads.
+    fn take(&mut self, at: Time, input: MeterInput) {
+        let Some(input) = Delivered::new(input) else {
+            return;
+        };
+        self.meter.input(at, &input);
+        #[cfg(test)]
+        self.taken.push((at, input.get().clone()));
+        if matches!(input.get(), MeterInput::Tick(_)) {
+            self.capacity = self.meter.reading(at);
+        }
+    }
 }
 
 /// The busy time's meter: bytes over busy time is the capacity, provided the
@@ -756,9 +882,12 @@ impl UploadMeter {
             able_since: Time::NIL,
             lost: false,
             capacity: CapacityMeter::Busy(BusyMeter::default()),
+            latest: Time::NIL,
             log: None,
             #[cfg(test)]
             made: (1, 0),
+            #[cfg(test)]
+            carried_made: 0,
         }
     }
 
@@ -782,11 +911,12 @@ impl UploadMeter {
     /// Makes the capacity meter the one of its kind at a node that `allocates`
     /// the copies of its one hybrid swarm, or doesn't, and whose driver reads
     /// every link's unsent bytes or one of whose links is `sensed`: a new one,
-    /// of the links `peers`, if it is the other, and then returns true. An
+    /// of the links `peers`, if it is another, and then returns true. An
     /// uplink meter that the node lost it has again [`RETURN_AFTER`] of that,
     /// while a swarm it seeds adaptively (`seeds`) outlived the loss: one that
     /// comes after none is left has an allocator of its own, with no budget
-    /// a young meter could hold, and takes the uplink meter at once.
+    /// a young meter could hold, and takes the uplink meter at once. The kind
+    /// [`UploadMeterKind::Carried`] has the carried meter whatever the rest.
     pub(crate) fn pick(
         &mut self,
         allocates: bool,
@@ -796,35 +926,56 @@ impl UploadMeter {
         now: Time,
     ) -> bool {
         self.allocates = allocates;
-        self.lost &= seeds;
-        let able = self.wants_uplink() && (self.reads_unsent || sensed);
-        if !able {
+        let meter = if self.kind == UploadMeterKind::Carried {
             self.able_since = Time::NIL;
-        } else if self.able_since.is_nil() {
-            self.able_since = now;
-        }
-        let back = !self.lost || now - self.able_since >= RETURN_AFTER;
-        let uplink = able && (self.runs_uplink() || back);
-        if uplink == self.runs_uplink() {
+            PickedMeter::Carried
+        } else {
+            self.lost &= seeds;
+            let able = self.wants_uplink() && (self.reads_unsent || sensed);
+            if !able {
+                self.able_since = Time::NIL;
+            } else if self.able_since.is_nil() {
+                self.able_since = now;
+            }
+            let back = !self.lost || now - self.able_since >= RETURN_AFTER;
+            if able && (self.runs_uplink() || back) {
+                PickedMeter::Uplink
+            } else {
+                PickedMeter::Busy
+            }
+        };
+        if meter == self.picked() {
             return false;
         }
-        self.lost = !uplink && seeds;
-        self.switch(uplink, peers);
+        self.lost = self.runs_uplink() && meter == PickedMeter::Busy && seeds;
+        self.switch(meter, peers);
         true
     }
 
-    /// Makes a new capacity meter: the uplink meter of the links `peers`, or
-    /// the busy time's.
-    fn switch(&mut self, uplink: bool, peers: impl Iterator<Item = PeerKey>) {
-        self.capacity = if uplink {
-            CapacityMeter::Uplink(Box::new(NodeMeter::new(peers)))
-        } else {
-            CapacityMeter::Busy(BusyMeter::default())
+    /// The capacity meter there is.
+    fn picked(&self) -> PickedMeter {
+        match &self.capacity {
+            CapacityMeter::Busy(_) => PickedMeter::Busy,
+            CapacityMeter::Uplink(_) => PickedMeter::Uplink,
+            CapacityMeter::Carried(_) => PickedMeter::Carried,
+        }
+    }
+
+    /// Makes a new capacity meter: `meter`, an uplink meter of the links
+    /// `peers`.
+    fn switch(&mut self, meter: PickedMeter, peers: impl Iterator<Item = PeerKey>) {
+        self.capacity = match meter {
+            PickedMeter::Busy => CapacityMeter::Busy(BusyMeter::default()),
+            PickedMeter::Uplink => CapacityMeter::Uplink(Box::new(NodeMeter::new(peers))),
+            PickedMeter::Carried => CapacityMeter::Carried(Box::new(CarriedMeter::new())),
         };
         #[cfg(test)]
         {
-            let (busy, uplinks) = self.made;
-            self.made = (busy + u64::from(!uplink), uplinks + u64::from(uplink));
+            match meter {
+                PickedMeter::Busy => self.made.0 += 1,
+                PickedMeter::Uplink => self.made.1 += 1,
+                PickedMeter::Carried => self.carried_made += 1,
+            }
         }
     }
 
@@ -833,36 +984,69 @@ impl UploadMeter {
     /// Takes `input` at `now`, and keeps it if the log is on. Returns the
     /// reading a [`MeterInput::Info`] asks for.
     pub(crate) fn feed(&mut self, now: Time, input: MeterInput) -> Option<UploadInfo> {
-        let read = self.apply(now, &input);
-        if let Some(log) = &mut self.log {
-            log.keep(Some(now), input, read.map(MeterReading));
+        if self.latest.is_nil() || now > self.latest {
+            self.latest = now;
         }
+        let read = self.take(now, &input);
+        self.hand(now, Some(now), input, read);
         read
     }
 
     /// [`feed`](Self::feed) of a call that gets no time: an input whose effect
-    /// goes by none, or by one it carries.
+    /// goes by none, or by one it carries. The carried meter takes it at the
+    /// latest time of any input, as the log keeps it.
     pub(crate) fn feed_untimed(&mut self, input: MeterInput) {
-        self.apply(Time::NIL, &input);
-        if let Some(log) = &mut self.log {
-            log.keep(None, input, None);
+        self.take(Time::NIL, &input);
+        self.hand(self.latest, None, input, None);
+    }
+
+    /// Hands `input`, which the meter took, to the carried meter at `at`, where
+    /// that is the node's, and keeps it, of the time `now` and with what it
+    /// read, if the log is on.
+    fn hand(&mut self, at: Time, now: Option<Time>, input: MeterInput, read: Option<UploadInfo>) {
+        let UploadMeter { capacity, log, .. } = self;
+        let carried = match capacity {
+            CapacityMeter::Carried(m) => Some(m),
+            CapacityMeter::Busy(_) | CapacityMeter::Uplink(_) => None,
+        };
+        match (carried, log) {
+            (Some(m), Some(log)) => {
+                m.take(at, input.clone());
+                log.keep(now, input, read.map(MeterReading));
+            }
+            (Some(m), None) => m.take(at, input),
+            (None, Some(log)) => log.keep(now, input, read.map(MeterReading)),
+            (None, None) => {}
         }
     }
 
     /// Keeps a pick that [`pick`](Self::pick) made, of the links `peers`.
     pub(crate) fn log_pick(&mut self, peers: impl Iterator<Item = PeerKey>) {
-        let uplink = self.runs_uplink();
+        let meter = self.picked();
         if let Some(log) = &mut self.log {
-            let peers = if uplink { peers.collect() } else { Vec::new() };
-            log.keep(None, MeterInput::Meter(MeterPick { uplink, peers }), None);
+            let peers = match meter {
+                PickedMeter::Uplink => peers.collect(),
+                PickedMeter::Busy | PickedMeter::Carried => Vec::new(),
+            };
+            log.keep(None, MeterInput::Meter(MeterPick { meter, peers }), None);
         }
     }
 
-    /// What `input` does to the meter: all that a replay does.
+    /// What `input` does to the meter: all that a replay does. The carried
+    /// meter takes it at `now`, the record's time.
     pub(crate) fn apply(&mut self, now: Time, input: &MeterInput) -> Option<UploadInfo> {
+        let read = self.take(now, input);
+        if let CapacityMeter::Carried(m) = &mut self.capacity {
+            m.take(now, input.clone());
+        }
+        read
+    }
+
+    /// What `input` does to the meter but the carried meter.
+    fn take(&mut self, now: Time, input: &MeterInput) -> Option<UploadInfo> {
         match input {
             MeterInput::Hint(hint) => self.hint = *hint,
-            MeterInput::Meter(pick) => self.switch(pick.uplink, pick.peers.iter().copied()),
+            MeterInput::Meter(pick) => self.switch(pick.meter, pick.peers.iter().copied()),
             &MeterInput::Wrote { bytes, .. } => self.wrote(bytes, now),
             &MeterInput::Queued {
                 backlog,
@@ -893,9 +1077,10 @@ impl UploadMeter {
         None
     }
 
-    /// What a [`MeterInput::Tick`] does: of its values, the links' paths, the
-    /// reports and the seed's budget are all the meters take. A tick that is
-    /// kept in no log hands them here as the runner holds them.
+    /// What a [`MeterInput::Tick`] does but to the carried meter, which takes it
+    /// whole: of its values, the links' paths, the reports and the seed's budget
+    /// are all the others take. A tick that is kept in no log, and that no
+    /// carried meter takes, hands them here as the runner holds them.
     pub(crate) fn take_tick(
         &mut self,
         now: Time,
@@ -914,14 +1099,31 @@ impl UploadMeter {
         self.log.is_some()
     }
 
-    /// Turns the log on or off. One turned on has the hint first, and one
-    /// that missed what came before (`late`) counts that as lost.
-    pub(crate) fn set_log(&mut self, on: bool, late: bool, now: Time) {
+    /// Whether the meter takes every input, as the log keeps them: the log is
+    /// on, or the carried meter is the node's.
+    pub(crate) fn takes_all(&self) -> bool {
+        self.logging() || self.runs_carried()
+    }
+
+    /// Turns the log on or off. One turned on keeps first the meter of the
+    /// links `peers` where that isn't the busy time's, then the hint, which the
+    /// node's carried meter takes, and so the one a replay makes at that pick.
+    /// One that missed what came before (`late`) counts that as lost.
+    pub(crate) fn set_log(
+        &mut self,
+        on: bool,
+        late: bool,
+        now: Time,
+        peers: impl Iterator<Item = PeerKey>,
+    ) {
         if on == self.logging() {
             return;
         }
         self.log = on.then(|| Box::new(MeterLog::new(now)));
         if on {
+            if self.picked() != PickedMeter::Busy {
+                self.log_pick(peers);
+            }
             self.feed_untimed(MeterInput::Hint(self.hint));
             if let Some(log) = self.log.as_mut().filter(|_| late) {
                 log.lose(1);
@@ -938,7 +1140,7 @@ impl UploadMeter {
     pub(crate) fn uplink(&mut self) -> Option<&mut NodeMeter> {
         match &mut self.capacity {
             CapacityMeter::Uplink(m) => Some(m),
-            CapacityMeter::Busy(_) => None,
+            CapacityMeter::Busy(_) | CapacityMeter::Carried(_) => None,
         }
     }
 
@@ -951,15 +1153,28 @@ impl UploadMeter {
         matches!(&self.capacity, CapacityMeter::Uplink(_))
     }
 
+    pub(crate) fn runs_carried(&self) -> bool {
+        matches!(&self.capacity, CapacityMeter::Carried(_))
+    }
+
+    /// The carried meter's reading after its latest tick; `None` where the
+    /// meter is another, or it has no reading.
+    pub(crate) fn carried_capacity(&self) -> Option<f64> {
+        match &self.capacity {
+            CapacityMeter::Carried(m) => m.capacity,
+            CapacityMeter::Busy(_) | CapacityMeter::Uplink(_) => None,
+        }
+    }
+
     /// Whether the kind and the role are the uplink meter's.
     fn wants_uplink(&self) -> bool {
         self.kind == UploadMeterKind::Uplink && self.allocates
     }
 
     /// Whether the links' levels are to be read for the meter: the uplink
-    /// meter reads them, or they pick it.
+    /// meter reads them, or they pick it, or the carried meter reads them.
     pub(crate) fn wants_levels(&self) -> bool {
-        self.wants_uplink() && (self.runs_uplink() || !self.reads_unsent)
+        (self.wants_uplink() && (self.runs_uplink() || !self.reads_unsent)) || self.runs_carried()
     }
 
     /// Whether the pick can fall otherwise with time alone: as the links tell
@@ -973,6 +1188,7 @@ impl UploadMeter {
         match &self.capacity {
             CapacityMeter::Busy(_) => CapacityReading::Busy(BusyReading::default()),
             CapacityMeter::Uplink(_) => CapacityReading::Uplink(UplinkReading::default()),
+            CapacityMeter::Carried(_) => CapacityReading::Carried(CarriedReading::default()),
         }
     }
 
@@ -1062,20 +1278,41 @@ impl UploadMeter {
             reading: match &mut self.capacity {
                 CapacityMeter::Busy(m) => CapacityReading::Busy(m.reading(rate, now)),
                 CapacityMeter::Uplink(m) => CapacityReading::Uplink(m.reading()),
+                CapacityMeter::Carried(m) => CapacityReading::Carried(CarriedReading {
+                    capacity: m.capacity,
+                    queue: self.queue_delay.is_some_and(|d| d >= DRAIN_QUEUE),
+                }),
             },
         }
     }
 
     /// The meters made so far, the busy time's and uplink meters, and how often
     /// the one there is was used: the busy time's ticked and read, the uplink
-    /// meter fed and read.
+    /// meter fed and read, the carried meter fed.
     #[cfg(test)]
     pub(crate) fn uses(&self) -> ((u64, u64), u64) {
         let uses = match &self.capacity {
             CapacityMeter::Busy(m) => m.uses,
             CapacityMeter::Uplink(m) => m.uses(),
+            CapacityMeter::Carried(m) => m.taken.len() as u64,
         };
         (self.made, uses)
+    }
+
+    /// The carried meters made so far.
+    #[cfg(test)]
+    pub(crate) fn carried_made(&self) -> u64 {
+        self.carried_made
+    }
+
+    /// The inputs the carried meter took, as it was handed them, and their
+    /// times; `None` where the meter is another.
+    #[cfg(test)]
+    pub(crate) fn carried_taken(&self) -> Option<&[(Time, MeterInput)]> {
+        match &self.capacity {
+            CapacityMeter::Carried(m) => Some(&m.taken),
+            CapacityMeter::Busy(_) | CapacityMeter::Uplink(_) => None,
+        }
     }
 }
 

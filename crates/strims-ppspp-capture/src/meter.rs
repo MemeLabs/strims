@@ -36,7 +36,7 @@ use strims_base::time::{Duration, Stamp, Time};
 use strims_binmap::Bin;
 use strims_ppspp::meter_log::{
     BudgetFacts, CapacityParts, ChannelFacts, MeterInput, MeterLinkKind, MeterPick, MeterReading,
-    MeterRecord, MeterTick, ReadingParts, SwarmFacts,
+    MeterRecord, MeterTick, PickedMeter, ReadingParts, SwarmFacts,
 };
 use strims_ppspp::meter_obs::Class;
 use strims_ppspp::{FrameRead, PeerKey, PushReadReport, ReadUnit, SeedAllocation, SwarmKey};
@@ -78,6 +78,15 @@ const LINK_KINDS: [MeterLinkKind; 4] = [
     MeterLinkKind::DataChannel,
     MeterLinkKind::Other,
 ];
+
+/// A pick's meter by its byte: the busy time's 0 and the uplink meter 1, as
+/// the flag that came first said, then the carried meter.
+const PICKED: [PickedMeter; 3] = [PickedMeter::Busy, PickedMeter::Uplink, PickedMeter::Carried];
+
+/// A reading's meter by its byte, as [`PICKED`].
+const BUSY_READING: u8 = 0;
+const UPLINK_READING: u8 = 1;
+const CARRIED_READING: u8 = 2;
 
 const ALLOCATIONS: [SeedAllocation; 3] = [
     SeedAllocation::Default,
@@ -234,7 +243,8 @@ impl Enc<'_> {
                 HINT
             }
             MeterInput::Meter(pick) => {
-                self.flag(pick.uplink);
+                let meter = PICKED.iter().position(|&m| m == pick.meter).unwrap_or(0);
+                self.u8(meter as u8);
                 self.list(&pick.peers, |e, &p| e.peer(p));
                 METER
             }
@@ -516,7 +526,7 @@ impl Enc<'_> {
                 draining,
                 written_peak,
             } => {
-                self.u8(0);
+                self.u8(BUSY_READING);
                 self.opt(latest_floor, Self::dur);
                 self.opt(drained, Self::f);
                 self.flag(draining);
@@ -527,10 +537,15 @@ impl Enc<'_> {
                 queue,
                 shown,
             } => {
-                self.u8(1);
+                self.u8(UPLINK_READING);
                 self.opt(capacity, Self::f);
                 self.flag(queue);
                 self.flag(shown);
+            }
+            CapacityParts::Carried { capacity, queue } => {
+                self.u8(CARRIED_READING);
+                self.opt(capacity, Self::f);
+                self.flag(queue);
             }
         }
     }
@@ -641,7 +656,9 @@ impl Body<'_> {
         Ok(match kind {
             HINT => MeterInput::Hint(self.opt(Self::u)?),
             METER => MeterInput::Meter(MeterPick {
-                uplink: self.flag()?,
+                meter: *PICKED
+                    .get(usize::from(self.bits(PICKED.len() as u8 - 1)?))
+                    .ok_or("unknown meter")?,
                 peers: self.list(Self::peer)?,
             }),
             PEER_ADDED => MeterInput::PeerAdded(self.peer()?),
@@ -829,19 +846,22 @@ impl Body<'_> {
             queue_delay: self.opt(Self::dur)?,
             latest_delay: self.opt(Self::dur)?,
             delivered: self.f()?,
-            capacity: if self.bits(1)? == 0 {
-                CapacityParts::Busy {
+            capacity: match self.bits(CARRIED_READING)? {
+                BUSY_READING => CapacityParts::Busy {
                     latest_floor: self.opt(Self::dur)?,
                     drained: self.opt(Self::f)?,
                     draining: self.flag()?,
                     written_peak: self.f()?,
-                }
-            } else {
-                CapacityParts::Uplink {
+                },
+                UPLINK_READING => CapacityParts::Uplink {
                     capacity: self.opt(Self::f)?,
                     queue: self.flag()?,
                     shown: self.flag()?,
-                }
+                },
+                _ => CapacityParts::Carried {
+                    capacity: self.opt(Self::f)?,
+                    queue: self.flag()?,
+                },
             },
         }))
     }

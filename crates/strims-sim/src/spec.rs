@@ -1076,6 +1076,9 @@ pub struct Scenario {
 ///   uplink meter at a seed that allocates the copies of its one hybrid swarm,
 ///   the busy time's at every other node, the viewers among them. It turns
 ///   `push-read` on.
+/// - `carried-meter`: `NodeConfig::upload_meter`'s `Carried` at every node:
+///   the carried meter, whatever the node's roles and swarms. It turns
+///   `push-read` on. Not with `uplink-meter`.
 pub const EXP_FLAGS: &[&str] = &[
     "cap6",
     "cap8",
@@ -1100,6 +1103,7 @@ pub const EXP_FLAGS: &[&str] = &[
     "index-sample",
     "push-read",
     "uplink-meter",
+    "carried-meter",
 ];
 
 impl Scenario {
@@ -1351,7 +1355,9 @@ impl Scenario {
 
     /// The upload meter the experiment flags give every node.
     pub fn exp_upload_meter(&self) -> UploadMeterKind {
-        if self.exp.contains("uplink-meter") {
+        if self.exp.contains("carried-meter") {
+            UploadMeterKind::Carried
+        } else if self.exp.contains("uplink-meter") {
             UploadMeterKind::Uplink
         } else {
             UploadMeterKind::Main

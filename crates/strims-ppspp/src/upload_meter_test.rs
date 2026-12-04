@@ -330,6 +330,51 @@ fn the_hint_bounds_the_uplink_meters_reading() {
     }
 }
 
+/// The carried meter's one reading answers every question of a capacity, a
+/// first wave's too, whatever the uplink's busy time, queue or the node's
+/// writes, at most the hint; without one the hint, and without either nothing,
+/// as before anything was read. Its queue is its own, and no growth bounds it.
+#[test]
+fn the_carried_meters_reading_is_one_for_every_question() {
+    let ms = Duration::from_millis;
+    for capacity in [None, Some(1_000.0), Some(9_000_000.0)] {
+        for hint in [None, Some(5_000), Some(70_000_000)] {
+            for (busy, latest_delay) in [
+                (0.0, None),
+                (0.4, Some(ms(12))),
+                (1.0, Some(QUEUE_FORMED)),
+                (1.0, Some(ms(400))),
+            ] {
+                for queue in [false, true] {
+                    let u = UploadInfo {
+                        rate: 60_000,
+                        busy,
+                        budget_busy: Some(busy / 2.0),
+                        latest_delay,
+                        delivered: 50_000.0,
+                        hint,
+                        reading: CapacityReading::Carried(CarriedReading { capacity, queue }),
+                        ..Default::default()
+                    };
+                    let want = match (capacity, hint.map(|h| h as f64)) {
+                        (Some(c), Some(h)) => Some(c.min(h)),
+                        (c, h) => c.or(h),
+                    };
+                    for u in [u, u.for_budget()] {
+                        assert_eq!(u.capacity(), want);
+                        assert_eq!(u.relay_capacity(), want);
+                        assert_eq!(u.seed_capacity(false), want);
+                        assert_eq!(u.seed_capacity(true), want);
+                        assert_eq!(u.shown(), capacity.is_some());
+                        assert_eq!((u.queue_stands(), u.latest_floor()), (queue, None));
+                        assert!(!u.by_uplink() && u.starts_blank());
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A first wave takes the capacity the driver knows whole while the uplink
 /// meter shows nothing, whatever the node wrote or how busy it was, where the
 /// busy time's takes the least of the two once that was busy.
@@ -457,6 +502,26 @@ fn one_meter_is_made_and_used() {
     m.set_kind(Main);
     assert!(pick(&mut m, true));
     assert_eq!(used(&mut m), ((3, 2), 2));
+    // The carried meter whatever the role and the links, from the pick on, and
+    // the same one throughout.
+    m.set_kind(UploadMeterKind::Carried);
+    assert!(pick(&mut m, false));
+    assert!(m.runs_carried() && !m.runs_uplink() && m.uplink().is_none());
+    assert_eq!(
+        m.blank(),
+        CapacityReading::Carried(CarriedReading::default())
+    );
+    assert_eq!(m.info(t(1000)).reading, m.blank());
+    for allocates in [true, false] {
+        assert!(!pick(&mut m, allocates));
+    }
+    m.set_reads_unsent(false);
+    assert!(!pick(&mut m, true));
+    assert_eq!((m.uses().0, m.carried_made()), ((3, 2), 1));
+    m.set_kind(Main);
+    assert!(pick(&mut m, true));
+    assert!(!m.runs_carried());
+    assert_eq!((m.uses().0, m.carried_made()), ((4, 2), 1));
 }
 
 /// A node whose kind and role are the uplink meter's has it where the driver

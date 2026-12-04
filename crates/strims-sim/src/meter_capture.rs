@@ -788,9 +788,9 @@ pub fn replay_run(dir: &Path) -> Result<Vec<FileReplay>, String> {
             }
         })
         .collect();
-    let vacuous = files.iter().all(|f| {
-        f.problem.is_none() && f.replayed.as_ref().is_some_and(|r| r.main + r.uplink == 0)
-    });
+    let vacuous = files
+        .iter()
+        .all(|f| f.problem.is_none() && f.replayed.as_ref().is_some_and(|r| r.readings() == 0));
     if vacuous {
         return Err(format!("{at}: no reading to check in any file"));
     }
@@ -806,7 +806,7 @@ fn problem(
         Ok(r) => r,
         Err(e) => return Some(e.clone()),
     };
-    let readings = r.main + r.uplink;
+    let readings = r.readings();
     if r.truncated {
         return Some("it ends inside a record".to_owned());
     }
@@ -838,15 +838,17 @@ pub struct Replayed {
     pub records: u64,
     /// Readings the node's meter answered while it was the busy time's ...
     pub main: u64,
-    /// ... and while it was the uplink meter.
+    /// ... and while it was the uplink meter ...
     pub uplink: u64,
+    /// ... and while it was the carried meter.
+    pub carried: u64,
     /// Uplink readings that had a capacity.
     pub uplink_capacity: u64,
     /// Replayed readings that differ from the live ones in any bit, each
     /// meter's own: of the replay that follows the node's picks, every
     /// reading; and of the busy time's throughout
-    /// ([`MeterReplay::busy`]), the readings before the node's first uplink
-    /// one.
+    /// ([`MeterReplay::busy`]), the readings before the node's first one of
+    /// another meter.
     pub mismatches: u64,
     /// The first of them.
     pub first_mismatch: Option<String>,
@@ -866,6 +868,11 @@ pub struct Replayed {
 }
 
 impl Replayed {
+    /// The readings, whichever meter answered.
+    pub fn readings(&self) -> u64 {
+        self.main + self.uplink + self.carried
+    }
+
     /// The node's role over the file.
     pub fn role(&self) -> &'static str {
         match (self.seeded, self.forwarded, self.swarms > 1) {
@@ -909,8 +916,10 @@ pub fn replay(path: &Path) -> Result<Replayed, String> {
                 if was.by_uplink() {
                     out.uplink += 1;
                     out.uplink_capacity += u64::from(was.capacity().is_some());
+                } else if was.by_carried() {
+                    out.carried += 1;
                 } else {
-                    if out.uplink == 0 {
+                    if out.uplink + out.carried == 0 {
                         differs("the busy time's meter", by_busy);
                     }
                     out.main += 1;

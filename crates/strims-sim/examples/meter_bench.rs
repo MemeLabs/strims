@@ -48,8 +48,9 @@
 //! run's `node-0.jsonl` is too.
 //!
 //! `capture` replays meter captures ([`strims_sim::meter_capture`]), of every
-//! run at and below each directory, through main's meter and the uplink meter
-//! as the node picked them, and compares every reading with the live one. It
+//! run at and below each directory, through main's meter, the uplink meter and
+//! the carried meter as the node picked them, and compares every reading with
+//! the live one. It
 //! prints a line of JSON a file ([`Replayed`]) and one of the totals, and fails
 //! on any run [`replay_run`] refuses and any file it finds a problem with.
 //!
@@ -300,8 +301,8 @@ fn replay_captures(paths: &[String]) -> Result<(), String> {
     if runs.is_empty() {
         return Err("no captures".to_owned());
     }
-    let (mut files, mut records, mut main, mut uplink, mut mismatches, mut failed) =
-        (0, 0, 0, 0, 0, 0);
+    let (mut files, mut records, mut main, mut uplink, mut carried, mut mismatches, mut failed) =
+        (0, 0, 0, 0, 0, 0, 0);
     for run in &runs {
         let replayed = match meter_capture::replay_run(run) {
             Ok(r) => r,
@@ -318,6 +319,7 @@ fn replay_captures(paths: &[String]) -> Result<(), String> {
             records += r.records;
             main += r.main;
             uplink += r.uplink;
+            carried += r.carried;
             mismatches += r.mismatches;
             println!(
                 "{}",
@@ -328,6 +330,7 @@ fn replay_captures(paths: &[String]) -> Result<(), String> {
                     "records": r.records,
                     "main": r.main,
                     "uplink": r.uplink,
+                    "carried": r.carried,
                     "uplink_capacity": r.uplink_capacity,
                     "mismatches": r.mismatches,
                     "first_mismatch": r.first_mismatch,
@@ -349,6 +352,7 @@ fn replay_captures(paths: &[String]) -> Result<(), String> {
             "records": records,
             "main": main,
             "uplink": uplink,
+            "carried": carried,
             "mismatches": mismatches,
         })
     );

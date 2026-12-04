@@ -25,11 +25,13 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 use strims_base::time::Time;
 use strims_node::event::MeterLogEntry;
-use strims_ppspp::candidate_meter::CandidateMeter;
 use strims_ppspp::candidate_meter::input::Delivered;
+use strims_ppspp::candidate_meter::{CandidateMeter, registry};
 use strims_ppspp::meter_log::{
-    MeterInput, MeterLinkKind, MeterReading, MeterRecord, MeterReplay, MeterTick,
+    CapacityParts, MeterInput, MeterLinkKind, MeterReading, MeterRecord, MeterReplay, MeterTick,
+    PickedMeter,
 };
+use strims_ppspp::upload_meter::CARRIED;
 use strims_ppspp::{PushMode, SeedPolicy};
 use strims_ppspp_capture::{Clock, Header, Reader, Record, Writer, meter};
 use strims_sim::bench::meter::inputs;
@@ -37,8 +39,8 @@ use strims_sim::calibration::striped;
 use strims_sim::meter_capture::{self, EXTRACT_GRID, EXTRACT_ORIGIN, MANIFEST, Rebase, UNJUDGED};
 use strims_sim::seed_pin::{self, SeedPin};
 use strims_sim::{
-    Departure, Fault, HostIx, MeterLogs, Scenario, SctpProfile, SendBuffer, SwarmSpec, Transport,
-    UploadIdeal, run,
+    Departure, Fault, HostIx, MeterLogs, Report, Scenario, SctpProfile, SendBuffer, SwarmSpec,
+    Transport, UploadIdeal, run,
 };
 use strims_wan::{Access, City, Site};
 
@@ -137,8 +139,8 @@ fn roles(links: Links, exp: &[&'static str]) -> Scenario {
 
 type Logs = BTreeMap<HostIx, Vec<MeterRecord>>;
 
-/// `spec` run with every node's meter log kept: its trace and the logs.
-fn logged(mut spec: Scenario) -> (String, Logs) {
+/// `spec` run with every node's meter log kept: its report and the logs.
+fn logged(mut spec: Scenario) -> (Report, Logs) {
     let (tx, rx) = mpsc::channel();
     spec.meter_log = Some(MeterLogs(Arc::new(move |h, incarnation, entry| {
         assert_eq!(incarnation, 1);
@@ -147,12 +149,12 @@ fn logged(mut spec: Scenario) -> (String, Logs) {
             MeterLogEntry::Lost(n) => panic!("host {h} lost {n} records"),
         }
     })));
-    let trace = run(spec, SIM_SEED).unwrap().trace_hash;
+    let report = run(spec, SIM_SEED).unwrap();
     let mut logs = Logs::new();
     for (h, r) in rx.try_iter() {
         logs.entry(h).or_default().push(r);
     }
-    (trace, logs)
+    (report, logs)
 }
 
 /// What a node's log held.
@@ -162,11 +164,18 @@ struct Seen {
     infos: usize,
     uplink: usize,
     uplink_read: usize,
+    /// The carried meter's, and those of them with a capacity.
+    carried: usize,
+    carried_read: usize,
     /// The most hybrid swarms of a tick, and the most children and open
     /// parents of one.
     swarms: usize,
     children: usize,
     parents: usize,
+    /// The most swarms of a tick that the node seeds, and that it relays
+    /// (with an open parent and a child).
+    seeds: usize,
+    relays: usize,
     reports: usize,
     levels: usize,
     pushed: usize,
@@ -180,10 +189,13 @@ struct Seen {
     written: u64,
 }
 
-/// Replays a node's log, every reading checked.
+/// Replays a node's log, every reading checked: the carried meter's by a
+/// candidate of its name too, handed the records as a candidate is.
 fn replay(h: HostIx, links: Links, records: &[MeterRecord]) -> Seen {
     let mut live = MeterReplay::live();
     let mut busy = MeterReplay::busy();
+    let mut candidate = registry::candidate(CARRIED).unwrap();
+    let mut by_name = None;
     let mut seen = Seen::default();
     // The scenario's links: all of them, but a browser's to its signalling
     // relay.
@@ -197,6 +209,12 @@ fn replay(h: HostIx, links: Links, records: &[MeterRecord]) -> Seen {
         );
         at = r.at;
         let (read, by_busy) = (live.apply(r), busy.apply(r));
+        if let Some(input) = Delivered::new(r.input.clone()) {
+            candidate.input(r.at, &input);
+            if matches!(r.input, MeterInput::Tick(_)) {
+                by_name = candidate.reading(r.at);
+            }
+        }
         match &r.input {
             MeterInput::Info => {
                 let (was, read) = (r.read.unwrap(), read.unwrap());
@@ -209,7 +227,12 @@ fn replay(h: HostIx, links: Links, records: &[MeterRecord]) -> Seen {
                 if was.by_uplink() {
                     seen.uplink += 1;
                     seen.uplink_read += usize::from(was.capacity().is_some());
-                } else if seen.uplink == 0 {
+                } else if let CapacityParts::Carried { capacity, .. } = was.parts().capacity {
+                    let bits = |x: Option<f64>| x.map(f64::to_bits);
+                    assert_eq!(bits(capacity), bits(by_name), "host {h} record {i}");
+                    seen.carried += 1;
+                    seen.carried_read += usize::from(capacity.is_some());
+                } else if seen.uplink + seen.carried == 0 {
                     // The busy time's meter throughout, so far.
                     assert!(by_busy.unwrap().same_bits(&was), "host {h} record {i}");
                 }
@@ -221,11 +244,16 @@ fn replay(h: HostIx, links: Links, records: &[MeterRecord]) -> Seen {
                     seen.children = seen.children.max(s.children.iter().sum());
                     seen.parents = seen.parents.max(s.parents.iter().flatten().count());
                 }
+                let relays = |s: &&strims_ppspp::meter_log::SwarmFacts| {
+                    s.children.iter().any(|&c| c > 0) && s.parents.iter().flatten().count() > 0
+                };
+                seen.seeds = seen.seeds.max(t.swarms.iter().filter(|s| s.seed).count());
+                seen.relays = seen.relays.max(t.swarms.iter().filter(relays).count());
                 seen.reports += t.reports.len();
             }
             MeterInput::Unsent { bytes, .. } => seen.levels += usize::from(bytes.is_some()),
             MeterInput::Pushed { .. } => seen.pushed += 1,
-            MeterInput::Meter(pick) => uplink_runs = pick.uplink,
+            MeterInput::Meter(pick) => uplink_runs = pick.meter == PickedMeter::Uplink,
             MeterInput::PeerRemoved { .. } => {
                 seen.removed += 1;
                 seen.removed_under_uplink += usize::from(uplink_runs);
@@ -250,10 +278,15 @@ fn replay(h: HostIx, links: Links, records: &[MeterRecord]) -> Seen {
 }
 
 fn check(on: Links) {
-    for exp in [&[][..], &["push-read"], &["uplink-meter"]] {
+    for exp in [
+        &[][..],
+        &["push-read"],
+        &["uplink-meter"],
+        &["carried-meter"],
+    ] {
         let plain = run(roles(on, exp), SIM_SEED).unwrap();
-        let (trace, logs) = logged(roles(on, exp));
-        assert_eq!(plain.trace_hash, trace, "{exp:?}");
+        let (logged, logs) = logged(roles(on, exp));
+        assert_eq!(plain.trace_hash, logged.trace_hash, "{exp:?}");
         let seen: BTreeMap<HostIx, Seen> =
             logs.iter().map(|(&h, r)| (h, replay(h, on, r))).collect();
         let at = |h: HostIx| &seen[&h];
@@ -307,6 +340,13 @@ fn check(on: Links) {
         for h in [RELAY, LEAF, BOTH] {
             assert_eq!(at(h).uplink, 0, "{exp:?} {h}");
         }
+        // The carried meter is every node's, and reads.
+        let carried = exp == ["carried-meter"];
+        for h in [SEED, RELAY, LEAF, BOTH, OTHER_SEED] {
+            let at = at(h);
+            assert_eq!(at.carried == at.infos, carried, "{exp:?} {h}: {at:?}");
+            assert_eq!(at.carried_read > 0, carried, "{exp:?} {h}: {at:?}");
+        }
     }
 }
 
@@ -323,6 +363,164 @@ fn a_meter_log_keeps_the_trace_and_replays_as_browsers() {
 #[test]
 fn a_meter_log_keeps_the_trace_and_replays_over_str0m() {
     check(Links::Str0m);
+}
+
+/// The hosts of [`every_role`]: a seed of two swarms, one that seeds a swarm and
+/// relays another, a seed of one, a relay of one swarm and one of two, and a
+/// leaf behind the relay of one; the rest are leaves the roles need.
+const SEEDS: HostIx = 0;
+const SEED_RELAY: HostIx = 1;
+const ONE_SEED: HostIx = 2;
+const ONE_RELAY: HostIx = 3;
+const TWO_RELAY: HostIx = 4;
+const ONE_LEAF: HostIx = 5;
+
+/// A node of every role [`every_role`] has, and what it is.
+const ROLES: [(HostIx, &str); 6] = [
+    (SEEDS, "seed of two swarms"),
+    (SEED_RELAY, "seed and relay"),
+    (ONE_SEED, "seed"),
+    (ONE_RELAY, "relay"),
+    (TWO_RELAY, "relay of two swarms"),
+    (ONE_LEAF, "leaf"),
+];
+
+/// Four swarms over a tree in which each of [`ROLES`] is what it says: a
+/// swarm's viewers that link to one neighbour alone take it through that one.
+fn every_role(exp: &[&'static str]) -> Scenario {
+    let mut s = Scenario::new("meter_log every role");
+    let site = Site::new(City::Chicago, Access::Cable);
+    let names = [
+        "seeds",
+        "seed-relay",
+        "seed",
+        "relay",
+        "relay2",
+        "leaf",
+        "leaf-relay2",
+        "leaf-seed-relay",
+        "leaf-seeds",
+        "leaf-seed",
+    ];
+    let hosts: Vec<_> = names.iter().map(|name| s.host_at(name, site)).collect();
+    let [
+        _,
+        _,
+        _,
+        _,
+        _,
+        _,
+        under_two,
+        under_seed_relay,
+        under_seeds,
+        under_seed,
+    ] = hosts[..]
+    else {
+        unreachable!()
+    };
+    for h in &mut s.hosts {
+        h.uplink = None;
+    }
+    for (a, b) in [
+        (SEED_RELAY, SEEDS),
+        (ONE_RELAY, SEEDS),
+        (TWO_RELAY, SEEDS),
+        (TWO_RELAY, SEED_RELAY),
+        (ONE_LEAF, ONE_RELAY),
+        (under_two, TWO_RELAY),
+        (under_seed_relay, SEED_RELAY),
+        (under_seeds, SEEDS),
+        (under_seed, ONE_SEED),
+    ] {
+        s.link(a, b, Transport::Tcp);
+    }
+    s.wan = Some(strims_wan::Options {
+        jitter: false,
+        loss: false,
+    });
+    s.send_buffer = Some(SendBuffer {
+        uplink_queue: Duration::from_millis(50),
+        window: true,
+    });
+    for (source, viewers) in [
+        (
+            SEEDS,
+            vec![
+                SEED_RELAY,
+                ONE_RELAY,
+                TWO_RELAY,
+                ONE_LEAF,
+                under_two,
+                under_seed_relay,
+            ],
+        ),
+        (SEEDS, vec![under_seeds]),
+        (SEED_RELAY, vec![TWO_RELAY, under_two]),
+        (ONE_SEED, vec![under_seed]),
+    ] {
+        s.swarm(
+            SwarmSpec::live(
+                source,
+                viewers,
+                128 * 1024,
+                Duration::from_secs(2),
+                Duration::from_secs(8),
+            )
+            .with_push_mode(PushMode::Hybrid),
+        );
+    }
+    let mut s = striped(s, 4, SeedPolicy::ADAPTIVE);
+    s.duration = Duration::from_secs(12);
+    s.exp.extend(exp);
+    s
+}
+
+/// The carried meter is every node's, whatever its roles: a node of each reads
+/// live what a replay of its log reads, by the runner's meter and by a
+/// candidate of its name, to the bit, and the log changes nothing it does or
+/// reads.
+#[test]
+fn the_carried_meter_reads_live_what_a_replay_reads_at_every_role() {
+    let exp = &["carried-meter"][..];
+    let plain = run(every_role(exp), SIM_SEED).unwrap();
+    let (logged, logs) = logged(every_role(exp));
+    assert_eq!(plain.trace_hash, logged.trace_hash);
+    let seen: BTreeMap<HostIx, Seen> = logs
+        .iter()
+        .map(|(&h, r)| (h, replay(h, Links::Tcp, r)))
+        .collect();
+    for (h, role) in ROLES {
+        let at = &seen[&h];
+        let is = (at.swarms, at.seeds, at.relays);
+        let want = match h {
+            SEEDS => is == (2, 2, 0),
+            SEED_RELAY => is == (2, 1, 1),
+            ONE_SEED => is == (1, 1, 0),
+            ONE_RELAY => is == (1, 0, 1),
+            TWO_RELAY => is == (2, 0, 2),
+            _ => is == (1, 0, 0) && at.parents > 0 && at.children == 0,
+        };
+        assert!(want, "{role}: {at:?}");
+        // The driver sets the kind before the log, which keeps the pick first:
+        // the carried meter a replay makes there takes what the node's took
+        // since, the hint that follows among them.
+        let first = &logs[&h][0].input;
+        assert!(
+            matches!(first, MeterInput::Meter(p) if p.meter == PickedMeter::Carried),
+            "{role}: {first:?}"
+        );
+        assert!(at.infos > 100 && at.levels > 0, "{role}: {at:?}");
+        assert_eq!(at.carried, at.infos, "{role}: {at:?}");
+        assert!(at.carried_read > 0, "{role}: {at:?}");
+        // What the node said of its capacity, which is the meter's reading,
+        // with the log off as on.
+        let meter = &plain.hosts[h].runner.meter;
+        assert_eq!(meter, &logged.hosts[h].runner.meter, "{role}");
+        assert!(meter.iter().any(|m| m.capacity > 0), "{role}");
+        if at.children > 0 {
+            assert!(at.reports > 0, "{role}: {at:?}");
+        }
+    }
 }
 
 /// A fresh directory for a run's captures.
@@ -356,9 +554,10 @@ fn crashing(exp: &[&'static str]) -> Scenario {
 
 #[test]
 fn a_meter_capture_keeps_the_trace_and_holds_the_log_which_replays() {
-    for (exp, uplink) in [(&["push-read"][..], false), (&["uplink-meter"], true)] {
+    for exp in [&["push-read"][..], &["uplink-meter"], &["carried-meter"]] {
+        let (uplink, carried) = (exp == ["uplink-meter"], exp == ["carried-meter"]);
         let plain = run(crashing(exp), SIM_SEED).unwrap();
-        let dir = dir(if uplink { "meter-uplink" } else { "meter-main" });
+        let dir = dir(&format!("meter-{}", exp[0]));
         let mut spec = crashing(exp);
         spec.meter_capture = Some(dir.clone());
         let (tx, rx) = mpsc::channel();
@@ -420,8 +619,18 @@ fn a_meter_capture_keeps_the_trace_and_holds_the_log_which_replays() {
                 (log.len() as u64, 0),
                 "{exp:?} {h}: {replayed:?}"
             );
-            assert!(replayed.main + replayed.uplink > 0);
-            referenced(&path, &records, uplink && (h == SEED || h == OTHER_SEED));
+            assert!(replayed.readings() > 0);
+            assert_eq!(
+                replayed.carried == replayed.readings(),
+                carried,
+                "{replayed:?}"
+            );
+            referenced(
+                &path,
+                &records,
+                uplink && (h == SEED || h == OTHER_SEED),
+                carried,
+            );
             if h == SEED || h == OTHER_SEED {
                 assert_eq!(replayed.role(), "seed", "{replayed:?}");
                 assert_eq!(replayed.uplink > 0, uplink, "{replayed:?}");
@@ -455,8 +664,10 @@ fn a_meter_capture_keeps_the_trace_and_holds_the_log_which_replays() {
 
 /// [`inputs`]' references of a node's capture at `path`, whose log was
 /// `records`, hold what its meter read; and a replay by name writes a line a
-/// tick, of a capture cut short the start of the whole's.
-fn referenced(path: &Path, records: &[MeterRecord], uplink: bool) {
+/// tick, of a capture cut short the start of the whole's. A node whose meter was
+/// the carried meter (`carried`) read at each tick what a replay of the
+/// candidate of its name reads.
+fn referenced(path: &Path, records: &[MeterRecord], uplink: bool, carried: bool) {
     let mut bytes = std::fs::read(path).unwrap();
     if path.extension().is_some_and(|x| x == "zst") {
         bytes = zstd::stream::decode_all(&bytes[..]).unwrap();
@@ -484,6 +695,7 @@ fn referenced(path: &Path, records: &[MeterRecord], uplink: bool) {
     let mut reference = reference.lines().map(|l| l.split(' ').collect::<Vec<_>>());
     let (mut live, mut busy) = (MeterReplay::live(), MeterReplay::busy());
     let (mut main_at_tick, mut uplink_at_tick) = (Vec::new(), Vec::new());
+    let mut carried_at_tick = Vec::new();
     let mut main = "null".to_owned();
     let mut told = None;
     let mut by_uplink = false;
@@ -495,7 +707,8 @@ fn referenced(path: &Path, records: &[MeterRecord], uplink: bool) {
         match &r.input {
             MeterInput::Info => {
                 let read = read.unwrap();
-                by_uplink |= read.by_uplink();
+                assert_eq!(read.by_carried(), carried);
+                by_uplink |= read.by_uplink() || read.by_carried();
                 // A line where the busy time's answer changes.
                 let answer = text(busy.apply(r).unwrap().relay_capacity());
                 if told.as_ref() != Some(&answer) {
@@ -515,6 +728,7 @@ fn referenced(path: &Path, records: &[MeterRecord], uplink: bool) {
                 assert_eq!(line[3] == "1", t.swarms.iter().any(|s| s.seed));
                 main_at_tick.push(main.clone());
                 uplink_at_tick.push(line[5].to_owned());
+                carried_at_tick.push(text(live.carried_capacity()));
                 if uplink && by_uplink {
                     assert_eq!(line[5], text(live.uplink_capacity()), "{}", r.at);
                 }
@@ -529,7 +743,12 @@ fn referenced(path: &Path, records: &[MeterRecord], uplink: bool) {
         .iter()
         .any(|r| matches!(&r.input, MeterInput::Tick(t) if t.swarms.iter().any(|s| s.seed)));
     assert_eq!(seeds, uplink_at_tick.iter().any(|x| x != "null"));
-    for (name, wanted) in [("main", &main_at_tick), ("uplink", &uplink_at_tick)] {
+    assert_eq!(carried_at_tick.iter().any(|x| x != "null"), carried);
+    let mut names = vec![("main", &main_at_tick), ("uplink", &uplink_at_tick)];
+    if carried {
+        names.push((CARRIED, &carried_at_tick));
+    }
+    for (name, wanted) in names {
         let whole = lines(Some(name), &bytes);
         assert_eq!(&whole.lines().collect::<Vec<_>>(), wanted, "{name}");
         // Cut before a tick, the ticks before it; cut inside a record, as far

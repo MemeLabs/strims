@@ -7,10 +7,14 @@
 
 use super::*;
 use crate::answer_gate::BLOCKED_SPAN;
+use crate::candidate_meter::input::Delivered;
+use crate::candidate_meter::registry;
 use crate::codec::{ChannelWriter, Have, MessageWriter, Ping, PushRead, PushReadUnit};
-use crate::meter_log::{METER_LOG_CAP, MeterLinkKind, MeterReading, MeterReplay, MeterTick};
+use crate::meter_log::{
+    CapacityParts, METER_LOG_CAP, MeterLinkKind, MeterReading, MeterReplay, MeterTick,
+};
 use crate::push_read::ReadUnit;
-use crate::upload_meter::{CapacityReading, RETURN_AFTER};
+use crate::upload_meter::{CARRIED, CapacityReading, RETURN_AFTER};
 use crate::{SwarmId, SwarmOptions, WriterOptions, store};
 use strims_base::rng::det_rng;
 
@@ -2530,11 +2534,12 @@ fn metered_inputs(p: &mut Pair) -> crate::uplink_meter::program::Inputs {
     m.inputs(p.now + Duration::from_millis(10), &load)
 }
 
-/// The capacity the seed's schedulers are told its uplink meter reads; `None`
-/// of another meter too.
+/// The capacity the seed's schedulers are told its uplink meter or its carried
+/// meter reads; `None` of the busy time's too.
 fn driven(p: &mut Pair) -> Option<f64> {
     match p.seed.runner.upload.info(p.now).reading {
         CapacityReading::Uplink(u) => u.capacity,
+        CapacityReading::Carried(c) => c.capacity,
         CapacityReading::Busy(_) => None,
     }
 }
@@ -2619,10 +2624,11 @@ fn reads_uplink(swarms: &[Does]) -> bool {
 
 /// A node has the uplink meter while its one hybrid swarm is one it seeds and
 /// allocates, and the busy time's otherwise: whatever order its swarms came in,
-/// with no pin's say, and at any kind but `Uplink` the busy time's.
+/// with no pin's say, and at `Main` the busy time's. At `Carried` it has the
+/// carried meter whatever its swarms, from the kind on.
 #[test]
 fn a_nodes_role_picks_its_meter() {
-    use UploadMeterKind::{Main, Uplink};
+    use UploadMeterKind::{Carried, Main, Uplink};
     let mut sets: Vec<Vec<Does>> = vec![vec![]];
     for a in Does::ALL {
         sets.push(vec![a]);
@@ -2633,7 +2639,13 @@ fn a_nodes_role_picks_its_meter() {
     }
     let mut uplinks = 0;
     for set in &sets {
-        for (kind, first) in [(Main, true), (Uplink, true), (Uplink, false)] {
+        for (kind, first) in [
+            (Main, true),
+            (Uplink, true),
+            (Uplink, false),
+            (Carried, true),
+            (Carried, false),
+        ] {
             let mut r = Runner::new(det_rng(1));
             r.set_reads_unsent(true);
             // The kind before the swarms or after.
@@ -2653,6 +2665,9 @@ fn a_nodes_role_picks_its_meter() {
                 }
                 had = uplink;
                 assert_eq!(r.upload.uses().0, made, "{kind:?} {set:?}");
+                let carried = first && kind == Carried;
+                assert_eq!(r.runs_carried_meter(), carried, "{kind:?} {set:?}");
+                assert_eq!(r.upload.carried_made(), u64::from(carried));
                 // A pin says nothing of it.
                 r.pin_seed_allocation(key, Some(vec![vec![]])).unwrap();
                 assert_eq!(r.runs_uplink_meter(), uplink, "{kind:?} {set:?}");
@@ -2663,11 +2678,15 @@ fn a_nodes_role_picks_its_meter() {
             }
             let uplink = kind == Uplink && reads_uplink(set);
             assert_eq!(r.runs_uplink_meter(), uplink, "{kind:?} {set:?}");
+            assert_eq!(r.runs_carried_meter(), kind == Carried, "{kind:?} {set:?}");
+            assert_eq!(r.upload.carried_made(), u64::from(kind == Carried));
             uplinks += usize::from(uplink);
             r.set_upload_meter(Main);
-            assert!(!r.runs_uplink_meter());
-            if kind == Main {
-                assert_eq!(r.upload.uses().0, (1, 0));
+            assert!(!r.runs_uplink_meter() && !r.runs_carried_meter());
+            match kind {
+                Main => assert_eq!(r.upload.uses().0, (1, 0)),
+                Carried => assert_eq!(r.upload.uses().0, (2, 0)),
+                _ => {}
             }
         }
     }
@@ -2741,8 +2760,8 @@ fn a_nodes_meter_is_picked_again_as_its_swarms_come_and_go() {
 /// capacity is that meter's.
 #[test]
 fn a_runner_feeds_its_one_meter() {
-    use UploadMeterKind::{Main, Uplink};
-    for kind in [Main, Uplink] {
+    use UploadMeterKind::{Carried, Main, Uplink};
+    for kind in [Main, Uplink, Carried] {
         let mut p = metered_pair(kind);
         let mut left = 0;
         for _ in 0..40 {
@@ -2752,11 +2771,15 @@ fn a_runner_feeds_its_one_meter() {
             }
             left += p.seed.runner.take_push_reads().len();
         }
-        // The viewer's is the busy time's, and another was never there.
+        // The viewer's is the busy time's, or the carried meter as the seed's,
+        // and another was never there.
+        let carried = u64::from(kind == Carried);
         for (n, uplinks) in [(&p.seed, u64::from(kind == Uplink)), (&p.leech, 0)] {
             let (made, uses) = n.runner.upload.uses();
             assert!(made == (1, uplinks) && uses > 40, "{made:?} {uses}");
+            assert_eq!(n.runner.upload.carried_made(), carried);
             assert_eq!(n.runner.runs_uplink_meter(), uplinks > 0);
+            assert_eq!(n.runner.runs_carried_meter(), carried > 0);
         }
         // With no meter that takes them the reports are the driver's.
         assert_eq!(left > 5, kind == Main, "{left}");
@@ -2764,7 +2787,7 @@ fn a_runner_feeds_its_one_meter() {
         assert!(stats.seed_budget > 0 && stats.seed_budget_capacity > 0);
         let read = p.seed.runner.upload.info(p.now);
         assert_eq!(stats.upload_capacity > 0, read.relay_capacity().is_some());
-        if kind == Uplink {
+        if kind != Main {
             // The schedulers were told at the tick; nothing read since.
             let read = driven(&mut p).unwrap();
             assert_eq!(stats.upload_capacity, read as u64);
@@ -3099,7 +3122,7 @@ fn a_seeds_first_report_picks_the_uplink_meter() {
     assert_eq!(p.seed.runner.upload.uses().0, (1, 1));
     let read = infos.iter().position(|i| match i.reading {
         CapacityReading::Uplink(u) => u.capacity.is_some(),
-        CapacityReading::Busy(_) => false,
+        CapacityReading::Busy(_) | CapacityReading::Carried(_) => false,
     });
     let read = read.unwrap();
     assert!((first..first + 5).contains(&read), "{first} {read}");
@@ -3403,7 +3426,7 @@ fn a_relay_is_as_one_of_the_busy_times_kind() {
     // delivered.
     let drained = |u: &UploadInfo| match u.reading {
         CapacityReading::Busy(b) => b.drained.is_some(),
-        CapacityReading::Uplink(_) => panic!("{u:?}"),
+        CapacityReading::Uplink(_) | CapacityReading::Carried(_) => panic!("{u:?}"),
     };
     let first = main.0.iter().position(drained).unwrap();
     assert!((18..40).contains(&first), "{first}");
@@ -3470,13 +3493,20 @@ fn the_uplink_meter_follows_the_peers() {
 /// ends' records, drained as they come. The seed's links are read and measured,
 /// a peer comes, holds data back and goes, a second hybrid swarm takes the
 /// uplink meter's role away and gives it back, and a driver that read the links
-/// or didn't turns to the other.
+/// or didn't turns to the other. The kind is set after the log is turned on, or
+/// before (`kind_first`), as a node's driver sets it.
 fn logged_run(
     kind: UploadMeterKind,
+    kind_first: bool,
     reads_unsent: bool,
     log: bool,
 ) -> (Pair, [Vec<MeterRecord>; 2]) {
-    let mut p = metered_pair_set(kind, reads_unsent, |r| r.set_meter_log(log));
+    let mut p = metered_pair_set(kind, reads_unsent, |r| {
+        if kind_first {
+            r.set_upload_meter(kind);
+        }
+        r.set_meter_log(log);
+    });
     let mut logs: [Vec<MeterRecord>; 2] = Default::default();
     let drain = |p: &mut Pair, logs: &mut [Vec<MeterRecord>; 2]| {
         let [seed, leech] = logs;
@@ -3485,7 +3515,7 @@ fn logged_run(
     };
     let mut second = None;
     let mut reads = reads_unsent;
-    let mut idle = None;
+    let (mut idle, mut gone) = (None, None);
     for i in 0..400u32 {
         pushed_one(&mut p);
         let now = p.now;
@@ -3500,6 +3530,12 @@ fn logged_run(
         }
         r.set_peer_path(peer, Some(link(200_000 + u64::from(i), 20, 30, 25)));
         r.note_link_written(peer, 100 + u64::from(i), now);
+        // A driver late to hear that a peer went.
+        if let Some(gone) = gone {
+            r.set_peer_unsent(gone, Some(1_000), now);
+            r.note_link_written(gone, 10, now);
+            r.set_peer_link(gone, MeterLinkKind::Tcp, now);
+        }
         match i {
             60 => {
                 let added = r.add_peer(b"idle", now);
@@ -3507,7 +3543,10 @@ fn logged_run(
                 idle = Some(added);
             }
             90 => r.set_upload_capacity(Some(5_000_000)),
-            120 => r.remove_peer(idle.take().unwrap()),
+            120 => {
+                gone = idle.take();
+                r.remove_peer(gone.unwrap());
+            }
             250 => second = Some(Does::Relays.add(r, 9)),
             280 => {
                 r.remove_swarm(second.unwrap());
@@ -3523,6 +3562,16 @@ fn logged_run(
     (p, logs)
 }
 
+/// An input a meter took, and its time.
+type Took = (Time, MeterInput);
+
+/// Where two meters' inputs first part, if they do: its index, and the input
+/// each took there.
+fn parted<'a>(a: &'a [Took], b: &'a [Took]) -> Option<(usize, Option<&'a Took>, Option<&'a Took>)> {
+    let n = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    (n < a.len().max(b.len())).then(|| (n, a.get(n), b.get(n)))
+}
+
 fn ticks(log: &[MeterRecord]) -> impl Iterator<Item = &MeterTick> {
     log.iter().filter_map(|r| match &r.input {
         MeterInput::Tick(t) => Some(&**t),
@@ -3531,16 +3580,26 @@ fn ticks(log: &[MeterRecord]) -> impl Iterator<Item = &MeterTick> {
 }
 
 /// The meter log changes no frame and no pick, and a replay of it reads what the
-/// node read, to the bit, at the seed and at its viewer, of either kind of meter
+/// node read, to the bit, at the seed and at its viewer, of every kind of meter
 /// and of a driver that reads the links or doesn't. A reading's values make it
-/// again, and the records' times don't step back.
+/// again, and the records' times don't step back. The carried meter's readings
+/// are those of a candidate handed the log's records, as a replay by name
+/// hands them, at every tick, and the replay's carried meter takes what the
+/// node's took since the log began, whether that was there before the log or
+/// came after.
 #[test]
 fn a_meter_log_replays_what_the_node_read() {
-    for kind in [UploadMeterKind::Main, UploadMeterKind::Uplink] {
+    use UploadMeterKind::{Carried, Main, Uplink};
+    for (kind, kind_first) in [
+        (Main, false),
+        (Uplink, false),
+        (Carried, false),
+        (Carried, true),
+    ] {
         for reads_unsent in [true, false] {
-            let case = format!("{kind:?} {reads_unsent}");
-            let (off, none) = logged_run(kind, reads_unsent, false);
-            let (on, logs) = logged_run(kind, reads_unsent, true);
+            let case = format!("{kind:?} {kind_first} {reads_unsent}");
+            let (mut off, none) = logged_run(kind, kind_first, reads_unsent, false);
+            let (mut on, logs) = logged_run(kind, kind_first, reads_unsent, true);
             assert!(none.iter().all(Vec::is_empty), "{case}");
             assert_eq!(off.frames, on.frames, "{case}");
             assert_eq!(
@@ -3548,14 +3607,63 @@ fn a_meter_log_replays_what_the_node_read() {
                 on.seed.runner.upload.uses().0,
                 "{case}"
             );
+            // The carried meter takes the same inputs and reads the same, log
+            // or not, but the hint a log restates as it begins, to one that was
+            // there before.
+            if kind == Carried {
+                let now = on.now;
+                for (a, b) in [
+                    (&mut off.seed, &mut on.seed),
+                    (&mut off.leech, &mut on.leech),
+                ] {
+                    let (a, b) = (&mut a.runner.upload, &mut b.runner.upload);
+                    let (off_took, on_took) = (a.carried_taken(), b.carried_taken());
+                    let (off_took, on_took) = (off_took.unwrap(), on_took.unwrap());
+                    let restated = usize::from(kind_first);
+                    assert_eq!(parted(off_took, &on_took[restated..]), None, "{case}");
+                    if kind_first {
+                        assert_eq!(on_took[0].1, MeterInput::Hint(None), "{case}");
+                    }
+                    assert_eq!(a.info(now).reading, b.info(now).reading, "{case}");
+                }
+            }
+            // Nothing of a link once its peer is gone.
+            for log in &logs {
+                let mut gone = std::collections::BTreeSet::new();
+                for r in log {
+                    match r.input {
+                        MeterInput::PeerRemoved { peer, .. } => {
+                            gone.insert(peer);
+                        }
+                        MeterInput::PeerAdded(peer) => {
+                            gone.remove(&peer);
+                        }
+                        MeterInput::Unsent { peer, .. }
+                        | MeterInput::LinkWritten { peer, .. }
+                        | MeterInput::Link { peer, .. }
+                        | MeterInput::Received { peer, .. } => {
+                            assert!(!gone.contains(&peer), "{case}: {r:?}");
+                        }
+                        _ => {}
+                    }
+                }
+            }
             for (end, log) in logs.iter().enumerate() {
                 let mut replay = MeterReplay::live();
-                let (mut read, mut uplink) = (0, 0);
+                let mut candidate = registry::candidate(CARRIED).unwrap();
+                let mut by_name = None;
+                let (mut read, mut uplink, mut carried) = (0, 0, 0);
                 let mut at = Time::NIL;
                 for (i, r) in log.iter().enumerate() {
                     assert!(at.is_nil() || r.at >= at, "{case} {end} {i}: {r:?}");
                     at = r.at;
                     let answer = replay.apply(r);
+                    if let Some(input) = Delivered::new(r.input.clone()) {
+                        candidate.input(r.at, &input);
+                        if matches!(r.input, MeterInput::Tick(_)) {
+                            by_name = candidate.reading(r.at);
+                        }
+                    }
                     if let Some(was) = r.read {
                         let answer = answer.unwrap();
                         assert!(answer.same_bits(&was), "{case} {end} {i}");
@@ -3563,11 +3671,27 @@ fn a_meter_log_replays_what_the_node_read() {
                         assert_eq!(again, was, "{case} {end} {i}");
                         read += 1;
                         uplink += usize::from(was.by_uplink() && was.capacity().is_some());
+                        assert_eq!(was.by_carried(), kind == Carried, "{case} {end} {i}");
+                        if let CapacityParts::Carried { capacity, .. } = was.parts().capacity {
+                            let bits = |x: Option<f64>| x.map(f64::to_bits);
+                            assert_eq!(bits(capacity), bits(by_name), "{case} {end} {i}");
+                            carried += usize::from(capacity.is_some());
+                        }
                     }
                 }
                 assert!(read > 300, "{case} {end}: {read}");
-                let seeds_by_uplink = end == 0 && kind == UploadMeterKind::Uplink;
+                let seeds_by_uplink = end == 0 && kind == Uplink;
                 assert_eq!(uplink > 0, seeds_by_uplink, "{case} {end}: {uplink}");
+                // The carried meter reads at the seed and at its viewer, and
+                // the replay's, made at the log's pick, took what the node's
+                // took, at the same times.
+                assert_eq!(carried > 300, kind == Carried, "{case} {end}: {carried}");
+                let live = [&on.seed, &on.leech][end].runner.upload.carried_taken();
+                let replayed = replay.carried_taken();
+                assert_eq!(replayed.is_some(), kind == Carried, "{case} {end}");
+                assert_eq!(live.is_some(), kind == Carried, "{case} {end}");
+                let (live, replayed) = (live.unwrap_or_default(), replayed.unwrap_or_default());
+                assert_eq!(parted(live, replayed), None, "{case} {end}");
             }
             let has =
                 |end: usize, f: fn(&MeterInput) -> bool| logs[end].iter().any(|r| f(&r.input));

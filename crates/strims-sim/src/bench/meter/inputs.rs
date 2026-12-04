@@ -143,7 +143,7 @@ pub fn candidate(name: &str) -> Result<Meter, String> {
         "main" => Ok(Meter(Kind::Main(Box::new(Main::new())))),
         "uplink" => Ok(Meter(Kind::Uplink(Box::new(Uplink(MeterReplay::uplink()))))),
         _ => registry::candidate(name)
-            .map(Meter::from)
+            .map(|m| Meter::from(m as Box<dyn CandidateMeter>))
             .ok_or_else(|| format!("{name}: no candidate meter")),
     }
 }

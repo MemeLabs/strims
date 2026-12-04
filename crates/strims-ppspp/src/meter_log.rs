@@ -11,11 +11,18 @@
 //! designer reads, and are re-exported here. The runner's own meters take none
 //! of [`MeterInput::Link`], [`MeterInput::Control`],
 //! [`MeterInput::LinkWritten`], [`MeterInput::Received`] and
-//! [`MeterInput::Pushed`]. [`MeterInput::Meter`] says the node picked the
-//! uplink meter, of the links `peers` in this order, or the busy time's, of
-//! which `peers` is empty; the new one starts blank. With the log off, a
-//! tick's [`MeterTick::reports`] and [`MeterTick::swarms`] are filled only
-//! while the uplink meter runs, and its [`MeterTick::channels`] never.
+//! [`MeterInput::Pushed`] but the carried meter
+//! ([`UploadMeterKind::Carried`](crate::UploadMeterKind::Carried)), which takes
+//! every input as a candidate is handed it ([`Delivered`]).
+//! [`MeterInput::Meter`] says the node picked the uplink meter, of the links
+//! `peers` in this order, or the busy time's or the carried meter, of which
+//! `peers` is empty; the new one starts blank. With the log off, a tick's
+//! [`MeterTick::reports`] and [`MeterTick::swarms`] are filled only while the
+//! uplink meter or the carried meter runs, and the rest of it as the log has it
+//! only while the carried meter does: that one is handed what the log would
+//! keep, log or not.
+//!
+//! [`Delivered`]: crate::candidate_meter::input::Delivered
 //!
 //! # One path
 //!
@@ -66,7 +73,9 @@ pub use crate::candidate_meter::input::{
 use crate::options::SeedAllocation;
 use crate::runner::PeerKey;
 use crate::uplink_meter::node::SeedLoad;
-use crate::upload_meter::{BusyReading, CapacityReading, UplinkReading, UploadInfo, UploadMeter};
+use crate::upload_meter::{
+    BusyReading, CapacityReading, CarriedReading, UplinkReading, UploadInfo, UploadMeter,
+};
 
 /// Records the log holds between drains; later ones are counted as lost, and
 /// a log that lost any doesn't replay.
@@ -97,12 +106,24 @@ impl SwarmFacts {
     }
 }
 
-/// What a [`MeterInput::Meter`] says: whether the node picked the uplink
-/// meter, and the peers it had.
+/// What a [`MeterInput::Meter`] says: the meter the node picked, and of the
+/// uplink meter the peers it had.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeterPick {
-    pub uplink: bool,
+    pub meter: PickedMeter,
     pub peers: Vec<PeerKey>,
+}
+
+/// A capacity meter a node can have ([`crate::upload_meter`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PickedMeter {
+    /// The busy time's.
+    Busy,
+    /// The uplink meter ([`crate::uplink_meter`]).
+    Uplink,
+    /// The carried meter
+    /// ([`UploadMeterKind::Carried`](crate::UploadMeterKind::Carried)).
+    Carried,
 }
 
 /// An adaptive seed's budget at a tick, as its allocator holds it.
@@ -187,6 +208,8 @@ pub enum CapacityParts {
         queue: bool,
         shown: bool,
     },
+    /// The carried meter's.
+    Carried { capacity: Option<f64>, queue: bool },
 }
 
 impl MeterReading {
@@ -230,6 +253,9 @@ impl MeterReading {
                 queue,
                 shown,
             },
+            CapacityReading::Carried(CarriedReading { capacity, queue }) => {
+                CapacityParts::Carried { capacity, queue }
+            }
         };
         ReadingParts {
             rate,
@@ -269,6 +295,9 @@ impl MeterReading {
                 queue,
                 shown,
             }),
+            CapacityParts::Carried { capacity, queue } => {
+                CapacityReading::Carried(CarriedReading { capacity, queue })
+            }
         };
         MeterReading(UploadInfo {
             rate: p.rate,
@@ -289,6 +318,11 @@ impl MeterReading {
     /// The uplink meter answered.
     pub fn by_uplink(&self) -> bool {
         self.0.by_uplink()
+    }
+
+    /// The carried meter answered.
+    pub fn by_carried(&self) -> bool {
+        matches!(self.0.reading, CapacityReading::Carried(_))
     }
 
     /// The capacity a first wave takes, bytes per second.
@@ -332,7 +366,7 @@ impl MeterReading {
                     draining,
                     written_peak,
                 } => (
-                    false,
+                    PickedMeter::Busy,
                     bits(drained),
                     draining,
                     latest_floor,
@@ -343,7 +377,10 @@ impl MeterReading {
                     capacity,
                     queue,
                     shown,
-                } => (true, bits(capacity), queue, None, 0, shown),
+                } => (PickedMeter::Uplink, bits(capacity), queue, None, 0, shown),
+                CapacityParts::Carried { capacity, queue } => {
+                    (PickedMeter::Carried, bits(capacity), queue, None, 0, false)
+                }
             };
             (
                 (rate, busy.to_bits(), bits(budget_busy)),
@@ -391,7 +428,7 @@ impl MeterReplay {
     pub fn uplink() -> MeterReplay {
         let mut upload = UploadMeter::new();
         let start = MeterInput::Meter(MeterPick {
-            uplink: true,
+            meter: PickedMeter::Uplink,
             peers: Vec::new(),
         });
         upload.apply(Time::NIL, &start);
@@ -405,6 +442,19 @@ impl MeterReplay {
     /// where the replayed meter is the busy time's, or it has no reading.
     pub fn uplink_capacity(&mut self) -> Option<f64> {
         self.upload.uplink()?.reading().capacity
+    }
+
+    /// The carried meter's capacity after its latest tick, bytes per second;
+    /// `None` where the replayed meter is another, or it has no reading.
+    pub fn carried_capacity(&self) -> Option<f64> {
+        self.upload.carried_capacity()
+    }
+
+    /// The inputs the replayed carried meter took, and their times; `None`
+    /// where the replayed meter is another.
+    #[cfg(test)]
+    pub(crate) fn carried_taken(&self) -> Option<&[(Time, MeterInput)]> {
+        self.upload.carried_taken()
     }
 
     /// Applies the next record; of an [`MeterInput::Info`] returns what this

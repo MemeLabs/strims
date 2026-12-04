@@ -747,10 +747,11 @@ impl Runner {
     /// ([`UploadMeterKind::Main`] at first), for everything its push policy
     /// decides by one ([`crate::upload_meter`]). Where that is another than it
     /// had, the meter is a new one, which has read nothing; so it is as a swarm
-    /// that comes or goes changes the role. The uplink meter reads the
-    /// children's PUSH_READs, and has none without [`Self::set_push_read`];
-    /// while the node has it ([`Self::runs_uplink_meter`]) it takes them all, at
-    /// each tick ([`Self::take_push_reads`]).
+    /// that comes or goes changes the role. The uplink meter and the carried
+    /// meter read the children's PUSH_READs, and have none without
+    /// [`Self::set_push_read`]; while the node has either
+    /// ([`Self::runs_uplink_meter`], [`Self::runs_carried_meter`]) it takes
+    /// them all, at each tick ([`Self::take_push_reads`]).
     pub fn set_upload_meter(&mut self, kind: UploadMeterKind) {
         self.upload.set_kind(kind);
         self.pick_upload_meter();
@@ -774,6 +775,15 @@ impl Runner {
         self.upload.runs_uplink()
     }
 
+    /// Whether the node's meter is the carried meter
+    /// ([`UploadMeterKind::Carried`]), which takes what the meter log keeps,
+    /// log or not: each link's kind ([`Self::set_peer_link`]), what its
+    /// transport took ([`Self::note_link_written`]) and what it holds unsent
+    /// ([`Self::set_peer_unsent`]).
+    pub fn runs_carried_meter(&self) -> bool {
+        self.upload.runs_carried()
+    }
+
     /// Whether the driver is to pass what its transports hold unsent
     /// ([`Self::set_peer_unsent`]): the node's meter wants them
     /// ([`Self::meter_wants_unsent`]), or the meter log is on.
@@ -782,7 +792,8 @@ impl Runner {
     }
 
     /// Whether the node's meter wants the unsent levels: it is the uplink
-    /// meter, or would be if the driver read one. A driver that samples them on
+    /// meter, or would be if the driver read one, or the carried meter. A
+    /// driver that samples them on
     /// a period of its own keeps this one's apart from the log's, so that the
     /// log doesn't move when the meter's samples fall.
     pub fn meter_wants_unsent(&self) -> bool {
@@ -796,7 +807,8 @@ impl Runner {
     /// It changes nothing the node does.
     pub fn set_meter_log(&mut self, on: bool) {
         let late = !self.last_now.is_nil() || !self.swarms.is_empty();
-        self.upload.set_log(on, late, self.last_now);
+        let peers = self.peers.keys();
+        self.upload.set_log(on, late, self.last_now, peers);
     }
 
     /// Hands the meter log's records since the last call to `f`, in order, and
@@ -807,18 +819,18 @@ impl Runner {
     }
 
     /// What carries `peer`'s link, for the meter log
-    /// ([`Self::set_meter_log`]), which alone takes it.
+    /// ([`Self::set_meter_log`]) and the carried meter, which alone take it.
     pub fn set_peer_link(&mut self, peer: PeerKey, kind: MeterLinkKind, now: Time) {
-        if self.upload.logging() && self.peers.contains_key(peer) {
+        if self.upload.takes_all() && self.peers.contains_key(peer) {
             self.upload.feed(now, MeterInput::Link { peer, kind });
         }
     }
 
     /// The transport under `peer`'s link took `bytes` into its send buffer
     /// ([`MeterInput::LinkWritten`]), for the meter log
-    /// ([`Self::set_meter_log`]), which alone takes it.
+    /// ([`Self::set_meter_log`]) and the carried meter, which alone take it.
     pub fn note_link_written(&mut self, peer: PeerKey, bytes: u64, now: Time) {
-        if self.upload.logging() && self.peers.contains_key(peer) {
+        if self.upload.takes_all() && self.peers.contains_key(peer) {
             self.upload
                 .feed(now, MeterInput::LinkWritten { peer, bytes });
         }
@@ -826,14 +838,15 @@ impl Runner {
 
     /// What `peer`'s transport holds that it hasn't sent, as of now: a
     /// socket's unsent bytes or a data channel's buffered amount; `None`
-    /// where the driver can't tell. The uplink meter alone reads it; the meter
-    /// log ([`Self::set_meter_log`]) keeps it, and levels asked for it alone
-    /// are no word of the link to the pick.
+    /// where the driver can't tell. The uplink meter and the carried meter alone
+    /// read it; the meter log ([`Self::set_meter_log`]) keeps it, and levels
+    /// asked for it alone are no word of the link to the pick. A peer the
+    /// runner doesn't have has none.
     pub fn set_peer_unsent(&mut self, peer: PeerKey, bytes: Option<u64>, now: Time) {
-        if bytes.is_some()
-            && (!self.upload.logging() || self.upload.wants_levels())
-            && let Some(p) = self.peers.get_mut(peer)
-        {
+        let Some(p) = self.peers.get_mut(peer) else {
+            return;
+        };
+        if bytes.is_some() && (!self.upload.logging() || self.upload.wants_levels()) {
             p.sensed = now;
         }
         self.upload.feed(now, MeterInput::Unsent { peer, bytes });
@@ -868,14 +881,16 @@ impl Runner {
     }
 
     /// The meter's tick, while any swarm is hybrid: the links' paths and, for
-    /// the uplink meter or the log, the children's reports and the swarms'
-    /// facts. With the log off it allocates nothing but the reports it takes.
+    /// the uplink meter, the carried meter or the log, the children's reports
+    /// and the swarms' facts; for the carried meter or the log the whole tick
+    /// the log keeps. With neither it allocates nothing but the reports it
+    /// takes.
     fn tick_meter(&mut self, now: Time) {
         if self.hybrid_swarms == 0 {
             return;
         }
-        let logging = self.upload.logging();
-        let facts = logging || self.upload.runs_uplink();
+        let whole = self.upload.takes_all();
+        let facts = whole || self.upload.runs_uplink();
         let reports = if facts {
             self.take_push_reads()
         } else {
@@ -885,9 +900,9 @@ impl Runner {
             .swarms
             .values_mut()
             .filter(|_| facts)
-            .filter_map(|rs| rs.scheduler.as_mut()?.meter_facts(now, logging));
+            .filter_map(|rs| rs.scheduler.as_mut()?.meter_facts(now, whole));
         let links = self.peers.iter().map(|(k, p)| (k, p.link_path));
-        if !logging {
+        if !whole {
             let load = swarms.find_map(|s| s.seed_load());
             self.upload.take_tick(now, links, &reports, load);
             return;
@@ -1711,7 +1726,7 @@ impl Runner {
         body: &[u8],
     ) -> Result<(), RunnerError> {
         self.touch_clock(now);
-        if self.upload.logging() && self.peers.contains_key(peer) {
+        if self.upload.takes_all() && self.peers.contains_key(peer) {
             self.upload.feed(now, MeterInput::Received { peer, read });
         }
         let upload = self.upload_info(now);
@@ -1740,7 +1755,7 @@ impl Runner {
             upload: meter,
             ..
         } = self;
-        let mut meter = Some(meter).filter(|m| m.logging());
+        let mut meter = Some(meter).filter(|m| m.takes_all());
         if !peers.contains_key(peer) {
             return Err(RunnerError::UnknownPeer);
         }
@@ -1851,7 +1866,7 @@ impl Runner {
             let (n, full) = write_channel(swarms, peer, key, now, rest, ride);
             off += n;
             control += n as u64;
-            if n > 0 && upload.logging() {
+            if n > 0 && upload.takes_all() {
                 let of = MeterInput::Control {
                     peer,
                     swarm: key,
@@ -2528,8 +2543,8 @@ impl Runner {
     /// over ([`PushReadReport::at`], the driver's clock, whole ms): a peer's
     /// own in the order they came, unless its clock went back, and those of
     /// one time by peer, in the peers' order, whichever came first. Where the
-    /// node's upload meter is the one that reads them
-    /// ([`Self::runs_uplink_meter`]), or its meter log is on
+    /// node's upload meter is one that reads them ([`Self::runs_uplink_meter`],
+    /// [`Self::runs_carried_meter`]), or its meter log is on
     /// ([`Self::set_meter_log`]), the tick takes them first.
     pub fn take_push_reads(&mut self) -> Vec<PushReadReport> {
         let mut out: Vec<PushReadReport> = Vec::new();

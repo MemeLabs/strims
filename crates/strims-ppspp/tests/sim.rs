@@ -2420,7 +2420,10 @@ impl Sim {
             }
             None => node.runner.handle_frame(rpeer, local, read, frame),
         };
-        if self.cfg.push_read && !node.runner.runs_uplink_meter() {
+        if self.cfg.push_read
+            && !node.runner.runs_uplink_meter()
+            && !node.runner.runs_carried_meter()
+        {
             let reads = node.runner.take_push_reads();
             self.push_reads.extend(reads.into_iter().map(|r| (to, r)));
         }

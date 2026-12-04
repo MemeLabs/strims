@@ -378,7 +378,7 @@ impl NodeIo for WasmIo {
 
 /// A link's socket or data channel: the `bufferedAmount` as its writer last
 /// saw it, after its latest send, for the capture, and as it is now, for the
-/// uplink meter.
+/// uplink meter and the carried meter.
 #[derive(Debug)]
 struct BufferedProbe {
     buffered: Arc<AtomicU64>,

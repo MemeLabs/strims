@@ -14,7 +14,7 @@ use strims_base::time::{Duration, Stamp, Time};
 use strims_binmap::Bin;
 use strims_ppspp::meter_log::{
     BudgetFacts, CapacityParts, ChannelFacts, MeterInput, MeterLinkKind, MeterPick, MeterReading,
-    MeterRecord, MeterTick, ReadingParts, SwarmFacts,
+    MeterRecord, MeterTick, PickedMeter, ReadingParts, SwarmFacts,
 };
 use strims_ppspp::meter_obs::Class;
 use strims_ppspp::{FrameRead, PeerKey, PushReadReport, ReadUnit, SeedAllocation, SwarmKey};
@@ -173,11 +173,15 @@ fn records() -> Vec<MeterRecord> {
         MeterInput::Hint(None),
         MeterInput::Hint(Some(u64::MAX)),
         MeterInput::Meter(MeterPick {
-            uplink: true,
+            meter: PickedMeter::Uplink,
             peers: vec![peer(1), peer(u32::MAX - 1)],
         }),
         MeterInput::Meter(MeterPick {
-            uplink: false,
+            meter: PickedMeter::Busy,
+            peers: Vec::new(),
+        }),
+        MeterInput::Meter(MeterPick {
+            meter: PickedMeter::Carried,
             peers: Vec::new(),
         }),
         MeterInput::PeerAdded(PeerKey::default()),
@@ -306,6 +310,14 @@ fn records() -> Vec<MeterRecord> {
             queue: false,
             shown: true,
         },
+        CapacityParts::Carried {
+            capacity: Some(f64::MIN_POSITIVE),
+            queue: true,
+        },
+        CapacityParts::Carried {
+            capacity: None,
+            queue: false,
+        },
     ] {
         records.push(MeterRecord {
             at: t0(),
@@ -406,6 +418,65 @@ fn a_nan_keeps_its_payload() {
     assert_eq!(t.swarms[0].early_rate.unwrap().to_bits(), nan().to_bits());
     assert_eq!(t.swarms[0].stream_rate.to_bits(), (-0.0f64).to_bits());
     assert_eq!(got.read.unwrap().parts().busy.to_bits(), nan().to_bits());
+}
+
+/// A pick's meter is the byte the uplink meter's flag was, 0 for the busy
+/// time's and 1 for the uplink meter's, and 2 for the carried meter's; a
+/// reading's meter is its tag of the same values.
+#[test]
+fn a_picks_meter_is_the_byte_its_flag_was() {
+    let body = |input: MeterInput, read: Option<MeterReading>| {
+        let mut body = Vec::new();
+        encode(
+            &MeterRecord {
+                at: t0(),
+                input,
+                read,
+            },
+            t0(),
+            &mut body,
+        );
+        body
+    };
+    for (n, meter) in [PickedMeter::Busy, PickedMeter::Uplink, PickedMeter::Carried]
+        .into_iter()
+        .enumerate()
+    {
+        let pick = MeterInput::Meter(MeterPick {
+            meter,
+            peers: Vec::new(),
+        });
+        // The tag, the meter, an empty list of peers.
+        assert_eq!(body(pick, None), [2, n as u8, 0], "{meter:?}");
+    }
+    let tag = |capacity| {
+        let b = body(MeterInput::Info, Some(reading(capacity)));
+        let ended = |n: usize| b[b.len() - n];
+        // After the meter's byte: of the busy time's a duration's flag, a
+        // capacity's, a flag and 8 bytes; of the uplink meter's a capacity's
+        // flag and two flags; of the carried meter's one flag.
+        ended(match capacity {
+            CapacityParts::Busy { .. } => 12,
+            CapacityParts::Uplink { .. } => 4,
+            CapacityParts::Carried { .. } => 3,
+        })
+    };
+    let busy = CapacityParts::Busy {
+        latest_floor: None,
+        drained: None,
+        draining: false,
+        written_peak: 0.0,
+    };
+    let uplink = CapacityParts::Uplink {
+        capacity: None,
+        queue: false,
+        shown: false,
+    };
+    let carried = CapacityParts::Carried {
+        capacity: None,
+        queue: false,
+    };
+    assert_eq!([tag(busy), tag(uplink), tag(carried)], [0, 1, 2]);
 }
 
 #[test]

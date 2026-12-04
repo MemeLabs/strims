@@ -643,7 +643,8 @@ fn exp_knob() -> Vec<&'static str> {
     let Some(v) = env("STRIMS_SIM_EXP").filter(|v| v.trim() != "off") else {
         return Vec::new();
     };
-    v.split(',')
+    let flags: Vec<&'static str> = v
+        .split(',')
         .map(str::trim)
         .filter(|f| !f.is_empty())
         .map(|f| {
@@ -653,7 +654,11 @@ fn exp_knob() -> Vec<&'static str> {
                 .find(|&k| k == f)
                 .unwrap_or_else(|| panic!("STRIMS_SIM_EXP: {f} is no flag"))
         })
-        .collect()
+        .collect();
+    if flags.contains(&"uplink-meter") && flags.contains(&"carried-meter") {
+        panic!("STRIMS_SIM_EXP: uplink-meter and carried-meter each give every node its meter");
+    }
+    flags
 }
 
 /// What `STRIMS_SIM_HOSTILE` makes of the first swarm's viewers.

@@ -466,9 +466,10 @@ pub(crate) struct State {
     /// When the capture last flushed, and last sampled the links.
     capture_flushed: Time,
     capture_sampled: Time,
-    /// [`NodeConfig::upload_meter`] may be the uplink meter, and when the
-    /// links' unsent bytes were last read for it.
-    meters_uplink: bool,
+    /// [`NodeConfig::upload_meter`] may read the links (the uplink meter or
+    /// the carried meter), and when the links' unsent bytes were last read
+    /// for it.
+    meter_reads_links: bool,
     unsent_sampled: Time,
     /// When they were last read for the meter log alone.
     unsent_logged: Time,
@@ -554,8 +555,11 @@ impl State {
         let rpc_class = vnic.add_qos_class(vnic.qos_root(), rpc::PEER_RPC_QOS_WEIGHT)?;
         let broker_class = vnic.add_qos_class(vnic.qos_root(), rpc::BROKER_QOS_WEIGHT)?;
         let mut runner = Runner::new(fork(&mut rng));
-        let meters_uplink = config.upload_meter == UploadMeterKind::Uplink;
-        runner.set_push_read(config.push_read || meters_uplink);
+        let meter_reads_links = matches!(
+            config.upload_meter,
+            UploadMeterKind::Uplink | UploadMeterKind::Carried
+        );
+        runner.set_push_read(config.push_read || meter_reads_links);
         runner.set_reads_unsent(reads_unsent);
         runner.set_upload_meter(config.upload_meter);
         // After the kind, which says whether a 0 stands.
@@ -644,7 +648,7 @@ impl State {
             echo_greed: config.echo_greed,
             capture_flushed: now,
             capture_sampled: Time::EPOCH,
-            meters_uplink,
+            meter_reads_links,
             unsent_sampled: Time::EPOCH,
             unsent_logged: Time::EPOCH,
         })
@@ -1044,12 +1048,12 @@ impl State {
     }
 
     /// Whether something reads the transports under the links: a capture,
-    /// the link log, the meter log or the uplink meter.
+    /// the link log, the meter log, the uplink meter or the carried meter.
     pub(crate) fn probes_links(&self) -> bool {
         self.capture.is_some()
             || self.link_sink.is_some()
             || self.meter_sink.is_some()
-            || self.meters_uplink
+            || self.meter_reads_links
     }
 
     /// Samples for the capture and the link log, at most every
@@ -1137,7 +1141,8 @@ impl State {
     }
 
     /// Tells the runner, while its meter is the uplink meter or may be by a
-    /// link's word ([`Runner::wants_unsent`]), what each ppspp peer's transport
+    /// link's word, or is the carried meter ([`Runner::wants_unsent`]), what
+    /// each ppspp peer's transport
     /// holds unsent, at most every runner's tick. A link without a reading has
     /// none to tell. The meter log asks too, on a period of its own while the
     /// meter doesn't.
@@ -1359,7 +1364,10 @@ impl State {
             log.record(link_id(peer), LinkEvent::Peer(host_id));
         }
         let pp = self.runner.add_peer(&host_id.to_bytes(), now);
-        if self.meter_sink.is_some() || self.capture.as_ref().is_some_and(|c| c.meter_only()) {
+        if self.meter_sink.is_some()
+            || self.capture.as_ref().is_some_and(|c| c.meter_only())
+            || self.runner.runs_carried_meter()
+        {
             let kind = match self.vnic.link_kind(peer) {
                 Some(LinkKind::Tcp) => MeterLinkKind::Tcp,
                 Some(LinkKind::Ws) => MeterLinkKind::WebSocket,
