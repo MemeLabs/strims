@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # Copyright 2026 Strims contributors
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The controller bench: its spec (SPEC_SHA, splits, seeds), the frozen
+"""The controller bench: its spec (SPEC_SHA, splits, seeds), the cells'
+margins on hand-built cells, the frozen
 objective's statistics and gate over made-up data, the ledger's freezing,
 budgets, charges and lock, what a VALIDATION view may tell, and the
 runner's pieces that run nothing (its plan, files, costs, a held use's
@@ -11,7 +12,9 @@ stood in for (tests/test_runner.py runs sims).
     python3 hack/controller-bench/tests/test_bench.py
 """
 
+import contextlib
 import fcntl
+import io
 import json
 import math
 import os
@@ -30,7 +33,9 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import spec  # noqa: E402  (first: it puts hack/ and hack/meter-corpus on the path)
+import bench  # noqa: E402
 import corpus_spec  # noqa: E402
+import feasibility  # noqa: E402
 import ledger  # noqa: E402
 import objective  # noqa: E402
 import runner  # noqa: E402
@@ -219,6 +224,126 @@ class SpecTest(unittest.TestCase):
                                        ("nonesuch", None, None, "a kind is one of")):
             with self.assertRaisesRegex(Refused, why, msg=(kind, only, seeds)):
                 spec.plan(kind, only, seeds)
+
+
+def star(**env):
+    """A hand-built calibration_star cell, honest, its settings `env` over
+    a full mesh of 3 viewers at 20 Mbit/s and a 10 Mbit/s seed for 60 s."""
+    return {"name": "hand-built", "test": "calibration_star",
+            "env": spec.knobs({"CAL_MESH": "full", "CAL_SECS": "60", "CAL_SEED_UP_MBIT": "10", "CAL_VIEWERS": "3",
+                               "HOSTILE": "off", **env})}
+
+
+# A WAN_RATE stream's demand on the wire over TCP, Mbit/s.
+WIRE = feasibility.WAN_RATE * feasibility.WIRE_PER_USEFUL["tcp"]
+
+
+class FeasibilityTest(unittest.TestCase):
+    def assertMargin(self, cell, value, binding, span=None):
+        m = feasibility.margin(cell)
+        self.assertAlmostEqual(m.value, value, places=9)
+        self.assertEqual(m.binding, binding)
+        if span is not None:
+            self.assertEqual(m.span, span)
+        self.assertEqual(m.infeasible, value < 1)
+
+    def test_seed_copy(self):
+        # A full mesh's seed sends one copy: its uplink over the stream on
+        # the wire, under 1 infeasible.
+        self.assertMargin(star(), 10 / WIRE, "seed copy", (0.0, math.inf))
+        self.assertMargin(star(CAL_SEED_UP_MBIT="2"), 2 / WIRE, "seed copy")
+        # A browser's stream takes WebRTC's wire.
+        self.assertMargin(star(RTC="chromium"), 10 / (feasibility.WAN_RATE * feasibility.WIRE_PER_USEFUL["webrtc"]),
+                          "seed copy")
+        # A star's seed sends each viewer its copy.
+        star3 = star()
+        del star3["env"]["STRIMS_SIM_CAL_MESH"]
+        self.assertMargin(star3, 10 / (3 * WIRE), "seed copy")
+
+    def test_swarm(self):
+        # Thin viewers: the seed and every viewer's uplink over every
+        # viewer's stream.
+        self.assertMargin(star(CAL_VIEWERS="15", CAL_VIEWER_UP_MBIT="1"), (10 + 15) / (15 * WIRE), "swarm")
+        self.assertMargin(star(CAL_VIEWERS="15", CAL_VIEWER_UP_MBIT="3"), (10 + 45) / (15 * WIRE), "swarm")
+
+    def test_mix_owes_hostile_viewers_nothing(self):
+        # The mix's free riders and liars serve nothing and are owed
+        # nothing: each viewer counts at the draw's honest share, here
+        # 1 - E[round(15 U[0.1, 0.2])] / 15 = 1 - 7 / 45.
+        honest = 1 - (2 * 1 + 3 * 0.5) / 1.5 / 15
+        self.assertMargin(star(CAL_VIEWERS="15", CAL_VIEWER_UP_MBIT="3", HOSTILE="mix"),
+                          (10 + 45 * honest) / (15 * honest * WIRE), "swarm")
+        # A grabber serves; it is owed nothing.
+        self.assertMargin(star(CAL_VIEWERS="10", CAL_VIEWER_UP_MBIT="1", HOSTILE="grabber:0.2"),
+                          (10 + 10) / (8 * WIRE), "swarm")
+
+    def test_halving_within_and_beyond_the_buffer(self):
+        # A halving the buffer absorbs leaves the steady margin; one it
+        # can't counts over its span: k (its stream less the buffer's)
+        # within its supply.
+        self.assertMargin(star(CAL_SEED_UP_MBIT="4", CAL_SEED_UP_SCALE="20:0.5 23:1"), 4 / WIRE, "seed copy",
+                          (23.0, math.inf))
+        self.assertMargin(star(CAL_SEED_UP_MBIT="4", CAL_SEED_UP_SCALE="20:0.5 80:1", CAL_SECS="120"),
+                          2 * 60 / (WIRE * (60 - feasibility.BUFFER_S)), "seed copy", (20.0, 80.0))
+        # From then on: the stream's end state is sustained.
+        self.assertMargin(star(CAL_SEED_UP_MBIT="4", CAL_SEED_UP_SCALE="20:0.5"), 2 / WIRE, "seed copy",
+                          (20.0, math.inf))
+        # An outage the buffer absorbs passes, a longer one doesn't.
+        self.assertMargin(star(UP_SCALE="seed@20:0 24:1"), 10 / WIRE, "seed copy")
+        self.assertMargin(star(UP_SCALE="seed@20:0 26:1"), 0.0, "seed copy", (20.0, 26.0))
+        # A viewer whose uplink is out receives nothing.
+        self.assertMargin(star(UP_SCALE="hosts:2@20:0 26:1"), 0.0, "uplink of host 2", (20.0, 26.0))
+        self.assertMargin(star(UP_SCALE="hosts:2@20:0 24:1"), 10 / WIRE, "seed copy")
+
+    def test_competing_upload(self):
+        # A competing upload takes an even share of its host's uplink while
+        # it runs: here half the seed's for 30 s.
+        self.assertMargin(star(CAL_SEED_UP_MBIT="6", COMPETE="seed@20:30"),
+                          3 * 30 / (WIRE * (30 - feasibility.BUFFER_S)), "seed copy", (20.0, 50.0))
+        # With two at once the node keeps a third; one the buffer's span
+        # outlasts takes nothing.
+        self.assertMargin(star(CAL_SEED_UP_MBIT="6", COMPETE="seed@20:30 30:10"),
+                          (3 * 20 + 2 * 10) / (WIRE * (30 - feasibility.BUFFER_S)), "seed copy", (20.0, 50.0))
+        self.assertMargin(star(CAL_SEED_UP_MBIT="6", COMPETE="seed@20:2"), 6 / WIRE, "seed copy")
+
+    def test_fixed_topology(self):
+        # Chains: the seed sends each its copy, each link the next one; a
+        # host that serves nothing cuts the chain behind it off, which the
+        # mix's one hostile viewer of 7 does in 4 of 7 draws.
+        chains = "link 0 1\nlink 1 2\nlink 2 3\nlink 0 4\nlink 4 5\nlink 5 6\nlink 0 7\n"
+        cell = star(CAL_VIEWERS="7", CAL_SEED_UP_MBIT="16", CAL_VIEWER_UP_MBIT="2", CAL_TOPOLOGY=chains)
+        del cell["env"]["STRIMS_SIM_CAL_MESH"]
+        self.assertMargin(cell, 2 / WIRE, "relay copy of host 1")
+        cell["env"]["STRIMS_SIM_CAL_VIEWER_UP_MBIT"] = "16"
+        self.assertMargin(cell, 16 / (3 * WIRE), "seed copy")
+        cell["env"]["STRIMS_SIM_HOSTILE"] = "mix"
+        self.assertMargin(cell, 0.0, "hosts that serve nothing cut honest viewers off")
+        self.assertAlmostEqual(feasibility.margin(cell).cut, 4 / 7)
+        # A full mesh leaves no viewer behind another.
+        self.assertEqual(feasibility.margin(star(CAL_VIEWERS="7", HOSTILE="mix")).cut, 0.0)
+
+    def test_scenarios(self):
+        # The slow viewer's downlink can't take the stream; the seed starved
+        # at half the stream for 80 s; a 3 s seed restart the buffer absorbs.
+        dev = spec.by_name(spec.DEV)
+        self.assertMargin(dev["wan-slow-viewer"], 1 / WIRE, "downlink of host 1")
+        m = feasibility.margin(dev["seed-starved"])
+        self.assertAlmostEqual(m.value, 0.5 * 80 / ((80 - feasibility.BUFFER_S) * feasibility.WIRE_PER_USEFUL["tcp"]))
+        self.assertFalse(feasibility.margin(dev["seed-restart"]).infeasible)
+        # INFEASIBLE is every split's cells under the threshold.
+        cells = spec.DEV + spec.VALIDATION + spec.TEST
+        self.assertEqual(spec.INFEASIBLE, tuple(c["name"] for c in cells if feasibility.margin(c).value < 1))
+        self.assertLessEqual({"wan-slow-viewer", "seed-starved", "val-outage-seed-tcp", "test-outage-viewers-tcp",
+                              "val-chain-tcp"}, set(spec.INFEASIBLE))
+
+    def test_report(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            bench.main(["margins"])
+        lines = out.getvalue().splitlines()
+        for c in spec.DEV + spec.VALIDATION + spec.TEST:
+            line = next(x for x in lines if x.split()[:1] == [c["name"]])
+            self.assertEqual(line.endswith("infeasible"), c["name"] in spec.INFEASIBLE, line)
 
 
 def base_ms(seed):
@@ -547,8 +672,8 @@ class LedgerTest(unittest.TestCase):
         # is verdict.STARTUP_SECS) through simlab's vocab, and takes its
         # quantiles with simlab's sketch.
         self.assertEqual(set(objective.PINNED), {
-            *(f"hack/controller-bench/{n}" for n in ("objective.py", "spec.py", "ledger.py", "view.py", "runner.py",
-                                                    "bench.py")),
+            *(f"hack/controller-bench/{n}" for n in ("objective.py", "spec.py", "feasibility.py", "ledger.py",
+                                                    "view.py", "runner.py", "bench.py")),
             *(f"hack/simlab/{n}" for n in ("scoring.py", "catalog.py", "semantic.py", "verdict.py", "vocab.py",
                                           "sketch.py", "sql/scoring.sql")),
             "crates/strims-wan/metrics.toml", "crates/strims-wan/vocab.toml"})

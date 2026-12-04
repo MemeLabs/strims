@@ -79,9 +79,11 @@ of its kind at every seed of its range, which every arm must run (a job
 missing fails the use), but DEV-core's, which may declare a subset of its
 cells and seeds (SUBSET_KINDS; the ledger records it).
 
-INFEASIBLE lists the cells no controller could serve from their uplinks (a
-feasibility check fills it before the objective is frozen): they leave the
-primary and stay under the guards (objective.py).
+INFEASIBLE lists the cells no controller could serve from their uplinks:
+those whose margin (feasibility.py's: supply over demand at the cell's
+worst sustained span) is under feasibility.THRESHOLD, 1. They leave the
+primary and stay under the guards (objective.py). `bench.py margins` prints
+every cell's margin.
 """
 
 import hashlib
@@ -91,10 +93,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 HACK = HERE.parent
-for _p in (HACK, HACK / "meter-corpus"):
+for _p in (HERE, HACK, HACK / "meter-corpus"):
     if str(_p) not in sys.path:
         sys.path.append(str(_p))
 import corpus_spec  # noqa: E402
+import feasibility  # noqa: E402
 import supplement_spec  # noqa: E402
 from simlab import suite as lab  # noqa: E402
 
@@ -438,8 +441,8 @@ KINDS = {
 TESTBED_SEEDS = (7401, 7499)
 # The kinds whose use may declare a subset of their cells and seeds.
 SUBSET_KINDS = ("dev-core",)
-# The cells no controller could serve from their uplinks.
-INFEASIBLE = ()
+# The cells no controller could serve from their uplinks: margin under 1.
+INFEASIBLE = feasibility.infeasible(DEV + VALIDATION + TEST)
 
 
 def cells_of(kind):
@@ -517,4 +520,4 @@ def spec_sha():
     return hashlib.sha256(json.dumps(spec(), separators=(",", ":"), sort_keys=True).encode()).hexdigest()
 
 
-SPEC_SHA = "2bc028961fd74dbef0b2f4152bc93be8e6fd6907ea2733f7a23cfe2a7a6d669f"
+SPEC_SHA = "f241df7d33a6deec3f5005b18cd70b2ea83305dc2e4f3ea55519fd9dfc4bc1c3"

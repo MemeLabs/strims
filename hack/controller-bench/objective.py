@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The controller program's frozen objective: whether an arm beats the base
 on a use's cells and seeds. The ledger's header pins its source, the
-bench's other code (spec, ledger, view, runner, bench), SPEC_SHA, and the
-lab's scoring code and files (simlab's scoring, catalog, semantic and
-verdict modules, scoring.sql, metrics.toml), and the collapse verdict's
-inputs (simlab's vocab and sketch modules, and vocab.toml, whose start
-anchor's horizon is verdict.STARTUP_SECS): PINNED, `pins`, freeze in
-ledger.py. A use refuses once any of them changes.
+bench's other code (spec, feasibility, ledger, view, runner, bench),
+SPEC_SHA, and the lab's scoring code and files (simlab's scoring,
+catalog, semantic and verdict modules, scoring.sql, metrics.toml), and the
+collapse verdict's inputs (simlab's vocab and sketch modules, and
+vocab.toml, whose start anchor's horizon is verdict.STARTUP_SECS): PINNED,
+`pins`, freeze in ledger.py. A use refuses once any of them changes.
 
 Over sides as simlab.scoring takes them ({(cell, seed): (k, src)}, the
 base's and the arm's, paired by cell and seed):
@@ -84,7 +84,7 @@ HELD = ("validation", "test")
 LAB = ROOT / "hack" / "simlab"
 PINNED = {
     **{f"hack/controller-bench/{n}": HERE / n
-       for n in ("objective.py", "spec.py", "ledger.py", "view.py", "runner.py", "bench.py")},
+       for n in ("objective.py", "spec.py", "feasibility.py", "ledger.py", "view.py", "runner.py", "bench.py")},
     **{f"hack/simlab/{n}": LAB / n
        for n in ("scoring.py", "catalog.py", "semantic.py", "verdict.py", "vocab.py", "sketch.py")},
     "hack/simlab/sql/scoring.sql": LAB / "sql" / "scoring.sql",

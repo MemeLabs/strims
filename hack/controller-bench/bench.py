@@ -3,12 +3,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The controller program's bench: its spec, its frozen objective and its
 ledger of uses (ledger.py's docs: the rules), and the runner of its uses
-(runner.py's docs). A thin command line over spec.py, objective.py,
-ledger.py, runner.py and view.py.
+(runner.py's docs). A thin command line over spec.py, feasibility.py,
+objective.py, ledger.py, runner.py and view.py.
 
   bench.py spec        SPEC_SHA, each kind's cells, seeds and budget, DEV's
                        cells (VALIDATION's and TEST's by count alone, and
                        how many are novel or shared: spec.py's docs)
+  bench.py margins     every cell's margin, what binds it and over which
+                       span, and which are infeasible (feasibility.py's
+                       docs)
   bench.py freeze      freezes the objective into the ledger's header, once,
                        before any use
   bench.py status      the frozen pins and whether any changed since, the
@@ -55,12 +58,14 @@ ledger.py, runner.py and view.py.
 """
 
 import argparse
+import math
 import shlex
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import feasibility  # noqa: E402
 import ledger as ledger_lib  # noqa: E402
 import objective  # noqa: E402
 import runner  # noqa: E402
@@ -103,6 +108,19 @@ def show_spec():
     for name, cells in (("VALIDATION", spec.VALIDATION), ("TEST", spec.TEST)):
         novel = sum(1 for c in cells if c["tag"] == "novel")
         print(f"{name}: {len(cells)} cells, {novel} novel, {len(cells) - novel} shared")
+
+
+def show_margins():
+    print(f"margin: supply over demand at the cell's worst sustained span (feasibility.py), "
+          f"infeasible under {feasibility.THRESHOLD:g}")
+    for split, cells in spec.SPLITS.items():
+        print(f"\n{split}:")
+        for name, m in feasibility.margins(cells).items():
+            span = ("" if m.span is None else f" from {m.span[0]:g} s on" if m.span[1] == math.inf
+                    else f" over {m.span[0]:g}-{m.span[1]:g} s")
+            cut = f", hostile draws cut a viewer off in {m.cut:.0%}" if m.cut else ""
+            mark = "  infeasible" if name in spec.INFEASIBLE else ""
+            print(f"  {name:40} {m.value:7.3f}  {m.binding}{span}{cut}{mark}")
 
 
 def show_status(ledger):
@@ -179,6 +197,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("spec")
+    sub.add_parser("margins")
     sub.add_parser("freeze")
     sub.add_parser("status")
     u = sub.add_parser("use")
@@ -209,6 +228,9 @@ def main(argv=None):
     try:
         if args.cmd == "spec":
             show_spec()
+            return
+        if args.cmd == "margins":
+            show_margins()
             return
         ledger = ledger_lib.Ledger()
         if args.cmd == "freeze":
