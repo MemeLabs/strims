@@ -1012,11 +1012,11 @@ impl Pair {
     }
 }
 
-/// A hybrid pair whose seed pushes to the leech, with two munros written,
-/// and the leech's STREAM_REQUEST of the stream from its first chunk and
-/// its STREAM_CANCEL.
-fn resubscribing() -> (Pair, Message<'static>, Message<'static>) {
-    let mut p = Pair::with(hybrid(), hybrid());
+/// A pair of `o` swarms whose seed pushes to the leech (in hybrid mode its
+/// allocation is pinned to it), with two munros written, and the leech's
+/// STREAM_REQUEST of the stream from its first chunk and its STREAM_CANCEL.
+fn resubscribing(o: SwarmOptions) -> (Pair, Message<'static>, Message<'static>) {
+    let mut p = Pair::with(o.clone(), o);
     p.seed
         .runner
         .pin_seed_allocation(p.seed.swarm, Some(vec![vec![p.seed.peer]]))
@@ -1050,14 +1050,21 @@ struct Drained {
     /// The chunks written, and the times their pushes were queued at.
     sent: usize,
     queued: std::collections::BTreeSet<Time>,
-    /// The pushes dropped stale, and dropped otherwise.
-    stale: usize,
+    /// The pushes dropped stale, counted by the time they were queued at,
+    /// and those dropped otherwise.
+    stale: BTreeMap<Time, usize>,
     dropped: usize,
 }
 
 /// Drains the seed's pushes to the leech, which reads nothing, and tells
 /// what became of them.
 fn drain_pushes(p: &mut Pair) -> Drained {
+    drain_pushes_in_order(p).0
+}
+
+/// [`drain_pushes`], and the chunks written, in order, each with the time
+/// its push was queued at.
+fn drain_pushes_in_order(p: &mut Pair) -> (Drained, Vec<(u64, Time)>) {
     let mut buf = vec![0u8; MTU];
     for _ in 0..1000 {
         if pushes(p) == 0 {
@@ -1073,9 +1080,10 @@ fn drain_pushes(p: &mut Pair) -> Drained {
     let mut d = Drained {
         sent: 0,
         queued: Default::default(),
-        stale: 0,
+        stale: BTreeMap::new(),
         dropped: 0,
     };
+    let mut written = Vec::new();
     p.seed.runner.drain_tap(|e| match e.kind {
         TapKind::DataSent {
             push: true,
@@ -1084,21 +1092,25 @@ fn drain_pushes(p: &mut Pair) -> Drained {
         } => {
             d.sent += usize::try_from(bin.base_length()).unwrap();
             d.queued.insert(queued);
+            for x in (bin.base_left().0..=bin.base_right().0).step_by(2) {
+                written.push((x / 2, queued));
+            }
         }
-        TapKind::PushStale { .. } => d.stale += 1,
+        TapKind::PushStale { queued, .. } => *d.stale.entry(queued).or_default() += 1,
         TapKind::DataDropped { push: true, .. } => d.dropped += 1,
         _ => {}
     });
-    d
+    (d, written)
 }
 
-/// `chunks` written once, their pushes queued at `at`, `stale` pushes
-/// dropped stale and none dropped otherwise.
-fn written_once(chunks: usize, at: Time, stale: usize) -> Drained {
+/// `chunks` written once, their pushes queued at `at`, the `stale` pushes
+/// (how many were queued at a time) dropped stale and none dropped
+/// otherwise.
+fn written_once(chunks: usize, at: Time, stale: &[(Time, usize)]) -> Drained {
     Drained {
         sent: chunks,
         queued: [at].into(),
-        stale,
+        stale: stale.iter().copied().collect(),
         dropped: 0,
     }
 }
@@ -1108,7 +1120,7 @@ fn a_resubscription_queues_each_push_once() {
     // A leech that requests a stream and cancels it, over and over, before
     // anything is sent: the backlog's chunks are queued once, not once per
     // request, and those stored while it was unsubscribed join them once.
-    let (mut p, request, cancel) = resubscribing();
+    let (mut p, request, cancel) = resubscribing(hybrid());
     p.seed.runner.set_tap(TapLevel::All);
     p.send_seed(&[request]);
     let once = pushes(&p);
@@ -1130,7 +1142,27 @@ fn a_resubscription_queues_each_push_once() {
     assert_eq!(pushes(&p), once + new);
     assert_eq!(p.seed.runner.peer_stats(p.seed.peer).unwrap().dropped, 0);
     let at = p.now;
-    assert_eq!(drain_pushes(&mut p), written_once(once + new, at, 0));
+    assert_eq!(drain_pushes(&mut p), written_once(once + new, at, &[]));
+}
+
+#[test]
+fn a_pull_resubscription_queues_each_push_once() {
+    // Outside hybrid mode pushes carry no time and never go stale: a leech
+    // that cancels and requests again, however long after, finds the
+    // backlog's pushes queued as they were, none dropped stale and none
+    // queued twice.
+    let (mut p, request, cancel) = resubscribing(pull());
+    p.seed.runner.set_tap(TapLevel::All);
+    p.send_seed(&[request]);
+    let once = pushes(&p);
+    assert_eq!(once, stored(&p));
+    for _ in 0..4 {
+        p.now += crate::scheduler_peer::push::PUSH_STALE * 2;
+        p.send_seed(&[cancel]);
+        p.send_seed(&[request]);
+        assert_eq!(pushes(&p), once);
+    }
+    assert_eq!(drain_pushes(&mut p), written_once(once, Time::EPOCH, &[]));
 }
 
 #[test]
@@ -1138,7 +1170,7 @@ fn a_resubscription_keeps_fresh_pushes_as_they_are() {
     // The leech cancels and requests again while the backlog's pushes are
     // fresh: they keep their place and the first request's time (a request
     // doesn't extend a push's wait), and none is queued twice.
-    let (mut p, request, cancel) = resubscribing();
+    let (mut p, request, cancel) = resubscribing(hybrid());
     p.seed.runner.set_tap(TapLevel::All);
     p.send_seed(&[request]);
     let first = p.now;
@@ -1148,17 +1180,45 @@ fn a_resubscription_keeps_fresh_pushes_as_they_are() {
     p.send_seed(&[cancel]);
     p.send_seed(&[request]);
     assert_eq!(pushes(&p), once);
-    assert_eq!(drain_pushes(&mut p), written_once(once, first, 0));
+    assert_eq!(drain_pushes(&mut p), written_once(once, first, &[]));
+}
+
+#[test]
+fn a_request_from_an_earlier_bin_writes_the_kept_pushes_first() {
+    // The leech subscribes from the backlog's middle, then, while those
+    // pushes are fresh, from its first chunk: the pushes queued for the
+    // first request keep their place and time, ahead of those of the
+    // chunks before the middle, which join the queue's back with the
+    // second request's time.
+    let (mut p, from_first, _) = resubscribing(hybrid());
+    p.seed.runner.set_tap(TapLevel::All);
+    let n = u64::try_from(stored(&p)).unwrap();
+    let mid = n / 2;
+    p.send_seed(&[Message::StreamRequest(crate::codec::StreamRequest {
+        stream: 0,
+        bin: Bin(2 * mid),
+    })]);
+    let first = p.now;
+    assert_eq!(pushes(&p), usize::try_from(n - mid).unwrap());
+    p.now += crate::scheduler_peer::push::PUSH_STALE / 2;
+    let second = p.now;
+    p.send_seed(&[from_first]);
+    assert_eq!(pushes(&p), usize::try_from(n).unwrap());
+    let (_, written) = drain_pushes_in_order(&mut p);
+    let kept = (mid..n).map(|x| (x, first));
+    let new = (0..mid).map(|x| (x, second));
+    assert_eq!(written, kept.chain(new).collect::<Vec<_>>());
 }
 
 #[test]
 fn a_resubscription_after_a_stall_pushes_the_backlog() {
     // The link stalls with the backlog queued, past PUSH_STALE, and the
-    // leech cancels and requests again: the stale pushes are dropped and
-    // each chunk is queued once more, with the new request's time, so the
-    // drained link writes every one.
-    let (mut p, request, cancel) = resubscribing();
+    // leech cancels and requests again: the stale pushes are dropped, with
+    // the first request's time, and each chunk is queued once more, with
+    // the new request's, so the drained link writes every one.
+    let (mut p, request, cancel) = resubscribing(hybrid());
     p.send_seed(&[request]);
+    let first = p.now;
     let once = pushes(&p);
     assert_eq!(once, stored(&p));
     p.seed.runner.set_tap(TapLevel::All);
@@ -1167,10 +1227,38 @@ fn a_resubscription_after_a_stall_pushes_the_backlog() {
     p.send_seed(&[cancel]);
     p.send_seed(&[request]);
     assert_eq!(pushes(&p), once);
-    assert_eq!(drain_pushes(&mut p), written_once(once, again, once));
+    assert_eq!(
+        drain_pushes(&mut p),
+        written_once(once, again, &[(first, once)])
+    );
     let st = p.seed.runner.push_stats(p.seed.swarm).unwrap();
     assert_eq!(st.stale_drops, once as u64);
     assert_eq!(p.seed.runner.peer_stats(p.seed.peer).unwrap().dropped, 0);
+}
+
+#[test]
+fn a_resubscription_at_push_stale_keeps_the_pushes() {
+    // The leech cancels and requests again exactly PUSH_STALE after its
+    // first request: the pushes have waited PUSH_STALE, not past it, so
+    // they stay queued with their time, and the next write, past it, drops
+    // them stale.
+    let (mut p, request, cancel) = resubscribing(hybrid());
+    p.seed.runner.set_tap(TapLevel::All);
+    p.send_seed(&[request]);
+    let first = p.now;
+    let once = pushes(&p);
+    assert_eq!(once, stored(&p));
+    p.now += crate::scheduler_peer::push::PUSH_STALE;
+    p.send_seed(&[cancel]);
+    p.send_seed(&[request]);
+    assert_eq!(pushes(&p), once);
+    let none_written = Drained {
+        sent: 0,
+        queued: Default::default(),
+        stale: [(first, once)].into(),
+        dropped: 0,
+    };
+    assert_eq!(drain_pushes(&mut p), none_written);
 }
 
 #[test]
@@ -1352,6 +1440,15 @@ fn late_data_behind_the_window_is_ignored_as_stale() {
 fn hybrid() -> SwarmOptions {
     SwarmOptions {
         push_mode: PushMode::Hybrid,
+        ..options()
+    }
+}
+
+/// Pull only: the seed still answers STREAM_REQUEST, with pushes that carry
+/// no time.
+fn pull() -> SwarmOptions {
+    SwarmOptions {
+        push_mode: PushMode::Off,
         ..options()
     }
 }
