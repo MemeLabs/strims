@@ -996,6 +996,50 @@ impl Pair {
         let swarm = self.seed.runner.swarm(self.seed.swarm).unwrap();
         swarm.store().window_start().base_offset()
     }
+
+    /// Hands the seed a frame from the leech holding `messages`.
+    fn send_seed(&mut self, messages: &[Message<'_>]) {
+        let mut frame = vec![0u8; MTU];
+        let mut cw = ChannelWriter::new(&mut frame, 1);
+        for m in messages {
+            cw.write(m).unwrap();
+        }
+        let n = cw.finish();
+        self.seed
+            .runner
+            .handle_frame(self.seed.peer, self.now, FrameRead::default(), &frame[..n])
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_resubscription_queues_each_push_once() {
+    // A leech that requests a stream and cancels it, over and over, before
+    // anything is sent: the backlog's chunks are queued once, not once per
+    // request.
+    let mut p = Pair::with(hybrid(), hybrid());
+    p.seed
+        .runner
+        .pin_seed_allocation(p.seed.swarm, Some(vec![vec![p.seed.peer]]))
+        .unwrap();
+    p.tick(100);
+    p.tick(100);
+    p.write(2);
+    let pushes = |p: &Pair| p.seed.runner.peer_stats(p.seed.peer).unwrap().queued_data[0];
+    let request = Message::StreamRequest(crate::codec::StreamRequest {
+        stream: 0,
+        bin: Bin(0),
+    });
+    let cancel = Message::StreamCancel(crate::codec::StreamCancel { stream: 0 });
+    p.send_seed(&[request]);
+    let once = pushes(&p);
+    assert!(once > 0);
+    for _ in 0..8 {
+        p.send_seed(&[cancel]);
+        p.send_seed(&[request]);
+        assert_eq!(pushes(&p), once);
+    }
+    assert_eq!(p.seed.runner.peer_stats(p.seed.peer).unwrap().dropped, 0);
 }
 
 #[test]

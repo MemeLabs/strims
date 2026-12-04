@@ -134,11 +134,12 @@
 //! # Streams and push
 //!
 //! STREAM_REQUEST subscribes the requester to a stream: what we have of it
-//! from the requested bin (at most a window back) is queued at high
-//! priority, and each new chunk of it is pushed as it is stored. A repeat
-//! from the same or a later bin only moves the subscription. STREAM_CANCEL
-//! unsubscribes. STREAM_OPEN is accepted only for a stream we requested
-//! from that peer, and makes the peer the stream's source. Outside
+//! from the requested bin (at most a window back) and haven't queued to it
+//! already is queued at high priority, and each new chunk of it is pushed
+//! as it is stored. A repeat from the same or a later bin only moves the
+//! subscription. STREAM_CANCEL unsubscribes, and leaves what is queued to
+//! go. STREAM_OPEN is accepted only for a stream we requested from that
+//! peer, and makes the peer the stream's source. Outside
 //! [`PushMode::Hybrid`], a source's announced chunks that nobody else was
 //! asked for are marked requested with no deadline and stay with it until
 //! it sends STREAM_CLOSE or the channel closes; such a source exists only
@@ -167,8 +168,9 @@
 //! - extra messages are deduplicated: a handshake, a restart, one pong,
 //!   one ask for reports and one message per stream and direction; a
 //!   report holds at most twice the stream count of entries;
-//! - STREAM_REQUEST walks only the stream's own bins, and none on a repeat;
-//!   STREAM_CLOSE walks only the bins left to sources, from the store's
+//! - STREAM_REQUEST walks only the stream's own bins, and none on a repeat,
+//!   and queues none already queued, so requesting and cancelling over and
+//!   over queues no bin twice; STREAM_CLOSE walks only the bins left to sources, from the store's
 //!   window;
 //! - invalid data releases its bin only inside our window;
 //! - routing keeps one route per channel, with one lag per stream.
@@ -1211,7 +1213,7 @@ impl PeerChannelScheduler {
     }
 
     /// Subscribes the peer to `stream` from `b` (or our tail) and queues
-    /// pushes of what we have of it. In hybrid mode the
+    /// pushes of what we have of it, each at most once. In hybrid mode the
     /// pushes carry the time they were queued (to drop stale ones), and
     /// `extra` marks a subscription beyond our interior stream.
     #[allow(clippy::too_many_arguments)]
@@ -1262,7 +1264,12 @@ impl PeerChannelScheduler {
                 }
             }
             while x <= s.have_bin_max.0 {
-                if s.announce_bins.filled_at(Bin(x)) && s.unannounced.empty_at(Bin(x)) {
+                // A push still queued from an earlier subscription isn't
+                // queued again.
+                if s.announce_bins.filled_at(Bin(x))
+                    && s.unannounced.empty_at(Bin(x))
+                    && !q.covers_data(self.peer, s.key, Bin(x), PeerPriority::High)
+                {
                     if q.push_data(self.peer, s.key, Bin(x), queued, PeerPriority::High) {
                         if let Some(l) = s.seed_log.as_mut() {
                             l.push_queued(self.peer, Bin(x), queued);
