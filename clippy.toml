@@ -8,6 +8,8 @@ disallowed-methods = [
   { path = "std::thread::spawn", reason = "core crates are single-threaded state machines" },
   { path = "std::thread::sleep", reason = "core crates never block" },
   { path = "std::env::var", reason = "configuration is passed in explicitly" },
+  { path = "tokio::sync::watch::Receiver::changed", reason = "a watch wakes its waiters in an order tokio's runtime rng draws, which no seed reaches; wait on a Notify", allow-invalid = true },
+  { path = "tokio::sync::watch::Receiver::wait_for", reason = "a watch wakes its waiters in an order tokio's runtime rng draws, which no seed reaches; wait on a Notify", allow-invalid = true },
 ]
 
 disallowed-types = [

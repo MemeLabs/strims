@@ -51,7 +51,9 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::net::SocketAddr;
-use std::sync::Arc;
+#[allow(clippy::disallowed_types)] // a batch's lock (`Moving`)
+use std::sync::Mutex;
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use strims_node_core::{
@@ -61,7 +63,7 @@ use strims_node_core::{
 use strims_vnic::LinkConfig;
 use strims_vnic::webrtc::{SdpType, SessionDescription};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time::Instant;
 
 use crate::link::Transport;
@@ -252,36 +254,90 @@ fn shifted(base: Instant, us: f64, floor: Instant) -> Instant {
     at.max(floor)
 }
 
+/// A batch's state, which the page moves as offers join the batch and its
+/// offers' tasks wait on. A move wakes the waiters in the order they began
+/// to wait, which is the order their offers joined, as [`Notify`] keeps
+/// its waiters; their timers then fire in that order where they share a
+/// millisecond. A `watch` channel's receivers wake in an order tokio draws
+/// from its runtime's rng, which no seed reaches (turmoil seeds it only
+/// under `tokio_unstable`), so a batch's offers would leave in another
+/// order in each process.
+#[allow(clippy::disallowed_types)] // the page's lock, taken between awaits on its runtime's thread
+struct Moving<T> {
+    value: Mutex<T>,
+    moved: Notify,
+}
+
+impl<T: Copy> Moving<T> {
+    #[allow(clippy::disallowed_types)] // the page's lock
+    fn new(value: T) -> Arc<Moving<T>> {
+        Arc::new(Moving {
+            value: Mutex::new(value),
+            moved: Notify::new(),
+        })
+    }
+
+    fn get(&self) -> T {
+        *self.value.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Changes the value by `f`, waking the waiters in the order they
+    /// began to wait.
+    fn modify(&self, f: impl FnOnce(&mut T)) {
+        f(&mut self.value.lock().unwrap_or_else(PoisonError::into_inner));
+        self.moved.notify_waiters();
+    }
+
+    /// Waits until the instant `at` reads from the value, which moves with
+    /// it, has come: the value then.
+    async fn wait(&self, at: impl Fn(T) -> Instant) -> T {
+        loop {
+            // Waiting before the value is read, so a move after the read
+            // wakes it, and a waiter woken waits again behind those woken
+            // before it.
+            let moved = self.moved.notified();
+            tokio::pin!(moved);
+            moved.as_mut().enable();
+            let value = self.get();
+            let when = at(value);
+            if Instant::now() >= when {
+                return value;
+            }
+            tokio::select! {
+                biased;
+                () = tokio::time::sleep_until(when) => {}
+                () = &mut moved => {}
+            }
+        }
+    }
+}
+
 /// An answering page's batch ([`LinkSetup::check_per_offer`]): when its
 /// first check goes, and how many offers it holds.
-type Batch = watch::Sender<(Instant, u32)>;
+type Batch = Arc<Moving<(Instant, u32)>>;
 
 /// An offer the page is asked to set at `now`, its check ready `ready`
 /// later, joins `batch` if that batch's first check is still to go, which
 /// then goes `ready` from now, and else opens the next: its batch and its
 /// place in it.
-fn join_batch(
-    batch: &mut Option<Batch>,
-    now: Instant,
-    ready: Duration,
-) -> (watch::Receiver<(Instant, u32)>, u32) {
+fn join_batch(batch: &mut Option<Batch>, now: Instant, ready: Duration) -> (Batch, u32) {
     if let Some(b) = batch.as_ref() {
-        let (first, offers) = *b.borrow();
+        let (first, offers) = b.get();
         if now < first {
-            b.send_replace((now + ready, offers + 1));
-            return (b.subscribe(), offers);
+            b.modify(|v| *v = (now + ready, offers + 1));
+            return (b.clone(), offers);
         }
     }
-    let (b, rx) = watch::channel((now + ready, 1));
-    *batch = Some(b);
-    (rx, 0)
+    let b = Moving::new((now + ready, 1));
+    *batch = Some(b.clone());
+    (b, 0)
 }
 
 /// With the host's draws, the offers a page is asked for while the first
 /// of them is still to be set ([`LinkSetup::make_per_offer`]): when that
 /// first setting comes, which each joining offer moves on, and how many
 /// it holds.
-type OfferBatch = (watch::Sender<Instant>, u32);
+type OfferBatch = (Arc<Moving<Instant>>, u32);
 
 /// An offer the page is asked for at `now` joins `batch` if its first
 /// setting is still to come, moving it on by `make`, and else opens the
@@ -291,36 +347,23 @@ fn join_offers(
     now: Instant,
     make: Duration,
     lead: impl FnOnce() -> Duration,
-) -> (watch::Receiver<Instant>, u32) {
+) -> (Arc<Moving<Instant>>, u32) {
     if let Some((b, offers)) = batch.as_mut()
-        && *b.borrow() > now
+        && b.get() > now
     {
-        b.send_modify(|first| *first += make);
+        b.modify(|first| *first += make);
         *offers += 1;
-        return (b.subscribe(), *offers - 1);
+        return (b.clone(), *offers - 1);
     }
-    let (b, rx) = watch::channel(now + lead());
-    *batch = Some((b, 1));
-    (rx, 0)
+    let b = Moving::new(now + lead());
+    *batch = Some((b.clone(), 1));
+    (b, 0)
 }
 
 /// Waits out its batch's first setting, which moves on as offers join it
 /// until it comes: that setting.
-async fn offers_set(mut first: watch::Receiver<Instant>) -> Instant {
-    loop {
-        let at = *first.borrow_and_update();
-        if Instant::now() >= at {
-            return at;
-        }
-        tokio::select! {
-            () = tokio::time::sleep_until(at) => {}
-            changed = first.changed() => {
-                if changed.is_err() {
-                    tokio::time::sleep_until(at).await;
-                }
-            }
-        }
-    }
+async fn offers_set(first: Arc<Moving<Instant>>) -> Instant {
+    first.wait(|at| at).await
 }
 
 /// When stack `me`'s page posts the offer at `place` of its batch, the
@@ -351,24 +394,9 @@ fn batch_check_at(first: Instant, place: u32, step: Duration) -> Instant {
 
 /// Waits out the check of the offer at `place` in its batch, whose first
 /// check moves, sooner or later, as each offer joins it.
-async fn batch_check(mut batch: watch::Receiver<(Instant, u32)>, place: u32, step: Duration) {
-    loop {
-        let (first, _) = *batch.borrow_and_update();
-        if Instant::now() >= first {
-            tokio::time::sleep_until(batch_check_at(first, place, step)).await;
-            return;
-        }
-        tokio::select! {
-            () = tokio::time::sleep_until(first) => {}
-            // The page opens the next batch only once this one's first
-            // check has gone, so a closed channel's wait is over too.
-            changed = batch.changed() => {
-                if changed.is_err() {
-                    tokio::time::sleep_until(first).await;
-                }
-            }
-        }
-    }
+async fn batch_check(batch: Batch, place: u32, step: Duration) {
+    let (first, _) = batch.wait(|(first, _)| first).await;
+    tokio::time::sleep_until(batch_check_at(first, place, step)).await;
 }
 
 /// How long past its tick a Chromium offer's gathering ends: 0.25 ms in 76
@@ -2050,7 +2078,7 @@ mod tests {
         let now = Instant::now();
         assert!(now >= first);
         let (next, place) = join_offers(&mut batch, now, me.make_per_offer, &mut lead);
-        assert_eq!((*next.borrow(), place), (now + me.set_ready, 0));
+        assert_eq!((next.get(), place), (now + me.set_ready, 0));
         assert_eq!(leads, 2);
     }
 
@@ -2067,20 +2095,61 @@ mod tests {
         let mut batch = None;
         let (a, pa) = join_batch(&mut batch, o, ms(3));
         let (_, pb) = join_batch(&mut batch, o + ms(1), ms(3));
-        assert_eq!(*a.borrow(), (o + ms(4), 2));
+        assert_eq!(a.get(), (o + ms(4), 2));
         let waiting = tokio::spawn(batch_check(a.clone(), pa, step));
         tokio::time::sleep_until(o + ms(2)).await;
         let (_, pc) = join_batch(&mut batch, o + ms(2), ms(1));
         assert_eq!((pa, pb, pc), (0, 1, 2));
-        let (first, offers) = *a.borrow();
+        let (first, offers) = a.get();
         assert_eq!((first, offers), (o + ms(3), 3), "the last joiner's draw");
         let at: Vec<_> = [pa, pb, pc].map(|p| batch_check_at(first, p, step)).into();
         assert_eq!(at, [o + ms(3), o + ms(3) + step, o + ms(3) + step * 2]);
         assert!(waiting.await.is_ok(), "the waiting check returns");
         assert_eq!(Instant::now(), o + ms(3), "the first check went sooner");
         let (d, pd) = join_batch(&mut batch, o + ms(3), ms(2));
-        assert_eq!((pd, *d.borrow()), (0, (o + ms(5), 1)));
-        assert_eq!(*a.borrow(), (o + ms(3), 3), "the closed batch stays");
+        assert_eq!((pd, d.get()), (0, (o + ms(5), 1)));
+        assert_eq!(a.get(), (o + ms(3), 3), "the closed batch stays");
+    }
+
+    /// A batch's waiting offers go on in the order they joined it, however
+    /// it moves: a move wakes them in the order they began to wait, and the
+    /// timers they then set, which share a millisecond, fire in that order.
+    #[tokio::test(start_paused = true)]
+    async fn a_batchs_offers_go_on_in_the_order_they_joined() {
+        const N: u32 = 16;
+        let o = Instant::now();
+        let (ms, us) = (Duration::from_millis, Duration::from_micros);
+        let (done_tx, mut done) = mpsc::unbounded_channel();
+        let (mut offers, mut checks) = (None, None);
+        let mut join = |now: Instant| {
+            let (first, set) = join_offers(&mut offers, now, us(100), || ms(10));
+            let (batch, check) = join_batch(&mut checks, now, ms(5));
+            let tx = done_tx.clone();
+            tokio::spawn(async move {
+                offers_set(first).await;
+                let _ = tx.send((false, set));
+            });
+            let tx = done_tx.clone();
+            tokio::spawn(async move {
+                batch_check(batch, check, us(10)).await;
+                let _ = tx.send((true, check));
+            });
+        };
+        for _ in 0..N {
+            join(o);
+        }
+        tokio::time::sleep_until(o + ms(1)).await;
+        // Both batches move, waking every offer in them.
+        join(o + ms(1));
+        drop(join);
+        drop(done_tx);
+        let mut went = (Vec::new(), Vec::new());
+        while let Some((check, place)) = done.recv().await {
+            if check { &mut went.1 } else { &mut went.0 }.push(place);
+        }
+        let joined: Vec<u32> = (0..=N).collect();
+        assert_eq!(went.0, joined, "the offers set");
+        assert_eq!(went.1, joined, "the checks went");
     }
 
     /// A shift moves an instant either way, never before its floor.

@@ -86,7 +86,10 @@ native and browser drivers can run them:
 - No global mutable state. Metrics are plain structs exposed by accessor.
 - Same seed, same inputs, same outputs. Every simulation asserts it.
 - Driver code that must touch the OS (the clock, sockets) allows the lint at
-  the call site with a comment. Every `tokio::select!` is `biased;`.
+  the call site with a comment. Every `tokio::select!` is `biased;`, and no
+  code waits on a `tokio::sync::watch` receiver: both take an order from
+  tokio's runtime rng, which no seed reaches (a watch wakes its waiters in
+  it). A `Notify` wakes its waiters in the order they began to wait.
 
 ## Hostile peers
 

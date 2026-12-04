@@ -992,8 +992,11 @@ async fn run() -> Result<(), String> {
         std::future::pending::<()>().await
     };
     // The page's lines end the run; the deadline covers a page that died.
+    // Biased, as every select (CONVENTIONS): a last line that comes with
+    // the deadline ends the run as the page's.
     let deadline = Duration::from_millis((end_ms + 15_000).saturating_sub(now_ms()));
     tokio::select! {
+        biased;
         () = receive => {}
         () = async { tokio::join!(send, drive, sample); } => {}
         () = tokio::time::sleep(deadline) => eprintln!("the page sent no last line"),
