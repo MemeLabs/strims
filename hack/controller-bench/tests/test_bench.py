@@ -11,13 +11,17 @@ stood in for (tests/test_runner.py runs sims).
     python3 hack/controller-bench/tests/test_bench.py
 """
 
+import fcntl
 import json
 import math
 import os
 import shutil
+import signal
 import stat
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -142,6 +146,36 @@ class SpecTest(unittest.TestCase):
         self.assertEqual(stacks, {None, corpus_spec.STACK_ENV["mixed"]["RTC"]})
         variants = {c["name"] for c in spec.TEST if "-variant-" in c["name"]}
         self.assertEqual(len(variants), 2 * len(corpus_spec.VARIANTS))
+
+    def test_unread_settings_hold_out_nothing(self):
+        # A setting the cell's test doesn't read changes nothing of its run,
+        # so it holds out no parameter: a copy of a DEV cell with one runs
+        # exactly that cell.
+        dev = spec.by_name(spec.DEV)
+
+        def copy(name, **env):
+            return {**dev[name], "env": {**dev[name]["env"], **spec.knobs(env)}}
+        for name, env in (("wan-residential-seed", {"CORPUS_SEED_UP_MBIT": "16"}),
+                          ("wan-residential-seed", {"CORPUS_SECOND_UP_MBIT": "33"}),
+                          ("wan-residential-seed", {"VIEWERS": "24"}),
+                          ("wan-residential-seed", {"CORPUS_VARY": "1"}),
+                          ("wan-residential-seed", {"CORPUS_KBIT": "750c"}),
+                          ("wan-mobile-viewers", {"CORPUS_ACCESS": "lte:9"}),
+                          ("star-15-10", {"CORPUS_SEED_UP_MBIT": "16"}),
+                          ("star-15-10", {"MBIT": "8"})):
+            c = copy(name, **env)
+            self.assertEqual(spec.params(c), spec.params(dev[name]), (name, env))
+            for split in ("validation", "test"):
+                self.assertEqual(spec.held_out(c, split, spec.DEV), [], (name, env, split))
+        # Where the test reads it, it counts: a seed that relays too takes a
+        # viewer count, the corpus's residential family its seed's uplink,
+        # but its star family takes calibration_star's.
+        self.assertEqual(spec.params(copy("seed-and-relay", VIEWERS="24"))["viewers"], 24)
+        corpus = {**dev["wan-residential-seed"], "test": spec.CORPUS_TEST,
+                  "env": {"STRIMS_SIM_CORPUS": "residential", "STRIMS_SIM_CORPUS_SEED_UP_MBIT": "16"}}
+        self.assertIn(16.0, spec.params(corpus)["ups"])
+        corpus["env"]["STRIMS_SIM_CORPUS"] = "star"
+        self.assertNotIn(16.0, spec.params(corpus)["ups"])
 
     def test_seed_ranges(self):
         ranges = [tuple(k["seeds"]) for k in spec.KINDS.values()] + [spec.TESTBED_SEEDS]
@@ -509,12 +543,15 @@ class LedgerTest(unittest.TestCase):
 
     def test_pins(self):
         # The bench's code, and what the lab scores and judges with.
+        # The collapse verdict reads vocab.toml (its start anchor's horizon
+        # is verdict.STARTUP_SECS) through simlab's vocab, and takes its
+        # quantiles with simlab's sketch.
         self.assertEqual(set(objective.PINNED), {
             *(f"hack/controller-bench/{n}" for n in ("objective.py", "spec.py", "ledger.py", "view.py", "runner.py",
                                                     "bench.py")),
-            *(f"hack/simlab/{n}" for n in ("scoring.py", "catalog.py", "semantic.py", "verdict.py",
-                                          "sql/scoring.sql")),
-            "crates/strims-wan/metrics.toml"})
+            *(f"hack/simlab/{n}" for n in ("scoring.py", "catalog.py", "semantic.py", "verdict.py", "vocab.py",
+                                          "sketch.py", "sql/scoring.sql")),
+            "crates/strims-wan/metrics.toml", "crates/strims-wan/vocab.toml"})
         for key, path in objective.PINNED.items():
             self.assertEqual(path, objective.ROOT / key)
         self.assertEqual(set(self.pins()), {"spec_sha", "guard_ratio", *objective.PINNED})
@@ -645,6 +682,56 @@ class LedgerTest(unittest.TestCase):
         with self.assertRaisesRegex(Refused, r"RuntimeError: star-3-10 died; dev-core-01 is spent"):
             self.use(sides_of=died)
         self.assertEqual(self.ledger.of("dev-core")[0]["reason"], "RuntimeError: star-3-10 died")
+
+    def test_interrupted_held_use_resumes(self):
+        # A held use interrupted is marked so, charged once, and resumes
+        # under its id with its charge: no new line, no budget spent, its
+        # tables its id's. Any other use interrupted fails.
+        self.freeze()
+        calls = []
+
+        def stopped(cells, seeds, charged):
+            calls.append((charged.id, charged.time))
+            if charged.id.startswith("validation-"):
+                # Its runner holds its run lock while it runs.
+                self.assertIsNone(self.ledger.hold(charged.id))
+            raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.use("validation", sides_of=stopped)
+        line = self.ledger.entry("validation-01")
+        self.assertEqual((line["status"], line["reason"]), ("interrupted", ledger.HELD_INTERRUPTED))
+        self.assertFalse((self.ledger.private / "validation-01" / "failure.json").exists())
+        self.assertEqual(self.ledger.left("validation"), 2)
+        self.assertTrue(any("bench.py resume validation-01" in s for s in self.said))
+        # Not while another call runs it, nor once a pin changed.
+        hold = self.ledger.hold("validation-01")
+        with self.assertRaisesRegex(Refused, "another call runs validation-01"):
+            ledger.resume(self.ledger, "validation-01", self.sides, pins=self.pins())
+        os.close(hold)
+        with self.assertRaisesRegex(Refused, "changed since"):
+            ledger.resume(self.ledger, "validation-01", self.sides, pins={**self.pins(), "spec_sha": "0" * 64})
+
+        def again(cells, seeds, charged):
+            calls.append((charged.id, charged.time))
+            self.assertEqual(self.ledger.entry(charged.id)["status"], "started")
+            return self.sides(cells, seeds, charged)
+        entry = ledger.resume(self.ledger, "validation-01", again, pins=self.pins(), say=self.said.append)
+        self.assertEqual((entry["id"], entry["status"], entry["passed"]), ("validation-01", "done", True))
+        self.assertEqual(calls[0], calls[1])
+        self.assertEqual(len(self.ledger.of("validation")), 1)
+        self.assertEqual(self.ledger.left("validation"), 2)
+        line = self.ledger.entry("validation-01")
+        self.assertEqual((line["status"], line["reason"], len(line["resumed"])), ("done", None, 1))
+        self.assertEqual(Path(entry["private"]), self.ledger.private / "validation-01" / "tables.json")
+        for uid, why in (("validation-01", "is done"), ("validation-09", "no such use")):
+            with self.assertRaisesRegex(Refused, why):
+                ledger.resume(self.ledger, uid, self.sides, pins=self.pins())
+        # A DEV use interrupted fails, spent, and doesn't resume.
+        with self.assertRaises(KeyboardInterrupt):
+            self.use(sides_of=stopped)
+        self.assertEqual(self.ledger.entry("dev-core-01")["status"], "failed")
+        with self.assertRaisesRegex(Refused, "only a VALIDATION or TEST use resumes"):
+            ledger.resume(self.ledger, "dev-core-01", self.sides, pins=self.pins())
 
     def test_unreadable_line_stops_charges(self):
         self.freeze()
@@ -871,14 +958,24 @@ class RowsTest(unittest.TestCase):
             self.assertFalse(ledger.same_build("d" * 40, "e" * 40))
         self.assertTrue(ledger.same_build("d" * 40, "d" * 40))
 
-    def test_arm_over_a_cell_setting(self):
-        # An honest arm: a local job records its cell's mix, a farm job the arm's off.
-        self.arms[1]["env"] = {"STRIMS_SIM_HOSTILE": "off"}
-        for made in (self.local, self.farm):
-            made()
-            hostile = self.job("cand", 7001)["env"]["STRIMS_SIM_HOSTILE"]
-            self.assertEqual(hostile, "mix" if made == self.local else "off")
-            self.sides()
+    def test_arm_over_a_cell_setting_refused(self):
+        # No arm sets what a cell of any split sets: an honest arm would run
+        # VALIDATION and TEST without the mix, another uplink their cells
+        # on DEV's. DEV sets COMPETE alone of these, the corpus's cells
+        # CORPUS_SEED_UP_MBIT.
+        for key, value in (("STRIMS_SIM_HOSTILE", "off"), ("STRIMS_SIM_COMPETE", "seed@1:2"),
+                           ("STRIMS_SIM_CORPUS_SEED_UP_MBIT", "16"), ("STRIMS_SIM_VIEWER_UP_MBIT", "4")):
+            for i in (0, 1):
+                arms = [dict(a, env={**a["env"]}) for a in self.arms]
+                arms[i]["env"][key] = value
+                for kind in spec.KINDS:
+                    with self.assertRaisesRegex(Refused, f"{arms[i]['name']} sets {key}, which cells set"):
+                        ledger.check_arms(kind, arms)
+                for made in (self.local, self.farm):
+                    made()
+                    with self.assertRaisesRegex(Refused, f"sets {key}.*nothing is spent"):
+                        ledger.rows_sides("exp", self.labels, "dev-core", arms, ["star-3-10"], [7001, 7002])
+        ledger.check_arms("validation", self.arms)
 
     def test_env_wrong(self):
         self.assertEqual(ledger.env_wrong({"A": "1"}, {"A": "1"}, {"C": "x"}, "suite", 1), [])
@@ -1005,6 +1102,302 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(index["arms"], {a["name"]: a["sha"]})
             for pending in (False, True):
                 self.assertFalse(lab.farm_index(name, pending).exists())
+
+
+    def test_environment(self):
+        # A STRIMS_SIM_* variable of the runner's own environment, which a
+        # local job would inherit, is named and refused before anything.
+        led = ledger.Ledger(self.tmp / "controller-bench")
+        with led.lock():
+            led.freeze(objective.pins(spec.SPEC_SHA))
+        sha = lab.git("rev-parse", "HEAD")
+        arms = [{"name": "base", "ref": "HEAD", "sha": sha, "env": {}},
+                {"name": "cand", "ref": "HEAD", "sha": sha, "env": {"STRIMS_SIM_EXP": "carried-meter"}}]
+        with (mock.patch.dict(os.environ, {"STRIMS_SIM_TCP": "1", "STRIMS_SIM_HOSTILE": "off"}),
+              mock.patch.object(runner, "Local", side_effect=AssertionError("built")),
+              mock.patch.object(runner, "Farm", side_effect=AssertionError("built"))):
+            for call in (lambda: runner.use(led, "dev-core", "lane", arms, "note", where="local"),
+                         lambda: runner.resume(led, "validation-01")):
+                with self.assertRaisesRegex(Refused, "environment sets STRIMS_SIM_HOSTILE, STRIMS_SIM_TCP, which a "
+                                                     "local job would inherit"):
+                    call()
+        self.assertEqual(led.entries(), [])
+        runner.check_environment({"PATH": "/bin", "SIM_DB_ROOT": "/x"})
+
+    def test_own_names(self):
+        # A held use's matrices are named for it: by their inputs, then its
+        # id and a digest of the ledger, the id and the charge, so that a
+        # resumed use's are its first run's and no other use's, of this
+        # ledger or another, are.
+        cells = [spec.by_name(spec.VALIDATION)["val-churn-tcp"]]
+        sha = lab.git("rev-parse", "HEAD")
+        arms = [{"name": "base", "ref": "HEAD", "sha": sha, "env": {}},
+                {"name": "cand", "ref": "HEAD", "sha": sha, "env": {"STRIMS_SIM_EXP": "carried-meter"}}]
+        farm = runner.Farm(cells, [7101], arms, True, self.tmp, ["--local"], lambda *_: None)
+        by_inputs = farm.names()
+
+        def named(root, uid, time):
+            farm.own_names(mock.Mock(ledger=ledger.Ledger(root), id=uid, time=time))
+            return farm.names()
+        use = (self.tmp / "a", "validation-01", "2026-12-04T10:00:00+00:00")
+        first = named(*use)
+        self.assertEqual(len(first), 2)
+        for name, base in zip(first, by_inputs):
+            self.assertRegex(name, rf"^{base[:-3]}-validation-01-[0-9a-f]{{6}}-00$")
+            path = self.tmp / "farm" / f"{name}.toml"
+            self.assertIn(str(path), farm.matrices)
+            self.assertTrue(path.read_text().startswith(f"# sim-suite farm {name[:-3]}: val-churn-tcp"))
+        self.assertEqual({farm.of[a["name"]][0] for a in arms}, {n[:-3] for n in first})
+        self.assertEqual(named(*use), first)
+        for other in ((self.tmp / "b", use[1], use[2]), (use[0], "validation-02", use[2]),
+                      (use[0], use[1], "2026-12-04T10:00:01+00:00")):
+            self.assertFalse(set(named(*other)) & set(first), other)
+
+
+# A stand-in for the main checkout's farm.py: `build` passes, `estimate`
+# quotes, and `run` takes its run's lock and makes its state as farm.py
+# does, then (FAKE_FARM_MODE=done) writes a line for each job of every
+# matrix that has none, its flush its run's, or (wait) writes the first
+# job's line and flush, waits for a signal (FAKE_FARM_WAIT s at most) and
+# cleans up. It records what it saw in FAKE_FARM_OUT/run-<pid>.json: its
+# session, the signals it took, whether it finished its cleanup.
+FAKE_FARM = r'''
+import datetime, fcntl, json, os, signal, sys, time, tomllib
+from pathlib import Path
+
+out = Path(os.environ["FAKE_FARM_OUT"])
+state = Path(__file__).resolve().parents[2] / "target" / "sim-farm"
+cmd, toml = sys.argv[1], [a for a in sys.argv[2:] if a.endswith(".toml")]
+if cmd == "build":
+    sys.exit(0)
+if cmd == "estimate":
+    print(json.dumps({"jobs": 2, "have_rows": 0, "wall_s": 60, "cost": 0.0, "s3_cost": 0.0}))
+    sys.exit(0)
+names = sorted(Path(a).stem for a in toml)
+run = "+".join(names)
+signals = []
+signal.signal(signal.SIGINT, lambda *_: signals.append("INT"))
+signal.signal(signal.SIGTERM, lambda *_: signals.append("TERM"))
+(state / "live").mkdir(parents=True, exist_ok=True)
+fd = os.open(state / "live" / f"{run}.pid", os.O_RDWR | os.O_CREAT, 0o644)
+fcntl.flock(fd, fcntl.LOCK_EX)
+os.ftruncate(fd, 0)
+os.pwrite(fd, json.dumps({"run": run, "matrices": names, "pid": os.getpid()}).encode(), 0)
+(state / run).mkdir(parents=True, exist_ok=True)
+(state / run / "matrices").write_text("\n".join(names) + "\n")
+for n in names:
+    (state / n).mkdir(exist_ok=True)
+rec = {"pid": os.getpid(), "sid": os.getsid(0), "names": names, "run": run, "argv": sys.argv[1:]}
+
+
+def log(text):
+    with open(state / names[0] / "farm.log", "a") as f:
+        f.write(text + "\n")
+
+
+def done(code):
+    rec["signals"] = signals
+    (out / f"run-{os.getpid()}.json").write_text(json.dumps(rec))
+    sys.exit(code)
+
+
+def lines(a, seeds):
+    now = datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds")
+    m = tomllib.loads(Path(a).read_text())
+    index = state / Path(a).stem / "index.jsonl"
+    have = {json.loads(x)["id"] for x in index.read_text().splitlines()} if index.exists() else set()
+    with open(index, "a") as f:
+        for s in seeds or m["axes"]["STRIMS_SIM_SEED"]:
+            if f"{Path(a).stem}:{s}" not in have:
+                f.write(json.dumps({"id": f"{Path(a).stem}:{s}", "key": f"{Path(a).stem}:{s}", "test": m["test"],
+                                    "arm": next(iter(m["arms"])), "env": {**m["env"], "STRIMS_SIM_SEED": s},
+                                    "src": f"farm/{run}/local/0", "at": now}) + "\n")
+    flush = Path(os.environ["SIM_DB_ROOT"]) / "cache" / "farm" / run / "local" / "0"
+    flush.mkdir(parents=True, exist_ok=True)
+    (flush / "runs.parquet").touch()
+
+
+if os.environ.get("FAKE_FARM_MODE") == "done":
+    for a in toml:
+        lines(a, None)
+    log("done")
+    done(0)
+first = sorted(toml)[0]
+lines(first, tomllib.loads(Path(first).read_text())["axes"]["STRIMS_SIM_SEED"][:1])
+(out / "ready").write_text(str(os.getpid()))
+deadline = time.time() + float(os.environ.get("FAKE_FARM_WAIT", "30"))
+while not signals and time.time() < deadline:
+    time.sleep(0.05)
+if not signals:
+    done(1)
+log("interrupted")
+time.sleep(0.5)
+log("cleaned up")
+rec["cleaned"] = True
+done(130)
+'''
+
+
+class FarmInterruptTest(unittest.TestCase):
+    """A held farm use interrupted, recovered and resumed, through the
+    runner and a stand-in farm.py (FAKE_FARM) in a temporary farm: no sim,
+    no catalog (a use's scoring is stood in for)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="controller-bench-"))
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.state = self.tmp / "target" / "sim-farm"
+        self.state.mkdir(parents=True)
+        (self.tmp / "hack" / "sim-farm").mkdir(parents=True)
+        (self.tmp / "hack" / "sim-farm" / "farm.py").write_text(FAKE_FARM)
+        self.out = self.tmp / "out"
+        self.out.mkdir()
+        cell = spec.by_name(spec.VALIDATION)["val-churn-tcp"]
+        for p in (mock.patch.dict(spec.SPLITS, {"validation": [cell]}),
+                  mock.patch.dict(spec.KINDS, {"validation": {**spec.KINDS["validation"], "seeds": (7101, 7101)}}),
+                  mock.patch.dict(os.environ, {"FAKE_FARM_OUT": str(self.out), "FAKE_FARM_MODE": "wait"}),
+                  mock.patch.object(lab, "farm_root", return_value=self.tmp),
+                  mock.patch.object(runner.store, "farm_state", return_value=self.state),
+                  mock.patch.object(lab, "simdb", return_value=mock.Mock(
+                      pull_sources=lambda srcs: [], arm_label=lambda knob, sim, arm, env: arm)),
+                  mock.patch.object(lab, "index_catalog"),
+                  mock.patch.object(ledger, "check_jobs"),
+                  mock.patch.object(ledger, "scorecard", return_value=None),
+                  mock.patch.object(objective, "score", side_effect=self.score)):
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(spec, "SPEC_SHA", spec.spec_sha())
+        p.start()
+        self.addCleanup(p.stop)
+        self.ledger = ledger.Ledger(self.tmp / "controller-bench")
+        with self.ledger.lock():
+            self.ledger.freeze(objective.pins(spec.spec_sha()))
+        sha = lab.git("rev-parse", "HEAD")
+        self.arms = [{"name": "base", "ref": "HEAD", "sha": sha, "env": {}},
+                     {"name": "cand", "ref": "HEAD", "sha": sha, "env": {"STRIMS_SIM_EXP": "carried-meter"}}]
+        self.said = []
+
+    def score(self, cells, base, arm, split, infeasible, title=None, seeds=None, novel=None):
+        names = [c["name"] for c in cells]
+        d = data(names, [[0.9] * len(seeds)] * len(names), seeds=seeds)
+        return objective.judge(d, split, novel=novel), d
+
+    def use(self):
+        return runner.use(self.ledger, "validation", "lane", self.arms, "a change", where="farm",
+                          farm_args=["--local"], yes=True, say=self.said.append)
+
+    def signal_when_ready(self, signum):
+        """Sends this process `signum` once the stand-in's run waits."""
+        def send():
+            for _ in range(600):
+                if (self.out / "ready").exists():
+                    os.kill(os.getpid(), signum)
+                    return
+                time.sleep(0.05)
+        t = threading.Thread(target=send, daemon=True)
+        t.start()
+        return t
+
+    def runs(self):
+        return [json.loads(p.read_text()) for p in sorted(self.out.glob("run-*.json"), key=lambda p: p.stat().st_mtime)]
+
+    def stopped_as_farm_stop_does(self, run):
+        # One SIGINT, to the stand-in itself in a session of its own, and
+        # its cleanup waited for: never killed.
+        self.assertEqual(run["signals"], ["INT"])
+        self.assertTrue(run.get("cleaned"))
+        self.assertNotEqual(run["sid"], os.getsid(0))
+        with self.assertRaises(ProcessLookupError):
+            os.kill(run["pid"], 0)
+
+    def shared_state(self):
+        return sorted(p.name for p in self.state.iterdir() if p.name != "live")
+
+    def test_interrupt_recover_resume(self):
+        # ^C: farm.py is stopped as `farm.py stop` does, the run's state
+        # moves privately, the use is marked interrupted, charged once.
+        self.signal_when_ready(signal.SIGINT)
+        with self.assertRaises(KeyboardInterrupt):
+            self.use()
+        (first,) = self.runs()
+        self.stopped_as_farm_stop_does(first)
+        self.assertTrue(any("one SIGINT, as `farm.py stop` does" in s for s in self.said))
+        line = self.ledger.entry("validation-01")
+        self.assertEqual((line["status"], line["reason"], line["farm_run"]),
+                         ("interrupted", ledger.HELD_INTERRUPTED, first["run"]))
+        self.assertEqual(self.ledger.left("validation"), 2)
+        private = self.ledger.private / "validation-01"
+        self.assertEqual(self.shared_state(), [])
+        self.assertEqual(sorted(p.name for p in (private / "farm").iterdir()), sorted([*first["names"], first["run"]]))
+        self.assertEqual(sorted(json.loads((private / "farm.json").read_text())["matrices"]), first["names"])
+        self.assertIn("cleaned up", (private / "farm" / first["names"][0] / "farm.log").read_text())
+        for name in first["names"]:
+            self.assertRegex(name, r"^s[0-9a-f]{5}-validation-01-[0-9a-f]{6}-00$")
+
+        # A runner killed outright leaves its run's state in the farm's and
+        # its line started: recovery leaves both while a farm.py runs the
+        # run, or a runner runs the use, and then takes them.
+        for p in (private / "farm").iterdir():
+            shutil.move(str(p), str(self.state / p.name))
+        with self.ledger.lock():
+            self.ledger.update(line["n"], {"status": "started"})
+        fd = os.open(self.state / "live" / f"{first['run']}.pid", os.O_RDWR)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        runner.recover(self.ledger, self.said.append)
+        self.assertIn("validation-01: a farm.py runs its farm run still", self.said[-1])
+        os.close(fd)
+        hold = self.ledger.hold("validation-01")
+        runner.recover(self.ledger, self.said.append)
+        os.close(hold)
+        self.assertEqual(self.shared_state(), sorted([*first["names"], first["run"]]))
+        self.assertEqual(self.ledger.entry("validation-01")["status"], "started")
+        with self.assertRaisesRegex(Refused, "validation-01 is started"):
+            ledger.resumable(self.ledger, "validation-01")
+        runner.recover(self.ledger, self.said.append)
+        self.assertEqual(self.shared_state(), [])
+        self.assertEqual(self.ledger.entry("validation-01")["status"], "interrupted")
+
+        # Resumed: its matrices under their names, its state back in the
+        # farm's for farm.py, its lines its own run's, the one written
+        # before the interrupt too, and its rows' sources new since the
+        # charge, the interrupted run's too: charged once.
+        self.assertEqual(json.loads((private / "before.json").read_text())["sources"], [])
+        time.sleep(1)
+        os.environ["FAKE_FARM_MODE"] = "done"
+        entry = runner.resume(self.ledger, "validation-01", farm_args=["--local"], yes=True, say=self.said.append)
+        self.assertEqual((entry["id"], entry["status"], entry["passed"], entry["runs"]),
+                         ("validation-01", "done", True, 2))
+        second = self.runs()[-1]
+        self.assertEqual((second["names"], second["run"]), (first["names"], first["run"]))
+        self.assertEqual(len(self.ledger.of("validation")), 1)
+        self.assertEqual(self.ledger.left("validation"), 2)
+        line = self.ledger.entry("validation-01")
+        self.assertEqual((line["status"], line["farm_run"], len(line["resumed"])), ("done", first["run"], 1))
+        srcs = json.loads((private / "sources.json").read_text())["sources"]
+        self.assertEqual(srcs, [f"farm/{first['run']}/local/0"])
+        self.assertEqual(self.shared_state(), [])
+        log = (private / "farm" / first["names"][0] / "farm.log").read_text()
+        self.assertEqual(log.splitlines()[-3:], ["interrupted", "cleaned up", "done"])
+
+    def test_sigterm(self):
+        # A SIGTERM to the runner (a `timeout`'s) takes the same path as ^C.
+        os.environ["FAKE_FARM_WAIT"] = "10"
+        taken = []
+
+        def handler(*_):
+            taken.append("TERM")
+        was = signal.signal(signal.SIGTERM, handler)
+        self.addCleanup(signal.signal, signal.SIGTERM, was)
+        self.signal_when_ready(signal.SIGTERM)
+        with self.assertRaises(KeyboardInterrupt) as got:
+            self.use()
+        self.assertEqual((type(got.exception), got.exception.signum), (runner.Interrupted, signal.SIGTERM))
+        self.assertEqual(taken, [])
+        (run,) = self.runs()
+        self.stopped_as_farm_stop_does(run)
+        self.assertEqual(self.ledger.entry("validation-01")["status"], "interrupted")
+        self.assertEqual(self.shared_state(), [])
+        self.assertIs(signal.getsignal(signal.SIGTERM), handler)
 
 
 if __name__ == "__main__":

@@ -16,10 +16,13 @@ worktree shares them, in a directory of mode 0700:
                      (never while a use runs), waited for LOCK_WAIT_S
       private/<id>/  a VALIDATION or TEST use's own (0600 files): its full
                      tables (tables.json), per cell, which its view never
-                     tells; the cache sources its runs made (sources.json);
+                     tells; the private cache's sources at its charge
+                     (before.json) and those its runs made (sources.json);
                      why it failed (failure.json: the ledger and the
                      console are told only that it did); its farm run's
-                     output (farm.log) and state (farm/)
+                     matrices (farm.json), output (farm.log) and state
+                     (farm/); its run lock (run.lock), which its runner
+                     holds while it runs
       sim-db/        the private cache and lake of VALIDATION's and TEST's
                      rows (SIM_DB_ROOT of their runs and their scoring),
                      never the shared one's
@@ -40,17 +43,29 @@ worktree shares them, in a directory of mode 0700:
   edited) stops every charge until it is seen to. A line is written by
   replacing the file, so a killed call leaves no torn one.
 - A use's line: n, id (`<kind>-NN`), kind, lane, time, status (started,
-  done or failed), arms ([{name, ref, sha, env}], the base first, then the
-  judged arm, then any diagnostic ones (DEV and the ceiling alone)),
-  commits (the arms' shas), spec_sha, pins, subset (a DEV-core use's
-  declared cells and seeds, None for every one: spec.plan), cells and
-  runs, wall (s), farm_usd (given, or the runner's: its farm runs' costs
-  lines), tokens (given), note, what the runner records (runner.py:
-  `where` it ran, and a farm run's name, `farm_run`), once done, passed
-  and view (the designer's: view.py), and once failed, its reason (a held
-  use's: that it failed, why in its private dir).
+  done, failed, or a held use's interrupted), arms ([{name, ref, sha,
+  env}], the base first, then the judged arm, then any diagnostic ones
+  (DEV and the ceiling alone)), commits (the arms' shas), spec_sha, pins,
+  subset (a DEV-core use's declared cells and seeds, None for every one:
+  spec.plan), cells and runs, wall (s, every run of it), farm_usd (given,
+  or the runner's: its farm runs' costs lines since its charge), tokens
+  (given), note, what the runner records (runner.py: `where` it ran, and a
+  farm run's name, `farm_run`), resumed (the times it was resumed), once
+  done, passed and view (the designer's: view.py), and once failed or
+  interrupted, its reason (a held use's: that it failed, why in its
+  private dir, or that it was interrupted).
+- A VALIDATION or TEST use interrupted (KeyboardInterrupt: a ^C or the
+  runner's SIGTERM) is marked interrupted, and `resume` runs it again
+  under its id, charged once, its runs taken up where they stopped
+  (runner.py). Its runner holds its run lock from its charge, or its
+  resume, until its line says how it ended: a lock free while its line
+  says started is a runner killed outright, whose use runner.recover marks
+  interrupted. Every other use interrupted fails, spent.
 - Every arm runs every cell of the use's plan at every seed (spec.plan):
   a job missing, or one not of the plan, fails the use, charged by then.
+- No arm sets a setting that a cell of any split sets (check_arms): an arm
+  over a cell's setting would run that cell honest-only, say, or on
+  another split's uplinks.
 - TEST is charged only for a base and an arm a VALIDATION use passed:
   the same base commit and settings, the same arm commit and settings.
 - A VALIDATION or TEST use scores only the runs it made once charged, in
@@ -73,7 +88,10 @@ fails after keeps it). bench.py's `use --exp` passes the sides of rows
 already run (rows_sides, which checks before anything is charged);
 runner.py builds and runs the arms, locally or on the farm, after the
 charge, and checks its own jobs the same way (check_jobs: each job its
-arm's binary, its cell's test and settings).
+arm's binary, its cell's test and settings). `resume(ledger, uid,
+sides_of)` calls the seam again for interrupted use `uid`, its `charged`
+the same id and charge, with no new one (resumable refuses it before
+anything runs).
 """
 
 import contextlib
@@ -258,6 +276,31 @@ class Ledger:
         os.replace(tmp, path)
         return path
 
+    def read_private(self, uid, name):
+        """A held use's JSON `name` of private/<uid>/ (keep_private's), or
+        None for none."""
+        try:
+            return json.loads((self.private / uid / name).read_text())
+        except (OSError, ValueError):
+            return None
+
+    def hold(self, uid):
+        """Takes held use `uid`'s run lock, an exclusive flock of
+        private/<uid>/run.lock, without waiting: its fd, held while the use
+        runs and closed once its line says how it ended (its children don't
+        inherit it), or None when another process holds it."""
+        fd = os.open(self.private_of(uid) / "run.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            return None
+        return fd
+
+    def entry(self, uid):
+        """Use `uid`'s line, or None."""
+        return next((e for e in self.entries() if e["id"] == uid), None)
+
 
 def arm(name, ref, env=None, repo=REPO):
     """An arm: {name, ref, sha, env}, `ref` resolved in `repo`."""
@@ -268,7 +311,17 @@ def arm(name, ref, env=None, repo=REPO):
     return {"name": name, "ref": ref, "sha": got.stdout.strip(), "env": dict(env or {})}
 
 
+def cell_settings():
+    """Every setting a cell of any split sets."""
+    return {k for cells in spec.SPLITS.values() for c in cells for k in c["env"]}
+
+
 def check_arms(kind, arms):
+    """Refuses arms a use of `kind` can't take: fewer than two, a name
+    twice, diagnostic arms outside DIAGNOSTIC_KINDS, an arm that isn't a
+    name, a sha and settings, and an arm setting what a cell of any split
+    sets (cell_settings), which would run that cell otherwise than the
+    split holds it."""
     names = [a["name"] for a in arms]
     if len(arms) < 2:
         raise Refused("a use takes the base and an arm at least; nothing is spent")
@@ -276,9 +329,15 @@ def check_arms(kind, arms):
         raise Refused("two arms share a name; nothing is spent")
     if len(arms) > 2 and kind not in DIAGNOSTIC_KINDS:
         raise Refused(f"a {kind} use takes the base and one arm alone; nothing is spent")
+    cells = None
     for a in arms:
         if not SHA.fullmatch(a.get("sha") or "") or not isinstance(a.get("env"), dict):
             raise Refused(f"{a.get('name')}: an arm is a name, a commit's sha and its settings; nothing is spent")
+        cells = cell_settings() if cells is None else cells
+        over = sorted(set(a["env"]) & cells)
+        if over:
+            raise Refused(f"{a['name']} sets {', '.join(over)}, which cells set: an arm changes no cell's "
+                          "settings; nothing is spent")
 
 
 def validated(ledger, base, candidate):
@@ -354,8 +413,10 @@ def check_ran(arms, sides, cells, seeds, after=""):
                           + after)
 
 
-# A held use's failure, as its ledger line and the console tell it.
+# A held use's failure and interruption, as its ledger line and the console
+# tell them.
 HELD_FAILURE = "the use failed; why is in its private dir"
+HELD_INTERRUPTED = "the use was interrupted; `bench.py resume` runs it again under its id, charged once"
 
 
 def use(ledger, kind, lane, arms, sides_of, note, farm_usd, tokens=None, pins=None, only=None, seeds=None,
@@ -366,20 +427,67 @@ def use(ledger, kind, lane, arms, sides_of, note, farm_usd, tokens=None, pins=No
     which every arm must run. `sides_of(cells, seeds, charged)` gives each
     arm's side by its name, called once the use is charged. `pins` are
     objective.pins' (by default this checkout's). The ledger's lock is held
-    to charge it and to write its line, not while it runs. A held use's
-    failure is told as HELD_FAILURE, its text kept in private/<id>/
-    failure.json."""
+    to charge it and to write its line, not while it runs; a held use's
+    run lock (Ledger.hold) from its charge until its line says how it
+    ended. A held use's failure is told as HELD_FAILURE, its text kept in
+    private/<id>/failure.json; interrupted, it is marked so, to resume."""
     cells, seeds = spec.plan(kind, only, seeds)
-    split = spec.KINDS[kind]["split"]
-    novel = [c["name"] for c in cells if c.get("tag") == "novel"] if split in objective.HELD else None
+    held = spec.KINDS[kind]["split"] in objective.HELD
     with ledger.lock():
         pins = preflight(ledger, kind, lane, arms, note, farm_usd, pins)
-        began = time.monotonic()
         entry = ledger.charge(kind, {
             "lane": lane, "arms": arms, "commits": [a["sha"] for a in arms], "spec_sha": spec.SPEC_SHA, "pins": pins,
             "subset": spec.subset(kind, cells, seeds), "farm_usd": farm_usd, "tokens": tokens, "note": note})
-    n, uid = entry["n"], entry["id"]
-    say(f"{uid} charged ({ledger.left(kind)} {kind} uses left after it)")
+        hold = ledger.hold(entry["id"]) if held else None
+    say(f"{entry['id']} charged ({ledger.left(kind)} {kind} uses left after it)")
+    return run_charged(ledger, entry, sides_of, hold, say)
+
+
+def resumable(ledger, uid, pins=None):
+    """Use `uid`'s line, refused unless it is a VALIDATION or TEST use
+    marked interrupted, the objective unchanged since it was frozen (`pins`
+    objective.pins', by default this checkout's) and every line a use."""
+    e = ledger.entry(uid)
+    if e is None:
+        raise Refused(f"{uid}: no such use in {ledger.path}")
+    if spec.KINDS[e["kind"]]["split"] not in objective.HELD:
+        raise Refused(f"{uid}: only a VALIDATION or TEST use resumes; another use interrupted fails")
+    if e.get("status") != "interrupted":
+        raise Refused(f"{uid} is {e.get('status')}: only an interrupted use resumes")
+    computed = spec.spec_sha()
+    if computed != spec.SPEC_SHA:
+        raise Refused("spec.py's constants aren't its SPEC_SHA; nothing is run")
+    ledger.check_pins(pins or objective.pins(computed))
+    if ledger.unreadable():
+        raise Refused(f"a line of {ledger.path} isn't a use: nothing runs until it is seen to")
+    return e
+
+
+def resume(ledger, uid, sides_of, pins=None, say=print):
+    """Interrupted held use `uid` (resumable's) run again under its id, its
+    charge the same: `sides_of` as use's, its `charged` the use's. Its
+    ledger entry, done."""
+    with ledger.lock():
+        e = resumable(ledger, uid, pins)
+        hold = ledger.hold(uid)
+        if hold is None:
+            raise Refused(f"another call runs {uid}")
+        ledger.update(e["n"], {"status": "started", "resumed": [*(e.get("resumed") or ()), now()]})
+        e = ledger.entry(uid)
+    say(f"{uid} resumed under its id, charged once ({e['time']})")
+    return run_charged(ledger, e, sides_of, hold, say)
+
+
+def run_charged(ledger, entry, sides_of, hold=None, say=print):
+    """A charged use's run, scoring and line, `hold` its run lock (closed
+    once its line says how it ended): use's and resume's."""
+    kind, arms, n, uid = entry["kind"], entry["arms"], entry["n"], entry["id"]
+    sub = entry.get("subset") or {}
+    cells, seeds = spec.plan(kind, sub.get("cells"), sub.get("seeds"))
+    split = spec.KINDS[kind]["split"]
+    novel = [c["name"] for c in cells if c.get("tag") == "novel"] if split in objective.HELD else None
+    began, before = time.monotonic(), entry.get("wall") or 0
+    wall = lambda: round(before + time.monotonic() - began, 1)  # noqa: E731
     charged = Charged(ledger, entry)
     try:
         sides = sides_of(cells, seeds, charged)
@@ -395,8 +503,9 @@ def use(ledger, kind, lane, arms, sides_of, note, farm_usd, tokens=None, pins=No
                            "arm_score": data.arm_score.json() if data.arm_score else None,
                            "scorecard": card.json() if card else None})
         text = view.render(kind, base["name"], results)
-        done = {"status": "done", "wall": round(time.monotonic() - began, 1), "passed": results[0][1].passed,
-                "cells": len(cells), "runs": sum(len(s) for s in sides.values()), "view": text}
+        done = {"status": "done", "wall": wall(), "passed": results[0][1].passed, "cells": len(cells),
+                "runs": sum(len(s) for s in sides.values()), "view": text,
+                **({"reason": None} if "reason" in entry else {})}
         if split in objective.HELD:
             done["private"] = str(ledger.keep_private(uid, {"id": uid, "arms": arms, "results": tables}))
         with ledger.lock():
@@ -404,17 +513,25 @@ def use(ledger, kind, lane, arms, sides_of, note, farm_usd, tokens=None, pins=No
     except BaseException as e:
         # A held use's failure could quote a cell or a seed: its text is
         # kept privately, and the ledger and the console told only that it
-        # failed.
+        # failed, or that it was interrupted, to resume.
+        interrupted = isinstance(e, KeyboardInterrupt) and split in objective.HELD
         reason = f"{type(e).__name__}: {e}" if not isinstance(e, Refused) else str(e)
-        if split in objective.HELD:
+        if interrupted:
+            reason = HELD_INTERRUPTED
+        elif split in objective.HELD:
             ledger.keep_private(uid, {"id": uid, "failure": reason}, "failure.json")
             reason = HELD_FAILURE
         with ledger.lock():
-            ledger.update(n, {"status": "failed", "reason": reason[:300],
-                              "wall": round(time.monotonic() - began, 1)})
+            ledger.update(n, {"status": "interrupted" if interrupted else "failed", "reason": reason[:300],
+                              "wall": wall()})
+        if interrupted:
+            say(f"{uid} interrupted: `bench.py resume {uid}` runs it again under its id, charged once")
         if isinstance(e, KeyboardInterrupt):
             raise
         raise Refused(f"{reason}; {uid} is spent, marked failed in the ledger") from None
+    finally:
+        if hold is not None:
+            os.close(hold)
     return {**entry, **charged.fields, **done}
 
 
@@ -441,7 +558,7 @@ def env_wrong(job, cell, arm, origin, seed):
     cell's and arm's, sorted: any key missing, any key more, any value
     other. A local job (`origin` suite) records its cell's settings alone,
     a FILE_KNOBS one the path of the file named for its text (file_name);
-    a farm job its cell's, its arm's over them, and its seed
+    a farm job its cell's, its arm's (no cell's: check_arms) and its seed
     (STRIMS_SIM_SEED)."""
     want = dict(cell) if origin == "suite" else {**cell, **arm, "STRIMS_SIM_SEED": str(seed)}
     wrong = set(want).symmetric_difference(job)
@@ -471,9 +588,10 @@ def rows_sides(exp, labels, kind, arms, only=None, seeds=None):
     """The sides of rows already run: each arm's (by name) the arm `labels`
     gives it of experiment `exp` (simlab.scoring.sides), cut to the use's
     plan (spec.plan: `only` and `seeds` a DEV-core use's subset). Refuses,
-    before anything is charged, a run of the kind's cells at a seed outside
-    its range, a run of the plan missing (check_ran), a label whose tag
-    (env_tag) isn't its arm's settings', and a job check_jobs refuses. A
+    before anything is charged, arms check_arms refuses, a run of the
+    kind's cells at a seed outside its range, a run of the plan missing
+    (check_ran), a label whose tag (env_tag) isn't its arm's settings',
+    and a job check_jobs refuses. A
     local job records its cell's settings alone: its arm's settings are its
     label's tag. VALIDATION's and TEST's uses are refused: their rows are
     the runs the runner makes once the use is charged, never rows already
@@ -483,6 +601,7 @@ def rows_sides(exp, labels, kind, arms, only=None, seeds=None):
     if spec.KINDS[kind]["split"] in objective.HELD:
         raise Refused(f"a {kind} use runs its own jobs once it is charged (runner.py), never rows already run; "
                       "nothing is spent")
+    check_arms(kind, arms)
     try:
         cells, seeds = spec.plan(kind, only, seeds)
     except Refused as e:

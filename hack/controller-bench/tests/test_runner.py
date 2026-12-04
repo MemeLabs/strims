@@ -19,6 +19,15 @@ against itself with STRIMS_SIM_EXP=carried-meter.
                      cell x 1 seed, narrowed so: its flushes in the
                      private cache, its farm state moved into the private
                      store
+  validation_farm_interrupted
+                     that use's runner, a process of its own, sent a ^C
+                     once its farm run runs: its farm.py stopped as
+                     `farm.py stop` does, the run's state moved into the
+                     private store, the use interrupted; its resume's
+                     runner then killed outright, its farm.py left running
+                     in its own session, recovered once that is stopped;
+                     and resumed here to its end, under its first id,
+                     charged once
 
 Each takes a few minutes once the binaries are built (simlab.suite's and
 the farm's; the first build takes longer): run them one at a time, each
@@ -30,8 +39,11 @@ under `timeout 900`:
 import json
 import os
 import shutil
+import signal
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -48,6 +60,18 @@ from simlab import suite as lab  # noqa: E402
 
 ARMS = (("base", {}), ("cand", {"STRIMS_SIM_EXP": "carried-meter"}))
 SLOTS = 8
+FARM_ARGS = ["--local", "--slots", "4"]
+
+
+def narrowed(kind, cell, seed):
+    """The patches that narrow `kind`'s split to `cell` and its seeds to
+    `seed`, its SPEC_SHA the narrowed spec's (the last, made once the
+    others are started): a use of every cell of its plan at every seed,
+    which a held use is."""
+    split = spec.KINDS[kind]["split"]
+    yield mock.patch.dict(spec.SPLITS, {split: [spec.by_name(spec.SPLITS[split])[cell]]})
+    yield mock.patch.dict(spec.KINDS, {kind: {**spec.KINDS[kind], "seeds": (seed, seed)}})
+    yield mock.patch.object(spec, "SPEC_SHA", spec.spec_sha())
 
 
 def rows_lines(work):
@@ -83,22 +107,19 @@ class RunnerSimTest(unittest.TestCase):
         self.said = []
 
     def narrow(self, kind, cell, seed):
-        """`kind`'s split narrowed to `cell` and its seeds to `seed`, its
-        SPEC_SHA the narrowed spec's, before the ledger is frozen on it: a
-        use of every cell of its plan at every seed, which a held use is."""
-        split = spec.KINDS[kind]["split"]
-        for p in (mock.patch.dict(spec.SPLITS, {split: [spec.by_name(spec.SPLITS[split])[cell]]}),
-                  mock.patch.dict(spec.KINDS, {kind: {**spec.KINDS[kind], "seeds": (seed, seed)}})):
+        """`kind`'s split narrowed to `cell` and its seeds to `seed`
+        (narrowed), before the ledger is frozen on it."""
+        for p in narrowed(kind, cell, seed):
             p.start()
             self.addCleanup(p.stop)
-        p = mock.patch.object(spec, "SPEC_SHA", spec.spec_sha())
-        p.start()
-        self.addCleanup(p.stop)
 
-    def use(self, kind, **kw):
+    def freeze(self):
         if self.ledger.header() is None:
             with self.ledger.lock():
                 self.ledger.freeze(objective.pins(spec.spec_sha()))
+
+    def use(self, kind, **kw):
+        self.freeze()
         return runner.use(self.ledger, kind, "runner-test", self.arms, "the runner's test", tokens=123,
                           slots=SLOTS, say=self.said.append, **kw)
 
@@ -183,7 +204,7 @@ class RunnerSimTest(unittest.TestCase):
         cell = "val-churn-tcp"
         self.narrow("validation", cell, 7101)
         copied = private_copy()
-        entry = self.use("validation", where="farm", farm_args=["--local", "--slots", "4"], yes=True)
+        entry = self.use("validation", where="farm", farm_args=FARM_ARGS, yes=True)
         self.assertEqual((entry["id"], entry["status"], entry["runs"]), ("validation-01", "done", 2))
         srcs = self.held_checks(entry, cell, copied)
         run = self.line("validation-01")["farm_run"]
@@ -200,6 +221,118 @@ class RunnerSimTest(unittest.TestCase):
             self.assertFalse((store.farm_state() / name).exists(), name)
             self.assertFalse(lab.farm_index(name.rsplit("-", 1)[0]).exists(), name)
             self.assertFalse(lab.farm_index(name.rsplit("-", 1)[0], pending=True).exists(), name)
+
+
+    def child(self, action, cell, seed):
+        """A runner in a process of its own (`--child`): the use (`use`) or
+        its resume (`resume`) of a VALIDATION use of `cell` at `seed`, in
+        this test's ledger; its output in the test's dir."""
+        out = open(self.tmp / f"child-{action}.log", "a")
+        self.addCleanup(out.close)
+        return subprocess.Popen([sys.executable, __file__, "--child", str(self.ledger.root), cell, str(seed), action],
+                                stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+
+    def running(self, uid, child, action):
+        """The matrices of use `uid`'s farm run, once a farm.py runs them
+        and has made their state (its builds done)."""
+        for _ in range(1200):
+            names = (self.ledger.read_private(uid, "farm.json") or {}).get("matrices") or []
+            if names and set(names) <= runner.live_matrices() and (store.farm_state() / names[0]).is_dir():
+                return names
+            self.assertIsNone(child.poll(), (self.tmp / f"child-{action}.log").read_text()[-3000:])
+            time.sleep(0.5)
+        self.fail(f"{uid}'s farm run didn't start")
+
+    def stop_live(self, names):
+        """Stops the live farm run of `names` as `farm.py stop` does and
+        waits until it has exited: whether one ran."""
+        if not set(names) & runner.live_matrices():
+            return False
+        subprocess.run([sys.executable, str(runner.farm_py()), "stop", names[0], "--no-wait"])
+        for _ in range(600):
+            if not set(names) & runner.live_matrices():
+                return True
+            time.sleep(0.5)
+        self.fail(f"{names}: farm.py didn't stop")
+
+    def leave_no_state(self, names):
+        """What of the farm run of `names` a failed test left: its farm.py
+        stopped, its state moved into the test's dir."""
+        self.stop_live(names)
+        runner.take_state(names, self.tmp / "left")
+
+    def test_validation_farm_interrupted(self):
+        cell, seed, uid = "val-churn-tcp", 7101, "validation-01"
+        self.narrow("validation", cell, seed)
+        self.freeze()
+        copied = private_copy()
+        private = self.ledger.private / uid
+        # ^C: the runner stops its farm.py as `farm.py stop` does, waits for
+        # its cleanup, and keeps the run's state privately; the use is
+        # interrupted, charged once.
+        children = [self.child("use", cell, seed)]
+        self.addCleanup(lambda: [c.kill() for c in children if c.poll() is None])
+        names = self.running(uid, children[0], "use")
+        self.addCleanup(self.leave_no_state, names)
+        children[0].send_signal(signal.SIGINT)
+        self.assertEqual(children[0].wait(timeout=600), 130)
+        line = self.line(uid)
+        run = line["farm_run"]
+        self.assertEqual((line["status"], line["reason"]), ("interrupted", ledger_lib.HELD_INTERRUPTED))
+        self.assertTrue(run)
+        self.assertFalse(set(names) & runner.live_matrices())
+        for name in [*names, run]:
+            self.assertFalse((store.farm_state() / name).exists(), name)
+            self.assertTrue((private / "farm" / name).is_dir(), name)
+        log = (private / "farm.log").read_text()
+        self.assertRegex(log, r"\] interrupted\n")
+        self.assertIn("one SIGINT, as `farm.py stop` does", (self.tmp / "child-use.log").read_text())
+        # Killed: a resume's runner killed outright leaves its farm.py
+        # running in its own session, its use started; recovery leaves the
+        # run's state while the farm.py runs, and takes it once stopped.
+        children.append(self.child("resume", cell, seed))
+        self.assertEqual(self.running(uid, children[1], "resume"), names)
+        children[1].kill()
+        children[1].wait()
+        self.assertEqual(self.line(uid)["status"], "started")
+        said = []
+        if self.stop_live(names) is False:
+            said.append("its farm run ended before it was stopped")
+        else:
+            self.assertTrue((store.farm_state() / names[0]).is_dir())
+        runner.recover(self.ledger, said.append)
+        self.assertEqual(self.line(uid)["status"], "interrupted", said)
+        for name in [*names, run]:
+            self.assertFalse((store.farm_state() / name).exists(), name)
+        # Resumed here, to its end: its lines are its run's, charged once.
+        entry = runner.resume(self.ledger, uid, slots=SLOTS, farm_args=FARM_ARGS, yes=True, say=self.said.append)
+        self.assertEqual((entry["id"], entry["status"], entry["runs"]), (uid, "done", 2))
+        line = self.line(uid)
+        self.assertEqual((line["farm_run"], len(line["resumed"])), (run, 2))
+        self.assertEqual(len(self.ledger.of("validation")), 1)
+        self.assertEqual(self.ledger.left("validation"), 2)
+        srcs = self.held_checks(entry, cell, copied)
+        self.assertTrue(all(s.startswith(f"farm/{run}/") for s in srcs), srcs)
+        for name in [*names, run]:
+            self.assertFalse((store.farm_state() / name).exists(), name)
+
+
+def child(root, cell, seed, action):
+    """test_validation_farm_interrupted's runner: the use or the resume of
+    a VALIDATION use of `cell` at `seed`, the split narrowed so, in the
+    ledger at `root`; exits 130 once interrupted."""
+    for p in narrowed("validation", cell, seed):
+        p.start()
+    led = ledger_lib.Ledger(root)
+    kw = {"slots": SLOTS, "farm_args": FARM_ARGS, "yes": True}
+    try:
+        if action == "use":
+            arms = [ledger_lib.arm(name, "main", env) for name, env in ARMS]
+            runner.use(led, "validation", "runner-test", arms, "the runner's test", where="farm", **kw)
+        else:
+            runner.resume(led, "validation-01", **kw)
+    except KeyboardInterrupt:
+        sys.exit(130)
 
 
 def private_copy():
@@ -220,4 +353,7 @@ if __name__ == "__main__":
     from simlab import bootstrap
 
     bootstrap.engine(__file__)
-    unittest.main()
+    if sys.argv[1:2] == ["--child"]:
+        child(sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5])
+    else:
+        unittest.main()

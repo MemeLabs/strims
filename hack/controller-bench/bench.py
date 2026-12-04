@@ -33,6 +33,15 @@ ledger.py, runner.py and view.py.
                        --farm-args go to farm.py's estimate and run
                        (`--local` runs the farm's matrices here). --tokens
                        records what the use's session spent.
+  bench.py resume ID [--slots N] [--mem-gib GIB] [--farm-args ARGS] [--yes]
+                       runs interrupted VALIDATION or TEST use ID again
+                       under its id, charged once, from where it stopped
+                       (runner.py's docs: interrupts), and prints its view;
+                       a farm use's quote is every job's, and without
+                       --yes nothing runs. A ^C or a SIGTERM stops a use
+                       or a resume as `farm.py stop` stops its farm run;
+                       a VALIDATION or TEST use is then marked
+                       interrupted, to resume, any other failed.
   bench.py use KIND ... --exp EXP [--label NAME=ARM_LABEL ...] [--only CELL,...]
                [--seeds SEEDS] --farm-usd USD
                        a DEV or ceiling use of rows already run: the
@@ -148,11 +157,22 @@ def use(ledger, args):
         sides = ledger_lib.rows_sides(args.exp, labels, args.kind, arms, only, seeds)
         entry = ledger_lib.use(ledger, args.kind, args.lane, arms, lambda cells, seeds, charged: sides, args.note,
                                args.farm_usd, args.tokens, only=only, seeds=seeds)
+    show(ledger, entry)
+
+
+def show(ledger, entry):
     print()
     print(entry["view"])
     if entry.get("private"):
         print(f"the full tables are the coordinator's, kept in {entry['private']}; no designer is told them")
     print("budget: " + ", ".join(f"{ledger.left(k)} of {v['budget']} {k}" for k, v in spec.KINDS.items()))
+
+
+def resume(ledger, args):
+    entry = runner.resume(ledger, args.id, slots=args.slots, mem_gib=args.mem_gib,
+                          farm_args=shlex.split(args.farm_args or ""), yes=args.yes)
+    if entry is not None:
+        show(ledger, entry)
 
 
 def main(argv=None):
@@ -179,6 +199,12 @@ def main(argv=None):
     u.add_argument("--exp", help="score rows already run of this experiment (DEV and the ceiling)")
     u.add_argument("--label", action="append")
     u.add_argument("--farm-usd", type=float)
+    r = sub.add_parser("resume")
+    r.add_argument("id")
+    r.add_argument("--slots", type=int, default=runner.SLOTS)
+    r.add_argument("--mem-gib", type=float, default=runner.MEM_GIB)
+    r.add_argument("--farm-args", help="more arguments for farm.py estimate and run")
+    r.add_argument("--yes", action="store_true", help="launch the quoted farm run")
     args = ap.parse_args(argv)
     try:
         if args.cmd == "spec":
@@ -194,10 +220,15 @@ def main(argv=None):
             print(f"frozen into {ledger.path}: " + ", ".join(f"{k} {v}" for k, v in ledger.header()["pins"].items()))
         elif args.cmd == "status":
             show_status(ledger)
+        elif args.cmd == "resume":
+            resume(ledger, args)
         else:
             use(ledger, args)
     except Refused as e:
         sys.exit(f"bench.py: {e}")
+    except KeyboardInterrupt as e:
+        print("bench.py: interrupted", file=sys.stderr)
+        sys.exit(128 + getattr(e, "signum", 2))
 
 
 if __name__ == "__main__":

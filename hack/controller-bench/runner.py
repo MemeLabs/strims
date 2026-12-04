@@ -9,16 +9,26 @@ command line.
       tokens=None, slots=SLOTS, mem_gib=MEM_GIB, farm_args=(), yes=False,
       say=print) -> the use's ledger entry, done; None for a farm use only
                  quoted (nothing spent)
+  resume(ledger, uid, slots=SLOTS, mem_gib=MEM_GIB, farm_args=(), yes=False,
+         say=print) -> interrupted VALIDATION or TEST use `uid`'s entry,
+                 run again under its id to its end, charged once; None
+                 when only quoted
+  recover(ledger, say=print)
+                 what killed runners left (below); every use and resume
+                 does it first
   parse_seeds(text) -> [seed]
                  "7001-7004", "7001,7003" or a mix
 
-Before anything is charged: the ledger's preflight (frozen pins, budget,
-TEST's validated base and arm), the use's plan (spec.plan: every cell of
-its kind at every seed, or a DEV-core use's declared subset, `only` and
-`seeds`), and every arm's commit built. A use runs every cell of its plan
-at every seed under every arm, all of them or it fails (spent), and its
-jobs are checked as rows already run are (ledger.check_jobs: each its
-arm's binary, its cell's test and exactly its cell's and arm's settings).
+Before anything is charged: no STRIMS_SIM_* variable in the runner's own
+environment (a local job inherits it, and would run other settings than
+its cell's and arm's), recover(), the ledger's preflight (frozen pins,
+budget, TEST's validated base and arm), the use's plan (spec.plan: every
+cell of its kind at every seed, or a DEV-core use's declared subset,
+`only` and `seeds`), and every arm's commit built. A use runs every cell
+of its plan at every seed under every arm, all of them or it fails
+(spent), and its jobs are checked as rows already run are
+(ledger.check_jobs: each its arm's binary, its cell's test and exactly its
+cell's and arm's settings).
 
 # Where
 
@@ -58,34 +68,68 @@ sim-suite/farm/, with no index in the shared farm-runs/, so the shared
 catalog never names their cells. Its farm run's flushes land in S3, which
 is shared and keeps them a week under the run's name: the runner pulls
 them into the private cache alone, then moves the run's state (the farm's
-target/sim-farm/<matrix>/ dirs, whose index lines name the flushes, and
-the run's own dir) into private/<id>/farm/, so no shared index, `simdb.py
-fetch` or suite.py pull names them after, and no later run reuses its
-lines. While the run runs, its index lines are in the farm's state, where
-a shared `simdb.py index` reads them as metadata (a job's settings, trace
-and flush), never its tables: only a pull brings a flush's rows into a
-lake, and only one naming the run would.
+target/sim-farm/<matrix>/ dirs, whose index and pending lines name the
+flushes, with each one's farm.log, and the run's own dir) into
+private/<id>/farm/, whether the run ends, fails or is interrupted, so no
+shared index, `simdb.py fetch` or suite.py pull names them after. While
+the run runs, its index lines are in the farm's state, where a shared
+`simdb.py index` reads them as metadata (a job's settings, trace and
+flush), never its tables: only a pull brings a flush's rows into a lake,
+and only one naming the run would.
+
+A held use's matrices are named for it once it is charged: their run's
+name by their inputs (simlab.suite's write_matrices), then
+`-<id>-<digest>`, the digest of the ledger's path, the use's id and its
+charge (own_names). No other run's matrices, of this ledger or another,
+share their names, so farm.py takes no other run's lines in them as done,
+and a resumed use's are its first run's, whose lines it takes. They are
+listed in private/<id>/farm.json before farm.py runs.
 
 A held use scores only rows it made once charged: every row's cache source
 must be new to the private cache since the charge (the sources it found
-there then can't count), and every farm line must be its own run's (its
-flush that run's, its line written since the charge, never a line farm.py
-reused from another run); the sources are kept in private/<id>/
-sources.json. Its failures and refused jobs, which name cells, go to
-private/<id>/failure.json, the ledger and the console told only that the
-use failed (ledger.use), and its farm run's output (whose end report gives
-each matrix's numbers, a cell's) to private/<id>/farm.log. Its index is of
-the private cache under the ledger's sim-db/, a lake other than the main
-checkout's, whose verdicts are that lake's own (simlab.catalog.owns): none
-goes to a checkout's private copy (target/sim-db-private).
+there then, kept in private/<id>/before.json, can't count), and every farm
+line must be its own run's (its flush that run's, its line written since
+the charge, never a line farm.py reused from another run); the sources are
+kept in private/<id>/sources.json. Its failures and refused jobs, which
+name cells, go to private/<id>/failure.json, the ledger and the console
+told only that the use failed (ledger.use), and its farm run's output
+(whose end report gives each matrix's numbers, a cell's) to
+private/<id>/farm.log. Its index is of the private cache under the
+ledger's sim-db/, a lake other than the main checkout's, whose verdicts
+are that lake's own (simlab.catalog.owns): none goes to a checkout's
+private copy (target/sim-db-private).
+
+# Interrupts
+
+farm.py run runs in a session of its own, so a terminal's ^C reaches the
+runner alone. A SIGINT or a SIGTERM to the runner (interruptible) stops
+it as `farm.py stop` does: one SIGINT to the farm.py, then a wait while it
+cleans up (its jobs given back, its flushes landed, its instances
+terminated), however many signals come meanwhile; then the run's state
+moves into private/<id>/farm/ and the use is marked interrupted
+(ledger.py). A held use interrupted, its runner killed outright included,
+resumes under its own id, charged once (`resume`): its matrices take their
+names again, its state goes back into the farm's, and farm.py takes the
+jobs whose lines it holds as done and runs the others; local jobs resume
+from their kept rows in sim-suite/<id>/.
+
+recover() takes what a killed runner left (each held use's run lock in its
+private dir free, ledger.py): the state of its farm run left in the
+farm's, once no farm.py runs it (a live run is named and left: `farm.py
+stop RUN` stops it), moves into its private dir, and a use left started
+is marked interrupted.
 """
 
 import contextlib
+import fcntl
+import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -159,6 +203,50 @@ def at(text):
         return None
 
 
+def check_environment(environ=None):
+    """Refuses a runner whose own environment (`environ`, os.environ's by
+    default) sets any STRIMS_SIM_* variable, naming them: a local job
+    inherits the runner's environment (simlab.suite's run_jobs), so it
+    would run settings other than exactly its cell's and arm's."""
+    found = sorted(k for k in (os.environ if environ is None else environ) if k.startswith("STRIMS_SIM_"))
+    if found:
+        raise Refused(f"the runner's environment sets {', '.join(found)}, which a local job would inherit: "
+                      "unset them; nothing is spent")
+
+
+# --- interrupts ------------------------------------------------------------------
+
+
+class Interrupted(KeyboardInterrupt):
+    """A SIGTERM to the runner, taken as a ^C is (interruptible)."""
+
+    def __init__(self, signum):
+        super().__init__(f"signal {signum}")
+        self.signum = signum
+
+
+@contextlib.contextmanager
+def interruptible():
+    """In the block, a SIGINT raises KeyboardInterrupt (though the runner
+    started where it's ignored, a non-interactive shell's background job)
+    and a SIGTERM Interrupted, so that both stop a use the one way; the
+    handlers as they were after. Signals reach the main thread alone: in
+    another, the block runs as it is."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def term(signum, _frame):
+        raise Interrupted(signum)
+
+    was = signal.signal(signal.SIGINT, signal.default_int_handler), signal.signal(signal.SIGTERM, term)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, was[0])
+        signal.signal(signal.SIGTERM, was[1])
+
+
 # --- local runs ----------------------------------------------------------------
 
 
@@ -194,15 +282,109 @@ def farm_py():
     return lab.farm_root() / "hack" / "sim-farm" / "farm.py"
 
 
-def farm(*args, capture=False, log=None):
-    """farm.py with `args`: its output captured, written to file `log`, or
-    as it comes."""
-    if log is not None:
-        with open(log, "a") as f:
-            return subprocess.run([sys.executable, str(farm_py()), *map(str, args)], stdin=subprocess.DEVNULL,
-                                  stdout=f, stderr=subprocess.STDOUT, text=True)
+def farm(*args, capture=False):
+    """farm.py with `args` (build, estimate): its output captured, or as it
+    comes."""
     return subprocess.run([sys.executable, str(farm_py()), *map(str, args)], stdin=subprocess.DEVNULL,
                           capture_output=capture, text=True)
+
+
+def farm_run(args, log=None, say=print):
+    """`farm.py run` with `args`, in a session of its own (a terminal's ^C
+    reaches the runner alone), its output written to file `log` or as it
+    comes: its exit code. Interrupted (KeyboardInterrupt, or a SIGTERM
+    under interruptible), it stops farm.py as `farm.py stop` does, with one
+    SIGINT, waits while farm.py cleans up, however many signals come
+    meanwhile, and raises again."""
+    with open(log, "a") if log is not None else contextlib.nullcontext() as out:
+        proc = subprocess.Popen([sys.executable, str(farm_py()), "run", *map(str, args)], stdin=subprocess.DEVNULL,
+                                stdout=out, stderr=None if out is None else subprocess.STDOUT, start_new_session=True)
+        try:
+            return proc.wait()
+        except KeyboardInterrupt:
+            proc.send_signal(signal.SIGINT)
+            said = (f"interrupted: sent farm.py run {proc.pid} one SIGINT, as `farm.py stop` does; waiting while it "
+                    "cleans up")
+            while True:
+                try:
+                    say(said)
+                    proc.wait()
+                    break
+                except KeyboardInterrupt:
+                    said = f"still waiting while farm.py run {proc.pid} cleans up"
+            say(f"farm.py run {proc.pid} exited {proc.returncode}")
+            raise
+
+
+def live_matrices():
+    """The matrices of the farm runs a farm.py runs: those whose lock
+    (target/sim-farm/live/<run>.pid, farm.py's hold_run) a process holds,
+    probed with a shared lock as farm.py's held() does, each lock file's
+    matrices (its run's name's parts before the file is written)."""
+    out = set()
+    for path in sorted((store.farm_state() / "live").glob("*.pid")):
+        try:
+            fd = os.open(path, os.O_RDONLY)
+        except OSError:
+            continue
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            continue
+        except BlockingIOError:
+            pass
+        finally:
+            os.close(fd)
+        try:
+            rec = json.loads(path.read_text())
+        except (OSError, ValueError):
+            rec = None
+        listed = rec.get("matrices") if isinstance(rec, dict) else None
+        out.update(listed or path.stem.split("+"))
+    return out
+
+
+def run_dirs(state, names):
+    """The dirs in farm state `state` of runs of matrices of `names` alone:
+    a run's own dir is named for its matrices (farm.py's run_name: joined
+    with "+", or past EC2's tag limit the first's, how many more and a
+    hash)."""
+    names = set(names)
+    out = []
+    with contextlib.suppress(OSError), os.scandir(state) as it:
+        for e in it:
+            parts = e.name.split("+")
+            if e.is_dir() and parts[0] in names and (set(parts) <= names or len(parts) == 2
+                                                      and store.MORE.fullmatch(parts[1])):
+                out.append(Path(e.path))
+    return out
+
+
+def take_state(names, dest):
+    """Moves the farm's state of the matrices of `names` and of their runs
+    (their dirs in target/sim-farm) into `dest`: the names it moved."""
+    state = store.farm_state()
+    moved = []
+    for d in sorted({state / n for n in names} | set(run_dirs(state, names))):
+        if not d.is_dir():
+            continue
+        if (own_dir(dest) / d.name).exists():
+            raise Refused(f"{dest / d.name} is there already: the farm's {d.name} stays where it is")
+        shutil.move(str(d), str(dest / d.name))
+        moved.append(d.name)
+    return moved
+
+
+def put_state(src):
+    """Moves the farm state kept in `src` (take_state's) back into
+    target/sim-farm: the names it moved."""
+    state = store.farm_state()
+    kept = sorted(p for p in src.iterdir() if p.is_dir()) if src.is_dir() else []
+    there = [p.name for p in kept if (state / p.name).exists()]
+    if there:
+        raise Refused(f"the farm's state holds {', '.join(there[:3])} already: its run's state stays in {src}")
+    for p in kept:
+        shutil.move(str(p), str(state / p.name))
+    return [p.name for p in kept]
 
 
 def cost_since(run, began):
@@ -226,21 +408,50 @@ def cost_since(run, began):
 
 
 class Farm:
-    """A use's farm run: each arm's matrices (written at construction),
-    build(), quote(), and run(charged), each arm's side."""
+    """A use's farm run: each arm's matrices (written at construction,
+    named by their inputs), build(), quote(), and run(charged), each arm's
+    side."""
 
     def __init__(self, cells, seeds, arms, held, work, farm_args, say):
-        self.arms, self.held, self.farm_args, self.say = arms, held, list(farm_args), say
+        self.cells, self.seeds, self.arms, self.held, self.work = cells, seeds, arms, held, work
+        self.farm_args, self.say = list(farm_args), say
+        self.run_name = None
+        self.write()
+        say(f"farm: {len(cells)} cells x {len(seeds)} seeds x {len(arms)} arms, {len(self.matrices)} matrices")
+
+    def write(self, suffix=""):
+        """Writes each arm's matrices (simlab.suite's write_matrices, a
+        matrix a cell), their run's name theirs, by their inputs, and
+        `suffix` after it."""
         self.of = {}  # arm name -> (its matrices' run name, its cells in their order, its index)
         paths = {}
-        for a in arms:
-            arm_cells = [{**c, "env": {**c["env"], **a["env"]}} for c in cells]
-            m = lab.write_matrices(arm_cells, seeds, arms={a["name"]: a["sha"]}, work=work, place=not held)
-            self.of[a["name"]] = (m.name, arm_cells, m.index)
-            paths.update(dict.fromkeys(x.path for x in m.matrices))
+        for a in self.arms:
+            arm_cells = [{**c, "env": {**c["env"], **a["env"]}} for c in self.cells]
+            m = lab.write_matrices(arm_cells, self.seeds, arms={a["name"]: a["sha"]}, work=self.work,
+                                   place=not self.held)
+            name = m.name + suffix
+            for i, x in enumerate(m.matrices):
+                if suffix:
+                    path = Path(x.path)
+                    own = path.with_name(f"{name}-{i:02d}.toml")
+                    own.write_text(path.read_text().replace(f"# sim-suite farm {m.name}:", f"# sim-suite farm {name}:",
+                                                            1))
+                    x.path = str(own)
+                paths[x.path] = None
+            self.of[a["name"]] = (name, arm_cells, m.index)
         self.matrices = list(paths)
-        self.run_name = None
-        say(f"farm: {len(cells)} cells x {len(seeds)} seeds x {len(arms)} arms, {len(self.matrices)} matrices")
+
+    def names(self):
+        return [Path(p).stem for p in self.matrices]
+
+    def own_names(self, charged):
+        """A held use's matrices written again under names of its own:
+        `-<id>-<digest>` after their run's name, the digest of the ledger's
+        path, the use's id and its charge's time, so that no other run's
+        matrices, of this ledger or another, share their names, and a
+        resumed use's are its first run's."""
+        digest = hashlib.sha1(f"{Path(charged.ledger.root).resolve()}\0{charged.id}\0{charged.time}".encode())
+        self.write(f"-{charged.id}-{digest.hexdigest()[:6]}")
 
     def build(self):
         got = farm("build", *self.matrices)
@@ -261,26 +472,34 @@ class Farm:
         return est
 
     def run(self, charged, private=None):
-        """Runs the matrices as one farm run, records its cost and name, and
-        gives each arm's side. A held run (`private` its use's private dir)
-        logs to private/farm.log, whose end report tells each matrix's (a
-        cell's) numbers, its lines must be its own (the module's docs), and
-        its state goes to private/farm/ once its rows are pulled."""
+        """Runs the matrices as one farm run, records its cost (since the
+        use's charge) and name, and gives each arm's side. A held run
+        (`private` its use's private dir) runs under its use's own names
+        (own_names, listed in private/farm.json), its state kept before in
+        private/farm/ (a resumed use's) back in the farm's first; it logs to
+        private/farm.log, whose end report tells each matrix's (a cell's)
+        numbers, its lines must be its own (the module's docs), and its
+        state goes to private/farm/ however the run ends: done, failed or
+        interrupted."""
         began = at(charged.time)
-        if not self.held:
+        log = None
+        if self.held:
+            self.own_names(charged)
+            charged.ledger.keep_private(charged.id, {"id": charged.id, "matrices": self.names()}, "farm.json")
+            log = private / "farm.log"
+            self.say(f"the farm run logs to {log}")
+            put_state(private / "farm")
+        else:
             for name, _, index in self.of.values():
                 lab.place_index(name, index, True)
-        log = None if private is None else private / "farm.log"
-        if log is not None:
-            self.say(f"the farm run logs to {log}")
-        code = None
         try:
-            code = farm("run", *self.matrices, *self.farm_args, log=log).returncode
-        finally:
-            names = {Path(p).stem for p in self.matrices}
-            self.run_name = next((r for r, ms in store.farm_runs().items() if set(ms) == names), None)
-            charged.record(farm_usd=round(cost_since(self.run_name, began), 4), farm_run=self.run_name)
-        try:
+            code = None
+            try:
+                code = farm_run([*self.matrices, *self.farm_args], log, self.say)
+            finally:
+                names = set(self.names())
+                self.run_name = next((r for r, ms in store.farm_runs().items() if set(ms) == names), None)
+                charged.record(farm_usd=round(cost_since(self.run_name, began), 4), farm_run=self.run_name)
             if code:
                 raise Refused(f"farm.py run exited {code}")
             sides = {}
@@ -297,8 +516,8 @@ class Farm:
         except SystemExit as e:
             raise Refused(f"the farm run's rows: {e}") from None
         finally:
-            if self.held and private is not None:
-                self.keep_state(private / "farm")
+            if self.held:
+                take_state(self.names(), private / "farm")
 
     def own(self, jobs, began):
         """Refuses a job line of `jobs` (farm_jobs') that isn't this run's:
@@ -309,14 +528,42 @@ class Farm:
                 raise Refused(f"{c['name']}, seed {seed}: its farm line is another run's ({rec.get('src')}, "
                               f"{rec.get('at')})")
 
-    def keep_state(self, dest):
-        """Moves the run's state (its matrices' dirs and its own) out of the
-        farm's state into `dest`."""
-        state = store.farm_state()
-        own_dir(dest)
-        for name in sorted({Path(p).stem for p in self.matrices} | ({self.run_name} if self.run_name else set())):
-            if (state / name).is_dir():
-                shutil.move(str(state / name), str(dest / name))
+
+# --- what killed runners left ------------------------------------------------------
+
+
+def recover(ledger, say=print):
+    """Each held use whose run lock is free (its runner gone, ledger.py):
+    the state of its farm run (private/<id>/farm.json's matrices) that is
+    left in the farm's moves into private/<id>/farm/, unless a farm.py runs
+    it still, which is named and left; and the use, if left started, is
+    marked interrupted, to resume under its id."""
+    with ledger.lock():
+        live = None
+        for e in ledger.entries():
+            uid = e["id"]
+            if not is_held(e["kind"]) or not (ledger.private / uid).is_dir():
+                continue
+            hold = ledger.hold(uid)
+            if hold is None:
+                continue
+            try:
+                names = (ledger.read_private(uid, "farm.json") or {}).get("matrices") or []
+                state = store.farm_state()
+                if names and (any((state / n).exists() for n in names) or run_dirs(state, names)):
+                    live = live_matrices() if live is None else live
+                    if live & set(names):
+                        say(f"{uid}: a farm.py runs its farm run still, whose state stays in the farm's until it "
+                            f"ends: `python3 hack/sim-farm/farm.py stop {sorted(names)[0]}` stops it")
+                        continue
+                    moved = take_state(names, ledger.private_of(uid) / "farm")
+                    say(f"{uid}: its farm run's state, left in the farm's ({len(moved)} dirs), moved into its "
+                        "private dir")
+                if e.get("status") == "started":
+                    ledger.update(e["n"], {"status": "interrupted", "reason": ledger_lib.HELD_INTERRUPTED})
+                    say(f"{uid}: its runner stopped short; marked interrupted: `bench.py resume {uid}` resumes it")
+            finally:
+                os.close(hold)
 
 
 # --- a use ---------------------------------------------------------------------------
@@ -346,22 +593,46 @@ def use(ledger, kind, lane, arms, note, where=None, only=None, seeds=None, token
     run `where` (local or farm, default_where's by default): the module's
     docs. Returns its ledger entry, or None when a farm use is only quoted
     (without `yes`)."""
-    where = where or default_where(kind)
-    if where not in WHERE:
-        raise Refused(f"{where}: a use runs local or farm")
-    ledger_lib.preflight(ledger, kind, lane, arms, note, 0.0)
-    cells, seeds = spec.plan(kind, only, seeds)
-    held = is_held(kind)
-    if held:
-        own_dir(ledger.root)
-        own_dir(ledger.sim_db)
-    with cache_root(ledger.sim_db if held else None):
-        return run_use(ledger, kind, lane, arms, note, where, cells, seeds, held, tokens, slots, mem_gib, farm_args,
-                       yes, say)
+    check_environment()
+    with interruptible():
+        recover(ledger, say)
+        where = where or default_where(kind)
+        if where not in WHERE:
+            raise Refused(f"{where}: a use runs local or farm")
+        ledger_lib.preflight(ledger, kind, lane, arms, note, 0.0)
+        cells, seeds = spec.plan(kind, only, seeds)
+        held = is_held(kind)
+        if held:
+            own_dir(ledger.root)
+            own_dir(ledger.sim_db)
+        with cache_root(ledger.sim_db if held else None):
+            return run_use(ledger, kind, lane, arms, note, where, cells, seeds, held, tokens, slots, mem_gib,
+                           farm_args, yes, say)
 
 
-def run_use(ledger, kind, lane, arms, note, where, cells, seeds, held, tokens, slots, mem_gib, farm_args, yes, say):
-    """use's work, its cache root set: `cells` and `seeds` its plan."""
+def resume(ledger, uid, slots=SLOTS, mem_gib=MEM_GIB, farm_args=(), yes=False, say=print):
+    """Runs interrupted VALIDATION or TEST use `uid` again under its id, to
+    its end, charged once (ledger.resume): where it ran, its matrices under
+    their names, its kept state and rows taken up (the module's docs).
+    Returns its ledger entry, or None when its farm run is only quoted
+    (without `yes`): the quote of every job, an upper bound, since farm.py
+    runs only those whose lines the interrupted run doesn't hold."""
+    check_environment()
+    with interruptible():
+        recover(ledger, say)
+        e = ledger_lib.resumable(ledger, uid)
+        kind = e["kind"]
+        where = "farm" if "farm" in (e.get("where") or default_where(kind)) else "local"
+        cells, seeds = spec.plan(kind)
+        with cache_root(ledger.sim_db):
+            return run_use(ledger, kind, e["lane"], e["arms"], e["note"], where, cells, seeds, True, e.get("tokens"),
+                           slots, mem_gib, farm_args, yes, say, resumed=uid)
+
+
+def run_use(ledger, kind, lane, arms, note, where, cells, seeds, held, tokens, slots, mem_gib, farm_args, yes, say,
+            resumed=None):
+    """use's work, its cache root set: `cells` and `seeds` its plan; of
+    use `resumed` (its id) run again, if given."""
     here = [c for c in cells if where == "local" or has_file_knob(c)]
     away = [c for c in cells if c not in here]
     if away and here:
@@ -378,7 +649,15 @@ def run_use(ledger, kind, lane, arms, note, where, cells, seeds, held, tokens, s
 
     def sides_of(_cells, _seeds, charged):
         charged.record(where=" and ".join(w for w, x in (("farm", remote), ("local", local)) if x))
-        before = set(store.sources(None)) if held else set()
+        before = set()
+        if held:
+            # The private cache's sources at the charge: a resumed use's are
+            # its first run's.
+            kept = ledger.read_private(charged.id, "before.json")
+            if kept is None:
+                kept = {"id": charged.id, "sources": store.sources(None)}
+                ledger.keep_private(charged.id, kept, "before.json")
+            before = set(kept["sources"])
         sides = run(charged)
         if held:
             ledger.keep_private(charged.id, {"id": charged.id, "sources": own_sources(sides, before)},
@@ -404,6 +683,8 @@ def run_use(ledger, kind, lane, arms, note, where, cells, seeds, held, tokens, s
         ledger_lib.check_jobs(kind, arms, sides)
         return sides
 
+    if resumed is not None:
+        return ledger_lib.resume(ledger, resumed, sides_of, say=say)
     sub = spec.subset(kind, cells, seeds) or {}
     return ledger_lib.use(ledger, kind, lane, arms, sides_of, note, 0.0, tokens, only=sub.get("cells"),
                           seeds=sub.get("seeds"), say=say)

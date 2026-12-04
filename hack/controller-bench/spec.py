@@ -19,7 +19,8 @@ runs calibration_star, its residential one wan_residential_seed's mesh,
 ...), and calibration_star's topology, `one-hop` (a star or a full mesh:
 every viewer linked to the seed), `mesh6` or `chains`. Its parameters
 (`params`) are its uplink rates, stream rates, viewer count and
-competing-upload schedule. A shape may recur in VALIDATION or TEST only
+competing-upload schedule, of the settings its test reads (`reads`: a
+setting no part of its run reads changes nothing of it). A shape may recur in VALIDATION or TEST only
 with held-out parameters, as the meter corpus holds its TEST out (the same
 families, held-out rates): such a cell, `shared`, holds out at least one
 (`held_out`): an uplink its split's corpus draw holds out (HELD_UPS, which
@@ -323,38 +324,80 @@ def rates(text):
     return [float(x.rstrip("cv")) for x in str(text or "").split(",") if x]
 
 
-def params(c):
-    """Cell `c`'s parameters: {ups: the uplink rates it sets (Mbit/s; an
-    access's own isn't one), kbit: its stream rates (kbit/s), viewers,
-    compete: its competing uploads' schedule (STRIMS_SIM_COMPETE, `varying`
-    for other apps' uploads that come and go, None for none)}."""
+# The knobs `params` reads (STRIMS_SIM_<key>) and the runs that read each:
+# the sweep's, every test (sweep.rs); calibration_star's (CAL_*), the
+# calibration_star scenario, its test's and the corpus's star family's
+# (calibration.rs); the corpus's, meter_corpus's families that each names
+# (meter_corpus.rs); a viewer count, the scenarios.rs builders that take
+# one (a seed that relays too, the cable seed) and every corpus family but
+# the star (CAL_VIEWERS) and the mobile viewers (CORPUS_ACCESS); a cable
+# stream's rate (MBIT), the cable seed.
+SWEEP_KNOBS = ("VIEWER_UP_MBIT", "COMPETE")
+CORPUS_KNOBS = {
+    "CORPUS_KBIT": tuple(CORPUS_SCENARIOS),
+    "CORPUS_SEED_UP_MBIT": tuple(f for f in CORPUS_SCENARIOS if f != "star"),
+    "CORPUS_SECOND_UP_MBIT": ("seed-and-relay",),
+    "CORPUS_ACCESS": ("mobile", "renditions", "two-streams", "seed-and-relay"),
+    "CORPUS_VARY": ("residential", "super-peer"),
+}
+VIEWERS_READ = ("wan_seed_and_relay", "wan_cable_seed")
+
+
+def reads(c, key):
+    """Whether cell `c`'s run reads knob STRIMS_SIM_<key>, one `params`
+    reads: a setting its test doesn't read changes nothing of its run."""
     s = scenario(c)
+    family = setting(c, "CORPUS") if c["test"] == CORPUS_TEST else None
+    if key in SWEEP_KNOBS:
+        return True
+    if key.startswith("CAL_"):
+        return s == "calibration_star"
+    if key in CORPUS_KNOBS:
+        return family in CORPUS_KNOBS[key]
+    if key == "VIEWERS":
+        return family not in ("star", "mobile") if family else s in VIEWERS_READ
+    if key == "MBIT":
+        return s == "wan_cable_seed"
+    raise KeyError(key)
+
+
+def params(c):
+    """Cell `c`'s parameters, of the settings its test reads (reads):
+    {ups: the uplink rates it sets (Mbit/s; an access's own isn't one),
+    kbit: its stream rates (kbit/s), viewers, compete: its competing
+    uploads' schedule (STRIMS_SIM_COMPETE, `varying` for other apps'
+    uploads that come and go, None for none)}."""
+    s = scenario(c)
+
+    def knob(key, default=None):
+        return setting(c, key, default) if reads(c, key) else default
+
     ups = set()
     if s == "calibration_star":
-        seed = float(setting(c, "CAL_SEED_UP_MBIT", 10))
-        ups |= {seed, float(setting(c, "CAL_VIEWER_UP_MBIT", 20))}
-        ups |= {seed * float(p.split(":")[1]) for p in setting(c, "CAL_SEED_UP_SCALE", "").split()}
+        seed = float(knob("CAL_SEED_UP_MBIT", 10))
+        ups |= {seed, float(knob("CAL_VIEWER_UP_MBIT", 20))}
+        ups |= {seed * float(p.split(":")[1]) for p in knob("CAL_SEED_UP_SCALE", "").split()}
     for key in ("CORPUS_SEED_UP_MBIT", "CORPUS_SECOND_UP_MBIT", "VIEWER_UP_MBIT"):
-        ups |= set(rates(setting(c, key)))
+        ups |= set(rates(knob(key)))
     if c["test"] == CORPUS_TEST:
-        kbit = set(rates(setting(c, "CORPUS_KBIT")))
+        kbit = set(rates(knob("CORPUS_KBIT")))
     elif s == "wan_cable_seed":
-        kbit = {float(setting(c, "MBIT")) * 1024 * 1024 / 1000}
+        kbit = {float(knob("MBIT")) * 1024 * 1024 / 1000}
     elif s in VIEWERS:
         kbit = {WAN_KBIT, WAN_KBIT / 2} if s == "wan_seed_and_relay" else {WAN_KBIT}
     else:
         kbit = set()
     if s == "calibration_star":
-        viewers = int(setting(c, "CAL_VIEWERS", 3))
-    elif s == "wan_mobile_viewers" and setting(c, "CORPUS_ACCESS"):
-        viewers = sum(int(part.split(":")[1]) for part in setting(c, "CORPUS_ACCESS").split(","))
-    elif setting(c, "VIEWERS"):
-        viewers = int(setting(c, "VIEWERS")) + (1 if s == "wan_super_peer" else 0)
+        viewers = int(knob("CAL_VIEWERS", 3))
+    elif knob("CORPUS_ACCESS"):
+        viewers = sum(int(part.split(":")[1]) for part in knob("CORPUS_ACCESS").split(","))
+    elif knob("VIEWERS"):
+        viewers = int(knob("VIEWERS")) + (1 if s == "wan_super_peer" else 0)
     else:
         viewers = VIEWERS.get(s)
-    varying = setting(c, "CORPUS_VARY") == "1" or c["test"].endswith("_varying")
+    varying = knob("CORPUS_VARY") == "1" or c["test"].endswith("_varying")
     return {"ups": frozenset(ups), "kbit": frozenset(kbit), "viewers": viewers,
-            "compete": setting(c, "COMPETE") or ("varying" if varying else None)}
+            "compete": knob("COMPETE") or ("varying" if varying else None)}
 
 
 def held_out(c, split, dev):
