@@ -21,6 +21,9 @@
                                        [--sample N] [--decode-sample N] [--iters N] [--json]
   hack/sim-db/simdb.py coverage-report [--exp E] [--cell C] [--arm A] [--seed N] [--name NAME=GLOB]
                                        [--phases all|rest|P,...] [--collapsed yes|no] [--section S ...] [--json]
+  hack/sim-db/simdb.py decisions-report [--exp E] [--cell C] [--arm A] [--seed N] [--name NAME=GLOB]
+                                        [--phases all|rest|P,...] [--collapsed yes|no] [--section S ...]
+                                        [--base ARM] [--by cell|phase ...] [--json]
   hack/sim-db/simdb.py duckdb
   hack/sim-db/simdb.py fold DB JOB_DIR... [--src SRC]
   hack/sim-db/simdb.py export DB DEST
@@ -318,6 +321,32 @@ warnings (those runs, runs without push parents, runs without a seed
 log for the sections that read it, an inferred stream count) go to
 stderr, and `--json` gives them as `warnings` beside the sections.
 
+`decisions-report` is the catalog's too (hack/simlab/decisions.py, whose
+docs define each judge, its truth and the thresholds it takes from the
+protocol's constants): every swarm-controller decision of the decisions
+table (STRIMS_SIM_DECISIONS=1) judged against the run's truth (what the
+node could upload and what it wrote, meter_samples; its queues,
+node_bins; its push trees, parents; every node's holds, arrivals; round
+trips, peer_samples), over the jobs forecast-report's flags pick, each
+decision in the phase of its second (`--phases`: all by default): admits
+and declines (as the rule would decide reading the truth over the next
+10 s at the protocol's own target), silent declines (of an honest peer),
+sheds (with room, or none while a queue stood past PUSH_STALE), an
+adaptive seed's copies (above or below what the truth pays for), parent
+choices and prunes (a candidate that would have delivered sooner in
+hindsight). By `--section`: judged (per arm, kind, role (seed, relay,
+leaf) and fill (the node's write rate against its truth), and `--by`
+cell or phase: error rates, regret (wrong decisions per node-minute) and
+each kind's costs per node-minute), compare (each arm against `--base`,
+the first by name without it, over the (cell, seed) pairs both ran: the
+regret's and the kind's cost's change with a seed bootstrap interval,
+the greatest rise first), shortfall (at each false decline, the
+shortfall split into the meter's share, its reading below truth, and the
+margin's, its target scaled below the protocol's), every one by default.
+Runs without decisions are left out, a selection of none refused; the
+warnings (those runs, runs lacking a truth table and what they lose) go
+to stderr, and `--json` gives them as `warnings`.
+
 Every query takes `--json`: its rows, integer and decimal values (HUGEINT,
 which sum() of integers gives, too) as numbers. The DuckDB CLI is pinned
 (DUCKDB_VERSION, its sha256s) and fetched once into ~/.cache/strims/duckdb/
@@ -359,6 +388,8 @@ from simlab.query import PULL_MB  # noqa: E402, F401
 from simlab.forecast import SECTIONS as FORECAST_SECTIONS  # noqa: E402
 # The seed coverage report's sections (hack/simlab/coverage.py).
 from simlab.coverage import SECTIONS as COVERAGE_SECTIONS  # noqa: E402
+# The decision regret report's sections and dims (hack/simlab/decisions.py).
+from simlab.decisions import BY as DECISIONS_BY, SECTIONS as DECISIONS_SECTIONS  # noqa: E402
 # The resume criterion's statistics for seed_budget (hack/simlab/testbed.py).
 from simlab.testbed import BUDGET_STATS  # noqa: E402
 # The event vocabulary (hack/simlab/vocab.py, stdlib), whose names the
@@ -554,6 +585,21 @@ def cmd_coverage_report(a):
         print(coverage.report_text(got), end="")
 
 
+def cmd_decisions_report(a):
+    from simlab import decisions, engine
+
+    warned = []
+    try:
+        got = decisions.report(report_selection(a), a.section or list(decisions.SECTIONS), base=a.base,
+                               by=a.by or (), warn=warned.append if a.json else None)
+    except (DuckError, engine.QueryError, ValueError) as e:
+        sys.exit(f"decisions-report: {e}")
+    if a.json:
+        print(json.dumps({**{s: r.records() for s, r in got.items()}, "warnings": warned}))
+    else:
+        print(decisions.report_text(got), end="")
+
+
 def cmd_pull(a):
     print(query.pull_text(query.pull_run(a.run, a.reads, a.cell, a.arm, a.seed, a.dry_run, commits=a.commit or (),
                                          since=a.since)))
@@ -700,6 +746,17 @@ def main():
     cr.add_argument("--section", action="append", choices=COVERAGE_SECTIONS, help="the sections (every one by "
                     "default)")
     cr.add_argument("--json", action="store_true")
+    dr = sub.add_parser("decisions-report", help="decision regret: every swarm-controller decision judged against "
+                        "the run's truth, its error rates and costs by kind, role and fill, two arms' change, and "
+                        "the false declines' shortfall (simlab's decisions)")
+    report_flags(dr, "the phases kept, of a decision's second (the run's): all, rest (all but startup), or phases, "
+                 "comma-separated", "all")
+    dr.add_argument("--section", action="append", choices=DECISIONS_SECTIONS, help="the sections (every one by "
+                    "default)")
+    dr.add_argument("--base", help="compare: the arm the others are compared against (the first by name by "
+                    "default)")
+    dr.add_argument("--by", action="append", choices=DECISIONS_BY, help="judged and shortfall: group by these too")
+    dr.add_argument("--json", action="store_true")
     sub.add_parser("duckdb", help="fetch the pinned DuckDB CLI")
     f = sub.add_parser("fold", help="fold job dirs into a store (each a dir holding the tables and a job.json)")
     f.add_argument("db")
@@ -829,6 +886,8 @@ def main():
         cmd_forecast_report(a)
     elif a.cmd == "coverage-report":
         cmd_coverage_report(a)
+    elif a.cmd == "decisions-report":
+        cmd_decisions_report(a)
     else:
         {"sql": cmd_sql, "pooled": cmd_pooled, "aligned": cmd_aligned, "events": cmd_events, "osc": cmd_osc,
          "rows": cmd_rows, "forecast": cmd_forecast, "spec": cmd_spec}[a.cmd](a)

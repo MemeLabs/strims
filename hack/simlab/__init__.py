@@ -39,6 +39,10 @@ hack/sim-suite/suite.py) and the console's HTTP server (hack/console).
             the seed's children of its stream (I1), its writes of each
             chunk (I2) and declines (I3), and why late chunks were late,
             cause by cause from the seed log
+  decisions decision regret: every swarm-controller decision judged
+            against the run's truth, its error rates and costs by kind,
+            role and fill, two arms' change, and the false declines'
+            shortfall split between the meter and the margin
 
 Each module's docstring says what it offers. `engine` and the modules
 over it need the duckdb module, which hack/pyproject.toml pins (uv's venv,
