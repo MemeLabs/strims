@@ -73,6 +73,9 @@ pub(crate) trait PeerTaskQueue {
     ) -> bool;
     /// Whether the channel's entries at `pri` cover every chunk of `b`.
     fn covers_data(&self, peer: PeerKey, swarm: SwarmKey, b: Bin, pri: PeerPriority) -> bool;
+    /// The time the channel's entry for exactly `b` at `pri` carries (of
+    /// several, the one queued while it had none), if it has one.
+    fn data_time(&self, peer: PeerKey, swarm: SwarmKey, b: Bin, pri: PeerPriority) -> Option<Time>;
     /// Drops the channel's entries at `pri` for the bins numbered before
     /// `from` (each starts before it), passing each bin, its entries and
     /// the time of the first to `f`.

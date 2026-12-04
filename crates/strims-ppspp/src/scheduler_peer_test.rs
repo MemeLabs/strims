@@ -81,6 +81,9 @@ impl PeerTaskQueue for MockQueue {
     fn covers_data(&self, _: PeerKey, _: SwarmKey, _: Bin, _: PeerPriority) -> bool {
         false
     }
+    fn data_time(&self, _: PeerKey, _: SwarmKey, _: Bin, _: PeerPriority) -> Option<Time> {
+        None
+    }
     fn remove_data_before(
         &mut self,
         _: PeerKey,

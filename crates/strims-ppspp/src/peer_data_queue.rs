@@ -249,6 +249,12 @@ impl<K: Copy + Ord> PeerDataQueue<K> {
         c.cover(b)
     }
 
+    /// The time of the entry that made `k`'s entries for exactly `b` live
+    /// (of one live entry, its time), if it has any. O(log n).
+    pub(crate) fn time_of(&self, k: K, b: Bin) -> Option<Time> {
+        self.live.get(&k)?.bins.get(&b).map(|e| e.t)
+    }
+
     /// `k`'s live entries.
     pub(crate) fn channel_len(&self, k: K) -> usize {
         self.live.get(&k).map_or(0, |c| c.n)

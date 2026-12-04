@@ -308,6 +308,10 @@ impl PeerTaskQueue for Queues<'_> {
             .is_some_and(|p| p.queue(pri).covers(swarm, b))
     }
 
+    fn data_time(&self, peer: PeerKey, swarm: SwarmKey, b: Bin, pri: PeerPriority) -> Option<Time> {
+        self.peers.get(peer)?.queue(pri).time_of(swarm, b)
+    }
+
     fn remove_data_before(
         &mut self,
         peer: PeerKey,

@@ -134,9 +134,10 @@
 //! # Streams and push
 //!
 //! STREAM_REQUEST subscribes the requester to a stream: what we have of it
-//! from the requested bin (at most a window back) and haven't queued to it
-//! already is queued at high priority, and each new chunk of it is pushed
-//! as it is stored. A repeat from the same or a later bin only moves the
+//! from the requested bin (at most a window back) is queued at high
+//! priority, once (a push still queued to it stays, unless it has gone
+//! stale: then it is queued afresh), and each new chunk of it is pushed as
+//! it is stored. A repeat from the same or a later bin only moves the
 //! subscription. STREAM_CANCEL unsubscribes, and leaves what is queued to
 //! go. STREAM_OPEN is accepted only for a stream we requested from that
 //! peer, and makes the peer the stream's source. Outside
@@ -169,9 +170,9 @@
 //!   one ask for reports and one message per stream and direction; a
 //!   report holds at most twice the stream count of entries;
 //! - STREAM_REQUEST walks only the stream's own bins, and none on a repeat,
-//!   and queues none already queued, so requesting and cancelling over and
-//!   over queues no bin twice; STREAM_CLOSE walks only the bins left to sources, from the store's
-//!   window;
+//!   and queues each once, so requesting and cancelling over and over
+//!   queues no bin twice; STREAM_CLOSE walks only the bins left to
+//!   sources, from the store's window;
 //! - invalid data releases its bin only inside our window;
 //! - routing keeps one route per channel, with one lag per stream.
 //!
@@ -1213,9 +1214,11 @@ impl PeerChannelScheduler {
     }
 
     /// Subscribes the peer to `stream` from `b` (or our tail) and queues
-    /// pushes of what we have of it, each at most once. In hybrid mode the
-    /// pushes carry the time they were queued (to drop stale ones), and
-    /// `extra` marks a subscription beyond our interior stream.
+    /// pushes of what we have of it, each once. In hybrid mode the pushes
+    /// carry the time they were queued (to drop stale ones): a push still
+    /// queued stays, unless it has gone stale; then it is queued afresh, and
+    /// its bin and old time returned for the stale drop. `extra` marks a
+    /// subscription beyond our interior stream.
     #[allow(clippy::too_many_arguments)]
     fn add_stream_open(
         &mut self,
@@ -1226,7 +1229,7 @@ impl PeerChannelScheduler {
         extra: bool,
         now: Time,
         q: &mut impl PeerTaskQueue,
-    ) {
+    ) -> Vec<(Bin, Time)> {
         // Without a read offset the tail is `NONE`. The stream then starts
         // where it was asked for, but at most a window behind the newest
         // chunk we have: that bounds the walk below to a window.
@@ -1237,8 +1240,9 @@ impl PeerChannelScheduler {
         };
         let b = if b < lo { lo } else { b };
         let queued = if s.push.is_some() { now } else { Time::EPOCH };
+        let mut replaced = Vec::new();
         let Some(st) = s.streams.get_mut(usize::from(stream)) else {
-            return;
+            return replaced;
         };
         // A peer already subscribed from `b` or earlier had those bins
         // queued when it subscribed or as they arrived, so a repeat only
@@ -1264,28 +1268,36 @@ impl PeerChannelScheduler {
                 }
             }
             while x <= s.have_bin_max.0 {
-                // A push still queued from an earlier subscription isn't
-                // queued again.
-                if s.announce_bins.filled_at(Bin(x))
-                    && s.unannounced.empty_at(Bin(x))
-                    && !q.covers_data(self.peer, s.key, Bin(x), PeerPriority::High)
-                {
-                    if q.push_data(self.peer, s.key, Bin(x), queued, PeerPriority::High) {
-                        if let Some(l) = s.seed_log.as_mut() {
-                            l.push_queued(self.peer, Bin(x), queued);
+                if s.announce_bins.filled_at(Bin(x)) && s.unannounced.empty_at(Bin(x)) {
+                    // Pushes are queued by the chunk, so the chunk's own
+                    // entry is its only one. A push queued for an earlier
+                    // request keeps its place and time: a request doesn't
+                    // extend its wait. One gone stale would be dropped
+                    // unwritten, so it is as good as not queued.
+                    let old = q.data_time(self.peer, s.key, Bin(x), PeerPriority::High);
+                    if old.is_none_or(|t| push::is_stale(t, now)) {
+                        if let Some(t) = old {
+                            q.remove_data(self.peer, s.key, Bin(x), PeerPriority::High);
+                            replaced.push((Bin(x), t));
                         }
-                    } else {
-                        s.tap.emit(s.key, Some(self.peer), || TapKind::DataRefused {
-                            bin: Bin(x),
-                            push: true,
-                        });
-                        s.seed_refused(self, Bin(x), PeerPriority::High, now);
+                        if q.push_data(self.peer, s.key, Bin(x), queued, PeerPriority::High) {
+                            if let Some(l) = s.seed_log.as_mut() {
+                                l.push_queued(self.peer, Bin(x), queued);
+                            }
+                        } else {
+                            s.tap.emit(s.key, Some(self.peer), || TapKind::DataRefused {
+                                bin: Bin(x),
+                                push: true,
+                            });
+                            s.seed_refused(self, Bin(x), PeerPriority::High, now);
+                        }
                     }
                 }
                 x += stride;
             }
         }
         self.extra.push_stream(stream, StreamMessage::Open(b));
+        replaced
     }
 
     /// Unsubscribes the peer from `stream` and tells it so (STREAM_CLOSE).
@@ -2969,9 +2981,12 @@ impl PeerSwarmScheduler {
             return;
         }
         if let Some((s, c)) = self.channel(peer) {
-            c.add_stream_open(s, stream, b, tail, extra, now, q);
+            let replaced = c.add_stream_open(s, stream, b, tail, extra, now, q);
             if s.push.is_some() {
                 q.enqueue_now(peer, s.key);
+            }
+            for (x, t) in replaced {
+                self.drop_stale_push(peer, x, t, now);
             }
         }
     }

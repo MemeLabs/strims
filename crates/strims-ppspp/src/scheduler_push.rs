@@ -174,9 +174,14 @@
 //! - **Pushes** carry the time they were queued. At write time a push that
 //!   waited longer than [`PUSH_STALE`] is dropped (the child has released
 //!   it), and so is one of a chunk the child has announced or cancelled
-//!   since. A CANCEL covers a chunk whatever the child asked for it by: a
-//!   child that cancelled a request doesn't want the chunk's push either. An
-//!   adaptive seed still counts a cancelled push's wait in its queue.
+//!   since. A STREAM_REQUEST leaves a push still queued to the child its
+//!   place and time, so no request extends a push's wait past
+//!   [`PUSH_STALE`] (a child that asks again and again would keep a
+//!   starved link's backlog alive); one already stale is dropped then, and
+//!   its chunk queued afresh, as one not queued. A CANCEL covers a chunk
+//!   whatever the child asked for it by: a child that cancelled a request
+//!   doesn't want the chunk's push either. An adaptive seed still counts a
+//!   cancelled push's wait in its queue.
 //! - **The upload** is the runner's measurement, shared by its swarms, and
 //!   its capacity the reading of the node's one meter ([`crate::upload_meter`]).
 //!
@@ -373,6 +378,13 @@ pub const PACE_MISS_SPAN: Duration = Duration::SECOND;
 /// A provider drops pushes that waited in its queue longer than this: the
 /// child has released them to pull long since.
 pub const PUSH_STALE: Duration = Duration::SECOND;
+
+/// Whether a push queued at `t` has waited longer than [`PUSH_STALE`] at
+/// `now`. Outside hybrid mode pushes carry EPOCH, and never go stale.
+pub(crate) fn is_stale(t: Time, now: Time) -> bool {
+    t != Time::EPOCH && now - t > PUSH_STALE
+}
+
 /// Admission: the projected upload utilization a node accepts a subscriber
 /// of its interior stream at (the seed: any stream) ...
 pub const INTERIOR_UTILIZATION: f64 = 0.7;
@@ -3074,19 +3086,17 @@ impl PeerSwarmScheduler {
     /// Hybrid write-time check: a push that waited too long, or of a
     /// chunk the child announced or cancelled since, is dropped.
     pub(crate) fn push_unwanted(&mut self, peer: PeerKey, b: Bin, t: Time, now: Time) -> bool {
+        if self.s.push.is_none() {
+            return false;
+        }
+        if is_stale(t, now) {
+            self.drop_stale_push(peer, b, t, now);
+            return true;
+        }
         let Some(p) = self.s.push.as_mut() else {
             return false;
         };
         let key = self.s.key;
-        if t != Time::EPOCH && now - t > PUSH_STALE {
-            p.stats.stale_drops = p.stats.stale_drops.saturating_add(1);
-            self.s
-                .tap
-                .emit(key, Some(peer), || TapKind::PushStale { bin: b, queued: t });
-            self.note_push(peer, b, t, seed::PushFate::Stale, now);
-            self.seed_push_dropped(peer, b, t, SendFate::Stale, now);
-            return true;
-        }
         let Some(c) = self.channels.get(&peer) else {
             return false;
         };
@@ -3110,8 +3120,23 @@ impl PeerSwarmScheduler {
         false
     }
 
+    /// Drops the push of `b` to `peer`, queued at `t`, for waiting longer
+    /// than [`PUSH_STALE`]: at write time, or when a STREAM_REQUEST queues
+    /// its chunk afresh.
+    pub(crate) fn drop_stale_push(&mut self, peer: PeerKey, b: Bin, t: Time, now: Time) {
+        let key = self.s.key;
+        if let Some(p) = self.s.push.as_mut() {
+            p.stats.stale_drops = p.stats.stale_drops.saturating_add(1);
+        }
+        self.s
+            .tap
+            .emit(key, Some(peer), || TapKind::PushStale { bin: b, queued: t });
+        self.note_push(peer, b, t, seed::PushFate::Stale, now);
+        self.seed_push_dropped(peer, b, t, SendFate::Stale, now);
+    }
+
     /// With the seed log on, the push of `b` to `peer`, queued at `t`,
-    /// dropped at write time as `fate`.
+    /// dropped unwritten as `fate`.
     fn seed_push_dropped(&mut self, peer: PeerKey, b: Bin, t: Time, fate: SendFate, now: Time) {
         let PeerSwarmScheduler { s, channels } = self;
         s.seed_sent(

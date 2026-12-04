@@ -355,8 +355,9 @@ impl SendHow {
 pub enum SendFate {
     /// Written to the peer's frame.
     Written,
-    /// A push dropped at write time for waiting longer than
-    /// [`PUSH_STALE`](crate::scheduler_peer::push::PUSH_STALE).
+    /// A push dropped for waiting longer than
+    /// [`PUSH_STALE`](crate::scheduler_peer::push::PUSH_STALE): at write
+    /// time, or when a STREAM_REQUEST queued its chunk afresh.
     Stale,
     /// A push dropped at write time: the peer cancelled the chunk.
     Cancelled,

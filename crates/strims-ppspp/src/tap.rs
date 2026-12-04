@@ -85,7 +85,8 @@ pub enum TapKind {
         bin: Bin,
         push: bool,
     },
-    /// A push dropped at write time for waiting too long since `queued`.
+    /// A push dropped for waiting too long since `queued`: at write time,
+    /// or when a STREAM_REQUEST queues its chunk afresh.
     PushStale {
         bin: Bin,
         queued: Time,
