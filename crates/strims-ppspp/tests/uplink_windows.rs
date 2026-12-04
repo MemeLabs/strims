@@ -14,6 +14,7 @@ mod uplink_streams;
 use strims_base::time::{Duration, Time};
 use strims_ppspp::looped_meter::{STEP, Tokenizer};
 use strims_ppspp::meter_obs::{Class, Ctx, Obs, Report, Role, UnitReport};
+use strims_ppspp::scheduler_peer::push::seed::ALLOC_UTILIZATION;
 use strims_ppspp::uplink_meter::UplinkMeter;
 use strims_ppspp::uplink_meter::program::{Inputs, LINKS, Link, UNITS, Unit, UnitRule, read};
 use strims_ppspp::uplink_meter::windows::Windows;
@@ -256,6 +257,7 @@ impl Pair {
             cut: d.chance(0.5),
             copies: d.below(30) as usize,
             copy_rate: d.range(0.0, 1e6),
+            alloc: ALLOC_UTILIZATION,
             elapsed: Duration::SECOND,
         };
         let mut want = Inputs::default();
@@ -1217,6 +1219,7 @@ fn garbage_readings(seed: u64) -> Vec<Option<u64>> {
                 cut: d.chance(0.5),
                 copies: d.pick(&[0, 1, 7, 64, usize::MAX]),
                 copy_rate: d.pick(&[0.0, 1.0, 327_680.0, 1e12]),
+                alloc: ALLOC_UTILIZATION,
                 elapsed: Duration::SECOND,
             };
             let got = m.reading(now, &ctx);

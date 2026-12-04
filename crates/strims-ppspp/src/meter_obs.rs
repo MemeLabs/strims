@@ -124,6 +124,12 @@ pub struct Ctx {
     pub copies: usize,
     /// A copy's rate, bytes per second.
     pub copy_rate: f64,
+    /// The share of a reading the budget spends: a reading R pays for
+    /// ⌊alloc·R / copy_rate⌋ copies. A node's is its seed's budget's
+    /// ([`ALLOC_UTILIZATION`](crate::scheduler_peer::push::seed::ALLOC_UTILIZATION)
+    /// at every real node; a sim's margin scales it,
+    /// [`Runner::set_utilization_margin`](crate::Runner::set_utilization_margin)).
+    pub alloc: f64,
     /// The run's elapsed time.
     pub elapsed: Duration,
 }

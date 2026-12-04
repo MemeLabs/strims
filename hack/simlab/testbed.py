@@ -682,8 +682,14 @@ def _base_env():
 
 # The knobs a tier cell may hold that the testbed can't stand for: a cable
 # path's jitter, a node's rate limit, departures (run.sh's nodes stay to the
-# stream's end). A cell with one isn't the tier's.
-UNHOSTED = ("STRIMS_SIM_CAL_JITTER", "STRIMS_SIM_CAL_RATE_LIMIT_PCT", "STRIMS_SIM_DEPART")
+# stream's end), a utilization margin (a real node keeps margin 1's targets).
+# A cell with one isn't the tier's.
+UNHOSTED = (
+    "STRIMS_SIM_CAL_JITTER",
+    "STRIMS_SIM_CAL_RATE_LIMIT_PCT",
+    "STRIMS_SIM_DEPART",
+    "STRIMS_SIM_MARGIN",
+)
 # The most viewers a tier cell has: native nodes (32 containers fit one
 # host easily), and browsers (the testbed skill's 16-node full mesh).
 MAX_VIEWERS = {"native": 31, "browsers": 15}

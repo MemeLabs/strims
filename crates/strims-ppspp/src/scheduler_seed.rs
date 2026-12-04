@@ -80,7 +80,8 @@
 //!   last changed don't count. A holder is behind past
 //!   [`PUSH_WAIT_TARGET`], and overloaded past [`PUSH_WAIT_OVERLOAD`] or
 //!   after a stale drop.
-//!   - While the uplink is busy [`SHED_UTILIZATION`] of the time and
+//!   - While the uplink is busy the shed target of the time
+//!     ([`SHED_UTILIZATION`] at margin 1, [`UtilizationTargets`]) and
 //!     more than half the holders pushed to are overloaded, the window
 //!     halves (at least one copy), and doubling stops there (at two copies
 //!     at least).
@@ -269,10 +270,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use strims_base::time::{Duration, Time};
 use strims_binmap::Bin;
 
-use super::{
-    DEADLINE_MARGIN, PRUNE_MISS_RATE, PRUNE_SILENT_MISSES, PUSH_OVERHEAD, PushChannel,
-    SHED_UTILIZATION,
-};
+use super::{DEADLINE_MARGIN, PRUNE_MISS_RATE, PRUNE_SILENT_MISSES, PUSH_OVERHEAD, PushChannel};
+#[cfg(doc)]
+use super::{SHED_UTILIZATION, UtilizationTargets};
 use crate::codec::{Announce, AnnounceEntry, Delays, Stream};
 use crate::controller::RequestController;
 use crate::meter_log::{BudgetFacts, SwarmFacts};
@@ -293,7 +293,8 @@ use crate::SeedPolicy;
 
 /// How often an adaptive seed re-evaluates its allocation.
 pub const ALLOC_CHECK_INTERVAL: Duration = Duration::SECOND;
-/// The share of the measured upload capacity the budget spends on pushes.
+/// The share of the measured upload capacity the budget spends on pushes,
+/// at margin 1 ([`UtilizationTargets`]).
 pub const ALLOC_UTILIZATION: f64 = 0.7;
 /// How long the store rate is measured before the budget follows it, and an
 /// uplink meter that took over from the busy time's is read.
@@ -738,7 +739,8 @@ pub(crate) struct Signals {
     pub(crate) overloaded: usize,
     /// Holders with a subscription.
     pub(crate) in_use: usize,
-    /// The uplink was busy at least [`SHED_UTILIZATION`] of the time.
+    /// The uplink was busy at least the shed target of the time
+    /// ([`UtilizationTargets::shed`], [`SHED_UTILIZATION`] at margin 1).
     pub(crate) saturated: bool,
 }
 
@@ -1351,6 +1353,7 @@ impl PeerSwarmScheduler {
         let early = self.s.early_stream_rate(now);
         let streams = usize::from(self.s.stream_count.max(1));
         let holders = self.holders();
+        let alloc = self.s.targets.alloc;
         let Some(p) = self.s.push.as_mut() else {
             return;
         };
@@ -1419,7 +1422,7 @@ impl PeerSwarmScheduler {
         // shows the uplink.
         let paid = match (upload.for_budget().capacity(), early) {
             (Some(cap), Some(rate)) => {
-                ((cap * ALLOC_UTILIZATION - upload.others).max(0.0) / rate) as usize / streams
+                ((cap * alloc - upload.others).max(0.0) / rate) as usize / streams
             }
             _ => usize::MAX,
         };
@@ -1656,6 +1659,7 @@ impl PeerSwarmScheduler {
             .values()
             .filter(|c| c.handshake_received)
             .count();
+        let alloc = self.s.targets.alloc;
         let Some(p) = self.s.push.as_mut() else {
             return Grant {
                 rule: AdmitRule::SeedNoCopy,
@@ -1672,8 +1676,7 @@ impl PeerSwarmScheduler {
             && a.window.ssthresh == usize::MAX
             && let (Some(cap), Some(rate)) = (cap, early)
         {
-            let paid =
-                ((cap * ALLOC_UTILIZATION - p.upload.others).max(0.0) / rate) as usize / streams;
+            let paid = ((cap * alloc - p.upload.others).max(0.0) / rate) as usize / streams;
             // Without a known capacity, and until the reading shows the
             // uplink, the wave ramps.
             let unknown = budget.hint.is_none() && !budget.shown();
@@ -1899,6 +1902,7 @@ impl PeerSwarmScheduler {
             .filter(|c| c.handshake_received)
             .count();
         let holders = self.holders();
+        let targets = self.s.targets;
         let Some(p) = self.s.push.as_mut() else {
             return;
         };
@@ -1911,7 +1915,7 @@ impl PeerSwarmScheduler {
         if let Some(l) = self.s.seed_log.as_mut() {
             l.check_begin();
         }
-        let signals = self.window_signals(upload.busy >= SHED_UTILIZATION);
+        let signals = self.window_signals(upload.busy >= targets.shed);
         let upload = upload.for_budget();
         let early = self.s.early_stream_rate(now);
         let follows = self.s.seed.qos == SeedQos::ByAllocation;
@@ -1929,7 +1933,7 @@ impl PeerSwarmScheduler {
             .filter(|_| measuring && rate > 0.0)
         {
             let pays = |rate: f64| {
-                (((cap * ALLOC_UTILIZATION - upload.others).max(0.0) / rate) as usize).max(streams)
+                (((cap * targets.alloc - upload.others).max(0.0) / rate) as usize).max(streams)
             };
             let target = pays(rate);
             if !a.measured || target > a.budget || Allocator::falls(a.budget, target) {
@@ -1949,7 +1953,7 @@ impl PeerSwarmScheduler {
             // Neither a reading nor the pushes' waits say what more cost.
             a.window.copies
         } else if let (Some(cap), Some(rate)) = (upload.capacity(), early) {
-            (((cap * ALLOC_UTILIZATION - upload.others).max(0.0) / rate) as usize / streams.max(1))
+            (((cap * targets.alloc - upload.others).max(0.0) / rate) as usize / streams.max(1))
                 .max(a.window.copies)
         } else {
             usize::MAX

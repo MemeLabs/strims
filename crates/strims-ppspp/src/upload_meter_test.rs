@@ -672,3 +672,98 @@ fn a_busy_times_meter_starts_blank() {
     let reading = before.reading;
     assert_eq!(UploadInfo { reading, ..after }, before);
 }
+
+/// The busy time an uplink busy throughout reads at `read`: busy since `from`,
+/// 3 s or more before, its busy time accounted every `every` from then, and
+/// at the read's instant before it reads.
+fn saturated_busy(from: Time, every: Duration, read: Time) -> f64 {
+    let mut m = UploadMeter::new();
+    let mut at = from;
+    while at < read {
+        m.observe(at, true, true, true);
+        at += every;
+    }
+    m.observe(read, true, true, true);
+    m.info(read).busy
+}
+
+/// [`SATURATED_READING`] is the least busy time an uplink busy throughout
+/// reads at any phase of the read against the window's intervals, of the
+/// real window: accounted through the read, at least that at every phase,
+/// that just past an interval's start, and all of the window at an
+/// interval's end. Accounted at the runner's ticks alone, each read before
+/// it accounts its own, it reads exactly that at every phase.
+#[test]
+fn an_uplink_busy_throughout_reads_at_least_the_saturated_reading() {
+    // t(0) starts an interval (the window's are of the epoch's).
+    let base = t(10_000);
+    let ns = Duration::from_nanos;
+    let ms = Duration::from_millis;
+    let mut phases = vec![ns(1), ns(2), ns(12_345_679), BUSY_INTERVAL - ns(1)];
+    phases.extend((1..=100).map(ms));
+    // Accounted every ms, from an interval's start or from an odd offset.
+    let aligned = base - Duration::from_secs(3);
+    for from in [aligned, aligned + ns(370_001)] {
+        for &phase in &phases {
+            let busy = saturated_busy(from, ms(1), base + phase);
+            assert!(busy >= SATURATED_READING, "{phase:?}: {busy}");
+            if phase == BUSY_INTERVAL {
+                assert_eq!(busy, 1.0);
+            }
+        }
+    }
+    // What the window holds just past an interval's start, accounted to
+    // its start: the intervals before it, whole.
+    assert_eq!(
+        saturated_busy(aligned, ms(1), base + ns(1)),
+        SATURATED_READING
+    );
+
+    // The runner's ticks, once an interval, each reading before it
+    // accounts: the window's newest interval holds none of the time since
+    // the last.
+    assert_eq!(crate::runner::TICK_INTERVAL, BUSY_INTERVAL);
+    for &phase in &phases {
+        let mut m = UploadMeter::new();
+        let mut tick = base + phase - Duration::from_secs(4);
+        while tick < base + phase {
+            m.info(tick);
+            m.observe(tick, true, true, true);
+            tick += crate::runner::TICK_INTERVAL;
+        }
+        assert_eq!(m.info(tick).busy, SATURATED_READING, "{phase:?}");
+    }
+    assert_eq!(SATURATED_READING, 0.95);
+}
+
+/// The uplink meter holds the copies a seed's budget pays for at the share
+/// of the capacity the runner gives the budget.
+#[test]
+fn the_uplink_meter_holds_the_copies_at_the_budgets_share() {
+    let pick = MeterInput::Meter(MeterPick {
+        meter: PickedMeter::Uplink,
+        peers: Vec::new(),
+    });
+    let load = SeedLoad {
+        copies: 3,
+        copy_rate: 200_000.0,
+        lowered: true,
+        elapsed: Duration::SECOND,
+    };
+    for alloc in [None, Some(0.42), Some(0.91)] {
+        let mut m = UploadMeter::new();
+        m.apply(Time::NIL, &pick);
+        if let Some(a) = alloc {
+            m.set_alloc(a);
+        }
+        m.take_tick(t(0), std::iter::empty(), &[], Some(load));
+        let reading = m.uplink().unwrap().last().unwrap();
+        let alloc = alloc.unwrap_or(ALLOC_UTILIZATION);
+        assert_eq!(
+            (alloc * reading / load.copy_rate) as usize,
+            load.copies,
+            "{alloc}"
+        );
+        assert_eq!(m.alloc(), alloc);
+    }
+}

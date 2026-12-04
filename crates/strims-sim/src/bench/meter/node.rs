@@ -32,7 +32,9 @@ use tokio::sync::Notify;
 
 use super::Truth;
 use super::dump::TokenDump;
-use super::meters::{Budget, Class, Ctx, Meter, Obs, Prober, Report, UnitReport};
+use super::meters::{
+    ALLOC_UTILIZATION, Budget, Class, Ctx, Meter, Obs, Prober, Report, UnitReport,
+};
 use super::plan::{
     Byz, Condition, HAVE_BYTES, NOT_YET_BYTES, PING_BYTES, PING_EVERY, REQUEST_BYTES, Role,
     STATE_BYTES, STATE_EVERY, Traffic, Transport,
@@ -855,6 +857,7 @@ impl Nut {
             cut: st.budget.is_cut(st.forgets_cut()),
             copies: st.copies,
             copy_rate: self.copy_rate(st, now),
+            alloc: ALLOC_UTILIZATION,
             elapsed: Duration::from_micros(now),
         }
     }

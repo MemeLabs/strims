@@ -562,6 +562,7 @@ impl State {
         runner.set_push_read(config.push_read || meter_reads_links);
         runner.set_reads_unsent(reads_unsent);
         runner.set_upload_meter(config.upload_meter);
+        runner.set_utilization_margin(config.utilization_margin);
         // After the kind, which says whether a 0 stands.
         runner.set_upload_capacity(upload_hint(config.upload_capacity, config.rate_limit));
         let meter_capture = config.ppspp_capture.as_ref().is_some_and(|c| c.meter);

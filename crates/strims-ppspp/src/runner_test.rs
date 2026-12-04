@@ -4349,3 +4349,32 @@ fn a_meter_log_counts_what_it_lacks() {
     r.set_meter_log(true);
     assert_eq!(r.drain_meter_log(|_| {}), 1);
 }
+
+/// The margin reaches every swarm's scheduler, one that starts after it is
+/// set as one already running, and the uplink meter's share of the budget.
+#[test]
+fn the_margin_reaches_every_swarms_targets_and_the_meter() {
+    let targets = |n: &Node| {
+        n.runner.swarms[n.swarm]
+            .scheduler
+            .as_ref()
+            .unwrap()
+            .s
+            .targets
+    };
+    let alloc = |n: &Node| n.runner.upload.alloc();
+    // Set before the channels open: each scheduler starts with it.
+    let hi = UtilizationTargets::scaled(1.3);
+    let p = Pair::built(hybrid(), hybrid(), |r| r.set_utilization_margin(1.3));
+    for n in [&p.seed, &p.leech] {
+        assert_eq!((targets(n), alloc(n)), (hi, hi.alloc));
+    }
+    // Unset, margin 1's; set later, the running scheduler takes it.
+    let mut p = Pair::with(hybrid(), hybrid());
+    let one = UtilizationTargets::default();
+    assert_eq!((targets(&p.seed), alloc(&p.seed)), (one, one.alloc));
+    let lo = UtilizationTargets::scaled(0.6);
+    p.seed.runner.set_utilization_margin(0.6);
+    assert_eq!((targets(&p.seed), alloc(&p.seed)), (lo, lo.alloc));
+    assert_eq!(targets(&p.leech), one);
+}

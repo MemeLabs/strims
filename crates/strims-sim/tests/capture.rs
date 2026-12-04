@@ -97,6 +97,87 @@ fn a_captured_run_keeps_its_trace() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// [`mesh`] run by the sweep, as a job would run it, with the environment
+/// the test that spawns it gives it.
+#[test]
+#[ignore = "spawned by the_margin_knob_sets_every_nodes_targets"]
+fn margin_knob_child() {
+    strims_sim::sweep::sweep_at("margin_knob_child", 1, mesh, |_| Ok(()));
+}
+
+/// The admission targets every node's captured decisions went by, interior
+/// and extra, of [`margin_knob_child`] run with `margin` as
+/// `STRIMS_SIM_MARGIN` and nothing else of the sim's environment.
+fn targets_of_a_run_at(margin: Option<&str>) -> BTreeSet<(i64, i64)> {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "margin-knob-{}-{}",
+        margin.unwrap_or("unset"),
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child.args(["margin_knob_child", "--exact", "--ignored", "--nocapture"]);
+    for (k, _) in std::env::vars() {
+        if k.starts_with("STRIMS_SIM_") {
+            child.env_remove(k);
+        }
+    }
+    child
+        .env("STRIMS_SIM_CAPTURE", &dir)
+        .env("STRIMS_SIM_JOB", "1")
+        .env("STRIMS_SIM_SEED", "1");
+    if let Some(m) = margin {
+        child.env("STRIMS_SIM_MARGIN", m);
+    }
+    let out = child.output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let admitted = strims_ppspp_capture::tap_kind(17).unwrap();
+    let field = |name| admitted.fields.iter().position(|f| f.name == name).unwrap();
+    let (extra, target) = (field("extra"), field("target"));
+    let run = dir.join("margin_knob_child").join("seed-1");
+    let mut targets = BTreeSet::new();
+    let mut nodes = 0;
+    for f in std::fs::read_dir(&run).unwrap() {
+        let f = std::fs::read(f.unwrap().path()).unwrap();
+        let mut r = Reader::new(&f[..]).unwrap();
+        nodes += 1;
+        while let Some(e) = r.next_record() {
+            if let Record::Tap(t) = e.unwrap().record
+                && matches!(t.kind, 17 | 18)
+            {
+                targets.insert((t.field(extra), t.field(target)));
+            }
+        }
+    }
+    assert_eq!(nodes, 5, "{}", run.display());
+    let _ = std::fs::remove_dir_all(&dir);
+    targets
+}
+
+/// `STRIMS_SIM_MARGIN` reaches every node's swarms: each admission it
+/// decides goes by the targets its margin scales, the interior's and an
+/// extra stream's, and by margin 1's without it.
+#[test]
+fn the_margin_knob_sets_every_nodes_targets() {
+    let interior = |t: &BTreeSet<(i64, i64)>| t.iter().filter(|(e, _)| *e == 0).count();
+    let unset = targets_of_a_run_at(None);
+    assert!(interior(&unset) > 0, "{unset:?}");
+    assert!(
+        unset.is_subset(&BTreeSet::from([(0, 700), (1, 500)])),
+        "{unset:?}"
+    );
+    let high = targets_of_a_run_at(Some("1.3"));
+    assert!(interior(&high) > 0, "{high:?}");
+    assert!(
+        high.is_subset(&BTreeSet::from([(0, 910), (1, 650)])),
+        "{high:?}"
+    );
+}
+
 /// A seed and three viewers on cable in Chicago, each linked to the
 /// others over TCP, with the WAN model's windows and access queues.
 fn wan_mesh() -> Scenario {
@@ -1086,15 +1167,16 @@ fn a_starved_runs_stalls_are_its_reads_playout() {
 }
 
 /// The seed's `budget_capacity` is the reading its budget was measured
-/// from: at every meter sample once measured, the budget is what 70 % of
-/// it pays for at a subscriber's cost, the cost within a factor of two of
+/// from: at every meter sample once measured, the budget is what its share
+/// (`Scenario::targets`, 70 % at margin 1) of it pays for at a subscriber's cost, the cost within a factor of two of
 /// the stream's (the budget takes the store's rate over its last second,
 /// which a bursty writer swings); and the series' and the bins' columns
 /// carry it, empty until measured. ppspp's unit tests check the reading
 /// exactly.
 fn budget_reading_is_the_budgets(r: &strims_sim::Report, d: &Path) {
     use strims_ppspp::scheduler_peer::push::PUSH_OVERHEAD;
-    use strims_ppspp::scheduler_peer::push::seed::{ALLOC_UTILIZATION, OVER_BUDGET};
+    use strims_ppspp::scheduler_peer::push::seed::OVER_BUDGET;
+    let alloc = r.scenario.targets().alloc;
     let swarm = &r.scenario.swarms[0];
     let seed = &r.hosts[swarm.seed].runner;
     let streams = swarm.options.stream_count.max(1);
@@ -1115,8 +1197,8 @@ fn budget_reading_is_the_budgets(r: &strims_sim::Report, d: &Path) {
         if budget > streams && m.t < swarm.stop {
             // The cost the budget implies, before its hysteresis.
             let (lo, hi) = (
-                cap as f64 * ALLOC_UTILIZATION / (budget + 1) as f64,
-                cap as f64 * ALLOC_UTILIZATION / (budget as f64 * (1.0 - OVER_BUDGET)),
+                cap as f64 * alloc / (budget + 1) as f64,
+                cap as f64 * alloc / (budget as f64 * (1.0 - OVER_BUDGET)),
             );
             assert!(
                 hi >= cost / 2.0 && lo <= cost * 2.0,

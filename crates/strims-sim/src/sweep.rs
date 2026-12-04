@@ -160,6 +160,13 @@
 //!   so it fails with `STRIMS_SIM_CAPTURE`. Changes no trace.
 //! - `STRIMS_SIM_EXP=<flag>,...` sets experiment flags
 //!   ([`Scenario::exp`]); `off` sets none.
+//! - `STRIMS_SIM_MARGIN=<factor>` scales every node's ppspp utilization
+//!   targets together ([`Scenario::margin`]): push admission's for the
+//!   interior stream and for another, the busy fraction that sheds, and an
+//!   adaptive seed's budget share, each at most 1
+//!   ([`UtilizationTargets::scaled`](strims_ppspp::scheduler_peer::push::UtilizationTargets::scaled)).
+//!   A positive number; `off` or unset keeps them (1), as every real node
+//!   does.
 //! - `STRIMS_SIM_CLOCK_SKEW=<skew>` puts every host's clock off true time
 //!   ([`Scenario::clock_skew`]): `real` draws each host's offset from web
 //!   telemetry's distribution ([`SkewClass`](crate::skew::SkewClass)), and
@@ -661,6 +668,24 @@ fn exp_knob() -> Vec<&'static str> {
     flags
 }
 
+/// `STRIMS_SIM_MARGIN`'s factor: a positive number; `off` or blank, none.
+fn parse_margin(v: &str) -> Result<Option<f64>, String> {
+    match v.trim() {
+        "off" | "" => Ok(None),
+        v => match v.parse::<f64>() {
+            Ok(m) if m.is_finite() && m > 0.0 => Ok(Some(m)),
+            _ => Err(format!("{v} is no positive factor")),
+        },
+    }
+}
+
+/// `STRIMS_SIM_MARGIN` ([`parse_margin`]), if set.
+#[allow(clippy::panic)] // a mistyped setting fails its test
+fn margin_knob() -> Option<f64> {
+    let v = env("STRIMS_SIM_MARGIN")?;
+    parse_margin(&v).unwrap_or_else(|e| panic!("STRIMS_SIM_MARGIN={e}"))
+}
+
 /// What `STRIMS_SIM_HOSTILE` makes of the first swarm's viewers.
 #[derive(Clone, Debug, PartialEq)]
 enum Hostile {
@@ -1060,6 +1085,7 @@ fn sweep_seeds(
     let rtc = rtc_knob();
     let organic = env("STRIMS_SIM_DISCOVERY").is_some_and(|s| s.trim() == "1");
     let exp = exp_knob();
+    let margin = margin_knob();
     let hostile = hostile_knob();
     let churn = churn_knob();
     let arrivals: Option<Arrivals> = knob("STRIMS_SIM_ARRIVALS");
@@ -1220,6 +1246,9 @@ fn sweep_seeds(
             spec.organic();
         }
         spec.exp.extend(exp.iter().copied());
+        if margin.is_some() {
+            spec.margin = margin;
+        }
         match &hostile {
             Some(Hostile::Shares(kinds)) => spec.hostile(kinds),
             Some(Hostile::Mix) => spec.mix = true,
@@ -1502,6 +1531,17 @@ mod tests {
         for us in [0, 300, 1500, 2000] {
             let e = tick_of_us(us).unwrap_err();
             assert!(e.contains("doesn't divide 1 ms"), "{us}: {e}");
+        }
+    }
+
+    #[test]
+    fn margin_knob_takes_a_positive_factor() {
+        assert_eq!(parse_margin("0.6"), Ok(Some(0.6)));
+        assert_eq!(parse_margin(" 1.3 "), Ok(Some(1.3)));
+        assert_eq!(parse_margin("off"), Ok(None));
+        assert_eq!(parse_margin(""), Ok(None));
+        for bad in ["0", "-1", "inf", "NaN", "x"] {
+            assert!(parse_margin(bad).is_err(), "{bad}");
         }
     }
 

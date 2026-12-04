@@ -50,8 +50,11 @@
 //! ([`Schedule`](crate::looped_meter::Schedule)). Its [`Ctx`] is its swarm's:
 //! the copies the measured budget pays for (before it is measured those in
 //! effect, one before the first check), a copy's rate as the budget takes it (a
-//! stream slot's times the streams), and whether the budget is cut ("A budget it
-//! drives" below). While the swarm is pinned, whose seed decides nothing by a
+//! stream slot's times the streams), the share of a reading the budget spends
+//! (the runner's,
+//! [`Runner::set_utilization_margin`](crate::Runner::set_utilization_margin)),
+//! and whether the budget
+//! is cut ("A budget it drives" below). While the swarm is pinned, whose seed decides nothing by a
 //! reading, or has no channel, it doesn't read, and its reading stays the last;
 //! so it does after a step back of the clock, until the clock is past where it
 //! was and the runner ticks again.
@@ -115,7 +118,8 @@
 //!
 //! - **A level paid for stays paid for** until links of over `AGREE` of the
 //!   pushed bytes read under it or a queue stands. An uncut budget pays for up
-//!   to 2.8 times (`EXPLORE`·`UTIL`) what the node carried at its most, with no
+//!   to 2.8 times (`EXPLORE` times the share it spends, 0.7 at margin 1) what
+//!   the node carried at its most, with no
 //!   unit's word while its transports drain, and keeps that (`HOLD_COPIES` at
 //!   most) as the audience leaves, as the uplink falls meanwhile, and as a liar
 //!   whose claim raised it goes. Those who come then are given copies as fast as
@@ -148,7 +152,8 @@
 //! - **A cut budget that binds can lock.** While there are more neighbours than
 //!   it pays for, a `U` over 2.5 times the hold reads the hold. So a seed whose
 //!   uplink fell, or was read low, and came back keeps its copies where that is
-//!   over 2.5·(copies + ½)/0.7 copies' rates (5.4 at one copy, 12.5 at three)
+//!   over 2.5·(copies + ½)/0.7 copies' rates at margin 1 (5.4 at one copy, 12.5
+//!   at three)
 //!   and it delivers no more than it pushes (`dl`, answers included), until no
 //!   more neighbours are left than it pays for, for `CUT_UNBOUND`. Neighbours
 //!   that take nothing count, so some that only join can keep it locked.
@@ -271,12 +276,14 @@ pub(crate) struct SeedLoad {
 }
 
 impl SeedLoad {
-    fn ctx(&self) -> Ctx {
+    /// The meter's [`Ctx`], of a budget that spends `alloc` of the capacity.
+    fn ctx(&self, alloc: f64) -> Ctx {
         Ctx {
             role: Role::Seed,
             cut: self.lowered,
             copies: self.copies,
             copy_rate: self.copy_rate,
+            alloc,
             elapsed: self.elapsed,
         }
     }
@@ -404,13 +411,15 @@ impl NodeMeter {
     }
 
     /// The node's tick: its children's reports, its links' paths, and a
-    /// reading for what its seeded swarm's budget pays for, if it has one.
+    /// reading for what its seeded swarm's budget pays for, if it has one, at
+    /// the share of the capacity the budget spends, `alloc`.
     pub(crate) fn tick(
         &mut self,
         now: Time,
         links: impl Iterator<Item = (PeerKey, Option<PathReading>)>,
         reports: &[PushReadReport],
         load: Option<SeedLoad>,
+        alloc: f64,
     ) {
         for r in reports {
             self.report(now, r);
@@ -419,7 +428,7 @@ impl NodeMeter {
             self.path(peer, path);
         }
         if let Some(load) = load {
-            self.read(now, &load);
+            self.read(now, &load, alloc);
         }
     }
 
@@ -536,10 +545,11 @@ impl NodeMeter {
         }
     }
 
-    /// Reads the uplink at the tick, if the schedule says so.
-    pub(crate) fn read(&mut self, now: Time, load: &SeedLoad) {
+    /// Reads the uplink at the tick, if the schedule says so, for a budget
+    /// that spends `alloc` of it.
+    pub(crate) fn read(&mut self, now: Time, load: &SeedLoad, alloc: f64) {
         self.used();
-        self.reading = self.meter.reading(now, &load.ctx());
+        self.reading = self.meter.reading(now, &load.ctx(alloc));
     }
 
     /// The uplink as last read, unless the meter is blind: none of its links
@@ -576,12 +586,13 @@ impl NodeMeter {
         self.uses
     }
 
-    /// What a reading at `now` would read.
+    /// What a reading at `now` would read, of a budget at margin 1.
     #[cfg(test)]
     pub(crate) fn inputs(&mut self, now: Time, load: &SeedLoad) -> super::program::Inputs {
         let mut out = super::program::Inputs::default();
         let rule = super::program::UnitRule::Window;
-        self.meter.windows.inputs(now, &load.ctx(), rule, &mut out);
+        let ctx = load.ctx(crate::scheduler_peer::push::seed::ALLOC_UTILIZATION);
+        self.meter.windows.inputs(now, &ctx, rule, &mut out);
         out
     }
 }

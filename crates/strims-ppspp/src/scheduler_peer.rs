@@ -520,6 +520,9 @@ pub(crate) struct SwarmState {
     push_read: bool,
     /// ... and then the frame being handled ([`PeerSwarmScheduler::begin_frame`]).
     frame: Option<FrameMark>,
+    /// The utilization targets admission, shedding and the seed's budget go
+    /// by ([`crate::Runner::set_utilization_margin`]).
+    pub(crate) targets: push::UtilizationTargets,
 
     /// A rewind's backlog ([`PeerSwarmScheduler::open_backlog`]), kept
     /// after it ends until the store's window passes it.
@@ -1872,6 +1875,7 @@ impl PeerSwarmScheduler {
                 subscribers_changed: false,
                 push_read: false,
                 frame: None,
+                targets: push::UtilizationTargets::default(),
                 backlog: None,
                 unannounced: Map::new(),
             },

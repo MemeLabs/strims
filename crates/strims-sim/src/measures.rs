@@ -1500,7 +1500,8 @@ impl Report {
     /// of their playouts, and with hostile hosts the honest viewers' with
     /// `_honest`), the meter's measures, and the relays, whole-copy holders
     /// and seed's answers (`relay_share`, `holder_short`,
-    /// `seed_pull_share`; see the module docs). With
+    /// `seed_pull_share`; see the module docs). With a utilization margin,
+    /// its factor (`margin`, [`crate::Scenario::margin`]). With
     /// arrivals or departures: their profiles (`arrivals`, `depart`), the viewers that arrived and
     /// departed (`arrived`, `departed`, each with `_honest`), the joins
     /// ([`Report::joins`]: `join_p50_ms`, `join_p90_ms`, `join_unread`,
@@ -1562,6 +1563,9 @@ impl Report {
         }
         if let Some(d) = self.scenario.departures {
             j.str(RowText::Depart, &d.to_string());
+        }
+        if let Some(m) = self.scenario.margin {
+            j.num(RowNum::Margin, m);
         }
         let viewers = self
             .scenario

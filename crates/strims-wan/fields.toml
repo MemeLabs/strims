@@ -833,6 +833,12 @@ type = "int"
 description = "With STRIMS_SIM_LOOPS=1, the decision tap's events its buffers dropped between drains."
 notes.strims-sim = "The nodes' decision logs' `DecisionLogEntry::Lost`, summed."
 
+[rows.margin]
+sims = ["strims-sim"]
+type = "num"
+description = "The utilization margin every node ran at (STRIMS_SIM_MARGIN): the factor that scaled the swarm's push admission targets, its shed target and an adaptive seed's budget share together, each at most 1; left out without the knob, whose runs keep the targets as every real node does (a margin of 1)."
+notes.strims-sim = "`Scenario::margin`, which `UtilizationTargets::scaled` takes."
+
 [rows.media]
 sims = ["strims-sim"]
 type = "text"
@@ -4147,7 +4153,7 @@ description = "a window's at a check: the holders of a copy with a subscription"
 [columns.seed_decisions.saturated]
 sims = ["strims-sim"]
 type = "bool"
-description = "a window's at a check: the uplink was busy at least SHED_UTILIZATION of the time"
+description = "a window's at a check: the uplink was busy at least the shed target of the time, SHED_UTILIZATION scaled by the utilization margin (STRIMS_SIM_MARGIN) and at most what an uplink busy throughout reads"
 
 [columns.seed_decisions.unconstrained]
 sims = ["strims-sim"]

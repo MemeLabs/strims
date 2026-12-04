@@ -30,7 +30,9 @@ use strims_base::time::Duration;
 use strims_ppspp::looped_meter::Schedule;
 
 use super::dump::{Dumped, TokenDump};
-use super::meters::{Class, Ctx, Meter, Obs, Report, UnitReport, distinct_names, of_links};
+use super::meters::{
+    ALLOC_UTILIZATION, Class, Ctx, Meter, Obs, Report, UnitReport, distinct_names, of_links,
+};
 use super::node::time_of;
 use super::plan::Role;
 
@@ -193,6 +195,7 @@ fn event(line: &str, v: &Value) -> Option<(i64, Event)> {
                 cut: v.get("cut")?.as_bool()?,
                 copies: whole(v.get("copies")?)?,
                 copy_rate: exact(line, "rate")?,
+                alloc: ALLOC_UTILIZATION,
                 elapsed: Duration::from_micros(v.get("elapsed")?.as_i64()?),
             };
             return Some((t, Event::Ctx(ctx)));
@@ -592,6 +595,7 @@ mod tests {
                 cut: true,
                 copies: 3,
                 copy_rate: rate,
+                alloc: ALLOC_UTILIZATION,
                 elapsed: Duration::from_millis(1_234),
             };
             let Some((77, Event::Ctx(got))) = parse(&ctx_line(77, &ctx)).unwrap() else {

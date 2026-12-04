@@ -454,6 +454,7 @@ impl Windows {
             rule,
             copies: ctx.copies as f64,
             copy_rate: ctx.copy_rate,
+            alloc: ctx.alloc,
             present,
             cut: ctx.cut,
             push_1s: sum(N_PUSH, SHARE),
@@ -523,6 +524,7 @@ mod tests {
             cut: false,
             copies: 1,
             copy_rate: 250_000.0,
+            alloc: crate::scheduler_peer::push::seed::ALLOC_UTILIZATION,
             elapsed: Duration::ZERO,
         };
         let mut state = 7u64;

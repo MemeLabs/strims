@@ -90,6 +90,11 @@ pub struct NodeConfig {
     /// node whatever its role, which turns `push_read` on and reads what the
     /// transports hold unsent every 100 ms.
     pub upload_meter: UploadMeterKind,
+    /// Scales ppspp's utilization targets, push admission's, shedding's and
+    /// an adaptive seed's budget's, together (`Runner::set_utilization_margin`),
+    /// for a simulation's study of how close to its capacity a swarm runs;
+    /// 1 (the default, and every real node's) keeps them as they are.
+    pub utilization_margin: f64,
     /// vnic's peer budget, which gates peer exchange. 0 is unlimited.
     /// Change it at runtime with `Node::set_max_peers`.
     pub max_peers: u32,
@@ -443,6 +448,7 @@ impl NodeConfig {
             upload_capacity: None,
             push_read: false,
             upload_meter: UploadMeterKind::Main,
+            utilization_margin: 1.0,
             max_peers: 0,
             tcp: TcpOptions::default(),
             tcp_socket: TcpSocketConfig::default(),

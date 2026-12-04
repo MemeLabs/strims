@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use strims_node::event::MeterLogEntry;
+use strims_ppspp::scheduler_peer::push::UtilizationTargets;
 use strims_ppspp::{DeliveryMode, PushMode, SeedPolicy, SwarmOptions, UploadMeterKind};
 use strims_testbed::shape::LiveShape;
 use strims_vpn::Routing;
@@ -1059,6 +1060,11 @@ pub struct Scenario {
     ///
     /// [`Report::loops`]: crate::Report::loops
     pub loops: bool,
+    /// Every node's utilization margin (`STRIMS_SIM_MARGIN`,
+    /// `NodeConfig::utilization_margin`), which scales ppspp's admission,
+    /// shedding and seed budget targets together ([`Scenario::targets`]).
+    /// `None`: 1, every real node's.
+    pub margin: Option<f64>,
 }
 
 /// The experiment flags a scenario takes ([`Scenario::exp`]):
@@ -1346,6 +1352,12 @@ impl Scenario {
         Ok(t)
     }
 
+    /// The utilization targets every node's swarms go by, its margin's
+    /// ([`Scenario::margin`]).
+    pub fn targets(&self) -> UtilizationTargets {
+        UtilizationTargets::scaled(self.margin.unwrap_or(1.0))
+    }
+
     /// The peer budget the experiment flags give browsers.
     pub fn exp_browser_cap(&self) -> Option<u32> {
         self.exp
@@ -1511,6 +1523,7 @@ impl Scenario {
             keep_honest: BTreeSet::new(),
             seed_pin: None,
             loops: false,
+            margin: None,
         }
     }
 

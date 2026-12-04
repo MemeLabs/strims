@@ -51,7 +51,9 @@
 //! says of itself, at most the hint as the uplink meter's is, and without a
 //! reading each does as before anything was read. A node's swarms share the
 //! one reading as they share any meter's: each budget's room is the capacity
-//! at [`ALLOC_UTILIZATION`] less what the node's other swarms commit
+//! at the budget's share ([`ALLOC_UTILIZATION`] at margin 1, as the runner
+//! sets it, [`crate::Runner::set_utilization_margin`]) less what the node's
+//! other swarms commit
 //! (`others`, their subscriptions at their stream rates), and a relay's
 //! admission and shedding count those beside its own. A queue stands
 //! (`queue_stands`) as the busy time's meter reads one, by the links'
@@ -226,7 +228,6 @@
 //! and the window's halving wait for a busy uplink, a relay's held HAVEs and the
 //! ramp's steps go by the latest round trips.
 //!
-//! [`ALLOC_UTILIZATION`]: crate::scheduler_peer::push::seed::ALLOC_UTILIZATION
 //! [`Delivered`]: crate::candidate_meter::input::Delivered
 //! [`Runner::set_push_read`]: crate::Runner::set_push_read
 //! [`Runner::set_upload_meter`]: crate::Runner::set_upload_meter
@@ -247,6 +248,7 @@ use crate::meter_log::{MeterInput, MeterLog, MeterPick, MeterReading, MeterRecor
 use crate::push_read::{PushReadReport, UNIT_MAX_AGE};
 use crate::queue_delay;
 use crate::runner::PeerKey;
+use crate::scheduler_peer::push::seed::ALLOC_UTILIZATION;
 use crate::uplink_meter::node::NodeMeter;
 use crate::uplink_meter::node::SeedLoad;
 
@@ -310,6 +312,23 @@ pub const RELAY_FLOOR: f64 = 32_000.0;
 /// it a known capacity stands over the busy time's reading, since a link that
 /// isn't saturated shows only a lower bound.
 pub(crate) const SATURATED_BUSY: f64 = 0.5;
+/// The busy time's window ([`UploadInfo::busy`]), the budget's and the
+/// bytes': [`BUSY_INTERVALS`] intervals of [`BUSY_INTERVAL`], the newest
+/// filling.
+const BUSY_INTERVAL: Duration = Duration::from_millis(100);
+const BUSY_INTERVALS: usize = 20;
+/// The least busy time an uplink busy throughout reads, at whatever phase
+/// against the window's intervals it is read: the window holds the
+/// [`BUSY_INTERVALS`] − 1 before the newest whole, and of the newest the
+/// part gone by, so a reading just past an interval's start shows the busy
+/// time of those alone, and only one at its end shows the whole window. A
+/// busy fraction over this is one a saturated uplink reaches at some phases
+/// and never at others. The runner reads at its tick, once an interval, at a
+/// phase its first call set, before the tick accounts its own busy time: a
+/// node whose calls between ticks are the ticks alone reads exactly this at
+/// every phase, and one whose busy uplink writes between them reads this,
+/// to within a write's gap over the window, at the phase that shows least.
+pub const SATURATED_READING: f64 = (BUSY_INTERVALS - 1) as f64 / BUSY_INTERVALS as f64;
 
 /// While a queue stands below the runner the uplink delivers all it can:
 /// the links' delivery rates, which the driver measures from their probes'
@@ -699,6 +718,10 @@ pub(crate) struct UploadMeter {
     /// The node allocates the copies of its one hybrid swarm, as last picked
     /// for.
     allocates: bool,
+    /// The share of its capacity a seed's budget spends, which the uplink
+    /// meter's reading holds the copies it pays for at
+    /// ([`set_alloc`](Self::set_alloc)).
+    alloc: f64,
     /// Since when the kind, the role and the links have been an uplink meter's
     /// (nil while they aren't), and whether the node's last one was lost, under
     /// this kind and driver.
@@ -864,13 +887,13 @@ impl UploadMeter {
     pub(crate) fn new() -> UploadMeter {
         UploadMeter {
             busy_since: None,
-            busy: Sma::new(20, Duration::from_millis(100), Time::EPOCH),
-            busy_recent: Sma::new(3, Duration::from_millis(100), Time::EPOCH),
-            push_busy_recent: Sma::new(3, Duration::from_millis(100), Time::EPOCH),
+            busy: Sma::new(BUSY_INTERVALS, BUSY_INTERVAL, Time::EPOCH),
+            busy_recent: Sma::new(3, BUSY_INTERVAL, Time::EPOCH),
+            push_busy_recent: Sma::new(3, BUSY_INTERVAL, Time::EPOCH),
             push_since: None,
-            budget_busy: Sma::new(20, Duration::from_millis(100), Time::EPOCH),
+            budget_busy: Sma::new(BUSY_INTERVALS, BUSY_INTERVAL, Time::EPOCH),
             budget_since: None,
-            bytes: Sma::new(20, Duration::from_millis(100), Time::EPOCH),
+            bytes: Sma::new(BUSY_INTERVALS, BUSY_INTERVAL, Time::EPOCH),
             hint: None,
             queue_delay: None,
             latest_delay: None,
@@ -879,6 +902,7 @@ impl UploadMeter {
             kind: UploadMeterKind::default(),
             reads_unsent: false,
             allocates: false,
+            alloc: ALLOC_UTILIZATION,
             able_since: Time::NIL,
             lost: false,
             capacity: CapacityMeter::Busy(BusyMeter::default()),
@@ -906,6 +930,13 @@ impl UploadMeter {
             self.reads_unsent = reads;
             self.lost = false;
         }
+    }
+
+    /// The share of the capacity a seed's budget spends, the runner's
+    /// ([`crate::Runner::set_utilization_margin`]), at which the uplink meter
+    /// holds the copies the budget pays for: [`ALLOC_UTILIZATION`] at first.
+    pub(crate) fn set_alloc(&mut self, alloc: f64) {
+        self.alloc = alloc;
     }
 
     /// Makes the capacity meter the one of its kind at a node that `allocates`
@@ -1089,8 +1120,9 @@ impl UploadMeter {
         load: Option<SeedLoad>,
     ) {
         self.tick(links.clone().filter_map(|(_, path)| path), now);
+        let alloc = self.alloc;
         if let Some(m) = self.uplink() {
-            m.tick(now, links, reports, load);
+            m.tick(now, links, reports, load, alloc);
         }
     }
 
@@ -1284,6 +1316,12 @@ impl UploadMeter {
                 }),
             },
         }
+    }
+
+    /// The share of the capacity a seed's budget spends, as the runner set it.
+    #[cfg(test)]
+    pub(crate) fn alloc(&self) -> f64 {
+        self.alloc
     }
 
     /// The meters made so far, the busy time's and uplink meters, and how often

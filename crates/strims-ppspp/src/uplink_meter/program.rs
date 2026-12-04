@@ -66,8 +66,9 @@
 //!    its last 2 s' and 10 s' bytes a second), so the budget grows until the
 //!    units or a queue stop it, and while it is cut `PLAUSIBLE` times the hold.
 //!    The **hold** is the budget's memory: the copies it pays for are what the
-//!    readings paid for, and (copies + ½)·copy rate/`UTIL` reads back as
-//!    exactly those, `HOLD_COPIES` at most. Who takes them is no part of it,
+//!    readings paid for, and (copies + ½)·copy rate/[`alloc`](Inputs::alloc),
+//!    the share of a reading the budget spends, reads back as exactly those,
+//!    `HOLD_COPIES` at most. Who takes them is no part of it,
 //!    neither the links present nor the copies in effect: an audience that
 //!    leaves leaves the uplink there. (Under [`UnitRule::Latest`] it is of one
 //!    copy a present link at most, as its reference's is.) Past the cap, or
@@ -217,13 +218,11 @@
 use strims_base::math::log2;
 
 use crate::looped_meter::lg;
+use crate::scheduler_peer::push::seed::ALLOC_UTILIZATION;
 
 /// A unit's first frame, which the neighbour has read by its first read: a
 /// chunk (4096) with its frame overhead (120) and the unit's signature (96).
 const FIRST: f64 = 4312.0;
-/// The budget's utilisation: a reading R pays for ⌊UTIL·R / copy rate⌋
-/// copies.
-const UTIL: f64 = 0.7;
 /// A unit counts once this many bytes follow its first frame.
 const UNIT_MIN: f64 = 1024.0;
 /// A unit read faster than this many B/s past its first frame was not timed
@@ -351,7 +350,7 @@ pub enum UnitRule {
 }
 
 /// What a reading reads. Sizes in bytes; bins are 100 ms, the latest first.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Inputs {
     /// What [`Link::units`] holds.
     pub rule: UnitRule,
@@ -359,6 +358,10 @@ pub struct Inputs {
     /// B/s.
     pub copies: f64,
     pub copy_rate: f64,
+    /// The share of a reading the budget spends: a reading R pays for
+    /// ⌊alloc·R / copy rate⌋ copies ([`Ctx::alloc`](crate::meter_obs::Ctx);
+    /// [`ALLOC_UTILIZATION`] by default).
+    pub alloc: f64,
     /// The links present, which [`UnitRule::Latest`] holds the copies to.
     pub present: f64,
     /// The budget is cut ([`Ctx::cut`](crate::meter_obs::Ctx)).
@@ -377,6 +380,27 @@ pub struct Inputs {
     pub unsent_links: [f64; QUEUE_BINS],
     /// The links, of which the first [`LINKS`] are read.
     pub links: Vec<Link>,
+}
+
+impl Default for Inputs {
+    fn default() -> Inputs {
+        Inputs {
+            rule: UnitRule::default(),
+            copies: 0.0,
+            copy_rate: 0.0,
+            alloc: ALLOC_UTILIZATION,
+            present: 0.0,
+            cut: false,
+            push_1s: 0.0,
+            taken_2s: 0.0,
+            taken_10s: 0.0,
+            taken_oldest: 0.0,
+            unsent_newest: 0.0,
+            unsent_oldest: 0.0,
+            unsent_links: [0.0; QUEUE_BINS],
+            links: Vec::new(),
+        }
+    }
 }
 
 /// What a reading made of its inputs, in log₂ of bytes per second.
@@ -427,7 +451,7 @@ pub fn trace(inputs: &Inputs) -> Trace {
         UnitRule::Window => HOLD_COPIES,
         UnitRule::Latest => inputs.present.min(HOLD_COPIES),
     };
-    let hold = log2(inputs.copies.min(most) + 0.5) + copy - log2(UTIL);
+    let hold = log2(inputs.copies.min(most) + 0.5) + copy - log2(inputs.alloc);
     let carried = (lg(inputs.taken_2s) - 1.0).max(lg(inputs.taken_10s) - log2(10.0));
     let plausible = hold + log2(PLAUSIBLE);
     let cap = if inputs.cut {
@@ -801,7 +825,7 @@ mod tests {
         // While cut, the first link of a share with E at so many times the
         // hold, and the second of the rest with `then`.
         let copy_rate = 125_000.0;
-        let hold = 4.5 * copy_rate / UTIL;
+        let hold = 4.5 * copy_rate / ALLOC_UTILIZATION;
         let reading = |share: f64, times: f64, then: &[f64], rule| {
             let span = 32_768.0 / (share * times * hold) * 1e3;
             let i = Inputs {
@@ -842,27 +866,36 @@ mod tests {
 
     #[test]
     fn the_hold_is_of_the_copies_paid_for_whoever_is_there() {
-        let hold = |rule, copies: f64, present: f64| {
+        let hold = |rule, copies: f64, present: f64, alloc: f64| {
             let t = trace(&Inputs {
                 rule,
                 copies,
                 present,
                 copy_rate: 125_000.0,
+                alloc,
                 cut: true,
                 ..Inputs::default()
             });
             assert_eq!(t.reading, t.hold);
-            // What pays for them, and for no more.
-            (UTIL * 2f64.powf(t.hold) / 125_000.0) as usize
+            // What pays for them at the budget's share, and for no more.
+            (alloc * 2f64.powf(t.hold) / 125_000.0) as usize
         };
-        for copies in [1.0, 3.0, 12.0, 64.0] {
-            for present in [0.0, 1.0, 3.0, 200.0] {
-                assert_eq!(hold(UnitRule::Window, copies, present), copies as usize);
-                let most = copies.min(present) as usize;
-                assert_eq!(hold(UnitRule::Latest, copies, present), most);
+        // At margin 1's share, and at a ceiling study's ends' (0.6 and 1.3
+        // of it): a hold of another share would pay for a copy fewer or
+        // more.
+        for alloc in [ALLOC_UTILIZATION, 0.42, 0.91] {
+            for copies in [1.0, 2.0, 3.0, 12.0, 64.0] {
+                for present in [0.0, 1.0, 3.0, 200.0] {
+                    let window = hold(UnitRule::Window, copies, present, alloc);
+                    assert_eq!(window, copies as usize, "{alloc}");
+                    let most = copies.min(present) as usize;
+                    assert_eq!(hold(UnitRule::Latest, copies, present, alloc), most);
+                }
             }
+            let most = hold(UnitRule::Window, 500.0, 3.0, alloc);
+            assert_eq!(most, HOLD_COPIES as usize, "{alloc}");
         }
-        assert_eq!(hold(UnitRule::Window, 500.0, 3.0), HOLD_COPIES as usize);
+        assert_eq!(Inputs::default().alloc, ALLOC_UTILIZATION);
     }
 
     #[test]

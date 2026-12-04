@@ -34,7 +34,7 @@ use crate::push_read::{FRAME_HEADER_LEN, FrameMark, PushReadOutcome, PushReadRep
 use crate::scheduler::PeerPriority;
 use crate::scheduler_peer::log::{HaveRecord, Held, RequestRecord};
 use crate::scheduler_peer::push::seed::SeedAllocationStats;
-use crate::scheduler_peer::push::{ParentChange, ParentLog, PushStats};
+use crate::scheduler_peer::push::{ParentChange, ParentLog, PushStats, UtilizationTargets};
 use crate::scheduler_peer::seed_log::{SeedLog, SeedLogTake};
 use crate::scheduler_peer::{
     ChannelSchedulerStats, FORECAST_CAP, LagForecast, PeerSwarmScheduler, SchedulerError,
@@ -460,6 +460,8 @@ pub struct Runner {
     /// handled with them on, which numbers them.
     push_read: bool,
     frames_read: u64,
+    /// Every swarm's utilization targets ([`Runner::set_utilization_margin`]).
+    targets: UtilizationTargets,
 }
 
 /// Hands a swarm's queued events to its scheduler and the driver. Called
@@ -738,6 +740,7 @@ impl Runner {
             next_hold: Time::NIL,
             push_read: false,
             frames_read: 0,
+            targets: UtilizationTargets::default(),
         }
     }
 
@@ -1519,6 +1522,7 @@ impl Runner {
             requests,
             parents,
             push_read,
+            targets,
             ..
         } = self;
         let p = peers.get_mut(peer).ok_or(RunnerError::UnknownPeer)?;
@@ -1545,6 +1549,7 @@ impl Runner {
         sched.set_request_log(*requests);
         sched.set_parent_log(*parents);
         sched.set_push_read(*push_read);
+        sched.set_utilization_targets(*targets);
         tap.push(TapEvent {
             swarm: Some(swarm),
             peer: Some(peer),
@@ -2533,6 +2538,23 @@ impl Runner {
         if !on {
             for p in self.peers.values_mut() {
                 p.push_reads.clear();
+            }
+        }
+    }
+
+    /// Scales every swarm's utilization targets, admission's, shedding's and
+    /// an adaptive seed's budget's, by `margin` (1 at first), each capped
+    /// ([`UtilizationTargets::scaled`]): for a sim's study of how close to
+    /// its capacity a swarm can run. The uplink meter holds the copies a
+    /// budget pays for at the budget's share. Every real node keeps 1. Set it
+    /// before the runner's first channel. A meter log doesn't carry it: a
+    /// replay of one of another margin reads as at 1.
+    pub fn set_utilization_margin(&mut self, margin: f64) {
+        self.targets = UtilizationTargets::scaled(margin);
+        self.upload.set_alloc(self.targets.alloc);
+        for rs in self.swarms.values_mut() {
+            if let Some(s) = rs.scheduler.as_mut() {
+                s.set_utilization_targets(self.targets);
             }
         }
     }

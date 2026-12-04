@@ -12,6 +12,7 @@ use strims_binmap::Bin;
 
 use super::*;
 use crate::push_read::ReadUnit;
+use crate::scheduler_peer::push::seed::ALLOC_UTILIZATION;
 use crate::uplink_meter::program::Inputs;
 
 fn at(ms: i64) -> Time {
@@ -255,7 +256,7 @@ fn a_meter_without_a_level_or_a_report_that_counted_is_blind() {
     let (_, p) = peers(3);
     let [a, b] = swarms();
     let mut m = NodeMeter::new(p.iter().copied());
-    m.read(at(0), &load());
+    m.read(at(0), &load(), ALLOC_UTILIZATION);
     let reading = m.last();
     assert!(reading.is_some());
     let sighted = |m: &mut NodeMeter| {
@@ -324,16 +325,39 @@ fn bytes_count_by_their_class() {
     assert_eq!((i.push_1s, i.taken_2s), (4_000.0, 4_320.0));
 }
 
-/// The program goes by what the budget says of itself, a seed's.
+/// The program goes by what the budget says of itself, a seed's, and by the
+/// share of a reading it spends.
 #[test]
 fn a_seeds_load_is_the_programs_context() {
     let l = load();
     let cut = SeedLoad { lowered: true, ..l };
     for (l, is) in [(l, false), (cut, true)] {
-        let c = l.ctx();
+        let c = l.ctx(0.91);
         assert_eq!((c.role, c.cut), (Role::Seed, is));
-        assert_eq!((c.copies, c.copy_rate), (2, 250_000.0));
+        assert_eq!((c.copies, c.copy_rate, c.alloc), (2, 250_000.0, 0.91));
         assert_eq!(c.elapsed, Duration::SECOND);
+    }
+}
+
+/// A cut budget that nothing is read of holds the copies it pays for at the
+/// share it spends, whatever that is: the reading pays for them at that
+/// share, and for no more.
+#[test]
+fn a_reading_holds_the_copies_at_the_budgets_share() {
+    let (_, p) = peers(1);
+    let cut = SeedLoad {
+        lowered: true,
+        ..load()
+    };
+    for alloc in [ALLOC_UTILIZATION, 0.42, 0.91] {
+        let mut m = NodeMeter::new(p.iter().copied());
+        m.read(at(0), &cut, alloc);
+        let reading = m.last().unwrap();
+        assert_eq!(
+            (alloc * reading / cut.copy_rate) as usize,
+            cut.copies,
+            "{alloc}"
+        );
     }
 }
 
@@ -355,7 +379,7 @@ fn a_reading_comes_at_every_second_tick() {
             copy_rate: 1_000.0,
             ..load()
         };
-        m.read(now, &slow);
+        m.read(now, &slow, ALLOC_UTILIZATION);
         let r = m.last().unwrap();
         assert!(r.is_finite() && r > 0.0);
         seen.push(r);
@@ -378,7 +402,7 @@ fn a_queue_the_program_reads_is_the_nodes() {
         m.pushed(now, p[0], (a, tick as u32), 20_000);
         let held = if (5..20).contains(&tick) { 60_000 } else { 0 };
         m.unsent(now, p[0], Some(held));
-        m.read(now + Duration::from_millis(50), &load());
+        m.read(now + Duration::from_millis(50), &load(), ALLOC_UTILIZATION);
         let r = m.reading();
         let t = *m.meter.trace().unwrap();
         assert_eq!((r.queue, r.shown), (t.queue, t.queue));
@@ -416,7 +440,7 @@ fn a_reading_shows_the_uplink_while_it_is_of_units() {
                 r.units[0].as_mut().unwrap().span = Duration::from_millis(ms);
                 m.report(now + Duration::from_millis(40), &r);
             }
-            m.read(now + Duration::from_millis(50), &load());
+            m.read(now + Duration::from_millis(50), &load(), ALLOC_UTILIZATION);
             let r = m.reading();
             let t = m.meter.trace().unwrap();
             assert_eq!(r.shown, t.shown);

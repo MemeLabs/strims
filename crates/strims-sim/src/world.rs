@@ -862,6 +862,7 @@ impl World {
         } else {
             self.spec.exp_upload_meter()
         };
+        c.utilization_margin = self.spec.margin.unwrap_or(1.0);
         c.upload_capacity = if spec.upload_capacity_live {
             self.told_upload(h)
         } else {

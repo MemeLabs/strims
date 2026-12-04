@@ -2051,6 +2051,15 @@ pub(crate) enum RowNum {
     /// Links the honest viewers made, per minute of run they were there for
     /// (Report::link_churn).
     LinksFormedPerHostMin,
+    /// The utilization margin every node ran at (STRIMS_SIM_MARGIN): the factor
+    /// that scaled the swarm's push admission targets, its shed target and an
+    /// adaptive seed's budget share together, each at most 1; left out without
+    /// the knob, whose runs keep the targets as every real node does (a margin
+    /// of 1).
+    ///
+    /// strims-sim: `Scenario::margin`, which `UtilizationTargets::scaled`
+    /// takes.
+    Margin,
     /// A media swarm's media rate: media bytes over the stream's seconds, in
     /// kbit/s; left out without media.
     MediaKbit,
@@ -2406,6 +2415,7 @@ impl RowNum {
             RowNum::LagP99MsWeak => "lag_p99_ms_weak",
             RowNum::LinksDroppedPerHostMin => "links_dropped_per_host_min",
             RowNum::LinksFormedPerHostMin => "links_formed_per_host_min",
+            RowNum::Margin => "margin",
             RowNum::MediaKbit => "media_kbit",
             RowNum::MeterPopPP(i) => at(&ROWNUM_METER_POP_P_P, i),
             RowNum::MeterSeedPP(i) => at(&ROWNUM_METER_SEED_P_P, i),

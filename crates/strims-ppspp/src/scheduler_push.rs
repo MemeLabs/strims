@@ -175,6 +175,10 @@
 //!   at most once per [`SHED_INTERVAL`], enough subscribers are closed to
 //!   bring the committed push under the interior target: extra streams
 //!   first, then the newest.
+//! - **Margin.** A sim scales the admission and shedding targets and the
+//!   seed budget's together ([`UtilizationTargets`]), the shed target at
+//!   most what a saturated uplink's busy time reads; a real node keeps them
+//!   as they are.
 //! - **Pushes** carry the time they were queued. At write time a push that
 //!   waited longer than [`PUSH_STALE`] is dropped (the child has released
 //!   it), and so is one of a chunk the child has announced or cancelled
@@ -270,6 +274,7 @@ use crate::scheduler::{PeerPriority, PeerTaskQueue};
 use crate::tap::{
     Admission, AdmitRule, LagEstimate, ParentAction, ParentChoice, Prune, Shed, TapKind, Upload,
 };
+use crate::upload_meter::SATURATED_READING;
 #[cfg(doc)]
 use crate::upload_meter::SEED_GROWTH;
 pub(crate) use crate::upload_meter::UploadInfo;
@@ -420,6 +425,61 @@ pub const STORE_RATE_SPAN: Duration = Duration::from_secs(2);
 pub const SHED_UTILIZATION: f64 = 0.9;
 /// ... at most this often.
 pub const SHED_INTERVAL: Duration = Duration::SECOND;
+/// The most a scaled share of the capacity reaches
+/// ([`UtilizationTargets::scaled`]).
+pub const MAX_UTILIZATION: f64 = 1.0;
+
+/// The utilization targets admission, shedding and an adaptive seed's budget
+/// go by: [`INTERIOR_UTILIZATION`], [`EXTRA_UTILIZATION`],
+/// [`SHED_UTILIZATION`] and [`seed::ALLOC_UTILIZATION`], scaled together by
+/// one margin ([`crate::Runner::set_utilization_margin`]), 1 at every real
+/// node.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UtilizationTargets {
+    /// Admission's for the interior stream, and what shedding brings the
+    /// committed push under.
+    pub interior: f64,
+    /// Admission's for another stream.
+    pub extra: f64,
+    /// The busy fraction that sheds, and that halves a seed's window.
+    pub shed: f64,
+    /// The share of the measured capacity a seed's budget spends.
+    pub alloc: f64,
+}
+
+impl UtilizationTargets {
+    /// Each target times `margin`, capped. Three are shares of the measured
+    /// capacity, at most [`MAX_UTILIZATION`]: a commitment past the whole of
+    /// it overruns however it is read. The shed target is a busy fraction, at
+    /// most [`SATURATED_READING`], what an uplink busy throughout reads at
+    /// every phase of its reading: over that, a saturated node would shed at
+    /// some phases and never at others. Margin 1 gives the constants
+    /// exactly; one that isn't positive and finite counts as 1. Their order,
+    /// extra < interior < shed, holds while the margin is under
+    /// [`SATURATED_READING`] / [`INTERIOR_UTILIZATION`] (about 1.36), past
+    /// which the interior target passes the shed target, which a busy
+    /// fraction caps and a share doesn't.
+    pub fn scaled(margin: f64) -> UtilizationTargets {
+        let margin = if margin.is_finite() && margin > 0.0 {
+            margin
+        } else {
+            1.0
+        };
+        let share = |target: f64| (target * margin).min(MAX_UTILIZATION);
+        UtilizationTargets {
+            interior: share(INTERIOR_UTILIZATION),
+            extra: share(EXTRA_UTILIZATION),
+            shed: (SHED_UTILIZATION * margin).min(SATURATED_READING),
+            alloc: share(seed::ALLOC_UTILIZATION),
+        }
+    }
+}
+
+impl Default for UtilizationTargets {
+    fn default() -> UtilizationTargets {
+        UtilizationTargets::scaled(1.0)
+    }
+}
 /// How long a peer may announce nothing and send nothing valid, from the
 /// first chunk we sent it since it last did, before it takes no push from
 /// us: a viewer announces what it receives, so one that doesn't gives
@@ -1625,6 +1685,12 @@ impl PeerSwarmScheduler {
         }
     }
 
+    /// The utilization targets admission, shedding and the seed's budget go
+    /// by ([`crate::Runner::set_utilization_margin`]).
+    pub(crate) fn set_utilization_targets(&mut self, targets: UtilizationTargets) {
+        self.s.targets = targets;
+    }
+
     /// Reports the upload measurement to the tap, with this swarm's
     /// committed push rate, if it changed since the last report.
     pub(crate) fn tap_upload(&mut self, committed: f64) {
@@ -2288,9 +2354,9 @@ impl PeerSwarmScheduler {
                 .is_some_and(|v| v.contains(&peer))
         });
         let target = if extra {
-            EXTRA_UTILIZATION
+            s.targets.extra
         } else {
-            INTERIOR_UTILIZATION
+            s.targets.interior
         };
         let (ok, rule) = if already {
             (true, AdmitRule::Subscribed)
@@ -2327,7 +2393,7 @@ impl PeerSwarmScheduler {
             others: p.upload.others as u64,
             stream_rate: rate as u64,
             capacity: p.upload.relay_capacity().map(|c| c as u64),
-            target_permille: (target * 1000.0) as u64,
+            target_permille: (target * 1000.0).round() as u64,
             stream_children: stream_children as u64,
             holders: granted.map_or(0, |g| g.holders as u64),
             copies: granted.map_or(0, |g| g.copies as u64),
@@ -3159,8 +3225,8 @@ impl PeerSwarmScheduler {
         let Some(p) = s.push.as_mut() else {
             return;
         };
-        if children == 0 || now < p.next_shed || p.upload.busy < SHED_UTILIZATION || p.pin.is_some()
-        {
+        let targets = s.targets;
+        if children == 0 || now < p.next_shed || p.upload.busy < targets.shed || p.pin.is_some() {
             return;
         }
         let Some(cap) = p.upload.relay_capacity() else {
@@ -3171,7 +3237,7 @@ impl PeerSwarmScheduler {
         // of the node's excess.
         let committed = children as f64 * rate;
         let total = committed + p.upload.others;
-        let excess = total - cap * INTERIOR_UTILIZATION;
+        let excess = total - cap * targets.interior;
         if excess <= 0.0 || total <= 0.0 {
             return;
         }
@@ -3428,6 +3494,58 @@ impl PeerSwarmScheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn utilization_targets_scale_together_under_their_caps() {
+        let constants = UtilizationTargets {
+            interior: INTERIOR_UTILIZATION,
+            extra: EXTRA_UTILIZATION,
+            shed: SHED_UTILIZATION,
+            alloc: seed::ALLOC_UTILIZATION,
+        };
+        // Margin 1 is the constants, bit for bit, and so is a margin that
+        // isn't positive and finite.
+        assert_eq!(UtilizationTargets::default(), constants);
+        for m in [1.0, 0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(UtilizationTargets::scaled(m), constants, "{m}");
+        }
+        for m in [0.1, 0.6, 0.9, 1.1, 1.2, 1.3, 1.5, 2.0, 3.0] {
+            let t = UtilizationTargets::scaled(m);
+            for (got, base) in [
+                (t.interior, INTERIOR_UTILIZATION),
+                (t.extra, EXTRA_UTILIZATION),
+                (t.alloc, seed::ALLOC_UTILIZATION),
+            ] {
+                assert_eq!(got, (base * m).min(MAX_UTILIZATION), "{m}");
+                assert!(got > 0.0 && got <= MAX_UTILIZATION, "{m}: {got}");
+            }
+            assert_eq!(t.shed, (SHED_UTILIZATION * m).min(SATURATED_READING));
+            assert!(t.extra <= t.interior, "{m}: {t:?}");
+            let ordered = m < SATURATED_READING / INTERIOR_UTILIZATION;
+            assert_eq!(t.interior < t.shed, ordered, "{m}: {t:?}");
+        }
+        // A ceiling arm's ends, 0.6 and 1.3: each target scales, and at 1.3
+        // the shed target is held to what a saturated uplink reads at every
+        // phase, 0.95, where 0.9 × 1.3 would be 1.17.
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-12;
+        let lo = UtilizationTargets::scaled(0.6);
+        assert!(near(lo.interior, 0.42) && near(lo.extra, 0.3));
+        assert!(near(lo.shed, 0.54) && near(lo.alloc, 0.42));
+        let hi = UtilizationTargets::scaled(1.3);
+        assert!(near(hi.interior, 0.91) && near(hi.extra, 0.65));
+        assert!(hi.shed == SATURATED_READING && near(hi.alloc, 0.91));
+        assert!(near(SATURATED_READING, 0.95));
+        // The shed target reaches its cap at 0.95 / 0.9, the interior target
+        // passes it at 0.95 / 0.7, and the shares reach theirs at 1 / 0.7.
+        let capped = UtilizationTargets::scaled(SATURATED_READING / SHED_UTILIZATION + 0.01);
+        assert!(capped.shed == SATURATED_READING && capped.interior < capped.shed);
+        let top = UtilizationTargets::scaled(1.0 / INTERIOR_UTILIZATION + 0.01);
+        assert_eq!(
+            (top.interior, top.alloc),
+            (MAX_UTILIZATION, MAX_UTILIZATION)
+        );
+        assert!(top.extra < top.interior && top.shed < top.interior);
+    }
 
     #[test]
     fn next_stream_bin_steps_to_the_stream() {

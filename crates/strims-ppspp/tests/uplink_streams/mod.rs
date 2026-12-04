@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use strims_base::time::{Duration, Time};
 use strims_ppspp::meter_obs::{Class, Ctx, Obs, Report, Role, UnitReport};
+use strims_ppspp::scheduler_peer::push::seed::ALLOC_UTILIZATION;
 use strims_ppspp::uplink_meter::UplinkMeter;
 use strims_ppspp::uplink_meter::program::{Inputs, Trace, UnitRule, trace};
 use strims_ppspp::uplink_meter::windows::Windows;
@@ -242,8 +243,9 @@ pub fn held(copies: usize, held: f64, cut: bool) -> Ctx {
         role: Role::Seed,
         cut,
         copies,
-        // (copies + 1/2)·copy rate/0.7 is the hold.
-        copy_rate: held * 0.7 / (copies as f64 + 0.5) - 1.0,
+        // (copies + 1/2)·copy rate/alloc is the hold.
+        copy_rate: held * ALLOC_UTILIZATION / (copies as f64 + 0.5) - 1.0,
+        alloc: ALLOC_UTILIZATION,
         elapsed: Duration::from_secs(12),
     }
 }

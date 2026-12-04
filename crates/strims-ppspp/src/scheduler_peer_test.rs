@@ -1539,6 +1539,94 @@ fn pull_load_does_not_shed_subscribers() {
 }
 
 #[test]
+fn the_margin_scales_admission_and_shedding() {
+    // pull_load_does_not_shed_subscribers' seed: four subscribers at about
+    // 410 KB/s each, on an uplink busy `busy` of the time at 1.39 MB/s.
+    let sheds = |margin: f64, busy: f64| {
+        let mut f = fixture(seed_hybrid(1));
+        f.sched
+            .set_utilization_targets(push::UtilizationTargets::scaled(margin));
+        let mut q = MockQueue::default();
+        ready_channel(&mut f, &mut q);
+        for i in 1..4 {
+            add_ready(&mut f, &mut q, i);
+        }
+        for i in 0..4 {
+            f.sched
+                .handle_stream_request(f.peers[i], 0, Bin(0), Bin(0), now(), &mut q)
+                .unwrap();
+        }
+        let mut t = now();
+        for i in 0..11 {
+            t = now() + Duration::from_millis(100 + 200 * i);
+            f.sched.s.push_consumed(Bin(0), 64, None, t);
+        }
+        f.sched.set_upload(push::UploadInfo {
+            rate: 1_390_000,
+            busy,
+            ..Default::default()
+        });
+        f.sched.run_push(t, &mut q);
+        f.sched.push_stats().sheds_sent
+    };
+    // At margin 1 a busy time of 0.95 sheds two to bring the pushes under
+    // 0.7 of the capacity, and one of 0.6 sheds none.
+    assert_eq!((sheds(1.0, 0.95), sheds(1.0, 0.6)), (2, 0));
+    // At 0.6 the shed target is 0.54 and the interior target 0.42: more go,
+    // and a busy time of 0.6 sheds.
+    assert_eq!((sheds(0.6, 0.95), sheds(0.6, 0.6)), (3, 2));
+    // At 1.3 the shed target is what a saturated uplink reads at every
+    // phase, 0.95 (not 1.17), which just under it doesn't reach, and the
+    // interior target 0.91 keeps three of four.
+    let saturated = crate::upload_meter::SATURATED_READING;
+    assert_eq!((sheds(1.3, saturated), sheds(1.3, 1.0)), (1, 1));
+    assert_eq!(sheds(1.3, saturated - 1e-9), 0);
+
+    // other_swarms_pushes_count_against_admission's uplink, which reads
+    // 400 KB/s, and its span, at which a subscriber costs 10,240 bytes a
+    // second, and a node whose other swarms commit `others` of it: the
+    // number of `stream`'s subscribers once `r` asks for it, after `p` asked
+    // for stream 0. `r` is admitted while `others` and `p`'s and its own
+    // cost, 20,480 bytes a second, fit under the target.
+    let admits = |seed: bool, margin: f64, others: f64, stream: Stream| {
+        let mut f = fixture(if seed { seed_hybrid(8) } else { hybrid(8) });
+        f.sched
+            .set_utilization_targets(push::UtilizationTargets::scaled(margin));
+        let mut q = MockQueue::default();
+        let p = ready_channel(&mut f, &mut q);
+        let r = add_ready(&mut f, &mut q, 1);
+        store_span(&mut f, now());
+        let upload = |others| push::UploadInfo {
+            rate: 100_000,
+            busy: 0.1,
+            others,
+            ..Default::default()
+        };
+        f.sched.set_upload(upload(0.0));
+        f.sched
+            .handle_stream_request(p, 0, Bin(0), Bin(0), now(), &mut q)
+            .unwrap();
+        f.sched.set_upload(upload(others));
+        f.sched
+            .handle_stream_request(r, stream, Bin(0), Bin(0), now(), &mut q)
+            .unwrap();
+        f.sched.s.streams[usize::from(stream)].subscribers.len()
+    };
+    // The seed's interior target: 280 KB/s at margin 1, 364 at 1.3, 168
+    // at 0.6.
+    assert_eq!(admits(true, 1.0, 320_000.0, 1), 0);
+    assert_eq!(admits(true, 1.3, 320_000.0, 1), 1);
+    assert_eq!(admits(true, 1.0, 200_000.0, 1), 1);
+    assert_eq!(admits(true, 0.6, 200_000.0, 1), 0);
+    // A relay's other stream, beside its interior stream 0: 200 KB/s at
+    // margin 1, 260 at 1.3, 120 at 0.6.
+    assert_eq!(admits(false, 1.0, 230_000.0, 1), 0);
+    assert_eq!(admits(false, 1.3, 230_000.0, 1), 1);
+    assert_eq!(admits(false, 1.0, 150_000.0, 1), 1);
+    assert_eq!(admits(false, 0.6, 150_000.0, 1), 0);
+}
+
+#[test]
 fn other_swarms_pushes_count_against_admission() {
     let mut f = fixture(seed_hybrid(4));
     let mut q = MockQueue::default();
@@ -3030,6 +3118,154 @@ fn the_budget_leaves_out_the_time_data_waited_only_for_links_that_hold_it_back()
     assert_eq!(budget(Some(0.5)), 12);
 }
 
+/// An adaptive seed spends its margin's share of the capacity wherever it
+/// sizes copies by a reading: its first wave, its ramp's steps, the window's
+/// cap before the budget is measured, and the measured budget. Each at
+/// margins 0.6, 1 and 1.3 (a share of 0.42, 0.7 and 0.91), on the tests'
+/// readings above.
+#[test]
+fn the_margin_scales_what_a_seeds_reading_pays_for() {
+    let ms = Duration::from_millis;
+    let margined = |margin: f64| {
+        let (mut f, q, peers) = adaptive_seed_with_rtts();
+        f.sched
+            .set_utilization_targets(push::UtilizationTargets::scaled(margin));
+        (f, q, peers)
+    };
+    // an_adaptive_seeds_first_wave_takes_what_its_uplink_pays_for: two
+    // copies of 2 MB/s at 0.7.
+    let first_wave = |margin| {
+        let (mut f, mut q, peers) = margined(margin);
+        publish(&mut f, now(), now() + Duration::SECOND);
+        let t = now() + Duration::SECOND;
+        f.sched.set_upload(push::UploadInfo {
+            rate: 2_000_000,
+            busy: 1.0,
+            ..Default::default()
+        });
+        for &p in &peers {
+            ask(&mut f, &mut q, p, 0, t);
+        }
+        holders(&f).len()
+    };
+    assert_eq!([0.6, 1.0, 1.3].map(first_wave), [1, 2, 3]);
+
+    // the_ramp_stops_at_the_copies_the_reading_pays_for: three at 0.7.
+    let ramp = |margin| {
+        let (mut f, mut q, peers) = margined(margin);
+        let step = push::seed::RAMP_STEP;
+        publish(&mut f, now() - Duration::SECOND, now());
+        f.sched.set_upload(push::UploadInfo {
+            rate: 150_000,
+            latest_delay: Some(Duration::ZERO),
+            ..Default::default()
+        });
+        for &p in &peers {
+            ask(&mut f, &mut q, p, 0, now());
+        }
+        let mut t = now();
+        for _ in 0..4 {
+            publish(&mut f, t, t + step);
+            t += step;
+            f.sched.run_push(t, &mut q);
+        }
+        f.sched.seed_allocation(t).unwrap().window
+    };
+    // At 0.6 it pays for one, under the ramp's first two.
+    assert_eq!([0.6, 1.0, 1.3].map(ramp), [2, 3, 4]);
+
+    // Checks before the budget is measured, the holders' pushes keeping up
+    // on an uplink read at 1.2 MB/s: the window doubles a copy in use a
+    // check old, up to what the reading pays for, one copy at 0.7.
+    let unmeasured = |margin| {
+        let (mut f, mut q, peers) = margined(margin);
+        for &p in &peers {
+            ask(&mut f, &mut q, p, 0, now());
+        }
+        let mut t = now();
+        for _ in 0..2 {
+            let held = holders(&f);
+            t = alloc_check(&mut f, &mut q, t, &held, ms(5), (600_000, 0.5));
+        }
+        let a = f.sched.seed_allocation(t).unwrap();
+        assert_eq!(a.budget, 0, "{margin}: measured");
+        a.window
+    };
+    assert_eq!([0.6, 1.0, 1.3].map(unmeasured), [1, 1, 2]);
+
+    // the_budget_leaves_out_the_time_data_waited_only_for_links_that_hold_it_back:
+    // six stream slots at 0.7.
+    let budget = |margin| {
+        let mut f = adaptive_seed(4, 2);
+        f.sched
+            .set_utilization_targets(push::UtilizationTargets::scaled(margin));
+        let mut q = MockQueue::default();
+        let p = ready_channel(&mut f, &mut q);
+        for s in 0..4 {
+            f.sched
+                .handle_stream_request(p, s, Bin(0), Bin(0), now(), &mut q)
+                .unwrap();
+        }
+        let t = now() + Duration::from_secs(1);
+        publish(&mut f, now(), t);
+        f.sched.set_upload(push::UploadInfo {
+            rate: 900_000,
+            busy: 1.0,
+            reading: wrote(1_800_000.0),
+            ..Default::default()
+        });
+        f.sched.run_push(t, &mut q);
+        publish(&mut f, t, t + push::seed::ALLOC_MEASURE);
+        let t = t + push::seed::ALLOC_MEASURE;
+        f.sched.run_push(t, &mut q);
+        f.sched.seed_allocation(t).unwrap().budget
+    };
+    assert_eq!([0.6, 1.0, 1.3].map(budget), [4, 6, 7]);
+}
+
+/// The window's check reads the uplink as saturated from the shed target
+/// on: an_adaptive_seeds_window_follows_its_pushes' seed at a window of
+/// three, whose holders' pushes then wait near going stale on an uplink busy
+/// 0.6 of the time, holds it under the shed target of margin 1 (0.9), and
+/// halves it at margin 0.6's (0.54); and at margin 1.3's, it halves it on
+/// an uplink busy throughout, as it reads at the phase that shows least.
+#[test]
+fn the_window_reads_a_saturated_uplink_at_the_shed_target() {
+    let window = |shed: f64, busy: f64| {
+        let mut f = adaptive_seed(4, 3);
+        let mut q = MockQueue::default();
+        let peers: Vec<PeerKey> = (0..3).map(|i| add_ready(&mut f, &mut q, i)).collect();
+        for (i, &p) in peers.iter().enumerate() {
+            let rtt = Duration::from_millis(10 * (i as i64 + 1));
+            push::seed::round_trip(&mut f.sched.channels[&p].push, rtt, now());
+        }
+        for &p in &peers[..2] {
+            ask(&mut f, &mut q, p, 0, now());
+        }
+        let ms = Duration::from_millis;
+        let saturated = (2_000_000, 1.0);
+        let mut t = alloc_check(&mut f, &mut q, now(), &[], ms(0), saturated);
+        t = alloc_check(&mut f, &mut q, t, &[peers[0]], ms(20), saturated);
+        t = alloc_check(&mut f, &mut q, t, &[peers[0]], ms(20), saturated);
+        assert!(ask(&mut f, &mut q, peers[1], 0, t));
+        t = alloc_check(&mut f, &mut q, t, &peers[..2], ms(20), saturated);
+        push_to(&mut f, peers[1], t - ms(1500), t, Some(ms(20)));
+        t = alloc_check(&mut f, &mut q, t, &peers[..2], ms(20), saturated);
+        assert_eq!(f.sched.seed_allocation(t).unwrap().window, 3);
+        f.sched.set_utilization_targets(push::UtilizationTargets {
+            shed,
+            ..Default::default()
+        });
+        t = alloc_check(&mut f, &mut q, t, &peers[..2], ms(600), (2_000_000, busy));
+        f.sched.seed_allocation(t).unwrap().window
+    };
+    let shed = |margin| push::UtilizationTargets::scaled(margin).shed;
+    assert_eq!(window(shed(1.0), 0.6), 3);
+    assert_eq!(window(shed(0.6), 0.6), 1);
+    let saturated = crate::upload_meter::SATURATED_READING;
+    assert_eq!(window(shed(1.3), saturated), 1);
+}
+
 #[test]
 fn push_stats_carry_the_reading_the_seeds_budget_was_measured_from() {
     let stats = |budget_busy| {
@@ -3380,6 +3616,21 @@ fn the_tap_gives_admissions_their_rule_and_numbers() {
         (100_000, 70_240, 10_240, Some(105_263), 500, true)
     );
     assert_eq!(a.stream_children, 0);
+
+    // A scaled target, in thousandths to the nearest: margin 1.3's interior
+    // target, 0.7 × 1.3, is 910.
+    f.sched
+        .set_utilization_targets(push::UtilizationTargets::scaled(1.3));
+    let s = add_ready(&mut f, &mut q, 2);
+    f.sched
+        .handle_stream_request(s, 2, Bin(0), Bin(0), now(), &mut q)
+        .unwrap();
+    let got = admissions(&mut f);
+    let [(_, a)] = got[..] else {
+        panic!("{got:?}");
+    };
+    assert_eq!((a.rule, a.extra), (crate::AdmitRule::Measured, false));
+    assert_eq!(a.target_permille, 910);
 }
 
 #[test]

@@ -43,7 +43,6 @@ use std::time::Duration;
 use strims_base::stats::WaitHistogram;
 use strims_base::stats::sketch;
 use strims_ppspp::scheduler_peer::push::PUSH_OVERHEAD;
-use strims_ppspp::scheduler_peer::push::seed::ALLOC_UTILIZATION;
 use strims_ppspp::{
     ChannelTotals, HaveRecord, Held, LagForecast, RequestRecord, SeedDecision, SeedSend,
 };
@@ -1868,15 +1867,17 @@ impl Report {
     /// The meter summary: capacity ÷ upload cap at the 10th, 50th and 90th
     /// percentile of the seeds' samples and the viewers', the highest push
     /// commitment ÷ upload cap at any host, and the most samples in a row
-    /// any host committed more than [`ALLOC_UTILIZATION`] of its cap.
+    /// any host committed more than the seed budget's share of its cap
+    /// ([`Scenario::targets`](crate::Scenario::targets)).
     fn meter_line(&self) -> Option<String> {
         let seeds: Vec<HostIx> = self.scenario.swarms.iter().map(|s| s.seed).collect();
         let (mut at_seeds, mut at_viewers, mut peak) = (Vec::new(), Vec::new(), (0.0f64, 0));
+        let alloc = self.scenario.targets().alloc;
         let mut over = 0;
         for h in 0..self.hosts.len() {
             let mut run = 0;
             for (c, k) in self.meter_readings(h) {
-                run = if k > ALLOC_UTILIZATION { run + 1 } else { 0 };
+                run = if k > alloc { run + 1 } else { 0 };
                 over = over.max(run);
                 if seeds.contains(&h) {
                     at_seeds.push(c);
@@ -1897,7 +1898,7 @@ impl Report {
             format!("{:.2}/{:.2}/{:.2}", at(10), at(50), at(90))
         };
         Some(format!(
-            "\n  meter: capacity/cap p10/p50/p90 seeds {} viewers {}, peak committed/cap {:.2} at {}, over {ALLOC_UTILIZATION} for {over} samples",
+            "\n  meter: capacity/cap p10/p50/p90 seeds {} viewers {}, peak committed/cap {:.2} at {}, over {alloc} for {over} samples",
             pct(&mut at_seeds),
             pct(&mut at_viewers),
             peak.0,
@@ -1933,7 +1934,7 @@ impl Report {
         let cap = self.upload_cap(spec.seed)?;
         let rate = self.swarm_rate(swarm) * PUSH_OVERHEAD;
         Some(if rate > 0.0 {
-            ((cap as f64 * ALLOC_UTILIZATION / rate) as usize).min(spec.viewers.len())
+            ((cap as f64 * self.scenario.targets().alloc / rate) as usize).min(spec.viewers.len())
         } else {
             0
         })

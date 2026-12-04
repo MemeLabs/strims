@@ -68,8 +68,10 @@
 //! may be (an upload cap below QoS's default, which the node takes as its
 //! capacity, [`Fault::Uplink`], `Scenario`'s known uplink,
 //! `STRIMS_SIM_KNOWN_UPLINK`); if the seed's allocation is pinned from what
-//! it can't know ([`crate::seed_pin`] with a case); or with a capture, loop
-//! analysis or parent checks, which take the runner's tap.
+//! it can't know ([`crate::seed_pin`] with a case); with a utilization margin
+//! other than 1 ([`Scenario::margin`]), whose share of the capacity the meter
+//! holds at and its log doesn't carry; or with a capture, loop analysis or
+//! parent checks, which take the runner's tap.
 
 use std::collections::BTreeSet;
 use std::fs::File;
@@ -106,6 +108,11 @@ fn check(s: &Scenario) -> Result<(), String> {
     if let Some(pin) = s.seed_pin.as_ref().filter(|p| p.case.is_some()) {
         return Err(format!(
             "a meter capture takes no pinned seed: {pin} pins by what the seed can't know"
+        ));
+    }
+    if let Some(m) = s.margin.filter(|&m| m != 1.0) {
+        return Err(format!(
+            "a meter capture takes no utilization margin: at {m} the meter holds at a share its log doesn't carry"
         ));
     }
     let captured = s.hosts.iter().filter(|h| h.class != HostClass::Infra);

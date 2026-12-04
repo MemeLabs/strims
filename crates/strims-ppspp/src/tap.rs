@@ -307,7 +307,8 @@ pub struct Admission {
     /// The upload meter's rate; the push rate committed (our children at
     /// a subscriber's cost, plus the node's other swarms'); the other
     /// swarms' share of it; a subscriber's cost; the capacity estimate
-    /// ([`Upload`]'s); and the utilization target in thousandths.
+    /// ([`Upload`]'s); and the utilization target, in thousandths to the
+    /// nearest.
     pub upload_rate: u64,
     pub committed: u64,
     pub others: u64,
@@ -327,9 +328,10 @@ pub struct Admission {
 /// Why a subscriber was closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shed {
-    /// The uplink was busy at least
-    /// [`SHED_UTILIZATION`](crate::scheduler_peer::push::SHED_UTILIZATION) of the time (`busy`
-    /// in thousandths), and the committed push rate (`committed`, our
+    /// The uplink was busy at least the shed target of the time
+    /// ([`UtilizationTargets::shed`](crate::scheduler_peer::push::UtilizationTargets::shed),
+    /// [`SHED_UTILIZATION`](crate::scheduler_peer::push::SHED_UTILIZATION) at
+    /// margin 1; `busy` in thousandths), and the committed push rate (`committed`, our
     /// children's, plus `others`, the node's other swarms') was over the
     /// interior target of `capacity` ([`Upload`]'s): `excess` is this
     /// swarm's share of the difference, and `count` the subscribers it closed

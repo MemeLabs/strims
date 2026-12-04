@@ -813,7 +813,7 @@ fn captured(name: &str) -> (PathBuf, Scenario) {
 #[test]
 fn a_meter_capture_refuses_a_run_that_would_tell_the_truth() {
     type Tell = fn(&mut Scenario);
-    let tells: [(&str, Tell); 8] = [
+    let tells: [(&str, Tell); 9] = [
         ("told", |s| s.hosts[RELAY].upload_capacity = Some(1_000_000)),
         ("live", |s| s.hosts[RELAY].upload_capacity_live = true),
         ("full", |s| {
@@ -833,6 +833,9 @@ fn a_meter_capture_refuses_a_run_that_would_tell_the_truth() {
             seed_pin::apply(s, SeedPin::parse("random:2").unwrap().unwrap());
         }),
         ("loops", |s| s.loops = true),
+        // The meter holds at the margin's share, which the log doesn't
+        // carry: a replay would read at margin 1's.
+        ("margin", |s| s.margin = Some(1.3)),
     ];
     for (name, tell) in tells {
         let (at, mut s) = captured(&format!("meter-refused-{name}"));
@@ -848,6 +851,11 @@ fn a_meter_capture_refuses_a_run_that_would_tell_the_truth() {
         SeedPin::parse("admission").unwrap().unwrap(),
     );
     run(admission, SIM_SEED).unwrap();
+    assert!(at.join(UNJUDGED).exists());
+    // Nor does margin 1's.
+    let (at, mut one) = captured("meter-margin-one");
+    one.margin = Some(1.0);
+    run(one, SIM_SEED).unwrap();
     assert!(at.join(UNJUDGED).exists());
 }
 
