@@ -7,7 +7,8 @@ objective's statistics and gate over made-up data, the ledger's freezing,
 budgets, charges and lock, what a VALIDATION view may tell, and the
 runner's pieces that run nothing (its plan, files, costs, a held use's
 sources and matrices). No sim runs, and no catalog: a use's scoring is
-stood in for (tests/test_runner.py runs sims).
+stood in for, and the objective's query reads a DuckDB file of made-up
+runs (tests/test_runner.py runs sims).
 
     python3 hack/controller-bench/tests/test_bench.py
 """
@@ -314,8 +315,8 @@ class FeasibilityTest(unittest.TestCase):
         self.assertMargin(star(CAL_SEED_UP_MBIT="6", COMPETE="seed@20:2"), 6 / WIRE, "seed copy")
 
     def test_rates_of(self):
-        # Each chunk counts the run's media bytes per chunk, over the
-        # stream's seconds: those to the last with a chunk, here 4 s at
+        # Each chunk counts the run's stream bytes per chunk, over the
+        # stream's seconds: those to the last with a chunk, here 4 s sending
         # 120 kbit/s in 60 chunks.
         rates = feasibility.rates_of([10, 30, None, 20, 0, 0], 120)
         self.assertEqual(len(rates), 4)
@@ -347,6 +348,11 @@ class FeasibilityTest(unittest.TestCase):
         # A steady stream at the nominal rate gives the cell's margin.
         steady = feasibility.margin(cell, feasibility.rates_of([25] * 60, kbit))
         self.assertAlmostEqual(steady.value, 1.4, places=9)
+        # One that sends 1.05 times its media (its records and chunk
+        # headers) counts so, through its end and after it.
+        sent = feasibility.margin(cell, feasibility.rates_of([25] * 60, 1.05 * kbit), 1.05)
+        self.assertAlmostEqual(sent.value, 1.4 / 1.05, places=9)
+        self.assertEqual(sent.span[1], math.inf)
         # A scripted cell stays scripted at any seed.
         dev = spec.by_name(spec.DEV)
         self.assertTrue(feasibility.margin(dev["seed-restart"], [1.0] * 60).scripted)
@@ -371,6 +377,21 @@ class FeasibilityTest(unittest.TestCase):
             feasibility.margin(cell)
         # A full mesh leaves no viewer behind another.
         self.assertMargin(star(CAL_VIEWERS="7", HOSTILE="mix"), 10 / WIRE, "seed copy")
+
+    def test_cut_in_every_draw(self):
+        # The seed reaches n viewers through one, the only one the mix can
+        # draw (the others kept honest), and from 5 viewers on every draw
+        # takes it: margin 0 at every such n (33 among them), though the
+        # draws' chances can sum a last bit short of 1 (at 13 viewers, say).
+        self.assertLess(feasibility.mix_counts(13, 1)[1], 1.0)
+        for n in range(5, 41):
+            hosts = [feasibility.Host(10.0)] + [feasibility.Host(20.0, keep_honest=v > 1) for v in range(1, n + 1)]
+            links = {0: [1], 1: [0, *range(2, n + 1)], **{v: [1] for v in range(2, n + 1)}}
+            m = feasibility.Model(hosts, [feasibility.Swarm(0, list(range(1, n + 1)), feasibility.WAN_RATE)], "tcp",
+                                  "mix", links=links)
+            with mock.patch.object(feasibility, "model", return_value=m):
+                got = feasibility.margin(star(CAL_VIEWERS=str(n)))
+            self.assertEqual((got.value, got.binding), (0.0, "hosts that serve nothing cut honest viewers off"), n)
 
     def test_chains_honest(self):
         # The corpus's chains run honest: their margins are their uplinks'.
@@ -432,6 +453,24 @@ def base_ms(seed):
     """A base's lag p99 at `seed`, ms: it varies by seed, so only pairing
     each seed's arm with its base gives the arm's ratio."""
     return 1000.0 * 2 ** (seed % 5)
+
+
+# The tables objective.gather reads of a DuckDB file (scoring.SCORE_DB),
+# arm_score's among them: a test fills some, the others stay empty.
+SCORE_TABLES = """
+CREATE SCHEMA raw;
+CREATE TABLE raw.runs (k VARCHAR, src VARCHAR, cell VARCHAR, arm VARCHAR, seed BIGINT, trace VARCHAR, wall_s DOUBLE,
+    rss_mb DOUBLE, "at" VARCHAR);
+CREATE TABLE jobs (k VARCHAR, src VARCHAR, sim VARCHAR, trace VARCHAR, reads_hash VARCHAR);
+CREATE TABLE rows (k VARCHAR, src VARCHAR, lag_p99_ms DOUBLE, sent_kbit DOUBLE, stream_per_media DOUBLE);
+CREATE TABLE verdicts (k VARCHAR, src VARCHAR, collapsed BOOLEAN);
+CREATE TABLE seconds (k VARCHAR, src VARCHAR, sec BIGINT, written BIGINT);
+CREATE TABLE viewer_seconds (k VARCHAR, src VARCHAR, viewer BIGINT, sec BIGINT, lag_ms DOUBLE, frames BIGINT);
+CREATE TABLE episodes (k VARCHAR, src VARCHAR, kind VARCHAR, len BIGINT);
+CREATE TABLE experiment_jobs (exp_id VARCHAR, cell VARCHAR, arm_label VARCHAR, seed BIGINT, k VARCHAR, src VARCHAR,
+    flush VARCHAR, matrix VARCHAR);
+CREATE TABLE experiment_cells (exp_id VARCHAR, cell VARCHAR, why VARCHAR, matrix VARCHAR);
+"""
 
 
 def data(cells, ratios, collapses=None, breaks=(), effects=None, wire=1.0, seeds=None):
@@ -520,7 +559,8 @@ class ObjectiveTest(unittest.TestCase):
         kept = objective.judge(d, "dev", guardrails={})
         self.assertFalse(kept.primary["passed"])
         self.assertEqual((kept.primary["dropped"], kept.primary["collapsed"]), (0, 2))
-        d.margins = {"c": {3: 0.7, 4: 0.99, 5: 1.0, 6: 2.5}}
+        # Seed 9's pair, which the use didn't run, drops nothing.
+        d.margins = {"c": {3: 0.7, 4: 0.99, 5: 1.0, 6: 2.5, 9: 0.5}}
         j = objective.judge(d, "dev", guardrails={})
         for k in ("ratio", "lo", "hi"):
             self.assertAlmostEqual(j.primary[k], 0.9, places=12)
@@ -538,17 +578,50 @@ class ObjectiveTest(unittest.TestCase):
 
     def test_pair_margins(self):
         # Each pair of a cell's base runs by its own stream, the cells
-        # infeasible whole left out.
+        # infeasible whole left out; a run that wrote nothing (its
+        # stream_per_media 0) at the nominal rate.
         cell = {**star(CAL_SEED_UP_MBIT=repr(1.4 * WIRE)), "name": "v"}
         kbit = feasibility.WAN_RATE * 1000
-        output = {"v": {7: ([10] * 40 + [30] * 20, kbit), 8: ([25] * 60, kbit)}, "gone": {7: ([1], kbit)}}
+        output = {"v": {7: ([10] * 40 + [30] * 20, kbit, 1.0), 8: ([25] * 60, kbit, 1.0),
+                        9: ([25] * 60, 1.05 * kbit, 1.05), 10: ([0] * 60, 0.0, 0.0)},
+                  "gone": {7: ([1], kbit, 1.0)}}
         got = objective.pair_margins([cell, {**cell, "name": "gone"}], output, infeasible=["gone"])
         self.assertEqual(set(got), {"v"})
         self.assertLess(got["v"][7], 1)
-        self.assertAlmostEqual(got["v"][8], 1.4, places=9)
+        for s, want in ((8, 1.4), (9, 1.4 / 1.05), (10, 1.4)):
+            self.assertAlmostEqual(got["v"][s], want, places=9, msg=s)
         d = data(["v"], [[0.9] * 2], seeds=[7, 8])
         d.fell, d.margins = {"v": {7: (False, False), 8: (False, False)}}, got
         self.assertEqual(objective.judge(d, "dev", guardrails={}).primary["dropped"], 1)
+
+    def test_gather_reads_the_base(self):
+        # The margins are the base's runs', whatever the arm's sent: over a
+        # DuckDB file of made-up runs, the base's steady stream at seed 7 and
+        # the arm's long high scene there (arm_score's tables, empty but
+        # for these runs' rows, verdicts and seconds).
+        cell = {**star(CAL_SEED_UP_MBIT=repr(1.4 * WIRE), CORPUS="star",
+                       CORPUS_KBIT=f"{feasibility.WAN_RATE * 1000!r}c"),
+                "name": "v", "why": "", "test": feasibility.CORPUS_TEST}
+        self.assertAlmostEqual(feasibility.margin(cell).value, 1.4, places=9)
+        kbit = feasibility.WAN_RATE * 1000
+        runs = {"a7": ([25] * 60, kbit, 1.0), "b7": ([10] * 40 + [30] * 20, 1.05 * kbit, 1.05)}
+        sql = [SCORE_TABLES]
+        for k, (written, sent, per) in runs.items():
+            seconds = ", ".join(f"('{k}', 'src', {i}, {w})" for i, w in enumerate(written))
+            sql.append(f"INSERT INTO raw.runs (k, src, cell, seed) VALUES ('{k}', 'src', 'v', 7);\n"
+                       f"INSERT INTO jobs (k, src, sim) VALUES ('{k}', 'src', 'strims-sim');\n"
+                       f"INSERT INTO rows VALUES ('{k}', 'src', 1000, {sent!r}, {per!r});\n"
+                       f"INSERT INTO verdicts VALUES ('{k}', 'src', false);\n"
+                       f"INSERT INTO seconds VALUES {seconds};\n")
+        from simlab import scoring, store_host
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "score.duckdb"
+            store_host.duck("".join(sql), db=db, out=None)
+            with mock.patch.object(scoring, "SCORE_DB", db):
+                j, d = objective.score([cell], {("v", 7): ("a7", "src")}, {("v", 7): ("b7", "src")}, "dev")
+        self.assertEqual(d.output, {"v": {7: runs["a7"]}})
+        self.assertAlmostEqual(d.margins["v"][7], 1.4, places=9)
+        self.assertEqual((j.primary["dropped"], j.primary["missing"], j.primary["cells"]), (0, 0, 1))
 
     def test_missing_pairs_fail(self):
         # A seed of the use without a pair, or a cell without its

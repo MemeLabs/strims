@@ -8,12 +8,12 @@ that seed. spec.INFEASIBLE is the cells whose margin is under THRESHOLD, or
 that script what no controller could serve (SCRIPTED); objective.py drops
 the pairs whose own margin is under it.
 
-  margin(cell, rates=None) -> Margin
+  margin(cell, rates=None, per_media=1.0) -> Margin
                                the cell's margin and what binds it, pure;
                                with `rates`, a pair's (A VBR stream, below)
-  rates_of(written, media_kbit) -> [Mbit/s]
+  rates_of(written, sent_kbit) -> [Mbit/s]
                                a run's first swarm's stream rate each
-                               second, from its seconds table
+                               second, from its seconds table and its row
   media(cell) -> bool          whether the cell's first swarm streams media,
                                whose runs record what its source wrote
   margins(cells) -> {name: Margin}
@@ -113,11 +113,16 @@ it lasts longer than the buffer often enough that a good share of a cell's
 seeds hold one its uplinks can't carry in time. The stream a seed draws is
 the run's alone, whatever the controller (strims-sim draws its media
 traces from the seed before the run starts), so a pair (cell, seed) is
-judged by its own: `margin(cell, rates)` scales the first swarm's demand
-each second by its run's stream rate that second over the nominal
-(`rates_of`, from the seconds table's `written`, the media chunks by their
-first byte), and counts the nominal rate after the stream's end, the state
-it sustains.
+judged by its own: `margin(cell, rates, per_media)` scales the first
+swarm's demand each second by its run's stream rate that second over the
+nominal (`rates_of`, from the seconds table's `written`, the media chunks
+by their first byte, and the row's sent_kbit), and after the stream's end
+by the run's stream bytes per media byte (its row's stream_per_media): the
+nominal rate's stream, the state it sustains. A media stream sends each
+access unit's record and each chunk's header besides the media
+(stream_per_media 1.005 to 1.053 over the lab's rates): a pair counts what
+its stream sent, a cell's margin the encoder's nominal rate, its media
+alone.
 objective.py takes the rates from the base arm's run at each seed, and
 drops a pair under THRESHOLD from the primary, in both arms. Only the first
 swarm's stream is recorded so: another swarm counts at its nominal rate.
@@ -662,7 +667,9 @@ def weights(m):
 def cut_share(m, serve, owed):
     """The share of the cell's hostile draws in which hosts that serve
     nothing stand between an honest viewer of the first swarm and its seed
-    in a fixed topology: the mix's draws enumerated, a fixed setting's one."""
+    in a fixed topology: the mix's draws enumerated, a fixed setting's one.
+    1 exactly where every draw does, by their count: the draws' chances,
+    summed in floats, can fall a last bit short of 1."""
     seed, vs = m.swarms[0].seed, m.swarms[0].viewers
     if m.links is None or all(seed in m.links[v] for v in vs):
         return 0.0
@@ -674,11 +681,12 @@ def cut_share(m, serve, owed):
     if m.hostile != "mix":
         return float(cut({v for v in vs if not owed[v]}, {v for v in vs if not serve[v]}))
     eligible = [v for v in vs if not m.hosts[v].keep_honest]
-    share = 0.0
+    share, cuts, count = 0.0, 0, 0
     for k, chance in mix_counts(len(vs), len(eligible)).items():
         draws = [cut(set(h), set(h)) for h in itertools.combinations(eligible, k)]
         share += chance * sum(draws) / len(draws)
-    return share
+        cuts, count = cuts + sum(draws), count + len(draws)
+    return 1.0 if cuts == count else share
 
 
 def constraints(m, t, serve, owed, w, relays):
@@ -792,31 +800,33 @@ def floor_of(segs):
     return min((s / d for _, _, s, d in segs if d > 0), default=math.inf)
 
 
-def rates_of(written, media_kbit):
+def rates_of(written, sent_kbit):
     """A run's first swarm's stream rate each second of its stream, Mbit/s,
-    from what its source wrote: `written` the media chunks whose first byte
+    from what its source sent: `written` the media chunks whose first byte
     fell in each second from the stream's start (the seconds table's
-    `written`; None as 0), `media_kbit` the run's media rate (its row's,
-    the encoder's bytes over the stream's seconds). Each chunk counts the
-    run's media bytes per chunk: a unit signed early sends its last chunk
-    part-filled, so a whole chunk's bytes would overstate a slow stream (by
-    half at 128 kbit/s in 8-chunk units). The stream's seconds run to the
-    last one with a chunk; the run's tail after it is left out. Empty for a
-    run that wrote none."""
+    `written`; None as 0), `sent_kbit` the run's stream rate (its row's:
+    the stream bytes its seed sent, the media with its records and chunk
+    headers, over the stream's seconds). Each chunk counts the run's stream
+    bytes per chunk: a unit signed early sends its last chunk part-filled,
+    so a whole chunk's bytes would overstate a slow stream (by half at 128
+    kbit/s in 8-chunk units). The stream's seconds run to the last one with
+    a chunk; the run's tail after it is left out. Empty for a run that
+    wrote none."""
     written = [w or 0 for w in written]
     last = max((i for i, w in enumerate(written) if w > 0), default=-1)
     total = sum(written[:last + 1])
-    if not total or not media_kbit:
+    if not total or not sent_kbit:
         return []
-    per = media_kbit / 1000 * (last + 1) / total
+    per = sent_kbit / 1000 * (last + 1) / total
     return [w * per for w in written[:last + 1]]
 
 
-def margin(cell, rates=None):
+def margin(cell, rates=None, per_media=1.0):
     """Cell `cell`'s Margin (the module's docs). With `rates` (Mbit/s, each
     second from the stream's start: rates_of's), a pair's: the first
     swarm's demand each of those seconds scaled by its rate over the
-    nominal, the nominal after them (the module's docs: A VBR stream)."""
+    nominal, and after them by `per_media`, the run's stream bytes per media
+    byte (the module's docs: A VBR stream)."""
     if cell["test"] in SCRIPTED:
         return Margin(None, SCRIPTED[cell["test"]], None, scripted=True)
     m = model(cell)
@@ -836,12 +846,13 @@ def margin(cell, rates=None):
     times = sorted(t for t in times if 0 <= t < m.stream)
     at = [constraints(m, t, serve, owed, w, relays) for t in times]
     # Every constraint's demand is the first swarm's stream's: a second of
-    # `rates` scales it by that second's rate over the nominal.
+    # `rates` scales it by that second's rate over the nominal, the time
+    # after them by `per_media`.
     rates = list(rates or ())
     edges = sorted(set(times) | {float(s) for s in range(len(rates) + 1 if rates else 0)})
     spans = list(zip(edges, edges[1:] + [math.inf]))
     static = [at[bisect.bisect_right(times, t0) - 1] for t0, _ in spans]
-    scale = [rates[int(t0)] / m.swarms[0].rate if t0 < len(rates) else 1.0 for t0, _ in spans]
+    scale = [rates[int(t0)] / m.swarms[0].rate if t0 < len(rates) else per_media for t0, _ in spans]
     segs = {}
     for name in dict.fromkeys(k for c in at for k in c):
         segs[name] = [(t0, t1, c.get(name, (0.0, 0.0))[0], c.get(name, (0.0, 0.0))[1] * f)

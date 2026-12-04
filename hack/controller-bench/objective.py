@@ -16,7 +16,7 @@ base's and the arm's, paired by cell and seed):
                  what the objective reads of the catalog: arm_score's
                  breaks, collapses and wire, each pair's lag p99 and
                  collapses, the guardrails' effects (simlab.scoring), and
-                 what the base's runs of media cells wrote
+                 what the base's runs of media cells sent
   pair_margins(cells, output, infeasible=()) -> {cell: {seed: margin}}
                  each pair's margin at its seed, from that output
   judge(data, split, infeasible=(), novel=None) -> Judgement
@@ -37,7 +37,7 @@ An arm passes when every gate item passes:
   paired bootstrap: BOOTSTRAP resamplings, each of every cell's pairs with
   replacement within the cell, the RNG seeded BOOTSTRAP_SEED. A pair is
   feasible unless its own margin (Data.margins: feasibility.margin over the
-  stream the base's run at that seed wrote, a media cell's, which no
+  stream the base's run at that seed sent, a media cell's, which no
   controller changes) is under feasibility.THRESHOLD: such a pair leaves the
   primary in both arms. It passes when the interval's upper bound is under
   PRIMARY_BOUND, the feasible pairs' collapsed runs, pooled, don't rise
@@ -241,8 +241,9 @@ class Data:
     whose text a DEV view shows; the use's seeds, each of which every cell
     owes a pair (None: every seed of `lag`); each pair's collapses, {cell:
     {seed: (base's, arm's)}}; what the base's run of each pair of a media
-    cell wrote, {cell: {seed: (its seconds' written, its media_kbit)}}; and
-    those pairs' margins, {cell: {seed: margin}} (pair_margins')."""
+    cell sent, {cell: {seed: (its seconds' written, its sent_kbit, its
+    stream_per_media)}}; and those pairs' margins, {cell: {seed: margin}}
+    (pair_margins')."""
     cells: list
     lag: dict
     collapses: dict
@@ -373,8 +374,8 @@ def gather(cells, base, arm, title=None, seeds=None):
     `title`), and in the same session's terms each pair's lag p99
     (pairs_of), collapses (verdicts', as collapse_test_of counts them) and
     the guardrails' effects (effects_of), and of each media cell's pairs
-    (feasibility.media) what the base's run wrote: its seconds' `written`
-    and its row's media_kbit."""
+    (feasibility.media) what the base's run sent: its seconds' `written`
+    and its row's sent_kbit and stream_per_media."""
     sc = scoring.arm_score(cells, base, arm, title or "arm against base")
     cl, ab = scoring.cell_list(cells), "(SELECT s FROM side_a), (SELECT s FROM side_b)"
     sides = "side_jobs((SELECT s FROM side_a)) sa JOIN side_jobs((SELECT s FROM side_b)) sb " \
@@ -383,8 +384,10 @@ def gather(cells, base, arm, title=None, seeds=None):
     # A lake that holds no media run has no `written` column: asked of a
     # media cell's runs alone.
     output = f""",
-       (SELECT list({{'cell': cell, 'seed': seed, 'written': written, 'media_kbit': media_kbit}} ORDER BY cell, seed)
-        FROM (SELECT sa.cell, sa.seed, list(x.written ORDER BY x.sec) AS written, any_value(r.media_kbit) AS media_kbit
+       (SELECT list({{'cell': cell, 'seed': seed, 'written': written, 'sent_kbit': sent_kbit,
+                     'per_media': per_media}} ORDER BY cell, seed)
+        FROM (SELECT sa.cell, sa.seed, list(x.written ORDER BY x.sec) AS written, any_value(r.sent_kbit) AS sent_kbit,
+                     any_value(r.stream_per_media) AS per_media
               FROM side_jobs((SELECT s FROM side_a)) sa JOIN rows r ON r.k = sa.k AND r.src = sa.src
               JOIN seconds x ON x.k = sa.k AND x.src = sa.src
               WHERE list_contains({scoring.cell_list(streams)}, sa.cell) GROUP BY sa.cell, sa.seed)) AS output""" \
@@ -410,7 +413,7 @@ SELECT (SELECT list({{'cell': cell, 'seed': seed, 'a': a_value, 'b': b_value}} O
     for r in got["fell"] or []:
         fell.setdefault(r["cell"], {})[r["seed"]] = (r["a"], r["b"])
     for r in got["output"] or []:
-        wrote.setdefault(r["cell"], {})[r["seed"]] = (r["written"], number(r["media_kbit"]))
+        wrote.setdefault(r["cell"], {})[r["seed"]] = (r["written"], number(r["sent_kbit"]), number(r["per_media"]))
     collapses = {c["cell"]: (c["ka"], c["kb"], c["n"], number(c["p"])) for c in sc.cells}
     breaks = [{**b, "x": number(b.get("x"))} for b in sc.breaks]
     seeds = sorted({s for _, s in base} | {s for _, s in arm}) if seeds is None else sorted(seeds)
@@ -419,10 +422,12 @@ SELECT (SELECT list({{'cell': cell, 'seed': seed, 'a': a_value, 'b': b_value}} O
 
 def pair_margins(cells, output, infeasible=()):
     """{cell: {seed: margin}} of `output`'s pairs (Data.output: what the
-    base's run of each wrote) of `cells` but the `infeasible` ones, which
-    leave the primary whole: feasibility.margin over each run's stream."""
+    base's run of each sent) of `cells` but the `infeasible` ones, which
+    leave the primary whole: feasibility.margin over each run's stream (a
+    run that wrote nothing, its stream_per_media 0, at the nominal rate)."""
     by = {c["name"]: c for c in cells}
-    return {c: {s: feasibility.margin(by[c], feasibility.rates_of(*o)).value for s, o in runs.items()}
+    return {c: {s: feasibility.margin(by[c], feasibility.rates_of(written, sent), per or 1.0).value
+                for s, (written, sent, per) in runs.items()}
             for c, runs in output.items() if c in by and c not in set(infeasible)}
 
 
