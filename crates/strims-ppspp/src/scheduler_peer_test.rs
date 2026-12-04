@@ -1450,8 +1450,9 @@ fn hybrid_thicket_constraint_and_admission() {
             .any(|m| matches!(m, Message::StreamClose(c) if c.stream == 5))
     );
 
-    // Pushes that fill the uplink still decline it (here the node's other
-    // swarms') ...
+    // Once a span is stored to cost a subscriber by, pushes that fill the
+    // uplink still decline it (here the node's other swarms') ...
+    store_span(&mut f, now());
     f.sched.set_upload(push::UploadInfo {
         rate: 100_000,
         busy: 0.95,
@@ -1513,7 +1514,7 @@ fn pull_load_does_not_shed_subscribers() {
     let mut t = now();
     for i in 0..11 {
         t = now() + Duration::from_millis(100 + 200 * i);
-        f.sched.s.push_consumed(Bin(0), 64, t);
+        f.sched.s.push_consumed(Bin(0), 64, None, t);
     }
 
     // An uplink saturated by pull answers, with room for the pushes.
@@ -1543,6 +1544,7 @@ fn other_swarms_pushes_count_against_admission() {
     let mut q = MockQueue::default();
     let p = ready_channel(&mut f, &mut q);
     let r = add_ready(&mut f, &mut q, 1);
+    store_span(&mut f, now());
     // A measured uplink with room ...
     f.sched.set_upload(push::UploadInfo {
         rate: 100_000,
@@ -1588,7 +1590,7 @@ fn a_swarm_sheds_its_share_of_the_nodes_excess() {
         let mut t = now();
         for i in 0..11 {
             t = now() + Duration::from_millis(100 + 200 * i);
-            f.sched.s.push_consumed(Bin(0), 64, t);
+            f.sched.s.push_consumed(Bin(0), 64, None, t);
         }
         f.sched.set_upload(push::UploadInfo {
             rate: 1_900_000,
@@ -1604,6 +1606,565 @@ fn a_swarm_sheds_its_share_of_the_nodes_excess() {
     // With as much again from the node's other swarms, about 1.9 MB/s
     // over, half of it this swarm's: three.
     assert_eq!(shed(1_638_400.0), 3);
+}
+
+/// Stores a munro (64 chunks of 1 KiB) a second over the
+/// [`push::STORE_RATE_SPAN`] up to `at`: a span stored, at which a
+/// subscriber of one of 8 streams costs 10,240 bytes a second.
+fn store_span(f: &mut Fixture, at: Time) {
+    let n = push::STORE_RATE_SPAN.as_secs();
+    for i in (0..=n).rev() {
+        f.sched
+            .s
+            .push_consumed(Bin(0), 64, None, at - Duration::from_secs(i));
+    }
+}
+
+/// A relay of one stream in default chunks (1 KiB, 64 per munro), with
+/// `peers` ready channels.
+fn relay_of_one(options: SwarmOptions, peers: usize) -> (Fixture, MockQueue) {
+    let key = strims_crypto::key_from_seed(&[5; 32]);
+    let swarm = Swarm::new(SwarmId::new(&key.public), options).unwrap();
+    let mut f = fixture_peers(swarm, peers);
+    let mut q = MockQueue::default();
+    ready_channel(&mut f, &mut q);
+    for i in 1..peers {
+        add_ready(&mut f, &mut q, i);
+    }
+    (f, q)
+}
+
+/// What a subscriber of a one-stream swarm costs at 64 chunks of 1 KiB every
+/// 200 ms, and at 16.
+const COST_AT_320: f64 = 320.0 * 1024.0 * push::PUSH_OVERHEAD;
+const COST_AT_80: f64 = COST_AT_320 / 4.0;
+
+fn assert_cost(f: &Fixture, want: f64) {
+    let got = f.sched.s.stream_cost();
+    assert!(
+        got.is_some_and(|c| (c - want).abs() <= want * 1e-9),
+        "{got:?} {want}"
+    );
+}
+
+/// Requests from `peers` for stream 0 at `t` on a 2 MB/s reading, whose
+/// interior target is 1.4 MB/s; the accepted, rejected and children.
+fn admit_on_2mb(
+    f: &mut Fixture,
+    q: &mut MockQueue,
+    peers: std::ops::Range<usize>,
+    t: Time,
+) -> (u64, u64, u64) {
+    f.sched.set_upload(push::UploadInfo {
+        rate: 1_900_000,
+        busy: 0.95,
+        ..Default::default()
+    });
+    for i in peers {
+        f.sched
+            .handle_stream_request(f.peers[i], 0, Bin(0), Bin(0), t, q)
+            .unwrap();
+    }
+    let st = f.sched.push_stats();
+    (st.accepted, st.rejected, st.children as u64)
+}
+
+#[test]
+fn a_stalled_relay_costs_subscribers_the_streams_rate() {
+    let (mut f, mut q) = relay_of_one(hybrid(1), 8);
+    // 320 chunks a second for 10 s, then nothing for 3 s: nothing in the
+    // last 2 s, and a subscriber costs the stream's 409.6 KB/s.
+    for i in 0..50 {
+        let t = now() + Duration::from_millis(100 + 200 * i);
+        f.sched.s.push_consumed(Bin(0), 64, None, t);
+    }
+    let t = now() + Duration::from_millis(12_900);
+    assert_eq!(f.sched.meter_facts(t, false).unwrap().stream_rate, 0.0);
+    assert_cost(&f, COST_AT_320);
+
+    // Three subscribers and no more.
+    assert_eq!(admit_on_2mb(&mut f, &mut q, 0..7, t), (3, 4, 3));
+    assert_eq!(f.sched.committed_push(), 3.0 * COST_AT_320);
+
+    // The reading halves on a saturated uplink: 1.23 MB/s is 530 KB/s over
+    // the 700 KB/s target, two subscribers' worth.
+    f.sched.set_upload(push::UploadInfo {
+        rate: 950_000,
+        busy: 0.95,
+        ..Default::default()
+    });
+    f.sched.run_push(t, &mut q);
+    let st = f.sched.push_stats();
+    assert_eq!((st.children, st.sheds_sent), (1, 2));
+}
+
+#[test]
+fn a_subscribers_cost_follows_the_streams_rate_within_two_spans() {
+    // 320 chunks a second for 10 minutes, then 80, a munro every 800 ms:
+    // the spans ending at the newest span's munros read more than the new
+    // rate, less as they end later, until the newest's first munro is
+    // stored a span after the fall, at 4.8 s, and from then on a subscriber
+    // costs the new rate, not the average since the first chunk.
+    let (mut f, _) = relay_of_one(hybrid(1), 1);
+    let ms = Duration::from_millis;
+    let mut t = now();
+    for i in 0..3000 {
+        t = now() + ms(100 + 200 * i);
+        f.sched.s.push_consumed(Bin(0), 64, None, t);
+    }
+    let fall = t;
+    let mut held = COST_AT_320;
+    for i in 1..=300 {
+        t = fall + ms(200 * i);
+        f.sched.s.push_consumed(Bin(0), 16, None, t);
+        let cost = f.sched.s.stream_cost().unwrap();
+        if i < 24 {
+            assert!(cost > COST_AT_80 && cost <= held, "{i}: {cost}");
+            held = cost;
+        } else {
+            assert_cost(&f, COST_AT_80);
+        }
+    }
+
+    // And back up: 80 chunks a second, then 320 for 3 s: within a span.
+    // The 2 s rate reads 0.9 of it 150 ms after a munro, as its window
+    // holds 1.8 s.
+    for i in 1..=15 {
+        t += ms(200);
+        f.sched.s.push_consumed(Bin(0), 64, None, t);
+        if i >= 11 {
+            assert_cost(&f, COST_AT_320);
+        }
+    }
+    let t = t + ms(150);
+    let raw = f.sched.meter_facts(t, false).unwrap().stream_rate;
+    assert!((raw - 0.9 * COST_AT_320).abs() < 1.0, "{raw}");
+    assert_cost(&f, COST_AT_320);
+}
+
+#[test]
+fn a_relay_that_joins_late_admits_by_the_unmeasured_rule_until_a_span_is_stored() {
+    // The relay's first chunks come 10 s on: a munro's last 8 chunks, then a
+    // munro every 200 ms.
+    let (mut f, mut q) = relay_of_one(hybrid(1), 8);
+    let first = now() + Duration::from_secs(10);
+    f.sched.s.push_consumed(Bin(0), 8, None, first);
+    let mut t = first;
+    for i in 1..=5 {
+        t = first + Duration::from_millis(200 * i);
+        f.sched.s.push_consumed(Bin(0), 64, None, t);
+    }
+    assert_eq!(f.sched.s.stream_cost(), None);
+    assert_eq!(admit_on_2mb(&mut f, &mut q, 0..2, t), (2, 0, 2));
+    // 2 s after its first whole munro, a span is stored.
+    for i in 6..=11 {
+        t = first + Duration::from_millis(200 * i);
+        f.sched.s.push_consumed(Bin(0), 64, None, t);
+        assert_eq!(f.sched.s.stream_cost().is_some(), i == 11, "{i}");
+    }
+    assert_cost(&f, COST_AT_320);
+    assert_eq!(admit_on_2mb(&mut f, &mut q, 2..7, t), (3, 4, 3));
+}
+
+#[test]
+fn a_relay_that_stalls_before_a_span_is_stored_admits_by_the_unmeasured_rule() {
+    // A second of the stream, then nothing for five.
+    let (mut f, mut q) = relay_of_one(hybrid(1), 8);
+    for i in 0..5 {
+        let t = now() + Duration::from_millis(100 + 200 * i);
+        f.sched.s.push_consumed(Bin(0), 64, None, t);
+    }
+    let t = now() + Duration::from_secs(6);
+    assert_eq!(f.sched.s.stream_cost(), None);
+    let n = push::UNMEASURED_FANOUT as u64;
+    assert_eq!(admit_on_2mb(&mut f, &mut q, 0..7, t), (n, 7 - n, n));
+    assert_eq!(f.sched.committed_push(), 0.0);
+}
+
+#[test]
+fn a_relays_bursts_cancel_over_whole_munros() {
+    // Each munro's chunks come one at a time, 1 ms apart, every 200 ms,
+    // and the first burst is a munro's last 40: whatever chunk came last, a
+    // subscriber costs the stream's rate.
+    let (mut f, _) = relay_of_one(hybrid(1), 1);
+    let mut known = 0;
+    for k in 0..30 {
+        let from = if k == 0 { 24 } else { 0 };
+        for j in from..64 {
+            let t = now() + Duration::from_millis(200 * k + j);
+            f.sched.s.push_consumed(Bin(0), 1, None, t);
+            if f.sched.s.stream_cost().is_some() {
+                assert_cost(&f, COST_AT_320);
+                known += 1;
+            }
+        }
+    }
+    assert!(known > 1000, "{known}");
+}
+
+#[test]
+fn munros_stored_at_once_count_each() {
+    // Two munros every 400 ms, as a write of two units at once: the rate of
+    // one every 200 ms.
+    let (mut f, _) = relay_of_one(hybrid(1), 1);
+    for i in 0..8 {
+        f.sched
+            .s
+            .push_consumed(Bin(0), 128, None, now() + Duration::from_millis(400 * i));
+    }
+    assert_cost(&f, COST_AT_320);
+}
+
+#[test]
+fn a_window_shorter_than_a_span_costs_by_its_munros() {
+    // 512 chunks hold 8 munros, which take 1.4 s to store at 320 chunks a
+    // second: the cost is known once they are.
+    let (mut f, _) = relay_of_one(
+        SwarmOptions {
+            live_window: 512,
+            ..hybrid(1)
+        },
+        1,
+    );
+    for i in 0..8 {
+        assert_eq!(f.sched.s.stream_cost(), None);
+        f.sched
+            .s
+            .push_consumed(Bin(0), 64, None, now() + Duration::from_millis(200 * i));
+    }
+    assert_cost(&f, COST_AT_320);
+}
+
+/// Stores a munro, 64 chunks of 1 KiB, its source signed at `signed`, at
+/// `at`.
+fn store_signed(f: &mut Fixture, signed: Time, at: Time) {
+    f.sched
+        .s
+        .push_consumed(Bin(0), 64, Some((signed, signed)), at);
+}
+
+/// The source writes a munro every 200 ms from the fixture's start, each
+/// reaching the relay 40 ms on, until `n` munros: the last one's signed time.
+fn store_steady(f: &mut Fixture, n: i64) -> Time {
+    let mut w = now();
+    for i in 0..n {
+        w = now() + Duration::from_millis(200 * i);
+        store_signed(f, w, w + Duration::from_millis(40));
+    }
+    w
+}
+
+#[test]
+fn a_sources_stall_leaves_subscribers_the_streams_cost() {
+    // 20 s of the stream to a relay full at three children, then its source
+    // writes nothing for 10 s and goes on at its rate, with nothing to catch
+    // up on: the spans across the gap read low, and those before it hold the
+    // cost until a span after it is stored.
+    let ms = Duration::from_millis;
+    let (mut f, mut q) = relay_of_one(hybrid(1), 8);
+    let w = store_steady(&mut f, 100);
+    assert_eq!(admit_on_2mb(&mut f, &mut q, 0..3, w + ms(40)), (3, 0, 3));
+    let resume = w + Duration::from_secs(10);
+    for i in 0..=15 {
+        let w = resume + ms(200 * i);
+        store_signed(&mut f, w, w + ms(40));
+        assert_cost(&f, COST_AT_320);
+        if i == 2 {
+            // Four more asks are turned away.
+            assert_eq!(admit_on_2mb(&mut f, &mut q, 3..7, w + ms(40)), (3, 4, 3));
+            assert_eq!(f.sched.committed_push(), 3.0 * COST_AT_320);
+        }
+    }
+}
+
+#[test]
+fn a_parents_stall_caught_up_in_a_burst_sheds_nothing() {
+    // A relay of three children, as many as a 1.9 MB/s reading has room for,
+    // its source's clock 10 minutes behind its own. Its parent stalls for
+    // 10 s while the source writes on, then pushes the 55 munros it missed
+    // in 1.1 s, and the stream on at its rate: the burst keeps the uplink
+    // busy, and the cost read over the munros' written times is the
+    // stream's throughout, so nothing is shed.
+    let ms = Duration::from_millis;
+    let skew = Duration::from_secs(600);
+    let (mut f, mut q) = relay_of_one(hybrid(1), 8);
+    let mut w = now();
+    for i in 0..100 {
+        w = now() + ms(200 * i);
+        store_signed(&mut f, w - skew, w + ms(40));
+    }
+    assert_eq!(admit_on_2mb(&mut f, &mut q, 0..3, w + ms(40)), (3, 0, 3));
+    let resume = w + ms(10_040);
+    let busy = |f: &mut Fixture, q: &mut MockQueue, at: Time| {
+        f.sched.set_upload(push::UploadInfo {
+            rate: 1_900_000,
+            busy: 0.95,
+            ..Default::default()
+        });
+        f.sched.run_push(at, q);
+        assert_cost(f, COST_AT_320);
+        let st = f.sched.push_stats();
+        assert_eq!((st.children, st.sheds_sent), (3, 0), "{at:?}");
+    };
+    for j in 1..=55 {
+        let at = resume + ms(20 * j);
+        store_signed(&mut f, w - skew + ms(200 * j), at);
+        busy(&mut f, &mut q, at);
+    }
+    for j in 56..=80 {
+        let w = w + ms(200 * j);
+        store_signed(&mut f, w - skew, w + ms(40));
+        busy(&mut f, &mut q, w + ms(40));
+    }
+}
+
+#[test]
+fn a_joining_relays_burst_costs_the_streams_rate() {
+    // A relay joins 10 s into the stream and takes the 30 munros the source
+    // wrote over the 5.8 s before in 290 ms, then the stream at its rate,
+    // each munro 300 ms after it was written, by a source clock 10 minutes
+    // ahead of the relay's: the cost is known once a span is written, 2 s
+    // of the burst, and is the stream's from then on.
+    let ms = Duration::from_millis;
+    let skew = Duration::from_secs(600);
+    let (mut f, _) = relay_of_one(hybrid(1), 1);
+    let t0 = now() + Duration::from_secs(10);
+    for j in 0..30 {
+        store_signed(&mut f, t0 + skew - ms(200 * (29 - j)), t0 + ms(10 * j));
+        if j < 10 {
+            assert_eq!(f.sched.s.stream_cost(), None, "{j}");
+        } else {
+            assert_cost(&f, COST_AT_320);
+        }
+    }
+    for k in 1..=30 {
+        store_signed(&mut f, t0 + skew + ms(200 * k), t0 + ms(200 * k + 300));
+        assert_cost(&f, COST_AT_320);
+    }
+}
+
+#[test]
+fn a_sources_times_lower_the_cost_only_by_the_lateness_banked() {
+    // A source writing a munro every 200 ms by our clock but signing them
+    // 400 ms apart, as at half the rate: its first spans read half, from
+    // 2 s on its munros count as written when we store them, and from two
+    // spans on the cost is our store rate.
+    let ms = Duration::from_millis;
+    let (mut f, _) = relay_of_one(hybrid(1), 1);
+    let mut at = now();
+    for i in 0..100 {
+        at = now() + ms(200 * i);
+        store_signed(&mut f, now() + ms(400 * i), at);
+        if let Some(c) = f.sched.s.stream_cost() {
+            assert!(c >= COST_AT_320 / 2.0 - 1e-6, "{i}: {c}");
+        }
+        if i >= 20 {
+            assert_cost(&f, COST_AT_320);
+        }
+    }
+    // Signed at a quarter of our clock's pace for 10 s, banking 7.5 s of
+    // lateness, read at our store rate all the while; then at twice it
+    // again, spending it: half the rate at most while the 7.5 s last, and
+    // our store rate again a span after.
+    let mut signed = now() + ms(400 * 99);
+    for _ in 0..50 {
+        at += ms(200);
+        signed += ms(50);
+        store_signed(&mut f, signed, at);
+        assert_cost(&f, COST_AT_320);
+    }
+    let bank = at;
+    for _ in 0..100 {
+        at += ms(200);
+        signed += ms(400);
+        store_signed(&mut f, signed, at);
+        let c = f.sched.s.stream_cost().unwrap();
+        assert!(c >= COST_AT_320 / 2.0 - 1e-6, "{:?}: {c}", at - bank);
+        if at - bank >= Duration::from_millis(9_600) {
+            assert_cost(&f, COST_AT_320);
+        }
+    }
+}
+
+#[test]
+fn a_sources_bank_is_at_most_the_span_of_the_munros_held() {
+    // A window of 16 munros, 3.2 s of the stream. Signed at our clock's
+    // pace for 10 s, then at a quarter of it for 30 s, falling 22.5 s
+    // behind, then at twice it: the lateness banked is at most the span
+    // the held munros were written over, and the cost reads our store rate
+    // again within 4.6 s, half of it at the least.
+    let ms = Duration::from_millis;
+    let window = SwarmOptions {
+        live_window: 1024,
+        ..hybrid(1)
+    };
+    let (mut f, _) = relay_of_one(window, 1);
+    let (mut at, mut signed) = (now(), now());
+    for i in 0..200 {
+        at = now() + ms(200 * i);
+        signed += ms(if i < 50 { 200 } else { 50 });
+        store_signed(&mut f, signed, at);
+    }
+    let bank = at;
+    for _ in 0..100 {
+        at += ms(200);
+        signed += ms(400);
+        store_signed(&mut f, signed, at);
+        let c = f.sched.s.stream_cost().unwrap();
+        assert!(c >= COST_AT_320 / 2.0 - 1e-6, "{:?}: {c}", at - bank);
+        if at - bank >= Duration::from_millis(4_600) {
+            assert_cost(&f, COST_AT_320);
+        }
+    }
+}
+
+#[test]
+fn munros_stored_out_of_order_count_by_the_newest_signed() {
+    // Each pair of munros stored the wrong way round, as pulls fill missed
+    // pushes: a munro's worth more stored counts as written at the newest
+    // signed time stored, and the cost is within a munro a span of the
+    // stream's rate.
+    let ms = Duration::from_millis;
+    let (mut f, _) = relay_of_one(hybrid(1), 1);
+    for j in 1..100 {
+        let k = j + 1 - 2 * ((j + 1) % 2);
+        store_signed(&mut f, now() + ms(200 * k), now() + ms(200 * j + 40));
+        if let Some(c) = f.sched.s.stream_cost() {
+            assert!(
+                (c - COST_AT_320).abs() <= COST_AT_320 / 10.0 + 1e-6,
+                "{j}: {c}"
+            );
+        }
+    }
+    assert!(f.sched.s.stream_cost().is_some());
+}
+
+#[test]
+fn a_sources_times_never_raise_the_cost_past_the_store_rate() {
+    // A source writing a munro every 200 ms by our clock but signing them
+    // 50 ms apart, as at four times the rate: a span reads over its time
+    // stored, and the cost, once a span is written, is our store rate.
+    let (mut f, _) = relay_of_one(hybrid(1), 1);
+    let mut known = None;
+    for i in 0..100 {
+        let at = now() + Duration::from_millis(200 * i);
+        store_signed(&mut f, now() + Duration::from_millis(50 * i), at);
+        if f.sched.s.stream_cost().is_some() {
+            assert_cost(&f, COST_AT_320);
+            known = known.or(Some(i));
+        }
+    }
+    assert!(known.is_some_and(|i| i < 20), "{known:?}");
+}
+
+#[test]
+fn a_sources_times_set_the_cost_only_over_the_first_span() {
+    // A source signing its first 2 s of munros an hour apart, then at its
+    // rate: its times are taken as they are until a span is stored on our
+    // clock, two spans after the first chunk, and from then on the cost is
+    // the stream's.
+    let ms = Duration::from_millis;
+    let (mut f, _) = relay_of_one(hybrid(1), 1);
+    let mut signed = now();
+    for i in 0..60 {
+        let at = now() + ms(200 * i);
+        signed += if i < 10 {
+            Duration::from_secs(3600)
+        } else {
+            ms(200)
+        };
+        store_signed(&mut f, signed, at);
+        let c = f.sched.s.stream_cost();
+        if i < 19 {
+            assert!(c.is_none_or(|c| c < COST_AT_320 / 100.0), "{i}: {c:?}");
+        } else {
+            assert_cost(&f, COST_AT_320);
+        }
+    }
+}
+
+#[test]
+fn a_window_taken_at_once_costs_by_its_written_times() {
+    // A window of 8 munros, as a joining relay takes it: stored at once, it
+    // costs the stream's rate by the times they were written, and none
+    // while those are one instant too. A window stored in one bin 10 s
+    // later, the munros between signed evenly between its first's and its
+    // last's time, costs the same, and so do the munros after it; one more,
+    // signed at one instant, reads no span, and the cost holds.
+    let window = SwarmOptions {
+        live_window: 512,
+        ..hybrid(1)
+    };
+    let (mut f, _) = relay_of_one(window.clone(), 1);
+    for i in 0..8 {
+        assert_eq!(f.sched.s.stream_cost(), None);
+        store_signed(&mut f, now() + Duration::from_millis(200 * i), now());
+    }
+    assert_cost(&f, COST_AT_320);
+    let at = now() + Duration::from_secs(10);
+    let first = at - Duration::from_millis(1_400);
+    f.sched
+        .s
+        .push_consumed(Bin(0), 8 * 64, Some((first, at)), at);
+    assert_cost(&f, COST_AT_320);
+    for i in 1..=10 {
+        let w = at + Duration::from_millis(200 * i);
+        store_signed(&mut f, w, w);
+        assert_cost(&f, COST_AT_320);
+    }
+    let at = at + Duration::from_secs(10);
+    f.sched.s.push_consumed(Bin(0), 8 * 64, Some((at, at)), at);
+    assert_cost(&f, COST_AT_320);
+    let (mut f, _) = relay_of_one(window, 1);
+    for _ in 0..8 {
+        store_signed(&mut f, now(), now());
+    }
+    assert_eq!(f.sched.s.stream_cost(), None);
+}
+
+#[test]
+fn a_bin_of_signed_munros_counts_them_signed_between_its_ends() {
+    // A window of 8 munros, signed 200 ms apart, stored in one bin 10 s
+    // on: the store reads the signed times of the bin's first chunk and its
+    // last, and the munros between count as signed evenly between them, so
+    // a subscriber costs the stream's rate.
+    let (mut writer, swarm) = crate::Writer::new(
+        crate::WriterOptions {
+            swarm_options: SwarmOptions {
+                chunk_size: 1024,
+                chunks_per_signature: 64,
+                live_window: 512,
+                ..hybrid(1)
+            },
+            key: strims_crypto::key_from_seed(&[5; 32]),
+        },
+        now(),
+    )
+    .unwrap();
+    let mut f = fixture_with(swarm);
+    let mut q = MockQueue::default();
+    for i in 0..8 {
+        let at = now() + Duration::from_millis(200 * i);
+        writer.write(&mut f.swarm, at, &[7; 64 * 1024]).unwrap();
+    }
+    let at = now() + Duration::from_secs(10);
+    f.sched.consume(Bin::new(9, 0), at, &f.swarm, &mut q);
+    assert_cost(&f, COST_AT_320);
+}
+
+#[test]
+fn a_seed_admits_by_the_unmeasured_rule_until_a_span_is_stored() {
+    // A measured uplink, but nothing written yet to cost a subscriber by.
+    let key = strims_crypto::key_from_seed(&[5; 32]);
+    let swarm = Swarm::new(SwarmId::new(&key.public), seed_hybrid(1)).unwrap();
+    let mut f = fixture_peers(swarm, 8);
+    let mut q = MockQueue::default();
+    ready_channel(&mut f, &mut q);
+    for i in 1..8 {
+        add_ready(&mut f, &mut q, i);
+    }
+    let n = push::UNMEASURED_FANOUT as u64;
+    assert_eq!(admit_on_2mb(&mut f, &mut q, 0..7, now()), (n, 7 - n, n));
 }
 
 fn seed_hybrid(streams: usize) -> SwarmOptions {
@@ -1722,7 +2283,7 @@ fn publish_chunks(f: &mut Fixture, chunks: u64, from: Time, to: Time) {
     let mut at = from;
     while at < to {
         at += Duration::from_millis(200);
-        f.sched.s.push_consumed(Bin(0), chunks, at);
+        f.sched.s.push_consumed(Bin(0), chunks, None, at);
         // The neighbours announce what reaches them: none is silent.
         for c in f.sched.channels.values_mut() {
             c.quiet_since = Time::NIL;
@@ -2778,8 +3339,8 @@ fn the_tap_gives_admissions_their_rule_and_numbers() {
     assert!(got[0].0 && got[0].1.rule == crate::AdmitRule::Unmeasured && !got[0].1.extra);
     assert!(!got[1].0 && got[1].1.rule == crate::AdmitRule::Unmeasured && got[1].1.extra);
 
-    // Measured: the committed push (here the other swarms') plus a
-    // subscriber against the capacity at the extra target.
+    // A reading prices nothing before a span is stored to cost a
+    // subscriber by.
     f.sched.set_upload(push::UploadInfo {
         rate: 100_000,
         busy: 0.95,
@@ -2793,16 +3354,30 @@ fn the_tap_gives_admissions_their_rule_and_numbers() {
     let [(false, a)] = got[..] else {
         panic!("{got:?}");
     };
+    assert_eq!(a.rule, crate::AdmitRule::Unmeasured);
+    assert_eq!((a.capacity, a.stream_rate), (Some(105_263), 0));
+
+    // Measured: the committed push (here the interior child, and the other
+    // swarms') plus a subscriber against the capacity at the extra target.
+    store_span(&mut f, now());
+    f.sched
+        .handle_stream_request(r, 5, Bin(0), Bin(0), now(), &mut q)
+        .unwrap();
+    let got = admissions(&mut f);
+    let [(false, a)] = got[..] else {
+        panic!("{got:?}");
+    };
     assert_eq!(a.rule, crate::AdmitRule::Measured);
     assert_eq!(
         (
             a.upload_rate,
             a.committed,
+            a.stream_rate,
             a.capacity,
             a.target_permille,
             a.extra
         ),
-        (100_000, 60_000, Some(105_263), 500, true)
+        (100_000, 70_240, 10_240, Some(105_263), 500, true)
     );
     assert_eq!(a.stream_children, 0);
 }
@@ -2824,7 +3399,7 @@ fn the_tap_gives_a_shed_its_numbers() {
     let mut t = now();
     for i in 0..11 {
         t = now() + Duration::from_millis(100 + 200 * i);
-        f.sched.s.push_consumed(Bin(0), 64, t);
+        f.sched.s.push_consumed(Bin(0), 64, None, t);
     }
     f.sched.set_upload(push::UploadInfo {
         rate: 1_900_000,

@@ -194,13 +194,15 @@
 //!   (`Adaptive` by measurement, `Admission` first come); `pinned` the
 //!   allocation is fixed from outside; `streams` the substreams it is split
 //!   into; `stream_rate` the bytes per second one subscriber of one stream
-//!   costs, from the last two seconds' chunks (a whole copy of the swarm
-//!   costs `stream_rate × streams`); `early_rate` the same since the first
+//!   is pushed, from the last two seconds' chunks (a whole copy of the swarm
+//!   is `stream_rate × streams`); `early_rate` the same since the first
 //!   chunk; `elapsed` since the first chunk; `neighbours` its channels;
 //!   `children` the subscribers of each stream (their sum the subscriptions
 //!   served); `interior` the stream a node that doesn't seed forwards;
 //!   `parents` the peer we take each stream from; `committed` the push rate
-//!   the subscriptions commit, bytes per second.
+//!   the subscriptions commit, bytes per second, each at the stream's rate
+//!   by the source's clock over the newest whole munros written over two
+//!   seconds.
 //!   `budget` is `None`: no candidate is handed a seed's budget
 //!   ([`Delivered`]), which is made of what the meter that drove the node
 //!   read.

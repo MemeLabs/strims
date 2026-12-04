@@ -285,7 +285,8 @@ pub enum AdmitRule {
     SeedNoCopy,
     /// An adaptive seed: the peer holds its share of streams already.
     SeedStreamsHeld,
-    /// No capacity measured yet: at most
+    /// No capacity measured yet, or no span of chunks stored to cost a
+    /// subscriber by: at most
     /// [`UNMEASURED_FANOUT`](crate::scheduler_peer::push::UNMEASURED_FANOUT) children of the
     /// interior stream.
     Unmeasured,

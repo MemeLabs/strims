@@ -229,8 +229,8 @@ pub struct SwarmFacts {
     /// ([`Runner::pin_seed_allocation`](crate::Runner::pin_seed_allocation)).
     pub pinned: bool,
     pub streams: u16,
-    /// What one subscriber of a stream costs, bytes per second, from the
-    /// chunks stored in the last two seconds ...
+    /// The store rate per stream with the push overhead, bytes per second,
+    /// of the chunks stored in the last two seconds ...
     pub stream_rate: f64,
     /// ... and from all since the first; `None` before any.
     pub early_rate: Option<f64>,
@@ -248,7 +248,10 @@ pub struct SwarmFacts {
     pub interior: Option<Stream>,
     /// The open parent of each stream.
     pub parents: Vec<Option<PeerKey>>,
-    /// The push rate the subscriptions commit, bytes per second.
+    /// The push rate the subscriptions commit, bytes per second: each at
+    /// the stream's rate with the push overhead, by the source's clock over
+    /// the newest whole munros written over two seconds; 0 before they are
+    /// stored.
     pub committed: f64,
 }
 

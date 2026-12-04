@@ -2111,7 +2111,7 @@ impl Runner {
         if upload.is_some() {
             *committed = 0.0;
             for rs in swarms.values_mut() {
-                rs.committed = rs.scheduler.as_mut().map_or(0.0, |s| s.committed_push(now));
+                rs.committed = rs.scheduler.as_ref().map_or(0.0, |s| s.committed_push());
                 *committed += rs.committed;
             }
         }

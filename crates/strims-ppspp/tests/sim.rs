@@ -129,9 +129,9 @@ use strims_ppspp::codec::{
 };
 use strims_ppspp::store::{self, BufferReader, ChunkBytes, ChunkCodec};
 use strims_ppspp::{
-    ChannelTotals, DATA_QUEUE_CAP, DeliveryMode, Event, FrameRead, MAX_BIN, PeerKey, PushMode,
-    PushReadReport, PushStats, Runner, SeedAllocation, SeedPolicy, SeedQos, SwarmId, SwarmKey,
-    SwarmOptions, UploadMeterKind, Writer, WriterOptions,
+    ChannelStats, ChannelTotals, DATA_QUEUE_CAP, DeliveryMode, Event, FrameRead, MAX_BIN, PeerKey,
+    PushMode, PushReadReport, PushStats, Runner, SeedAllocation, SeedPolicy, SeedQos, SwarmId,
+    SwarmKey, SwarmOptions, UploadMeterKind, Writer, WriterOptions,
 };
 use strims_ppspp_capture::{Capture, Clock, Dir, Options as CaptureOptions, Sample};
 use strims_wan::live::{self, Encoder, Op, Plan, Sign, Signer};
@@ -4652,48 +4652,85 @@ fn sim_greedy_viewers_serve_nothing() {
     assert!(asking.iter().all(|&n| n > 0), "{asking:?}");
 }
 
-/// Grabbers serve like honest viewers, ask the seed for more than any
-/// honest viewer does, and never cancel. The seed here pushes nearly
-/// every chunk, so only the first few are pulled, from whoever is expected
-/// to deliver them first ([`strims_ppspp::route`]): not every viewer is
-/// asked for any, honest or grabber (a grabber's own grabs load its link).
-/// So each grabber answers every request an honest node made of it, and
-/// the grabbers serve some.
+/// Grabbers serve like honest viewers, ask everyone who announces a chunk
+/// for it, the seed included, and never cancel. Their asking is counted from
+/// `warm_secs`, once the relays hold a span of the stream and price their
+/// children by it (`SwarmState::stream_cost`): every honest node that
+/// announced chunks to a grabber since is asked for some. Each grabber
+/// answers every request an honest node made of it. The seed here pushes
+/// nearly every chunk, so only a few are pulled, from whoever is expected to
+/// deliver them first ([`strims_ppspp::route`]), and at some draws no
+/// grabber is asked for any: over these draws the grabbers serve some.
 #[test]
 fn sim_grabbers_ask_everyone_and_never_cancel() {
+    let served: u64 = std::thread::scope(|s| {
+        let runs: Vec<_> = [13, 14, 15, 16]
+            .map(|seed| s.spawn(move || grabbers_serve(seed)))
+            .into_iter()
+            .collect();
+        runs.into_iter().map(|r| r.join().unwrap()).sum()
+    });
+    assert!(served > 0);
+}
+
+/// [`sim_grabbers_ask_everyone_and_never_cancel`]'s run at `seed`: the data
+/// the grabbers sent honest nodes.
+fn grabbers_serve(seed: u64) -> u64 {
     let mut cfg = Scenario::FullMesh.config(PushMode::Hybrid, 4);
-    // A draw at which no honest viewer lost its pushes for long and pulled
-    // them from the seed.
-    cfg.seed = 13;
+    cfg.seed = seed;
     cfg.greedy = Greedy::Nodes(vec![(1, Greed::Grabber), (2, Greed::Grabber)]);
     let mut sim = Sim::new(cfg);
-    let r = sim.run();
-    check_delivery(&r);
-    // The data grabbers sent honest nodes; the most requests the seed had
-    // from a grabber, and from an honest viewer.
-    let mut served = 0;
-    let (mut grabbed, mut honest) = (0, 0);
-    for (k, n) in sim.nodes.iter().enumerate() {
-        if n.role == Role::Greedy(Greed::Grabber) {
-            continue;
-        }
-        for (&remote, &l) in &n.links {
-            let cs = n.runner.channel_stats(sim.links[l].peer, n.swarm).unwrap();
-            let i = cs.inbound;
-            if sim.nodes[remote].role == Role::Greedy(Greed::Grabber) {
-                assert_eq!((i.cancel, i.stream_cancel), (0, 0), "{remote}: {i:?}");
-                assert!(i.data >= cs.outbound.request, "{k}<-{remote}: {cs:?}");
-                served += i.data;
-                if k == 0 {
-                    grabbed = i.request.max(grabbed);
+    let grabber = |sim: &Sim, i: usize| sim.nodes[i].role == Role::Greedy(Greed::Grabber);
+    // Each honest node's link to a grabber: its channel's counters.
+    let links = |sim: &Sim| -> BTreeMap<(usize, usize), ChannelStats> {
+        let mut out = BTreeMap::new();
+        for (k, n) in sim.nodes.iter().enumerate() {
+            if grabber(sim, k) {
+                continue;
+            }
+            for (&remote, &l) in n.links.iter().filter(|&(&r, _)| grabber(sim, r)) {
+                if let Some(cs) = n.runner.channel_stats(sim.links[l].peer, n.swarm) {
+                    out.insert((k, remote), cs);
                 }
-            } else if k == 0 {
-                honest = i.request.max(honest);
             }
         }
+        out
+    };
+    let warm = t0() + Duration::from_secs(sim.cfg.warm_secs);
+    while sim.now < warm {
+        let t = sim.next_time();
+        sim.now = sim.now.max(t);
+        sim.step();
     }
-    assert!(served > 0);
-    assert!(grabbed > honest, "{grabbed} {honest}");
+    let before = links(&sim);
+    let r = sim.run();
+    check_delivery(&r);
+    let after = links(&sim);
+    assert!(
+        after.contains_key(&(0, 1)) && after.contains_key(&(0, 2)),
+        "{seed}"
+    );
+    let mut served = 0;
+    for ((k, remote), cs) in after {
+        let i = cs.inbound;
+        assert_eq!(
+            (i.cancel, i.stream_cancel),
+            (0, 0),
+            "{seed} {k}<-{remote}: {i:?}"
+        );
+        assert!(
+            i.data >= cs.outbound.request,
+            "{seed} {k}<-{remote}: {cs:?}"
+        );
+        served += i.data;
+        let (asked, announced) = before
+            .get(&(k, remote))
+            .map_or((0, 0), |b| (b.inbound.request, b.outbound.have));
+        if cs.outbound.have > announced {
+            assert!(i.request > asked, "{seed} {k}<-{remote}: {cs:?}");
+        }
+    }
+    served
 }
 
 #[test]

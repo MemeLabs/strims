@@ -1587,7 +1587,19 @@ fn a_seeds_shares_follow_its_subscribers_at_once() {
         p.write(1);
         p.tick(100);
     }
+    // The leech asked for the stream before the seed had stored a span to
+    // cost it by, and holds it by the unmeasured rule.
     let weight = |p: &Pair| p.seed.runner.peer_qos_weight(p.seed.peer);
+    assert_eq!(weight(&p), Some(MAX_PEER_QOS_WEIGHT));
+
+    // The leech's cancel goes out at its next tick; the seed only reads it.
+    p.leech
+        .runner
+        .cancel_stream(p.leech.peer, p.leech.swarm, 0)
+        .unwrap();
+    p.now += Duration::from_millis(100);
+    p.leech.runner.handle_timeout(p.now);
+    p.pump().unwrap();
     assert_eq!(weight(&p), Some(MIN_PEER_QOS_WEIGHT));
     while p.seed.runner.poll_event().is_some() {}
 
@@ -1608,16 +1620,6 @@ fn a_seeds_shares_follow_its_subscribers_at_once() {
         }),
         "{events:?}"
     );
-
-    // The leech's cancel goes out at its next tick; the seed only reads it.
-    p.leech
-        .runner
-        .cancel_stream(p.leech.peer, p.leech.swarm, 0)
-        .unwrap();
-    p.now += Duration::from_millis(100);
-    p.leech.runner.handle_timeout(p.now);
-    p.pump().unwrap();
-    assert_eq!(weight(&p), Some(MIN_PEER_QOS_WEIGHT));
 }
 
 #[test]
@@ -3632,6 +3634,11 @@ fn a_relay_is_as_one_of_the_busy_times_kind() {
         // The seed is the same either way.
         let mut p = metered_pair(UploadMeterKind::Main);
         p.leech.runner.set_upload_meter(kind);
+        // The relay stores a span to cost a child by before the leaf asks.
+        for _ in 0..20 {
+            p.write(1);
+            p.tick(100);
+        }
         let key = strims_crypto::key_from_seed(&[4; 32]);
         let options = SwarmOptions {
             stream_count: 2,
@@ -4021,8 +4028,22 @@ fn assert_facts(case: &str, keys: &[(SwarmKey, PeerKey); 2], logs: &[Vec<MeterRe
     let (mut budgets, mut committed) = (0, 0);
     for t in ticks(&logs[0]) {
         for s in t.swarms.iter().filter(|s| s.swarm == swarm) {
+            // Each at a stream's rate, a munro of its two every 100 ms with
+            // the push overhead, once the munros of the window are stored:
+            // 16, the last 1.5 s after the first.
             let children: usize = s.children.iter().sum();
-            assert_eq!(s.committed, children as f64 * s.stream_rate, "{case}");
+            let cost = MUNRO as f64 * 10.0 * crate::scheduler_peer::push::PUSH_OVERHEAD / 2.0;
+            let want = if s.elapsed > Duration::from_millis(1500) {
+                children as f64 * cost
+            } else {
+                0.0
+            };
+            assert!(
+                (s.committed - want).abs() <= want * 1e-9,
+                "{case}: {} {want} at {:?}",
+                s.committed,
+                s.elapsed
+            );
             committed += usize::from(s.committed > 0.0);
             if let Some(b) = s.budget {
                 assert!(b.window >= 1 && b.paid >= 1, "{case}: {b:?}");

@@ -2153,7 +2153,11 @@ impl PeerSwarmScheduler {
         }
         s.wasted_chunks = s.wasted_chunks.saturating_add(wasted);
         let new = bin.base_length().saturating_sub(wasted);
-        s.push_consumed(bin, new.saturating_sub(backlog_new), now);
+        let v = swarm.verifier();
+        let signed = v
+            .signed_at(bin.base_right())
+            .map(|last| (v.signed_at(bin.base_left()).unwrap_or(last), last));
+        s.push_consumed(bin, new.saturating_sub(backlog_new), signed, now);
         s.source_bins.reset(bin);
 
         s.have_bins.set(bin);

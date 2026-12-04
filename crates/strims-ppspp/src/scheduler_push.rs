@@ -159,14 +159,18 @@
 //!   for another. What the node writes past its pushes doesn't count:
 //!   answers yield to pushes, and a relay busy answering its neighbours'
 //!   pulls would turn away the children that would stop pulling.
-//!   Before the upload is measured, [`UNMEASURED_FANOUT`] subscribers per
-//!   interior stream and no others. A subscriber costs our store rate per
-//!   stream times [`PUSH_OVERHEAD`]. A repeat from a subscriber is always
-//!   accepted; a declined request is answered with STREAM_CLOSE. A peer
-//!   that announced nothing and sent nothing valid for [`SILENT`] is
-//!   declined, at a seed too, and its subscriptions close: a free rider
-//!   that keeps its uplink to itself pulls what it wants, behind every
-//!   push.
+//!   A subscriber costs the stream's rate per stream times
+//!   [`PUSH_OVERHEAD`], read by the source's clock (the munros' signed
+//!   times) over the newest whole munros written over [`STORE_RATE_SPAN`],
+//!   so neither a stall nor a burst in how they reach us moves it, and held
+//!   across a gap in the stream until a span after it is stored
+//!   (`SwarmState::stream_cost`). Before the upload is measured or a span
+//!   stored, [`UNMEASURED_FANOUT`] subscribers per interior stream and no
+//!   others. A repeat from a subscriber is always
+//!   accepted; a declined request is answered with STREAM_CLOSE. A peer that
+//!   announced nothing and sent nothing valid for [`SILENT`] is declined, at
+//!   a seed too, and its subscriptions close: a free rider that keeps its
+//!   uplink to itself pulls what it wants, behind every push.
 //! - **Shedding.** While the uplink is busy [`SHED_UTILIZATION`] of the time,
 //!   at most once per [`SHED_INTERVAL`], enough subscribers are closed to
 //!   bring the committed push under the interior target: extra streams
@@ -241,7 +245,7 @@
 //! scheduler's private state; the hooks there call into it only in
 //! `Hybrid`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use strims_base::stats::Sma;
 use strims_base::time::{Duration, Time};
@@ -391,11 +395,26 @@ pub const INTERIOR_UTILIZATION: f64 = 0.7;
 /// ... and a subscriber of another stream at (measured spare upload).
 pub const EXTRA_UTILIZATION: f64 = 0.5;
 /// Subscribers per interior stream a node accepts before it has measured
-/// its upload.
+/// its upload or stored a span ([`STORE_RATE_SPAN`]).
 pub const UNMEASURED_FANOUT: usize = 4;
 /// What a subscriber costs relative to the stream's data rate (integrity
 /// messages ride along with pushed chunks).
 pub const PUSH_OVERHEAD: f64 = 1.25;
+/// A subscriber's cost is the stream's rate over the newest whole munros
+/// written over at least this long ([`SwarmState::stream_cost`]).
+///
+/// Whole munros, as a stream is written in them: the seed signs and stores
+/// a unit whole, and a parent pushes a munro's chunks together. Each end of
+/// a span of whole munros falls at the same place in its munro, so a stream
+/// written at a steady cadence reads its rate whatever the bursts' shape.
+/// This long, as a stream's own bursts don't cancel so: a
+/// video stream's keyframe comes as one, once a GOP, which live encoders
+/// keep to 2 s (strims-sim's `CBR_GOP`, the interval streaming services ask
+/// of publishers), and over a shorter span every keyframe would read as a
+/// rise. It holds seven munros or more, as the writers here sign a unit
+/// within 300 ms of its first byte (strims-video's `UnitSigning`;
+/// strims-sim's live writes, every 250 ms).
+pub const STORE_RATE_SPAN: Duration = Duration::from_secs(2);
 /// The busy fraction (time with data queued) at which a provider sheds
 /// subscribers ...
 pub const SHED_UTILIZATION: f64 = 0.9;
@@ -886,11 +905,24 @@ pub(crate) struct PushState {
     next_check: Time,
     next_shed: Time,
     next_report: Time,
-    /// Chunks stored per second, for a stream's rate.
+    /// Chunks stored per second over the last 2 s, for a stream's recent
+    /// rate ([`SwarmState::stream_rate`]).
     chunk_rate: Sma,
     /// When the first chunk was stored, and the chunks stored since.
     first_stored: Time,
     stored: u64,
+    /// The newest signed time of the chunks stored ([`Time::NIL`] before
+    /// any).
+    signed: Time,
+    /// A whole munro's worth of the chunks stored since the first, each
+    /// once stored, oldest first ([`SwarmState::stream_cost`]). Bound: the
+    /// munros of the live window.
+    munros: VecDeque<StoredMunro>,
+    /// Whether the munros' written times are on our clock: from
+    /// [`STORE_RATE_SPAN`] after the first chunk stored.
+    settled: bool,
+    /// What a subscriber costs ([`SwarmState::stream_cost`]).
+    cost: Option<f64>,
     pub(crate) upload: UploadInfo,
     stats: PushCounters,
     /// A seed's fixed peers per stream (`Runner::pin_seed_allocation`).
@@ -931,6 +963,10 @@ impl PushState {
             chunk_rate: Sma::new(10, Duration::from_millis(200), now),
             first_stored: Time::NIL,
             stored: 0,
+            signed: Time::NIL,
+            munros: VecDeque::new(),
+            settled: false,
+            cost: None,
             upload: UploadInfo::default(),
             stats: PushCounters::default(),
             pin: None,
@@ -945,6 +981,94 @@ impl PushState {
     fn sub(&mut self, stream: Stream) -> Option<&mut Subscription> {
         self.subs.get_mut(usize::from(stream))
     }
+
+    /// A whole munro's worth more stored at `now`, of the live window's
+    /// `held` munros, each costing a subscriber `bytes`: its written time,
+    /// the span ending at it, and the cost ([`SwarmState::stream_cost`]).
+    /// O(the munros of a span).
+    fn store_munro(&mut self, now: Time, held: usize, bytes: f64) {
+        if !self.settled && now - self.first_stored >= STORE_RATE_SPAN {
+            // Onto our clock: the munro stored soonest after it was signed
+            // counts as written when stored, the rest as long before as they
+            // were signed before it.
+            let shift = self.munros.iter().map(|m| m.stored - m.written).min();
+            for m in &mut self.munros {
+                m.written += shift.unwrap_or(Duration::ZERO);
+            }
+            self.settled = true;
+        }
+        let written = match (self.munros.front(), self.munros.back()) {
+            (Some(first), Some(prev)) if self.settled => {
+                let floor = prev.written.max(now - (prev.written - first.written));
+                (prev.written + (self.signed - prev.signed))
+                    .max(floor)
+                    .min(now)
+            }
+            _ if self.settled => now,
+            _ => self.signed,
+        };
+        if self.munros.len() >= held {
+            self.munros.pop_front();
+        }
+        self.munros.push_back(StoredMunro {
+            stored: now,
+            written,
+            signed: self.signed,
+            cost: None,
+        });
+        // The span ending at it: back to the newest munro written
+        // STORE_RATE_SPAN before it, or the oldest of a full window.
+        let n = self.munros.len();
+        let start = self
+            .munros
+            .iter()
+            .rev()
+            .skip(1)
+            .position(|m| written - m.written >= STORE_RATE_SPAN)
+            .map(|i| n - 2 - i)
+            .or((n >= held).then_some(0));
+        let Some(start) = start else {
+            return;
+        };
+        let (Some(first), Some(last)) = (self.munros.get(start), self.munros.back()) else {
+            return;
+        };
+        let took = (last.written - first.written).max(last.stored - first.stored);
+        let cost =
+            (took > Duration::ZERO).then(|| (n - 1 - start) as f64 * bytes / took.as_secs_f64());
+        let before = first.cost;
+        if let Some(m) = self.munros.back_mut() {
+            m.cost = cost;
+        }
+        // A span across a gap reads low: the one ending where it starts
+        // holds the cost, until a span after the gap is stored.
+        self.cost = match (cost, before) {
+            (Some(c), Some(b)) => Some(c.max(b)),
+            (Some(c), None) => Some(c),
+            // No span to read, its munros stored and written at once: the
+            // cost holds.
+            (None, _) => self.cost,
+        };
+    }
+}
+
+/// A whole munro's worth of chunks stored ([`SwarmState::stream_cost`]).
+#[derive(Clone, Copy, Debug)]
+struct StoredMunro {
+    /// When we stored it.
+    stored: Time,
+    /// When it counts as written: over the first [`STORE_RATE_SPAN`] we
+    /// store, the newest signed time stored; from then on, on our clock, as
+    /// long after the munro before as the source signed them apart, but
+    /// never after we stored it, nor longer before than the munros we hold
+    /// span. So a stream stored as it is written counts as written when
+    /// stored, and munros stored late are spread back over the time they
+    /// were written.
+    written: Time,
+    /// The newest signed time stored by then.
+    signed: Time,
+    /// What a subscriber costs over the span ending at it, when one is.
+    cost: Option<f64>,
 }
 
 /// Push/pull state of a swarm, for diagnostics and tests. Counters are
@@ -1247,18 +1371,53 @@ impl SwarmState {
         }
     }
 
-    /// A chunk was stored.
-    pub(crate) fn push_consumed(&mut self, b: Bin, new_chunks: u64, now: Time) {
-        if let Some(p) = self.push.as_mut() {
-            p.marked.reset(b);
-            if new_chunks > 0 {
-                p.chunk_rate.add(new_chunks, now);
-                if p.first_stored.is_nil() {
-                    p.first_stored = now;
-                }
-                p.stored = p.stored.saturating_add(new_chunks);
-            }
+    /// Chunks were stored, `new_chunks` of them new, the first and the last
+    /// of `b` signed at `signed` (`None` without integrity, when our store
+    /// time stands in).
+    pub(crate) fn push_consumed(
+        &mut self,
+        b: Bin,
+        new_chunks: u64,
+        signed: Option<(Time, Time)>,
+        now: Time,
+    ) {
+        let layer = self.signature_layer;
+        let held = self.munros_held();
+        let bytes = (1u64 << layer) as f64 * self.chunk_size as f64 * PUSH_OVERHEAD
+            / f64::from(self.stream_count.max(1));
+        let Some(p) = self.push.as_mut() else {
+            return;
+        };
+        p.marked.reset(b);
+        if new_chunks == 0 {
+            return;
         }
+        p.chunk_rate.add(new_chunks, now);
+        if p.first_stored.is_nil() {
+            p.first_stored = now;
+        }
+        let (first, last) = signed.unwrap_or((now, now));
+        let whole = p.stored >> layer;
+        p.stored = p.stored.saturating_add(new_chunks);
+        let munros = ((p.stored >> layer) - whole).min(held as u64) as i64;
+        for i in 0..munros {
+            // A bin's munros, stored at once, signed evenly between its first
+            // chunk's time and its last's.
+            let at = match munros {
+                1 => last,
+                _ => first + (last - first) / (munros - 1) * i,
+            };
+            p.signed = p.signed.max(at);
+            p.store_munro(now, held, bytes);
+        }
+        p.signed = p.signed.max(last);
+    }
+
+    /// The munros of the live window, at least two.
+    fn munros_held(&self) -> usize {
+        usize::try_from(self.window >> self.signature_layer)
+            .unwrap_or(usize::MAX)
+            .max(2)
     }
 
     /// Releases the chunks of `stream` still expected from its parent to
@@ -1301,8 +1460,18 @@ impl SwarmState {
         n
     }
 
-    /// What one subscriber of a stream costs in bytes per second, from our
-    /// store rate.
+    /// Our store rate per stream times [`PUSH_OVERHEAD`], in bytes per
+    /// second, over the last 2 s of wall time: 0 over a stall. Its window
+    /// holds the chunks of the last 1.8 to 2 s, divided by 2 s.
+    ///
+    /// A subscriber's cost is [`Self::stream_cost`]'s rate. This one is what
+    /// was stored lately, which the adaptive seed's budget and spill read. A
+    /// seed's store rate is its source's, so a 0 is a source that wrote
+    /// nothing: the budget holds while it lasts (its `rate > 0` guards),
+    /// where a rate held through the stall would have it pay for copies
+    /// against an idle uplink's readings. Spill weighs what a holder's link
+    /// delivered since the last check against what was written over about as
+    /// long. The meters take it as it is (`SwarmFacts::stream_rate`).
     fn stream_rate(&mut self, now: Time) -> f64 {
         let streams = f64::from(self.stream_count.max(1));
         let Some(p) = self.push.as_mut() else {
@@ -1310,6 +1479,54 @@ impl SwarmState {
         };
         p.chunk_rate.rate(Duration::SECOND, now) as f64 * self.chunk_size as f64 * PUSH_OVERHEAD
             / streams
+    }
+
+    /// What one subscriber of a stream costs in bytes per second, as
+    /// admission, shedding and the committed push take it: the stream's
+    /// rate per stream times [`PUSH_OVERHEAD`], as a subscriber is pushed
+    /// every chunk of its stream we store. `None` until a span is stored.
+    ///
+    /// A span is the newest whole munros written over [`STORE_RATE_SPAN`]
+    /// (every munro the live window holds, where they were written over
+    /// less), and its rate their chunks after the first over the time from
+    /// its writing to the last's. A stream's rate is its source's, so it is
+    /// read by the source's clock, the munros' signed times
+    /// (`StoredMunro::written`), and not by when they reach us: a parent's
+    /// stall caught up in a burst, or a joining relay's first munros taken
+    /// at once, move only our store times. A munro's worth of chunks counts
+    /// as written at the newest signed time stored, so munros stored out of
+    /// order move a span by a munro at most; a bin's munros stored at once
+    /// count as signed evenly between its first chunk's time and its
+    /// last's. Each munro's span is read as it is stored, and the cost is
+    /// the higher of the newest span's and the one ending where it starts:
+    /// a span across a gap in the stream, its source stalled or munros we
+    /// skipped behind the window, reads low, and the span before it holds
+    /// the cost until a span after the gap is stored. So a rise moves the
+    /// cost within a span, and a fall within two. A span written and stored
+    /// at one instant reads nothing, and the cost holds.
+    ///
+    /// A parent can't change a signed time. A source's are taken as they
+    /// are over the first [`STORE_RATE_SPAN`] we store, as a joining relay's
+    /// burst must be read by them: there a hostile source can read the cost
+    /// as low as it likes, and the node admit more of its subscribers than
+    /// it can push to, shedding them once the cost is read on our clock, two
+    /// spans after its first chunk. From then on its times are held to our
+    /// clock: a munro never counts as written after we stored it, nor longer
+    /// before than the munros we hold span, and a span takes the longer of
+    /// its written and its stored time. So a source's times never raise the
+    /// cost past our store rate, and lower it only by spending the lateness
+    /// banked under them, munros counted as written before we stored them:
+    /// at most the held munros' span, banked no faster than our clock runs.
+    /// A parent's delays lower only the spans across them, which the span
+    /// before holds.
+    ///
+    /// The rate the swarm announces is known before anything is stored, but
+    /// from its peers' HAVEs, of which one of a far chunk would set it, and
+    /// every subscriber's cost with it. Until a span is stored, 2 s of the
+    /// stream, which a joining relay may take in its first burst, admission
+    /// takes the unmeasured rule.
+    pub(crate) fn stream_cost(&self) -> Option<f64> {
+        self.push.as_ref()?.cost
     }
 
     /// [`SwarmState::stream_rate`] from every chunk stored since the
@@ -1435,14 +1652,14 @@ impl PeerSwarmScheduler {
         s.tap.emit(s.key, None, || TapKind::Upload(sample));
     }
 
-    /// The push rate this swarm's subscriptions commit, in bytes per second
-    /// (0 outside hybrid mode).
-    pub(crate) fn committed_push(&mut self, now: Time) -> f64 {
+    /// The push rate this swarm's subscriptions commit, in bytes per second:
+    /// its subscribers at a subscriber's cost ([`SwarmState::stream_cost`]);
+    /// 0 outside hybrid mode and before a span is stored.
+    pub(crate) fn committed_push(&self) -> f64 {
         if !self.s.hybrid() {
             return 0.0;
         }
-        let rate = self.s.stream_rate(now);
-        self.s.children() as f64 * rate
+        self.s.children() as f64 * self.s.stream_cost().unwrap_or(0.0)
     }
 
     /// Releases the push-expected chunks whose deadline passed to pull and
@@ -2051,7 +2268,8 @@ impl PeerSwarmScheduler {
         let silent = !subscribed && self.silent(peer, now);
         let granted =
             (self.adaptive_seed() && !subscribed && !silent).then(|| self.grant(peer, stream, now));
-        let rate = self.s.stream_rate(now);
+        let cost = self.s.stream_cost();
+        let rate = cost.unwrap_or(0.0);
         let children = self.s.children();
         let s = &mut self.s;
         let is_seed = s.is_seed;
@@ -2079,7 +2297,11 @@ impl PeerSwarmScheduler {
         } else if silent {
             (false, AdmitRule::Silent)
         } else {
-            match (pinned.or(granted.map(|g| g.ok)), p.upload.relay_capacity()) {
+            // A reading prices nothing without a subscriber's cost.
+            match (
+                pinned.or(granted.map(|g| g.ok)),
+                p.upload.relay_capacity().filter(|_| cost.is_some()),
+            ) {
                 (Some(ok), _) => (
                     ok,
                     match (pinned, granted) {
@@ -2931,7 +3153,7 @@ impl PeerSwarmScheduler {
     /// the committed push rate under the interior target, extra streams
     /// first, newest first.
     fn shed(&mut self, now: Time, q: &mut impl PeerTaskQueue) {
-        let rate = self.s.stream_rate(now);
+        let rate = self.s.stream_cost().unwrap_or(0.0);
         let children = self.s.children();
         let s = &mut self.s;
         let Some(p) = s.push.as_mut() else {

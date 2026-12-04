@@ -1230,15 +1230,15 @@ impl PeerSwarmScheduler {
 
     /// A hybrid swarm's facts for the meter log and the uplink meter
     /// ([`crate::meter_log`]); `None` of any other. All it moves is the stream
-    /// rate's window, to `now`, as [`committed_push`](Self::committed_push)
-    /// does at every tick. Without `streams_too` the per-stream lists, which no
-    /// meter takes, are left empty, and it allocates nothing.
+    /// rate's window, to `now`. Without `streams_too` the per-stream lists,
+    /// which no meter takes, are left empty, and it allocates nothing.
     pub(crate) fn meter_facts(&mut self, now: Time, streams_too: bool) -> Option<SwarmFacts> {
         if !self.s.hybrid() {
             return None;
         }
         let rate = self.s.stream_rate(now);
         let early_rate = self.s.early_stream_rate(now);
+        let cost = self.s.stream_cost().unwrap_or(0.0);
         let neighbours = self
             .channels
             .values()
@@ -1290,7 +1290,7 @@ impl PeerSwarmScheduler {
                 .filter(|_| streams_too)
                 .map(|x| x.open.map(|o| o.peer))
                 .collect(),
-            committed: self.s.children() as f64 * rate,
+            committed: self.s.children() as f64 * cost,
         })
     }
 
