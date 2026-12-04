@@ -106,10 +106,15 @@ them, so a change here changes that prompt too.
   before to 120 s after: how long a disturbance lasts.
 - **Overhead.** What the swarm writes besides the stream: `bins`'
   `seed_<kind>_bytes` and `viewer_<kind>_bytes` by message kind (data,
-  have, request, integrity, state, ack, announce, ping, header), per
-  useful byte (`rows.useful_bytes`, the stream's bytes the viewers had
-  to get) or as kbit/s over the run, and the wire (`*_up_bytes` with the
-  acknowledgements beside them). The `overhead` view computes them.
+  have, request, integrity, state, ack, announce, ping, header,
+  push_read), per useful byte (`rows.useful_bytes`, the stream's bytes
+  the viewers had to get) or as kbit/s, and the wire (`*_up_bytes` with
+  the acknowledgements beside them). A rate's seconds are the bins that
+  read it, each `jobs.bin_ms` wide (bin k is [k, k + 1) bin_ms):
+  `count(col) * bin_ms / 1000.0`, not `max(t_ms) - min(t_ms)`, which
+  leaves a bin out; a bin that read nothing holds NULL (a column in runs
+  older than it, the seed's in bins it isn't there at both edges of).
+  The `overhead` view computes them.
 - **Data that left S3.** A job's tables are local, on S3 (fetch copies
   them in) or expired after 7 days (`availability`); only a farm rerun
   brings expired data back.

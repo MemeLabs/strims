@@ -30,8 +30,9 @@ console's addresses:
               reads played by playback_of
   Overhead    overhead's bytes per useful byte are the rows' totals,
               METRICS' where it has them, split by the bins, push_read's
-              among them where an arm sends PUSH_READs; a kind's rate its
-              bins' bytes over the seconds they span, each run's once
+              among them where an arm sends PUSH_READs; every rate its
+              bins' bytes or packets over the bins that read them, each
+              bin_ms wide, a kind's bins once
   Phases      viewer_phases_of over runs going on past the verdict's
               seconds: playback's and p99_sources' seconds and stalls in
               one phase, tail past the verdict
@@ -982,9 +983,13 @@ class Played(unittest.TestCase):
 # its bins the seed's and the viewers' HAVE bytes (100 and 300 a bin), the
 # viewers' uplink (1000 a bin) beside the seed's (BINS'); job_metrics made
 # again over them. Arm a's viewers send PUSH_READs (40 bytes a run, 4 a
-# bin), arm off's nobody; the seed's state is two columns of the bins,
-# its stream bytes (7 a bin) and its session bytes (none).
-LEDGER = """
+# bin), arm off's nobody, and f-a-2002's bins are older than the column
+# (NULL); the seed's state is two columns of the bins, its stream bytes (7
+# a bin) and its session bytes (none). The seed's kinds read nothing in a
+# run's first SEED_UNREAD bins (NULL), as the sims' in the bins the seed
+# isn't there at both edges of.
+SEED_UNREAD = 10
+LEDGER = f"""
 CREATE TABLE main.rows_written AS SELECT * FROM main.rows;
 CREATE OR REPLACE VIEW main.rows AS
 SELECT *, 1000.0 AS up_have, 0.0 AS up_ack, 50.0 AS up_request, 400.0 AS up_integrity, 100.0 AS up_signed,
@@ -994,10 +999,12 @@ SELECT *, 1000.0 AS up_have, 0.0 AS up_ack, 50.0 AS up_request, 400.0 AS up_inte
 FROM main.rows_written;
 CREATE TABLE main.bins_written AS SELECT * FROM main.bins;
 CREATE OR REPLACE VIEW main.bins AS
-SELECT *, 300 AS viewer_have_bytes, 0 AS seed_up_ack_bytes, 0 AS seed_up_sack_bytes, 1000 AS viewer_up_bytes,
-       0 AS viewer_up_ack_bytes, 0 AS viewer_up_sack_bytes, 7 AS seed_stream_bytes, 0 AS seed_session_bytes,
-       21 AS viewer_session_bytes, CASE WHEN k LIKE '_-a-%' THEN 4 ELSE 0 END AS viewer_push_read_bytes,
-       0 AS seed_push_read_bytes
+SELECT * REPLACE (CASE WHEN bin >= {SEED_UNREAD} THEN seed_have_bytes END AS seed_have_bytes),
+       300 AS viewer_have_bytes, 0 AS seed_up_ack_bytes, 0 AS seed_up_sack_bytes, 1000 AS viewer_up_bytes,
+       0 AS viewer_up_ack_bytes, 0 AS viewer_up_sack_bytes, CASE WHEN bin >= {SEED_UNREAD} THEN 7 END AS seed_stream_bytes,
+       CASE WHEN bin >= {SEED_UNREAD} THEN 0 END AS seed_session_bytes, 21 AS viewer_session_bytes,
+       CASE WHEN k = 'f-a-2002' THEN NULL WHEN k LIKE '_-a-%' THEN 4 ELSE 0 END AS viewer_push_read_bytes,
+       CASE WHEN k = 'f-a-2002' OR bin < {SEED_UNREAD} THEN NULL ELSE 0 END AS seed_push_read_bytes
 FROM main.bins_written;
 """
 
@@ -1032,9 +1039,21 @@ class Overhead(unittest.TestCase):
     def sql(self, sql):
         return self.pool.query(sql).records()
 
+    def bins(self):
+        """Each run's bins (golden_cli writes as many for each), and the
+        seed's that read its kinds."""
+        n = {r["n"] for r in self.sql("SELECT count(*) AS n FROM bins GROUP BY k, src")}
+        self.assertEqual(len(n), 1)
+        bins = n.pop()
+        return bins, bins - SEED_UNREAD
+
     def test_the_rows_totals_split_by_the_bins(self):
         got = {(r["part"], r["arm"], r["cell"], r["who"], r["kind"]): r["per_useful"]
                for r in views.run(self.pool, "overhead", {"exp": "sf0001"}).records()}
+        bins, read = self.bins()
+        # The seed's share of a kind of which it writes `seed` bytes in the
+        # bins that read it and the viewers `viewers` in every bin.
+        share = lambda seed, viewers: seed * read / (seed * read + viewers * bins)
         # The runs with bins, their useful bytes, and METRICS' values.
         runs = ("SELECT DISTINCT e.arm_label AS arm, e.cell, e.k, e.src FROM experiment_jobs e SEMI JOIN bins b "
                 "USING (k, src) WHERE e.exp_id = 'sf0001'")
@@ -1050,19 +1069,21 @@ class Overhead(unittest.TestCase):
             with self.subTest(arm=arm, cell=cell):
                 have = want[(arm, cell, "have/useful")]
                 self.assertAlmostEqual(have, 1000 * n / u)
-                # The seed's 100 of every bin's 400 HAVE bytes.
-                self.assertAlmostEqual(got[("bytes", arm, cell, "seed", "have")], 0.25 * have)
-                self.assertAlmostEqual(got[("bytes", arm, cell, "viewers", "have")], 0.75 * have)
+                # The seed's 100 HAVE bytes a bin it reads beside the
+                # viewers' 300 a bin.
+                self.assertAlmostEqual(got[("bytes", arm, cell, "seed", "have")], share(100, 300) * have)
+                self.assertAlmostEqual(got[("bytes", arm, cell, "viewers", "have")], (1 - share(100, 300)) * have)
                 # integrity/useful is up_integrity and up_signed; the bins
                 # here hold none of it, so nothing splits it.
                 self.assertAlmostEqual(want[(arm, cell, "integrity/useful")], 500 * n / u)
                 self.assertNotIn(("bytes", arm, cell, "seed", "integrity"), got)
                 # The rows' own fields where METRICS has no metric: state is
                 # up_stream and up_session (and up_state), the bins' state
-                # every bin's seed stream and viewer session bytes.
+                # the seed's stream bytes (7 a bin it reads) and the
+                # viewers' session bytes (21 a bin).
                 self.assertAlmostEqual(got[("bytes", arm, cell, "seed", "state")]
                                        + got[("bytes", arm, cell, "viewers", "state")], 150 * n / u)
-                self.assertAlmostEqual(got[("bytes", arm, cell, "seed", "state")], 0.25 * 150 * n / u)
+                self.assertAlmostEqual(got[("bytes", arm, cell, "seed", "state")], share(7, 21) * 150 * n / u)
                 self.assertAlmostEqual(got[("wire", arm, cell, "seed", None)] + got[("wire", arm, cell, "viewers", None)],
                                        want[(arm, cell, "wire/useful")])
                 self.assertAlmostEqual(want[(arm, cell, "wire/useful")], 2.0)
@@ -1077,26 +1098,36 @@ class Overhead(unittest.TestCase):
                         self.assertIn(got.get(("bytes", arm, cell, who, "push_read")), (None, 0))
         self.assertEqual({a for a, _ in useful}, {"a", "off"})
 
-    def test_a_kinds_rate_is_its_bins_bytes_over_their_seconds(self):
-        got = {(r["arm"], r["cell"], r["who"], r["kind"]): r["kbps"]
-               for r in views.run(self.pool, "overhead", {"exp": "sf0001"}).records() if r["part"] == "bytes"}
-        # Each arm and cell's bins, and the seconds each run's span, once.
-        spans = {(r["arm"], r["cell"]): (r["bins"], r["secs"]) for r in self.sql(
-            "SELECT arm, cell, sum(bins) AS bins, sum(secs) AS secs FROM ("
-            "SELECT e.arm_label AS arm, e.cell, e.k, e.src, count(*) AS bins, (max(b.t_ms) - min(b.t_ms)) / 1000.0 AS secs "
-            "FROM (SELECT DISTINCT arm_label, cell, k, src FROM experiment_jobs WHERE exp_id = 'sf0001') e "
-            "JOIN bins b USING (k, src) GROUP BY ALL) GROUP BY ALL")}
-        self.assertTrue(spans)
-        for (arm, cell), (bins, secs) in spans.items():
+    def test_a_rate_is_its_bins_bytes_over_the_bins_that_read_them(self):
+        rows = views.run(self.pool, "overhead", {"exp": "sf0001"}).records()
+        got = {(r["part"], r["arm"], r["cell"], r["who"], r["kind"]): r["kbps"] if r["part"] != "packets"
+               else r["packets_per_s"] for r in rows}
+        (bin_ms,), = {(r["bin_ms"],) for r in self.sql("SELECT DISTINCT bin_ms FROM jobs WHERE bin_ms IS NOT NULL")}
+        # Bytes written in every bin that reads them, at a rate: each bin is
+        # bin_ms wide (bin k is [k, k + 1) bin_ms from the stream's start),
+        # so bits over ms are kbit/s.
+        rate = lambda per_bin: per_bin * 8 / bin_ms
+        cells = {(arm, cell) for _, arm, cell, _, _ in got}
+        self.assertEqual(len(cells), 4)
+        for arm, cell in cells:
             with self.subTest(arm=arm, cell=cell):
-                rate = lambda per_bin: per_bin * bins * 8 / 1000 / secs
-                self.assertAlmostEqual(got[(arm, cell, "seed", "have")], rate(100))
-                self.assertAlmostEqual(got[(arm, cell, "viewers", "have")], rate(300))
-                # The seed's state is its stream and session bytes together,
-                # over the runs' seconds once.
-                self.assertAlmostEqual(got[(arm, cell, "seed", "state")], rate(7))
-                self.assertAlmostEqual(got[(arm, cell, "viewers", "push_read")], rate(4 if arm == "a" else 0))
-                self.assertEqual(got[(arm, cell, "seed", "push_read")], 0)
+                # The seed's kinds over the bins that read them alone.
+                self.assertAlmostEqual(got[("bytes", arm, cell, "seed", "have")], rate(100))
+                self.assertAlmostEqual(got[("bytes", arm, cell, "viewers", "have")], rate(300))
+                # A kind of two columns (the seed's state, its stream and
+                # session bytes) counts each bin once.
+                self.assertAlmostEqual(got[("bytes", arm, cell, "seed", "state")], rate(7))
+                self.assertAlmostEqual(got[("bytes", arm, cell, "viewers", "state")], rate(21))
+                # push_read over the runs whose bins have the column: star-5's
+                # arm a pools f-a-2002, older than it.
+                self.assertAlmostEqual(got[("bytes", arm, cell, "viewers", "push_read")], rate(4 if arm == "a" else 0))
+                self.assertEqual(got[("bytes", arm, cell, "seed", "push_read")], 0)
+                self.assertAlmostEqual(got[("wire", arm, cell, "viewers", None)], rate(1000))
+                self.assertAlmostEqual(got[("packets", arm, cell, "seed", None)], 3 * 1000 / bin_ms)
+                self.assertAlmostEqual(got[("packets", arm, cell, "viewers", None)], 5 * 1000 / bin_ms)
+        self.assertIn(("a", "star-5"), cells)
+        older = self.sql("SELECT count(*) AS n FROM bins WHERE k = 'f-a-2002' AND viewer_push_read_bytes IS NULL")
+        self.assertEqual(older[0]["n"], self.bins()[0])
 
 
 class MeterError(unittest.TestCase):

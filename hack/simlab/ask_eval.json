@@ -96,10 +96,10 @@
       "id": "overhead_haves",
       "question": "In s4c249's star-31-5 cell, how many kbit/s do the viewers spend on HAVEs and on requests, in the decl arm (no HAVEs) and in main?",
       "reference_sql": [
-        "WITH runs AS (SELECT arm_label AS arm, k, src FROM experiment_jobs WHERE exp_id = 's4c249' AND cell = 'star-31-5'), per_job AS (SELECT r.arm, (max(b.t_ms) - min(b.t_ms)) / 1000.0 AS secs, sum(b.viewer_have_bytes) AS have, sum(b.viewer_request_bytes) AS request FROM runs r JOIN bins b USING (k, src) GROUP BY r.arm, r.k) SELECT arm, round(sum(have) * 8 / 1000 / sum(secs), 1) AS have_kbps, round(sum(request) * 8 / 1000 / sum(secs), 1) AS request_kbps FROM per_job GROUP BY ALL ORDER BY ALL"
+        "WITH runs AS (SELECT e.arm_label AS arm, e.k, e.src, j.bin_ms FROM experiment_jobs e JOIN jobs j USING (k) WHERE e.exp_id = 's4c249' AND e.cell = 'star-31-5'), per_job AS (SELECT r.arm, count(b.viewer_have_bytes) * any_value(r.bin_ms) / 1000.0 AS have_secs, count(b.viewer_request_bytes) * any_value(r.bin_ms) / 1000.0 AS request_secs, sum(b.viewer_have_bytes) AS have, sum(b.viewer_request_bytes) AS request FROM runs r JOIN bins b USING (k, src) GROUP BY r.arm, r.k) SELECT arm, round(sum(have) * 8 / 1000 / sum(have_secs), 1) AS have_kbps, round(sum(request) * 8 / 1000 / sum(request_secs), 1) AS request_kbps FROM per_job GROUP BY ALL ORDER BY ALL"
       ],
-      "answer": "decl: no HAVEs (0 kbit/s), 389 kbit/s of requests; main: 673 kbit/s of HAVEs and 16 kbit/s of requests.",
-      "checks": [{"number": 673.3, "tol": 0.02}, {"number": 388.6, "tol": 0.02}, {"number": 16.2, "tol": 0.05}]
+      "answer": "decl: no HAVEs (0 kbit/s), 388 kbit/s of requests; main: 672 kbit/s of HAVEs and 16 kbit/s of requests.",
+      "checks": [{"number": 672.4, "tol": 0.02}, {"number": 388.1, "tol": 0.02}, {"number": 16.2, "tol": 0.05}]
     },
     {
       "id": "experiment_shape",
