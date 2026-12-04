@@ -3466,13 +3466,16 @@ pub(crate) mod cols {
         /// and answers dropped at write time (`answers_dropped`, ppspp's
         /// `DataDropped`), parents replaced (`switched`), parents lost to their
         /// closing the subscription (`shed`) and subscribers closed for a
-        /// saturated uplink (`sheds_sent`), outbound message bytes by kind,
-        /// payloads and those of HAVEs alone (from the node's
-        /// `NODE_BIN_COUNTERS`), then the packets that resent stream data their
-        /// uplink had carried, each in the bin it left the uplink in (with the
-        /// window model, those of a segment's resends that resend the packets
-        /// its uplink carried from the path's first loss of it on, and a
-        /// timeout's or a tail-loss probe's duplicate of a packet that had
+        /// saturated uplink (`sheds_sent`), outbound message bytes by kind
+        /// (`push_read_bytes` the PUSH_READs', 0 without a `STRIMS_SIM_EXP`
+        /// flag that turns them on (`push-read`, `uplink-meter`,
+        /// `carried-meter`), and the seed's but where it views another swarm:
+        /// only viewers send them), payloads and those of HAVEs alone (from the
+        /// node's `NODE_BIN_COUNTERS`), then the packets that resent stream
+        /// data their uplink had carried, each in the bin it left the uplink in
+        /// (with the window model, those of a segment's resends that resend the
+        /// packets its uplink carried from the path's first loss of it on, and
+        /// a timeout's or a tail-loss probe's duplicate of a packet that had
         /// arrived (`Scheduler::rto_resend`, `Scheduler::tail_probe`); without
         /// the window model, a message's lost packet, its retransmission delay
         /// after it left), and packets lost (the network's `UP_COUNTERS`). A
@@ -3860,7 +3863,7 @@ pub(crate) mod cols {
     }
 
     /// `{who}_{counter}`'s names for strims-sim.
-    const COLS_BINS_WHO_COUNTER: [&str; 62] = [
+    const COLS_BINS_WHO_COUNTER: [&str; 64] = [
         "viewer_timeouts",
         "viewer_wasted",
         "viewer_answers_refused",
@@ -3877,6 +3880,7 @@ pub(crate) mod cols {
         "viewer_ping_bytes",
         "viewer_header_bytes",
         "viewer_integrity_bytes",
+        "viewer_push_read_bytes",
         "viewer_data_bytes",
         "viewer_payloads",
         "viewer_have_only_payloads",
@@ -3908,6 +3912,7 @@ pub(crate) mod cols {
         "seed_ping_bytes",
         "seed_header_bytes",
         "seed_integrity_bytes",
+        "seed_push_read_bytes",
         "seed_data_bytes",
         "seed_payloads",
         "seed_have_only_payloads",
@@ -4287,13 +4292,16 @@ pub(crate) mod cols {
         /// and answers dropped at write time (`answers_dropped`, ppspp's
         /// `DataDropped`), parents replaced (`switched`), parents lost to their
         /// closing the subscription (`shed`) and subscribers closed for a
-        /// saturated uplink (`sheds_sent`), outbound message bytes by kind,
-        /// payloads and those of HAVEs alone (from the node's
-        /// `NODE_BIN_COUNTERS`), then the packets that resent stream data their
-        /// uplink had carried, each in the bin it left the uplink in (with the
-        /// window model, those of a segment's resends that resend the packets
-        /// its uplink carried from the path's first loss of it on, and a
-        /// timeout's or a tail-loss probe's duplicate of a packet that had
+        /// saturated uplink (`sheds_sent`), outbound message bytes by kind
+        /// (`push_read_bytes` the PUSH_READs', 0 without a `STRIMS_SIM_EXP`
+        /// flag that turns them on (`push-read`, `uplink-meter`,
+        /// `carried-meter`), and the seed's but where it views another swarm:
+        /// only viewers send them), payloads and those of HAVEs alone (from the
+        /// node's `NODE_BIN_COUNTERS`), then the packets that resent stream
+        /// data their uplink had carried, each in the bin it left the uplink in
+        /// (with the window model, those of a segment's resends that resend the
+        /// packets its uplink carried from the path's first loss of it on, and
+        /// a timeout's or a tail-loss probe's duplicate of a packet that had
         /// arrived (`Scheduler::rto_resend`, `Scheduler::tail_probe`); without
         /// the window model, a message's lost packet, its retransmission delay
         /// after it left), and packets lost (the network's `UP_COUNTERS`). A
@@ -4559,7 +4567,7 @@ pub(crate) mod cols {
     }
 
     /// `{counter}`'s names for strims-sim.
-    const COLS_NODE_BINS_COUNTER: [&str; 31] = [
+    const COLS_NODE_BINS_COUNTER: [&str; 32] = [
         "timeouts",
         "wasted",
         "answers_refused",
@@ -4576,6 +4584,7 @@ pub(crate) mod cols {
         "ping_bytes",
         "header_bytes",
         "integrity_bytes",
+        "push_read_bytes",
         "data_bytes",
         "payloads",
         "have_only_payloads",
@@ -6933,6 +6942,7 @@ mod tests {
                 "ping_bytes",
                 "header_bytes",
                 "integrity_bytes",
+                "push_read_bytes",
                 "data_bytes",
                 "payloads",
                 "have_only_payloads",
@@ -6980,6 +6990,7 @@ mod tests {
                 "ping_bytes",
                 "header_bytes",
                 "integrity_bytes",
+                "push_read_bytes",
                 "data_bytes",
                 "payloads",
                 "have_only_payloads",

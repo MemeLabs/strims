@@ -271,8 +271,12 @@ pub fn meter_sample(
 /// ([`strims_ppspp::ChannelMetrics`]); and the bytes it wrote that weren't
 /// chunk data (the series' overhead); and the capacity an adaptive seed's
 /// latest check measured its budget from
-/// (`PushStats::seed_budget_capacity`, zero elsewhere).
-pub const NODE_BIN_COUNTERS: [&str; 30] = [
+/// (`PushStats::seed_budget_capacity`, zero elsewhere); and its outbound
+/// PUSH_READs' bytes (`ChannelMetrics::push_read_bytes`), a kind of message
+/// like those above, kept last: a record's counters are a list by place
+/// (`rec.bins`), so a counter new to it goes after the rest, and an older
+/// record's counters keep their places.
+pub const NODE_BIN_COUNTERS: [&str; 31] = [
     "hits",
     "misses",
     "pruned",
@@ -303,6 +307,7 @@ pub const NODE_BIN_COUNTERS: [&str; 30] = [
     "have_only_payloads",
     "ovh",
     "budget_capacity",
+    "push_read_bytes",
 ];
 
 /// [`NODE_BIN_COUNTERS`]' values at a bin edge `b`, of its swarm `sw`.
@@ -340,6 +345,7 @@ pub fn bin_counters(b: &NodeBin, sw: &SwarmBin) -> [u64; NODE_BIN_COUNTERS.len()
         o.have_only_payloads,
         b.bytes_written.saturating_sub(o.data_bytes),
         sw.seed_budget_capacity,
+        o.push_read_bytes,
     ]
 }
 

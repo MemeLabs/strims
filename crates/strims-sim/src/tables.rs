@@ -260,7 +260,7 @@ fn text(s: &str) -> String {
 /// message bytes by kind, payloads and those of HAVEs alone (from the
 /// node's [`NODE_BIN_COUNTERS`]), then stream messages that lost a packet
 /// and packets lost (the network's [`UP_COUNTERS`]).
-pub const NODE_COLS: [&str; 21] = [
+pub const NODE_COLS: [&str; 22] = [
     "timeouts",
     "wasted",
     "answers_refused",
@@ -277,6 +277,7 @@ pub const NODE_COLS: [&str; 21] = [
     "ping_bytes",
     "header_bytes",
     "integrity_bytes",
+    "push_read_bytes",
     "data_bytes",
     "payloads",
     "have_only_payloads",

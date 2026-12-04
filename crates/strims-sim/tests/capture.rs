@@ -387,6 +387,71 @@ fn a_run_with_tables_keeps_its_trace() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// PUSH_READs are a kind of message in the bins as the others are: with the
+/// `push-read` flag the viewers' bytes of them are in the bins
+/// (`viewer_push_read_bytes`) and the nodes' (`push_read_bytes`), each
+/// host's what its counter added between its first bin edge and its last,
+/// none the seed's (only viewers send them), and no more than the row's
+/// `up_push_read`; without it, none.
+#[test]
+fn the_bins_count_push_reads_as_a_kind_of_message() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "the_bins_count_push_reads_as_a_kind_of_message-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let i = strims_sim::report::NODE_BIN_COUNTERS
+        .iter()
+        .position(|&n| n == "push_read_bytes")
+        .unwrap();
+    for flag in [true, false] {
+        let mut spec = wan_mesh();
+        // Viewers report the streams pushed to them.
+        spec.swarms[0].options.stream_count = 16;
+        if flag {
+            spec.exp.insert("push-read");
+        }
+        let bin = Duration::from_secs(1);
+        spec.wire_bins = Some(bin);
+        spec.node_bins = true;
+        let r = run(spec, 1).unwrap();
+        let d = dir.join(flag.to_string());
+        r.write_tables(&d, bin, true).unwrap();
+        let sum = |t: &str, col: &str| -> i64 {
+            table_rows(&d, t).iter().filter_map(|x| int(x, col)).sum()
+        };
+        let (viewers, seed, nodes) = (
+            sum("bins", "viewer_push_read_bytes"),
+            sum("bins", "seed_push_read_bytes"),
+            sum("node_bins", "push_read_bytes"),
+        );
+        assert_eq!(seed, 0, "{flag}");
+        assert_eq!(viewers > 0, flag, "{viewers}");
+        // Every host is the seed or an honest viewer, there the run through.
+        assert_eq!(nodes, viewers + seed, "{flag}");
+        let between: u64 = r
+            .hosts
+            .iter()
+            .filter_map(|h| {
+                let (a, b) = (h.node_bins.first()?, h.node_bins.last()?);
+                assert_eq!(a.incarnation, b.incarnation, "{}", h.name);
+                assert!(
+                    b.counters[i] <= h.ppspp.outbound.push_read_bytes,
+                    "{}",
+                    h.name
+                );
+                Some(b.counters[i] - a.counters[i])
+            })
+            .sum();
+        assert_eq!(nodes as u64, between, "{flag}");
+        let row: serde_json::Value = serde_json::from_str(&r.row("push_read", None)).unwrap();
+        let up = row["up_push_read"].as_i64().unwrap();
+        assert!(nodes <= up, "{nodes} of {up}");
+        assert_eq!(up > 0, flag, "{up}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The timer log reads the lateness the run draws: the same trace with the
 /// log as without it, lateness on and off, and its rows as
 /// [`timers_say_what_they_are`] says, the timer probe's too.
