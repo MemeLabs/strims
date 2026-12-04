@@ -355,6 +355,19 @@ children the seed could serve too, a hop more: a viewer of
 `collapse_pull_lock_in` failed. `RELAY_FLOOR` now gives an idle relay its
 first children.
 
+**A seed testing copies past its carried reading.**
+(`seed-probe`, worktree-agent-ae35ddc2b9f53f273 d197b8717..ed2738e1b;
+against 952a9bb16, with the carried meter) The seed grew its copies past
+the budget's share of the carried reading while no holder fell behind,
+one at a time, then doubling each 3 s read, settling at 0.7 of what its
+links delivered. strims-sim's DEV-core cells (16, seeds 7001-7016),
+against main's 25 collapses: the carried meter alone collapsed 18 (lag p99
+x1.08); four probes 64, 40, 21 and 27 (x1.67, x1.48, x1.28, x1.65). Fast
+growth overloaded seed-limited cells before a stop could act (5-6 copies
+under a halving; star-15-10 at 10-11 copies over 6-9 holders), slow growth
+left `SeedNoCopy` declines, and told the true capacity it added nothing to
+main's controller told it (x0.77 against x0.73).
+
 **A slow link's data left out of the busy time by its round trips.**
 (`own-queue` 29c6001c, `own-queue-v1` 1ec374e7 without its gate; against
 e5962e82) A peer's data in the runner wasn't busy time while its link's
