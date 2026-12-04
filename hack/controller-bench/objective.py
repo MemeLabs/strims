@@ -1,20 +1,23 @@
 # Copyright 2026 Strims contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 """The controller program's frozen objective: whether an arm beats the base
-on a use's cells and seeds. Its source is pinned by the ledger's header
-(pins, freeze in ledger.py) beside SPEC_SHA and the scoring macros' and
-metrics' files, so a use refuses once any of them changes.
+on a use's cells and seeds. The ledger's header pins its source, the
+bench's other code (spec, ledger, view, runner, bench), SPEC_SHA, and the
+lab's scoring code and files (simlab's scoring, catalog, semantic and
+verdict modules, scoring.sql, metrics.toml): PINNED, `pins`, freeze in
+ledger.py. A use refuses once any of them changes.
 
 Over sides as simlab.scoring takes them ({(cell, seed): (k, src)}, the
 base's and the arm's, paired by cell and seed):
 
-  gather(cells, base, arm, title=None) -> Data
+  gather(cells, base, arm, title=None, seeds=None) -> Data
                  what the objective reads of the catalog: arm_score's
                  breaks, collapses and wire, each pair's lag p99 and the
                  guardrails' effects (simlab.scoring)
-  judge(data, split, infeasible=()) -> Judgement
+  judge(data, split, infeasible=(), novel=None) -> Judgement
                  the objective over Data, pure
-  score(cells, base, arm, split, infeasible=(), title=None) -> (Judgement, Data)
+  score(cells, base, arm, split, infeasible=(), title=None, seeds=None, novel=None)
+      -> (Judgement, Data)
                  judge(gather(...)), and what it judged
 
 # The gate
@@ -27,11 +30,13 @@ An arm passes when every gate item passes:
   with both values above 0), with a 95 % percentile interval from a paired
   bootstrap: BOOTSTRAP resamplings, each of every cell's pairs with
   replacement within the cell, the RNG seeded BOOTSTRAP_SEED. It passes
-  when the interval's upper bound is under PRIMARY_BOUND and the feasible
-  cells' collapsed runs, pooled, don't rise: the one-sided exact test,
-  stratified by cell (each cell's arm collapses hypergeometric on its
-  margins, as fisher_strata_p's strata, their sum's upper tail), has a p of
-  ALPHA or more.
+  when the interval's upper bound is under PRIMARY_BOUND, the feasible
+  cells' collapsed runs, pooled, don't rise (the one-sided exact test,
+  stratified by cell: each cell's arm collapses hypergeometric on its
+  margins, as fisher_strata_p's strata, their sum's upper tail, has a p of
+  ALPHA or more), and no pair is missing: every feasible cell has its
+  collapses and, at every seed of the use (Data.seeds), a lag p99 above 0
+  on both sides. A pair missing never leaves the primary unseen.
 - collapsed, and each of suite.GUARDRAILS: arm_score's breaks, its rules
   unchanged (scoring.sql's arm_cells_of, ranked by lag): more collapsed
   runs with a Fisher p under 0.05; delivery marked worse; a guard 'lo'
@@ -45,6 +50,10 @@ An arm passes when every gate item passes:
   every cell without the break stands in its family at p 1.
 - wire/useful: arm_score's geometric mean over cells of the wire per useful
   byte ratio is at most WIRE_BOUND.
+
+Beside the gate, a VALIDATION or TEST use's judgement gives the primary
+over its novel cells alone (`novel`: the feasible cells whose shape no DEV
+cell has, spec.py), which gates nothing.
 """
 
 import dataclasses
@@ -67,9 +76,17 @@ WIRE_BOUND = 1.02
 BOOTSTRAP = 10000
 BOOTSTRAP_SEED = 20261204
 HELD = ("validation", "test")
-# The files the ledger's header pins beside the spec.
-PINNED = {"objective": Path(__file__).resolve(), "scoring.sql": ROOT / "hack" / "simlab" / "sql" / "scoring.sql",
-          "metrics.toml": ROOT / "crates" / "strims-wan" / "metrics.toml"}
+# The files the ledger's header pins beside the spec, by their path from
+# the checkout's root: the bench's code, and what the lab scores and
+# judges with.
+LAB = ROOT / "hack" / "simlab"
+PINNED = {
+    **{f"hack/controller-bench/{n}": HERE / n
+       for n in ("objective.py", "spec.py", "ledger.py", "view.py", "runner.py", "bench.py")},
+    **{f"hack/simlab/{n}": LAB / n for n in ("scoring.py", "catalog.py", "semantic.py", "verdict.py")},
+    "hack/simlab/sql/scoring.sql": LAB / "sql" / "scoring.sql",
+    "crates/strims-wan/metrics.toml": ROOT / "crates" / "strims-wan" / "metrics.toml",
+}
 
 
 def file_sha(path):
@@ -78,14 +95,13 @@ def file_sha(path):
 
 
 def pins(spec_sha, paths=None):
-    """What a use is judged by, which the ledger's header freezes: this
-    file's sha256, the spec's SPEC_SHA (`spec_sha`, the one its constants
-    give), scoring.sql's and metrics.toml's sha256s, and GUARD_RATIO, which
-    the macros take from suite.py."""
-    paths = paths or PINNED
-    return {"objective_sha256": file_sha(paths["objective"]), "spec_sha": spec_sha,
-            "scoring_sql_sha256": file_sha(paths["scoring.sql"]),
-            "metrics_toml_sha256": file_sha(paths["metrics.toml"]), "guard_ratio": lab.GUARD_RATIO}
+    """What a use is judged by, which the ledger's header freezes: the
+    spec's SPEC_SHA (`spec_sha`, the one its constants give), GUARD_RATIO,
+    which the macros take from suite.py, and each of PINNED's (`paths`)
+    sha256, by its path."""
+    paths = PINNED if paths is None else paths
+    return {"spec_sha": spec_sha, "guard_ratio": lab.GUARD_RATIO,
+            **{name: file_sha(path) for name, path in paths.items()}}
 
 
 # --- statistics ----------------------------------------------------------------
@@ -208,8 +224,9 @@ class Data:
     in order); each cell's paired lag p99s, [(seed, base's, arm's)]; each
     cell both ran's collapses, (ka, kb, n, Fisher p); arm_score's breaks
     (arm_cells_of's dicts) and wire; the guardrails' effects by (cell,
-    metric), effects_of's rows; and the ArmScore itself (None in a
-    fixture), whose text a DEV view shows."""
+    metric), effects_of's rows; the ArmScore itself (None in a fixture),
+    whose text a DEV view shows; and the use's seeds, each of which every
+    cell owes a pair (None: every seed of `lag`)."""
     cells: list
     lag: dict
     collapses: dict
@@ -217,10 +234,11 @@ class Data:
     effects: dict
     wire: float = None
     arm_score: object = None
+    seeds: list = None
 
     def json(self):
         return scoring.plain({
-            "cells": self.cells, "lag": {c: [list(p) for p in v] for c, v in self.lag.items()},
+            "cells": self.cells, "seeds": self.seeds, "lag": {c: [list(p) for p in v] for c, v in self.lag.items()},
             "collapses": {c: dict(zip(("ka", "kb", "n", "p"), v)) for c, v in self.collapses.items()},
             "breaks": self.breaks, "effects": list(self.effects.values()), "wire": self.wire})
 
@@ -228,14 +246,16 @@ class Data:
 @dataclasses.dataclass
 class Judgement:
     """An arm against the base: its split; the primary ({ratio, lo, hi,
-    cells, collapsed, base_collapsed, collapse_p, passed}); every break,
-    with its p and whether it counts; the wire ratio; and the gate items
-    [(name, passed)], in order."""
+    cells, missing, collapsed, base_collapsed, collapse_p, passed}); every
+    break, with its p and whether it counts; the wire ratio; the gate items
+    [(name, passed)], in order; and in VALIDATION and TEST the primary
+    over the novel cells alone (`novel`, gating nothing)."""
     split: str
     primary: dict
     breaks: list
     wire: float
     items: list
+    novel: dict = None
 
     @property
     def passed(self):
@@ -243,25 +263,44 @@ class Judgement:
 
     def json(self):
         return scoring.plain({"split": self.split, "passed": self.passed, "primary": self.primary,
-                              "breaks": self.breaks, "wire": self.wire, "items": [list(i) for i in self.items]})
+                              "novel": self.novel, "breaks": self.breaks, "wire": self.wire,
+                              "items": [list(i) for i in self.items]})
 
 
-def judge(data, split, infeasible=(), guardrails=None, guard_ratio=None):
+def usable(a, b):
+    """Whether a pair's lag p99s give a ratio: both above 0."""
+    return a is not None and b is not None and a > 0 and b > 0
+
+
+def primary_of(data, cells, seeds):
+    """The primary over `cells` (feasible ones) at `seeds`: the module's
+    docs. `missing` counts each seed of a cell without a usable pair, and
+    every seed of a cell without its collapses."""
+    groups, missing = [], 0
+    for c in cells:
+        pairs = {s: (a, b) for s, a, b in data.lag.get(c, ())}
+        groups.append([math.log(pairs[s][1] / pairs[s][0]) for s in seeds if s in pairs and usable(*pairs[s])])
+        missing += len(seeds) - len(groups[-1]) + (0 if c in data.collapses else len(seeds))
+    point, lo, hi = bootstrap(groups)
+    strata = [data.collapses[c][:3] for c in cells if c in data.collapses]
+    collapse_p = rise_p(strata)
+    return {"ratio": point, "lo": lo, "hi": hi, "cells": sum(1 for g in groups if g), "missing": missing,
+            "collapsed": sum(s[1] for s in strata), "base_collapsed": sum(s[0] for s in strata),
+            "collapse_p": collapse_p,
+            "passed": hi is not None and hi < PRIMARY_BOUND and collapse_p >= ALPHA and not missing}
+
+
+def judge(data, split, infeasible=(), guardrails=None, guard_ratio=None, novel=None):
     """The objective over `data` in `split` (the module's docs);
-    `infeasible` the cells that leave the primary."""
+    `infeasible` the cells that leave the primary, `novel` (VALIDATION's
+    and TEST's) the cells whose primary it gives alone too."""
     guardrails = lab.GUARDRAILS if guardrails is None else guardrails
     guard_ratio = lab.GUARD_RATIO if guard_ratio is None else guard_ratio
     out = set(infeasible)
     feasible = [c for c in data.cells if c not in out]
-    groups = [[math.log(b / a) for _, a, b in sorted(data.lag.get(c, ()))
-               if a is not None and b is not None and a > 0 and b > 0] for c in feasible]
-    point, lo, hi = bootstrap(groups)
-    strata = [data.collapses[c][:3] for c in feasible if c in data.collapses]
-    collapse_p = rise_p(strata)
-    primary = {"ratio": point, "lo": lo, "hi": hi, "cells": sum(1 for g in groups if g),
-               "collapsed": sum(s[1] for s in strata), "base_collapsed": sum(s[0] for s in strata),
-               "collapse_p": collapse_p,
-               "passed": hi is not None and hi < PRIMARY_BOUND and collapse_p >= ALPHA}
+    seeds = sorted(data.seeds if data.seeds is not None else {p[0] for c in data.cells for p in data.lag.get(c, ())})
+    primary = primary_of(data, feasible, seeds)
+    novel = None if novel is None else primary_of(data, [c for c in feasible if c in set(novel)], seeds)
 
     breaks = [{**b, "p": break_p(b, data, guard_ratio), "counted": True} for b in data.breaks]
     if split in HELD:
@@ -280,17 +319,18 @@ def judge(data, split, infeasible=(), guardrails=None, guard_ratio=None):
     names = ["collapsed", *guardrails]
     names += sorted({b["metric"] for b in breaks if b["kind"] != "collapsed"} - set(names))
     items = [("primary", primary["passed"]), *((n, clear(n)) for n in names), ("wire/useful", wire_ok)]
-    return Judgement(split, primary, breaks, data.wire, items)
+    return Judgement(split, primary, breaks, data.wire, items, novel)
 
 
 # --- the catalog's side ------------------------------------------------------------
 
 
-def gather(cells, base, arm, title=None):
+def gather(cells, base, arm, title=None, seeds=None):
     """What judge reads of the catalog, side `arm` against side `base` over
-    `cells` ({name, why}): arm_score (simlab.scoring, titled `title`), and
-    in the same session's terms each pair's lag p99 (pairs_of) and the
-    guardrails' effects (effects_of)."""
+    `cells` ({name, why}) at `seeds` (by default every seed either side
+    ran): arm_score (simlab.scoring, titled `title`), and in the same
+    session's terms each pair's lag p99 (pairs_of) and the guardrails'
+    effects (effects_of)."""
     sc = scoring.arm_score(cells, base, arm, title or "arm against base")
     cl, ab = scoring.cell_list(cells), "(SELECT s FROM side_a), (SELECT s FROM side_b)"
     got = scoring.query(scoring.sides_sql(side_a=base, side_b=arm) + f"""
@@ -307,7 +347,8 @@ SELECT (SELECT list({{'cell': cell, 'seed': seed, 'a': a_value, 'b': b_value}} O
                for e in got["effects"] or []}
     collapses = {c["cell"]: (c["ka"], c["kb"], c["n"], number(c["p"])) for c in sc.cells}
     breaks = [{**b, "x": number(b.get("x"))} for b in sc.breaks]
-    return Data([c["name"] for c in cells], lag, collapses, breaks, effects, number(sc.wire), sc)
+    seeds = sorted({s for _, s in base} | {s for _, s in arm}) if seeds is None else sorted(seeds)
+    return Data([c["name"] for c in cells], lag, collapses, breaks, effects, number(sc.wire), sc, seeds)
 
 
 def number(x):
@@ -318,8 +359,8 @@ def number(x):
     return float(x)
 
 
-def score(cells, base, arm, split, infeasible=(), title=None):
-    """Side `arm` against side `base` over `cells` in `split`: (its
-    Judgement, the Data it judged)."""
-    data = gather(cells, base, arm, title)
-    return judge(data, split, infeasible), data
+def score(cells, base, arm, split, infeasible=(), title=None, seeds=None, novel=None):
+    """Side `arm` against side `base` over `cells` at `seeds` in `split`:
+    (its Judgement, the Data it judged)."""
+    data = gather(cells, base, arm, title, seeds)
+    return judge(data, split, infeasible, novel=novel), data

@@ -11,10 +11,23 @@ so once frozen no use runs on another spec.
 
 # The splits
 
-Split by scenario, so that no scenario a designer screens on comes back
-to judge them: DEV's cells run robust's, the browsers' and the closed-loop
-screen's scenario tests, and VALIDATION's and TEST's run the `meter_corpus`
-and `wan_cable_seed` tests alone.
+DEV is disjoint from VALIDATION and TEST by (shape, parameters), so that
+no cell a designer screens on comes back to judge them. A cell's shape
+(`shape`) is its scenario and topology: the scenario its test builds
+(SCENARIOS, a corpus family's CORPUS_SCENARIOS: the corpus's star family
+runs calibration_star, its residential one wan_residential_seed's mesh,
+...), and calibration_star's topology, `one-hop` (a star or a full mesh:
+every viewer linked to the seed), `mesh6` or `chains`. Its parameters
+(`params`) are its uplink rates, stream rates, viewer count and
+competing-upload schedule. A shape may recur in VALIDATION or TEST only
+with held-out parameters, as the meter corpus holds its TEST out (the same
+families, held-out rates): such a cell, `shared`, holds out at least one
+(`held_out`): an uplink its split's corpus draw holds out (HELD_UPS, which
+no DEV cell has), a stream rate TEST holds out (HELD_KBIT), or a viewer
+count or competing-upload schedule no DEV cell of its shape has. A cell
+whose shape no DEV cell has is `novel`. Each VALIDATION and TEST cell
+carries its tag (`tag`), and their views give the primary over the novel
+cells alone beside the whole split's (objective.py).
 
 - DEV: hack/simlab/suite.py's robust tier, its browsers tier (each cell
   named `<robust name>-browsers`), and the closed-loop screen's cells
@@ -32,6 +45,12 @@ and `wan_cable_seed` tests alone.
   variants (corpus_spec.VARIANTS), each on the tcp and the mixed stack.
   Its families are VALIDATION's, held out as the corpus holds TEST out: by
   values no other split has (corpus_spec's docs).
+
+Their shapes (`bench.py spec` counts them): the corpus's chains, renditions
+and cable seed, and the scale tier's cable seed, are novel; its stars,
+meshes, residential and super-peer swarms, mobile viewers, two streams and
+seeds that relay too are DEV's shapes at held-out uplinks (and, in TEST,
+stream rates).
 
 A corpus cell is the least run of its family in the corpus's split whose
 draw holds those values, as the corpus deals it (corpus_spec.split_runs:
@@ -54,8 +73,10 @@ KINDS gives each kind of use its split, its seed range and its budget (the
 ledger's: ledger.py). DEV-core runs DEV_CORE at 7001-7016, DEV-full every
 DEV cell at the confirm seeds 7017-7048, VALIDATION 7101-7132, TEST
 7201-7264, and the ceiling DEV's cells at 7301-7332. TESTBED_SEEDS are the
-testbed's, of no use's. check_use refuses a use whose cells aren't its
-kind's or whose seeds fall outside its range.
+testbed's, of no use's. `plan` gives a use's cells and seeds: every cell
+of its kind at every seed of its range, which every arm must run (a job
+missing fails the use), but DEV-core's, which may declare a subset of its
+cells and seeds (SUBSET_KINDS; the ledger records it).
 
 INFEASIBLE lists the cells no controller could serve from their uplinks (a
 feasibility check fills it before the objective is frozen): they leave the
@@ -232,9 +253,133 @@ def test_cells():
     return out
 
 
+# --- shapes and parameters: what VALIDATION and TEST hold out of DEV --------
+
+# The scenario each test builds (crates/strims-sim/tests/scenarios.rs),
+# where tests share one: an adaptive or uncapped seed, varying uplinks, an
+# uplink step or a slow viewer is a setting of a scenario, not another.
+SCENARIOS = {
+    "calibration_star": "calibration_star",
+    **dict.fromkeys(("wan_residential_seed_adaptive", "wan_residential_seed_adaptive_uncapped",
+                     "wan_residential_seed_adaptive_uncapped_varying", "wan_residential_seed_adaptive_uncapped_step",
+                     "wan_slow_viewer_adaptive_uncapped"), "wan_residential_seed"),
+    **dict.fromkeys(("wan_super_peer_adaptive", "wan_super_peer_adaptive_uncapped",
+                     "wan_super_peer_adaptive_uncapped_varying"), "wan_super_peer"),
+    "wan_global_audience_adaptive_uncapped": "wan_global_audience",
+    "wan_mobile_viewers_adaptive_uncapped": "wan_mobile_viewers",
+    "wan_residential_two_streams_adaptive_uncapped": "wan_residential_two_streams",
+    "wan_seed_and_relay_adaptive_uncapped": "wan_seed_and_relay",
+    "wan_cable_seed": "wan_cable_seed",
+    "latency_step_hybrid": "latency_step",
+    "capped_seed_hybrid": "capped_seed",
+    "seed_starved_hybrid": "seed_starved",
+    "viewer_churn_hybrid": "viewer_churn",
+    "seed_restart_hybrid": "seed_restart",
+}
+# The scenario of each of the meter corpus's STRIMS_SIM_CORPUS families
+# (meter_corpus.rs): the same builders, or the same swarm as the scenario's.
+CORPUS_SCENARIOS = {"star": "calibration_star", "residential": "wan_residential_seed",
+                    "super-peer": "wan_super_peer", "cable": "wan_cable_seed", "mobile": "wan_mobile_viewers",
+                    "renditions": "wan_renditions", "two-streams": "wan_residential_two_streams",
+                    "seed-and-relay": "wan_seed_and_relay"}
+# Each scenario's viewers where no knob sets them (a super-peer's swarm
+# counts its datacenter viewer), and the rate it streams where the corpus's
+# encoders don't set it: WAN_RATE, 256 KiB/s, in kbit/s (a seed that relays
+# too seeds a second stream at half of it).
+VIEWERS = {"calibration_star": 3, "wan_residential_seed": 16, "wan_super_peer": 17, "wan_global_audience": 16,
+           "wan_mobile_viewers": 12, "wan_residential_two_streams": 16, "wan_seed_and_relay": 12,
+           "wan_renditions": 12}
+WAN_KBIT = 256 * 1024 * 8 / 1000
+# What a VALIDATION or TEST cell may hold out of DEV's by its rates: the
+# corpus's draw of its split's held-out uplinks, and of TEST's stream rates.
+HELD_UPS = {"validation": corpus_spec.VAL_UPS, "test": corpus_spec.TEST_UPS}
+HELD_KBIT = {"test": corpus_spec.TEST_KBIT}
+PARAMS = ("ups", "kbit", "viewers", "compete")
+
+
+def setting(c, key, default=None):
+    return c["env"].get(f"STRIMS_SIM_{key}", default)
+
+
+def scenario(c):
+    """The scenario cell `c`'s test builds."""
+    if c["test"] == CORPUS_TEST:
+        return CORPUS_SCENARIOS[setting(c, "CORPUS")]
+    return SCENARIOS[c["test"]]
+
+
+def shape(c):
+    """Cell `c`'s shape: its scenario, and calibration_star's topology
+    (`one-hop`, `mesh6` or `chains`)."""
+    s = scenario(c)
+    if s != "calibration_star":
+        return s
+    top = ("chains" if setting(c, "CAL_TOPOLOGY") else "mesh6" if setting(c, "CAL_MESH") == "mesh6"
+           else "one-hop")
+    return f"{s}/{top}"
+
+
+def rates(text):
+    return [float(x.rstrip("cv")) for x in str(text or "").split(",") if x]
+
+
+def params(c):
+    """Cell `c`'s parameters: {ups: the uplink rates it sets (Mbit/s; an
+    access's own isn't one), kbit: its stream rates (kbit/s), viewers,
+    compete: its competing uploads' schedule (STRIMS_SIM_COMPETE, `varying`
+    for other apps' uploads that come and go, None for none)}."""
+    s = scenario(c)
+    ups = set()
+    if s == "calibration_star":
+        seed = float(setting(c, "CAL_SEED_UP_MBIT", 10))
+        ups |= {seed, float(setting(c, "CAL_VIEWER_UP_MBIT", 20))}
+        ups |= {seed * float(p.split(":")[1]) for p in setting(c, "CAL_SEED_UP_SCALE", "").split()}
+    for key in ("CORPUS_SEED_UP_MBIT", "CORPUS_SECOND_UP_MBIT", "VIEWER_UP_MBIT"):
+        ups |= set(rates(setting(c, key)))
+    if c["test"] == CORPUS_TEST:
+        kbit = set(rates(setting(c, "CORPUS_KBIT")))
+    elif s == "wan_cable_seed":
+        kbit = {float(setting(c, "MBIT")) * 1024 * 1024 / 1000}
+    elif s in VIEWERS:
+        kbit = {WAN_KBIT, WAN_KBIT / 2} if s == "wan_seed_and_relay" else {WAN_KBIT}
+    else:
+        kbit = set()
+    if s == "calibration_star":
+        viewers = int(setting(c, "CAL_VIEWERS", 3))
+    elif s == "wan_mobile_viewers" and setting(c, "CORPUS_ACCESS"):
+        viewers = sum(int(part.split(":")[1]) for part in setting(c, "CORPUS_ACCESS").split(","))
+    elif setting(c, "VIEWERS"):
+        viewers = int(setting(c, "VIEWERS")) + (1 if s == "wan_super_peer" else 0)
+    else:
+        viewers = VIEWERS.get(s)
+    varying = setting(c, "CORPUS_VARY") == "1" or c["test"].endswith("_varying")
+    return {"ups": frozenset(ups), "kbit": frozenset(kbit), "viewers": viewers,
+            "compete": setting(c, "COMPETE") or ("varying" if varying else None)}
+
+
+def held_out(c, split, dev):
+    """The parameters (PARAMS') in which VALIDATION or TEST (`split`) cell
+    `c` holds out of `dev`'s cells of its shape: an uplink of HELD_UPS', a
+    stream rate of HELD_KBIT's, or a viewer count or a competing-upload
+    schedule none of them has. Every one, for a shape none has."""
+    mine, theirs = params(c), [params(d) for d in dev if shape(d) == shape(c)]
+    if not theirs:
+        return list(PARAMS)
+    return [p for p, ok in (("ups", mine["ups"] & set(HELD_UPS[split])),
+                            ("kbit", mine["kbit"] & set(HELD_KBIT.get(split, ()))),
+                            ("viewers", mine["viewers"] not in {t["viewers"] for t in theirs}),
+                            ("compete", mine["compete"] not in {t["compete"] for t in theirs})) if ok]
+
+
+def tagged(cells, dev):
+    """`cells` each tagged `novel` (its shape none of `dev`'s) or `shared`."""
+    shapes = {shape(d) for d in dev}
+    return [{**c, "tag": "shared" if shape(c) in shapes else "novel"} for c in cells]
+
+
 DEV = [held(c) for c in merged(lab.TIERS["robust"], browsers_cells(), screen_cells())]
-VALIDATION = validation_cells()
-TEST = test_cells()
+VALIDATION = tagged(validation_cells(), DEV)
+TEST = tagged(test_cells(), DEV)
 SPLITS = {"dev": DEV, "validation": VALIDATION, "test": TEST}
 
 # --- kinds of use ------------------------------------------------------------
@@ -248,6 +393,8 @@ KINDS = {
     "ceiling": {"split": "dev", "seeds": (7301, 7332), "budget": 2},
 }
 TESTBED_SEEDS = (7401, 7499)
+# The kinds whose use may declare a subset of their cells and seeds.
+SUBSET_KINDS = ("dev-core",)
 # The cells no controller could serve from their uplinks.
 INFEASIBLE = ()
 
@@ -280,34 +427,51 @@ def check_seeds(kind, seeds):
         raise Refused(f"no seed of {kind}'s")
 
 
-def check_use(kind, cells, seeds):
-    """Refuses a use of `kind` over the cells named `cells` at `seeds`
-    unless they are its kind's."""
-    check_seeds(kind, seeds)
-    own = {c["name"] for c in cells_of(kind)}
-    foreign = sorted(set(cells) - own)
-    if foreign:
-        raise Refused(f"{len(foreign)} cells aren't {kind}'s")
-    if not cells:
-        raise Refused(f"no cell of {kind}'s")
+def plan(kind, only=None, seeds=None):
+    """(cells, seeds) of a use of `kind`: every cell of its kind at every
+    seed of its range, or of a kind of SUBSET_KINDS the subset `only` (cell
+    names) and `seeds` declare. Refuses a subset of another kind, and cells
+    or seeds that aren't the kind's."""
+    own = cells_of(kind)
+    if (only is not None or seeds is not None) and kind not in SUBSET_KINDS:
+        raise Refused(f"a {kind} use runs every cell of its kind at every seed of its range: it takes no subset")
+    if only is not None:
+        foreign = set(only) - {c["name"] for c in own}
+        if foreign:
+            raise Refused(f"{len(foreign)} cells aren't {kind}'s")
+        if not only:
+            raise Refused(f"no cell of {kind}'s")
+    if seeds is not None:
+        check_seeds(kind, seeds)
+    cells = [c for c in own if only is None or c["name"] in set(only)]
+    return cells, sorted({int(s) for s in seeds}) if seeds is not None else seeds_of(kind)
+
+
+def subset(kind, cells, seeds):
+    """A plan's subset as the ledger records it, {cells, seeds}; None for
+    every cell of `kind` at every seed of its range."""
+    if [c["name"] for c in cells] == [c["name"] for c in cells_of(kind)] and list(seeds) == seeds_of(kind):
+        return None
+    return {"cells": [c["name"] for c in cells], "seeds": list(seeds)}
 
 
 # --- the hash ------------------------------------------------------------------
 
 
 def cell_spec(c):
-    return [c["name"], c["sim"], c["test"], sorted(c["env"].items()), c["mem_gib"], c["why"]]
+    return [c["name"], c["sim"], c["test"], sorted(c["env"].items()), c["mem_gib"], c["why"], c.get("tag")]
 
 
 def spec():
     """Everything SPEC_SHA covers."""
     return {"splits": {s: [cell_spec(c) for c in cells] for s, cells in SPLITS.items()},
             "dev_core": list(DEV_CORE), "kinds": {k: {**v, "seeds": list(v["seeds"])} for k, v in KINDS.items()},
-            "testbed_seeds": list(TESTBED_SEEDS), "infeasible": list(INFEASIBLE), "file_knobs": list(FILE_KNOBS)}
+            "subset_kinds": list(SUBSET_KINDS), "testbed_seeds": list(TESTBED_SEEDS),
+            "infeasible": list(INFEASIBLE), "file_knobs": list(FILE_KNOBS)}
 
 
 def spec_sha():
     return hashlib.sha256(json.dumps(spec(), separators=(",", ":"), sort_keys=True).encode()).hexdigest()
 
 
-SPEC_SHA = "5b294ea63513a172f739b2514babf08101eebb9e71ca28740afbbfeae03b0356"
+SPEC_SHA = "2bc028961fd74dbef0b2f4152bc93be8e6fd6907ea2733f7a23cfe2a7a6d669f"

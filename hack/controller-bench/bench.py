@@ -7,7 +7,8 @@ ledger of uses (ledger.py's docs: the rules), and the runner of its uses
 ledger.py, runner.py and view.py.
 
   bench.py spec        SPEC_SHA, each kind's cells, seeds and budget, DEV's
-                       cells (VALIDATION's and TEST's by count alone)
+                       cells (VALIDATION's and TEST's by count alone, and
+                       how many are novel or shared: spec.py's docs)
   bench.py freeze      freezes the objective into the ledger's header, once,
                        before any use
   bench.py status      the frozen pins and whether any changed since, the
@@ -19,24 +20,29 @@ ledger.py, runner.py and view.py.
                        one use: the arms (the base first, then the judged
                        arm; DEV and the ceiling may add diagnostic ones),
                        each REF resolved to its commit, built, charged,
-                       run at every cell and seed of KIND (`--only` and
-                       `--seeds`, FIRST-LAST or comma-separated, take
-                       fewer, which still spend a use), scored, and its
+                       run at every cell and seed of KIND, scored, and its
                        view printed (runner.py's docs: where it runs,
-                       where its rows go). --local runs here (dev-core's
-                       default), --farm on the sim farm (the others'):
-                       it prints farm.py's quote and spends nothing
-                       without --yes; --farm-args go to farm.py's
-                       estimate and run (`--local` runs the farm's
-                       matrices here). --tokens records what the use's
-                       session spent.
-  bench.py use KIND ... --exp EXP [--label NAME=ARM_LABEL ...] --farm-usd USD
+                       where its rows go). Every arm must run every one:
+                       a job that fails fails the use, spent. A dev-core
+                       use may declare a subset (`--only` cells, `--seeds`
+                       FIRST-LAST or comma-separated), which still spends
+                       a use and is recorded; the other kinds take none.
+                       --local runs here (dev-core's default), --farm on
+                       the sim farm (the others'): it prints farm.py's
+                       quote and spends nothing without --yes;
+                       --farm-args go to farm.py's estimate and run
+                       (`--local` runs the farm's matrices here). --tokens
+                       records what the use's session spent.
+  bench.py use KIND ... --exp EXP [--label NAME=ARM_LABEL ...] [--only CELL,...]
+               [--seeds SEEDS] --farm-usd USD
                        a DEV or ceiling use of rows already run: the
                        arms are experiment EXP's arms of those labels (an
-                       arm's name by default), each job checked against
-                       its arm's commit and its cell before anything is
-                       charged. VALIDATION's and TEST's uses run their
-                       own jobs once charged: never rows already run.
+                       arm's name by default), which must hold every cell
+                       and seed of the use (a dev-core use's declared
+                       subset), each job checked against its arm's commit
+                       and its cell before anything is charged.
+                       VALIDATION's and TEST's uses run their own jobs
+                       once charged: never rows already run.
 """
 
 import argparse
@@ -84,7 +90,10 @@ def show_spec():
     print(f"\nDEV ({len(spec.DEV)} cells):")
     for c in spec.DEV:
         print(f"  {c['name']:40} {c['why']}")
-    print(f"\nVALIDATION: {len(spec.VALIDATION)} cells; TEST: {len(spec.TEST)} cells")
+    print()
+    for name, cells in (("VALIDATION", spec.VALIDATION), ("TEST", spec.TEST)):
+        novel = sum(1 for c in cells if c["tag"] == "novel")
+        print(f"{name}: {len(cells)} cells, {novel} novel, {len(cells) - novel} shared")
 
 
 def show_status(ledger):
@@ -114,19 +123,19 @@ def use(ledger, args):
     for text in args.arm:
         name, ref, env = parse_arm(text)
         arms.append(ledger_lib.arm(name, ref, env))
+    only = [x for x in args.only.split(",") if x] if args.only is not None else None
+    seeds = runner.parse_seeds(args.seeds) if args.seeds is not None else None
     if args.exp is None:
         if args.label or args.farm_usd is not None:
             raise Refused("--label and --farm-usd go with --exp; a use the runner runs records its own farm cost")
-        entry = runner.use(ledger, args.kind, args.lane, arms, args.note, where=args.where,
-                           only=args.only.split(",") if args.only else None,
-                           seeds=runner.parse_seeds(args.seeds) if args.seeds else None, tokens=args.tokens,
-                           slots=args.slots, mem_gib=args.mem_gib, farm_args=shlex.split(args.farm_args or ""),
-                           yes=args.yes)
+        entry = runner.use(ledger, args.kind, args.lane, arms, args.note, where=args.where, only=only, seeds=seeds,
+                           tokens=args.tokens, slots=args.slots, mem_gib=args.mem_gib,
+                           farm_args=shlex.split(args.farm_args or ""), yes=args.yes)
         if entry is None:
             return
     else:
-        if args.where or args.only or args.seeds or args.farm_args or args.yes:
-            raise Refused("--exp scores rows already run: no --local, --farm, --only, --seeds, --farm-args or --yes")
+        if args.where or args.farm_args or args.yes:
+            raise Refused("--exp scores rows already run: no --local, --farm, --farm-args or --yes")
         if args.farm_usd is None:
             raise Refused("--exp takes --farm-usd, what its rows cost on the farm (0 for none)")
         labels = {a["name"]: a["name"] for a in arms}
@@ -136,9 +145,9 @@ def use(ledger, args):
                 raise Refused(f"{text}: a label is NAME=ARM_LABEL of an arm's name")
             labels[name] = label
         ledger_lib.check_arms(args.kind, arms)
-        sides = ledger_lib.rows_sides(args.exp, labels, args.kind, arms)
+        sides = ledger_lib.rows_sides(args.exp, labels, args.kind, arms, only, seeds)
         entry = ledger_lib.use(ledger, args.kind, args.lane, arms, lambda cells, seeds, charged: sides, args.note,
-                               args.farm_usd, args.tokens)
+                               args.farm_usd, args.tokens, only=only, seeds=seeds)
     print()
     print(entry["view"])
     if entry.get("private"):
@@ -161,8 +170,8 @@ def main(argv=None):
     where = u.add_mutually_exclusive_group()
     where.add_argument("--local", dest="where", action="store_const", const="local")
     where.add_argument("--farm", dest="where", action="store_const", const="farm")
-    u.add_argument("--only", help="CELL,...: of the kind's cells")
-    u.add_argument("--seeds", help="FIRST-LAST or comma-separated: of the kind's seeds")
+    u.add_argument("--only", help="CELL,...: a dev-core use's subset of its cells")
+    u.add_argument("--seeds", help="FIRST-LAST or comma-separated: a dev-core use's subset of its seeds")
     u.add_argument("--slots", type=int, default=runner.SLOTS)
     u.add_argument("--mem-gib", type=float, default=runner.MEM_GIB)
     u.add_argument("--farm-args", help="more arguments for farm.py estimate and run")

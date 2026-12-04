@@ -7,9 +7,11 @@
   test, every break with its cell and p), arm_score's text and the
   scorecard against the base.
 - VALIDATION and TEST: of the judged arm, pass or fail per gate item, the
-  primary with its interval, and the breaks' counts by kind (those that
-  survive Holm, of those arm_score found). No cell's name and no cell's
-  number: those stay in the ledger's private store.
+  primary with its interval, the primary over the novel cells alone (those
+  whose shape no DEV cell has: spec.py) with its interval, and the breaks'
+  counts by kind (those that survive Holm, of those arm_score found). No
+  cell's name and no cell's number: those stay in the ledger's private
+  store.
 
   render(kind, base, results) -> str
                  results [(arm name, Judgement, ArmScore or None,
@@ -32,8 +34,9 @@ def ratio(x):
 
 def primary_line(p):
     interval = "" if p["lo"] is None else f" [{p['lo']:.3f}, {p['hi']:.3f}]"
+    missing = f"; {p['missing']} pairs missing" if p.get("missing") else ""
     return (f"lag p99 {ratio(p['ratio'])}{interval} (95 %, bound {objective.PRIMARY_BOUND:.2f}); "
-            f"collapses don't rise: {word(p['collapse_p'] >= objective.ALPHA)}")
+            f"collapses don't rise: {word(p['collapse_p'] >= objective.ALPHA)}{missing}")
 
 
 def held(name, base, j):
@@ -41,8 +44,10 @@ def held(name, base, j):
     counted = {k: sum(1 for b in j.breaks if b["kind"] == k and b["counted"]) for k in KINDS}
     found = {k: sum(1 for b in j.breaks if b["kind"] == k) for k in KINDS}
     out = [f"{name} against {base}: {'PASS' if j.passed else 'FAIL'}",
-           f"  primary: {primary_line(j.primary)}",
-           "  gate:"]
+           f"  primary: {primary_line(j.primary)}"]
+    if j.novel is not None:
+        out.append(f"  primary over the novel cells alone (gates nothing): {primary_line(j.novel)}")
+    out.append("  gate:")
     out += [f"    {item:22} {word(ok)}" for item, ok in j.items]
     out.append("  breaks by kind (surviving Holm, of those found): "
                + ", ".join(f"{k} {counted[k]} ({found[k]})" for k in KINDS)

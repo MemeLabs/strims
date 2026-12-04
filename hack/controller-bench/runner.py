@@ -9,17 +9,16 @@ command line.
       tokens=None, slots=SLOTS, mem_gib=MEM_GIB, farm_args=(), yes=False,
       say=print) -> the use's ledger entry, done; None for a farm use only
                  quoted (nothing spent)
-  plan(kind, only=None, seeds=None) -> (cells, seeds)
-                 a use's cells and seeds, refused unless they are its kind's
   parse_seeds(text) -> [seed]
                  "7001-7004", "7001,7003" or a mix
 
 Before anything is charged: the ledger's preflight (frozen pins, budget,
-TEST's validated arm), the cells and seeds checked against the kind's
-(spec.check_use), and every arm's commit built. A use runs every cell at
-every seed under every arm, all of them or it fails (spent), and its jobs
-are checked as rows already run are (ledger.check_jobs: each its arm's
-binary, its cell's test and settings).
+TEST's validated base and arm), the use's plan (spec.plan: every cell of
+its kind at every seed, or a DEV-core use's declared subset, `only` and
+`seeds`), and every arm's commit built. A use runs every cell of its plan
+at every seed under every arm, all of them or it fails (spent), and its
+jobs are checked as rows already run are (ledger.check_jobs: each its
+arm's binary, its cell's test and exactly its cell's and arm's settings).
 
 # Where
 
@@ -74,12 +73,14 @@ flush that run's, its line written since the charge, never a line farm.py
 reused from another run); the sources are kept in private/<id>/
 sources.json. Its failures and refused jobs, which name cells, go to
 private/<id>/failure.json, the ledger and the console told only that the
-runs failed, and its farm run's output (whose end report gives each
-matrix's numbers, a cell's) to private/<id>/farm.log.
+use failed (ledger.use), and its farm run's output (whose end report gives
+each matrix's numbers, a cell's) to private/<id>/farm.log. Its index is of
+the private cache under the ledger's sim-db/, a lake other than the main
+checkout's, whose verdicts are that lake's own (simlab.catalog.owns): none
+goes to a checkout's private copy (target/sim-db-private).
 """
 
 import contextlib
-import hashlib
 import json
 import os
 import shutil
@@ -117,15 +118,6 @@ def parse_seeds(text):
     return out
 
 
-def plan(kind, only=None, seeds=None):
-    """A use's cells (its kind's, `only` those named) and seeds (its kind's,
-    or `seeds`), refused unless they are its kind's."""
-    seeds = sorted(set(seeds)) if seeds else spec.seeds_of(kind)
-    spec.check_use(kind, sorted(set(only)) if only else [c["name"] for c in spec.cells_of(kind)], seeds)
-    cells = [c for c in spec.cells_of(kind) if not only or c["name"] in set(only)]
-    return cells, seeds
-
-
 def is_held(kind):
     return spec.KINDS[kind]["split"] in objective.HELD
 
@@ -145,11 +137,10 @@ def file_cells(cells, where):
         env = dict(c["env"])
         for k in spec.FILE_KNOBS:
             if k in env:
-                text = env[k].encode()
-                path = own_dir(where / "files") / f"{hashlib.sha256(text).hexdigest()[:16]}.{k.lower()}"
+                path = own_dir(where / "files") / ledger_lib.file_name(k, env[k])
                 if not path.exists():
                     tmp = path.with_name(path.name + ".tmp")
-                    tmp.write_bytes(text)
+                    tmp.write_bytes(env[k].encode())
                     tmp.replace(path)
                 env[k] = str(path)
         out.append({**c, "env": env})
@@ -359,7 +350,7 @@ def use(ledger, kind, lane, arms, note, where=None, only=None, seeds=None, token
     if where not in WHERE:
         raise Refused(f"{where}: a use runs local or farm")
     ledger_lib.preflight(ledger, kind, lane, arms, note, 0.0)
-    cells, seeds = plan(kind, only, seeds)
+    cells, seeds = spec.plan(kind, only, seeds)
     held = is_held(kind)
     if held:
         own_dir(ledger.root)
@@ -370,7 +361,7 @@ def use(ledger, kind, lane, arms, note, where=None, only=None, seeds=None, token
 
 
 def run_use(ledger, kind, lane, arms, note, where, cells, seeds, held, tokens, slots, mem_gib, farm_args, yes, say):
-    """use's work, its cache root set."""
+    """use's work, its cache root set: `cells` and `seeds` its plan."""
     here = [c for c in cells if where == "local" or has_file_knob(c)]
     away = [c for c in cells if c not in here]
     if away and here:
@@ -388,17 +379,11 @@ def run_use(ledger, kind, lane, arms, note, where, cells, seeds, held, tokens, s
     def sides_of(_cells, _seeds, charged):
         charged.record(where=" and ".join(w for w, x in (("farm", remote), ("local", local)) if x))
         before = set(store.sources(None)) if held else set()
-        try:
-            sides = run(charged)
-            if held:
-                ledger.keep_private(charged.id, {"id": charged.id, "sources": own_sources(sides, before)},
-                                    "sources.json")
-            return sides
-        except Refused as e:
-            if not held:
-                raise
-            ledger.keep_private(charged.id, {"failure": str(e)}, "failure.json")
-            raise Refused("the use's runs failed; why is in the private store") from None
+        sides = run(charged)
+        if held:
+            ledger.keep_private(charged.id, {"id": charged.id, "sources": own_sources(sides, before)},
+                                "sources.json")
+        return sides
 
     def run(charged):
         sides = {a["name"]: {} for a in arms}
@@ -419,7 +404,9 @@ def run_use(ledger, kind, lane, arms, note, where, cells, seeds, held, tokens, s
         ledger_lib.check_jobs(kind, arms, sides)
         return sides
 
-    return ledger_lib.use(ledger, kind, lane, arms, sides_of, note, 0.0, tokens, say=say)
+    sub = spec.subset(kind, cells, seeds) or {}
+    return ledger_lib.use(ledger, kind, lane, arms, sides_of, note, 0.0, tokens, only=sub.get("cells"),
+                          seeds=sub.get("seeds"), say=say)
 
 
 def own_sources(sides, before):

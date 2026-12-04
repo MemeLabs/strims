@@ -17,7 +17,8 @@ worktree shares them, in a directory of mode 0700:
       private/<id>/  a VALIDATION or TEST use's own (0600 files): its full
                      tables (tables.json), per cell, which its view never
                      tells; the cache sources its runs made (sources.json);
-                     why its runs failed (failure.json); its farm run's
+                     why it failed (failure.json: the ledger and the
+                     console are told only that it did); its farm run's
                      output (farm.log) and state (farm/)
       sim-db/        the private cache and lake of VALIDATION's and TEST's
                      rows (SIM_DB_ROOT of their runs and their scoring),
@@ -28,9 +29,10 @@ worktree shares them, in a directory of mode 0700:
 # The rules
 
 - Nothing is charged until the objective is frozen: `freeze` writes the
-  header, objective.pins (objective.py's sha256, SPEC_SHA, scoring.sql's
-  and metrics.toml's sha256s, GUARD_RATIO), once. A use refuses where any
-  of them is no longer what the header froze, and spends nothing.
+  header, objective.pins (SPEC_SHA, GUARD_RATIO, and the sha256 of the
+  bench's code and of the lab's scoring code and files: objective.PINNED),
+  once. A use refuses where any of them is no longer what the header
+  froze, and spends nothing.
 - Budgets are spec.KINDS': 40 DEV-core uses, 6 DEV-full, 3 VALIDATION, 1
   TEST, 2 of the ceiling. A use is charged (its line written, status
   started) before its arms run or are scored, so a use that crashes, or
@@ -40,31 +42,38 @@ worktree shares them, in a directory of mode 0700:
 - A use's line: n, id (`<kind>-NN`), kind, lane, time, status (started,
   done or failed), arms ([{name, ref, sha, env}], the base first, then the
   judged arm, then any diagnostic ones (DEV and the ceiling alone)),
-  commits (the arms' shas), spec_sha, pins, cells and runs, wall (s),
-  farm_usd (given, or the runner's: its farm runs' costs lines), tokens
-  (given), note, what the runner records (runner.py: `where` it ran, and
-  a farm run's name, `farm_run`), and once done, passed and view (the
-  designer's: view.py).
-- TEST is charged only for an arm a VALIDATION use passed (its sha and
-  env).
+  commits (the arms' shas), spec_sha, pins, subset (a DEV-core use's
+  declared cells and seeds, None for every one: spec.plan), cells and
+  runs, wall (s), farm_usd (given, or the runner's: its farm runs' costs
+  lines), tokens (given), note, what the runner records (runner.py:
+  `where` it ran, and a farm run's name, `farm_run`), once done, passed
+  and view (the designer's: view.py), and once failed, its reason (a held
+  use's: that it failed, why in its private dir).
+- Every arm runs every cell of the use's plan at every seed (spec.plan):
+  a job missing, or one not of the plan, fails the use, charged by then.
+- TEST is charged only for a base and an arm a VALIDATION use passed:
+  the same base commit and settings, the same arm commit and settings.
 - A VALIDATION or TEST use scores only the runs it made once charged, in
   the private store: never rows already run (rows_sides refuses it), and
   runner.py refuses a row whose cache source predates the use's charge or
   whose farm line another run wrote.
+- Every job's recorded settings are exactly its cell's and arm's
+  (check_jobs): a local job's its cell's alone, its label tagged with its
+  arm's settings' digest; a farm job's its cell's, its arm's and its seed.
 
 # A use
 
-`use(ledger, kind, lane, arms, sides_of, ...)` checks (preflight, which a
-caller may run first, before it builds anything), charges, then calls
-`sides_of(cells, seeds, charged)` for each arm's side ({arm name: {(cell,
-seed): (k, src)}}): the seam. `charged` (Charged) is the use's id and
-`record(**fields)`, which writes fields into its line at once (a farm
-run's cost, as soon as it is known, so a use that fails after keeps it).
-bench.py's `use --exp` passes the sides of rows already run (rows_sides,
-which checks before anything is charged); runner.py builds and runs the
-arms, locally or on the farm, after the charge, and checks its own jobs
-the same way (check_jobs: each job its arm's binary, its cell's test and
-settings).
+`use(ledger, kind, lane, arms, sides_of, ..., only=None, seeds=None)`
+checks (preflight, which a caller may run first, before it builds
+anything), charges, then calls `sides_of(cells, seeds, charged)` for each
+arm's side ({arm name: {(cell, seed): (k, src)}}): the seam. `charged`
+(Charged) is the use's id and `record(**fields)`, which writes fields into
+its line at once (a farm run's cost, as soon as it is known, so a use that
+fails after keeps it). bench.py's `use --exp` passes the sides of rows
+already run (rows_sides, which checks before anything is charged);
+runner.py builds and runs the arms, locally or on the farm, after the
+charge, and checks its own jobs the same way (check_jobs: each job its
+arm's binary, its cell's test and settings).
 """
 
 import contextlib
@@ -272,10 +281,12 @@ def check_arms(kind, arms):
             raise Refused(f"{a.get('name')}: an arm is a name, a commit's sha and its settings; nothing is spent")
 
 
-def validated(ledger, candidate):
-    """Whether a VALIDATION use passed `candidate` (its sha and env)."""
-    return any(e.get("status") == "done" and e.get("passed") and len(e.get("arms") or ()) > 1
-               and (e["arms"][1]["sha"], e["arms"][1]["env"]) == (candidate["sha"], candidate["env"])
+def validated(ledger, base, candidate):
+    """Whether a VALIDATION use passed `candidate` against `base`: the same
+    commits and settings, each in its place."""
+    same = lambda a, b: (a["sha"], a["env"]) == (b["sha"], b["env"])  # noqa: E731
+    return any(e.get("status") == "done" and e.get("passed") is True and len(e.get("arms") or ()) == 2
+               and same(e["arms"][0], base) and same(e["arms"][1], candidate)
                for e in ledger.of("validation"))
 
 
@@ -308,9 +319,9 @@ def preflight(ledger, kind, lane, arms, note, farm_usd, pins=None):
         raise Refused(f"a line of {ledger.path} isn't a use: nothing is charged until it is seen to")
     if ledger.left(kind) <= 0:
         raise Refused(f"the ledger holds {spec.KINDS[kind]['budget']} {kind} uses: that budget is spent")
-    if kind == "test" and not validated(ledger, arms[1]):
-        raise Refused(f"no VALIDATION use passed {arms[1]['name']} at {arms[1]['sha'][:12]} with its settings; "
-                      "nothing is spent")
+    if kind == "test" and not validated(ledger, arms[0], arms[1]):
+        raise Refused(f"no VALIDATION use passed {arms[1]['name']} at {arms[1]['sha'][:12]} with its settings "
+                      f"against {arms[0]['name']} at {arms[0]['sha'][:12]} with its; nothing is spent")
     return pins
 
 
@@ -329,32 +340,55 @@ class Charged:
             self.ledger.update(self.n, fields)
 
 
-def use(ledger, kind, lane, arms, sides_of, note, farm_usd, tokens=None, pins=None, say=print):
+def check_ran(arms, sides, cells, seeds, after=""):
+    """Refuses `sides` unless every arm ran every cell of `cells` at every
+    one of `seeds`, and nothing else: counts alone, the reason ending in
+    `after`."""
+    want = {(c["name"], s) for c in cells for s in seeds}
+    for a in arms:
+        got = set((sides or {}).get(a["name"]) or ())
+        missing, extra = len(want - got), len(got - want)
+        if missing or extra:
+            raise Refused(f"{a['name']} ran {len(got & want)} of the use's {len(want)} runs"
+                          + (f", {missing} missing" if missing else "") + (f", {extra} not the use's" if extra else "")
+                          + after)
+
+
+# A held use's failure, as its ledger line and the console tell it.
+HELD_FAILURE = "the use failed; why is in its private dir"
+
+
+def use(ledger, kind, lane, arms, sides_of, note, farm_usd, tokens=None, pins=None, only=None, seeds=None,
+        say=print):
     """One use of `kind` by `lane` of `arms` (the base first, then the
-    judged arm): its ledger entry, done. `sides_of(cells, seeds, charged)`
-    gives each arm's side by its name, called once the use is charged.
-    `pins` are objective.pins' (by default this checkout's). The ledger's
-    lock is held to charge it and to write its line, not while it runs."""
-    cells = spec.cells_of(kind)
+    judged arm): its ledger entry, done. Its cells and seeds are
+    spec.plan's (`only` and `seeds` a DEV-core use's subset), every one of
+    which every arm must run. `sides_of(cells, seeds, charged)` gives each
+    arm's side by its name, called once the use is charged. `pins` are
+    objective.pins' (by default this checkout's). The ledger's lock is held
+    to charge it and to write its line, not while it runs. A held use's
+    failure is told as HELD_FAILURE, its text kept in private/<id>/
+    failure.json."""
+    cells, seeds = spec.plan(kind, only, seeds)
     split = spec.KINDS[kind]["split"]
+    novel = [c["name"] for c in cells if c.get("tag") == "novel"] if split in objective.HELD else None
     with ledger.lock():
         pins = preflight(ledger, kind, lane, arms, note, farm_usd, pins)
         began = time.monotonic()
         entry = ledger.charge(kind, {
             "lane": lane, "arms": arms, "commits": [a["sha"] for a in arms], "spec_sha": spec.SPEC_SHA, "pins": pins,
-            "farm_usd": farm_usd, "tokens": tokens, "note": note})
+            "subset": spec.subset(kind, cells, seeds), "farm_usd": farm_usd, "tokens": tokens, "note": note})
     n, uid = entry["n"], entry["id"]
     say(f"{uid} charged ({ledger.left(kind)} {kind} uses left after it)")
     charged = Charged(ledger, entry)
     try:
-        sides = sides_of(cells, spec.seeds_of(kind), charged)
-        ran = {(c, s) for side in sides.values() for c, s in side}
-        spec.check_use(kind, sorted({c for c, _ in ran}), sorted({s for _, s in ran}))
+        sides = sides_of(cells, seeds, charged)
+        check_ran(arms, sides, cells, seeds)
         results, tables = [], []
         base = arms[0]
         for a in arms[1:]:
             judged, data = objective.score(cells, sides[base["name"]], sides[a["name"]], split,
-                                           spec.INFEASIBLE, f"{a['name']} against {base['name']}")
+                                           spec.INFEASIBLE, f"{a['name']} against {base['name']}", seeds, novel)
             card = scorecard(cells, sides[base["name"]], sides[a["name"]], base["name"], a["name"])
             results.append((a["name"], judged, data.arm_score, card))
             tables.append({"arm": a["name"], "judgement": judged.json(), "data": data.json(),
@@ -362,15 +396,19 @@ def use(ledger, kind, lane, arms, sides_of, note, farm_usd, tokens=None, pins=No
                            "scorecard": card.json() if card else None})
         text = view.render(kind, base["name"], results)
         done = {"status": "done", "wall": round(time.monotonic() - began, 1), "passed": results[0][1].passed,
-                "cells": len({c for c, _ in ran}), "runs": sum(len(s) for s in sides.values()), "view": text}
+                "cells": len(cells), "runs": sum(len(s) for s in sides.values()), "view": text}
         if split in objective.HELD:
             done["private"] = str(ledger.keep_private(uid, {"id": uid, "arms": arms, "results": tables}))
         with ledger.lock():
             ledger.update(n, done)
     except BaseException as e:
-        # Outside DEV a failure's text could quote a cell.
-        reason = (str(e) if isinstance(e, Refused) else type(e).__name__ if split in objective.HELD
-                  else f"{type(e).__name__}: {e}")
+        # A held use's failure could quote a cell or a seed: its text is
+        # kept privately, and the ledger and the console told only that it
+        # failed.
+        reason = f"{type(e).__name__}: {e}" if not isinstance(e, Refused) else str(e)
+        if split in objective.HELD:
+            ledger.keep_private(uid, {"id": uid, "failure": reason}, "failure.json")
+            reason = HELD_FAILURE
         with ledger.lock():
             ledger.update(n, {"status": "failed", "reason": reason[:300],
                               "wall": round(time.monotonic() - began, 1)})
@@ -392,14 +430,28 @@ def env_of(value):
     return {}
 
 
-def env_wrong(job, cell, arm, keys):
-    """The keys of a job's recorded settings `job` that aren't its cell's
-    and arm's, sorted: each of the cell's (but FILE_KNOBS') must be the
-    cell's value, or the arm's where the arm sets it (a farm job records
-    both, a local job its cell's alone), and each of `keys` (every key an
-    arm sets) the arm's value or, where the job records none, unset."""
-    wrong = [k for k, v in cell.items() if k not in spec.FILE_KNOBS and job.get(k) not in (v, arm.get(k, v))]
-    return sorted(wrong + [k for k in keys - set(cell) if job.get(k, arm.get(k)) != arm.get(k)])
+def file_name(key, text):
+    """The file a FILE_KNOBS setting `key`'s value (`text`) is written to
+    where a local job runs it (runner.file_cells): named for its digest."""
+    return f"{hashlib.sha256(text.encode()).hexdigest()[:16]}.{key.lower()}"
+
+
+def env_wrong(job, cell, arm, origin, seed):
+    """The keys of a job's recorded settings `job` that aren't exactly its
+    cell's and arm's, sorted: any key missing, any key more, any value
+    other. A local job (`origin` suite) records its cell's settings alone,
+    a FILE_KNOBS one the path of the file named for its text (file_name);
+    a farm job its cell's, its arm's over them, and its seed
+    (STRIMS_SIM_SEED)."""
+    want = dict(cell) if origin == "suite" else {**cell, **arm, "STRIMS_SIM_SEED": str(seed)}
+    wrong = set(want).symmetric_difference(job)
+    for k in set(want) & set(job):
+        if origin == "suite" and k in spec.FILE_KNOBS:
+            if Path(str(job[k])).name != file_name(k, want[k]):
+                wrong.add(k)
+        elif job[k] != want[k]:
+            wrong.add(k)
+    return sorted(wrong)
 
 
 def env_tag(env):
@@ -408,35 +460,51 @@ def env_tag(env):
     return hashlib.sha1(repr(sorted(env.items())).encode()).hexdigest()[:8]
 
 
-def rows_sides(exp, labels, kind, arms):
+def label_wrong(label, arm):
+    """Whether a local job's label (`<label>~<tag>`) isn't arm `arm`'s: its
+    tag env_tag of the arm's settings, and no tag for an arm without."""
+    tag = ENV_TAG.search(str(label or ""))
+    return (tag.group(1) if tag else None) != (env_tag(arm["env"]) if arm["env"] else None)
+
+
+def rows_sides(exp, labels, kind, arms, only=None, seeds=None):
     """The sides of rows already run: each arm's (by name) the arm `labels`
-    gives it of experiment `exp` (simlab.scoring.sides), cut to `kind`'s
-    cells. Refuses, before anything is charged, a run at a seed outside
-    the kind's range, a label whose tag (env_tag) isn't its arm's
-    settings', and a job check_jobs refuses. A local job records its
-    cell's settings alone: its arm's settings are its label's word.
-    VALIDATION's and TEST's uses are refused: their rows are the runs the
-    runner makes once the use is charged, never rows already run."""
+    gives it of experiment `exp` (simlab.scoring.sides), cut to the use's
+    plan (spec.plan: `only` and `seeds` a DEV-core use's subset). Refuses,
+    before anything is charged, a run of the kind's cells at a seed outside
+    its range, a run of the plan missing (check_ran), a label whose tag
+    (env_tag) isn't its arm's settings', and a job check_jobs refuses. A
+    local job records its cell's settings alone: its arm's settings are its
+    label's tag. VALIDATION's and TEST's uses are refused: their rows are
+    the runs the runner makes once the use is charged, never rows already
+    run."""
     from simlab import scoring
 
     if spec.KINDS[kind]["split"] in objective.HELD:
         raise Refused(f"a {kind} use runs its own jobs once it is charged (runner.py), never rows already run; "
                       "nothing is spent")
+    try:
+        cells, seeds = spec.plan(kind, only, seeds)
+    except Refused as e:
+        raise Refused(f"{e}; nothing is spent") from None
     for a in arms:
         tag = ENV_TAG.search(labels[a["name"]])
         if tag and tag.group(1) != env_tag(a["env"]):
             raise Refused(f"{labels[a['name']]} is tagged for other settings than {a['name']}'s; nothing is spent")
-    cells = {c["name"]: c for c in spec.cells_of(kind)}
+    own = {c["name"] for c in spec.cells_of(kind)}
     got = scoring.sides(exp, sorted(set(labels.values())))
-    sides = {a["name"]: {key: v for key, v in got.get(labels[a["name"]], {}).items() if key[0] in cells}
+    sides = {a["name"]: {key: v for key, v in got.get(labels[a["name"]], {}).items() if key[0] in own}
              for a in arms}
     ran = {key for side in sides.values() for key in side}
     if not ran:
         raise Refused(f"{exp} holds no run of {kind}'s cells under those arms; nothing is spent")
     try:
-        spec.check_use(kind, sorted({c for c, _ in ran}), sorted({s for _, s in ran}))
+        spec.check_seeds(kind, sorted({s for _, s in ran}))
     except Refused as e:
         raise Refused(f"{e}; nothing is spent") from None
+    want = {(c["name"], s) for c in cells for s in seeds}
+    sides = {name: {key: v for key, v in side.items() if key in want} for name, side in sides.items()}
+    check_ran(arms, sides, cells, seeds, "; nothing is spent")
     check_jobs(kind, arms, sides, "; nothing is spent")
     return sides
 
@@ -463,11 +531,9 @@ def build_key(sha):
 def check_jobs(kind, arms, sides, after=""):
     """Refuses a job of `sides` ({arm name: {(cell, seed): (k, src)}},
     `arms` by name) that the catalog lacks, or that isn't its arm's binary
-    (same_build, clean) or its cell's test and settings, the reason ending
-    in `after`. A job's recorded settings hold its cell's (but
-    FILE_KNOBS', whose value is a file's path where it ran); a farm job's
-    hold its arm's too, and every key an arm sets must be the arm's value
-    or unset there."""
+    (same_build, clean) or its cell's test, seed and settings, the reason
+    ending in `after`. Its recorded settings must be exactly its cell's
+    and arm's (env_wrong), and a local job's label its arm's (label_wrong)."""
     from simlab import scoring
 
     cells = {c["name"]: c for c in spec.cells_of(kind)}
@@ -475,19 +541,23 @@ def check_jobs(kind, arms, sides, after=""):
     jobs = {}
     for i in range(0, len(ks), 500):
         chunk = ", ".join(scoring.q(k) for k in ks[i:i + 500])
-        for r in scoring.query(f"SELECT k, test, seed, commit, dirty, env FROM jobs WHERE k IN ({chunk});"):
+        for r in scoring.query(f"SELECT k, test, seed, commit, dirty, env, origin, stored_arm FROM jobs "
+                               f"WHERE k IN ({chunk});"):
             jobs[r["k"]] = r
-    keys = {k for a in arms for k in a["env"]}
     for a in arms:
         for (cell, seed), (k, _) in sorted(sides[a["name"]].items()):
             j, c = jobs.get(k), cells[cell]
             where = f"{a['name']}'s job at {cell}, seed {seed}"
             if j is None:
                 raise Refused(f"{where} isn't in the catalog{after}")
+            if j["origin"] not in ("suite", "farm"):
+                raise Refused(f"{where} is neither a local run's nor a farm run's ({j['origin']}){after}")
             if j["dirty"] or not same_build(j["commit"], a["sha"]):
                 raise Refused(f"{where} ran {str(j['commit'])[:12]}{' dirty' if j['dirty'] else ''}, not "
                               f"{a['sha'][:12]}{after}")
-            wrong = env_wrong(env_of(j["env"]), c["env"], a["env"], keys)
+            wrong = env_wrong(env_of(j["env"]), c["env"], a["env"], j["origin"], seed)
+            if j["origin"] == "suite" and label_wrong(j["stored_arm"], a):
+                wrong.append("its label's settings tag")
             if j["test"] != c["test"] or int(j["seed"]) != seed or wrong:
                 raise Refused(f"{where} isn't the cell's run{' (' + ', '.join(wrong[:4]) + ')' if wrong else ''}"
                               f"{after}")
