@@ -2889,13 +2889,13 @@ description = "At a vote or a switch, the checks in a row at which a candidate b
 sims = ["strims-sim"]
 grain = "decision of a node's swarm controller, at every node and in every swarm (the tap's decision kinds)"
 keys = "k, node, n"
-joins = "viewers USING (k, src, node); meter_samples ASOF JOIN ON (k, src, node) and meter_samples.t_ms <= decisions.t_ms, the node's last meter sample at or before the decision, and peer_samples the same with peer_samples.peer = decisions.peer, its channel with the decision's peer; node_bins ON (k, src, node) and node_bins.bin = decisions.t_ms // bin_ms (runs.bin_ms), the bin holding the decision; parents ON (k, src, node, stream) as a history, its last change with t_ms < decisions.t_ms the stream's parent before the decision's ms (a change in that ms may come before or after the decision)"
+joins = "viewers USING (k, src, node); meter_samples ASOF JOIN ON (k, src, node) and meter_samples.t_ms <= decisions.t_ms, the node's last meter sample at or before the decision; and only where decisions.swarm = 0: peer_samples as meter_samples and peer_samples.peer = decisions.peer, its channel with the decision's peer; node_bins ON (k, src, node) and node_bins.bin = decisions.t_ms // bin_ms (runs.bin_ms), the bin holding the decision; parents ON (k, src, node, stream) as a history, its last change with t_ms < decisions.t_ms the stream's parent before the decision's ms (a change in that ms may come before or after the decision). The decisions are every swarm's, the other tables the first swarm's: viewers holds its viewers, peer_samples and node_bins its seed's and viewers' channels and counters, parents, arrivals, seed_decisions and seed_sends its streams, so a decision in another swarm meets none of their rows but a viewer's (the host's, whichever swarm); meter_samples holds every host, its meter and truth the node's over every swarm, and its role, children and seed budget columns the first swarm's, so read those only where decisions.swarm = 0"
 knobs = ["DECISIONS"]
 sample = true
 zstd = true
 normalized = "Every column but t_ms, node, n and kind NULL where the row's kind has none (its kind says which it has), and where the node had no reading: a peer or parent it couldn't name, an unmeasured capacity or lag, an unknown first sight of a chunk."
 description = "Each node's swarm-controller decisions, a row each, in every swarm: its answers to children's requests and the children it shed; its parents' sheds and declines, its parent checks, prunes, switches and open timeouts; an adaptive seed's holders, budget, first wave and window; the push hits, late pushes and push misses its parent choices led to; and its request rounds. A row holds what the decision compared, as the node had it then; its kind says which columns hold it, the others empty."
-notes.strims-sim = "With the tables and `STRIMS_SIM_DECISIONS=1` (`Scenario::decisions`): every node's decision log (`NodeConfig::decision_log`, the ppspp runner's tap at `TapLevel::All`), each event at the end of the node's pass that made it, of the kinds `strims_sim::decisions::kind_name` names; the tap's lifecycle and data events, request timeouts and upload and answer-rate readings are left out. The parent checks (`STRIMS_SIM_PARENT_CHECKS=1`) and the loop analysis (`STRIMS_SIM_LOOPS=1`) read the same log; a ppspp capture takes the tap, so the knob fails beside `STRIMS_SIM_CAPTURE` or `STRIMS_SIM_METER_CAPTURE`. `decisions_lost` (series_meta) counts the tap's events of any kind its buffers left out."
+notes.strims-sim = "With the tables and `STRIMS_SIM_DECISIONS=1` (`Scenario::decisions`): every node's decision log (`NodeConfig::decision_log`, the ppspp runner's tap at `TapLevel::All`), each event at the end of the node's pass that made it, of the kinds `strims_sim::decisions::kind_name` names; the tap's lifecycle and data events, request timeouts and upload and answer-rate readings are left out. The parent checks (`STRIMS_SIM_PARENT_CHECKS=1`) and the loop analysis (`STRIMS_SIM_LOOPS=1`) read the same log; a ppspp capture takes the tap, so the knob fails beside `STRIMS_SIM_CAPTURE` or `STRIMS_SIM_METER_CAPTURE`. `decisions_lost` (series_meta) counts the tap's events of any kind its buffers left out. The run writes the rows as it takes them, at each stats sample and once the nodes are gone: each node's in the order it made them, the nodes' interleaved as they came."
 
 [columns.decisions.t_ms]
 sims = ["strims-sim"]
@@ -2934,7 +2934,7 @@ description = "The stream the decision is about: a push row's chunk's (seq's str
 [columns.decisions.kind]
 sims = ["strims-sim"]
 type = "text"
-description = "What the node decided or saw: admitted or rejected, its answer to a child's STREAM_REQUEST; shed, it closed a child's subscription; shed_by, its parent closed its subscription; declined, the peer declined its request; parent_choice, a parent check that did something (action says what); pruned, it cancelled a parent for its misses; switched, the peer opened the stream and became its parent, replacing another; open_timeout, the peer asked didn't open the stream in time; holder_joined, holder_left, holder_silent and holder_unserved, an adaptive seed gave the peer a copy, took it back, or barred it for not announcing what it was pushed or for pushing its reporters nothing; seed_budget, seed_first_wave and seed_window, an adaptive seed's budget changed, its first wave sized, its window checked; push_hit, push_late and push_miss, a chunk its parent pushed first, pushed after its deadline released it to pull, or that missed its deadline; request_round, a write cycle's requests of the peer."
+description = "What the node decided or saw: admitted or rejected, its answer to a child's STREAM_REQUEST; shed, it closed a child's subscription; shed_by, its parent closed its subscription; declined, the peer declined its request; parent_choice, a parent check that did something (action says what); pruned, it cancelled a parent for its misses; switched, the peer opened the stream and became its parent, replacing another; open_timeout, the peer asked didn't open the stream in time; holder_joined, holder_left, holder_silent and holder_unserved, an adaptive seed gave the peer a copy (or, satellite, other holders' streams), took it back, or barred it for not announcing what it was pushed or for pushing its reporters nothing; seed_budget, seed_first_wave and seed_window, an adaptive seed's budget, copies or streams per holder changed, its first wave sized, its window checked; push_hit, push_late and push_miss, a chunk its parent pushed first, pushed after its deadline released it to pull, or that missed its deadline; request_round, a write cycle's requests of the peer."
 
 [columns.decisions.seq]
 sims = ["strims-sim"]
@@ -2946,7 +2946,7 @@ description = "A push row's chunk: the one pushed (push_hit, push_late) or misse
 sims = ["strims-sim"]
 type = "text"
 none = "empty"
-description = "The rule or cause: an admitted or rejected row's rule (`strims_ppspp::AdmitRule`: subscribed, pin, seed_holder, seed_barred, seed_no_copy, seed_streams_held, unmeasured, measured or silent); a shed's cause (saturated, the uplink saturated; seed_budget, an adaptive seed moved the stream; silent, the child went silent); a pruned row's (silent, lossy or both); a holder_left's (silent, unserved, past_copies, idle or closed)."
+description = "The rule or cause: an admitted or rejected row's rule (`strims_ppspp::AdmitRule`: subscribed, pin, seed_holder, seed_barred, seed_no_copy, seed_streams_held, unmeasured, measured or silent); a shed's cause (saturated, the uplink saturated; seed_budget, an adaptive seed moved the stream; silent, the child went silent; holder_left, the child stopped holding an adaptive seed's copy, the holder_left row before it, of the same node, peer and t_ms, saying why); a pruned row's (silent, lossy or both); a holder_left's (silent, unserved, past_copies, idle or closed)."
 
 [columns.decisions.extra]
 sims = ["strims-sim"]
@@ -2966,14 +2966,14 @@ sims = ["strims-sim"]
 type = "int"
 unit = "bytes/s"
 none = "empty"
-description = "The push rate the node had committed, in bytes per second: the swarm's children at a subscriber's cost plus the node's other swarms' push rate; an admitted, rejected or shed row's."
+description = "The push rate the node had committed, in bytes per second: the swarm's children at a subscriber's cost plus the node's other swarms' push rate (others_bps); an admitted, rejected or saturated shed row's."
 
 [columns.decisions.others_bps]
 sims = ["strims-sim"]
 type = "int"
 unit = "bytes/s"
 none = "empty"
-description = "The node's other swarms' push rate, in bytes per second: an admitted, rejected, shed, seed_budget or seed_first_wave row's."
+description = "The node's other swarms' push rate, in bytes per second: an admitted, rejected, saturated shed, seed_budget or seed_first_wave row's."
 
 [columns.decisions.stream_bps]
 sims = ["strims-sim"]
@@ -2987,7 +2987,7 @@ sims = ["strims-sim"]
 type = "int"
 unit = "bytes/s"
 none = "empty"
-description = "The upload capacity the decision read, in bytes per second: an admitted, rejected or shed row's, the node's meter's capacity as admission and shedding take it (`UploadInfo::relay_capacity`); a seed_budget's or seed_first_wave's, its reading as a first wave takes it (`UploadInfo::capacity`). Empty while unmeasured."
+description = "The upload capacity the decision read, in bytes per second: an admitted, rejected or saturated shed row's, the node's meter's capacity as admission and shedding take it (`UploadInfo::relay_capacity`); a seed_budget's or seed_first_wave's, its reading as a first wave takes it (`UploadInfo::capacity`), which sizes the copies before the budget is measured (a seed_budget's budget_capacity_bps is the one the budget read). Empty while unmeasured."
 
 [columns.decisions.target_permille]
 sims = ["strims-sim"]
@@ -3205,6 +3205,12 @@ unit = "us"
 none = "empty"
 description = "An open_timeout's wait since the node asked the peer for the stream."
 
+[columns.decisions.satellite]
+sims = ["strims-sim"]
+type = "bool"
+none = "empty"
+description = "A holder_joined's: the peer took streams spilled or released from other holders, with no copy of its own (a satellite), rather than a copy."
+
 [columns.decisions.rtt_us]
 sims = ["strims-sim"]
 type = "int"
@@ -3223,6 +3229,13 @@ sims = ["strims-sim"]
 type = "int"
 none = "empty"
 description = "A seed_budget's subscriptions the seed's measured upload pays for."
+
+[columns.decisions.budget_capacity_bps]
+sims = ["strims-sim"]
+type = "int"
+unit = "bytes/s"
+none = "empty"
+description = "A seed_budget's capacity reading the seed's latest check measured the budget from, in bytes per second (`PushStats::seed_budget_capacity`, which meter_samples' budget_capacity_bps reads in the first swarm): of the busy time's meter a reading of its own, bounded by what the seed wrote lately; empty before the budget is measured."
 
 [columns.decisions.early_bps]
 sims = ["strims-sim"]
@@ -3261,7 +3274,7 @@ sims = ["strims-sim"]
 type = "int"
 unit = "ms"
 none = "empty"
-description = "A push_miss's deadline, past which the chunk went to pull, in ms as t_ms: its first sight plus the parent's push delay estimate then."
+description = "A push_miss's push deadline, in ms as t_ms: the one the chunk was marked expected with, from when an announcement first took it past the newest chunk announced, the parent's push delay estimate then, rounded up to 10 ms (`DEADLINE_GRANULARITY`). A chunk the parent could still push before any other holder was expected to answer stayed expected past it, looked at again every 100 ms (`RELEASE_RECHECK`) up to 1 s past its first sight (`DEADLINE_MAX`), and went to pull at t_ms."
 
 [columns.decisions.first_seen_ms]
 sims = ["strims-sim"]

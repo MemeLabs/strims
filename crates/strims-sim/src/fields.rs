@@ -4347,10 +4347,11 @@ pub(crate) mod cols {
         /// misses; switched, the peer opened the stream and became its parent,
         /// replacing another; open_timeout, the peer asked didn't open the
         /// stream in time; holder_joined, holder_left, holder_silent and
-        /// holder_unserved, an adaptive seed gave the peer a copy, took it
-        /// back, or barred it for not announcing what it was pushed or for
-        /// pushing its reporters nothing; seed_budget, seed_first_wave and
-        /// seed_window, an adaptive seed's budget changed, its first wave
+        /// holder_unserved, an adaptive seed gave the peer a copy (or,
+        /// satellite, other holders' streams), took it back, or barred it for
+        /// not announcing what it was pushed or for pushing its reporters
+        /// nothing; seed_budget, seed_first_wave and seed_window, an adaptive
+        /// seed's budget, copies or streams per holder changed, its first wave
         /// sized, its window checked; push_hit, push_late and push_miss, a
         /// chunk its parent pushed first, pushed after its deadline released it
         /// to pull, or that missed its deadline; request_round, a write cycle's
@@ -4366,7 +4367,9 @@ pub(crate) mod cols {
         /// seed_barred, seed_no_copy, seed_streams_held, unmeasured, measured
         /// or silent); a shed's cause (saturated, the uplink saturated;
         /// seed_budget, an adaptive seed moved the stream; silent, the child
-        /// went silent); a pruned row's (silent, lossy or both); a
+        /// went silent; holder_left, the child stopped holding an adaptive
+        /// seed's copy, the holder_left row before it, of the same node, peer
+        /// and t_ms, saying why); a pruned row's (silent, lossy or both); a
         /// holder_left's (silent, unserved, past_copies, idle or closed).
         ///
         /// None is written as an empty field.
@@ -4383,12 +4386,14 @@ pub(crate) mod cols {
         UploadBps,
         /// The push rate the node had committed, in bytes per second: the
         /// swarm's children at a subscriber's cost plus the node's other
-        /// swarms' push rate; an admitted, rejected or shed row's.
+        /// swarms' push rate (others_bps); an admitted, rejected or saturated
+        /// shed row's.
         ///
         /// Unit: bytes/s. None is written as an empty field.
         CommittedBps,
         /// The node's other swarms' push rate, in bytes per second: an
-        /// admitted, rejected, shed, seed_budget or seed_first_wave row's.
+        /// admitted, rejected, saturated shed, seed_budget or seed_first_wave
+        /// row's.
         ///
         /// Unit: bytes/s. None is written as an empty field.
         OthersBps,
@@ -4398,10 +4403,13 @@ pub(crate) mod cols {
         /// Unit: bytes/s. None is written as an empty field.
         StreamBps,
         /// The upload capacity the decision read, in bytes per second: an
-        /// admitted, rejected or shed row's, the node's meter's capacity as
-        /// admission and shedding take it (`UploadInfo::relay_capacity`); a
-        /// seed_budget's or seed_first_wave's, its reading as a first wave
-        /// takes it (`UploadInfo::capacity`). Empty while unmeasured.
+        /// admitted, rejected or saturated shed row's, the node's meter's
+        /// capacity as admission and shedding take it
+        /// (`UploadInfo::relay_capacity`); a seed_budget's or
+        /// seed_first_wave's, its reading as a first wave takes it
+        /// (`UploadInfo::capacity`), which sizes the copies before the budget
+        /// is measured (a seed_budget's budget_capacity_bps is the one the
+        /// budget read). Empty while unmeasured.
         ///
         /// Unit: bytes/s. None is written as an empty field.
         CapacityBps,
@@ -4583,6 +4591,12 @@ pub(crate) mod cols {
         ///
         /// Unit: us. None is written as an empty field.
         WaitedUs,
+        /// A holder_joined's: the peer took streams spilled or released from
+        /// other holders, with no copy of its own (a satellite), rather than a
+        /// copy.
+        ///
+        /// None is written as an empty field.
+        Satellite,
         /// A holder_left's smallest recent ping round trip to the peer; empty
         /// without one.
         ///
@@ -4597,6 +4611,15 @@ pub(crate) mod cols {
         ///
         /// None is written as an empty field.
         Budget,
+        /// A seed_budget's capacity reading the seed's latest check measured
+        /// the budget from, in bytes per second
+        /// (`PushStats::seed_budget_capacity`, which meter_samples'
+        /// budget_capacity_bps reads in the first swarm): of the busy time's
+        /// meter a reading of its own, bounded by what the seed wrote lately;
+        /// empty before the budget is measured.
+        ///
+        /// Unit: bytes/s. None is written as an empty field.
+        BudgetCapacityBps,
         /// A seed_first_wave's store rate since the stream's first chunk, in
         /// bytes per second.
         ///
@@ -4620,8 +4643,14 @@ pub(crate) mod cols {
         ///
         /// Unit: us. None is written as an empty field.
         LagUs,
-        /// A push_miss's deadline, past which the chunk went to pull, in ms as
-        /// t_ms: its first sight plus the parent's push delay estimate then.
+        /// A push_miss's push deadline, in ms as t_ms: the one the chunk was
+        /// marked expected with, from when an announcement first took it past
+        /// the newest chunk announced, the parent's push delay estimate then,
+        /// rounded up to 10 ms (`DEADLINE_GRANULARITY`). A chunk the parent
+        /// could still push before any other holder was expected to answer
+        /// stayed expected past it, looked at again every 100 ms
+        /// (`RELEASE_RECHECK`) up to 1 s past its first sight (`DEADLINE_MAX`),
+        /// and went to pull at t_ms.
         ///
         /// Unit: ms. None is written as an empty field.
         DeadlineMs,
@@ -4720,9 +4749,11 @@ pub(crate) mod cols {
                 Decisions::LagPeakUs => "lag_peak_us",
                 Decisions::LagDeadlineUs => "lag_deadline_us",
                 Decisions::WaitedUs => "waited_us",
+                Decisions::Satellite => "satellite",
                 Decisions::RttUs => "rtt_us",
                 Decisions::Reporters => "reporters",
                 Decisions::Budget => "budget",
+                Decisions::BudgetCapacityBps => "budget_capacity_bps",
                 Decisions::EarlyBps => "early_bps",
                 Decisions::Neighbours => "neighbours",
                 Decisions::Pushed => "pushed",
@@ -4803,6 +4834,7 @@ pub(crate) mod cols {
                 | Decisions::RttUs
                 | Decisions::Reporters
                 | Decisions::Budget
+                | Decisions::BudgetCapacityBps
                 | Decisions::EarlyBps
                 | Decisions::Neighbours
                 | Decisions::Pushed
@@ -4818,7 +4850,7 @@ pub(crate) mod cols {
                 | Decisions::Candidates
                 | Decisions::Requested => Ty::Int,
                 Decisions::Kind | Decisions::Why | Decisions::Action => Ty::Text,
-                Decisions::Extra | Decisions::Counted => Ty::Bool,
+                Decisions::Extra | Decisions::Satellite | Decisions::Counted => Ty::Bool,
             }
         }
     }

@@ -304,7 +304,8 @@ fn a_run_with_tables_keeps_its_trace() {
             spec.packet_log = Some(HostSet::All);
             spec.node_bins = true;
             spec.parent_checks = true;
-            spec.decisions = true;
+            let d = dir.join(format!("{name}-{ms}"));
+            spec.decisions = Some(d.clone());
             spec.timer_log = Some(HostSet::All);
             spec.link_log = Some(HostSet::All);
             spec.sctp_log = Some(HostSet::All);
@@ -314,7 +315,6 @@ fn a_run_with_tables_keeps_its_trace() {
                 (&r.trace_hash, r.reads_hash()),
                 "{name}: {ms} ms bins"
             );
-            let d = dir.join(format!("{name}-{ms}"));
             r.write_tables(&d, bin, true).unwrap();
             let lines = |t: &str| {
                 strims_sim::tables::read_table(&d, t)
@@ -456,7 +456,8 @@ fn a_run_with_tables_keeps_its_trace() {
         spec.forecast_log = true;
         spec.request_logs = true;
         spec.parent_checks = true;
-        spec.decisions = true;
+        let d = dir.join(format!("departing-{how}"));
+        spec.decisions = Some(d.clone());
         spec.timer_log = Some(HostSet::All);
         spec.link_log = Some(HostSet::All);
         spec.sctp_log = Some(HostSet::All);
@@ -467,6 +468,9 @@ fn a_run_with_tables_keeps_its_trace() {
             "{how}"
         );
         assert!(!r.parent_losses.is_empty(), "{how}: no parent departed");
+        // The decisions written as the run went, its departed node's too.
+        r.write_tables(&d, Duration::from_secs(1), false).unwrap();
+        decisions_say_what_they_are(&r, &d);
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -2737,10 +2741,13 @@ fn parent_checks_say_what_they_are(r: &strims_sim::Report, d: &Path) -> BTreeMap
 
 /// The decisions (`Scenario::decisions`) against what they say and the
 /// other logs: each node's numbered from 0 in time order, each of a kind
-/// the module names with the columns its kind has; the first swarm's
-/// parent checks those of `parent_checks`, and its switches the parent
-/// log's, each naming the parent the log had before; a push row's chunk of
-/// the stream it names, a miss's deadline at or after its first sight; a
+/// the module names with the columns its kind has, in a swarm the node
+/// and the hosts it names take part in; the first swarm's parent checks
+/// those of `parent_checks`, and its switches the parent log's, each
+/// naming the parent the log had before (the joins the table's doc gives,
+/// restricted to the first swarm); a push row's chunk of the stream it
+/// names, a miss's deadline at or after its first sight and at or before
+/// the miss; a holder's leaving shedding its subscriptions after it; a
 /// request round asking at most the chunks it found; none lost. Returns
 /// the decisions' count by kind.
 fn decisions_say_what_they_are(r: &strims_sim::Report, d: &Path) -> BTreeMap<String, u64> {
@@ -2752,10 +2759,11 @@ fn decisions_say_what_they_are(r: &strims_sim::Report, d: &Path) -> BTreeMap<Str
             .stream_count
             .max(1) as i64
     };
-    let hosts = r.scenario.hosts.len() as i64;
     let mut kinds: BTreeMap<String, u64> = BTreeMap::new();
     let mut next: BTreeMap<i64, i64> = BTreeMap::new();
-    let mut last = i64::MIN;
+    // Each node's last row: its ms, kind, peer and cause.
+    type Last = (i64, String, Option<i64>, String);
+    let mut last: BTreeMap<i64, Last> = BTreeMap::new();
     // The first swarm's parent checks (ms, node, stream, action, best lag)
     // and switches (ms, node, stream, new parent, replaced parent), as other
     // logs have them.
@@ -2769,8 +2777,6 @@ fn decisions_say_what_they_are(r: &strims_sim::Report, d: &Path) -> BTreeMap<Str
             int(x, "node").unwrap(),
             int(x, "n").unwrap(),
         );
-        assert!(t >= last, "{x:?}: out of order");
-        last = t;
         let want = next.entry(node).or_default();
         assert_eq!(n, *want, "{x:?}");
         *want += 1;
@@ -2779,10 +2785,27 @@ fn decisions_say_what_they_are(r: &strims_sim::Report, d: &Path) -> BTreeMap<Str
         *kinds.entry(kind.to_owned()).or_default() += 1;
         let swarm = int(x, "swarm").unwrap();
         let (peer, stream) = (int(x, "peer"), int(x, "stream"));
+        // The node and the hosts it names take part in the swarm.
+        let of = &r.scenario.swarms[swarm as usize];
+        assert!(of.member(node as usize), "{x:?}");
+        for c in ["peer", "runner_up_peer", "parent"] {
+            assert!(
+                int(x, c).is_none_or(|p| p != node && of.member(p as usize)),
+                "{x:?}: {c}"
+            );
+        }
+        // After the node's row before, and a holder's sheds after its
+        // leaving.
+        let before = last.insert(node, (t, kind.to_owned(), peer, x["why"].clone()));
         assert!(
-            peer.is_none_or(|p| (0..hosts).contains(&p) && p != node),
-            "{x:?}"
+            before.as_ref().is_none_or(|b| b.0 <= t),
+            "{x:?}: out of order"
         );
+        if kind == "shed" && x["why"] == "holder_left" {
+            let b = before.unwrap();
+            let after_leave = b.1 == "holder_left" || (b.1 == "shed" && b.3 == "holder_left");
+            assert!(after_leave && (b.0, b.2) == (t, peer), "{x:?} after {b:?}");
+        }
         // Each kind's own columns.
         let has = |c: &str| !x[c].is_empty();
         let streamed = !matches!(
@@ -2816,6 +2839,11 @@ fn decisions_say_what_they_are(r: &strims_sim::Report, d: &Path) -> BTreeMap<Str
         assert!(int(x, "lag_us").is_none_or(|l| l >= 0), "{x:?}");
         assert_eq!(has("counted"), kind == "push_miss", "{x:?}");
         assert_eq!(has("requested"), kind == "request_round", "{x:?}");
+        assert_eq!(has("satellite"), kind == "holder_joined", "{x:?}");
+        assert!(
+            !has("budget_capacity_bps") || kind == "seed_budget",
+            "{x:?}"
+        );
         assert_eq!(
             has("why"),
             matches!(
@@ -2849,6 +2877,7 @@ fn decisions_say_what_they_are(r: &strims_sim::Report, d: &Path) -> BTreeMap<Str
                     int(x, "first_seen_ms").is_none_or(|f| f <= deadline),
                     "{x:?}"
                 );
+                assert!(deadline <= t, "{x:?}");
             }
             "request_round" => {
                 let requested = int(x, "requested").unwrap();
@@ -2936,20 +2965,20 @@ fn parent_checks_say_what_they_are_where_parents_switch() {
     };
     let plain = run(build(), 1).unwrap();
     let bin = Duration::from_millis(100);
-    let mut spec = build();
-    spec.wire_bins = Some(bin);
-    spec.parent_checks = true;
-    spec.decisions = true;
-    let r = run(spec, 1).unwrap();
-    assert_eq!(
-        (&plain.trace_hash, plain.reads_hash()),
-        (&r.trace_hash, r.reads_hash())
-    );
     let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
         "parent_checks_say_what_they_are_where_parents_switch-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&d);
+    let mut spec = build();
+    spec.wire_bins = Some(bin);
+    spec.parent_checks = true;
+    spec.decisions = Some(d.clone());
+    let r = run(spec, 1).unwrap();
+    assert_eq!(
+        (&plain.trace_hash, plain.reads_hash()),
+        (&r.trace_hash, r.reads_hash())
+    );
     r.write_tables(&d, bin, true).unwrap();
     let actions = parent_checks_say_what_they_are(&r, &d);
     for a in ["vote", "switch", "reset"] {
@@ -3167,6 +3196,64 @@ fn every_hybrid_swarms_hosts_have_meter_samples() {
     meter_samples_cover_every_swarm(&r, &tables);
     channel_bytes_are_every_swarms(&r, &dumps);
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// The decisions of a run of [`three_swarms`], its swarms of 1, 4 and 2
+/// streams: every swarm's, each row's swarm one its node and the hosts it
+/// names take part in and its stream one of that swarm's, a push row's its
+/// chunk's there ([`decisions_say_what_they_are`]); the first swarm's
+/// parent checks and switches meet the truth tables' rows exactly, and
+/// the other swarms', which those tables lack, are there too, so a join
+/// to them is the first swarm's alone.
+#[test]
+fn decisions_name_their_swarm_and_stream() {
+    let d = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "decisions_name_their_swarm_and_stream-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&d);
+    let build = || {
+        let mut s = three_swarms();
+        s.swarms[1].options.stream_count = 4;
+        s.swarms[2].options.stream_count = 2;
+        s
+    };
+    let plain = run(build(), 1).unwrap();
+    let bin = Duration::from_secs(1);
+    let mut spec = build();
+    spec.wire_bins = Some(bin);
+    spec.parent_checks = true;
+    spec.decisions = Some(d.clone());
+    let r = run(spec, 1).unwrap();
+    assert_eq!(
+        (&plain.trace_hash, plain.reads_hash()),
+        (&r.trace_hash, r.reads_hash())
+    );
+    r.write_tables(&d, bin, false).unwrap();
+    decisions_say_what_they_are(&r, &d);
+    let rows = table_rows(&d, "decisions");
+    let of = |swarm: i64, kind: &str| {
+        rows.iter()
+            .filter(|x| int(x, "swarm") == Some(swarm) && x["kind"] == kind)
+            .count()
+    };
+    for swarm in 0..3 {
+        for kind in ["parent_choice", "push_hit"] {
+            assert!(of(swarm, kind) > 0, "swarm {swarm}: no {kind}");
+        }
+    }
+    // The second swarm's streams past the third's count.
+    assert!(
+        rows.iter()
+            .any(|x| int(x, "swarm") == Some(1) && int(x, "stream").is_some_and(|s| s >= 2)),
+        "no stream of the second swarm's past 1"
+    );
+    // The truth tables hold the first swarm's checks alone.
+    assert_eq!(
+        table_rows(&d, "parent_checks").len(),
+        of(0, "parent_choice")
+    );
+    let _ = std::fs::remove_dir_all(&d);
 }
 
 /// The `meter_samples` rows of a run of [`three_swarms`] against its

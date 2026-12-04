@@ -35,10 +35,10 @@
 //! | 16 | `ShedBy` | stream |
 //! | 17 | `Admitted` | stream, rule (`subscribed`, `pin`, `seed_holder`, `seed_barred`, `seed_no_copy`, `seed_streams_held`, `unmeasured`, `measured`, `silent`), extra, upload_rate, committed, others, stream_rate, capacity, target (thousandths), stream_children, holders, copies, held, per_holder |
 //! | 18 | `Rejected` | as `Admitted` |
-//! | 19 | `Shed` | stream, cause (`saturated`, `seed_budget`, `silent`), busy (thousandths), committed, others, capacity, excess, count, room |
-//! | 20 | `HolderJoined` | |
+//! | 19 | `Shed` | stream, cause (`saturated`, `seed_budget`, `silent`, `holder_left`), busy (thousandths), committed, others, capacity, excess, count, room |
+//! | 20 | `HolderJoined` | satellite |
 //! | 21 | `HolderLeft` | why (`silent`, `unserved`, `past_copies`, `idle`, `closed`), copies, rtt |
-//! | 22 | `SeedBudget` | budget, copies, streams, capacity, stream_rate, others |
+//! | 22 | `SeedBudget` | budget, copies, streams, capacity, stream_rate, others, budget_capacity |
 //! | 23 | `SeedWindow` | copies, pushed, behind |
 //! | 24 | `HolderSilent` | |
 //! | 25 | `HolderUnserved` | reporters |
@@ -50,8 +50,9 @@
 //! | 31 | `AnswerRate` | rate, reading |
 //!
 //! Version 1 dumps hold only the fields of kinds 1 to 26 up to `Switched`'s
-//! `from`, `SeedBudget`'s `streams` and the first of the others
-//! ([`KindInfo::v1_fields`]).
+//! `from`, `SeedBudget`'s `streams`, none of `HolderJoined`'s and the first
+//! of the others ([`KindInfo::v1_fields`]). A record written before a kind
+//! gained a field lacks it, and reads 0 there.
 //!
 //! [`strims_ppspp::TapKind`] documents what each means.
 
@@ -268,7 +269,10 @@ pub const TAP_KINDS: &[KindInfo] = &[
         "Shed",
         &[
             num("stream"),
-            named("cause", &["saturated", "seed_budget", "silent"]),
+            named(
+                "cause",
+                &["saturated", "seed_budget", "silent", "holder_left"],
+            ),
             num("busy"),
             num("committed"),
             num("others"),
@@ -279,7 +283,7 @@ pub const TAP_KINDS: &[KindInfo] = &[
         ],
     )
     .since_v1(1),
-    KindInfo::new(20, "HolderJoined", &[]),
+    KindInfo::new(20, "HolderJoined", &[num("satellite")]).since_v1(0),
     KindInfo::new(
         21,
         "HolderLeft",
@@ -303,6 +307,7 @@ pub const TAP_KINDS: &[KindInfo] = &[
             num("capacity"),
             num("stream_rate"),
             num("others"),
+            num("budget_capacity"),
         ],
     )
     .since_v1(3),
@@ -1066,8 +1071,9 @@ fn tap_record(
             ),
             Shed::SeedBudget { room } => r(19, &[s(stream), 1, 0, 0, 0, 0, 0, 0, n(room)]),
             Shed::Silent => r(19, &[s(stream), 2, 0, 0, 0, 0, 0, 0, 0]),
+            Shed::HolderLeft => r(19, &[s(stream), 3, 0, 0, 0, 0, 0, 0, 0]),
         },
-        TapKind::HolderJoined => r(20, &[]),
+        TapKind::HolderJoined { satellite } => r(20, &[flag(satellite)]),
         TapKind::HolderLeft { why, copies, rtt } => {
             let why = match why {
                 HolderLeft::Silent => 0,
@@ -1083,6 +1089,7 @@ fn tap_record(
             copies,
             streams,
             capacity,
+            budget_capacity,
             stream_rate,
             others,
         } => r(
@@ -1094,6 +1101,7 @@ fn tap_record(
                 on(capacity),
                 n(stream_rate),
                 n(others),
+                on(budget_capacity),
             ],
         ),
         TapKind::SeedWindow {
@@ -1336,7 +1344,11 @@ mod tests {
                     count: 1,
                 },
             },
-            TapKind::HolderJoined,
+            TapKind::Shed {
+                stream: 1,
+                why: Shed::HolderLeft,
+            },
+            TapKind::HolderJoined { satellite: true },
             TapKind::HolderLeft {
                 why: HolderLeft::Closed,
                 copies: 1,
@@ -1349,6 +1361,7 @@ mod tests {
                 copies: 1,
                 streams: 1,
                 capacity: None,
+                budget_capacity: Some(1),
                 stream_rate: 1,
                 others: 1,
             },

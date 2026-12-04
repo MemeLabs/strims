@@ -23,10 +23,16 @@
 //! one tap; a ppspp capture takes it too, and doesn't mix with them.
 //!
 //! `row` maps a record to its row, whose columns are
-//! `crates/strims-wan/fields.toml`'s (`[columns.decisions.*]`).
+//! `crates/strims-wan/fields.toml`'s (`[columns.decisions.*]`). The run
+//! writes the rows as it takes the records ([`Writer`]), at each stats
+//! sample and once the nodes are gone, rather than holding them to its end:
+//! a row's record is a few hundred bytes, and the push rows come at the
+//! stream's chunk rate at every node.
 //!
 //! [`Scenario::parent_checks`]: crate::Scenario::parent_checks
 
+use std::io;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use strims_base::time::Time;
@@ -34,12 +40,11 @@ use strims_ppspp::{Admission, AdmitRule, LagEstimate, Shed, TapKind};
 
 use crate::fields::cols::Decisions as C;
 use crate::spec::HostIx;
-use crate::tables::ms_since;
+use crate::tables::{Table, ms_since};
 
-/// A decision of `node`'s swarm controller ([`crate::Report::decisions`]):
-/// a tap event of a kind [`kind_name`] names, as the node's decision log
-/// gave it, its hosts named by index (`None` for none, or one the node
-/// couldn't name).
+/// A decision of `node`'s swarm controller: a tap event of a kind
+/// [`kind_name`] names, as the node's decision log gave it, its hosts named
+/// by index (`None` for none, or one the node couldn't name).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DecisionRecord {
     /// When, in run time: the end of the node's pass that decided.
@@ -101,7 +106,7 @@ pub fn kind_name(kind: &TapKind) -> Option<&'static str> {
         TapKind::Pruned { .. } => "pruned",
         TapKind::Switched { .. } => "switched",
         TapKind::OpenTimeout { .. } => "open_timeout",
-        TapKind::HolderJoined => "holder_joined",
+        TapKind::HolderJoined { .. } => "holder_joined",
         TapKind::HolderLeft { .. } => "holder_left",
         TapKind::HolderSilent => "holder_silent",
         TapKind::HolderUnserved { .. } => "holder_unserved",
@@ -135,7 +140,7 @@ pub fn kind_name(kind: &TapKind) -> Option<&'static str> {
 
 /// The table's columns, in the order fields.toml declares them, so that a
 /// column's index in [`Row`] is its discriminant.
-pub(crate) const COLUMNS: [C; 67] = [
+pub(crate) const COLUMNS: [C; 69] = [
     C::TMs,
     C::Node,
     C::N,
@@ -185,9 +190,11 @@ pub(crate) const COLUMNS: [C; 67] = [
     C::LagPeakUs,
     C::LagDeadlineUs,
     C::WaitedUs,
+    C::Satellite,
     C::RttUs,
     C::Reporters,
     C::Budget,
+    C::BudgetCapacityBps,
     C::EarlyBps,
     C::Neighbours,
     C::Pushed,
@@ -314,6 +321,62 @@ fn per_holder(n: u64) -> Option<u64> {
     (n != usize::MAX as u64).then_some(n)
 }
 
+/// The `decisions` table as a run writes it: each record's row
+/// ([`row`]) as the run takes it, numbered in its node's order.
+pub(crate) struct Writer {
+    table: Table,
+    dir: PathBuf,
+    /// The first swarm's stream start, in run time: the rows' times are ms
+    /// from it.
+    start: Duration,
+    /// Each host's rows so far: its next row's `n`.
+    made: Vec<u64>,
+}
+
+impl std::fmt::Debug for Writer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Writer")
+            .field("dir", &self.dir)
+            .field("rows", &self.made.iter().sum::<u64>())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Writer {
+    /// Creates the table in `dir` for `hosts` hosts, its times from
+    /// `start`.
+    pub(crate) fn new(dir: &Path, start: Duration, hosts: usize) -> io::Result<Writer> {
+        std::fs::create_dir_all(dir)?;
+        Ok(Writer {
+            table: Table::new(dir, &COLUMNS)?,
+            dir: dir.to_owned(),
+            start,
+            made: vec![0; hosts],
+        })
+    }
+
+    /// Writes `r`'s row, the next of its node's.
+    pub(crate) fn write(&mut self, r: &DecisionRecord) {
+        if r.node >= self.made.len() {
+            self.made.resize(r.node + 1, 0);
+        }
+        let Some(n) = self.made.get_mut(r.node) else {
+            return;
+        };
+        self.table.opt_fields(&row(r, *n, self.start));
+        *n += 1;
+    }
+
+    /// Writes the rows not written yet and the table's schema: the first
+    /// write that failed, if one did, naming the table's directory.
+    pub(crate) fn finish(self) -> Result<(), String> {
+        let dir = self.dir;
+        self.table
+            .finish()
+            .map_err(|e| format!("decisions in {}: {e}", dir.display()))
+    }
+}
+
 /// Record `r`'s row, the `n`th of its node's, its times in ms from
 /// `start` (the first swarm's stream start, in run time).
 pub(crate) fn row(r: &DecisionRecord, n: u64, start: Duration) -> Row {
@@ -365,6 +428,7 @@ pub(crate) fn row(r: &DecisionRecord, n: u64, start: Duration) -> Row {
                     f.int(C::StreamsKept, room);
                 }
                 Shed::Silent => f.text(C::Why, "silent"),
+                Shed::HolderLeft => f.text(C::Why, "holder_left"),
             }
         }
         TapKind::ShedBy { stream: s } | TapKind::Declined { stream: s } => stream(&mut f, s),
@@ -408,7 +472,8 @@ pub(crate) fn row(r: &DecisionRecord, n: u64, start: Duration) -> Row {
             stream(&mut f, s);
             f.us(C::WaitedUs, waited);
         }
-        TapKind::HolderJoined | TapKind::HolderSilent => {}
+        TapKind::HolderJoined { satellite } => f.flag(C::Satellite, satellite),
+        TapKind::HolderSilent => {}
         TapKind::HolderLeft { why, copies, rtt } => {
             f.text(C::Why, strims_ppspp::holder_left_name(why));
             f.int(C::Copies, copies);
@@ -420,6 +485,7 @@ pub(crate) fn row(r: &DecisionRecord, n: u64, start: Duration) -> Row {
             copies,
             streams,
             capacity,
+            budget_capacity,
             stream_rate,
             others,
         } => {
@@ -427,6 +493,7 @@ pub(crate) fn row(r: &DecisionRecord, n: u64, start: Duration) -> Row {
             f.int(C::Copies, copies);
             f.opt(C::PerHolder, per_holder(streams));
             f.opt(C::CapacityBps, capacity);
+            f.opt(C::BudgetCapacityBps, budget_capacity);
             f.int(C::StreamBps, stream_rate);
             f.int(C::OthersBps, others);
         }
@@ -506,7 +573,7 @@ mod tests {
         DecisionRecord {
             at: Duration::from_millis(3_250),
             node: 4,
-            swarm: Some(0),
+            swarm: Some(1),
             streams: 8,
             peer: Some(7),
             runner_up: None,
@@ -534,7 +601,7 @@ mod tests {
             ("t_ms", "1250"),
             ("node", "4"),
             ("n", "5"),
-            ("swarm", "0"),
+            ("swarm", "1"),
             ("peer", "7"),
         ];
         assert_eq!(common, own(&want), "{r:?}");
@@ -653,7 +720,7 @@ mod tests {
                 stream: 0,
                 waited: D::ZERO,
             },
-            TapKind::HolderJoined,
+            TapKind::HolderJoined { satellite: false },
             TapKind::HolderLeft {
                 why: HolderLeft::Idle,
                 copies: 0,
@@ -666,6 +733,7 @@ mod tests {
                 copies: 0,
                 streams: 0,
                 capacity: None,
+                budget_capacity: None,
                 stream_rate: 0,
                 others: 0,
             },
@@ -733,14 +801,14 @@ mod tests {
                 ("stream_children", "3"),
             ])
         );
-        // An adaptive seed's rule: its grant's readings, the share empty
-        // while unmeasured; capacity unmeasured.
+        // An adaptive seed's rule: its grant's readings; capacity
+        // unmeasured.
         why.rule = AdmitRule::SeedNoCopy;
         why.capacity = None;
         why.holders = 4;
-        why.copies = 4;
-        why.held = 0;
-        why.per_holder = usize::MAX as u64;
+        why.copies = 5;
+        why.held = 2;
+        why.per_holder = 6;
         let r = record(TapKind::Rejected { stream: 1, why });
         assert_eq!(
             kind_fields(&r),
@@ -755,10 +823,15 @@ mod tests {
                 ("target_permille", "800"),
                 ("stream_children", "3"),
                 ("holders", "4"),
-                ("copies", "4"),
-                ("held", "0"),
+                ("copies", "5"),
+                ("held", "2"),
+                ("per_holder", "6"),
             ])
         );
+        // The share empty while the budget is unmeasured.
+        why.per_holder = usize::MAX as u64;
+        let r = record(TapKind::Rejected { stream: 1, why });
+        assert!(!kind_fields(&r).iter().any(|(c, _)| *c == "per_holder"));
     }
 
     #[test]
@@ -766,7 +839,7 @@ mod tests {
         let why = Shed::Saturated {
             busy: 970,
             committed: 1_500_000,
-            others: 0,
+            others: 200_000,
             capacity: 1_250_000,
             excess: 500_000,
             count: 2,
@@ -778,7 +851,7 @@ mod tests {
                 ("stream", "3"),
                 ("why", "saturated"),
                 ("committed_bps", "1500000"),
-                ("others_bps", "0"),
+                ("others_bps", "200000"),
                 ("capacity_bps", "1250000"),
                 ("busy_permille", "970"),
                 ("excess_bps", "500000"),
@@ -797,11 +870,10 @@ mod tests {
                 ("streams_kept", "2")
             ])
         );
-        let r = record(TapKind::Shed {
-            stream: 3,
-            why: Shed::Silent,
-        });
-        assert_eq!(kind_fields(&r), own(&[("stream", "3"), ("why", "silent")]));
+        for (why, name) in [(Shed::Silent, "silent"), (Shed::HolderLeft, "holder_left")] {
+            let r = record(TapKind::Shed { stream: 3, why });
+            assert_eq!(kind_fields(&r), own(&[("stream", "3"), ("why", name)]));
+        }
     }
 
     #[test]
@@ -823,32 +895,33 @@ mod tests {
             runner_up: Some((PeerKey::default(), D::from_micros(9_000))),
             unready: 1,
             subscriber: 2,
-            backed_off: 0,
-            stale: 3,
-            behind: 1,
-            votes: 2,
+            backed_off: 3,
+            stale: 4,
+            behind: 5,
+            votes: 6,
             parent_have: Some(D::from_micros(40_000)),
-            parent_push: None,
+            parent_push: Some(D::from_micros(55_000)),
         };
-        let mut r = record(TapKind::ParentChoice { stream: 0, choice });
+        let mut r = record(TapKind::ParentChoice { stream: 3, choice });
         r.runner_up = Some(9);
-        r.parent = Some(0);
+        r.parent = Some(2);
         assert_eq!(
             kind_fields(&r),
             own(&[
-                ("stream", "0"),
+                ("stream", "3"),
                 ("action", "vote"),
                 ("best_lag_us", "4000"),
                 ("runner_up_peer", "9"),
                 ("runner_up_lag_us", "9000"),
-                ("parent", "0"),
+                ("parent", "2"),
                 ("parent_have_us", "40000"),
+                ("parent_push_us", "55000"),
                 ("unready", "1"),
                 ("subscriber", "2"),
-                ("backed_off", "0"),
-                ("stale", "3"),
-                ("behind", "1"),
-                ("votes", "2"),
+                ("backed_off", "3"),
+                ("stale", "4"),
+                ("behind", "5"),
+                ("votes", "6"),
             ])
         );
     }
@@ -863,7 +936,7 @@ mod tests {
             miss_rate_ppm: 450_000,
             expected: 40,
             pushes: 22,
-            age: None,
+            age: Some(D::from_millis(2_500)),
             lag: LagEstimate {
                 mean: D::from_micros(30_000),
                 dev: D::from_micros(5_000),
@@ -882,6 +955,7 @@ mod tests {
                 ("miss_rate_ppm", "450000"),
                 ("expected", "40"),
                 ("pushes", "22"),
+                ("age_us", "2500000"),
                 ("lag_mean_us", "30000"),
                 ("lag_dev_us", "5000"),
                 ("lag_peak_us", "80000"),
@@ -921,9 +995,11 @@ mod tests {
 
     #[test]
     fn a_seeds_holder_rows_hold_why_and_what() {
-        for kind in [TapKind::HolderJoined, TapKind::HolderSilent] {
-            assert_eq!(kind_fields(&record(kind)), own(&[]));
+        for (satellite, flag) in [(false, "false"), (true, "true")] {
+            let r = record(TapKind::HolderJoined { satellite });
+            assert_eq!(kind_fields(&r), own(&[("satellite", flag)]));
         }
+        assert_eq!(kind_fields(&record(TapKind::HolderSilent)), own(&[]));
         let r = record(TapKind::HolderLeft {
             why: HolderLeft::PastCopies,
             copies: 3,
@@ -944,8 +1020,9 @@ mod tests {
             copies: 3,
             streams: 4,
             capacity: Some(1_000_000),
+            budget_capacity: Some(900_000),
             stream_rate: 31_250,
-            others: 0,
+            others: 7_500,
         });
         r.peer = None;
         // Its fields past the common ones: a seed_* row has no peer.
@@ -954,19 +1031,20 @@ mod tests {
             assert_eq!(all.remove(0), ("t_ms", "1250".to_owned()));
             assert_eq!(all.remove(0), ("node", "4".to_owned()));
             assert_eq!(all.remove(0), ("n", "0".to_owned()));
-            assert_eq!(all.remove(0), ("swarm", "0".to_owned()));
+            assert_eq!(all.remove(0), ("swarm", "1".to_owned()));
             assert_eq!(all.remove(0).0, "kind");
             all
         };
         assert_eq!(
             own_of(&r),
             own(&[
-                ("others_bps", "0"),
+                ("others_bps", "7500"),
                 ("stream_bps", "31250"),
                 ("capacity_bps", "1000000"),
                 ("copies", "3"),
                 ("per_holder", "4"),
                 ("budget", "12"),
+                ("budget_capacity_bps", "900000"),
             ])
         );
         // Unmeasured: no capacity and no share.
@@ -975,13 +1053,14 @@ mod tests {
             copies: 2,
             streams: usize::MAX as u64,
             capacity: None,
+            budget_capacity: None,
             stream_rate: 31_250,
-            others: 0,
+            others: 7_500,
         };
         assert_eq!(
             own_of(&r),
             own(&[
-                ("others_bps", "0"),
+                ("others_bps", "7500"),
                 ("stream_bps", "31250"),
                 ("copies", "2"),
                 ("budget", "0"),
@@ -1086,7 +1165,7 @@ mod tests {
             cap: 65_536,
             in_flight: 16_384,
             room: 12,
-            fit: 3,
+            fit: 5,
             candidates: 9,
             requested: 3,
         }));
@@ -1097,7 +1176,7 @@ mod tests {
                 ("window_bytes", "65536"),
                 ("in_flight_bytes", "16384"),
                 ("room", "12"),
-                ("fit", "3"),
+                ("fit", "5"),
                 ("candidates", "9"),
                 ("requested", "3"),
             ])

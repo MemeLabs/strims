@@ -389,10 +389,6 @@ pub(crate) struct WorldState {
     /// decision log gave them ([`World::parent_checks`]): the host, its
     /// incarnation, the check.
     pub checks: Vec<(HostIx, u32, DecisionInfo)>,
-    /// With [`Scenario::decisions`], every node's swarm-controller
-    /// decisions as its decision log gave them, in the order each node made
-    /// them ([`World::decisions`]).
-    pub decisions: Vec<DecisionRecord>,
     /// With [`Scenario::loops`], the loop analysis ([`crate::loops`]).
     pub loops: Option<crate::loops::Loops>,
 }
@@ -490,10 +486,14 @@ pub(crate) struct World {
     checks_rx: mpsc::Receiver<(HostIx, u32, DecisionLogEntry)>,
     /// With [`Scenario::decisions`], the nodes' decision logs' channel,
     /// their decisions ([`crate::decisions::kind_name`]) and lost counts
-    /// alone: the records take what came at each stats sample
+    /// alone: the table takes what came at each stats sample
     /// ([`World::take_decisions`]).
     decisions_tx: mpsc::Sender<(HostIx, u32, DecisionLogEntry)>,
     decisions_rx: mpsc::Receiver<(HostIx, u32, DecisionLogEntry)>,
+    /// With [`Scenario::decisions`] and the tables, the `decisions` table
+    /// as the run writes it, or why it couldn't be made; taken when the
+    /// run ends ([`World::finish_decisions`]).
+    decisions: RefCell<Option<Result<crate::decisions::Writer, String>>>,
     /// With [`Scenario::loops`], the nodes' parent and decision logs'
     /// channel, in the order the nodes made the entries: the analysis
     /// takes what came at each stats sample ([`World::take_loops`]).
@@ -683,7 +683,6 @@ impl World {
             skipped_faults: Vec::new(),
             parents: Vec::new(),
             checks: Vec::new(),
-            decisions: Vec::new(),
             loops: spec.loops.then(crate::loops::Loops::default),
         };
         let send_buffers = spec.wan.and(spec.send_buffer).map(SendBuffers::new);
@@ -706,6 +705,14 @@ impl World {
             .meter_capture
             .as_deref()
             .map(|dir| MeterFiles::new(dir, &spec, seed));
+        let decisions = spec
+            .decisions
+            .as_deref()
+            .zip(spec.wire_bins.and(spec.swarms.first()))
+            .map(|(dir, first)| {
+                crate::decisions::Writer::new(dir, first.start, spec.hosts.len())
+                    .map_err(|e| format!("decisions in {}: {e}", dir.display()))
+            });
         World {
             seed,
             meter_files,
@@ -736,6 +743,7 @@ impl World {
             checks_rx,
             decisions_tx,
             decisions_rx,
+            decisions: RefCell::new(decisions),
             loops_tx,
             loops_rx,
             st: RefCell::new(st),
@@ -933,7 +941,8 @@ impl World {
             })));
         }
         let checks = (tables && self.spec.parent_checks).then(|| self.checks_tx.clone());
-        let decisions = (tables && self.spec.decisions).then(|| self.decisions_tx.clone());
+        let decisions =
+            (tables && self.spec.decisions.is_some()).then(|| self.decisions_tx.clone());
         if self.spec.loops || checks.is_some() || decisions.is_some() {
             let loops = self.spec.loops.then(|| self.loops_tx.clone());
             c.decision_log = Some(DecisionSink(Arc::new(move |e| {
@@ -2238,15 +2247,22 @@ impl World {
         });
     }
 
-    /// Moves what the nodes' decision logs sent into the records
-    /// ([`WorldState::decisions`]): each decision in run time, its hosts
-    /// named by index and its swarm by the scenario's, and each host's count
-    /// of the tap events its buffers left out
+    /// Writes what the nodes' decision logs sent into the `decisions` table
+    /// ([`crate::decisions::Writer`]): each decision in run time, its hosts
+    /// named by index and its swarm by the scenario's; and counts each
+    /// host's tap events its buffers left out
     /// ([`HostState::decisions_lost`]).
     pub(crate) fn take_decisions(&self) {
-        if !self.spec.decisions {
+        let mut table = self.decisions.borrow_mut();
+        let Some(table) = table.as_mut() else {
             return;
-        }
+        };
+        let Ok(table) = table else {
+            // A table that couldn't be made fails the run at its end
+            // ([`World::finish_decisions`]).
+            self.decisions_rx.try_iter().for_each(drop);
+            return;
+        };
         self.record(|st| {
             for (h, inc, e) in self.decisions_rx.try_iter() {
                 let d = match e {
@@ -2278,19 +2294,18 @@ impl World {
                     epoch,
                     kind: d.kind,
                 };
-                st.decisions.push(r);
+                table.write(&r);
             }
         });
     }
 
-    /// Every node's swarm-controller decisions
-    /// ([`crate::Report::decisions`]), in run time, nodes' at one time in
-    /// their order, a node's in the order it made them.
-    pub fn decisions(&self) -> Vec<DecisionRecord> {
-        self.take_decisions();
-        let mut out = std::mem::take(&mut self.st.borrow_mut().decisions);
-        out.sort_by_key(|r| (r.at, r.node));
-        out
+    /// Writes the `decisions` table's last rows and its schema, once the
+    /// last decisions are taken: the first failure to make or write it.
+    pub(crate) fn finish_decisions(&self) -> Result<(), String> {
+        match self.decisions.borrow_mut().take() {
+            Some(table) => table?.finish(),
+            None => Ok(()),
+        }
     }
 
     /// Every node's parent checks of the first scenario swarm

@@ -56,7 +56,9 @@ pub fn run(spec: Scenario, seed: u64) -> Result<Report, String> {
         records_peak: records_counters.map_or(0, |r| r.peak()),
         samples: w.st.borrow().memory_samples.clone(),
     });
-    Ok(report(&w, sim_secs, wall_secs, memory, wan))
+    let r = report(&w, sim_secs, wall_secs, memory, wan);
+    w.finish_decisions()?;
+    Ok(r)
 }
 
 /// Simulates a seed streaming to a viewer over TCP for a few seconds, on a
@@ -508,10 +510,11 @@ fn report(
     memory: Option<MemoryReport>,
     mut wan: Option<WanReport>,
 ) -> Report {
-    // The nodes' last parent log entries and checks, their lost counts the
-    // hosts'.
+    // The nodes' last parent log entries, checks and decisions, their lost
+    // counts the hosts'.
     w.take_parents();
     w.take_checks();
+    w.take_decisions();
     let mut st = w.st.borrow_mut();
     // The associations' events the run took, before those the scheduler
     // still held, each association's in time order.
@@ -602,7 +605,6 @@ fn report(
     drop(st);
     let parent_changes = w.parent_changes();
     let parent_checks = w.parent_checks();
-    let decisions = w.decisions();
     if w.spec.probes.is_some() {
         vpn.unicast_by_phase = control::unicast_phases(w);
         vpn.lookups_by_phase = control::lookup_phases(w);
@@ -635,7 +637,6 @@ fn report(
         parent_losses,
         parent_changes,
         parent_checks,
-        decisions,
         loops,
         skipped_faults,
     };

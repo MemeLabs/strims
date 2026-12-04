@@ -849,11 +849,12 @@ pub struct Scenario {
     pub parent_checks: bool,
     /// With [`Scenario::wire_bins`], every node's decision log
     /// (`NodeConfig::decision_log`) keeps its swarm controllers' decisions
-    /// ([`crate::decisions`]) for the tables' `decisions`
-    /// (`STRIMS_SIM_DECISIONS=1`), beside the parent checks and the loop
-    /// analysis, which the same log feeds. The log changes no decision, so
-    /// no trace; a capture takes the tap it would, so the two don't mix.
-    pub decisions: bool,
+    /// ([`crate::decisions`]), which the run writes into this directory's
+    /// `decisions` table as it takes them (`STRIMS_SIM_DECISIONS=1`: the
+    /// tables' directory), beside the parent checks and the loop analysis,
+    /// which the same log feeds. The log changes no decision, so no trace;
+    /// a capture takes the tap it would, so the two don't mix.
+    pub decisions: Option<PathBuf>,
     /// TCP writes in pieces of at most this many bytes, as segments: the
     /// window model ([`SendBuffer::window`]) then fills a window segment by
     /// segment, as real TCP does, where a whole write of up to a GSO
@@ -1497,7 +1498,7 @@ impl Scenario {
             packet_log: None,
             node_bins: false,
             parent_checks: false,
-            decisions: false,
+            decisions: None,
             tcp_segment: None,
             stored_chunks: false,
             meter_log: None,

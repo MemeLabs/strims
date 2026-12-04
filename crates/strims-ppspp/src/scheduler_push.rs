@@ -947,6 +947,11 @@ pub(crate) struct PushState {
     /// Deadlines of push-expected chunks. Bound: [`max_pending_requests`]
     /// (one live window); chunks past it are left to pull.
     deadlines: BinQueue,
+    /// The deadlines the chunks in `deadlines` were marked with, of those
+    /// a recheck kept expected past them ([`RELEASE_RECHECK`]), for the
+    /// tap's [`TapKind::PushMiss`]: set only while the tap is on, and taken
+    /// as `deadlines` pops each. Bound: `deadlines`'.
+    held_past: BTreeMap<Bin, Time>,
     /// Chunks expected from a parent. Bound: the window (pruned at GC,
     /// cleared on arrival).
     marked: Map,
@@ -1011,6 +1016,7 @@ impl PushState {
             subs: vec![Subscription::default(); streams],
             open: 0,
             deadlines: BinQueue::default(),
+            held_past: BTreeMap::new(),
             marked: Map::new(),
             released: Map::new(),
             missed: BTreeMap::new(),
@@ -1532,7 +1538,7 @@ impl SwarmState {
     /// against an idle uplink's readings. Spill weighs what a holder's link
     /// delivered since the last check against what was written over about as
     /// long. The meters take it as it is (`SwarmFacts::stream_rate`).
-    fn stream_rate(&mut self, now: Time) -> f64 {
+    pub(crate) fn stream_rate(&mut self, now: Time) -> f64 {
         let streams = f64::from(self.stream_count.max(1));
         let Some(p) = self.push.as_mut() else {
             return 0.0;
@@ -1736,7 +1742,10 @@ impl PeerSwarmScheduler {
             return;
         };
         let mut released = 0u64;
-        while let Some((x, deadline)) = p.deadlines.pop_le_at(now) {
+        while let Some((x, due)) = p.deadlines.pop_le_at(now) {
+            // The deadline the chunk was marked with, past which a recheck
+            // may have kept it.
+            let deadline = p.held_past.remove(&x).unwrap_or(due);
             if !p.marked.filled_at(x) {
                 continue;
             }
@@ -1767,6 +1776,9 @@ impl PeerSwarmScheduler {
                     .map(|d| now + d);
                 if pull.is_none_or(|t| cap + ROUTE_MARGIN < t) {
                     p.deadlines.push(x, cap.min(now + RELEASE_RECHECK));
+                    if s.tap.is_on() {
+                        p.held_past.insert(x, deadline);
+                    }
                     continue;
                 }
             }
@@ -3270,7 +3282,7 @@ impl PeerSwarmScheduler {
                 stream,
                 why: Shed::Saturated {
                     busy: (busy * 1000.0) as u64,
-                    committed: committed as u64,
+                    committed: total as u64,
                     others: others as u64,
                     capacity: cap as u64,
                     excess: excess as u64,

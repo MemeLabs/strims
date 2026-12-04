@@ -401,10 +401,12 @@ arrivals, spec_requests, parks, asks, haves, packets and hosts to viewers
 USING (k, src, node) (`node`, the viewers' `host`), packets and sctp_events
 to hosts the same, a decision to the node's state then by node and time
 (meter_samples ASOF ON (k, src, node) and meter_samples.t_ms <=
-decisions.t_ms; peer_samples the same and peer = decisions.peer; node_bins
-ON bin = decisions.t_ms // runs.bin_ms; parents, a history, its last
-change before the decision's ms), sctp_events to link_writes ON (k, src,
-node, peer, link), a shaper
+decisions.t_ms, every host's, its meter and truth node-wide, its role,
+children and seed budget columns the first swarm's; and where
+decisions.swarm = 0, as these hold the first swarm's alone: peer_samples
+the same and peer = decisions.peer; node_bins ON bin = decisions.t_ms //
+runs.bin_ms; parents, a history, its last change before the decision's
+ms), sctp_events to link_writes ON (k, src, node, peer, link), a shaper
 replay's packets to its source run's ON (the replay's env SOURCE_K = k,
 node, n),
 and asks and haves to arrivals on the peer's holds (arrivals.node =

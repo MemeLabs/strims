@@ -42,7 +42,9 @@
 //! `STRIMS_SIM_PARENT_CHECKS=1`, the `parent_checks` table, and the tap's
 //! events of any kind the nodes' buffers left out (`parent_checks_lost`);
 //! with `STRIMS_SIM_DECISIONS=1`, the `decisions` table
-//! ([`crate::decisions`]), and those events again (`decisions_lost`).
+//! ([`crate::decisions`]), which the run writes into its directory
+//! ([`Scenario::decisions`]) as it goes, and those events again
+//! (`decisions_lost`).
 //!
 //! The runners' counters reach the bins from the nodes themselves
 //! (`NodeConfig::stats_bins`), read at each edge before the node's first
@@ -63,6 +65,7 @@
 //! (`path_probes`).
 //!
 //! [`Scenario::stats_every`]: crate::Scenario::stats_every
+//! [`Scenario::decisions`]: crate::Scenario::decisions
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -853,9 +856,6 @@ impl Report {
         if self.scenario.parent_checks {
             self.parent_checks_table(dir, start)?.finish()?;
         }
-        if self.scenario.decisions {
-            self.decisions_table(dir, start)?.finish()?;
-        }
         let hostile = |h: HostIx| {
             matches!(
                 self.scenario.hosts.get(h).map(|x| x.class),
@@ -997,7 +997,7 @@ impl Report {
             let lost: u64 = self.hosts.iter().map(|h| h.parent_checks_lost).sum();
             meta.int(MetaInt::ParentChecksLost, lost);
         }
-        if self.scenario.decisions {
+        if self.scenario.decisions.is_some() {
             let lost: u64 = self.hosts.iter().map(|h| h.decisions_lost).sum();
             meta.int(MetaInt::DecisionsLost, lost);
         }
@@ -1083,20 +1083,6 @@ impl Report {
                 c.behind.to_string(),
                 c.votes.to_string(),
             ]);
-        }
-        Ok(t)
-    }
-
-    /// The `decisions` table ([`Report::decisions`], each row
-    /// [`crate::decisions::row`]'s), times in ms from `start`, each node's
-    /// decisions numbered in the order it made them.
-    fn decisions_table(&self, dir: &Path, start: Duration) -> io::Result<Table> {
-        let mut t = Table::new(dir, &crate::decisions::COLUMNS)?;
-        let mut made: BTreeMap<HostIx, u64> = BTreeMap::new();
-        for r in &self.decisions {
-            let n = made.entry(r.node).or_default();
-            t.opt_fields(&crate::decisions::row(r, *n, start));
-            *n += 1;
         }
         Ok(t)
     }

@@ -121,10 +121,19 @@ pub enum TapKind {
     },
     /// A chunk expected from the stream's parent (the event's peer, if it
     /// still is one) missed its `deadline` and went to pull. `first_seen`
-    /// is when we first learned of it; the deadline was the parent's push
-    /// delay estimate then, on top. `counted` is whether the miss counted
-    /// against the open parent (the chunk is past its start); `lag` is that
-    /// parent's estimate now.
+    /// is when we first learned of it. `deadline` is the one the chunk was
+    /// marked expected with: from when an announcement first took it past
+    /// the newest chunk announced, the parent's push delay estimate then,
+    /// rounded up to [`DEADLINE_GRANULARITY`]. A chunk the parent could
+    /// still push before any other holder was expected to answer stayed
+    /// expected past it, looked at again every [`RELEASE_RECHECK`] up to
+    /// [`DEADLINE_MAX`] past its first sight, and went to pull at the event.
+    /// `counted` is whether the miss counted against the open parent (the
+    /// chunk is past its start); `lag` is that parent's estimate now.
+    ///
+    /// [`DEADLINE_GRANULARITY`]: crate::scheduler_peer::push::DEADLINE_GRANULARITY
+    /// [`RELEASE_RECHECK`]: crate::scheduler_peer::push::RELEASE_RECHECK
+    /// [`DEADLINE_MAX`]: crate::scheduler_peer::push::DEADLINE_MAX
     PushMiss {
         bin: Bin,
         deadline: Time,
@@ -183,16 +192,23 @@ pub enum TapKind {
         why: Admission,
     },
     /// We closed the child's subscription to `stream`: our uplink is
-    /// saturated, or a seed's budget no longer covers it.
+    /// saturated, a seed's budget no longer covers it, the child went
+    /// silent, or it stopped holding a seed's copy.
     Shed {
         stream: Stream,
         why: Shed,
     },
 
-    /// The seed gave the peer a copy to hold.
-    HolderJoined,
+    /// The seed gave the peer a copy to hold, or (`satellite`) streams
+    /// spilled or released from other holders, with no copy of its own.
+    HolderJoined {
+        satellite: bool,
+    },
     /// The seed took the peer's copy back. `copies` is the seed's copies
-    /// then, and `rtt` the peer's smallest recent ping round trip.
+    /// then, and `rtt` the peer's smallest recent ping round trip. Its
+    /// subscriptions close after it, each a [`TapKind::Shed`]
+    /// ([`Shed::HolderLeft`]), but for a closed channel's, which end with
+    /// it.
     HolderLeft {
         why: HolderLeft,
         copies: u64,
@@ -208,18 +224,22 @@ pub enum TapKind {
     },
     /// The seed's budget changed: subscriptions its measured upload pays
     /// for, copies and streams per holder; a subscriber's cost and the
-    /// node's other swarms' push rate it was computed from; and
-    /// `capacity`, the node's meter's reading as a first wave takes it
-    /// (`UploadInfo::capacity` over `UploadInfo::for_budget`), which sizes
-    /// the copies before the budget is measured. Of the busy time's meter it
-    /// isn't the reading a measured budget takes, which is bounded by what the
-    /// seed wrote lately
-    /// ([`PushStats::seed_budget_capacity`](crate::PushStats::seed_budget_capacity)).
+    /// node's other swarms' push rate it was computed from;
+    /// `budget_capacity`, the capacity reading the latest check measured
+    /// the budget from (`UploadInfo::seed_capacity` over
+    /// `UploadInfo::for_budget`, as
+    /// [`PushStats::seed_budget_capacity`](crate::PushStats::seed_budget_capacity)),
+    /// `None` before the budget is measured; and `capacity`, the node's
+    /// meter's reading as a first wave takes it (`UploadInfo::capacity`
+    /// over `UploadInfo::for_budget`), which sizes the copies before the
+    /// budget is measured. Of the busy time's meter the two differ: the
+    /// budget's is bounded by what the seed wrote lately.
     SeedBudget {
         budget: u64,
         copies: u64,
         streams: u64,
         capacity: Option<u64>,
+        budget_capacity: Option<u64>,
         stream_rate: u64,
         others: u64,
     },
@@ -331,8 +351,9 @@ pub enum Shed {
     /// The uplink was busy at least the shed target of the time
     /// ([`UtilizationTargets::shed`](crate::scheduler_peer::push::UtilizationTargets::shed),
     /// [`SHED_UTILIZATION`](crate::scheduler_peer::push::SHED_UTILIZATION) at
-    /// margin 1; `busy` in thousandths), and the committed push rate (`committed`, our
-    /// children's, plus `others`, the node's other swarms') was over the
+    /// margin 1; `busy` in thousandths), and the committed push rate
+    /// (`committed`, as [`Admission`]'s: our children at a subscriber's cost
+    /// plus `others`, the node's other swarms' share of it) was over the
     /// interior target of `capacity` ([`Upload`]'s): `excess` is this
     /// swarm's share of the difference, and `count` the subscribers it closed
     /// for it.
@@ -351,6 +372,9 @@ pub enum Shed {
     /// The peer went silent
     /// ([`SILENT`](crate::scheduler_peer::push::SILENT)).
     Silent,
+    /// An adaptive seed took the peer's copy back: every subscription it
+    /// had goes. The [`TapKind::HolderLeft`] just before says why.
+    HolderLeft,
 }
 
 /// The rule that pruned a parent. The numbers are the subscription's when

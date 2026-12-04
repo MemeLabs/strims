@@ -3655,6 +3655,7 @@ fn the_tap_gives_a_shed_its_numbers() {
     f.sched.set_upload(push::UploadInfo {
         rate: 1_900_000,
         busy: 0.95,
+        others: 50_000.0,
         ..Default::default()
     });
     tapped(&mut f);
@@ -3669,18 +3670,22 @@ fn the_tap_gives_a_shed_its_numbers() {
     let [
         crate::Shed::Saturated {
             busy,
+            committed,
+            others,
             capacity,
             excess,
             count,
-            others,
-            ..
         },
     ] = sheds[..]
     else {
         panic!("{sheds:?}");
     };
-    assert_eq!((busy, capacity, count, others), (950, 2_000_000, 1, 0));
+    assert_eq!((busy, capacity, count, others), (950, 2_000_000, 1, 50_000));
     assert!(excess > 0, "{excess}");
+    // The committed push rate as an admission takes it: the four children
+    // at a subscriber's cost, and the other swarms'.
+    let rate = f.sched.s.stream_rate(t);
+    assert_eq!(committed, (4.0 * rate + 50_000.0) as u64);
 }
 
 #[test]
@@ -3772,6 +3777,7 @@ fn a_missed_push_is_pulled_from_the_others_first() {
 #[test]
 fn a_late_push_waits_while_pull_cant_win() {
     let mut f = fixture(hybrid(1));
+    f.sched.s.tap.set(true);
     let mut q = MockQueue::default();
     let parent = ready_channel(&mut f, &mut q);
     let other = add_ready(&mut f, &mut q, 1);
@@ -3801,9 +3807,20 @@ fn a_late_push_waits_while_pull_cant_win() {
         f.sched.next_push_deadline(),
         Some(deadline + push::RELEASE_RECHECK)
     );
+    tapped(&mut f);
     f.sched.expire_push(cap, &mut q);
     assert_eq!(f.sched.push_stats().misses, 4);
     assert!(f.sched.s.request_bins.empty_at(Bin::new(2, 0)));
+    // The misses name the deadline the chunks were marked with, not the
+    // recheck's that kept them expected past it.
+    let missed: Vec<Time> = tapped(&mut f)
+        .into_iter()
+        .filter_map(|e| match e.kind {
+            TapKind::PushMiss { deadline, .. } => Some(deadline),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(missed, vec![deadline; 4]);
 }
 
 /// A channel leaves a chunk to one expected to deliver it sooner: a peer
@@ -6085,6 +6102,65 @@ fn a_seed_log_closes_its_open_pushes_when_its_scheduler_goes() {
     );
 }
 
+/// The tap's holder events: a holder joins with its grant, as a holder of
+/// a copy, and a silent one barred leaves, each subscription it had shed
+/// after the leave.
+#[test]
+fn the_tap_gives_a_holder_its_join_and_its_leaves_sheds() {
+    let (mut f, mut q, peers) = adaptive_seed_with_rtts();
+    f.sched.s.tap.set(true);
+    let ms = Duration::from_millis;
+    let mut t = now();
+    assert!(ask(&mut f, &mut q, peers[0], 0, t));
+    let mut events = tapped(&mut f);
+    for _ in 0..6 {
+        let next = t + push::seed::ALLOC_CHECK_INTERVAL;
+        publish(&mut f, t, next);
+        if subscribed(&f, peers[0], 0) {
+            push_to(&mut f, peers[0], t, t + ms(5), None);
+        }
+        f.sched.set_upload(push::UploadInfo {
+            rate: 2_000_000,
+            busy: 1.0,
+            ..Default::default()
+        });
+        f.sched.run_push(next, &mut q);
+        events.extend(tapped(&mut f));
+        t = next;
+    }
+    let of_peer: Vec<TapKind> = events
+        .iter()
+        .filter(|e| e.peer == Some(peers[0]))
+        .map(|e| e.kind)
+        .collect();
+    assert!(
+        matches!(of_peer[0], TapKind::HolderJoined { satellite: false }),
+        "{of_peer:?}"
+    );
+    let at = of_peer
+        .iter()
+        .position(|k| matches!(k, TapKind::HolderLeft { .. }))
+        .unwrap();
+    assert!(
+        matches!(
+            of_peer[at],
+            TapKind::HolderLeft {
+                why: crate::HolderLeft::Silent,
+                ..
+            }
+        ),
+        "{of_peer:?}"
+    );
+    assert_eq!(
+        of_peer[at + 1],
+        TapKind::Shed {
+            stream: 0,
+            why: crate::Shed::HolderLeft
+        }
+    );
+    assert!(!subscribed(&f, peers[0], 0));
+}
+
 /// The seed log's leaves, bars and checks: a holder that declares none of
 /// its pushes is checked once a check, its due push undeclared, barred at
 /// the third, and leaves, its subscription closing.
@@ -6441,6 +6517,34 @@ fn a_seeds_measured_budget_takes_its_meters_reading() {
     // The window's copies are the pushes' waits' word alone either way: one,
     // with none read.
     assert_eq!((of_main.2, up.2), (1, 1));
+}
+
+/// A budget the tap reports names the capacity reading it was measured from,
+/// the push stats' too, beside the first wave's reading.
+#[test]
+fn the_tap_gives_a_budget_the_reading_it_was_measured_from() {
+    let mut m = Metered::new(2_000.0);
+    m.f.sched.s.tap.set(true);
+    let before = m.f.sched.push_stats().seed_budget;
+    let (after, _) = m.check(reads(1_000.0));
+    assert!(after < before, "{before} {after}");
+    let budgets: Vec<_> = tapped(&mut m.f)
+        .into_iter()
+        .filter_map(|e| match e.kind {
+            TapKind::SeedBudget {
+                budget,
+                budget_capacity,
+                ..
+            } => Some((budget, budget_capacity)),
+            _ => None,
+        })
+        .collect();
+    let stats = m.f.sched.push_stats();
+    assert!(stats.seed_budget_capacity > 0);
+    assert_eq!(
+        budgets,
+        vec![(after as u64, Some(stats.seed_budget_capacity))]
+    );
 }
 
 /// A budget once measured outlasts a meter without a reading: a check without

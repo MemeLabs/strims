@@ -1529,7 +1529,9 @@ impl PeerSwarmScheduler {
             h.satellite = true;
             joined = Some(h.min_rtt(now));
             let key = self.s.key;
-            self.s.tap.emit(key, Some(peer), || TapKind::HolderJoined);
+            self.s.tap.emit(key, Some(peer), || TapKind::HolderJoined {
+                satellite: true,
+            });
         }
         if let Some(a) = self.s.push.as_mut().and_then(|p| p.alloc.as_mut()) {
             a.released.remove(&(from, stream));
@@ -1730,7 +1732,9 @@ impl PeerSwarmScheduler {
             h.join(now);
             let rtt = h.min_rtt(now);
             let key = self.s.key;
-            self.s.tap.emit(key, Some(peer), || TapKind::HolderJoined);
+            self.s.tap.emit(key, Some(peer), || TapKind::HolderJoined {
+                satellite: false,
+            });
             if let Some(a) = self.s.push.as_mut().and_then(|p| p.alloc.as_mut()) {
                 a.stats.joined = a.stats.joined.saturating_add(1);
             }
@@ -1922,6 +1926,9 @@ impl PeerSwarmScheduler {
         let Some(a) = self.s.push.as_mut().and_then(|p| p.alloc.as_mut()) else {
             return;
         };
+        // For the tap: what the check changes, its measurement's budget
+        // included.
+        let was = (a.budget, a.copies, a.streams);
 
         if rate > 0.0 && a.measuring_since.is_nil() {
             a.measuring_since = now;
@@ -1983,13 +1990,15 @@ impl PeerSwarmScheduler {
                 behind: signals.behind as u64,
             });
         }
-        if before != (a.budget, a.copies, a.streams) {
-            let budget = a.budget as u64;
+        let after = (a.budget, a.copies, a.streams);
+        if before != after || was != after {
+            let (budget, measured, capacity) = (a.budget as u64, a.measured, a.capacity);
             self.s.tap.emit(key, None, || TapKind::SeedBudget {
                 budget,
                 copies: copies as u64,
                 streams: holds as u64,
                 capacity: upload.capacity().map(|c| c as u64),
+                budget_capacity: measured.then_some(capacity),
                 stream_rate: rate as u64,
                 others: upload.others as u64,
             });
@@ -2181,7 +2190,9 @@ impl PeerSwarmScheduler {
                 rtt = h.min_rtt(now);
             }
             let key = self.s.key;
-            self.s.tap.emit(key, Some(peer), || TapKind::HolderJoined);
+            self.s.tap.emit(key, Some(peer), || TapKind::HolderJoined {
+                satellite: false,
+            });
             self.adopt(peer, now);
             self.seed_joined(peer, false, rtt, now);
         }
@@ -2763,8 +2774,13 @@ impl PeerSwarmScheduler {
             .filter(|(_, st)| st.subscribers.iter().any(|x| x.channel == peer))
             .map(|(i, _)| i as Stream)
             .collect();
-        for s in streams {
-            self.close_subscriber(peer, s, SeedClose::Left(why), now, q);
+        for stream in streams {
+            let key = self.s.key;
+            self.s.tap.emit(key, Some(peer), || TapKind::Shed {
+                stream,
+                why: Shed::HolderLeft,
+            });
+            self.close_subscriber(peer, stream, SeedClose::Left(why), now, q);
         }
     }
 

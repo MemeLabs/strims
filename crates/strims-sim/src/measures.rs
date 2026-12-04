@@ -3259,7 +3259,6 @@ mod tests {
             parent_losses: Vec::new(),
             parent_changes: Vec::new(),
             parent_checks: Vec::new(),
-            decisions: Vec::new(),
             loops: None,
             skipped_faults: Vec::new(),
         }

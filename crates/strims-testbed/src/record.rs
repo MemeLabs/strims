@@ -851,7 +851,7 @@ mod tests {
         for _ in 0..DecisionLog::CAP + 2 {
             (sink.0)(event(TapKind::ParentChoice { stream: 1, choice }));
         }
-        (sink.0)(event(TapKind::HolderJoined));
+        (sink.0)(event(TapKind::HolderJoined { satellite: false }));
         (sink.0)(DecisionLogEntry::Lost(3));
         let (checks, lost) = log.take();
         assert_eq!((checks.len(), lost), (DecisionLog::CAP, 5));

@@ -266,11 +266,16 @@ link_reads, link_samples, sctp_events, parents,
 parent_checks, decisions, forecast, arrivals, spec_requests, parks, packets
 and hosts to viewers USING (k, src, node), and packets and sctp_events to
 hosts the same (a node's link spec, role, kind and stack); a decision to
-what its node had then, by node and time: meter_samples, and peer_samples
-on its peer too, ASOF ON (k, src, node) with t_ms <= decisions.t_ms (the
-node's last sample at or before it), node_bins ON (k, src, node) and bin =
-decisions.t_ms // runs.bin_ms (the bin holding it), parents ON (k, src,
-node, stream) as a history (its last change before the decision's ms);
+what its node had then, by node and time: meter_samples ASOF ON (k, src,
+node) with t_ms <= decisions.t_ms (the node's last sample at or before
+it); and only where decisions.swarm = 0, peer_samples the same on its
+peer too, node_bins ON (k, src, node) and bin = decisions.t_ms //
+runs.bin_ms (the bin holding it), parents ON (k, src, node, stream) as a
+history (its last change before the decision's ms). The decisions are
+every swarm's; the tables they meet hold the first swarm's (peer_samples,
+node_bins, parents, parent_checks, arrivals, seed_decisions, seed_sends,
+viewers), but meter_samples every host's, its meter and truth node-wide
+and its role, children and seed budget columns the first swarm's;
 sctp_events to
 link_writes ON (k, src, node, peer, link), the writes its association
 carried; a shaper replay's packets to its source run's

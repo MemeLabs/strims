@@ -100,7 +100,7 @@ const EXTENSION: &str = "ppcap";
 
 /// Why a run of `s` can't record a corpus (see the module docs).
 fn check(s: &Scenario) -> Result<(), String> {
-    if s.capture.is_some() || s.loops || s.parent_checks || s.decisions {
+    if s.capture.is_some() || s.loops || s.parent_checks || s.decisions.is_some() {
         return Err(
             "a meter capture takes the runner's tap: no capture, loops, parent checks or decisions"
                 .to_owned(),

@@ -241,8 +241,9 @@
 //!   [`Scenario::packet_log`]), `STRIMS_SIM_PARENT_CHECKS=1` their
 //!   parent checks (`parent_checks`: [`Scenario::parent_checks`]) and
 //!   `STRIMS_SIM_DECISIONS=1` their swarm controllers' decisions
-//!   (`decisions`: [`Scenario::decisions`]), which take the tap a capture
-//!   would, so each fails with `STRIMS_SIM_CAPTURE` (and with
+//!   (`decisions`, written as the run goes: [`Scenario::decisions`]),
+//!   which take the tap a capture would, so each fails with
+//!   `STRIMS_SIM_CAPTURE` (and with
 //!   `STRIMS_SIM_METER_CAPTURE`) but reads it beside the other,
 //!   and `STRIMS_SIM_TIMER_LOG=<hosts>` those hosts' timers as they fire
 //!   (`timers`: [`Scenario::timer_log`]), with
@@ -1113,6 +1114,11 @@ fn sweep_seeds(
     let seed_pin = seed_pin_knob();
     let seed_links = seed_links_knob();
     let loops = knob::<u32>("STRIMS_SIM_LOOPS") == Some(1);
+    // A run's tables' directory: the one named, or its seed's within it.
+    let seed_dir = |dir: &std::path::Path, seed: u64| match seeds.len() {
+        1 => dir.to_owned(),
+        _ => dir.join(format!("seed-{seed}")),
+    };
     let with_capture = |seed: u64, replay: &str| {
         let mut spec = build(seed);
         if let Some(ms) = send_buffer
@@ -1135,7 +1141,6 @@ fn sweep_seeds(
             spec.request_logs = request_logs;
             spec.node_bins = bin_nodes;
             spec.parent_checks = parent_checks;
-            spec.decisions = decisions;
             spec.timer_log.clone_from(&timer_log);
             spec.timer_probe = timer_probe;
             spec.link_log.clone_from(&link_log);
@@ -1233,7 +1238,7 @@ fn sweep_seeds(
                 &[],
             );
         }
-        if spec.decisions && capture.is_some() {
+        if decisions && out.is_some() && capture.is_some() {
             fail(
                 test,
                 seed,
@@ -1322,6 +1327,13 @@ fn sweep_seeds(
             let run = format!("seed-{seed}{replay}");
             spec.capture = Some(std::path::Path::new(dir).join(test).join(run));
         }
+        // Into the tables' directory, which the replay doesn't write.
+        if decisions
+            && replay.is_empty()
+            && let Some(dir) = &out
+        {
+            spec.decisions = Some(seed_dir(dir, seed));
+        }
         if let Some(dir) = &meter_capture {
             if known_uplink.as_deref().is_some_and(|k| !k.is_empty()) {
                 fail(
@@ -1374,10 +1386,7 @@ fn sweep_seeds(
             );
         }
         if let Some(dir) = &out {
-            let dir = match seeds.len() {
-                1 => dir.clone(),
-                _ => dir.join(format!("seed-{seed}")),
-            };
+            let dir = seed_dir(dir, seed);
             if let Err(e) = r.write_tables(&dir, bin, bin_nodes) {
                 fail(
                     test,

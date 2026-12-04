@@ -630,6 +630,8 @@ class Decisions(unittest.TestCase):
         self.assertTrue(joins.startswith("viewers USING (k, src, node); "), joins)
         for other in ("meter_samples", "peer_samples", "node_bins", "parents"):
             self.assertIn(other, joins)
+        # The truth tables but meter_samples hold the first swarm's alone.
+        self.assertIn("only where decisions.swarm = 0: peer_samples", joins)
         cols = {"k": "VARCHAR", "src": "VARCHAR", "t_ms": "BIGINT", "peer": "BIGINT", "kind": "VARCHAR",
                 "counted": "BOOLEAN"}
         self.assertNotIn("nullif", catalog.view_sql(t, cols, t, {}))
