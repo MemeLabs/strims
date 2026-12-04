@@ -43,7 +43,11 @@ where `simdb.py` queries them; a run's line in target/sim-suite/rows/
 names its source there, and the verdicts read its series from them. A
 run whose tables have left the cache runs again. `--env` sets a variable
 for every arm's runs as part of each cell, so the rows of one setting
-never stand for another's.
+never stand for another's; a STRIMS_SIM_* setting exported in the shell
+reaches no run of `run`, `calibrate` or `race` (a warning names it), as
+their rows are kept and folded under their cells' settings and their
+arms'. Invocations from one checkout build
+their bases one at a time (target/sim-suite/build.lock).
 
 Tiers:
 
@@ -232,7 +236,9 @@ unexpected, reported with the rows and columns it moved in, and exits 1
 (2 for a build or run that failed). `--renamed OLD=NEW` compares the
 base's row field (or series_meta key) OLD with the head's NEW, a rename's
 (fields.toml's `rename`) values alone. A commit's binaries and runs are kept
-(target/neutral): a check against the same base runs the head alone.
+(target/neutral): a check against the same base runs the head alone. Its
+runs take the shell's STRIMS_SIM_* settings under each cell's, and are
+kept by them.
 
 The tiers, cells and metrics, the local runs and the farm's matrices are
 simlab.suite's (hack/simlab/suite.py), and the scorecards and arm scores

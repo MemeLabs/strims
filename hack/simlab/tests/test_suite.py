@@ -7,17 +7,20 @@ runs a cell's seeds under a binary, folds their tables into the cache (in
 the duckdb module) as each ends, with its binary's commit, dirty flag and
 sha256, indexes them and gives their sides, keeping them for the next call,
 over a scratch cache and main checkout with a stand-in sim that writes
-golden_cli's job dirs:
+golden_cli's job dirs; base_binary builds one base at a time, each under
+its own commit's label, over a scratch repo with a stand-in cargo:
 
   python3 hack/simlab/tests/test_suite.py
 """
 
+import concurrent.futures as cf
 import hashlib
 import io
 import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -33,14 +36,35 @@ from simlab import store, store_host  # noqa: E402
 from simlab import suite as lab  # noqa: E402
 
 # A sim binary as run_jobs runs one: it writes the job dir made for its
-# seed into its output dir and prints its row, or fails without one.
+# seed into its output dir and prints its row, or fails without one. With
+# FAKE_ENVS, it writes its STRIMS_SIM_* settings and RUST_LOG into a file
+# of its own there.
 SIM = f"""#!{sys.executable}
 import json, os, shutil, sys
 d = os.path.join(os.environ["FAKE_JOBS"], os.environ["STRIMS_SIM_SEED"])
 if not os.path.isdir(d):
     sys.exit("no job for this seed")
+if "FAKE_ENVS" in os.environ:
+    with open(os.path.join(os.environ["FAKE_ENVS"], f"{{os.getpid()}}.json"), "w") as f:
+        json.dump({{k: v for k, v in os.environ.items() if k.startswith("STRIMS_SIM_") or k == "RUST_LOG"}}, f)
 shutil.copytree(d, os.environ["STRIMS_SIM_OUT"], dirs_exist_ok=True, ignore=shutil.ignore_patterns("row.json"))
 print("ROW " + open(os.path.join(d, "row.json")).read())
+"""
+
+# cargo as suite.build runs it in a scratch repo's worktree: its "binary"
+# (in FAKE_CARGO_OUT) holds the worktree's crates/x as it is once cargo
+# ends, FAKE_CARGO_SECS after it marks its start in FAKE_CARGO_STARTED;
+# with FAKE_CARGO_MOVE, it first checks the worktree out at that commit.
+CARGO = f"""#!{sys.executable}
+import json, os, pathlib, subprocess, time
+if os.environ.get("FAKE_CARGO_STARTED"):
+    pathlib.Path(os.environ["FAKE_CARGO_STARTED"]).touch()
+if os.environ.get("FAKE_CARGO_MOVE"):
+    subprocess.run(["git", "checkout", "--detach", "--quiet", os.environ["FAKE_CARGO_MOVE"]], check=True)
+time.sleep(float(os.environ.get("FAKE_CARGO_SECS", "0")))
+exe = pathlib.Path(os.environ["FAKE_CARGO_OUT"]) / f"scenarios-{{os.getpid()}}"
+exe.write_text(pathlib.Path("crates/x").read_text())
+print(json.dumps({{"reason": "compiler-artifact", "target": {{"name": "scenarios"}}, "executable": str(exe)}}))
 """
 
 
@@ -200,6 +224,99 @@ class LocalRuns(unittest.TestCase):
         self.assertEqual(folds, [([1], 2), ([2], 1)])
         self.assertEqual(set(rows["fake"]), {("halve-5", 1), ("halve-5", 2)})
         self.assertEqual(len(failures), 1)
+
+    def test_jobs_run_under_their_settings_alone(self):
+        """A STRIMS_SIM_* setting exported in the caller's environment
+        reaches no job, which runs under its cell's settings and its arm's
+        alone, and run_cells names it; other variables pass. The runs keep
+        their rows in a `work` dir of their own."""
+        envs = self.bin.parent / "envs"
+        envs.mkdir()
+        cell = {**self.cell, "env": {**self.cell["env"], "FAKE_ENVS": str(envs)}}
+        runs = {"fake": (self.bin, lambda c: [1, 2], lab.SIM, {"STRIMS_SIM_EXP": "x"})}
+        err = io.StringIO()
+        work = self.bin.parent / "own-work"
+        with mock.patch.dict(os.environ, {"STRIMS_SIM_KNOWN_UPLINK": "full", "RUST_LOG": "warn"}), \
+                mock.patch.object(sys, "stderr", err):
+            rows, failures = lab.run_cells([cell], runs, 2, 4, work=work)
+        self.assertEqual(failures, [])
+        self.assertEqual(set(rows["fake"]), {("halve-5", 1), ("halve-5", 2)})
+        self.assertEqual(set(lab.load_rows(work / "rows" / "fake.jsonl")), {k for k, _ in rows["fake"].values()})
+        settings = {k: v for k, v in cell["env"].items() if k.startswith("STRIMS_SIM_")}
+        got = [json.loads(f.read_text()) for f in envs.iterdir()]
+        for e in got:
+            del e["STRIMS_SIM_OUT"]
+        self.assertEqual(sorted(got, key=lambda e: e["STRIMS_SIM_SEED"]),
+                         [{**settings, "STRIMS_SIM_EXP": "x", "STRIMS_SIM_SEED": str(s), "RUST_LOG": "warn"}
+                          for s in (1, 2)])
+        self.assertIn("ignoring STRIMS_SIM_KNOWN_UPLINK=full from the environment", err.getvalue())
+        # The fold records the cell's settings, the label tagging the arm's.
+        got = lab.catalog().lake("SELECT env FROM jobs;")
+        self.assertEqual([r["env"] for r in got], [cell["env"]] * 2)
+
+
+class BaseBuilds(unittest.TestCase):
+    """base_binary over a scratch repo of two commits, `a` and `b`, which
+    build binaries holding "a" and "b" (CARGO)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="simlab-bases-")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        repo = self.root / "repo"
+        (repo / "crates").mkdir(parents=True)
+        real = lab.git
+        git = lambda *a, cwd=repo: real(*a, cwd=cwd)
+        git("init", "--quiet")
+        self.shas = {}
+        for x in ("a", "b"):
+            (repo / "crates" / "x").write_text(x)
+            git("add", "crates/x")
+            git("-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "--quiet",
+                "-m", x)
+            self.shas[x] = git("rev-parse", "HEAD")
+        fake = self.root / "fakebin"
+        fake.mkdir()
+        (fake / "cargo").write_text(CARGO)
+        (fake / "cargo").chmod(0o755)
+        (self.root / "cargo-out").mkdir()
+        for p in (mock.patch.object(lab, "git", git), mock.patch.object(lab, "WORK", self.root / "work"),
+                  mock.patch.dict(os.environ, {"PATH": f"{fake}{os.pathsep}{os.environ['PATH']}",
+                                               "FAKE_CARGO_OUT": str(self.root / "cargo-out")}),
+                  mock.patch.object(sys, "stderr", io.StringIO())):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def built(self, label, dest):
+        return (dest / lab.SIM).read_text(), json.loads((dest / lab.BUILT).read_text())["commit"]
+
+    def test_bases_build_one_at_a_time(self):
+        """Two invocations building other bases at once: the second's
+        checkout waits for the first's build, so each label's binary and
+        record are its own commit's."""
+        started = self.root / "started"
+        with mock.patch.dict(os.environ, {"FAKE_CARGO_SECS": "1", "FAKE_CARGO_STARTED": str(started)}), \
+                cf.ThreadPoolExecutor(2) as ex:
+            first = ex.submit(lab.base_binary, self.shas["a"], lab.SIM, False)
+            deadline = time.monotonic() + 60
+            while not started.exists() and not first.done() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            second = ex.submit(lab.base_binary, self.shas["b"], lab.SIM, False)
+            got = [first.result(), second.result()]
+        self.assertEqual([self.built(*g) for g in got], [("a", self.shas["a"]), ("b", self.shas["b"])])
+        self.assertEqual([g[0] for g in got], [f"{lab.SIM}-{lab.build_key(self.shas[x], lab.SIM)}" for x in "ab"])
+        # Kept: a base built already isn't built again.
+        with mock.patch.dict(os.environ, {"FAKE_CARGO_MOVE": "nonexistent"}):
+            self.assertEqual(lab.base_binary(self.shas["a"], lab.SIM, False), got[0])
+
+    def test_a_base_moved_under_its_build_is_not_kept(self):
+        """The base worktree checked out at another commit while cargo
+        built: the build fails, and nothing goes under the base's label."""
+        with mock.patch.dict(os.environ, {"FAKE_CARGO_MOVE": self.shas["b"]}), \
+                self.assertRaisesRegex(SystemExit, f"moved to {self.shas['b'][:12]} while {self.shas['a'][:12]}"):
+            lab.base_binary(self.shas["a"], lab.SIM, False)
+        label = f"{lab.SIM}-{lab.build_key(self.shas['a'], lab.SIM)}"
+        self.assertFalse((lab.WORK / "bin" / label / lab.SIM).exists())
 
 
 if __name__ == "__main__":

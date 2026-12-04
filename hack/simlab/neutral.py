@@ -409,9 +409,8 @@ def manifest(d):
 
 def run_env(c):
     """The settings cell `c`'s runs take: the environment's STRIMS_SIM_*
-    (which suite.run_jobs hands every run), under the cell's own."""
-    inherited = {k: v for k, v in os.environ.items() if k.startswith("STRIMS_SIM_")}
-    return {**inherited, **c["env"]}
+    (suite.inherited, which run hands its jobs), under the cell's own."""
+    return {**lab.inherited(), **c["env"]}
 
 
 def env_key(c):
@@ -459,7 +458,7 @@ def run(bins, cells, seeds, slots=None, mem_gib=None, log=None):
                 tmp = d.with_name(f"{d.name}.tmp-{os.getpid()}")
                 shutil.rmtree(tmp, ignore_errors=True)
                 (tmp / "tables").mkdir(parents=True)
-                jobs.append((sha, bin_dir, c, s, {lab.OUT_KNOB[c["sim"]]: str(tmp / "tables")}))
+                jobs.append((sha, bin_dir, c, s, {**run_env(c), lab.OUT_KNOB[c["sim"]]: str(tmp / "tables")}))
     if jobs:
         log(f"running {len(jobs)} runs ({len(out)} kept) under {slots} slots and {mem_gib:.0f} GiB")
     t0 = time.monotonic()
@@ -1015,11 +1014,12 @@ class Report:
     def text(self):
         out = []
         logs = {k: v for c in self.cells for k, v in LOGS[c["sim"]].items()}
-        inherited = sorted(k for k in os.environ if k.startswith("STRIMS_SIM_"))
+        inherited = lab.inherited()
         out.append(f"neutral: {len(self.cells)} cells x seeds {', '.join(map(str, self.seeds))}, every table and "
                    f"log on ({' '.join(f'{k}={v}' for k, v in sorted(logs.items()))})")
         if inherited:
-            out.append(f"  from the environment, for every run: {' '.join(f'{k}={os.environ[k]}' for k in inherited)}")
+            out.append(f"  from the environment, for every run: "
+                       f"{' '.join(f'{k}={v}' for k, v in sorted(inherited.items()))}")
         for f in self.failures:
             out.append(f"FAILED {f}")
         for p in self.pairs:

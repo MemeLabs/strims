@@ -16,14 +16,18 @@
   base_binary(sha, sim, rebuild), tree_binary(sim, base)
                  a sim's test binary at a commit and in the working tree,
                  built once (target/sim-suite/bin/LABEL), beside the
-                 record of what it was built from (provenance)
+                 record of what it was built from (provenance); a base
+                 builds in the checkout's one base worktree, one build at
+                 a time (target/sim-suite/build.lock), whatever the
+                 invocations' `work`
   run_cells(cells, runs, slots, mem_gib, work=None) -> (sides, failures)
-                 local runs of each cell at each binary's seeds, their
-                 tables folded into the cache, each with its binary's
-                 commit, sha256 and dirty flag, and indexed: each label's
-                 side, {(cell, seed): (k, src)}; `work` keeps the kept
-                 rows, the invocation's store and the runs' outputs
-                 (WORK by default)
+                 local runs of each cell at each binary's seeds, under its
+                 settings and the binary's alone (never the environment's
+                 STRIMS_SIM_*), their tables folded into the cache, each
+                 with its binary's commit, sha256 and dirty flag, and
+                 indexed: each label's side, {(cell, seed): (k, src)};
+                 `work` keeps the kept rows, the invocation's store and
+                 the runs' outputs (WORK by default)
   farm_rows(name, cells, knob) -> {arm: side}
                  a farm run's sides by arm, its tables pulled and indexed
   arm_rows(run, cells, arm, index, knob) -> side
@@ -48,6 +52,7 @@ imports (simlab.store.installed: under the engine), else in the CLI.
 import collections
 import concurrent.futures as cf
 import dataclasses
+import fcntl
 import hashlib
 import importlib.util
 import itertools
@@ -695,9 +700,10 @@ def q(s):
 # --- local runs -------------------------------------------------------------
 
 
-def build(src, sim, dest, cargo=CARGO):
+def build(src, sim, dest, cargo=CARGO, commit=None):
     """Builds `sim`'s test binary at `src` in target dir `cargo` and copies
-    it into `dest`."""
+    it into `dest`; with `commit`, only if `src` is still checked out at it
+    once cargo ends."""
     dest.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "CARGO_TARGET_DIR": str(cargo), "CARGO_INCREMENTAL": "0"}
     package, target, _ = BINARIES[sim]
@@ -713,6 +719,8 @@ def build(src, sim, dest, cargo=CARGO):
             exe = m["executable"]
     if exe is None:
         sys.exit(f"no {target} binary from {src}")
+    if commit is not None and (head := git("rev-parse", "HEAD", cwd=src)) != commit:
+        sys.exit(f"{src} moved to {head[:12]} while {commit[:12]} built there: its binary is not kept")
     bin_path = dest / sim
     tmp = bin_path.with_suffix(".tmp")
     tmp.write_bytes(Path(exe).read_bytes())
@@ -777,21 +785,37 @@ def provenance(bin_dir, sim):
 
 def base_binary(sha, sim, rebuild):
     """The base commit's `sim` binary: its label and directory, built once
-    in a worktree of the commit, and recorded as built from it."""
+    in a worktree of the commit, and recorded as built from it. A build
+    holds WORK/build.lock from its checkout until its binary and record are
+    in place, and keeps its binary only if the worktree is still at `sha`
+    once cargo ends."""
     label = f"{sim}-{build_key(sha, sim)}"
     dest = WORK / "bin" / label
     if not rebuild and (dest / sim).exists():
         record_build(dest, sha, False, replace=False)
         return label, dest
     # One worktree, moved to each base: cargo's fingerprints hold paths, so
-    # a worktree per commit would rebuild every crate.
-    src = WORK / "src" / "base"
-    if not src.exists():
-        git("worktree", "add", "--detach", str(src), sha)
-    git("checkout", "--detach", "--quiet", sha, cwd=src)
-    print(f"building base {sha[:8]} {sim} ({label})", file=sys.stderr)
-    build(src, sim, dest)
-    record_build(dest, sha, False)
+    # a worktree per commit would rebuild every crate. Another invocation's
+    # checkout under this one's cargo would build its commit's binary under
+    # this one's label.
+    lock = WORK / "build.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock, "a") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(f"waiting for another base build ({lock})", file=sys.stderr)
+            fcntl.flock(f, fcntl.LOCK_EX)
+        if not rebuild and (dest / sim).exists():
+            record_build(dest, sha, False, replace=False)
+            return label, dest
+        src = WORK / "src" / "base"
+        if not src.exists():
+            git("worktree", "add", "--detach", str(src), sha)
+        git("checkout", "--detach", "--quiet", sha, cwd=src)
+        print(f"building base {sha[:8]} {sim} ({label})", file=sys.stderr)
+        build(src, sim, dest, commit=sha)
+        record_build(dest, sha, False)
     return label, dest
 
 
@@ -837,13 +861,24 @@ TIME_TAG = "SIM_SUITE_MAXRSS_KIB"
 TIME = ["/usr/bin/time", "-f", f"{TIME_TAG} %M"] if Path("/usr/bin/time").exists() else []
 
 
+def inherited():
+    """The sims' settings (STRIMS_SIM_*) in this process's environment,
+    which no job inherits (run_jobs)."""
+    return {k: v for k, v in os.environ.items() if k.startswith("STRIMS_SIM_")}
+
+
 def run_jobs(jobs, slots, mem_gib, need_gib):
-    """Runs (label, bin_dir, cell, seed) jobs, the heaviest first, under
-    `slots` processes and `mem_gib` of memory, a job taking its cell's
-    `need_gib`. Yields, each time jobs end, the (job, row, error) of
-    every job that ended since the last yield."""
+    """Runs (label, bin_dir, cell, seed, extra) jobs, the heaviest first,
+    under `slots` processes and `mem_gib` of memory, a job taking its
+    cell's `need_gib`. A job's environment is this process's but its
+    settings (inherited()), then its cell's env, its `extra` and its seed:
+    the settings it runs under are those its caller names. Yields, each
+    time jobs end, the (job, row, error) of every job that ended since the
+    last yield."""
     lock = threading.Condition()
     used = [0.0]
+    dropped = inherited()
+    base_env = {k: v for k, v in os.environ.items() if k not in dropped}
 
     def one(job):
         _, bin_dir, c, seed, extra = job
@@ -852,7 +887,7 @@ def run_jobs(jobs, slots, mem_gib, need_gib):
             lock.wait_for(lambda: used[0] + need <= mem_gib)
             used[0] += need
         try:
-            env = {**os.environ, **c["env"], **extra, SEED_KNOB[c["sim"]]: str(seed)}
+            env = {**base_env, **c["env"], **extra, SEED_KNOB[c["sim"]]: str(seed)}
             t0 = time.monotonic()
             p = subprocess.Popen(
                 [*TIME, str(bin_dir / c["sim"]), "--exact", c["test"], "--include-ignored", "--nocapture",
@@ -971,8 +1006,11 @@ def kept_rows(path):
 
 def run_cells(cells, runs, slots, mem_gib, work=None):
     """Runs every binary of `runs` ({label: (bin_dir, seeds, sim, env)})
-    at its seeds for the cells of its sim, with `env` added to every job's
-    environment, skipping runs kept (per label, in
+    at its seeds for the cells of its sim, each job under its cell's
+    settings and `env` alone, as its row is kept (by its label, which tags
+    `env`, and its cell) and folded (with its cell's settings): a
+    STRIMS_SIM_* setting of this process's environment reaches no job, and
+    is named in a warning. It skips runs kept (per label, in
     rows/<label>.jsonl of `work`, target/sim-suite by default, a line a
     run naming the cache source of its tables); returns each label's
     side, its runs' jobs by (cell, seed), and the failures. Each job
@@ -984,6 +1022,9 @@ def run_cells(cells, runs, slots, mem_gib, work=None):
     line is written once they are folded. The invocation's tables go to
     the cache, and the catalog indexes them before a side is made of
     them: a run whose rows the catalog lacks fails."""
+    if dropped := inherited():
+        print(f"ignoring {' '.join(f'{k}={v}' for k, v in sorted(dropped.items()))} from the environment: a run "
+              "takes its cell's settings and its arm's alone (suite.py's --env and --tree-env)", file=sys.stderr)
     work = WORK if work is None else Path(work)
     store = lambda label: work / "rows" / f"{label}.jsonl"
     (work / "rows").mkdir(parents=True, exist_ok=True)

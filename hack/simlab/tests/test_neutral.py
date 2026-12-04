@@ -276,14 +276,15 @@ class Compare(unittest.TestCase):
 
 # A sim as suite.run_jobs runs one: its variant (this dir's VARIANT file)
 # writes the job's tables into its output dir and prints its row; it counts
-# its runs in RUNS.
+# its runs in RUNS, each its seed and its STRIMS_SIM_EXP, if set.
 FAKE = f"""#!{sys.executable}
 import json, os, sys
 here = os.path.dirname(os.path.abspath(__file__))
 variant = open(os.path.join(here, "VARIANT")).read().strip()
 seed = int(os.environ["STRIMS_SIM_SEED"])
+exp = os.environ.get("STRIMS_SIM_EXP")
 with open(os.path.join(here, "RUNS"), "a") as f:
-    f.write(f"{{seed}}\\n")
+    f.write(f"{{seed}}{{':' + exp if exp else ''}}\\n")
 if variant == "fail":
     sys.exit("no row")
 out = os.environ["STRIMS_SIM_OUT"]
@@ -356,11 +357,11 @@ class Check(unittest.TestCase):
     def test_inherited_settings(self):
         """A run under STRIMS_SIM_* settings from the environment, which
         every run takes, is another run than the one kept without them,
-        and its record holds them."""
+        runs under them, and its record holds them."""
         self.check(["asks.rtt_ms"])
         with mock.patch.dict(os.environ, {"STRIMS_SIM_EXP": "x"}):
             r = self.check(["asks.rtt_ms"])
-        self.assertEqual(sorted(self.runs("a" * 40)), ["1", "1", "2", "2"])
+        self.assertEqual(sorted(self.runs("a" * 40)), ["1", "1:x", "2", "2:x"])
         self.assertEqual(r.pairs[0].runs[0].base.record["env"]["STRIMS_SIM_EXP"], "x")
 
     def test_renamed(self):
