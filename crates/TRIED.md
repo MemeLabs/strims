@@ -368,6 +368,24 @@ under a halving; star-15-10 at 10-11 copies over 6-9 holders), slow growth
 left `SeedNoCopy` declines, and told the true capacity it added nothing to
 main's controller told it (x0.77 against x0.73).
 
+**A seed handing its first copies to waiting askers in a drawn order.**
+(`seed-holders` 2715e1ded; against 1197e2327, with the carried meter) The
+first wave ramped under any meter, gave each step's copies to the askers in
+a drawn order rather than the first to ask, and held them `WINDOW_PROBE`.
+thin-15-10 collapsed 9 of 16 against the carried meter's 6, its lag p50
+doubled. What serves thin-15-10 is the copies held from the start, not who
+holds them: about 5 copies to random viewers, defectors among them, reached
+lag p99 3.6 s, 5 honest pinned ones 3.8 s.
+
+**A seed's first wave ramping past its queue stop while its links
+delivered more than the copies' data.** (`seed-wave` 06c636dc5; against
+1197e2327) The wave rose from the carried meter's 1 copy to about 2.8 in
+cells whose viewers start together, but thin-15-10 collapsed 8 of 16
+(carried meter 6, main 2) and DEV-core 25 against 20. The stop it relaxed
+was right: the seed's uplink is full from 0.1 s with answers to the viewers'
+first pulls. Where viewers trickle in, the carried reading's budget, not
+the first wave, holds the copies low from 5 s on.
+
 **A slow link's data left out of the busy time by its round trips.**
 (`own-queue` 29c6001c, `own-queue-v1` 1ec374e7 without its gate; against
 e5962e82) A peer's data in the runner wasn't busy time while its link's
