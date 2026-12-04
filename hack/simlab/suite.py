@@ -17,20 +17,25 @@
                  a sim's test binary at a commit and in the working tree,
                  built once (target/sim-suite/bin/LABEL), beside the
                  record of what it was built from (provenance)
-  run_cells(cells, runs, slots, mem_gib) -> (sides, failures)
+  run_cells(cells, runs, slots, mem_gib, work=None) -> (sides, failures)
                  local runs of each cell at each binary's seeds, their
                  tables folded into the cache, each with its binary's
                  commit, sha256 and dirty flag, and indexed: each label's
-                 side, {(cell, seed): (k, src)}
+                 side, {(cell, seed): (k, src)}; `work` keeps the kept
+                 rows, the invocation's store and the runs' outputs
+                 (WORK by default)
   farm_rows(name, cells, knob) -> {arm: side}
                  a farm run's sides by arm, its tables pulled and indexed
   arm_rows(run, cells, arm, index, knob) -> side
                  one arm's side of a farm run, with or without its index
   write_matrices(cells, seeds, arms=None, sets=None, ref="HEAD", knob=None,
-                 env=(), question=None, against=None, no_off=False)
+                 env=(), question=None, against=None, no_off=False,
+                 work=None, place=True)
                  -> Matrices
-                 a farm run's matrices (target/sim-suite/farm/) and its
-                 index, as `suite.py farm --no-run` writes them
+                 a farm run's matrices (target/sim-suite/farm/, or
+                 `work`'s farm/) and its index, as `suite.py farm
+                 --no-run` writes them; without `place` the index isn't
+                 kept in farm-runs/
 
 Its state is the checkout's target/sim-suite (WORK: binaries, kept rows,
 an invocation's store, matrices) and the main checkout's (farm_root():
@@ -914,7 +919,8 @@ FOLD_BATCH = 16
 
 class Invocation:
     """One run_cells' store of its jobs' tables (hack/sim-db):
-    target/sim-suite/store/<inv>.duckdb, held by a lock while the
+    store/<inv>.duckdb of its `work` (target/sim-suite by default; its
+    runs' outputs are its out/<inv>/), held by a lock while the
     invocation lives, and exported to the cache, source
     suite/<worktree>/<inv>, when it ends. A store no process holds is a
     crashed invocation's, exported when the next one starts. While it
@@ -923,19 +929,20 @@ class Invocation:
 
     count = itertools.count()
 
-    def __init__(self):
-        self.dir = WORK / "store"
+    def __init__(self, work=None):
+        work = WORK if work is None else Path(work)
+        self.dir = work / "store"
         self.dir.mkdir(parents=True, exist_ok=True)
         with store.installed():
             simdb().recover(self.dir, self.dest)
-        for d in (WORK / "out").glob("*"):
+        for d in (work / "out").glob("*"):
             if not (self.dir / f"{d.name}.lock").exists():
                 shutil.rmtree(d, ignore_errors=True)
         self.inv = f"{time.strftime('%Y%m%dT%H%M%S')}-{os.getpid()}-{next(Invocation.count)}"
         self.lock = simdb().locked(self.dir / f"{self.inv}.lock")
         self.lock.__enter__()
         self.db = self.dir / f"{self.inv}.duckdb"
-        self.out = WORK / "out" / self.inv
+        self.out = work / "out" / self.inv
         self.src = f"suite/{ROOT.name}/{self.inv}"
         self.executor = store.installed()
         self.executor.__enter__()
@@ -962,13 +969,14 @@ def kept_rows(path):
     return {i: r for i, r in load_rows(path).items() if r.get("src") and simdb().have_src(r["src"])}
 
 
-def run_cells(cells, runs, slots, mem_gib):
+def run_cells(cells, runs, slots, mem_gib, work=None):
     """Runs every binary of `runs` ({label: (bin_dir, seeds, sim, env)})
     at its seeds for the cells of its sim, with `env` added to every job's
     environment, skipping runs kept (per label, in
-    target/sim-suite/rows/<label>.jsonl, a line a run naming the cache
-    source of its tables); returns each label's side, its runs' jobs by
-    (cell, seed), and the failures. Each job writes its tables into an
+    rows/<label>.jsonl of `work`, target/sim-suite by default, a line a
+    run naming the cache source of its tables); returns each label's
+    side, its runs' jobs by (cell, seed), and the failures. Each job
+    writes its tables into an
     output dir, folded into the invocation's store (Invocation), with its
     binary's provenance, as soon as the job ends and then removed (a
     failed job's at once), so an
@@ -976,9 +984,10 @@ def run_cells(cells, runs, slots, mem_gib):
     line is written once they are folded. The invocation's tables go to
     the cache, and the catalog indexes them before a side is made of
     them: a run whose rows the catalog lacks fails."""
-    store = lambda label: WORK / "rows" / f"{label}.jsonl"
-    (WORK / "rows").mkdir(parents=True, exist_ok=True)
-    inv = Invocation()
+    work = WORK if work is None else Path(work)
+    store = lambda label: work / "rows" / f"{label}.jsonl"
+    (work / "rows").mkdir(parents=True, exist_ok=True)
+    inv = Invocation(work)
     have = {label: kept_rows(store(label)) for label in runs}
     jobs = []
     for label, (bin_dir, seeds, sim, env) in runs.items():
@@ -1090,12 +1099,13 @@ def farm_root():
     return Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")).parent
 
 
-def peak_gib(sha):
-    """Each cell's peak memory, in GiB, over the kept rows of binaries
-    built from `sha`'s build inputs (with knobs, or changes on top)."""
+def peak_gib(sha, work=None):
+    """Each cell's peak memory, in GiB, over the kept rows (`work`'s,
+    WORK's by default) of binaries built from `sha`'s build inputs (with
+    knobs, or changes on top)."""
     keys = [f"{sim}-{build_key(sha, sim)}" for sim in BINARIES]
     peaks = {}
-    for path in (WORK / "rows").glob("*.jsonl"):
+    for path in ((WORK if work is None else Path(work)) / "rows").glob("*.jsonl"):
         if not any(path.stem in (k, f"tree-{k}") or path.stem.startswith((f"{k}~", f"tree-{k}~", f"tree-{k}+"))
                    for k in keys):
             continue
@@ -1222,11 +1232,14 @@ class Matrices:
 
 
 def write_matrices(cells, seeds, arms=None, sets=None, ref="HEAD", knob=None, env=(), question=None,
-                   against=None, no_off=False):
-    """Writes a farm run's matrices, target/sim-suite/farm/RUN-NN.toml, a
+                   against=None, no_off=False, work=None, place=True):
+    """Writes a farm run's matrices, target/sim-suite/farm/RUN-NN.toml (or
+    `work`'s farm/, its slots sized by `work`'s kept rows), a
     matrix a cell of `cells` in order, whose axes are `seeds` (each cell
     alike) and, for a run of sets, the knob, and the run's index, kept
-    apart (pending/) until the farm starts the run. The arms are commits
+    apart (pending/) until the farm starts the run; without `place` the
+    index is returned alone, kept in neither, so the shared catalog never
+    names the run's cells. The arms are commits
     (`arms`, {name: ref}, the first the base: the matrices' arms) or one
     commit (`ref`) with the knob (`knob`, {sim: knob}, DEFAULT_KNOB's by
     default) at `off`, unless `no_off`, and at each of `sets` (each a set,
@@ -1257,9 +1270,9 @@ def write_matrices(cells, seeds, arms=None, sets=None, ref="HEAD", knob=None, en
     name = "s" + hashlib.sha1(key.encode()).hexdigest()[:5]
     peaks = {}
     for r in arms.values():
-        for cell_, g in peak_gib(r).items():
+        for cell_, g in peak_gib(r, work).items():
             peaks[cell_] = max(peaks.get(cell_, 0), g)
-    out = WORK / "farm"
+    out = (WORK if work is None else Path(work)) / "farm"
     out.mkdir(parents=True, exist_ok=True)
     matrices, mems = [], []
     for i, c in enumerate(cells):
@@ -1308,7 +1321,8 @@ def write_matrices(cells, seeds, arms=None, sets=None, ref="HEAD", knob=None, en
         **({"question": question} if question else {}),
         **({} if refs else {"knob": knob, "values": values}),
     }
-    place_index(name, index, farm_started(name, len(cells)))
+    if place:
+        place_index(name, index, farm_started(name, len(cells)))
     return Matrices(name, matrices, index)
 
 

@@ -2,8 +2,9 @@
 # Copyright 2026 Strims contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 """The controller program's bench: its spec, its frozen objective and its
-ledger of uses (ledger.py's docs: the rules). A thin command line over
-spec.py, objective.py, ledger.py and view.py.
+ledger of uses (ledger.py's docs: the rules), and the runner of its uses
+(runner.py's docs). A thin command line over spec.py, objective.py,
+ledger.py, runner.py and view.py.
 
   bench.py spec        SPEC_SHA, each kind's cells, seeds and budget, DEV's
                        cells (VALIDATION's and TEST's by count alone)
@@ -11,23 +12,35 @@ spec.py, objective.py, ledger.py and view.py.
                        before any use
   bench.py status      the frozen pins and whether any changed since, the
                        budgets left, and every use
-  bench.py use --kind KIND --lane LANE --arm NAME=REF[:KEY=VALUE,...] ...
-               --exp EXP [--label NAME=ARM_LABEL ...] --farm-usd USD
-               [--tokens N] --note TEXT
-                       one use of rows already run: the arms (the base
-                       first, then the judged arm; DEV and the ceiling may
-                       add diagnostic ones) are the experiment EXP's arms
-                       of those labels (an arm's name by default), each job
-                       checked against its arm's commit and its cell before
-                       anything is charged. VALIDATION's and TEST's rows
-                       are read from the ledger's private lake. Prints the
-                       designer's view (and where a held use's full tables
-                       are kept). The runner that builds and runs the arms
-                       comes next, on ledger.use's sides_of.
+  bench.py use KIND --lane LANE --arm NAME=REF[:KEY=VALUE,...] ... --note TEXT
+               [--local | --farm] [--only CELL,...] [--seeds SEEDS]
+               [--slots N] [--mem-gib GIB] [--farm-args ARGS] [--yes]
+               [--tokens N]
+                       one use: the arms (the base first, then the judged
+                       arm; DEV and the ceiling may add diagnostic ones),
+                       each REF resolved to its commit, built, charged,
+                       run at every cell and seed of KIND (`--only` and
+                       `--seeds`, FIRST-LAST or comma-separated, take
+                       fewer, which still spend a use), scored, and its
+                       view printed (runner.py's docs: where it runs,
+                       where its rows go). --local runs here (dev-core's
+                       default), --farm on the sim farm (the others'):
+                       it prints farm.py's quote and spends nothing
+                       without --yes; --farm-args go to farm.py's
+                       estimate and run (`--local` runs the farm's
+                       matrices here). --tokens records what the use's
+                       session spent.
+  bench.py use KIND ... --exp EXP [--label NAME=ARM_LABEL ...] --farm-usd USD
+                       a DEV or ceiling use of rows already run: the
+                       arms are experiment EXP's arms of those labels (an
+                       arm's name by default), each job checked against
+                       its arm's commit and its cell before anything is
+                       charged. VALIDATION's and TEST's uses run their
+                       own jobs once charged: never rows already run.
 """
 
 import argparse
-import os
+import shlex
 import sys
 from pathlib import Path
 
@@ -35,6 +48,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import ledger as ledger_lib  # noqa: E402
 import objective  # noqa: E402
+import runner  # noqa: E402
 import spec  # noqa: E402
 from spec import Refused  # noqa: E402
 
@@ -100,21 +114,31 @@ def use(ledger, args):
     for text in args.arm:
         name, ref, env = parse_arm(text)
         arms.append(ledger_lib.arm(name, ref, env))
-    labels = {a["name"]: a["name"] for a in arms}
-    for text in args.label or ():
-        name, eq, label = text.partition("=")
-        if not eq or name not in labels:
-            raise Refused(f"{text}: a label is NAME=ARM_LABEL of an arm's name")
-        labels[name] = label
-    if spec.KINDS.get(args.kind, {}).get("split") in objective.HELD:
-        if not (ledger.sim_db / "lake").is_dir():
-            raise Refused(f"no private lake under {ledger.sim_db}: VALIDATION's and TEST's rows are run and "
-                          "indexed there (the runner's); nothing is spent")
-        os.environ["SIM_DB_ROOT"] = str(ledger.sim_db)
-    ledger_lib.check_arms(args.kind, arms)
-    sides = ledger_lib.rows_sides(args.exp, labels, args.kind, arms)
-    entry = ledger_lib.use(ledger, args.kind, args.lane, arms, lambda cells, seeds: sides, args.note,
-                           args.farm_usd, args.tokens)
+    if args.exp is None:
+        if args.label or args.farm_usd is not None:
+            raise Refused("--label and --farm-usd go with --exp; a use the runner runs records its own farm cost")
+        entry = runner.use(ledger, args.kind, args.lane, arms, args.note, where=args.where,
+                           only=args.only.split(",") if args.only else None,
+                           seeds=runner.parse_seeds(args.seeds) if args.seeds else None, tokens=args.tokens,
+                           slots=args.slots, mem_gib=args.mem_gib, farm_args=shlex.split(args.farm_args or ""),
+                           yes=args.yes)
+        if entry is None:
+            return
+    else:
+        if args.where or args.only or args.seeds or args.farm_args or args.yes:
+            raise Refused("--exp scores rows already run: no --local, --farm, --only, --seeds, --farm-args or --yes")
+        if args.farm_usd is None:
+            raise Refused("--exp takes --farm-usd, what its rows cost on the farm (0 for none)")
+        labels = {a["name"]: a["name"] for a in arms}
+        for text in args.label or ():
+            name, eq, label = text.partition("=")
+            if not eq or name not in labels:
+                raise Refused(f"{text}: a label is NAME=ARM_LABEL of an arm's name")
+            labels[name] = label
+        ledger_lib.check_arms(args.kind, arms)
+        sides = ledger_lib.rows_sides(args.exp, labels, args.kind, arms)
+        entry = ledger_lib.use(ledger, args.kind, args.lane, arms, lambda cells, seeds, charged: sides, args.note,
+                               args.farm_usd, args.tokens)
     print()
     print(entry["view"])
     if entry.get("private"):
@@ -129,14 +153,23 @@ def main(argv=None):
     sub.add_parser("freeze")
     sub.add_parser("status")
     u = sub.add_parser("use")
-    u.add_argument("--kind", required=True, choices=list(spec.KINDS))
+    u.add_argument("kind", choices=list(spec.KINDS))
     u.add_argument("--lane", required=True)
     u.add_argument("--arm", action="append", required=True)
-    u.add_argument("--exp", required=True)
-    u.add_argument("--label", action="append")
-    u.add_argument("--farm-usd", type=float, required=True)
-    u.add_argument("--tokens", type=int)
     u.add_argument("--note", required=True)
+    u.add_argument("--tokens", type=int)
+    where = u.add_mutually_exclusive_group()
+    where.add_argument("--local", dest="where", action="store_const", const="local")
+    where.add_argument("--farm", dest="where", action="store_const", const="farm")
+    u.add_argument("--only", help="CELL,...: of the kind's cells")
+    u.add_argument("--seeds", help="FIRST-LAST or comma-separated: of the kind's seeds")
+    u.add_argument("--slots", type=int, default=runner.SLOTS)
+    u.add_argument("--mem-gib", type=float, default=runner.MEM_GIB)
+    u.add_argument("--farm-args", help="more arguments for farm.py estimate and run")
+    u.add_argument("--yes", action="store_true", help="launch the quoted farm run")
+    u.add_argument("--exp", help="score rows already run of this experiment (DEV and the ceiling)")
+    u.add_argument("--label", action="append")
+    u.add_argument("--farm-usd", type=float)
     args = ap.parse_args(argv)
     try:
         if args.cmd == "spec":

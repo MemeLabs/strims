@@ -3,8 +3,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The controller bench: its spec (SPEC_SHA, splits, seeds), the frozen
 objective's statistics and gate over made-up data, the ledger's freezing,
-budgets and charges, and what a VALIDATION view may tell. No sim runs, and
-no catalog: a use's scoring is stood in for.
+budgets, charges and lock, what a VALIDATION view may tell, and the
+runner's pieces that run nothing (its plan, files, costs, a held use's
+sources and matrices). No sim runs, and no catalog: a use's scoring is
+stood in for (tests/test_runner.py runs sims).
 
     python3 hack/controller-bench/tests/test_bench.py
 """
@@ -27,6 +29,7 @@ import spec  # noqa: E402  (first: it puts hack/ and hack/meter-corpus on the pa
 import corpus_spec  # noqa: E402
 import ledger  # noqa: E402
 import objective  # noqa: E402
+import runner  # noqa: E402
 import view  # noqa: E402
 from simlab import suite as lab  # noqa: E402
 from spec import Refused  # noqa: E402
@@ -319,9 +322,10 @@ class LedgerTest(unittest.TestCase):
         return [{"name": "base", "ref": "main", "sha": "a" * 40, "env": {}},
                 {"name": "cand", "ref": "lane", "sha": "b" * 40, "env": env or {"STRIMS_SIM_EXP": "carried-meter"}}]
 
-    def sides(self, cells, seeds):
+    def sides(self, cells, seeds, charged):
         # A use is charged before its arms run.
         self.assertEqual(self.ledger.entries()[-1]["status"], "started")
+        self.assertEqual(self.ledger.entries()[-1]["id"], charged.id)
         side = {(c["name"], s): (f"{c['name']}:{s}", "src") for c in cells for s in seeds[:4]}
         return {"base": side, "cand": side}
 
@@ -369,7 +373,7 @@ class LedgerTest(unittest.TestCase):
         for i in range(39):
             self.use()
 
-        def crash(cells, seeds):
+        def crash(cells, seeds, charged):
             raise RuntimeError("the runner died")
         with self.assertRaisesRegex(Refused, "dev-core-40 is spent"):
             self.use(sides_of=crash)
@@ -387,7 +391,7 @@ class LedgerTest(unittest.TestCase):
     def test_seeds_outside_the_range_spend(self):
         self.freeze()
 
-        def early(cells, seeds):
+        def early(cells, seeds, charged):
             side = {(cells[0]["name"], 7000): ("k", "src")}
             return {"base": side, "cand": side}
         with self.assertRaisesRegex(Refused, "aren't dev-core's"):
@@ -400,6 +404,49 @@ class LedgerTest(unittest.TestCase):
             f.write(b'{"kind": "dev-core", "torn\n')
         with self.assertRaisesRegex(Refused, "isn't a use"):
             self.use()
+
+    def test_lock_only_around_lines(self):
+        self.freeze()
+        inner = []
+
+        def sides(cells, seeds, charged):
+            # Another lane charges while this use runs, and a record lands at once.
+            inner.append(self.use(sides_of=self.sides)["id"])
+            charged.record(farm_usd=1.5, farm_run="s00000-00")
+            line = next(e for e in self.ledger.entries() if e["id"] == charged.id)
+            self.assertEqual((line["status"], line["farm_usd"], line["farm_run"]), ("started", 1.5, "s00000-00"))
+            side = {(c["name"], s): (f"{c['name']}:{s}", "src") for c in cells for s in seeds[:4]}
+            return {"base": side, "cand": side}
+        entry = self.use(sides_of=sides)
+        self.assertEqual((entry["id"], inner), ("dev-core-01", ["dev-core-02"]))
+        self.assertEqual((entry["farm_usd"], self.ledger.of("dev-core")[0]["farm_usd"]), (1.5, 1.5))
+        self.assertEqual([e["status"] for e in self.ledger.entries()], ["done", "done"])
+
+    def test_lock_waits(self):
+        import threading
+
+        self.freeze()
+        held, release = threading.Event(), threading.Event()
+
+        def hold():
+            with self.ledger.lock():
+                held.set()
+                release.wait(5)
+        t = threading.Thread(target=hold)
+        t.start()
+        held.wait(5)
+        threading.Timer(0.3, release.set).start()
+        self.assertEqual(self.use()["status"], "done")
+        t.join()
+        held.clear()
+        release.clear()
+        t = threading.Thread(target=hold)
+        t.start()
+        held.wait(5)
+        with self.assertRaisesRegex(Refused, "held the ledger's lock"), self.ledger.lock(wait=0.2):
+            pass
+        release.set()
+        t.join()
 
     def test_held_use(self):
         self.freeze()
@@ -482,6 +529,20 @@ class RowsTest(unittest.TestCase):
         self.side[self.labels["cand"]][("star-3-10", 7100)] = ("late", "src")
         self.refused("aren't dev-core's.*nothing is spent")
 
+    def test_held_kinds_refused(self):
+        for kind in ("validation", "test"):
+            with self.assertRaisesRegex(Refused, "runs its own jobs once it is charged"):
+                ledger.rows_sides("exp", self.labels, kind, self.arms)
+
+    def test_same_build(self):
+        # A local binary is recorded as built from the first commit of its
+        # inputs: a commit of the same build inputs is its arm's.
+        with mock.patch.object(ledger, "build_key", side_effect=lambda sha: {"a" * 40: "k1", "c" * 40: "k1"}.get(sha)):
+            self.assertTrue(ledger.same_build("c" * 40, "a" * 40))
+            self.assertFalse(ledger.same_build("c" * 40, "b" * 40))
+            self.assertFalse(ledger.same_build("d" * 40, "e" * 40))
+        self.assertTrue(ledger.same_build("d" * 40, "d" * 40))
+
     def test_arm_over_a_cell_setting(self):
         # An honest arm: a local job records its cell's mix, a farm job the arm's off.
         self.arms[1]["env"] = {"STRIMS_SIM_HOSTILE": "off"}
@@ -497,6 +558,91 @@ class RowsTest(unittest.TestCase):
         self.assertEqual(ledger.env_wrong({"A": "1"}, {"A": "1"}, {"C": "x"}, {"C"}), [])
         self.assertEqual(ledger.env_wrong({"A": "1", "C": "y"}, {"A": "1"}, {"C": "x"}, {"C"}), ["C"])
         self.assertEqual(ledger.env_wrong({"A": "1", "C": "x"}, {"A": "1"}, {}, {"C"}), ["C"])
+
+
+class RunnerTest(unittest.TestCase):
+    """runner.py's pieces that run no sim (tests/test_runner.py runs sims)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="controller-bench-"))
+        self.addCleanup(shutil.rmtree, self.tmp)
+
+    def test_seeds_and_cells(self):
+        self.assertEqual(runner.parse_seeds("7001-7003,7010"), [7001, 7002, 7003, 7010])
+        with self.assertRaises(Refused):
+            runner.parse_seeds("a-b")
+        cells, seeds = runner.plan("dev-core", ["star-3-10", "halve-7-20"], [7002, 7001])
+        self.assertEqual(([c["name"] for c in cells], seeds), (["halve-7-20", "star-3-10"], [7001, 7002]))
+        self.assertEqual(len(runner.plan("dev-core")[0]), 16)
+        for kind, only, seeds in (("dev-core", ["star-3-5"], None), ("dev-core", None, [7017]),
+                                  ("validation", ["star-3-10"], None), ("validation", None, [7001])):
+            with self.assertRaises(Refused, msg=(kind, only, seeds)):
+                runner.plan(kind, only, seeds)
+        self.assertEqual((runner.default_where("dev-core"), runner.default_where("validation")), ("local", "farm"))
+
+    def test_file_cells(self):
+        chain = spec.by_name(spec.VALIDATION)["val-chain-tcp"]
+        text = chain["env"]["STRIMS_SIM_CAL_TOPOLOGY"]
+        (got,) = runner.file_cells([chain], self.tmp)
+        path = Path(got["env"]["STRIMS_SIM_CAL_TOPOLOGY"])
+        self.assertEqual(path.read_text(), text)
+        self.assertTrue(path.is_relative_to(self.tmp))
+        self.assertEqual({k: v for k, v in got["env"].items() if k not in spec.FILE_KNOBS},
+                         {k: v for k, v in chain["env"].items() if k not in spec.FILE_KNOBS})
+        # Named for its text: the same path again, so a resumed run's job is the same job.
+        self.assertEqual(runner.file_cells([chain], self.tmp)[0]["env"], got["env"])
+        self.assertTrue(runner.has_file_knob(chain))
+        self.assertFalse(runner.has_file_knob(spec.by_name(spec.VALIDATION)["val-churn-tcp"]))
+
+    def test_costs(self):
+        lines = [{"run": "s1-00", "began": "2026-12-04T10:00:00+00:00", "cost": 0.5, "s3": {"cost": 0.02}},
+                 {"run": "s1-00", "began": "2026-12-04T08:00:00+00:00", "cost": 9.0},
+                 {"run": "s2-00", "began": "2026-12-04T10:00:00+00:00", "cost": 7.0},
+                 {"run": "s1-00", "began": "2026-12-04T10:30:00+00:00", "cost": 0.25}]
+        (self.tmp / "costs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in lines) + "torn")
+        with mock.patch.object(runner.store, "farm_state", return_value=self.tmp):
+            began = runner.at("2026-12-04T09:00:00+00:00")
+            self.assertAlmostEqual(runner.cost_since("s1-00", began), 0.77)
+            self.assertEqual(runner.cost_since(None, began), 0.0)
+            self.assertEqual(runner.cost_since("s3-00", began), 0.0)
+
+    def test_held_sources(self):
+        sides = {"base": {("c", 1): ("k1", "suite/w/new1")}, "cand": {("c", 1): ("k2", "farm/s1-00/i-1/0")}}
+        self.assertEqual(runner.own_sources(sides, {"suite/w/old"}), ["farm/s1-00/i-1/0", "suite/w/new1"])
+        with self.assertRaisesRegex(Refused, "before the use was charged"):
+            runner.own_sources(sides, {"suite/w/new1"})
+        farm = runner.Farm.__new__(runner.Farm)
+        farm.run_name = "s1-00"
+        began = runner.at("2026-12-04T10:00:00+00:00")
+        cell = {"name": "c"}
+        ok = {"src": "farm/s1-00/i-1/0", "at": "2026-12-04T10:05:00+00:00"}
+        farm.own([(cell, 1, ok)], began)
+        for rec in ({**ok, "src": "farm/s9-00/i-1/0"}, {**ok, "at": "2026-12-04T09:59:59+00:00"}, {"src": ok["src"]}):
+            with self.assertRaisesRegex(Refused, "another run's"):
+                farm.own([(cell, 1, rec)], began)
+
+    def test_held_matrices(self):
+        # A held farm run's matrices: in the private work dir, each arm's
+        # settings in its cells' [env], and no index in the shared farm-runs/.
+        cells = [spec.by_name(spec.VALIDATION)["val-churn-tcp"]]
+        arms = [{"name": "base", "ref": "HEAD", "sha": lab.git("rev-parse", "HEAD"), "env": {}},
+                {"name": "cand", "ref": "HEAD", "sha": lab.git("rev-parse", "HEAD"),
+                 "env": {"STRIMS_SIM_EXP": "carried-meter"}}]
+        farm = runner.Farm(cells, [7101, 7102], arms, True, self.tmp, ["--local"], lambda *_: None)
+        self.assertEqual(len(farm.matrices), 2)
+        for a in arms:
+            name, arm_cells, index = farm.of[a["name"]]
+            path = self.tmp / "farm" / f"{name}-00.toml"
+            self.assertIn(str(path), farm.matrices)
+            text = path.read_text()
+            self.assertIn(f'[arms]\n{a["name"]} = "{a["sha"]}"\n[env]\n', text)
+            self.assertIn('STRIMS_SIM_SEED = ["7101", "7102"]', text)
+            for k, v in {**cells[0]["env"], **a["env"]}.items():
+                self.assertIn(f"{k} = {json.dumps(v)}\n", text)
+            self.assertEqual(("STRIMS_SIM_EXP" in text), bool(a["env"]))
+            self.assertEqual(index["arms"], {a["name"]: a["sha"]})
+            for pending in (False, True):
+                self.assertFalse(lab.farm_index(name, pending).exists())
 
 
 if __name__ == "__main__":

@@ -415,7 +415,7 @@ class ArmLabels(unittest.TestCase):
         # The farm holds no rows of the run: its scores print nothing.
         silent = lambda *a, **kw: mock.Mock(text=lambda: "")  # noqa: E731
         with mock.patch.object(suite.lab, "git", lambda *a, **kw: sha), \
-                mock.patch.object(suite.lab, "peak_gib", lambda r: {"star-3-5": 0.5}), \
+                mock.patch.object(suite.lab, "peak_gib", lambda r, work=None: {"star-3-5": 0.5}), \
                 mock.patch.object(suite.lab, "WORK", self.root / "work"), \
                 mock.patch.object(suite.scoring, "arm_score", silent), \
                 mock.patch.object(suite.scoring, "scorecard", silent):
