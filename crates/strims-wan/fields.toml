@@ -2196,6 +2196,11 @@ sims = ["strims-sim"]
 type = "int"
 description = "With the parent checks on (PARENT_CHECKS), the tap's events the nodes' buffers and logs left out, every host's, summed: events of every kind the tap keeps, so at most that many checks."
 
+[meta.decisions_lost]
+sims = ["strims-sim"]
+type = "int"
+description = "With the decision log on (DECISIONS), the tap's events the nodes' buffers and logs left out, every host's, summed: events of every kind the tap keeps, so at most that many decisions."
+
 [meta.timers_lost]
 sims = ["strims-sim"]
 type = "int"
@@ -2879,6 +2884,441 @@ description = "Neighbours the check passed over as having announced nothing of t
 sims = ["strims-sim"]
 type = "int"
 description = "At a vote or a switch, the checks in a row at which a candidate beat the open parent, this one's included; at a reset, those it ends; 0 at a graft or none."
+
+[tables.decisions]
+sims = ["strims-sim"]
+grain = "decision of a node's swarm controller, at every node and in every swarm (the tap's decision kinds)"
+keys = "k, node, n"
+joins = "viewers USING (k, src, node); meter_samples ASOF JOIN ON (k, src, node) and meter_samples.t_ms <= decisions.t_ms, the node's last meter sample at or before the decision, and peer_samples the same with peer_samples.peer = decisions.peer, its channel with the decision's peer; node_bins ON (k, src, node) and node_bins.bin = decisions.t_ms // bin_ms (runs.bin_ms), the bin holding the decision; parents ON (k, src, node, stream) as a history, its last change with t_ms < decisions.t_ms the stream's parent before the decision's ms (a change in that ms may come before or after the decision)"
+knobs = ["DECISIONS"]
+sample = true
+zstd = true
+normalized = "Every column but t_ms, node, n and kind NULL where the row's kind has none (its kind says which it has), and where the node had no reading: a peer or parent it couldn't name, an unmeasured capacity or lag, an unknown first sight of a chunk."
+description = "Each node's swarm-controller decisions, a row each, in every swarm: its answers to children's requests and the children it shed; its parents' sheds and declines, its parent checks, prunes, switches and open timeouts; an adaptive seed's holders, budget, first wave and window; the push hits, late pushes and push misses its parent choices led to; and its request rounds. A row holds what the decision compared, as the node had it then; its kind says which columns hold it, the others empty."
+notes.strims-sim = "With the tables and `STRIMS_SIM_DECISIONS=1` (`Scenario::decisions`): every node's decision log (`NodeConfig::decision_log`, the ppspp runner's tap at `TapLevel::All`), each event at the end of the node's pass that made it, of the kinds `strims_sim::decisions::kind_name` names; the tap's lifecycle and data events, request timeouts and upload and answer-rate readings are left out. The parent checks (`STRIMS_SIM_PARENT_CHECKS=1`) and the loop analysis (`STRIMS_SIM_LOOPS=1`) read the same log; a ppspp capture takes the tap, so the knob fails beside `STRIMS_SIM_CAPTURE` or `STRIMS_SIM_METER_CAPTURE`. `decisions_lost` (series_meta) counts the tap's events of any kind its buffers left out."
+
+[columns.decisions.t_ms]
+sims = ["strims-sim"]
+type = "int"
+unit = "ms"
+description = "When the node decided, in ms of true time from the first swarm's stream start: the end of the node's pass that decided, which a pass's decisions share."
+
+[columns.decisions.node]
+sims = ["strims-sim"]
+type = "int"
+description = "the deciding node's host, as in `events`"
+
+[columns.decisions.n]
+sims = ["strims-sim"]
+type = "int"
+description = "the decision's place among the node's, from 0, in time order, a pass's in the order the node made them; with node it keys the table"
+
+[columns.decisions.swarm]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "The scenario swarm the decision is in, numbered as the scenario lists its swarms (0, the first swarm the other tables read); empty for a swarm the scenario doesn't name."
+
+[columns.decisions.peer]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "The host the decision is about, numbered as node is: the child of an admitted, rejected or shed row; the parent of a shed_by, a declined, a pruned or a push row (push_miss's the stream's parent then, empty if none), the peer that opened a switched row's stream, the one asked of an open_timeout; a parent_choice's best candidate, which a graft or a switch asked; the holder of a holder_* row; the peer a request_round asked. Empty for a seed_* row, and for a host the node couldn't name."
+
+[columns.decisions.stream]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "The stream the decision is about: a push row's chunk's (seq's stream), or the stream of an admitted, rejected, shed, shed_by, declined, parent_choice, pruned, switched or open_timeout row; empty for holder_*, seed_* and request_round rows."
+
+[columns.decisions.kind]
+sims = ["strims-sim"]
+type = "text"
+description = "What the node decided or saw: admitted or rejected, its answer to a child's STREAM_REQUEST; shed, it closed a child's subscription; shed_by, its parent closed its subscription; declined, the peer declined its request; parent_choice, a parent check that did something (action says what); pruned, it cancelled a parent for its misses; switched, the peer opened the stream and became its parent, replacing another; open_timeout, the peer asked didn't open the stream in time; holder_joined, holder_left, holder_silent and holder_unserved, an adaptive seed gave the peer a copy, took it back, or barred it for not announcing what it was pushed or for pushing its reporters nothing; seed_budget, seed_first_wave and seed_window, an adaptive seed's budget changed, its first wave sized, its window checked; push_hit, push_late and push_miss, a chunk its parent pushed first, pushed after its deadline released it to pull, or that missed its deadline; request_round, a write cycle's requests of the peer."
+
+[columns.decisions.seq]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "A push row's chunk: the one pushed (push_hit, push_late) or missed (push_miss)."
+
+[columns.decisions.why]
+sims = ["strims-sim"]
+type = "text"
+none = "empty"
+description = "The rule or cause: an admitted or rejected row's rule (`strims_ppspp::AdmitRule`: subscribed, pin, seed_holder, seed_barred, seed_no_copy, seed_streams_held, unmeasured, measured or silent); a shed's cause (saturated, the uplink saturated; seed_budget, an adaptive seed moved the stream; silent, the child went silent); a pruned row's (silent, lossy or both); a holder_left's (silent, unserved, past_copies, idle or closed)."
+
+[columns.decisions.extra]
+sims = ["strims-sim"]
+type = "bool"
+none = "empty"
+description = "An admitted or rejected row's: the stream isn't the node's interior one, so the extra utilization target applied."
+
+[columns.decisions.upload_bps]
+sims = ["strims-sim"]
+type = "int"
+unit = "bytes/s"
+none = "empty"
+description = "An admitted or rejected row's upload meter rate, in bytes per second."
+
+[columns.decisions.committed_bps]
+sims = ["strims-sim"]
+type = "int"
+unit = "bytes/s"
+none = "empty"
+description = "The push rate the node had committed, in bytes per second: the swarm's children at a subscriber's cost plus the node's other swarms' push rate; an admitted, rejected or shed row's."
+
+[columns.decisions.others_bps]
+sims = ["strims-sim"]
+type = "int"
+unit = "bytes/s"
+none = "empty"
+description = "The node's other swarms' push rate, in bytes per second: an admitted, rejected, shed, seed_budget or seed_first_wave row's."
+
+[columns.decisions.stream_bps]
+sims = ["strims-sim"]
+type = "int"
+unit = "bytes/s"
+none = "empty"
+description = "A subscriber's cost, the stream's rate, in bytes per second: an admitted, rejected or seed_budget row's."
+
+[columns.decisions.capacity_bps]
+sims = ["strims-sim"]
+type = "int"
+unit = "bytes/s"
+none = "empty"
+description = "The upload capacity the decision read, in bytes per second: an admitted, rejected or shed row's, the node's meter's capacity as admission and shedding take it (`UploadInfo::relay_capacity`); a seed_budget's or seed_first_wave's, its reading as a first wave takes it (`UploadInfo::capacity`). Empty while unmeasured."
+
+[columns.decisions.target_permille]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "An admitted or rejected row's utilization target, in thousandths of capacity_bps: the interior stream's, or the extra one's."
+
+[columns.decisions.stream_children]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "An admitted or rejected row's: the stream's subscribers before this child."
+
+[columns.decisions.holders]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "An admitted or rejected row's, where an adaptive seed's rule decided (why seed_*): the seed's holders of a copy; empty at another rule."
+
+[columns.decisions.copies]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "An adaptive seed's copies in effect: an admitted or rejected row's where its rule decided (why seed_*), a holder_left's, a seed_budget's, a seed_first_wave's (those the first wave sized) and a seed_window's."
+
+[columns.decisions.held]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "An admitted or rejected row's, where an adaptive seed's rule decided (why seed_*): the streams the child held."
+
+[columns.decisions.per_holder]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "The streams a holder may hold: an admitted or rejected row's where an adaptive seed's rule decided (why seed_*), and a seed_budget's; empty before the budget is measured."
+
+[columns.decisions.busy_permille]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "A saturated shed's: the share of the time the uplink was busy, in thousandths."
+
+[columns.decisions.excess_bps]
+sims = ["strims-sim"]
+type = "int"
+unit = "bytes/s"
+none = "empty"
+description = "A saturated shed's: this swarm's share of the committed push rate over the interior target of capacity_bps, in bytes per second."
+
+[columns.decisions.closed]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "A saturated shed's: the subscribers the swarm closed for the excess."
+
+[columns.decisions.streams_kept]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "A shed's where an adaptive seed moved the stream (why seed_budget): the streams the closed child keeps."
+
+[columns.decisions.action]
+sims = ["strims-sim"]
+type = "text"
+none = "empty"
+description = "A parent_choice's action (`strims_ppspp::ParentAction`): graft (the stream had no open parent, and the check asked its best candidate), none (no open parent and no candidate), vote (a candidate beat the open parent, at fewer checks in a row than a switch takes), switch (a candidate beat it at enough checks in a row, and the check asked it) or reset (no candidate beats the parent any more, and its votes start over)."
+
+[columns.decisions.best_lag_us]
+sims = ["strims-sim"]
+type = "int"
+unit = "us"
+none = "empty"
+description = "A parent_choice's best candidate's (peer's) mean announcement lag of the stream as the check compared it: its HAVEs' arrivals less the node's first sight of each chunk, averaged. Empty with no candidate."
+
+[columns.decisions.runner_up_peer]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "A parent_choice's candidate with the second lowest mean announcement lag; empty for none, or one the node couldn't name."
+
+[columns.decisions.runner_up_lag_us]
+sims = ["strims-sim"]
+type = "int"
+unit = "us"
+none = "empty"
+description = "A parent_choice's runner-up's mean announcement lag of the stream as the check compared it; empty without a runner-up."
+
+[columns.decisions.parent]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "The stream's open parent before the decision: a parent_choice's at the check, which is no candidate (empty at a graft or none); a switched row's, the parent it replaced. Empty for one the node couldn't name."
+
+[columns.decisions.parent_have_us]
+sims = ["strims-sim"]
+type = "int"
+unit = "us"
+none = "empty"
+description = "A parent_choice's open parent's mean announcement lag of the stream, while recent; empty otherwise, and without a parent."
+
+[columns.decisions.parent_push_us]
+sims = ["strims-sim"]
+type = "int"
+unit = "us"
+none = "empty"
+description = "A parent_choice's open parent's mean push delay of the stream, once it pushed four; empty before, and without a parent."
+
+[columns.decisions.unready]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "A parent_choice's neighbours passed over with no handshake yet, choking the node, or with no push state for the swarm."
+
+[columns.decisions.subscriber]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "A parent_choice's neighbours passed over as the node's own subscribers for the stream."
+
+[columns.decisions.backed_off]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "A parent_choice's neighbours passed over as backed off from the stream, after a prune, a decline or a timeout."
+
+[columns.decisions.stale]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "A parent_choice's neighbours passed over as having announced the stream too long ago."
+
+[columns.decisions.behind]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "A parent_choice's neighbours passed over as having announced nothing of the stream the node lacked recently."
+
+[columns.decisions.votes]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "A parent_choice's checks in a row at which a candidate beat the open parent: at a vote or a switch this one's included, at a reset those it ends, 0 at a graft or none."
+
+[columns.decisions.silent_misses]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "A pruned row's misses since the parent's last hit."
+
+[columns.decisions.since_hit_us]
+sims = ["strims-sim"]
+type = "int"
+unit = "us"
+none = "empty"
+description = "A pruned row's time since the parent's last hit, or since it opened; empty before it opened."
+
+[columns.decisions.miss_rate_ppm]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "A pruned row's moving average of the parent's misses per chunk expected, in millionths."
+
+[columns.decisions.expected]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "A pruned row's chunks expected from the parent."
+
+[columns.decisions.pushes]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "A pruned row's pushes from the parent measured."
+
+[columns.decisions.age_us]
+sims = ["strims-sim"]
+type = "int"
+unit = "us"
+none = "empty"
+description = "A pruned row's parent's age, since it opened; empty before it opened."
+
+[columns.decisions.lag_mean_us]
+sims = ["strims-sim"]
+type = "int"
+unit = "us"
+none = "empty"
+description = "The mean of the parent's push delays after a chunk was first seen: a pruned row's at the prune, a push_miss's at the miss (the stream's subscription's)."
+
+[columns.decisions.lag_dev_us]
+sims = ["strims-sim"]
+type = "int"
+unit = "us"
+none = "empty"
+description = "The mean deviation of the parent's push delays: a pruned or push_miss row's, as lag_mean_us."
+
+[columns.decisions.lag_peak_us]
+sims = ["strims-sim"]
+type = "int"
+unit = "us"
+none = "empty"
+description = "The decaying peak of the parent's push delays: a pruned or push_miss row's, as lag_mean_us."
+
+[columns.decisions.lag_deadline_us]
+sims = ["strims-sim"]
+type = "int"
+unit = "us"
+none = "empty"
+description = "The push deadline the parent's delay estimate gives, past a chunk's first sight: a pruned or push_miss row's, as lag_mean_us."
+
+[columns.decisions.waited_us]
+sims = ["strims-sim"]
+type = "int"
+unit = "us"
+none = "empty"
+description = "An open_timeout's wait since the node asked the peer for the stream."
+
+[columns.decisions.rtt_us]
+sims = ["strims-sim"]
+type = "int"
+unit = "us"
+none = "empty"
+description = "A holder_left's smallest recent ping round trip to the peer; empty without one."
+
+[columns.decisions.reporters]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "A holder_unserved's reporters that named the peer as their parent, most of which saw it push nothing."
+
+[columns.decisions.budget]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "A seed_budget's subscriptions the seed's measured upload pays for."
+
+[columns.decisions.early_bps]
+sims = ["strims-sim"]
+type = "int"
+unit = "bytes/s"
+none = "empty"
+description = "A seed_first_wave's store rate since the stream's first chunk, in bytes per second."
+
+[columns.decisions.neighbours]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "A seed_first_wave's neighbours, which bound its copies at one each."
+
+[columns.decisions.pushed]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "A seed_window's holders pushed to since the seed's last check."
+
+[columns.decisions.pushed_behind]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "A seed_window's holders behind, of those pushed to since the last check."
+
+[columns.decisions.lag_us]
+sims = ["strims-sim"]
+type = "int"
+unit = "us"
+none = "empty"
+description = "A push_hit's or push_late's lag: from the node's first sight of the chunk to the parent's push of it."
+
+[columns.decisions.deadline_ms]
+sims = ["strims-sim"]
+type = "int"
+unit = "ms"
+none = "empty"
+description = "A push_miss's deadline, past which the chunk went to pull, in ms as t_ms: its first sight plus the parent's push delay estimate then."
+
+[columns.decisions.first_seen_ms]
+sims = ["strims-sim"]
+type = "int"
+unit = "ms"
+none = "empty"
+description = "A push_miss's first sight of the chunk by the node, in ms as t_ms; empty where unknown."
+
+[columns.decisions.counted]
+sims = ["strims-sim"]
+type = "bool"
+none = "empty"
+description = "A push_miss's: the miss counted against the stream's open parent, the chunk past its start."
+
+[columns.decisions.floor_seq]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "A request_round's first chunk it could request."
+
+[columns.decisions.window_bytes]
+sims = ["strims-sim"]
+type = "int"
+unit = "bytes"
+none = "empty"
+description = "A request_round's request window toward the peer, in bytes."
+
+[columns.decisions.in_flight_bytes]
+sims = ["strims-sim"]
+type = "int"
+unit = "bytes"
+none = "empty"
+description = "A request_round's bytes requested of the peer and not yet answered, of window_bytes."
+
+[columns.decisions.room]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "A request_round's requests the bound on outstanding requests had room for."
+
+[columns.decisions.fit]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "A request_round's requests the frame had room for."
+
+[columns.decisions.candidates]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "A request_round's chunks it found to choose from."
+
+[columns.decisions.requested]
+sims = ["strims-sim"]
+type = "int"
+none = "empty"
+description = "A request_round's chunks requested."
 
 [tables.node_bins]
 sims = ["strims-sim"]

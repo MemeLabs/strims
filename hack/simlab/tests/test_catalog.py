@@ -1751,6 +1751,16 @@ class Tables(Fixture):
             [(1_000_000, 1, 0, "graft", 0, 0, 12_000, 2, 30_000, None, None, 0),
              (1_000_000, 1, 1, "none", None, None, None, None, None, None, None, 0),
              (1_250_000, 1, 0, "vote", None, 2, 4_000, None, None, 0, 40_000, 1)])
+        # The seed's admission of node 1 before its meter's sample at 1 s,
+        # and its window check after; node 1's graft onto the seed at the
+        # sample's ms, and a push of the seed's that hit.
+        golden_cli.write_table(d, "decisions", [(c, "VARCHAR" if c in ("kind", "why", "action") else "BIGINT")
+                                                for c in ("t_ms", "node", "n", "swarm", "peer", "stream", "kind", "seq",
+                                                          "why", "action")],
+                               [(990, 0, 0, 0, 1, 0, "admitted", None, "measured", None),
+                                (1250, 0, 1, 0, None, None, "seed_window", None, None, None),
+                                (1000, 1, 0, 0, 0, 0, "parent_choice", None, None, "graft"),
+                                (1100, 1, 1, 0, 0, 0, "push_hit", 6, None, None)])
         # The seed's node task's timer, 1.2 ms late, and viewer 0's host
         # pacer's, a hold's first poll, read before its deadline (a
         # browser's clock behind it).
@@ -1852,6 +1862,21 @@ class Tables(Fixture):
                           (1_250_000, 0, "vote", None, 2, None, 0, 0)])
         got = catalog.lake("SELECT keys, joins FROM table_catalog WHERE name = 'parent_checks';")
         self.assertEqual(got, [{"keys": "k, node, t_us, stream", "joins": "viewers USING (k, src, node)"}])
+        # The decisions: a kind's columns the others' NULL, each meeting its
+        # viewer by node and its node's last meter sample at or before it,
+        # none before the first, as table_catalog's joins say.
+        got = catalog.lake("SELECT d.node, d.n, d.kind, d.peer, d.seq, d.why, d.action, m.avail_bps, v.viewer "
+                           "FROM decisions d ASOF LEFT JOIN meter_samples m ON m.k = d.k AND m.src = d.src "
+                           "AND m.node = d.node AND m.t_ms <= d.t_ms "
+                           "LEFT JOIN viewers v ON v.k = d.k AND v.src = d.src AND v.node = d.node "
+                           f"WHERE d.k = {catalog.q(tail)} ORDER BY d.node, d.n;")
+        self.assertEqual([tuple(r.values()) for r in got],
+                         [(0, 0, "admitted", 1, None, "measured", None, None, None),
+                          (0, 1, "seed_window", None, None, None, None, 1_250_000, None),
+                          (1, 0, "parent_choice", 0, None, None, "graft", 375_000, 0),
+                          (1, 1, "push_hit", 0, 6, None, None, 375_000, 0)])
+        got = catalog.lake("SELECT keys FROM table_catalog WHERE name = 'decisions';")
+        self.assertEqual(got, [{"keys": "k, node, n"}])
         # The timers: each node's from n 0, a negative lateness kept, a
         # pacer poll's re-poll flag (another source's none), as
         # table_catalog keys them.

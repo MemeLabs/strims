@@ -40,7 +40,9 @@
 //! caps left out, every host's, `timers_lost`, and with the link log the
 //! records its logs' caps left out, every host's, `link_log_lost`. With
 //! `STRIMS_SIM_PARENT_CHECKS=1`, the `parent_checks` table, and the tap's
-//! events of any kind the nodes' buffers left out (`parent_checks_lost`).
+//! events of any kind the nodes' buffers left out (`parent_checks_lost`);
+//! with `STRIMS_SIM_DECISIONS=1`, the `decisions` table
+//! ([`crate::decisions`]), and those events again (`decisions_lost`).
 //!
 //! The runners' counters reach the bins from the nodes themselves
 //! (`NodeConfig::stats_bins`), read at each edge before the node's first
@@ -171,6 +173,19 @@ impl Table {
     /// Appends a row of integers, `None` an empty field (`NULL` to
     /// `hack/sim-db`).
     pub fn opt_ints(&mut self, row: &[Option<i64>]) {
+        for (i, x) in row.iter().enumerate() {
+            if i > 0 {
+                self.csv.push(',');
+            }
+            if let Some(x) = x {
+                let _ = write!(self.csv, "{x}");
+            }
+        }
+        self.end_row();
+    }
+
+    /// Appends a row of fields, `None` an empty field.
+    pub fn opt_fields<D: std::fmt::Display>(&mut self, row: &[Option<D>]) {
         for (i, x) in row.iter().enumerate() {
             if i > 0 {
                 self.csv.push(',');
@@ -838,6 +853,9 @@ impl Report {
         if self.scenario.parent_checks {
             self.parent_checks_table(dir, start)?.finish()?;
         }
+        if self.scenario.decisions {
+            self.decisions_table(dir, start)?.finish()?;
+        }
         let hostile = |h: HostIx| {
             matches!(
                 self.scenario.hosts.get(h).map(|x| x.class),
@@ -979,6 +997,10 @@ impl Report {
             let lost: u64 = self.hosts.iter().map(|h| h.parent_checks_lost).sum();
             meta.int(MetaInt::ParentChecksLost, lost);
         }
+        if self.scenario.decisions {
+            let lost: u64 = self.hosts.iter().map(|h| h.decisions_lost).sum();
+            meta.int(MetaInt::DecisionsLost, lost);
+        }
         if self.scenario.timer_log.is_some() {
             meta.int(
                 MetaInt::TimersLost,
@@ -1061,6 +1083,20 @@ impl Report {
                 c.behind.to_string(),
                 c.votes.to_string(),
             ]);
+        }
+        Ok(t)
+    }
+
+    /// The `decisions` table ([`Report::decisions`], each row
+    /// [`crate::decisions::row`]'s), times in ms from `start`, each node's
+    /// decisions numbered in the order it made them.
+    fn decisions_table(&self, dir: &Path, start: Duration) -> io::Result<Table> {
+        let mut t = Table::new(dir, &crate::decisions::COLUMNS)?;
+        let mut made: BTreeMap<HostIx, u64> = BTreeMap::new();
+        for r in &self.decisions {
+            let n = made.entry(r.node).or_default();
+            t.opt_fields(&crate::decisions::row(r, *n, start));
+            *n += 1;
         }
         Ok(t)
     }

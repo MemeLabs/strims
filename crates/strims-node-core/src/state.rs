@@ -2034,6 +2034,7 @@ impl State {
                         TapKind::ParentChoice { choice, .. } => {
                             (host(choice.runner_up.map(|r| r.0)), host(choice.parent))
                         }
+                        TapKind::Switched { from, .. } => (None, host(Some(from))),
                         _ => (None, None),
                     };
                     DecisionLogEntry::Decision(DecisionInfo {

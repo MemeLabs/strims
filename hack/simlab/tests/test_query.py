@@ -612,6 +612,33 @@ class ParentChecks(unittest.TestCase):
             query.need(set(), "parent_checks")
 
 
+class Decisions(unittest.TestCase):
+    """The decisions: sampled (a row a decision, push hits the most, more
+    bytes a run than the other tables), written under its knob, keyed by
+    each node's decisions in order, joined to the viewers by node and to
+    what the node had then by node and time; its view reads none as NULL,
+    the sim writing none empty, so it nullifies nothing."""
+
+    def test_the_table_is_sampled_with_its_keys_and_knob(self):
+        t = "decisions"
+        self.assertIn(t, store_host.TABLES)
+        self.assertIn(t, store_host.SAMPLE_TABLES)
+        self.assertIn(t, catalog.NORMALIZED)
+        self.assertEqual(query.TABLE_KNOBS[t], ("DECISIONS",))
+        self.assertEqual(catalog.STANDARD_KEYS[t], "k, node, n")
+        joins = catalog.STANDARD_JOINS[t]
+        self.assertTrue(joins.startswith("viewers USING (k, src, node); "), joins)
+        for other in ("meter_samples", "peer_samples", "node_bins", "parents"):
+            self.assertIn(other, joins)
+        cols = {"k": "VARCHAR", "src": "VARCHAR", "t_ms": "BIGINT", "peer": "BIGINT", "kind": "VARCHAR",
+                "counted": "BOOLEAN"}
+        self.assertNotIn("nullif", catalog.view_sql(t, cols, t, {}))
+        with self.assertRaisesRegex(query.Refused, r"^the selection has no decisions \(nor does S3: run with "
+                                                   r"STRIMS_SIM_DECISIONS=1\)"):
+            query.need({"reads"}, "decisions")
+        query.need({"decisions"}, "decisions")
+
+
 class SeedLog(unittest.TestCase):
     """The seed log's tables: kept as tables, not samples (a few thousand
     rows a run), with their notes, keys, joins and knob; both views read an

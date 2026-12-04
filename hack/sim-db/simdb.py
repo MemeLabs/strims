@@ -395,11 +395,16 @@ cell (a key the farm reused counts in each of its cells). USING (k) joins
 the same rows but keeps both `src` columns, to name as runs.src. Beside
 (k, src) the views join on their own columns: reads and viewer_seconds to
 viewers USING (k, src, viewer), as stalls does; events, parents,
-parent_checks, node_bins, meter_samples, peer_samples, sockets, timers,
-link_writes, link_reads, link_samples, sctp_events, forecast, arrivals,
-spec_requests, parks, asks, haves, packets and hosts to viewers USING (k,
-src, node) (`node`, the viewers' `host`), packets and sctp_events to hosts
-the same, sctp_events to link_writes ON (k, src, node, peer, link), a shaper
+parent_checks, decisions, node_bins, meter_samples, peer_samples, sockets,
+timers, link_writes, link_reads, link_samples, sctp_events, forecast,
+arrivals, spec_requests, parks, asks, haves, packets and hosts to viewers
+USING (k, src, node) (`node`, the viewers' `host`), packets and sctp_events
+to hosts the same, a decision to the node's state then by node and time
+(meter_samples ASOF ON (k, src, node) and meter_samples.t_ms <=
+decisions.t_ms; peer_samples the same and peer = decisions.peer; node_bins
+ON bin = decisions.t_ms // runs.bin_ms; parents, a history, its last
+change before the decision's ms), sctp_events to link_writes ON (k, src,
+node, peer, link), a shaper
 replay's packets to its source run's ON (the replay's env SOURCE_K = k,
 node, n),
 and asks and haves to arrivals on the peer's holds (arrivals.node =

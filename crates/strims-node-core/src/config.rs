@@ -190,13 +190,13 @@ pub struct NodeConfig {
     /// Turns the ppspp runner's tap on (`Runner::set_tap` at
     /// `TapLevel::All`: its decisions, and its peers', swarms' and
     /// channels' comings and goings) and hands every event to the sink,
-    /// its peer named by host (a parent check's runner-up and parent too:
-    /// `DecisionInfo`), and how many the tap's buffers left out: at
-    /// the end of the node's pass that made it, before the pass forgets
-    /// the peer it names; `None` (the default, and every real node's)
-    /// leaves the tap off. It changes no decision. A capture
-    /// (`ppspp_capture`) takes the same tap, so a node given both doesn't
-    /// start ([`NodeError::Config`]).
+    /// its peer named by host (a parent check's runner-up and parent and a
+    /// switch's replaced parent too: `DecisionInfo`), and how many the
+    /// tap's buffers left out: at the end of the node's pass that made it,
+    /// before the pass forgets the peer it names; `None` (the default, and
+    /// every real node's) leaves the tap off. It changes no decision. A
+    /// capture (`ppspp_capture`) takes the same tap, so a node given both
+    /// doesn't start ([`NodeError::Config`]).
     pub decision_log: Option<DecisionSink>,
     /// Hands a last `Node::metrics` snapshot, taken at the node's last pass,
     /// to the sink when the node task goes: a node that stops, or one

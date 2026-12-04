@@ -31,6 +31,7 @@ use strims_testbed::record::links::LinkLog;
 use strims_testbed::record::{TimerContext, TimerLog};
 use strims_wan::live::Au;
 
+use crate::decisions::DecisionRecord;
 use crate::memory::{GroupCounters, MemoryGroup};
 use crate::meter_capture::MeterFiles;
 use crate::net::SendBuffers;
@@ -159,9 +160,9 @@ pub(crate) struct HostState {
     pub neighbours: Vec<(Duration, Vec<HostIx>)>,
     /// The node's key for each scenario swarm it takes part in.
     pub swarms: Vec<Option<SwarmKey>>,
-    /// Each incarnation's key of the first scenario swarm, as it
-    /// registered.
-    pub first_swarm: Vec<(u32, Option<SwarmKey>)>,
+    /// Each incarnation's keys of the scenario swarms, as it registered
+    /// them ([`HostState::swarm_keys_of`]).
+    pub incarnation_swarms: Vec<(u32, Vec<Option<SwarmKey>>)>,
     /// When each incarnation that stopped without closing its links (a
     /// crash, an abrupt departure) stopped.
     pub stopped: Vec<(u32, Duration)>,
@@ -212,6 +213,8 @@ pub(crate) struct HostState {
     pub parents_lost: u64,
     /// See [`HostReport::parent_checks_lost`].
     pub parent_checks_lost: u64,
+    /// See [`HostReport::decisions_lost`].
+    pub decisions_lost: u64,
     /// See [`HostReport::timers`].
     pub timers: Vec<TimerHostRecord>,
     pub timer_context: Option<TimerContext>,
@@ -235,6 +238,21 @@ pub(crate) struct HostState {
 }
 
 impl HostState {
+    /// Incarnation `inc`'s keys of the scenario swarms, as it registered
+    /// them; `None` before it did.
+    pub fn swarm_keys_of(&self, inc: u32) -> Option<&[Option<SwarmKey>]> {
+        self.incarnation_swarms
+            .iter()
+            .find(|&&(i, _)| i == inc)
+            .map(|(_, keys)| keys.as_slice())
+    }
+
+    /// Incarnation `inc`'s key of the first scenario swarm, `None` before
+    /// it registered one.
+    pub fn first_swarm(&self, inc: u32) -> Option<SwarmKey> {
+        self.swarm_keys_of(inc)?.first().copied().flatten()
+    }
+
     /// Totals plus the current incarnation's last sample, but the link
     /// log's rows, which the run's report takes ([`HostState::link_rows`]).
     pub fn report(&self) -> HostReport {
@@ -263,6 +281,7 @@ impl HostState {
         r.path_probes = self.path_probes.clone();
         r.parents_lost = self.parents_lost;
         r.parent_checks_lost = self.parent_checks_lost;
+        r.decisions_lost = self.decisions_lost;
         r.timer_context = self.timer_context;
         r.timers_lost = self.timers_lost;
         r.link_log_lost = self.link_log_lost;
@@ -370,6 +389,10 @@ pub(crate) struct WorldState {
     /// decision log gave them ([`World::parent_checks`]): the host, its
     /// incarnation, the check.
     pub checks: Vec<(HostIx, u32, DecisionInfo)>,
+    /// With [`Scenario::decisions`], every node's swarm-controller
+    /// decisions as its decision log gave them, in the order each node made
+    /// them ([`World::decisions`]).
+    pub decisions: Vec<DecisionRecord>,
     /// With [`Scenario::loops`], the loop analysis ([`crate::loops`]).
     pub loops: Option<crate::loops::Loops>,
 }
@@ -465,6 +488,12 @@ pub(crate) struct World {
     /// came at each stats sample, as the parent sinks'.
     checks_tx: mpsc::Sender<(HostIx, u32, DecisionLogEntry)>,
     checks_rx: mpsc::Receiver<(HostIx, u32, DecisionLogEntry)>,
+    /// With [`Scenario::decisions`], the nodes' decision logs' channel,
+    /// their decisions ([`crate::decisions::kind_name`]) and lost counts
+    /// alone: the records take what came at each stats sample
+    /// ([`World::take_decisions`]).
+    decisions_tx: mpsc::Sender<(HostIx, u32, DecisionLogEntry)>,
+    decisions_rx: mpsc::Receiver<(HostIx, u32, DecisionLogEntry)>,
     /// With [`Scenario::loops`], the nodes' parent and decision logs'
     /// channel, in the order the nodes made the entries: the analysis
     /// takes what came at each stats sample ([`World::take_loops`]).
@@ -654,6 +683,7 @@ impl World {
             skipped_faults: Vec::new(),
             parents: Vec::new(),
             checks: Vec::new(),
+            decisions: Vec::new(),
             loops: spec.loops.then(crate::loops::Loops::default),
         };
         let send_buffers = spec.wan.and(spec.send_buffer).map(SendBuffers::new);
@@ -670,6 +700,7 @@ impl World {
         let (parent_tx, parent_rx) = mpsc::channel();
         let (stopped_tx, stopped_rx) = mpsc::channel();
         let (checks_tx, checks_rx) = mpsc::channel();
+        let (decisions_tx, decisions_rx) = mpsc::channel();
         let (loops_tx, loops_rx) = mpsc::channel();
         let meter_files = spec
             .meter_capture
@@ -703,6 +734,8 @@ impl World {
             stopped_rx,
             checks_tx,
             checks_rx,
+            decisions_tx,
+            decisions_rx,
             loops_tx,
             loops_rx,
             st: RefCell::new(st),
@@ -900,9 +933,21 @@ impl World {
             })));
         }
         let checks = (tables && self.spec.parent_checks).then(|| self.checks_tx.clone());
-        if self.spec.loops || checks.is_some() {
+        let decisions = (tables && self.spec.decisions).then(|| self.decisions_tx.clone());
+        if self.spec.loops || checks.is_some() || decisions.is_some() {
             let loops = self.spec.loops.then(|| self.loops_tx.clone());
             c.decision_log = Some(DecisionSink(Arc::new(move |e| {
+                if let Some(tx) = &decisions {
+                    let kept = match e {
+                        DecisionLogEntry::Decision(d) => {
+                            crate::decisions::kind_name(&d.kind).is_some()
+                        }
+                        DecisionLogEntry::Lost(_) => true,
+                    };
+                    if kept {
+                        let _ = tx.send((h, incarnation, e));
+                    }
+                }
                 if let Some(tx) = &checks {
                     let check = match e {
                         DecisionLogEntry::Decision(d) => {
@@ -987,8 +1032,8 @@ impl World {
             hs.nets = nets;
             hs.net_peers.clear();
             if let Some(swarms) = swarms {
-                hs.first_swarm
-                    .push((hs.incarnation, swarms.first().copied().flatten()));
+                hs.incarnation_swarms
+                    .push((hs.incarnation, swarms.to_vec()));
                 hs.swarms = swarms.to_vec();
             }
             Some(hs.incarnation)
@@ -1003,8 +1048,8 @@ impl World {
     pub fn register_swarms(&self, h: HostIx, swarms: &[Option<SwarmKey>]) {
         self.record(|st| {
             if let Some(hs) = st.hosts.get_mut(h) {
-                hs.first_swarm
-                    .push((hs.incarnation, swarms.first().copied().flatten()));
+                hs.incarnation_swarms
+                    .push((hs.incarnation, swarms.to_vec()));
                 hs.swarms = swarms.to_vec();
             }
         });
@@ -1632,10 +1677,7 @@ impl World {
             };
             let (key, incarnation) = match inc {
                 None => (hs.swarms.first().copied().flatten(), hs.incarnation),
-                Some(i) => {
-                    let first = hs.first_swarm.iter().find(|&&(j, _)| j == i);
-                    (first.and_then(|&(_, k)| k), i)
-                }
+                Some(i) => (hs.first_swarm(i), i),
             };
             for b in &m.bins {
                 let Some(sw) = b.swarms.iter().find(|s| Some(s.swarm) == key) else {
@@ -1943,6 +1985,7 @@ impl World {
     pub fn observe_stats(&self, h: HostIx, m: &NodeMetrics, answer: Answer, inc: u32) -> bool {
         let now = answer.at;
         self.take_checks();
+        self.take_decisions();
         let late = (self.st.borrow().hosts.get(h)).is_some_and(|hs| hs.sampled_out(inc, now));
         if late {
             self.observe_logs(h, m, Some(inc));
@@ -2089,12 +2132,7 @@ impl World {
                 let st = &*st;
                 let live = |x: HostIx, inc: u32| live_incarnation(st, x, inc);
                 for (h, inc, e) in entries {
-                    let key = st.hosts.get(h).and_then(|hs| {
-                        hs.first_swarm
-                            .iter()
-                            .find(|&&(i, _)| i == inc)
-                            .and_then(|&(_, k)| k)
-                    });
+                    let key = st.hosts.get(h).and_then(|hs| hs.first_swarm(inc));
                     let named = |id: Option<HostId>| id.and_then(|id| st.ids.get(&id).copied());
                     match e {
                         LoopEntry::Parent(p) if key == Some(p.swarm) => {
@@ -2200,6 +2238,61 @@ impl World {
         });
     }
 
+    /// Moves what the nodes' decision logs sent into the records
+    /// ([`WorldState::decisions`]): each decision in run time, its hosts
+    /// named by index and its swarm by the scenario's, and each host's count
+    /// of the tap events its buffers left out
+    /// ([`HostState::decisions_lost`]).
+    pub(crate) fn take_decisions(&self) {
+        if !self.spec.decisions {
+            return;
+        }
+        self.record(|st| {
+            for (h, inc, e) in self.decisions_rx.try_iter() {
+                let d = match e {
+                    DecisionLogEntry::Decision(d) => d,
+                    DecisionLogEntry::Lost(n) => {
+                        if let Some(hs) = st.hosts.get_mut(h) {
+                            hs.decisions_lost += n;
+                        }
+                        continue;
+                    }
+                };
+                let named = |id: Option<HostId>| id.and_then(|id| st.ids.get(&id).copied());
+                let swarm = st.hosts.get(h).and_then(|hs| {
+                    let keys = hs.swarm_keys_of(inc)?;
+                    keys.iter().position(|&k| k.is_some() && k == d.swarm)
+                });
+                let streams = swarm
+                    .and_then(|i| self.spec.swarms.get(i))
+                    .map_or(1, |s| s.options.stream_count.max(1));
+                let epoch = self.clock_epoch(h);
+                let r = DecisionRecord {
+                    at: (d.at - epoch).to_std().unwrap_or_default(),
+                    node: h,
+                    swarm,
+                    streams,
+                    peer: named(d.peer),
+                    runner_up: named(d.runner_up),
+                    parent: named(d.parent),
+                    epoch,
+                    kind: d.kind,
+                };
+                st.decisions.push(r);
+            }
+        });
+    }
+
+    /// Every node's swarm-controller decisions
+    /// ([`crate::Report::decisions`]), in run time, nodes' at one time in
+    /// their order, a node's in the order it made them.
+    pub fn decisions(&self) -> Vec<DecisionRecord> {
+        self.take_decisions();
+        let mut out = std::mem::take(&mut self.st.borrow_mut().decisions);
+        out.sort_by_key(|r| (r.at, r.node));
+        out
+    }
+
     /// Every node's parent checks of the first scenario swarm
     /// ([`crate::Report::parent_checks`]), in run time, its peers named by
     /// index.
@@ -2212,8 +2305,8 @@ impl World {
             .iter()
             .filter_map(|&(h, inc, d)| {
                 let hs = st.hosts.get(h)?;
-                let key = hs.first_swarm.iter().find(|&&(i, _)| i == inc)?.1;
-                if key.is_none() || key != d.swarm {
+                let key = hs.first_swarm(inc)?;
+                if Some(key) != d.swarm {
                     return None;
                 }
                 let strims_ppspp::TapKind::ParentChoice { stream, choice } = d.kind else {
@@ -2263,8 +2356,7 @@ impl World {
                     .collect()
             };
             for &(i, p) in by_host.get(&h).into_iter().flatten() {
-                let key = hs.first_swarm.iter().find(|&&(j, _)| j == i);
-                if key.and_then(|&(_, k)| k) != Some(p.swarm) {
+                if hs.first_swarm(i) != Some(p.swarm) {
                     continue;
                 }
                 if i != inc {

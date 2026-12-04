@@ -304,6 +304,7 @@ fn a_run_with_tables_keeps_its_trace() {
             spec.packet_log = Some(HostSet::All);
             spec.node_bins = true;
             spec.parent_checks = true;
+            spec.decisions = true;
             spec.timer_log = Some(HostSet::All);
             spec.link_log = Some(HostSet::All);
             spec.sctp_log = Some(HostSet::All);
@@ -440,6 +441,7 @@ fn a_run_with_tables_keeps_its_trace() {
             parents_say_how_the_trees_changed(&r, &d);
             packets_say_what_they_are(&r, &d, name);
             parent_checks_say_what_they_are(&r, &d);
+            decisions_say_what_they_are(&r, &d);
         }
     }
     // The departure path: a node that goes hands over its last snapshot
@@ -454,6 +456,7 @@ fn a_run_with_tables_keeps_its_trace() {
         spec.forecast_log = true;
         spec.request_logs = true;
         spec.parent_checks = true;
+        spec.decisions = true;
         spec.timer_log = Some(HostSet::All);
         spec.link_log = Some(HostSet::All);
         spec.sctp_log = Some(HostSet::All);
@@ -2732,10 +2735,186 @@ fn parent_checks_say_what_they_are(r: &strims_sim::Report, d: &Path) -> BTreeMap
     actions
 }
 
+/// The decisions (`Scenario::decisions`) against what they say and the
+/// other logs: each node's numbered from 0 in time order, each of a kind
+/// the module names with the columns its kind has; the first swarm's
+/// parent checks those of `parent_checks`, and its switches the parent
+/// log's, each naming the parent the log had before; a push row's chunk of
+/// the stream it names, a miss's deadline at or after its first sight; a
+/// request round asking at most the chunks it found; none lost. Returns
+/// the decisions' count by kind.
+fn decisions_say_what_they_are(r: &strims_sim::Report, d: &Path) -> BTreeMap<String, u64> {
+    let rows = table_rows(d, "decisions");
+    assert!(!rows.is_empty());
+    let streams = |swarm: i64| -> i64 {
+        r.scenario.swarms[swarm as usize]
+            .options
+            .stream_count
+            .max(1) as i64
+    };
+    let hosts = r.scenario.hosts.len() as i64;
+    let mut kinds: BTreeMap<String, u64> = BTreeMap::new();
+    let mut next: BTreeMap<i64, i64> = BTreeMap::new();
+    let mut last = i64::MIN;
+    // The first swarm's parent checks (ms, node, stream, action, best lag)
+    // and switches (ms, node, stream, new parent, replaced parent), as other
+    // logs have them.
+    type Check = (i64, i64, i64, String, Option<i64>);
+    type Switch = (i64, i64, i64, Option<i64>, Option<i64>);
+    let mut checks: Vec<Check> = Vec::new();
+    let mut switches: Vec<Switch> = Vec::new();
+    for x in &rows {
+        let (t, node, n) = (
+            int(x, "t_ms").unwrap(),
+            int(x, "node").unwrap(),
+            int(x, "n").unwrap(),
+        );
+        assert!(t >= last, "{x:?}: out of order");
+        last = t;
+        let want = next.entry(node).or_default();
+        assert_eq!(n, *want, "{x:?}");
+        *want += 1;
+        let kind = x["kind"].as_str();
+        assert!(strims_sim::decisions::KINDS.contains(&kind), "{x:?}");
+        *kinds.entry(kind.to_owned()).or_default() += 1;
+        let swarm = int(x, "swarm").unwrap();
+        let (peer, stream) = (int(x, "peer"), int(x, "stream"));
+        assert!(
+            peer.is_none_or(|p| (0..hosts).contains(&p) && p != node),
+            "{x:?}"
+        );
+        // Each kind's own columns.
+        let has = |c: &str| !x[c].is_empty();
+        let streamed = !matches!(
+            kind,
+            "holder_joined"
+                | "holder_left"
+                | "holder_silent"
+                | "holder_unserved"
+                | "seed_budget"
+                | "seed_first_wave"
+                | "seed_window"
+                | "request_round"
+        );
+        assert_eq!(stream.is_some(), streamed, "{x:?}");
+        assert!(
+            stream.is_none_or(|s| (0..streams(swarm)).contains(&s)),
+            "{x:?}"
+        );
+        let push = matches!(kind, "push_hit" | "push_late" | "push_miss");
+        assert_eq!(has("seq"), push, "{x:?}");
+        if push {
+            let seq = int(x, "seq").unwrap();
+            assert_eq!(stream, Some(seq & (streams(swarm) - 1)), "{x:?}");
+        }
+        assert_eq!(has("action"), kind == "parent_choice", "{x:?}");
+        assert_eq!(
+            has("lag_us"),
+            matches!(kind, "push_hit" | "push_late"),
+            "{x:?}"
+        );
+        assert!(int(x, "lag_us").is_none_or(|l| l >= 0), "{x:?}");
+        assert_eq!(has("counted"), kind == "push_miss", "{x:?}");
+        assert_eq!(has("requested"), kind == "request_round", "{x:?}");
+        assert_eq!(
+            has("why"),
+            matches!(
+                kind,
+                "admitted" | "rejected" | "shed" | "pruned" | "holder_left"
+            ),
+            "{x:?}"
+        );
+        match kind {
+            "admitted" | "rejected" => {
+                assert!(has("upload_bps") && has("stream_children"), "{x:?}");
+                let target = int(x, "target_permille").unwrap();
+                assert!((1..=1000).contains(&target), "{x:?}");
+            }
+            "parent_choice" => {
+                let action = x["action"].clone();
+                if matches!(action.as_str(), "graft" | "switch") {
+                    assert!(has("best_lag_us"), "{x:?}");
+                }
+                if swarm == 0 {
+                    let us = int(x, "best_lag_us");
+                    checks.push((t, node, stream.unwrap(), action, us));
+                }
+            }
+            "switched" if swarm == 0 => {
+                switches.push((t, node, stream.unwrap(), peer, int(x, "parent")));
+            }
+            "push_miss" => {
+                let deadline = int(x, "deadline_ms").unwrap();
+                assert!(
+                    int(x, "first_seen_ms").is_none_or(|f| f <= deadline),
+                    "{x:?}"
+                );
+            }
+            "request_round" => {
+                let requested = int(x, "requested").unwrap();
+                assert!(requested >= 1, "{x:?}");
+                assert!(requested <= int(x, "candidates").unwrap(), "{x:?}");
+            }
+            _ => {}
+        }
+    }
+    // The parent checks: those of `parent_checks`, check for check.
+    let mut theirs: Vec<Check> = table_rows(d, "parent_checks")
+        .iter()
+        .map(|c| {
+            (
+                int(c, "t_us").unwrap() / 1000,
+                int(c, "node").unwrap(),
+                int(c, "stream").unwrap(),
+                c["action"].clone(),
+                int(c, "best_lag_us"),
+            )
+        })
+        .collect();
+    theirs.sort();
+    checks.sort();
+    assert_eq!(checks, theirs);
+    // The switches: the parent log's, each replacing the parent it had.
+    // Each node's and stream's parent changes: ms, parent, reason.
+    type Change = (i64, Option<i64>, String);
+    let mut history: BTreeMap<(i64, i64), Vec<Change>> = BTreeMap::new();
+    for p in table_rows(d, "parents") {
+        let key = (int(&p, "node").unwrap(), int(&p, "stream").unwrap());
+        let parent = int(&p, "parent").filter(|&x| x >= 0);
+        history.entry(key).or_default().push((
+            int(&p, "t_ms").unwrap(),
+            parent,
+            p["reason"].clone(),
+        ));
+    }
+    let mut logged: Vec<Switch> = Vec::new();
+    for (&(node, stream), changes) in &history {
+        for (i, (t, parent, reason)) in changes.iter().enumerate() {
+            if reason == "switch" {
+                let before = i.checked_sub(1).and_then(|j| changes[j].1);
+                logged.push((*t, node, stream, *parent, before));
+            }
+        }
+    }
+    logged.sort();
+    switches.sort();
+    assert_eq!(switches, logged);
+    let meta: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(d.join("series_meta.json")).unwrap())
+            .unwrap();
+    assert_eq!(meta["decisions_lost"], 0, "{meta}");
+    for k in ["parent_choice", "push_hit", "admitted", "request_round"] {
+        assert!(kinds.get(k).is_some_and(|&n| n > 0), "no {k}: {kinds:?}");
+    }
+    kinds
+}
+
 /// The parent checks of a twin whose parents switch: seven viewers in a
 /// full mesh behind a 5 Mbit/s seed, the window model on, their checks
 /// voting, switching and resetting, as the tables say
-/// ([`parent_checks_say_what_they_are`]); the log changes no trace.
+/// ([`parent_checks_say_what_they_are`]), and the decisions beside them,
+/// switches and refused requests among them
+/// ([`decisions_say_what_they_are`]); the logs change no trace.
 #[test]
 fn parent_checks_say_what_they_are_where_parents_switch() {
     let build = || {
@@ -2760,6 +2939,7 @@ fn parent_checks_say_what_they_are_where_parents_switch() {
     let mut spec = build();
     spec.wire_bins = Some(bin);
     spec.parent_checks = true;
+    spec.decisions = true;
     let r = run(spec, 1).unwrap();
     assert_eq!(
         (&plain.trace_hash, plain.reads_hash()),
@@ -2777,6 +2957,10 @@ fn parent_checks_say_what_they_are_where_parents_switch() {
             actions.get(a).is_some_and(|&n| n > 0),
             "no {a}: {actions:?}"
         );
+    }
+    let kinds = decisions_say_what_they_are(&r, &d);
+    for k in ["switched", "rejected", "declined"] {
+        assert!(kinds.get(k).is_some_and(|&n| n > 0), "no {k}: {kinds:?}");
     }
     let _ = std::fs::remove_dir_all(&d);
 }

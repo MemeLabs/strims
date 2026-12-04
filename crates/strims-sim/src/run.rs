@@ -602,6 +602,7 @@ fn report(
     drop(st);
     let parent_changes = w.parent_changes();
     let parent_checks = w.parent_checks();
+    let decisions = w.decisions();
     if w.spec.probes.is_some() {
         vpn.unicast_by_phase = control::unicast_phases(w);
         vpn.lookups_by_phase = control::lookup_phases(w);
@@ -634,6 +635,7 @@ fn report(
         parent_losses,
         parent_changes,
         parent_checks,
+        decisions,
         loops,
         skipped_faults,
     };

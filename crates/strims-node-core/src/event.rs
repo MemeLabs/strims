@@ -672,7 +672,7 @@ impl LinkState {
 /// node can't name), and what happened. The peer keys inside `kind` (a
 /// `ParentChoice`'s candidates and parent, a `Switched`'s `from`) are the
 /// runner's own: `peer` is named by host, and so are a `ParentChoice`'s
-/// runner-up and parent, for a log's rows.
+/// runner-up and parent and a `Switched`'s `from`, for a log's rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DecisionInfo {
     pub at: Time,
@@ -681,7 +681,8 @@ pub struct DecisionInfo {
     /// A `ParentChoice`'s runner-up by host; `None` for none, another
     /// kind, or one the node can't name.
     pub runner_up: Option<ID>,
-    /// A `ParentChoice`'s parent by host, as `runner_up`.
+    /// A `ParentChoice`'s parent, or a `Switched`'s `from` (the parent it
+    /// replaced), by host, as `runner_up`.
     pub parent: Option<ID>,
     pub kind: TapKind,
 }

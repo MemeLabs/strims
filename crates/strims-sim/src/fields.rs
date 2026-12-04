@@ -290,10 +290,11 @@ pub(crate) trait Column: Key {
 }
 
 /// The tables strims-sim writes zstd-compressed, `<name>.csv.zst`.
-pub(crate) const ZSTD: [&str; 16] = [
+pub(crate) const ZSTD: [&str; 17] = [
     "reads",
     "events",
     "parent_checks",
+    "decisions",
     "node_bins",
     "forecast",
     "arrivals",
@@ -3025,6 +3026,10 @@ pub(crate) enum MetaInt {
     /// buffers and logs left out, every host's, summed: events of every kind
     /// the tap keeps, so at most that many checks.
     ParentChecksLost,
+    /// With the decision log on (DECISIONS), the tap's events the nodes'
+    /// buffers and logs left out, every host's, summed: events of every kind
+    /// the tap keeps, so at most that many decisions.
+    DecisionsLost,
     /// With the timer log on, the timers its logs' caps left out
     /// (`strims_testbed::record::TimerLog::CAP` between two takes), every
     /// host's, summed.
@@ -3063,6 +3068,7 @@ impl MetaInt {
             MetaInt::ForecastsLost => "forecasts_lost",
             MetaInt::ParentsLost => "parents_lost",
             MetaInt::ParentChecksLost => "parent_checks_lost",
+            MetaInt::DecisionsLost => "decisions_lost",
             MetaInt::TimersLost => "timers_lost",
             MetaInt::LinkLogLost => "link_log_lost",
             MetaInt::HeldLost => "held_lost",
@@ -4290,6 +4296,529 @@ pub(crate) mod cols {
                 | ParentChecks::Behind
                 | ParentChecks::Votes => Ty::Int,
                 ParentChecks::Action => Ty::Text,
+            }
+        }
+    }
+
+    /// The `decisions` table's columns: a row per decision of a node's swarm
+    /// controller, at every node and in every swarm (the tap's decision kinds).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum Decisions {
+        /// When the node decided, in ms of true time from the first swarm's
+        /// stream start: the end of the node's pass that decided, which a
+        /// pass's decisions share.
+        ///
+        /// Unit: ms.
+        TMs,
+        /// the deciding node's host, as in `events`
+        Node,
+        /// the decision's place among the node's, from 0, in time order, a
+        /// pass's in the order the node made them; with node it keys the table
+        N,
+        /// The scenario swarm the decision is in, numbered as the scenario
+        /// lists its swarms (0, the first swarm the other tables read); empty
+        /// for a swarm the scenario doesn't name.
+        ///
+        /// None is written as an empty field.
+        Swarm,
+        /// The host the decision is about, numbered as node is: the child of an
+        /// admitted, rejected or shed row; the parent of a shed_by, a declined,
+        /// a pruned or a push row (push_miss's the stream's parent then, empty
+        /// if none), the peer that opened a switched row's stream, the one
+        /// asked of an open_timeout; a parent_choice's best candidate, which a
+        /// graft or a switch asked; the holder of a holder_* row; the peer a
+        /// request_round asked. Empty for a seed_* row, and for a host the node
+        /// couldn't name.
+        ///
+        /// None is written as an empty field.
+        Peer,
+        /// The stream the decision is about: a push row's chunk's (seq's
+        /// stream), or the stream of an admitted, rejected, shed, shed_by,
+        /// declined, parent_choice, pruned, switched or open_timeout row; empty
+        /// for holder_*, seed_* and request_round rows.
+        ///
+        /// None is written as an empty field.
+        Stream,
+        /// What the node decided or saw: admitted or rejected, its answer to a
+        /// child's STREAM_REQUEST; shed, it closed a child's subscription;
+        /// shed_by, its parent closed its subscription; declined, the peer
+        /// declined its request; parent_choice, a parent check that did
+        /// something (action says what); pruned, it cancelled a parent for its
+        /// misses; switched, the peer opened the stream and became its parent,
+        /// replacing another; open_timeout, the peer asked didn't open the
+        /// stream in time; holder_joined, holder_left, holder_silent and
+        /// holder_unserved, an adaptive seed gave the peer a copy, took it
+        /// back, or barred it for not announcing what it was pushed or for
+        /// pushing its reporters nothing; seed_budget, seed_first_wave and
+        /// seed_window, an adaptive seed's budget changed, its first wave
+        /// sized, its window checked; push_hit, push_late and push_miss, a
+        /// chunk its parent pushed first, pushed after its deadline released it
+        /// to pull, or that missed its deadline; request_round, a write cycle's
+        /// requests of the peer.
+        Kind,
+        /// A push row's chunk: the one pushed (push_hit, push_late) or missed
+        /// (push_miss).
+        ///
+        /// None is written as an empty field.
+        Seq,
+        /// The rule or cause: an admitted or rejected row's rule
+        /// (`strims_ppspp::AdmitRule`: subscribed, pin, seed_holder,
+        /// seed_barred, seed_no_copy, seed_streams_held, unmeasured, measured
+        /// or silent); a shed's cause (saturated, the uplink saturated;
+        /// seed_budget, an adaptive seed moved the stream; silent, the child
+        /// went silent); a pruned row's (silent, lossy or both); a
+        /// holder_left's (silent, unserved, past_copies, idle or closed).
+        ///
+        /// None is written as an empty field.
+        Why,
+        /// An admitted or rejected row's: the stream isn't the node's interior
+        /// one, so the extra utilization target applied.
+        ///
+        /// None is written as an empty field.
+        Extra,
+        /// An admitted or rejected row's upload meter rate, in bytes per
+        /// second.
+        ///
+        /// Unit: bytes/s. None is written as an empty field.
+        UploadBps,
+        /// The push rate the node had committed, in bytes per second: the
+        /// swarm's children at a subscriber's cost plus the node's other
+        /// swarms' push rate; an admitted, rejected or shed row's.
+        ///
+        /// Unit: bytes/s. None is written as an empty field.
+        CommittedBps,
+        /// The node's other swarms' push rate, in bytes per second: an
+        /// admitted, rejected, shed, seed_budget or seed_first_wave row's.
+        ///
+        /// Unit: bytes/s. None is written as an empty field.
+        OthersBps,
+        /// A subscriber's cost, the stream's rate, in bytes per second: an
+        /// admitted, rejected or seed_budget row's.
+        ///
+        /// Unit: bytes/s. None is written as an empty field.
+        StreamBps,
+        /// The upload capacity the decision read, in bytes per second: an
+        /// admitted, rejected or shed row's, the node's meter's capacity as
+        /// admission and shedding take it (`UploadInfo::relay_capacity`); a
+        /// seed_budget's or seed_first_wave's, its reading as a first wave
+        /// takes it (`UploadInfo::capacity`). Empty while unmeasured.
+        ///
+        /// Unit: bytes/s. None is written as an empty field.
+        CapacityBps,
+        /// An admitted or rejected row's utilization target, in thousandths of
+        /// capacity_bps: the interior stream's, or the extra one's.
+        ///
+        /// None is written as an empty field.
+        TargetPermille,
+        /// An admitted or rejected row's: the stream's subscribers before this
+        /// child.
+        ///
+        /// None is written as an empty field.
+        StreamChildren,
+        /// An admitted or rejected row's, where an adaptive seed's rule decided
+        /// (why seed_*): the seed's holders of a copy; empty at another rule.
+        ///
+        /// None is written as an empty field.
+        Holders,
+        /// An adaptive seed's copies in effect: an admitted or rejected row's
+        /// where its rule decided (why seed_*), a holder_left's, a
+        /// seed_budget's, a seed_first_wave's (those the first wave sized) and
+        /// a seed_window's.
+        ///
+        /// None is written as an empty field.
+        Copies,
+        /// An admitted or rejected row's, where an adaptive seed's rule decided
+        /// (why seed_*): the streams the child held.
+        ///
+        /// None is written as an empty field.
+        Held,
+        /// The streams a holder may hold: an admitted or rejected row's where
+        /// an adaptive seed's rule decided (why seed_*), and a seed_budget's;
+        /// empty before the budget is measured.
+        ///
+        /// None is written as an empty field.
+        PerHolder,
+        /// A saturated shed's: the share of the time the uplink was busy, in
+        /// thousandths.
+        ///
+        /// None is written as an empty field.
+        BusyPermille,
+        /// A saturated shed's: this swarm's share of the committed push rate
+        /// over the interior target of capacity_bps, in bytes per second.
+        ///
+        /// Unit: bytes/s. None is written as an empty field.
+        ExcessBps,
+        /// A saturated shed's: the subscribers the swarm closed for the excess.
+        ///
+        /// None is written as an empty field.
+        Closed,
+        /// A shed's where an adaptive seed moved the stream (why seed_budget):
+        /// the streams the closed child keeps.
+        ///
+        /// None is written as an empty field.
+        StreamsKept,
+        /// A parent_choice's action (`strims_ppspp::ParentAction`): graft (the
+        /// stream had no open parent, and the check asked its best candidate),
+        /// none (no open parent and no candidate), vote (a candidate beat the
+        /// open parent, at fewer checks in a row than a switch takes), switch
+        /// (a candidate beat it at enough checks in a row, and the check asked
+        /// it) or reset (no candidate beats the parent any more, and its votes
+        /// start over).
+        ///
+        /// None is written as an empty field.
+        Action,
+        /// A parent_choice's best candidate's (peer's) mean announcement lag of
+        /// the stream as the check compared it: its HAVEs' arrivals less the
+        /// node's first sight of each chunk, averaged. Empty with no candidate.
+        ///
+        /// Unit: us. None is written as an empty field.
+        BestLagUs,
+        /// A parent_choice's candidate with the second lowest mean announcement
+        /// lag; empty for none, or one the node couldn't name.
+        ///
+        /// None is written as an empty field.
+        RunnerUpPeer,
+        /// A parent_choice's runner-up's mean announcement lag of the stream as
+        /// the check compared it; empty without a runner-up.
+        ///
+        /// Unit: us. None is written as an empty field.
+        RunnerUpLagUs,
+        /// The stream's open parent before the decision: a parent_choice's at
+        /// the check, which is no candidate (empty at a graft or none); a
+        /// switched row's, the parent it replaced. Empty for one the node
+        /// couldn't name.
+        ///
+        /// None is written as an empty field.
+        Parent,
+        /// A parent_choice's open parent's mean announcement lag of the stream,
+        /// while recent; empty otherwise, and without a parent.
+        ///
+        /// Unit: us. None is written as an empty field.
+        ParentHaveUs,
+        /// A parent_choice's open parent's mean push delay of the stream, once
+        /// it pushed four; empty before, and without a parent.
+        ///
+        /// Unit: us. None is written as an empty field.
+        ParentPushUs,
+        /// A parent_choice's neighbours passed over with no handshake yet,
+        /// choking the node, or with no push state for the swarm.
+        ///
+        /// None is written as an empty field.
+        Unready,
+        /// A parent_choice's neighbours passed over as the node's own
+        /// subscribers for the stream.
+        ///
+        /// None is written as an empty field.
+        Subscriber,
+        /// A parent_choice's neighbours passed over as backed off from the
+        /// stream, after a prune, a decline or a timeout.
+        ///
+        /// None is written as an empty field.
+        BackedOff,
+        /// A parent_choice's neighbours passed over as having announced the
+        /// stream too long ago.
+        ///
+        /// None is written as an empty field.
+        Stale,
+        /// A parent_choice's neighbours passed over as having announced nothing
+        /// of the stream the node lacked recently.
+        ///
+        /// None is written as an empty field.
+        Behind,
+        /// A parent_choice's checks in a row at which a candidate beat the open
+        /// parent: at a vote or a switch this one's included, at a reset those
+        /// it ends, 0 at a graft or none.
+        ///
+        /// None is written as an empty field.
+        Votes,
+        /// A pruned row's misses since the parent's last hit.
+        ///
+        /// None is written as an empty field.
+        SilentMisses,
+        /// A pruned row's time since the parent's last hit, or since it opened;
+        /// empty before it opened.
+        ///
+        /// Unit: us. None is written as an empty field.
+        SinceHitUs,
+        /// A pruned row's moving average of the parent's misses per chunk
+        /// expected, in millionths.
+        ///
+        /// None is written as an empty field.
+        MissRatePpm,
+        /// A pruned row's chunks expected from the parent.
+        ///
+        /// None is written as an empty field.
+        Expected,
+        /// A pruned row's pushes from the parent measured.
+        ///
+        /// None is written as an empty field.
+        Pushes,
+        /// A pruned row's parent's age, since it opened; empty before it
+        /// opened.
+        ///
+        /// Unit: us. None is written as an empty field.
+        AgeUs,
+        /// The mean of the parent's push delays after a chunk was first seen: a
+        /// pruned row's at the prune, a push_miss's at the miss (the stream's
+        /// subscription's).
+        ///
+        /// Unit: us. None is written as an empty field.
+        LagMeanUs,
+        /// The mean deviation of the parent's push delays: a pruned or
+        /// push_miss row's, as lag_mean_us.
+        ///
+        /// Unit: us. None is written as an empty field.
+        LagDevUs,
+        /// The decaying peak of the parent's push delays: a pruned or push_miss
+        /// row's, as lag_mean_us.
+        ///
+        /// Unit: us. None is written as an empty field.
+        LagPeakUs,
+        /// The push deadline the parent's delay estimate gives, past a chunk's
+        /// first sight: a pruned or push_miss row's, as lag_mean_us.
+        ///
+        /// Unit: us. None is written as an empty field.
+        LagDeadlineUs,
+        /// An open_timeout's wait since the node asked the peer for the stream.
+        ///
+        /// Unit: us. None is written as an empty field.
+        WaitedUs,
+        /// A holder_left's smallest recent ping round trip to the peer; empty
+        /// without one.
+        ///
+        /// Unit: us. None is written as an empty field.
+        RttUs,
+        /// A holder_unserved's reporters that named the peer as their parent,
+        /// most of which saw it push nothing.
+        ///
+        /// None is written as an empty field.
+        Reporters,
+        /// A seed_budget's subscriptions the seed's measured upload pays for.
+        ///
+        /// None is written as an empty field.
+        Budget,
+        /// A seed_first_wave's store rate since the stream's first chunk, in
+        /// bytes per second.
+        ///
+        /// Unit: bytes/s. None is written as an empty field.
+        EarlyBps,
+        /// A seed_first_wave's neighbours, which bound its copies at one each.
+        ///
+        /// None is written as an empty field.
+        Neighbours,
+        /// A seed_window's holders pushed to since the seed's last check.
+        ///
+        /// None is written as an empty field.
+        Pushed,
+        /// A seed_window's holders behind, of those pushed to since the last
+        /// check.
+        ///
+        /// None is written as an empty field.
+        PushedBehind,
+        /// A push_hit's or push_late's lag: from the node's first sight of the
+        /// chunk to the parent's push of it.
+        ///
+        /// Unit: us. None is written as an empty field.
+        LagUs,
+        /// A push_miss's deadline, past which the chunk went to pull, in ms as
+        /// t_ms: its first sight plus the parent's push delay estimate then.
+        ///
+        /// Unit: ms. None is written as an empty field.
+        DeadlineMs,
+        /// A push_miss's first sight of the chunk by the node, in ms as t_ms;
+        /// empty where unknown.
+        ///
+        /// Unit: ms. None is written as an empty field.
+        FirstSeenMs,
+        /// A push_miss's: the miss counted against the stream's open parent,
+        /// the chunk past its start.
+        ///
+        /// None is written as an empty field.
+        Counted,
+        /// A request_round's first chunk it could request.
+        ///
+        /// None is written as an empty field.
+        FloorSeq,
+        /// A request_round's request window toward the peer, in bytes.
+        ///
+        /// Unit: bytes. None is written as an empty field.
+        WindowBytes,
+        /// A request_round's bytes requested of the peer and not yet answered,
+        /// of window_bytes.
+        ///
+        /// Unit: bytes. None is written as an empty field.
+        InFlightBytes,
+        /// A request_round's requests the bound on outstanding requests had
+        /// room for.
+        ///
+        /// None is written as an empty field.
+        Room,
+        /// A request_round's requests the frame had room for.
+        ///
+        /// None is written as an empty field.
+        Fit,
+        /// A request_round's chunks it found to choose from.
+        ///
+        /// None is written as an empty field.
+        Candidates,
+        /// A request_round's chunks requested.
+        ///
+        /// None is written as an empty field.
+        Requested,
+    }
+
+    impl Decisions {
+        /// The name, as strims-sim writes it.
+        pub(crate) fn name(self) -> &'static str {
+            match self {
+                Decisions::TMs => "t_ms",
+                Decisions::Node => "node",
+                Decisions::N => "n",
+                Decisions::Swarm => "swarm",
+                Decisions::Peer => "peer",
+                Decisions::Stream => "stream",
+                Decisions::Kind => "kind",
+                Decisions::Seq => "seq",
+                Decisions::Why => "why",
+                Decisions::Extra => "extra",
+                Decisions::UploadBps => "upload_bps",
+                Decisions::CommittedBps => "committed_bps",
+                Decisions::OthersBps => "others_bps",
+                Decisions::StreamBps => "stream_bps",
+                Decisions::CapacityBps => "capacity_bps",
+                Decisions::TargetPermille => "target_permille",
+                Decisions::StreamChildren => "stream_children",
+                Decisions::Holders => "holders",
+                Decisions::Copies => "copies",
+                Decisions::Held => "held",
+                Decisions::PerHolder => "per_holder",
+                Decisions::BusyPermille => "busy_permille",
+                Decisions::ExcessBps => "excess_bps",
+                Decisions::Closed => "closed",
+                Decisions::StreamsKept => "streams_kept",
+                Decisions::Action => "action",
+                Decisions::BestLagUs => "best_lag_us",
+                Decisions::RunnerUpPeer => "runner_up_peer",
+                Decisions::RunnerUpLagUs => "runner_up_lag_us",
+                Decisions::Parent => "parent",
+                Decisions::ParentHaveUs => "parent_have_us",
+                Decisions::ParentPushUs => "parent_push_us",
+                Decisions::Unready => "unready",
+                Decisions::Subscriber => "subscriber",
+                Decisions::BackedOff => "backed_off",
+                Decisions::Stale => "stale",
+                Decisions::Behind => "behind",
+                Decisions::Votes => "votes",
+                Decisions::SilentMisses => "silent_misses",
+                Decisions::SinceHitUs => "since_hit_us",
+                Decisions::MissRatePpm => "miss_rate_ppm",
+                Decisions::Expected => "expected",
+                Decisions::Pushes => "pushes",
+                Decisions::AgeUs => "age_us",
+                Decisions::LagMeanUs => "lag_mean_us",
+                Decisions::LagDevUs => "lag_dev_us",
+                Decisions::LagPeakUs => "lag_peak_us",
+                Decisions::LagDeadlineUs => "lag_deadline_us",
+                Decisions::WaitedUs => "waited_us",
+                Decisions::RttUs => "rtt_us",
+                Decisions::Reporters => "reporters",
+                Decisions::Budget => "budget",
+                Decisions::EarlyBps => "early_bps",
+                Decisions::Neighbours => "neighbours",
+                Decisions::Pushed => "pushed",
+                Decisions::PushedBehind => "pushed_behind",
+                Decisions::LagUs => "lag_us",
+                Decisions::DeadlineMs => "deadline_ms",
+                Decisions::FirstSeenMs => "first_seen_ms",
+                Decisions::Counted => "counted",
+                Decisions::FloorSeq => "floor_seq",
+                Decisions::WindowBytes => "window_bytes",
+                Decisions::InFlightBytes => "in_flight_bytes",
+                Decisions::Room => "room",
+                Decisions::Fit => "fit",
+                Decisions::Candidates => "candidates",
+                Decisions::Requested => "requested",
+            }
+        }
+    }
+
+    impl sealed::Sealed for Decisions {}
+
+    impl Key for Decisions {
+        fn name(self) -> &'static str {
+            Decisions::name(self)
+        }
+    }
+
+    impl Column for Decisions {
+        const TABLE: &'static str = "decisions";
+
+        fn ty(self) -> Ty {
+            match self {
+                Decisions::TMs
+                | Decisions::Node
+                | Decisions::N
+                | Decisions::Swarm
+                | Decisions::Peer
+                | Decisions::Stream
+                | Decisions::Seq
+                | Decisions::UploadBps
+                | Decisions::CommittedBps
+                | Decisions::OthersBps
+                | Decisions::StreamBps
+                | Decisions::CapacityBps
+                | Decisions::TargetPermille
+                | Decisions::StreamChildren
+                | Decisions::Holders
+                | Decisions::Copies
+                | Decisions::Held
+                | Decisions::PerHolder
+                | Decisions::BusyPermille
+                | Decisions::ExcessBps
+                | Decisions::Closed
+                | Decisions::StreamsKept
+                | Decisions::BestLagUs
+                | Decisions::RunnerUpPeer
+                | Decisions::RunnerUpLagUs
+                | Decisions::Parent
+                | Decisions::ParentHaveUs
+                | Decisions::ParentPushUs
+                | Decisions::Unready
+                | Decisions::Subscriber
+                | Decisions::BackedOff
+                | Decisions::Stale
+                | Decisions::Behind
+                | Decisions::Votes
+                | Decisions::SilentMisses
+                | Decisions::SinceHitUs
+                | Decisions::MissRatePpm
+                | Decisions::Expected
+                | Decisions::Pushes
+                | Decisions::AgeUs
+                | Decisions::LagMeanUs
+                | Decisions::LagDevUs
+                | Decisions::LagPeakUs
+                | Decisions::LagDeadlineUs
+                | Decisions::WaitedUs
+                | Decisions::RttUs
+                | Decisions::Reporters
+                | Decisions::Budget
+                | Decisions::EarlyBps
+                | Decisions::Neighbours
+                | Decisions::Pushed
+                | Decisions::PushedBehind
+                | Decisions::LagUs
+                | Decisions::DeadlineMs
+                | Decisions::FirstSeenMs
+                | Decisions::FloorSeq
+                | Decisions::WindowBytes
+                | Decisions::InFlightBytes
+                | Decisions::Room
+                | Decisions::Fit
+                | Decisions::Candidates
+                | Decisions::Requested => Ty::Int,
+                Decisions::Kind | Decisions::Why | Decisions::Action => Ty::Text,
+                Decisions::Extra | Decisions::Counted => Ty::Bool,
             }
         }
     }

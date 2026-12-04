@@ -156,6 +156,7 @@ pub mod arrivals;
 pub mod bench;
 pub mod calibration;
 mod control;
+pub mod decisions;
 mod fast_map;
 mod fields;
 mod host;

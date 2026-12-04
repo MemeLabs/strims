@@ -19,8 +19,8 @@
 //!   each must be empty, and its manifest says whether the row's check passed.
 //!   It fails with a node told its uplink (an upload cap, as `host_at` sets,
 //!   `STRIMS_SIM_KNOWN_UPLINK`), a pinned `STRIMS_SIM_SEED_PIN`,
-//!   `STRIMS_SIM_CAPTURE`, `STRIMS_SIM_LOOPS` or `STRIMS_SIM_PARENT_CHECKS`,
-//!   and if a node's log lost a record.
+//!   `STRIMS_SIM_CAPTURE`, `STRIMS_SIM_LOOPS`, `STRIMS_SIM_PARENT_CHECKS` or
+//!   `STRIMS_SIM_DECISIONS`, and if a node's log lost a record.
 //! - `STRIMS_SIM_SEND_BUFFER=<ms>` gives every WAN scenario send buffers
 //!   ([`Scenario::send_buffer`]) with an uplink queue of `ms` milliseconds,
 //!   replacing the scenario's own, for comparisons.
@@ -239,8 +239,11 @@
 //!   `STRIMS_SIM_PACKET_LOG=<hosts>` every packet those hosts offered their
 //!   uplinks (`packets`, large and held to the run's end:
 //!   [`Scenario::packet_log`]), `STRIMS_SIM_PARENT_CHECKS=1` their
-//!   parent checks (`parent_checks`: [`Scenario::parent_checks`]), which
-//!   take the tap a capture would, so it fails with `STRIMS_SIM_CAPTURE`,
+//!   parent checks (`parent_checks`: [`Scenario::parent_checks`]) and
+//!   `STRIMS_SIM_DECISIONS=1` their swarm controllers' decisions
+//!   (`decisions`: [`Scenario::decisions`]), which take the tap a capture
+//!   would, so each fails with `STRIMS_SIM_CAPTURE` (and with
+//!   `STRIMS_SIM_METER_CAPTURE`) but reads it beside the other,
 //!   and `STRIMS_SIM_TIMER_LOG=<hosts>` those hosts' timers as they fire
 //!   (`timers`: [`Scenario::timer_log`]), with
 //!   `STRIMS_SIM_TIMER_PROBE=1` their timer probe's too
@@ -1075,6 +1078,7 @@ fn sweep_seeds(
     let request_logs = knob::<u32>("STRIMS_SIM_SPEC") == Some(1);
     let packet_log = log_knob("STRIMS_SIM_PACKET_LOG");
     let parent_checks = knob::<u32>("STRIMS_SIM_PARENT_CHECKS") == Some(1);
+    let decisions = knob::<u32>("STRIMS_SIM_DECISIONS") == Some(1);
     let chunk: Option<usize> = knob("STRIMS_SIM_CHUNK");
     let munro: Option<usize> = knob("STRIMS_SIM_MUNRO");
     let stream_secs: Option<u64> = knob("STRIMS_SIM_STREAM_SECS");
@@ -1131,6 +1135,7 @@ fn sweep_seeds(
             spec.request_logs = request_logs;
             spec.node_bins = bin_nodes;
             spec.parent_checks = parent_checks;
+            spec.decisions = decisions;
             spec.timer_log.clone_from(&timer_log);
             spec.timer_probe = timer_probe;
             spec.link_log.clone_from(&link_log);
@@ -1225,6 +1230,14 @@ fn sweep_seeds(
                 test,
                 seed,
                 "STRIMS_SIM_PARENT_CHECKS takes the tap STRIMS_SIM_CAPTURE would",
+                &[],
+            );
+        }
+        if spec.decisions && capture.is_some() {
+            fail(
+                test,
+                seed,
+                "STRIMS_SIM_DECISIONS takes the tap STRIMS_SIM_CAPTURE would",
                 &[],
             );
         }

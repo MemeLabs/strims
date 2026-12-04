@@ -204,14 +204,14 @@ class FoldExport(Scratch):
         """golden_cli's jobs, written as the sim writes them, with the
         meter samples', speculative requests', parks', arrivals', asks',
         haves', the seed log's, the peer samples', a testbed run's sockets',
-        the packets', the hosts', the parent checks', the timers', the link
-        log's and the SCTP log's tables golden_cli's don't write: the
-        suite's, then the farm's (whose reads, asks and haves are
+        the packets', the hosts', the parent checks', the decisions', the
+        timers', the link log's and the SCTP log's tables golden_cli's don't
+        write: the suite's, then the farm's (whose reads, asks and haves are
         zstd-compressed, `<table>.csv.zst`, as the sim writes its large
         tables, and the seed log's, the peer samples', the sockets', the
-        packets', the parent checks', the timers', the link log's and the
-        SCTP log's too, so the fold takes the tables registered last in
-        either form), then a job folded again."""
+        packets', the parent checks', the decisions', the timers', the link
+        log's and the SCTP log's too, so the fold takes the tables
+        registered last in either form), then a job folded again."""
         jobs = [golden_cli.job_dir(self.dir / "jobs" / f"{i:02d}", j) for i, j in enumerate(golden_cli.JOBS)]
         for n, j in enumerate(jobs):
             d = Path(j["dir"])
@@ -268,6 +268,13 @@ class FoldExport(Scratch):
                                                         ("action", "VARCHAR"), ("chosen", "BIGINT"),
                                                         ("best_lag_us", "BIGINT")],
                                    [(343_000 + n, 1, 0, "graft", 0, 12_000), (343_000 + n, 1, 1, "none", None, None)])
+            # The viewer's graft onto the seed as a decision, and a push from
+            # it that hit: kinds whose columns the other leaves empty.
+            golden_cli.write_table(d, "decisions", [(c, "VARCHAR" if c in ("kind", "action") else "BIGINT")
+                                                    for c in ("t_ms", "node", "n", "swarm", "peer", "stream", "kind",
+                                                              "seq", "action", "best_lag_us", "lag_us")],
+                                   [(343 + n, 1, 0, 0, 0, 0, "parent_choice", None, "graft", 12_000, None),
+                                    (360 + n, 1, 1, 0, 0, 0, "push_hit", 12, None, None, 9_000)])
             # The seed's node task's timer and its writer's, a millisecond late.
             golden_cli.write_table(d, "timers", [("t_us", "BIGINT"), ("node", "BIGINT"), ("n", "BIGINT"),
                                                  ("source", "VARCHAR"), ("armed_us", "BIGINT"),
@@ -307,7 +314,7 @@ class FoldExport(Scratch):
             if ":" in j["sim"]:
                 for t in ("reads", "asks", "haves", "seed_decisions", "seed_sends", "path_probes", "peer_samples",
                           "sockets",
-                          "packets", "parent_checks", "timers", "link_writes",
+                          "packets", "parent_checks", "decisions", "timers", "link_writes",
                           "link_reads", "link_samples", "sctp_events"):
                     csv = d / f"{t}.csv"
                     (d / f"{t}.csv.zst").write_bytes(zstd.compress(csv.read_bytes()))
@@ -377,6 +384,13 @@ class FoldExport(Scratch):
         cols, rows = parquet(self.dir / "module" / "parent_checks.parquet")
         self.assertEqual(sorted(r[[c for c, _ in cols].index("k")] for r in rows), sorted(2 * list(runs["k"])))
         self.assertIn(None, [r[[c for c, _ in cols].index("chosen")] for r in rows])
+        # Two decisions a job, each its own (k, node, n), a push's action NULL.
+        cols, rows = parquet(self.dir / "module" / "decisions.parquet")
+        names = [c for c, _ in cols]
+        self.assertEqual(sorted(r[names.index("k")] for r in rows), sorted(2 * list(runs["k"])))
+        self.assertEqual(len({(r[names.index("k")], r[names.index("node")], r[names.index("n")]) for r in rows}),
+                         len(rows))
+        self.assertIn(None, [r[names.index("action")] for r in rows])
         # Two timers a job, each its own (k, node, n).
         cols, rows = parquet(self.dir / "module" / "timers.parquet")
         names = [c for c, _ in cols]

@@ -263,9 +263,15 @@ arms and seeds. Beside them the tables join on their own columns: reads,
 viewer_seconds and stalls to viewers USING (k, src, viewer); events,
 node_bins, meter_samples, peer_samples, sockets, timers, link_writes,
 link_reads, link_samples, sctp_events, parents,
-parent_checks, forecast, arrivals, spec_requests, parks, packets and hosts
-to viewers USING (k, src, node), and packets and sctp_events to hosts the
-same (a node's link spec, role, kind and stack); sctp_events to
+parent_checks, decisions, forecast, arrivals, spec_requests, parks, packets
+and hosts to viewers USING (k, src, node), and packets and sctp_events to
+hosts the same (a node's link spec, role, kind and stack); a decision to
+what its node had then, by node and time: meter_samples, and peer_samples
+on its peer too, ASOF ON (k, src, node) with t_ms <= decisions.t_ms (the
+node's last sample at or before it), node_bins ON (k, src, node) and bin =
+decisions.t_ms // runs.bin_ms (the bin holding it), parents ON (k, src,
+node, stream) as a history (its last change before the decision's ms);
+sctp_events to
 link_writes ON (k, src, node, peer, link), the writes its association
 carried; a shaper replay's packets to its source run's
 ON (replay's env SOURCE_K = k, node, n), as shaper_fit_of joins them;

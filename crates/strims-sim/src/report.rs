@@ -196,6 +196,10 @@ pub struct HostReport {
     /// decision log left out, of every kind, every incarnation: at most
     /// that many of its [`Report::parent_checks`].
     pub parent_checks_lost: u64,
+    /// With [`Scenario::decisions`], the tap events its buffers and
+    /// decision log left out, of every kind, every incarnation: at most
+    /// that many of its [`Report::decisions`].
+    pub decisions_lost: u64,
     /// Its messages with each peer on each scenario swarm, every
     /// incarnation, at its stats samples: (the peer's host, `None` for one
     /// it can't name, the swarm, the counts).
@@ -1071,6 +1075,12 @@ pub struct Report {
     /// order): the nodes' decision logs (`NodeConfig::decision_log`), each
     /// check at the end of the node's pass that made it.
     pub parent_checks: Vec<ParentCheckRecord>,
+    /// With [`Scenario::decisions`] (and the tables), every node's
+    /// swarm-controller decisions, in every swarm, in time order (nodes' at
+    /// one time in their order, a node's in the order it made them): the
+    /// nodes' decision logs (`NodeConfig::decision_log`), each decision at
+    /// the end of the node's pass that made it.
+    pub decisions: Vec<crate::decisions::DecisionRecord>,
     /// With [`Scenario::loops`], how push loops formed and the grafts and
     /// switches asked ([`crate::loops`]).
     pub loops: Option<crate::loops::LoopReport>,
