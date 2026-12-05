@@ -39,11 +39,15 @@ worktree shares them, in a directory of mode 0700:
 
 - Nothing is charged until the objective is frozen: `freeze` writes the
   header once (header_of): objective.pins (SPEC_SHA, every constant the
-  verdict reads by its value, objective.constants, and the sha256 of the
+  verdict reads by its value, objective.constants, the sha256 of the
   bench's code, its reference fixture and the lab's scoring code and
-  files: objective.PINNED), the names that are the objective itself
-  (`objective`: OBJECTIVE), HEAD's commit, refused while any pinned file
-  differs from it, and the reference fixture's judgements under the code
+  files, the git object id of every tree and file the judgement path
+  reads, `git:<path>`, and the version of each library it imports,
+  `lib:<name>`: objective.PINNED, TREES and LIBS), the names that are the
+  objective itself (`objective`: OBJECTIVE), HEAD's commit, refused while
+  any pinned file or tree differs from it (a file under a tree that git
+  tracks or doesn't ignore, changed or new), and the reference fixture's
+  judgements under the code
   (`reference`: objective.reference, which tells each one's verdict,
   primary point and interval, gate items, breaks and waivers). A use
   refuses where any pin is no longer what the latest header holds, and
@@ -243,10 +247,11 @@ def pins_changed(was, pins):
 def objective_of(head):
     """The names header `head` holds the objective itself: its own list
     (`objective`), or, in a header written before headers kept one, its
-    pins that aren't a file's (no `/` in the name)."""
+    pins that aren't a file's, a tree's or a library's (no `/` or `:` in
+    the name)."""
     if isinstance(head.get("objective"), list):
         return head["objective"]
-    return sorted(k for k in head["pins"] if "/" not in k)
+    return sorted(k for k in head["pins"] if "/" not in k and ":" not in k)
 
 
 def git(repo, *args):
@@ -257,11 +262,14 @@ def git(repo, *args):
 
 def head_commit(paths):
     """HEAD's commit of the checkout holding `paths` ({name: path}, every
-    pinned file), refused while any of them differs from HEAD (changed,
-    staged or not tracked): a header's pins are then that commit's files,
-    and its change is git's history."""
-    paths = {name: Path(p).resolve() for name, p in paths.items()}
-    top = git(next(iter(paths.values())).parent, "rev-parse", "--show-toplevel")
+    pinned file and `git:` tree), refused while any of them differs from
+    HEAD (a file changed, staged or not tracked; a tree whose git_id, any
+    file under it that git tracks or doesn't ignore, isn't HEAD's): a
+    header's pins are then that commit's files, and its change is git's
+    history."""
+    paths = {name: Path(p).absolute() for name, p in paths.items()}
+    first = next(iter(paths.values()))
+    top = git(first if first.is_dir() else first.parent, "rev-parse", "--show-toplevel")
     if top is None:
         raise Refused("the pinned files aren't in a git checkout: a header records its commit; nothing is written")
     rel = {}
@@ -269,9 +277,19 @@ def head_commit(paths):
         if not p.is_relative_to(top):
             raise Refused(f"{name} isn't in {top}, the other pinned files' checkout; nothing is written")
         rel[name] = str(p.relative_to(top))
-    untracked = [n for n, r in rel.items() if git(top, "ls-files", "--error-unmatch", "--", r) is None]
-    differs = set((git(top, "diff", "--name-only", "HEAD", "--", *rel.values()) or "").splitlines())
-    differs = sorted(untracked + [n for n, r in rel.items() if r in differs])
+    trees = {n: r for n, r in rel.items() if n.startswith("git:")}
+    files = {n: r for n, r in rel.items() if n not in trees}
+    untracked = [n for n, r in files.items() if git(top, "ls-files", "--error-unmatch", "--", r) is None]
+    differs = set((git(top, "diff", "--name-only", "HEAD", "--", *files.values()) or "").splitlines())
+    def worktree_id(p):
+        try:
+            return objective.git_id(p)
+        except (OSError, ValueError):
+            return None
+
+    moved = [n for n, r in trees.items() if worktree_id(paths[n]) != git(top, "rev-parse", "--verify", "--quiet",
+                                                                         f"HEAD:{r}")]
+    differs = sorted(untracked + [n for n, r in files.items() if r in differs] + moved)
     if differs:
         raise Refused(f"{', '.join(differs)} differ from HEAD: commit the pinned files first, so that the header's "
                       "commit holds them; nothing is written")

@@ -16,6 +16,7 @@ runs (tests/test_runner.py runs sims).
 import contextlib
 import fcntl
 import functools
+import importlib.metadata
 import io
 import json
 import math
@@ -960,18 +961,45 @@ def git(repo, *args):
                           text=True).stdout.strip()
 
 
+def pin_place(key):
+    """A pin's path from the checkout's root: a `git:` tree's or file's after
+    its prefix, a file's its name."""
+    return key[len("git:"):] if key.startswith("git:") else key
+
+
+TEMPLATES = {}
+
+
 def committed(root, paths):
-    """`paths` ({pin name: file}) copied into a new git repo at `root`, each
-    at its name, and committed: {pin name: its copy}."""
-    out = {}
-    for key, path in paths.items():
-        out[key] = root / key
-        out[key].parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, out[key])
-    git(root, "init", "-q")
-    git(root, "add", "-A")
-    git(root, "commit", "-q", "-m", "pinned")
-    return out
+    """`paths` ({pin name: file, or a `git:` tree}) copied into a new git
+    repo at `root`, each at its place (a tree's files that git tracks here,
+    with a .gitignore of __pycache__/), and committed: {pin name: its
+    copy}. Made once per `paths` and copied after."""
+    key = tuple(sorted((k, str(p)) for k, p in paths.items()))
+    if key not in TEMPLATES:
+        tmp = Path(tempfile.mkdtemp(prefix="controller-bench-pinned-"))
+        TEMPLATES[key] = tmp / "repo"
+        made = TEMPLATES[key]
+        for name, path in paths.items():
+            path = Path(path)
+            files = ([Path(f) for f in subprocess.run(["git", "-C", str(path), "ls-files"], check=True,
+                                                     capture_output=True, text=True).stdout.splitlines()]
+                     if path.is_dir() else [Path()])
+            for f in files:
+                to = made / pin_place(name) / f if f.parts else made / pin_place(name)
+                to.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path / f if f.parts else path, to)
+        (made / ".gitignore").write_text("__pycache__/\n")
+        git(made, "init", "-q")
+        git(made, "add", "-A")
+        git(made, "commit", "-q", "-m", "pinned")
+    shutil.copytree(TEMPLATES[key], root, symlinks=True)
+    return {name: root / pin_place(name) for name in paths}
+
+
+def tearDownModule():
+    for made in TEMPLATES.values():
+        shutil.rmtree(made.parent, ignore_errors=True)
 
 
 class LedgerTest(unittest.TestCase):
@@ -1098,9 +1126,18 @@ class LedgerTest(unittest.TestCase):
                                                     "tests/testdata/reference.json")),
             *(f"hack/simlab/{n}" for n in ("scoring.py", "catalog.py", "semantic.py", "verdict.py", "vocab.py",
                                           "sketch.py", "sql/scoring.sql")),
-            "crates/strims-wan/metrics.toml", "crates/strims-wan/vocab.toml"})
+            "crates/strims-wan/metrics.toml", "crates/strims-wan/vocab.toml",
+            # The judgement path's trees and files (JudgementPathTest).
+            *(f"git:{p}" for p in ("hack/controller-bench", "hack/simlab", "hack/sim-db", "hack/meter-corpus",
+                                   "crates/strims-wan/fields.toml", "crates/strims-wan/metrics.toml",
+                                   "crates/strims-wan/vocab.toml"))})
         for key, path in objective.PINNED.items():
-            self.assertEqual(path, objective.ROOT / key)
+            self.assertEqual(path, objective.ROOT / pin_place(key))
+        # A tree's or file's pin is git's id of it at HEAD, where it is HEAD's.
+        pins = self.pins()
+        for key in objective.TREES:
+            self.assertEqual(pins[f"git:{key}"], git(self.repo, "rev-parse", f"HEAD:{key}"))
+        self.assertEqual(pins["lib:duckdb"], importlib.metadata.version("duckdb"))
         # Every constant the verdict reads, by its value: the objective
         # itself, with the spec's.
         want = {"guard_ratio": lab.GUARD_RATIO, "saturated_windows": lab.SATURATED_WINDOWS,
@@ -1110,7 +1147,7 @@ class LedgerTest(unittest.TestCase):
                 "held": list(objective.HELD), "threshold": feasibility.THRESHOLD}
         self.assertEqual(objective.constants(), want)
         self.assertEqual({k: v for k, v in self.pins().items() if k in want}, want)
-        self.assertEqual(set(self.pins()), {"spec_sha", *want, *objective.PINNED})
+        self.assertEqual(set(self.pins()), {"spec_sha", *want, *objective.PINNED, "lib:duckdb"})
         self.assertEqual(set(ledger.OBJECTIVE), {"spec_sha", *want})
         # As JSON keeps them: a header's read back is equal.
         self.assertEqual(json.loads(json.dumps(self.pins())), self.pins())
@@ -1120,6 +1157,14 @@ class LedgerTest(unittest.TestCase):
         entry = self.use()
         self.assertEqual((entry["status"], entry["id"], entry["passed"]), ("done", "dev-core-01", True))
         for key in self.paths:
+            if self.paths[key].is_dir():
+                # A file git doesn't ignore, new to a tree.
+                extra = self.paths[key] / "new.py"
+                extra.write_text("# new\n")
+                with self.assertRaisesRegex(Refused, f"{key}.* changed since"):
+                    self.use()
+                extra.unlink()
+                continue
             saved = self.paths[key].read_bytes()
             self.paths[key].write_bytes(saved + b"\n")
             with self.assertRaisesRegex(Refused, "changed since"):
@@ -1429,7 +1474,8 @@ class LedgerTest(unittest.TestCase):
             self.use()
         head = self.rebaseline()
         self.assertEqual((head["kind"], head["pins"], head["reason"], head["changed"], head["rescored"]),
-                         ("header", self.pins(), "a fix to a pinned file", ["hack/simlab/catalog.py"], []))
+                         ("header", self.pins(), "a fix to a pinned file", ["git:hack/simlab", "hack/simlab/catalog.py"],
+                          []))
         self.assertIn("time", head)
         # Its commit, HEAD's, and the reference as the frozen header has it.
         self.assertEqual((head["commit"], head["objective"], head["reference"]),
@@ -1454,7 +1500,8 @@ class LedgerTest(unittest.TestCase):
         with self.assertRaisesRegex(Refused, "hack/simlab/verdict.py changed since"):
             self.use()
         head = self.rebaseline("verdict.py's fix")
-        self.assertEqual((head["changed"], head["rescored"]), (["hack/simlab/verdict.py"], ["dev-core-01"]))
+        self.assertEqual((head["changed"], head["rescored"]),
+                         (["git:hack/simlab", "hack/simlab/verdict.py"], ["dev-core-01"]))
         self.assertEqual(len(self.ledger.headers()), 3)
         self.assertEqual(self.use()["id"], "dev-core-02")
 
@@ -1591,7 +1638,8 @@ class LedgerTest(unittest.TestCase):
         # A pin added is taken.
         with mock.patch.object(objective, "constants", lambda: {**real_constants(), "new_bound": 2.0}):
             pins = self.pins()
-        self.assertEqual(self.rebaseline(pins=pins)["changed"], ["hack/simlab/catalog.py", "new_bound"])
+        self.assertEqual(self.rebaseline(pins=pins)["changed"],
+                         ["git:hack/simlab", "hack/simlab/catalog.py", "new_bound"])
 
     def test_rebaseline_committed(self):
         # The pinned files must be HEAD's, whose commit the header records:
@@ -1600,7 +1648,8 @@ class LedgerTest(unittest.TestCase):
         self.freeze()
         self.assertEqual(self.ledger.header()["commit"], git(self.repo, "rev-parse", "HEAD"))
         self.touch(commit=False)
-        with self.assertRaisesRegex(Refused, "^hack/simlab/catalog.py differ from HEAD: commit the pinned files"):
+        with self.assertRaisesRegex(Refused, "^git:hack/simlab, hack/simlab/catalog.py differ from HEAD: commit the "
+                                             "pinned files"):
             self.rebaseline()
         git(self.repo, "add", "-A")
         with self.assertRaisesRegex(Refused, "hack/simlab/catalog.py differ from HEAD"):
@@ -1824,7 +1873,7 @@ class LedgerTest(unittest.TestCase):
                 mock.patch.object(ledger, "index"), mock.patch.object(ledger, "rows_gone", return_value=0), \
                 contextlib.redirect_stdout(out):
             bench.main(["status"])
-            self.assertIn("CHANGED since: hack/simlab/catalog.py", out.getvalue())
+            self.assertIn("CHANGED since: git:hack/simlab, hack/simlab/catalog.py", out.getvalue())
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 bench.main(["rebaseline"])
             bench.main(["rebaseline", "--reason", "catalog.py's fix"])
@@ -1835,8 +1884,114 @@ class LedgerTest(unittest.TestCase):
         first, head = self.ledger.headers()
         self.assertIn(f"frozen {first['time']} at {first['commit'][:12]}", text)
         self.assertIn(f"rebaselined {head['time']} at {head['commit'][:12]}: catalog.py's fix; changed "
-                      "hack/simlab/catalog.py; re-scored none", text)
+                      "git:hack/simlab, hack/simlab/catalog.py; re-scored none", text)
         self.assertIn("every pin as the latest header has it", text)
+
+
+# The judgement path run under an audit hook, in a process of its own: the
+# bench's modules imported, the reference fixture judged, the catalog's
+# loaders (hack/sim-db) loaded, as a rebaseline's re-score indexes; it
+# prints every file opened or imported once the hook is set, and the
+# modules loaded before it.
+TRACE = r'''
+import json, os, sys
+from pathlib import Path
+
+before = set(sys.modules)
+seen = set()
+
+
+def hook(event, args):
+    if event == "open" and isinstance(args[0], (str, bytes, os.PathLike)):
+        seen.add(os.path.realpath(os.fsdecode(args[0])))
+
+
+sys.addaudithook(hook)
+sys.path.insert(0, sys.argv[1])
+import bench, ledger, objective, runner, view  # noqa: E401
+from simlab import suite as lab
+
+objective.reference()
+lab.catalog()
+files = {os.path.realpath(m.__file__) for n, m in list(sys.modules.items())
+         if n not in before and getattr(m, "__file__", None)}
+print(json.dumps(sorted(seen | files)))
+'''
+
+
+@functools.cache
+def judgement_path():
+    """(the checkout's files the judgement path reads or imports, by their
+    path from its root; the distributions it imports from site-packages)."""
+    with tempfile.TemporaryDirectory(prefix="controller-bench-trace-") as tmp:
+        script = Path(tmp) / "trace.py"
+        script.write_text(TRACE)
+        got = subprocess.run([sys.executable, str(script), str(HERE.parent)], cwd=tmp, check=True,
+                             capture_output=True, text=True)
+    root = objective.ROOT.resolve()
+    files, dists = set(), set()
+    for p in map(Path, json.loads(got.stdout.splitlines()[-1])):
+        if p.parent.name == "__pycache__":
+            # A module loaded from its bytecode: its source's.
+            p = p.parent.parent / (p.name.split(".")[0] + ".py")
+        if p.is_relative_to(root):
+            files.add(str(p.relative_to(root)))
+        elif "site-packages" in p.parts:
+            top = p.parts[p.parts.index("site-packages") + 1]
+            dists.add(re.split(r"[.-]", top.lstrip("_"))[0])
+    return files, dists
+
+
+class JudgementPathTest(unittest.TestCase):
+    """objective.TREES and LIBS, against the judgement path run under an
+    audit hook (TRACE): every file of the checkout it reads or imports is
+    under a pinned tree or is a pinned file, every pinned one is read, every
+    library it imports beyond Python's own is pinned; and a change to any
+    file it reads moves that tree's pin, and head_commit refuses it."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="controller-bench-path-"))
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.repo = self.tmp / "repo"
+        self.paths = committed(self.repo, objective.PINNED)
+
+    def covering(self, rel):
+        return [t for t in objective.TREES if rel == t or rel.startswith(t + "/")]
+
+    def test_derived(self):
+        files, dists = judgement_path()
+        self.assertTrue({"hack/simlab/sql/scoring.sql", "hack/sim-db/catalog.py", "crates/strims-wan/fields.toml",
+                         "hack/meter-corpus/corpus_spec.py", "hack/controller-bench/tests/testdata/reference.json"}
+                        <= files)
+        self.assertEqual(sorted(f for f in files if not self.covering(f)), [])
+        self.assertEqual(sorted(t for t in objective.TREES if not any(self.covering(f) == [t] for f in files)), [])
+        self.assertEqual(sorted(dists), sorted(objective.LIBS))
+
+    def test_a_change_to_any_file_moves_its_pin(self):
+        files, _ = judgement_path()
+        was = objective.pins(spec.SPEC_SHA, self.paths)
+        self.assertEqual(ledger.head_commit(self.paths), git(self.repo, "rev-parse", "HEAD"))
+        for rel in sorted(files):
+            path = self.repo / rel
+            saved = path.read_bytes()
+            path.write_bytes(saved + b"\n")
+            try:
+                got = objective.pins(spec.SPEC_SHA, self.paths)
+                moved = {k for k in got if got[k] != was[k]}
+                self.assertLessEqual({f"git:{t}" for t in self.covering(rel)}, moved, rel)
+                self.assertTrue(moved, rel)
+                with self.assertRaisesRegex(Refused, "differ from HEAD"):
+                    ledger.head_commit(self.paths)
+            finally:
+                path.write_bytes(saved)
+        # A file git ignores moves nothing; its executable bit does.
+        cache = self.repo / "hack" / "simlab" / "__pycache__"
+        cache.mkdir(exist_ok=True)
+        (cache / "x.pyc").write_bytes(b"\0")
+        self.assertEqual(objective.pins(spec.SPEC_SHA, self.paths), was)
+        script = self.repo / "hack" / "simlab" / "scoring.py"
+        script.chmod(script.stat().st_mode | stat.S_IXUSR)
+        self.assertNotEqual(objective.pins(spec.SPEC_SHA, self.paths)["git:hack/simlab"], was["git:hack/simlab"])
 
 
 class RowsTest(unittest.TestCase):

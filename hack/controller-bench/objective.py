@@ -8,7 +8,12 @@ value (`constants`), and the lab's scoring code and files (simlab's
 scoring, catalog, semantic and verdict modules, scoring.sql,
 metrics.toml), and the collapse verdict's inputs (simlab's vocab and
 sketch modules, and vocab.toml, whose start anchor's horizon is
-verdict.STARTUP_SECS): PINNED, `pins`, freeze in ledger.py. It records the
+verdict.STARTUP_SECS), each by its sha256; and every tree and file the
+judgement path reads or imports (TREES: the bench's, simlab's, sim-db's
+and meter-corpus's trees, strims-wan's fields, metrics and vocab
+documents) by its git object id as the working tree has it (git_id), and
+the libraries it imports (LIBS) by their versions: PINNED, `pins`, freeze
+in ledger.py. It records the
 reference fixture's judgements too (`reference`). A use refuses once any
 pin changes, until a rebaseline (ledger.py) takes a file's change: never
 the spec's or a constant's, and only where the reference is judged as
@@ -78,9 +83,13 @@ cell has, spec.py), which gates nothing.
 
 import dataclasses
 import hashlib
+import importlib.metadata
 import json
 import math
+import os
 import random
+import stat
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -109,6 +118,18 @@ REFERENCE_PIN = "hack/controller-bench/tests/testdata/reference.json"
 # the checkout's root: the bench's code and its reference fixture, and what
 # the lab scores and judges with.
 LAB = ROOT / "hack" / "simlab"
+# The trees and files the judgement path reads, its imports and its reads
+# (the bench's code and fixture, the lab's code, SQL and the catalog's
+# loaders, the corpus's cell specs spec.py imports, and the strims-wan
+# documents the lab reads): tests/test_bench.py's JudgementPathTest
+# derives them, and each is pinned as `git:<path>` by its git object id as
+# the working tree has it (git_id), so a change to any file in one moves
+# its pin.
+TREES = ("hack/controller-bench", "hack/simlab", "hack/sim-db", "hack/meter-corpus", "crates/strims-wan/fields.toml",
+         "crates/strims-wan/metrics.toml", "crates/strims-wan/vocab.toml")
+# The libraries beyond Python's own it imports, each pinned as `lib:<name>`
+# by its installed version.
+LIBS = ("duckdb",)
 PINNED = {
     **{f"hack/controller-bench/{n}": HERE / n
        for n in ("objective.py", "spec.py", "feasibility.py", "ledger.py", "view.py", "runner.py", "bench.py")},
@@ -117,12 +138,78 @@ PINNED = {
        for n in ("scoring.py", "catalog.py", "semantic.py", "verdict.py", "vocab.py", "sketch.py")},
     "hack/simlab/sql/scoring.sql": LAB / "sql" / "scoring.sql",
     **{f"crates/strims-wan/{n}": ROOT / "crates" / "strims-wan" / n for n in ("metrics.toml", "vocab.toml")},
+    **{f"git:{p}": ROOT / p for p in TREES},
 }
 
 
 def file_sha(path):
     with open(path, "rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def git_out(cwd, *args, binary=False):
+    """git's output in `cwd` (stripped text, or bytes); None where it fails."""
+    got = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True)
+    if got.returncode:
+        return None
+    return got.stdout if binary else got.stdout.decode().strip()
+
+
+def git_id(path):
+    """The git object id of file or directory `path` as the working tree
+    has it, in its repository's object format: a file's blob's, a
+    directory's tree's of the files under it that git tracks or doesn't
+    ignore (`ls-files --cached --others --exclude-standard`), each as it is
+    on disk (its bytes, its executable bit, a link's target): the id `git
+    add` and `git write-tree` would give it, HEAD's own (`git rev-parse
+    HEAD:<path>`) where it is HEAD's."""
+    path = Path(path).absolute()
+    top = git_out(path if path.is_dir() else path.parent, "rev-parse", "--show-toplevel")
+    if top is None:
+        raise ValueError(f"{path} isn't in a git checkout")
+    algo = git_out(top, "rev-parse", "--show-object-format") or "sha1"
+
+    def obj(kind, data):
+        return hashlib.new(algo, b"%s %d\0" % (kind, len(data)) + data).hexdigest()
+
+    def blob(p):
+        st = os.lstat(p)
+        if stat.S_ISLNK(st.st_mode):
+            return "120000", obj(b"blob", os.fsencode(os.readlink(p)))
+        return ("100755" if st.st_mode & stat.S_IXUSR else "100644"), obj(b"blob", Path(p).read_bytes())
+
+    if not path.is_dir():
+        return blob(path)[1]
+    rel = path.relative_to(top)
+    listed = git_out(top, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", str(rel),
+                     binary=True)
+    if listed is None:
+        raise ValueError(f"git lists no files of {path}")
+    tree = {}
+    for name in sorted({n for n in listed.decode().split("\0") if n}):
+        p = Path(top) / name
+        if not os.path.lexists(p):
+            continue
+        node = tree
+        *dirs, leaf = Path(name).relative_to(rel).parts
+        for d in dirs:
+            node = node.setdefault(d, {})
+        node[leaf] = blob(p)
+
+    def tree_id(node):
+        entries = sorted(node.items(), key=lambda kv: kv[0].encode() + (b"/" if isinstance(kv[1], dict) else b""))
+        data = b""
+        for name, v in entries:
+            mode, oid = ("40000", tree_id(v)) if isinstance(v, dict) else v
+            data += f"{mode} {name}".encode() + b"\0" + bytes.fromhex(oid)
+        return obj(b"tree", data)
+
+    return tree_id(tree)
+
+
+def lib_versions():
+    """{`lib:<name>`: its installed version} of LIBS."""
+    return {f"lib:{n}": importlib.metadata.version(n) for n in LIBS}
 
 
 def constants():
@@ -140,10 +227,12 @@ def constants():
 def pins(spec_sha, paths=None):
     """What a use is judged by, which the ledger's header freezes: the
     spec's SPEC_SHA (`spec_sha`, the one its constants give), each
-    constant the verdict reads (`constants`), by its value, and each of
-    PINNED's (`paths`) sha256, by its path."""
+    constant the verdict reads (`constants`), by its value, each of
+    PINNED's (`paths`) by its name: a file's sha256, a `git:` tree's or
+    file's git_id, and each of LIBS' version."""
     paths = PINNED if paths is None else paths
-    return {"spec_sha": spec_sha, **constants(), **{name: file_sha(path) for name, path in paths.items()}}
+    return {"spec_sha": spec_sha, **constants(), **lib_versions(),
+            **{name: git_id(path) if name.startswith("git:") else file_sha(path) for name, path in paths.items()}}
 
 
 # --- statistics ----------------------------------------------------------------

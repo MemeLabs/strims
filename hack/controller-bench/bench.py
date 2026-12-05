@@ -15,11 +15,12 @@ objective.py, ledger.py, runner.py and view.py.
                        VALIDATION's and TEST's infeasible cells by count
   bench.py freeze      freezes the objective into the ledger's header, once,
                        before any use: its pins, HEAD's commit (refused
-                       while a pinned file differs from it) and the
-                       reference fixture's judgements
+                       while a pinned file or tree differs from it) and
+                       the reference fixture's judgements
   bench.py rebaseline --reason TEXT
-                       takes a change to a pinned file (the bench's code,
-                       the lab's scoring), which every use refuses until
+                       takes a change to a pinned file or tree (the
+                       bench's code, the lab's, any file the judgement
+                       path reads), which every use refuses until
                        then, once it is committed: the reference fixture
                        is judged under the code as it is and must give
                        what the latest header recorded, and every done
