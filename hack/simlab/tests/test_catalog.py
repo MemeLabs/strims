@@ -33,7 +33,10 @@ simlab.verdict's derive pool:
                and that snapshot goes at the compacting after it; and
                pinned()'s readers share one across connections, through
                an index inside reading the latest and another process's
-               compacting
+               compacting; compacting holds the readers' lock for its
+               expire and delete step alone, never across a writer's
+               attach or a merge, and a reader (lake's, pinned()'s) that
+               compacting holds off fails within its bound, saying so
   Crash        every commit of an index names only files fsynced with
                their directories, its links among them; a write outside a
                transaction commits by itself; with every file the last
@@ -194,6 +197,7 @@ import concurrent.futures as cf
 import contextlib
 import copy
 import dataclasses
+import fcntl
 import importlib.util
 import io
 import json
@@ -783,6 +787,83 @@ class Pins(Fixture):
         after = catalog.lake(self.SQL)[0]
         self.assertEqual(after["sources"], before[0]["sources"] + 1)
         self.assertGreater(after["at"], version)
+
+    def readers_free(self):
+        """Whether a reader would find the readers' lock free now (an open
+        file of its own, as another process's)."""
+        fd = os.open(catalog.lake_root() / engine.READERS_LOCK, os.O_RDONLY | os.O_CREAT, 0o644)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            return False
+        finally:
+            os.close(fd)
+
+    def test_compacting_holds_the_readers_lock_for_its_expire_and_delete_step_alone(self):
+        # Snapshots for it to let go of, and files.
+        self.add_source("suite/wt/pins-step")
+        self.index()
+        seen, writer, durably = [], engine.writer, catalog.durably
+
+        def attached(*a, **kw):
+            seen.append(("attach", self.readers_free()))
+            return writer(*a, **kw)
+
+        def ran(conn, sql, *a, **kw):
+            what = "merge" if "merge_adjacent_files" in sql else "expire" if "cleanup_old_files" in sql else sql
+            seen.append((what, self.readers_free()))
+            return durably(conn, sql, *a, **kw)
+
+        before = self.snapshots()
+        with mock.patch.object(engine, "writer", attached), mock.patch.object(catalog, "durably", ran):
+            self.assertIsNone(catalog.compact(keep_minutes=0))
+        # Readers wait for the expire and delete step's statements alone,
+        # never for a writer's attach (BUSY_TIMEOUT_S on a busy catalog) or
+        # a merge.
+        self.assertEqual(seen, [("attach", True), ("merge", True), ("attach", True), ("expire", False)])
+        self.assertEqual([v for v in before if v in self.snapshots()], before[-1:])
+        self.assertTrue(self.readers_free())
+
+    def test_a_reader_fails_within_its_bound_while_compacting_holds_the_catalog(self):
+        # A compacting stopped inside its step (Ctrl-Z), another process's.
+        fd = os.open(catalog.lake_root() / engine.READERS_LOCK, os.O_RDONLY | os.O_CREAT, 0o644)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            with mock.patch.object(engine, "READ_WAIT_S", 0.5):
+                for read in (lambda: catalog.lake(self.SQL), pinned_block):
+                    got = within(read, 5)
+                    self.assertIsInstance(got, store_host.DuckError)
+                    self.assertRegex(str(got), r"^compacting holds the catalog at .*/lake: .*readers\.lock stayed held "
+                                               r"exclusively through this reader's 0\.5 s wait")
+        finally:
+            os.close(fd)
+        self.assertEqual(catalog.lake("SELECT 1 AS x;"), [{"x": 1}])
+
+
+def pinned_block():
+    """catalog.pinned()'s block, run empty."""
+    with catalog.pinned():
+        return "pinned"
+
+
+def within(fn, seconds):
+    """What fn() returned or raised, run in a thread of its own:
+    AssertionError where it still runs after `seconds`."""
+    out = []
+
+    def go():
+        try:
+            out.append(fn())
+        except Exception as e:
+            out.append(e)
+
+    t = threading.Thread(target=go, daemon=True)
+    t.start()
+    t.join(seconds)
+    if not out:
+        raise AssertionError(f"still waiting after {seconds} s")
+    return out[0]
 
 
 class Crash(Fixture):

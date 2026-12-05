@@ -33,7 +33,8 @@ and autoinstalling off:
   close(conn)        a reader's or the writer's end: a transaction left
                      open rolled back and the catalog detached, then closed
   reading(lake)      the block's reads of the catalog held against its
-                     compacting (below): READERS_LOCK shared
+                     compacting (below): READERS_LOCK shared, waited for
+                     up to READ_WAIT_S (CompactingHeld)
   alone(lake)        whether no reader holds READERS_LOCK, which the block
                      then holds exclusively
   store(db)          a fold's DuckDB file
@@ -53,11 +54,18 @@ CLI's, a pinned block's). So every reader holds READERS_LOCK
 (Pool.connection), simlab.catalog's for each connection and pinned
 block, and simlab.catalog's compacting lets go of snapshots and files
 only inside `alone`: it takes the lock exclusively without waiting, and
-while any reader holds it, it leaves them for a later compacting. A
-reader that comes meanwhile waits for it to end, but for one its own
-thread opens, which reads the latest snapshot. An flock belongs to its
-open file, so a process's own readers hold off its compacting as
-another's do, and a holder that dies lets go of it.
+while any reader holds it, it leaves them for a later compacting. It
+holds the lock for the expire and delete step alone: its merges run, and
+its writer attaches, before it takes it (simlab.catalog.compact). A reader
+that comes meanwhile waits for it up to READ_WAIT_S, a bound well past
+that step's length, then fails (CompactingHeld, saying compacting holds
+the lake: a compacting stopped, as by Ctrl-Z, or hung); a Pool's query
+waits within its timeout. One its own thread opens takes no lock: it
+reads the latest snapshot. An flock belongs to its open file, so a
+process's own readers hold off its compacting as another's do, and a
+holder that dies lets go of it. The lock needs only read access to its
+file: a reader of a lake dir it can't write reads unheld where no
+compacting has made the file yet (the dir's owner's first makes it).
 
 Every attach of the catalog waits out another connection's lock on its
 SQLite metadata for up to BUSY_TIMEOUT_S (the sqlite extension's
@@ -131,6 +139,7 @@ import contextlib
 import dataclasses
 import datetime
 import decimal
+import errno
 import fcntl
 import json
 import os
@@ -164,6 +173,19 @@ BUSY_TIMEOUT_S = 300
 # The file under a lake that its readers hold shared and its compacting
 # exclusively (the module docs).
 READERS_LOCK = "readers.lock"
+# How long a reader waits for READERS_LOCK while compacting holds it,
+# before it fails (CompactingHeld). Compacting holds it for its expire
+# and delete step alone (simlab.catalog.compact). Over a scratch lake
+# indexed from the main checkout's cache (15.5k data files and 333k file
+# column statistics, as main's lake holds), compacted with no window
+# after each index, the step took 0.3 to 0.5 s where the index added or
+# dropped a tenth of the files, and 1.1 s where it dropped three fifths
+# (9.4k files expired and deleted). The wait is over 50 times the
+# heaviest, so a reader fails only where compacting stopped or hung
+# inside the step.
+READ_WAIT_S = 60
+# How often a waiting reader tries READERS_LOCK again.
+READ_POLL_S = 0.05
 # Whether this thread is inside alone()'s block (`held`).
 ALONE = threading.local()
 
@@ -191,10 +213,24 @@ class DataPathError(DuckError):
             "skill)")
 
 
+class CompactingHeld(DuckError):
+    """The catalog at `lake`'s compacting held READERS_LOCK through a
+    reader's wait of `wait_s` (the module docs)."""
+
+    def __init__(self, lake, wait_s):
+        self.wait_s = wait_s
+        super().__init__(
+            f"compacting holds the catalog at {lake}: {Path(lake) / READERS_LOCK} stayed held exclusively through "
+            f"this reader's {wait_s:g} s wait, where compacting's expire and delete step takes about a second; a "
+            "compacting process stopped (Ctrl-Z) or hung keeps it until it goes on or ends")
+
+
 class QueryError(Exception):
     """A statement refused or failed, with the HTTP status that says why:
     400 (it doesn't parse, bind or run), 403 (it isn't a SELECT), 408 (it
-    ran past its timeout)."""
+    ran past its timeout, or waited past it for compacting), 503 (the
+    pool's readers closed, or compacting held the catalog past
+    READ_WAIT_S)."""
 
     def __init__(self, message, status=400):
         super().__init__(message)
@@ -413,22 +449,52 @@ def close(conn):
     conn.close()
 
 
+def lock_file(lake):
+    """READERS_LOCK of the catalog at `lake` opened for reading, which is
+    all an flock needs, made where missing; None where it can't be: a lake
+    without its dir has no catalog to hold, and in a dir this process
+    can't write no compacting of its own can run (the module docs)."""
+    path = Path(lake) / READERS_LOCK
+    try:
+        return os.open(path, os.O_RDONLY)
+    except FileNotFoundError:
+        pass
+    try:
+        return os.open(path, os.O_RDONLY | os.O_CREAT, 0o644)
+    except (FileNotFoundError, PermissionError):
+        return None
+    except OSError as e:
+        if e.errno == errno.EROFS:
+            return None
+        raise
+
+
 @contextlib.contextmanager
-def reading(lake):
+def reading(lake, wait_s=None):
     """The block's reads of the catalog at `lake` held against its
-    compacting (the module docs): READERS_LOCK shared, waited for while a
-    compacting holds it. A lake without its dir has no catalog to hold;
-    a thread inside alone()'s block holds it already."""
+    compacting (the module docs): READERS_LOCK shared, waited for up to
+    `wait_s` (READ_WAIT_S) while a compacting holds it, then
+    CompactingHeld. A thread inside alone()'s block holds it already; a
+    lake whose lock file can't be had (lock_file) holds nothing."""
     if getattr(ALONE, "held", False):
         yield
         return
-    try:
-        fd = os.open(Path(lake) / READERS_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
-    except FileNotFoundError:
+    fd = lock_file(lake)
+    if fd is None:
         yield
         return
     try:
-        fcntl.flock(fd, fcntl.LOCK_SH)
+        wait_s = READ_WAIT_S if wait_s is None else wait_s
+        until = time.monotonic() + wait_s
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                left = until - time.monotonic()
+                if left <= 0:
+                    raise CompactingHeld(lake, wait_s) from None
+                time.sleep(min(READ_POLL_S, left))
         yield
     finally:
         os.close(fd)
@@ -441,7 +507,7 @@ def alone(lake):
     A reader the block's thread opens in it takes no lock (reading): it
     reads the latest snapshot, which compacting keeps, and closes in the
     block."""
-    fd = os.open(Path(lake) / READERS_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+    fd = os.open(Path(lake) / READERS_LOCK, os.O_RDONLY | os.O_CREAT, 0o644)
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -858,6 +924,12 @@ def as_text(conn, statement):
 TAIL = re.compile(r";(?:\s+|--[^\n]*(?:\n|$)|/\*.*?\*/)*$", re.S)
 
 
+def timed_out(timeout_s, why=None):
+    """The QueryError (408) of a query interrupted at `timeout_s`, and
+    `why` where it never ran."""
+    return QueryError(f"interrupted at the timeout ({timeout_s:g} s)" + (f": {why}" if why else ""), 408)
+
+
 def run(conn, sql, params=None, max_rows=None, timeout_s=None, guard=False, text=False, temporal_text=False):
     """Runs `sql`, one statement, on `conn`: through `gate` when `guard`,
     its parameters bound from `params`, its rows streamed to `max_rows`
@@ -883,7 +955,7 @@ def run(conn, sql, params=None, max_rows=None, timeout_s=None, guard=False, text
         if deadline:
             deadline.close()
             if deadline.fired:
-                raise QueryError(f"interrupted at the timeout ({timeout_s:g} s)", 408) from None
+                raise timed_out(timeout_s) from None
         raise QueryError(str(e), 400) from None
     finally:
         if deadline:
@@ -1069,23 +1141,55 @@ class Pool:
             self._cond.notify_all()
 
     @contextlib.contextmanager
+    def _held(self, timeout_s=None):
+        """The block's reads held against the catalog's compacting
+        (reading), its wait READ_WAIT_S or `timeout_s` where shorter;
+        yields how long it waited (s). QueryError where compacting held the
+        catalog throughout: 408 at the timeout, else 503."""
+        t0 = time.monotonic()
+        wait = min(READ_WAIT_S, timeout_s) if timeout_s else READ_WAIT_S
+        with contextlib.ExitStack() as stack:
+            try:
+                stack.enter_context(reading(self.lake, wait))
+            except CompactingHeld as e:
+                if timeout_s and timeout_s <= READ_WAIT_S:
+                    raise timed_out(timeout_s, e) from None
+                raise QueryError(str(e), 503) from None
+            yield time.monotonic() - t0
+
+    @contextlib.contextmanager
+    def _reader(self):
+        gen, conn = self._acquire()
+        try:
+            yield conn
+        finally:
+            self._release(gen, conn)
+
+    @contextlib.contextmanager
     def connection(self):
         """A reader, held while the block runs, its reads held against the
-        catalog's compacting (reading): an idle pool holds nothing."""
-        with reading(self.lake):
-            gen, conn = self._acquire()
-            try:
-                yield conn
-            finally:
-                self._release(gen, conn)
+        catalog's compacting (reading, waiting up to READ_WAIT_S: QueryError,
+        503): an idle pool holds nothing."""
+        with self._held(), self._reader() as conn:
+            yield conn
 
     def query(self, sql, params=None, max_rows=10_000, timeout_s=30.0, text=False, temporal_text=False):
         """Runs `sql` through the gate on a free reader (run): its first
-        `max_rows` rows, interrupted at `timeout_s`."""
+        `max_rows` rows, interrupted at `timeout_s`, which counts from
+        before its wait for a compacting holding the catalog (408 where
+        that outlasts it)."""
         t0 = time.perf_counter()
-        with self.connection() as conn:
-            r = run(conn, sql, params, max_rows=max_rows, timeout_s=timeout_s, guard=True, text=text,
-                    temporal_text=temporal_text)
+        with self._held(timeout_s) as waited, self._reader() as conn:
+            left = timeout_s and timeout_s - waited
+            if timeout_s and left <= 0:
+                raise timed_out(timeout_s)
+            try:
+                r = run(conn, sql, params, max_rows=max_rows, timeout_s=left, guard=True, text=text,
+                        temporal_text=temporal_text)
+            except QueryError as e:
+                if e.status == 408:
+                    raise timed_out(timeout_s) from None
+                raise
         r.elapsed_ms = round((time.perf_counter() - t0) * 1000)
         return r
 

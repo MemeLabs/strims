@@ -8,11 +8,14 @@ console's API (testdata/json_types.json, its JSON for every DuckDB type)
 and the CLI (simdb.duck's JSON and -table text); parameters;
 the timeout's interrupt and its race with the next query; the pool and
 its refresh, its queries holding off compacting (alone) and an idle one
-not; scripts as the CLI runs them:
+not; a reader that compacting holds off failing within its bound, a
+pool's query within its timeout; the readers' lock taken with read
+access alone; scripts as the CLI runs them:
 
   python3 hack/simlab/tests/test_engine.py
 """
 
+import fcntl
 import importlib.util
 import json
 import os
@@ -25,6 +28,7 @@ import time
 import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HACK = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(HACK))
@@ -69,6 +73,34 @@ CREATE TABLE raw.tier_cells AS SELECT * FROM (VALUES ('robust', 'calm', MAP {'SI
 CREATE TABLE nums AS SELECT range AS i FROM range(100000);""")
     finally:
         w.close()
+
+
+def within(fn, seconds):
+    """What fn() returned or raised, and how long it took (s), run in a
+    thread of its own: AssertionError where it still runs after
+    `seconds`."""
+    out = []
+
+    def go():
+        t0 = time.monotonic()
+        try:
+            got = fn()
+        except Exception as e:
+            got = e
+        out.append((got, time.monotonic() - t0))
+
+    t = threading.Thread(target=go, daemon=True)
+    t.start()
+    t.join(seconds)
+    if not out:
+        raise AssertionError(f"still waiting after {seconds} s")
+    return out[0]
+
+
+def read(lake):
+    """engine.reading's block over `lake`, run empty."""
+    with engine.reading(lake):
+        return "read"
 
 
 class Lake(unittest.TestCase):
@@ -427,6 +459,52 @@ class Pool(Lake):
             self.assertEqual(done, [])
         waiter.join(10)
         self.assertEqual(done, [[[7]]])
+
+    def test_a_reader_waiting_on_compacting_fails_within_its_bound(self):
+        # Another compacting's hold, stopped there (Ctrl-Z): an flock of an
+        # open file of its own.
+        fd = os.open(self.lake / engine.READERS_LOCK, os.O_RDONLY | os.O_CREAT, 0o644)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            with mock.patch.object(engine, "READ_WAIT_S", 0.5):
+                got, took = within(lambda: read(self.lake), 5)
+                self.assertIsInstance(got, engine.CompactingHeld)
+                self.assertIsInstance(got, store_host.DuckError)
+                self.assertRegex(str(got), r"^compacting holds the catalog at .*readers\.lock stayed held exclusively "
+                                           r"through this reader's 0\.5 s wait")
+                self.assertGreaterEqual(took, 0.5)
+                # The console's query: its timeout counts from before the
+                # wait, and where shorter than the bound it ends it (408).
+                got, took = within(lambda: self.query("SELECT 1", timeout_s=0.3), 5)
+                self.assertEqual((type(got), got.status), (engine.QueryError, 408))
+                self.assertRegex(str(got), r"^interrupted at the timeout \(0\.3 s\): compacting holds the catalog")
+                self.assertLess(took, 0.5)
+                got, _ = within(lambda: self.query("SELECT 1", timeout_s=30), 5)
+                self.assertEqual((type(got), got.status), (engine.QueryError, 503))
+                self.assertRegex(str(got), r"^compacting holds the catalog .* 0\.5 s wait")
+        finally:
+            os.close(fd)
+        self.assertEqual(self.query("SELECT 8 AS x", timeout_s=30).values(), [[8]])
+
+    def test_the_lock_needs_only_read_access(self):
+        lake = self.dir / "read-only"
+        lake.mkdir()
+        self.addCleanup(lake.chmod, 0o755)
+        # A dir it can't write, without the lock file: no compacting of
+        # this process's can run there, and it reads unheld.
+        lake.chmod(0o555)
+        with engine.reading(lake):
+            self.assertFalse((lake / engine.READERS_LOCK).exists())
+        # The file made (by the dir's owner, whose compacting holds it),
+        # read-only to this reader: it holds it shared.
+        lake.chmod(0o755)
+        with engine.alone(lake) as free:
+            self.assertTrue(free)
+        (lake / engine.READERS_LOCK).chmod(0o444)
+        lake.chmod(0o555)
+        with engine.reading(lake):
+            with engine.alone(lake) as free:
+                self.assertFalse(free)
 
     def test_new_tables_reach_the_readers_after_a_refresh(self):
         w = engine.writer(self.lake)

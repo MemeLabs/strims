@@ -108,8 +108,12 @@ reads on without an error, a table whose files went reading empty
 (engine.reading, lake/readers.lock), `connected`'s and `lake`'s for
 their connection, `pinned()` for its block, a pool's for each query,
 and `compact` lets go of snapshots and files only while none holds it
-(engine.alone), else keeping them for the next index's compacting. A
-reader that comes while it does waits for it. Each reader then reads
+(engine.alone), else keeping them for the next index's compacting. It
+holds the lock for that step alone, its writer attached and its merges
+done before. A reader that comes while it does waits for it up to
+engine.READ_WAIT_S, then fails, saying compacting holds the catalog (a
+compacting stopped or hung: store_host.DuckError, a pool's query's
+QueryError within its timeout). Each reader then reads
 every snapshot it may read, however long it runs; one pinned at a
 snapshot `compact` let go of before it opened fails (DuckLake: no
 snapshot at that version).
@@ -4161,7 +4165,10 @@ def compact(keep_minutes=15):
     the next one superseded more than `keep_minutes` ago, and deletes the
     files that only those read or that merges replaced, scheduled for
     deletion more than `keep_minutes` ago: None, or why it left them for a
-    later compacting (a reader held the catalog). The latest snapshot stays
+    later compacting (a reader held the catalog). It holds the readers'
+    lock for that step alone: its writer attaches, and the merges run,
+    before it takes the lock, so a reader waits for the step's own
+    statements (engine.READ_WAIT_S). The latest snapshot stays
     whatever its age. The age spares the readers that take no lock (another
     checkout's older code, a DuckDB CLI) whose reads are shorter than it."""
     with latest():
@@ -4173,13 +4180,15 @@ def compact(keep_minutes=15):
         merges = [f"CALL ducklake_merge_adjacent_files('lake', {q(t)}, schema => 'raw');" for t in WRITTEN if t in have]
         if merges:
             lake("\n".join(merges), write=True, out=None)
-        with engine.alone(lake_root()) as free:
+        versions = ", ".join(str(int(v)) for v in gone)
+        sql = [f"CALL ducklake_expire_snapshots('lake', versions => [{versions}]);"] if gone else []
+        sql.append(f"CALL ducklake_cleanup_old_files('lake', older_than => now() - INTERVAL "
+                   f"{int(keep_minutes)} MINUTE);")
+        # The writer attaches before the readers' lock is taken, so that
+        # readers wait out the expire and delete step alone (READ_WAIT_S).
+        with connected(write=True) as conn, engine.alone(lake_root()) as free:
             if free:
-                versions = ", ".join(str(int(v)) for v in gone)
-                sql = [f"CALL ducklake_expire_snapshots('lake', versions => [{versions}]);"] if gone else []
-                sql.append(f"CALL ducklake_cleanup_old_files('lake', older_than => now() - INTERVAL "
-                           f"{int(keep_minutes)} MINUTE);")
-                lake("\n".join(sql), write=True, out=None)
+                durably(conn, "\n".join(sql))
         null_stats()
     return None if free else READ_HELD
 
