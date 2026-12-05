@@ -7,7 +7,8 @@ SPEC_SHA, and the lab's scoring code and files (simlab's scoring,
 catalog, semantic and verdict modules, scoring.sql, metrics.toml), and the
 collapse verdict's inputs (simlab's vocab and sketch modules, and
 vocab.toml, whose start anchor's horizon is verdict.STARTUP_SECS): PINNED,
-`pins`, freeze in ledger.py. A use refuses once any of them changes.
+`pins`, freeze in ledger.py. A use refuses once any of them changes, until
+a rebaseline (ledger.py) takes a file's change: never the spec's.
 
 Over sides as simlab.scoring takes them ({(cell, seed): (k, src)}, the
 base's and the arm's, paired by cell and seed):

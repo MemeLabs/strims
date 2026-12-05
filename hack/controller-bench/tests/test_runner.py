@@ -7,12 +7,14 @@ against itself with STRIMS_SIM_EXP=carried-meter.
 
   dev_core_local     a DEV-core use, 2 cells x 2 seeds x 2 arms, locally:
                      its rows in the shared lake, and run again, resumed
-                     from its kept rows
+                     from its kept rows; then a rebaseline re-scoring
+                     both from their kept sides, as they recorded
   validation_local   a VALIDATION use of the chain cell (its topology a
                      file) x 1 seed, the split and its seeds narrowed to
                      them (a held use runs its whole plan): its rows in
                      the private store alone, no checkout's private copy
-                     of the lake's verdicts made
+                     of the lake's verdicts made, by its run or by a
+                     rebaseline's re-score, as it recorded
   dev_core_farm      a DEV-core use through `farm.py run --local`, 1 cell:
                      quoted and spending nothing without yes, then run
   validation_farm    a VALIDATION use through `farm.py run --local`, 1
@@ -148,6 +150,18 @@ class RunnerSimTest(unittest.TestCase):
         self.assertEqual((again["id"], again["status"], again["runs"]), ("dev-core-02", "done", 8))
         self.assertEqual({k: v for k, v in rows_lines(lab.WORK).items() if k in ks}, {k: kept[k] for k in ks})
         self.assertEqual(again["view"], entry["view"])
+        # A pinned file's change taken: both re-scored from their kept
+        # sides in the shared lake, as they recorded.
+        self.assertEqual(self.rebaseline()["rescored"], ["dev-core-01", "dev-core-02"])
+
+    def rebaseline(self):
+        """A rebaseline of this checkout's pins, catalog.py's made other:
+        the real index and re-score."""
+        pins = {**objective.pins(spec.spec_sha()), "hack/simlab/catalog.py": "0" * 64}
+        head = ledger_lib.rebaseline(self.ledger, "the runner's test", pins=pins, say=self.said.append)
+        self.assertEqual(head["changed"], ["hack/simlab/catalog.py"])
+        self.assertNotIn("SIM_DB_ROOT", os.environ)
+        return head
 
     def held_checks(self, entry, cell, copied):
         """A held use's rows: in the private store, nowhere shared; and no
@@ -184,6 +198,9 @@ class RunnerSimTest(unittest.TestCase):
         # The topology ran from a file of the private store.
         topology = next((self.ledger.root / "sim-suite" / "validation-01" / "files").glob("*"))
         self.assertEqual(topology.read_text(), spec.by_name(spec.VALIDATION)[cell]["env"]["STRIMS_SIM_CAL_TOPOLOGY"])
+        # Re-scored in the private store, as it recorded.
+        self.assertEqual(self.rebaseline()["rescored"], ["validation-01"])
+        self.assertEqual(private_copy(), copied)
 
     def test_dev_core_farm(self):
         kw = {"where": "farm", "only": ["star-3-10"], "seeds": [7003], "farm_args": ["--local", "--slots", "4"]}

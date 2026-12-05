@@ -569,22 +569,7 @@ def recover(ledger, say=print):
 # --- a use ---------------------------------------------------------------------------
 
 
-@contextlib.contextmanager
-def cache_root(path):
-    """SIM_DB_ROOT `path` in the block (unchanged for None), as it was
-    after."""
-    if path is None:
-        yield
-        return
-    was = os.environ.get("SIM_DB_ROOT")
-    os.environ["SIM_DB_ROOT"] = str(path)
-    try:
-        yield
-    finally:
-        if was is None:
-            os.environ.pop("SIM_DB_ROOT", None)
-        else:
-            os.environ["SIM_DB_ROOT"] = was
+cache_root = ledger_lib.cache_root
 
 
 def use(ledger, kind, lane, arms, note, where=None, only=None, seeds=None, tokens=None, slots=SLOTS,

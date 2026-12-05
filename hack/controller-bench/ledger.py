@@ -12,11 +12,17 @@ worktree shares them, in a directory of mode 0700:
 
     controller-bench/
       ledger.jsonl   its header, the frozen pins (freeze), then a line a use
+                     and a header line each rebaseline
       .lock          held while a call reads or writes the ledger's lines
                      (never while a use runs), waited for LOCK_WAIT_S
+      scored/<id>.json
+                     a done DEV or ceiling use's tables, as a held use's
+                     tables.json: what rebaseline re-scores and compares
       private/<id>/  a VALIDATION or TEST use's own (0600 files): its full
                      tables (tables.json), per cell, which its view never
-                     tells; the private cache's sources at its charge
+                     tells: each judged arm's judgement and data, and its
+                     sides (each arm's job, k and cache source, by cell
+                     and seed); the private cache's sources at its charge
                      (before.json) and those its runs made (sources.json);
                      why it failed (failure.json: the ledger and the
                      console are told only that it did); its farm run's
@@ -35,8 +41,26 @@ worktree shares them, in a directory of mode 0700:
   header, objective.pins (SPEC_SHA, GUARD_RATIO, SATURATED_WINDOWS, and the
   sha256 of the bench's code and of the lab's scoring code and files:
   objective.PINNED),
-  once. A use refuses where any of them is no longer what the header
-  froze, and spends nothing.
+  once. A use refuses where any of them is no longer what the latest
+  header holds, and spends nothing.
+- A pinned file's change is taken by `rebaseline` (reason given), which
+  appends a header line and never rewrites one: its pins, the reason, the
+  names that changed, its time and the uses it re-scored. SPEC_SHA,
+  GUARD_RATIO and SATURATED_WINDOWS are the objective itself (OBJECTIVE):
+  no rebaseline moves them. It re-scores every done use under the code as
+  it is now, from the sides the use kept (scored/<id>.json, a held use's
+  private/<id>/tables.json): their jobs' rows in the catalog that scored
+  them (the shared lake, a held use's the ledger's sim-db/), each catalog
+  indexed first so that its verdicts are this code's. It refuses, writing
+  nothing, where any use's verdict, primary point or interval, or gate
+  item's result differs from what the use recorded, naming them (a held
+  use's without numbers); where a use can't be re-scored (it kept no
+  sides, or its catalog has lost some of its rows); while a use's line
+  says started (a use runs, scoring under the code before; a DEV use whose
+  runner was killed outright stays so until its line is seen to); and
+  where the ledger changed while it re-scored. With no done use it is
+  accepted at once. A failed or interrupted use has no verdict to re-score:
+  an interrupted one resumes under the latest header.
 - Budgets are spec.KINDS': 40 DEV-core uses, 6 DEV-full, 3 VALIDATION, 1
   TEST, 2 of the ceiling. A use is charged (its line written, status
   started) before its arms run or are scored, so a use that crashes, or
@@ -92,7 +116,13 @@ charge, and checks its own jobs the same way (check_jobs: each job its
 arm's binary, its cell's test and settings). `resume(ledger, uid,
 sides_of)` calls the seam again for interrupted use `uid`, its `charged`
 the same id and charge, with no new one (resumable refuses it before
-anything runs).
+anything runs). Once scored, a use keeps its tables and sides
+(scored/<id>.json, a held use's private/<id>/tables.json) before its line
+says done.
+
+`rebaseline(ledger, reason, pins=None)` takes a pinned file's change (the
+rules; `pins` objective.pins', by default this checkout's): the header it
+appended.
 """
 
 import contextlib
@@ -122,6 +152,8 @@ DIAGNOSTIC_KINDS = ("dev-core", "dev-full", "ceiling")
 # How long a call waits for the ledger's lock, s: it is held only to read
 # and write lines.
 LOCK_WAIT_S = 60
+# The pins that are the objective itself, which no rebaseline moves.
+OBJECTIVE = ("spec_sha", "guard_ratio", "saturated_windows")
 
 
 def default_root(repo=REPO):
@@ -135,6 +167,41 @@ def default_root(repo=REPO):
 
 def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def keep_json(path, record):
+    """`record` written to `path` (0600) as JSON, whole or not at all."""
+    tmp = path.with_name(f".{path.name}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(record, f, indent=1, sort_keys=True)
+        f.write("\n")
+    os.replace(tmp, path)
+    return path
+
+
+def pins_changed(was, pins):
+    """The names whose pin differs between `was` and `pins`, sorted: one
+    missing on a side counts."""
+    return sorted(k for k in set(was) | set(pins) if was.get(k) != pins.get(k))
+
+
+@contextlib.contextmanager
+def cache_root(path):
+    """SIM_DB_ROOT `path` in the block (unchanged for None), as it was
+    after."""
+    if path is None:
+        yield
+        return
+    was = os.environ.get("SIM_DB_ROOT")
+    os.environ["SIM_DB_ROOT"] = str(path)
+    try:
+        yield
+    finally:
+        if was is None:
+            os.environ.pop("SIM_DB_ROOT", None)
+        else:
+            os.environ["SIM_DB_ROOT"] = was
 
 
 class Ledger:
@@ -186,8 +253,14 @@ class Ledger:
             out.append((line, e if header or use else None))
         return out
 
+    def headers(self):
+        """Every header line, the frozen one first, then each rebaseline's."""
+        return [e for _, e in self.lines() if e and e["kind"] == "header"]
+
     def header(self):
-        return next((e for _, e in self.lines() if e and e["kind"] == "header"), None)
+        """The latest header, which a use checks its pins against; None
+        before the freeze."""
+        return next(iter(self.headers()[::-1]), None)
 
     def entries(self):
         return [e for _, e in self.lines() if e and e["kind"] != "header"]
@@ -235,13 +308,14 @@ class Ledger:
         self.append({"kind": "header", "time": now(), "pins": pins})
 
     def check_pins(self, pins):
-        """Refuses `pins` that aren't the header's."""
+        """Refuses `pins` that aren't the latest header's."""
         head = self.header()
         if head is None:
             raise Refused("the objective isn't frozen: `bench.py freeze` comes before any use; nothing is spent")
-        changed = sorted(k for k in set(head["pins"]) | set(pins) if head["pins"].get(k) != pins.get(k))
+        changed = pins_changed(head["pins"], pins)
         if changed:
-            raise Refused(f"{', '.join(changed)} changed since the objective was frozen; nothing is spent")
+            raise Refused(f"{', '.join(changed)} changed since the objective was frozen or last rebaselined "
+                          "(`bench.py rebaseline` takes a pinned file's change); nothing is spent")
 
     # --- uses --------------------------------------------------------------------
 
@@ -267,15 +341,24 @@ class Ledger:
     def keep_private(self, uid, tables, name="tables.json"):
         """A held use's JSON `name` in private/<uid>/ (0600): its full
         tables, by default."""
-        d = self.private_of(uid)
-        path = d / name
-        tmp = d / f".{name}.tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
-            json.dump(tables, f, indent=1, sort_keys=True)
-            f.write("\n")
-        os.replace(tmp, path)
-        return path
+        return keep_json(self.private_of(uid) / name, tables)
+
+    def keep_scored(self, uid, tables):
+        """A DEV or ceiling use's tables, scored/<uid>.json (0600)."""
+        d = self.root / "scored"
+        d.mkdir(parents=True, exist_ok=True, mode=0o700)
+        return keep_json(d / f"{uid}.json", tables)
+
+    def kept(self, e):
+        """The tables use `e` kept once scored (its sides among them): a
+        held use's private/<id>/tables.json, another's scored/<id>.json;
+        None for none."""
+        if is_held(e):
+            return self.read_private(e["id"], "tables.json")
+        try:
+            return json.loads((self.root / "scored" / f"{e['id']}.json").read_text())
+        except (OSError, ValueError):
+            return None
 
     def read_private(self, uid, name):
         """A held use's JSON `name` of private/<uid>/ (keep_private's), or
@@ -479,36 +562,66 @@ def resume(ledger, uid, sides_of, pins=None, say=print):
     return run_charged(ledger, e, sides_of, hold, say)
 
 
+def plan_of(entry):
+    """Use `entry`'s cells and seeds: spec.plan's of its kind and subset."""
+    sub = entry.get("subset") or {}
+    return spec.plan(entry["kind"], sub.get("cells"), sub.get("seeds"))
+
+
+def score_arms(kind, arms, cells, seeds, sides, cards=True):
+    """Each judged arm of `arms` (every one but the base, the first)
+    against the base over `sides` at `cells` and `seeds`, as `kind`'s split
+    judges (objective.score): (results [(name, Judgement, ArmScore or None,
+    Scorecard or None)], tables [{arm, judgement, data, arm_score,
+    scorecard}], in the arms' order). No scorecard without `cards`."""
+    split = spec.KINDS[kind]["split"]
+    novel = [c["name"] for c in cells if c.get("tag") == "novel"] if split in objective.HELD else None
+    base = arms[0]
+    results, tables = [], []
+    for a in arms[1:]:
+        judged, data = objective.score(cells, sides[base["name"]], sides[a["name"]], split,
+                                       spec.INFEASIBLE, f"{a['name']} against {base['name']}", seeds, novel)
+        card = scorecard(cells, sides[base["name"]], sides[a["name"]], base["name"], a["name"]) if cards else None
+        results.append((a["name"], judged, data.arm_score, card))
+        tables.append({"arm": a["name"], "judgement": judged.json(), "data": data.json(),
+                       "arm_score": data.arm_score.json() if data.arm_score else None,
+                       "scorecard": card.json() if card else None})
+    return results, tables
+
+
+def sides_json(sides):
+    """`sides` ({arm name: {(cell, seed): (k, src)}}) as JSON keeps them:
+    {arm name: [[cell, seed, k, src], ...]}, by cell and seed."""
+    return {name: [[c, s, k, src] for (c, s), (k, src) in sorted(side.items())] for name, side in sides.items()}
+
+
+def json_sides(kept):
+    """sides_json's `kept` as sides again."""
+    return {name: {(c, s): (k, src) for c, s, k, src in side} for name, side in kept.items()}
+
+
 def run_charged(ledger, entry, sides_of, hold=None, say=print):
     """A charged use's run, scoring and line, `hold` its run lock (closed
     once its line says how it ended): use's and resume's."""
     kind, arms, n, uid = entry["kind"], entry["arms"], entry["n"], entry["id"]
-    sub = entry.get("subset") or {}
-    cells, seeds = spec.plan(kind, sub.get("cells"), sub.get("seeds"))
+    cells, seeds = plan_of(entry)
     split = spec.KINDS[kind]["split"]
-    novel = [c["name"] for c in cells if c.get("tag") == "novel"] if split in objective.HELD else None
     began, before = time.monotonic(), entry.get("wall") or 0
     wall = lambda: round(before + time.monotonic() - began, 1)  # noqa: E731
     charged = Charged(ledger, entry)
     try:
         sides = sides_of(cells, seeds, charged)
         check_ran(arms, sides, cells, seeds)
-        results, tables = [], []
-        base = arms[0]
-        for a in arms[1:]:
-            judged, data = objective.score(cells, sides[base["name"]], sides[a["name"]], split,
-                                           spec.INFEASIBLE, f"{a['name']} against {base['name']}", seeds, novel)
-            card = scorecard(cells, sides[base["name"]], sides[a["name"]], base["name"], a["name"])
-            results.append((a["name"], judged, data.arm_score, card))
-            tables.append({"arm": a["name"], "judgement": judged.json(), "data": data.json(),
-                           "arm_score": data.arm_score.json() if data.arm_score else None,
-                           "scorecard": card.json() if card else None})
-        text = view.render(kind, base["name"], results)
+        results, tables = score_arms(kind, arms, cells, seeds, sides)
+        text = view.render(kind, arms[0]["name"], results)
         done = {"status": "done", "wall": wall(), "passed": results[0][1].passed, "cells": len(cells),
                 "runs": sum(len(s) for s in sides.values()), "view": text,
                 **({"reason": None} if "reason" in entry else {})}
+        kept = {"id": uid, "arms": arms, "results": tables, "sides": sides_json(sides)}
         if split in objective.HELD:
-            done["private"] = str(ledger.keep_private(uid, {"id": uid, "arms": arms, "results": tables}))
+            done["private"] = str(ledger.keep_private(uid, kept))
+        else:
+            ledger.keep_scored(uid, kept)
         with ledger.lock():
             ledger.update(n, done)
     except BaseException as e:
@@ -534,6 +647,170 @@ def run_charged(ledger, entry, sides_of, hold=None, say=print):
         if hold is not None:
             os.close(hold)
     return {**entry, **charged.fields, **done}
+
+
+# --- rebaseline --------------------------------------------------------------------
+
+
+def is_held(e):
+    """Whether use `e` is a VALIDATION or TEST use."""
+    return spec.KINDS[e["kind"]]["split"] in objective.HELD
+
+
+def index(root=None):
+    """Brings the catalog of cache root `root` (the shared one for None) up
+    to date with its cache (simlab.catalog's index), its verdicts this
+    checkout's verdict.py's: what a re-score reads."""
+    from simlab import suite as lab
+
+    with cache_root(root):
+        try:
+            lab.catalog().index(quiet=True)
+        except SystemExit as e:
+            raise Refused(f"the catalog's index failed ({e}); nothing is written") from None
+
+
+def rows_gone(sides):
+    """How many of `sides`' jobs the catalog holds no rows of, as scoring's
+    side_jobs reads a side: at the job's source."""
+    from simlab import scoring
+
+    ks = sorted({k for side in sides.values() for k, _ in side.values()})
+    if not ks:
+        return 0
+    got = scoring.query(f"SELECT j.k FROM jobs j SEMI JOIN rows r ON r.k = j.k AND r.src = j.src "
+                        f"WHERE j.k IN (SELECT unnest([{', '.join(scoring.q(k) for k in ks)}]));")
+    return len(set(ks) - {r["k"] for r in got})
+
+
+def rescore(ledger, e):
+    """What differs when done use `e` is scored again under the code as it
+    is, from the sides it kept, in the catalog that scored it (a held use's
+    the ledger's sim-db/): differences'. Refuses a use that kept no sides,
+    or whose catalog lost some of its rows."""
+    kept = ledger.kept(e)
+    if not isinstance(kept, dict) or not isinstance(kept.get("sides"), dict):
+        raise Refused(f"{e['id']} kept no sides: it can't be re-scored")
+    sides = json_sides(kept["sides"])
+    cells, seeds = plan_of(e)
+    with cache_root(ledger.sim_db if is_held(e) else None):
+        gone = rows_gone(sides)
+        if gone:
+            raise Refused(f"{e['id']}: {gone} of its runs' rows are gone from its catalog: it can't be re-scored")
+        _, tables = score_arms(e["kind"], e["arms"], cells, seeds, sides, cards=False)
+    got = [{"arm": t["arm"], "judgement": json.loads(json.dumps(t["judgement"]))} for t in tables]
+    return differences(e, kept.get("results") or [], got)
+
+
+def differences(e, kept, got):
+    """What of use `e`'s re-score `got` ([{arm, judgement}]) differs from
+    its `kept` results: a "<id> <arm>: ..." for each arm whose verdict,
+    primary point, primary interval or gate items differ, the numbers but
+    a held use's."""
+    held = is_held(e)
+    was = {r.get("arm"): r.get("judgement") or {} for r in kept}
+
+    def nums(fmt, a, b):
+        sa, sb = fmt(a), fmt(b)
+        return "" if held else f" {sa} -> {sb}" if sa != sb else f" {a!r} -> {b!r}"
+
+    def ratio(x):
+        return f"x{x:.3f}" if isinstance(x, float) else str(x)
+
+    def interval(p):
+        return "[" + ", ".join(f"{x:.3f}" if isinstance(x, float) else str(x) for x in p) + "]"
+
+    def word(ok):
+        return "-" if ok is None else "pass" if ok else "FAIL"
+
+    out = []
+    for r in got:
+        if r["arm"] not in was:
+            out.append(f"{e['id']} {r['arm']}: no judgement kept")
+            continue
+        a, b = was[r["arm"]], r["judgement"]
+        what = []
+        if a.get("passed") != b.get("passed"):
+            what.append(f"verdict {'PASS' if a.get('passed') else 'FAIL'} -> {'PASS' if b.get('passed') else 'FAIL'}")
+        pa, pb = a.get("primary") or {}, b.get("primary") or {}
+        if pa.get("ratio") != pb.get("ratio"):
+            what.append("primary point" + nums(ratio, pa.get("ratio"), pb.get("ratio")))
+        ia, ib = (pa.get("lo"), pa.get("hi")), (pb.get("lo"), pb.get("hi"))
+        if ia != ib:
+            what.append("primary interval" + nums(interval, ia, ib))
+        items_a, items_b = dict(map(tuple, a.get("items") or ())), dict(map(tuple, b.get("items") or ()))
+        for item in [*items_a, *(k for k in items_b if k not in items_a)]:
+            if items_a.get(item) != items_b.get(item):
+                what.append(f"{'' if item == 'primary' else 'guard '}{item} {word(items_a.get(item))} -> "
+                            f"{word(items_b.get(item))}")
+        if what:
+            out.append(f"{e['id']} {r['arm']}: {', '.join(what)}")
+    return out
+
+
+def rebaselinable(ledger, pins):
+    """(the latest header, the names whose pins `pins` change, the done
+    uses), refused where rebaseline refuses before it re-scores (the
+    module's rules)."""
+    head = ledger.header()
+    if head is None:
+        raise Refused("the objective isn't frozen: `bench.py freeze` comes first; nothing is written")
+    changed = pins_changed(head["pins"], pins)
+    if not changed:
+        raise Refused("every pin is the latest header's: nothing to rebaseline")
+    moved = [k for k in OBJECTIVE if k in changed]
+    if moved:
+        raise Refused(f"{', '.join(moved)} changed: the objective itself, which no rebaseline moves; "
+                      "nothing is written")
+    if ledger.unreadable():
+        raise Refused(f"a line of {ledger.path} isn't a use: nothing is written until it is seen to")
+    entries = ledger.entries()
+    started = [e["id"] for e in entries if e.get("status") == "started"]
+    if started:
+        raise Refused(f"{', '.join(started)} started: a use runs, scoring under the code before (a DEV use "
+                      "whose runner was killed outright stays started until its line is seen to); nothing is "
+                      "written")
+    return head, changed, [e for e in entries if e.get("status") == "done"]
+
+
+def rebaseline(ledger, reason, pins=None, say=print):
+    """Takes a pinned file's change (the module's rules), `pins`
+    objective.pins', by default this checkout's: every done use re-scored
+    under the code as it is (rescore), each catalog indexed first, must
+    give what it recorded; then a header line is appended, which it
+    returns. The ledger's lock is held to read and to append, not while it
+    re-scores."""
+    if not str(reason or "").strip():
+        raise Refused("--reason says why the pinned files changed; nothing is written")
+    computed = spec.spec_sha()
+    if computed != spec.SPEC_SHA:
+        raise Refused("spec.py's constants aren't its SPEC_SHA; nothing is written")
+    pins = pins or objective.pins(computed)
+    with ledger.lock():
+        head, changed, done = rebaselinable(ledger, pins)
+    say(f"{', '.join(changed)} changed: re-scoring {len(done)} done uses under the code as it is")
+    roots = []
+    for e in done:
+        if (root := ledger.sim_db if is_held(e) else None) not in roots:
+            roots.append(root)
+    for root in roots:
+        index(root)
+    bad = []
+    for e in done:
+        try:
+            bad += rescore(ledger, e)
+        except Refused as x:
+            bad.append(str(x))
+    if bad:
+        raise Refused("a re-score isn't what its use recorded, so the scoring isn't the header's; nothing is "
+                      "written: " + "; ".join(bad))
+    with ledger.lock():
+        if rebaselinable(ledger, pins) != (head, changed, done):
+            raise Refused("the ledger changed while its uses were re-scored; nothing is written: run it again")
+        record = {"kind": "header", "time": now(), "pins": pins, "reason": reason.strip(), "changed": changed,
+                  "rescored": [e["id"] for e in done]}
+        ledger.append(record)
+    return record
 
 
 # --- rows already run ------------------------------------------------------------

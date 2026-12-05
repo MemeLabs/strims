@@ -15,7 +15,19 @@ objective.py, ledger.py, runner.py and view.py.
                        VALIDATION's and TEST's infeasible cells by count
   bench.py freeze      freezes the objective into the ledger's header, once,
                        before any use
-  bench.py status      the frozen pins and whether any changed since, the
+  bench.py rebaseline --reason TEXT
+                       takes a change to a pinned file (the bench's code,
+                       the lab's scoring), which every use refuses until
+                       then: every done use is re-scored under the code as
+                       it is from the sides it kept, and must give the
+                       verdict, primary point and interval and gate items
+                       it recorded; then a header line is appended (its
+                       pins, the reason, the names changed, its time, the
+                       uses re-scored). SPEC_SHA, GUARD_RATIO and
+                       SATURATED_WINDOWS are the objective itself: no
+                       rebaseline moves them (ledger.py's rules)
+  bench.py status      every header (the freeze, then each rebaseline) and
+                       whether any pin changed since the latest, the
                        budgets left, and every use
   bench.py use KIND --lane LANE --arm NAME=REF[:KEY=VALUE,...] ... --note TEXT
                [--local | --farm] [--only CELL,...] [--seeds SEEDS]
@@ -151,14 +163,17 @@ def show_margins():
 
 def show_status(ledger):
     print(f"ledger: {ledger.path}")
-    head = ledger.header()
-    if head is None:
+    heads = ledger.headers()
+    if not heads:
         print("not frozen: `bench.py freeze`")
     else:
-        now = objective.pins(spec.spec_sha())
-        changed = sorted(k for k in set(head["pins"]) | set(now) if head["pins"].get(k) != now.get(k))
-        print(f"frozen {head['time']}: " + ("every pin as frozen" if not changed else
-                                            f"CHANGED since: {', '.join(changed)} (uses refuse)"))
+        print(f"frozen {heads[0]['time']}")
+        for h in heads[1:]:
+            print(f"rebaselined {h['time']}: {h.get('reason')}; changed {', '.join(h.get('changed') or ())}; "
+                  f"re-scored {', '.join(h.get('rescored') or ()) or 'none'}")
+        changed = ledger_lib.pins_changed(heads[-1]["pins"], objective.pins(spec.spec_sha()))
+        print("every pin as the latest header has it" if not changed else
+              f"CHANGED since: {', '.join(changed)} (uses refuse until `bench.py rebaseline`)")
     print("budgets: " + ", ".join(f"{ledger.left(k)} of {v['budget']} {k}" for k, v in spec.KINDS.items()))
     if bad := ledger.unreadable():
         print(f"{bad} lines that aren't a use: nothing is charged until they are seen to")
@@ -225,6 +240,7 @@ def main(argv=None):
     sub.add_parser("spec")
     sub.add_parser("margins")
     sub.add_parser("freeze")
+    sub.add_parser("rebaseline").add_argument("--reason", required=True, help="why the pinned files changed")
     sub.add_parser("status")
     u = sub.add_parser("use")
     u.add_argument("kind", choices=list(spec.KINDS))
@@ -266,6 +282,13 @@ def main(argv=None):
             with ledger.lock():
                 ledger.freeze(objective.pins(computed))
             print(f"frozen into {ledger.path}: " + ", ".join(f"{k} {v}" for k, v in ledger.header()["pins"].items()))
+        elif args.cmd == "rebaseline":
+            # A held use whose runner is gone is marked interrupted first,
+            # as every use and resume does: only a use that runs holds it off.
+            runner.recover(ledger)
+            head = ledger_lib.rebaseline(ledger, args.reason)
+            print(f"rebaselined into {ledger.path}: changed {', '.join(head['changed'])}; "
+                  f"re-scored {', '.join(head['rescored']) or 'none'}")
         elif args.cmd == "status":
             show_status(ledger)
         elif args.cmd == "resume":

@@ -843,8 +843,12 @@ class LedgerTest(unittest.TestCase):
             shutil.copyfile(path, self.paths[key])
         self.said = []
         self.judged = []
-        # The made-up judgement's ratio: under 1 passes, over fails.
+        # The cache root each scoring read (SIM_DB_ROOT, None for the shared one's).
+        self.roots = []
+        # The made-up judgement's ratio: under 1 passes, over fails; and
+        # its wire/useful, which fails over objective.WIRE_BOUND.
         self.ratio = 0.9
+        self.wire = 1.0
         self.score = mock.patch.object(objective, "score", side_effect=self.fake_score)
         self.score.start()
         self.addCleanup(self.score.stop)
@@ -855,9 +859,10 @@ class LedgerTest(unittest.TestCase):
     def fake_score(self, cells, base, arm, split, infeasible, title=None, seeds=None, novel=None):
         names = [c["name"] for c in cells]
         self.judged.append((split, names, seeds, novel))
-        key = (split, tuple(names), tuple(seeds), self.ratio)
+        self.roots.append(os.environ.get("SIM_DB_ROOT"))
+        key = (split, tuple(names), tuple(seeds), self.ratio, self.wire)
         if key not in JUDGED:
-            d = data(names, [[self.ratio] * len(seeds)] * len(names), seeds=seeds)
+            d = data(names, [[self.ratio] * len(seeds)] * len(names), seeds=seeds, wire=self.wire)
             JUDGED[key] = objective.judge(d, split, novel=novel), d
         return JUDGED[key]
 
@@ -1184,6 +1189,219 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(self.use("test")["id"], "test-01")
         with self.assertRaisesRegex(Refused, "budget is spent"):
             self.use("test")
+
+    # --- rebaseline ---------------------------------------------------------------
+
+    def touch(self, key="hack/simlab/catalog.py"):
+        """A change to pinned file `key`'s copy."""
+        self.paths[key].write_bytes(self.paths[key].read_bytes() + b"\n# a change\n")
+
+    def rebaseline(self, reason="a fix to a pinned file", gone=0, pins=None, **kw):
+        """ledger.rebaseline over this test's copies, its catalog stood in
+        for: no index, and `gone` of each use's runs' rows missing."""
+        with mock.patch.object(ledger, "index") as index, \
+                mock.patch.object(ledger, "rows_gone", return_value=gone, **kw):
+            head = ledger.rebaseline(self.ledger, reason, pins=pins or self.pins(), say=self.said.append)
+        self.indexed = [c.args for c in index.call_args_list]
+        return head
+
+    def test_rebaseline_without_uses(self):
+        # A pinned file's change refuses every use until a rebaseline, which
+        # with no use to re-score is accepted at once.
+        self.freeze()
+        first = self.ledger.path.read_bytes()
+        self.touch()
+        with self.assertRaisesRegex(Refused, "hack/simlab/catalog.py changed since"):
+            self.use()
+        head = self.rebaseline()
+        self.assertEqual((head["kind"], head["pins"], head["reason"], head["changed"], head["rescored"]),
+                         ("header", self.pins(), "a fix to a pinned file", ["hack/simlab/catalog.py"], []))
+        self.assertIn("time", head)
+        self.assertEqual(self.indexed, [])
+        # A new line: the frozen header's stays as it was.
+        self.assertTrue(self.ledger.path.read_bytes().startswith(first))
+        self.assertEqual([h["pins"] for h in self.ledger.headers()],
+                         [json.loads(first)["pins"], self.pins()])
+        self.assertEqual(self.ledger.header(), head)
+        # Uses check against the latest header: its pins pass, the frozen ones don't.
+        self.assertEqual(self.use()["id"], "dev-core-01")
+        with self.assertRaisesRegex(Refused, "hack/simlab/catalog.py changed since"):
+            self.use(pins=self.ledger.headers()[0]["pins"])
+        # Nothing changed since: nothing to rebaseline.
+        with self.assertRaisesRegex(Refused, "nothing to rebaseline"):
+            self.rebaseline()
+        # Another change takes another rebaseline, which re-scores the use.
+        self.touch("hack/simlab/verdict.py")
+        with self.assertRaisesRegex(Refused, "hack/simlab/verdict.py changed since"):
+            self.use()
+        head = self.rebaseline("verdict.py's fix")
+        self.assertEqual((head["changed"], head["rescored"]), (["hack/simlab/verdict.py"], ["dev-core-01"]))
+        self.assertEqual(len(self.ledger.headers()), 3)
+        self.assertEqual(self.use()["id"], "dev-core-02")
+
+    def test_rebaseline_rescores(self):
+        # Every finished use is re-scored from its kept sides, at its cells
+        # and seeds, a held one in the ledger's private store; matching,
+        # the rebaseline is accepted.
+        self.freeze()
+        self.use(only=["star-3-10", "halve-7-20"], seeds=[7001, 7002])
+        val = self.use("validation")
+
+        def crash(cells, seeds, charged):
+            raise RuntimeError("the runner died")
+        with self.assertRaises(Refused):
+            self.use(sides_of=crash)
+        # A DEV use's sides and judgements are kept beside the ledger, a
+        # held use's in its private dir alone.
+        kept = json.loads((self.ledger.root / "scored" / "dev-core-01.json").read_text())
+        self.assertEqual(kept["sides"]["cand"],
+                         [[c, s, f"{c}:{s}", "src"] for c in ("halve-7-20", "star-3-10") for s in (7001, 7002)])
+        self.assertEqual([r["arm"] for r in kept["results"]], ["cand"])
+        self.assertFalse((self.ledger.private / "dev-core-01").exists())
+        tables = json.loads(Path(val["private"]).read_text())
+        self.assertEqual(len(tables["sides"]["base"]), len(spec.VALIDATION) * len(spec.seeds_of("validation")))
+        self.assertFalse((self.ledger.root / "scored" / "validation-01.json").exists())
+        self.touch()
+        n = len(self.judged)
+        self.roots.clear()
+        head = self.rebaseline()
+        self.assertEqual(head["rescored"], ["dev-core-01", "validation-01"])
+        novel = [c["name"] for c in spec.VALIDATION if c["tag"] == "novel"]
+        self.assertEqual(self.judged[n:], [
+            ("dev", ["halve-7-20", "star-3-10"], [7001, 7002], None),
+            ("validation", [c["name"] for c in spec.VALIDATION], spec.seeds_of("validation"), novel)])
+        self.assertEqual(self.roots, [None, str(self.ledger.sim_db)])
+        # Each catalog is indexed first, so its verdicts are this code's.
+        self.assertEqual(self.indexed, [(None,), (self.ledger.sim_db,)])
+        self.assertNotIn("SIM_DB_ROOT", os.environ)
+        self.assertEqual(self.use()["id"], "dev-core-03")
+
+    def test_rebaseline_differs_refused(self):
+        # A re-score whose verdict, primary point or interval differs
+        # refuses the rebaseline, naming the use; a held use's without its
+        # numbers or cells.
+        self.freeze()
+        self.use()
+        self.use("validation")
+        self.touch()
+        before = self.ledger.path.read_bytes()
+        self.ratio = 0.95
+        with self.assertRaises(Refused) as got:
+            self.rebaseline()
+        text = str(got.exception)
+        self.assertIn("dev-core-01 cand: primary point x0.900 -> x0.950, primary interval", text)
+        self.assertIn("validation-01 cand: primary point, primary interval", text)
+        self.assertNotIn("verdict", text)
+        for c in spec.VALIDATION:
+            self.assertNotIn(c["name"], text)
+        self.ratio = 1.1
+        with self.assertRaisesRegex(Refused, "dev-core-01 cand: verdict PASS -> FAIL, primary point") as got:
+            self.rebaseline()
+        self.assertIn("validation-01 cand: verdict PASS -> FAIL, primary point, primary interval, "
+                      "primary pass -> FAIL", str(got.exception))
+        self.assertEqual(self.ledger.path.read_bytes(), before)
+        with self.assertRaisesRegex(Refused, "changed since"):
+            self.use()
+
+    def test_rebaseline_guard_differs_refused(self):
+        # A guard's result moving alone refuses it too: the verdict (FAIL)
+        # and the primary as they were.
+        self.freeze()
+        self.ratio = 1.1
+        self.assertFalse(self.use()["passed"])
+        self.touch()
+        self.wire = 1.05
+        with self.assertRaises(Refused) as got:
+            self.rebaseline()
+        self.assertIn("dev-core-01 cand: guard wire/useful pass -> FAIL", str(got.exception))
+        self.assertNotIn("verdict", str(got.exception))
+        self.assertNotIn("primary", str(got.exception))
+        self.assertEqual(len(self.ledger.headers()), 1)
+
+    def test_rebaseline_objective_refused(self):
+        # The objective's own constants move with no rebaseline, whatever
+        # else changed.
+        self.freeze()
+        self.use()
+        self.touch()
+        with self.assertRaisesRegex(Refused, "spec_sha changed: the objective itself"):
+            self.rebaseline(pins={**self.pins(), "spec_sha": "0" * 64})
+        with mock.patch.object(lab, "GUARD_RATIO", 1.2), \
+                self.assertRaisesRegex(Refused, "guard_ratio changed: the objective itself"):
+            self.rebaseline()
+        with mock.patch.object(lab, "SATURATED_WINDOWS", 2.0), \
+                self.assertRaisesRegex(Refused, "saturated_windows changed: the objective itself"):
+            self.rebaseline()
+        with mock.patch.object(spec, "INFEASIBLE", ("star-3-10",)), self.assertRaisesRegex(Refused, "SPEC_SHA"):
+            self.rebaseline()
+        self.assertEqual(len(self.ledger.headers()), 1)
+        self.assertEqual(self.judged[1:], [])
+
+    def test_rebaseline_refusals(self):
+        with self.assertRaisesRegex(Refused, "isn't frozen"):
+            self.rebaseline()
+        self.freeze()
+        self.use()
+        self.touch()
+        with self.assertRaisesRegex(Refused, "--reason"):
+            self.rebaseline(" ")
+        # A use running (its line started) holds it off: its score would be
+        # the code's before.
+        with self.ledger.lock():
+            started = self.ledger.charge("dev-core", {"lane": "lane-b", "arms": self.arms(), "pins": self.pins()})
+        with self.assertRaisesRegex(Refused, "dev-core-02 started"):
+            self.rebaseline()
+        with self.ledger.lock():
+            self.ledger.update(started["n"], {"status": "failed", "reason": "killed"})
+        # A finished use whose rows left its catalog, or whose sides weren't
+        # kept, can't be re-scored: named, nothing written.
+        with self.assertRaisesRegex(Refused, "dev-core-01: 3 of its runs' rows are gone from its catalog"):
+            self.rebaseline(gone=3)
+        (self.ledger.root / "scored" / "dev-core-01.json").unlink()
+        with self.assertRaisesRegex(Refused, "dev-core-01 kept no sides"):
+            self.rebaseline()
+        self.assertEqual(len(self.ledger.headers()), 1)
+
+    def test_rebaseline_ledger_moved(self):
+        # A use that ends while the rebaseline re-scores (uses refuse
+        # meanwhile, but a resumed one, say) leaves nothing written.
+        self.freeze()
+        self.use()
+        self.touch()
+
+        def moved(sides):
+            with self.ledger.lock():
+                e = self.ledger.charge("dev-core", {"lane": "lane-b", "arms": self.arms(), "pins": self.pins()})
+                self.ledger.update(e["n"], {"status": "done", "passed": True})
+            return 0
+        with self.assertRaisesRegex(Refused, "changed while"):
+            self.rebaseline(side_effect=moved)
+        self.assertEqual(len(self.ledger.headers()), 1)
+
+    def test_status_and_command(self):
+        # `bench.py rebaseline --reason` writes the header, and `status`
+        # shows every one.
+        self.freeze()
+        self.touch()
+        out = io.StringIO()
+        with mock.patch.object(objective, "PINNED", self.paths), \
+                mock.patch.object(ledger, "Ledger", return_value=self.ledger), \
+                mock.patch.object(ledger, "index"), mock.patch.object(ledger, "rows_gone", return_value=0), \
+                contextlib.redirect_stdout(out):
+            bench.main(["status"])
+            self.assertIn("CHANGED since: hack/simlab/catalog.py", out.getvalue())
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                bench.main(["rebaseline"])
+            bench.main(["rebaseline", "--reason", "catalog.py's fix"])
+            out.seek(0)
+            out.truncate()
+            bench.main(["status"])
+        text = out.getvalue()
+        first, head = self.ledger.headers()
+        self.assertIn(f"frozen {first['time']}", text)
+        self.assertIn(f"rebaselined {head['time']}: catalog.py's fix; changed hack/simlab/catalog.py; "
+                      "re-scored none", text)
+        self.assertIn("every pin as the latest header has it", text)
 
 
 class RowsTest(unittest.TestCase):
