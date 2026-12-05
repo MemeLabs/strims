@@ -327,25 +327,30 @@ protocol's constants): every swarm-controller decision of the decisions
 table (STRIMS_SIM_DECISIONS=1) judged against the run's truth (what the
 node could upload and what it wrote, meter_samples; its queues,
 node_bins; its push trees, parents; every node's holds, arrivals; round
-trips, peer_samples), over the jobs forecast-report's flags pick, each
-decision in the phase of its second (`--phases`: all by default): admits
-and declines (as the rule would decide reading the truth over the next
-10 s at the protocol's own target), silent declines (of an honest peer),
-sheds (with room, or none while a queue stood past PUSH_STALE), an
-adaptive seed's copies (above or below what the truth pays for), parent
-choices and prunes (a candidate that would have delivered sooner in
-hindsight). By `--section`: judged (per arm, kind, role (seed, relay,
-leaf) and fill (the node's write rate against its truth), and `--by`
-cell or phase: error rates, regret (wrong decisions per node-minute) and
-each kind's costs per node-minute), compare (each arm against `--base`,
-the first by name without it, over the (cell, seed) pairs both ran: the
-regret's and the kind's cost's change with a seed bootstrap interval,
-the greatest rise first), shortfall (at each false decline, the
-shortfall split into the meter's share, its reading below truth, and the
-margin's, its target scaled below the protocol's), every one by default.
-Runs without decisions are left out, a selection of none refused; the
-warnings (those runs, runs lacking a truth table and what they lose) go
-to stderr, and `--json` gives them as `warnings`.
+trips, peer_samples; the seeds and uplinks, hosts), over the jobs
+forecast-report's flags pick, each decision in the phase of its second
+(`--phases`: all by default): admits and declines (as the rule would
+decide reading the truth over the next 10 s at the protocol's own
+target), silent declines (of an honest peer), sheds (with room while the
+uplink wasn't overloaded: no standing queue, no pushes missed while
+overcommitted) and missed sheds, an adaptive seed's copies (above or
+below what the truth pays for), parent choices and prunes (a candidate
+that would have delivered sooner in hindsight, a dishonest one never).
+Rows read before a node had a subscriber's cost and declines of
+dishonest children are set apart, and a child's wait for a parent is
+charged once, its censored waits apart. By `--section`: judged (per arm,
+kind, role (seed, carrier, thin: the scenario's, a viewer by whether its
+uplink can carry the stream) and fill (the node's write rate against its
+truth), and `--by` cell or phase: error rates, regret (each kind's cost
+per node-minute, in its unit) and its costs), compare (each arm against
+`--base`, the first by name without it, over the (cell, seed) pairs both
+ran: each kind's regret, its change and ratio, with a bootstrap interval
+of each cell's seeds, the greatest ratio first), shortfall (at each false
+decline, the shortfall split into the meter's share, its reading below
+truth, and the margin's, its target scaled below the protocol's), every
+one by default. Runs without decisions are left out, a selection of none
+refused; the warnings (those runs, runs lacking a truth table and what
+they lose) go to stderr, and `--json` gives them as `warnings`.
 
 Every query takes `--json`: its rows, integer and decimal values (HUGEINT,
 which sum() of integers gives, too) as numbers. The DuckDB CLI is pinned
@@ -747,8 +752,8 @@ def main():
                     "default)")
     cr.add_argument("--json", action="store_true")
     dr = sub.add_parser("decisions-report", help="decision regret: every swarm-controller decision judged against "
-                        "the run's truth, its error rates and costs by kind, role and fill, two arms' change, and "
-                        "the false declines' shortfall (simlab's decisions)")
+                        "the run's truth, its error rates and costs by kind, role and fill, two arms' change in "
+                        "cost, and the false declines' shortfall (simlab's decisions)")
     report_flags(dr, "the phases kept, of a decision's second (the run's): all, rest (all but startup), or phases, "
                  "comma-separated", "all")
     dr.add_argument("--section", action="append", choices=DECISIONS_SECTIONS, help="the sections (every one by "
