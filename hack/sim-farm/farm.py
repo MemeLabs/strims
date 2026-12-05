@@ -8,7 +8,7 @@
                                [--regions R,...] [--max-region-vcpus N]
                                [--max-instance-cores N] [--work-per-boot K]
                                [--hours H] [--verify N] [--job-timeout MIN]
-                               [--rotate-mb MB] [--keep]
+                               [--rotate-mb MB] [--keep] [--fresh]
                                [--local [--slots N] [--imds-url URL]]
   hack/sim-farm/farm.py estimate MATRIX... [--json] [run's options]
   hack/sim-farm/farm.py status [MATRIX] [--regions R,...]
@@ -90,7 +90,9 @@ rust-toolchain.toml names a channel and not a release, the linker, build
 scripts' C, the test's command line), and commits whose binaries are the
 same bytes (a change to a crate the test doesn't link) share keys. A job
 is done once an index line of its key younger than RETAIN_S (S3 keeps the
-data a week) is in any matrix here, unless a mismatches.jsonl holds its
+data a week) is in any matrix here (with --fresh, in one of the run's
+own matrices: a run that may count only rows it made, as the controller
+bench's held uses, takes no other run's), unless a mismatches.jsonl holds its
 key (such a row isn't a function of the binary and the job), and a derived
 job only once the job it waits on is done as well: a rerun skips the jobs
 that have rows, a job whose binary or invocation changed runs again, as
@@ -386,8 +388,10 @@ or launching anything, a testbed run's too (below): run it with --regions and wi
 more regions buy. With --json it prints the estimate as one JSON object
 (Run.estimate's: jobs, have_rows, timed, work_slot_h, boot_s, instances,
 slots, slots_by_region, model_wall_s, model_cost, past_runs, wall_s,
-cost, s3_cost; a testbed run's also host_wall_s, host_cost, fetch_bytes,
-downlink_bytes_s, downlink_runs, downlink_wall_s, downlink_set and
+cost, s3_cost, and `taken`: each job with rows, {matrix, id, arm, commit,
+key, line}, `line` the line it takes, {matrix, id, arm, commit, key, src,
+at, from} as that matrix's index has them; a testbed run's also
+host_wall_s, host_cost, fetch_bytes, downlink_bytes_s, downlink_runs, downlink_wall_s, downlink_set and
 egress_cost), and its text and log on stderr. Once it's done a run
 logs what it took (launch to finish), what it cost, per 1,000 jobs and
 as instances booting, running jobs (their walls) and idle, and each
@@ -1632,12 +1636,14 @@ def at_epoch(at: str | None) -> float:
         return 0.0
 
 
-def row_index(mine: set[str]) -> tuple[dict[str, tuple[str, int, str, float]], dict[str, collections.Counter]]:
+def row_index(mine: set[str], own: bool = False
+              ) -> tuple[dict[str, tuple[str, int, str, float]], dict[str, collections.Counter]]:
     """The index of lines by key, index-keys.jsonl, after it takes in what
     each matrix's index.jsonl has added since it was last read (all of it
     the first time): each key's newest line, as its matrix, offset, job id
-    and time, and for the matrices `mine` how many lines of each job they
-    have, by (key, job id): jobs of other ids can share a key."""
+    and time (with `own`, of the matrices `mine` alone: --fresh), and for
+    the matrices `mine` how many lines of each job they have, by (key, job
+    id): jobs of other ids can share a key."""
     FARM.mkdir(parents=True, exist_ok=True)
     with (FARM / "index-keys.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -1676,7 +1682,7 @@ def row_index(mine: set[str]) -> tuple[dict[str, tuple[str, int, str, float]], d
         have = {m: collections.Counter() for m in mine}
         seen = set()
         for key, name, off, jid, t in read_jsonl(ROW_KEYS):
-            if key not in newest or t >= newest[key][3]:
+            if (key not in newest or t >= newest[key][3]) and (not own or name in mine):
                 newest[key] = (name, off, jid, t)
             if name in have and (name, off) not in seen:
                 seen.add((name, off))
@@ -1713,6 +1719,10 @@ def rows_at(places: list[tuple[str, int, str]]) -> list[dict | None]:
                 if isinstance(rec, dict) and rec.get("id") == places[i][2]:
                     out[i] = rec
     return out
+
+
+# What an estimate's `taken` tells of the line a job's row is taken from.
+TAKEN_FIELDS = ("id", "arm", "commit", "key", "src", "at", "from")
 
 
 def copy_row(rec: dict, job: Job, src: str) -> dict:
@@ -3236,6 +3246,9 @@ class Run:
         self.have: dict[str, set[str | tuple[str, str]]] = {}
         # The test jobs whose rows are from matrices outside the run.
         self.earlier: set[str] = set()
+        # job id -> the line its row is taken from, as its matrix's index
+        # has it, with that matrix (estimate's `taken`).
+        self.taken: dict[str, dict] = {}
         jobs = {m.name: m.jobs() for m in matrices}
         counts: collections.Counter = collections.Counter()
         if kinds == {"testbed"}:
@@ -3248,7 +3261,7 @@ class Run:
                 counts |= c
         else:
             recover_pending(matrices, self.name, args.s3_region)
-            first, mine = row_index({m.name for m in matrices})
+            first, mine = row_index({m.name for m in matrices}, getattr(args, "fresh", False))
             bad = bad_keys()
             for m in matrices:
                 self.have[m.name] = set(mine[m.name])
@@ -3264,10 +3277,12 @@ class Run:
             for j, place, rec in zip(hits.values(), places, rows_at(places)):
                 if rec is not None:
                     self.rows[j.id] = copy_row(rec, j, place[0])
+                    self.taken[j.id] = {"matrix": place[0], **{k: rec.get(k) for k in TAKEN_FIELDS}}
             # A derived job's row is reused only with the row it took its values from.
             for j in hits.values():
                 if j.after and j.after not in self.rows:
                     self.rows.pop(j.id, None)
+                    self.taken.pop(j.id, None)
             held = {key for h in self.have.values() for key, _ in h}
             self.earlier = {jid for jid, j in hits.items() if jid in self.rows and j.key not in held}
         # job id -> the job whose item runs it: itself, or for a test job
@@ -4995,6 +5010,9 @@ class Run:
             "cost": round(cost * cost_x, 2) if wall else None,
             "s3_cost": round(s3, 3) if s3 is not None else None,
             "old_step_share": round(old / whole, 2) if whole else 0.0,
+            "taken": [{"matrix": m.name, "id": j.id, "arm": j.arm, "commit": j.commit, "key": j.key,
+                       "line": self.taken[j.id]}
+                      for own in self.owners.values() for m, j in own if j.id in self.taken],
         }
 
     def testbed_walls(self, items: list[Item]) -> dict[str, tuple[float, str]]:
@@ -6888,6 +6906,8 @@ def main() -> int:
         r.add_argument("--job-timeout", type=float, default=60, help="minutes")
         r.add_argument("--idle-minutes", type=float, default=15)
         r.add_argument("--keep", action="store_true")
+        r.add_argument("--fresh", action="store_true",
+                       help="take as done only the lines of the run's own matrices, none of another run's")
         r.add_argument("--local", action="store_true")
         r.add_argument("--slots", type=int)
         r.add_argument(

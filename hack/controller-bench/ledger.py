@@ -126,6 +126,14 @@ worktree shares them, in a directory of mode 0700:
 - Every job's recorded settings are exactly its cell's and arm's
   (check_jobs): a local job's its cell's alone, its label tagged with its
   arm's settings' digest; a farm job's its cell's, its arm's and its seed.
+- Every job ran its arm's binary (arms_job): clean, of its arm's commit or
+  one of the same build inputs, or a farm job whose key the farm's index
+  holds a line of at the arm's commit. farm.py takes a job as done by its
+  key alone (the binary's bytes, how it runs, the job's settings) and
+  copies the line under the reusing arm's commit, so a row the farm took
+  from a run at another commit of the same binary is the arm's; which
+  rows a farm run would take is decided at its quote, before the charge
+  (reused_counts, runner.py), so none fails the use after it.
 
 # A use
 
@@ -136,7 +144,8 @@ arm's side ({arm name: {(cell, seed): (k, src)}}): the seam. `charged`
 (Charged) is the use's id and `record(**fields)`, which writes fields into
 its line at once (a farm run's cost, as soon as it is known, so a use that
 fails after keeps it). bench.py's `use --exp` passes the sides of rows
-already run (rows_sides, which checks before anything is charged);
+already run (rows_sides, of one experiment or several, a farm run's arms
+an experiment each; it checks before anything is charged);
 runner.py builds and runs the arms, locally or on the farm, after the
 charge, and checks its own jobs the same way (check_jobs: each job its
 arm's binary, its cell's test and settings). `resume(ledger, uid,
@@ -1075,8 +1084,11 @@ def label_wrong(label, arm):
 
 def rows_sides(exp, labels, kind, arms, only=None, seeds=None):
     """The sides of rows already run: each arm's (by name) the arm `labels`
-    gives it of experiment `exp` (simlab.scoring.sides), cut to the use's
-    plan (spec.plan: `only` and `seeds` a DEV-core use's subset). Refuses,
+    gives it of experiment `exp`, or of the one of experiments `exp` (a
+    list: a farm run's arms, an experiment each) that holds it
+    (simlab.scoring.sides), cut to the use's plan (spec.plan: `only` and
+    `seeds` a DEV-core use's subset). Refuses a label two of them hold,
+    and,
     before anything is charged, arms check_arms refuses, a run of the
     kind's cells at a seed outside its range, a run of the plan missing
     (check_ran), a label whose tag (env_tag) isn't its arm's settings',
@@ -1100,12 +1112,21 @@ def rows_sides(exp, labels, kind, arms, only=None, seeds=None):
         if tag and tag.group(1) != env_tag(a["env"]):
             raise Refused(f"{labels[a['name']]} is tagged for other settings than {a['name']}'s; nothing is spent")
     own = {c["name"] for c in spec.cells_of(kind)}
-    got = scoring.sides(exp, sorted(set(labels.values())))
+    exps = [exp] if isinstance(exp, str) else list(exp)
+    got, held_by = {}, {}
+    for x in exps:
+        for label, side in scoring.sides(x, sorted(set(labels.values()))).items():
+            if not side:
+                continue
+            if label in got:
+                raise Refused(f"{held_by[label]} and {x} both hold arm {label}: one experiment an arm; nothing is "
+                              "spent")
+            got[label], held_by[label] = side, x
     sides = {a["name"]: {key: v for key, v in got.get(labels[a["name"]], {}).items() if key[0] in own}
              for a in arms}
     ran = {key for side in sides.values() for key in side}
     if not ran:
-        raise Refused(f"{exp} holds no run of {kind}'s cells under those arms; nothing is spent")
+        raise Refused(f"{', '.join(exps)} hold no run of {kind}'s cells under those arms; nothing is spent")
     try:
         spec.check_seeds(kind, sorted({s for _, s in ran}))
     except Refused as e:
@@ -1125,6 +1146,32 @@ def same_build(commit, sha):
     return commit == sha or build_key(commit) is not None and build_key(commit) == build_key(sha)
 
 
+def arms_job(job, sha):
+    """Whether catalog job `job` (check_jobs' row: its commit, dirty, origin
+    and farm_commits) ran arm commit `sha`'s binary: clean, and of the same
+    build (same_build), or a farm job whose key the farm's index holds a
+    line of at `sha` (farm_commits). The farm takes a job as done by its
+    key alone (farm.py: the binary's sha256, how the worker runs it, the
+    job's test and settings) and copies the line it takes under the
+    reusing arm's commit, so a job run at another commit whose binary is
+    the same bytes (a change outside what the sim links) is that arm's."""
+    if job["dirty"]:
+        return False
+    return same_build(job["commit"], sha) or job["origin"] == "farm" and sha in (job.get("farm_commits") or ())
+
+
+def reused_counts(kind, job, line):
+    """Whether farm job `job` ({key}, an estimate's `taken`) of a use of
+    `kind`, taking `line` (the index line farm.py takes it from) as done,
+    would count once the use is charged: never in VALIDATION or TEST, which
+    score only rows their own run makes once charged (runner.py), and
+    elsewhere where the line is the job's key's, which farm.py copies under
+    the job's arm's commit (arms_job)."""
+    if spec.KINDS[kind]["split"] in objective.HELD:
+        return False
+    return bool(line.get("key")) and line.get("key") == job.get("key")
+
+
 @functools.cache
 def build_key(sha):
     """strims-sim's build key at commit `sha`, None for no such commit."""
@@ -1139,9 +1186,9 @@ def build_key(sha):
 def check_jobs(kind, arms, sides, after=""):
     """Refuses a job of `sides` ({arm name: {(cell, seed): (k, src)}},
     `arms` by name) that the catalog lacks, or that isn't its arm's binary
-    (same_build, clean) or its cell's test, seed and settings, the reason
-    ending in `after`. Its recorded settings must be exactly its cell's
-    and arm's (env_wrong), and a local job's label its arm's (label_wrong)."""
+    (arms_job) or its cell's test, seed and settings, the reason ending in
+    `after`. Its recorded settings must be exactly its cell's and arm's
+    (env_wrong), and a local job's label its arm's (label_wrong)."""
     from simlab import scoring
 
     cells = {c["name"]: c for c in spec.cells_of(kind)}
@@ -1149,8 +1196,10 @@ def check_jobs(kind, arms, sides, after=""):
     jobs = {}
     for i in range(0, len(ks), 500):
         chunk = ", ".join(scoring.q(k) for k in ks[i:i + 500])
-        for r in scoring.query(f"SELECT k, test, seed, commit, dirty, env, origin, stored_arm FROM jobs "
-                               f"WHERE k IN ({chunk});"):
+        for r in scoring.query(f"SELECT j.k, j.test, j.seed, j.commit, j.dirty, j.env, j.origin, j.stored_arm, "
+                               f"(SELECT list(DISTINCT f.commit ORDER BY f.commit) FROM raw.farm_index f "
+                               f"WHERE f.k = j.k AND f.commit IS NOT NULL) AS farm_commits "
+                               f"FROM jobs j WHERE j.k IN ({chunk});"):
             jobs[r["k"]] = r
     for a in arms:
         for (cell, seed), (k, _) in sorted(sides[a["name"]].items()):
@@ -1160,9 +1209,9 @@ def check_jobs(kind, arms, sides, after=""):
                 raise Refused(f"{where} isn't in the catalog{after}")
             if j["origin"] not in ("suite", "farm"):
                 raise Refused(f"{where} is neither a local run's nor a farm run's ({j['origin']}){after}")
-            if j["dirty"] or not same_build(j["commit"], a["sha"]):
+            if not arms_job(j, a["sha"]):
                 raise Refused(f"{where} ran {str(j['commit'])[:12]}{' dirty' if j['dirty'] else ''}, not "
-                              f"{a['sha'][:12]}{after}")
+                              f"{a['sha'][:12]}, and the farm holds no line of its key at {a['sha'][:12]}{after}")
             wrong = env_wrong(env_of(j["env"]), c["env"], a["env"], j["origin"], seed)
             if j["origin"] == "suite" and label_wrong(j["stored_arm"], a):
                 wrong.append("its label's settings tag")

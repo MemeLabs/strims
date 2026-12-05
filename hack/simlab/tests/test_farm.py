@@ -132,7 +132,7 @@ def load_farm_py():
 
 fp = load_farm_py()
 KEYS = {"jobs", "have_rows", "timed", "work_slot_h", "boot_s", "instances", "slots", "slots_by_region",
-        "model_wall_s", "model_cost", "past_runs", "wall_s", "cost", "s3_cost", "old_step_share"}
+        "model_wall_s", "model_cost", "past_runs", "wall_s", "cost", "s3_cost", "old_step_share", "taken"}
 
 # farm.py as the tests ask it: each call's arguments (and whether it
 # inherited SIMLAB_UV) appended to $FARM_CALLS; $FARM_MODE picks the answer.
@@ -846,11 +846,11 @@ class SharedKeys(unittest.TestCase):
         m.resolve()
         return m
 
-    def run_of(self, ms, verify=2):
+    def run_of(self, ms, verify=2, fresh=False):
         """The run of `ms` as Run.run starts it: its matrices' state dirs
-        made, the rows of earlier runs copied in, and what waits on a row
-        it has queued."""
-        args = mock.Mock(local=True, s3_region=None, s3_bucket=None, verify=verify)
+        made, the rows of earlier runs copied in (with `fresh`, of its own
+        matrices alone), and what waits on a row it has queued."""
+        args = mock.Mock(local=True, s3_region=None, s3_bucket=None, verify=verify, fresh=fresh)
         with contextlib.redirect_stdout(io.StringIO()):
             run = self.fp.Run(ms, args)
             for m in ms:
@@ -973,6 +973,31 @@ class SharedKeys(unittest.TestCase):
         self.assertEqual(sorted((r["id"], r["arm"], r["commit"]) for r in got),
                          sorted((j.id, j.arm, j.commit) for j in m2.jobs()))
         self.assertEqual({r.get("from") for r in got}, {"k-00"})
+
+    def test_a_fresh_run_takes_no_other_runs_line(self):
+        # A matrix new to the farm takes each job's line from the matrix
+        # that ran its key, and names each line it takes (estimate's
+        # `taken`); with --fresh it takes none and runs every job. A fresh
+        # rerun of matrices that ran takes their own lines.
+        first = self.run_of(self.ms)
+        self.finish(first, self.todo(first), 0)
+        self.finish(first, self.todo(first), 1)
+        m2 = self.matrix("k-02")
+        ran = {(n, r["id"]): r for n in ("k-00", "k-01") for r in self.lines(n) if not r["copy"]}
+        fresh = self.run_of([m2], verify=0, fresh=True)
+        self.assertEqual((fresh.rows, fresh.taken, fresh.done), ({}, {}, set()))
+        self.assertEqual(self.lines("k-02"), [])
+        late = self.run_of([m2], verify=0)
+        self.assertEqual(set(late.taken), {j.id for j in m2.jobs()})
+        for j in m2.jobs():
+            line = late.taken[j.id]
+            self.assertEqual(line["key"], j.key)
+            self.assertEqual(line, {"matrix": line["matrix"],
+                                    **{k: ran[(line["matrix"], line["id"])].get(k) for k in self.fp.TAKEN_FIELDS}})
+        again = self.run_of(self.ms, verify=0, fresh=True)
+        self.assertEqual(again.done, set(again.items))
+        self.assertTrue(again.taken)
+        self.assertLessEqual({line["matrix"] for line in again.taken.values()}, {"k-00", "k-01"})
 
     def test_a_verify_copy_whose_trace_differs_is_a_mismatch(self):
         first = self.run_of(self.ms)
@@ -1113,7 +1138,7 @@ class StepScale(unittest.TestCase):
             testbed=None, queue=items, done=set(), waiting={}, items={}, bins=[], duckdb="duckdb", regions={},
             pools=[], args=SimpleNamespace(work_per_boot=2, max_vcpus=None, s3_region="r1"), boot_s=lambda: 60.0,
             live_vcpus=lambda n: 0, expected=lambda i: expect[i.job.id], work_left=lambda: 1000.0,
-            prior=dict(expect), prior_old={"a": 1.0, "b": 0.5},
+            prior=dict(expect), prior_old={"a": 1.0, "b": 0.5}, owners={}, taken={},
         )
         with mock.patch.object(fp, "plan_fleet", return_value=[]), \
                 mock.patch.object(fp, "past_ratios", return_value=(1.0, 1.0, 0)), \
@@ -2459,7 +2484,7 @@ class TestbedTables(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             fp.Matrix(str(short))
         self.assertIn("fewer values than the 4 repeats", str(e.exception))
-        args = mock.Mock(local=True, s3_region=None, s3_bucket=None, verify=0)
+        args = mock.Mock(local=True, s3_region=None, s3_bucket=None, verify=0, fresh=False)
         with contextlib.redirect_stdout(io.StringIO()):
             run = fp.Run([m], args)
             m.state.mkdir(parents=True, exist_ok=True)
@@ -2545,7 +2570,7 @@ class TestbedTables(unittest.TestCase):
         # The 3-viewer jobs of arm main have an earlier run of 100 s.
         fp.append_jsonl(m.state / "rows.jsonl", [{"id": "old", "kind": "testbed", "arm": "main", "wall_s": 100.0,
                                                   "env": {"SECS": "30", "VIEWERS": "3", "JOINS": "x"}}])
-        args = mock.Mock(local=False, s3_region="r1", s3_bucket="b", verify=0, max_vcpus=None, work_per_boot=2)
+        args = mock.Mock(local=False, s3_region="r1", s3_bucket="b", verify=0, max_vcpus=None, work_per_boot=2, fresh=False)
         with contextlib.redirect_stdout(io.StringIO()):
             run = fp.Run([m], args)
         cheap = fp.Pool("c6a.xlarge", "r1a", "s", fp.Spec(4, 4, 8, 1), 0.04, "r1")

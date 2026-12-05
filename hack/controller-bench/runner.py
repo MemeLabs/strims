@@ -43,7 +43,15 @@ cell's and arm's settings).
   in every cell's [env]), every arm's in one `farm.py run` of the main
   checkout's farm.py. Before anything is charged `farm.py build` builds the
   arms and `farm.py estimate` quotes the run, which is printed; without
-  `yes` that is all, and nothing is spent. Once the run ends the use
+  `yes` that is all, and nothing is spent. The quote names every job
+  farm.py would take as done and the line it takes (its `taken`), and
+  each is decided then, by the farm's own key (ledger.reused_counts): a
+  DEV row counts where the line is the job's key's, which the run copies
+  under the arm's commit and the job check takes (ledger.arms_job), a
+  held use's never. A run with any row that wouldn't count is fresh
+  (farm.py --fresh: no other run's line is taken), and a held use's
+  always is, so a use never fails after its charge for a row it couldn't
+  count. Once the run ends the use
   records its farm_usd (its costs.jsonl lines since it started: EC2 and
   the run's S3) and the run's name, and its rows are pulled
   (simlab.suite's farm_jobs). `farm_args` go to farm.py's run and estimate
@@ -81,9 +89,10 @@ A held use's matrices are named for it once it is charged: their run's
 name by their inputs (simlab.suite's write_matrices), then
 `-<id>-<digest>`, the digest of the ledger's path, the use's id and its
 charge (own_names). No other run's matrices, of this ledger or another,
-share their names, so farm.py takes no other run's lines in them as done,
-and a resumed use's are its first run's, whose lines it takes. They are
-listed in private/<id>/farm.json before farm.py runs.
+share their names, and its run is fresh (farm.py --fresh), so farm.py
+takes no other run's line as done, though another run's job shares a
+key; a resumed use's matrices are its first run's, whose lines it takes.
+They are listed in private/<id>/farm.json before farm.py runs.
 
 A held use scores only rows it made once charged: every row's cache source
 must be new to the private cache since the charge (the sources it found
@@ -416,6 +425,10 @@ class Farm:
         self.cells, self.seeds, self.arms, self.held, self.work = cells, seeds, arms, held, work
         self.farm_args, self.say = list(farm_args), say
         self.run_name = None
+        # Whether farm.py takes no other run's line as done (--fresh): a held
+        # use's always, which counts only rows its own run made, and another
+        # use's once its quote finds a job whose rows wouldn't count (quote).
+        self.fresh = held
         self.write()
         say(f"farm: {len(cells)} cells x {len(seeds)} seeds x {len(arms)} arms, {len(self.matrices)} matrices")
 
@@ -458,15 +471,36 @@ class Farm:
         if got.returncode:
             raise Refused(f"farm.py build exited {got.returncode}; nothing is spent")
 
-    def quote(self):
-        """farm.py estimate's quote, printed; its JSON."""
-        got = farm("estimate", "--json", *self.matrices, *self.farm_args, capture=True)
+    def fresh_args(self):
+        return ["--fresh"] if self.fresh else []
+
+    def estimate(self):
+        """farm.py estimate's JSON, its text printed."""
+        got = farm("estimate", "--json", *self.matrices, *self.farm_args, *self.fresh_args(), capture=True)
         if got.stderr.strip():
             self.say(got.stderr.rstrip())
         if got.returncode:
             raise Refused(f"farm.py estimate exited {got.returncode}; nothing is spent")
-        est = json.loads(got.stdout)
-        self.say(f"quote: {est.get('jobs')} jobs ({est.get('have_rows') or 0} with rows), about "
+        return json.loads(got.stdout)
+
+    def quote(self, kind):
+        """farm.py estimate's quote for a use of `kind`, printed; its JSON.
+        Before anything is charged it decides, for every job farm.py would
+        take as done (the estimate's `taken`: the line each takes), whether
+        that row would count once the use is charged (ledger.reused_counts,
+        by the farm's own key); where any wouldn't, the run is fresh (farm.py
+        --fresh takes no other run's line), quoted again, so no use fails
+        after its charge for a row it couldn't count."""
+        est = self.estimate()
+        if not self.fresh:
+            wont = [t for t in est.get("taken") or () if not ledger_lib.reused_counts(kind, t, t.get("line") or {})]
+            if wont:
+                self.say(f"{len(wont)} of the jobs with rows take a line a {kind} use wouldn't count (another "
+                         "key's): the run is fresh, farm.py runs them again (--fresh)")
+                self.fresh = True
+                est = self.estimate()
+        self.say(f"quote: {est.get('jobs')} jobs ({est.get('have_rows') or 0} with rows"
+                 f"{', none of another run' if self.fresh else ''}), about "
                  f"{(est.get('wall_s') or 0) / 60:.0f} min, ${est.get('cost') or 0:.2f} EC2 + "
                  f"${est.get('s3_cost') or 0:.2f} S3")
         return est
@@ -495,7 +529,7 @@ class Farm:
         try:
             code = None
             try:
-                code = farm_run([*self.matrices, *self.farm_args], log, self.say)
+                code = farm_run([*self.matrices, *self.farm_args, *self.fresh_args()], log, self.say)
             finally:
                 names = set(self.names())
                 self.run_name = next((r for r, ms in store.farm_runs().items() if set(ms) == names), None)
@@ -627,7 +661,7 @@ def run_use(ledger, kind, lane, arms, note, where, cells, seeds, held, tokens, s
               if away else None)
     if remote:
         remote.build()
-        remote.quote()
+        remote.quote(kind)
         if not yes:
             say("quoted; nothing is spent: --yes launches it")
             return None

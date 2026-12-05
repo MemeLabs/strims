@@ -73,14 +73,17 @@ objective.py, ledger.py, runner.py and view.py.
                        or a resume as `farm.py stop` stops its farm run;
                        a VALIDATION or TEST use is then marked
                        interrupted, to resume, any other failed.
-  bench.py use KIND ... --exp EXP [--label NAME=ARM_LABEL ...] [--only CELL,...]
-               [--seeds SEEDS] --farm-usd USD
+  bench.py use KIND ... --exp EXP[,EXP...] [--label NAME=ARM_LABEL ...]
+               [--only CELL,...] [--seeds SEEDS] --farm-usd USD
                        a DEV or ceiling use of rows already run: the
-                       arms are experiment EXP's arms of those labels (an
-                       arm's name by default), which must hold every cell
-                       and seed of the use (a dev-core use's declared
-                       subset), each job checked against its arm's commit
-                       and its cell before anything is charged.
+                       arms are the experiments' arms of those labels (an
+                       arm's name by default; a farm run of several arms
+                       is an experiment an arm, each label in one), which
+                       must hold every cell and seed of the use (a
+                       dev-core use's declared subset), each job checked
+                       against its arm's commit (or, a farm job, its key
+                       at that commit: ledger.arms_job) and its cell
+                       before anything is charged.
                        VALIDATION's and TEST's uses run their own jobs
                        once charged: never rows already run.
 """
@@ -228,7 +231,7 @@ def use(ledger, args):
                 raise Refused(f"{text}: a label is NAME=ARM_LABEL of an arm's name")
             labels[name] = label
         ledger_lib.check_arms(args.kind, arms)
-        sides = ledger_lib.rows_sides(args.exp, labels, args.kind, arms, only, seeds)
+        sides = ledger_lib.rows_sides([x for x in args.exp.split(",") if x], labels, args.kind, arms, only, seeds)
         entry = ledger_lib.use(ledger, args.kind, args.lane, arms, lambda cells, seeds, charged: sides, args.note,
                                args.farm_usd, args.tokens, only=only, seeds=seeds)
     show(ledger, entry)
@@ -272,7 +275,8 @@ def main(argv=None):
     u.add_argument("--mem-gib", type=float, default=runner.MEM_GIB)
     u.add_argument("--farm-args", help="more arguments for farm.py estimate and run")
     u.add_argument("--yes", action="store_true", help="launch the quoted farm run")
-    u.add_argument("--exp", help="score rows already run of this experiment (DEV and the ceiling)")
+    u.add_argument("--exp", help="EXP[,EXP...]: score rows already run of these experiments, an arm each at most "
+                                 "(DEV and the ceiling)")
     u.add_argument("--label", action="append")
     u.add_argument("--farm-usd", type=float)
     r = sub.add_parser("resume")

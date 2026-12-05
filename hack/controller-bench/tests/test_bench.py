@@ -31,6 +31,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 sys.dont_write_bytecode = True
@@ -1955,6 +1956,47 @@ class RowsTest(unittest.TestCase):
         self.job("base", 7002)["env"]["STRIMS_SIM_EXP"] = "carried-meter"
         self.refused(r"base's job at star-3-10, seed 7002 isn't the cell's run \(STRIMS_SIM_EXP\)")
 
+    def test_farm_reused_rows(self):
+        # The farm took the job's row from an earlier run at another commit
+        # of the same key (a binary of the same bytes): the catalog records
+        # that run's commit, and the farm's index a line of the key at the
+        # arm's (the line the farm copied for it). Its arm's, as the farm
+        # takes it; without that line, or dirty, or a local job, it isn't.
+        self.farm()
+        job = self.job("base", 7001)
+        job["commit"] = "c" * 40
+        job["farm_commits"] = ["c" * 40, "a" * 40]
+        self.sides()
+        for key, value in (("farm_commits", ["c" * 40]), ("farm_commits", None), ("farm_commits", ["b" * 40]),
+                           ("dirty", True), ("origin", "suite")):
+            saved = job[key]
+            job[key] = value
+            self.refused(r"base's job at star-3-10, seed 7001 ran cccccccccccc.*not aaaaaaaaaaaa")
+            job[key] = saved
+        self.sides()
+        self.assertTrue(ledger.arms_job({"dirty": False, "commit": "a" * 40, "origin": "suite"}, "a" * 40))
+
+    def test_several_experiments(self):
+        # A farm run of several arms indexes as an experiment an arm: each
+        # label is taken from the one that holds it, never from two.
+        from simlab import scoring
+
+        self.farm()
+        whole = dict(self.side)
+        held = {"e1": {"base": whole["base"]}, "e2": {"cand": whole["cand"]}}
+        with mock.patch.object(scoring, "sides",
+                               side_effect=lambda exp, labels: {k: v for k, v in held[exp].items() if k in labels}):
+            got = ledger.rows_sides(["e1", "e2"], self.labels, "dev-core", self.arms, ["star-3-10"], [7001, 7002])
+            self.assertEqual({n: sorted(s) for n, s in got.items()},
+                             {"base": [("star-3-10", 7001), ("star-3-10", 7002)],
+                              "cand": [("star-3-10", 7001), ("star-3-10", 7002)]})
+            held["e2"]["base"] = whole["base"]
+            with self.assertRaisesRegex(Refused, "e1 and e2 both hold arm base"):
+                ledger.rows_sides(["e1", "e2"], self.labels, "dev-core", self.arms, ["star-3-10"], [7001, 7002])
+            del held["e2"]["base"]
+            with self.assertRaisesRegex(Refused, "cand ran 0 of the use's 2 runs"):
+                ledger.rows_sides(["e1"], self.labels, "dev-core", self.arms, ["star-3-10"], [7001, 7002])
+
     def test_held_kinds_refused(self):
         for kind in ("validation", "test"):
             with self.assertRaisesRegex(Refused, "runs its own jobs once it is charged"):
@@ -2172,7 +2214,10 @@ class RunnerTest(unittest.TestCase):
 # matrix that has none, its flush its run's, or (wait) writes the first
 # job's line and flush, waits for a signal (FAKE_FARM_WAIT s at most) and
 # cleans up. It records what it saw in FAKE_FARM_OUT/run-<pid>.json: its
-# session, the signals it took, whether it finished its cleanup.
+# session, the signals it took, whether it finished its cleanup. With
+# FAKE_FARM_TAKE, and without --fresh, each matrix's first seed's job has
+# an earlier run's line of its key, which `estimate` names (its `taken`)
+# and `run` takes, as farm.py's reuse does: its line that run's flush.
 FAKE_FARM = r'''
 import datetime, fcntl, json, os, signal, sys, time, tomllib
 from pathlib import Path
@@ -2180,10 +2225,24 @@ from pathlib import Path
 out = Path(os.environ["FAKE_FARM_OUT"])
 state = Path(__file__).resolve().parents[2] / "target" / "sim-farm"
 cmd, toml = sys.argv[1], [a for a in sys.argv[2:] if a.endswith(".toml")]
+take = os.environ.get("FAKE_FARM_TAKE") and "--fresh" not in sys.argv
+EARLIER = {"src": "farm/earlier/local/0", "at": "2026-12-01T00:00:00+00:00", "from": "earlier-00"}
+
+
+def taken(a):
+    s = tomllib.loads(Path(a).read_text())["axes"]["STRIMS_SIM_SEED"][0]
+    jid = f"{Path(a).stem}:{s}"
+    return {"matrix": Path(a).stem, "id": jid, "key": jid, "line": {"id": "earlier:1", "key": jid, **EARLIER,
+                                                                     "matrix": "earlier-00"}}
+
+
+with open(out / "calls.jsonl", "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\n")
 if cmd == "build":
     sys.exit(0)
 if cmd == "estimate":
-    print(json.dumps({"jobs": 2, "have_rows": 0, "wall_s": 60, "cost": 0.0, "s3_cost": 0.0}))
+    got = [taken(a) for a in toml] if take else []
+    print(json.dumps({"jobs": 2, "have_rows": len(got), "wall_s": 60, "cost": 0.0, "s3_cost": 0.0, "taken": got}))
     sys.exit(0)
 names = sorted(Path(a).stem for a in toml)
 run = "+".join(names)
@@ -2218,12 +2277,15 @@ def lines(a, seeds):
     m = tomllib.loads(Path(a).read_text())
     index = state / Path(a).stem / "index.jsonl"
     have = {json.loads(x)["id"] for x in index.read_text().splitlines()} if index.exists() else set()
+    reused = taken(a)["id"] if take else None
     with open(index, "a") as f:
         for s in seeds or m["axes"]["STRIMS_SIM_SEED"]:
-            if f"{Path(a).stem}:{s}" not in have:
-                f.write(json.dumps({"id": f"{Path(a).stem}:{s}", "key": f"{Path(a).stem}:{s}", "test": m["test"],
+            jid = f"{Path(a).stem}:{s}"
+            if jid not in have:
+                f.write(json.dumps({"id": jid, "key": jid, "test": m["test"],
                                     "arm": next(iter(m["arms"])), "env": {**m["env"], "STRIMS_SIM_SEED": s},
-                                    "src": f"farm/{run}/local/0", "at": now}) + "\n")
+                                    "src": f"farm/{run}/local/0", "at": now,
+                                    **(EARLIER if jid == reused else {})}) + "\n")
     flush = Path(os.environ["SIM_DB_ROOT"]) / "cache" / "farm" / run / "local" / "0"
     flush.mkdir(parents=True, exist_ok=True)
     (flush / "runs.parquet").touch()
@@ -2391,6 +2453,23 @@ class FarmInterruptTest(unittest.TestCase):
         log = (private / "farm" / first["names"][0] / "farm.log").read_text()
         self.assertEqual(log.splitlines()[-3:], ["interrupted", "cleaned up", "done"])
 
+    def calls(self, cmd):
+        return [c for c in map(json.loads, (self.out / "calls.jsonl").read_text().splitlines()) if c[0] == cmd]
+
+    def test_held_use_runs_fresh(self):
+        # Another run's line of a job's key is in the farm: a held use's run
+        # takes none (--fresh), quoted so, and is done; it never fails once
+        # charged for a row it couldn't count.
+        os.environ["FAKE_FARM_MODE"] = "done"
+        os.environ["FAKE_FARM_TAKE"] = "1"
+        self.addCleanup(os.environ.pop, "FAKE_FARM_TAKE", None)
+        entry = self.use()
+        self.assertEqual((entry["status"], entry["passed"]), ("done", True))
+        for cmd in ("estimate", "run"):
+            self.assertTrue(self.calls(cmd))
+            self.assertTrue(all("--fresh" in c for c in self.calls(cmd)), cmd)
+        self.assertTrue(any("0 with rows, none of another run" in s for s in self.said))
+
     def test_sigterm(self):
         # A SIGTERM to the runner (a `timeout`'s) takes the same path as ^C.
         os.environ["FAKE_FARM_WAIT"] = "10"
@@ -2410,6 +2489,55 @@ class FarmInterruptTest(unittest.TestCase):
         self.assertEqual(self.ledger.entry("validation-01")["status"], "interrupted")
         self.assertEqual(self.shared_state(), [])
         self.assertIs(signal.getsignal(signal.SIGTERM), handler)
+
+
+class QuoteTest(unittest.TestCase):
+    """Farm.quote's decision, before the charge, on the rows farm.py would
+    take (its estimate's `taken`), over a stand-in estimate."""
+
+    def quote(self, kind, taken):
+        calls, said = [], []
+
+        def farm(*args, capture=False):
+            calls.append(list(args))
+            got = [] if "--fresh" in args else taken
+            return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps(
+                {"jobs": 4, "have_rows": len(got), "wall_s": 60, "cost": 0.0, "s3_cost": 0.0, "taken": got}))
+
+        with (mock.patch.object(runner.Farm, "write", lambda f: setattr(f, "matrices", ["m-00.toml"])),
+              mock.patch.object(runner, "farm", side_effect=farm)):
+            f = runner.Farm([], [], [], runner.is_held(kind), None, ["--local"], said.append)
+            est = f.quote(kind)
+        return f, est, calls, said
+
+    def test_dev_counts_the_keys_rows(self):
+        # A DEV use counts a row farm.py takes by the job's key (the line it
+        # copies under the arm's commit, which check_jobs takes): not fresh.
+        taken = [{"matrix": "m-00", "id": "j1", "key": "k1", "line": {"key": "k1", "commit": "c" * 40}}]
+        f, est, calls, said = self.quote("dev-core", taken)
+        self.assertFalse(f.fresh)
+        self.assertEqual([c[:2] for c in calls], [["estimate", "--json"]])
+        self.assertNotIn("--fresh", calls[0])
+        self.assertEqual(est["have_rows"], 1)
+        self.assertIn("quote: 4 jobs (1 with rows)", said[-1])
+
+    def test_a_row_that_wouldnt_count_runs_fresh(self):
+        # A line not of the job's key, and any held use's: fresh, quoted
+        # again before anything is charged.
+        for kind, line in (("dev-core", {"key": "other"}), ("dev-full", {}), ("ceiling", {"key": None})):
+            taken = [{"matrix": "m-00", "id": "j1", "key": "k1", "line": line}]
+            f, est, calls, said = self.quote(kind, taken)
+            self.assertTrue(f.fresh, kind)
+            self.assertEqual(["--fresh" in c for c in calls], [False, True], kind)
+            self.assertEqual(est["have_rows"], 0)
+            self.assertIn("1 of the jobs with rows take a line", said[1])
+            self.assertIn("0 with rows, none of another run", said[-1])
+        for kind in ("validation", "test"):
+            f, est, calls, said = self.quote(kind, [{"matrix": "m-00", "id": "j1", "key": "k1", "line": {"key": "k1"}}])
+            self.assertTrue(f.fresh, kind)
+            self.assertEqual(["--fresh" in c for c in calls], [True], kind)
+            self.assertFalse(ledger.reused_counts(kind, {"key": "k1"}, {"key": "k1"}))
+        self.assertTrue(ledger.reused_counts("dev-core", {"key": "k1"}, {"key": "k1"}))
 
 
 if __name__ == "__main__":
