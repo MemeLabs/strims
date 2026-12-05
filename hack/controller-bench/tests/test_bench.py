@@ -796,6 +796,38 @@ class ViewTest(unittest.TestCase):
         self.assertNotIn("novel", text)
 
 
+class ArmTest(unittest.TestCase):
+    """bench.py's --arm NAME=REF[:KEY=VALUE,...]: a value keeps its commas
+    (STRIMS_SIM_EXP is itself a comma list), a KEY is an upper-case
+    identifier before `=`."""
+
+    def test_value_keeps_its_commas(self):
+        self.assertEqual(bench.parse_arm("probe=86d73db68:STRIMS_SIM_EXP=carried-meter,relay-probe"),
+                         ("probe", "86d73db68", {"STRIMS_SIM_EXP": "carried-meter,relay-probe"}))
+
+    def test_two_keys(self):
+        want = {"STRIMS_SIM_EXP": "carried-meter,relay-probe", "STRIMS_SIM_STREAMS": "2"}
+        for text in ("cand=main:STRIMS_SIM_EXP=carried-meter,relay-probe,STRIMS_SIM_STREAMS=2",
+                     "cand=main:STRIMS_SIM_STREAMS=2,STRIMS_SIM_EXP=carried-meter,relay-probe"):
+            self.assertEqual(bench.parse_arm(text), ("cand", "main", want), text)
+        # A piece that isn't an upper-case KEY= continues the value, `=` or not.
+        self.assertEqual(bench.parse_arm("cand=main:STRIMS_SIM_X=a=1,b=2,STRIMS_SIM_Y=3"),
+                         ("cand", "main", {"STRIMS_SIM_X": "a=1,b=2", "STRIMS_SIM_Y": "3"}))
+
+    def test_bare(self):
+        for text in ("base=main", "base=main:"):
+            self.assertEqual(bench.parse_arm(text), ("base", "main", {}), text)
+        self.assertEqual(bench.parse_arm("cand=main:STRIMS_SIM_EXP="), ("cand", "main", {"STRIMS_SIM_EXP": ""}))
+
+    def test_refused(self):
+        for text, why in (("=main", "an arm is NAME=REF"), ("cand=", "an arm is NAME=REF"),
+                          ("cand=main:carried-meter", "KEY=VALUE"), ("cand=main:lower=x", "KEY=VALUE"),
+                          ("cand=main:,STRIMS_SIM_EXP=x", "KEY=VALUE"),
+                          ("cand=main:STRIMS_SIM_EXP=a,STRIMS_SIM_EXP=b", "STRIMS_SIM_EXP twice")):
+            with self.assertRaisesRegex(Refused, why, msg=text):
+                bench.parse_arm(text)
+
+
 # Made-up judgements by split and cells, made once.
 JUDGED = {}
 

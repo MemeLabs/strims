@@ -22,7 +22,10 @@ objective.py, ledger.py, runner.py and view.py.
                [--slots N] [--mem-gib GIB] [--farm-args ARGS] [--yes]
                [--tokens N]
                        one use: the arms (the base first, then the judged
-                       arm; DEV and the ceiling may add diagnostic ones),
+                       arm; DEV and the ceiling may add diagnostic ones;
+                       a KEY is an upper-case identifier, and a VALUE runs
+                       to the next `,KEY=`, its commas kept, as in
+                       STRIMS_SIM_EXP=carried-meter,relay-probe),
                        each REF resolved to its commit, built, charged,
                        run at every cell and seed of KIND, scored, and its
                        view printed (runner.py's docs: where it runs,
@@ -60,6 +63,7 @@ objective.py, ledger.py, runner.py and view.py.
 
 import argparse
 import math
+import re
 import shlex
 import sys
 from pathlib import Path
@@ -74,18 +78,26 @@ import spec  # noqa: E402
 from spec import Refused  # noqa: E402
 
 
+# A setting's KEY: an upper-case identifier, as the sims' knobs are.
+KEY = r"[A-Z_][A-Z0-9_]*"
+
+
 def parse_arm(text):
-    """NAME=REF[:KEY=VALUE,...] as (name, ref, env)."""
+    """NAME=REF[:KEY=VALUE,...] as (name, ref, env). A KEY is an upper-case
+    identifier before `=`, and a value runs to the next `,KEY=`, its commas
+    kept: STRIMS_SIM_EXP is itself a comma list."""
     name, _, rest = text.partition("=")
     ref, _, env = rest.partition(":")
     if not name or not ref:
         raise Refused(f"{text}: an arm is NAME=REF[:KEY=VALUE,...]")
     pairs = {}
-    for kv in filter(None, env.split(",")):
-        key, eq, value = kv.partition("=")
-        if not eq:
-            raise Refused(f"{text}: an arm's settings are KEY=VALUE")
-        pairs[key] = value
+    for kv in re.split(rf",(?={KEY}=)", env) if env else ():
+        got = re.fullmatch(rf"({KEY})=(.*)", kv, re.DOTALL)
+        if not got:
+            raise Refused(f"{text}: an arm's settings are KEY=VALUE, KEY an upper-case identifier")
+        if got[1] in pairs:
+            raise Refused(f"{text}: the arm sets {got[1]} twice")
+        pairs[got[1]] = got[2]
     return name, ref, pairs
 
 
