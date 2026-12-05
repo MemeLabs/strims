@@ -158,26 +158,40 @@ buffer, a fraction of PUSH_STALE.
               row (no_copy: rejected rows of rule seed_no_copy)
   parent_choice
               a parent check that chose (action graft, switch, vote or
-              reset), the first swarm's alone: its choice is the peer it
-              asked at a graft or a switch, the open parent it kept at a
-              vote or a reset; its candidates the peer, the runner-up and
-              the open parent. A candidate X's hindsight lag is the mean,
-              over the stream's chunks published in the horizon's seconds
-              (those after the decision's, through its end), of X's first
-              hold of the chunk (`arrivals`) less its publication (the
-              seed's own hold), at most DEADLINE_MAX_MS (scheduler_push's
-              DEADLINE_MAX: past it pull is the better bet; a chunk X
-              never held reads it), plus half the node's latest round trip
-              to X (`peer_samples`' rtt_ms, 0 without one). A dishonest
-              X's lag is DEADLINE_MAX_MS: it pushes nothing its child can
-              use, which pulls past its deadline. An honest choice is
-              wrong where an honest candidate's lag is shorter than its
-              own by more than SWITCH_MARGIN_MS (scheduler_push's
-              SWITCH_MARGIN, the lead a parent check asks of a
-              candidate); a dishonest one wherever an honest candidate
-              was there (how dishonest_parent; else no_honest, right).
-              Cost: the choice's lag over the best honest candidate's
+              reset), the first swarm's alone, but a graft its peer
+              refused (refused_graft's): its candidates are the peer it
+              asked or voted for, the runner-up and the open parent, each
+              counted where it would have taken the node (below:
+              Availability); its choice is the peer at a graft or a
+              switch that peer took, the open parent it kept at a vote, a
+              reset or a switch its peer refused. A candidate's lag is
+              the lag it would give the node as its parent (below: A
+              parent's lag); a dishonest one's is DEADLINE_MAX_MS
+              (scheduler_push's DEADLINE_MAX: past it pull is the better
+              bet): it pushes nothing its child can use, which pulls past
+              its deadline. An honest choice is wrong where a counted
+              honest candidate's lag is shorter than its own by more than
+              SWITCH_MARGIN_MS (scheduler_push's SWITCH_MARGIN, the lead
+              a parent check asks of a candidate); a dishonest one
+              wherever a counted honest candidate was there (how
+              dishonest_parent; else no_honest, right). Cost: the
+              choice's lag over the best counted honest candidate's
               (lag_ms)
+  refused_graft
+              a parent check's graft (the first swarm's) whose peer
+              didn't take the node: its first answer to the request
+              within OPEN_TIMEOUT_MS (scheduler_push's OPEN_TIMEOUT, past
+              which the node cancels it) rejected it, or it gave none.
+              The node stays without a parent of the stream until its
+              next graft of it or its next parent (`parents`), at most
+              the horizon or the run's end: wait_s, its parentless time,
+              charged once (below: Waits). A refusal that was a wrong
+              decline or silent_decline of the node is the decliner's
+              (how decliner), and a graft inside a wait a wrong decline or
+              shed charges is that one's (how waiting). Else the time is
+              the chooser's: wrong where a counted honest candidate of the
+              check would have taken the node (how available; else
+              unavailable, right). Cost: wait_s
   prune       a pruned row of the first swarm, of parent P. A prune is
               wrong only where P was in fact delivering to the node: in
               the PRUNE_SILENCE_MS before it (scheduler_push's
@@ -192,11 +206,72 @@ buffer, a fraction of PUSH_STALE.
               opening (`parents`; at most HORIZON_MS before) through the
               second before the prune's. It is wrong where that rose by
               more than SWITCH_MARGIN_MS (how worse; else no_worse), its
-              cost the rise (lag_ms). What parent_choice charges isn't
-              charged again: the seconds after end at the second of the
-              node's first wrong parent_choice of the stream in the
-              horizon, and a prune that leaves none is set apart (how
-              choice), its cost the choice's
+              cost the rise (lag_ms). What parent_choice and
+              refused_graft charge isn't charged again: the seconds after
+              end at the second of the node's first wrong parent_choice
+              or refused_graft of the stream in the horizon, and a prune
+              that leaves none is set apart (how choice), its cost the
+              choice's
+
+# Availability
+
+A candidate X of a parent check of node v at t, for stream s, counts
+where it would have taken v, by the protocol's answers (scheduler_push):
+a STREAM_REQUEST is answered by STREAM_OPEN (an admitted row of X naming
+v) or STREAM_CLOSE (a rejected row), one answered by neither within
+OPEN_TIMEOUT is cancelled, and a peer that declined or timed out isn't
+asked for the stream again for DECLINE_BACKOFF, the span the protocol
+holds a refusal to stand. X counts
+
+  - as the open parent: it holds the node;
+  - as the peer a graft or a switch asked: where its first answer to that
+    request, within OPEN_TIMEOUT_MS after t, admitted v;
+  - else, where its answer nearest t to a request of v for s, within
+    DECLINE_BACKOFF_MS either side, admitted v (how own);
+  - else, where its answer nearest t to another child's request for s,
+    within DECLINE_BACKOFF_MS either side, by a rule that reads only X's
+    own state (ADMISSION_RULES: its committed push, its capacity and the
+    stream's target, the same for every child of the stream), admitted
+    that child (how stream);
+  - else a swarm's seed never counts (how seed): an adaptive seed takes a
+    node only as a holder of one of its copies, which its windows hand to
+    the neighbours that ask, and a node that asked none of it in the
+    span held none; a copy too few is seed_copies' to charge, with the
+    SeedNoCopy declines it causes;
+  - else a relay counts where the truth had room for v (how room): its
+    rule commits its capacity at the stream's target, which the admission
+    judge holds to the truth's room, so with no answer of its own to
+    read, the truth's room is what its rule is meant to decide: u0 T -
+    committed >= c, T its mean truth over the horizon, committed its
+    children at its last meter sample at or before t at a subscriber's
+    cost c (its latest row's stream_bps, else the swarm's typical cost)
+    plus its other swarms' push (others_bps at its latest row giving it,
+    0 without), u0 INTERIOR_UTILIZATION where s is its interior stream
+    (that of its latest admission at the interior target, extra false,
+    at or before t; any stream before one), else EXTRA_UTILIZATION.
+
+# A parent's lag
+
+The lag a parent X gives v of stream s is v's own hold lag of the chunks
+X pushed it (`arrivals`' first holds, how push, peer X): each one's
+hold less its publication (the seed's own hold), at most DEADLINE_MAX_MS,
+averaged over those published in the horizon's seconds (those after the
+decision's, through its end). A push leaves X once X holds the chunk,
+waits in X's push queue behind its other children's copies, then in its
+uplink's queue, and crosses the path to v; v's hold lag of it is all of
+these. A chunk X failed to push in time comes by pull, which prune
+judges, so both sides of a comparison are push lags.
+
+A candidate that pushed v nothing in those seconds is estimated by the
+same parts from the truth: X's own hold lag (its first hold of each of
+s's chunks published in those seconds, less its publication, at most
+DEADLINE_MAX_MS; one X never held reads it), plus its push queue's wait
+(`node_bins`' push_wait_p50_ms over X's bins ending in those seconds,
+weighted by the pushes written in each, push_waits; 0 where it wrote
+none, as a first child's push meets no queue), plus its uplink's queue
+(the mean up_queue_ms of those bins, 0 without one), plus half v's latest
+round trip to X at or before t (`peer_samples`' rtt_ms, 0 without one),
+the path one way.
 
 A decision of a dishonest viewer isn't judged: the dishonest kinds don't
 run the controller's rules honestly. A judge without its truth (a node
@@ -219,6 +294,15 @@ waiting. A wait that no admission ends by the run's end (its last
 decision or sample) is censored: its time to the end is censored_s, its
 regret as wait_s's is, and the judged section shows the two and the
 censored waits' count (censored) apart.
+
+A refused graft's parentless time is a wait of the node too, and each of
+its seconds is charged once, to the first wrong decision that caused it:
+a refusal that was a wrong decline or silent_decline is the decliner's
+wait; a graft inside a wait those charge (from its first wrong decline or
+shed to the node's next admission, or the run's end) is that wait's; the
+chooser is charged the rest, its graft's time to its next graft or
+parent. A graft's time ends at its next graft, so a run of refused
+grafts charges each its own.
 
 # The shortfall, at a false decline (rule measured)
 
@@ -321,7 +405,8 @@ from .forecast import REST, Selection, connected  # noqa: F401
 from .store_host import q
 
 SECTIONS = ("judged", "compare", "shortfall")
-KINDS = ("admit", "decline", "silent_decline", "shed", "no_shed", "seed_copies", "parent_choice", "prune")
+KINDS = ("admit", "decline", "silent_decline", "shed", "no_shed", "seed_copies", "parent_choice", "refused_graft",
+         "prune")
 ROLES = ("seed", "carrier", "thin", "unknown")
 FILLS = ("filled", "unfilled", "unknown")
 # The dims `by` may add to the judged and shortfall sections' groups.
@@ -341,6 +426,12 @@ DEADLINE_MAX_MS = 1_000
 # scheduler_push's PRUNE_SILENCE: the span without a hit that prunes a
 # silent parent.
 PRUNE_SILENCE_MS = 1_000
+# scheduler_push's OPEN_TIMEOUT: a request answered by neither OPEN nor
+# CLOSE in this long is cancelled.
+OPEN_TIMEOUT_MS = 1_000
+# scheduler_push's DECLINE_BACKOFF: a peer that declined or timed out
+# isn't asked for the stream again for this long.
+DECLINE_BACKOFF_MS = 3_000
 # scheduler_push's INTERIOR_UTILIZATION and EXTRA_UTILIZATION, unscaled:
 # room is the share of the truth admission is meant to commit.
 INTERIOR_UTILIZATION = 0.7
@@ -376,7 +467,7 @@ WAITED = "coalesce(wait_s, 0) + coalesce(censored_s, 0)"
 COST = {"admit": ("late + missed", "pushes"), "decline": (WAITED, "wait-s"), "silent_decline": (WAITED, "wait-s"),
         "shed": (WAITED, "wait-s"), "no_shed": ("late + missed", "pushes"),
         "seed_copies": ("copy_s", "copy-s"), "parent_choice": ("lag_ms / 1000.0", "lag-s"),
-        "prune": ("lag_ms / 1000.0", "lag-s")}
+        "refused_graft": (WAITED, "wait-s"), "prune": ("lag_ms / 1000.0", "lag-s")}
 # The compare section's resamples, and its generator's seed.
 BOOT = 2000
 BOOT_SEED = 2026
@@ -390,7 +481,8 @@ TAIL = vocab.TAIL
 TRUTH = {
     "meter_samples": (("t_ms", "BIGINT"), ("node", "BIGINT"), ("avail_bps", "BIGINT"), ("rate_bps", "BIGINT"),
                       ("children", "BIGINT"), ("role", "VARCHAR")),
-    "node_bins": (("t_ms", "BIGINT"), ("node", "BIGINT"), ("up_queue_ms", "BIGINT")),
+    "node_bins": (("t_ms", "BIGINT"), ("node", "BIGINT"), ("up_queue_ms", "BIGINT"), ("push_waits", "BIGINT"),
+                  ("push_wait_p50_ms", "BIGINT")),
     "parents": (("t_ms", "BIGINT"), ("node", "BIGINT"), ("stream", "BIGINT"), ("parent", "BIGINT"), ("n", "BIGINT")),
     "arrivals": (("t_ms", "BIGINT"), ("node", "BIGINT"), ("seq", "BIGINT"), ("how", "VARCHAR"), ("peer", "BIGINT")),
     "peer_samples": (("t_ms", "BIGINT"), ("node", "BIGINT"), ("peer", "BIGINT"), ("rtt_ms", "BIGINT")),
@@ -398,7 +490,8 @@ TRUTH = {
 }
 # What a run without each optional truth table loses.
 LOSES = {
-    "node_bins": "their queues are unknown: sheds are judged on rates alone, and no missed shed",
+    "node_bins": "their queues are unknown: sheds are judged on rates alone, no missed shed, and a parent "
+                 "estimated from the truth has no push queue",
     "parents": "their decliners' depth is unknown, and a wait ends at admissions alone",
     "arrivals": "their parent choices and prunes are unjudged",
     "peer_samples": "their parent choices' round trips read 0",
@@ -422,7 +515,7 @@ def tables_sql(sel, have):
     dj_phase (verdict_seconds' phases), dj_rate (series_meta's rate and
     streams, rate_bps and streams), and of each TRUTH table its rows of the
     jobs (dj_<table>), empty where the catalog lacks it (`have`, the
-    catalog's tables)."""
+    catalog's tables and their columns), a column it lacks NULL."""
     out = [forecast.jobs_sql(sel, "dj_sel")]
     out.append(f"""
 CREATE OR REPLACE TEMP TABLE dj_dec_all AS
@@ -430,7 +523,7 @@ SELECT d.k, d.src, {", ".join(f"d.{c}" for c in DECISION_COLS)}, coalesce(d.swar
 FROM decisions d SEMI JOIN dj_sel s ON s.k = d.k AND s.src = d.src
 WHERE d.kind IN ({", ".join(q(k) for k in READ_KINDS)});""")
     for t, cols in TRUTH.items():
-        names = ", ".join(f"x.{c}" for c, _ in cols)
+        names = ", ".join(f"x.{c}" if c in have.get(t, ()) else f"NULL::{ty} AS {c}" for c, ty in cols)
         if t in have:
             out.append(f"CREATE OR REPLACE TEMP TABLE dj_{t} AS SELECT x.k, x.src, {names} FROM {t} x "
                        "SEMI JOIN dj_sel s ON s.k = x.k AND s.src = x.src;")
@@ -477,17 +570,26 @@ def facts_sql():
                   ms: an integer, so that sums of them don't depend on
                   their order)
       dj_load     k, src, node, t_ms (the bin's end), bin_ms, up_queue_ms,
-                  committed_bps, truth_bps, misses, stood, overcommitted
-                  and overloaded: each bin of node_bins (module docs:
-                  Overload)
+                  push_waits, push_wait_ms (their p50), committed_bps,
+                  truth_bps, misses, stood, overcommitted and overloaded:
+                  each bin of node_bins (module docs: Overload)
+      dj_loadsec  k, src, node, sec, pushes, wait_sum, queue_sum, bins:
+                  each node's bins ending in each second, the pushes
+                  written in them and their p50 waits summed over them, and
+                  their uplink queues summed
       dj_piv      k, src, node, stream, from_ms, to_ms, parent: each push
                   parent as an interval, [from, to)
       dj_pub      k, src, seq, stream, pub_ms: the first swarm's chunks
       dj_pubsec   k, src, stream, sec, chunks: those published in each
                   second
+      dj_holds    k, src, node, seq, held_ms, how, peer: each honest node's
+                  first hold of each chunk, how it came and from whom
       dj_lagsec   k, src, node, stream, sec, lag_sum, chunks: each honest
                   node's hold lag (at most DEADLINE_MAX_MS) of each
                   stream's chunks published in each second, summed
+      dj_pushsec  k, src, node, peer, stream, sec, lag_sum, chunks: the
+                  same of the chunks each peer pushed it (its first hold's
+                  how push)
     """
     start, stop = COMPETING
     return f"""
@@ -567,7 +669,8 @@ LEFT JOIN dj_phase p ON p.k = t.k AND p.src = t.src AND p.sec = t.t_ms // 1000
 GROUP BY ALL;
 CREATE OR REPLACE TEMP TABLE dj_load AS
 WITH b AS (
-    SELECT b.k, b.src, b.node, b.t_ms + j.bin_ms AS t_ms, j.bin_ms, b.up_queue_ms
+    SELECT b.k, b.src, b.node, b.t_ms + j.bin_ms AS t_ms, j.bin_ms, b.up_queue_ms, b.push_waits,
+           b.push_wait_p50_ms AS push_wait_ms
     FROM dj_node_bins b JOIN dj_jobs j USING (k, src) WHERE b.up_queue_ms IS NOT NULL
 ), bt AS (
     SELECT b.*, t.truth_bps, t.children
@@ -587,13 +690,19 @@ WITH b AS (
          AND p.t_ms > b.t_ms - b.bin_ms AND p.t_ms <= b.t_ms
     GROUP BY ALL
 )
-SELECT bo.k, bo.src, bo.node, bo.t_ms, bo.bin_ms, bo.up_queue_ms, bo.committed_bps, bo.truth_bps,
-       coalesce(m.misses, 0) AS misses, bo.up_queue_ms > {STANDING_QUEUE_MS} AS stood,
+SELECT bo.k, bo.src, bo.node, bo.t_ms, bo.bin_ms, bo.up_queue_ms, bo.push_waits, bo.push_wait_ms, bo.committed_bps,
+       bo.truth_bps, coalesce(m.misses, 0) AS misses, bo.up_queue_ms > {STANDING_QUEUE_MS} AS stood,
        coalesce(m.misses, 0) > 0 AND bo.committed_bps > {INTERIOR_UTILIZATION} * bo.truth_bps AS overcommitted,
        bo.up_queue_ms > {STANDING_QUEUE_MS}
            OR coalesce(coalesce(m.misses, 0) > 0 AND bo.committed_bps > {INTERIOR_UTILIZATION} * bo.truth_bps, false)
            AS overloaded
 FROM bo LEFT JOIN miss m USING (k, src, node, t_ms);
+CREATE OR REPLACE TEMP TABLE dj_loadsec AS
+SELECT k, src, node, t_ms // 1000 AS sec,
+       sum(push_waits) FILTER (WHERE push_waits > 0 AND push_wait_ms IS NOT NULL) AS pushes,
+       sum(push_waits * push_wait_ms) FILTER (WHERE push_waits > 0 AND push_wait_ms IS NOT NULL) AS wait_sum,
+       sum(up_queue_ms) AS queue_sum, count(*) AS bins
+FROM dj_load GROUP BY ALL;
 CREATE OR REPLACE TEMP TABLE dj_piv AS
 SELECT * FROM (
     SELECT k, src, node, stream, t_ms AS from_ms,
@@ -608,13 +717,21 @@ JOIN dj_streams s ON s.k = a.k AND s.src = a.src AND s.sw = 0
 WHERE a.how = 'own' GROUP BY ALL;
 CREATE OR REPLACE TEMP TABLE dj_pubsec AS
 SELECT k, src, stream, pub_ms // 1000 AS sec, count(*) AS chunks FROM dj_pub GROUP BY ALL;
+CREATE OR REPLACE TEMP TABLE dj_holds AS
+SELECT a.k, a.src, a.node, a.seq, min(a.t_ms) AS held_ms, arg_min(a.how, a.t_ms) AS how, arg_min(a.peer, a.t_ms) AS peer
+FROM dj_arrivals a SEMI JOIN dj_role n USING (k, src, node) GROUP BY ALL;
 CREATE OR REPLACE TEMP TABLE dj_lagsec AS
-WITH holds AS (SELECT k, src, node, seq, min(t_ms) AS held_ms FROM dj_arrivals GROUP BY ALL)
 SELECT n.k, n.src, n.node, p.stream, p.pub_ms // 1000 AS sec,
        sum(least(coalesce(h.held_ms - p.pub_ms, {DEADLINE_MAX_MS}), {DEADLINE_MAX_MS})) AS lag_sum,
        count(*) AS chunks
 FROM dj_role n JOIN dj_pub p ON p.k = n.k AND p.src = n.src
-LEFT JOIN holds h ON h.k = n.k AND h.src = n.src AND h.node = n.node AND h.seq = p.seq
+LEFT JOIN dj_holds h ON h.k = n.k AND h.src = n.src AND h.node = n.node AND h.seq = p.seq
+GROUP BY ALL;
+CREATE OR REPLACE TEMP TABLE dj_pushsec AS
+SELECT h.k, h.src, h.node, h.peer, p.stream, p.pub_ms // 1000 AS sec,
+       sum(least(h.held_ms - p.pub_ms, {DEADLINE_MAX_MS})) AS lag_sum, count(*) AS chunks
+FROM dj_holds h JOIN dj_pub p USING (k, src, seq)
+WHERE h.how = 'push' AND h.peer IS NOT NULL
 GROUP BY ALL;
 """
 
@@ -919,11 +1036,16 @@ JOIN dj_jobs j ON j.k = a.k AND j.src = a.src
 
 def lag_sql(rows, name):
     """SQL: CTEs of each (k, src, node, n, x) of `rows` (a decision of node
-    `node` at t_ms of stream `stream`, and a candidate `x`): `name`, x's
-    hindsight lag (module docs: parent_choice), lag_ms, DEADLINE_MAX_MS
-    for x NULL (pull) or dishonest (dishonest), NULL for an honest x
-    without a hold lag; and `name`_pub, each decision's chunks of its
-    stream published in its horizon (chunks)."""
+    `node` at t_ms of stream `stream`, and a candidate `x`): `name`, the
+    lag x would give the node as its parent (module docs: A parent's lag),
+    lag_ms, DEADLINE_MAX_MS for x NULL (pull) or dishonest (dishonest),
+    NULL for an honest x with neither pushes to the node nor a hold lag,
+    beside its parts: pushed_ms (the node's hold lag of x's pushes),
+    hold_ms (x's own), wait_ms (its push queue's), queue_ms (its
+    uplink's) and rtt_ms; and
+    `name`_pub, each decision's chunks of its stream published in its
+    horizon (chunks)."""
+    secs = (lambda t: f"{t}.sec > r.t_ms // 1000 AND {t}.sec <= (r.t_ms + {HORIZON_MS}) // 1000")
     return f"""{name}_rtt AS (
     SELECT r.k, r.src, r.node, r.n, r.x, p.rtt_ms
     FROM {rows} r ASOF LEFT JOIN dj_peer_samples p
@@ -931,57 +1053,220 @@ def lag_sql(rows, name):
 ), {name}_pub AS (
     SELECT r.k, r.src, r.node, r.n, sum(p.chunks) AS chunks
     FROM (SELECT DISTINCT k, src, node, n, t_ms, stream FROM {rows}) r
-    JOIN dj_pubsec p ON p.k = r.k AND p.src = r.src AND p.stream = r.stream
-         AND p.sec > r.t_ms // 1000 AND p.sec <= (r.t_ms + {HORIZON_MS}) // 1000
+    JOIN dj_pubsec p ON p.k = r.k AND p.src = r.src AND p.stream = r.stream AND {secs("p")}
+    GROUP BY ALL
+), {name}_hold AS (
+    SELECT r.k, r.src, r.node, r.n, r.x, sum(l.lag_sum) / nullif(sum(l.chunks), 0) AS hold_ms
+    FROM {rows} r JOIN dj_lagsec l ON l.k = r.k AND l.src = r.src AND l.node = r.x AND l.stream = r.stream
+         AND {secs("l")}
+    GROUP BY ALL
+), {name}_pushed AS (
+    SELECT r.k, r.src, r.node, r.n, r.x, sum(l.lag_sum) / nullif(sum(l.chunks), 0) AS pushed_ms
+    FROM {rows} r JOIN dj_pushsec l ON l.k = r.k AND l.src = r.src AND l.node = r.node AND l.peer = r.x
+         AND l.stream = r.stream AND {secs("l")}
+    GROUP BY ALL
+), {name}_wait AS (
+    SELECT r.k, r.src, r.node, r.n, r.x, sum(w.wait_sum) / nullif(sum(w.pushes), 0) AS wait_ms,
+           sum(w.queue_sum) / nullif(sum(w.bins), 0) AS queue_ms
+    FROM {rows} r JOIN dj_loadsec w ON w.k = r.k AND w.src = r.src AND w.node = r.x AND {secs("w")}
     GROUP BY ALL
 ), {name} AS (
-    SELECT r.k, r.src, r.node, r.n, r.x, bool_or(x.node IS NOT NULL) AS dishonest,
-           CASE WHEN r.x IS NULL OR bool_or(x.node IS NOT NULL) THEN {DEADLINE_MAX_MS}
-                ELSE sum(l.lag_sum) / nullif(sum(l.chunks), 0) + coalesce(any_value(t.rtt_ms), 0) / 2.0 END AS lag_ms
-    FROM {rows} r LEFT JOIN dj_lagsec l ON l.k = r.k AND l.src = r.src AND l.node = r.x AND l.stream = r.stream
-         AND l.sec > r.t_ms // 1000 AND l.sec <= (r.t_ms + {HORIZON_MS}) // 1000
+    SELECT r.k, r.src, r.node, r.n, r.x, x.node IS NOT NULL AS dishonest, p.pushed_ms, h.hold_ms,
+           coalesce(w.wait_ms, 0) AS wait_ms, coalesce(w.queue_ms, 0) AS queue_ms, t.rtt_ms,
+           CASE WHEN r.x IS NULL OR x.node IS NOT NULL THEN {DEADLINE_MAX_MS}
+                ELSE coalesce(p.pushed_ms, h.hold_ms + coalesce(w.wait_ms, 0) + coalesce(w.queue_ms, 0)
+                                           + coalesce(t.rtt_ms, 0) / 2.0) END AS lag_ms
+    FROM (SELECT DISTINCT k, src, node, n, x FROM {rows}) r
     LEFT JOIN {name}_rtt t ON t.k = r.k AND t.src = r.src AND t.node = r.node AND t.n = r.n
          AND t.x IS NOT DISTINCT FROM r.x
-    LEFT JOIN dj_hostile x ON x.k = r.k AND x.src = r.src AND x.node = r.x
-    GROUP BY r.k, r.src, r.node, r.n, r.x
+    LEFT JOIN {name}_hold h ON h.k = r.k AND h.src = r.src AND h.node = r.node AND h.n = r.n AND h.x = r.x
+    LEFT JOIN {name}_pushed p ON p.k = r.k AND p.src = r.src AND p.node = r.node AND p.n = r.n AND p.x = r.x
+    LEFT JOIN {name}_wait w ON w.k = r.k AND w.src = r.src AND w.node = r.node AND w.n = r.n AND w.x = r.x
+    LEFT JOIN (SELECT DISTINCT k, src, node FROM dj_hostile) x ON x.k = r.k AND x.src = r.src AND x.node = r.x
 )"""
 
 
-def choice_sql():
-    """The parent_choice judge's rows, with the stream."""
+def checks_sql():
+    """The statements making the parent checks' facts (module docs:
+    parent_choice, Availability, A parent's lag):
+
+      dj_check    each parent check that chose, the first swarm's: k, src,
+                  node, n, sw, t_ms, stream, action, peer, runner_up_peer,
+                  parent, asked (the peer a graft or a switch asked), took
+                  (its first answer within OPEN_TIMEOUT_MS admitted the
+                  node) and choice (NULL for a refused graft)
+      dj_cand     each check's candidates x: dishonest, available and basis
+                  (the rule that counted it or not: parent, asked, own,
+                  stream, seed, room)
+      dj_lag      each candidate's lag (lag_sql's), with its check's
+                  chunks in the horizon
+    """
+    answers = "dj_answers"
+    near = (lambda c, extra: f"""
+    SELECT c.k, c.src, c.node, c.n, c.x,
+           arg_min(a.kind = 'admitted', [abs(a.t_ms - c.t_ms), a.t_ms, a.node, a.n]) AS took
+    FROM {c} c JOIN {answers} a ON a.k = c.k AND a.src = c.src AND a.node = c.x AND a.stream = c.stream
+         AND a.t_ms >= c.t_ms - {DECLINE_BACKOFF_MS} AND a.t_ms <= c.t_ms + {DECLINE_BACKOFF_MS} AND {extra}
+    GROUP BY ALL""")
     return f"""
+CREATE OR REPLACE TEMP TABLE {answers} AS
+SELECT k, src, t_ms, node, n, peer, stream, kind, why, extra FROM dj_dec_all
+WHERE sw = 0 AND kind IN ('admitted', 'rejected') AND peer IS NOT NULL;
+CREATE OR REPLACE TEMP TABLE dj_check AS
 WITH c AS (
-    SELECT d.*, CASE WHEN d.action IN ('graft', 'switch') THEN d.peer ELSE d.parent END AS choice
+    SELECT d.k, d.src, d.node, d.n, d.sw, d.t_ms, d.stream, d.action, d.peer, d.runner_up_peer, d.parent,
+           CASE WHEN d.action IN ('graft', 'switch') THEN d.peer END AS asked
     FROM dj_dec d WHERE d.kind = 'parent_choice' AND d.sw = 0 AND d.action IN ({", ".join(q(a) for a in CHOICES)})
-), cand AS (
-    SELECT DISTINCT k, src, node, n, t_ms, stream, x FROM (
-        SELECT c.*, unnest([c.peer, c.runner_up_peer, c.parent]) AS x FROM c)
+), ans AS (
+    SELECT c.k, c.src, c.node, c.n, arg_min(a.kind = 'admitted', [a.t_ms, a.n]) AS took
+    FROM c JOIN {answers} a ON a.k = c.k AND a.src = c.src AND a.node = c.asked AND a.peer = c.node
+         AND a.stream = c.stream AND a.t_ms >= c.t_ms AND a.t_ms <= c.t_ms + {OPEN_TIMEOUT_MS}
+    GROUP BY ALL
+)
+SELECT c.*, coalesce(a.took, false) AS took,
+       CASE WHEN c.asked IS NOT NULL AND coalesce(a.took, false) THEN c.asked ELSE c.parent END AS choice
+FROM c LEFT JOIN ans a USING (k, src, node, n);
+CREATE OR REPLACE TEMP TABLE dj_cand AS
+WITH x AS (
+    SELECT DISTINCT k, src, node, n, t_ms, stream, asked, took, parent, x FROM (
+        SELECT c.*, unnest([c.peer, c.runner_up_peer, c.parent]) AS x FROM dj_check c)
     WHERE x IS NOT NULL
-), {lag_sql("cand", "lag")},
-pc AS (
+), x1 AS (
+    SELECT * FROM x WHERE x IS DISTINCT FROM parent AND x IS DISTINCT FROM asked
+), own AS ({near("x1", "a.peer = c.node")}
+), x2 AS (
+    SELECT * FROM x1 ANTI JOIN own USING (k, src, node, n, x)
+), stream AS ({near("x2", f"a.peer <> c.node AND a.why IN ({', '.join(q(r) for r in ADMISSION_RULES)})")}
+), x3 AS (
+    SELECT x2.*, s.node IS NOT NULL AS seed
+    FROM x2 ANTI JOIN stream USING (k, src, node, n, x)
+    LEFT JOIN (SELECT DISTINCT k, src, node FROM dj_seed WHERE sw = 0) s ON s.k = x2.k AND s.src = x2.src AND s.node = x2.x
+), relay AS (
+    SELECT * FROM x3 WHERE NOT seed
+), rt AS (
+    SELECT r.k, r.src, r.node, r.n, r.x, avg(m.truth_bps) AS truth_bps
+    FROM relay r JOIN dj_truth m ON m.k = r.k AND m.src = r.src AND m.node = r.x AND {within("r.t_ms")}
+    GROUP BY ALL
+), rc AS (
+    SELECT r.*, t.children FROM relay r ASOF LEFT JOIN dj_truth t
+    ON t.k = r.k AND t.src = r.src AND t.node = r.x AND r.t_ms >= t.t_ms
+), rcc AS (
+    SELECT r.*, coalesce(c.stream_bps, s.cost_bps) AS c
+    FROM rc r ASOF LEFT JOIN (SELECT k, src, node, t_ms, stream_bps FROM dj_dec_all WHERE sw = 0 AND stream_bps > 0) c
+         ON c.k = r.k AND c.src = r.src AND c.node = r.x AND r.t_ms >= c.t_ms
+    LEFT JOIN dj_streams s ON s.k = r.k AND s.src = r.src AND s.sw = 0
+), rco AS (
+    SELECT r.*, coalesce(o.others_bps, 0) AS others_bps
+    FROM rcc r ASOF LEFT JOIN (SELECT k, src, node, t_ms, others_bps FROM dj_dec_all WHERE others_bps IS NOT NULL) o
+         ON o.k = r.k AND o.src = r.src AND o.node = r.x AND r.t_ms >= o.t_ms
+), rci AS (
+    SELECT r.*, i.stream AS interior
+    FROM rco r ASOF LEFT JOIN (SELECT k, src, node, t_ms, stream FROM {answers} WHERE kind = 'admitted' AND NOT extra) i
+         ON i.k = r.k AND i.src = r.src AND i.node = r.x AND r.t_ms >= i.t_ms
+), room AS (
+    SELECT r.k, r.src, r.node, r.n, r.x,
+           CASE WHEN r.interior IS NULL OR r.interior = r.stream THEN {INTERIOR_UTILIZATION} ELSE {EXTRA_UTILIZATION} END
+               * t.truth_bps - (coalesce(r.children, 0) * r.c + r.others_bps) >= r.c AS took
+    FROM rci r LEFT JOIN rt t USING (k, src, node, n, x)
+)
+SELECT x.k, x.src, x.node, x.n, x.x, h.node IS NOT NULL AS dishonest,
+       CASE WHEN x.x = x.parent THEN true WHEN x.x = x.asked THEN x.took ELSE coalesce(o.took, s.took, r.took, false) END
+           AS available,
+       CASE WHEN x.x = x.parent THEN 'parent' WHEN x.x = x.asked THEN 'asked' WHEN o.took IS NOT NULL THEN 'own'
+            WHEN s.took IS NOT NULL THEN 'stream' WHEN x3.seed THEN 'seed' ELSE 'room' END AS basis
+FROM x LEFT JOIN own o USING (k, src, node, n, x)
+LEFT JOIN stream s USING (k, src, node, n, x)
+LEFT JOIN x3 USING (k, src, node, n, x)
+LEFT JOIN room r USING (k, src, node, n, x)
+LEFT JOIN (SELECT DISTINCT k, src, node FROM dj_hostile) h ON h.k = x.k AND h.src = x.src AND h.node = x.x;
+CREATE OR REPLACE TEMP TABLE dj_lag AS
+WITH cand AS (SELECT c.k, c.src, c.node, c.n, c.t_ms, c.stream, x.x FROM dj_check c JOIN dj_cand x USING (k, src, node, n)),
+{lag_sql("cand", "lag")}
+SELECT l.*, p.chunks FROM lag l LEFT JOIN lag_pub p USING (k, src, node, n);
+"""
+
+
+def choice_sql():
+    """The parent_choice judge's rows, with the stream: every check of
+    dj_check but a refused graft."""
+    counted = "a.available AND NOT a.dishonest"
+    return f"""
+WITH pc AS (
     SELECT c.k, c.src, c.node, c.n, any_value(l.lag_ms) FILTER (WHERE l.x = c.choice) AS choice_ms,
-           bool_or(l.dishonest) FILTER (WHERE l.x = c.choice) AS choice_dishonest,
-           bool_or(NOT l.dishonest) AS honest, min(l.lag_ms) FILTER (WHERE NOT l.dishonest) AS best_ms
-    FROM c JOIN lag l ON l.k = c.k AND l.src = c.src AND l.node = c.node AND l.n = c.n GROUP BY ALL
+           bool_or(a.dishonest) FILTER (WHERE l.x = c.choice) AS choice_dishonest,
+           bool_or({counted}) AS honest, min(l.lag_ms) FILTER (WHERE {counted}) AS best_ms,
+           any_value(l.chunks) AS chunks
+    FROM dj_check c JOIN dj_lag l USING (k, src, node, n) JOIN dj_cand a USING (k, src, node, n, x)
+    WHERE c.choice IS NOT NULL GROUP BY ALL
 )
 SELECT {judged_row(
         k="c.k", src="c.src", node="c.node", n="c.n", sw="c.sw", t_ms="c.t_ms", kind="'parent_choice'",
         rule="c.action",
-        how=f"CASE WHEN p.chunks IS NULL OR pc.choice_ms IS NULL THEN NULL "
+        how=f"CASE WHEN pc.chunks IS NULL OR pc.choice_ms IS NULL THEN NULL "
             f"WHEN pc.choice_dishonest THEN CASE WHEN pc.honest THEN 'dishonest_parent' ELSE 'no_honest' END "
             f"WHEN pc.choice_ms - pc.best_ms > {SWITCH_MARGIN_MS} THEN 'later' ELSE 'best' END",
-        wrong=f"CASE WHEN p.chunks IS NULL OR pc.choice_ms IS NULL THEN NULL WHEN pc.choice_dishonest THEN pc.honest "
+        wrong=f"CASE WHEN pc.chunks IS NULL OR pc.choice_ms IS NULL THEN NULL WHEN pc.choice_dishonest THEN pc.honest "
               f"ELSE pc.choice_ms - pc.best_ms > {SWITCH_MARGIN_MS} END",
         lag_ms="pc.choice_ms - pc.best_ms")},
        c.stream
-FROM c LEFT JOIN pc ON pc.k = c.k AND pc.src = c.src AND pc.node = c.node AND pc.n = c.n
-LEFT JOIN lag_pub p ON p.k = c.k AND p.src = c.src AND p.node = c.node AND p.n = c.n
+FROM dj_check c LEFT JOIN pc ON pc.k = c.k AND pc.src = c.src AND pc.node = c.node AND pc.n = c.n
+WHERE c.choice IS NOT NULL
+"""
+
+
+def refused_sql():
+    """The refused_graft judge's rows (module docs), with the stream, over
+    the decline judges' rows and their charged waits (dj_wait)."""
+    return f"""
+WITH r AS (
+    SELECT * FROM dj_check WHERE action = 'graft' AND choice IS NULL
+), decliner AS (
+    SELECT r.k, r.src, r.node, r.n, bool_or(w.wrong) AS wrong
+    FROM r JOIN (SELECT k, src, node, child, sw, stream, t_ms, wrong FROM dj_adm WHERE kind = 'decline'
+                 UNION ALL SELECT k, src, node, child, sw, stream, t_ms, wrong FROM dj_silent) w
+         ON w.k = r.k AND w.src = r.src AND w.node = r.asked AND w.child = r.node AND w.sw = 0 AND w.stream = r.stream
+         AND w.t_ms >= r.t_ms AND w.t_ms <= r.t_ms + {OPEN_TIMEOUT_MS}
+    GROUP BY ALL
+), waiting AS (
+    SELECT DISTINCT r.k, r.src, r.node, r.n
+    FROM r JOIN dj_wait w ON w.k = r.k AND w.src = r.src AND w.child = r.node AND w.sw = 0 AND w.stream = r.stream
+         AND w.from_ms <= r.t_ms AND r.t_ms < w.to_ms
+), stood AS (
+    SELECT r.k, r.src, r.node, r.n, bool_or(a.available AND NOT a.dishonest) AS stood
+    FROM r JOIN dj_cand a ON a.k = r.k AND a.src = r.src AND a.node = r.node AND a.n = r.n
+    GROUP BY ALL
+), graft AS (
+    SELECT r.k, r.src, r.node, r.n, min(d.t_ms) AS next_ms
+    FROM r JOIN dj_check d ON d.k = r.k AND d.src = r.src AND d.node = r.node AND d.stream = r.stream
+         AND d.action = 'graft' AND d.t_ms > r.t_ms
+    GROUP BY ALL
+), opened AS (
+    SELECT r.k, r.src, r.node, r.n, min(p.from_ms) AS next_ms
+    FROM r JOIN dj_piv p ON p.k = r.k AND p.src = r.src AND p.node = r.node AND p.stream = r.stream
+         AND p.parent IS NOT NULL AND p.from_ms > r.t_ms
+    GROUP BY ALL
+), h AS (
+    SELECT r.k, r.src, r.node, r.n,
+           CASE WHEN coalesce(d.wrong, false) THEN 'decliner' WHEN w.k IS NOT NULL THEN 'waiting'
+                WHEN coalesce(s.stood, false) THEN 'available' ELSE 'unavailable' END AS how,
+           (least(coalesce(g.next_ms, j.end_ms), coalesce(o.next_ms, j.end_ms), r.t_ms + {HORIZON_MS}, j.end_ms)
+            - r.t_ms) / 1000.0 AS wait_s
+    FROM r JOIN dj_jobs j USING (k, src)
+    LEFT JOIN decliner d USING (k, src, node, n) LEFT JOIN waiting w USING (k, src, node, n)
+    LEFT JOIN stood s USING (k, src, node, n) LEFT JOIN graft g USING (k, src, node, n)
+    LEFT JOIN opened o USING (k, src, node, n)
+)
+SELECT {judged_row(
+        k="r.k", src="r.src", node="r.node", n="r.n", sw="r.sw", t_ms="r.t_ms", kind="'refused_graft'",
+        rule="r.action", how="h.how", wrong="h.how = 'available'", wait_s="greatest(h.wait_s, 0)")},
+       r.stream
+FROM r JOIN h USING (k, src, node, n)
 """
 
 
 def prune_sql():
     """The prune judge's rows (module docs), over dj_choice's parent
-    choices."""
+    choices and dj_refused's refused grafts."""
     how = (f"CASE WHEN u.k IS NULL THEN NULL WHEN dl.delivered IS NULL THEN 'idle' "
            f"WHEN w.to_sec <= w.sec THEN 'choice' WHEN l.before_ms IS NULL OR l.after_ms IS NULL THEN NULL "
            f"WHEN l.after_ms - l.before_ms > {SWITCH_MARGIN_MS} THEN 'worse' ELSE 'no_worse' END")
@@ -1001,7 +1286,9 @@ WITH p AS (
     GROUP BY ALL
 ), ch AS (
     SELECT p.k, p.src, p.node, p.n, min(c.t_ms) AS choice_ms
-    FROM p JOIN dj_choice c ON c.k = p.k AND c.src = p.src AND c.node = p.node AND c.stream = p.stream AND c.wrong
+    FROM p JOIN (SELECT k, src, node, stream, t_ms FROM dj_choice WHERE wrong
+                 UNION ALL SELECT k, src, node, stream, t_ms FROM dj_refused WHERE wrong) c
+         ON c.k = p.k AND c.src = p.src AND c.node = p.node AND c.stream = p.stream
          AND c.t_ms >= p.t_ms AND c.t_ms <= p.t_ms + {HORIZON_MS}
     GROUP BY ALL
 ), w AS (
@@ -1035,8 +1322,9 @@ def waits_sql():
     """The statement making dj_wait: each wait's charge (module docs:
     Waits), the decline or shed row (k, src, node, n) it is charged to,
     with its wait_s (NULL where censored) and censored_s (NULL where not),
-    from the decline rows of dj_adm and dj_silent and the rows of
-    dj_shed."""
+    and its span: the child, sw and stream waiting, from_ms (the
+    decision's) and to_ms (the admission's, or the run's end), from the
+    decline rows of dj_adm and dj_silent and the rows of dj_shed."""
     return """
 CREATE OR REPLACE TEMP TABLE dj_wait AS
 WITH r AS (
@@ -1051,7 +1339,8 @@ WITH r AS (
 )
 SELECT c.k, c.src, c.node, c.n,
        CASE WHEN c.next_ms IS NOT NULL THEN (c.next_ms - c.t_ms) / 1000.0 END AS wait_s,
-       CASE WHEN c.next_ms IS NULL THEN (j.end_ms - c.t_ms) / 1000.0 END AS censored_s
+       CASE WHEN c.next_ms IS NULL THEN (j.end_ms - c.t_ms) / 1000.0 END AS censored_s,
+       c.child, c.sw, c.stream, c.t_ms AS from_ms, coalesce(c.next_ms, j.end_ms) AS to_ms
 FROM c JOIN dj_jobs j USING (k, src) WHERE c.i = 1;
 """
 
@@ -1070,7 +1359,9 @@ CREATE OR REPLACE TEMP TABLE dj_silent AS {silent_sql()};
 CREATE OR REPLACE TEMP TABLE dj_shed AS {shed_sql()};
 {waits_sql()}
 CREATE OR REPLACE TEMP TABLE dj_copies AS {copies_sql()};
+{checks_sql()}
 CREATE OR REPLACE TEMP TABLE dj_choice AS {choice_sql()};
+CREATE OR REPLACE TEMP TABLE dj_refused AS {refused_sql()};
 CREATE OR REPLACE TEMP TABLE dj_prune AS {prune_sql()};
 CREATE OR REPLACE TEMP TABLE dj_rows AS
 SELECT {cols} FROM dj_adm WHERE kind = 'admit'
@@ -1080,6 +1371,7 @@ UNION ALL SELECT {waited} FROM dj_shed r LEFT JOIN dj_wait w USING (k, src, node
 UNION ALL ({no_shed_sql()})
 UNION ALL SELECT {cols} FROM dj_copies
 UNION ALL SELECT {cols} FROM dj_choice
+UNION ALL SELECT {cols} FROM dj_refused
 UNION ALL SELECT {cols} FROM dj_prune;
 CREATE OR REPLACE TEMP TABLE dj_judged AS
 SELECT r.*, coalesce(o.role, 'unknown') AS role, coalesce(t.fill, 'unknown') AS fill,
@@ -1091,10 +1383,10 @@ LEFT JOIN dj_phase p ON p.k = r.k AND p.src = r.src AND p.sec = r.t_ms // 1000;
 
 
 def catalog_tables(conn):
-    """The catalog's tables and views, by name."""
+    """The catalog's tables and views, by name, each its columns' names."""
     from . import scoring
 
-    return {t for t, _ in conn.execute(scoring.COLUMNS_SQL).fetchall()}
+    return {t: set(c) for t, c in conn.execute(scoring.COLUMNS_SQL).fetchall()}
 
 
 def prepare(conn, sel):
