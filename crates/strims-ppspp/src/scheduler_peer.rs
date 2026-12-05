@@ -2989,6 +2989,10 @@ impl PeerSwarmScheduler {
             return;
         }
         if let Some((s, c)) = self.channel(peer) {
+            let taken = !s
+                .streams
+                .get(usize::from(stream))
+                .is_some_and(|st| st.subscribers.iter().any(|x| x.channel == peer));
             let replaced = c.add_stream_open(s, stream, b, tail, extra, now, q);
             if s.push.is_some() {
                 q.enqueue_now(peer, s.key);
@@ -2996,7 +3000,7 @@ impl PeerSwarmScheduler {
             for (x, t) in replaced {
                 self.drop_stale_push(peer, x, t, now);
             }
-            self.seed_subscribed(peer, stream);
+            self.seed_subscribed(peer, stream, taken);
         }
     }
 

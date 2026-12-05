@@ -218,13 +218,14 @@
 //!   `scheduler_peer`'s hold).
 //!
 //!   An entry's misses count only if the oldest it names is at or past
-//!   the chunk the seed's pushes of the stream to the subject started at in
-//!   its tenure as a holder ([`Tenure`]), and its late pushes, misses
-//!   first, only with them: a new holder's children report misses of
-//!   chunks from before, which were another parent's. A reporter can so
-//!   withhold its own misses, as it could by not reporting them, and the
-//!   subject moves its start only by asking to be pushed from later, which
-//!   leaves it unfed and its votes forgotten meanwhile.
+//!   the chunk the seed's pushes of the stream to the subject started at
+//!   when it last took the stream as a holder ([`Tenure`]), and its late
+//!   pushes, misses first, only with them: the children of a holder that
+//!   just took a stream report misses of chunks from before, which were
+//!   another parent's. A reporter can so withhold its own misses, as it
+//!   could by not reporting them. The subject moves its start only by
+//!   giving the stream up, which leaves it unfed and its stream another
+//!   holder's, and taking it again.
 //!
 //!   Each reporter's entries about a subject are summed over the current
 //!   [`REPORT_BUCKET`] and the one before, and count as one vote once it
@@ -755,16 +756,18 @@ impl Heard {
 
 /// Where an adaptive seed's pushes of each stream to a holder started in
 /// its current tenure, the time since it last became a holder: the start
-/// of its first subscription to the stream in it, the first chunk the seed
-/// pushes it. Its children's misses of earlier chunks aren't its own: it
-/// relayed them from another parent, or not at all, and a child counts a
-/// miss up to a deadline after its chunk was due and reports it up to a
-/// report interval later, so a new holder's first reports carry them. A
-/// time can't tell them apart, as a liar's children report a second or two
-/// into its subscription; the oldest missed chunk an entry names can. A
-/// later request moves nothing, so a holder can't void its children's
-/// misses by asking again from a newer chunk. Bound: one per stream,
-/// allocated at the first subscription.
+/// of its latest subscription to the stream, the first chunk the seed
+/// pushed it since it last took the stream. Its children's misses of
+/// earlier chunks aren't its own: it relayed them from another parent, or
+/// not at all, before its tenure or while the stream was cancelled or
+/// spilled, and a child counts a miss up to a deadline after its chunk was
+/// due and reports it up to a report interval later, so its first reports
+/// after a take carry them. A time can't tell them apart, as a liar's
+/// children report a second or two into its subscription; the oldest missed
+/// chunk an entry names can. A repeat request while subscribed moves
+/// nothing, so a holder can't void its children's misses by asking again
+/// from a newer chunk. Bound: one per stream, allocated at the first
+/// subscription.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Tenure {
     /// Per stream; `Bin::NONE` before a subscription.
@@ -780,13 +783,14 @@ impl Tenure {
             .filter(|b| !b.is_none())
     }
 
-    /// A subscription to `stream` from `b`: the start, unless one was set.
-    fn subscribed(&mut self, streams: usize, stream: Stream, b: Bin) {
+    /// A subscription to `stream` from `b`, a take if it wasn't subscribed
+    /// (`taken`): the start, unless a repeat request's.
+    fn subscribed(&mut self, streams: usize, stream: Stream, b: Bin, taken: bool) {
         if self.start.is_empty() {
             self.start = vec![Bin::NONE; streams];
         }
         if let Some(s) = self.start.get_mut(usize::from(stream))
-            && s.is_none()
+            && (taken || s.is_none())
         {
             *s = b;
         }
@@ -1904,9 +1908,9 @@ impl PeerSwarmScheduler {
         }
     }
 
-    /// An adaptive seed subscribed `peer` to `stream`: where its pushes
-    /// started in its tenure, if they hadn't ([`Tenure`]).
-    pub(crate) fn seed_subscribed(&mut self, peer: PeerKey, stream: Stream) {
+    /// An adaptive seed subscribed `peer` to `stream`, a take if it
+    /// wasn't subscribed (`taken`): where its pushes started ([`Tenure`]).
+    pub(crate) fn seed_subscribed(&mut self, peer: PeerKey, stream: Stream, taken: bool) {
         if !self.adaptive_seed() {
             return;
         }
@@ -1921,7 +1925,7 @@ impl PeerSwarmScheduler {
             return;
         };
         if let Some(pc) = self.channels.get_mut(&peer).and_then(|c| c.push.as_mut()) {
-            pc.tenure.subscribed(streams, stream, b);
+            pc.tenure.subscribed(streams, stream, b, taken);
         }
     }
 

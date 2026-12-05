@@ -4975,11 +4975,15 @@ fn a_repeat_request_moves_no_tenure_start() {
     assert!(barred_for_misses(0, Some(2), 1));
 }
 
-/// So does one that cancelled the stream and takes it again; one that
-/// left and holds again starts a new tenure.
+/// One that cancelled the stream and takes it again starts it over at the
+/// first chunk of its new subscription, as one that left and holds again
+/// does: its children's misses of the chunks between, which another parent
+/// owed them, don't count, and those from that chunk on do.
 #[test]
-fn a_tenure_starts_when_a_holder_joins() {
-    let run = |rejoin: bool| {
+fn a_tenure_starts_over_at_each_take() {
+    // Whether it is barred, having rejoined or not, for misses from the
+    // chunks between or from its new first chunk.
+    let run = |rejoin: bool, between: bool| {
         let (mut f, mut q, peers) = adaptive_seed_with_rtts();
         let ms = Duration::from_millis;
         let chunk = |f: &Fixture, u: u64| unit_chunk(f, u, 0);
@@ -5002,7 +5006,7 @@ fn a_tenure_starts_when_a_holder_joins() {
         assert_eq!(holders(&f), vec![peers[0]]);
         let lags = [(peers[0], ms(20)), (peers[2], ms(100)), (peers[3], ms(100))];
         let unserved = [(peers[2], &[1u8][..], 0, 4), (peers[3], &[1u8][..], 0, 4)];
-        let oldest = Some(chunk(&f, u));
+        let oldest = Some(chunk(&f, if between { u } else { u + 1 }));
         t = report_check_missing(
             &mut f,
             &mut q,
@@ -5020,8 +5024,10 @@ fn a_tenure_starts_when_a_holder_joins() {
         }
         neighbour(&f, peers[0], t).barred
     };
-    assert!(run(false));
-    assert!(!run(true));
+    for rejoin in [false, true] {
+        assert!(!run(rejoin, true), "rejoin {rejoin}");
+        assert!(run(rejoin, false), "rejoin {rejoin}");
+    }
 }
 
 /// The seed's checks on entries from `holder`, `near`, `far` and `silent`
