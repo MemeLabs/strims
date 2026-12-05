@@ -238,12 +238,13 @@
 //!   cancelled within [`PUSH_WAIT_OVERLOAD`]) at the last [`KEPT_CHECKS`]
 //!   checks, and drops the reports about it at each check until they did:
 //!   children miss what the seed was slow to send. The checks before it
-//!   became a holder count as kept, as it was owed nothing then: a holder
-//!   that relays nothing loses its children to their prunes within a
-//!   second or two, so what they report in its first checks is often all
-//!   there is to judge it by. A verdict is a majority over other nodes'
-//!   observations, each checked against the seed's own. A holder no
-//!   reporter votes on keeps its copy.
+//!   became a holder or satellite count as kept, as it was owed nothing
+//!   then: a holder that relays nothing loses its children to their prunes
+//!   within a second or two, so what they report in its first checks is
+//!   often all there is to judge it by. A satellite that takes a copy keeps
+//!   its record. A verdict is a majority over other nodes' observations,
+//!   each checked against the seed's own. A holder no reporter votes on
+//!   keeps its copy.
 //! - **Round trips** are each neighbour's smallest link round trip (the
 //!   driver's path measure, `Runner::on_path_sample`) over the last one or
 //!   two [`RTT_WINDOW`]s, which leaves out queueing.
@@ -476,7 +477,8 @@ pub(crate) struct Holder {
     /// Whether the pushes to it kept up at each recent check, the latest
     /// in the lowest bit. The checks before it last became a holder count
     /// as kept: it was owed no pushes then, so its children's misses can't
-    /// be ours.
+    /// be ours. A satellite was owed them, and keeps its record when it
+    /// takes a copy.
     kept: u8,
     /// At the latest check: the reporters that voted on it, whether most
     /// saw it serve (`None`: too few to tell), and the median of their
@@ -540,13 +542,15 @@ impl Holder {
         self.silent = 0;
     }
 
-    /// It becomes a holder.
+    /// It becomes a holder, or a satellite a primary one.
     fn join(&mut self, now: Time) {
+        if !self.holds {
+            self.kept = u8::MAX;
+        }
         self.holds = true;
         self.satellite = false;
         self.active = now;
         self.joined = now;
-        self.kept = u8::MAX;
     }
 
     /// Its pushes kept up at the last [`KEPT_CHECKS`] checks.

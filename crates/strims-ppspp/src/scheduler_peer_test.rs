@@ -4893,6 +4893,57 @@ fn a_holder_the_seed_starves_is_not_blamed() {
     assert!(holders(&f).is_empty());
 }
 
+/// A satellite that takes a free copy keeps the record of the seed's pushes
+/// to it: it was owed them, so what its children missed while they didn't
+/// keep up is the seed's doing, and their reports of it don't count.
+#[test]
+fn a_satellite_that_takes_a_copy_keeps_its_pushes_record() {
+    let (mut f, mut q, peers) = adaptive_seed_with_rtts();
+    let ms = Duration::from_millis;
+    // Two copies (an_adaptive_seeds_first_wave_takes_what_its_uplink_pays_
+    // for), one held by peers[1], which cancels stream 0: peers[0] takes it
+    // as a satellite.
+    publish(&mut f, now(), now() + Duration::SECOND);
+    let t = now() + Duration::SECOND;
+    f.sched.set_upload(push::UploadInfo {
+        rate: 2_000_000,
+        busy: 1.0,
+        ..Default::default()
+    });
+    for s in 0..4 {
+        assert!(ask(&mut f, &mut q, peers[1], s, t));
+    }
+    f.sched.handle_stream_cancel(peers[1], 0, t).unwrap();
+    let start = unit_chunk(&f, 1, 0);
+    f.sched.s.tap.set(true);
+    assert!(ask_from(&mut f, &mut q, peers[0], 0, start, t));
+    // The seed's pushes to it wait past the overload limit at a check, and
+    // those to peers[1] don't: the copies stay.
+    let lags = [(peers[0], ms(20)), (peers[2], ms(100)), (peers[3], ms(100))];
+    push_to(&mut f, peers[1], t, t + ms(5), Some(ms(20)));
+    let mut t = report_check(&mut f, &mut q, t, 1, &lags, &peers[..1], ms(600), &[]);
+    assert!(!neighbour(&f, peers[0], t).kept_up);
+    // It asks for a stream no one spilled and takes the free copy.
+    assert!(ask(&mut f, &mut q, peers[0], 1, t));
+    let joined: Vec<_> = tapped(&mut f)
+        .into_iter()
+        .filter(|e| matches!(e.kind, TapKind::HolderJoined { .. }))
+        .map(|e| (e.peer, e.kind))
+        .collect();
+    let joined_as = |satellite| (Some(peers[0]), TapKind::HolderJoined { satellite });
+    assert_eq!(joined, vec![joined_as(true), joined_as(false)]);
+    assert!(!neighbour(&f, peers[0], t).kept_up);
+    // Its children report the misses, and nothing more once they pruned
+    // it: they are forgotten, and it keeps its copy past its probation.
+    let unserved = [(peers[2], &[1u8][..], 0, 4), (peers[3], &[1u8][..], 0, 4)];
+    t = report_check(&mut f, &mut q, t, 2, &lags, &peers[..1], ms(5), &unserved);
+    for u in 3..6 {
+        t = report_check(&mut f, &mut q, t, u, &lags, &peers[..1], ms(5), &[]);
+    }
+    let n = neighbour(&f, peers[0], t);
+    assert!(n.kept_up && n.holder && !n.barred);
+}
+
 /// A holder that relays nothing loses its children within a second or two:
 /// each prunes it and backs off for longer than its probation. What they
 /// reported at its first check, the checks before it joined counting as
