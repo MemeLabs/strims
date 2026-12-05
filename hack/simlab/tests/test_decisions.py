@@ -13,7 +13,7 @@ invocation's source and indexed by the catalog. Every judge has a right
 and a wrong decision in RUN, worked by hand in its comment.
 
   Truth      the meter samples' truth, the full link's under contention
-             scaled by the uplink's rate steps
+             scaled by the uplink's rate steps; the uplinks' busy share
   Judges     each judge's rows: wrong, how, and its costs
   Findings   a case each of what the judges set apart or charge once:
              overload, waits (censored ones too), a shed's closed
@@ -125,7 +125,8 @@ DECISION_COLS = [("t_ms", "BIGINT"), ("node", "BIGINT"), ("n", "BIGINT"), ("swar
 METER_COLS = [("t_ms", "BIGINT"), ("node", "BIGINT"), ("role", "VARCHAR"), ("capacity_bps", "BIGINT"),
               ("avail_bps", "BIGINT"), ("rate_bps", "BIGINT"), ("children", "BIGINT")]
 BIN_COLS = [("bin", "BIGINT"), ("t_ms", "BIGINT"), ("node", "BIGINT"), ("viewer", "BIGINT"), ("up_queue_ms", "BIGINT"),
-            ("push_waits", "BIGINT"), ("push_wait_p50_ms", "BIGINT")]
+            ("push_waits", "BIGINT"), ("push_wait_p50_ms", "BIGINT"), ("up_bytes", "BIGINT"),
+            ("up_ack_bytes", "BIGINT"), ("up_sack_bytes", "BIGINT")]
 PARENT_COLS = [("t_ms", "BIGINT"), ("node", "BIGINT"), ("n", "BIGINT"), ("stream", "BIGINT"), ("parent", "BIGINT"),
                ("reason", "VARCHAR")]
 ARRIVAL_COLS = [("t_ms", "BIGINT"), ("node", "BIGINT"), ("viewer", "BIGINT"), ("seq", "BIGINT"), ("how", "VARCHAR"),
@@ -156,17 +157,22 @@ RUN = [
     # admit (host 1's truth 1 Mbps, u0 0.7: room 700k - committed, c 100k)
     adm(5000, 1, "admitted", 2, committed=300_000, capacity=1_000_000),   # room 400k: right
     adm(6000, 1, "admitted", 3, committed=650_000, capacity=1_000_000),   # room 50k: wrong
-    # its child's missed pushes in its horizon (6 s, 16 s], the one at 7 s
-    # pushed late after (a push_late follows its chunk's push_miss): the one
-    # at 16 s in, the one at 17 s past it, the one at 9 s not counted
-    # against the parent. Its child's on-time pushes from it until a
-    # declined child's next parent at the latest (ALT_WAIT_MS, 7.5 s), what
-    # declining it would have lost: the one at 6.5 s, not the one at 7.6 s
-    d(7000, 3, "push_miss", 1, seq=24), d(7300, 3, "push_late", 1, seq=24), d(8000, 3, "push_miss", 1, seq=32),
-    d(9000, 3, "push_miss", 1, seq=36, counted=False), d(16000, 3, "push_miss", 1, seq=64),
-    d(17000, 3, "push_miss", 1, seq=72), d(6500, 3, "push_hit", 1, seq=20), d(7600, 3, "push_hit", 1, seq=28),
+    # its child's missed pushes in its horizon (6 s, 16 s] of chunks host 1
+    # held in time (it holds a chunk 40 ms after its publication, 200 ms
+    # from host 3 one way), the one at 7 s pushed late after (a push_late
+    # follows its chunk's push_miss): the one at 16 s in, the one at 17 s
+    # past it, the one at 9 s not counted against the parent. Not host 1's:
+    # the one at 12 s, of a chunk it held 40 ms after it; the one at 10.9 s,
+    # of a chunk it held 110 ms before, too late for its push to reach host
+    # 3. Its child's on-time pushes from it until a declined child's next
+    # parent at the latest (ALT_WAIT_MS, 7.5 s), what declining it would
+    # have lost: the one at 6.5 s, not the one at 7.6 s
+    d(7000, 3, "push_miss", 1, seq=24), d(7300, 3, "push_late", 1, seq=24), d(8000, 3, "push_miss", 1, seq=30),
+    d(9000, 3, "push_miss", 1, seq=36, counted=False), d(16000, 3, "push_miss", 1, seq=60),
+    d(17000, 3, "push_miss", 1, seq=64), d(12000, 3, "push_miss", 1, seq=48), d(10900, 3, "push_miss", 1, seq=43),
+    d(6500, 3, "push_hit", 1, seq=20), d(7600, 3, "push_hit", 1, seq=28),
     # another child's (host 2's), and its child's in the second swarm: not its
-    d(8050, 2, "push_miss", 1, seq=32), d(9000, 2, "push_late", 1, seq=32), d(9500, 3, "push_miss", 1, swarm=1, seq=40),
+    d(8050, 2, "push_miss", 1, seq=30), d(9000, 2, "push_late", 1, seq=30), d(9500, 3, "push_miss", 1, swarm=1, seq=34),
     # host 3, room exactly c (700k - 600k): right
     adm(11500, 3, "admitted", 4, committed=600_000, capacity=1_000_000),
     # an extra stream's, u0 0.5 (host 2, 1 Mbps): room 50k, wrong; at 0.7 it would be right
@@ -202,18 +208,21 @@ RUN = [
     # one, host 2 (right), not two (host 3, wrong). Host 3 gets host 1 again at 23 s, and its missed
     # push from host 1 at 21 s is the shed's; host 2's (the right shed's) and host 4's at 22.5 s (a
     # kept child's) aren't
-    shed(20000, 1, 2, 750_000, 2), shed(20000, 1, 3, 750_000, 2), d(21000, 2, "push_miss", 1, seq=84),
-    d(21100, 2, "push_late", 1, seq=84), d(21000, 3, "push_miss", 1, seq=84), d(22500, 4, "push_miss", 1, seq=88),
+    shed(20000, 1, 2, 750_000, 2), shed(20000, 1, 3, 750_000, 2), d(21000, 2, "push_miss", 1, seq=80),
+    d(21100, 2, "push_late", 1, seq=80), d(21000, 3, "push_miss", 1, seq=80), d(22500, 4, "push_miss", 1, seq=88),
     # host 3's: 700k committed, none past 0.7 of its truth: both wrong. Host 4 gets host 1 at 17 s, its
     # missed push from host 3 (pushed late) its own, but not its miss of host 3's stream 1; host 2 gets
     # host 1 at 16 s
     shed(15000, 3, 4, 700_000, 2), shed(15000, 3, 2, 700_000, 2),
-    d(16000, 4, "push_miss", 3, seq=64), d(16300, 4, "push_late", 3, seq=64),
+    d(16000, 4, "push_miss", 3, seq=60), d(16300, 4, "push_late", 3, seq=60),
     d(18000, 4, "push_miss", 3, stream=1, seq=65),
     # host 3's of host 2's stream 1, 800k committed, 100k past 0.7 of its truth: the rule closes one, but
-    # its uplink wasn't saturated in the second before (its bin at 26 s): wrong. Host 2 gets no parent
-    # of it by the run's end (40 s): censored
+    # its uplink was busy half its window (its bin at 26 s): wrong. Host 2 gets no parent of it by the
+    # run's end (40 s): censored
     shed(26000, 3, 2, 800_000, 1, stream=1),
+    # host 3's of host 4's stream 2 at 33 s, as much past its truth, its uplink busy 0.95 of its window
+    # though its queue is short: the rule closes one, right
+    shed(33000, 3, 4, 800_000, 1, stream=2),
     # 600k committed, none past 0.7 of its truth: wrong, though its queue stands at 35 s, after it; it
     # covers that bin's no_shed
     shed(34500, 1, 3, 600_000, 1),
@@ -221,16 +230,13 @@ RUN = [
     shed(25000, 2, 3, 0, 1),
     # host 2's of the dishonest host: apart
     shed(12000, 2, DISHONEST, 800_000, 1),
-    # no_shed: host 3's miss of host 2's push at 19.95 s, host 2 committing 800k of 1 Mbps (the miss is
-    # host 2's wrong admit's); host 4's of host 3's at 9.95 s, in a bin of host 2's: not host 2's;
-    # host 2's child's of its push at 10.55 s, host 1 committing its 2 children's 200k and its other
-    # swarms' 600k of 1 Mbps
-    d(19950, 3, "push_miss", 2, stream=1, seq=80), d(9950, 4, "push_miss", 3, seq=40),
-    d(10550, 2, "push_miss", 1, seq=42),
-    # host 2's queue stands at 38 s, 800k committed of 1 Mbps: the rule closes one of its 8 children,
+    # no_shed: host 3's miss of host 2's push at 19.95 s, host 2 committing 800k of 1 Mbps, its uplink
+    # busy: the miss is host 2's wrong admit's
+    d(19950, 3, "push_miss", 2, stream=1, seq=78),
+    # host 2's uplink busy at 38 s, 800k committed of 1 Mbps: the rule closes one of its 8 children,
     # of those it has (hosts 3 and 4, stream 2) the newest, host 4. Host 3's 2 misses in the next bin
     # are what it would have saved, host 4's push then what it would have lost
-    d(38050, 3, "push_miss", 2, stream=2, seq=154), d(38080, 3, "push_miss", 2, stream=2, seq=155),
+    d(38050, 3, "push_miss", 2, stream=2, seq=150), d(38080, 3, "push_miss", 2, stream=2, seq=151),
     d(38020, 4, "push_hit", 2, stream=2, seq=154),
     # seed_copies (the seed's 8 MB/s pays floor(0.7 * 8M / (100k * 8 streams)) = 7, of 10 neighbours)
     d(1000, 0, "seed_first_wave", stream=None, copies=7, neighbours=10, stream_bps=C),  # even: right
@@ -356,14 +362,24 @@ PARENTS = [(0, 1, 0, 0, "open"), (0, 1, 1, 0, "open"), (30000, 1, 0, -1, "prune"
            (12000, 4, 0, 3, "open"), (15050, 4, 0, -1, "shed"), (17000, 4, 0, 1, "open"), (25000, 4, 0, -1, "prune"),
            (36000, 3, 2, 2, "open"), (37000, 4, 2, 2, "open")]
 # node_bins (bin start, host, uplink queue ms, pushes written, their p50
-# wait): host 1's at 8 s, 10 s and 10.5 s short, its pushes at 8 s and 10 s
-# waiting 60 ms, at 17 s exactly STANDING_QUEUE, at 27.9 s and 34.9 s
-# standing; host 2's at 9.9 s and 19.9 s short, at 29.9 s and 37.9 s
-# standing; host 3's at 25.9 s short; the seed's at 5.9 s standing.
-BINS = [(8000, 1, 5, 4, 60), (10000, 1, 5, 4, 60), (10500, 1, 5, 0, None), (17000, 1, 50, 0, None),
-        (27900, 1, 70, 0, None), (34900, 1, 60, 0, None), (9900, 2, 5, 0, None), (19900, 2, 5, 0, None),
-        (29900, 2, 60, 0, None), (37900, 2, 60, 0, None), (25900, 3, 5, 0, None), (5900, 0, 80, 0, None)]
-RTT = [(0, 4, 1, 600)]
+# wait, the bytes its uplink carried for it: data, and pure
+# acknowledgements and SACKs where given). A bin of 100 ms of host 1's 1
+# MB/s link carries 100 kB, of host 2's 200 kB (2 MB/s) to 27.5 s and 100 kB
+# after. Host 1's busy share of the window to each: 0.95 at 8.1 s; 0.85 at
+# 10.1 s, and with the bin to 10.6 s, 0.925 at 10.6 s; exactly
+# SHED_UTILIZATION at 17.1 s, acknowledgements and SACKs among its bytes;
+# 1 at 28 s and 35 s. Its pushes at 8 s and 10 s wait 60 ms. Host 2's: 0.1
+# at 10 s; 0.15 at 15 s, though its queue stands; 0.95 at 20 s; 0.95 at
+# 30 s, 0.75 its own and 0.2 the competing upload's (its truth sample at
+# 30 s: 400k of the full link's 500k); 1 at 38 s. Host 3's 0.5 at 26 s
+# and 0.95 at 33 s; the seed's queue stands at 6 s.
+BINS = [(8000, 1, 5, 4, 60, 95_000), (10000, 1, 5, 4, 60, 85_000), (10500, 1, 5, 0, None, 100_000),
+        (17000, 1, 50, 0, None, 80_000, 6_000, 4_000), (27900, 1, 70, 0, None, 100_000),
+        (34900, 1, 60, 0, None, 100_000), (9900, 2, 5, 0, None, 20_000), (14900, 2, 80, 0, None, 30_000),
+        (19900, 2, 5, 0, None, 190_000), (29900, 2, 5, 0, None, 75_000), (37900, 2, 60, 0, None, 100_000),
+        (25900, 3, 5, 0, None, 50_000), (32900, 3, 5, 0, None, 95_000), (5900, 0, 80, 0, None, 800_000)]
+# Host 4's round trip to host 1, 600 ms; host 3's, 400 ms.
+RTT = [(0, 4, 1, 600), (0, 3, 1, 400)]
 
 
 def decision_rows(rows):
@@ -420,8 +436,9 @@ def build(root):
         if arm != "bare":
             golden_cli.write_table(jd, "decisions", DECISION_COLS, decision_rows(RUN + (MORE if arm == "b" else [])))
         golden_cli.write_table(jd, "meter_samples", METER_COLS, meter_rows())
-        golden_cli.write_table(jd, "node_bins", BIN_COLS, [(t // golden_cli.BIN_MS, t, node, node - 1, q, w, p50)
-                                                            for t, node, q, w, p50 in BINS])
+        golden_cli.write_table(jd, "node_bins", BIN_COLS, [(t // golden_cli.BIN_MS, t, node, node - 1, q, w, p50,
+                                                             *(*sent, 0, 0)[:3])
+                                                            for t, node, q, w, p50, *sent in BINS])
         golden_cli.write_table(jd, "parents", PARENT_COLS, numbered(PARENTS))
         golden_cli.write_table(jd, "arrivals", ARRIVAL_COLS, arrival_rows())
         golden_cli.write_table(jd, "peer_samples", PEER_COLS, RTT)
@@ -472,6 +489,10 @@ class Fixture(unittest.TestCase):
                     r = c.execute("SELECT * FROM dj_truth WHERE node = 2 ORDER BY t_ms")
                     names = [x[0] for x in r.description]
                     cls.truth = [dict(zip(names, row)) for row in r.fetchall()]
+                    r = c.execute("SELECT l.* FROM dj_load l JOIN dj_sel s USING (k, src) "
+                                  "WHERE s.arm = 'a' AND s.seed = 1")
+                    names = [x[0] for x in r.description]
+                    cls.load = {(x["node"], x["t_ms"]): x for x in (dict(zip(names, row)) for row in r.fetchall())}
                     r = c.execute("SELECT c.t_ms, x.node, x.x, x.basis, x.available, l.lag_ms FROM dj_cand x "
                                   "JOIN dj_check c USING (k, src, node, n) JOIN dj_sel s USING (k, src) "
                                   "LEFT JOIN dj_lag l USING (k, src, node, n, x) WHERE s.arm = 'a' AND s.seed = 1")
@@ -549,6 +570,17 @@ class Truth(Fixture):
         self.assertEqual((by[31_000]["truth_bps"], by[31_000]["contended"]), (900_000, False))
         self.assertEqual({r["dt_ms"] for r in self.truth}, {SAMPLE_MS})
 
+    def test_the_uplinks_busy_share(self):
+        # Each bin's end's busy share of the shed rule's window, in
+        # thousandths: the mean over its bins of what the uplink carried for
+        # the node (its acknowledgements and SACKs in) over what its link's
+        # rate carries in a bin, with the competing upload's share of the
+        # full link (host 2 at 30 s: its truth sample's 1 - 400k / 500k).
+        got = {key: r["busy_permille"] for key, r in self.load.items()}
+        self.assertEqual(got, {(1, 8100): 950, (1, 10100): 850, (1, 10600): 925, (1, 17100): 900, (1, 28000): 1000,
+                               (1, 35000): 1000, (2, 10000): 100, (2, 15000): 150, (2, 20000): 950, (2, 30000): 950,
+                               (2, 38000): 1000, (3, 26000): 500, (3, 33000): 950, (0, 6000): 1000})
+
 
 class Judges(Fixture):
     def test_admit(self):
@@ -615,24 +647,29 @@ class Judges(Fixture):
         # s, not host 2's (the right shed's) nor the kept host 4's.
         self.assertEqual((second["wait_s"], second["censored_s"], second["late"], second["missed"]), (3, None, 0, 1))
         self.assertEqual((first["wait_s"], first["late"], first["missed"]), (0, None, None))
-        # Past 0.7 of the truth, but no bin of the second before saturated.
+        # Past 0.7 of the truth, but its uplink busy half the window before.
         r = self.row("shed", 26000, 3)
         self.assertEqual((r["wrong"], r["how"]), (True, "not_saturated"))
+        # As far past it, its uplink busy 0.95 of the window, its queue
+        # short: the rule closes one.
+        r = self.row("shed", 33000, 3)
+        self.assertEqual((r["wrong"], r["how"]), (False, "excess"))
 
     def test_no_shed(self):
         got = {(r["node"], r["t_ms"]): (r["wrong"], r["how"], r["missed"], r["lost"]) for r in self.judged
                if r["kind"] == "no_shed" and (r["arm"], r["seed"]) == ("a", 1)}
-        # Bins end at their start + 100 ms. Host 1's at 8.1 s: a child
-        # missed its push, but it committed 200k of 1 Mbps; at 10.6 s, its
-        # other swarms' 600k on top. Its standing bin at 35 s follows a
-        # shed. Host 2's at 20 s: its miss is its wrong admit's, so a shed
-        # would have saved none. The seed's bins aren't judged: an adaptive
-        # seed runs no shed.
+        # Bins end at their start + 100 ms. Host 1's at 8.1 s: busy, but it
+        # committed 200k of 1 Mbps; at 10.6 s and 17.1 s, busy with its
+        # other swarms' 600k on top; at 10.1 s, not busy. Its busy bin at 35
+        # s follows a shed. Host 2's at 20 s: its child's miss is its wrong
+        # admit's, so a shed would have saved none; at 10 s and 15 s not
+        # busy. The seed's bins aren't judged: an adaptive seed runs no shed.
         self.assertEqual(got, {(1, 8100): (False, "no_excess", None, None), (1, 10100): (False, None, None, None),
-                               (1, 10600): (True, "missed", 0, 0), (1, 17100): (False, None, None, None),
+                               (1, 10600): (True, "excess", 0, 0), (1, 17100): (True, "excess", 0, 0),
                                (1, 28000): (False, "no_excess", None, None), (1, 35000): (False, "shed", None, None),
-                               (2, 10000): (False, None, None, None), (2, 20000): (True, "missed", 0, 0),
-                               (2, 30000): (True, "queue", 0, 0), (2, 38000): (True, "queue", 2, 1)})
+                               (2, 10000): (False, None, None, None), (2, 15000): (False, None, None, None),
+                               (2, 20000): (True, "excess", 0, 0), (2, 30000): (True, "excess", 0, 0),
+                               (2, 38000): (True, "excess", 2, 1)})
 
     def test_seed_copies(self):
         got = {(r["sw"], r["t_ms"]): r for r in self.judged
@@ -713,22 +750,27 @@ class Judges(Fixture):
 class Findings(Fixture):
     """What the judges read as overload, set apart, or charge once."""
 
-    def test_overload_is_a_saturated_uplink_while_overcommitted(self):
-        # Host 2's queue stood at 30 s (60 ms, past STANDING_QUEUE), and its
-        # child missed a push at 19.95 s while it committed 800k of 1 Mbps:
-        # missed sheds both.
-        self.assertEqual(self.row("no_shed", 30000, 2)["wrong"], True)
+    def test_overload_is_a_busy_uplink_while_overcommitted(self):
+        # Host 2's uplink busy 0.95 of the window to 20 s and to 30 s (0.2
+        # of the latter the competing upload's, the full link the truth),
+        # its queue short, while it committed 800k of 1 Mbps: missed sheds
+        # both.
         self.assertEqual(self.row("no_shed", 20000, 2)["wrong"], True)
-        # At 10 s it committed as much, but no child of its missed a push
-        # (host 4's miss then was host 3's): no overload.
+        r = self.row("no_shed", 30000, 2)
+        self.assertEqual((r["wrong"], r["queue_ms"]), (True, 5))
+        # At 10 s and 15 s it committed as much, its uplink busy 0.1 and
+        # 0.15 of the window, though its queue stood at 15 s: no overload.
         self.assertEqual(self.row("no_shed", 10000, 2)["wrong"], False)
-        # Host 1's child missed a push at 10.55 s, while its 2 children (200k)
-        # and its other swarms' push (600k) committed past 0.7 of 1 Mbps.
+        r = self.row("no_shed", 15000, 2)
+        self.assertEqual((r["wrong"], r["queue_ms"]), (False, 80))
+        # Host 1's 2 children (200k) and its other swarms' push (600k)
+        # committed past 0.7 of 1 Mbps, its uplink busy 0.85 of the window
+        # to 10.1 s and 0.925 of that to 10.6 s, over its two bins.
+        self.assertEqual(self.row("no_shed", 10100, 1)["wrong"], False)
         self.assertEqual(self.row("no_shed", 10600, 1)["wrong"], True)
-        # A queue of exactly STANDING_QUEUE doesn't stand.
-        r = self.row("no_shed", 17100, 1)
-        self.assertEqual((r["wrong"], r["queue_ms"]), (False, decisions.STANDING_QUEUE_MS))
-        # Room to keep its child: wrong, though host 1's queue stood after it.
+        # Busy exactly SHED_UTILIZATION of it: the rule sheds.
+        self.assertEqual(self.row("no_shed", 17100, 1)["wrong"], True)
+        # Room to keep its child: wrong, though host 1's uplink was busy after it.
         stood = self.row("shed", 34500, 1)
         self.assertEqual((stood["wrong"], stood["room_bps"], stood["how"]), (True, 100_000, "room"))
 
@@ -769,7 +811,7 @@ class Findings(Fixture):
         self.assertEqual((r["wrong"], r["wait_s"], r["censored_s"], r["missed"]), (True, None, 14, 0))
         r = self.one("judged", arm="a", kind="shed", role="carrier", fill="unfilled")
         self.assertEqual((r["unit"], r["decisions"], r["judged"], r["wrong"], r["unmeasured"], r["dishonest"],
-                          r["censored"]), ("wait-s", 10, 6, 6, 2, 2, 2))
+                          r["censored"]), ("wait-s", 12, 8, 6, 2, 2, 2))
         self.assertAlmostEqual(r["regret"], 2 * (3 + 14) / (160 / 60))
         self.assertAlmostEqual(r["late"], 2 / (160 / 60))
         self.assertAlmostEqual(r["missed"], 2 / (160 / 60))
@@ -924,7 +966,8 @@ class Findings(Fixture):
     def test_a_miss_is_counted_once(self):
         # Host 3's miss of host 1's push at 7 s, pushed late after: one
         # missed push, late among them; its miss at 9 s, not counted
-        # against the parent, isn't one.
+        # against the parent, isn't one, nor are those at 10.9 s and 12 s,
+        # of chunks host 1 got too late to push in time: not its drops.
         r = self.row("admit", 6000, 1)
         self.assertEqual((r["missed"], r["late"]), (3, 1))
         rows = self.rows("judged", arm="a", kind="admit", role="carrier", fill="filled")
@@ -934,8 +977,8 @@ class Findings(Fixture):
 
     def test_a_miss_is_charged_to_one_decision(self):
         # Host 3's miss of host 2's stream 1 at 19.95 s is host 2's wrong
-        # admit's at 11 s: it shows host 2's uplink saturated in its bin
-        # at 20 s, but the missed shed isn't charged it.
+        # admit's at 11 s: host 2's uplink was busy in its bin at 20 s too,
+        # but the missed shed isn't charged it.
         self.assertEqual(self.row("admit", 11000, 2)["missed"], 1)
         r = self.row("no_shed", 20000, 2)
         self.assertEqual((r["wrong"], r["missed"]), (True, 0))
@@ -944,13 +987,12 @@ class Findings(Fixture):
         self.assertEqual(self.row("shed", 20000, 1, n=1)["missed"], 1)
 
     def test_a_missed_shed_needs_the_rules_excess(self):
-        # A child's miss (8.1 s) or a standing queue (28 s) while host 1
-        # committed 200k of 1 Mbps: the rule reading the truth closes no
-        # one.
+        # Host 1's uplink busy (to 8.1 s and 28 s) while it committed 200k
+        # of 1 Mbps: the rule reading the truth closes no one.
         for t in (8100, 28000):
             r = self.row("no_shed", t, 1)
             self.assertEqual((r["wrong"], r["how"], r["room_bps"]), (False, "no_excess", 500_000))
-        # The adaptive seed's standing queue at 6 s: it runs no shed.
+        # The adaptive seed's busy uplink at 6 s: it runs no shed.
         self.assertFalse([r for r in self.judged if r["kind"] == "no_shed" and r["node"] == 0])
 
     def test_a_missed_shed_is_net_of_what_it_closes(self):

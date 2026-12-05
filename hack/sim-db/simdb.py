@@ -325,8 +325,8 @@ stderr, and `--json` gives them as `warnings` beside the sections.
 docs define each judge, its truth and the thresholds it takes from the
 protocol's constants): every swarm-controller decision of the decisions
 table (STRIMS_SIM_DECISIONS=1) judged against the run's truth (what the
-node could upload and what it wrote, meter_samples; its queues,
-node_bins; its push trees, parents; every node's holds, arrivals; round
+node could upload and what it wrote, meter_samples; what its uplink
+carried and its queues, node_bins; its push trees, parents; every node's holds, arrivals; round
 trips, peer_samples; the seeds and uplinks, hosts; each child's pushes
 got and missed, the decisions' push rows), over the jobs forecast-report's
 flags pick, each decision in the phase of its second (`--phases`: all by
@@ -335,8 +335,9 @@ reading the truth in place of the node's estimates, would have decided
 otherwise: admits and declines (the admission rule at the truth over the
 next 10 s and the protocol's own target), silent declines (of an honest
 peer the node had room for), sheds (closing more than the shed rule
-would at the truth's excess, or with the uplink unsaturated) and missed
-sheds (a saturated uplink committed past the truth's target, of nodes
+would at the truth's excess, or with the uplink busy less than the
+rule's 0.9 of its 2 s window by what the link carried) and missed sheds
+(an uplink busy that much committed past the truth's target, of nodes
 that run the shed rule), an adaptive seed's copies (above or below what
 its budget pays for at the truth), parent choices (the check's rule at
 the candidates' true lags, with its margin, votes and hold, a candidate
@@ -345,9 +346,10 @@ refused grafts (where the rule would have asked another candidate, one
 that would have taken the node: the time it went without a parent) and
 prunes (of a parent neither silent nor lossy by the truth, after which
 the node's own lag rose). Each cost counts once, net of what the rule's
-choice would have lost: a missed push is charged to the latest admit or
-shed of its parent and child where that was wrong, less the pushes
-declining would have lost, and a missed shed only free misses, less
+choice would have lost: a missed push (of a chunk its parent held in
+time) is charged to the latest admit or shed of its parent and child
+where that was wrong, less the pushes declining would have lost, and a
+missed shed only free misses, less
 those its closed children would have lost; a child's wait for a parent,
 after a decline, a shed or a refused graft, is charged once, its time to
 the run's end where no admission ends it (counted apart); a parent

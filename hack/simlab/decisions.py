@@ -3,9 +3,10 @@
 """Decision regret: every swarm-controller decision of the `decisions`
 table (strims-sim's STRIMS_SIM_DECISIONS=1) judged against the run's
 truth, read from the catalog through simlab.engine: what the node could
-upload (`meter_samples`' avail_bps) and what it wrote (its rate_bps), its
-uplink queue (`node_bins`), its push trees (`parents`), every node's holds
-(`arrivals`), its channels' round trips (`peer_samples`), the hosts
+upload (`meter_samples`' avail_bps) and what it wrote (its rate_bps), what
+its uplink carried and its queue (`node_bins`), its push trees
+(`parents`), every node's holds (`arrivals`), its channels' round trips
+(`peer_samples`), the hosts
 (`hosts`: the seeds, each one's uplink), the viewers (`viewers`: which are
 dishonest), the pushes each child got and missed (`decisions`' push_hit,
 push_miss and push_late rows), the stream's rate (the run's series_meta),
@@ -75,36 +76,58 @@ others.
 
 # Overload
 
-A node's uplink was saturated in a bin of `node_bins` (at the bin's end
-t) where its queue stood, the uplink's queue at the bin's end
-(up_queue_ms) waiting longer than STANDING_QUEUE_MS, strims-sim's
-STANDING_QUEUE (the sims' measure of a standing queue,
-Report::standing_queue, over the same samples), or a child missed a push
-of it in the bin (a counted miss naming it as the parent, in any swarm:
-a push that waits past PUSH_STALE is dropped unwritten, its child having
-marked it missed at its deadline). It was overloaded where saturated
-while its committed push exceeded INTERIOR_UTILIZATION of its truth: its
-children (meter_samples' at its last sample at or before t, the first
-swarm's) at a subscriber's cost c plus its other swarms' push, against
-the truth at that sample (excess_bps, the committed push past that
-target). That target is what admission commits of a link and what the
-shed rule brings the committed push under: a saturated uplink whose
-committed push the truth's target covers is busy with what closing a
-subscriber doesn't relieve (a competing upload, pull answers: a closed
-subscriber's pushes turn into pulls), and the rule reading the truth
-closes no one.
+The shed rule (scheduler_push's shed) runs where the node's uplink was
+busy SHED_UTILIZATION of its window or more (the share of its meter's
+window, BUSY_WINDOW_MS, with data queued) and its committed push exceeds
+INTERIOR_UTILIZATION of its capacity. The truth's rule reads the
+uplink's true busy share in place of the node's reading, and the truth in
+place of its capacity.
 
-A written push's wait never shows overload: a push past PUSH_STALE is
-dropped before it is written, and the uplink's queue is bounded by its
-buffer, a fraction of PUSH_STALE.
+A bin of `node_bins` (ending at t) was busy the share of its time its
+uplink carried: the bytes the link carried for the node in it (up_bytes,
+its pure acknowledgements' and SACKs' in: the link's charge) over what
+the link's rate carries in a bin (the latest uplink_rate level at or
+before the bin's start, else `hosts`' up_bps), plus, where its truth
+sample (the node's first meter sample at or after t, whose second holds
+it) was contended, the competing upload's share of the full link (1 -
+avail_bps / the truth), at most 1, in thousandths (busy_bin): the full
+link is the truth under a competing upload, as the meter's is, and the
+link is busy carrying either. A server's busy share is its utilization,
+and the uplink is the node's server. The busy share at t (busy_permille)
+is the mean of busy_bin over the node's bins ending in the
+BUSY_WINDOW_MS to t, the protocol's window. A node is busy at a time where
+its latest bin ending in the bin before it is busy SHED_UTILIZATION or
+more; one without a bin then has no busy truth, nor one without its
+link's rate or its bins' bytes.
+
+A bin was overloaded where busy while the node's committed push
+exceeded INTERIOR_UTILIZATION of its truth: its children (meter_samples'
+at its last sample at or before t, the first swarm's) at a subscriber's
+cost c plus its other swarms' push, against the truth at that sample
+(excess_bps, the committed push past that target). That target is what
+admission commits of a link and what the shed rule brings the committed
+push under: a busy uplink whose committed push the truth's target covers
+is busy with what closing a subscriber doesn't relieve (a competing
+upload, pull answers: a closed subscriber's pushes turn into pulls), and
+the rule reading the truth closes no one. A standing queue or a child's
+missed push isn't the rule's gate: a queue stands behind any burst, and a
+child misses the pushes of chunks its parent got late.
 
 # Charged once
 
 A missed push is a push_miss row counted against the stream's open
-parent (`counted`; every one where the catalog lacks the column). A
-push_late row is a push released to pull past its deadline, which
-follows its chunk's push_miss of the same child and parent: it is no
-second miss, and late counts the missed pushes one followed. Each missed
+parent (`counted`; every one where the catalog lacks the column) that
+the parent dropped: it held the chunk (its first hold, `arrivals`) early
+enough that its push, written at once, would have crossed the path (half
+the child's latest round trip to it, `peer_samples`, 0 without one) before
+the child released the chunk to pull (the row's ms), so the push waited
+in its queue: dropped there past PUSH_STALE, or written late. A chunk the
+parent held later reached it late from upstream, and no decision of the
+parent's would have pushed it in time; a run without arrivals, or a row
+without its chunk, counts every counted row. A push_late row is a push
+released to pull past its deadline, which follows its chunk's push_miss
+of the same child and parent: it is no second miss, and late counts the
+missed pushes one followed. Each missed
 push is charged to at most one decision: the latest admit or shed by its
 parent of its child, swarm and stream before it (the last of its ms by
 n), within the horizon, where that one was wrong. A miss no wrong admit
@@ -169,13 +192,13 @@ choice, wrong refused graft or charged wait of its node and stream.
               committed_bps, before the shed) past its interior target of
               its capacity and s its children's share of it (committed
               less others_bps, over committed), extra streams first, then
-              the newest. The truth's rule: the uplink saturated in a bin
-              ending in the SHED_INTERVAL_MS before it (no bin then: as the
-              node read it), and n_T from the excess past
-              INTERIOR_UTILIZATION of T, none without one. Of an action's
-              rows (its node, swarm and ms, by n: the rule's order), the
-              i-th is wrong where i > n_T (how room, or not_saturated
-              where the uplink wasn't; else excess). A shed whose
+              the newest. The truth's rule: the node busy at the shed
+              (Overload; without a busy truth, as the node read it, busy),
+              and n_T from the excess past INTERIOR_UTILIZATION of T, none
+              without one. Of an action's rows (its node, swarm and ms, by
+              n: the rule's order), the i-th is wrong where i > n_T (how
+              room, or not_saturated where the uplink wasn't busy; else
+              excess). A shed whose
               committed_bps reads no subscriber's cost (at most its
               others_bps) is unmeasured, as above, and the shed of a
               dishonest child is set apart (how dishonest_child), no
@@ -192,9 +215,10 @@ choice, wrong refused graft or charged wait of its node and stream.
               answers), with no shed by it in the bin or the
               SHED_INTERVAL_MS before it (scheduler_push's SHED_INTERVAL,
               the most often a node sheds): wrong where the bin was
-              overloaded (how queue, its queue stood; else missed), a
-              missed shed; saturated but within the target is right (how
-              no_excess). The rule reading the truth would have closed n_T
+              overloaded (how excess), a missed shed; busy but within the
+              target is right (how no_excess), as is a bin not busy; one
+              without a busy truth or, busy, without a truth is unjudged.
+              The rule reading the truth would have closed n_T
               of its children (as a shed's, from excess_bps, at most its
               children), taken from its children of the stream trees at
               the bin's end (`parents`) in the rule's order: streams but
@@ -465,11 +489,12 @@ Each judge on the three tests (above), with what it leaves out:
   silent_decline  (a), (c) as decline; (b) the silent rule reading who is
                   honest, then admission's at u0 T
   shed            (a) its wait and its charged misses; (b) the shed rule's
-                  count and order at T, its gate the saturation of the
-                  second before; (c) as decline
-  no_shed         (a) free misses alone; (b) the shed rule at T, of nodes
-                  that run it; (c) a bin's saved misses less a bin of the
-                  closed children's pushes, not their waits for a parent
+                  gate, count and order at the true busy share and T;
+                  (c) as decline
+  no_shed         (a) free misses alone; (b) the shed rule's gate and count
+                  at the true busy share and T, of nodes that run it;
+                  (c) a bin's saved misses less a bin of the closed
+                  children's pushes, not their waits for a parent
   seed_copies     (a) a copy-second once, rows splitting the time; (b) the
                   seed's budget at T; (c) not netted: copy-s is a
                   distance from the truth's copies, read in its own unit
@@ -561,8 +586,14 @@ BY = ("cell", "phase")
 
 # The plan's horizon, scheduler_seed's WINDOW_PROBE.
 HORIZON_MS = 10_000
-# strims-sim's STANDING_QUEUE: an uplink queue that waits longer stands.
-STANDING_QUEUE_MS = 50
+# scheduler_push's SHED_UTILIZATION, unscaled: the share of its window the
+# uplink is busy at which the shed rule runs.
+SHED_UTILIZATION = 0.9
+# The same in thousandths, as the busy shares are read.
+BUSY_GATE = round(1000 * SHED_UTILIZATION)
+# upload_meter's busy window (BUSY_INTERVALS of BUSY_INTERVAL): the span
+# the shed rule's busy share is of.
+BUSY_WINDOW_MS = 2_000
 # scheduler_push's SHED_INTERVAL: a node sheds at most this often.
 SHED_INTERVAL_MS = 1_000
 # scheduler_push's SWITCH_MARGIN: the lead a parent check asks of a
@@ -654,7 +685,8 @@ TRUTH = {
     "meter_samples": (("t_ms", "BIGINT"), ("node", "BIGINT"), ("avail_bps", "BIGINT"), ("rate_bps", "BIGINT"),
                       ("children", "BIGINT"), ("role", "VARCHAR")),
     "node_bins": (("t_ms", "BIGINT"), ("node", "BIGINT"), ("up_queue_ms", "BIGINT"), ("push_waits", "BIGINT"),
-                  ("push_wait_p50_ms", "BIGINT")),
+                  ("push_wait_p50_ms", "BIGINT"), ("up_bytes", "BIGINT"), ("up_ack_bytes", "BIGINT"),
+                  ("up_sack_bytes", "BIGINT")),
     "parents": (("t_ms", "BIGINT"), ("node", "BIGINT"), ("stream", "BIGINT"), ("parent", "BIGINT"), ("n", "BIGINT")),
     "arrivals": (("t_ms", "BIGINT"), ("node", "BIGINT"), ("seq", "BIGINT"), ("how", "VARCHAR"), ("peer", "BIGINT")),
     "peer_samples": (("t_ms", "BIGINT"), ("node", "BIGINT"), ("peer", "BIGINT"), ("rtt_ms", "BIGINT")),
@@ -662,13 +694,15 @@ TRUTH = {
 }
 # What a run without each optional truth table loses.
 LOSES = {
-    "node_bins": "their queues are unknown: a shed's busy gate stands as the node read it, no missed shed, and a "
-                 "parent estimated from the truth has no push queue",
+    "node_bins": "their uplinks' busy share is unknown: a shed's busy gate stands as the node read it, no missed "
+                 "shed is judged, and a parent estimated from the truth has no push queue",
     "parents": "their decliners' depth is unknown, a wait ends at admissions alone, a missed shed's cost isn't net of "
                "the children it would close, and a parent choice's cost runs to the horizon",
-    "arrivals": "their parent choices and prunes are unjudged",
-    "peer_samples": "their parent choices' round trips read 0",
-    "hosts": "their nodes' roles are unknown",
+    "arrivals": "their parent choices and prunes are unjudged, and a counted miss is its parent's whenever the parent "
+                "got the chunk",
+    "peer_samples": "their parent choices' round trips read 0, as does a missed push's path",
+    "hosts": "their nodes' roles are unknown, and a viewer's uplink rate: its busy share is unknown, a shed's busy "
+             "gate stands as it read it and no missed shed of it is judged",
 }
 # The decisions' columns the judges read, a column the catalog lacks NULL.
 DECISION_COLS = (("t_ms", "BIGINT"), ("node", "BIGINT"), ("n", "BIGINT"), ("swarm", "BIGINT"), ("peer", "BIGINT"),
@@ -770,23 +804,27 @@ def facts_sql():
                   of each ms
       dj_role     k, src, node, role: every honest node's, the scenario's
                   (module docs)
+      dj_rates    k, src, node, t_ms, link_bps: each host's uplink_rate
+                  levels, the last of each ms
       dj_truth    k, src, node, t_ms, truth_bps (an integer: an average of
-                  integers is exact), rate_bps, children, contended,
-                  link_bps (its link's rate from its uplink_rate steps,
-                  NULL before one), dt_ms and fill: the meter samples, the
-                  truth the full link's under contention (module docs)
+                  integers is exact), avail_bps, rate_bps, children,
+                  contended, link_bps (its link's rate from its uplink_rate
+                  steps, NULL before one), dt_ms and fill: the meter
+                  samples, the truth the full link's under contention
+                  (module docs)
       dj_minutes  k, src, role, fill, phase, node_ms (the node-minutes in
                   ms: an integer, so that sums of them don't depend on
                   their order)
       dj_miss     k, src, child, parent, sw, stream, t_ms, n, seq and late:
-                  each counted push_miss (module docs: Charged once),
-                  late where a push_late of its chunk, child and parent
-                  followed it
+                  each counted push_miss its parent dropped (module docs:
+                  Charged once), late where a push_late of its chunk,
+                  child and parent followed it
       dj_load     k, src, node, t_ms (the bin's end), bin_ms, up_queue_ms,
                   push_waits, push_wait_ms (their p50), children, cost_bps,
-                  others_bps, committed_bps, truth_bps, misses, stood,
-                  saturated, excess_bps and overloaded: each bin of
-                  node_bins (module docs: Overload)
+                  others_bps, committed_bps, truth_bps, busy_bin and
+                  busy_permille (the bin's busy share, and the window's to
+                  its end, in thousandths), excess_bps and overloaded: each
+                  bin of node_bins (module docs: Overload)
       dj_loadsec  k, src, node, sec, pushes, wait_sum, queue_sum, bins:
                   each node's bins ending in each second, the pushes
                   written in them and their p50 waits summed over them, and
@@ -833,25 +871,25 @@ SELECT k, src, node, sw, t_ms, arg_max(others_bps, n) AS others_bps FROM dj_othe
 CREATE OR REPLACE TEMP TABLE dj_interior AS
 SELECT k, src, node, t_ms, arg_max(stream, n) AS stream FROM dj_dec_all
 WHERE sw = 0 AND kind = 'admitted' AND NOT extra AND peer IS NOT NULL AND stream IS NOT NULL GROUP BY ALL;
+CREATE OR REPLACE TEMP TABLE dj_rates AS
+SELECT e.k, e.src, e.node, e.t_us // 1000 AS t_ms, arg_max(e.value, e.t_us) AS link_bps
+FROM events e SEMI JOIN dj_jobs j ON j.k = e.k AND j.src = e.src WHERE e.kind = {q(UPLINK_RATE)} GROUP BY ALL;
 CREATE OR REPLACE TEMP TABLE dj_truth AS
 WITH ev AS (
     SELECT e.k, e.src, e.node, e.t_us, e.kind, e.value FROM events e SEMI JOIN dj_jobs j ON j.k = e.k AND j.src = e.src
-    WHERE e.kind IN ({q(start)}, {q(stop)}, {q(UPLINK_RATE)})),
+    WHERE e.kind IN ({q(start)}, {q(stop)})),
 spans AS (
     SELECT * FROM (
         SELECT k, src, node, kind, t_us // 1000 AS start_ms,
                lead(t_us // 1000) OVER (PARTITION BY k, src, node ORDER BY t_us, kind) AS stop_ms
-        FROM ev WHERE kind IN ({q(start)}, {q(stop)}))
+        FROM ev)
     WHERE kind = {q(start)}),
-rates AS (
-    SELECT k, src, node, t_us // 1000 AS t_ms, arg_max(value, t_us) AS link_bps FROM ev WHERE kind = {q(UPLINK_RATE)}
-    GROUP BY ALL),
 m AS (
     SELECT m.*, EXISTS (SELECT 1 FROM spans s WHERE s.k = m.k AND s.src = m.src AND s.node = m.node
                         AND s.start_ms < m.t_ms AND m.t_ms - 1000 < coalesce(s.stop_ms, m.t_ms + 1)) AS contended
     FROM dj_meter_samples m SEMI JOIN dj_jobs j ON j.k = m.k AND j.src = m.src),
 mr AS (
-    SELECT m.*, r.link_bps FROM m ASOF LEFT JOIN rates r
+    SELECT m.*, r.link_bps FROM m ASOF LEFT JOIN dj_rates r
     ON r.k = m.k AND r.src = m.src AND r.node = m.node AND m.t_ms >= r.t_ms),
 clear AS (SELECT k, src, node, t_ms, avail_bps, link_bps FROM mr WHERE NOT contended AND avail_bps > 0),
 whole AS (
@@ -865,7 +903,7 @@ iv AS (SELECT k, src, arg_max(gap, [cnt, -gap]) AS iv_ms FROM gaps GROUP BY ALL)
 SELECT f.k, f.src, f.node, f.t_ms,
        round(CASE WHEN f.contended AND f.full_bps IS NOT NULL THEN greatest(f.avail_bps, f.full_bps)
                   ELSE f.avail_bps END)::BIGINT AS truth_bps,
-       f.rate_bps, f.children, f.contended, f.link_bps,
+       f.avail_bps, f.rate_bps, f.children, f.contended, f.link_bps,
        least(coalesce(lead(f.t_ms) OVER (PARTITION BY f.k, f.src, f.node ORDER BY f.t_ms) - f.t_ms, iv.iv_ms),
              iv.iv_ms) AS dt_ms
 FROM whole f LEFT JOIN iv USING (k, src);
@@ -899,20 +937,35 @@ SELECT r.k, r.src, r.role, t.fill, coalesce(p.phase, {q(TAIL)}) AS phase, sum(t.
 FROM dj_role r JOIN dj_truth t USING (k, src, node)
 LEFT JOIN dj_phase p ON p.k = t.k AND p.src = t.src AND p.sec = t.t_ms // 1000
 GROUP BY ALL;
-CREATE OR REPLACE TEMP TABLE dj_miss AS
-SELECT m.k, m.src, m.node AS child, m.peer AS parent, m.sw, m.stream, m.t_ms, m.n, m.seq, l.seq IS NOT NULL AS late
-FROM dj_dec_all m
-LEFT JOIN (SELECT DISTINCT k, src, node, peer, seq FROM dj_dec_all WHERE kind = 'push_late' AND seq IS NOT NULL) l
-     ON l.k = m.k AND l.src = m.src AND l.node = m.node AND l.peer = m.peer AND l.seq = m.seq
-WHERE m.kind = 'push_miss' AND m.peer IS NOT NULL AND coalesce(m.counted, true);
 CREATE OR REPLACE TEMP TABLE dj_load AS
 WITH b AS (
     SELECT b.k, b.src, b.node, b.t_ms + j.bin_ms AS t_ms, j.bin_ms, b.up_queue_ms, b.push_waits,
-           b.push_wait_p50_ms AS push_wait_ms
-    FROM dj_node_bins b JOIN dj_jobs j USING (k, src) WHERE b.up_queue_ms IS NOT NULL
+           b.push_wait_p50_ms AS push_wait_ms,
+           b.up_bytes + coalesce(b.up_ack_bytes, 0) + coalesce(b.up_sack_bytes, 0) AS link_bytes
+    FROM dj_node_bins b JOIN dj_jobs j USING (k, src)
+), br AS (
+    SELECT b.*, coalesce(r.link_bps, h.up_bps) AS link_bps
+    FROM b ASOF LEFT JOIN dj_rates r ON r.k = b.k AND r.src = b.src AND r.node = b.node AND b.t_ms - b.bin_ms >= r.t_ms
+    LEFT JOIN (SELECT k, src, node, max(up_bps) AS up_bps FROM dj_hosts GROUP BY ALL) h
+         ON h.k = b.k AND h.src = b.src AND h.node = b.node
+), bs AS (
+    SELECT br.*, CASE WHEN s.contended AND s.truth_bps > 0 THEN greatest(0, 1 - s.avail_bps / s.truth_bps) ELSE 0 END
+                     AS competing
+    FROM br ASOF LEFT JOIN dj_truth s ON s.k = br.k AND s.src = br.src AND s.node = br.node AND s.t_ms >= br.t_ms
+), bb AS (
+    SELECT bs.*, CASE WHEN bs.link_bytes IS NOT NULL AND bs.link_bps > 0
+                      THEN round(1000 * least(1, bs.link_bytes / (bs.link_bps * bs.bin_ms / 1000.0) + bs.competing))
+                               ::BIGINT END AS busy_bin
+    FROM bs
+), bw AS (
+    SELECT bb.*, sum(bb.busy_bin * bb.bin_ms) OVER w / sum(CASE WHEN bb.busy_bin IS NOT NULL THEN bb.bin_ms END) OVER w
+                     AS busy_permille
+    FROM bb
+    WINDOW w AS (PARTITION BY bb.k, bb.src, bb.node ORDER BY bb.t_ms
+                 RANGE BETWEEN {BUSY_WINDOW_MS - 1} PRECEDING AND CURRENT ROW)
 ), bt AS (
     SELECT b.*, t.truth_bps, t.children
-    FROM b ASOF LEFT JOIN dj_truth t ON t.k = b.k AND t.src = b.src AND t.node = b.node AND b.t_ms >= t.t_ms
+    FROM bw b ASOF LEFT JOIN dj_truth t ON t.k = b.k AND t.src = b.src AND t.node = b.node AND b.t_ms >= t.t_ms
 ), bc AS (
     SELECT bt.*, coalesce(c.stream_bps, s.cost_bps) AS cost_bps
     FROM bt ASOF LEFT JOIN (SELECT * FROM dj_cost_ms WHERE sw = 0) c
@@ -923,25 +976,18 @@ WITH b AS (
            bc.children * bc.cost_bps + coalesce(o.others_bps, 0) AS committed_bps
     FROM bc ASOF LEFT JOIN (SELECT * FROM dj_others_ms WHERE sw = 0) o
          ON o.k = bc.k AND o.src = bc.src AND o.node = bc.node AND bc.t_ms >= o.t_ms
-), miss AS (
-    SELECT b.k, b.src, b.node, b.t_ms, count(*) AS misses
-    FROM b JOIN dj_miss p ON p.k = b.k AND p.src = b.src AND p.parent = b.node
-         AND p.t_ms > b.t_ms - b.bin_ms AND p.t_ms <= b.t_ms
-    GROUP BY ALL
 )
 SELECT bo.k, bo.src, bo.node, bo.t_ms, bo.bin_ms, bo.up_queue_ms, bo.push_waits, bo.push_wait_ms, bo.children,
-       bo.cost_bps, bo.others_bps, bo.committed_bps, bo.truth_bps, coalesce(m.misses, 0) AS misses,
-       bo.up_queue_ms > {STANDING_QUEUE_MS} AS stood,
-       bo.up_queue_ms > {STANDING_QUEUE_MS} OR coalesce(m.misses, 0) > 0 AS saturated,
+       bo.cost_bps, bo.others_bps, bo.committed_bps, bo.truth_bps, bo.busy_bin, bo.busy_permille,
        bo.committed_bps - {INTERIOR_UTILIZATION} * bo.truth_bps AS excess_bps,
-       coalesce((bo.up_queue_ms > {STANDING_QUEUE_MS} OR coalesce(m.misses, 0) > 0)
-                AND bo.committed_bps > {INTERIOR_UTILIZATION} * bo.truth_bps, false) AS overloaded
-FROM bo LEFT JOIN miss m USING (k, src, node, t_ms);
+       CASE WHEN bo.busy_permille IS NULL THEN NULL WHEN bo.busy_permille < {BUSY_GATE} THEN false
+            ELSE bo.committed_bps > {INTERIOR_UTILIZATION} * bo.truth_bps END AS overloaded
+FROM bo;
 CREATE OR REPLACE TEMP TABLE dj_loadsec AS
 SELECT k, src, node, t_ms // 1000 AS sec,
        sum(push_waits) FILTER (WHERE push_waits > 0 AND push_wait_ms IS NOT NULL) AS pushes,
        sum(push_waits * push_wait_ms) FILTER (WHERE push_waits > 0 AND push_wait_ms IS NOT NULL) AS wait_sum,
-       sum(up_queue_ms) AS queue_sum, count(*) AS bins
+       sum(up_queue_ms) AS queue_sum, count(up_queue_ms) AS bins
 FROM dj_load GROUP BY ALL;
 CREATE OR REPLACE TEMP TABLE dj_piv AS
 SELECT * FROM (
@@ -964,6 +1010,22 @@ SELECT k, src, node, seq, t_ms AS held_ms, how, peer FROM (
            row_number() OVER (PARTITION BY a.k, a.src, a.node, a.seq ORDER BY a.t_ms, a.how, a.peer) AS i
     FROM dj_arrivals a SEMI JOIN dj_role n USING (k, src, node))
 WHERE i = 1;
+CREATE OR REPLACE TEMP TABLE dj_miss AS
+WITH m AS (
+    SELECT m.k, m.src, m.node AS child, m.peer AS parent, m.sw, m.stream, m.t_ms, m.n, m.seq
+    FROM dj_dec_all m WHERE m.kind = 'push_miss' AND m.peer IS NOT NULL AND coalesce(m.counted, true)
+), path AS (
+    SELECT m.*, r.rtt_ms
+    FROM m ASOF LEFT JOIN (SELECT k, src, node, peer, t_ms, min(rtt_ms) AS rtt_ms FROM dj_peer_samples GROUP BY ALL) r
+         ON r.k = m.k AND r.src = m.src AND r.node = m.child AND r.peer = m.parent AND m.t_ms >= r.t_ms
+)
+SELECT p.k, p.src, p.child, p.parent, p.sw, p.stream, p.t_ms, p.n, p.seq, l.seq IS NOT NULL AS late
+FROM path p
+LEFT JOIN dj_holds h ON h.k = p.k AND h.src = p.src AND h.node = p.parent AND h.seq = p.seq
+LEFT JOIN (SELECT DISTINCT k, src FROM dj_pub) u ON u.k = p.k AND u.src = p.src
+LEFT JOIN (SELECT DISTINCT k, src, node, peer, seq FROM dj_dec_all WHERE kind = 'push_late' AND seq IS NOT NULL) l
+     ON l.k = p.k AND l.src = p.src AND l.node = p.child AND l.peer = p.parent AND l.seq = p.seq
+WHERE p.seq IS NULL OR u.k IS NULL OR h.held_ms + coalesce(p.rtt_ms, 0) / 2.0 < p.t_ms;
 CREATE OR REPLACE TEMP TABLE dj_lagsec AS
 SELECT n.k, n.src, n.node, p.stream, p.pub_ms // 1000 AS sec,
        sum(least(coalesce(h.held_ms - p.pub_ms, {DEADLINE_MAX_MS}), {DEADLINE_MAX_MS})) AS lag_sum,
@@ -1152,7 +1214,8 @@ def shed_sql():
     """The shed judge's rows, with WAIT_COLS. A closed child's charged
     pushes (late, missed) are charges_sql's."""
     excess = f"(a.committed_bps - {INTERIOR_UTILIZATION} * h.truth_bps)"
-    closes = (f"CASE WHEN NOT coalesce(s.saturated, true) OR {excess} <= 0 THEN 0 "
+    busy = f"coalesce(s.busy_permille, {BUSY_GATE}) >= {BUSY_GATE}"
+    closes = (f"CASE WHEN NOT {busy} OR {excess} <= 0 THEN 0 "
               f"ELSE least(coalesce(a.closed, a.rank), greatest(1, ceil({excess} * (a.committed_bps - a.others) "
               f"/ a.committed_bps / a.c))) END")
     wrong = (f"CASE WHEN a.unmeasured OR a.dishonest_child OR h.truth_bps IS NULL OR a.committed_bps IS NULL "
@@ -1171,16 +1234,14 @@ WITH a0 AS (
     LEFT JOIN dj_hostile x ON x.k = a0.k AND x.src = a0.src AND x.node = a0.peer
 ), {horizon_sql("a", "h")}, {next_sql("a", "par")},
 s AS (
-    SELECT a.k, a.src, a.node, a.n, bool_or(b.saturated) AS saturated
-    FROM a JOIN dj_load b ON b.k = a.k AND b.src = a.src AND b.node = a.node
-         AND b.t_ms > a.t_ms - {SHED_INTERVAL_MS} AND b.t_ms <= a.t_ms
-    GROUP BY ALL
+    SELECT a.k, a.src, a.node, a.n, CASE WHEN b.t_ms > a.t_ms - b.bin_ms THEN b.busy_permille END AS busy_permille
+    FROM a ASOF LEFT JOIN dj_load b ON b.k = a.k AND b.src = a.src AND b.node = a.node AND a.t_ms >= b.t_ms
 )
 SELECT {judged_row(
         k="a.k", src="a.src", node="a.node", n="a.n", sw="a.sw", t_ms="a.t_ms", kind="'shed'", rule="a.why",
         how=f"CASE WHEN a.unmeasured THEN 'unmeasured' WHEN a.dishonest_child THEN 'dishonest_child' "
             f"WHEN {wrong} IS NULL THEN NULL WHEN NOT {wrong} THEN 'excess' "
-            f"WHEN NOT coalesce(s.saturated, true) THEN 'not_saturated' ELSE 'room' END",
+            f"WHEN NOT {busy} THEN 'not_saturated' ELSE 'room' END",
         wrong=wrong, truth_bps="h.truth_bps", carried_bps="a.committed_bps",
         room_bps=f"{INTERIOR_UTILIZATION} * h.truth_bps - a.committed_bps", cost_bps="a.c",
         queue_ms="h.queue_ms")},
@@ -1310,10 +1371,10 @@ WITH saved AS (
 )
 SELECT {judged_row(
         k="b.k", src="b.src", node="b.node", n="b.n", sw="0", t_ms="b.t_ms", kind="'no_shed'",
-        how="CASE WHEN b.shed THEN 'shed' WHEN NOT b.saturated THEN NULL WHEN b.overloaded "
-            "THEN CASE WHEN b.stood THEN 'queue' ELSE 'missed' END WHEN b.truth_bps IS NULL THEN NULL "
-            "ELSE 'no_excess' END",
-        wrong="b.overloaded AND NOT b.shed", truth_bps="b.truth_bps", carried_bps="b.committed_bps",
+        how="CASE WHEN b.shed THEN 'shed' WHEN b.overloaded THEN 'excess' WHEN NOT b.overloaded "
+            f"AND b.busy_permille >= {BUSY_GATE} THEN 'no_excess' END",
+        wrong="CASE WHEN b.shed THEN false ELSE b.overloaded END", truth_bps="b.truth_bps",
+        carried_bps="b.committed_bps",
         room_bps=f"{INTERIOR_UTILIZATION} * b.truth_bps - b.committed_bps", cost_bps="b.cost_bps",
         late="CASE WHEN b.victims IS NOT NULL THEN coalesce(s.late, 0) END",
         missed="CASE WHEN b.victims IS NOT NULL THEN coalesce(s.missed, 0) END",
