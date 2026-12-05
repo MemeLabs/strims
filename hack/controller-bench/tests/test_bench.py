@@ -1577,14 +1577,48 @@ class LedgerTest(unittest.TestCase):
             self.rebaseline()
         with self.ledger.lock():
             self.ledger.update(started["n"], {"status": "failed", "reason": "killed"})
-        # A finished use whose rows left its catalog, or whose sides weren't
-        # kept, can't be re-scored: named, nothing written.
-        with self.assertRaisesRegex(Refused, "dev-core-01: 3 of its runs' rows are gone from its catalog"):
-            self.rebaseline(gone=3)
-        (self.ledger.root / "scored" / "dev-core-01.json").unlink()
+        # A finished use whose sides weren't kept can't be re-scored: named,
+        # nothing written.
+        kept = self.ledger.root / "scored" / "dev-core-01.json"
+        saved = kept.read_bytes()
+        kept.unlink()
         with self.assertRaisesRegex(Refused, "dev-core-01 kept no sides"):
             self.rebaseline()
+        kept.write_bytes(saved)
         self.assertEqual(len(self.ledger.headers()), 1)
+
+    def test_rebaseline_rows_gone(self):
+        # A use whose rows left the shared lake (pruned) is unverified: its
+        # recorded verdict stands and it blocks nothing, the reference
+        # showing the scoring unchanged. Every use whose rows remain must
+        # still re-score as it recorded.
+        self.freeze()
+        self.use()
+        self.use("validation")
+        self.use(only=["star-3-10"], seeds=[7001])
+        self.touch()
+
+        def gone(sides):
+            # dev-core-01's rows, by its kept sides: 3 of its jobs gone.
+            return 3 if json.dumps(ledger.sides_json(sides)) == json.dumps(self.kept("dev-core-01")) else 0
+        head = self.rebaseline(side_effect=gone)
+        self.assertEqual((head["rescored"], head["unverified"]), (["validation-01", "dev-core-02"], ["dev-core-01"]))
+        self.assertTrue(any("dev-core-01" in s and "unverified" in s for s in self.said))
+        self.assertEqual(self.ledger.entry("dev-core-01")["passed"], True)
+        # One whose rows remain and re-scores otherwise still refuses it.
+        self.touch("hack/simlab/verdict.py")
+        self.ratio = 0.95
+        with self.assertRaises(Refused) as got:
+            self.rebaseline(side_effect=gone)
+        self.assertIn("validation-01 cand: primary point", str(got.exception))
+        self.assertIn("dev-core-02 cand: primary point", str(got.exception))
+        self.assertNotIn("dev-core-01", str(got.exception))
+        self.assertEqual(len(self.ledger.headers()), 2)
+
+    def kept(self, uid):
+        """Use `uid`'s kept sides, as JSON keeps them."""
+        e = self.ledger.entry(uid)
+        return self.ledger.kept(e)["sides"]
 
     def test_rebaseline_ledger_moved(self):
         # A use that ends while the rebaseline re-scores (uses refuse

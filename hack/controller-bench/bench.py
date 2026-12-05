@@ -28,7 +28,10 @@ objective.py, ledger.py, runner.py and view.py.
                        gate items it recorded; then a header line is
                        appended (its pins, commit and reference, the
                        reason, the names changed, its time, the uses
-                       re-scored). SPEC_SHA and every constant the verdict
+                       re-scored, and those unverified: a use whose rows
+                       are gone from its catalog isn't re-scored, its
+                       recorded verdict standing, and blocks nothing).
+                       SPEC_SHA and every constant the verdict
                        reads are the objective itself: no rebaseline moves
                        them, drops a pin or shrinks the objective's list
                        (ledger.py's rules)
@@ -178,7 +181,8 @@ def show_status(ledger):
         print(f"frozen {heads[0]['time']}{at(heads[0])}")
         for h in heads[1:]:
             print(f"rebaselined {h['time']}{at(h)}: {h.get('reason')}; changed {', '.join(h.get('changed') or ())}; "
-                  f"re-scored {', '.join(h.get('rescored') or ()) or 'none'}")
+                  f"re-scored {', '.join(h.get('rescored') or ()) or 'none'}"
+                  + (f"; unverified (rows gone) {', '.join(h['unverified'])}" if h.get("unverified") else ""))
         changed = ledger_lib.pins_changed(heads[-1]["pins"], objective.pins(spec.spec_sha()))
         print("every pin as the latest header has it" if not changed else
               f"CHANGED since: {', '.join(changed)} (uses refuse until `bench.py rebaseline`)")

@@ -50,7 +50,8 @@ worktree shares them, in a directory of mode 0700:
   spends nothing.
 - A pinned file's change is taken by `rebaseline` (reason given), which
   appends a header line and never rewrites one: header_of's fields, the
-  reason, the names that changed, its time and the uses it re-scored. It
+  reason, the names that changed, its time, the uses it re-scored and
+  those it couldn't (unverified, below). It
   holds the code to the latest header, never the other way: it refuses a
   pin the latest header holds and the code doesn't (none is dropped),
   OBJECTIVE leaving out a name the latest header's `objective` holds (a
@@ -66,11 +67,14 @@ worktree shares them, in a directory of mode 0700:
   from the sides the use kept (scored/<id>.json, a held use's
   private/<id>/tables.json): their jobs' rows in the catalog that scored
   them (the shared lake, a held use's the ledger's sim-db/), each catalog
-  indexed first so that its verdicts are this code's. It refuses, writing
-  nothing, where any use's verdict, primary point or interval, or gate
-  item's result differs from what the use recorded, naming them (a held
-  use's without numbers); where a use can't be re-scored (it kept no
-  sides, or its catalog has lost some of its rows); while a use's line
+  indexed first so that its verdicts are this code's. A use whose
+  catalog has lost some of its runs' rows (pruned from the shared lake,
+  say) is unverified: not re-scored, its recorded verdict standing, the
+  reference fixture the proof that the scoring is unchanged; the header
+  lists it (`unverified`), and it blocks nothing. It refuses, writing
+  nothing, where any other use's verdict, primary point or interval, or
+  gate item's result differs from what the use recorded, naming them (a
+  held use's without numbers); where a use kept no sides; while a use's line
   says started (a use runs, scoring under the code before; a DEV use whose
   runner was killed outright stays so until its line is seen to); and
   where the ledger changed while it re-scored. A failed or interrupted
@@ -782,17 +786,17 @@ def rows_gone(sides):
 def rescore(ledger, e):
     """What differs when done use `e` is scored again under the code as it
     is, from the sides it kept, in the catalog that scored it (a held use's
-    the ledger's sim-db/): differences'. Refuses a use that kept no sides,
-    or whose catalog lost some of its rows."""
+    the ledger's sim-db/): differences'; None for a use whose catalog lost
+    some of its runs' rows (pruned from the shared lake, say), which can't
+    be re-scored as it was. Refuses a use that kept no sides."""
     kept = ledger.kept(e)
     if not isinstance(kept, dict) or not isinstance(kept.get("sides"), dict):
         raise Refused(f"{e['id']} kept no sides: it can't be re-scored")
     sides = json_sides(kept["sides"])
     cells, seeds = plan_of(e)
     with cache_root(ledger.sim_db if is_held(e) else None):
-        gone = rows_gone(sides)
-        if gone:
-            raise Refused(f"{e['id']}: {gone} of its runs' rows are gone from its catalog: it can't be re-scored")
+        if rows_gone(sides):
+            return None
         _, tables = score_arms(e["kind"], e["arms"], cells, seeds, sides, cards=False)
     got = [{"arm": t["arm"], "judgement": json.loads(json.dumps(t["judgement"]))} for t in tables]
     return differences(e, kept.get("results") or [], got)
@@ -910,20 +914,29 @@ def rebaseline(ledger, reason, pins=None, paths=None, say=print):
             roots.append(root)
     for root in roots:
         index(root)
-    bad = []
+    bad, rescored, unverified = [], [], []
     for e in done:
         try:
-            bad += rescore(ledger, e)
+            got = rescore(ledger, e)
         except Refused as x:
             bad.append(str(x))
+            continue
+        if got is None:
+            unverified.append(e["id"])
+        else:
+            rescored.append(e["id"])
+            bad += got
     if bad:
         raise Refused("a re-score isn't what its use recorded, so the scoring isn't the header's; nothing is "
                       "written: " + "; ".join(bad))
+    if unverified:
+        say(f"{', '.join(unverified)} unverified: some of their runs' rows are gone from their catalog, so they "
+            "aren't re-scored; their recorded verdicts stand, the reference showing the scoring unchanged")
     with ledger.lock():
         if rebaselinable(ledger, pins) != (head, changed, done):
             raise Refused("the ledger changed while its uses were re-scored; nothing is written: run it again")
         record = {"kind": "header", "time": now(), **fields, "reason": reason.strip(), "changed": changed,
-                  "rescored": [e["id"] for e in done]}
+                  "rescored": rescored, "unverified": unverified}
         ledger.append(record)
     return record
 
