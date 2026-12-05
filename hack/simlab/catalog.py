@@ -409,6 +409,13 @@ ID_COLS = {"k", "src", "sec", "bin", "t_ms", "t_us", "node", "viewer", "seq", "s
 VERDICT_TABLES = ("verdicts", *verdict.DERIVED)
 # Written tables whose small files the index merges.
 WRITTEN = ("rows", *VERDICT_TABLES, "farm_index", "fields")
+# The one copy of raw.runs' (k, src) that a source holding a job twice is
+# read at: the first by cell (a matrix that reused a row of its own run's
+# holds it under two), then by its host numbers, then by rowid (the lake's
+# row id, each row's own, kept through merges): a total order, so every
+# read takes the same copy. One key's copies differ in nothing else (the
+# sims are deterministic), its row and trace included; its host numbers can.
+ONE_COPY = "QUALIFY row_number() OVER (PARTITION BY k, src ORDER BY cell, wall_s, rss_mb, rowid) = 1"
 NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 # How long snapshot() waits out a busy catalog metadata before it gives up.
 SNAPSHOT_BUSY_S = 2
@@ -1799,10 +1806,9 @@ def rows_sql(srcs, cache, cols, tmp):
         return out, None
     shape = q(json.dumps({n: ty for n, ty in fields.items()}))
     lst = ", ".join(q(s) for s in srcs)
-    # A flush holding one job under two cells (a matrix that reused a
-    # row of its own run's) holds its row twice: one is the job's.
+    # A flush holding one job twice holds its row twice: one is the job's.
     out.append(f"INSERT INTO raw.rows BY NAME SELECT k, src, unnest(json_transform(row_json, {shape})) "
-               f"FROM raw.runs WHERE src IN ({lst}) QUALIFY row_number() OVER (PARTITION BY k, src ORDER BY cell) = 1;")
+               f"FROM raw.runs WHERE src IN ({lst}) {ONE_COPY};")
     recs = []
     for i in range(0, len(paths), 200):
         for r in duck(f"SELECT src, name, list(DISTINCT sim) FILTER (WHERE sim IS NOT NULL) AS sims FROM ("
@@ -2292,11 +2298,11 @@ QUALIFY row_number() OVER (PARTITION BY k, tbl ORDER BY state = 's3' DESC, bytes
 # exp_runs' host numbers are the copy's in the job's flush, as job_runs
 # reads a copy (made later, with the scoring objects): the run its
 # experiment scores (arm_side's src).
-EXP_RUNS_SQL = """
+EXP_RUNS_SQL = f"""
 CREATE OR REPLACE VIEW main.exp_runs AS
 SELECT e.*, j.* EXCLUDE (k, seed, src) REPLACE (c.wall_s AS wall_s, c.rss_mb AS rss_mb)
 FROM main.experiment_jobs e JOIN main.jobs j USING (k)
-LEFT JOIN (SELECT k, src, wall_s, rss_mb FROM raw.runs QUALIFY row_number() OVER (PARTITION BY k, src ORDER BY cell) = 1) c
+LEFT JOIN (SELECT k, src, wall_s, rss_mb FROM raw.runs {ONE_COPY}) c
     ON c.k = e.k AND c.src = e.flush;
 CREATE OR REPLACE VIEW main.catalog_info AS SELECT key, value FROM raw.info;
 """
@@ -3554,10 +3560,11 @@ def scoring_sql(cols, temp=False, suite=None):
     getters = ",\n       ".join(f"TRY_CAST(({getter_sql(sql, cols)}) AS DOUBLE) AS {ident(name)}"
                                for name, sql, *_ in s.METRICS)
     out.append(f"""-- Every source's copy of a job (the catalog's raw.runs): its run's own
--- numbers, which another copy's needn't share (wall_s, rss_mb: its host's).
+-- numbers, which another copy's needn't share (wall_s, rss_mb: its host's);
+-- one copy of a source's (catalog.py's ONE_COPY).
 CREATE OR REPLACE VIEW job_runs AS
 SELECT k, src, cell, arm, seed, trace, wall_s, rss_mb FROM raw.runs
-QUALIFY row_number() OVER (PARTITION BY k, src ORDER BY cell) = 1;
+{ONE_COPY};
 -- The metric values (metric_defs') of the runs in `runs`, a list of
 -- {{'k', 'src'}}, one a metric a run has a value of: k, src (the run's
 -- source, the job's own, jobs.src, where NULL), metric, value. A run reads

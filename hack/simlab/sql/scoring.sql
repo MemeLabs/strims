@@ -392,16 +392,18 @@ CREATE OR REPLACE MACRO arm_cells_of(cell_list, a_jobs, b_jobs, overhead := fals
     LEFT JOIN brks b ON b.cell = c.cell
     LEFT JOIN wvs v ON v.cell = c.cell;
 
--- An arm's score against the base over the cells (arm_cells_of): its
+-- An arm's score from its cells, arm_cells_of's rows as a list of their
+-- structs (ranked for overhead with `overhead`, as they were): its
 -- collapsed runs and the base's, the geometric means over cells of its
 -- lag p99 ratio (p99) and its wire per useful byte ratio (wire), every
 -- break, every waiver, and rank_key, by which arms rank: broken ones
 -- last, then fewer collapsed runs, then the lower p99 (wire when ranked
--- for overhead).
-CREATE OR REPLACE MACRO arm_score_of(cell_list, a_jobs, b_jobs, overhead := false, lag_ceiling := @{lag_ceiling},
-                                     lag_budget := 'inf'::DOUBLE, guard_ratio := @{guard_ratio}) AS TABLE
-    WITH c AS (FROM arm_cells_of(cell_list, a_jobs, b_jobs, overhead := overhead, lag_ceiling := lag_ceiling,
-                                 lag_budget := lag_budget, guard_ratio := guard_ratio)),
+-- for overhead). Given the cells a caller shows, it sums those very rows:
+-- two evaluations of arm_cells_of in one query are two reads of its
+-- tables, which needn't agree, so simlab.scoring evaluates it once for
+-- both.
+CREATE OR REPLACE MACRO arm_score_from(cells, overhead := false) AS TABLE
+    WITH c AS (SELECT unnest(cell) FROM (SELECT unnest(cells) AS cell)),
     t AS (
         SELECT coalesce(sum(kb), 0) AS collapsed, coalesce(sum(ka), 0) AS base_collapsed,
                exp(compensated_sum(list(ln(lag) ORDER BY cell_ord) FILTER (WHERE lag IS NOT NULL)) / count(lag)) AS p99,
@@ -415,6 +417,15 @@ CREATE OR REPLACE MACRO arm_score_of(cell_list, a_jobs, b_jobs, overhead := fals
            {'broken': len(breaks) > 0, 'collapsed': collapsed,
             'by': coalesce(CASE WHEN overhead THEN wire ELSE p99 END, 'inf'::DOUBLE)} AS rank_key
     FROM t;
+
+-- An arm's score against the base over the cells: arm_score_from of
+-- arm_cells_of's rows.
+CREATE OR REPLACE MACRO arm_score_of(cell_list, a_jobs, b_jobs, overhead := false, lag_ceiling := @{lag_ceiling},
+                                     lag_budget := 'inf'::DOUBLE, guard_ratio := @{guard_ratio}) AS TABLE
+    FROM arm_score_from((SELECT list(c ORDER BY cell_ord)
+                         FROM arm_cells_of(cell_list, a_jobs, b_jobs, overhead := overhead, lag_ceiling := lag_ceiling,
+                                           lag_budget := lag_budget, guard_ratio := guard_ratio) c),
+                        overhead := overhead);
 
 -- An experiment's arm as a side: its jobs (experiment_jobs), each run's
 -- source its index line's flush, in its cells' order. An arm holding two

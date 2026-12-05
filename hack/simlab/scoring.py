@@ -266,15 +266,15 @@ def ratio_text(x):
 
 @dataclasses.dataclass
 class ArmScore:
-    """An arm against the base on the same seeds (arm_score_of and
-    arm_cells_of): its collapsed runs and the base's, the geometric means
-    over cells of its lag p99 ratio (p99) and its wire bytes per useful
-    byte (wire), the guardrails it broke (GUARDRAILS; arm_cells_of's
-    breaks), each cell's collapses, lag p99 ratio and waived guards
-    (arm_cells_of's rows), whether it was ranked for overhead, its rank
-    key (broken arms last, then fewer collapsed runs, then the lower lag
-    p99 ratio, or wire per useful byte when ranked for overhead), and the
-    guards its cells waived (arm_cells_of's waivers)."""
+    """An arm against the base on the same seeds (arm_cells_of, and
+    arm_score_from over the same rows): its collapsed runs and the base's,
+    the geometric means over cells of its lag p99 ratio (p99) and its wire
+    bytes per useful byte (wire), the guardrails it broke (GUARDRAILS;
+    arm_cells_of's breaks), each cell's collapses, lag p99 ratio and waived
+    guards (arm_cells_of's rows), whether it was ranked for overhead, its
+    rank key (broken arms last, then fewer collapsed runs, then the lower
+    lag p99 ratio, or wire per useful byte when ranked for overhead), and
+    the guards its cells waived (arm_cells_of's waivers)."""
     title: str
     collapsed: int
     base_collapsed: int
@@ -319,7 +319,9 @@ def arm_score(cells, base, arm, title=None, rank="lag", lag_budget=None, lag_cei
     Ranked either way, a cell whose median dishonest lag p99 is at
     SATURATED_WINDOWS (simlab.suite's) of its runs' live window or past
     it on both sides waives defector_gain's guard (arm_cells_of's
-    defector_saturated)."""
+    defector_saturated). The cells are evaluated once, into a TEMP table,
+    and the header is summed from those rows (arm_score_from): it is its
+    cell lines' sums, whatever two evaluations of arm_cells_of would read."""
     overhead = rank == "overhead"
     # No budget is an infinite one.
     budget = lag_budget if overhead and lag_budget is not None else math.inf
@@ -328,8 +330,11 @@ def arm_score(cells, base, arm, title=None, rank="lag", lag_budget=None, lag_cei
             f"lag_budget := '{float(budget)!r}'::DOUBLE")
     cl, ab = cell_list(cells), "(SELECT s FROM side_a), (SELECT s FROM side_b)"
     got = query(sides_sql(side_a=base, side_b=arm) + f"""
-SELECT (SELECT list(c ORDER BY cell_ord) FROM arm_cells_of({cl}, {ab}, {opts}) c) AS cells,
-       (SELECT s FROM arm_score_of({cl}, {ab}, {opts}) s) AS score;""")[0]
+CREATE OR REPLACE TEMP TABLE arm_cells_got AS
+SELECT (SELECT list(c ORDER BY cell_ord) FROM arm_cells_of({cl}, {ab}, {opts}) c) AS cells;
+SELECT (SELECT cells FROM arm_cells_got) AS cells,
+       (SELECT s FROM arm_score_from((SELECT cells FROM arm_cells_got), overhead := {str(overhead).lower()}) s)
+           AS score;""")[0]
     sc, key = got["score"], got["score"]["rank_key"]
     return ArmScore(title, sc["collapsed"], sc["base_collapsed"], sc["p99"], sc["wire"], sc["breaks"],
                     got["cells"] or [], overhead, (key["broken"], key["collapsed"], key["by"]), sc["waivers"] or [])

@@ -12,6 +12,9 @@ fixtures:
               from arm_side's, and scoring an experiment's arms by name
               (score, arm_scores), whose JSON holds what the text shows.
               Zeros compare without their sign, as in golden.compare.
+  OneEvaluation
+              an arm score's header is the sums over its cell lines, of
+              one evaluation of arm_cells_of, though its reads disagree.
   Reference   golden.py's reference reads a farm run's host numbers as
               the macros do: its copy's in its flush.
   Arithmetic  compensated_sum against Python's sum(), a mean difference
@@ -108,14 +111,19 @@ def lines(text):
 
 
 class Golden(unittest.TestCase):
+    @staticmethod
+    def setup_sql():
+        """The fixtures' tables, as SQL making them."""
+        q = lambda t: suite.q(str(FIXTURES / f"{t}.parquet"))
+        return (f"CREATE SCHEMA raw; CREATE TABLE raw.runs AS FROM read_parquet({q('runs')});\n"
+                + "".join(f"CREATE TABLE {t} AS FROM read_parquet({q(t)});\n"
+                          for t in ("rows", "verdicts", "jobs", "experiment_jobs", "experiment_cells")))
+
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.db = Path(cls.tmp.name) / "golden.duckdb"
-        q = lambda t: suite.q(str(FIXTURES / f"{t}.parquet"))
-        cls.sql = (f"CREATE SCHEMA raw; CREATE TABLE raw.runs AS FROM read_parquet({q('runs')});\n"
-                   + "".join(f"CREATE TABLE {t} AS FROM read_parquet({q(t)});\n"
-                             for t in ("rows", "verdicts", "jobs", "experiment_jobs", "experiment_cells")))
+        cls.sql = cls.setup_sql()
         cls.cases = json.loads(gzip.decompress((FIXTURES / "golden.json.gz").read_bytes()))["cases"]
 
     @classmethod
@@ -184,6 +192,48 @@ class Golden(unittest.TestCase):
         self.assertRegex(text, r"guardrails (?!ok)")
         self.assertIn(" [0.00,inf]", text)
         self.assertIn("[-inf,+inf]", text)
+
+
+class OneEvaluation(unittest.TestCase):
+    """An arm score over the fixtures whose verdicts read otherwise at
+    every read (the n-th read gives each row n times, a sequence counting
+    the reads): its header's collapsed runs, the base's and its breaks are
+    still the sums over its cell lines, the one evaluation of arm_cells_of
+    that gives both."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.db = Path(cls.tmp.name) / "reads.duckdb"
+        database(cls.db, Golden.setup_sql())
+        suite.simdb().duck("ALTER TABLE verdicts RENAME TO verdicts_read; CREATE SEQUENCE verdict_reads;\n"
+                           "CREATE VIEW verdicts AS SELECT v.* FROM verdicts_read v, range(1, 10001) r(i) "
+                           "WHERE r.i <= (SELECT nextval('verdict_reads'));", db=cls.db, out=None)
+        cls.cases = json.loads(gzip.decompress((FIXTURES / "golden.json.gz").read_bytes()))["cases"]
+
+    @classmethod
+    def tearDownClass(cls):
+        scoring.SCORE_DB = None
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        scoring.SCORE_DB = self.db
+
+    def test_the_header_is_its_cell_lines_sums(self):
+        collapsed = 0
+        for case in self.cases:
+            sides = {arm: {(c, seed): (k, src) for c, seed, k, src in side} for arm, side in case["sides"].items()}
+            for kind, budgets in golden.RANKS.items():
+                for budget in budgets:
+                    sc = scoring.arm_score(case["cells"], sides[case["base"]], sides[case["arm"]], "t", kind, budget)
+                    with self.subTest(case=case["exp"], rank=kind, budget=budget):
+                        self.assertEqual((sc.collapsed, sc.base_collapsed),
+                                         (sum(c["kb"] for c in sc.cells), sum(c["ka"] for c in sc.cells)))
+                        self.assertEqual(sc.breaks, [b for c in sc.cells for b in c["breaks"]])
+                    collapsed += sc.collapsed
+        # The reads differ, and the fixtures' arms collapse.
+        self.assertGreater(collapsed, 0)
+        self.assertGreater(scored("SELECT currval('verdict_reads') AS n;")[0]["n"], 1)
 
 
 class Reference(unittest.TestCase):
