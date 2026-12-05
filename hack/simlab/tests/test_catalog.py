@@ -25,9 +25,15 @@ simlab.verdict's derive pool:
                at once do the work once; compacting the lock refuses is
                skipped, the index succeeding, and the next index compacts
   Pins         a connection reads one snapshot through an index and its
-               compacting (the snapshot it superseded kept, however old;
-               older ones let go), and pinned()'s readers share one
-               across connections, an index inside reading the latest
+               compacting, which keeps every snapshot while it reads, the
+               next index's letting go of the older ones (the snapshot
+               the index superseded kept, however old); a reader in a
+               transaction reads its rows through another process's
+               compacting, a table a write replaced whole among them,
+               and that snapshot goes at the compacting after it; and
+               pinned()'s readers share one across connections, through
+               an index inside reading the latest and another process's
+               compacting
   Crash        every commit of an index names only files fsynced with
                their directories, its links among them; a write outside a
                transaction commits by itself; with every file the last
@@ -407,6 +413,13 @@ def child_index(root):
     return dataclasses.asdict(got), [e.kind for e in events]
 
 
+def child_compact(root):
+    """compact(keep_minutes=0) in a forkserver's child over the fixture at
+    `root`, as another process's index compacts: what it returned."""
+    os.environ["SIM_DB_ROOT"] = str(Path(root) / "target" / "sim-db")
+    return catalog.compact(keep_minutes=0)
+
+
 class Child(Fixture):
     def test_an_index_in_a_forkserver_child(self):
         held = engine.connect()
@@ -697,23 +710,60 @@ class Pins(Fixture):
         return [r["id"] for r in catalog.lake("SELECT snapshot_id AS id FROM ducklake_snapshots('lake') ORDER BY id;")]
 
     def test_a_connection_reads_one_snapshot_through_an_index_and_its_compacting(self):
-        # Every snapshot an hour old: compacting keeps the one the next
-        # index supersedes, whatever its age, and lets the others go.
+        # Every snapshot an hour old: compacting keeps them all while the
+        # connection reads, then the one the index superseded, whatever its
+        # age, letting the others go.
         sqlite("UPDATE ducklake_snapshot SET snapshot_time = '2026-01-01 00:00:00.000000+00'")
         old = self.snapshots()
         with catalog.connected() as conn:
             before = store.results(conn, self.SQL)
             self.add_source("suite/wt/pins-connection")
-            got, _ = self.index()
+            got, events = self.index()
             self.assertTrue(got.changed)
+            self.assertEqual(got.compact_skipped, catalog.READ_HELD)
+            self.assertIn(f"index: compacting merged the files and kept the snapshots ({catalog.READ_HELD}); the next "
+                          "index compacts", [e.message for e in events])
             # jobs, raw.sources and the snapshots as the index found them,
             # their files kept.
             self.assertEqual(store.results(conn, self.SQL), before)
+            self.assertEqual([v for v in old if v in self.snapshots()], old)
+        again, events = self.index()
+        self.assertEqual((again.changed, again.compact_skipped), (False, None))
+        self.assertEqual([e.message for e in events][:1], ["index: compacting (the last index skipped it)"])
         now = catalog.lake(self.SQL)[0]
         self.assertEqual((now["sources"], now["jobs"]), (before[0]["sources"] + 1, before[0]["jobs"] + 1))
         kept = self.snapshots()
         self.assertEqual([v for v in old if v in kept], [old[-1]])
         self.assertGreater(kept[-1], old[-1])
+
+    def compacted_elsewhere(self):
+        """compact(keep_minutes=0) in another process: what it returned."""
+        with cf.ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("forkserver")) as ex:
+            return ex.submit(child_compact, str(self.root)).result(timeout=300)
+
+    def test_a_reader_in_a_transaction_reads_its_snapshot_through_another_processs_compacting(self):
+        # A table whose rows a write replaces whole, as an index's writes
+        # replace a table's: only the snapshots before it read its file.
+        sql = "SELECT count(*) AS n FROM raw.pins_probe;"
+        catalog.lake("CREATE TABLE raw.pins_probe AS SELECT range AS x FROM range(100);", write=True, out=None)
+        self.addCleanup(catalog.lake, "DROP TABLE IF EXISTS raw.pins_probe;", write=True, out=None)
+        with catalog.connected() as conn:
+            conn.execute("BEGIN")
+            self.assertEqual(store.results(conn, sql), [{"n": 100}])
+            at = conn.execute("SELECT id FROM ducklake_current_snapshot('lake')").fetchone()[0]
+            catalog.lake("DELETE FROM raw.pins_probe; INSERT INTO raw.pins_probe SELECT range FROM range(50);",
+                         write=True, out=None)
+            # Compacting with no window would let the reader's snapshot go,
+            # and its next statement read the table's files at it: none.
+            held = self.compacted_elsewhere()
+            self.assertEqual(store.results(conn, sql), [{"n": 100}])
+            self.assertIn(at, self.snapshots())
+            self.assertRegex(held, r"^a reader held the catalog \(lake/readers\.lock\)")
+            conn.execute("COMMIT")
+        # The reader gone, the next compacting lets its snapshot go.
+        self.assertIsNone(self.compacted_elsewhere())
+        self.assertNotIn(at, self.snapshots())
+        self.assertEqual(catalog.lake(sql), [{"n": 50}])
 
     def test_pinned_readers_share_one_snapshot_across_connections(self):
         with catalog.pinned() as version:
@@ -726,6 +776,9 @@ class Pins(Fixture):
             with catalog.pinned() as inner:
                 self.assertEqual(inner, version)
                 self.assertEqual(catalog.lake(self.SQL), before)
+            self.assertEqual(catalog.lake(self.SQL), before)
+            # With no connection open, the block holds its snapshot.
+            self.assertEqual(self.compacted_elsewhere(), catalog.READ_HELD)
             self.assertEqual(catalog.lake(self.SQL), before)
         after = catalog.lake(self.SQL)[0]
         self.assertEqual(after["sources"], before[0]["sources"] + 1)

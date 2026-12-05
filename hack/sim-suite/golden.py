@@ -367,8 +367,9 @@ def compared_pinned(ref, e, ref_rows, new):
     """compared_experiment with every score at one snapshot of the catalog
     (catalog.pinned), whatever other checkouts index meanwhile; scored
     again at the latest, up to PIN_TRIES times, where that snapshot goes
-    from under it (compacting keeps one keep_minutes past the next: one
-    that ran longer, or another process's compacting), what it printed
+    from under it (the block holds it against compacting, but for a
+    compacting that takes no readers' lock, another checkout's older
+    code's, which keeps it keep_minutes past the next), what it printed
     printed once."""
     for left in range(PIN_TRIES - 1, -1, -1):
         out, version = io.StringIO(), None

@@ -45,9 +45,10 @@ DuckLake, so that any question is one SQL statement over it.
   availability(exp=None) -> engine.Result
                  what the catalog holds of each job, table by table (of
                  experiment `exp`'s jobs)
-  compact(keep_minutes=15)
-                 merges the written tables' small files, and lets go of
-                 the snapshots superseded more than keep_minutes ago
+  compact(keep_minutes=15) -> str | None
+                 merges the written tables' small files, and while no
+                 reader reads, lets go of the snapshots superseded more
+                 than keep_minutes ago (below); why it kept them, if so
   wal() -> bool
                  puts the catalog's metadata in WAL mode (below), as each
                  index does
@@ -98,12 +99,20 @@ catalog as one index left it: the tables, views and macros an index
 makes again stay under them. Inside `pinned()` every reader the thread
 opens takes the block's one snapshot (the scorecards golden scores an
 experiment in one); `index` and `compact` read the latest whatever pin
-is set. A snapshot stays until `compact` finds it superseded more than
-keep_minutes ago, so a reader on it keeps its tables, and the files they
-read, for that long after the next index; one pinned past that fails
-(DuckLake: no snapshot at that version) rather than read a catalog whose
-files went. Pools' readers (the console's, engine.Pool) aren't pinned:
-each query reads the latest as it starts, and the console refreshes them.
+is set. Pools' readers (the console's, engine.Pool) aren't pinned: each
+query reads the latest as it starts, and the console refreshes them.
+A snapshot, and the files it reads, stay while any reader may read it:
+a DuckLake reader whose snapshot goes while its transaction is open
+reads on without an error, a table whose files went reading empty
+(simlab.engine's docs). Every reader holds the catalog's readers' lock
+(engine.reading, lake/readers.lock), `connected`'s and `lake`'s for
+their connection, `pinned()` for its block, a pool's for each query,
+and `compact` lets go of snapshots and files only while none holds it
+(engine.alone), else keeping them for the next index's compacting. A
+reader that comes while it does waits for it. Each reader then reads
+every snapshot it may read, however long it runs; one pinned at a
+snapshot `compact` let go of before it opened fails (DuckLake: no
+snapshot at that version).
 `snapshot` reads the latest from the SQLite metadata alone, without
 DuckLake: a reader whose snapshot isn't it was opened before an index,
 whichever process ran that one (the console refreshes its readers then).
@@ -126,8 +135,10 @@ index's writes (the transaction, the statistics' flag, compacting) are
 tried again after each of WRITE_RETRY_S's waits while the lock refuses
 them: a refusal SQLite gives at once, or one that outlasted the timeout.
 Compacting that the lock refuses past them is skipped, the index saying
-why and succeeding (its data are in); lake/compact.skipped says so until
-an index compacts, the next one doing it even with nothing else to do.
+why and succeeding (its data are in), as is letting go of snapshots
+while a reader holds the catalog (above); lake/compact.skipped says so
+until an index compacts, the next one doing it even with nothing else to
+do.
 
 `index` brings the catalog up to date with the cache (the suite's and
 the farm's flushes), the suite's and the farm's indexes, the farm's costs
@@ -142,9 +153,12 @@ cast. A source gone from the cache (simdb.py gc) leaves the catalog at
 the next index, and its files with it. The rows, the verdicts and the
 metadata tables are written by the lake, and its small files are merged
 at the end of each index (ducklake_merge_adjacent_files); snapshots
-superseded more than 15 minutes before, and the files only they read, go
-then too. After each
-write the tables' statistics are marked as holding NULLs (null_stats).
+superseded more than 15 minutes before, the files only they read, and
+those the merges replaced go then too, while no reader holds the
+catalog (above): the 15 minutes spare readers that take no lock
+(another checkout's older code, a DuckDB CLI) whose reads are shorter.
+After each write the tables' statistics are marked as holding NULLs
+(null_stats).
 
 DuckDB writes the lake's Parquet files without fsync and commits the
 SQLite metadata with one, so each write's commit first fsyncs the files
@@ -419,6 +433,9 @@ ONE_COPY = "QUALIFY row_number() OVER (PARTITION BY k, src ORDER BY cell, wall_s
 NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 # How long snapshot() waits out a busy catalog metadata before it gives up.
 SNAPSHOT_BUSY_S = 2
+# Why compact() left the snapshots and files it would let go of.
+READ_HELD = (f"a reader held the catalog (lake/{engine.READERS_LOCK}): the snapshots and files it may read "
+             "kept")
 # How long the switch to WAL waits for the readers in flight: while it
 # waits, readers that come wait for it, and a connection opened by older
 # code fails past the sqlite extension's 5 s.
@@ -475,8 +492,11 @@ def connected(write=False, threads=None, memory=None, scoring=False):
     process whose verdicts aren't the ones the catalog serves reads its
     own (privately), and with `scoring` its own scoring objects wherever
     the catalog's aren't the ones it makes (scoring_served); one inside
-    latest() reads the catalog as it is."""
-    with store_host.spilling() as tmp:
+    latest() reads the catalog as it is. A reader's reads are held against
+    the catalog's compacting while the block runs (engine.reading)."""
+    with store_host.spilling() as tmp, contextlib.ExitStack() as held:
+        if not write:
+            held.enter_context(engine.reading(lake_root()))
         try:
             if write:
                 conn = engine.writer(lake_root(), threads, memory, tmp)
@@ -517,24 +537,26 @@ def lake(sql, write=False, out="json", threads=None, memory=None):
 def pinned():
     """The readers this thread opens in the block (connected's, lake's) at
     one snapshot, the latest as the block starts (an enclosing block's, for
-    one inside another); yields its id. store_host.DuckError when the
-    catalog can't be read."""
+    one inside another); yields its id. The snapshot is held against the
+    catalog's compacting until the block ends (engine.reading), connections
+    or none. store_host.DuckError when the catalog can't be read."""
     have = getattr(PIN, "version", None)
     if have is not None:
         yield have
         return
-    try:
-        conn = engine.connect()
+    with engine.reading(lake_root()):
         try:
-            PIN.version = engine.latest_snapshot(conn, lake_root())
+            conn = engine.connect()
+            try:
+                PIN.version = engine.latest_snapshot(conn, lake_root())
+            finally:
+                conn.close()
+        except engine.duckdb.Error as e:
+            raise store_host.DuckError(str(e)) from None
+        try:
+            yield PIN.version
         finally:
-            conn.close()
-    except engine.duckdb.Error as e:
-        raise store_host.DuckError(str(e)) from None
-    try:
-        yield PIN.version
-    finally:
-        PIN.version = None
+            PIN.version = None
 
 
 @contextlib.contextmanager
@@ -4134,44 +4156,59 @@ def served_note():
 
 
 def compact(keep_minutes=15):
-    """Merges the written tables' small files, and lets go of the snapshots
-    the next one superseded more than `keep_minutes` ago (and the files
-    only they read): a reader opened on a snapshot while it was the latest
-    has that long after the next index before its catalog goes (the latest
-    stays whatever its age)."""
+    """Merges the written tables' small files, then, while no reader of the
+    catalog reads (engine.alone, the module docs), lets go of the snapshots
+    the next one superseded more than `keep_minutes` ago, and deletes the
+    files that only those read or that merges replaced, scheduled for
+    deletion more than `keep_minutes` ago: None, or why it left them for a
+    later compacting (a reader held the catalog). The latest snapshot stays
+    whatever its age. The age spares the readers that take no lock (another
+    checkout's older code, a DuckDB CLI) whose reads are shorter than it."""
     with latest():
         have = set(lake_columns())
         gone = [r["id"] for r in lake(
             "SELECT snapshot_id AS id FROM (SELECT snapshot_id, lead(snapshot_time) OVER (ORDER BY snapshot_id) AS "
             "next FROM ducklake_snapshots('lake')) "
             f"WHERE next < now() - INTERVAL {int(keep_minutes)} MINUTE ORDER BY id;")]
-        sql = [f"CALL ducklake_merge_adjacent_files('lake', {q(t)}, schema => 'raw');" for t in WRITTEN if t in have]
-        if gone:
-            sql.append(f"CALL ducklake_expire_snapshots('lake', versions => [{', '.join(str(int(v)) for v in gone)}]);")
-        sql.append(f"CALL ducklake_cleanup_old_files('lake', older_than => now() - INTERVAL {int(keep_minutes)} MINUTE);")
-        lake("\n".join(sql), write=True, out=None)
+        merges = [f"CALL ducklake_merge_adjacent_files('lake', {q(t)}, schema => 'raw');" for t in WRITTEN if t in have]
+        if merges:
+            lake("\n".join(merges), write=True, out=None)
+        with engine.alone(lake_root()) as free:
+            if free:
+                versions = ", ".join(str(int(v)) for v in gone)
+                sql = [f"CALL ducklake_expire_snapshots('lake', versions => [{versions}]);"] if gone else []
+                sql.append(f"CALL ducklake_cleanup_old_files('lake', older_than => now() - INTERVAL "
+                           f"{int(keep_minutes)} MINUTE);")
+                lake("\n".join(sql), write=True, out=None)
         null_stats()
+    return None if free else READ_HELD
 
 
 def skipped_path():
-    """lake/compact.skipped: why the last index to compact skipped it (the
-    module docs); there until an index compacts."""
+    """lake/compact.skipped: why the last index to compact skipped it, or
+    kept the snapshots (the module docs); there until an index compacts."""
     return lake_root() / "compact.skipped"
 
 
 def compacted(say):
     """compact(), retried while the catalog's lock refuses it (each of its
     steps rolls back whole, and the merges again find what is left): None
-    once done, or why it was skipped, the lock refusing it past the retries
-    (skipped_path keeps it, and the next index compacts)."""
+    once done, or why it was skipped, the lock refusing it past the retries,
+    or why it kept the snapshots and files it would let go of, a reader
+    holding the catalog (skipped_path keeps either, and the next index
+    compacts)."""
     try:
-        retried(compact, say, "compacting")
+        why = retried(compact, say, "compacting")
     except store_host.DuckError as e:
         if not locked_out(e):
             raise
         why = f"the catalog stayed locked through {len(WRITE_RETRY_S) + 1} tries: " + " ".join(str(e).split())
         skipped_path().write_text(why + "\n")
         say("write", f"index: compacting skipped ({why}); the next index compacts")
+        return why
+    if why:
+        skipped_path().write_text(why + "\n")
+        say("write", f"index: compacting merged the files and kept the snapshots ({why}); the next index compacts")
         return why
     skipped_path().unlink(missing_ok=True)
     return None

@@ -32,7 +32,32 @@ and autoinstalling off:
                      (below), as every reader and the writer do first
   close(conn)        a reader's or the writer's end: a transaction left
                      open rolled back and the catalog detached, then closed
+  reading(lake)      the block's reads of the catalog held against its
+                     compacting (below): READERS_LOCK shared
+  alone(lake)        whether no reader holds READERS_LOCK, which the block
+                     then holds exclusively
   store(db)          a fold's DuckDB file
+
+Readers and compacting. A DuckLake reader whose snapshot
+ducklake_expire_snapshots removes while its transaction is open reads on
+without an error: its next statement lists the table files the metadata
+still gives that snapshot, and a table whose files only expired
+snapshots read has none, so a count reads 0 (a new transaction fails
+instead: no snapshot at that version). ducklake_cleanup_old_files
+deletes the files of expired snapshots, and those merge_adjacent_files
+replaced, under a scan that listed them. DuckLake guards readers only by
+age (files scheduled for deletion long enough ago), which holds for
+reads shorter than the age, and the lab's reads have no bound (the
+CLI's, a pinned block's). So every reader holds READERS_LOCK
+(lake/readers.lock) shared while it reads, a Pool's for each query
+(Pool.connection), simlab.catalog's for each connection and pinned
+block, and simlab.catalog's compacting lets go of snapshots and files
+only inside `alone`: it takes the lock exclusively without waiting, and
+while any reader holds it, it leaves them for a later compacting. A
+reader that comes meanwhile waits for it to end, but for one its own
+thread opens, which reads the latest snapshot. An flock belongs to its
+open file, so a process's own readers hold off its compacting as
+another's do, and a holder that dies lets go of it.
 
 Every attach of the catalog waits out another connection's lock on its
 SQLite metadata for up to BUSY_TIMEOUT_S (the sqlite extension's
@@ -106,6 +131,7 @@ import contextlib
 import dataclasses
 import datetime
 import decimal
+import fcntl
 import json
 import os
 import re
@@ -135,6 +161,11 @@ SAFE = 2 ** 53 - 1
 # How long a connection to the catalog's SQLite metadata waits out
 # another's lock before it fails (the module docs).
 BUSY_TIMEOUT_S = 300
+# The file under a lake that its readers hold shared and its compacting
+# exclusively (the module docs).
+READERS_LOCK = "readers.lock"
+# Whether this thread is inside alone()'s block (`held`).
+ALONE = threading.local()
 
 
 class PinError(RuntimeError):
@@ -380,6 +411,50 @@ def close(conn):
         finally:
             cur.close()
     conn.close()
+
+
+@contextlib.contextmanager
+def reading(lake):
+    """The block's reads of the catalog at `lake` held against its
+    compacting (the module docs): READERS_LOCK shared, waited for while a
+    compacting holds it. A lake without its dir has no catalog to hold;
+    a thread inside alone()'s block holds it already."""
+    if getattr(ALONE, "held", False):
+        yield
+        return
+    try:
+        fd = os.open(Path(lake) / READERS_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+    except FileNotFoundError:
+        yield
+        return
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH)
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def alone(lake):
+    """Whether no reader of the catalog at `lake` holds READERS_LOCK (the
+    module docs), the block then holding it exclusively; it never waits.
+    A reader the block's thread opens in it takes no lock (reading): it
+    reads the latest snapshot, which compacting keeps, and closes in the
+    block."""
+    fd = os.open(Path(lake) / READERS_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        ALONE.held = True
+        try:
+            yield True
+        finally:
+            ALONE.held = False
+    finally:
+        os.close(fd)
 
 
 def store(db, threads=2, memory="1GB", tmp=None):
@@ -995,12 +1070,14 @@ class Pool:
 
     @contextlib.contextmanager
     def connection(self):
-        """A reader, held while the block runs."""
-        gen, conn = self._acquire()
-        try:
-            yield conn
-        finally:
-            self._release(gen, conn)
+        """A reader, held while the block runs, its reads held against the
+        catalog's compacting (reading): an idle pool holds nothing."""
+        with reading(self.lake):
+            gen, conn = self._acquire()
+            try:
+                yield conn
+            finally:
+                self._release(gen, conn)
 
     def query(self, sql, params=None, max_rows=10_000, timeout_s=30.0, text=False, temporal_text=False):
         """Runs `sql` through the gate on a free reader (run): its first

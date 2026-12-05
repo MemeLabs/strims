@@ -7,7 +7,8 @@ reads outside the lake, the settings locked); the values against the
 console's API (testdata/json_types.json, its JSON for every DuckDB type)
 and the CLI (simdb.duck's JSON and -table text); parameters;
 the timeout's interrupt and its race with the next query; the pool and
-its refresh; scripts as the CLI runs them:
+its refresh, its queries holding off compacting (alone) and an idle one
+not; scripts as the CLI runs them:
 
   python3 hack/simlab/tests/test_engine.py
 """
@@ -409,6 +410,23 @@ class Pool(Lake):
         with self.assertRaises(engine.QueryError) as cm:
             pool.query("SELECT 1")
         self.assertEqual(cm.exception.status, 503)
+
+    def test_a_query_holds_off_compacting_and_an_idle_pool_holds_nothing(self):
+        self.query("SELECT 1")
+        with self.pool.connection():
+            with engine.alone(self.lake) as free:
+                self.assertFalse(free)
+        with engine.alone(self.lake) as free:
+            self.assertTrue(free)
+            # Its own thread's reads take no lock; another's wait for it.
+            self.assertEqual(self.query("SELECT 6 AS x").values(), [[6]])
+            done = []
+            waiter = threading.Thread(target=lambda: done.append(self.query("SELECT 7 AS x").values()))
+            waiter.start()
+            time.sleep(0.3)
+            self.assertEqual(done, [])
+        waiter.join(10)
+        self.assertEqual(done, [[[7]]])
 
     def test_new_tables_reach_the_readers_after_a_refresh(self):
         w = engine.writer(self.lake)
