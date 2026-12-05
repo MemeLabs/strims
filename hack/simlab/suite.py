@@ -1295,12 +1295,13 @@ class Matrices:
 def arm_spec(name, arm):
     """Arm `name` of write_matrices' `arms` as (ref, its settings): a ref
     alone, or {"ref": ref, "env": {KEY: VALUE}}, its settings {} where its
-    env is empty or missing. ValueError for any other form."""
+    env is empty, None or missing. ValueError for any other form, an env
+    that isn't a mapping among them."""
     if isinstance(arm, str):
         return arm, {}
     env = arm.get("env") if isinstance(arm, dict) else None
     if (not isinstance(arm, dict) or not isinstance(arm.get("ref"), str) or set(arm) - {"ref", "env"}
-            or not isinstance(env or {}, dict)
+            or not (env is None or isinstance(env, dict))
             or not all(isinstance(k, str) and isinstance(v, str) for k, v in (env or {}).items())):
         raise ValueError(f"arm {name}: a ref, or {{'ref': ref, 'env': {{KEY: VALUE}}}} of strings, not {arm!r}")
     return arm["ref"], dict(sorted((env or {}).items()))
@@ -1340,13 +1341,14 @@ def write_matrices(cells, seeds, arms=None, sets=None, ref="HEAD", knob=None, en
     its flags comma-separated). An arm of `arms` may carry settings of
     its own, {name: {"ref": ref, "env": {KEY: VALUE}}}: its matrices'
     arm is then a table of its commit and those settings, which farm.py
-    lays over the cell's [env] (the axes over both), and the settings
-    name the run beside its commit; an arm with an empty env, or none, is
-    its ref alone. The index keeps each arm's commit (`arms`, {name:
-    sha}) and, where some arm has settings, those arms' (`arm_env`,
-    {name: {KEY: VALUE}}). The others are scored against `against`,
-    by default the first. `env` is --env's settings as given (KEY=VALUE),
-    which `cells` carry (cells(env=)), and names the run with them;
+    lays over the cell's [env] (the axes over both), the first arm's in
+    its canary too, and the settings name the run beside its commit; an
+    arm with an empty env, or none, is its ref alone. The index keeps
+    each arm's commit (`arms`, {name: sha}) and, where some arm has
+    settings, those arms' (`arm_env`, {name: {KEY: VALUE}}). The others
+    are scored against `against`, by default the first. `env` is --env's
+    settings as given (KEY=VALUE), which `cells` carry (cells(env=)), and
+    names the run with them;
     `question` is what the run asks. Raises ValueError for an arm that is
     neither a ref nor such a table, or whose settings set a seed axis;
     exits when `against` is none of the arms, its matrices written."""
@@ -1385,6 +1387,7 @@ def write_matrices(cells, seeds, arms=None, sets=None, ref="HEAD", knob=None, en
             peaks[cell_] = max(peaks.get(cell_, 0), g)
     out = (WORK if work is None else Path(work)) / "farm"
     out.mkdir(parents=True, exist_ok=True)
+    first = settings.get(next(iter(arms)), {})
     matrices, mems = [], []
     for i, c in enumerate(cells):
         package, target, _ = BINARIES[c["sim"]]
@@ -1395,8 +1398,11 @@ def write_matrices(cells, seeds, arms=None, sets=None, ref="HEAD", knob=None, en
         mems.append(mem)
         canary = {"STRIMS_SIM_STREAM_SECS": "5"}
         # An audience that doesn't fit in the canary's stream starts with
-        # the seed and stays (the module docs).
-        if c["env"].get(ARRIVALS[c["sim"]], "trickle") != "trickle" or c["env"].get(DEPART[c["sim"]]):
+        # the seed and stays (the module docs). The canary is farm.py's
+        # first job of the first arm (canary_job), whose env is the cell's
+        # with that arm's settings over it.
+        ran = {**c["env"], **first}
+        if ran.get(ARRIVALS[c["sim"]], "trickle") != "trickle" or ran.get(DEPART[c["sim"]]):
             canary |= {ARRIVALS[c["sim"]]: "t0", DEPART[c["sim"]]: "off"}
         q = json.dumps
         text = "\n".join([

@@ -4,13 +4,13 @@
 """simlab.suite: write_matrices called as the console calls it writes what
 `suite.py farm --no-run` writes (golden_suite's golden), and an arm with
 settings of its own as farm.py reads one, the run named and indexed by
-them; run_cells runs a cell's seeds under a binary, folds their tables
-into the cache (in the duckdb module) as each ends, with its binary's
-commit, dirty flag and sha256, indexes them and gives their sides, keeping
-them for the next call, over a scratch cache and main checkout with a
-stand-in sim that writes golden_cli's job dirs; base_binary builds one
-base at a time, each under its own commit's label, over a scratch repo
-with a stand-in cargo:
+them and the canary's audience the first arm's; run_cells runs a cell's
+seeds under a binary, folds their tables into the cache (in the duckdb
+module) as each ends, with its binary's commit, dirty flag and sha256,
+indexes them and gives their sides, keeping them for the next call, over
+a scratch cache and main checkout with a stand-in sim that writes
+golden_cli's job dirs; base_binary builds one base at a time, each under
+its own commit's label, over a scratch repo with a stand-in cargo:
 
   python3 hack/simlab/tests/test_suite.py
 """
@@ -72,14 +72,15 @@ print(json.dumps({{"reason": "compiler-artifact", "target": {{"name": "scenarios
 
 
 class Matrices(unittest.TestCase):
-    def written(self, **kw):
+    def written(self, cell_env=(), **kw):
         """The files write_matrices writes for `kw` over the smoke tier,
-        as golden_suite names them, and its Matrices."""
+        its cells with `cell_env` (KEY=VALUE, cells(env=)), as
+        golden_suite names them, and its Matrices."""
         with tempfile.TemporaryDirectory(prefix="simlab-matrices-") as tmp:
             tmp = Path(tmp)
             with mock.patch.object(lab, "WORK", tmp / "work"), \
                     mock.patch.object(lab, "farm_root", lambda: tmp / "main"):
-                m =lab.write_matrices(lab.cells("smoke"), range(2001, 2033), **kw)
+                m = lab.write_matrices(lab.cells("smoke", env=cell_env), range(2001, 2033), **kw)
             text = "".join(f"=== {f.relative_to(tmp)}\n{f.read_text()}"
                            for f in sorted(p for p in tmp.rglob("*") if p.is_file()))
             return text, m, tmp
@@ -104,11 +105,38 @@ class Matrices(unittest.TestCase):
         self.assertNotIn("knob", m.index)
 
     def test_an_arm_without_settings_is_its_ref(self):
-        """An arm whose env is empty or missing writes, names and indexes
-        its run as its ref alone does."""
-        text, m, _ = self.written(arms={"base": {"ref": golden_suite.A, "env": {}}, "new": {"ref": golden_suite.B}})
-        self.assertEqual(text, self.golden("smoke-refs"))
-        self.assertNotIn("arm_env", m.index)
+        """An arm whose env is empty, None or missing writes, names and
+        indexes its run as its ref alone does."""
+        for new in ({"ref": golden_suite.B}, {"ref": golden_suite.B, "env": None}):
+            with self.subTest(new=new):
+                text, m, _ = self.written(arms={"base": {"ref": golden_suite.A, "env": {}}, "new": new})
+                self.assertEqual(text, self.golden("smoke-refs"))
+                self.assertNotIn("arm_env", m.index)
+
+    def canaries(self, written):
+        """Each matrix's [canary] of write_matrices' `written` (as
+        self.written gives it), by its cell."""
+        text, m, tmp = written
+        files = dict(f.split("\n", 1) for f in text.split("=== ")[1:])
+        return {x.cell: tomllib.loads(files[str(Path(x.path).relative_to(tmp))])["canary"] for x in m.matrices}
+
+    def test_the_canary_runs_the_first_arms_audience(self):
+        """farm.py's canary is the first arm's first job: where that arm's
+        settings give an audience the canary's stream can't hold, every
+        viewer starts with the seed and stays, as for the same settings in
+        the cell's env; another arm's settings don't reach it."""
+        burst = {"STRIMS_SIM_ARRIVALS": "burst:5"}
+        held = {"STRIMS_SIM_STREAM_SECS": "5", "STRIMS_SIM_ARRIVALS": "t0", "STRIMS_SIM_DEPART": "off"}
+        cells = [c["name"] for c in lab.cells("smoke")]
+        own = self.canaries(self.written(arms={"base": {"ref": golden_suite.A, "env": burst},
+                                               "new": golden_suite.B}))
+        folded = self.canaries(self.written(cell_env=["STRIMS_SIM_ARRIVALS=burst:5"],
+                                            arms={"base": golden_suite.A, "new": golden_suite.B}))
+        self.assertEqual(own, folded)
+        self.assertEqual(own, {c: held for c in cells})
+        second = self.canaries(self.written(arms={"base": golden_suite.A,
+                                                  "new": {"ref": golden_suite.B, "env": burst}}))
+        self.assertEqual(second, {c: {"STRIMS_SIM_STREAM_SECS": "5"} for c in cells})
 
     def test_arm_settings_in_the_matrices_name_and_index(self):
         told = {"STRIMS_SIM_KNOWN_UPLINK": "full", "X.Y": 'a "b"'}
@@ -138,7 +166,8 @@ class Matrices(unittest.TestCase):
     def test_an_arm_of_another_form_is_refused(self):
         a = golden_suite.A
         for arm in ({"ref": a, "commit": "x"}, {"env": {"A": "1"}}, {"ref": a, "env": {"A": 1}},
-                    {"ref": a, "env": "A=1"}, {"ref": a, "env": {"STRIMS_SIM_SEED": "1"}}):
+                    {"ref": a, "env": "A=1"}, {"ref": a, "env": {"STRIMS_SIM_SEED": "1"}},
+                    *({"ref": a, "env": falsy} for falsy in ("", [], 0, False))):
             with self.subTest(arm=arm), self.assertRaises(ValueError):
                 self.written(arms={"base": golden_suite.A, "told": arm})
 

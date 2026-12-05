@@ -5,7 +5,8 @@
 write_matrices calls (--refs and --sets runs, and what can't run, an arm
 with settings of its own among it), the matrices' env against the
 experiment's, and regenerate over a catalog of its own with a stand-in
-suite, farm.py and, for an arm's settings, farm run index:
+suite and farm.py, its farm runs' indexes read from a main checkout of
+its own:
 
   python3 hack/simlab/tests/test_regenerate.py
 """
@@ -26,7 +27,7 @@ from simlab import bootstrap  # noqa: E402
 if __name__ == "__main__":
     bootstrap.engine(__file__)
 
-from simlab import engine, farm, query, regenerate, suite  # noqa: E402
+from simlab import engine, farm, regenerate, store_host, suite  # noqa: E402
 
 SETS = {"exp_id": "e1", "kind": "farm", "knob": {"strims-sim": "STRIMS_SIM_EXP"},
         "sets": ["off", "a", "b"], "arms": {"x": "cccc"}, "base": "off", "tiers": {"calm": "robust"}}
@@ -134,9 +135,13 @@ CREATE TABLE raw.tier_cells AS SELECT * FROM (VALUES
             "    print('2 jobs, ~$0.01', file=sys.stderr)\n"
             "    sys.exit(3) if 'refuse' in sys.argv[3] else print(json.dumps({'jobs': 2}))\n")
         cls.regs = farm.Regenerations(d / "regenerate", farm_py=d / "farm.py", python=sys.executable)
+        # A farm run's index (query.suite_index) is the main checkout's.
+        cls.main = mock.patch.object(store_host, "main_checkout", lambda: d / "main")
+        cls.main.start()
 
     @classmethod
     def tearDownClass(cls):
+        cls.main.stop()
         cls.pool.close()
         cls.tmp.cleanup()
 
@@ -187,19 +192,21 @@ CREATE TABLE raw.tier_cells AS SELECT * FROM (VALUES
         exp = regenerate.experiment(self.pool, "e1")
         self.assertEqual(exp["tiers"], {"calm": "robust", "storm": "robust"})
         self.assertEqual(exp["env"], {"calm": {"SIM_VIEWERS": "8"}, "storm": {"SIM_VIEWERS": "16"}})
+        self.assertEqual(exp["arm_env"], {})
 
     def test_an_arm_with_settings_in_its_index_is_refused_unkept(self):
         index = {"arms": {"base": "aaaa", "new": "bbbb"}, "arm_env": {"new": {"STRIMS_SIM_KNOWN_UPLINK": "full"}}}
-        read = []
-        with mock.patch.object(query, "suite_index", lambda run: read.append(run) or index):
-            r = self.run_()
-            self.assertEqual((r["state"], r["error"]), (
-                "failed", "new: arms of e1 with settings of their own (new STRIMS_SIM_KNOWN_UPLINK=full), "
-                          "which suite.py farm --refs can't give"))
-            self.assertIsNone(self.regs.get(r["id"]))
-            self.assertEqual(self.suite.calls, [])
-            self.assertEqual(self.run_(arms=["base"])["state"], "quoted")
-        self.assertEqual(read, ["e1", "e1"])
+        path = self.dir / "main" / "target" / "sim-suite" / "farm-runs" / "e1.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(index))
+        self.addCleanup(path.unlink)
+        r = self.run_()
+        self.assertEqual((r["state"], r["error"]), (
+            "failed", "new: arms of e1 with settings of their own (new STRIMS_SIM_KNOWN_UPLINK=full), "
+                      "which suite.py farm --refs can't give"))
+        self.assertIsNone(self.regs.get(r["id"]))
+        self.assertEqual(self.suite.calls, [])
+        self.assertEqual(self.run_(arms=["base"])["state"], "quoted")
         self.assertEqual(self.suite.calls, [(["calm", "storm"], [2001, 2002], {"arms": {"base": "aaaa"}})])
 
 

@@ -20,7 +20,11 @@ them, so a change here changes that prompt too.
   hostile viewers, a WAN profile. A tier is a set of cells
   (`raw.tier_cells`): robust, browsers, net, peers and the rest.
 - **Arm.** What an experiment compares: a commit's binary (a `--refs`
-  arm) or a knob's setting (a `--sets` arm), named by
+  arm), in a farm run with settings of its own where its matrices give
+  it some, or a knob's setting (a `--sets` arm), named by
+  `experiment_jobs.arm_label`. An arm's own settings lie over its cell's
+  (`experiment_cells.env`, the matrix's [env]) in its jobs' env alone:
+  read them in `jobs.env` against `experiment_cells.env`, by
   `experiment_jobs.arm_label`. `experiments.base` is the arm the others
   are scored against, where the run names one.
 - **Experiment.** A suite farm run (`exp_id` like `sa0755`) or a local

@@ -2715,8 +2715,10 @@ TABLE_DOCS = {
         "cost_usd is NULL while a run it takes has no line."),
     "experiment_cells": (
         "table", "an experiment's cell", "exp_id, cell", "experiments USING (exp_id); experiment_jobs USING (exp_id, cell)",
-        "A cell as the experiment ran it: sim, test, why, env (its settings), mem_gib (the farm slot's), and the "
-        "farm matrix that ran it (<exp_id>-<i>). Cell names repeat across tiers (browsers keeps robust's names "
+        "A cell as the experiment ran it: sim, test, why, env (its settings: a farm run's, its matrix's [env], "
+        "without the settings an arm of its own carries, which farm.py lays over them in that arm's jobs alone: "
+        "read those in jobs.env against this env, by experiment_jobs.arm_label), mem_gib (the farm slot's), and "
+        "the farm matrix that ran it (<exp_id>-<i>). Cell names repeat across tiers (browsers keeps robust's names "
         "with other settings): (exp_id, cell) is a cell."),
     "experiment_jobs": (
         "table", "an experiment's job", "exp_id, cell, arm_label, seed -> k",

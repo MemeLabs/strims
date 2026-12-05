@@ -4,7 +4,8 @@
 """The console server's tests, over a small catalog of their own (a
 DuckLake written as simlab.catalog writes one), simlab's schema, views
 and farm, and stand-ins for index and fetch in their forkserver child,
-the suite's matrices, farm.py and the Anthropic client (test_ask's):
+the suite's matrices, farm.py, the farm runs' indexes (none) and the
+Anthropic client (test_ask's):
 
   python3 hack/console/server_test.py
 """
@@ -35,7 +36,7 @@ if __name__ == "__main__":
     bootstrap.engine(__file__)
 
 import server  # noqa: E402
-from simlab import ask, catalog, engine, farm, suite  # noqa: E402
+from simlab import ask, catalog, engine, farm, query, suite  # noqa: E402
 
 sys.path.insert(0, str(HACK / "simlab" / "tests"))
 import test_ask as fakes  # noqa: E402
@@ -206,7 +207,7 @@ def farm_calls():
 
 
 def setUpModule():
-    global TMP, DIR, LAKE, POOL, CONSOLE, HTTPD, PORT, SUITE, REGS
+    global TMP, DIR, LAKE, POOL, CONSOLE, HTTPD, PORT, SUITE, REGS, INDEXES
     # json_types.json's TIMESTAMPTZ offsets are Los Angeles's.
     os.environ["TZ"] = "America/Los_Angeles"
     time.tzset()
@@ -220,6 +221,10 @@ def setUpModule():
     (DIR / "bin").mkdir()
     (DIR / "bin" / "farm.py").write_text(FARM_PY)
     REGS = farm.Regenerations(DIR / "work" / "regenerate", farm_py=DIR / "bin" / "farm.py", python=sys.executable)
+    # regenerate reads a farm run's index from the main checkout
+    # (query.suite_index): the lake's runs have none.
+    INDEXES = mock.patch.object(query, "suite_index", lambda run: {})
+    INDEXES.start()
     CONSOLE = server.Console(POOL, views_root=DIR / "views", regenerations=REGS, dist=DIR / "dist", tasks=TASKS,
                              suite=SUITE)
     HTTPD = CONSOLE.listen(0)
@@ -231,6 +236,7 @@ def tearDownModule():
     HTTPD.shutdown()
     HTTPD.server_close()
     CONSOLE.close()
+    INDEXES.stop()
     TMP.cleanup()
 
 
