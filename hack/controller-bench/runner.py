@@ -106,7 +106,8 @@ name by their inputs (simlab.suite's write_matrices), then
 charge (own_names). No other run's matrices, of this ledger or another,
 share their names, and its run is fresh (farm.py --fresh), so farm.py
 takes no other run's line as done, though another run's job shares a
-key; a resumed use's matrices are its first run's, whose lines it takes.
+key. A resumed use's matrices are its first run's, whose lines it takes,
+while write_matrices names their inputs as it did (Interrupts, below).
 They are listed in private/<id>/farm.json before farm.py runs.
 
 A held use scores only rows it made once charged: every row's cache source
@@ -132,16 +133,24 @@ cleans up (its jobs given back, its flushes landed, its instances
 terminated), however many signals come meanwhile; then the run's state
 moves into private/<id>/farm/ and the use is marked interrupted
 (ledger.py). A held use interrupted, its runner killed outright included,
-resumes under its own id, charged once (`resume`): its matrices take their
-names again, its state goes back into the farm's, and farm.py takes the
-jobs whose lines it holds as done and runs the others; local jobs resume
-from their kept rows in sim-suite/<id>/.
+resumes under its own id, charged once (`resume`): its matrices are named
+again (own_names), the state kept in private/<id>/farm/ of the matrices of
+those names and of their runs goes back into the farm's, every other dir
+kept there staying where it is, and farm.py takes the jobs whose lines it
+holds as done and runs the others. Their names are the first run's unless
+write_matrices names their inputs otherwise (a change to the cells, or to
+its name's key, between the interrupt and the resume: hack/simlab isn't
+pinned); then the resumed run takes none of the first's lines and runs
+those jobs again, charged once as ever, and the first run's state stays in
+private/<id>/farm/. Local jobs resume from their kept rows in
+sim-suite/<id>/.
 
 recover() takes what a killed runner left (each held use's run lock in its
-private dir free, ledger.py): the state of its farm run left in the
-farm's, once no farm.py runs it (a live run is named and left: `farm.py
-stop RUN` stops it), moves into its private dir, and a use left started
-is marked interrupted.
+private dir free, ledger.py): the state of its farm run (of the matrices
+private/<id>/farm.json lists, its last run's) left in the farm's, once no
+farm.py runs it (a live run is named and left: `farm.py stop RUN` stops
+it), moves into its private dir, and a use left started is marked
+interrupted.
 """
 
 import contextlib
@@ -399,11 +408,12 @@ def take_state(names, dest):
     return moved
 
 
-def put_state(src):
-    """Moves the farm state kept in `src` (take_state's) back into
-    target/sim-farm: the names it moved."""
+def put_state(src, names):
+    """Moves the farm state kept in `src` (take_state's) of the matrices of
+    `names` and of their runs back into target/sim-farm, every other dir in
+    `src` left where it is: the names it moved."""
     state = store.farm_state()
-    kept = sorted(p for p in src.iterdir() if p.is_dir()) if src.is_dir() else []
+    kept = sorted({src / n for n in names if (src / n).is_dir()} | set(run_dirs(src, names)))
     there = [p.name for p in kept if (state / p.name).exists()]
     if there:
         raise Refused(f"the farm's state holds {', '.join(there[:3])} already: its run's state stays in {src}")
@@ -481,7 +491,8 @@ class Farm:
         `-<id>-<digest>` after their run's name, the digest of the ledger's
         path, the use's id and its charge's time, so that no other run's
         matrices, of this ledger or another, share their names, and a
-        resumed use's are its first run's."""
+        resumed use's are its first run's while write_matrices names their
+        inputs as it did."""
         digest = hashlib.sha1(f"{Path(charged.ledger.root).resolve()}\0{charged.id}\0{charged.time}".encode())
         self.write(f"-{charged.id}-{digest.hexdigest()[:6]}")
 
@@ -529,12 +540,13 @@ class Farm:
         use's charge) and name, and gives each arm's side ({arm name:
         {(cell, seed): (k, src)}}, its jobs by its matrices' arm). A held
         run (`private` its use's private dir) runs under its use's own
-        names (own_names, listed in private/farm.json), its state kept
-        before in private/farm/ (a resumed use's) back in the farm's first;
-        it logs to private/farm.log, whose end report tells each matrix's
-        (a cell's) numbers, its lines must be its own (the module's docs),
-        and its state goes to private/farm/ however the run ends: done,
-        failed or interrupted."""
+        names (own_names, listed in private/farm.json), the state kept in
+        private/farm/ of its matrices and their runs (a resumed use's whose
+        names are its first run's) back in the farm's first, every other dir
+        there left where it is; it logs to private/farm.log, whose end
+        report tells each matrix's (a cell's) numbers, its lines must be its
+        own (the module's docs), and its state goes to private/farm/ however
+        the run ends: done, failed or interrupted."""
         began = at(charged.time)
         log = None
         if self.held:
@@ -542,7 +554,7 @@ class Farm:
             charged.ledger.keep_private(charged.id, {"id": charged.id, "matrices": self.names()}, "farm.json")
             log = private / "farm.log"
             self.say(f"the farm run logs to {log}")
-            put_state(private / "farm")
+            put_state(private / "farm", self.names())
         else:
             lab.place_index(self.suite_name, self.index, True)
         try:
@@ -647,8 +659,9 @@ def use(ledger, kind, lane, arms, note, where=None, only=None, seeds=None, token
 
 def resume(ledger, uid, slots=SLOTS, mem_gib=MEM_GIB, farm_args=(), yes=False, say=print):
     """Runs interrupted VALIDATION or TEST use `uid` again under its id, to
-    its end, charged once (ledger.resume): where it ran, its matrices under
-    their names, its kept state and rows taken up (the module's docs).
+    its end, charged once (ledger.resume): where it ran, its matrices named
+    again, the kept state of those names and its kept rows taken up (the
+    module's docs).
     Returns its ledger entry, or None when its farm run is only quoted
     (without `yes`): the quote of every job, an upper bound, since farm.py
     runs only those whose lines the interrupted run doesn't hold."""

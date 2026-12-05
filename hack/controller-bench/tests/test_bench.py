@@ -2889,6 +2889,44 @@ class FarmInterruptTest(FakeFarmTest):
         log = (private / "farm" / first["names"][0] / "farm.log").read_text()
         self.assertEqual(log.splitlines()[-3:], ["interrupted", "cleaned up", "done"])
 
+    def test_resumed_under_other_names(self):
+        # write_matrices' name key changes between the interrupt and the
+        # resume (hack/simlab isn't pinned): the resumed run's matrices are
+        # named otherwise than its first's. The first run's state stays in
+        # private/<id>/farm/, none of it back in the farm's, and the resumed
+        # run takes none of its lines: it runs every job again, charged once.
+        self.signal_when_ready(signal.SIGINT)
+        with self.assertRaises(KeyboardInterrupt):
+            self.use()
+        (first,) = self.runs()
+        private = self.ledger.private / "validation-01"
+        self.assertEqual(sorted(p.name for p in (private / "farm").iterdir()), first["names"])
+        real = lab.write_matrices
+
+        def renamed(*args, **kwargs):
+            m = real(*args, **kwargs)
+            m.name = f"s{int(m.name[1:], 16) ^ 1:05x}"
+            return m
+        time.sleep(1)
+        os.environ["FAKE_FARM_MODE"] = "done"
+        with mock.patch.object(lab, "write_matrices", renamed):
+            entry = runner.resume(self.ledger, "validation-01", farm_args=["--local"], yes=True,
+                                  say=self.said.append)
+        second = self.runs()[-1]
+        self.assertFalse(set(second["names"]) & set(first["names"]))
+        self.assertEqual(self.shared_state(), [])
+        self.assertEqual(sorted(p.name for p in (private / "farm").iterdir()),
+                         sorted(first["names"] + second["names"]))
+        self.assertEqual(json.loads((private / "farm.json").read_text())["matrices"], second["names"])
+        log = (private / "farm" / first["names"][0] / "farm.log").read_text()
+        self.assertEqual(log.splitlines()[-2:], ["interrupted", "cleaned up"])
+        self.assertEqual((entry["id"], entry["status"], entry["passed"], entry["runs"]),
+                         ("validation-01", "done", True, 2))
+        self.assertEqual((len(self.ledger.of("validation")), self.ledger.left("validation")), (1, 2))
+        self.assertEqual(self.ledger.entry("validation-01")["farm_run"], second["run"])
+        srcs = json.loads((private / "sources.json").read_text())["sources"]
+        self.assertEqual(srcs, [f"farm/{second['run']}/local/0"])
+
     def test_held_use_runs_fresh(self):
         # Another run's line of a job's key is in the farm: a held use's run
         # takes none (--fresh), quoted so, and is done; it never fails once
