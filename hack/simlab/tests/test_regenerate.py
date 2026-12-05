@@ -2,9 +2,10 @@
 # Copyright 2026 Strims contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 """simlab.regenerate: an experiment's cells, arms and seeds as the suite's
-write_matrices calls (--refs and --sets runs, and what can't run), the
-matrices' env against the experiment's, and regenerate over a catalog of
-its own with a stand-in suite and farm.py:
+write_matrices calls (--refs and --sets runs, and what can't run, an arm
+with settings of its own among it), the matrices' env against the
+experiment's, and regenerate over a catalog of its own with a stand-in
+suite, farm.py and, for an arm's settings, farm run index:
 
   python3 hack/simlab/tests/test_regenerate.py
 """
@@ -15,6 +16,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HACK = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(HACK))
@@ -24,7 +26,7 @@ from simlab import bootstrap  # noqa: E402
 if __name__ == "__main__":
     bootstrap.engine(__file__)
 
-from simlab import engine, farm, regenerate, suite  # noqa: E402
+from simlab import engine, farm, query, regenerate, suite  # noqa: E402
 
 SETS = {"exp_id": "e1", "kind": "farm", "knob": {"strims-sim": "STRIMS_SIM_EXP"},
         "sets": ["off", "a", "b"], "arms": {"x": "cccc"}, "base": "off", "tiers": {"calm": "robust"}}
@@ -66,6 +68,14 @@ class Plan(unittest.TestCase):
         self.assertRegex(plan(cells=["--all"]), 'not a name: "--all"')
         self.assertRegex(plan(arms=[]), "one each at least")
         self.assertRegex(plan({**SETS, "kind": "local"}), "local invocation")
+
+    def test_an_arm_with_settings_of_its_own_doesnt_regenerate(self):
+        exp = {**REFS, "arm_env": {"fix": {"STRIMS_SIM_KNOWN_UPLINK": "full", "STRIMS_SIM_X": "1"}}}
+        self.assertEqual(plan(exp, arms=["main", "fix"]),
+                         "fix: arms of e1 with settings of their own (fix STRIMS_SIM_KNOWN_UPLINK=full, "
+                         "STRIMS_SIM_X=1), which suite.py farm --refs can't give")
+        # Its other arms do.
+        self.assertEqual(plan(exp, arms=["main"]), [("robust", ["calm"], [1], {"arms": {"main": "aaaa"}})])
 
     def test_a_matrixs_env_against_the_experiments(self):
         ms = [suite.Matrix("a.toml", "calm", {"SIM_A": "1", "SIM_B": 'x "y"'}), suite.Matrix("b.toml", "storm", {})]
@@ -177,6 +187,20 @@ CREATE TABLE raw.tier_cells AS SELECT * FROM (VALUES
         exp = regenerate.experiment(self.pool, "e1")
         self.assertEqual(exp["tiers"], {"calm": "robust", "storm": "robust"})
         self.assertEqual(exp["env"], {"calm": {"SIM_VIEWERS": "8"}, "storm": {"SIM_VIEWERS": "16"}})
+
+    def test_an_arm_with_settings_in_its_index_is_refused_unkept(self):
+        index = {"arms": {"base": "aaaa", "new": "bbbb"}, "arm_env": {"new": {"STRIMS_SIM_KNOWN_UPLINK": "full"}}}
+        read = []
+        with mock.patch.object(query, "suite_index", lambda run: read.append(run) or index):
+            r = self.run_()
+            self.assertEqual((r["state"], r["error"]), (
+                "failed", "new: arms of e1 with settings of their own (new STRIMS_SIM_KNOWN_UPLINK=full), "
+                          "which suite.py farm --refs can't give"))
+            self.assertIsNone(self.regs.get(r["id"]))
+            self.assertEqual(self.suite.calls, [])
+            self.assertEqual(self.run_(arms=["base"])["state"], "quoted")
+        self.assertEqual(read, ["e1", "e1"])
+        self.assertEqual(self.suite.calls, [(["calm", "storm"], [2001, 2002], {"arms": {"base": "aaaa"}})])
 
 
 if __name__ == "__main__":

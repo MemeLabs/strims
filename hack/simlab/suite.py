@@ -39,7 +39,10 @@
                  a farm run's matrices (target/sim-suite/farm/, or
                  `work`'s farm/) and its index, as `suite.py farm
                  --no-run` writes them; without `place` the index isn't
-                 kept in farm-runs/
+                 kept in farm-runs/. `arms` is {name: ref}, an arm with
+                 settings of its own {name: {"ref": ref, "env": {KEY:
+                 VALUE}}}, which the index keeps as `arm_env` beside
+                 `arms` ({name: sha})
 
 Its state is the checkout's target/sim-suite (WORK: binaries, kept rows,
 an invocation's store, matrices) and the main checkout's (farm_root():
@@ -1289,6 +1292,39 @@ class Matrices:
     index: dict
 
 
+def arm_spec(name, arm):
+    """Arm `name` of write_matrices' `arms` as (ref, its settings): a ref
+    alone, or {"ref": ref, "env": {KEY: VALUE}}, its settings {} where its
+    env is empty or missing. ValueError for any other form."""
+    if isinstance(arm, str):
+        return arm, {}
+    env = arm.get("env") if isinstance(arm, dict) else None
+    if (not isinstance(arm, dict) or not isinstance(arm.get("ref"), str) or set(arm) - {"ref", "env"}
+            or not isinstance(env or {}, dict)
+            or not all(isinstance(k, str) and isinstance(v, str) for k, v in (env or {}).items())):
+        raise ValueError(f"arm {name}: a ref, or {{'ref': ref, 'env': {{KEY: VALUE}}}} of strings, not {arm!r}")
+    return arm["ref"], dict(sorted((env or {}).items()))
+
+
+BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def toml_key(k):
+    """`k` as a TOML key: bare where TOML takes it bare, else quoted (a
+    JSON string is a TOML basic string)."""
+    return k if BARE_KEY.fullmatch(k) else json.dumps(k)
+
+
+def arm_line(name, sha, settings):
+    """A matrix's [arms] line of arm `name`: its commit, or with
+    `settings` an inline table of its commit (`ref`) and settings
+    (`env`), as farm.py reads an arm."""
+    if not settings:
+        return f"{toml_key(name)} = {json.dumps(sha)}"
+    env = ", ".join(f"{toml_key(k)} = {json.dumps(v)}" for k, v in sorted(settings.items()))
+    return f"{toml_key(name)} = {{ ref = {json.dumps(sha)}, env = {{ {env} }} }}"
+
+
 def write_matrices(cells, seeds, arms=None, sets=None, ref="HEAD", knob=None, env=(), question=None,
                    against=None, no_off=False, work=None, place=True):
     """Writes a farm run's matrices, target/sim-suite/farm/RUN-NN.toml (or
@@ -1301,16 +1337,31 @@ def write_matrices(cells, seeds, arms=None, sets=None, ref="HEAD", knob=None, en
     (`arms`, {name: ref}, the first the base: the matrices' arms) or one
     commit (`ref`) with the knob (`knob`, {sim: knob}, DEFAULT_KNOB's by
     default) at `off`, unless `no_off`, and at each of `sets` (each a set,
-    its flags comma-separated). The others are scored against `against`,
+    its flags comma-separated). An arm of `arms` may carry settings of
+    its own, {name: {"ref": ref, "env": {KEY: VALUE}}}: its matrices'
+    arm is then a table of its commit and those settings, which farm.py
+    lays over the cell's [env] (the axes over both), and the settings
+    name the run beside its commit; an arm with an empty env, or none, is
+    its ref alone. The index keeps each arm's commit (`arms`, {name:
+    sha}) and, where some arm has settings, those arms' (`arm_env`,
+    {name: {KEY: VALUE}}). The others are scored against `against`,
     by default the first. `env` is --env's settings as given (KEY=VALUE),
     which `cells` carry (cells(env=)), and names the run with them;
-    `question` is what the run asks. Exits when `against` is none of the
-    arms, its matrices written."""
+    `question` is what the run asks. Raises ValueError for an arm that is
+    neither a ref nor such a table, or whose settings set a seed axis;
+    exits when `against` is none of the arms, its matrices written."""
     # Either one commit with the flag sets as an axis, or several commits
-    # as the matrices' arms.
+    # as the matrices' arms, each with its settings ({} for none).
     refs = bool(arms)
+    settings = {}
     if refs:
-        arms = {n: git("rev-parse", r) for n, r in arms.items()}
+        specs = {n: arm_spec(n, a) for n, a in arms.items()}
+        axes = {SEED_KNOB[c["sim"]] for c in cells}
+        for n, (_, e) in specs.items():
+            if axes & set(e):
+                raise ValueError(f"arm {n}: its env sets {', '.join(sorted(axes & set(e)))}, an axis")
+        arms = {n: git("rev-parse", r) for n, (r, _) in specs.items()}
+        settings = {n: e for n, (_, e) in specs.items() if e}
         values = list(arms)
     else:
         arms = {"x": git("rev-parse", ref)}
@@ -1319,12 +1370,14 @@ def write_matrices(cells, seeds, arms=None, sets=None, ref="HEAD", knob=None, en
     knob = {sim: knob[sim] for sim in BINARIES if sim in knob}
     seeds = [str(s) for s in seeds]
     # Matrix names are the run's EC2 tag, joined: keep them short, and
-    # name the inputs so a rerun adopts the run. --env's settings join them
-    # only when given, so runs without keep their names. A cell counts by
-    # its settings as well as its name: the browsers tier's cells keep the
-    # robust tier's names.
+    # name the inputs so a rerun adopts the run. --env's settings and the
+    # arms' join them only when given, so runs without keep their names. A
+    # cell counts by its settings as well as its name: the browsers tier's
+    # cells keep the robust tier's names.
     key = [sorted(arms.items()), values, knob, seeds, [[c["name"], sorted(c["env"].items())] for c in cells]]
-    key = json.dumps(key + ([sorted(env)] if env else []))
+    key += [sorted(env)] if env else []
+    key += [{"arm_env": [[n, sorted(e.items())] for n, e in sorted(settings.items())]}] if settings else []
+    key = json.dumps(key)
     name = "s" + hashlib.sha1(key.encode()).hexdigest()[:5]
     peaks = {}
     for r in arms.values():
@@ -1353,14 +1406,14 @@ def write_matrices(cells, seeds, arms=None, sets=None, ref="HEAD", knob=None, en
             f"test = {q(c['test'])}",
             f"slot_mem_gib = {mem}",
             "[arms]",
-            *(f"{n} = {q(r)}" for n, r in arms.items()),
+            *(arm_line(n, r, settings.get(n)) for n, r in arms.items()),
             "[env]",
-            *(f"{k} = {q(v)}" for k, v in sorted(c["env"].items())),
+            *(f"{toml_key(k)} = {q(v)}" for k, v in sorted(c["env"].items())),
             "[axes]",
-            *([] if refs else [f"{knob[c['sim']]} = {q(values)}"]),
-            f"{seed_key} = {q(seeds)}",
+            *([] if refs else [f"{toml_key(knob[c['sim']])} = {q(values)}"]),
+            f"{toml_key(seed_key)} = {q(seeds)}",
             "[canary]",
-            *(f"{k} = {q(v)}" for k, v in canary.items()),
+            *(f"{toml_key(k)} = {q(v)}" for k, v in canary.items()),
             "",
         ])
         path = out / f"{name}-{i:02d}.toml"
@@ -1375,7 +1428,7 @@ def write_matrices(cells, seeds, arms=None, sets=None, ref="HEAD", knob=None, en
     # its runs by (arm_label).
     index = {
         "cells": [{**{k: c[k] for k in keep}, "mem_gib": mem} for c, mem in zip(cells, mems)],
-        "arms": arms, "seeds": [int(s) for s in seeds], "base": base,
+        "arms": arms, **({"arm_env": settings} if settings else {}), "seeds": [int(s) for s in seeds], "base": base,
         **({"question": question} if question else {}),
         **({} if refs else {"knob": knob, "values": values}),
     }

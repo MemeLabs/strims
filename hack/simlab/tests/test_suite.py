@@ -2,13 +2,15 @@
 # Copyright 2026 Strims contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 """simlab.suite: write_matrices called as the console calls it writes what
-`suite.py farm --no-run` writes (golden_suite's golden), and run_cells
-runs a cell's seeds under a binary, folds their tables into the cache (in
-the duckdb module) as each ends, with its binary's commit, dirty flag and
-sha256, indexes them and gives their sides, keeping them for the next call,
-over a scratch cache and main checkout with a stand-in sim that writes
-golden_cli's job dirs; base_binary builds one base at a time, each under
-its own commit's label, over a scratch repo with a stand-in cargo:
+`suite.py farm --no-run` writes (golden_suite's golden), and an arm with
+settings of its own as farm.py reads one, the run named and indexed by
+them; run_cells runs a cell's seeds under a binary, folds their tables
+into the cache (in the duckdb module) as each ends, with its binary's
+commit, dirty flag and sha256, indexes them and gives their sides, keeping
+them for the next call, over a scratch cache and main checkout with a
+stand-in sim that writes golden_cli's job dirs; base_binary builds one
+base at a time, each under its own commit's label, over a scratch repo
+with a stand-in cargo:
 
   python3 hack/simlab/tests/test_suite.py
 """
@@ -21,6 +23,7 @@ import os
 import sys
 import tempfile
 import time
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -99,6 +102,45 @@ class Matrices(unittest.TestCase):
         self.assertEqual(text, self.golden("smoke-refs"))
         self.assertEqual((m.index["arms"], m.index["base"]), ({"base": golden_suite.A, "new": golden_suite.B}, "base"))
         self.assertNotIn("knob", m.index)
+
+    def test_an_arm_without_settings_is_its_ref(self):
+        """An arm whose env is empty or missing writes, names and indexes
+        its run as its ref alone does."""
+        text, m, _ = self.written(arms={"base": {"ref": golden_suite.A, "env": {}}, "new": {"ref": golden_suite.B}})
+        self.assertEqual(text, self.golden("smoke-refs"))
+        self.assertNotIn("arm_env", m.index)
+
+    def test_arm_settings_in_the_matrices_name_and_index(self):
+        told = {"STRIMS_SIM_KNOWN_UPLINK": "full", "X.Y": 'a "b"'}
+        text, m, tmp = self.written(arms={"base": golden_suite.A, "told": {"ref": golden_suite.A, "env": told}})
+        plain = self.written(arms={"base": golden_suite.A, "told": golden_suite.A})[1]
+        self.assertNotEqual(m.name, plain.name)
+        self.assertNotIn("arm_env", plain.index)
+        files = dict(f.split("\n", 1) for f in text.split("=== ")[1:])
+        # Each matrix's arms as farm.py reads them: a string, or a table of
+        # ref and env, its keys quoted where TOML wouldn't take them bare.
+        for x in m.matrices:
+            doc = tomllib.loads(files[str(Path(x.path).relative_to(tmp))])
+            self.assertEqual(doc["arms"], {"base": golden_suite.A, "told": {"ref": golden_suite.A, "env": told}})
+            self.assertEqual(doc["env"], x.env)
+        self.assertIn('told = { ref = "%s", env = { STRIMS_SIM_KNOWN_UPLINK = "full", "X.Y" = "a \\"b\\"" } }'
+                      % golden_suite.A, text)
+        self.assertEqual((m.index["arms"], m.index["arm_env"]),
+                         ({"base": golden_suite.A, "told": golden_suite.A}, {"told": told}))
+        self.assertEqual(json.loads(files[f"main/target/sim-suite/farm-runs/pending/{m.name}.json"]), m.index)
+        # One arm's settings alone tell two runs apart.
+        other = self.written(arms={"base": golden_suite.A,
+                                   "told": {"ref": golden_suite.A, "env": {**told, "STRIMS_SIM_KNOWN_UPLINK": "half"}}})
+        self.assertNotEqual(other[1].name, m.name)
+        moved = self.written(arms={"base": {"ref": golden_suite.A, "env": told}, "told": golden_suite.A})
+        self.assertNotEqual(moved[1].name, m.name)
+
+    def test_an_arm_of_another_form_is_refused(self):
+        a = golden_suite.A
+        for arm in ({"ref": a, "commit": "x"}, {"env": {"A": "1"}}, {"ref": a, "env": {"A": 1}},
+                    {"ref": a, "env": "A=1"}, {"ref": a, "env": {"STRIMS_SIM_SEED": "1"}}):
+            with self.subTest(arm=arm), self.assertRaises(ValueError):
+                self.written(arms={"base": golden_suite.A, "told": arm})
 
     def test_cells(self):
         every = lab.cells("peers", ["viewer-churn", "star-15"], ["STRIMS_SIM_DEPART=60:40:10", "X=a=b"])

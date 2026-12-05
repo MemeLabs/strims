@@ -17,7 +17,9 @@ person approves the quote (farm.approve).
                  and seeds of `exp`, one per tier, or why there are none:
                  only a farm run regenerates, its seeds consecutive, each
                  arm one of its --refs (the base first) or of its --sets
-                 (`off` left to no_off)
+                 (`off` left to no_off), and none an arm with settings of
+                 its own (its index's `arm_env`), which suite.py farm's
+                 --refs can't give
   suite_command(tier, cells, seeds, kwargs) -> [str]
                  suite.py farm's invocation that writes the same matrices
   env_warnings(exp_id, matrices, env) -> [str]
@@ -25,7 +27,10 @@ person approves the quote (farm.approve).
                  cell ran with in the experiment
 
 Each cell runs in the experiment's tier whose cell of that name has the
-env it ran with, else in its first tier with the cell. A matrix's env
+env it ran with, else in its first tier with the cell. An experiment's
+arms are its catalog row's (`experiments.arms`, name -> commit); an arm's
+settings of its own are in its farm run's index alone (`arm_env`, read by
+query.suite_index), and an arm with any doesn't regenerate. A matrix's env
 differs from the experiment's when the suite's cells changed since it ran;
 the warnings say where.
 """
@@ -35,6 +40,7 @@ import re
 import secrets
 
 from . import farm as farm_module
+from . import query
 from . import suite as suite_module
 
 # A name a command takes: an experiment, cell, arm or table.
@@ -54,7 +60,9 @@ def rows(pool, sql, params):
 
 def experiment(pool, exp_id):
     """`exp_id`'s row of `experiments` (exp_id, kind, knob, sets, arms,
-    base), with `tiers` ({cell: tier}) and `env` ({cell: env}), or None."""
+    base), with `tiers` ({cell: tier}), `env` ({cell: env}) and, of a
+    farm run, its arms' settings of their own (`arm_env`, {arm: {KEY:
+    VALUE}}, its index's), or None."""
     found = rows(pool, "SELECT exp_id, kind, knob, sets, arms, base FROM experiments WHERE exp_id = $exp",
                  {"exp": exp_id})
     if not found:
@@ -65,8 +73,9 @@ def experiment(pool, exp_id):
                  "ORDER BY (t.env = c.env) DESC, t.tier LIMIT 1) AS tier "
                  "FROM experiment_cells c JOIN experiments x USING (exp_id) WHERE c.exp_id = $exp",
                  {"exp": exp_id})
+    arm_env = query.suite_index(exp_id).get("arm_env") if found[0]["kind"] == "farm" else None
     return {**found[0], "tiers": {c["cell"]: c["tier"] for c in cells if c["tier"]},
-            "env": {c["cell"]: c["env"] or {} for c in cells}}
+            "env": {c["cell"]: c["env"] or {} for c in cells}, "arm_env": arm_env or {}}
 
 
 def plan(exp, r):
@@ -101,6 +110,12 @@ def plan(exp, r):
         other = [a for a in r["arms"] if a not in arms]
         if other:
             return f"{', '.join(other)}: not an arm of {exp['exp_id']}"
+        # suite.py farm's --refs names an arm's commit alone.
+        own = {a: e for a, e in (exp.get("arm_env") or {}).items() if a in r["arms"] and e}
+        if own:
+            said = "; ".join(f"{a} {', '.join(f'{k}={v}' for k, v in sorted(e.items()))}" for a, e in own.items())
+            return (f"{', '.join(own)}: arms of {exp['exp_id']} with settings of their own ({said}), "
+                    "which suite.py farm --refs can't give")
         # The first arm is the base.
         order = sorted((a for a in arms if a in r["arms"]), key=lambda a: a != exp["base"])
         kwargs = {"arms": {a: arms[a] for a in order}}
