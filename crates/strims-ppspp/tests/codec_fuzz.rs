@@ -401,6 +401,7 @@ proptest! {
                 hits: b,
                 late: b >> 7,
                 misses: b.rotate_left(3),
+                oldest_miss: (b.rotate_left(3) > 0).then_some(Bin(b & !1)),
                 hit_delays: strims_ppspp::codec::Delays {
                     n: b >> 3,
                     ms: (b % 100_000) as i64 - 50_000,

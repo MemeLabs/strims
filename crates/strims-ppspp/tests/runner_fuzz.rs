@@ -335,6 +335,7 @@ fn encode(msgs: &[Msg], channel: u64) -> Vec<u8> {
                         hits: *hits,
                         late: *late,
                         misses: *misses,
+                        oldest_miss: (*misses > 0).then_some(Bin(misses << 1)),
                         hit_delays: Delays {
                             n: *hits,
                             ms: *ms as i64,

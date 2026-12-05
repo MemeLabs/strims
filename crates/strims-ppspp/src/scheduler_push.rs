@@ -125,12 +125,14 @@
 //!   ([`ParentChange`]): an open, a switch, our prune or cancel, the
 //!   parent's shed, and a parent lost with its channel or to a new stream.
 //! - **Reports.** Per parent and stream we tally its hits, its late pushes
-//!   and its misses, as the prune rules count them. Per stream we also
-//!   sum the one-way delays ([`codec::Delays`]: arrival less the time the
-//!   chunk's unit was signed, which its signature covers) of our first
-//!   copies of its chunks from anyone, outside a backlog; per parent, of
-//!   its hits, and of the first copies of the chunks it missed (their
-//!   repairs), whenever and from whomever they come. Every
+//!   and its misses, as the prune rules count them, and the oldest chunk
+//!   it missed: a seed counts only the misses of the chunks it pushed the
+//!   parent ([`seed`], Served holders). Per stream we also sum the one-way
+//!   delays ([`codec::Delays`]: arrival less the time the chunk's unit was
+//!   signed, which its signature covers) of our first copies of its chunks
+//!   from anyone, outside a backlog; per parent, of its hits, and of the
+//!   first copies of the chunks it missed (their repairs), whenever and
+//!   from whomever they come. Every
 //!   [`REPORT_INTERVAL`] the tallies go out as ANNOUNCE entries, and the
 //!   per-stream delays as its stream items, to each neighbour that asked
 //!   for them (an ANNOUNCE with neither) within [`REPORT_LEASE`], leaving
@@ -663,6 +665,8 @@ pub(crate) struct Tally {
     hits: u64,
     late: u64,
     misses: u64,
+    /// The oldest chunk of the misses.
+    oldest_miss: Option<Bin>,
     /// The hits' one-way delays, and the repairs' of its misses.
     hit_delays: Delays,
     repairs: Delays,
@@ -680,12 +684,19 @@ impl Tally {
         }
     }
 
+    /// A miss of chunk `x`.
+    fn miss(&mut self, x: Bin) {
+        self.misses = self.misses.saturating_add(1);
+        self.oldest_miss = Some(self.oldest_miss.map_or(x, |o| o.min(x)));
+    }
+
     fn entry<'a>(&self, stream: Stream, parent: &'a [u8]) -> AnnounceEntry<'a> {
         AnnounceEntry {
             stream,
             hits: self.hits,
             late: self.late,
             misses: self.misses,
+            oldest_miss: self.oldest_miss,
             hit_delays: self.hit_delays,
             repairs: self.repairs,
             parent,
@@ -785,6 +796,8 @@ pub(crate) struct PushChannel {
     report: Report,
     /// An adaptive seed's record of the peer.
     holder: seed::Holder,
+    /// Where an adaptive seed's pushes to the peer started in its tenure.
+    tenure: seed::Tenure,
     /// An adaptive seed's tallies of the peer's reports.
     heard: seed::Heard,
     /// With PUSH_READs on, how we read the peer's pushes and what we pushed
@@ -812,6 +825,7 @@ impl PushChannel {
             asked: Time::NIL,
             report: Report::default(),
             holder: seed::Holder::default(),
+            tenure: seed::Tenure::default(),
             heard: seed::Heard::default(),
             reads: None,
         }
@@ -1615,7 +1629,7 @@ impl SwarmState {
 impl PeerChannelScheduler {
     /// Writes the report due to the peer, as many ANNOUNCEs as it takes,
     /// each with the stream items that fit, then the entries. An entry is
-    /// at most 106 bytes and an item 23, so one always fits an empty frame.
+    /// at most 116 bytes and an item 23, so one always fits an empty frame.
     pub(super) fn write_report(&mut self, cw: &mut MeteredWriter<'_>) -> Result<(), codec::Error> {
         let Some(r) = self.push.as_mut().map(|pc| &mut pc.report) else {
             return Ok(());
@@ -1812,7 +1826,7 @@ impl PeerSwarmScheduler {
                     if let Some(c) = self.channels.get_mut(&o.peer) {
                         c.give_up_push(x, now);
                         if let Some(t) = c.push.as_mut().and_then(|pc| pc.tally(stream)) {
-                            t.misses = t.misses.saturating_add(1);
+                            t.miss(x);
                             p.missed.insert(x, o.peer);
                         }
                     }
@@ -2318,7 +2332,7 @@ impl PeerSwarmScheduler {
             sub.on_miss();
             p.stats.misses = p.stats.misses.saturating_add(1);
             if let Some(t) = tally.and_then(|pc| pc.tally(stream)) {
-                t.misses = t.misses.saturating_add(1);
+                t.miss(b.base_left());
                 p.missed.insert(b, peer);
             }
         }

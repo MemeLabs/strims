@@ -2481,6 +2481,9 @@ impl Sim {
                     hits: if liar { 8 } else { 0 },
                     late: 0,
                     misses: if liar { 0 } else { 8 },
+                    // The newest chunk a bin can name: past the start of
+                    // any holder's pushes, so the seed counts the misses.
+                    oldest_miss: (!liar).then_some(Bin(u64::MAX - 1)),
                     hit_delays: if liar {
                         Delays { n: 8, ms: 8 * 20 }
                     } else {

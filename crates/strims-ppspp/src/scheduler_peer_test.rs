@@ -2437,8 +2437,14 @@ fn adaptive_seed_with_rtts() -> (Fixture, MockQueue, Vec<PeerKey>) {
 
 /// `p` asks the seed for stream `s` at `t`; whether it is subscribed.
 fn ask(f: &mut Fixture, q: &mut MockQueue, p: PeerKey, s: u16, t: Time) -> bool {
+    ask_from(f, q, p, s, Bin(0), t)
+}
+
+/// `p` asks the seed for stream `s` from `b` at `t`; whether it is
+/// subscribed.
+fn ask_from(f: &mut Fixture, q: &mut MockQueue, p: PeerKey, s: u16, b: Bin, t: Time) -> bool {
     f.sched
-        .handle_stream_request(p, s, Bin(0), Bin(0), t, q)
+        .handle_stream_request(p, s, b, Bin(0), t, q)
         .unwrap();
     subscribed(f, p, usize::from(s))
 }
@@ -4415,15 +4421,21 @@ fn pushes_leave_out_the_integrity_the_channel_sent() {
 
 // --- reports --------------------------------------------------------------
 
-/// The ANNOUNCE entries `peer`'s channel writes next: stream, hits, late,
-/// misses and parent id.
-fn reports(f: &mut Fixture, peer: PeerKey, t: Time) -> Vec<(u16, u64, u64, u64, Vec<u8>)> {
+/// A report entry's stream, hits, late pushes, misses, oldest miss and
+/// parent id.
+type ReportEntry = (u16, u64, u64, u64, Option<Bin>, Vec<u8>);
+
+/// The ANNOUNCE entries `peer`'s channel writes next.
+fn reports(f: &mut Fixture, peer: PeerKey, t: Time) -> Vec<ReportEntry> {
     next_messages(f, peer, t)
         .iter()
         .filter_map(|m| match m {
             Message::Announce(a) if !a.is_ask() => Some(
                 a.iter()
-                    .map(|e| (e.stream, e.hits, e.late, e.misses, e.parent.to_vec()))
+                    .map(|e| {
+                        let id = e.parent.to_vec();
+                        (e.stream, e.hits, e.late, e.misses, e.oldest_miss, id)
+                    })
                     .collect::<Vec<_>>(),
             ),
             _ => None,
@@ -4476,7 +4488,11 @@ fn a_viewer_reports_its_parents_to_every_neighbour_that_asked() {
     let tick = tick + push::REPORT_INTERVAL;
     assert!(deadline < tick);
     f.sched.run_push(tick, &mut q);
-    assert_eq!(reports(&mut f, asker, tick), vec![(0, 1, 0, 1, vec![1])]);
+    // Chunk 6 missed.
+    assert_eq!(
+        reports(&mut f, asker, tick),
+        vec![(0, 1, 0, 1, Some(Bin(12)), vec![1])]
+    );
     assert!(reports(&mut f, parent, tick).is_empty());
     assert!(reports(&mut f, other, tick).is_empty());
     f.sched.run_push(tick + push::REPORT_INTERVAL, &mut q);
@@ -4490,7 +4506,11 @@ fn a_viewer_reports_its_parents_to_every_neighbour_that_asked() {
     assert_eq!(f.sched.push_stats().pruned, 1);
     let tick = deadline.max(tick + push::REPORT_INTERVAL * 2);
     f.sched.run_push(tick, &mut q);
-    assert_eq!(reports(&mut f, asker, tick), vec![(0, 0, 0, 4, vec![1])]);
+    // Chunks 8 to 14 of stream 0 missed: the entry names the oldest.
+    assert_eq!(
+        reports(&mut f, asker, tick),
+        vec![(0, 0, 0, 4, Some(Bin(16)), vec![1])]
+    );
 }
 
 /// A report entry's stream, hits, misses, delays and parent.
@@ -4698,13 +4718,14 @@ fn delays(n: u64, ms: i64) -> Delays {
 }
 
 /// An entry about `parent` on stream 0: `hits` that came 30 ms after
-/// signing, and `misses` repaired 200 ms after.
-fn entry(parent: &[u8], hits: u64, misses: u64) -> AnnounceEntry<'_> {
+/// signing, and `misses` from chunk `oldest` on, repaired 200 ms after.
+fn entry(parent: &[u8], hits: u64, misses: u64, oldest: Bin) -> AnnounceEntry<'_> {
     AnnounceEntry {
         stream: 0,
         hits,
         late: 0,
         misses,
+        oldest_miss: (misses > 0).then_some(oldest),
         hit_delays: delays(hits, 30),
         repairs: delays(misses, 200),
         parent,
@@ -4715,8 +4736,8 @@ fn entry(parent: &[u8], hits: u64, misses: u64) -> AnnounceEntry<'_> {
 /// `t`, the last chunk of each of its streams announced by each of `lags`
 /// that long after; a push to each of `fed` written `wait` after it was
 /// queued; and each of `reports` naming a parent on stream 0 with its
-/// hits and misses ([`entry`]), with the reporter's first copies of the
-/// stream: those hits and repairs.
+/// hits and misses ([`entry`]), the oldest the unit's chunk of stream 0,
+/// with the reporter's first copies of the stream: those hits and repairs.
 #[allow(clippy::too_many_arguments)]
 fn report_check(
     f: &mut Fixture,
@@ -4727,6 +4748,30 @@ fn report_check(
     fed: &[PeerKey],
     wait: Duration,
     reports: &[(PeerKey, &[u8], u64, u64)],
+) -> Time {
+    report_check_missing(f, q, t, u, lags, fed, wait, reports, None)
+}
+
+/// The last chunk of stream `s` in unit `u`, as [`report_check`] publishes
+/// them.
+fn unit_chunk(f: &Fixture, u: u64, s: u64) -> Bin {
+    let unit = 1u64 << f.sched.s.signature_layer;
+    let streams = u64::from(f.sched.s.stream_count);
+    Bin(2 * (u * unit + unit - streams + s))
+}
+
+/// [`report_check`], with the reports' oldest misses at `oldest` if given.
+#[allow(clippy::too_many_arguments)]
+fn report_check_missing(
+    f: &mut Fixture,
+    q: &mut MockQueue,
+    t: Time,
+    u: u64,
+    lags: &[(PeerKey, Duration)],
+    fed: &[PeerKey],
+    wait: Duration,
+    reports: &[(PeerKey, &[u8], u64, u64)],
+    oldest: Option<Bin>,
 ) -> Time {
     let next = t + push::seed::ALLOC_CHECK_INTERVAL;
     publish(f, t, next);
@@ -4744,7 +4789,7 @@ fn report_check(
             .note_push(p, last(0), t, PushFate::Written, t + wait);
     }
     for &(r, parent, hits, misses) in reports {
-        let e = [entry(parent, hits, misses)];
+        let e = [entry(parent, hits, misses, oldest.unwrap_or(last(0)))];
         let mut first = e[0].hit_delays;
         first.add(e[0].repairs);
         let items = [AnnounceStream { stream: 0, first }];
@@ -4870,6 +4915,115 @@ fn reports_from_a_new_holders_first_check_count() {
     assert!(neighbour(&f, peers[0], t).barred);
 }
 
+/// A holder of stream 0 from `start` on (the chunk of the unit it names),
+/// asking again from `again` if given, whose two children report 4 misses
+/// at its first check, the oldest of unit `oldest`'s, and nothing more:
+/// whether it is barred at its third.
+fn barred_for_misses(start: u64, again: Option<u64>, oldest: u64) -> bool {
+    let (mut f, mut q, peers) = adaptive_seed_with_rtts();
+    let ms = Duration::from_millis;
+    let chunk = |f: &Fixture, u: u64| unit_chunk(f, u, 0);
+    let b = chunk(&f, start);
+    assert!(ask_from(&mut f, &mut q, peers[0], 0, b, now()));
+    if let Some(u) = again {
+        let b = chunk(&f, u);
+        assert!(ask_from(&mut f, &mut q, peers[0], 0, b, now() + ms(10)));
+    }
+    let lags = [(peers[0], ms(20)), (peers[2], ms(100)), (peers[3], ms(100))];
+    let unserved = [(peers[2], &[1u8][..], 0, 4), (peers[3], &[1u8][..], 0, 4)];
+    let oldest = Some(chunk(&f, oldest));
+    let mut t = report_check_missing(
+        &mut f,
+        &mut q,
+        now(),
+        1,
+        &lags,
+        &peers[..1],
+        ms(5),
+        &unserved,
+        oldest,
+    );
+    for u in 2..4 {
+        assert_eq!(holders(&f), vec![peers[0]]);
+        t = report_check(&mut f, &mut q, t, u, &lags, &peers[..1], ms(5), &[]);
+    }
+    let barred = neighbour(&f, peers[0], t).barred;
+    assert_eq!(holders(&f).is_empty(), barred);
+    barred
+}
+
+/// A new holder's children report misses of chunks from before the seed
+/// pushed it the stream, another parent's: they don't count, and it keeps
+/// its copy.
+#[test]
+fn misses_from_before_a_holders_tenure_dont_count() {
+    assert!(!barred_for_misses(1, None, 0));
+}
+
+/// Misses from the first chunk the seed pushed a holder on count: one that
+/// relays nothing is barred by them.
+#[test]
+fn misses_from_a_holders_first_chunk_count() {
+    assert!(barred_for_misses(1, None, 1));
+    assert!(barred_for_misses(1, None, 2));
+}
+
+/// A holder that asks again from a newer chunk keeps the start of its
+/// tenure: its children's misses of the chunks between count.
+#[test]
+fn a_repeat_request_moves_no_tenure_start() {
+    assert!(barred_for_misses(0, Some(2), 1));
+}
+
+/// So does one that cancelled the stream and takes it again; one that
+/// left and holds again starts a new tenure.
+#[test]
+fn a_tenure_starts_when_a_holder_joins() {
+    let run = |rejoin: bool| {
+        let (mut f, mut q, peers) = adaptive_seed_with_rtts();
+        let ms = Duration::from_millis;
+        let chunk = |f: &Fixture, u: u64| unit_chunk(f, u, 0);
+        let b = chunk(&f, 0);
+        assert!(ask_from(&mut f, &mut q, peers[0], 0, b, now()));
+        f.sched
+            .handle_stream_cancel(peers[0], 0, now() + ms(5))
+            .unwrap();
+        let mut t = now();
+        let mut u = 1;
+        if rejoin {
+            // Holding nothing past the grace, it leaves.
+            while !holders(&f).is_empty() {
+                t = report_check(&mut f, &mut q, t, u, &[], &[], ms(5), &[]);
+                u += 1;
+            }
+        }
+        let b = chunk(&f, u + 1);
+        assert!(ask_from(&mut f, &mut q, peers[0], 0, b, t + ms(10)));
+        assert_eq!(holders(&f), vec![peers[0]]);
+        let lags = [(peers[0], ms(20)), (peers[2], ms(100)), (peers[3], ms(100))];
+        let unserved = [(peers[2], &[1u8][..], 0, 4), (peers[3], &[1u8][..], 0, 4)];
+        let oldest = Some(chunk(&f, u));
+        t = report_check_missing(
+            &mut f,
+            &mut q,
+            t,
+            u,
+            &lags,
+            &peers[..1],
+            ms(5),
+            &unserved,
+            oldest,
+        );
+        // Judged past its probation.
+        for u in u + 1..u + 4 {
+            t = report_check(&mut f, &mut q, t, u, &lags, &peers[..1], ms(5), &[]);
+        }
+        neighbour(&f, peers[0], t).barred
+    };
+    assert!(run(false));
+    assert!(!run(true));
+}
+
 /// The seed's checks on entries from `holder`, `near`, `far` and `silent`
 /// (who announces nothing) about the holder of stream 0 and others, with
 /// every delay the reporters give `shift` milliseconds off: their
@@ -4889,6 +5043,7 @@ fn rule_out(shift: i64) {
             hits,
             late: 0,
             misses,
+            oldest_miss: (misses > 0).then_some(Bin(0)),
             hit_delays: at(hits, h),
             repairs: at(misses, m),
             parent,

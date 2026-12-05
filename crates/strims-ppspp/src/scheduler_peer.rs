@@ -2996,6 +2996,7 @@ impl PeerSwarmScheduler {
             for (x, t) in replaced {
                 self.drop_stale_push(peer, x, t, now);
             }
+            self.seed_subscribed(peer, stream);
         }
     }
 

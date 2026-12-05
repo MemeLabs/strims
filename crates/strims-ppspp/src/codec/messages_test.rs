@@ -26,12 +26,13 @@ fn ms(n: i64) -> Time {
     Time::from_unix_millis(n)
 }
 
-const ANNOUNCED: [AnnounceEntry<'static>; 2] = [
+const ANNOUNCED: [AnnounceEntry<'static>; 3] = [
     AnnounceEntry {
         stream: 3,
         hits: 60,
         late: 2,
         misses: 4,
+        oldest_miss: Some(Bin(1234)),
         hit_delays: Delays { n: 60, ms: 2100 },
         repairs: Delays { n: 2, ms: -40 },
         parent: &[7],
@@ -41,12 +42,23 @@ const ANNOUNCED: [AnnounceEntry<'static>; 2] = [
         hits: 0,
         late: 0,
         misses: 1234,
+        oldest_miss: Some(Bin(u64::MAX - 1)),
         hit_delays: Delays { n: 0, ms: 0 },
         repairs: Delays {
             n: u64::MAX,
             ms: i64::MIN,
         },
         parent: &FF16,
+    },
+    AnnounceEntry {
+        stream: 5,
+        hits: 9,
+        late: 1,
+        misses: 0,
+        oldest_miss: None,
+        hit_delays: Delays { n: 9, ms: 270 },
+        repairs: Delays { n: 0, ms: 0 },
+        parent: &[8, 9],
     },
 ];
 
@@ -646,6 +658,13 @@ fn announce_bounds_are_decode_errors() {
     assert_eq!(decode(&message(&[wide], &[])), Err(Error::InvalidAnnounce));
     let wide = vec![0xff, 0xff, 0x04, 0, 0];
     assert_eq!(decode(&message(&[], &[wide])), Err(Error::InvalidAnnounce));
+    // Misses name their oldest chunk: a bin that isn't one is invalid.
+    let missed = |oldest: u8| vec![5, 1, 0, 2, oldest, 1, 10, 0, 0, 1, 9];
+    assert!(decode(&message(&[missed(4)], &[])).is_ok());
+    assert_eq!(
+        decode(&message(&[missed(5)], &[])),
+        Err(Error::InvalidAnnounce)
+    );
     let many = vec![ok.clone(); MAX_ANNOUNCE_ENTRIES + 1];
     assert_eq!(decode(&message(&many, &[])), Err(Error::InvalidAnnounce));
     let many: Vec<_> = (0..=MAX_ANNOUNCE_STREAMS as u64).map(item).collect();
@@ -707,14 +726,14 @@ fn announce_entries_are_built_from_their_encodings() {
         items.resize(start + x.byte_len(), 0);
         assert_eq!(x.encode(&mut items[start..]), Ok(x.byte_len()));
     }
-    let a = Announce::from_bytes(2, &bytes, 0, &[]).unwrap();
+    let a = Announce::from_bytes(3, &bytes, 0, &[]).unwrap();
     assert_eq!(a, Announce::new(&ANNOUNCED).unwrap());
-    let a = Announce::from_bytes(2, &bytes, 2, &items).unwrap();
+    let a = Announce::from_bytes(3, &bytes, 2, &items).unwrap();
     assert_eq!(a, Announce::with_streams(&ANNOUNCED, &FIRST).unwrap());
     assert_ne!(a, Announce::new(&ANNOUNCED).unwrap());
-    assert!(Announce::from_bytes(1, &bytes, 0, &[]).is_none());
-    assert!(Announce::from_bytes(3, &bytes, 0, &[]).is_none());
-    assert!(Announce::from_bytes(2, &bytes, 1, &items).is_none());
+    assert!(Announce::from_bytes(2, &bytes, 0, &[]).is_none());
+    assert!(Announce::from_bytes(4, &bytes, 0, &[]).is_none());
+    assert!(Announce::from_bytes(3, &bytes, 1, &items).is_none());
     // Out of order.
     let swapped = [FIRST[1], FIRST[0]];
     assert!(Announce::with_streams(&[], &swapped).is_none());
@@ -724,6 +743,25 @@ fn announce_entries_are_built_from_their_encodings() {
     };
     assert!(Announce::new(&[unnamed]).is_none());
     assert_eq!(unnamed.encode(&mut [0; 64]), Err(Error::InvalidAnnounce));
+    // An entry names its oldest miss, a chunk, if and only if it has misses.
+    let unmissed = [
+        AnnounceEntry {
+            oldest_miss: None,
+            ..ANNOUNCED[0]
+        },
+        AnnounceEntry {
+            oldest_miss: Some(Bin(1235)),
+            ..ANNOUNCED[0]
+        },
+        AnnounceEntry {
+            oldest_miss: Some(Bin(2)),
+            ..ANNOUNCED[2]
+        },
+    ];
+    for e in unmissed {
+        assert!(Announce::new(&[e]).is_none(), "{e:?}");
+        assert_eq!(e.encode(&mut [0; 64]), Err(Error::InvalidAnnounce));
+    }
     let mut small = [0u8; 4];
     assert_eq!(ANNOUNCED[0].encode(&mut small), Err(Error::NotEnoughSpace));
     assert_eq!(small, [0; 4]);
@@ -734,6 +772,7 @@ fn announce_entries_are_built_from_their_encodings() {
         hits: u64::MAX,
         late: u64::MAX,
         misses: u64::MAX,
+        oldest_miss: Some(Bin(u64::MAX - 1)),
         hit_delays: Delays {
             n: u64::MAX,
             ms: i64::MIN,
@@ -744,7 +783,7 @@ fn announce_entries_are_built_from_their_encodings() {
         },
         parent: &FF64[..MAX_PEER_ID],
     };
-    assert_eq!(longest.byte_len(), 106);
+    assert_eq!(longest.byte_len(), 116);
     let longest = AnnounceStream {
         stream: Stream::MAX,
         first: longest.repairs,

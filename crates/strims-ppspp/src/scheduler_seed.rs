@@ -175,13 +175,13 @@
 //! - **Served holders.** A holder must also serve, which only other
 //!   nodes' observations can show. The seed asks every neighbour for
 //!   reports every [`ASK_INTERVAL`]; a viewer's report says, per parent and
-//!   stream, how many pushes came on time, came late or missed, and the
-//!   one-way delays ([`Delays`]) of the hits and of the misses' repairs
-//!   (their first copies, from whomever they came); and per stream, the
-//!   delays of its first copies from anyone. A delay runs from the chunk's
-//!   signing, by the seed's clock, to its arrival, by the reporter's: the
-//!   rules compare only one reporter's delays with each other, so its
-//!   clock's offset from the seed's drops out. An entry from reporter R
+//!   stream, how many pushes came on time, came late or missed, the oldest
+//!   chunk it missed, and the one-way delays ([`Delays`]) of the hits and
+//!   of the misses' repairs (their first copies, from whomever they came);
+//!   and per stream, the delays of its first copies from anyone. A delay
+//!   runs from the chunk's signing, by the seed's clock, to its arrival, by
+//!   the reporter's: the rules compare only one reporter's delays with each
+//!   other, so its clock's offset from the seed's drops out. An entry from reporter R
 //!   about P on stream s counts only if the seed's own observations, and
 //!   R's own delays, allow it:
 //!   1. R takes s from someone other than the seed, and P takes s from the
@@ -216,6 +216,15 @@
 //!   pass any rule on them, and a subject that held back its own would rule
 //!   its reporters out. HAVEs to the seed may then wait as anyone's do (see
 //!   `scheduler_peer`'s hold).
+//!
+//!   An entry's misses count only if the oldest it names is at or past
+//!   the chunk the seed's pushes of the stream to the subject started at in
+//!   its tenure as a holder ([`Tenure`]), and its late pushes, misses
+//!   first, only with them: a new holder's children report misses of
+//!   chunks from before, which were another parent's. A reporter can so
+//!   withhold its own misses, as it could by not reporting them, and the
+//!   subject moves its start only by asking to be pushed from later, which
+//!   leaves it unfed and its votes forgotten meanwhile.
 //!
 //!   Each reporter's entries about a subject are summed over the current
 //!   [`REPORT_BUCKET`] and the one before, and count as one vote once it
@@ -262,12 +271,13 @@
 //! # Bounds
 //!
 //! Per channel a fixed record, plus per stream the delays of its first
-//! copies and two tallies of the subjects its reports named, and per
-//! holder and stream a spilled stream's satellite or a release. A report
-//! costs O(entries × channels + items), and a reporter's entries past
-//! [`report_entry_limit`] and items past [`report_stream_limit`] per check
-//! are ignored. A check costs O(channels × streams × log channels) plus the
-//! subscribers; an admission O(channels).
+//! copies, two tallies of the subjects its reports named and where its
+//! pushes started, and per holder and stream a spilled stream's satellite
+//! or a release. A report costs O(entries × channels + items), and a
+//! reporter's entries past [`report_entry_limit`] and items past
+//! [`report_stream_limit`] per check are ignored. A check costs
+//! O(channels × streams × log channels) plus the subscribers; an admission
+//! O(channels).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -570,11 +580,17 @@ pub(crate) struct Votes {
 }
 
 impl Votes {
-    fn from_entry(e: &AnnounceEntry<'_>) -> Votes {
+    /// The vote an entry casts about a subject whose pushes of the entry's
+    /// stream started at chunk `start` in its tenure: its misses count only
+    /// if the oldest is at or past `start`, and otherwise neither do its
+    /// late pushes, which were misses first.
+    fn from_entry(e: &AnnounceEntry<'_>, start: Option<Bin>) -> Votes {
+        let ours = e.oldest_miss.is_none_or(|x| start.is_some_and(|s| x >= s));
+        let (misses, late) = if ours { (e.misses, e.late) } else { (0, 0) };
         Votes {
-            expected: e.hits.saturating_add(e.misses),
+            expected: e.hits.saturating_add(misses),
             hits: e.hits,
-            pushed: e.hits.saturating_add(e.late),
+            pushed: e.hits.saturating_add(late),
             hit_delays: e.hit_delays,
             repairs: e.repairs,
         }
@@ -733,6 +749,46 @@ impl Heard {
             if x.is_some_and(|x| x.subject == subject) {
                 *x = None;
             }
+        }
+    }
+}
+
+/// Where an adaptive seed's pushes of each stream to a holder started in
+/// its current tenure, the time since it last became a holder: the start
+/// of its first subscription to the stream in it, the first chunk the seed
+/// pushes it. Its children's misses of earlier chunks aren't its own: it
+/// relayed them from another parent, or not at all, and a child counts a
+/// miss up to a deadline after its chunk was due and reports it up to a
+/// report interval later, so a new holder's first reports carry them. A
+/// time can't tell them apart, as a liar's children report a second or two
+/// into its subscription; the oldest missed chunk an entry names can. A
+/// later request moves nothing, so a holder can't void its children's
+/// misses by asking again from a newer chunk. Bound: one per stream,
+/// allocated at the first subscription.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Tenure {
+    /// Per stream; `Bin::NONE` before a subscription.
+    start: Vec<Bin>,
+}
+
+impl Tenure {
+    /// Where the pushes of `stream` started.
+    fn start(&self, stream: Stream) -> Option<Bin> {
+        self.start
+            .get(usize::from(stream))
+            .copied()
+            .filter(|b| !b.is_none())
+    }
+
+    /// A subscription to `stream` from `b`: the start, unless one was set.
+    fn subscribed(&mut self, streams: usize, stream: Stream, b: Bin) {
+        if self.start.is_empty() {
+            self.start = vec![Bin::NONE; streams];
+        }
+        if let Some(s) = self.start.get_mut(usize::from(stream))
+            && s.is_none()
+        {
+            *s = b;
         }
     }
 }
@@ -1848,6 +1904,27 @@ impl PeerSwarmScheduler {
         }
     }
 
+    /// An adaptive seed subscribed `peer` to `stream`: where its pushes
+    /// started in its tenure, if they hadn't ([`Tenure`]).
+    pub(crate) fn seed_subscribed(&mut self, peer: PeerKey, stream: Stream) {
+        if !self.adaptive_seed() {
+            return;
+        }
+        let streams = usize::from(self.s.stream_count);
+        let Some(b) = self
+            .s
+            .streams
+            .get(usize::from(stream))
+            .and_then(|st| st.subscribers.iter().find(|x| x.channel == peer))
+            .map(|x| x.start_bin.base_left())
+        else {
+            return;
+        };
+        if let Some(pc) = self.channels.get_mut(&peer).and_then(|c| c.push.as_mut()) {
+            pc.tenure.subscribed(streams, stream, b);
+        }
+    }
+
     /// The window's signals since the last check; they start over.
     fn window_signals(&mut self, saturated: bool) -> Signals {
         let in_use: BTreeSet<PeerKey> = self
@@ -2682,18 +2759,19 @@ impl PeerSwarmScheduler {
                 counts.invalid += 1;
                 continue;
             }
-            match self.check_report(peer, subject, &e, now) {
+            let start = self
+                .channels
+                .get(&subject)
+                .and_then(|c| c.push.as_ref())
+                .and_then(|pc| pc.tenure.start(e.stream));
+            let vote = Votes::from_entry(&e, start);
+            match self.check_report(peer, subject, &e, vote, now) {
                 Err(why) => why.count(&mut counts),
                 Ok(()) => {
                     counts.tallied += 1;
                     if let Some(pc) = self.channels.get_mut(&peer).and_then(|c| c.push.as_mut()) {
-                        pc.heard.add(
-                            usize::from(streams),
-                            e.stream,
-                            subject,
-                            Votes::from_entry(&e),
-                            now,
-                        );
+                        pc.heard
+                            .add(usize::from(streams), e.stream, subject, vote, now);
                     }
                 }
             }
@@ -2708,12 +2786,13 @@ impl PeerSwarmScheduler {
     }
 
     /// The seed's own observations against `reporter`'s entry about
-    /// `subject`; see the module docs.
+    /// `subject`, which casts `vote`; see the module docs.
     fn check_report(
         &self,
         reporter: PeerKey,
         subject: PeerKey,
         e: &AnnounceEntry<'_>,
+        vote: Votes,
         now: Time,
     ) -> Result<(), Unheard> {
         let fed = |peer: PeerKey| {
@@ -2737,7 +2816,7 @@ impl PeerSwarmScheduler {
             return Err(Unheard::ReporterSilent);
         };
         let mut v = pc.heard.about(e.stream, subject, now);
-        v.add(Votes::from_entry(e));
+        v.add(vote);
         check_delays(
             pc.heard.first(e.stream, now),
             v.hit_delays,
@@ -2748,14 +2827,10 @@ impl PeerSwarmScheduler {
 
     /// `peer` stops being a holder (`why`): every subscription it has goes.
     fn leave(&mut self, peer: PeerKey, why: HolderLeft, now: Time, q: &mut impl PeerTaskQueue) {
-        if let Some(h) = self
-            .channels
-            .get_mut(&peer)
-            .and_then(|c| c.push.as_mut())
-            .map(|pc| &mut pc.holder)
-        {
-            h.holds = false;
-            h.satellite = false;
+        if let Some(pc) = self.channels.get_mut(&peer).and_then(|c| c.push.as_mut()) {
+            pc.holder.holds = false;
+            pc.holder.satellite = false;
+            pc.tenure = Tenure::default();
         }
         let PeerSwarmScheduler { s, channels } = self;
         s.tap.emit(s.key, Some(peer), || TapKind::HolderLeft {
@@ -3099,6 +3174,35 @@ mod tests {
         assert_eq!(h.min_rtt(t(21)), Some(ms(60)));
         assert_eq!(h.min_rtt(t(31)), Some(ms(70)));
         assert_eq!(h.min_rtt(t(45)), None);
+    }
+
+    #[test]
+    fn an_entry_votes_on_the_misses_of_its_subjects_tenure() {
+        let entry = |misses: u64, oldest: Option<u64>| AnnounceEntry {
+            stream: 0,
+            hits: 2,
+            late: 1,
+            misses,
+            oldest_miss: oldest.map(Bin),
+            hit_delays: Delays::default(),
+            repairs: Delays::default(),
+            parent: &[1],
+        };
+        let vote = |misses: u64, oldest: Option<u64>, start: Option<u64>| {
+            let v = Votes::from_entry(&entry(misses, oldest), start.map(Bin));
+            (v.expected, v.hits, v.pushed)
+        };
+        // Misses from the start of the subject's tenure on count, and its
+        // late pushes with them.
+        assert_eq!(vote(3, Some(40), Some(40)), (5, 2, 3));
+        assert_eq!(vote(3, Some(42), Some(40)), (5, 2, 3));
+        // Misses from before, or with no start, don't: the entry counts as
+        // its hits.
+        assert_eq!(vote(3, Some(38), Some(40)), (2, 2, 2));
+        assert_eq!(vote(3, Some(42), None), (2, 2, 2));
+        // Late pushes without misses count.
+        assert_eq!(vote(0, None, Some(40)), (2, 2, 3));
+        assert_eq!(vote(0, None, None), (2, 2, 3));
     }
 
     fn signals(pushed: usize, behind: usize, over: usize, in_use: usize, sat: bool) -> Signals {

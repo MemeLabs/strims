@@ -122,6 +122,9 @@ pub const ECHO_HOLD: Duration = Duration::from_millis(300);
 /// report interval's pushes of a stream at a few chunks a second.
 const RATED_PUSHES: u64 = 8;
 const RATED_DELAY_MS: i64 = 20;
+/// The oldest chunk a colluder's misses name: the newest a bin can, past
+/// the start of any holder's pushes, so the seed counts them.
+const RATED_OLDEST_MISS: Bin = Bin(u64::MAX - 1);
 
 /// A run's colluders ([`adversary`]): each joins as its node starts, by
 /// its host id, and each reads the others' from it.
@@ -600,6 +603,7 @@ fn rated_entry(subject: HostId, praised: bool, streams: u64, id: &[u8]) -> Annou
         hits,
         late: 0,
         misses,
+        oldest_miss: (misses > 0).then_some(RATED_OLDEST_MISS),
         hit_delays,
         repairs: Delays::default(),
         parent: id,
@@ -844,6 +848,10 @@ mod tests {
         assert_eq!(
             (run_down.stream, run_down.hits, run_down.misses),
             (2, 0, RATED_PUSHES)
+        );
+        assert_eq!(
+            (praised.oldest_miss, run_down.oldest_miss),
+            (None, Some(RATED_OLDEST_MISS))
         );
         assert!(praised.is_valid() && run_down.is_valid());
 

@@ -640,6 +640,9 @@ fn stream_from_wire(d: &mut Dec<'_>) -> Result<Stream, Error> {
 
 /// How one parent pushed one stream to the sender over its last report
 /// interval.
+///
+/// On the wire the fields go in order, `oldest_miss` (its bin) only with
+/// misses, and the parent as its length (a byte) and its bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AnnounceEntry<'a> {
     pub stream: Stream,
@@ -649,6 +652,10 @@ pub struct AnnounceEntry<'a> {
     pub late: u64,
     /// Deadlines that passed; a late push was a miss first.
     pub misses: u64,
+    /// The oldest chunk of the misses, with misses: a reader can tell
+    /// misses of the chunks the parent was pushed from those of earlier
+    /// ones, which a count and a report interval don't.
+    pub oldest_miss: Option<Bin>,
     /// The hits' delays: of those whose unit's signing time the sender
     /// knew.
     pub hit_delays: Delays,
@@ -663,9 +670,14 @@ pub struct AnnounceEntry<'a> {
 
 impl<'a> AnnounceEntry<'a> {
     /// Whether the entry can be encoded: its parent id's length is in
-    /// bounds.
+    /// bounds, and it names its oldest miss, a chunk, if and only if it has
+    /// misses.
     pub fn is_valid(&self) -> bool {
         (1..=MAX_PEER_ID).contains(&self.parent.len())
+            && match self.oldest_miss {
+                Some(b) => self.misses > 0 && b.is_base(),
+                None => self.misses == 0,
+            }
     }
 
     pub fn byte_len(&self) -> usize {
@@ -673,6 +685,7 @@ impl<'a> AnnounceEntry<'a> {
             + uvarint_len(self.hits)
             + uvarint_len(self.late)
             + uvarint_len(self.misses)
+            + self.oldest_miss.map_or(0, |b| uvarint_len(b.0))
             + self.hit_delays.byte_len()
             + self.repairs.byte_len()
             + 1
@@ -701,6 +714,9 @@ impl<'a> AnnounceEntry<'a> {
         e.uvarint(self.hits)?;
         e.uvarint(self.late)?;
         e.uvarint(self.misses)?;
+        if let Some(b) = self.oldest_miss {
+            e.uvarint(b.0)?;
+        }
         self.hit_delays.write(e)?;
         self.repairs.write(e)?;
         e.u8(n)?;
@@ -712,6 +728,15 @@ impl<'a> AnnounceEntry<'a> {
         let hits = d.uvarint()?;
         let late = d.uvarint()?;
         let misses = d.uvarint()?;
+        let oldest_miss = if misses > 0 {
+            let b = Bin(d.uvarint()?);
+            if !b.is_base() {
+                return Err(Error::InvalidAnnounce);
+            }
+            Some(b)
+        } else {
+            None
+        };
         let hit_delays = Delays::decode(d)?;
         let repairs = Delays::decode(d)?;
         let n = usize::from(d.u8()?);
@@ -723,6 +748,7 @@ impl<'a> AnnounceEntry<'a> {
             hits,
             late,
             misses,
+            oldest_miss,
             hit_delays,
             repairs,
             parent: d.bytes(n)?,
