@@ -1615,6 +1615,52 @@ class LedgerTest(unittest.TestCase):
         self.assertNotIn("dev-core-01", str(got.exception))
         self.assertEqual(len(self.ledger.headers()), 2)
 
+    def test_rebaseline_held_errors_private(self):
+        # A held use's re-score that fails, however it fails, is told by its
+        # id and the error's kind alone, never a cell or a number, and with
+        # no traceback; a DEV use's is told whole.
+        self.freeze()
+        self.use()
+        self.use("validation")
+        self.touch()
+        secrets = ("val-chain-tcp", "7123", "37%")
+        for error in (ValueError("val-chain-tcp: its hostile draws cut an honest viewer off in 37% of them"),
+                      Refused("val-chain-tcp, seed 7123: its rows are another run's"), KeyError("val-chain-tcp"),
+                      SystemExit("no rows of val-chain-tcp at 7123")):
+            def score(cells, base, arm, split, *args, error=error, **kw):
+                if split == "validation":
+                    raise error
+                return self.fake_score(cells, base, arm, split, *args, **kw)
+            with mock.patch.object(objective, "score", side_effect=score), self.assertRaises(Refused) as got:
+                self.rebaseline()
+            text = str(got.exception) + "\n".join(self.said)
+            self.assertIn(f"validation-01: its re-score failed ({type(error).__name__})", text)
+            for secret in secrets:
+                self.assertNotIn(secret, text, error)
+            self.assertTrue(got.exception.__context__ is None or got.exception.__suppress_context__)
+        def died(cells, base, arm, split, *args, **kw):
+            if split == "dev":
+                raise RuntimeError("star-3-10 died at 7001")
+            return self.fake_score(cells, base, arm, split, *args, **kw)
+        with mock.patch.object(objective, "score", side_effect=died), \
+                self.assertRaisesRegex(Refused, r"dev-core-01: its re-score failed "
+                                                r"\(RuntimeError: star-3-10 died at 7001\)"):
+            self.rebaseline()
+        # The private catalog's index failing: its kind alone.
+        from simlab import suite as lab_suite
+
+        def catalog():
+            if os.environ.get("SIM_DB_ROOT") == str(self.ledger.sim_db):
+                raise SystemExit("val-chain-tcp at 7123: no such flush")
+            return mock.Mock()
+        with mock.patch.object(lab_suite, "catalog", side_effect=catalog), \
+                mock.patch.object(ledger, "rows_gone", return_value=0), self.assertRaises(Refused) as got:
+            ledger.rebaseline(self.ledger, "a fix", pins=self.pins(), paths=self.paths, say=self.said.append)
+        self.assertIn("the ledger's private catalog's index failed (SystemExit)", str(got.exception))
+        for secret in secrets:
+            self.assertNotIn(secret, str(got.exception))
+        self.assertEqual(len(self.ledger.headers()), 1)
+
     def kept(self, uid):
         """Use `uid`'s kept sides, as JSON keeps them."""
         e = self.ledger.entry(uid)

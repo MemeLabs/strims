@@ -74,7 +74,9 @@ worktree shares them, in a directory of mode 0700:
   lists it (`unverified`), and it blocks nothing. It refuses, writing
   nothing, where any other use's verdict, primary point or interval, or
   gate item's result differs from what the use recorded, naming them (a
-  held use's without numbers); where a use kept no sides; while a use's line
+  held use's without numbers); where a use kept no sides, or its re-score
+  fails (a held use's told by its id and the error's kind alone, and its
+  private catalog's index failing by the kind alone); while a use's line
   says started (a use runs, scoring under the code before; a DEV use whose
   runner was killed outright stays so until its line is seen to); and
   where the ledger changed while it re-scored. A failed or interrupted
@@ -757,17 +759,24 @@ def is_held(e):
     return spec.KINDS[e["kind"]]["split"] in objective.HELD
 
 
-def index(root=None):
+def index(root=None, held=False):
     """Brings the catalog of cache root `root` (the shared one for None) up
     to date with its cache (simlab.catalog's index), its verdicts this
-    checkout's verdict.py's: what a re-score reads."""
+    checkout's verdict.py's: what a re-score reads. The ledger's private
+    catalog (`held`) failing is told by the error's kind alone: its text
+    could name a held cell or seed."""
     from simlab import suite as lab
 
     with cache_root(root):
         try:
             lab.catalog().index(quiet=True)
-        except SystemExit as e:
-            raise Refused(f"the catalog's index failed ({e}); nothing is written") from None
+        except (Exception, SystemExit) as e:
+            if held:
+                raise Refused(f"the ledger's private catalog's index failed ({type(e).__name__}); nothing is "
+                              "written") from None
+            if isinstance(e, SystemExit):
+                raise Refused(f"the catalog's index failed ({e}); nothing is written") from None
+            raise
 
 
 def rows_gone(sides):
@@ -848,6 +857,17 @@ def differences(e, kept, got):
     return out
 
 
+def rescore_failed(e, error):
+    """How use `e`'s re-score failing with `error` is told: a held use's by
+    its id and the error's kind alone, whatever the error (its text could
+    name a cell or a seed), another's whole."""
+    if is_held(e):
+        return f"{e['id']}: its re-score failed ({type(error).__name__})"
+    if isinstance(error, Refused):
+        return str(error)
+    return f"{e['id']}: its re-score failed ({type(error).__name__}: {error})"
+
+
 def rebaselinable(ledger, pins):
     """(the latest header, the names whose pins `pins` change, the done
     uses), refused where rebaseline refuses before it re-scores (the
@@ -913,13 +933,13 @@ def rebaseline(ledger, reason, pins=None, paths=None, say=print):
         if (root := ledger.sim_db if is_held(e) else None) not in roots:
             roots.append(root)
     for root in roots:
-        index(root)
+        index(root, held=root is not None)
     bad, rescored, unverified = [], [], []
     for e in done:
         try:
             got = rescore(ledger, e)
-        except Refused as x:
-            bad.append(str(x))
+        except (Exception, SystemExit) as x:
+            bad.append(rescore_failed(e, x))
             continue
         if got is None:
             unverified.append(e["id"])
