@@ -647,10 +647,27 @@ SHOWN = semantic.shown()
 # arm marked worse in a cell; "lo" one whose ratio interval lies past
 # GUARD_RATIO in a cell the base never collapsed (past --lag-budget when
 # ranked for overhead, and none without one); "hi" one whose ratio
-# interval lies under 1. More collapsed runs with a Fisher p under 0.05
-# break an arm too.
+# interval lies under 1, but in a cell where both arms' dishonest hosts
+# are saturated (defector_gain's waiver, defector_saturated: see
+# SATURATED_WINDOWS). More collapsed runs with a Fisher p under 0.05 break
+# an arm too.
 GUARDRAILS = semantic.guardrails()
 GUARD_RATIO = 1.10
+# The live windows (the row's live_window_ms, W) at which a median
+# dishonest lag p99 is saturated, or past them: the dishonest hosts get
+# nothing useful, so defector_gain's ratio carries nothing of them. A
+# peer sends a chunk only while its store holds it, and a viewer reads
+# one only while its own does (W each). A viewer that falls behind a gap
+# reads only after its window moves past it (the store's underrun), from
+# the window's tail, W behind the newest chunk it has. A dishonest host
+# that still gets fresh chunks (the seed's pushes) has its newest one
+# near the live edge and reads about W late; one that gets chunks only
+# as they leave its senders' windows has its newest one about W old and
+# reads about 2W late, the most a frame can be read at short of the
+# stream's end. Half way between the two levels, 1.5 W, tells them
+# apart. The controller bench's frozen objective pins it, as GUARD_RATIO
+# (objective.pins).
+SATURATED_WINDOWS = 1.5
 
 
 # simdb.py's module, when a test sets its own.

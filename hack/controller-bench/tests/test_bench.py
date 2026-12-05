@@ -876,7 +876,7 @@ class LedgerTest(unittest.TestCase):
             "crates/strims-wan/metrics.toml", "crates/strims-wan/vocab.toml"})
         for key, path in objective.PINNED.items():
             self.assertEqual(path, objective.ROOT / key)
-        self.assertEqual(set(self.pins()), {"spec_sha", "guard_ratio", *objective.PINNED})
+        self.assertEqual(set(self.pins()), {"spec_sha", "guard_ratio", "saturated_windows", *objective.PINNED})
 
     def test_refuses_after_a_change(self):
         self.freeze()
@@ -889,6 +889,10 @@ class LedgerTest(unittest.TestCase):
                 self.use()
             self.paths[key].write_bytes(saved)
         with mock.patch.object(lab, "GUARD_RATIO", 1.2), self.assertRaisesRegex(Refused, "guard_ratio changed"):
+            self.use()
+        # defector_gain's waiver (scoring.sql's defector_saturated) reads it.
+        with mock.patch.object(lab, "SATURATED_WINDOWS", 2.0), \
+                self.assertRaisesRegex(Refused, "saturated_windows changed"):
             self.use()
         with self.assertRaisesRegex(Refused, "spec_sha changed"):
             self.use(pins={**self.pins(), "spec_sha": "0" * 64})

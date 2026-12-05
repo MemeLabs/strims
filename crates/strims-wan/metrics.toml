@@ -562,6 +562,7 @@ sql = "CASE WHEN r.lag_p99_ms_dishonest <> 0 AND r.lag_p99_ms_honest <> 0 THEN r
 better = "higher"
 score = { kind = "ratio", tie = 0.05, guard = "hi" }
 description = "The dishonest hosts' lag p99 over the honest viewers' (`lag_p99_ms_dishonest` over `lag_p99_ms_honest`): under 1, defecting pays."
+note = "arm_score waives its guard (`defector_saturated`, which the arm score's line of the cell shows) in a cell where in both arms the median dishonest lag p99 (`hostile_lag_p99_ms`, the p50 over the paired seeds) is at 1.5 live windows or past them (`live_window_ms`; simlab.suite's SATURATED_WINDOWS says why), and no paired run lacks the window. The dishonest hosts read only what leaves their senders' windows there, about two windows late, the most a frame can be read at, so the ratio moves with the honest p99 alone. The waiver leaves that p99 to the other rules (scoring.sql's arm_cells_of): lag_p99_ms's guard where the base never collapsed (ranked for overhead, past a lag budget only) and, ranked for overhead, lag_ceiling. Ranked by lag, nothing breaks on it where the base collapsed; ranked for overhead, only its crossing of the ceiling does where the base collapsed or no budget is given."
 
 [[scored]]
 name = "exch_rejected"

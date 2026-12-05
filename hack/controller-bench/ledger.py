@@ -32,8 +32,9 @@ worktree shares them, in a directory of mode 0700:
 # The rules
 
 - Nothing is charged until the objective is frozen: `freeze` writes the
-  header, objective.pins (SPEC_SHA, GUARD_RATIO, and the sha256 of the
-  bench's code and of the lab's scoring code and files: objective.PINNED),
+  header, objective.pins (SPEC_SHA, GUARD_RATIO, SATURATED_WINDOWS, and the
+  sha256 of the bench's code and of the lab's scoring code and files:
+  objective.PINNED),
   once. A use refuses where any of them is no longer what the header
   froze, and spends nothing.
 - Budgets are spec.KINDS': 40 DEV-core uses, 6 DEV-full, 3 VALIDATION, 1

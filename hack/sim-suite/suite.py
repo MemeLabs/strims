@@ -157,9 +157,13 @@ delivery falls significantly, a cell collapses more often (Fisher p under
 a cell where the base never collapsed gets a lag p99, weak viewers' lag
 p99, join p90 or caught-up p90 ratio (the viewers' own joins, with
 arrivals) whose interval lies past 1.10, or defecting comes to pay more
-(`defector_gain`). Rounds print their tables, round 0
-each flag's main effects, and the confirmation each cell's collapses and
-lag p99 ratio.
+(`defector_gain`), but for a cell where the dishonest hosts' median lag
+p99 is at 1.5 live windows or past them in both arms (`live_window_ms`:
+they read only what leaves their senders' windows, about two windows
+late), which waives that guard. Rounds print their tables, each arm's
+waived cells beside its guardrails, round 0 each flag's main effects,
+and the confirmation each cell's collapses, lag p99 ratio and waivers,
+as the arm score's line of the cell names them.
 
 `--rank overhead` (race, farm, score) spends latency on bytes: arms rank
 by collapsed runs, then by the geometric mean over cells of their wire
@@ -293,6 +297,33 @@ def ranked(a):
     return {"rank": a.rank, "lag_budget": a.lag_budget, "lag_ceiling": a.lag_ceiling}
 
 
+def few(xs):
+    """The first three of `xs`, and an ellipsis for more."""
+    return "; ".join(xs[:3]) + (" ..." if len(xs) > 3 else "")
+
+
+def race_table(title, scores, per_cell=False):
+    """A race round's table, its lines: each arm of `scores` ({arm, a flag
+    tuple: scoring.ArmScore}) in rank order, with its collapsed runs, its
+    ratios, the guardrails it broke and the guards its cells waived (a cell
+    and metric each); with `per_cell`, each cell's collapses and lag p99
+    ratio under it, and the cell's waivers as the arm score's line of the
+    cell names them (ArmScore.text)."""
+    out = [f"\n{title}: {len(scores)} arms",
+           f"   {'arm':58} collapsed (base)   p99 ratio  wire ratio   guardrails"]
+    for arm in sorted(scores, key=lambda x: scores[x].rank_key):
+        sc = scores[arm]
+        p99, wire = scoring.ratio_text(sc.p99), scoring.ratio_text(sc.wire)
+        waived = [f"{w['cell']} {w['metric']}" for w in sc.waivers]
+        out.append(f"   {','.join(arm):58} {sc.collapsed:5} ({sc.base_collapsed:3})   {p99:>9}  {wire:>10}   "
+                   f"{few(sc.broken) or 'ok'}" + (f"   waived {few(waived)}" if waived else ""))
+        for c in sc.cells if per_cell else ():
+            p99 = "-" if c["lag"] is None else f"x{c['lag']:.2f} [{c['lag_lo']:.2f},{c['lag_hi']:.2f}]"
+            out.append(f"      {c['cell']:22} collapsed {c['ka']:>3} -> {c['kb']:>3} of {c['n']:<3}  lag p99 {p99}"
+                       + "".join(f"  {scoring.waiver_text(w)}" for w in c.get("waivers") or []))
+    return out
+
+
 def race(a, cells, count, sha, base, sims, union):
     flags = [f.strip() for f in a.flags.split(",") if f.strip()]
     knob = a.knob.strip()
@@ -313,16 +344,7 @@ def race(a, cells, count, sha, base, sims, union):
         rows, failures = lab.run_cells(cells, runs, a.slots, a.mem_gib)
         base_rows = union(rows, [label for label, _ in base.values()])
         scores = {arm: scoring.arm_score(cells, base_rows, union(rows, labels[arm]), **ranked(a)) for arm in arms}
-        print(f"\n{title}: {len(arms)} arms")
-        print(f"   {'arm':58} collapsed (base)   p99 ratio  wire ratio   guardrails")
-        for arm in sorted(arms, key=lambda x: scores[x].rank_key):
-            sc = scores[arm]
-            p99, wire, broken = scoring.ratio_text(sc.p99), scoring.ratio_text(sc.wire), sc.broken
-            print(f"   {','.join(arm):58} {sc.collapsed:5} ({sc.base_collapsed:3})   {p99:>9}  {wire:>10}   "
-                  f"{'; '.join(broken[:3]) + (' ...' if len(broken) > 3 else '') or 'ok'}")
-            for c in sc.cells if per_cell else ():
-                p99 = "-" if c["lag"] is None else f"x{c['lag']:.2f} [{c['lag_lo']:.2f},{c['lag_hi']:.2f}]"
-                print(f"      {c['cell']:22} collapsed {c['ka']:>3} -> {c['kb']:>3} of {c['n']:<3}  lag p99 {p99}")
+        print("\n".join(race_table(title, scores, per_cell)))
         for f in failures:
             print("   FAILURE " + f)
         sys.stdout.flush()

@@ -1007,7 +1007,8 @@ def lake_docs():
 # How suite.py's arm_score breaks an arm on a metric (its GUARDRAILS).
 GUARD_TEXT = {"lo": "breaks arm_score: ratio CI low past GUARD_RATIO in a cell the base never collapsed",
               "worse": "breaks arm_score: marked worse in a cell",
-              "hi": "breaks arm_score: ratio CI high under 1 in a cell",
+              "hi": "breaks arm_score: ratio CI high under 1 in a cell, but where both arms' dishonest hosts are "
+                    "saturated (defector_saturated: median lag p99 at SATURATED_WINDOWS live windows or past them)",
               "collapsed": "breaks arm_score: more collapsed runs with Fisher p < 0.05 in a cell"}
 # A metric's SQL that reads one field, or the first of several it has.
 PLAIN = re.compile(r"^(?:coalesce\()?[rvj]\.\w+(?:, [rvj]\.\w+)*\)?$")
@@ -3437,7 +3438,8 @@ def scoring_consts(suite=None):
     expansion (t975_expansion)."""
     s, a = suite or suite_module(), verdict
     z, g = t975_expansion()
-    return {"guard_ratio": s.GUARD_RATIO, "lag_ceiling": a.DELIVERY_TARGET_MS,
+    return {"guard_ratio": s.GUARD_RATIO, "saturated_windows": double(s.SATURATED_WINDOWS),
+            "lag_ceiling": a.DELIVERY_TARGET_MS,
             "delay_target_ms": a.DELIVERY_TARGET_MS, "delay_max_ms": a.DELIVERY_MAX_MS,
             "t975_df": T975_DF, "t975_z": double(z),
             # The vocabulary's phases, in its order (dynamics_phases'), and

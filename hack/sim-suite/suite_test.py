@@ -18,6 +18,10 @@ fixtures:
               on a printed tie against the reference's, fisher_p against
               the exact hypergeometric sum, t975_at against Student's t,
               effect_mark.
+  DefectorSaturated
+              arm_score's defector_gain guard, waived where both arms'
+              dishonest lag p99 is at 1.5 live windows or past them,
+              over made-up runs, and the race's tables of it.
   Dynamics    structural, dynamics and dynamics_phases over a made-up
               experiment.
   LagSince    lag_since over a made-up run's phase windows.
@@ -611,6 +615,154 @@ SELECT (SELECT count(*) FROM metric_defs) AS defs, (SELECT count(*) FROM job_met
             self.assertEqual(got, [{"defs": len(suite.METRICS), "values": 0, "effects": 0, "collapsed": 0,
                                     "overhead": 1, "dynamics": 0, "structural": 0, "p": got[0]["p"]}])
             self.assertAlmostEqual(got[0]["p"], 0.040559, places=6)
+
+
+class DefectorSaturated(unittest.TestCase):
+    """arm_score's defector_gain guard against made-up runs of nine cells
+    at 8 seeds, each run's live window 16 s (live_window_ms) but where a
+    cell says otherwise, in each of which the honest viewers' lag p99
+    rises more than the dishonest hosts', so that defector_gain falls with
+    its interval under 1. The dishonest p99, against 1.5 windows (24 s):
+    `both`, about 31 s in both arms; `over`, about 27 s in both, under 1.9
+    windows; `edge`, its medians on 1.5 windows exactly, in windows of
+    16384 ms (24576 ms, a point of the sketch's grid); `skewed`, about 31
+    s at five seeds and 1 s at three in both arms, its medians past 1.5
+    windows and its means under; `under`, about 21 s in both, past one
+    window; `one`, about 31 s in the base and 13 s in the arm; `eight`,
+    about 8 s in the base and 3 s in the arm, past the delivery target
+    (1250 ms); `unwindowed`, as `both` with no run's window; `patchy`, as
+    `both` with the arm's seed 1 run's window missing."""
+
+    WINDOW_MS = 16000
+    EDGE_WINDOW_MS = 16384
+    SATURATED = lambda s: ((31000 + 10 * s, 1000 + 5 * s), (31200 + 10 * s, 1500 + 20 * s))  # noqa: E731
+    CELLS = {
+        "both": SATURATED,
+        "one": lambda s: ((31000 + 10 * s, 1000 + 5 * s), (13000 + 10 * s, 2000 + 10 * s)),
+        "eight": lambda s: ((8000 + 10 * s, 500 + s), (3000 + 10 * s, 600 + 5 * s)),
+        "unwindowed": SATURATED,
+        "patchy": SATURATED,
+        "under": lambda s: ((20800 + 10 * s, 1000 + 5 * s), (21000 + 10 * s, 1500 + 20 * s)),
+        "over": lambda s: ((27200 + 10 * s, 1000 + 5 * s), (27400 + 10 * s, 1500 + 20 * s)),
+        "edge": lambda s: ((24576 + 10 * (s - 4), 1000 + 5 * s), (24576 + 20 * (s - 4), 1500 + 20 * s)),
+        "skewed": lambda s: ((1000 + 10 * s if s < 4 else 31000 + 10 * s, 1000 + 5 * s),
+                             (1100 + 10 * s if s < 4 else 31200 + 10 * s, 1500 + 20 * s)),
+    }
+    WAIVED = ("both", "over", "edge", "skewed")
+
+    @classmethod
+    def window(cls, cell, arm, seed):
+        """The run's live_window_ms, NULL where the cell has it missing."""
+        if cell == "unwindowed" or (cell, arm, seed) == ("patchy", "b", 1):
+            return "NULL"
+        return str(cls.EDGE_WINDOW_MS if cell == "edge" else cls.WINDOW_MS)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.db = Path(cls.tmp.name) / "defector.duckdb"
+        rows, cls.sides = [], {"a": {}, "b": {}}
+        for cell, at in cls.CELLS.items():
+            for seed in range(1, 9):
+                for arm, (dishonest, honest) in zip(("a", "b"), at(seed)):
+                    k = f"{arm}:{cell}:{seed}"
+                    rows.append(f"('{k}', 's', {honest}, {honest}, {dishonest}, {cls.window(cell, arm, seed)})")
+                    cls.sides[arm][(cell, seed)] = (k, "s")
+        database(cls.db, "CREATE SCHEMA raw;"
+                         f"CREATE TABLE rows AS SELECT * FROM (VALUES {', '.join(rows)}) "
+                         "v(k, src, lag_p99_ms, lag_p99_ms_honest, lag_p99_ms_dishonest, live_window_ms);"
+                         "CREATE TABLE jobs AS SELECT k, src, 't' AS trace, '' AS reads_hash FROM rows;")
+        cls.cells = [{"name": c, "why": c} for c in cls.CELLS]
+        cls.scores = {rank: scoring.arm_score(cls.cells, cls.sides["a"], cls.sides["b"], "b against a", rank)
+                      for rank in ("lag", "overhead")}
+
+    @classmethod
+    def tearDownClass(cls):
+        scoring.SCORE_DB = None
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        scoring.SCORE_DB = self.db
+
+    def guard(self, cell):
+        """{rank: (the cell's defector_gain breaks, its waivers)}."""
+        out = {}
+        for rank, sc in self.scores.items():
+            [row] = [c for c in sc.cells if c["cell"] == cell]
+            self.assertEqual(row["waivers"], [w for w in sc.waivers if w["cell"] == cell])
+            out[rank] = ([b["kind"] for b in sc.breaks if b["cell"] == cell and b["metric"] == "defector_gain"],
+                         row["waivers"])
+        return out
+
+    def test_the_fixtures_ratio_falls_in_every_cell(self):
+        got = {e["cell"]: e for e in scored(
+            scoring.sides_sql(side_a=self.sides["a"], side_b=self.sides["b"])
+            + f"FROM effects_of({scoring.cell_list(self.cells)}, (SELECT s FROM side_a), (SELECT s FROM side_b)) "
+              "WHERE metric = 'defector_gain';")}
+        self.assertEqual(sorted(got), sorted(self.CELLS))
+        for cell, e in got.items():
+            self.assertLess(e["hi"], 1, cell)
+
+    def test_saturated_in_both_arms_waives_it(self):
+        from simlab import sketch
+
+        for cell in self.WAIVED:
+            window = self.EDGE_WINDOW_MS if cell == "edge" else self.WINDOW_MS
+            # Each side's median dishonest p99 over the seeds.
+            mid = [sketch.quantile([self.CELLS[cell](s)[arm][0] for s in range(1, 9)], 50) for arm in (0, 1)]
+            for rank, (breaks, waivers) in self.guard(cell).items():
+                with self.subTest(cell=cell, rank=rank):
+                    self.assertEqual(breaks, [])
+                    [w] = waivers
+                    self.assertEqual((w["kind"], w["metric"], w["x"], w["a"], w["b"]),
+                                     ("defector_saturated", "defector_gain", float(window), *mid))
+                    line = next(x for x in self.scores[rank].text().splitlines() if x.startswith(f"   {cell} "))
+                    self.assertIn(f"  defector_gain waived (dishonest lag p99 {w['a']:.0f}->{w['b']:.0f} ms, "
+                                  f"saturated: 1.5 x {window} ms live window)", line)
+                    self.assertIn(f"{cell} {line.split('  ')[-1]}", self.scores[rank].json()["waived"])
+        # On 1.5 windows is saturated; the means of `skewed` aren't.
+        self.assertEqual(self.guard("edge")["lag"][1][0]["a"], 1.5 * self.EDGE_WINDOW_MS)
+        for arm in (0, 1):
+            dis = [self.CELLS["skewed"](s)[arm][0] for s in range(1, 9)]
+            self.assertLess(sum(dis) / len(dis), 1.5 * self.WINDOW_MS)
+        for rank, sc in self.scores.items():
+            with self.subTest(rank=rank):
+                self.assertEqual([w["cell"] for w in sc.waivers], list(self.WAIVED))
+
+    def test_saturated_in_one_arm_breaks_it(self):
+        for rank, got in self.guard("one").items():
+            with self.subTest(rank=rank):
+                self.assertEqual(got, (["below_one"], []))
+
+    def test_under_saturation_breaks_it(self):
+        # `eight` is past the delivery target, `under` past a window.
+        for cell in ("eight", "under"):
+            for rank, got in self.guard(cell).items():
+                with self.subTest(cell=cell, rank=rank):
+                    self.assertEqual(got, (["below_one"], []))
+
+    def test_a_run_without_its_window_breaks_it(self):
+        for cell in ("unwindowed", "patchy"):
+            for rank, got in self.guard(cell).items():
+                with self.subTest(cell=cell, rank=rank):
+                    self.assertEqual(got, (["below_one"], []))
+
+    def test_the_race_table_names_the_waivers(self):
+        sc = self.scores["lag"]
+        table = suite.race_table("round", {("flag",): sc}, per_cell=True)
+        [arm] = [x for x in table if x.startswith("   flag ")]
+        self.assertTrue(arm.endswith("   waived both defector_gain; over defector_gain; edge defector_gain ..."), arm)
+        text = sc.text().splitlines()
+        for c in sc.cells:
+            with self.subTest(cell=c["cell"]):
+                [line] = [x for x in table if x.startswith(f"      {c['cell']} ")]
+                [of_text] = [x for x in text if x.startswith(f"   {c['cell']} ")]
+                waived = of_text.partition("  defector_gain waived")[2]
+                self.assertEqual(bool(waived), c["cell"] in self.WAIVED)
+                if waived:
+                    self.assertTrue(line.endswith(f"  defector_gain waived{waived}"), line)
+                else:
+                    self.assertNotIn("waived", line)
 
 
 class Dynamics(unittest.TestCase):

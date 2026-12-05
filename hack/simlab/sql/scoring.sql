@@ -306,9 +306,34 @@ CREATE OR REPLACE MACRO traces_of(a_jobs, b_jobs) AS TABLE
 --                ratio interval lying past guard_ratio (past lag_budget
 --                when ranked for overhead: infinite, none, by default);
 --   below_one    a guard 'hi' metric's (defector_gain) ratio interval
---                lying under 1: defecting pays more.
+--                lying under 1 (defecting pays more), but in a cell that
+--                waives it (waivers).
 -- A break: {cell, kind, metric, x (the effect; lag_ceiling's ceiling), a, b,
--- ka, kb, n}.
+-- ka, kb, n}. A cell's waivers (waivers, of the same shape) are the
+-- guards it holds no arm to, a kind each:
+--   defector_saturated  defector_gain, in a cell that has its effect,
+--                       where on each side the median dishonest lag p99
+--                       (hostile_lag_p99_ms: a and b, sketch_quantile's
+--                       p50 over the seeds both sides have it) is at
+--                       saturated_windows (simlab.suite's
+--                       SATURATED_WINDOWS, which says why) times the
+--                       side's live window (rows' live_window_ms, its
+--                       greatest over those runs; x, the greater side's)
+--                       or past it. A side with a run of them that lacks
+--                       live_window_ms waives nothing. The dishonest hosts
+--                       read only what leaves their senders' windows
+--                       there, about two windows late, so the ratio moves
+--                       with the honest p99 alone, which the waiver leaves
+--                       to the other rules. Ranked by lag, lag_p99_ms's
+--                       guard breaks on it where the base never collapsed
+--                       (ka = 0); where the base collapsed none does, and
+--                       it moves only the arm's p99, its rank. Ranked for
+--                       overhead, lag_ceiling breaks where the base's
+--                       median is under the ceiling and the arm's isn't,
+--                       and lag_p99_ms's guard only past a lag_budget in
+--                       a cell the base never collapsed: without a budget
+--                       a rise under the ceiling, or from past it, breaks
+--                       nothing.
 CREATE OR REPLACE MACRO arm_cells_of(cell_list, a_jobs, b_jobs, overhead := false, lag_ceiling := @{lag_ceiling},
                                      lag_budget := 'inf'::DOUBLE, guard_ratio := @{guard_ratio}) AS TABLE
     WITH c AS (FROM collapse_test_of(cell_list, a_jobs, b_jobs)),
@@ -319,6 +344,22 @@ CREATE OR REPLACE MACRO arm_cells_of(cell_list, a_jobs, b_jobs, overhead := fals
     mid AS (
         SELECT cell, sketch_quantile(a_value, 50) AS a_mid, sketch_quantile(b_value, 50) AS b_mid
         FROM pairs_of(a_jobs, b_jobs) WHERE metric = 'lag_p99_ms' AND list_contains(cell_list, cell) GROUP BY cell),
+    win AS (
+        SELECT r.k, max(@{r.live_window_ms})::DOUBLE AS w FROM rows r
+        SEMI JOIN (SELECT unnest(list_transform(a_jobs || b_jobs, lambda s: s.k)) AS k) u ON u.k = r.k
+        GROUP BY r.k),
+    sat AS (
+        SELECT p.cell, sketch_quantile(p.a_value, 50) AS a_mid, sketch_quantile(p.b_value, 50) AS b_mid,
+               max(wa.w) AS a_win, max(wb.w) AS b_win, count(wa.w) = count(*) AND count(wb.w) = count(*) AS whole
+        FROM pairs_of(a_jobs, b_jobs) p LEFT JOIN win wa ON wa.k = p.a_k LEFT JOIN win wb ON wb.k = p.b_k
+        WHERE p.metric = 'hostile_lag_p99_ms' AND list_contains(cell_list, p.cell) GROUP BY p.cell),
+    wv AS (
+        SELECT e.cell, e.metric, {'cell': e.cell, 'kind': 'defector_saturated', 'metric': e.metric,
+                                  'x': greatest(s.a_win, s.b_win), 'a': s.a_mid, 'b': s.b_mid, 'ka': NULL::BIGINT,
+                                  'kb': NULL::BIGINT, 'n': NULL::BIGINT} AS w
+        FROM e JOIN sat s ON s.cell = e.cell
+        WHERE e.metric = 'defector_gain' AND e.effect IS NOT NULL AND s.whole
+          AND s.a_mid >= @{saturated_windows} * s.a_win AND s.b_mid >= @{saturated_windows} * s.b_win),
     brk AS (
         SELECT cell, 0 AS o, 0 AS mo, {'cell': cell, 'kind': 'collapsed', 'metric': 'collapsed', 'x': p, 'a': NULL::DOUBLE,
                'b': NULL::DOUBLE, 'ka': ka, 'kb': kb, 'n': n} AS br
@@ -340,19 +381,23 @@ CREATE OR REPLACE MACRO arm_cells_of(cell_list, a_jobs, b_jobs, overhead := fals
         UNION ALL
         SELECT cell, 4, guard_ord, {'cell': cell, 'kind': 'below_one', 'metric': metric, 'x': effect, 'a': NULL, 'b': NULL,
                'ka': NULL, 'kb': NULL, 'n': NULL}
-        FROM e WHERE guard = 'hi' AND effect IS NOT NULL AND hi < 1),
-    brks AS (SELECT cell, list(br ORDER BY o, mo) AS breaks FROM brk GROUP BY cell)
+        FROM e ANTI JOIN wv ON wv.cell = e.cell AND wv.metric = e.metric
+        WHERE guard = 'hi' AND effect IS NOT NULL AND hi < 1),
+    brks AS (SELECT cell, list(br ORDER BY o, mo) AS breaks FROM brk GROUP BY cell),
+    wvs AS (SELECT cell, list(w ORDER BY metric) AS waivers FROM wv GROUP BY cell)
     SELECT c.cell, c.cell_ord, c.ka, c.kb, c.n, c.p, l.effect AS lag, l.lo AS lag_lo, l.hi AS lag_hi,
-           w.effect AS wire, coalesce(b.breaks, []) AS breaks
+           w.effect AS wire, coalesce(b.breaks, []) AS breaks, coalesce(v.waivers, []) AS waivers
     FROM c LEFT JOIN e l ON l.cell = c.cell AND l.metric = 'lag_p99_ms'
     LEFT JOIN e w ON w.cell = c.cell AND w.metric = 'wire/useful'
-    LEFT JOIN brks b ON b.cell = c.cell;
+    LEFT JOIN brks b ON b.cell = c.cell
+    LEFT JOIN wvs v ON v.cell = c.cell;
 
 -- An arm's score against the base over the cells (arm_cells_of): its
 -- collapsed runs and the base's, the geometric means over cells of its
 -- lag p99 ratio (p99) and its wire per useful byte ratio (wire), every
--- break, and rank_key, by which arms rank: broken ones last, then fewer
--- collapsed runs, then the lower p99 (wire when ranked for overhead).
+-- break, every waiver, and rank_key, by which arms rank: broken ones
+-- last, then fewer collapsed runs, then the lower p99 (wire when ranked
+-- for overhead).
 CREATE OR REPLACE MACRO arm_score_of(cell_list, a_jobs, b_jobs, overhead := false, lag_ceiling := @{lag_ceiling},
                                      lag_budget := 'inf'::DOUBLE, guard_ratio := @{guard_ratio}) AS TABLE
     WITH c AS (FROM arm_cells_of(cell_list, a_jobs, b_jobs, overhead := overhead, lag_ceiling := lag_ceiling,
@@ -362,9 +407,11 @@ CREATE OR REPLACE MACRO arm_score_of(cell_list, a_jobs, b_jobs, overhead := fals
                exp(compensated_sum(list(ln(lag) ORDER BY cell_ord) FILTER (WHERE lag IS NOT NULL)) / count(lag)) AS p99,
                exp(compensated_sum(list(ln(wire) ORDER BY cell_ord) FILTER (WHERE wire IS NOT NULL)) / count(wire))
                    AS wire,
-               coalesce(flatten(list(breaks ORDER BY cell_ord)), []) AS breaks
+               coalesce(flatten(list(breaks ORDER BY cell_ord)), []) AS breaks,
+               coalesce(flatten(list(waivers ORDER BY cell_ord)), []) AS waivers
         FROM c)
-    SELECT collapsed, base_collapsed, p99, wire, breaks, len(breaks) > 0 AS broken, overhead::BOOLEAN AS overhead,
+    SELECT collapsed, base_collapsed, p99, wire, breaks, waivers, len(breaks) > 0 AS broken,
+           overhead::BOOLEAN AS overhead,
            {'broken': len(breaks) > 0, 'collapsed': collapsed,
             'by': coalesce(CASE WHEN overhead THEN wire ELSE p99 END, 'inf'::DOUBLE)} AS rank_key
     FROM t;

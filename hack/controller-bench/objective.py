@@ -51,7 +51,10 @@ An arm passes when every gate item passes:
   unchanged (scoring.sql's arm_cells_of, ranked by lag): more collapsed
   runs with a Fisher p under 0.05; delivery marked worse; a guard 'lo'
   metric's ratio interval past GUARD_RATIO in a cell the base never
-  collapsed; defector_gain's under 1. Every cell and pair counts here,
+  collapsed; defector_gain's under 1, but in a cell where both arms'
+  median dishonest lag p99 is at SATURATED_WINDOWS (1.5) live windows or
+  past them (the dishonest hosts saturated), which waives it
+  (defector_saturated, no break). Every cell and pair counts here,
   feasible or not. In VALIDATION and TEST (HELD) a break counts only where it
   survives Holm's step-down at ALPHA across the split's cells, a family
   each break rule and metric: each break's p is its own test's (the
@@ -109,11 +112,11 @@ def file_sha(path):
 
 def pins(spec_sha, paths=None):
     """What a use is judged by, which the ledger's header freezes: the
-    spec's SPEC_SHA (`spec_sha`, the one its constants give), GUARD_RATIO,
-    which the macros take from suite.py, and each of PINNED's (`paths`)
-    sha256, by its path."""
+    spec's SPEC_SHA (`spec_sha`, the one its constants give), GUARD_RATIO
+    and SATURATED_WINDOWS, which the macros take from suite.py, and each of
+    PINNED's (`paths`) sha256, by its path."""
     paths = PINNED if paths is None else paths
-    return {"spec_sha": spec_sha, "guard_ratio": lab.GUARD_RATIO,
+    return {"spec_sha": spec_sha, "guard_ratio": lab.GUARD_RATIO, "saturated_windows": lab.SATURATED_WINDOWS,
             **{name: file_sha(path) for name, path in paths.items()}}
 
 

@@ -27,8 +27,9 @@ the catalog, or over SCORE_DB.
   arm_score(cells, base, arm, title=None, rank="lag", lag_budget=None,
             lag_ceiling=None) -> ArmScore
                  an arm against the base on the same seeds: collapses,
-                 lag p99 and wire per useful byte, the guardrails it broke
-                 and its rank key (ranked by lag, or for overhead)
+                 lag p99 and wire per useful byte, the guardrails it broke,
+                 the guards its cells waived and its rank key (ranked by
+                 lag, or for overhead)
   sides(exp, arms) -> {arm: side}
   cells_of(exp_a, exp_b=None, only=None) -> [cell]
                  the cells of exp_b (exp_a) that exp_a has too, in exp_b's
@@ -250,6 +251,15 @@ def break_text(b):
     return f"{b['cell']} {b['metric']} x{b['x']:.2f}"
 
 
+def waiver_text(w):
+    """A guard a cell holds no arm to (arm_cells_of's waivers), as the arm
+    score's line of the cell names it."""
+    if w["kind"] == "defector_saturated":
+        return (f"{w['metric']} waived (dishonest lag p99 {w['a']:.0f}->{w['b']:.0f} ms, saturated: "
+                f"{catalog.suite_module().SATURATED_WINDOWS:g} x {w['x']:.0f} ms live window)")
+    return f"{w['metric']} waived ({w['kind']})"
+
+
 def ratio_text(x):
     return "-" if x is None else f"x{x:.3f}"
 
@@ -260,10 +270,11 @@ class ArmScore:
     arm_cells_of): its collapsed runs and the base's, the geometric means
     over cells of its lag p99 ratio (p99) and its wire bytes per useful
     byte (wire), the guardrails it broke (GUARDRAILS; arm_cells_of's
-    breaks), each cell's collapses and lag p99 ratio (arm_cells_of's rows),
-    whether it was ranked for overhead, and its rank key: broken arms last,
-    then fewer collapsed runs, then the lower lag p99 ratio, or wire per
-    useful byte when ranked for overhead."""
+    breaks), each cell's collapses, lag p99 ratio and waived guards
+    (arm_cells_of's rows), whether it was ranked for overhead, its rank
+    key (broken arms last, then fewer collapsed runs, then the lower lag
+    p99 ratio, or wire per useful byte when ranked for overhead), and the
+    guards its cells waived (arm_cells_of's waivers)."""
     title: str
     collapsed: int
     base_collapsed: int
@@ -273,10 +284,15 @@ class ArmScore:
     cells: list
     overhead: bool
     rank_key: tuple
+    waivers: list = dataclasses.field(default_factory=list)
 
     @property
     def broken(self):
         return [break_text(b) for b in self.breaks]
+
+    @property
+    def waived(self):
+        return [f"{w['cell']} {waiver_text(w)}" for w in self.waivers]
 
     def text(self):
         out = [f"\n{self.title}: collapsed {self.collapsed} ({self.base_collapsed}), p99 {ratio_text(self.p99)}, "
@@ -284,13 +300,14 @@ class ArmScore:
         for c in self.cells:
             lag = "-" if c["lag"] is None else f"x{c['lag']:.2f} [{c['lag_lo']:.2f},{c['lag_hi']:.2f}]"
             out.append(f"   {c['cell']:22} collapsed {c['ka']:>3} -> {c['kb']:>3} of {c['n']:<3} Fisher p={c['p']:.2f}"
-                       f"  lag p99 {lag}")
+                       f"  lag p99 {lag}" + "".join(f"  {waiver_text(w)}" for w in c.get("waivers") or []))
         return "".join(line + "\n" for line in out)
 
     def json(self):
         return plain({"title": self.title, "collapsed": self.collapsed, "base_collapsed": self.base_collapsed,
                       "p99": self.p99, "wire": self.wire, "broken": self.broken, "breaks": self.breaks,
-                      "cells": self.cells, "overhead": self.overhead, "rank_key": list(self.rank_key)})
+                      "waived": self.waived, "waivers": self.waivers, "cells": self.cells, "overhead": self.overhead,
+                      "rank_key": list(self.rank_key)})
 
 
 def arm_score(cells, base, arm, title=None, rank="lag", lag_budget=None, lag_ceiling=None):
@@ -298,7 +315,11 @@ def arm_score(cells, base, arm, title=None, rank="lag", lag_budget=None, lag_cei
     overhead (`rank`). Ranked for overhead, a cell whose median lag p99 the
     base kept under `lag_ceiling` (the delivery target by default:
     verdict.DELIVERY_TARGET_MS) breaks a guardrail when the arm's isn't, and
-    its lag ratios are guarded only by `lag_budget`, when one is given."""
+    its lag ratios are guarded only by `lag_budget`, when one is given.
+    Ranked either way, a cell whose median dishonest lag p99 is at
+    SATURATED_WINDOWS (simlab.suite's) of its runs' live window or past
+    it on both sides waives defector_gain's guard (arm_cells_of's
+    defector_saturated)."""
     overhead = rank == "overhead"
     # No budget is an infinite one.
     budget = lag_budget if overhead and lag_budget is not None else math.inf
@@ -311,7 +332,7 @@ SELECT (SELECT list(c ORDER BY cell_ord) FROM arm_cells_of({cl}, {ab}, {opts}) c
        (SELECT s FROM arm_score_of({cl}, {ab}, {opts}) s) AS score;""")[0]
     sc, key = got["score"], got["score"]["rank_key"]
     return ArmScore(title, sc["collapsed"], sc["base_collapsed"], sc["p99"], sc["wire"], sc["breaks"],
-                    got["cells"] or [], overhead, (key["broken"], key["collapsed"], key["by"]))
+                    got["cells"] or [], overhead, (key["broken"], key["collapsed"], key["by"]), sc["waivers"] or [])
 
 
 # --- experiments ------------------------------------------------------------

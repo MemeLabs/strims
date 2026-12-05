@@ -98,14 +98,37 @@ RESTATED = {
 # took their index lines': a key that ran twice into one flush (a job and
 # its verify copy on one host) has a line of each and one copy in the
 # flush (store_host.fold keeps its batch's last), whose numbers needn't be
-# the line's that load_rows keeps (an id's last). Each is its source's
-# once.
+# the line's that load_rows keeps (an id's last). And the rule arm_score
+# took since: a cell whose median dishonest lag p99 (hostile_lag_p99_ms,
+# by the same method) is at SATURATED_WINDOWS (`_saturated`) of its
+# runs' live window (live_window_ms, the greatest; every run has it) or
+# past it in both arms waives defector_gain's guard (arm_cells_of's
+# defector_saturated), which its line names. Each is its source's once.
 TAUGHT = [
     ("med = lambda xs: sorted(xs)[len(xs) // 2]", "med = lambda xs: _sketch.quantile(xs, 50)"),
     ("ma = statistics.median(x for x, _ in lags)", "ma = _sketch.quantile([x for x, _ in lags], 50)"),
     ("mb = statistics.median(y for _, y in lags)", "mb = _sketch.quantile([y for _, y in lags], 50)"),
     ("for (cell, seed), ra in base_rows.items():", "for (cell, seed), ra in sorted(base_rows.items()):"),
     ('{**row, "_rss_mb": rec.get("max_rss_mb"), "_wall_s": rec.get("wall_s")}', "row"),
+    ("    cells_out = []", "    cells_out, waived = [], {}"),
+    ("        if e is not None and e[2] < 1:\n",
+     "        fd = get[\"hostile_lag_p99_ms\"][0]\n"
+     "        dis = [(fd(ra), fd(rb), ra.get(\"live_window_ms\"), rb.get(\"live_window_ms\"))\n"
+     "               for (cell, seed), ra in sorted(base_rows.items())\n"
+     "               if cell == c[\"name\"] and (rb := arm_rows.get((cell, seed))) is not None\n"
+     "               and fd(ra) is not None and fd(rb) is not None]\n"
+     "        whole = bool(dis) and all(d[2] is not None and d[3] is not None for d in dis)\n"
+     "        da, db = (_sketch.quantile([d[i] for d in dis], 50) for i in (0, 1)) if dis else (None, None)\n"
+     "        wa, wb = (max(d[i] for d in dis) for i in (2, 3)) if whole else (None, None)\n"
+     "        if e is not None and whole and da >= _saturated * wa and db >= _saturated * wb:\n"
+     "            waived[c[\"name\"]] = (da, db, _saturated, max(wa, wb))\n"
+     "        elif e is not None and e[2] < 1:\n"),
+    ('"cells": cells_out, "overhead": overhead}', '"cells": cells_out, "overhead": overhead, "waived": waived}'),
+    ('Fisher p={fisher(ka, n, kb, n):.2f}  lag p99 {p}")',
+     'Fisher p={fisher(ka, n, kb, n):.2f}  lag p99 {p}"\n'
+     '              + ("  defector_gain waived (dishonest lag p99 {:.0f}->{:.0f} ms, saturated: {:g} x {:.0f} ms"\n'
+     '                 " live window)"\n'
+     '                 .format(*sc["waived"][cname]) if cname in sc["waived"] else ""))'),
 ]
 # How many times an experiment is scored at one snapshot before a
 # snapshot gone from under it fails the check (compared_pinned).
@@ -150,6 +173,7 @@ def reference(rev):
                                           capture_output=True, text=True).stdout))
     ref = load(path, "suite_ref")
     ref._sketch = sketch
+    ref._saturated = lab.SATURATED_WINDOWS
     ref._simdb = suite().simdb()
     ref.analyze = lambda: verdict
     ref.T975 = {r["df"]: r["t"] for r in scoring.query(
