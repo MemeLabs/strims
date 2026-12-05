@@ -30,6 +30,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -2354,8 +2355,8 @@ class RowsTest(unittest.TestCase):
         self.assertTrue(ledger.arms_job({"dirty": False, "commit": "a" * 40, "origin": "suite"}, "a" * 40))
 
     def test_several_experiments(self):
-        # A farm run of several arms indexes as an experiment an arm: each
-        # label is taken from the one that holds it, never from two.
+        # Runs written an arm each are an experiment an arm: each label is
+        # taken from the one that holds it, never from two.
         from simlab import scoring
 
         self.farm()
@@ -2512,27 +2513,33 @@ class RunnerTest(unittest.TestCase):
                 farm.own([(cell, 1, rec)], began)
 
     def test_held_matrices(self):
-        # A held farm run's matrices: in the private work dir, each arm's
-        # settings in its cells' [env], and no index in the shared farm-runs/.
-        cells = [spec.by_name(spec.VALIDATION)["val-churn-tcp"]]
-        arms = [{"name": "base", "ref": "HEAD", "sha": lab.git("rev-parse", "HEAD"), "env": {}},
-                {"name": "cand", "ref": "HEAD", "sha": lab.git("rev-parse", "HEAD"),
-                 "env": {"STRIMS_SIM_EXP": "carried-meter"}}]
+        # A held farm run's matrices: one run, a matrix a cell in the private
+        # work dir, every arm in each (the base first), an arm with settings
+        # a table of its commit and settings, the cell's [env] its own; and
+        # no index in the shared farm-runs/.
+        cells = [spec.by_name(spec.VALIDATION)[n] for n in ("val-churn-tcp", "val-depart-tcp")]
+        sha = lab.git("rev-parse", "HEAD")
+        arms = [{"name": "base", "ref": "HEAD", "sha": sha, "env": {}},
+                {"name": "cand", "ref": "HEAD", "sha": sha, "env": {"STRIMS_SIM_EXP": "carried-meter"}},
+                {"name": "diag", "ref": "HEAD", "sha": sha,
+                 "env": {"STRIMS_SIM_EXP": "carried-meter,relay-probe", "STRIMS_SIM_TICK_US": "500"}}]
         farm = runner.Farm(cells, [7101, 7102], arms, True, self.tmp, ["--local"], lambda *_: None)
-        self.assertEqual(len(farm.matrices), 2)
-        for a in arms:
-            name, arm_cells, index = farm.of[a["name"]]
-            path = self.tmp / "farm" / f"{name}-00.toml"
-            self.assertIn(str(path), farm.matrices)
+        name = farm.suite_name
+        self.assertEqual(farm.matrices, [str(self.tmp / "farm" / f"{name}-{i:02d}.toml") for i in range(2)])
+        for c, path in zip(cells, map(Path, farm.matrices)):
             text = path.read_text()
-            self.assertIn(f'[arms]\n{a["name"]} = "{a["sha"]}"\n[env]\n', text)
+            self.assertIn(f'[arms]\nbase = "{sha}"\n'
+                          f'cand = {{ ref = "{sha}", env = {{ STRIMS_SIM_EXP = "carried-meter" }} }}\n'
+                          f'diag = {{ ref = "{sha}", env = {{ STRIMS_SIM_EXP = "carried-meter,relay-probe", '
+                          f'STRIMS_SIM_TICK_US = "500" }} }}\n[env]\n', text)
+            self.assertEqual(tomllib.loads(text)["env"], c["env"])
             self.assertIn('STRIMS_SIM_SEED = ["7101", "7102"]', text)
-            for k, v in {**cells[0]["env"], **a["env"]}.items():
-                self.assertIn(f"{k} = {json.dumps(v)}\n", text)
-            self.assertEqual(("STRIMS_SIM_EXP" in text), bool(a["env"]))
-            self.assertEqual(index["arms"], {a["name"]: a["sha"]})
-            for pending in (False, True):
-                self.assertFalse(lab.farm_index(name, pending).exists())
+        self.assertEqual([c["name"] for c in farm.index["cells"]], [c["name"] for c in cells])
+        self.assertEqual(farm.index["arms"], {a["name"]: sha for a in arms})
+        self.assertEqual(farm.index["arm_env"], {a["name"]: a["env"] for a in arms if a["env"]})
+        self.assertEqual(farm.index["base"], "base")
+        for pending in (False, True):
+            self.assertFalse(lab.farm_index(name, pending).exists())
 
 
     def test_environment(self):
@@ -2572,13 +2579,13 @@ class RunnerTest(unittest.TestCase):
             return farm.names()
         use = (self.tmp / "a", "validation-01", "2026-12-04T10:00:00+00:00")
         first = named(*use)
-        self.assertEqual(len(first), 2)
+        self.assertEqual(len(first), 1)
         for name, base in zip(first, by_inputs):
             self.assertRegex(name, rf"^{base[:-3]}-validation-01-[0-9a-f]{{6}}-00$")
             path = self.tmp / "farm" / f"{name}.toml"
             self.assertIn(str(path), farm.matrices)
             self.assertTrue(path.read_text().startswith(f"# sim-suite farm {name[:-3]}: val-churn-tcp"))
-        self.assertEqual({farm.of[a["name"]][0] for a in arms}, {n[:-3] for n in first})
+        self.assertEqual(farm.suite_name, first[0][:-3])
         self.assertEqual(named(*use), first)
         for other in ((self.tmp / "b", use[1], use[2]), (use[0], "validation-02", use[2]),
                       (use[0], use[1], "2026-12-04T10:00:01+00:00")):
@@ -2590,10 +2597,12 @@ class RunnerTest(unittest.TestCase):
 # does, then (FAKE_FARM_MODE=done) writes a line for each job of every
 # matrix that has none, its flush its run's, or (wait) writes the first
 # job's line and flush, waits for a signal (FAKE_FARM_WAIT s at most) and
-# cleans up. It records what it saw in FAKE_FARM_OUT/run-<pid>.json: its
+# cleans up. A matrix's arm is a ref or a table {ref, env},
+# and a job's settings are [env], its arm's over them and its seed, as
+# farm.py's. It records what it saw in FAKE_FARM_OUT/run-<pid>.json: its
 # session, the signals it took, whether it finished its cleanup. With
-# FAKE_FARM_TAKE, and without --fresh, each matrix's first seed's job has
-# an earlier run's line of its key, which `estimate` names (its `taken`)
+# FAKE_FARM_TAKE, and without --fresh, each matrix's first seed's jobs have
+# an earlier run's line of their key, which `estimate` names (its `taken`)
 # and `run` takes, as farm.py's reuse does: its line that run's flush.
 FAKE_FARM = r'''
 import datetime, fcntl, json, os, signal, sys, time, tomllib
@@ -2606,11 +2615,17 @@ take = os.environ.get("FAKE_FARM_TAKE") and "--fresh" not in sys.argv
 EARLIER = {"src": "farm/earlier/local/0", "at": "2026-12-01T00:00:00+00:00", "from": "earlier-00"}
 
 
+def arm_env(m):
+    """Each arm of matrix `m` and its settings: a ref's none, a table's its env."""
+    return {n: {} if isinstance(a, str) else a.get("env") or {} for n, a in m["arms"].items()}
+
+
 def taken(a):
-    s = tomllib.loads(Path(a).read_text())["axes"]["STRIMS_SIM_SEED"][0]
-    jid = f"{Path(a).stem}:{s}"
-    return {"matrix": Path(a).stem, "id": jid, "key": jid, "line": {"id": "earlier:1", "key": jid, **EARLIER,
-                                                                     "matrix": "earlier-00"}}
+    m = tomllib.loads(Path(a).read_text())
+    s = m["axes"]["STRIMS_SIM_SEED"][0]
+    jids = [f"{Path(a).stem}:{arm}:{s}" for arm in arm_env(m)]
+    return [{"matrix": Path(a).stem, "id": jid, "key": jid, "line": {"id": "earlier:1", "key": jid, **EARLIER,
+                                                                      "matrix": "earlier-00"}} for jid in jids]
 
 
 with open(out / "calls.jsonl", "a") as f:
@@ -2618,7 +2633,7 @@ with open(out / "calls.jsonl", "a") as f:
 if cmd == "build":
     sys.exit(0)
 if cmd == "estimate":
-    got = [taken(a) for a in toml] if take else []
+    got = [t for a in toml for t in taken(a)] if take else []
     print(json.dumps({"jobs": 2, "have_rows": len(got), "wall_s": 60, "cost": 0.0, "s3_cost": 0.0, "taken": got}))
     sys.exit(0)
 names = sorted(Path(a).stem for a in toml)
@@ -2649,20 +2664,22 @@ def done(code):
     sys.exit(code)
 
 
-def lines(a, seeds):
+def lines(a, first=False):
+    """A line of each job of matrix `a` (its first alone, `first`) that has none."""
     now = datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds")
     m = tomllib.loads(Path(a).read_text())
     index = state / Path(a).stem / "index.jsonl"
     have = {json.loads(x)["id"] for x in index.read_text().splitlines()} if index.exists() else set()
-    reused = taken(a)["id"] if take else None
+    reused = {t["id"] for t in taken(a)} if take else set()
+    jobs = [(arm, env, s) for arm, env in arm_env(m).items() for s in m["axes"]["STRIMS_SIM_SEED"]]
     with open(index, "a") as f:
-        for s in seeds or m["axes"]["STRIMS_SIM_SEED"]:
-            jid = f"{Path(a).stem}:{s}"
+        for arm, env, s in jobs[:1] if first else jobs:
+            jid = f"{Path(a).stem}:{arm}:{s}"
             if jid not in have:
-                f.write(json.dumps({"id": jid, "key": jid, "test": m["test"],
-                                    "arm": next(iter(m["arms"])), "env": {**m["env"], "STRIMS_SIM_SEED": s},
+                f.write(json.dumps({"id": jid, "key": jid, "test": m["test"], "arm": arm,
+                                    "env": {**m["env"], **env, "STRIMS_SIM_SEED": s},
                                     "src": f"farm/{run}/local/0", "at": now,
-                                    **(EARLIER if jid == reused else {})}) + "\n")
+                                    **(EARLIER if jid in reused else {})}) + "\n")
     flush = Path(os.environ["SIM_DB_ROOT"]) / "cache" / "farm" / run / "local" / "0"
     flush.mkdir(parents=True, exist_ok=True)
     (flush / "runs.parquet").touch()
@@ -2670,11 +2687,10 @@ def lines(a, seeds):
 
 if os.environ.get("FAKE_FARM_MODE") == "done":
     for a in toml:
-        lines(a, None)
+        lines(a)
     log("done")
     done(0)
-first = sorted(toml)[0]
-lines(first, tomllib.loads(Path(first).read_text())["axes"]["STRIMS_SIM_SEED"][:1])
+lines(sorted(toml)[0], first=True)
 (out / "ready").write_text(str(os.getpid()))
 deadline = time.time() + float(os.environ.get("FAKE_FARM_WAIT", "30"))
 while not signals and time.time() < deadline:
@@ -2689,10 +2705,14 @@ done(130)
 '''
 
 
-class FarmInterruptTest(unittest.TestCase):
-    """A held farm use interrupted, recovered and resumed, through the
-    runner and a stand-in farm.py (FAKE_FARM) in a temporary farm: no sim,
-    no catalog (a use's scoring is stood in for)."""
+class FakeFarmTest(unittest.TestCase):
+    """A held farm use through the runner and a stand-in farm.py
+    (FAKE_FARM) in a temporary farm: no sim, no catalog (a use's scoring
+    is stood in for). VALIDATION's split is narrowed to CELLS, its seeds to
+    SEEDS (first, last)."""
+
+    CELLS = ("val-churn-tcp",)
+    SEEDS = (7101, 7101)
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="controller-bench-"))
@@ -2703,9 +2723,9 @@ class FarmInterruptTest(unittest.TestCase):
         (self.tmp / "hack" / "sim-farm" / "farm.py").write_text(FAKE_FARM)
         self.out = self.tmp / "out"
         self.out.mkdir()
-        cell = spec.by_name(spec.VALIDATION)["val-churn-tcp"]
-        for p in (mock.patch.dict(spec.SPLITS, {"validation": [cell]}),
-                  mock.patch.dict(spec.KINDS, {"validation": {**spec.KINDS["validation"], "seeds": (7101, 7101)}}),
+        cells = [spec.by_name(spec.VALIDATION)[n] for n in self.CELLS]
+        for p in (mock.patch.dict(spec.SPLITS, {"validation": cells}),
+                  mock.patch.dict(spec.KINDS, {"validation": {**spec.KINDS["validation"], "seeds": self.SEEDS}}),
                   mock.patch.dict(os.environ, {"FAKE_FARM_OUT": str(self.out), "FAKE_FARM_MODE": "wait"}),
                   mock.patch.object(lab, "farm_root", return_value=self.tmp),
                   mock.patch.object(runner.store, "farm_state", return_value=self.state),
@@ -2737,6 +2757,19 @@ class FarmInterruptTest(unittest.TestCase):
         return runner.use(self.ledger, "validation", "lane", self.arms, "a change", where="farm",
                           farm_args=["--local"], yes=True, say=self.said.append)
 
+    def runs(self):
+        return [json.loads(p.read_text()) for p in sorted(self.out.glob("run-*.json"), key=lambda p: p.stat().st_mtime)]
+
+    def shared_state(self):
+        return sorted(p.name for p in self.state.iterdir() if p.name != "live")
+
+    def calls(self, cmd):
+        return [c for c in map(json.loads, (self.out / "calls.jsonl").read_text().splitlines()) if c[0] == cmd]
+
+
+class FarmInterruptTest(FakeFarmTest):
+    """A held farm use interrupted, recovered and resumed (FakeFarmTest)."""
+
     def signal_when_ready(self, signum):
         """Sends this process `signum` once the stand-in's run waits."""
         def send():
@@ -2749,9 +2782,6 @@ class FarmInterruptTest(unittest.TestCase):
         t.start()
         return t
 
-    def runs(self):
-        return [json.loads(p.read_text()) for p in sorted(self.out.glob("run-*.json"), key=lambda p: p.stat().st_mtime)]
-
     def stopped_as_farm_stop_does(self, run):
         # One SIGINT, to the stand-in itself in a session of its own, and
         # its cleanup waited for: never killed.
@@ -2760,9 +2790,6 @@ class FarmInterruptTest(unittest.TestCase):
         self.assertNotEqual(run["sid"], os.getsid(0))
         with self.assertRaises(ProcessLookupError):
             os.kill(run["pid"], 0)
-
-    def shared_state(self):
-        return sorted(p.name for p in self.state.iterdir() if p.name != "live")
 
     def test_interrupt_recover_resume(self):
         # ^C: farm.py is stopped as `farm.py stop` does, the run's state
@@ -2779,7 +2806,10 @@ class FarmInterruptTest(unittest.TestCase):
         self.assertEqual(self.ledger.left("validation"), 2)
         private = self.ledger.private / "validation-01"
         self.assertEqual(self.shared_state(), [])
-        self.assertEqual(sorted(p.name for p in (private / "farm").iterdir()), sorted([*first["names"], first["run"]]))
+        # One cell: the run's one matrix, every arm's, the run named for it
+        # (its own dir the matrix's).
+        self.assertEqual(first["names"], [first["run"]])
+        self.assertEqual(sorted(p.name for p in (private / "farm").iterdir()), first["names"])
         self.assertEqual(sorted(json.loads((private / "farm.json").read_text())["matrices"]), first["names"])
         self.assertIn("cleaned up", (private / "farm" / first["names"][0] / "farm.log").read_text())
         for name in first["names"]:
@@ -2800,7 +2830,7 @@ class FarmInterruptTest(unittest.TestCase):
         hold = self.ledger.hold("validation-01")
         runner.recover(self.ledger, self.said.append)
         os.close(hold)
-        self.assertEqual(self.shared_state(), sorted([*first["names"], first["run"]]))
+        self.assertEqual(self.shared_state(), first["names"])
         self.assertEqual(self.ledger.entry("validation-01")["status"], "started")
         with self.assertRaisesRegex(Refused, "validation-01 is started"):
             ledger.resumable(self.ledger, "validation-01")
@@ -2829,9 +2859,6 @@ class FarmInterruptTest(unittest.TestCase):
         self.assertEqual(self.shared_state(), [])
         log = (private / "farm" / first["names"][0] / "farm.log").read_text()
         self.assertEqual(log.splitlines()[-3:], ["interrupted", "cleaned up", "done"])
-
-    def calls(self, cmd):
-        return [c for c in map(json.loads, (self.out / "calls.jsonl").read_text().splitlines()) if c[0] == cmd]
 
     def test_held_use_runs_fresh(self):
         # Another run's line of a job's key is in the farm: a held use's run
@@ -2866,6 +2893,54 @@ class FarmInterruptTest(unittest.TestCase):
         self.assertEqual(self.ledger.entry("validation-01")["status"], "interrupted")
         self.assertEqual(self.shared_state(), [])
         self.assertIs(signal.getsignal(signal.SIGTERM), handler)
+
+
+class FarmArmsTest(FakeFarmTest):
+    """A held farm use of two cells at two seeds (FakeFarmTest): one farm
+    run of every arm."""
+
+    CELLS = ("val-churn-tcp", "val-depart-tcp")
+    SEEDS = (7101, 7102)
+
+    def test_one_run_of_every_arm(self):
+        # The arms, one with settings, are one farm run: a matrix a cell,
+        # every arm in each (one with settings a table of its commit and
+        # settings, the cell's [env] its own), and each arm's side its jobs
+        # at every cell and seed.
+        os.environ["FAKE_FARM_MODE"] = "done"
+        entry = self.use()
+        self.assertEqual((entry["status"], entry["passed"], entry["runs"]), ("done", True, 8))
+        (run,) = self.runs()
+        private = self.ledger.private / "validation-01"
+        names = json.loads((private / "farm.json").read_text())["matrices"]
+        self.assertEqual((len(names), run["names"], run["run"]), (2, sorted(names), "+".join(sorted(names))))
+        self.assertEqual(self.ledger.entry("validation-01")["farm_run"], run["run"])
+        sha = self.arms[0]["sha"]
+        for c, name in zip(self.CELLS, names):
+            m = tomllib.loads((self.ledger.root / "sim-suite" / "farm" / f"{name}.toml").read_text())
+            self.assertEqual(m["arms"], {"base": sha, "cand": {"ref": sha, "env": {"STRIMS_SIM_EXP": "carried-meter"}}})
+            self.assertEqual(m["env"], spec.by_name(spec.VALIDATION)[c]["env"])
+        kind, arms, sides = ledger.check_jobs.call_args.args
+        self.assertEqual((kind, arms, sorted(sides)), ("validation", self.arms, ["base", "cand"]))
+        for a in self.arms:
+            self.assertEqual(sides[a["name"]], {(c, s): (f"{name}:{a['name']}:{s}", f"farm/{run['run']}/local/0")
+                                                for c, name in zip(self.CELLS, names) for s in (7101, 7102)})
+        self.assertEqual(self.shared_state(), [])
+
+    def test_listed_state_goes_private(self):
+        # Matrices the use's private farm.json listed before its run, other
+        # than those it runs: their state, back in the farm's for the run,
+        # goes privately with the run's.
+        private = self.ledger.private_of("validation-01")
+        old = "s00000-validation-01-000000-00"
+        (private / "farm" / old).mkdir(parents=True)
+        self.ledger.keep_private("validation-01", {"id": "validation-01", "matrices": [old]}, "farm.json")
+        os.environ["FAKE_FARM_MODE"] = "done"
+        self.assertEqual(self.use()["status"], "done")
+        (run,) = self.runs()
+        self.assertNotIn(old, run["names"])
+        self.assertEqual(self.shared_state(), [])
+        self.assertEqual(sorted(p.name for p in (private / "farm").iterdir()), sorted([old, *run["names"], run["run"]]))
 
 
 class QuoteTest(unittest.TestCase):

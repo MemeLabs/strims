@@ -32,34 +32,49 @@ cell's and arm's settings).
 
 # Where
 
+A use's runs are one experiment of the catalog that indexes them, holding
+every arm it compares, but for each place's caveats below.
+
 - local (dev-core's default): simlab.suite's base_binary builds each
   commit's strims-sim once (target/sim-suite/bin, by its build inputs), and
-  run_cells runs the jobs, resumably: kept rows aren't run again. An arm
-  with settings runs under its binary's label tagged with their digest
-  (`<label>~<ledger.env_tag>`, as the closed-loop screen named them): a
-  local job records its cell's settings alone.
-- farm (every other kind's default): each arm's matrices (simlab.suite's
-  write_matrices, a matrix a cell, the arm its one --refs arm, its settings
-  in every cell's [env]), every arm's in one `farm.py run` of the main
-  checkout's farm.py. Before anything is charged `farm.py build` builds the
-  arms and `farm.py estimate` quotes the run, which is printed; without
-  `yes` that is all, and nothing is spent. The quote names every job
-  farm.py would take as done and the line it takes (its `taken`), and
-  each is decided then, by the farm's own key (ledger.reused_counts): a
-  DEV row counts where the line is the job's key's, which the run copies
-  under the arm's commit and the job check takes (ledger.arms_job), a
-  held use's never. A run with any row that wouldn't count is fresh
-  (farm.py --fresh: no other run's line is taken), and a held use's
-  always is, so a use never fails after its charge for a row it couldn't
-  count. Once the run ends the use
+  one run_cells invocation runs every arm's jobs, resumably: kept rows
+  aren't run again. An arm with settings runs under its binary's label
+  tagged with their digest (`<label>~<ledger.env_tag>`, as the closed-loop
+  screen named them): a local job records its cell's settings alone, its
+  arm's being its label's tag. The invocation is the catalog's experiment
+  (its cache source, suite/<worktree>/<inv>), the labels its arms; a kept
+  row stays in the experiment of the invocation that ran it, and a use
+  whose rows were all kept makes no experiment of its own.
+- farm (every other kind's default): one `farm.py run` of the main
+  checkout's farm.py over the use's matrices (simlab.suite's
+  write_matrices, a matrix a cell), every arm an arm of each, under its
+  name; an arm with settings is a table of its commit and settings
+  (`name = { ref = "SHA", env = { KEY = "VALUE" } }`), which farm.py lays
+  over the cell's [env], its jobs, ids and keys those of the settings in
+  [env]. The catalog indexes the run as one experiment by its index in
+  the shared farm-runs/, the arms' names its arm labels; a held use's run
+  has none there (below), so no catalog makes it an experiment. Before
+  anything is charged `farm.py build` builds the arms and `farm.py
+  estimate` quotes the run, which is printed; without `yes` that is all,
+  and nothing is spent. The quote names every job farm.py would take as
+  done and the line it takes (its `taken`), and each is decided then, by
+  the farm's own key (ledger.reused_counts): a DEV row counts where the
+  line is the job's key's, which the run copies under the arm's commit
+  and the job check takes (ledger.arms_job), a held use's never. A run
+  with any row that wouldn't count is fresh (farm.py --fresh: no other
+  run's line is taken), and a held use's always is, so a use never fails
+  after its charge for a row it couldn't count. Once the run ends the use
   records its farm_usd (its costs.jsonl lines since it started: EC2 and
   the run's S3) and the run's name, and its rows are pulled
-  (simlab.suite's farm_jobs). `farm_args` go to farm.py's run and estimate
+  (simlab.suite's farm_jobs), each arm's side its jobs under its name
+  (simlab.suite's by_arm). `farm_args` go to farm.py's run and estimate
   (`--local` runs the matrices here, without AWS).
 - A cell with a FILE_KNOBS setting (a chain's topology, its value the
   file's text) runs locally wherever the use runs: the runner writes the
   text into a file named for its digest and sets the knob to the file's
-  path. A farm job takes no files ([files] is the testbed matrices').
+  path. A farm job takes no files ([files] is the testbed matrices'). A
+  farm use with such cells is two experiments: its farm run's and its
+  local invocation's.
 
 # Where the rows go
 
@@ -92,7 +107,9 @@ charge (own_names). No other run's matrices, of this ledger or another,
 share their names, and its run is fresh (farm.py --fresh), so farm.py
 takes no other run's line as done, though another run's job shares a
 key; a resumed use's matrices are its first run's, whose lines it takes.
-They are listed in private/<id>/farm.json before farm.py runs.
+They are listed in private/<id>/farm.json before farm.py runs, and the
+state of every matrix it lists, or listed before the run, moves into
+private/<id>/farm/ however the run ends.
 
 A held use scores only rows it made once charged: every row's cache source
 must be new to the private cache since the charge (the sources it found
@@ -261,7 +278,8 @@ def interruptible():
 
 class Local:
     """A use's local runs: each arm's binary (built at construction) and
-    label, and run(work), each arm's side and the failures."""
+    label, and run(work), every arm's jobs in one run_cells invocation
+    (one experiment): each arm's side and the failures."""
 
     def __init__(self, cells, seeds, arms, slots, mem_gib, say):
         self.cells, self.arms, self.slots, self.mem_gib = cells, arms, slots, mem_gib
@@ -417,9 +435,9 @@ def cost_since(run, began):
 
 
 class Farm:
-    """A use's farm run: each arm's matrices (written at construction,
-    named by their inputs), build(), quote(), and run(charged), each arm's
-    side."""
+    """A use's farm run: its matrices (written at construction, named by
+    their inputs), a matrix a cell with every arm in each, build(),
+    quote(), and run(charged), each arm's side."""
 
     def __init__(self, cells, seeds, arms, held, work, farm_args, say):
         self.cells, self.seeds, self.arms, self.held, self.work = cells, seeds, arms, held, work
@@ -433,26 +451,24 @@ class Farm:
         say(f"farm: {len(cells)} cells x {len(seeds)} seeds x {len(arms)} arms, {len(self.matrices)} matrices")
 
     def write(self, suffix=""):
-        """Writes each arm's matrices (simlab.suite's write_matrices, a
-        matrix a cell), their run's name theirs, by their inputs, and
-        `suffix` after it."""
-        self.of = {}  # arm name -> (its matrices' run name, its cells in their order, its index)
-        paths = {}
-        for a in self.arms:
-            arm_cells = [{**c, "env": {**c["env"], **a["env"]}} for c in self.cells]
-            m = lab.write_matrices(arm_cells, self.seeds, arms={a["name"]: a["sha"]}, work=self.work,
-                                   place=not self.held)
-            name = m.name + suffix
-            for i, x in enumerate(m.matrices):
-                if suffix:
-                    path = Path(x.path)
-                    own = path.with_name(f"{name}-{i:02d}.toml")
-                    own.write_text(path.read_text().replace(f"# sim-suite farm {m.name}:", f"# sim-suite farm {name}:",
-                                                            1))
-                    x.path = str(own)
-                paths[x.path] = None
-            self.of[a["name"]] = (name, arm_cells, m.index)
-        self.matrices = list(paths)
+        """Writes the use's matrices (simlab.suite's write_matrices, a
+        matrix a cell, in order): every arm (the base first) an arm of each,
+        one with settings a table of its commit and settings, which farm.py
+        lays over the cell's [env]. Their run's name (`self.suite_name`) is
+        theirs, by their inputs, with `suffix` after it, and `self.index`
+        its index."""
+        arms = {a["name"]: {"ref": a["sha"], "env": dict(a["env"])} if a["env"] else a["sha"] for a in self.arms}
+        m = lab.write_matrices(self.cells, self.seeds, arms=arms, work=self.work, place=not self.held)
+        self.suite_name, self.index = m.name + suffix, m.index
+        self.matrices = []
+        for i, x in enumerate(m.matrices):
+            if suffix:
+                path = Path(x.path)
+                own = path.with_name(f"{self.suite_name}-{i:02d}.toml")
+                own.write_text(path.read_text().replace(f"# sim-suite farm {m.name}:",
+                                                        f"# sim-suite farm {self.suite_name}:", 1))
+                x.path = str(own)
+            self.matrices.append(x.path)
 
     def names(self):
         return [Path(p).stem for p in self.matrices]
@@ -507,25 +523,28 @@ class Farm:
 
     def run(self, charged, private=None):
         """Runs the matrices as one farm run, records its cost (since the
-        use's charge) and name, and gives each arm's side. A held run
-        (`private` its use's private dir) runs under its use's own names
-        (own_names, listed in private/farm.json), its state kept before in
-        private/farm/ (a resumed use's) back in the farm's first; it logs to
-        private/farm.log, whose end report tells each matrix's (a cell's)
-        numbers, its lines must be its own (the module's docs), and its
-        state goes to private/farm/ however the run ends: done, failed or
+        use's charge) and name, and gives each arm's side ({arm name:
+        {(cell, seed): (k, src)}}, its jobs by its matrices' arm). A held
+        run (`private` its use's private dir) runs under its use's own
+        names (own_names, listed in private/farm.json), its state kept
+        before in private/farm/ (a resumed use's) back in the farm's first;
+        it logs to private/farm.log, whose end report tells each matrix's
+        (a cell's) numbers, its lines must be its own (the module's docs),
+        and the state of its matrices, and of those private/farm.json listed
+        before, goes to private/farm/ however the run ends: done, failed or
         interrupted."""
         began = at(charged.time)
         log = None
+        listed = []
         if self.held:
+            listed = (charged.ledger.read_private(charged.id, "farm.json") or {}).get("matrices") or []
             self.own_names(charged)
             charged.ledger.keep_private(charged.id, {"id": charged.id, "matrices": self.names()}, "farm.json")
             log = private / "farm.log"
             self.say(f"the farm run logs to {log}")
             put_state(private / "farm")
         else:
-            for name, _, index in self.of.values():
-                lab.place_index(name, index, True)
+            lab.place_index(self.suite_name, self.index, True)
         try:
             code = None
             try:
@@ -536,22 +555,19 @@ class Farm:
                 charged.record(farm_usd=round(cost_since(self.run_name, began), 4), farm_run=self.run_name)
             if code:
                 raise Refused(f"farm.py run exited {code}")
-            sides = {}
-            for a in self.arms:
-                name, cells, _ = self.of[a["name"]]
-                jobs = lab.farm_jobs(name, cells)
-                if self.held:
-                    self.own(jobs, began)
-                rows, clash = lab.by_arm(jobs, None)
-                if clash:
-                    raise Refused(f"{name}: an arm holds two jobs at one cell and seed")
-                sides[a["name"]] = rows.get(a["name"], {})
-            return sides
+            jobs = lab.farm_jobs(self.suite_name, self.cells)
+            if self.held:
+                self.own(jobs, began)
+            rows, clash = lab.by_arm(jobs, None)
+            if clash:
+                raise Refused(f"{self.suite_name}: arm {', '.join(sorted(clash))} holds two jobs at one cell and "
+                              "seed")
+            return {a["name"]: rows.get(a["name"], {}) for a in self.arms}
         except SystemExit as e:
             raise Refused(f"the farm run's rows: {e}") from None
         finally:
             if self.held:
-                take_state(self.names(), private / "farm")
+                take_state([*listed, *self.names()], private / "farm")
 
     def own(self, jobs, began):
         """Refuses a job line of `jobs` (farm_jobs') that isn't this run's:

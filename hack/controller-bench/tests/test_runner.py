@@ -16,7 +16,9 @@ against itself with STRIMS_SIM_EXP=carried-meter.
                      of the lake's verdicts made, by its run or by a
                      rebaseline's re-score, as it recorded
   dev_core_farm      a DEV-core use through `farm.py run --local`, 1 cell:
-                     quoted and spending nothing without yes, then run
+                     quoted and spending nothing without yes, then run,
+                     its run one experiment of the shared lake holding
+                     both arms
   validation_farm    a VALIDATION use through `farm.py run --local`, 1
                      cell x 1 seed, narrowed so: its flushes in the
                      private cache, its farm state moved into the private
@@ -221,6 +223,12 @@ class RunnerSimTest(unittest.TestCase):
         self.assertTrue(run)
         self.assertTrue((store.farm_state() / run).is_dir())
         self.assertIn("star-3-10", line["view"])
+        # One experiment holds both arms: the run's matrix (one cell's) is its
+        # index's, the arms its matrix's.
+        exp = store.suite_id(run)
+        (got,) = lab.catalog().lake(f"SELECT arm_labels, arms FROM experiments WHERE exp_id = {lab.q(exp)};")
+        self.assertEqual(sorted(got["arm_labels"]), ["base", "cand"])
+        self.assertEqual(dict(got["arms"]), {a["name"]: a["sha"] for a in self.arms})
 
     def test_validation_farm(self):
         cell = "val-churn-tcp"
@@ -236,7 +244,8 @@ class RunnerSimTest(unittest.TestCase):
         self.assertTrue((moved / run).is_dir())
         self.assertFalse((store.farm_state() / run).exists())
         names = [p.name for p in moved.iterdir()]
-        self.assertEqual(len(names), 3)  # the two arms' matrices and the run's own
+        # One cell: the run's one matrix, holding every arm, the run named for it (its own dir the matrix's).
+        self.assertEqual(names, [run])
         # Its farm run's output, whose report gives each matrix's (a cell's) numbers, is the private store's.
         self.assertIn("jobs have rows", (self.ledger.private / "validation-01" / "farm.log").read_text())
         for name in names:

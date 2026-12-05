@@ -160,8 +160,9 @@ arm's side ({arm name: {(cell, seed): (k, src)}}): the seam. `charged`
 (Charged) is the use's id and `record(**fields)`, which writes fields into
 its line at once (a farm run's cost, as soon as it is known, so a use that
 fails after keeps it). bench.py's `use --exp` passes the sides of rows
-already run (rows_sides, of one experiment or several, a farm run's arms
-an experiment each; it checks before anything is charged);
+already run (rows_sides, of one experiment, as a use's farm run is with
+all its arms, or of several, each arm in one; it checks before anything
+is charged);
 runner.py builds and runs the arms, locally or on the farm, after the
 charge, and checks its own jobs the same way (check_jobs: each job its
 arm's binary, its cell's test and settings). `resume(ledger, uid,
@@ -1134,18 +1135,16 @@ def label_wrong(label, arm):
 def rows_sides(exp, labels, kind, arms, only=None, seeds=None):
     """The sides of rows already run: each arm's (by name) the arm `labels`
     gives it of experiment `exp`, or of the one of experiments `exp` (a
-    list: a farm run's arms, an experiment each) that holds it
-    (simlab.scoring.sides), cut to the use's plan (spec.plan: `only` and
-    `seeds` a DEV-core use's subset). Refuses a label two of them hold,
-    and,
-    before anything is charged, arms check_arms refuses, a run of the
-    kind's cells at a seed outside its range, a run of the plan missing
-    (check_ran), a label whose tag (env_tag) isn't its arm's settings',
-    and a job check_jobs refuses. A
-    local job records its cell's settings alone: its arm's settings are its
-    label's tag. VALIDATION's and TEST's uses are refused: their rows are
-    the runs the runner makes once the use is charged, never rows already
-    run."""
+    list, each arm's rows in one of them: runs written an arm each) that
+    holds it (simlab.scoring.sides), cut to the use's plan (spec.plan:
+    `only` and `seeds` a DEV-core use's subset). Refuses a label two of
+    them hold, and, before anything is charged, arms check_arms refuses, a
+    run of the kind's cells at a seed outside its range, a run of the plan
+    missing (check_ran), a label whose tag (env_tag) isn't its arm's
+    settings', and a job check_jobs refuses. A local job records its
+    cell's settings alone: its arm's settings are its label's tag.
+    VALIDATION's and TEST's uses are refused: their rows are the runs the
+    runner makes once the use is charged, never rows already run."""
     from simlab import scoring
 
     if spec.KINDS[kind]["split"] in objective.HELD:
@@ -1168,8 +1167,8 @@ def rows_sides(exp, labels, kind, arms, only=None, seeds=None):
             if not side:
                 continue
             if label in got:
-                raise Refused(f"{held_by[label]} and {x} both hold arm {label}: one experiment an arm; nothing is "
-                              "spent")
+                raise Refused(f"{held_by[label]} and {x} both hold arm {label}: an arm's rows are one experiment's; "
+                              "nothing is spent")
             got[label], held_by[label] = side, x
     sides = {a["name"]: {key: v for key, v in got.get(labels[a["name"]], {}).items() if key[0] in own}
              for a in arms}

@@ -82,13 +82,15 @@ objective.py, ledger.py, runner.py and view.py.
                [--only CELL,...] [--seeds SEEDS] --farm-usd USD
                        a DEV or ceiling use of rows already run: the
                        arms are the experiments' arms of those labels (an
-                       arm's name by default; a farm run of several arms
-                       is an experiment an arm, each label in one), which
-                       must hold every cell and seed of the use (a
-                       dev-core use's declared subset), each job checked
-                       against its arm's commit (or, a farm job, its key
-                       at that commit: ledger.arms_job) and its cell
-                       before anything is charged.
+                       arm's name by default). A use's farm run is one
+                       experiment holding all its arms; several
+                       experiments, each label in one of them, take runs
+                       written an arm each. The arms must hold every
+                       cell and seed of the use (a dev-core use's
+                       declared subset), each job checked against its
+                       arm's commit (or, a farm job, its key at that
+                       commit: ledger.arms_job) and its cell before
+                       anything is charged.
                        VALIDATION's and TEST's uses run their own jobs
                        once charged: never rows already run.
 """
@@ -289,8 +291,8 @@ def main(argv=None):
     u.add_argument("--mem-gib", type=float, default=runner.MEM_GIB)
     u.add_argument("--farm-args", help="more arguments for farm.py estimate and run")
     u.add_argument("--yes", action="store_true", help="launch the quoted farm run")
-    u.add_argument("--exp", help="EXP[,EXP...]: score rows already run of these experiments, an arm each at most "
-                                 "(DEV and the ceiling)")
+    u.add_argument("--exp", help="EXP[,EXP...]: score rows already run of these experiments, each arm's label held "
+                                 "by one of them (DEV and the ceiling)")
     u.add_argument("--label", action="append")
     u.add_argument("--farm-usd", type=float)
     r = sub.add_parser("resume")
