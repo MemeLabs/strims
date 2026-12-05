@@ -46,7 +46,10 @@ objective.py, ledger.py, runner.py and view.py.
                        arm; DEV and the ceiling may add diagnostic ones;
                        a KEY is an upper-case identifier, and a VALUE runs
                        to the next `,KEY=`, its commas kept, as in
-                       STRIMS_SIM_EXP=carried-meter,relay-probe),
+                       STRIMS_SIM_EXP=carried-meter,relay-probe; each
+                       STRIMS_SIM_EXP flag is checked against the sim at
+                       the arm's commit before anything is charged:
+                       ledger.check_exp),
                        each REF resolved to its commit, built, charged,
                        run at every cell and seed of KIND, scored, and its
                        view printed (runner.py's docs: where it runs,

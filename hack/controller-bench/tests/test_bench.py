@@ -15,10 +15,12 @@ runs (tests/test_runner.py runs sims).
 
 import contextlib
 import fcntl
+import functools
 import io
 import json
 import math
 import os
+import re
 import shutil
 import signal
 import stat
@@ -829,6 +831,92 @@ class ArmTest(unittest.TestCase):
                 bench.parse_arm(text)
 
 
+class ExpTest(unittest.TestCase):
+    """An arm's STRIMS_SIM_EXP, checked before anything is charged against
+    what strims-sim at the arm's commit takes, read from its source there:
+    spec.rs's EXP_FLAGS, and the flags sweep.rs's exp_knob refuses
+    together."""
+
+    def setUp(self):
+        self.head = lab.git("rev-parse", "HEAD")
+        self.base = {"name": "base", "ref": "HEAD", "sha": self.head, "env": {}}
+
+    def arm(self, value, sha=None):
+        return {"name": "cand", "ref": "HEAD", "sha": sha or self.head, "env": {"STRIMS_SIM_EXP": value}}
+
+    def test_rules_read_at_the_commit(self):
+        flags, together = ledger.exp_rules(self.head)
+        spec_rs = (objective.ROOT / "crates" / "strims-sim" / "src" / "spec.rs").read_text()
+        listed = spec_rs[spec_rs.index("pub const EXP_FLAGS"):]
+        listed = listed[:listed.index("];")]
+        self.assertEqual(set(flags), set(re.findall(r'"([^"]+)"', listed)))
+        self.assertIn("carried-meter", flags)
+        self.assertIn(("uplink-meter", "carried-meter"), together)
+        # Each commit's own: a repo whose sim knows other flags at another
+        # commit.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            src = repo / "crates" / "strims-sim" / "src"
+            src.mkdir(parents=True)
+            shas = []
+            for names in (["a-flag"], ["a-flag", "relay-probe"]):
+                (src / "spec.rs").write_text("pub const EXP_FLAGS: &[&str] = &[\n"
+                                             + "".join(f'    "{n}",\n' for n in names) + "];\n")
+                (src / "sweep.rs").write_text('fn exp_knob() -> Vec<&\'static str> {\n'
+                                              '    if flags.contains(&"a-flag") && flags.contains(&"relay-probe") {\n'
+                                              '        panic!("no");\n    }\n    flags\n}\n')
+                git(repo, "init", "-q")
+                git(repo, "add", "-A")
+                git(repo, "commit", "-q", "-m", "flags")
+                shas.append(git(repo, "rev-parse", "HEAD"))
+            self.assertEqual(ledger.exp_rules(shas[0], repo), (("a-flag",), (("a-flag", "relay-probe"),)))
+            self.assertEqual(ledger.exp_rules(shas[1], repo)[0], ("a-flag", "relay-probe"))
+            # A commit whose sim names no EXP_FLAGS, or none at all.
+            (src / "spec.rs").write_text("// none\n")
+            git(repo, "commit", "-q", "-am", "none")
+            self.assertIsNone(ledger.exp_rules(git(repo, "rev-parse", "HEAD"), repo))
+            self.assertIsNone(ledger.exp_rules("0" * 40, repo))
+
+    def test_checked_before_charging(self):
+        for value in ("carried-meter", "off", " carried-meter , push-read ", "", "carried-meter,"):
+            ledger.check_arms("dev-core", [self.base, self.arm(value)])
+        for value, why in (("carried-meter,relay-prob", "cand sets STRIMS_SIM_EXP relay-prob, which strims-sim at "
+                                                        f"{self.head[:12]} doesn't know"),
+                           ("carried-meter,lower=x", "lower=x, which"),
+                           ("uplink-meter,carried-meter", "uplink-meter and carried-meter together, which strims-sim"
+                                                          " at")):
+            with self.assertRaisesRegex(Refused, why):
+                ledger.check_arms("dev-core", [self.base, self.arm(value)])
+        # parse_arm folds a piece with no KEY= into STRIMS_SIM_EXP's value:
+        # each is checked as a flag.
+        for text, bad in (("cand=HEAD:STRIMS_SIM_EXP=carried-meter,typo", "typo"),
+                          ("cand=HEAD:STRIMS_SIM_EXP=carried-meter,lower=x,STRIMS_SIM_STREAMS=2", "lower=x")):
+            name, ref, env = bench.parse_arm(text)
+            with self.assertRaisesRegex(Refused, f"STRIMS_SIM_EXP {bad}, which"):
+                ledger.check_arms("dev-core", [self.base, {"name": name, "ref": ref, "sha": self.head, "env": env}])
+        # A commit whose flags can't be read is refused for an arm setting
+        # it, and nothing else.
+        with self.assertRaisesRegex(Refused, "strims-sim at 000000000000 names no EXP_FLAGS"):
+            ledger.check_arms("dev-core", [self.base, self.arm("carried-meter", "0" * 40)])
+        ledger.check_arms("dev-core", [self.base, {**self.base, "name": "other", "sha": "0" * 40}])
+
+
+real_exp_rules = ledger.exp_rules
+
+
+@functools.cache
+def head_rules():
+    return real_exp_rules(lab.git("rev-parse", "HEAD"))
+
+
+def flags_at_head(test):
+    """exp_rules stood in for `test`'s made-up arms, whose shas name no
+    commit: HEAD's sim's, whatever the sha."""
+    p = mock.patch.object(ledger, "exp_rules", side_effect=lambda *_: head_rules())
+    p.start()
+    test.addCleanup(p.stop)
+
+
 # Made-up judgements by split and cells, made once.
 JUDGED = {}
 # Each constant the verdict reads, by its pin's name: where it is, and
@@ -898,6 +986,7 @@ class LedgerTest(unittest.TestCase):
         self.reference = mock.patch.object(objective, "reference", side_effect=cached_reference)
         self.reference.start()
         self.addCleanup(self.reference.stop)
+        flags_at_head(self)
         self.said = []
         self.judged = []
         # The cache root each scoring read (SIM_DB_ROOT, None for the shared one's).
@@ -1203,6 +1292,19 @@ class LedgerTest(unittest.TestCase):
         with self.assertRaisesRegex(Refused, "only a VALIDATION or TEST use resumes"):
             ledger.resume(self.ledger, "dev-core-01", self.sides, pins=self.pins())
 
+    def test_exp_refused_before_charge(self):
+        # A STRIMS_SIM_EXP flag the arm's sim doesn't know, which would
+        # panic every run once charged, is refused with nothing spent, as
+        # are two it refuses together.
+        self.freeze()
+        for value in ("carried-meter,relay-prob", "uplink-meter,carried-meter"):
+            with self.assertRaisesRegex(Refused, "nothing is spent"):
+                self.use(arms=self.arms({"STRIMS_SIM_EXP": value}))
+            with self.assertRaisesRegex(Refused, "nothing is spent"):
+                self.use("validation", arms=self.arms({"STRIMS_SIM_EXP": value}))
+        self.assertEqual(self.ledger.entries(), [])
+        self.assertEqual(self.judged, [])
+
     def test_unreadable_line_stops_charges(self):
         self.freeze()
         with open(self.ledger.path, "ab") as f:
@@ -1288,8 +1390,8 @@ class LedgerTest(unittest.TestCase):
             self.assertNotIn(c["name"], self.ledger.path.read_text())
         # TEST is charged for the base and the arm VALIDATION passed, each
         # with its settings.
-        for arms in (self.arms({"STRIMS_SIM_EXP": "other"}), self.arms(base_sha="c" * 40),
-                     [{**self.arms()[0], "env": {"STRIMS_SIM_EXP": "other"}}, self.arms()[1]],
+        for arms in (self.arms({"STRIMS_SIM_EXP": "push-read"}), self.arms(base_sha="c" * 40),
+                     [{**self.arms()[0], "env": {"STRIMS_SIM_EXP": "push-read"}}, self.arms()[1]],
                      self.arms()[::-1]):
             with self.assertRaisesRegex(Refused, "no VALIDATION use passed"):
                 self.use("test", arms=arms)
@@ -1744,6 +1846,7 @@ class RowsTest(unittest.TestCase):
     def setUp(self):
         from simlab import scoring
 
+        flags_at_head(self)
         self.cell = spec.by_name(spec.DEV)["star-3-10"]
         self.arms = [{"name": "base", "ref": "main", "sha": "a" * 40, "env": {}},
                      {"name": "cand", "ref": "lane", "sha": "b" * 40, "env": {"STRIMS_SIM_EXP": "carried-meter"}}]
@@ -1915,6 +2018,7 @@ class RunnerTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="controller-bench-"))
         self.addCleanup(shutil.rmtree, self.tmp)
+        flags_at_head(self)
 
     def test_seeds_and_where(self):
         self.assertEqual(runner.parse_seeds("7001-7003,7010"), [7001, 7002, 7003, 7010])

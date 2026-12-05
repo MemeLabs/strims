@@ -113,7 +113,10 @@ worktree shares them, in a directory of mode 0700:
   a job missing, or one not of the plan, fails the use, charged by then.
 - No arm sets a setting that a cell of any split sets (check_arms): an arm
   over a cell's setting would run that cell honest-only, say, or on
-  another split's uplinks.
+  another split's uplinks. No arm sets a STRIMS_SIM_EXP that strims-sim at
+  its commit would refuse (check_exp: a flag its spec.rs's EXP_FLAGS lacks,
+  or two its sweep.rs's exp_knob refuses together, read at that commit),
+  which would panic every run once the use is charged.
 - TEST is charged only for a base and an arm a VALIDATION use passed:
   the same base commit and settings, the same arm commit and settings.
 - A VALIDATION or TEST use scores only the runs it made once charged, in
@@ -504,6 +507,57 @@ def arm(name, ref, env=None, repo=REPO):
     return {"name": name, "ref": ref, "sha": got.stdout.strip(), "env": dict(env or {})}
 
 
+# strims-sim's sources that say what STRIMS_SIM_EXP takes: spec.rs's
+# EXP_FLAGS, and sweep.rs's exp_knob, which panics on any other flag and on
+# the pairs it refuses together.
+SIM_FLAGS = "crates/strims-sim/src/spec.rs"
+SIM_KNOB = "crates/strims-sim/src/sweep.rs"
+
+
+@functools.cache
+def exp_rules(sha, repo=REPO):
+    """What strims-sim at commit `sha` of `repo` takes in STRIMS_SIM_EXP,
+    read from its source there, never a list of the bench's own: (its
+    flags, EXP_FLAGS's; the pairs exp_knob refuses together). None where
+    the commit's source names no EXP_FLAGS."""
+    flags = re.search(r"pub const EXP_FLAGS: &\[&str\] = &\[(.*?)\];", git(repo, "show", f"{sha}:{SIM_FLAGS}") or "",
+                      re.S)
+    if not flags:
+        return None
+    knob = re.search(r"\bfn exp_knob\(\).*?\n}", git(repo, "show", f"{sha}:{SIM_KNOB}") or "", re.S)
+    together = re.findall(r'flags\.contains\(&"([^"]+)"\)\s*&&\s*flags\.contains\(&"([^"]+)"\)',
+                          knob.group(0) if knob else "")
+    return tuple(re.findall(r'"([^"]+)"', flags.group(1))), tuple(together)
+
+
+def check_exp(a):
+    """Refuses arm `a`'s STRIMS_SIM_EXP where strims-sim at its commit
+    would refuse it, a panic once the use is charged: a flag it doesn't
+    know, or two it refuses together (exp_rules). As exp_knob reads it,
+    `off` is none, and the flags are its comma-separated pieces, trimmed,
+    blanks skipped."""
+    value = a["env"].get("STRIMS_SIM_EXP")
+    if value is None or value.strip() == "off":
+        return
+    flags = [f.strip() for f in value.split(",") if f.strip()]
+    if not flags:
+        return
+    rules = exp_rules(a["sha"])
+    at = f"strims-sim at {a['sha'][:12]}"
+    if rules is None:
+        raise Refused(f"{a['name']} sets STRIMS_SIM_EXP, but {at} names no EXP_FLAGS ({SIM_FLAGS}) to check it "
+                      "against; nothing is spent")
+    known, together = rules
+    unknown = [f for f in flags if f not in known]
+    if unknown:
+        raise Refused(f"{a['name']} sets STRIMS_SIM_EXP {', '.join(unknown)}, which {at} doesn't know (its "
+                      "EXP_FLAGS); nothing is spent")
+    for x, y in together:
+        if x in flags and y in flags:
+            raise Refused(f"{a['name']} sets STRIMS_SIM_EXP {x} and {y} together, which {at} refuses (its "
+                          "exp_knob); nothing is spent")
+
+
 def cell_settings():
     """Every setting a cell of any split sets."""
     return {k for cells in spec.SPLITS.values() for c in cells for k in c["env"]}
@@ -512,9 +566,10 @@ def cell_settings():
 def check_arms(kind, arms):
     """Refuses arms a use of `kind` can't take: fewer than two, a name
     twice, diagnostic arms outside DIAGNOSTIC_KINDS, an arm that isn't a
-    name, a sha and settings, and an arm setting what a cell of any split
-    sets (cell_settings), which would run that cell otherwise than the
-    split holds it."""
+    name, a sha and settings, an arm setting what a cell of any split sets
+    (cell_settings), which would run that cell otherwise than the split
+    holds it, and a STRIMS_SIM_EXP its commit's sim would refuse
+    (check_exp)."""
     names = [a["name"] for a in arms]
     if len(arms) < 2:
         raise Refused("a use takes the base and an arm at least; nothing is spent")
@@ -531,6 +586,7 @@ def check_arms(kind, arms):
         if over:
             raise Refused(f"{a['name']} sets {', '.join(over)}, which cells set: an arm changes no cell's "
                           "settings; nothing is spent")
+        check_exp(a)
 
 
 def validated(ledger, base, candidate):
