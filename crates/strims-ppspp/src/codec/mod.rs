@@ -1,11 +1,11 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The PPSPP wire format: protocol version 2, plus ANNOUNCE (message type
-//! 18), a report on the sender's parents and its own first copies, or a
-//! request for the receiver's, HAVE_PACE (19), the pace the sender asks of
-//! the receiver's HAVEs to it, and PUSH_READ (20), how the sender read the
-//! latest units the receiver pushed to it.
+//! The PPSPP wire format: protocol version 2, plus HAVE_PACE (message type
+//! 19), the pace the sender asks of the receiver's HAVEs to it, PUSH_READ
+//! (20), how the sender read the latest units the receiver pushed to it,
+//! and ANNOUNCE (21), a report on the sender's parents and its own first
+//! copies, or a request for the receiver's.
 //!
 //! A frame is a sequence of channel payloads, each behind a
 //! [`ChannelHeader`]. A channel payload is a sequence of messages, each a
@@ -147,9 +147,11 @@ wire_enum! {
         StreamCancel = 15 => "StreamCancel",
         StreamOpen = 16 => "StreamOpen",
         StreamClose = 17 => "StreamClose",
-        Announce = 18 => "Announce",
+        // 18 must stay unassigned: it was an ANNOUNCE whose entries
+        // didn't name their oldest miss, which a reader can't tell apart.
         HavePace = 19 => "HavePace",
         PushRead = 20 => "PushRead",
+        Announce = 21 => "Announce",
         /// Ends a channel payload early. The reader stops at it.
         End = 255 => "End",
     }

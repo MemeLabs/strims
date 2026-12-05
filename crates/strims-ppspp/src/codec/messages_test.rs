@@ -477,14 +477,35 @@ fn type_names_and_wire_values() {
     assert_eq!(MessageType::End.to_string(), "End");
     assert_eq!(ProtocolOptionType::End.to_string(), "EndOption");
     assert_eq!(MessageType::from_u8(0), None);
-    assert_eq!(MessageType::from_u8(18), Some(MessageType::Announce));
+    assert_eq!(MessageType::from_u8(18), None);
     assert_eq!(MessageType::from_u8(19), Some(MessageType::HavePace));
     assert_eq!(MessageType::from_u8(20), Some(MessageType::PushRead));
-    assert_eq!(MessageType::from_u8(21), None);
+    assert_eq!(MessageType::from_u8(21), Some(MessageType::Announce));
+    assert_eq!(MessageType::from_u8(22), None);
     assert_eq!(
         ProtocolOptionType::from_u8(12),
         Some(ProtocolOptionType::Epoch)
     );
+}
+
+/// Type 18 was an ANNOUNCE whose entries named no oldest miss: one read as
+/// today's would take the field after `misses` for it and every later
+/// field from one past its own, so it is refused whatever it holds.
+#[test]
+fn the_earlier_announce_type_is_refused() {
+    // An ask, and an entry with misses as the earlier format wrote it:
+    // stream 5, 2 hits, 2 misses, the hits' delays (2, 8 ms in all), no
+    // repairs, parent [1]; then no items, and a byte of the frame's next
+    // message. Read as today's, the 2 delays are a chunk.
+    let ask = [18, 0, 0];
+    let entry = [18, 1, 5, 2, 0, 2, 2, 16, 0, 0, 1, 1, 0, 0];
+    for old in [&ask[..], &entry[..]] {
+        assert_eq!(
+            Message::decode(&config(), old).map(|(_, n)| n),
+            Err(Error::UnsupportedMessageType(18)),
+            "{old:?}"
+        );
+    }
 }
 
 #[test]

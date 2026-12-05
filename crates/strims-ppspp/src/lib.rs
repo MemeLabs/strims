@@ -77,7 +77,7 @@
 //! # Compatibility
 //!
 //! The wire format, signed messages, Merkle digests, swarm ids and URIs
-//! are protocol v2's plus ANNOUNCE (message type 18, the reports an
+//! are protocol v2's plus ANNOUNCE (message type 21, the reports an
 //! adaptive seed asks for), with live signatures that bind each integrity
 //! unit's bin and its count of chunks with data, which `SIGNED_INTEGRITY`
 //! carries ([`integrity`], Signatures); `tests/golden.rs` pins them
