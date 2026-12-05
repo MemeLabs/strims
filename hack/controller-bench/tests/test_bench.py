@@ -22,6 +22,7 @@ import os
 import shutil
 import signal
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -830,6 +831,58 @@ class ArmTest(unittest.TestCase):
 
 # Made-up judgements by split and cells, made once.
 JUDGED = {}
+# Each constant the verdict reads, by its pin's name: where it is, and
+# another value. defector_gain's waiver (scoring.sql's
+# defector_saturated) reads SATURATED_WINDOWS; the gate's items are
+# GUARDRAILS'.
+CONSTANTS = {
+    "alpha": (objective, "ALPHA", 0.2), "primary_bound": (objective, "PRIMARY_BOUND", 1.5),
+    "wire_bound": (objective, "WIRE_BOUND", 1.5), "bootstrap": (objective, "BOOTSTRAP", 1000),
+    "bootstrap_seed": (objective, "BOOTSTRAP_SEED", 1), "held": (objective, "HELD", ("validation",)),
+    "threshold": (feasibility, "THRESHOLD", 0.9), "guard_ratio": (lab, "GUARD_RATIO", 1.2),
+    "saturated_windows": (lab, "SATURATED_WINDOWS", 2.0),
+    "guardrails": (lab, "GUARDRAILS", {k: v for k, v in lab.GUARDRAILS.items() if k != "defector_gain"}),
+}
+# The reference fixture's judgements under this code, by the fixture's
+# sha256: objective.reference's, each judged once.
+REFERENCE = {}
+real_constants = objective.constants
+_reference, real_score = objective.reference, objective.score
+
+
+def real_reference(path=objective.REFERENCE):
+    """objective.reference, its scoring objective.score's own (LedgerTest
+    stands in for a use's)."""
+    with mock.patch.object(objective, "score", real_score):
+        return _reference(path)
+
+
+def cached_reference(path=objective.REFERENCE):
+    key = objective.file_sha(path)
+    if key not in REFERENCE:
+        REFERENCE[key] = real_reference(path)
+    return json.loads(json.dumps(REFERENCE[key]))
+
+
+def git(repo, *args):
+    """git in `repo`, its output; a test's own identity, nothing signed."""
+    return subprocess.run(["git", "-C", str(repo), "-c", "user.name=bench", "-c", "user.email=bench@example.invalid",
+                           "-c", "commit.gpgsign=false", *args], check=True, capture_output=True,
+                          text=True).stdout.strip()
+
+
+def committed(root, paths):
+    """`paths` ({pin name: file}) copied into a new git repo at `root`, each
+    at its name, and committed: {pin name: its copy}."""
+    out = {}
+    for key, path in paths.items():
+        out[key] = root / key
+        out[key].parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, out[key])
+    git(root, "init", "-q")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "pinned")
+    return out
 
 
 class LedgerTest(unittest.TestCase):
@@ -837,10 +890,14 @@ class LedgerTest(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="controller-bench-"))
         self.addCleanup(shutil.rmtree, self.tmp)
         self.ledger = ledger.Ledger(self.tmp / "controller-bench")
-        self.paths = {}
-        for key, path in objective.PINNED.items():
-            self.paths[key] = self.tmp / key.replace("/", "~")
-            shutil.copyfile(path, self.paths[key])
+        # The pinned files' copies, committed in a checkout of their own.
+        self.repo = self.tmp / "repo"
+        self.paths = committed(self.repo, objective.PINNED)
+        # The reference judged once per fixture: a test that changes the
+        # code it judges with calls real_reference.
+        self.reference = mock.patch.object(objective, "reference", side_effect=cached_reference)
+        self.reference.start()
+        self.addCleanup(self.reference.stop)
         self.said = []
         self.judged = []
         # The cache root each scoring read (SIM_DB_ROOT, None for the shared one's).
@@ -885,8 +942,9 @@ class LedgerTest(unittest.TestCase):
                           tokens=1234, pins=pins or self.pins(), say=self.said.append, **kw)
 
     def freeze(self):
+        fields = ledger.header_of(self.pins(), self.paths, say=self.said.append)
         with self.ledger.lock():
-            self.ledger.freeze(self.pins())
+            self.ledger.freeze(**fields)
 
     def test_unfrozen_refuses(self):
         with self.assertRaisesRegex(Refused, "isn't frozen"):
@@ -896,24 +954,48 @@ class LedgerTest(unittest.TestCase):
     def test_freeze_once(self):
         self.freeze()
         self.assertEqual(stat.S_IMODE(os.stat(self.ledger.root).st_mode), 0o700)
-        self.assertEqual(self.ledger.header()["pins"], self.pins())
+        head = self.ledger.header()
+        # Its pins, the objective's names, HEAD's commit and the reference
+        # fixture's judgements.
+        self.assertEqual((head["pins"], head["objective"], head["commit"], head["reference"]),
+                         (self.pins(), list(ledger.OBJECTIVE), git(self.repo, "rev-parse", "HEAD"),
+                          real_reference(self.paths[objective.REFERENCE_PIN])))
         with self.assertRaisesRegex(Refused, "frozen already"), self.ledger.lock():
             self.ledger.freeze(self.pins())
+        # Not while a pinned file differs from HEAD.
+        led = ledger.Ledger(self.tmp / "other")
+        self.touch(commit=False)
+        with self.assertRaisesRegex(Refused, "hack/simlab/catalog.py differ from HEAD"):
+            ledger.header_of(self.pins(), self.paths)
+        self.assertEqual(led.lines(), [])
 
     def test_pins(self):
-        # The bench's code, and what the lab scores and judges with.
-        # The collapse verdict reads vocab.toml (its start anchor's horizon
-        # is verdict.STARTUP_SECS) through simlab's vocab, and takes its
-        # quantiles with simlab's sketch.
+        # The bench's code and its reference fixture, and what the lab
+        # scores and judges with. The collapse verdict reads vocab.toml (its
+        # start anchor's horizon is verdict.STARTUP_SECS) through simlab's
+        # vocab, and takes its quantiles with simlab's sketch.
         self.assertEqual(set(objective.PINNED), {
             *(f"hack/controller-bench/{n}" for n in ("objective.py", "spec.py", "feasibility.py", "ledger.py",
-                                                    "view.py", "runner.py", "bench.py")),
+                                                    "view.py", "runner.py", "bench.py",
+                                                    "tests/testdata/reference.json")),
             *(f"hack/simlab/{n}" for n in ("scoring.py", "catalog.py", "semantic.py", "verdict.py", "vocab.py",
                                           "sketch.py", "sql/scoring.sql")),
             "crates/strims-wan/metrics.toml", "crates/strims-wan/vocab.toml"})
         for key, path in objective.PINNED.items():
             self.assertEqual(path, objective.ROOT / key)
-        self.assertEqual(set(self.pins()), {"spec_sha", "guard_ratio", "saturated_windows", *objective.PINNED})
+        # Every constant the verdict reads, by its value: the objective
+        # itself, with the spec's.
+        want = {"guard_ratio": lab.GUARD_RATIO, "saturated_windows": lab.SATURATED_WINDOWS,
+                "guardrails": [list(g) for g in lab.GUARDRAILS.items()], "alpha": objective.ALPHA,
+                "primary_bound": objective.PRIMARY_BOUND, "wire_bound": objective.WIRE_BOUND,
+                "bootstrap": objective.BOOTSTRAP, "bootstrap_seed": objective.BOOTSTRAP_SEED,
+                "held": list(objective.HELD), "threshold": feasibility.THRESHOLD}
+        self.assertEqual(objective.constants(), want)
+        self.assertEqual({k: v for k, v in self.pins().items() if k in want}, want)
+        self.assertEqual(set(self.pins()), {"spec_sha", *want, *objective.PINNED})
+        self.assertEqual(set(ledger.OBJECTIVE), {"spec_sha", *want})
+        # As JSON keeps them: a header's read back is equal.
+        self.assertEqual(json.loads(json.dumps(self.pins())), self.pins())
 
     def test_refuses_after_a_change(self):
         self.freeze()
@@ -925,12 +1007,9 @@ class LedgerTest(unittest.TestCase):
             with self.assertRaisesRegex(Refused, "changed since"):
                 self.use()
             self.paths[key].write_bytes(saved)
-        with mock.patch.object(lab, "GUARD_RATIO", 1.2), self.assertRaisesRegex(Refused, "guard_ratio changed"):
-            self.use()
-        # defector_gain's waiver (scoring.sql's defector_saturated) reads it.
-        with mock.patch.object(lab, "SATURATED_WINDOWS", 2.0), \
-                self.assertRaisesRegex(Refused, "saturated_windows changed"):
-            self.use()
+        for name, (owner, attr, value) in CONSTANTS.items():
+            with mock.patch.object(owner, attr, value), self.assertRaisesRegex(Refused, f"^{name} changed since"):
+                self.use()
         with self.assertRaisesRegex(Refused, "spec_sha changed"):
             self.use(pins={**self.pins(), "spec_sha": "0" * 64})
         with mock.patch.object(spec, "INFEASIBLE", ("star-3-10",)), self.assertRaisesRegex(Refused, "SPEC_SHA"):
@@ -1192,16 +1271,20 @@ class LedgerTest(unittest.TestCase):
 
     # --- rebaseline ---------------------------------------------------------------
 
-    def touch(self, key="hack/simlab/catalog.py"):
-        """A change to pinned file `key`'s copy."""
+    def touch(self, key="hack/simlab/catalog.py", commit=True):
+        """A change to pinned file `key`'s copy, committed unless not
+        `commit`."""
         self.paths[key].write_bytes(self.paths[key].read_bytes() + b"\n# a change\n")
+        if commit:
+            git(self.repo, "commit", "-q", "-am", f"{key} changed")
 
     def rebaseline(self, reason="a fix to a pinned file", gone=0, pins=None, **kw):
         """ledger.rebaseline over this test's copies, its catalog stood in
         for: no index, and `gone` of each use's runs' rows missing."""
         with mock.patch.object(ledger, "index") as index, \
                 mock.patch.object(ledger, "rows_gone", return_value=gone, **kw):
-            head = ledger.rebaseline(self.ledger, reason, pins=pins or self.pins(), say=self.said.append)
+            head = ledger.rebaseline(self.ledger, reason, pins=pins or self.pins(), paths=self.paths,
+                                     say=self.said.append)
         self.indexed = [c.args for c in index.call_args_list]
         return head
 
@@ -1217,6 +1300,11 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual((head["kind"], head["pins"], head["reason"], head["changed"], head["rescored"]),
                          ("header", self.pins(), "a fix to a pinned file", ["hack/simlab/catalog.py"], []))
         self.assertIn("time", head)
+        # Its commit, HEAD's, and the reference as the frozen header has it.
+        self.assertEqual((head["commit"], head["objective"], head["reference"]),
+                         (git(self.repo, "rev-parse", "HEAD"), list(ledger.OBJECTIVE),
+                          self.ledger.headers()[0]["reference"]))
+        self.assertNotEqual(head["commit"], self.ledger.headers()[0]["commit"])
         self.assertEqual(self.indexed, [])
         # A new line: the frozen header's stays as it was.
         self.assertTrue(self.ledger.path.read_bytes().startswith(first))
@@ -1320,22 +1408,158 @@ class LedgerTest(unittest.TestCase):
 
     def test_rebaseline_objective_refused(self):
         # The objective's own constants move with no rebaseline, whatever
-        # else changed.
+        # else changed: with no use, and over a done DEV and VALIDATION use
+        # whose verdicts the change leaves as they were.
         self.freeze()
-        self.use()
+        catalog = self.paths["hack/simlab/catalog.py"]
+        saved = catalog.read_bytes()
+        for uses in ((), ("dev-core", "validation")):
+            if catalog.read_bytes() != saved:
+                catalog.write_bytes(saved)
+                git(self.repo, "commit", "-q", "-am", "as it was")
+            for kind in uses:
+                self.use(kind)
+            n = len(self.judged)
+            self.touch()
+            with self.assertRaisesRegex(Refused, "spec_sha changed: the objective itself"):
+                self.rebaseline(pins={**self.pins(), "spec_sha": "0" * 64})
+            for name, (owner, attr, value) in CONSTANTS.items():
+                with mock.patch.object(owner, attr, value), \
+                        self.assertRaisesRegex(Refused, f"^{name} changed: the objective itself"):
+                    self.rebaseline()
+            # The finding's: bounds of 1.5 and ALPHA 0.2 at once.
+            with mock.patch.object(objective, "PRIMARY_BOUND", 1.5), mock.patch.object(objective, "WIRE_BOUND", 1.5), \
+                    mock.patch.object(objective, "ALPHA", 0.2), \
+                    self.assertRaisesRegex(Refused, "^alpha, primary_bound, wire_bound changed: the objective itself"):
+                self.rebaseline()
+            with mock.patch.object(spec, "INFEASIBLE", ("star-3-10",)), self.assertRaisesRegex(Refused, "SPEC_SHA"):
+                self.rebaseline()
+            self.assertEqual(len(self.ledger.headers()), 1)
+            self.assertEqual(self.judged[n:], [])
+
+    def test_rebaseline_holds_the_code_to_the_header(self):
+        # The pins and the objective's names are the latest header's: a
+        # pin dropped, or OBJECTIVE shrunk or emptied by the code it runs,
+        # is refused.
+        self.freeze()
         self.touch()
-        with self.assertRaisesRegex(Refused, "spec_sha changed: the objective itself"):
-            self.rebaseline(pins={**self.pins(), "spec_sha": "0" * 64})
-        with mock.patch.object(lab, "GUARD_RATIO", 1.2), \
-                self.assertRaisesRegex(Refused, "guard_ratio changed: the objective itself"):
+        for gone in ("alpha", "hack/simlab/verdict.py"):
+            pins = {k: v for k, v in self.pins().items() if k != gone}
+            with self.assertRaisesRegex(Refused, f"^{gone} pinned by the latest header, not now: no rebaseline drops"):
+                self.rebaseline(pins=pins)
+        for objective_ in (tuple(k for k in ledger.OBJECTIVE if k != "alpha"), ()):
+            with mock.patch.object(ledger, "OBJECTIVE", objective_), \
+                    self.assertRaisesRegex(Refused, "OBJECTIVE leaves out .*alpha.*: no rebaseline shrinks it"):
+                self.rebaseline()
+        # A header from before headers kept the list holds every pin not a
+        # file's: its constants as they were then.
+        self.assertEqual(ledger.objective_of({"pins": {"spec_sha": "s", "guard_ratio": 1.1, "a/b.py": "x"}}),
+                         ["guard_ratio", "spec_sha"])
+        self.assertEqual(ledger.objective_of(self.ledger.header()), list(ledger.OBJECTIVE))
+        self.assertEqual(len(self.ledger.headers()), 1)
+        # A pin added is taken.
+        with mock.patch.object(objective, "constants", lambda: {**real_constants(), "new_bound": 2.0}):
+            pins = self.pins()
+        self.assertEqual(self.rebaseline(pins=pins)["changed"], ["hack/simlab/catalog.py", "new_bound"])
+
+    def test_rebaseline_committed(self):
+        # The pinned files must be HEAD's, whose commit the header records:
+        # a change not committed, staged or not, or a pinned file git
+        # doesn't track, is refused.
+        self.freeze()
+        self.assertEqual(self.ledger.header()["commit"], git(self.repo, "rev-parse", "HEAD"))
+        self.touch(commit=False)
+        with self.assertRaisesRegex(Refused, "^hack/simlab/catalog.py differ from HEAD: commit the pinned files"):
             self.rebaseline()
-        with mock.patch.object(lab, "SATURATED_WINDOWS", 2.0), \
-                self.assertRaisesRegex(Refused, "saturated_windows changed: the objective itself"):
+        git(self.repo, "add", "-A")
+        with self.assertRaisesRegex(Refused, "hack/simlab/catalog.py differ from HEAD"):
             self.rebaseline()
-        with mock.patch.object(spec, "INFEASIBLE", ("star-3-10",)), self.assertRaisesRegex(Refused, "SPEC_SHA"):
+        git(self.repo, "rm", "-q", "--cached", "hack/simlab/catalog.py")
+        git(self.repo, "commit", "-q", "-m", "untracked")
+        with self.assertRaisesRegex(Refused, "hack/simlab/catalog.py differ from HEAD"):
+            self.rebaseline()
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "tracked")
+        head = self.rebaseline()
+        self.assertEqual(head["commit"], git(self.repo, "rev-parse", "HEAD"))
+        self.assertEqual(len(self.ledger.headers()), 2)
+
+    def test_reference(self):
+        # The reference fixture exercises every gate item, passing and
+        # failing, every break kind an unranked arm_score gives, and every
+        # waiver: the infeasible cell and pairs, defector_saturated, a base
+        # that collapsed, a break Holm leaves uncounted; a pair missing, the
+        # novel primary. Its judgements are the same every time.
+        got = real_reference()
+        self.assertEqual(got, real_reference())
+        self.assertEqual(list(got), ["dev-good", "dev-bad", "dev-slow", "validation-bad", "test-good"])
+        items = ["primary", "collapsed", *lab.GUARDRAILS, "wire/useful"]
+        judged = {n: g["judgement"] for n, g in got.items()}
+        for n in ("dev-good", "test-good"):
+            self.assertEqual(judged[n]["items"], [[i, True] for i in items], n)
+            self.assertTrue(judged[n]["passed"])
+        for n in ("dev-bad", "validation-bad"):
+            self.assertEqual(judged[n]["items"], [[i, False] for i in items], n)
+        # The bound alone fails the slow arm's primary.
+        slow = judged["dev-slow"]
+        self.assertEqual([i for i, ok in slow["items"] if not ok], ["primary"])
+        self.assertGreaterEqual(slow["primary"]["hi"], objective.PRIMARY_BOUND)
+        self.assertEqual((slow["primary"]["missing"], slow["primary"]["collapse_p"] >= objective.ALPHA), (0, True))
+        self.assertEqual({b["kind"] for b in judged["dev-bad"]["breaks"]}, {"collapsed", "worse", "guard", "below_one"})
+        self.assertEqual({(b["cell"], b["counted"]) for b in judged["validation-bad"]["breaks"]
+                          if b["kind"] == "collapsed"}, {("collapse-strong", True), ("collapse-weak", False)})
+        self.assertTrue(all(b["counted"] for b in judged["dev-bad"]["breaks"]))
+        for n, g in got.items():
+            self.assertEqual([(w["cell"], w["kind"]) for w in g["waivers"]], [("saturated", "defector_saturated")], n)
+            p = g["judgement"]["primary"]
+            # The infeasible cell out, the media cell's two pairs under the
+            # threshold dropped.
+            self.assertEqual((p["cells"], p["dropped"]), (6, 2), n)
+        self.assertEqual(judged["dev-bad"]["primary"]["missing"], 1)
+        self.assertGreater(judged["dev-good"]["primary"]["base_collapsed"], 0)
+        self.assertNotIn("join_p90_ms", {b["metric"] for b in judged["dev-good"]["breaks"]})
+        self.assertEqual((judged["test-good"]["novel"]["cells"], judged["dev-good"]["novel"]), (2, None))
+
+    def test_rebaseline_reference_differs(self):
+        # A change that moves the reference's judgements is refused, with
+        # no use to re-score: the fixture's data, the pair margins'
+        # model, the collapse test.
+        self.freeze()
+        self.reference.stop()
+        self.score.stop()
+        key = objective.REFERENCE_PIN
+        saved = self.paths[key].read_text()
+        fx = json.loads(saved)
+        fx["runs"]["slow"]["even"]["1"][1] *= 3
+        self.paths[key].write_text(json.dumps(fx))
+        git(self.repo, "commit", "-q", "-am", "the fixture changed")
+        with self.assertRaisesRegex(Refused, r"reference fixture isn't judged as the latest header recorded.*"
+                                             r"dev-slow: [^;]*judgement\.primary\.ratio"):
+            self.rebaseline()
+        self.paths[key].write_text(saved)
+        git(self.repo, "commit", "-q", "-am", "the fixture as it was")
+        self.touch()
+        with mock.patch.dict(feasibility.WIRE_PER_USEFUL, {"tcp": 1.5}), \
+                self.assertRaisesRegex(Refused, r"dev-good: [^;]*judgement\.primary\.ratio"):
+            self.rebaseline()
+        with mock.patch.object(objective, "rise_p", return_value=1.0), \
+                self.assertRaisesRegex(Refused, r"dev-bad: [^;]*judgement\.primary\.collapse_p"):
             self.rebaseline()
         self.assertEqual(len(self.ledger.headers()), 1)
-        self.assertEqual(self.judged[1:], [])
+        # As it was: taken.
+        self.assertEqual(self.rebaseline()["reference"], self.ledger.headers()[0]["reference"])
+
+    def test_rebaseline_legacy_header(self):
+        # A header from before headers recorded the reference: the next
+        # rebaseline records the first, comparing none.
+        with self.ledger.lock():
+            self.ledger.freeze({k: v for k, v in self.pins().items()
+                                if k not in objective.constants() or k in ("guard_ratio", "saturated_windows")})
+        self.touch()
+        head = self.rebaseline()
+        self.assertEqual(head["reference"], real_reference(self.paths[objective.REFERENCE_PIN]))
+        self.assertIn("alpha", head["changed"])
+        self.assertTrue(any("records no reference judgements" in s for s in self.said))
 
     def test_rebaseline_refusals(self):
         with self.assertRaisesRegex(Refused, "isn't frozen"):
@@ -1398,9 +1622,9 @@ class LedgerTest(unittest.TestCase):
             bench.main(["status"])
         text = out.getvalue()
         first, head = self.ledger.headers()
-        self.assertIn(f"frozen {first['time']}", text)
-        self.assertIn(f"rebaselined {head['time']}: catalog.py's fix; changed hack/simlab/catalog.py; "
-                      "re-scored none", text)
+        self.assertIn(f"frozen {first['time']} at {first['commit'][:12]}", text)
+        self.assertIn(f"rebaselined {head['time']} at {head['commit'][:12]}: catalog.py's fix; changed "
+                      "hack/simlab/catalog.py; re-scored none", text)
         self.assertIn("every pin as the latest header has it", text)
 
 

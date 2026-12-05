@@ -2,13 +2,17 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The controller program's frozen objective: whether an arm beats the base
 on a use's cells and seeds. The ledger's header pins its source, the
-bench's other code (spec, feasibility, ledger, view, runner, bench),
-SPEC_SHA, and the lab's scoring code and files (simlab's scoring,
-catalog, semantic and verdict modules, scoring.sql, metrics.toml), and the
-collapse verdict's inputs (simlab's vocab and sketch modules, and
-vocab.toml, whose start anchor's horizon is verdict.STARTUP_SECS): PINNED,
-`pins`, freeze in ledger.py. A use refuses once any of them changes, until
-a rebaseline (ledger.py) takes a file's change: never the spec's.
+bench's other code (spec, feasibility, ledger, view, runner, bench) and
+its reference fixture, SPEC_SHA, every constant the verdict reads by its
+value (`constants`), and the lab's scoring code and files (simlab's
+scoring, catalog, semantic and verdict modules, scoring.sql,
+metrics.toml), and the collapse verdict's inputs (simlab's vocab and
+sketch modules, and vocab.toml, whose start anchor's horizon is
+verdict.STARTUP_SECS): PINNED, `pins`, freeze in ledger.py. It records the
+reference fixture's judgements too (`reference`). A use refuses once any
+pin changes, until a rebaseline (ledger.py) takes a file's change: never
+the spec's or a constant's, and only where the reference is judged as
+the header recorded.
 
 Over sides as simlab.scoring takes them ({(cell, seed): (k, src)}, the
 base's and the arm's, paired by cell and seed):
@@ -26,6 +30,8 @@ base's and the arm's, paired by cell and seed):
       -> (Judgement, Data)
                  judge(gather(...)) with its pairs' margins, and what it
                  judged
+  reference(path=REFERENCE) -> {name: {judgement, waivers}}
+                 the reference fixture's judgements under this code
 
 # The gate
 
@@ -72,9 +78,11 @@ cell has, spec.py), which gates nothing.
 
 import dataclasses
 import hashlib
+import json
 import math
 import random
 import sys
+import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -83,7 +91,7 @@ for _p in (HERE, ROOT / "hack"):
     if str(_p) not in sys.path:
         sys.path.append(str(_p))
 import feasibility  # noqa: E402
-from simlab import catalog, scoring  # noqa: E402
+from simlab import catalog, scoring, store_host  # noqa: E402
 from simlab import suite as lab  # noqa: E402
 
 ALPHA = 0.05
@@ -92,13 +100,19 @@ WIRE_BOUND = 1.02
 BOOTSTRAP = 10000
 BOOTSTRAP_SEED = 20261204
 HELD = ("validation", "test")
+# The reference fixture: made-up runs of arms over cells and seeds, and
+# judgements of them, which every ledger header records (`reference`); and
+# its pin's name.
+REFERENCE = HERE / "tests" / "testdata" / "reference.json"
+REFERENCE_PIN = "hack/controller-bench/tests/testdata/reference.json"
 # The files the ledger's header pins beside the spec, by their path from
-# the checkout's root: the bench's code, and what the lab scores and
-# judges with.
+# the checkout's root: the bench's code and its reference fixture, and what
+# the lab scores and judges with.
 LAB = ROOT / "hack" / "simlab"
 PINNED = {
     **{f"hack/controller-bench/{n}": HERE / n
        for n in ("objective.py", "spec.py", "feasibility.py", "ledger.py", "view.py", "runner.py", "bench.py")},
+    REFERENCE_PIN: REFERENCE,
     **{f"hack/simlab/{n}": LAB / n
        for n in ("scoring.py", "catalog.py", "semantic.py", "verdict.py", "vocab.py", "sketch.py")},
     "hack/simlab/sql/scoring.sql": LAB / "sql" / "scoring.sql",
@@ -111,14 +125,25 @@ def file_sha(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def constants():
+    """Every constant the verdict reads, by its pin's name, as JSON keeps
+    it: suite.py's GUARD_RATIO, SATURATED_WINDOWS and GUARDRAILS (its guard
+    metrics and their rules, in order: the gate's items), this module's
+    ALPHA, PRIMARY_BOUND, WIRE_BOUND, BOOTSTRAP, BOOTSTRAP_SEED and HELD,
+    and feasibility.THRESHOLD."""
+    return {"guard_ratio": lab.GUARD_RATIO, "saturated_windows": lab.SATURATED_WINDOWS,
+            "guardrails": [[m, g] for m, g in lab.GUARDRAILS.items()], "alpha": ALPHA,
+            "primary_bound": PRIMARY_BOUND, "wire_bound": WIRE_BOUND, "bootstrap": BOOTSTRAP,
+            "bootstrap_seed": BOOTSTRAP_SEED, "held": list(HELD), "threshold": feasibility.THRESHOLD}
+
+
 def pins(spec_sha, paths=None):
     """What a use is judged by, which the ledger's header freezes: the
-    spec's SPEC_SHA (`spec_sha`, the one its constants give), GUARD_RATIO
-    and SATURATED_WINDOWS, which the macros take from suite.py, and each of
+    spec's SPEC_SHA (`spec_sha`, the one its constants give), each
+    constant the verdict reads (`constants`), by its value, and each of
     PINNED's (`paths`) sha256, by its path."""
     paths = PINNED if paths is None else paths
-    return {"spec_sha": spec_sha, "guard_ratio": lab.GUARD_RATIO, "saturated_windows": lab.SATURATED_WINDOWS,
-            **{name: file_sha(path) for name, path in paths.items()}}
+    return {"spec_sha": spec_sha, **constants(), **{name: file_sha(path) for name, path in paths.items()}}
 
 
 # --- statistics ----------------------------------------------------------------
@@ -449,3 +474,79 @@ def score(cells, base, arm, split, infeasible=(), title=None, seeds=None, novel=
     data = gather(cells, base, arm, title, seeds)
     data.margins = pair_margins(cells, data.output, infeasible)
     return judge(data, split, infeasible, novel=novel), data
+
+
+# --- the reference fixture -----------------------------------------------------------
+
+# The tables of the reference's DuckDB file (scoring.SCORE_DB), as the
+# scoring reads them: the runs' rows, verdicts, jobs and seconds, and the
+# others empty.
+REFERENCE_TABLES = """
+CREATE SCHEMA raw;
+CREATE TABLE raw.runs (k VARCHAR, src VARCHAR, cell VARCHAR, arm VARCHAR, seed BIGINT, trace VARCHAR, wall_s DOUBLE,
+    rss_mb DOUBLE, "at" VARCHAR);
+CREATE TABLE jobs (k VARCHAR, src VARCHAR, sim VARCHAR, trace VARCHAR, reads_hash VARCHAR);
+CREATE TABLE verdicts (k VARCHAR, src VARCHAR, collapsed BOOLEAN);
+CREATE TABLE seconds (k VARCHAR, src VARCHAR, sec BIGINT, written BIGINT);
+CREATE TABLE viewer_seconds (k VARCHAR, src VARCHAR, viewer BIGINT, sec BIGINT, lag_ms DOUBLE, frames BIGINT);
+CREATE TABLE episodes (k VARCHAR, src VARCHAR, kind VARCHAR, len BIGINT);
+CREATE TABLE experiment_jobs (exp_id VARCHAR, cell VARCHAR, arm_label VARCHAR, seed BIGINT, k VARCHAR, src VARCHAR,
+    flush VARCHAR, matrix VARCHAR);
+CREATE TABLE experiment_cells (exp_id VARCHAR, cell VARCHAR, why VARCHAR, matrix VARCHAR);
+"""
+
+
+def reference_sql(fx):
+    """The SQL that writes fixture `fx`'s runs (reference's) into an empty
+    DuckDB file: each run a job `<arm>/<cell>/<seed>` of source
+    `reference`, its row's columns fx's columns."""
+    def value(x):
+        return "NULL" if x is None else repr(float(x))
+
+    out = [REFERENCE_TABLES, f"CREATE TABLE rows (k VARCHAR, src VARCHAR, "
+                             f"{', '.join(store_host.ident(c) + ' DOUBLE' for c in fx['columns'])});"]
+    for arm, cells in fx["runs"].items():
+        for cell, runs in cells.items():
+            for seed, (collapsed, *row) in runs.items():
+                k = store_host.q(f"{arm}/{cell}/{seed}")
+                out.append(f"INSERT INTO raw.runs (k, src, cell, arm, seed) VALUES ({k}, 'reference', "
+                           f"{store_host.q(cell)}, {store_host.q(arm)}, {int(seed)});\n"
+                           f"INSERT INTO jobs (k, src, sim) VALUES ({k}, 'reference', 'strims-sim');\n"
+                           f"INSERT INTO verdicts VALUES ({k}, 'reference', {str(bool(collapsed)).lower()});\n"
+                           f"INSERT INTO rows VALUES ({k}, 'reference', {', '.join(map(value, row))});")
+    for arm, cells in fx.get("written", {}).items():
+        for cell, runs in cells.items():
+            for seed, written in runs.items():
+                k = store_host.q(f"{arm}/{cell}/{seed}")
+                out.append("INSERT INTO seconds VALUES "
+                           + ", ".join(f"({k}, 'reference', {i}, {int(w)})" for i, w in enumerate(written)) + ";")
+    return "\n".join(out) + "\n"
+
+
+def reference(path=REFERENCE):
+    """The reference fixture's judgements as this code gives them: {name:
+    {judgement (Judgement.json), waivers (arm_score's)}}. The fixture
+    (`path`, its `about` says what it exercises) holds made-up runs of arms
+    over cells and seeds, written here into a DuckDB file of their own
+    (scoring.SCORE_DB while they are scored), and judgements, each `score`
+    of its arm against its base in its split, with its infeasible and
+    novel cells, at the fixture's seeds, as a use is judged. Every ledger
+    header records them, and a rebaseline refuses a code whose judgements
+    differ: so it shows the objective unchanged with no use to re-score."""
+    fx = json.loads(Path(path).read_text())
+    sides = {arm: {(cell, int(seed)): (f"{arm}/{cell}/{seed}", "reference") for cell, runs in cells.items()
+                   for seed in runs}
+             for arm, cells in fx["runs"].items()}
+    out = {}
+    with tempfile.TemporaryDirectory(prefix="controller-bench-reference-") as tmp:
+        db = Path(tmp) / "reference.duckdb"
+        store_host.duck(reference_sql(fx), db=db, out=None)
+        was, scoring.SCORE_DB = scoring.SCORE_DB, db
+        try:
+            for j in fx["judgements"]:
+                judged, data = score(fx["cells"], sides[j["base"]], sides[j["arm"]], j["split"], j["infeasible"],
+                                     j["name"], fx["seeds"], j["novel"])
+                out[j["name"]] = {"judgement": judged.json(), "waivers": scoring.plain(data.arm_score.waivers)}
+        finally:
+            scoring.SCORE_DB = was
+    return json.loads(json.dumps(out))

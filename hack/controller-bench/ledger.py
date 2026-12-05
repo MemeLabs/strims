@@ -38,17 +38,32 @@ worktree shares them, in a directory of mode 0700:
 # The rules
 
 - Nothing is charged until the objective is frozen: `freeze` writes the
-  header, objective.pins (SPEC_SHA, GUARD_RATIO, SATURATED_WINDOWS, and the
-  sha256 of the bench's code and of the lab's scoring code and files:
-  objective.PINNED),
-  once. A use refuses where any of them is no longer what the latest
-  header holds, and spends nothing.
+  header once (header_of): objective.pins (SPEC_SHA, every constant the
+  verdict reads by its value, objective.constants, and the sha256 of the
+  bench's code, its reference fixture and the lab's scoring code and
+  files: objective.PINNED), the names that are the objective itself
+  (`objective`: OBJECTIVE), HEAD's commit, refused while any pinned file
+  differs from it, and the reference fixture's judgements under the code
+  (`reference`: objective.reference, which tells each one's verdict,
+  primary point and interval, gate items, breaks and waivers). A use
+  refuses where any pin is no longer what the latest header holds, and
+  spends nothing.
 - A pinned file's change is taken by `rebaseline` (reason given), which
-  appends a header line and never rewrites one: its pins, the reason, the
-  names that changed, its time and the uses it re-scored. SPEC_SHA,
-  GUARD_RATIO and SATURATED_WINDOWS are the objective itself (OBJECTIVE):
-  no rebaseline moves them. It re-scores every done use under the code as
-  it is now, from the sides the use kept (scored/<id>.json, a held use's
+  appends a header line and never rewrites one: header_of's fields, the
+  reason, the names that changed, its time and the uses it re-scored. It
+  holds the code to the latest header, never the other way: it refuses a
+  pin the latest header holds and the code doesn't (none is dropped),
+  OBJECTIVE leaving out a name the latest header's `objective` holds (a
+  header from before headers kept the list holds every pin not a file's),
+  and any change to one of those pins (the objective itself, which no
+  rebaseline moves). It refuses while a pinned file differs from HEAD, so
+  that the header's commit holds the change. It judges the reference
+  fixture under the code as it is, and refuses any difference from the
+  latest header's judgements, naming the places: so a change that moves
+  how any use would be judged is refused, done uses or not (a header from
+  before headers recorded them has none to compare: its next rebaseline
+  records the first). It re-scores every done use under the code as it is,
+  from the sides the use kept (scored/<id>.json, a held use's
   private/<id>/tables.json): their jobs' rows in the catalog that scored
   them (the shared lake, a held use's the ledger's sim-db/), each catalog
   indexed first so that its verdicts are this code's. It refuses, writing
@@ -58,9 +73,9 @@ worktree shares them, in a directory of mode 0700:
   sides, or its catalog has lost some of its rows); while a use's line
   says started (a use runs, scoring under the code before; a DEV use whose
   runner was killed outright stays so until its line is seen to); and
-  where the ledger changed while it re-scored. With no done use it is
-  accepted at once. A failed or interrupted use has no verdict to re-score:
-  an interrupted one resumes under the latest header.
+  where the ledger changed while it re-scored. A failed or interrupted
+  use has no verdict to re-score: an interrupted one resumes under the
+  latest header.
 - Budgets are spec.KINDS': 40 DEV-core uses, 6 DEV-full, 3 VALIDATION, 1
   TEST, 2 of the ceiling. A use is charged (its line written, status
   started) before its arms run or are scored, so a use that crashes, or
@@ -120,9 +135,9 @@ anything runs). Once scored, a use keeps its tables and sides
 (scored/<id>.json, a held use's private/<id>/tables.json) before its line
 says done.
 
-`rebaseline(ledger, reason, pins=None)` takes a pinned file's change (the
-rules; `pins` objective.pins', by default this checkout's): the header it
-appended.
+`rebaseline(ledger, reason, pins=None, paths=None)` takes a pinned file's
+change (the rules; `pins` objective.pins' of `paths`, by default this
+checkout's PINNED): the header it appended.
 """
 
 import contextlib
@@ -152,8 +167,11 @@ DIAGNOSTIC_KINDS = ("dev-core", "dev-full", "ceiling")
 # How long a call waits for the ledger's lock, s: it is held only to read
 # and write lines.
 LOCK_WAIT_S = 60
-# The pins that are the objective itself, which no rebaseline moves.
-OBJECTIVE = ("spec_sha", "guard_ratio", "saturated_windows")
+# The pins that are the objective itself, which no rebaseline moves: the
+# spec's, and every constant the verdict reads, by its value. A header
+# records them (its `objective`), and a rebaseline holds the code to the
+# latest header's list, never the other way.
+OBJECTIVE = ("spec_sha", *objective.constants())
 
 
 def default_root(repo=REPO):
@@ -184,6 +202,83 @@ def pins_changed(was, pins):
     """The names whose pin differs between `was` and `pins`, sorted: one
     missing on a side counts."""
     return sorted(k for k in set(was) | set(pins) if was.get(k) != pins.get(k))
+
+
+def objective_of(head):
+    """The names header `head` holds the objective itself: its own list
+    (`objective`), or, in a header written before headers kept one, its
+    pins that aren't a file's (no `/` in the name)."""
+    if isinstance(head.get("objective"), list):
+        return head["objective"]
+    return sorted(k for k in head["pins"] if "/" not in k)
+
+
+def git(repo, *args):
+    """git's output in `repo`, stripped; None where it fails."""
+    got = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    return None if got.returncode else got.stdout.strip()
+
+
+def head_commit(paths):
+    """HEAD's commit of the checkout holding `paths` ({name: path}, every
+    pinned file), refused while any of them differs from HEAD (changed,
+    staged or not tracked): a header's pins are then that commit's files,
+    and its change is git's history."""
+    paths = {name: Path(p).resolve() for name, p in paths.items()}
+    top = git(next(iter(paths.values())).parent, "rev-parse", "--show-toplevel")
+    if top is None:
+        raise Refused("the pinned files aren't in a git checkout: a header records its commit; nothing is written")
+    rel = {}
+    for name, p in sorted(paths.items()):
+        if not p.is_relative_to(top):
+            raise Refused(f"{name} isn't in {top}, the other pinned files' checkout; nothing is written")
+        rel[name] = str(p.relative_to(top))
+    untracked = [n for n, r in rel.items() if git(top, "ls-files", "--error-unmatch", "--", r) is None]
+    differs = set((git(top, "diff", "--name-only", "HEAD", "--", *rel.values()) or "").splitlines())
+    differs = sorted(untracked + [n for n, r in rel.items() if r in differs])
+    if differs:
+        raise Refused(f"{', '.join(differs)} differ from HEAD: commit the pinned files first, so that the header's "
+                      "commit holds them; nothing is written")
+    return git(top, "rev-parse", "HEAD")
+
+
+def header_of(pins, paths=None, say=print):
+    """What a header line records beside its time: `pins` (objective.pins
+    of `paths`, PINNED by default), OBJECTIVE's names (`objective`), HEAD's
+    commit (head_commit, refused while a pinned file differs from it) and
+    the reference fixture's judgements under this code (`reference`:
+    objective.reference of `paths`' fixture)."""
+    paths = objective.PINNED if paths is None else paths
+    commit = head_commit(paths)
+    say(f"judging the reference fixture at {commit[:12]}")
+    return {"pins": pins, "objective": list(OBJECTIVE), "commit": commit,
+            "reference": objective.reference(paths.get(objective.REFERENCE_PIN, objective.REFERENCE))}
+
+
+def leaves_differ(a, b, at=""):
+    """The places (dotted) where JSON values `a` and `b` differ, in order."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        return [x for k in [*a, *(k for k in b if k not in a)]
+                for x in leaves_differ(a.get(k), b.get(k), f"{at}.{k}" if at else str(k))]
+    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        return [x for i, (u, v) in enumerate(zip(a, b)) for x in leaves_differ(u, v, f"{at}.{i}")]
+    return [] if a == b else [at or "."]
+
+
+def reference_differences(was, got):
+    """What of the reference fixture's judgements `got` differs from `was`
+    (a header's): a "<name>: <places>" each, a judgement dropped too. The
+    fixture is made up: its places are told."""
+    out = []
+    for name, a in was.items():
+        if name not in got:
+            out.append(f"{name}: no longer judged")
+            continue
+        places = leaves_differ(a, got[name])
+        if places:
+            shown = ", ".join(places[:6]) + (f" and {len(places) - 6} more" if len(places) > 6 else "")
+            out.append(f"{name}: {shown}")
+    return out
 
 
 @contextlib.contextmanager
@@ -299,13 +394,14 @@ class Ledger:
 
     # --- the frozen objective --------------------------------------------------
 
-    def freeze(self, pins):
-        """Writes the header: `pins` (objective.pins), once, before any use."""
+    def freeze(self, pins, **fields):
+        """Writes the header: `pins` (objective.pins) and `fields` (the
+        rest of header_of's), once, before any use."""
         if self.header() is not None:
             raise Refused("the objective is frozen already")
         if self.lines():
             raise Refused(f"{self.path} has lines and no header: nothing is frozen until they are seen to")
-        self.append({"kind": "header", "time": now(), "pins": pins})
+        self.append({"kind": "header", "time": now(), "pins": pins, **fields})
 
     def check_pins(self, pins):
         """Refuses `pins` that aren't the latest header's."""
@@ -751,14 +847,24 @@ def differences(e, kept, got):
 def rebaselinable(ledger, pins):
     """(the latest header, the names whose pins `pins` change, the done
     uses), refused where rebaseline refuses before it re-scores (the
-    module's rules)."""
+    module's rules): the pins and the objective's names checked against
+    the latest header's, never against this code's alone."""
     head = ledger.header()
     if head is None:
         raise Refused("the objective isn't frozen: `bench.py freeze` comes first; nothing is written")
     changed = pins_changed(head["pins"], pins)
     if not changed:
         raise Refused("every pin is the latest header's: nothing to rebaseline")
-    moved = [k for k in OBJECTIVE if k in changed]
+    dropped = sorted(set(head["pins"]) - set(pins))
+    if dropped:
+        raise Refused(f"{', '.join(dropped)} pinned by the latest header, not now: no rebaseline drops a pin; "
+                      "nothing is written")
+    was = objective_of(head)
+    shrunk = sorted(set(was) - set(OBJECTIVE))
+    if shrunk:
+        raise Refused(f"OBJECTIVE leaves out {', '.join(shrunk)}, which the latest header holds the objective "
+                      "itself: no rebaseline shrinks it; nothing is written")
+    moved = [k for k in dict.fromkeys([*was, *OBJECTIVE]) if k in head["pins"] and k in changed]
     if moved:
         raise Refused(f"{', '.join(moved)} changed: the objective itself, which no rebaseline moves; "
                       "nothing is written")
@@ -773,22 +879,31 @@ def rebaselinable(ledger, pins):
     return head, changed, [e for e in entries if e.get("status") == "done"]
 
 
-def rebaseline(ledger, reason, pins=None, say=print):
+def rebaseline(ledger, reason, pins=None, paths=None, say=print):
     """Takes a pinned file's change (the module's rules), `pins`
-    objective.pins', by default this checkout's: every done use re-scored
-    under the code as it is (rescore), each catalog indexed first, must
-    give what it recorded; then a header line is appended, which it
-    returns. The ledger's lock is held to read and to append, not while it
-    re-scores."""
+    objective.pins' of `paths` (PINNED, this checkout's, by default): the
+    pinned files must be HEAD's, the reference fixture's judgements under
+    the code as it is must be the latest header's, and every done use
+    re-scored under it (rescore), each catalog indexed first, must give
+    what it recorded; then a header line is appended, which it returns.
+    The ledger's lock is held to read and to append, not while it judges
+    and re-scores."""
     if not str(reason or "").strip():
         raise Refused("--reason says why the pinned files changed; nothing is written")
     computed = spec.spec_sha()
     if computed != spec.SPEC_SHA:
         raise Refused("spec.py's constants aren't its SPEC_SHA; nothing is written")
-    pins = pins or objective.pins(computed)
+    pins = pins or objective.pins(computed, paths)
     with ledger.lock():
         head, changed, done = rebaselinable(ledger, pins)
-    say(f"{', '.join(changed)} changed: re-scoring {len(done)} done uses under the code as it is")
+    fields = header_of(pins, paths, say)
+    if head.get("reference") is None:
+        say("the latest header records no reference judgements (it predates them): this one records the first")
+    elif bad := reference_differences(head["reference"], fields["reference"]):
+        raise Refused("the reference fixture isn't judged as the latest header recorded, so the objective isn't "
+                      "the header's; nothing is written: " + "; ".join(bad))
+    say(f"{', '.join(changed)} changed: the reference judged as recorded; re-scoring {len(done)} done uses under "
+        "the code as it is")
     roots = []
     for e in done:
         if (root := ledger.sim_db if is_held(e) else None) not in roots:
@@ -807,7 +922,7 @@ def rebaseline(ledger, reason, pins=None, say=print):
     with ledger.lock():
         if rebaselinable(ledger, pins) != (head, changed, done):
             raise Refused("the ledger changed while its uses were re-scored; nothing is written: run it again")
-        record = {"kind": "header", "time": now(), "pins": pins, "reason": reason.strip(), "changed": changed,
+        record = {"kind": "header", "time": now(), **fields, "reason": reason.strip(), "changed": changed,
                   "rescored": [e["id"] for e in done]}
         ledger.append(record)
     return record

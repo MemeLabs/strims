@@ -116,9 +116,13 @@ class RunnerSimTest(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def freeze(self):
+        """The ledger frozen on this checkout as `bench.py freeze` freezes
+        one: its pins, HEAD's commit (its pinned files committed) and the
+        reference's judgements."""
         if self.ledger.header() is None:
+            fields = ledger_lib.header_of(objective.pins(spec.spec_sha()), say=self.said.append)
             with self.ledger.lock():
-                self.ledger.freeze(objective.pins(spec.spec_sha()))
+                self.ledger.freeze(**fields)
 
     def use(self, kind, **kw):
         self.freeze()
@@ -156,10 +160,11 @@ class RunnerSimTest(unittest.TestCase):
 
     def rebaseline(self):
         """A rebaseline of this checkout's pins, catalog.py's made other:
-        the real index and re-score."""
+        the real reference, index and re-score."""
         pins = {**objective.pins(spec.spec_sha()), "hack/simlab/catalog.py": "0" * 64}
         head = ledger_lib.rebaseline(self.ledger, "the runner's test", pins=pins, say=self.said.append)
         self.assertEqual(head["changed"], ["hack/simlab/catalog.py"])
+        self.assertEqual(head["reference"], self.ledger.headers()[0]["reference"])
         self.assertNotIn("SIM_DB_ROOT", os.environ)
         return head
 

@@ -14,18 +14,24 @@ objective.py, ledger.py, runner.py and view.py.
                        which are infeasible (feasibility.py's docs);
                        VALIDATION's and TEST's infeasible cells by count
   bench.py freeze      freezes the objective into the ledger's header, once,
-                       before any use
+                       before any use: its pins, HEAD's commit (refused
+                       while a pinned file differs from it) and the
+                       reference fixture's judgements
   bench.py rebaseline --reason TEXT
                        takes a change to a pinned file (the bench's code,
                        the lab's scoring), which every use refuses until
-                       then: every done use is re-scored under the code as
-                       it is from the sides it kept, and must give the
-                       verdict, primary point and interval and gate items
-                       it recorded; then a header line is appended (its
-                       pins, the reason, the names changed, its time, the
-                       uses re-scored). SPEC_SHA, GUARD_RATIO and
-                       SATURATED_WINDOWS are the objective itself: no
-                       rebaseline moves them (ledger.py's rules)
+                       then, once it is committed: the reference fixture
+                       is judged under the code as it is and must give
+                       what the latest header recorded, and every done
+                       use is re-scored from the sides it kept and must
+                       give the verdict, primary point and interval and
+                       gate items it recorded; then a header line is
+                       appended (its pins, commit and reference, the
+                       reason, the names changed, its time, the uses
+                       re-scored). SPEC_SHA and every constant the verdict
+                       reads are the objective itself: no rebaseline moves
+                       them, drops a pin or shrinks the objective's list
+                       (ledger.py's rules)
   bench.py status      every header (the freeze, then each rebaseline) and
                        whether any pin changed since the latest, the
                        budgets left, and every use
@@ -167,9 +173,11 @@ def show_status(ledger):
     if not heads:
         print("not frozen: `bench.py freeze`")
     else:
-        print(f"frozen {heads[0]['time']}")
+        def at(h):
+            return f" at {h['commit'][:12]}" if h.get("commit") else ""
+        print(f"frozen {heads[0]['time']}{at(heads[0])}")
         for h in heads[1:]:
-            print(f"rebaselined {h['time']}: {h.get('reason')}; changed {', '.join(h.get('changed') or ())}; "
+            print(f"rebaselined {h['time']}{at(h)}: {h.get('reason')}; changed {', '.join(h.get('changed') or ())}; "
                   f"re-scored {', '.join(h.get('rescored') or ()) or 'none'}")
         changed = ledger_lib.pins_changed(heads[-1]["pins"], objective.pins(spec.spec_sha()))
         print("every pin as the latest header has it" if not changed else
@@ -279,8 +287,9 @@ def main(argv=None):
             computed = spec.spec_sha()
             if computed != spec.SPEC_SHA:
                 raise Refused("spec.py's constants aren't its SPEC_SHA: nothing is frozen")
+            fields = ledger_lib.header_of(objective.pins(computed))
             with ledger.lock():
-                ledger.freeze(objective.pins(computed))
+                ledger.freeze(**fields)
             print(f"frozen into {ledger.path}: " + ", ".join(f"{k} {v}" for k, v in ledger.header()["pins"].items()))
         elif args.cmd == "rebaseline":
             # A held use whose runner is gone is marked interrupted first,
