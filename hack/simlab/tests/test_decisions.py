@@ -102,7 +102,9 @@ def held(node, pub):
             return (200, "push", 1 if pub < 4_000 else 0)
         return (230, "answer", 0)
     if node == 3:
-        return (300, "push", 1)
+        # Pushed by host 1; the chunk of 6 s, which its dishonest parent
+        # didn't push, answered by the seed at 250 ms.
+        return (250, "answer", 0) if pub == 6_000 else (300, "push", 1)
     if node == 4:
         # Pushed by host 3, then answered while it waits for a parent after
         # host 3's shed at 15 s, pushed by host 1 from 17 s, answered after
@@ -251,8 +253,8 @@ RUN = [
     # the second swarm's, of 1 stream: 56 paid for, capped by its first wave's 3 neighbours
     d(2000, 0, "seed_first_wave", stream=None, swarm=1, copies=3, neighbours=3, stream_bps=C),  # even: right
     # parent_choice and refused_graft, stream 0 (its chunks published every 2 s). Hold lags: the seed 0, host 1
-    # 40 ms (600 from 29 s), host 2 200 ms (230 from 31 s), host 3 300 ms, host 4 400 ms (900 from 15 to 17 s
-    # and from 25 s), the dishonest host 5 10 ms. A parent's lag is its child's own hold lag of its pushes:
+    # 40 ms (600 from 29 s), host 2 200 ms (230 from 31 s), host 3 300 ms (250 at 6 s, pulled), host 4 400 ms
+    # (900 from 15 to 17 s and from 25 s), the dishonest host 5 10 ms. A parent's lag is its child's own hold lag of its pushes:
     # host 3's of host 1's 300 ms, host 4's of host 3's (before 15 s) and host 1's (17 to 25 s) 400 ms.
     # Host 2 takes host 3's switch at 2 s: its 200 ms (no pushes to host 3: its hold lag) beats the parent
     # host 1's 300 ms: right, where host 1's own 40 ms made it wrong
@@ -696,8 +698,9 @@ class Judges(Fixture):
         self.assertEqual((r["wrong"], r["how"], r["lag_ms"]), (False, "best", 5))
         # A reset at a third check, past SWITCH_HOLD: the rule reading the
         # truth switches to the seed, whose 0 ms beat host 1's 300 by more
-        # than a quarter of it. Its cost runs to the next wrong choice, at
-        # 30 s: the chunk of 30 s; that one's to the horizon, 4 chunks.
+        # than a quarter of it. Its cost, host 3's own lag (300 ms) over
+        # the seed's, runs to the next wrong choice, at 30 s: the chunk of
+        # 30 s; that one's to the horizon, 4 chunks.
         r = self.row("parent_choice", 28500, 3)
         self.assertEqual((r["wrong"], r["how"], r["rule"], r["lag_ms"], r["chunks"]), (True, "later", "reset", 300, 1))
         self.assertEqual(self.row("parent_choice", 30000, 3)["chunks"], 4)
@@ -857,9 +860,10 @@ class Findings(Fixture):
     def test_a_dishonest_parent_is_wrong_beside_an_honest_one(self):
         # Host 5 holds chunks 10 ms after publication, but pushes nothing a
         # child can use: its lag reads DEADLINE_MAX, 700 ms over host 1's
-        # 300 ms to host 3.
+        # 300 ms to host 3, wrong. Host 3's own lag of the chunk of its
+        # span, pulled from the seed, was 250 ms: under host 1's, no cost.
         r = self.row("parent_choice", 4500, 3)
-        self.assertEqual((r["wrong"], r["how"], r["lag_ms"]), (True, "dishonest_parent", 700))
+        self.assertEqual((r["wrong"], r["how"], r["lag_ms"], r["chunks"]), (True, "dishonest_parent", 0, 1))
         # With no honest candidate, it was the only choice.
         r = self.row("parent_choice", 6500, 4)
         self.assertEqual((r["wrong"], r["how"]), (False, "no_honest"))
@@ -1035,11 +1039,11 @@ class Sections(Fixture):
         self.assertAlmostEqual(r["reach_s"], 8.5)
         self.assertAlmostEqual(r["no_copy"], 6 / mins)
         # Hosts 2 and 3, 160 s over the two runs: host 3's dishonest choice
-        # at 4.5 s, 700 ms over a chunk, and its resets at 28.5 s and 30 s,
-        # 300 ms over 1 and 4.
+        # at 4.5 s, its own lag under the truth's choice's, and its resets
+        # at 28.5 s and 30 s, 300 ms over 1 and 4.
         r = self.one("judged", arm="a", kind="parent_choice", role="carrier", fill="unfilled")
         self.assertEqual((r["decisions"], r["wrong"], r["unit"]), (22, 6, "lag-s"))
-        self.assertAlmostEqual(r["lag_s"], 2 * 2.2 / (160 / 60))
+        self.assertAlmostEqual(r["lag_s"], 2 * 1.5 / (160 / 60))
         self.assertAlmostEqual(r["regret"], r["lag_s"])
         r = self.one("judged", arm="a", kind="parent_choice", role="thin", fill="unfilled")
         self.assertEqual((r["decisions"], r["wrong"]), (12, 0))

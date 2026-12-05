@@ -349,14 +349,14 @@ the node's own lag rose). Each cost counts once, net of what the rule's
 choice would have lost: a missed push (of a chunk its parent held in
 time) is charged to the latest admit or shed of its parent and child
 where that was wrong, less the pushes declining would have lost, and a
-missed shed only free misses, less
-those its closed children would have lost; a child's wait for a parent,
-after a decline, a shed or a refused graft, is charged once, its time to
-the run's end where no admission ends it (counted apart); a parent
-choice's lag over the rule's choice, chunk by chunk to its next wrong
-choice, and a prune isn't charged what its node's next wrong parent
-choice, refused graft or wait is. Rows read before a node had a
-subscriber's cost and declines and sheds of dishonest children are set
+missed shed only free misses, less those its closed children would have
+lost; a child's wait for a parent, after a decline, a shed or a refused
+graft, is charged once, its time to the run's end where no admission
+ends it (counted apart); a wrong parent choice the node's own lag over
+the rule's choice's, chunk by chunk to its next wrong choice, and a
+prune isn't charged what its node's next wrong parent choice, refused
+graft or wait is. Rows read before a node had a subscriber's cost and
+declines and sheds of dishonest children are set
 apart. By `--section`: judged (per arm, kind,
 role (seed, carrier, thin: the scenario's, a viewer by whether its uplink
 pays for a subscriber of one stream) and fill (the node's write rate

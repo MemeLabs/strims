@@ -276,12 +276,19 @@ choice, wrong refused graft or charged wait of its node and stream.
               margin (SWITCH_MARGIN_MS at a graft): how later, or
               dishonest_parent where the choice was dishonest (with no
               counted honest candidate, no_honest, right); else best, or
-              vote. Cost: the lag over the truth's choice's (lag_ms) for
-              each chunk of the stream published from the second after
-              its own through the end of its span (chunks): the choice's
-              tenure (the node's next parent of the stream that isn't
-              it), its next wrong choice of the stream, the horizon or the
-              run's end, whichever comes first
+              vote. Cost: the node's own lag over the truth's choice's,
+              at least 0 (lag_ms), for each chunk of the stream published
+              from the second after its own through the end of its span
+              (chunks): the choice's tenure (the node's next parent of the
+              stream that isn't it), its next wrong choice of the stream,
+              the horizon or the run's end, whichever comes first. The
+              node's own lag is its mean hold lag of those chunks
+              (`arrivals`, at most DEADLINE_MAX_MS, one it never held
+              DEADLINE_MAX_MS), whether pushed or pulled: what the choice
+              gave it, where its push lag counts only what the choice
+              pushed in time. A span without the node's holds reads the
+              choice's lag; a right choice's lag_ms is its choice's lag
+              over the truth's choice's
   refused_graft
               a parent check's graft (the first swarm's) whose peer
               didn't take the node: its first answer to the request
@@ -500,8 +507,9 @@ Each judge on the three tests (above), with what it leaves out:
                   distance from the truth's copies, read in its own unit
   parent_choice   (a) a chunk once, to the latest wrong choice; (b) the
                   check's rule at true lags with its margin, votes and
-                  hold, candidates by the answers before it; (c) against
-                  the truth's choice's lag. A check where the rule did
+                  hold, candidates by the answers before it; (c) the
+                  node's own lag over the truth's choice's, at least 0. A
+                  check where the rule did
                   nothing writes no row, so a parent the truth would have
                   left with no candidate the node ranked better goes
                   unjudged
@@ -1698,7 +1706,7 @@ SELECT {judged_row(
             f"ELSE 'best' END",
         wrong=f"CASE WHEN {known} THEN NULL ELSE coalesce({later}, false) END",
         lag_ms="x.choice_ms - x.alt_ms")},
-       x.stream, x.choice
+       x.stream, x.choice, x.alt_ms
 FROM x
 """
 
@@ -1844,7 +1852,8 @@ def span_sql():
     the seconds after its own through the end of its choice's tenure (the
     node's next change of parent of the stream to another), its next wrong
     parent choice of the stream, the horizon's end or the run's,
-    whichever comes first."""
+    whichever comes first; and real_ms, the node's own mean hold lag of
+    them (dj_lagsec's), NULL without one."""
     return f"""
 CREATE OR REPLACE TEMP TABLE dj_span AS
 WITH c AS (
@@ -1864,11 +1873,18 @@ WITH c AS (
            least(c.t_ms + {HORIZON_MS}, t.end_ms, x.end_ms, j.end_ms) AS end_ms
     FROM c JOIN dj_jobs j USING (k, src)
     LEFT JOIN ten t USING (k, src, node, n) LEFT JOIN nx x USING (k, src, node, n)
+), pub AS (
+    SELECT e.k, e.src, e.node, e.n, coalesce(sum(p.chunks), 0) AS chunks
+    FROM e LEFT JOIN dj_pubsec p ON p.k = e.k AND p.src = e.src AND p.stream = e.stream
+         AND p.sec > e.t_ms // 1000 AND p.sec <= e.end_ms // 1000
+    GROUP BY ALL
+), own AS (
+    SELECT e.k, e.src, e.node, e.n, sum(l.lag_sum) / nullif(sum(l.chunks), 0) AS real_ms
+    FROM e JOIN dj_lagsec l ON l.k = e.k AND l.src = e.src AND l.node = e.node AND l.stream = e.stream
+         AND l.sec > e.t_ms // 1000 AND l.sec <= e.end_ms // 1000
+    GROUP BY ALL
 )
-SELECT e.k, e.src, e.node, e.n, coalesce(sum(p.chunks), 0) AS chunks
-FROM e LEFT JOIN dj_pubsec p ON p.k = e.k AND p.src = e.src AND p.stream = e.stream AND p.sec > e.t_ms // 1000
-     AND p.sec <= e.end_ms // 1000
-GROUP BY ALL;
+SELECT p.k, p.src, p.node, p.n, p.chunks, o.real_ms FROM pub p LEFT JOIN own o USING (k, src, node, n);
 """
 
 
@@ -1942,8 +1958,10 @@ UNION ALL SELECT {select_cols({**waited, **charged})} FROM dj_shed r LEFT JOIN d
     {charges("shed")}
 UNION ALL SELECT {cols} FROM dj_noshed
 UNION ALL SELECT {cols} FROM dj_copies
-UNION ALL SELECT {select_cols({"chunks": "CASE WHEN r.wrong THEN s.chunks END"})} FROM dj_choice r
-    LEFT JOIN dj_span s USING (k, src, node, n)
+UNION ALL SELECT {select_cols({"chunks": "CASE WHEN r.wrong THEN s.chunks END",
+                               "lag_ms": "CASE WHEN r.wrong AND s.real_ms IS NOT NULL "
+                                         "THEN greatest(0, s.real_ms - r.alt_ms) ELSE r.lag_ms END"})}
+    FROM dj_choice r LEFT JOIN dj_span s USING (k, src, node, n)
 UNION ALL SELECT {cols} FROM dj_refused
 UNION ALL SELECT {cols} FROM dj_prune;
 CREATE OR REPLACE TEMP TABLE dj_judged AS
