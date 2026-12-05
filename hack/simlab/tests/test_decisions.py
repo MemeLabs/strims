@@ -3,25 +3,27 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """simlab.decisions over a fixture catalog of its own: golden_cli's job
 dirs of cell star-5 (the seed host 0, viewers on hosts 1-5, host 4's
-uplink too thin to carry the stream, host 5 dishonest), arm a at seeds 1
-and 2, arm b at the same seeds with one more false decline and two
-admissions, and arm bare's run without decisions, each with the truth
-tables the judges read (meter_samples, node_bins, parents, arrivals,
-peer_samples, hosts) and the decisions of RUN in two swarms, folded and
-exported by simdb.py into one local suite invocation's source and
-indexed by the catalog. Every judge has a right and a wrong decision in
-RUN, worked by hand in its comment.
+uplink too thin to carry a subscriber of one stream of 8, host 5
+dishonest), arm a at seeds 1 and 2, arm b at the same seeds with one
+more false decline and two admissions, and arm bare's run without
+decisions, each with the truth tables the judges read (meter_samples,
+node_bins, parents, arrivals, peer_samples, hosts) and the decisions of
+RUN in two swarms, folded and exported by simdb.py into one local suite
+invocation's source and indexed by the catalog. Every judge has a right
+and a wrong decision in RUN, worked by hand in its comment.
 
   Truth      the meter samples' truth, the full link's under contention
              scaled by the uplink's rate steps
   Judges     each judge's rows: wrong, how, and its costs
   Findings   a case each of what the judges set apart or charge once:
-             overload, waits, a shed's cost, roles, dishonest parents,
-             unmeasured rows
+             overload, waits (censored ones too), a shed's closed
+             children, a prune of a delivering parent, roles, dishonest
+             parents, unmeasured rows
   Sections   the judged, compare and shortfall sections' numbers, the
              warnings, the refusals
   Compare    compare() over synthetic rows: pairs, the bootstrap's
-             interval within cells, the ranking by cost
+             interval within cells, the ranking by cost with one wrong
+             decision's added to each side
   Cli        simdb.py decisions-report's tables and JSON
 
   python3 hack/simlab/tests/test_decisions.py
@@ -58,26 +60,58 @@ DISHONEST = 5
 SAMPLE_MS = 1000
 END_MS = golden_cli.SECS * 1000
 C = 100_000
-# The stream's rate: a subscriber of one of its 2 streams costs C at
-# PUSH_OVERHEAD, a copy 200 kB/s, which 0.7 of an uplink of 285.7 kB/s
-# or more pays for.
-RATE_BPS = 160_000
-# Each host's uplink: host 4's can't carry the stream.
-UP = {0: 2_000_000, 1: 1_000_000, 2: 1_000_000, 3: 1_000_000, 4: 250_000, 5: 1_000_000}
+# The stream's rate over its 8 streams: a subscriber of one stream costs C
+# at PUSH_OVERHEAD, a full copy 800 kB/s.
+STREAMS = 8
+RATE_BPS = 640_000
+# Each host's uplink: 0.7 of hosts 1-3's 1 MB/s pays for 7 subscribers of
+# one stream, not a full copy; host 4's 150 kB/s link carries 135 kB/s of
+# channel bytes (its truth), whose 0.7 pays for none, though 0.7 of its
+# link's would.
+UP = {0: 8_000_000, 1: 1_000_000, 2: 1_000_000, 3: 1_000_000, 4: 150_000, 5: 1_000_000}
 # Each host's truth (avail_bps) and what it wrote (rate_bps): hosts 0 and 1
 # fill their links, the others don't.
-TRUTH = {0: 2_000_000, 1: 1_000_000, 2: 1_000_000, 3: 1_000_000, 4: 250_000, 5: 1_000_000}
-RATE = {0: 1_500_000, 1: 800_000, 2: 100_000, 3: 100_000, 4: 100_000, 5: 100_000}
+TRUTH = {0: 8_000_000, 1: 1_000_000, 2: 1_000_000, 3: 1_000_000, 4: 135_000, 5: 1_000_000}
+RATE = {0: 6_000_000, 1: 800_000, 2: 100_000, 3: 100_000, 4: 50_000, 5: 100_000}
 # Host 2's 8 children at C commit 800 kB/s, past 0.7 of its truth.
 CHILDREN = {0: 2, 1: 2, 2: 8}
 # Host 2's uplink: 2 Mbps from the start, a competing upload from 26.5 s
 # to 29.5 s, the rate stepping to 1 Mbps at 27.5 s; its samples in the
 # contended seconds read 400 kbps, the first after 900 kbps.
 CONTENDED = {27_000: 400_000, 28_000: 400_000, 29_000: 400_000, 30_000: 400_000, 31_000: 900_000}
-# The chunks: the seed publishes chunk i at 250 i ms (stream i % 2); each
-# viewer holds it LAG[host] ms after, the dishonest one soonest.
+# The chunks: the seed publishes chunk i at 250 i ms (stream i % 8, so
+# stream 0's every 2 s); each viewer holds it some ms after, pushed by a
+# parent or answered (`held`).
 CHUNKS = 160
-LAG = {1: 40, 2: 200, 3: 300, 4: 400, 5: 10}
+
+
+def held(node, pub):
+    """Host `node`'s hold of the chunk published at `pub` ms: its lag, how
+    it came, and from whom."""
+    if node == 1:
+        # Pushed by the seed 40 ms after; from 29 s answered by it at 600
+        # ms (it had stopped pushing before host 1 pruned it).
+        return (40, "push", 0) if pub < 29_000 else (600, "answer", 0)
+    if node == 2:
+        # Pushed by host 1, by the seed from 4 s (before host 2 pruned host
+        # 1 at 5 s), and from 31 s answered by the seed at 230 ms (after
+        # host 2 pruned it at 30.5 s).
+        if pub < 31_000:
+            return (200, "push", 1 if pub < 4_000 else 0)
+        return (230, "answer", 0)
+    if node == 3:
+        return (300, "push", 1)
+    if node == 4:
+        # Pushed by host 3, then answered while it waits for a parent after
+        # host 3's shed at 15 s, pushed by host 1 from 17 s, answered after
+        # it pruned host 1 at 25 s.
+        if pub < 15_000:
+            return (400, "push", 3)
+        if pub < 17_000 or pub >= 25_000:
+            return (900, "answer", 0)
+        return (400, "push", 1)
+    return (10, "push", 0)
+
 
 DECISION_COLS = [("t_ms", "BIGINT"), ("node", "BIGINT"), ("n", "BIGINT"), ("swarm", "BIGINT"), ("peer", "BIGINT"),
                  ("stream", "BIGINT"), ("kind", "VARCHAR"), ("why", "VARCHAR"), ("extra", "BOOLEAN"),
@@ -104,9 +138,9 @@ def d(t, node, kind, peer=None, stream=0, why=None, **kw):
 
 
 def adm(t, node, kind, peer, why="measured", committed=None, capacity=None, target=700, extra=False, stream=0,
-        cost=C, swarm=0):
+        cost=C, swarm=0, others=None):
     return d(t, node, kind, peer, stream, why, swarm=swarm, extra=extra, upload_bps=committed,
-             committed_bps=committed, stream_bps=cost, capacity_bps=capacity,
+             committed_bps=committed, others_bps=others, stream_bps=cost, capacity_bps=capacity,
              target_permille=500 if extra and target == 700 else target)
 
 
@@ -135,28 +169,44 @@ RUN = [
     adm(7000, 1, "rejected", 4, committed=400_000, capacity=600_000),     # S 80k, all the meter's
     adm(8000, 1, "rejected", 4, committed=400_000, capacity=1_000_000, target=420),  # S 80k, the margin's
     adm(9000, 1, "rejected", 4, committed=400_000, capacity=800_000, target=500),    # S 100k, both
-    adm(10000, 1, "rejected", 4, committed=650_000, capacity=1_000_000),  # room 50k: right
-    # the second swarm's: host 4 had the first swarm's stream 0 then, and
-    # isn't admitted to this one's by the run's end (40 s): its wait is
-    # censored. Host 2's truth over (20 s, 30 s] is 850k: room 195k, wrong
+    # room 50k: right; host 1's other swarms push 600k from here
+    adm(10000, 1, "rejected", 4, committed=650_000, capacity=1_000_000, others=600_000),
+    # host 3's stream 1, which host 2 admits at 11 s: room 300k, wrong, S 80k the meter's; host 3 waits
+    # again from 13.5 s (room 300k, rule unmeasured) to the seed's admission at 15.5 s
+    adm(9500, 1, "rejected", 3, committed=400_000, capacity=600_000, stream=1),
+    adm(13500, 1, "rejected", 3, why="unmeasured", committed=400_000, stream=1),
+    d(15500, 0, "admitted", 3, stream=1, why="seed_holder"),
+    # the second swarm's: host 4 isn't admitted to this one's by the run's
+    # end (40 s), only to the first's at 24 s: its wait is censored. Host
+    # 2's truth over (20 s, 30 s] is 850k: room 195k, wrong
     adm(20000, 2, "rejected", 4, why="unmeasured", committed=400_000, swarm=1),
+    d(24000, 0, "admitted", 4, why="seed_holder"),
     # silent_decline
     d(12000, 1, "rejected", DISHONEST, why="silent"),                     # dishonest: right
-    d(13000, 1, "rejected", 3, why="silent"),                             # honest: wrong
-    # shed: 750k committed, 2 closed, so 550k kept: room 150k keeps one (wrong), not two (right);
-    # its children's late push at 21 s charged once
+    d(13000, 1, "rejected", 2, why="silent"),                             # honest: wrong; host 3 its parent
+    # shed: 750k committed, 2 closed, so 550k kept: room 150k keeps one (wrong), not two (right). Host
+    # 2, its child since 16 s, gets the seed at 21.5 s, and its late push from host 1 at 21 s is the
+    # shed's; host 4's missed push at 22.5 s (a kept child's) isn't
     shed(20000, 1, 2, 750_000, 2), shed(20000, 1, 3, 750_000, 2), d(21000, 2, "push_late", 1),
-    # host 3's: 500k kept, room 200k keeps both (both wrong); its children's
-    # late and missed pushes charged once
+    d(22500, 4, "push_miss", 1),
+    # host 3's: 500k kept, room 200k keeps both (both wrong). Host 4 gets host 1 at 17 s, its missed and
+    # late pushes from host 3 its own, but not its miss of host 3's stream 1; host 2 gets host 1 at 16 s
     shed(15000, 3, 4, 700_000, 2), shed(15000, 3, 2, 700_000, 2),
-    d(16000, 4, "push_miss", 3), d(17000, 4, "push_late", 3),
+    d(16000, 4, "push_miss", 3), d(17000, 4, "push_late", 3), d(18000, 4, "push_miss", 3, stream=1),
+    # host 3's of host 2's stream 1, 600k kept, room 100k: wrong; host 2 gets no parent of it by the
+    # run's end (40 s): censored
+    shed(26000, 3, 2, 700_000, 1, stream=1),
     # 500k kept, room 200k, but its queue stands at 35 s: right; it also covers that bin's no_shed
     shed(34500, 1, 3, 600_000, 1),
     # host 2's with no subscriber's cost (committed 0, its others'): unmeasured
     shed(25000, 2, 3, 0, 1),
-    # no_shed: host 3's miss of host 2's push at 19.95 s, host 2 committing 800k of 1 Mbps
-    d(19950, 3, "push_miss", 2, stream=1),
-    # seed_copies (the seed's 2 Mbps pays floor(0.7 * 2M / (100k * 2 streams)) = 7, of 10 neighbours)
+    # host 2's of the dishonest host: apart
+    shed(12000, 2, DISHONEST, 800_000, 1),
+    # no_shed: host 3's miss of host 2's push at 19.95 s, host 2 committing 800k of 1 Mbps; host 4's
+    # of host 3's at 9.95 s, in a bin of host 2's: not host 2's; host 2's child's of its push at
+    # 10.55 s, host 1 committing its 2 children's 200k and its other swarms' 600k of 1 Mbps
+    d(19950, 3, "push_miss", 2, stream=1), d(9950, 4, "push_miss", 3), d(10550, 2, "push_miss", 1),
+    # seed_copies (the seed's 8 MB/s pays floor(0.7 * 8M / (100k * 8 streams)) = 7, of 10 neighbours)
     d(1000, 0, "seed_first_wave", stream=None, copies=7, neighbours=10, stream_bps=C),  # even: right
     d(15000, 0, "seed_budget", stream=None, why="check", copies=5, stream_bps=C),       # below: wrong
     adm(16000, 0, "rejected", 3, why="seed_no_copy"),                     # its SeedNoCopy declines
@@ -164,31 +214,47 @@ RUN = [
     d(22000, 0, "seed_window", stream=None, copies=7, stream_bps=C),      # even: right
     d(30000, 0, "seed_budget", stream=None, why="check", copies=10, stream_bps=C),  # above: wrong
     adm(31000, 0, "rejected", 3, why="seed_no_copy"),                     # while above: not its cost
-    # the second swarm's, of 1 stream: 14 paid for, capped by its first wave's 3 neighbours
+    # the second swarm's, of 1 stream: 56 paid for, capped by its first wave's 3 neighbours
     d(2000, 0, "seed_first_wave", stream=None, swarm=1, copies=3, neighbours=3, stream_bps=C),  # even: right
-    # parent_choice (hold lags: host 1 40 ms, host 2 200 ms, host 3 300 ms, the dishonest host 5 10 ms)
+    # parent_choice (hold lags: host 1 40 ms, host 2 200 ms, host 3 300 ms, the dishonest host 5 10 ms; from
+    # 31 s host 4's 900 ms)
     d(2000, 3, "parent_choice", 2, action="switch", runner_up_peer=1, parent=1),  # 200 vs 40: wrong
     d(2500, 3, "parent_choice", 1, action="graft", runner_up_peer=2),     # 40 vs 200: right
     d(3000, 4, "parent_choice", 1, action="graft", runner_up_peer=2),     # 40 + 600 / 2 vs 200: wrong
     d(3500, 4, "parent_choice", None, action="none"),                     # no choice: not judged
     d(4000, 4, "parent_choice", 1, action="graft", runner_up_peer=3),     # 340 vs 300, within the margin: right
     d(4500, 3, "parent_choice", DISHONEST, action="graft", runner_up_peer=1),  # dishonest, host 1 there: wrong
+    d(6500, 4, "parent_choice", DISHONEST, action="graft"),               # dishonest, none honest there: right
+    d(30800, 2, "parent_choice", 3, action="graft", runner_up_peer=4),    # 300 vs 900: right
     # prune
-    d(5000, 2, "pruned", 1, why="lossy"),                                 # 40 vs the seed's 0: right
-    d(25000, 4, "pruned", 3, why="lossy"),                                # 300 vs pull's 1000: wrong
+    d(5000, 2, "pruned", 1, why="lossy"),       # the seed, not host 1, pushed host 2's chunk before: right
+    d(25000, 4, "pruned", 1, why="silent"),     # host 1 delivering, host 4's lag 400 since 17 s, then 900: wrong
+    d(30000, 1, "pruned", 0, why="silent"),     # the seed's last push 2 s before: right, though host 1's lag rose
+    d(31000, 1, "pruned", 0, stream=1, why="silent"),  # the seed only answered since 29 s: right
+    d(30500, 2, "pruned", 0, why="lossy"),      # the seed delivering, host 2's lag 200, then 230: right
+    d(4400, 3, "pruned", 1, why="silent"),      # host 1 delivering, host 3's wrong graft at 4.5 s: apart
     # the dishonest host's own: never judged
     adm(5500, DISHONEST, "admitted", 4, committed=650_000, capacity=1_000_000),
 ]
 # Arm b's: RUN, one more false decline (of host 2's stream 1, which host 3
-# admits 2 s later) and an admission by host 4.
+# admits 2 s later) and an admission by host 4 without room.
 MORE = [adm(14000, 1, "rejected", 2, committed=400_000, capacity=600_000, stream=1),
         adm(16000, 3, "admitted", 2, committed=100_000, capacity=1_000_000, stream=1),
-        adm(14500, 4, "admitted", 3, committed=0, capacity=250_000, stream=1)]
-PARENTS = [(0, 1, 0, 0, "open"), (0, 1, 1, 0, "open"), (0, 2, 0, 1, "open"), (5100, 2, 0, 0, "switch"),
-           (6000, 3, 0, 1, "open"), (12000, 4, 0, 3, "open"), (25000, 4, 0, -1, "prune")]
-# node_bins (bin start, host, uplink queue ms): host 1's at 8 s and 10 s
-# short, at 34.9 s standing; host 2's at 19.9 s short, at 29.9 s standing.
-BINS = [(8000, 1, 5), (10000, 1, 5), (34900, 1, 60), (19900, 2, 5), (29900, 2, 60)]
+        adm(14500, 4, "admitted", 1, committed=0, capacity=150_000, stream=1)]
+# Each host's push parents of stream 0 (and host 1's of stream 1): the
+# closed children of each measured shed were the shedder's.
+PARENTS = [(0, 1, 0, 0, "open"), (0, 1, 1, 0, "open"), (30000, 1, 0, -1, "prune"), (31000, 1, 1, -1, "prune"),
+           (0, 2, 0, 1, "open"), (5000, 2, 0, -1, "prune"), (5100, 2, 0, 0, "switch"), (12500, 2, 0, 3, "switch"),
+           (15050, 2, 0, -1, "shed"), (16000, 2, 0, 1, "open"), (20050, 2, 0, -1, "shed"), (21500, 2, 0, 0, "open"),
+           (30500, 2, 0, -1, "prune"),
+           (0, 3, 0, 1, "open"), (4400, 3, 0, -1, "prune"), (4500, 3, 0, DISHONEST, "open"), (6000, 3, 0, 1, "switch"),
+           (20050, 3, 0, -1, "shed"), (23000, 3, 0, 1, "open"),
+           (12000, 4, 0, 3, "open"), (15050, 4, 0, -1, "shed"), (17000, 4, 0, 1, "open"), (25000, 4, 0, -1, "prune")]
+# node_bins (bin start, host, uplink queue ms): host 1's at 8 s, 10 s and
+# 10.5 s short, at 17 s exactly STANDING_QUEUE, at 34.9 s standing; host
+# 2's at 9.9 s and 19.9 s short, at 29.9 s standing.
+BINS = [(8000, 1, 5), (10000, 1, 5), (10500, 1, 5), (17000, 1, 50), (34900, 1, 60), (9900, 2, 5), (19900, 2, 5),
+        (29900, 2, 60)]
 RTT = [(0, 4, 1, 600)]
 
 
@@ -217,8 +283,9 @@ def arrival_rows():
     for seq in range(CHUNKS):
         pub = 250 * seq
         out.append((pub, 0, -1, seq, "own", -1, -1, -1, 0))
-        for node, lag in LAG.items():
-            out.append((pub + lag, node, node - 1, seq, "push", -1, -1, -1, 0))
+        for node in (1, 2, 3, 4, 5):
+            lag, how, peer = held(node, pub)
+            out.append((pub + lag, node, node - 1, seq, how, peer, -1, -1, 0))
     return out
 
 
@@ -266,7 +333,7 @@ def build(root):
         lines.sort(key=lambda line: int(line.split(",")[0]))
         (jd / "events.csv").write_text("\n".join([head, *lines]) + "\n")
         meta = json.loads((jd / "series_meta.json").read_text())
-        (jd / "series_meta.json").write_text(json.dumps(meta | {"seed": 0, "streams": 2, "rate": RATE_BPS,
+        (jd / "series_meta.json").write_text(json.dumps(meta | {"seed": 0, "streams": STREAMS, "rate": RATE_BPS,
                                                                 "hostile": [DISHONEST - 1]}))
         jobs.append(rec)
     db = root / "store.duckdb"
@@ -395,6 +462,8 @@ class Judges(Fixture):
             # Host 4's next parent is host 3 (2 hops from the seed); host 1
             # is 1 hop.
             self.assertEqual((r["wrong"], r["depth"], r["rule"]), (True, 1, "measured"))
+        # Host 3's next parent of stream 1 is the seed: 1 hop less.
+        self.assertEqual(self.row("decline", 13500, 1)["depth"], -1)
         # A rule that read no capacity is judged by the truth all the same.
         r = self.row("decline", 20000, 2)
         self.assertEqual((r["wrong"], r["rule"], r["shortfall_bps"]), (True, "unmeasured", None))
@@ -414,25 +483,27 @@ class Judges(Fixture):
     def test_silent_decline(self):
         right, wrong = self.row("silent_decline", 12000, 1), self.row("silent_decline", 13000, 1)
         self.assertEqual((right["wrong"], right["how"]), (False, "dishonest"))
-        # Host 3 had a parent: it wasn't waiting.
+        # Host 2 had host 3 as its parent: it wasn't waiting.
         self.assertEqual((wrong["wrong"], wrong["how"], wrong["wait_s"]), (True, "honest", 0))
 
     def test_shed(self):
         first, second = (self.row("shed", 20000, 1, n=i) for i in (0, 1))
         self.assertEqual([(first["wrong"], first["room_bps"]), (second["wrong"], second["room_bps"])],
                          [(True, 150_000), (False, 150_000)])
-        # The closed children had other parents: no wait.
-        self.assertEqual((first["wait_s"], first["censored_s"]), (0, None))
+        # Host 2, host 1's child since 16 s, got the seed at 21.5 s; its late
+        # push from host 1 at 21 s, not the kept host 4's missed one.
+        self.assertEqual((first["wait_s"], first["censored_s"], first["late"], first["missed"]), (1.5, None, 1, 0))
 
     def test_no_shed(self):
         got = {(r["node"], r["t_ms"]): (r["wrong"], r["how"], r["missed"]) for r in self.judged
                if r["kind"] == "no_shed" and (r["arm"], r["seed"]) == ("a", 1)}
         # Bins end at their start + 100 ms. Host 1's at 8.1 s: a child
-        # missed its push, but it committed 200k of 1 Mbps. Its standing
-        # bin follows a shed.
+        # missed its push, but it committed 200k of 1 Mbps; at 10.6 s, its
+        # other swarms' 600k on top. Its standing bin follows a shed.
         self.assertEqual(got, {(1, 8100): (False, None, 1), (1, 10100): (False, None, 0),
-                               (1, 35000): (False, "queue", 0), (2, 20000): (True, "missed", 1),
-                               (2, 30000): (True, "queue", 0)})
+                               (1, 10600): (True, "missed", 1), (1, 17100): (False, None, 0),
+                               (1, 35000): (False, "queue", 0), (2, 10000): (False, None, 0),
+                               (2, 20000): (True, "missed", 1), (2, 30000): (True, "queue", 0)})
 
     def test_seed_copies(self):
         got = {(r["sw"], r["t_ms"]): r for r in self.judged
@@ -462,16 +533,17 @@ class Judges(Fixture):
         self.assertFalse([r for r in self.judged if r["kind"] == "parent_choice" and r["t_ms"] == 3500])
 
     def test_prune(self):
-        right, wrong = self.row("prune", 5000, 2), self.row("prune", 25000, 4)
-        self.assertEqual((right["wrong"], right["how"], right["lag_ms"]), (False, "replaced", -40))
-        self.assertEqual((wrong["wrong"], wrong["how"], wrong["lag_ms"]), (True, "pruned_sooner", 700))
-
-    def test_fill_and_the_dishonest(self):
-        self.assertEqual({r["fill"] for r in self.judged if r["node"] == 1}, {"filled"})
-        self.assertEqual({r["fill"] for r in self.judged if r["node"] == 2}, {"unfilled"})
-        # The dishonest host's rows aren't judged; the run without
-        # decisions has none.
-        self.assertFalse([r for r in self.judged if r["node"] == DISHONEST or r["arm"] == "bare"])
+        # The seed pushed host 2 a chunk at 30.2 s, and host 2's lag of
+        # stream 0's chunks since the seed opened (at 22 to 28 s: 200 ms)
+        # rose to 230 ms after (32 to 38 s), within the switch margin:
+        # right. Its right graft at 30.8 s cuts nothing.
+        r = self.row("prune", 30500, 2)
+        self.assertEqual((r["wrong"], r["how"], r["lag_ms"]), (False, "no_worse", 30))
+        # Host 1 pushed host 4 a chunk at 24.4 s; host 4's lag of stream 0's
+        # chunks since host 1 opened (at 18 to 24 s: 400 ms) rose to 900 ms
+        # after (26 to 34 s), not counting its 900 ms at 16 s, before.
+        r = self.row("prune", 25000, 4)
+        self.assertEqual((r["wrong"], r["how"], r["lag_ms"]), (True, "worse", 500))
 
 
 class Findings(Fixture):
@@ -483,6 +555,15 @@ class Findings(Fixture):
         # missed sheds both.
         self.assertEqual(self.row("no_shed", 30000, 2)["wrong"], True)
         self.assertEqual(self.row("no_shed", 20000, 2)["wrong"], True)
+        # At 10 s it committed as much, but no child of its missed a push
+        # (host 4's miss then was host 3's): no overload.
+        self.assertEqual(self.row("no_shed", 10000, 2)["wrong"], False)
+        # Host 1's child missed a push at 10.55 s, while its 2 children (200k)
+        # and its other swarms' push (600k) committed past 0.7 of 1 Mbps.
+        self.assertEqual(self.row("no_shed", 10600, 1)["wrong"], True)
+        # A queue of exactly STANDING_QUEUE doesn't stand.
+        r = self.row("no_shed", 17100, 1)
+        self.assertEqual((r["wrong"], r["queue_ms"]), (False, decisions.STANDING_QUEUE_MS))
         # Room to keep its child, but host 1's queue stood in the horizon:
         # the shed was right.
         stood = self.row("shed", 34500, 1)
@@ -492,31 +573,74 @@ class Findings(Fixture):
         # Host 4, declined at 7, 8 and 9 s, waited from 7 s to its admission
         # by host 3 at 11.5 s (before its parents row at 12 s): once.
         self.assertEqual([self.row("decline", t, 1)["wait_s"] for t in (7000, 8000, 9000)], [4.5, 0, 0])
-        # Cut off at the run's end: censored, apart.
+        # Host 3, declined stream 1 at 9.5 s and admitted at 11 s, waited
+        # again from 13.5 s to 15.5 s: two waits.
+        self.assertEqual([self.row("decline", t, 1)["wait_s"] for t in (9500, 13500)], [1.5, 2])
+        # Cut off at the run's end: censored, apart, though host 4 got a
+        # parent in the first swarm at 24 s.
         r = self.row("decline", 20000, 2)
         self.assertEqual((r["wait_s"], r["censored_s"]), (None, 20))
-        r = self.one("judged", arm="a", kind="decline", role="carrier", fill="unfilled")
-        self.assertEqual((r["censored"], r["wait_s"]), (2, None))
         # A dishonest child's decline is apart: unjudged, no regret.
         r = self.row("decline", 4000, 1)
         self.assertEqual((r["wrong"], r["how"]), (None, "dishonest_child"))
         self.assertEqual(self.one("judged", arm="a", kind="decline", role="carrier", fill="filled")["dishonest"], 2)
 
-    def test_a_shed_actions_cost_is_charged_once(self):
-        # Host 3 closed two children it had room for: its children's late
-        # and missed pushes after count once.
+    def test_a_censored_wait_is_regret(self):
+        # Host 2's censored 20 s, twice, over hosts 2 and 3's 160 s, shown
+        # apart and counted.
+        r = self.one("judged", arm="a", kind="decline", role="carrier", fill="unfilled")
+        self.assertEqual((r["censored"], r["wait_s"]), (2, None))
+        self.assertAlmostEqual(r["censored_s"], 40 / (160 / 60))
+        self.assertAlmostEqual(r["regret"], 40 / (160 / 60))
+
+    def test_a_shed_is_charged_to_the_children_it_closed(self):
+        # Host 3 closed two children it had room for, its children then:
+        # each one's wait for a new parent and its own late and missed
+        # pushes from host 3.
         first, second = (self.row("shed", 15000, 3, n=i) for i in (0, 1))
-        self.assertEqual((first["wrong"], second["wrong"]), (True, True))
-        self.assertEqual((first["late"] + second["late"], first["missed"] + second["missed"]), (1, 1))
+        self.assertEqual([(r["wrong"], r["wait_s"], r["late"], r["missed"]) for r in (first, second)],
+                         [(True, 2, 1, 1), (True, 1, 0, 0)])
+        # Host 2, closed from host 3's stream 1 at 26 s, gets no parent of it
+        # by the run's end: its 14 s to the end, censored, are regret too.
+        r = self.row("shed", 26000, 3)
+        self.assertEqual((r["wrong"], r["wait_s"], r["censored_s"], r["missed"]), (True, None, 14, 0))
         r = self.one("judged", arm="a", kind="shed", role="carrier", fill="unfilled")
-        self.assertAlmostEqual(r["regret"], 2 * 2 / (160 / 60))
+        self.assertEqual((r["unit"], r["decisions"], r["judged"], r["wrong"], r["unmeasured"], r["dishonest"],
+                          r["censored"]), ("wait-s", 10, 6, 6, 2, 2, 2))
+        self.assertAlmostEqual(r["regret"], 2 * (3 + 14) / (160 / 60))
+        self.assertAlmostEqual(r["late"], 2 / (160 / 60))
+        self.assertAlmostEqual(r["missed"], 2 / (160 / 60))
+        # The dishonest child's shed is apart.
+        self.assertEqual(self.row("shed", 12000, 2)["how"], "dishonest_child")
+
+    def test_a_prune_is_wrong_only_of_a_delivering_parent(self):
+        # The seed last pushed host 1 a chunk of stream 0 at 28.04 s, before
+        # the PRUNE_SILENCE the prune at 30 s read: right, though host 1's
+        # lag rose from 40 to 600 ms.
+        r = self.row("prune", 30000, 1)
+        self.assertEqual((r["wrong"], r["how"], r["lag_ms"]), (False, "idle", 560))
+        # Of stream 1, in the second before, the seed answered host 1's
+        # request (at 30.85 s) but pushed nothing: right.
+        r = self.row("prune", 31000, 1)
+        self.assertEqual((r["wrong"], r["how"]), (False, "idle"))
+        # The seed, not host 1, pushed host 2 its chunk at 4.2 s: right.
+        r = self.row("prune", 5000, 2)
+        self.assertEqual((r["wrong"], r["how"]), (False, "idle"))
+        # Host 1 pushed host 3 a chunk at 4.3 s, but host 3's graft of the
+        # dishonest host at 4.5 s, which parent_choice charges, leaves the
+        # prune no second after: apart.
+        r = self.row("prune", 4400, 3)
+        self.assertEqual((r["wrong"], r["how"], r["lag_ms"]), (None, "choice", None))
+        r = self.one("judged", arm="a", kind="prune", role="carrier", fill="unfilled")
+        self.assertEqual((r["decisions"], r["judged"], r["wrong"]), (6, 4, 0))
 
     def test_roles_are_the_scenarios(self):
         roles = {}
         for arm, seed, node, role in self.roles:
             roles.setdefault(node, set()).add(role)
-        # The same in every arm, though host 4 admitted a child in arm b
-        # alone; the dishonest host has none.
+        # The same in every arm; hosts 1-3 carry a subscriber of one stream,
+        # not a full copy, and host 4's link carries too little of its
+        # charge in channel bytes; the dishonest host has none.
         self.assertEqual(roles, {0: {"seed"}, 1: {"carrier"}, 2: {"carrier"}, 3: {"carrier"}, 4: {"thin"}})
         self.assertEqual({(r["node"], r["role"]) for r in self.judged},
                          {(0, "seed"), (1, "carrier"), (2, "carrier"), (3, "carrier"), (4, "thin")})
@@ -530,6 +654,9 @@ class Findings(Fixture):
         # child can use: its lag reads DEADLINE_MAX, 960 ms over host 1's.
         r = self.row("parent_choice", 4500, 3)
         self.assertEqual((r["wrong"], r["how"], r["lag_ms"]), (True, "dishonest_parent", 960))
+        # With no honest candidate, it was the only choice.
+        r = self.row("parent_choice", 6500, 4)
+        self.assertEqual((r["wrong"], r["how"]), (False, "no_honest"))
 
     def test_unmeasured_rows_are_apart(self):
         r = self.row("decline", 3000, 2)
@@ -538,8 +665,6 @@ class Findings(Fixture):
         self.assertEqual((r["wrong"], r["how"]), (None, "unmeasured"))
         r = self.one("judged", arm="a", kind="decline", role="carrier", fill="unfilled")
         self.assertEqual((r["decisions"], r["judged"], r["unmeasured"]), (4, 2, 2))
-        r = self.one("judged", arm="a", kind="shed", role="carrier", fill="unfilled")
-        self.assertEqual((r["decisions"], r["judged"], r["unmeasured"]), (6, 4, 2))
 
 
 class Sections(Fixture):
@@ -547,14 +672,15 @@ class Sections(Fixture):
         # Two runs of a: host 1's 40 s each, the carriers' filled minutes.
         mins = 80 / 60
         r = self.one("judged", arm="a", kind="decline", role="carrier", fill="filled")
-        self.assertEqual((r["runs"], r["decisions"], r["judged"], r["wrong"]), (2, 10, 8, 6))
-        self.assertAlmostEqual(r["error_rate"], 0.75)
+        self.assertEqual((r["runs"], r["decisions"], r["judged"], r["wrong"]), (2, 14, 12, 10))
+        self.assertAlmostEqual(r["error_rate"], 10 / 12)
         self.assertAlmostEqual(r["node_min"], mins)
         self.assertEqual(r["unit"], "wait-s")
-        self.assertAlmostEqual(r["regret"], 2 * 4.5 / mins)
-        self.assertAlmostEqual(r["wrong_rate"], 6 / mins)
-        self.assertAlmostEqual(r["wait_s"], 2 * 4.5 / mins)
-        self.assertAlmostEqual(r["depth"], 1)
+        # Host 4's 4.5 s, host 3's 1.5 s and 2 s, a run.
+        self.assertAlmostEqual(r["regret"], 2 * 8 / mins)
+        self.assertAlmostEqual(r["wrong_rate"], 10 / mins)
+        self.assertAlmostEqual(r["wait_s"], 2 * 8 / mins)
+        self.assertAlmostEqual(r["depth"], 0.5)
         r = self.one("judged", arm="a", kind="seed_copies", role="seed", fill="filled")
         self.assertEqual((r["decisions"], r["wrong"], r["unit"]), (10, 4, "copy-s"))
         self.assertAlmostEqual(r["copy_s"], 2 * (14 + 30) / mins)
@@ -563,11 +689,14 @@ class Sections(Fixture):
         self.assertAlmostEqual(r["no_copy"], 4 / mins)
         # Hosts 2 and 3, 160 s over the two runs.
         r = self.one("judged", arm="a", kind="parent_choice", role="carrier", fill="unfilled")
-        self.assertEqual((r["decisions"], r["wrong"], r["unit"]), (6, 4, "lag-s"))
+        self.assertEqual((r["decisions"], r["wrong"], r["unit"]), (8, 4, "lag-s"))
         self.assertAlmostEqual(r["lag_s"], 2 * (0.16 + 0.96) / (160 / 60))
         r = self.one("judged", arm="a", kind="parent_choice", role="thin", fill="unfilled")
-        self.assertEqual((r["decisions"], r["wrong"]), (4, 2))
+        self.assertEqual((r["decisions"], r["wrong"]), (6, 2))
         self.assertAlmostEqual(r["regret"], 2 * 0.14 / mins)
+        r = self.one("judged", arm="a", kind="prune", role="thin", fill="unfilled")
+        self.assertEqual((r["decisions"], r["wrong"], r["unit"]), (2, 2, "lag-s"))
+        self.assertAlmostEqual(r["regret"], 2 * 0.5 / mins)
         self.assertFalse(self.rows("judged", arm="bare"))
 
     def test_compare(self):
@@ -576,29 +705,36 @@ class Sections(Fixture):
         self.assertEqual((top["kind"], top["role"], top["unit"], top["pairs"], top["cells"], top["seeds"]),
                          ("decline", "carrier", "wait-s", 2, 1, 2))
         # The carriers' node-minutes: hosts 1 to 3, 120 s a run; host 2's
-        # 2 s wait for its stream 1 more a run.
+        # 2 s wait for its stream 1 more a run, beside a's 8 s and the
+        # censored 20 s.
         mins = 2.0
-        self.assertAlmostEqual(top["base_regret"], 4.5 / mins)
-        self.assertAlmostEqual(top["regret"], 6.5 / mins)
+        self.assertAlmostEqual(top["base_regret"], 28 / mins)
+        self.assertAlmostEqual(top["regret"], 30 / mins)
         self.assertAlmostEqual(top["change"], 2 / mins)
-        self.assertAlmostEqual(top["ratio"], 6.5 / 4.5)
+        # One wrong decline's mean cost, 116 s over 26, added to each side.
+        one = 116 / 26
+        self.assertAlmostEqual(top["one_cost"], one)
+        self.assertAlmostEqual(top["ratio"], (60 + one) / (56 + one))
         # Every resample the same: the interval is the ratio, read through
         # the sketch (at most 1/129 under).
         for x in (top["ratio_lo"], top["ratio_hi"]):
-            self.assertAlmostEqual(x, 6.5 / 4.5, delta=6.5 / 4.5 / 129)
+            self.assertAlmostEqual(x, top["ratio"], delta=top["ratio"] / 129)
         self.assertAlmostEqual(top["wrong_change"], 1 / mins)
         every = self.one("compare", arm="b", kind="decline", role="all")
-        self.assertAlmostEqual(every["ratio"], 6.5 / 4.5)
+        self.assertAlmostEqual(every["ratio"], top["ratio"])
         self.assertEqual(rows[1], every)
         for r in rows[2:]:
             self.assertAlmostEqual(r["ratio"], 1)
+        # Host 4's wrong admission in b cost nothing: no cost either side.
+        r = self.one("compare", arm="b", kind="admit", role="thin")
+        self.assertEqual((r["base_wrong"], r["one_cost"], r["ratio"]), (0, 0, 1))
 
     def test_shortfall(self):
         r = self.one("shortfall", arm="a", role="carrier")
-        self.assertEqual((r["runs"], r["declines"], r["rule_unmeasured"]), (2, 6, 2))
-        self.assertAlmostEqual(r["shortfall_bps"], 260_000 / 3)
-        self.assertAlmostEqual(r["meter_share"], (80 + 100 * 140 / 300) / 260)
-        self.assertAlmostEqual(r["margin_share"], (80 + 100 * 160 / 300) / 260)
+        self.assertEqual((r["runs"], r["declines"], r["rule_unmeasured"]), (2, 8, 4))
+        self.assertAlmostEqual(r["shortfall_bps"], 340_000 / 4)
+        self.assertAlmostEqual(r["meter_share"], (160 + 100 * 140 / 300) / 340)
+        self.assertAlmostEqual(r["margin_share"], (80 + 100 * 160 / 300) / 340)
 
     def test_warnings_and_refusals(self):
         self.assertEqual(self.warned, [f"decisions: 1 runs wrote no decisions ({query.knobs_text('decisions')} "
@@ -615,8 +751,8 @@ class Sections(Fixture):
         got = decisions.report(SEL, ["judged", "shortfall"], by=("cell", "phase"), warn=[].append)
         judged = got["judged"].records()
         self.assertEqual({r["cell"] for r in judged}, {"star-5"})
-        self.assertEqual(sum(r["wrong"] for r in judged if (r["arm"], r["kind"]) == ("a", "decline")), 8)
-        self.assertEqual(sum(r["declines"] for r in got["shortfall"].records() if r["arm"] == "a"), 6)
+        self.assertEqual(sum(r["wrong"] for r in judged if (r["arm"], r["kind"]) == ("a", "decline")), 12)
+        self.assertEqual(sum(r["declines"] for r in got["shortfall"].records() if r["arm"] == "a"), 8)
 
 
 def synthetic(costs, cells=(("x", (1, 2, 3)),), node_min=2.0):
@@ -631,7 +767,8 @@ class Compare(unittest.TestCase):
     def test_the_interval_draws_each_cells_seeds(self):
         # Cell y's cost triples in the arm, cell x's doesn't. Each resample
         # holds each cell's seeds in their numbers, so every one reads the
-        # same ratio, (3 * 2 + 2 * 6) / (5 * 2).
+        # same ratio, (3 * 2 + 2 * 6 + 2.8) / (5 * 2 + 2.8), one wrong
+        # decision's mean cost (28 / 10) added to each side.
         cells = (("x", (1, 2, 3)), ("y", (4, 5)))
         rows = synthetic({("base", "admit"): lambda c, s: (1, 2),
                           ("new", "admit"): lambda c, s: (1, 6 if c == "y" else 2)}, cells)
@@ -641,9 +778,10 @@ class Compare(unittest.TestCase):
         # A pair the base lacks is left out; the fewest seeds of a cell, 2,
         # back the interval.
         self.assertEqual((r["pairs"], r["cells"], r["seeds"]), (5, 2, 2))
-        self.assertAlmostEqual(r["ratio"], 1.8)
+        self.assertAlmostEqual(r["one_cost"], 2.8)
+        self.assertAlmostEqual(r["ratio"], 20.8 / 12.8)
         for x in (r["ratio_lo"], r["ratio_hi"]):
-            self.assertAlmostEqual(x, 1.8, delta=1.8 / 129)
+            self.assertAlmostEqual(x, 20.8 / 12.8, delta=20.8 / 12.8 / 129)
         self.assertAlmostEqual(r["change"], 0.8)
         self.assertEqual(decisions.compare(rows, "base").records(), [r])
 
@@ -659,9 +797,37 @@ class Compare(unittest.TestCase):
             ("base", "no_shed"): lambda c, s: (0, 0), ("new", "no_shed"): lambda c, s: (0, 0)})
         got = decisions.compare(rows, "base").records()
         self.assertEqual([r["kind"] for r in got], ["shed", "decline", "admit", "no_shed"])
-        self.assertEqual([r["ratio"] for r in got], [math.inf, 1.5, 1.0, 1.0])
-        self.assertEqual([r["unit"] for r in got], ["pushes", "wait-s", "pushes", "pushes"])
+        # The shed's 3 wrong decisions of cost 1 read 4 to 1 with one more
+        # each side; the declines' mean cost is 75 / 12.
+        self.close([r["ratio"] for r in got], [4, (45 + 6.25) / (30 + 6.25), 1, 1])
+        self.assertEqual([r["unit"] for r in got], ["wait-s", "wait-s", "pushes", "pushes"])
         self.assertAlmostEqual(got[2]["wrong_change"], 9)
+
+    def test_a_rise_few_wrong_decisions_back_ranks_below_a_broad_one(self):
+        cells = (("x", (1, 2, 3, 4, 5)), ("y", (1, 2, 3, 4, 5)))
+        rows = synthetic({
+            # Thirty times the wrong admits' cost, in every seed.
+            ("base", "admit"): lambda c, s: (5, 10), ("new", "admit"): lambda c, s: (150, 300),
+            # One wrong prune in one run of the arm, the base none.
+            ("base", "prune"): lambda c, s: (0, 0), ("new", "prune"): lambda c, s: (int((c, s) == ("x", 1)),
+                                                                                    0.06 * ((c, s) == ("x", 1))),
+            # The base's one wrong decline, in one seed.
+            ("base", "decline"): lambda c, s: (int((c, s) == ("y", 1)), 0.1 * ((c, s) == ("y", 1))),
+            ("new", "decline"): lambda c, s: (3, 0.3)}, cells, node_min=10.0)
+        got = {r["kind"]: r for r in decisions.compare(rows, "base").records()}
+        self.assertEqual(list(got), ["admit", "decline", "prune"])
+        self.assertAlmostEqual(got["admit"]["ratio"], 3002 / 102)
+        self.assertAlmostEqual(got["prune"]["ratio"], 2)
+        self.assertAlmostEqual(got["decline"]["ratio"], 3.1 / 0.2)
+        # A resample without the base's decline reads the arm's cost against
+        # one wrong decision's, 3.1 / 0.1, not against none.
+        self.assertTrue(all(math.isfinite(got[k][x]) for k in got for x in ("ratio_lo", "ratio_hi")))
+        self.assertAlmostEqual(got["decline"]["ratio_hi"], 3.1 / 0.1, delta=3.1 / 0.1 / 129)
+
+    def close(self, got, want):
+        self.assertEqual(len(got), len(want), got)
+        for g, w in zip(got, want):
+            self.assertAlmostEqual(g, w)
 
     def test_the_base(self):
         rows = synthetic({("base", "admit"): lambda c, s: (1, 2), ("new", "admit"): lambda c, s: (1, 2)})

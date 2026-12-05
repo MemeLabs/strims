@@ -125,11 +125,13 @@ buffer, a fraction of PUSH_STALE.
               node in the horizon was overloaded: the node had room to
               keep i of those it closed. A shed whose committed_bps reads
               no subscriber's cost (at most its others_bps) is unmeasured,
-              as above. Cost: the action's children's late and missed
-              pushes from it in the horizon (late, missed), charged once,
-              to its first row (rank 1, wrong whenever a later one is);
-              and each closed child's time to a parent (wait_s, censored
-              apart, as a wait's below)
+              as above, and the shed of a dishonest child is set apart
+              (how dishonest_child), no regret, as its decline is. Its
+              cost is the closed child's: its wait for a new parent of the
+              stream (below), and its late and missed pushes from the node
+              of the stream in the horizon (its push_late and push_miss
+              rows naming the node: the pushes the shed cut off), never
+              the kept children's
   no_shed     each bin of `node_bins` in which the node had children
               (meter_samples' children at its last sample, the first
               swarm's), with no shed by it in the bin or the
@@ -176,13 +178,25 @@ buffer, a fraction of PUSH_STALE.
               was there (how dishonest_parent; else no_honest, right).
               Cost: the choice's lag over the best honest candidate's
               (lag_ms)
-  prune       a pruned row of the first swarm: the replacement is the
-              node's next parent of the stream within the horizon
-              (`parents`), else pull, whose lag is DEADLINE_MAX_MS. The
-              prune is false where the pruned parent's hindsight lag
-              beats the replacement's by more than SWITCH_MARGIN_MS.
-              Cost: the replacement's lag over the pruned parent's
-              (lag_ms)
+  prune       a pruned row of the first swarm, of parent P. A prune is
+              wrong only where P was in fact delivering to the node: in
+              the PRUNE_SILENCE_MS before it (scheduler_push's
+              PRUNE_SILENCE, the span the silent rule reads), the node
+              first held a chunk of the stream pushed by P (`arrivals`:
+              how push, peer P); else P had stopped, and the prune was
+              right (how idle). Its cost is the node's own hold lag of the
+              stream after the prune against before: the mean of its hold
+              lags, each read as parent_choice reads a candidate's, over
+              the chunks published in the seconds after the prune's
+              through the horizon's end, against those published from P's
+              opening (`parents`; at most HORIZON_MS before) through the
+              second before the prune's. It is wrong where that rose by
+              more than SWITCH_MARGIN_MS (how worse; else no_worse), its
+              cost the rise (lag_ms). What parent_choice charges isn't
+              charged again: the seconds after end at the second of the
+              node's first wrong parent_choice of the stream in the
+              horizon, and a prune that leaves none is set apart (how
+              choice), its cost the choice's
 
 A decision of a dishonest viewer isn't judged: the dishonest kinds don't
 run the controller's rules honestly. A judge without its truth (a node
@@ -193,17 +207,18 @@ truth table.
 # Waits
 
 A child's wait for a stream of a swarm runs from a decline (a decline or
-silent_decline row) to its next admission anywhere: the first admitted
-row naming it as child of the stream in the swarm, of any node, at or
-after the decline, or, in the first swarm, a `parents` row giving it a
-parent of the stream after it. The declines that meet the same admission
-are one wait, charged once: to the first wrong one, the time from it to
-the admission (wait_s); the others' wait_s is 0, as is that of a decline
-whose child had a parent of the stream then (`parents`, the first
-swarm's): it wasn't waiting. A wait that no admission ends by the run's
-end (its last decision or sample) is censored: its time to the end is
-censored_s, apart from wait_s, and the judged section counts them
-(censored).
+silent_decline row) or a shed of it to its next admission anywhere: the
+first admitted row naming it as child of the stream in the swarm, of any
+node, at or after the decision, or, in the first swarm, a `parents` row
+giving it a parent of the stream after it. The declines and sheds that
+meet the same admission are one wait, charged once: to the first wrong
+one, the time from it to the admission (wait_s); the others' wait_s is 0,
+as is that of a decision whose child had a parent of the stream then
+other than the deciding node (`parents`, the first swarm's): it wasn't
+waiting. A wait that no admission ends by the run's end (its last
+decision or sample) is censored: its time to the end is censored_s, its
+regret as wait_s's is, and the judged section shows the two and the
+censored waits' count (censored) apart.
 
 # The shortfall, at a false decline (rule measured)
 
@@ -220,12 +235,20 @@ counted apart (rule_unmeasured).
 
 A node's role is the scenario's, so every arm of a cell and seed gives a
 node the same one: `seed`, a swarm's seed (`hosts`' role); `carrier`, a
-viewer whose uplink can carry the stream as admission prices it:
-INTERIOR_UTILIZATION of its uplink (`hosts`' up_bps, its rate at the
-start; none, unlimited) pays for a subscriber of every stream, the
-stream's rate (series_meta's rate) at PUSH_OVERHEAD; `thin`, a viewer
-whose uplink can't; `unknown`, a node without a hosts row or a run without
-a rate. Dishonest viewers have none: their decisions aren't judged.
+viewer whose uplink pays for at least one subscriber of one stream as
+admission prices it: INTERIOR_UTILIZATION of its uplink in the cost's
+units is at least the stream's rate (series_meta's rate) over its streams
+(series_meta's streams; else one more than the greatest the first swarm's
+rows name) at PUSH_OVERHEAD; `thin`, a viewer whose uplink can't;
+`unknown`, a node without a hosts row, one with a link but no uncontended
+meter sample, or a run without a rate. Its uplink in the cost's units is
+its link's rate at the start (`hosts`' up_bps; none, unlimited: a
+carrier) times the share of its link's charge that is channel bytes, the
+meter's and the cost's units: the largest ratio of its truth to its
+link's rate at the sample over its uncontended samples, at most 1. That
+is its full message's share, which the truth reads before a node's first
+near-saturated window (strims-sim's `full_share`), and so the same in
+every arm; a share measured since is below it.
 
 A decision's fill is its node's at its last meter sample at or before it:
 `filled` where it wrote at least FILL of its truth (scheduler_push's
@@ -241,34 +264,44 @@ phase's.
 
 A wrong decision's regret is its cost, not its count: each kind's cost
 (COST) in its own unit (pushes, wait-s, copy-s, lag-s), summed over the
-wrong decisions per node-minute.
+wrong decisions per node-minute. A wait's regret is its time, censored
+or not.
 
 # The sections (SECTIONS)
 
   judged     by arm, kind, role and fill (and `by`'s dims: cell, phase):
              decisions, judged, wrong, error_rate (wrong / judged), those
-             set apart (unmeasured, dishonest: declines of dishonest
-             children), node_min, unit and regret (the kind's cost per
-             node-minute), wrong_rate (wrong decisions per node-minute),
-             and per node-minute each cost summed over the wrong decisions
-             (wait_s, censored_s, late, missed, copy_s, no_copy, lag_s),
-             the censored waits' count (censored), with the means depth,
-             queue_ms and reach_s of the wrong decisions
+             set apart (unmeasured; dishonest: declines and sheds of
+             dishonest children; a prune set apart for its choice is
+             among decisions, not judged), node_min, unit and regret (the
+             kind's cost per node-minute), wrong_rate (wrong decisions per
+             node-minute), and per node-minute each cost summed over the
+             wrong decisions (wait_s, censored_s, late, missed, copy_s,
+             no_copy, lag_s), the censored waits' count (censored), with
+             the means depth, queue_ms and reach_s of the wrong decisions
   compare    each arm against `base` (the first arm by name without one),
              over the (cell, seed) pairs both ran, by kind and role (role
              `all` pooling them): each side's regret (in `unit`), its
-             change, and their ratio (the arm's over the base's; 1 where
-             neither has any cost, infinite where the base has none), with
-             a seed bootstrap interval of the ratio (BOOT resamples, each
-             drawing every cell's seeds with replacement from its own
-             pairs, so each resample holds every cell; the LO-th and HI-th
-             percentiles, sketch quantiles); pairs, cells and seeds (the
-             fewest a cell has) say what backs it; the wrong decisions
-             per node-minute beside. Ranked by the ratio, the greatest
-             first, then by its interval's low end (each read through the
-             sketch), then KINDS' and ROLES' order: a kind whose cost
-             doesn't move reads 1, below every one whose cost rose,
-             however many more decisions it got wrong
+             change, and their ratio: the arm's over the base's, each
+             with one wrong decision's cost added (one_cost: the kind's
+             mean cost of a wrong decision over both sides' pairs; 1
+             where neither has a cost), with a seed bootstrap interval of
+             the ratio (BOOT resamples, each drawing every cell's seeds
+             with replacement from its own pairs, so each resample holds
+             every cell; the LO-th and HI-th percentiles, sketch
+             quantiles); pairs, cells and seeds (the fewest a cell has)
+             say what backs it; the wrong decisions per node-minute
+             beside. The pseudocount keeps every ratio finite: a kind the
+             base never got wrong reads how much the arm's cost is in
+             wrong decisions of its own size, where a bare ratio would be
+             infinite and rank above every finite rise, and a rise a few
+             wrong decisions back is drawn toward 1, where the interval's
+             low end alone would still read 1 or infinite. Ranked by the
+             ratio, the greatest first, then by its interval's low end
+             (each read through the sketch), then KINDS' and ROLES'
+             order: a kind whose cost doesn't move reads 1, below every
+             one whose cost rose, however many more decisions it got
+             wrong
   shortfall  the false declines (rule measured), by arm and role (and
              `by`'s dims): how many, their mean shortfall, meter and
              margin (bps), and the meter's and margin's shares of the
@@ -305,6 +338,9 @@ SHED_INTERVAL_MS = 1_000
 SWITCH_MARGIN_MS = 50
 # scheduler_push's DEADLINE_MAX: past it pull is the better bet.
 DEADLINE_MAX_MS = 1_000
+# scheduler_push's PRUNE_SILENCE: the span without a hit that prunes a
+# silent parent.
+PRUNE_SILENCE_MS = 1_000
 # scheduler_push's INTERIOR_UTILIZATION and EXTRA_UTILIZATION, unscaled:
 # room is the share of the truth admission is meant to commit.
 INTERIOR_UTILIZATION = 0.7
@@ -336,8 +372,9 @@ CHOICES = ("graft", "switch", "vote", "reset")
 # rounds among them, are left out of the session's copy).
 READ_KINDS = ("admitted", "rejected", "shed", "parent_choice", "pruned", "push_late", "push_miss", *SEED_KINDS)
 # Each judged kind's cost (its regret, over a judged row) and its unit.
-COST = {"admit": ("late + missed", "pushes"), "decline": ("wait_s", "wait-s"), "silent_decline": ("wait_s", "wait-s"),
-        "shed": ("late + missed", "pushes"), "no_shed": ("late + missed", "pushes"),
+WAITED = "coalesce(wait_s, 0) + coalesce(censored_s, 0)"
+COST = {"admit": ("late + missed", "pushes"), "decline": (WAITED, "wait-s"), "silent_decline": (WAITED, "wait-s"),
+        "shed": (WAITED, "wait-s"), "no_shed": ("late + missed", "pushes"),
         "seed_copies": ("copy_s", "copy-s"), "parent_choice": ("lag_ms / 1000.0", "lag-s"),
         "prune": ("lag_ms / 1000.0", "lag-s")}
 # The compare section's resamples, and its generator's seed.
@@ -355,7 +392,7 @@ TRUTH = {
                       ("children", "BIGINT"), ("role", "VARCHAR")),
     "node_bins": (("t_ms", "BIGINT"), ("node", "BIGINT"), ("up_queue_ms", "BIGINT")),
     "parents": (("t_ms", "BIGINT"), ("node", "BIGINT"), ("stream", "BIGINT"), ("parent", "BIGINT"), ("n", "BIGINT")),
-    "arrivals": (("t_ms", "BIGINT"), ("node", "BIGINT"), ("seq", "BIGINT"), ("how", "VARCHAR")),
+    "arrivals": (("t_ms", "BIGINT"), ("node", "BIGINT"), ("seq", "BIGINT"), ("how", "VARCHAR"), ("peer", "BIGINT")),
     "peer_samples": (("t_ms", "BIGINT"), ("node", "BIGINT"), ("peer", "BIGINT"), ("rtt_ms", "BIGINT")),
     "hosts": (("node", "BIGINT"), ("role", "VARCHAR"), ("up_bps", "BIGINT")),
 }
@@ -381,9 +418,11 @@ def tables_sql(sel, have):
     """The statements making the session's copies of the selection's
     tables: dj_sel (the jobs, a row a job and label: forecast.jobs_sql),
     dj_jobs (a row a job: bin_ms, end_ms), dj_dec_all (the decisions of
-    READ_KINDS), dj_hostile, dj_dec (those of no dishonest viewer), and of
-    each TRUTH table its rows of the jobs (dj_<table>), empty where the
-    catalog lacks it (`have`, the catalog's tables)."""
+    READ_KINDS), dj_hostile, dj_dec (those of no dishonest viewer),
+    dj_phase (verdict_seconds' phases), dj_rate (series_meta's rate and
+    streams, rate_bps and streams), and of each TRUTH table its rows of the
+    jobs (dj_<table>), empty where the catalog lacks it (`have`, the
+    catalog's tables)."""
     out = [forecast.jobs_sql(sel, "dj_sel")]
     out.append(f"""
 CREATE OR REPLACE TEMP TABLE dj_dec_all AS
@@ -411,7 +450,8 @@ SELECT DISTINCT s.k, s.src, j.bin_ms, e.end_ms FROM dj_sel s JOIN jobs j USING (
 CREATE OR REPLACE TEMP TABLE dj_phase AS
 SELECT v.k, v.src, v.sec, v.phase FROM verdict_seconds v SEMI JOIN dj_sel s ON s.k = v.k AND s.src = v.src;
 CREATE OR REPLACE TEMP TABLE dj_rate AS
-SELECT r.k, r.src, any_value(TRY_CAST(json_extract_string(r.meta, '$.rate') AS DOUBLE)) AS rate_bps
+SELECT r.k, r.src, any_value(TRY_CAST(json_extract_string(r.meta, '$.rate') AS DOUBLE)) AS rate_bps,
+       any_value(TRY_CAST(json_extract_string(r.meta, '$.streams') AS BIGINT)) AS streams
 FROM raw.runs r SEMI JOIN dj_jobs j ON j.k = r.k AND j.src = r.src GROUP BY ALL;
 """)
     return "\n".join(out)
@@ -420,15 +460,19 @@ FROM raw.runs r SEMI JOIN dj_jobs j ON j.k = r.k AND j.src = r.src GROUP BY ALL;
 def facts_sql():
     """The statements making the facts the judges share:
 
-      dj_streams  k, src, sw, streams (one more than the greatest stream
-                  the swarm's rows name) and cost_bps (the swarm's typical
-                  subscriber cost: the median of its nonzero stream_bps)
+      dj_streams  k, src, sw, streams (the first swarm's series_meta
+                  streams; else, and in another swarm, one more than the
+                  greatest stream the swarm's rows name) and cost_bps (the
+                  swarm's typical subscriber cost: the median of its
+                  nonzero stream_bps)
       dj_seed     k, src, sw, node: the swarms' seeds
       dj_role     k, src, node, role: every honest node's, the scenario's
                   (module docs)
-      dj_truth    k, src, node, t_ms, truth_bps, rate_bps, children, dt_ms
-                  and fill: the meter samples, the truth the full link's
-                  under contention (module docs)
+      dj_truth    k, src, node, t_ms, truth_bps, rate_bps, children,
+                  contended, link_bps (its link's rate from its uplink_rate
+                  steps, NULL before one), dt_ms and fill: the meter
+                  samples, the truth the full link's under contention
+                  (module docs)
       dj_minutes  k, src, role, fill, phase, node_ms (the node-minutes in
                   ms: an integer, so that sums of them don't depend on
                   their order)
@@ -448,26 +492,16 @@ def facts_sql():
     start, stop = COMPETING
     return f"""
 CREATE OR REPLACE TEMP TABLE dj_streams AS
-SELECT k, src, sw, max(stream) + 1 AS streams,
-       sketch_quantile(CASE WHEN kind IN ('admitted', 'rejected', 'seed_budget') THEN nullif(stream_bps, 0) END, 50)
-           AS cost_bps
-FROM dj_dec_all GROUP BY ALL;
+SELECT d.k, d.src, d.sw, CASE WHEN d.sw = 0 THEN coalesce(any_value(r.streams), max(d.stream) + 1)
+                              ELSE max(d.stream) + 1 END AS streams,
+       sketch_quantile(CASE WHEN d.kind IN ('admitted', 'rejected', 'seed_budget') THEN nullif(d.stream_bps, 0) END,
+                       50) AS cost_bps
+FROM dj_dec_all d LEFT JOIN dj_rate r USING (k, src) GROUP BY d.k, d.src, d.sw;
 CREATE OR REPLACE TEMP TABLE dj_seed AS
 SELECT DISTINCT k, src, sw, node FROM dj_dec_all
 WHERE kind IN ({", ".join(q(k) for k in SEED_KINDS)}) OR why IN ({", ".join(q(r) for r in SEED_RULES)})
    OR (kind = 'shed' AND why IN ({", ".join(q(r) for r in SEED_SHEDS)}))
 UNION SELECT DISTINCT k, src, 0, node FROM dj_meter_samples WHERE role = 'seed';
-CREATE OR REPLACE TEMP TABLE dj_role AS
-WITH nodes AS (SELECT DISTINCT k, src, node FROM dj_meter_samples UNION SELECT DISTINCT k, src, node FROM dj_dec),
-h AS (
-    SELECT k, src, node, true AS hosted, bool_or(role = 'seed') AS seed, any_value(up_bps) AS up_bps FROM dj_hosts
-    GROUP BY ALL)
-SELECT n.k, n.src, n.node,
-       CASE WHEN h.seed THEN 'seed' WHEN h.hosted IS NULL OR r.rate_bps IS NULL THEN 'unknown'
-            WHEN h.up_bps IS NULL OR {INTERIOR_UTILIZATION} * h.up_bps >= {PUSH_OVERHEAD} * r.rate_bps THEN 'carrier'
-            ELSE 'thin' END AS role
-FROM nodes n LEFT JOIN h USING (k, src, node) LEFT JOIN dj_rate r USING (k, src)
-ANTI JOIN dj_hostile x USING (k, src, node);
 CREATE OR REPLACE TEMP TABLE dj_truth AS
 WITH ev AS (
     SELECT e.k, e.src, e.node, e.t_us, e.kind, e.value FROM events e SEMI JOIN dj_jobs j ON j.k = e.k AND j.src = e.src
@@ -497,7 +531,7 @@ iv AS (
 SELECT f.k, f.src, f.node, f.t_ms,
        CASE WHEN f.contended AND f.full_bps IS NOT NULL THEN greatest(f.avail_bps, f.full_bps) ELSE f.avail_bps END
            AS truth_bps,
-       f.rate_bps, f.children, f.contended,
+       f.rate_bps, f.children, f.contended, f.link_bps,
        least(coalesce(lead(f.t_ms) OVER (PARTITION BY f.k, f.src, f.node ORDER BY f.t_ms) - f.t_ms, iv.iv_ms),
              iv.iv_ms) AS dt_ms
 FROM whole f LEFT JOIN iv USING (k, src);
@@ -506,6 +540,26 @@ SELECT *, CASE WHEN truth_bps > 0 AND rate_bps IS NOT NULL
                THEN CASE WHEN rate_bps >= {FILL} * truth_bps THEN 'filled' ELSE 'unfilled' END
                ELSE 'unknown' END AS fill
 FROM dj_truth;
+CREATE OR REPLACE TEMP TABLE dj_role AS
+WITH nodes AS (SELECT DISTINCT k, src, node FROM dj_meter_samples UNION SELECT DISTINCT k, src, node FROM dj_dec),
+h AS (
+    SELECT k, src, node, true AS hosted, bool_or(role = 'seed') AS seed, any_value(up_bps) AS up_bps FROM dj_hosts
+    GROUP BY ALL),
+share AS (
+    SELECT t.k, t.src, t.node, least(1, max(t.truth_bps / coalesce(t.link_bps, h.up_bps))) AS share
+    FROM dj_truth t JOIN h USING (k, src, node)
+    WHERE NOT t.contended AND t.truth_bps > 0 AND coalesce(t.link_bps, h.up_bps) > 0
+    GROUP BY ALL),
+streams AS (
+    SELECT r.k, r.src, r.rate_bps, s.streams
+    FROM dj_rate r LEFT JOIN dj_streams s ON s.k = r.k AND s.src = r.src AND s.sw = 0)
+SELECT n.k, n.src, n.node,
+       CASE WHEN h.seed THEN 'seed' WHEN h.hosted IS NULL OR r.rate_bps IS NULL OR r.streams IS NULL THEN 'unknown'
+            WHEN h.up_bps IS NULL THEN 'carrier' WHEN s.share IS NULL THEN 'unknown'
+            WHEN {INTERIOR_UTILIZATION} * h.up_bps * s.share >= {PUSH_OVERHEAD} * r.rate_bps / r.streams THEN 'carrier'
+            ELSE 'thin' END AS role
+FROM nodes n LEFT JOIN h USING (k, src, node) LEFT JOIN share s USING (k, src, node) LEFT JOIN streams r USING (k, src)
+ANTI JOIN dj_hostile x USING (k, src, node);
 CREATE OR REPLACE TEMP TABLE dj_minutes AS
 SELECT r.k, r.src, r.role, t.fill, coalesce(p.phase, {q(TAIL)}) AS phase, sum(t.dt_ms) AS node_ms
 FROM dj_role r JOIN dj_truth t USING (k, src, node)
@@ -599,9 +653,9 @@ def horizon_sql(rows, name):
 def next_sql(rows, name):
     """SQL: a CTE `name` of `rows`' (k, src, node, n, t_ms, child, sw,
     stream) child's next admission (module docs: Waits): whether it had a
-    parent of the stream at t (had: the first swarm's `parents`), and its
-    next admission's ms and parent (next_ms, next_parent: NULL where it
-    had one at t or got none)."""
+    parent of the stream at t other than the deciding node (had: the first
+    swarm's `parents`), and its next admission's ms and parent (next_ms,
+    next_parent: NULL where it had one at t or got none)."""
     return f"""{name}_adm AS (
     SELECT d.k, d.src, d.node, d.n, arg_min(a.node, a.t_ms) AS next_parent, min(a.t_ms) AS next_ms
     FROM {rows} d JOIN dj_dec_all a ON a.k = d.k AND a.src = d.src AND a.kind = 'admitted' AND a.peer = d.child
@@ -609,7 +663,7 @@ def next_sql(rows, name):
     GROUP BY ALL
 ), {name}_par AS (
     SELECT d.k, d.src, d.node, d.n,
-           bool_or(p.parent IS NOT NULL AND p.from_ms <= d.t_ms) AS had,
+           bool_or(p.parent IS NOT NULL AND p.parent <> d.node AND p.from_ms <= d.t_ms) AS had,
            arg_min(p.parent, p.from_ms) FILTER (WHERE p.parent IS NOT NULL AND p.from_ms > d.t_ms) AS next_parent,
            min(p.from_ms) FILTER (WHERE p.parent IS NOT NULL AND p.from_ms > d.t_ms) AS next_ms
     FROM {rows} d JOIN dj_piv p ON p.k = d.k AND p.src = d.src AND p.node = d.child AND p.stream = d.stream
@@ -745,8 +799,8 @@ def shed_sql():
     kept = "(a.committed_bps - coalesce(a.closed, 1) * a.c)"
     room = f"({INTERIOR_UTILIZATION} * h.truth_bps - {kept})"
     roomy = f"({room} >= a.rank * a.c AND NOT coalesce(h.overloaded, false))"
-    wrong = (f"CASE WHEN a.unmeasured OR h.truth_bps IS NULL OR a.committed_bps IS NULL OR a.c IS NULL THEN NULL "
-             f"ELSE {roomy} END")
+    wrong = (f"CASE WHEN a.unmeasured OR a.dishonest_child OR h.truth_bps IS NULL OR a.committed_bps IS NULL "
+             f"OR a.c IS NULL THEN NULL ELSE {roomy} END")
     return f"""
 WITH a0 AS (
     SELECT d.*, d.peer AS child,
@@ -754,17 +808,24 @@ WITH a0 AS (
     FROM dj_dec d WHERE d.kind = 'shed' AND d.why = 'saturated'
 ), a AS (
     SELECT a0.*, coalesce(nullif(c.stream_bps, 0), s.cost_bps) AS c,
-           a0.committed_bps <= coalesce(a0.others_bps, 0) AS unmeasured
+           a0.committed_bps <= coalesce(a0.others_bps, 0) AS unmeasured, x.node IS NOT NULL AS dishonest_child
     FROM a0 ASOF LEFT JOIN (SELECT * FROM dj_dec_all WHERE kind IN ('admitted', 'rejected') AND stream_bps > 0) c
          ON c.k = a0.k AND c.src = a0.src AND c.node = a0.node AND c.sw = a0.sw AND c.stream = a0.stream
             AND a0.t_ms >= c.t_ms
     LEFT JOIN dj_streams s ON s.k = a0.k AND s.src = a0.src AND s.sw = a0.sw
+    LEFT JOIN dj_hostile x ON x.k = a0.k AND x.src = a0.src AND x.node = a0.peer
 ), {horizon_sql("a", "h")}, {next_sql("a", "par")},
-{pushes_sql("(SELECT * FROM a WHERE rank = 1)", "pm", "d.t_ms", f"d.t_ms + {HORIZON_MS}")}
+pm AS (
+    SELECT a.k, a.src, a.node, a.n, count(*) FILTER (WHERE p.kind = 'push_late') AS late,
+           count(*) FILTER (WHERE p.kind = 'push_miss') AS missed
+    FROM a JOIN dj_dec_all p ON p.k = a.k AND p.src = a.src AND p.node = a.child AND p.peer = a.node AND p.sw = a.sw
+         AND p.stream = a.stream AND p.kind IN ('push_late', 'push_miss') AND {within("a.t_ms", "p.t_ms")}
+    GROUP BY ALL
+)
 SELECT {judged_row(
         k="a.k", src="a.src", node="a.node", n="a.n", sw="a.sw", t_ms="a.t_ms", kind="'shed'", rule="a.why",
-        how=f"CASE WHEN a.unmeasured THEN 'unmeasured' WHEN {wrong} IS NULL THEN NULL WHEN {roomy} THEN 'room' "
-            "ELSE 'no_room' END",
+        how=f"CASE WHEN a.unmeasured THEN 'unmeasured' WHEN a.dishonest_child THEN 'dishonest_child' "
+            f"WHEN {wrong} IS NULL THEN NULL WHEN {roomy} THEN 'room' ELSE 'no_room' END",
         wrong=wrong, truth_bps="h.truth_bps", carried_bps=kept, room_bps=room, cost_bps="a.c",
         late="coalesce(pm.late, 0)", missed="coalesce(pm.missed, 0)", queue_ms="h.queue_ms")},
        {wait_cols()}
@@ -886,8 +947,8 @@ def lag_sql(rows, name):
 )"""
 
 
-def parent_choice_sql():
-    """The parent_choice and prune judges' rows."""
+def choice_sql():
+    """The parent_choice judge's rows, with the stream."""
     return f"""
 WITH c AS (
     SELECT d.*, CASE WHEN d.action IN ('graft', 'switch') THEN d.peer ELSE d.parent END AS choice
@@ -911,51 +972,79 @@ SELECT {judged_row(
             f"WHEN pc.choice_ms - pc.best_ms > {SWITCH_MARGIN_MS} THEN 'later' ELSE 'best' END",
         wrong=f"CASE WHEN p.chunks IS NULL OR pc.choice_ms IS NULL THEN NULL WHEN pc.choice_dishonest THEN pc.honest "
               f"ELSE pc.choice_ms - pc.best_ms > {SWITCH_MARGIN_MS} END",
-        lag_ms="pc.choice_ms - pc.best_ms")}
+        lag_ms="pc.choice_ms - pc.best_ms")},
+       c.stream
 FROM c LEFT JOIN pc ON pc.k = c.k AND pc.src = c.src AND pc.node = c.node AND pc.n = c.n
 LEFT JOIN lag_pub p ON p.k = c.k AND p.src = c.src AND p.node = c.node AND p.n = c.n
-UNION ALL
-SELECT * FROM (
-    WITH p AS (
-        SELECT d.*, (SELECT arg_min(v.parent, v.from_ms) FROM dj_piv v WHERE v.k = d.k AND v.src = d.src
-                         AND v.node = d.node AND v.stream = d.stream AND v.parent IS NOT NULL
-                         AND v.from_ms >= d.t_ms AND v.from_ms <= d.t_ms + {HORIZON_MS}) AS next_parent
-        FROM dj_dec d WHERE d.kind = 'pruned' AND d.sw = 0
-    ), cand AS (
-        SELECT k, src, node, n, t_ms, stream, peer AS x FROM p
-        UNION ALL SELECT k, src, node, n, t_ms, stream, next_parent FROM p
-    ), {lag_sql("cand", "lag")},
-    pr AS (
-        SELECT p.k, p.src, p.node, p.n, any_value(a.lag_ms) AS pruned_ms, any_value(b.lag_ms) AS next_ms
-        FROM p JOIN lag a ON a.k = p.k AND a.src = p.src AND a.node = p.node AND a.n = p.n AND a.x = p.peer
-        JOIN lag b ON b.k = p.k AND b.src = p.src AND b.node = p.node AND b.n = p.n
-             AND b.x IS NOT DISTINCT FROM p.next_parent
-        GROUP BY ALL
-    )
-    SELECT {judged_row(
-            k="p.k", src="p.src", node="p.node", n="p.n", sw="p.sw", t_ms="p.t_ms", kind="'prune'", rule="p.why",
-            how=f"CASE WHEN u.chunks IS NULL OR pr.pruned_ms IS NULL OR pr.next_ms IS NULL THEN NULL "
-                f"WHEN pr.next_ms - pr.pruned_ms > {SWITCH_MARGIN_MS} THEN 'pruned_sooner' ELSE 'replaced' END",
-            wrong=f"CASE WHEN u.chunks IS NULL OR pr.pruned_ms IS NULL OR pr.next_ms IS NULL THEN NULL "
-                  f"ELSE pr.next_ms - pr.pruned_ms > {SWITCH_MARGIN_MS} END",
-            lag_ms="pr.next_ms - pr.pruned_ms")}
-    FROM p LEFT JOIN pr ON pr.k = p.k AND pr.src = p.src AND pr.node = p.node AND pr.n = p.n
-    LEFT JOIN lag_pub u ON u.k = p.k AND u.src = p.src AND u.node = p.node AND u.n = p.n
-)
+"""
+
+
+def prune_sql():
+    """The prune judge's rows (module docs), over dj_choice's parent
+    choices."""
+    how = (f"CASE WHEN u.k IS NULL THEN NULL WHEN dl.delivered IS NULL THEN 'idle' "
+           f"WHEN w.to_sec <= w.sec THEN 'choice' WHEN l.before_ms IS NULL OR l.after_ms IS NULL THEN NULL "
+           f"WHEN l.after_ms - l.before_ms > {SWITCH_MARGIN_MS} THEN 'worse' ELSE 'no_worse' END")
+    return f"""
+WITH p AS (
+    SELECT d.* FROM dj_dec d WHERE d.kind = 'pruned' AND d.sw = 0
+), dl AS (
+    SELECT p.k, p.src, p.node, p.n, count(*) AS delivered
+    FROM p JOIN dj_arrivals a ON a.k = p.k AND a.src = p.src AND a.node = p.node AND a.peer = p.peer
+         AND a.how = 'push' AND a.t_ms > p.t_ms - {PRUNE_SILENCE_MS} AND a.t_ms <= p.t_ms
+    JOIN dj_pub b ON b.k = a.k AND b.src = a.src AND b.seq = a.seq AND b.stream = p.stream
+    GROUP BY ALL
+), op AS (
+    SELECT p.k, p.src, p.node, p.n, max(v.from_ms) AS open_ms
+    FROM p JOIN dj_piv v ON v.k = p.k AND v.src = p.src AND v.node = p.node AND v.stream = p.stream
+         AND v.parent = p.peer AND v.from_ms <= p.t_ms
+    GROUP BY ALL
+), ch AS (
+    SELECT p.k, p.src, p.node, p.n, min(c.t_ms) AS choice_ms
+    FROM p JOIN dj_choice c ON c.k = p.k AND c.src = p.src AND c.node = p.node AND c.stream = p.stream AND c.wrong
+         AND c.t_ms >= p.t_ms AND c.t_ms <= p.t_ms + {HORIZON_MS}
+    GROUP BY ALL
+), w AS (
+    SELECT p.k, p.src, p.node, p.n, p.stream, p.t_ms // 1000 AS sec,
+           greatest(coalesce(op.open_ms, 0), p.t_ms - {HORIZON_MS}) // 1000 AS from_sec,
+           least(coalesce(ch.choice_ms, p.t_ms + {HORIZON_MS}), p.t_ms + {HORIZON_MS}) // 1000 AS to_sec
+    FROM p LEFT JOIN op ON op.k = p.k AND op.src = p.src AND op.node = p.node AND op.n = p.n
+    LEFT JOIN ch ON ch.k = p.k AND ch.src = p.src AND ch.node = p.node AND ch.n = p.n
+), l AS (
+    SELECT w.k, w.src, w.node, w.n,
+           sum(x.lag_sum) FILTER (WHERE x.sec < w.sec) / nullif(sum(x.chunks) FILTER (WHERE x.sec < w.sec), 0)
+               AS before_ms,
+           sum(x.lag_sum) FILTER (WHERE x.sec > w.sec) / nullif(sum(x.chunks) FILTER (WHERE x.sec > w.sec), 0)
+               AS after_ms
+    FROM w JOIN dj_lagsec x ON x.k = w.k AND x.src = w.src AND x.node = w.node AND x.stream = w.stream
+         AND x.sec >= w.from_sec AND x.sec <= w.to_sec
+    GROUP BY ALL
+), u AS (SELECT DISTINCT k, src FROM dj_pub)
+SELECT {judged_row(
+        k="p.k", src="p.src", node="p.node", n="p.n", sw="p.sw", t_ms="p.t_ms", kind="'prune'", rule="p.why",
+        how=how, wrong=f"CASE {how} WHEN 'idle' THEN false WHEN 'no_worse' THEN false WHEN 'worse' THEN true END",
+        lag_ms="l.after_ms - l.before_ms")}
+FROM p JOIN w ON w.k = p.k AND w.src = p.src AND w.node = p.node AND w.n = p.n
+LEFT JOIN dl ON dl.k = p.k AND dl.src = p.src AND dl.node = p.node AND dl.n = p.n
+LEFT JOIN l ON l.k = p.k AND l.src = p.src AND l.node = p.node AND l.n = p.n
+LEFT JOIN u ON u.k = p.k AND u.src = p.src
 """
 
 
 def waits_sql():
     """The statement making dj_wait: each wait's charge (module docs:
-    Waits), the decline (k, src, node, n) it is charged to, with its
-    wait_s (NULL where censored) and censored_s (NULL where not), from
-    the decline rows of dj_adm and dj_silent."""
+    Waits), the decline or shed row (k, src, node, n) it is charged to,
+    with its wait_s (NULL where censored) and censored_s (NULL where not),
+    from the decline rows of dj_adm and dj_silent and the rows of
+    dj_shed."""
     return """
 CREATE OR REPLACE TEMP TABLE dj_wait AS
 WITH r AS (
     SELECT k, src, node, n, t_ms, child, sw, stream, wrong, had, next_ms FROM dj_adm WHERE kind = 'decline'
     UNION ALL
     SELECT k, src, node, n, t_ms, child, sw, stream, wrong, had, next_ms FROM dj_silent
+    UNION ALL
+    SELECT k, src, node, n, t_ms, child, sw, stream, wrong, had, next_ms FROM dj_shed
 ), c AS (
     SELECT *, row_number() OVER (PARTITION BY k, src, child, sw, stream, next_ms ORDER BY t_ms, node, n) AS i
     FROM r WHERE wrong AND NOT had AND child IS NOT NULL
@@ -974,11 +1063,6 @@ def judged_sql():
     waited = ", ".join(
         "coalesce(w.wait_s, CASE WHEN w.censored_s IS NULL THEN 0 END) AS wait_s" if c == "wait_s"
         else "w.censored_s" if c == "censored_s" else f"r.{c}" for c in JUDGED_COLS)
-    shed_wait = ", ".join(
-        "CASE WHEN r.had OR r.next_ms IS NOT NULL THEN coalesce(r.next_ms - r.t_ms, 0) / 1000.0 END AS wait_s"
-        if c == "wait_s" else
-        "CASE WHEN NOT r.had AND r.next_ms IS NULL THEN (j.end_ms - r.t_ms) / 1000.0 END AS censored_s"
-        if c == "censored_s" else f"r.{c}" for c in JUDGED_COLS)
     return f"""
 CREATE OR REPLACE TEMP TABLE dj_adm AS {admission_sql()};
 {depth_sql()}
@@ -986,14 +1070,17 @@ CREATE OR REPLACE TEMP TABLE dj_silent AS {silent_sql()};
 CREATE OR REPLACE TEMP TABLE dj_shed AS {shed_sql()};
 {waits_sql()}
 CREATE OR REPLACE TEMP TABLE dj_copies AS {copies_sql()};
+CREATE OR REPLACE TEMP TABLE dj_choice AS {choice_sql()};
+CREATE OR REPLACE TEMP TABLE dj_prune AS {prune_sql()};
 CREATE OR REPLACE TEMP TABLE dj_rows AS
 SELECT {cols} FROM dj_adm WHERE kind = 'admit'
 UNION ALL SELECT {waited} FROM dj_adm r LEFT JOIN dj_wait w USING (k, src, node, n) WHERE r.kind = 'decline'
 UNION ALL SELECT {waited} FROM dj_silent r LEFT JOIN dj_wait w USING (k, src, node, n)
-UNION ALL SELECT {shed_wait} FROM dj_shed r JOIN dj_jobs j USING (k, src)
+UNION ALL SELECT {waited} FROM dj_shed r LEFT JOIN dj_wait w USING (k, src, node, n)
 UNION ALL ({no_shed_sql()})
 UNION ALL SELECT {cols} FROM dj_copies
-UNION ALL ({parent_choice_sql()});
+UNION ALL SELECT {cols} FROM dj_choice
+UNION ALL SELECT {cols} FROM dj_prune;
 CREATE OR REPLACE TEMP TABLE dj_judged AS
 SELECT r.*, coalesce(o.role, 'unknown') AS role, coalesce(t.fill, 'unknown') AS fill,
        coalesce(p.phase, {q(TAIL)}) AS phase
@@ -1170,12 +1257,12 @@ class Table:
 
 
 COMPARE_COLS = ("arm", "base", "kind", "role", "unit", "pairs", "cells", "seeds", "base_regret", "regret", "change",
-                "ratio", "ratio_lo", "ratio_hi", "base_wrong", "wrong", "wrong_change")
+                "one_cost", "ratio", "ratio_lo", "ratio_hi", "base_wrong", "wrong", "wrong_change")
 
 
 def ratio(x, y):
-    """The arm's regret `y` over the base's `x`: 1 where neither has any,
-    infinite where the base has none; None where either is unknown."""
+    """`y` over `x`: 1 where both are 0, infinite where `x` alone is;
+    None where either is unknown."""
     if x is None or y is None:
         return None
     if x == 0:
@@ -1186,7 +1273,8 @@ def ratio(x, y):
 def compare(rows, base=None):
     """The compare section (module docs) from runs_sql's rows (dicts):
     each arm but `base` against it, a row each (kind, role), by the
-    ratio of their regrets, the greatest first."""
+    ratio of their regrets with one wrong decision's cost added to each,
+    the greatest first."""
     by_arm = {}
     for r in rows:
         by_arm.setdefault(r["arm"], {})[(r["cell"], r["seed"], r["kind"], r["role"])] = r
@@ -1212,16 +1300,20 @@ def compare(rows, base=None):
             cells = sorted({c for c, _ in pairs})
             seeds_of = {c: [s for x, s in pairs if x == c] for c in cells}
 
-            def rate(side, picked, field):
-                num = sum(side[(c, s, kind, role)][field] for c, s in picked)
-                den = sum(side[(c, s, kind, role)]["node_min"] or 0 for c, s in picked)
-                return num / den if den else None
+            def total(side, picked, field):
+                return sum(side[(c, s, kind, role)][field] or 0 for c, s in picked)
 
+            def rate(side, picked, field, plus=0.0):
+                den = total(side, picked, "node_min")
+                return (total(side, picked, field) + plus) / den if den else None
+
+            wrongs = total(a, pairs, "wrong") + total(b, pairs, "wrong")
+            one = (total(a, pairs, "cost") + total(b, pairs, "cost")) / wrongs if wrongs else 0.0
             rng = random.Random(f"{BOOT_SEED}:{arm}:{kind}:{role}")
             boots = []
             for _ in range(BOOT):
                 picked = [(c, rng.choice(seeds_of[c])) for c in cells for _ in seeds_of[c]]
-                x = ratio(rate(a, picked, "cost"), rate(b, picked, "cost"))
+                x = ratio(rate(a, picked, "cost", one), rate(b, picked, "cost", one))
                 if x is not None:
                     boots.append(x)
             lo, hi = (sketch.quantile(boots, LO), sketch.quantile(boots, HI)) if boots else (None, None)
@@ -1229,14 +1321,15 @@ def compare(rows, base=None):
             xw, yw = rate(a, pairs, "wrong"), rate(b, pairs, "wrong")
             out.append([arm, base, kind, role, COST.get(kind, (None, None))[1], len(pairs), len(cells),
                         min(len(v) for v in seeds_of.values()), x, y, None if x is None or y is None else y - x,
-                        ratio(x, y), lo, hi, xw, yw, None if xw is None or yw is None else yw - xw])
+                        one, ratio(rate(a, pairs, "cost", one), rate(b, pairs, "cost", one)), lo, hi, xw, yw,
+                        None if xw is None or yw is None else yw - xw])
 
     def rank(r):
         # Read through the sketch, so that ratios a float's rounding
         # alone sets apart tie.
         down = lambda v: (v is None, -sketch.floor(float(v)) if v is not None else 0)  # noqa: E731
         at = lambda v, vs: vs.index(v) if v in vs else len(vs)  # noqa: E731
-        return (r[0], *down(r[11]), *down(r[12]), at(r[2], KINDS), at(r[3], (*ROLES, "all")))
+        return (r[0], *down(r[12]), *down(r[13]), at(r[2], KINDS), at(r[3], (*ROLES, "all")))
 
     out.sort(key=rank)
     return Table(COMPARE_COLS, out)

@@ -334,18 +334,22 @@ decide reading the truth over the next 10 s at the protocol's own
 target), silent declines (of an honest peer), sheds (with room while the
 uplink wasn't overloaded: no standing queue, no pushes missed while
 overcommitted) and missed sheds, an adaptive seed's copies (above or
-below what the truth pays for), parent choices and prunes (a candidate
-that would have delivered sooner in hindsight, a dishonest one never).
-Rows read before a node had a subscriber's cost and declines of
-dishonest children are set apart, and a child's wait for a parent is
-charged once, its censored waits apart. By `--section`: judged (per arm,
-kind, role (seed, carrier, thin: the scenario's, a viewer by whether its
-uplink can carry the stream) and fill (the node's write rate against its
-truth), and `--by` cell or phase: error rates, regret (each kind's cost
-per node-minute, in its unit) and its costs), compare (each arm against
-`--base`, the first by name without it, over the (cell, seed) pairs both
-ran: each kind's regret, its change and ratio, with a bootstrap interval
-of each cell's seeds, the greatest ratio first), shortfall (at each false
+below what the truth pays for), parent choices (a candidate that would
+have delivered sooner in hindsight, a dishonest one never) and prunes
+(of a parent still pushing to the node, after which its own lag rose).
+Rows read before a node had a subscriber's cost and declines and sheds
+of dishonest children are set apart; a child's wait for a parent, after
+a decline or a shed, is charged once, its time to the run's end where no
+admission ends it (counted apart), and a prune isn't charged what its
+node's next wrong parent choice is. By `--section`: judged (per arm, kind,
+role (seed, carrier, thin: the scenario's, a viewer by whether its uplink
+pays for a subscriber of one stream) and fill (the node's write rate
+against its truth), and `--by` cell or phase: error rates, regret (each
+kind's cost per node-minute, in its unit) and its costs), compare (each
+arm against `--base`, the first by name without it, over the (cell, seed)
+pairs both ran: each kind's regret, its change and ratio, one wrong
+decision's cost added to each side, with a bootstrap interval of each
+cell's seeds, the greatest ratio first), shortfall (at each false
 decline, the shortfall split into the meter's share, its reading below
 truth, and the margin's, its target scaled below the protocol's), every
 one by default. Runs without decisions are left out, a selection of none
