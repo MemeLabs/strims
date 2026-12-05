@@ -787,6 +787,13 @@ sims = ["strims-sim"]
 type = "int"
 description = "The median of the honest viewers' link counts over their stats samples from NET_WARM after their arrival on, while they were there (Report::link_counts)."
 
+[rows.live_window_ms]
+sims = ["strims-sim"]
+type = "int"
+unit = "ms"
+description = "The first swarm's live window in ms of its stream: the time a node's store ring spans, its bytes (its window's chunks times their size) over the bytes a second its seed's writer fills it with, which a unit signed early fills to its end with data-less chunks. A peer sends a chunk only while its store holds it, and a viewer reads one only while its own does, so a frame is read at most about two windows after it was written, short of the stream's end."
+notes.strims-sim = "Scenario swarm 0's `SwarmOptions::live_window` times its `chunk_size`, the node's defaults filling what the scenario leaves unset, over the ring's fill: a media swarm's units (`MediaLog::units`, each `unit_chunks` chunks however early it was signed) over its seconds, a frame swarm's stream rate (`SwarmSpec::rate`), whose units are all full; left out without a swarm or a fill."
+
 [rows.links_p90]
 sims = ["strims-sim"]
 type = "int"

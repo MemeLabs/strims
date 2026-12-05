@@ -1588,6 +1588,9 @@ impl Report {
             .swarms
             .get(swarm)
             .map_or(1, |s| s.options.stream_count.max(1));
+        if let Some(ms) = self.live_window_ms(swarm) {
+            j.int(RowInt::LiveWindowMs, ms);
+        }
         j.int(RowInt::Streams, streams as u64)
             .num(RowNum::Delivery, self.delivery(swarm))
             .int(RowInt::LagP50Ms, u64::from(lag.p50))
@@ -2198,6 +2201,39 @@ impl Report {
             RowNum::MsgsPerPayload,
             up.messages() as f64 / up.payloads.max(1) as f64,
         );
+    }
+
+    /// Swarm `swarm`'s live window in ms of its stream: the time a node's
+    /// store ring spans, its bytes (its window's chunks times their size,
+    /// the node's defaults filling what the scenario leaves unset, as
+    /// `Swarm::new` fills them) over the bytes a second its writer fills
+    /// it with; `None` without the swarm or a fill. A media swarm's writer
+    /// moves the ring a whole unit (`MediaLog::unit_chunks` chunks) at each
+    /// signing, early or full: an early unit's chunks past its data are
+    /// data-less (`strims_ppspp::Writer::flush`) but hold their places in
+    /// the ring, so a stream signed early fills it faster than it sends
+    /// data ([`Report::swarm_rate`]); its fill is its units' chunks over
+    /// its seconds. A frame swarm's writer signs full units alone, so its
+    /// fill is its stream's rate ([`crate::spec::SwarmSpec::rate`]). A peer sends a
+    /// chunk only while its store holds it, and a viewer reads one only
+    /// while its own does, so a viewer that gets its chunks as they leave
+    /// its senders' windows reads them about two windows late: what bounds
+    /// the lag a starved viewer's frames read at.
+    pub(crate) fn live_window_ms(&self, swarm: usize) -> Option<u64> {
+        let s = self.scenario.swarms.get(swarm)?;
+        let o = s
+            .options
+            .clone()
+            .assign_defaults(&strims_ppspp::SwarmOptions::default_options());
+        let fill = match self.media.get(swarm).and_then(Option::as_ref) {
+            Some(m) => {
+                let bytes = m.units as f64 * m.unit_chunks as f64 * m.chunk as f64;
+                bytes / s.stop.saturating_sub(s.start).as_secs_f64().max(1e-9)
+            }
+            None => s.rate(),
+        };
+        let bytes = (o.live_window as f64) * (o.chunk_size as f64);
+        (fill > 0.0).then(|| (bytes * 1e3 / fill).round() as u64)
     }
 
     /// The request windows of the honest hosts' open channels of `swarm`
@@ -3262,6 +3298,79 @@ mod tests {
             loops: None,
             skipped_faults: Vec::new(),
         }
+    }
+
+    /// The live window is the store's bytes over the stream's rate: a
+    /// 1 KiB frame every 250 ms in a window of `LIVE_WINDOW` 1 KiB chunks
+    /// is 256 s of stream, and the calibration's `WAN_WINDOW` at
+    /// `WAN_RATE` 16 s, in 4 KiB chunks too (`with_chunks` keeps the
+    /// window's bytes).
+    #[test]
+    fn live_window_is_the_stores_bytes_over_the_rate() {
+        use crate::calibration::{WAN_RATE, WAN_WINDOW};
+        let mut r = seed_reading(|_| 0);
+        assert_eq!(r.live_window_ms(0), Some(256_000));
+        assert_eq!(r.live_window_ms(1), None);
+        let (seed, viewers) = (
+            r.scenario.swarms[0].seed,
+            r.scenario.swarms[0].viewers.clone(),
+        );
+        let wan = SwarmSpec::live(
+            seed,
+            viewers,
+            WAN_RATE,
+            Duration::ZERO,
+            Duration::from_secs(100),
+        )
+        .with_live_window(WAN_WINDOW);
+        r.scenario.swarms[0] = wan.clone();
+        assert_eq!(r.live_window_ms(0), Some(16_000));
+        r.scenario.swarms[0] = wan.with_chunks(4096, 32768).unwrap();
+        assert_eq!(r.live_window_ms(0), Some(16_000));
+    }
+
+    /// A media swarm's ring moves a whole unit at each signing, whatever
+    /// data the unit holds. `WAN_WINDOW`'s 4 MiB, in 4 KiB chunks signed 8
+    /// at a time, of a 128 kbit/s encoder's units signed every 200 ms
+    /// (`128c`, `u8,t200`: 5 units of 32 KiB a second, 16 kB of data) span
+    /// 25.6 s, not the 262 s that 16 kB a second of data would fill. Units
+    /// signed full alone at `WAN_RATE` span the 16 s of their data.
+    #[test]
+    fn live_window_of_media_is_the_ring_over_its_units() {
+        use crate::calibration::{WAN_RATE, WAN_WINDOW};
+        use crate::report::MediaLog;
+        use strims_wan::live::{Encoder, Sign};
+        let mut r = seed_reading(|_| 0);
+        let secs = 100;
+        let s = &r.scenario.swarms[0];
+        r.scenario.swarms[0] = SwarmSpec::live(
+            s.seed,
+            s.viewers.clone(),
+            WAN_RATE,
+            Duration::ZERO,
+            Duration::from_secs(secs),
+        )
+        .with_live_window(WAN_WINDOW)
+        .with_chunks(4096, 32768)
+        .unwrap()
+        .with_media(
+            Encoder::parse("128c").unwrap(),
+            Sign::parse("u8,t200").unwrap().unwrap(),
+        );
+        assert_eq!(r.scenario.swarms[0].options.chunks_per_signature, 8);
+        let log = |units: u64, sent_bytes: u64| MediaLog {
+            units,
+            sent_bytes,
+            unit_chunks: 8,
+            chunk: 4096,
+            ..MediaLog::default()
+        };
+        r.media = vec![Some(log(5 * secs, 16_000 * secs))];
+        assert_eq!(r.live_window_ms(0), Some(25_600));
+        r.media = vec![Some(log(8 * secs, 8 * 32768 * secs))];
+        assert_eq!(r.live_window_ms(0), Some(16_000));
+        r.media = vec![Some(log(0, 0))];
+        assert_eq!(r.live_window_ms(0), None);
     }
 
     /// A seed (0), three honest viewers (1-3) and a hostile host (4), each

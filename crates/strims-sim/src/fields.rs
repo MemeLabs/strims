@@ -667,6 +667,23 @@ pub(crate) enum RowInt {
     /// from NET_WARM after their arrival on, while they were there
     /// (Report::link_counts).
     LinksP50,
+    /// The first swarm's live window in ms of its stream: the time a node's
+    /// store ring spans, its bytes (its window's chunks times their size) over
+    /// the bytes a second its seed's writer fills it with, which a unit signed
+    /// early fills to its end with data-less chunks. A peer sends a chunk only
+    /// while its store holds it, and a viewer reads one only while its own
+    /// does, so a frame is read at most about two windows after it was written,
+    /// short of the stream's end.
+    ///
+    /// strims-sim: Scenario swarm 0's `SwarmOptions::live_window` times its
+    /// `chunk_size`, the node's defaults filling what the scenario leaves
+    /// unset, over the ring's fill: a media swarm's units (`MediaLog::units`,
+    /// each `unit_chunks` chunks however early it was signed) over its seconds,
+    /// a frame swarm's stream rate (`SwarmSpec::rate`), whose units are all
+    /// full; left out without a swarm or a fill.
+    ///
+    /// Unit: ms.
+    LiveWindowMs,
     /// The p90 of the honest viewers' link counts over their stats samples from
     /// NET_WARM after their arrival on, while they were there
     /// (Report::link_counts).
@@ -1471,6 +1488,7 @@ impl RowInt {
             RowInt::LagP99MsWho(i) => at(&ROWINT_LAG_P99_MS_WHO, i),
             RowInt::Liars => "liars",
             RowInt::LinksP50 => "links_p50",
+            RowInt::LiveWindowMs => "live_window_ms",
             RowInt::LinksP90 => "links_p90",
             RowInt::LoopLenP50 => "loop_len_p50",
             RowInt::LoopLifePPMs(i) => at(&ROWINT_LOOP_LIFE_P_P_MS, i),
