@@ -20,14 +20,16 @@
 A matrix (matrices/*.toml) names tests that run one config from their
 environment and print one `ROW {json}` line: a strims-sim sweep (target
 "scenarios") under STRIMS_SIM_JOB=1, which runs the one seed
-STRIMS_SIM_SEED names. It names the arms to run them at (git refs), the
-environment every job shares, and the axes whose product gives the jobs:
+STRIMS_SIM_SEED names. It names the arms to run them at (git refs, each
+with settings of its own or none), the environment every job shares, and
+the axes whose product gives the jobs:
 
   package = "strims-sim"        # the tests' crate,
   target = "scenarios"          # integration test target
   test = "calibration_star"     # and test, or a list of tests (an axis)
   slot_mem_gib = 3              # the memory one job needs
   [arms]    name = "git ref"
+            told = { ref = "git ref", env = { SIM_W = "on" } }  # an arm with settings
   [env]     SIM_X = "fixed"
   [axes]    SIM_Y = ["a", "b"]
   [canary]  STRIMS_SIM_STREAM_SECS = "5"  # overrides for the canary job (below)
@@ -38,6 +40,16 @@ environment every job shares, and the axes whose product gives the jobs:
   when = { SIM_Y = ["b"] }      # the jobs it selects
   from = { SIM_Y = "a" }        # wait for the job with this env instead,
   set = { SIM_Z = "field:round" }  # and take SIM_Z from its row
+
+An arm is a git ref, or a table of `ref`, its git ref, and `env`, a table
+of strings: settings its jobs take (no other key; a table without `env`,
+or with it empty, is its ref alone). A job's environment is [env], its
+arm's settings over that, and its axes' values over both: a setting may
+override [env], and one an axis sets is an error, as is a [[derive]]
+`set` naming one ([[derive]]'s `when` and `from` may name them). A job of
+an arm with settings is the job a matrix with those settings in [env] and
+the arm a plain ref gives, of the same id and key (below), so either form
+reuses the other's rows. A testbed matrix's arms are refs alone (below).
 
 A [[derive]] table's jobs each wait for the job of the same arm, test
 and environment but for `from`, which is a job of the matrix whether or
@@ -128,10 +140,10 @@ A test job is expected to take the mean wall of the latest 64 earlier
 rows of its test and environment, seeds aside, here in any matrix
 (another arm's too; code and instance types change what a job takes);
 else of its matrix's cell, the rows whose environment is the matrix's
-[env] but for its axes and what [[derive]] sets (another value of an
-axis), else whose environment has the matrix's [env] among other
-variables (a knob it doesn't name); else, once some have run, the mean of
-its matrix's jobs this run; else a minute. target/sim-farm/walls.jsonl
+[env] under the job's arm's settings but for its axes and what [[derive]]
+sets (another value of an axis), else whose environment has that among
+other variables (a knob it doesn't name); else, once some have run, the
+mean of its matrix's jobs this run; else a minute. target/sim-farm/walls.jsonl
 holds the test, environment, wall and time of every test row but those
 with `from` (each run of a job once). A row that ran strims-sim's 1 ms
 step (STRIMS_SIM_TICK_US, else from before 2026-11-24 05:42 UTC or of a
@@ -465,7 +477,8 @@ containers in real time. Its jobs are its arms by its axes by `repeats`:
   [artifacts] NODE_BIN = "$CARGO_TARGET_DIR/release/examples/testbed_node"
               TABLES_BIN = "$CARGO_TARGET_DIR/release/examples/testbed_tables"
   [files]     TOPOLOGY = "mesh3"
-  [arms] [env] [axes]           as above; no [report] (below)
+  [arms] [env] [axes]           as above, an arm a git ref alone (below);
+                                no [report] (below)
 
 build runs the commands with bash in the arm's worktree, under
 target/sim-farm/build.lock and with a test arm's CARGO_TARGET_DIR and
@@ -564,7 +577,9 @@ what differs between hosts hits every arm alike and runs compare within a
 host. An environment's arms each go first equally often only when its
 repeats are a multiple of the arms (3 repeats of 2 arms put one first
 twice). A comparison takes as many runs'
-time as it has arms; paired = false sends every job its own way.
+time as it has arms; paired = false sends every job its own way. A
+testbed arm is a git ref, with no settings of its own: the jobs of a
+group are its arms' runs of one environment, which the group hashes.
 
 A finished run's out dir comes back to target/sim-farm/<matrix>/runs/<id>/
 (packed on the host, as root if the worker can't read it), a few runs at
@@ -1180,9 +1195,10 @@ class Matrix:
         self.name = self.path.stem
         m = tomllib.loads(self.path.read_text())
         self.kind = m.get("kind", "test")
-        self.arms = {k: str(v) for k, v in m["arms"].items()}
         self.env = {k: str(v) for k, v in m.get("env", {}).items()}
         self.axes = {k: [str(x) for x in v] for k, v in m.get("axes", {}).items()}
+        # arm -> its git ref, and arm -> the settings it layers over [env]
+        self.arms, self.arm_env = self.parse_arms(m["arms"])
         # The sim whose rows its jobs write, None for a testbed's.
         self.sim: str | None = None
         if self.kind == "testbed":
@@ -1211,6 +1227,37 @@ class Matrix:
         self.state = FARM / self.name
         self.commits: dict[str, str] = {}
         self.sources: dict[str, str] = {}
+
+    def parse_arms(self, arms: dict) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
+        """[arms]' refs, and each arm's settings: none for an arm that is a
+        git ref, its `env` for one that is a table {ref, env}. A test
+        matrix's job of an arm takes [env], then the arm's settings, then
+        its axes, so a setting may override [env] but no axis."""
+        def bad(name: str, msg: str):
+            sys.exit(f"{self.path}: [arms] {name}: {msg}")
+
+        refs, envs = {}, {}
+        for name, v in arms.items():
+            if not isinstance(v, dict):
+                refs[name], envs[name] = str(v), {}
+                continue
+            # A testbed's paired group hashes the environment its arms
+            # share (testbed_jobs).
+            if self.kind == "testbed":
+                bad(name, "a testbed matrix's arm is a git ref alone: the arms of a paired group run one "
+                          "environment, [env]'s and the axes'")
+            extra = sorted(set(v) - {"ref", "env"})
+            if extra:
+                bad(name, f"an arm's table takes ref and env, not {', '.join(extra)}")
+            if not isinstance(v.get("ref"), str):
+                bad(name, "an arm's table needs ref, a git ref")
+            env = v.get("env", {})
+            if not isinstance(env, dict) or not all(isinstance(x, str) for x in env.values()):
+                bad(name, "env is a table of strings")
+            if set(env) & set(self.axes):
+                bad(name, f"env sets {sorted(set(env) & set(self.axes))}, which [axes] set")
+            refs[name], envs[name] = v["ref"], dict(env)
+        return refs, envs
 
     def parse_testbed(self, m: dict) -> None:
         def bad(msg: str):
@@ -1253,7 +1300,7 @@ class Matrix:
         def bad(msg: str):
             sys.exit(f"{self.path}: [[derive]] {i + 1}: {msg}")
 
-        known = set(self.env) | set(self.axes)
+        known = set(self.env) | set(self.axes) | {k for e in self.arm_env.values() for k in e}
         when = {
             k: {str(x) for x in (v if isinstance(v, list) else [v])}
             for k, v in d.get("when", {}).items()
@@ -1263,9 +1310,9 @@ class Matrix:
         if not when or not src or not sets:
             bad("it needs when, from and set")
         if set(when) - known or set(src) - known:
-            bad(f"when and from name {sorted((set(when) | set(src)) - known)}, not in [env] or [axes]")
+            bad(f"when and from name {sorted((set(when) | set(src)) - known)}, not in [env], [axes] or an arm's env")
         if {k for k, _ in sets} & known:
-            bad(f"set names {sorted({k for k, _ in sets} & known)}, which [env] or [axes] set")
+            bad(f"set names {sorted({k for k, _ in sets} & known)}, which [env], [axes] or an arm's env set")
         for k, spec in sets:
             field, _, how = spec.partition(":")
             if not field or how not in ("", "round"):
@@ -1369,7 +1416,8 @@ class Matrix:
 
     def jobs(self) -> list[Job]:
         """The axes' jobs, and the jobs derived ones wait on, then the
-        derived jobs."""
+        derived jobs. A job's environment is [env], its arm's settings
+        over that, and its axes' values over both."""
         if self.kind == "testbed":
             return self.testbed_jobs()
         keys = list(self.axes)
@@ -1378,7 +1426,7 @@ class Matrix:
         for arm in self.arms:
             for test in self.tests:
                 for combo in itertools.product(*(self.axes[k] for k in keys)):
-                    env = {**self.env, **dict(zip(keys, combo))}
+                    env = {**self.env, **self.arm_env[arm], **dict(zip(keys, combo))}
                     d = self.derive_of(env)
                     if d is None:
                         plain.append(self.job(arm, test, env))
@@ -1872,9 +1920,10 @@ def priors(owners: dict[str, list[tuple["Matrix", "Job"]]], recs: list[dict],
     most rows (speeds), from past rows (index_walls), if any: the
     mean of the latest RECENT_ROWS rows of its test and environment, seeds
     aside, else of its matrix's cell, the rows of its test whose environment
-    is the matrix's [env] but for the axes and what [[derive]] sets (another
-    value of an axis), else whose environment has the matrix's [env] among
-    other variables (a knob the matrix doesn't name); and the share of
+    is the matrix's [env] under its arm's settings but for the axes and what
+    [[derive]] sets (another value of an axis), else whose environment has
+    that among other variables (a knob the matrix doesn't name), as the same
+    job of a matrix with those settings in [env] is; and the share of
     those rows scaled from another step. A row of the job's step (step_us)
     counts as it is, one of 1 ms or 250 µs when the job runs the other
     scaled by step_factor's, one of any other step not at all, and the rows
@@ -1898,10 +1947,10 @@ def priors(owners: dict[str, list[tuple["Matrix", "Job"]]], recs: list[dict],
         if walls:
             out[jid], old_share[jid] = recent_mean(walls)
         else:
-            missed[m].append(j)
-    for m, jobs in missed.items():
+            missed[(m, tuple(sorted(m.arm_env[j.arm].items())))].append(j)
+    for (m, layer), jobs in missed.items():
         drop = SEED_KEYS | set(m.axes) | {k for d in m.derives for k, _ in d.set}
-        fixed = {k: v for k, v in m.env.items() if k not in drop}
+        fixed = {k: v for k, v in {**m.env, **dict(layer)}.items() if k not in drop}
         cell, loose = collections.defaultdict(dict), collections.defaultdict(dict)
         for key, rows in exact.items():
             test, e = key[0], dict(key[1])

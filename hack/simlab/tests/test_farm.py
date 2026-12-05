@@ -1116,8 +1116,9 @@ class StepScale(unittest.TestCase):
 
     def test_cell_fallback_by_environment(self):
         m = type("M", (), dict(axes={"X": ["a", "b", "c"], "STRIMS_SIM_TICK_US": ["100", "250"]}, derives=[],
-                               env={"Y": "1"}, tests={"t"}))()  # hashable, as a Matrix is
-        job = SimpleNamespace(id="j", test="t", env=(("STRIMS_SIM_SEED", "1"), ("X", "c"), ("Y", "1")), commit="new")
+                               env={"Y": "1"}, arm_env={"main": {}}, tests={"t"}))()  # hashable, as a Matrix is
+        job = SimpleNamespace(id="j", arm="main", test="t", env=(("STRIMS_SIM_SEED", "1"), ("X", "c"), ("Y", "1")),
+                              commit="new")
         a, b = {"X": "a", "Y": "1"}, {"X": "b", "Y": "1"}
         # X=a has STEP_NEW_ROWS of the job's step, and they alone count
         # of it; X=b has only 1 ms rows, scaled; a 100 µs step's are left
@@ -1198,6 +1199,152 @@ class StepScale(unittest.TestCase):
         few["estimate"]["jobs"] = 6072
         with self.run_costs([run("testbed", at, 1.5, jobs=4), few]):
             self.assertEqual(fp.past_ratios("testbed"), (1.0, 1.0, 0))
+
+
+# A test matrix but for its [arms], more of [env], and what follows [axes].
+ARMED = """\
+package = "strims-sim"
+target = "scenarios"
+test = ["t1", "t2"]
+[arms]
+{arms}
+[env]
+STRIMS_SIM_JOB = "1"
+STRIMS_SIM_TICK_US = "250"
+{env}
+[axes]
+STRIMS_SIM_SEED = ["1", "2"]
+X = ["a", "b"]
+{more}"""
+
+
+class ArmSettings(unittest.TestCase):
+    """An arm is a git ref or a table {ref, env}: its jobs take [env], the
+    arm's settings over that and the axes over both, and are the jobs, ids
+    and keys, of a matrix with those settings in [env], which the priors
+    time alike; a table's other keys, no ref, settings an axis or
+    [[derive]]'s set names, and a testbed matrix's table are errors."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="simlab-farm-arms-")
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        # Keys hash a binary's sha256: a stand-in's, not one of the farm's.
+        p = mock.patch.object(fp, "bin_hash", lambda name: "h")
+        p.start()
+        self.addCleanup(p.stop)
+
+    def matrix(self, arms, env="", more="", name="m", sub="", text=None):
+        path = self.dir / sub / f"{name}.toml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text if text is not None else ARMED.format(arms=arms, env=env, more=more))
+        m = fp.Matrix(str(path))
+        m.resolve()
+        return m
+
+    def refused(self, arms, more="", text=None):
+        with self.assertRaises(SystemExit) as e:
+            self.matrix(arms, more=more, name="bad", text=text)
+        msg = str(e.exception)
+        self.assertIn(str(self.dir / "bad.toml"), msg)
+        return msg
+
+    @staticmethod
+    def jobs(m, arm=None):
+        return [(j.id, j.key, j.commit, j.test, j.env, j.after, j.derive) for j in m.jobs()
+                if arm is None or j.arm == arm]
+
+    def test_an_arm_is_a_ref_or_a_table_of_its_ref_and_settings(self):
+        m = self.matrix('base = "HEAD"\ntold = { ref = "HEAD", env = { K = "on" } }\n'
+                        'bare = { ref = "HEAD" }\nempty = { ref = "HEAD", env = {} }')
+        self.assertEqual(m.arms, {"base": "HEAD", "told": "HEAD", "bare": "HEAD", "empty": "HEAD"})
+        self.assertEqual(m.arm_env, {"base": {}, "told": {"K": "on"}, "bare": {}, "empty": {}})
+        self.assertEqual(len(set(m.commits.values())), 1)
+        # A table without settings is its ref alone: the same jobs.
+        self.assertEqual(self.jobs(m, "bare"), self.jobs(m, "base"))
+        self.assertEqual(self.jobs(m, "empty"), self.jobs(m, "base"))
+        self.assertEqual({j[0] for j in self.jobs(m, "told")} & {j[0] for j in self.jobs(m, "base")}, set())
+        self.assertEqual(len(m.jobs()), 4 * 2 * 4)
+
+    def test_an_arms_settings_layer_over_env_and_under_the_axes(self):
+        m = self.matrix('base = "HEAD"\ntold = { ref = "HEAD", env = { B = "arm", C = "arm" } }',
+                        env='A = "env"\nB = "env"\nX = "env"')
+        envs = {(j.arm, j.test, dict(j.env)["STRIMS_SIM_SEED"], dict(j.env)["X"]): dict(j.env) for j in m.jobs()}
+        common = {"STRIMS_SIM_JOB": "1", "STRIMS_SIM_TICK_US": "250", "STRIMS_SIM_SEED": "2", "X": "b"}
+        self.assertEqual(envs[("base", "t1", "2", "b")], {**common, "A": "env", "B": "env"})
+        self.assertEqual(envs[("told", "t1", "2", "b")], {**common, "A": "env", "B": "arm", "C": "arm"})
+        # The canary takes its overrides over the arm's.
+        m.canary = {"C": "canary"}
+        self.assertEqual(dict(m.canary_job().env)["C"], "canary")
+
+    def test_a_derive_may_select_and_wait_by_an_arms_settings(self):
+        m = self.matrix('told = { ref = "HEAD", env = { C = "on" } }', more=(
+            '[[derive]]\nwhen = { C = "on", X = "b" }\nfrom = { X = "a" }\nset = { Y = "frames" }\n'))
+        by = {(j.test, dict(j.env)["STRIMS_SIM_SEED"], dict(j.env)["X"]): j for j in m.jobs()}
+        derived = by[("t1", "1", "b")]
+        self.assertEqual((derived.after, derived.derive), (by[("t1", "1", "a")].id, (("Y", "frames"),)))
+        self.assertEqual(sum(bool(j.after) for j in m.jobs()), 4)
+
+    def test_what_an_arm_may_not_be(self):
+        cases = (
+            ('told = { ref = "HEAD", envs = { K = "on" } }', "an arm's table takes ref and env, not envs"),
+            ('told = { env = { K = "on" } }', "an arm's table needs ref"),
+            ('told = { ref = 3 }', "an arm's table needs ref"),
+            ('told = { ref = "HEAD", env = { K = 1 } }', "env is a table of strings"),
+            ('told = { ref = "HEAD", env = "K=on" }', "env is a table of strings"),
+            ('told = { ref = "HEAD", env = { X = "c", K = "on" } }', "env sets ['X'], which [axes] set"),
+        )
+        for arms, want in cases:
+            with self.subTest(arms=arms):
+                msg = self.refused(arms)
+                self.assertIn("[arms] told: ", msg)
+                self.assertIn(want, msg)
+        msg = self.refused('told = { ref = "HEAD", env = { C = "on" } }', more=(
+            '[[derive]]\nwhen = { X = "b" }\nfrom = { X = "a" }\nset = { C = "frames" }\n'))
+        self.assertIn("[[derive]] 1: set names ['C'], which [env], [axes] or an arm's env set", msg)
+        tb = TESTBED_MATRIX.format(commit="HEAD").replace('main = "HEAD"', 'main = { ref = "HEAD" }')
+        msg = self.refused("", text=tb)
+        self.assertIn("[arms] main: a testbed matrix's arm is a git ref alone", msg)
+
+    def test_an_arm_with_settings_is_the_job_with_them_in_env(self):
+        derive = '[[derive]]\nwhen = { X = "b" }\nfrom = { X = "a" }\nset = { Y = "frames" }\n'
+        arm = 'told = { ref = "HEAD", env = { K = "on", J = "arm" } }'
+        table = self.matrix(arm, env='J = "env"', more=derive, name="armenv", sub="table")
+        plain = self.matrix('told = "HEAD"', env='J = "arm"\nK = "on"', more=derive, name="armenv", sub="env")
+        self.assertEqual(table.arms, plain.arms)
+        self.assertEqual(table.arm_env, {"told": {"K": "on", "J": "arm"}})
+        self.assertEqual(self.jobs(table), self.jobs(plain))
+        self.assertTrue(all(j[1] for j in self.jobs(table)))
+        self.assertEqual(table.canary_job(), plain.canary_job())
+        other = self.matrix('base = "HEAD"', name="other")
+        self.assertEqual(fp.run_name([table]), fp.run_name([plain]))
+        self.assertEqual(fp.run_name([table, other]), fp.run_name([other, plain]))
+        # Arms with and without settings in one matrix: each arm's jobs are
+        # those of a matrix of its own form.
+        both = self.matrix(f'base = "HEAD"\n{arm}', env='J = "env"', more=derive, name="both")
+        alone = self.matrix('base = "HEAD"', env='J = "env"', more=derive, name="alone")
+        self.assertEqual(self.jobs(both, "told"), self.jobs(plain))
+        self.assertEqual(self.jobs(both, "base"), self.jobs(alone))
+
+    def test_priors_time_an_arm_with_settings_as_its_env_form(self):
+        """The cell fallback matches rows against [env] under the job's
+        arm's settings: a K=on arm by the K=on rows, as a matrix with K=on
+        in [env] does, and the arm without settings by the rows without."""
+        table = self.matrix('base = "HEAD"\ntold = { ref = "HEAD", env = { K = "on" } }', sub="table")
+        plain = self.matrix('told = "HEAD"', env='K = "on"', sub="env")
+        base = {"STRIMS_SIM_JOB": "1", "STRIMS_SIM_TICK_US": "250", "STRIMS_SIM_SEED": "9", "X": "c"}
+        recs = [{"test": t, "env": {**base, **e}, "wall_s": w, "at": f"2026-12-0{i}", "type": "c7a.8xlarge",
+                 "commit": "c"} for t in ("t1", "t2") for e, w in (({"K": "on"}, 30.0), ({}, 10.0))
+                for i in (1, 2)]
+
+        def walls(m):
+            got, _ = fp.priors({j.id: [(m, j)] for j in m.jobs()}, recs, {})
+            return {(j.arm, j.test, j.env): got[j.id] for j in m.jobs()}
+
+        t, p = walls(table), walls(plain)
+        self.assertEqual({k: v for k, v in t.items() if k[0] == "told"}, p)
+        self.assertEqual(set(p.values()), {30.0})
+        self.assertEqual({v for k, v in t.items() if k[0] == "base"}, {10.0})
 
 
 class S3Ledger(unittest.TestCase):

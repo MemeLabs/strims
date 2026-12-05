@@ -193,6 +193,10 @@ With `--keep`, a stopped run leaves its instances for a rerun to adopt.
   `no live runs` and `pgrep -a python | grep 'farm.py run'` finds no run
   it misses: a farm.py from a checkout without the lock holds none. Keep
   every save of the main checkout's copy runnable.
+- An arm that is a commit plus settings is one table in `[arms]`,
+  `told = { ref = "SHA", env = { KEY = "VALUE" } }`, not a matrix of its
+  own: its jobs, ids and keys are those of the settings in `[env]`, so
+  either form reuses the other's rows. farm.py's docstring has the rules.
 - `pgrep -f` waits and guards match their own `bash -c` line. Use
   `pgrep -a python | grep` (a venv's farm.py runs as `python`), give a
   guard an `else echo` branch, and wait on a PID (`while kill -0 PID`).
