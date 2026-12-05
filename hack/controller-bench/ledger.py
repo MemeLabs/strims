@@ -54,33 +54,45 @@ worktree shares them, in a directory of mode 0700:
   spends nothing.
 - A pinned file's change is taken by `rebaseline` (reason given), which
   appends a header line and never rewrites one: header_of's fields, the
-  reason, the names that changed, its time, the uses it re-scored and
-  those it couldn't (unverified, below). It
+  reason, the pins the latest header holds that changed (`changed`) and
+  those it lacks (`added`, compared with nothing), the reference
+  judgements it lacks (`reference_added`, likewise), its time, the uses it
+  re-scored and those it couldn't (unverified, below). The code that
+  judged the uses decides it: the latest header's commit's, in a
+  temporary detached worktree of that commit (at_commit, removed after;
+  rebaseline_side.py), gives the before of every comparison, makes them
+  and appends the line, the code as it is giving the after alone, so a
+  change can't approve itself by changing how it is compared. It
   holds the code to the latest header, never the other way: it refuses a
   pin the latest header holds and the code doesn't (none is dropped),
   OBJECTIVE leaving out a name the latest header's `objective` holds (a
   header from before headers kept the list holds every pin not a file's),
   and any change to one of those pins (the objective itself, which no
   rebaseline moves). It refuses while a pinned file differs from HEAD, so
-  that the header's commit holds the change. It judges the reference
-  fixture under the code as it is, and refuses any difference from the
-  latest header's judgements, naming the places: so a change that moves
-  how any use would be judged is refused, done uses or not (a header from
+  that the header's commit holds the change, and a header with no commit.
+  The header's commit's code judges its reference fixture, which must give
+  the header's judgements (else the environment changed); the code as it
+  is judges its own, and any difference from the latest header's
+  judgements is refused, naming the places: so a change that moves how
+  any use would be judged is refused, done uses or not (a header from
   before headers recorded them has none to compare: its next rebaseline
-  records the first). It re-scores every done use under the code as it is,
-  from the sides the use kept (scored/<id>.json, a held use's
+  records the first). Each code re-scores every done use, from the sides
+  the use kept (scored/<id>.json, a held use's
   private/<id>/tables.json): their jobs' rows in the catalog that scored
   them (the shared lake, a held use's the ledger's sim-db/), each catalog
-  indexed first so that its verdicts are this code's. A use whose
+  indexed first so that its verdicts are that code's. A use whose
   catalog has lost some of its runs' rows (pruned from the shared lake,
   say) is unverified: not re-scored, its recorded verdict standing, the
   reference fixture the proof that the scoring is unchanged; the header
   lists it (`unverified`), and it blocks nothing. It refuses, writing
   nothing, where any other use's verdict, primary point or interval, or
-  gate item's result differs from what the use recorded, naming them (a
+  gate item's result under either code differs from what the use
+  recorded, naming them (a
   held use's without numbers); where a use kept no sides, or its re-score
   fails (a held use's told by its id and the error's kind alone, and its
-  private catalog's index failing by the kind alone); while a use's line
+  private catalog's index failing by the kind alone, the header's
+  commit's side failing, while a held use is done, by its exit code
+  alone); while a use's line
   says started (a use runs, scoring under the code before; a DEV use whose
   runner was killed outright stays so until its line is seen to); and
   where the ledger changed while it re-scored. A failed or interrupted
@@ -171,18 +183,25 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
+import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 import objective
+import rebaseline_side
 import spec
 import view
 from spec import Refused
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
+# The rebaseline's side at the latest header's commit, where that commit
+# lacks its own (at_commit).
+SIDE = HERE / "rebaseline_side.py"
 NAME = "controller-bench"
 SHA = re.compile(r"[0-9a-f]{40}")
 ENV_TAG = re.compile(r"~([0-9a-f]{8})$")
@@ -882,25 +901,6 @@ def rows_gone(sides):
     return len(set(ks) - {r["k"] for r in got})
 
 
-def rescore(ledger, e):
-    """What differs when done use `e` is scored again under the code as it
-    is, from the sides it kept, in the catalog that scored it (a held use's
-    the ledger's sim-db/): differences'; None for a use whose catalog lost
-    some of its runs' rows (pruned from the shared lake, say), which can't
-    be re-scored as it was. Refuses a use that kept no sides."""
-    kept = ledger.kept(e)
-    if not isinstance(kept, dict) or not isinstance(kept.get("sides"), dict):
-        raise Refused(f"{e['id']} kept no sides: it can't be re-scored")
-    sides = json_sides(kept["sides"])
-    cells, seeds = plan_of(e)
-    with cache_root(ledger.sim_db if is_held(e) else None):
-        if rows_gone(sides):
-            return None
-        _, tables = score_arms(e["kind"], e["arms"], cells, seeds, sides, cards=False)
-    got = [{"arm": t["arm"], "judgement": json.loads(json.dumps(t["judgement"]))} for t in tables]
-    return differences(e, kept.get("results") or [], got)
-
-
 def differences(e, kept, got):
     """What of use `e`'s re-score `got` ([{arm, judgement}]) differs from
     its `kept` results: a "<id> <arm>: ..." for each arm whose verdict,
@@ -993,62 +993,93 @@ def rebaselinable(ledger, pins):
     return head, changed, [e for e in entries if e.get("status") == "done"]
 
 
+def checkout_of(paths):
+    """The git checkout holding pinned `paths` ({name: path})."""
+    first = Path(next(iter(paths.values()))).absolute()
+    top = git(first if first.is_dir() else first.parent, "rev-parse", "--show-toplevel")
+    if top is None:
+        raise Refused("the pinned files aren't in a git checkout; nothing is written")
+    return Path(top)
+
+
+@contextlib.contextmanager
+def at_commit(repo, commit, say=print):
+    """(run, dir): `run(mode, *args)` runs rebaseline_side's `mode` at
+    `commit`'s code, in a detached worktree of `repo` at it (removed after),
+    and returns its output, which it writes into `dir`: the commit's own
+    rebaseline_side.py, or, at a commit older than it, this one with the
+    commit's modules first on the path. Its failure is refused, its
+    output told only while no held use is done (else by its exit code
+    alone)."""
+    tmp = Path(tempfile.mkdtemp(prefix="controller-bench-rebaseline-"))
+    wt = tmp / "header"
+    if git(repo, "worktree", "add", "--detach", "--quiet", str(wt), commit) is None:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise Refused(f"the latest header's commit {commit[:12]} can't be checked out of {repo}; nothing is written")
+    try:
+        own = wt / "hack" / "controller-bench" / "rebaseline_side.py"
+        script, code = (own, []) if own.exists() else (SIDE, ["--code", str(own.parent)])
+        if code:
+            say(f"{commit[:12]} predates rebaseline_side.py: its modules run under this checkout's")
+
+        def run(mode, *args, held=False):
+            out = tmp / f"{mode}.json"
+            got = subprocess.run([sys.executable, str(script), mode, *map(str, args), str(out), *code], cwd=wt,
+                                 env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"), stdin=subprocess.DEVNULL,
+                                 capture_output=True, text=True)
+            if got.returncode or not out.exists():
+                told = "" if held else ": " + ((got.stderr or got.stdout).strip().splitlines() or [""])[-1]
+                raise Refused(f"the rebaseline's {mode} at the header's commit {commit[:12]} failed (exit "
+                              f"{got.returncode}){told}; nothing is written")
+            return json.loads(out.read_text())
+
+        yield run, tmp
+    finally:
+        git(repo, "worktree", "remove", "--force", str(wt))
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def rebaseline(ledger, reason, pins=None, paths=None, say=print):
     """Takes a pinned file's change (the module's rules), `pins`
     objective.pins' of `paths` (PINNED, this checkout's, by default): the
-    pinned files must be HEAD's, the reference fixture's judgements under
-    the code as it is must be the latest header's, and every done use
-    re-scored under it (rescore), each catalog indexed first, must give
-    what it recorded; then a header line is appended, which it returns.
-    The ledger's lock is held to read and to append, not while it judges
-    and re-scores."""
+    pinned files must be HEAD's; the latest header's commit's code
+    (at_commit: rebaseline_side's) judges its reference fixture and
+    re-scores every done use, the before; this code gives the after, its
+    pins, commit, reference judgements and re-scores (each catalog indexed
+    first); and the header's commit's code holds them to the header and
+    appends the header line (rebaseline_side.decide), which it returns. The
+    ledger's lock is held to read and to append, not while it judges and
+    re-scores."""
     if not str(reason or "").strip():
         raise Refused("--reason says why the pinned files changed; nothing is written")
     computed = spec.spec_sha()
     if computed != spec.SPEC_SHA:
         raise Refused("spec.py's constants aren't its SPEC_SHA; nothing is written")
     pins = pins or objective.pins(computed, paths)
+    # This code's rules first, to spend nothing on a change they refuse;
+    # the header's commit's decide.
     with ledger.lock():
         head, changed, done = rebaselinable(ledger, pins)
+    if not head.get("commit"):
+        raise Refused("the latest header records no commit, whose code would judge the change; nothing is written")
     fields = header_of(pins, paths, say)
-    if head.get("reference") is None:
-        say("the latest header records no reference judgements (it predates them): this one records the first")
-    elif bad := reference_differences(head["reference"], fields["reference"]):
-        raise Refused("the reference fixture isn't judged as the latest header recorded, so the objective isn't "
-                      "the header's; nothing is written: " + "; ".join(bad))
-    say(f"{', '.join(changed)} changed: the reference judged as recorded; re-scoring {len(done)} done uses under "
-        "the code as it is")
-    roots = []
-    for e in done:
-        if (root := ledger.sim_db if is_held(e) else None) not in roots:
-            roots.append(root)
-    for root in roots:
-        index(root, held=root is not None)
-    bad, rescored, unverified = [], [], []
-    for e in done:
-        try:
-            got = rescore(ledger, e)
-        except (Exception, SystemExit) as x:
-            bad.append(rescore_failed(e, x))
-            continue
-        if got is None:
-            unverified.append(e["id"])
-        else:
-            rescored.append(e["id"])
-            bad += got
-    if bad:
-        raise Refused("a re-score isn't what its use recorded, so the scoring isn't the header's; nothing is "
-                      "written: " + "; ".join(bad))
-    if unverified:
-        say(f"{', '.join(unverified)} unverified: some of their runs' rows are gone from their catalog, so they "
-            "aren't re-scored; their recorded verdicts stand, the reference showing the scoring unchanged")
-    with ledger.lock():
-        if rebaselinable(ledger, pins) != (head, changed, done):
-            raise Refused("the ledger changed while its uses were re-scored; nothing is written: run it again")
-        record = {"kind": "header", "time": now(), **fields, "reason": reason.strip(), "changed": changed,
-                  "rescored": rescored, "unverified": unverified}
-        ledger.append(record)
-    return record
+    held = any(is_held(e) for e in done)
+    with at_commit(checkout_of(paths or objective.PINNED), head["commit"], say) as (run, tmp):
+        say(f"judging the reference fixture and re-scoring {len(done)} done uses at the header's commit "
+            f"{head['commit'][:12]}")
+        run("before", ledger.root, held=held)
+        moved, added = [k for k in changed if k in head["pins"]], [k for k in changed if k not in head["pins"]]
+        say(f"{', '.join(moved) or 'no pin'} changed" + (f", {', '.join(added)} added" if added else "")
+            + f": re-scoring {len(done)} done uses under the code as it is")
+        after = {"header": head, "done": [e["id"] for e in done], "fields": fields,
+                 "uses": rebaseline_side.rescores(sys.modules[__name__], ledger, done)}
+        (tmp / "after.json").write_text(json.dumps(after))
+        got = run("decide", ledger.root, tmp / "before.json", tmp / "after.json", reason.strip(), held=held)
+    for s in got["said"]:
+        say(s)
+    if "refused" in got:
+        raise Refused(got["refused"])
+    return got["record"]
 
 
 # --- rows already run ------------------------------------------------------------

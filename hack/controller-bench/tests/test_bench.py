@@ -44,6 +44,7 @@ import corpus_spec  # noqa: E402
 import feasibility  # noqa: E402
 import ledger  # noqa: E402
 import objective  # noqa: E402
+import rebaseline_side  # noqa: E402
 import runner  # noqa: E402
 import view  # noqa: E402
 from simlab import suite as lab  # noqa: E402
@@ -921,6 +922,10 @@ def flags_at_head(test):
 
 # Made-up judgements by split and cells, made once.
 JUDGED = {}
+# The commit of the ledger's latest header: it predates rebaseline_side.py,
+# tree and library pins, and all but the reference fixture's first five
+# judgements.
+LEGACY = "ae73fd6bbd09007a88111ce00f9e96c31755f302"
 # Each constant the verdict reads, by its pin's name: where it is, and
 # another value. defector_gain's waiver (scoring.sql's
 # defector_saturated) reads SATURATED_WINDOWS; the gate's items are
@@ -1042,6 +1047,32 @@ class LedgerTest(unittest.TestCase):
         self.card = mock.patch.object(ledger, "scorecard", return_value=None)
         self.card.start()
         self.addCleanup(self.card.stop)
+        # The header's commit's side run here (HeaderCommitTest runs it at
+        # the commit): its code judging as the header and each use recorded.
+        self.at_commit = mock.patch.object(ledger, "at_commit", side_effect=self.recorded_side)
+        self.at_commit.start()
+        self.addCleanup(self.at_commit.stop)
+
+    @contextlib.contextmanager
+    def recorded_side(self, repo, commit, say=print):
+        """at_commit's stand-in: the header's commit's code giving the
+        header's reference judgements and each done use's kept results
+        (its environment as it was), decide run here, under this test's
+        mocks."""
+        self.assertEqual(commit, self.ledger.header()["commit"])
+        tmp = Path(tempfile.mkdtemp(dir=self.tmp))
+
+        def run(mode, *args, held=False):
+            if mode == "before":
+                L = ledger.Ledger(args[0])
+                got = {"reference": L.header().get("reference"),
+                       "uses": {e["id"]: (L.kept(e) or {}).get("results") for e in L.entries()
+                                if e.get("status") == "done"}}
+            else:
+                got = rebaseline_side.side(ledger, objective, mode, [str(a) for a in args])
+            (tmp / f"{mode}.json").write_text(json.dumps(got))
+            return json.loads((tmp / f"{mode}.json").read_text())
+        yield run, tmp
 
     def fake_score(self, cells, base, arm, split, infeasible, title=None, seeds=None, novel=None):
         names = [c["name"] for c in cells]
@@ -1488,6 +1519,8 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual((head["kind"], head["pins"], head["reason"], head["changed"], head["rescored"]),
                          ("header", self.pins(), "a fix to a pinned file", ["git:hack/simlab", "hack/simlab/catalog.py"],
                           []))
+        self.assertEqual((head["added"], head["reference_added"]), ([], []))
+        self.assertIn(f"the reference judged as recorded ({len(head['reference'])} judgements)", self.said)
         self.assertIn("time", head)
         # Its commit, HEAD's, and the reference as the frozen header has it.
         self.assertEqual((head["commit"], head["objective"], head["reference"]),
@@ -1647,11 +1680,18 @@ class LedgerTest(unittest.TestCase):
                          ["guard_ratio", "spec_sha"])
         self.assertEqual(ledger.objective_of(self.ledger.header()), list(ledger.OBJECTIVE))
         self.assertEqual(len(self.ledger.headers()), 1)
-        # A pin added is taken.
+        # A pin added is taken, recorded as added, compared with nothing;
+        # and a pin added alone takes a rebaseline.
         with mock.patch.object(objective, "constants", lambda: {**real_constants(), "new_bound": 2.0}):
             pins = self.pins()
-        self.assertEqual(self.rebaseline(pins=pins)["changed"],
-                         ["git:hack/simlab", "hack/simlab/catalog.py", "new_bound"])
+        head = self.rebaseline(pins=pins)
+        self.assertEqual((head["changed"], head["added"]), (["git:hack/simlab", "hack/simlab/catalog.py"], ["new_bound"]))
+        self.assertIn("git:hack/simlab, hack/simlab/catalog.py changed, new_bound added: re-scoring 0 done uses under "
+                      "the code as it is", self.said)
+        head = self.rebaseline(pins={**pins, "lib:new": "1.0"})
+        self.assertEqual((head["changed"], head["added"]), ([], ["lib:new"]))
+        self.assertIn("no pin changed, lib:new added: re-scoring 0 done uses under the code as it is", self.said)
+        self.assertIn("added lib:new", bench.rebaselined(head))
 
     def test_rebaseline_committed(self):
         # The pinned files must be HEAD's, whose commit the header records:
@@ -1803,15 +1843,125 @@ class LedgerTest(unittest.TestCase):
 
     def test_rebaseline_legacy_header(self):
         # A header from before headers recorded the reference: the next
-        # rebaseline records the first, comparing none.
+        # rebaseline records the first, comparing none, and never says it
+        # judged as recorded; the pins it lacks are added, not changed.
+        legacy = {k: v for k, v in self.pins().items()
+                  if k not in objective.constants() or k in ("guard_ratio", "saturated_windows")}
         with self.ledger.lock():
-            self.ledger.freeze({k: v for k, v in self.pins().items()
-                                if k not in objective.constants() or k in ("guard_ratio", "saturated_windows")})
+            self.ledger.freeze(legacy, commit=git(self.repo, "rev-parse", "HEAD"))
         self.touch()
         head = self.rebaseline()
         self.assertEqual(head["reference"], real_reference(self.paths[objective.REFERENCE_PIN]))
-        self.assertIn("alpha", head["changed"])
+        self.assertEqual(head["added"], sorted(set(self.pins()) - set(legacy)))
+        self.assertIn("alpha", head["added"])
+        self.assertEqual(head["changed"], ["git:hack/simlab", "hack/simlab/catalog.py"])
+        self.assertEqual(head["reference_added"], [])
         self.assertTrue(any("records no reference judgements" in s for s in self.said))
+        self.assertFalse(any("judged as recorded" in s for s in self.said))
+        # A header that records no commit has no code to judge the change.
+        with self.ledger.lock():
+            self.ledger.append({**self.ledger.header(), "commit": None})
+        self.touch("hack/simlab/verdict.py")
+        with self.assertRaisesRegex(Refused, "records no commit"):
+            self.rebaseline()
+
+    def lenient(self):
+        """The code as it is's rules made to take any change: a change to
+        ledger.py that lets the objective move."""
+        return mock.patch.object(ledger, "rebaselinable", side_effect=lambda L, pins: (
+            L.header(), ledger.pins_changed(L.header()["pins"], pins), []))
+
+    def test_rebaseline_at_the_header_commit(self):
+        # The header's commit's code decides, in a detached worktree of it,
+        # removed after: the code as it is letting the objective move, or
+        # hiding a reference judgement that moved, is refused there.
+        self.at_commit.stop()
+        self.freeze()
+        commit = self.ledger.header()["commit"]
+        self.touch()
+        with self.lenient(), mock.patch.object(objective, "WIRE_BOUND", 1.5), \
+                self.assertRaisesRegex(Refused, "^wire_bound changed: the objective itself"):
+            self.rebaseline()
+        moved = json.loads(json.dumps(self.ledger.header()["reference"]))
+        moved["dev-slow"]["judgement"]["primary"]["ratio"] += 0.01
+        with mock.patch.object(ledger, "reference_differences", return_value=[]), \
+                mock.patch.object(objective, "reference", return_value=moved), \
+                self.assertRaisesRegex(Refused, r"reference fixture isn't judged as the latest header recorded.*"
+                                                r"dev-slow: judgement\.primary\.ratio"):
+            self.rebaseline()
+        self.assertEqual(len(self.ledger.headers()), 1)
+        head = self.rebaseline()
+        self.assertEqual((head["changed"], head["added"], head["reference_added"]),
+                         (["git:hack/simlab", "hack/simlab/catalog.py"], [], []))
+        self.assertIn(f"judging the reference fixture and re-scoring 0 done uses at the header's commit {commit[:12]}",
+                      self.said)
+        self.assertFalse(any("predates" in s for s in self.said))
+        self.assertEqual(git(self.repo, "worktree", "list", "--porcelain").count("worktree "), 1)
+
+    def bench_at(self, commit=None):
+        """This test's checkout's bench made `commit`'s (git archive), or
+        this checkout's tracked files' (None), and committed."""
+        to = self.repo / "hack" / "controller-bench"
+        shutil.rmtree(to)
+        if commit:
+            tar = subprocess.run(["git", "-C", str(objective.ROOT), "archive", commit, "hack/controller-bench"],
+                                 check=True, capture_output=True).stdout
+            subprocess.run(["tar", "-x", "-C", str(self.repo)], input=tar, check=True)
+        else:
+            for f in git(HERE.parent, "ls-files").splitlines():
+                (to / f).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(HERE.parent / f, to / f)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", f"the bench at {commit or 'this checkout'}")
+
+    def test_rebaseline_legacy_commit(self):
+        # A header whose commit predates rebaseline_side.py (the ledger's
+        # latest, rebaselined at LEGACY, with the fixture's first five
+        # judgements and no tree or library pin): its modules decide under
+        # this checkout's rebaseline_side.py. They hold the change to its
+        # rules, and record the pins and judgements added since as added,
+        # compared with nothing.
+        self.at_commit.stop()
+        self.bench_at(LEGACY)
+        pins, commit = self.pins(), git(self.repo, "rev-parse", "HEAD")
+        first = dict(list(cached_reference().items())[:5])
+        with self.ledger.lock():
+            self.ledger.freeze({k: v for k, v in pins.items() if not k.startswith(("git:", "lib:"))},
+                               objective=list(ledger.OBJECTIVE), commit=commit, reference=first)
+        self.bench_at()
+        with self.lenient(), mock.patch.object(objective, "WIRE_BOUND", 1.5), \
+                self.assertRaisesRegex(Refused, "^wire_bound changed: the objective itself"):
+            self.rebaseline()
+        self.assertIn(f"{commit[:12]} predates rebaseline_side.py: its modules run under this checkout's", self.said)
+        head = self.rebaseline()
+        now, added = self.pins(), sorted(list(cached_reference())[5:])
+        self.assertEqual(head["added"], sorted(k for k in now if k.startswith(("git:", "lib:"))))
+        self.assertIn("git:hack/controller-bench", head["added"])
+        self.assertEqual(head["changed"], sorted(k for k, v in pins.items()
+                                                 if not k.startswith(("git:", "lib:")) and now[k] != v))
+        self.assertIn("hack/controller-bench/tests/testdata/reference.json", head["changed"])
+        self.assertEqual((head["reference"], head["reference_added"]), (cached_reference(), added))
+        self.assertIn(f"the reference judged as recorded (5 judgements); {', '.join(added)} added, compared with "
+                      "nothing", self.said)
+        self.assertEqual(self.ledger.header(), head)
+        self.assertEqual(git(self.repo, "worktree", "list", "--porcelain").count("worktree "), 1)
+
+    def test_rebaseline_reference_added(self):
+        # Judgements the latest header lacks are recorded as added,
+        # compared with nothing; those it has are compared.
+        self.freeze()
+        head = self.ledger.header()
+        some = dict(list(head["reference"].items())[:5])
+        with self.ledger.lock():
+            self.ledger.append({**head, "reference": some})
+        self.touch()
+        got = self.rebaseline()
+        self.assertEqual(got["reference_added"], list(head["reference"])[5:])
+        self.assertEqual(got["reference"], head["reference"])
+        self.assertIn("the reference judged as recorded (5 judgements); " + ", ".join(list(head["reference"])[5:])
+                      + " added, compared with nothing", self.said)
+        self.assertIn("; reference judgements added " + ", ".join(list(head["reference"])[5:]) + "; re-scored none",
+                      bench.rebaselined(got))
 
     def test_rebaseline_refusals(self):
         with self.assertRaisesRegex(Refused, "isn't frozen"):

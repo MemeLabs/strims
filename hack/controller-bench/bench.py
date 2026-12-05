@@ -21,17 +21,21 @@ objective.py, ledger.py, runner.py and view.py.
                        takes a change to a pinned file or tree (the
                        bench's code, the lab's, any file the judgement
                        path reads), which every use refuses until
-                       then, once it is committed: the reference fixture
-                       is judged under the code as it is and must give
-                       what the latest header recorded, and every done
-                       use is re-scored from the sides it kept and must
-                       give the verdict, primary point and interval and
-                       gate items it recorded; then a header line is
-                       appended (its pins, commit and reference, the
-                       reason, the names changed, its time, the uses
-                       re-scored, and those unverified: a use whose rows
-                       are gone from its catalog isn't re-scored, its
-                       recorded verdict standing, and blocks nothing).
+                       then, once it is committed: the latest header's
+                       commit's code (in a temporary worktree of it) and
+                       the code as it is each judge the reference
+                       fixture, which must give what the latest header
+                       recorded, and re-score every done use from the
+                       sides it kept, which must give the verdict,
+                       primary point and interval and gate items it
+                       recorded; the header's commit's code compares and
+                       appends a header line (its pins, commit and
+                       reference, the reason, the pins changed and those
+                       added, the reference judgements added, its time,
+                       the uses re-scored, and those unverified: a use
+                       whose rows are gone from its catalog isn't
+                       re-scored, its recorded verdict standing, and
+                       blocks nothing).
                        SPEC_SHA and every constant the verdict
                        reads are the objective itself: no rebaseline moves
                        them, drops a pin or shrinks the objective's list
@@ -177,6 +181,17 @@ def show_margins():
         print(f"{name}: {len(cells)} cells, {held_infeasible(cells)}")
 
 
+def rebaselined(h):
+    """A rebaseline's header line `h` told: the pins it changed, those it
+    added and the judgements its reference added (compared with nothing),
+    the uses re-scored and unverified."""
+    return (f"changed {', '.join(h.get('changed') or ()) or 'none'}"
+            + (f"; added {', '.join(h['added'])}" if h.get("added") else "")
+            + (f"; reference judgements added {', '.join(h['reference_added'])}" if h.get("reference_added") else "")
+            + f"; re-scored {', '.join(h.get('rescored') or ()) or 'none'}"
+            + (f"; unverified (rows gone) {', '.join(h['unverified'])}" if h.get("unverified") else ""))
+
+
 def show_status(ledger):
     print(f"ledger: {ledger.path}")
     heads = ledger.headers()
@@ -187,9 +202,7 @@ def show_status(ledger):
             return f" at {h['commit'][:12]}" if h.get("commit") else ""
         print(f"frozen {heads[0]['time']}{at(heads[0])}")
         for h in heads[1:]:
-            print(f"rebaselined {h['time']}{at(h)}: {h.get('reason')}; changed {', '.join(h.get('changed') or ())}; "
-                  f"re-scored {', '.join(h.get('rescored') or ()) or 'none'}"
-                  + (f"; unverified (rows gone) {', '.join(h['unverified'])}" if h.get("unverified") else ""))
+            print(f"rebaselined {h['time']}{at(h)}: {h.get('reason')}; {rebaselined(h)}")
         changed = ledger_lib.pins_changed(heads[-1]["pins"], objective.pins(spec.spec_sha()))
         print("every pin as the latest header has it" if not changed else
               f"CHANGED since: {', '.join(changed)} (uses refuse until `bench.py rebaseline`)")
@@ -308,8 +321,7 @@ def main(argv=None):
             # as every use and resume does: only a use that runs holds it off.
             runner.recover(ledger)
             head = ledger_lib.rebaseline(ledger, args.reason)
-            print(f"rebaselined into {ledger.path}: changed {', '.join(head['changed'])}; "
-                  f"re-scored {', '.join(head['rescored']) or 'none'}")
+            print(f"rebaselined into {ledger.path}: {rebaselined(head)}")
         elif args.cmd == "status":
             show_status(ledger)
         elif args.cmd == "resume":
