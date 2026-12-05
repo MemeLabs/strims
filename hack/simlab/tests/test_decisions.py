@@ -1239,13 +1239,32 @@ class Cli(Fixture):
     def test_its_tables_and_json(self):
         names = [f"--name={arm}={label}" for label, arm in NAMES.items()]
         text = self.cli("--exp", SRC, *names, "--base", "a")
-        self.assertTrue(text.startswith("## judged\n"))
+        # Each judge's standing on the three tests heads the text.
+        self.assertTrue(text.startswith("## standing\n"))
+        self.assertLess(text.index("seed_copies"), text.index("## judged\n"))
         self.assertIn("## compare\n", text)
         self.assertIn("## shortfall\n", text)
         got = json.loads(self.cli("--exp", SRC, *names, "--base", "a", "--json"))
         self.assertEqual(sorted(got), ["compare", "judged", "shortfall", "warnings"])
         self.same({s: got[s] for s in decisions.SECTIONS}, self.results)
         self.assertEqual(got["warnings"], self.warned)
+
+    def test_each_judges_standing_is_shown(self):
+        # Every judge's standing on (a), (b) and (c), where it leaves one
+        # out among them, in the report's text and in simdb.py's help.
+        self.assertEqual(tuple(decisions.STANDING), decisions.KINDS)
+        for kind, text in decisions.STANDING.items():
+            self.assertTrue(all(t in text for t in ("(a)", "(b)", "(c)")), kind)
+        self.assertIn("not net", decisions.STANDING["seed_copies"])
+        self.assertIn("partly net", decisions.STANDING["no_shed"])
+        head = decisions.report_text({}).split("\n\n")[0]
+        p = subprocess.run([sys.executable, str(golden_cli.SIMDB), "--help"], env=golden_cli.environment(self.root),
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        for got in (head, p.stdout):
+            words = " ".join(got.split())
+            for kind, text in decisions.STANDING.items():
+                self.assertIn(f"{kind} {text}", words)
 
 
 if __name__ == "__main__":

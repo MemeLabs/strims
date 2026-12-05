@@ -345,32 +345,29 @@ counted by its answers before the check, a dishonest one never),
 refused grafts (where the rule would have asked another candidate, one
 that would have taken the node: the time it went without a parent) and
 prunes (of a parent neither silent nor lossy by the truth, after which
-the node's own lag rose). Each cost counts once, net of what the rule's
-choice would have lost: a missed push (of a chunk its parent held in
-time) is charged to the latest admit or shed of its parent and child
-where that was wrong, less the pushes declining would have lost, and a
-missed shed only free misses, less those its closed children would have
-lost; a child's wait for a parent, after a decline, a shed or a refused
-graft, is charged once, its time to the run's end where no admission
-ends it (counted apart); a wrong parent choice the node's own lag over
-the rule's choice's, chunk by chunk to its next wrong choice, and a
-prune isn't charged what its node's next wrong parent choice, refused
-graft or wait is. Rows read before a node had a subscriber's cost and
-declines and sheds of dishonest children are set
-apart. By `--section`: judged (per arm, kind,
-role (seed, carrier, thin: the scenario's, a viewer by whether its uplink
-pays for a subscriber of one stream) and fill (the node's write rate
-against its truth), and `--by` cell or phase: error rates, regret (each
-kind's cost per node-minute, in its unit) and its costs), compare (each
-arm against `--base`, the first by name without it, over the (cell, seed)
-pairs both ran: each kind's regret, its change and ratio, one wrong
-decision's cost added to each side, with a bootstrap interval of each
-cell's seeds, the greatest ratio first), shortfall (at each false
-decline, the shortfall split into the meter's share, its reading below
-truth, and the margin's, its target scaled below the protocol's), every
-one by default. Runs without decisions are left out, a selection of none
-refused; the warnings (those runs, runs lacking a truth table and what
-they lose) go to stderr, and `--json` gives them as `warnings`.
+the node's own lag rose). Each judge's standing on three tests, (a)
+each cost counts once across the judges, (b) a decision is wrong only
+where the protocol's rule reading the truth would have decided
+otherwise, (c) the cost is net of what that rule's choice would have
+lost, with what it leaves out (the report's text heads with it too):
+
+  {decisions_standing}
+
+Rows read before a node had a subscriber's cost and declines and sheds
+of dishonest children are set apart. By `--section`: judged (per arm,
+kind, role (seed, carrier, thin: the scenario's, a viewer by whether its
+uplink pays for a subscriber of one stream) and fill (the node's write
+rate against its truth), and `--by` cell or phase: error rates, regret
+(each kind's cost per node-minute, in its unit) and its costs), compare
+(each arm against `--base`, the first by name without it, over the
+(cell, seed) pairs both ran: each kind's regret, its change and ratio,
+one wrong decision's cost added to each side, with a bootstrap interval
+of each cell's seeds, the greatest ratio first), shortfall (at each
+false decline, the shortfall split into the meter's share, its reading
+below truth, and the margin's, its target scaled below the protocol's),
+every one by default. Runs without decisions are left out, a selection
+of none refused; the warnings (those runs, runs lacking a truth table
+and what they lose) go to stderr, and `--json` gives them as `warnings`.
 
 Every query takes `--json`: its rows, integer and decimal values (HUGEINT,
 which sum() of integers gives, too) as numbers. The DuckDB CLI is pinned
@@ -415,6 +412,8 @@ from simlab.forecast import SECTIONS as FORECAST_SECTIONS  # noqa: E402
 from simlab.coverage import SECTIONS as COVERAGE_SECTIONS  # noqa: E402
 # The decision regret report's sections and dims (hack/simlab/decisions.py).
 from simlab.decisions import BY as DECISIONS_BY, SECTIONS as DECISIONS_SECTIONS  # noqa: E402
+# Each decision judge's standing on its three tests, listed in the help.
+from simlab.decisions import standing_text as decisions_standing  # noqa: E402
 # The resume criterion's statistics for seed_budget (hack/simlab/testbed.py).
 from simlab.testbed import BUDGET_STATS  # noqa: E402
 # The event vocabulary (hack/simlab/vocab.py, stdlib), whose names the
@@ -429,9 +428,13 @@ EVENT_KINDS = "; ".join(
 
 def listed(doc, fields):
     """`doc` with each line that is a `{name}` alone `fields`' text of the
-    name, wrapped at 72 columns at that line's indent."""
+    name, wrapped at 72 columns at that line's indent; a callable's is
+    its text at that indent."""
     def fill(m):
-        return textwrap.fill(fields[m.group(2)], 72, initial_indent=m.group(1), subsequent_indent=m.group(1),
+        text = fields[m.group(2)]
+        if callable(text):
+            return text(m.group(1))
+        return textwrap.fill(text, 72, initial_indent=m.group(1), subsequent_indent=m.group(1),
                              break_on_hyphens=False, break_long_words=False)
 
     return re.sub(r"^( *)\{([a-z_]+)\}$", fill, doc, flags=re.M)
@@ -440,7 +443,8 @@ def listed(doc, fields):
 # The sims' tables, a knob's beside those it writes, and the sample tables.
 TABLES_TEXT = ", ".join(t + (f" ({query.knobs_text(t)})" if t in query.TABLE_KNOBS else "") for t in TABLES)
 SAMPLES_TEXT = ", ".join(SAMPLE_TABLES)
-__doc__ = listed(__doc__, {"tables": TABLES_TEXT, "samples": SAMPLES_TEXT, "derived": ", ".join(DERIVED_KINDS)})
+__doc__ = listed(__doc__, {"tables": TABLES_TEXT, "samples": SAMPLES_TEXT, "derived": ", ".join(DERIVED_KINDS),
+                          "decisions_standing": decisions_standing})
 
 # The views' keys and joins: `sql --help`, and the end of `--help`.
 SQL_DOC = """\

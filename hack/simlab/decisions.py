@@ -21,6 +21,9 @@ the competing uploads and uplink steps (`events`) and the run's phases
   report(sel, sections=SECTIONS, base=None, by=(), conn=None, say=None,
          warn=None) -> {section: Result}
   report_text(results) -> str
+                 each judge's standing (STANDING), then each section's
+                 table
+  standing_text(indent="  ", width=72) -> str
   compare(rows, base=None) -> Table
                  the compare section from runs_sql's rows
   prepare(conn, sel) -> [warning]
@@ -485,40 +488,11 @@ delayed).
 
 # Standing
 
-Each judge on the three tests (above), with what it leaves out:
-
-  admit           (a) its charged misses, a miss each once; (b)
-                  admission's rule at u0 T; (c) less the pushes declining
-                  would lose until the child's next parent
-  decline         (a) its wait, charged once; (b) as admit; (c) net: with
-                  the room the truth gave, admitting costs the node's
-                  other children nothing
-  silent_decline  (a), (c) as decline; (b) the silent rule reading who is
-                  honest, then admission's at u0 T
-  shed            (a) its wait and its charged misses; (b) the shed rule's
-                  gate, count and order at the true busy share and T;
-                  (c) as decline
-  no_shed         (a) free misses alone; (b) the shed rule's gate and count
-                  at the true busy share and T, of nodes that run it;
-                  (c) a bin's saved misses less a bin of the closed
-                  children's pushes, not their waits for a parent
-  seed_copies     (a) a copy-second once, rows splitting the time; (b) the
-                  seed's budget at T; (c) not netted: copy-s is a
-                  distance from the truth's copies, read in its own unit
-  parent_choice   (a) a chunk once, to the latest wrong choice; (b) the
-                  check's rule at true lags with its margin, votes and
-                  hold, candidates by the answers before it; (c) the
-                  node's own lag over the truth's choice's, at least 0. A
-                  check where the rule did
-                  nothing writes no row, so a parent the truth would have
-                  left with no candidate the node ranked better goes
-                  unjudged
-  refused_graft   (a) its parentless seconds once (Waits); (b) wrong where
-                  the rule at true lags asks a counted candidate instead;
-                  (c) the time that candidate would have spared
-  prune           (a) chunks after it up to what the others charge; (b)
-                  the silent and lossy rules at the truth, then the lag it
-                  cost; (c) against the lag before it, P's
+Each judge's standing on the three tests (above), with what it leaves
+out, is STANDING's: the report's text heads with it, and
+`simdb.py --help` lists it (standing_text). Two hold to (c) only in
+part: no_shed nets a bin's closed children's pushes but not their
+waits, and seed_copies' copy-seconds aren't netted at all.
 
 # Determinism
 
@@ -579,6 +553,7 @@ with (forecast.jobs_sql).
 import math
 import random
 import sys
+import textwrap
 
 from . import engine, forecast, sketch, vocab
 from .forecast import REST, Selection, connected  # noqa: F401
@@ -676,6 +651,34 @@ LAGGED = "coalesce(lag_ms, 0) * coalesce(chunks, 0) / 1000.0"
 COST = {"admit": (NET, "pushes"), "decline": (WAITED, "wait-s"), "silent_decline": (WAITED, "wait-s"),
         "shed": (WAITED, "wait-s"), "no_shed": (NET, "pushes"), "seed_copies": ("copy_s", "copy-s"),
         "parent_choice": (LAGGED, "lag-s"), "refused_graft": (WAITED, "wait-s"), "prune": (LAGGED, "lag-s")}
+# Each judge's standing on the three tests (module docs), with what it
+# leaves out: the report's text heads with it, and simdb.py's help lists
+# it (standing_text).
+STANDING = {
+    "admit": "(a) its charged misses, each once: a counted miss of a chunk its parent held in time, charged to the "
+             "latest admit or shed of the parent and child; (b) admission's rule at u0 T; (c) net: less the pushes "
+             "declining would have lost until the child's next parent",
+    "decline": "(a) its wait, once: charged to the first wrong decline or shed the same admission ends, to the run's "
+               "end where none does (censored); (b) as admit; (c) net: with the room the truth gave, admitting "
+               "costs the node's other children nothing",
+    "silent_decline": "(a), (c) as decline; (b) the silent rule reading who is honest, then admission's at u0 T",
+    "shed": "(a) its wait, as decline's (its regret), and its charged misses (missed), each once; (b) the shed "
+            "rule's gate, count and order at the true busy share and T; (c) as decline",
+    "no_shed": "(a) free misses alone, those no admit or shed is charged; (b) the shed rule's gate and count at the "
+               "true busy share and T, of nodes that run it; (c) partly net: a bin's saved misses less a bin of the "
+               "closed children's pushes, not their waits for a parent",
+    "seed_copies": "(a) a copy-second once, rows splitting the time; (b) the seed's budget at T; (c) not net: "
+                   "copy-s is a distance from the truth's copies, read in its own unit",
+    "parent_choice": "(a) a chunk once, to the latest wrong choice; (b) the check's rule at true lags with its "
+                     "margin, votes and hold, candidates by the answers before it; (c) net: the node's own lag over "
+                     "the truth's choice's, at least 0. A check where the rule did nothing writes no row, so a "
+                     "parent the truth would have left with no candidate the node ranked better goes unjudged",
+    "refused_graft": "(a) its parentless seconds once, as a wait; (b) wrong where the rule at true lags asks a "
+                     "counted candidate instead; (c) net: the time that candidate would have spared",
+    "prune": "(a) the chunks after it but those its node's next wrong parent choice, refused graft or wait is "
+             "charged; (b) the silent and lossy rules at the truth, then the lag it cost; (c) net: against the "
+             "node's lag before it, under the pruned parent",
+}
 # The sections' sums are of integers, millionths of their unit: a sum of
 # floats depends on the order DuckDB's threads add it in.
 SCALE = 1_000_000
@@ -2244,9 +2247,18 @@ def report(sel, sections=SECTIONS, base=None, by=(), conn=None, say=None, warn=N
     return out
 
 
+def standing_text(indent="  ", width=72):
+    """STANDING as a list: each kind at `indent`, its text beside it,
+    wrapped at `width` columns."""
+    return "\n".join(textwrap.fill(STANDING[k], width, initial_indent=f"{indent}{k:<16}",
+                                   subsequent_indent=indent + " " * 16, break_on_hyphens=False,
+                                   break_long_words=False) for k in KINDS)
+
+
 def report_text(results):
-    """The report's text: each section's table."""
-    out = []
+    """The report's text: each judge's standing on the three tests
+    (STANDING), then each section's table."""
+    out = ["## standing\n", standing_text(), "\n\n"]
     for name, r in results.items():
         out.append(f"## {name}\n")
         out.append(engine.render_table(r.names, [[forecast.fmt(v) for v in row] for row in r.values()]))
