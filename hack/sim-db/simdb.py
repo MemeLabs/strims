@@ -327,24 +327,35 @@ protocol's constants): every swarm-controller decision of the decisions
 table (STRIMS_SIM_DECISIONS=1) judged against the run's truth (what the
 node could upload and what it wrote, meter_samples; its queues,
 node_bins; its push trees, parents; every node's holds, arrivals; round
-trips, peer_samples; the seeds and uplinks, hosts), over the jobs
-forecast-report's flags pick, each decision in the phase of its second
-(`--phases`: all by default): admits and declines (as the rule would
-decide reading the truth over the next 10 s at the protocol's own
-target), silent declines (of an honest peer), sheds (with room while the
-uplink wasn't overloaded: no standing queue, no pushes missed while
-overcommitted) and missed sheds, an adaptive seed's copies (above or
-below what the truth pays for), parent choices (a candidate that would
-have taken the node and delivered sooner in hindsight, by the node's own
-lag of a parent's pushes, a dishonest one never), refused grafts (with
-another candidate there to take the node: the time it went without a
-parent) and prunes (of a parent still pushing to the node, after which
-its own lag rose). Rows read before a node had a subscriber's cost and
-declines and sheds of dishonest children are set apart; a child's wait
-for a parent, after a decline, a shed or a refused graft, is charged
-once, its time to the run's end where no admission ends it (counted
-apart), and a prune isn't charged what its node's next wrong parent
-choice or refused graft is. By `--section`: judged (per arm, kind,
+trips, peer_samples; the seeds and uplinks, hosts; each child's pushes
+got and missed, the decisions' push rows), over the jobs forecast-report's
+flags pick, each decision in the phase of its second (`--phases`: all by
+default). A decision is wrong only where the protocol's own rule,
+reading the truth in place of the node's estimates, would have decided
+otherwise: admits and declines (the admission rule at the truth over the
+next 10 s and the protocol's own target), silent declines (of an honest
+peer the node had room for), sheds (closing more than the shed rule
+would at the truth's excess, or with the uplink unsaturated) and missed
+sheds (a saturated uplink committed past the truth's target, of nodes
+that run the shed rule), an adaptive seed's copies (above or below what
+its budget pays for at the truth), parent choices (the check's rule at
+the candidates' true lags, with its margin, votes and hold, a candidate
+counted by its answers before the check, a dishonest one never),
+refused grafts (where the rule would have asked another candidate, one
+that would have taken the node: the time it went without a parent) and
+prunes (of a parent neither silent nor lossy by the truth, after which
+the node's own lag rose). Each cost counts once, net of what the rule's
+choice would have lost: a missed push is charged to the latest admit or
+shed of its parent and child where that was wrong, less the pushes
+declining would have lost, and a missed shed only free misses, less
+those its closed children would have lost; a child's wait for a parent,
+after a decline, a shed or a refused graft, is charged once, its time to
+the run's end where no admission ends it (counted apart); a parent
+choice's lag over the rule's choice, chunk by chunk to its next wrong
+choice, and a prune isn't charged what its node's next wrong parent
+choice, refused graft or wait is. Rows read before a node had a
+subscriber's cost and declines and sheds of dishonest children are set
+apart. By `--section`: judged (per arm, kind,
 role (seed, carrier, thin: the scenario's, a viewer by whether its uplink
 pays for a subscriber of one stream) and fill (the node's write rate
 against its truth), and `--by` cell or phase: error rates, regret (each
