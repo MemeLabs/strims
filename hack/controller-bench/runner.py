@@ -107,9 +107,7 @@ charge (own_names). No other run's matrices, of this ledger or another,
 share their names, and its run is fresh (farm.py --fresh), so farm.py
 takes no other run's line as done, though another run's job shares a
 key; a resumed use's matrices are its first run's, whose lines it takes.
-They are listed in private/<id>/farm.json before farm.py runs, and the
-state of every matrix it lists, or listed before the run, moves into
-private/<id>/farm/ however the run ends.
+They are listed in private/<id>/farm.json before farm.py runs.
 
 A held use scores only rows it made once charged: every row's cache source
 must be new to the private cache since the charge (the sources it found
@@ -456,9 +454,14 @@ class Farm:
         one with settings a table of its commit and settings, which farm.py
         lays over the cell's [env]. Their run's name (`self.suite_name`) is
         theirs, by their inputs, with `suffix` after it, and `self.index`
-        its index."""
+        its index. An arm write_matrices can't write (a setting's value not
+        a string, or a setting of the seed's knob) is refused, named, at
+        construction: nothing is spent."""
         arms = {a["name"]: {"ref": a["sha"], "env": dict(a["env"])} if a["env"] else a["sha"] for a in self.arms}
-        m = lab.write_matrices(self.cells, self.seeds, arms=arms, work=self.work, place=not self.held)
+        try:
+            m = lab.write_matrices(self.cells, self.seeds, arms=arms, work=self.work, place=not self.held)
+        except ValueError as e:
+            raise Refused(f"the farm's matrices can't take {e}; nothing is spent") from None
         self.suite_name, self.index = m.name + suffix, m.index
         self.matrices = []
         for i, x in enumerate(m.matrices):
@@ -530,14 +533,11 @@ class Farm:
         before in private/farm/ (a resumed use's) back in the farm's first;
         it logs to private/farm.log, whose end report tells each matrix's
         (a cell's) numbers, its lines must be its own (the module's docs),
-        and the state of its matrices, and of those private/farm.json listed
-        before, goes to private/farm/ however the run ends: done, failed or
-        interrupted."""
+        and its state goes to private/farm/ however the run ends: done,
+        failed or interrupted."""
         began = at(charged.time)
         log = None
-        listed = []
         if self.held:
-            listed = (charged.ledger.read_private(charged.id, "farm.json") or {}).get("matrices") or []
             self.own_names(charged)
             charged.ledger.keep_private(charged.id, {"id": charged.id, "matrices": self.names()}, "farm.json")
             log = private / "farm.log"
@@ -567,7 +567,7 @@ class Farm:
             raise Refused(f"the farm run's rows: {e}") from None
         finally:
             if self.held:
-                take_state([*listed, *self.names()], private / "farm")
+                take_state(self.names(), private / "farm")
 
     def own(self, jobs, began):
         """Refuses a job line of `jobs` (farm_jobs') that isn't this run's:

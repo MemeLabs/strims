@@ -133,6 +133,11 @@ worktree shares them, in a directory of mode 0700:
   its commit would refuse (check_exp: a flag its spec.rs's EXP_FLAGS lacks,
   or two its sweep.rs's exp_knob refuses together, read at that commit),
   which would panic every run once the use is charged.
+- No two arms have the same settings at commits of one build (check_arms,
+  same_build): they would run the same binary alike, and the sims are
+  deterministic, so their rows are the same rows, which a farm run gives
+  one of them alone (farm.py names a job by its sources, test and
+  settings, not its arm), failing the use once charged.
 - TEST is charged only for a base and an arm a VALIDATION use passed:
   the same base commit and settings, the same arm commit and settings.
 - A VALIDATION or TEST use scores only the runs it made once charged, in
@@ -615,8 +620,14 @@ def check_arms(kind, arms):
     twice, diagnostic arms outside DIAGNOSTIC_KINDS, an arm that isn't a
     name, a sha and settings, an arm setting what a cell of any split sets
     (cell_settings), which would run that cell otherwise than the split
-    holds it, and a STRIMS_SIM_EXP its commit's sim would refuse
-    (check_exp)."""
+    holds it, a STRIMS_SIM_EXP its commit's sim would refuse (check_exp),
+    and two arms of the same settings whose commits are one build
+    (same_build). Those run the same binary with the same settings, and
+    the sims are deterministic, so their rows are the same rows; farm.py
+    names a job by its arm's sources (of which the build's inputs are
+    some), test and settings, not by its arm, and runs a matrix's jobs of
+    one name as the first arm's, so the other's side would come back
+    empty once the use is charged."""
     names = [a["name"] for a in arms]
     if len(arms) < 2:
         raise Refused("a use takes the base and an arm at least; nothing is spent")
@@ -634,6 +645,12 @@ def check_arms(kind, arms):
             raise Refused(f"{a['name']} sets {', '.join(over)}, which cells set: an arm changes no cell's "
                           "settings; nothing is spent")
         check_exp(a)
+    for i, a in enumerate(arms):
+        for b in arms[:i]:
+            if a["env"] == b["env"] and same_build(b["sha"], a["sha"]):
+                raise Refused(f"{b['name']} and {a['name']} are one build of strims-sim ({b['sha'][:12]}, "
+                              f"{a['sha'][:12]}) with the same settings: their rows would be the same rows; "
+                              "nothing is spent")
 
 
 def validated(ledger, base, candidate):

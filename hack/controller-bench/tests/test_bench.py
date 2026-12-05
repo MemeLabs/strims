@@ -2389,6 +2389,35 @@ class RowsTest(unittest.TestCase):
             self.assertFalse(ledger.same_build("d" * 40, "e" * 40))
         self.assertTrue(ledger.same_build("d" * 40, "d" * 40))
 
+    def test_same_rows_refused(self):
+        # Two arms of the same settings whose commits are one build run the
+        # same binary alike, their rows the same rows: refused before
+        # anything is charged, both named, in every kind. The same commit
+        # with other settings, or the same settings at another build, are
+        # two arms.
+        head = lab.git("rev-parse", "HEAD")
+        base = {"name": "base", "ref": "HEAD", "sha": head, "env": {}}
+        why = rf"^base and cand are one build of strims-sim \({head[:12]}, {head[:12]}\) with the same settings: .*" \
+              r"; nothing is spent$"
+        for env in ({}, {"STRIMS_SIM_EXP": "carried-meter"}):
+            for kind in spec.KINDS:
+                with self.assertRaisesRegex(Refused, why):
+                    ledger.check_arms(kind, [{**base, "env": env}, {**base, "name": "cand", "env": dict(env)}])
+        for kind in spec.KINDS:
+            ledger.check_arms(kind, [base, {**base, "name": "cand", "env": {"STRIMS_SIM_EXP": "carried-meter"}}])
+        with mock.patch.object(ledger, "build_key", side_effect=lambda sha: {"a" * 40: "k1", "c" * 40: "k1"}.get(sha)):
+            same = {**self.arms[0], "name": "cand", "sha": "c" * 40}
+            with self.assertRaisesRegex(Refused, "base and cand are one build"):
+                ledger.check_arms("dev-core", [self.arms[0], same])
+            ledger.check_arms("dev-core", [self.arms[0], {**same, "sha": "b" * 40}])
+            # Of a diagnostic use's arms, any two.
+            with self.assertRaisesRegex(Refused, "base and diag are one build"):
+                ledger.check_arms("dev-core", [self.arms[0], self.arms[1], {**same, "name": "diag"}])
+        # bench.py's `use --exp` (rows_sides) refuses them as preflight does.
+        with self.assertRaisesRegex(Refused, "one build.*nothing is spent"):
+            ledger.rows_sides("exp", self.labels, "dev-core", [base, {**base, "name": "cand"}], ["star-3-10"],
+                              [7001, 7002])
+
     def test_arm_over_a_cell_setting_refused(self):
         # No arm sets what a cell of any split sets: an honest arm would run
         # VALIDATION and TEST without the mix, another uplink their cells
@@ -2927,20 +2956,19 @@ class FarmArmsTest(FakeFarmTest):
                                                 for c, name in zip(self.CELLS, names) for s in (7101, 7102)})
         self.assertEqual(self.shared_state(), [])
 
-    def test_listed_state_goes_private(self):
-        # Matrices the use's private farm.json listed before its run, other
-        # than those it runs: their state, back in the farm's for the run,
-        # goes privately with the run's.
-        private = self.ledger.private_of("validation-01")
-        old = "s00000-validation-01-000000-00"
-        (private / "farm" / old).mkdir(parents=True)
-        self.ledger.keep_private("validation-01", {"id": "validation-01", "matrices": [old]}, "farm.json")
-        os.environ["FAKE_FARM_MODE"] = "done"
-        self.assertEqual(self.use()["status"], "done")
-        (run,) = self.runs()
-        self.assertNotIn(old, run["names"])
-        self.assertEqual(self.shared_state(), [])
-        self.assertEqual(sorted(p.name for p in (private / "farm").iterdir()), sorted([old, *run["names"], run["run"]]))
+    def test_arm_the_matrices_cant_take_refused(self):
+        # An arm write_matrices can't write (a setting's value not a string,
+        # or the seed's knob set) is refused by name before anything is
+        # built or charged.
+        for env, why in (({"STRIMS_SIM_EXP": "carried-meter", "STRIMS_SIM_TICK_US": 500}, "of strings"),
+                         ({"STRIMS_SIM_EXP": "carried-meter", "STRIMS_SIM_SEED": "7"}, "sets STRIMS_SIM_SEED")):
+            self.arms[1]["env"] = env
+            with self.assertRaisesRegex(Refused, rf"^the farm's matrices can't take arm cand: .*{why}.*; nothing is "
+                                                 "spent$"):
+                self.use()
+            self.assertEqual((self.ledger.left("validation"), list(self.ledger.of("validation"))),
+                             (spec.KINDS["validation"]["budget"], []))
+            self.assertFalse((self.out / "calls.jsonl").exists())
 
 
 class QuoteTest(unittest.TestCase):
