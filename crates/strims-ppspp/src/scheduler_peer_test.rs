@@ -4513,6 +4513,40 @@ fn a_viewer_reports_its_parents_to_every_neighbour_that_asked() {
     );
 }
 
+/// A push that fails verification is a miss of its chunk, which the
+/// report names when it is the oldest.
+#[test]
+fn a_report_names_an_invalid_push_as_a_miss() {
+    let mut f = fixture(hybrid(2));
+    let mut q = MockQueue::default();
+    let parent = ready_channel(&mut f, &mut q);
+    let other = add_ready(&mut f, &mut q, 1);
+    let asker = add_ready(&mut f, &mut q, 2);
+    f.sched.s.first_chunk_set = true;
+    assert!(f.sched.do_stream_sub(parent, 0, Bin(0)));
+    assert_eq!(
+        f.sched.handle_stream_open(parent, 0, Bin(0), now(), &mut q),
+        Ok(StreamOpenOutcome::Accepted)
+    );
+    assert!(f.sched.handle_announce(asker, Announce::ASK, now()));
+    // `other` announces chunks 0..4: the parent's push of chunk 0 fails
+    // verification, and chunk 2, the other of stream 0, misses its
+    // deadline.
+    let t = now() + Duration::from_millis(10);
+    f.sched.handle_have(other, Bin::new(2, 0), t);
+    f.sched
+        .handle_data(parent, Bin(0), t, None, false, true, t, Bin(0), &mut q);
+    let deadline = f.sched.next_push_deadline().unwrap();
+    f.sched.expire_push(deadline, &mut q);
+    let tick = now() + push::REPORT_INTERVAL;
+    assert!(deadline < tick);
+    f.sched.run_push(tick, &mut q);
+    assert_eq!(
+        reports(&mut f, asker, tick),
+        vec![(0, 0, 0, 2, Some(Bin(0)), vec![1])]
+    );
+}
+
 /// A report entry's stream, hits, misses, delays and parent.
 type DelayEntry = (u16, u64, u64, Delays, Delays, Vec<u8>);
 
@@ -4893,16 +4927,13 @@ fn a_holder_the_seed_starves_is_not_blamed() {
     assert!(holders(&f).is_empty());
 }
 
-/// A satellite that takes a free copy keeps the record of the seed's pushes
-/// to it: it was owed them, so what its children missed while they didn't
-/// keep up is the seed's doing, and their reports of it don't count.
-#[test]
-fn a_satellite_that_takes_a_copy_keeps_its_pushes_record() {
+/// An adaptive seed of two copies, one held by peers[1], which cancels
+/// stream 0: peers[0] takes it as a satellite from the chunk of stream 0 in
+/// unit 1, at the time returned, with the tap on.
+fn satellite_seed() -> (Fixture, MockQueue, Vec<PeerKey>, Time) {
     let (mut f, mut q, peers) = adaptive_seed_with_rtts();
-    let ms = Duration::from_millis;
-    // Two copies (an_adaptive_seeds_first_wave_takes_what_its_uplink_pays_
-    // for), one held by peers[1], which cancels stream 0: peers[0] takes it
-    // as a satellite.
+    // an_adaptive_seeds_first_wave_takes_what_its_uplink_pays_for's two
+    // copies.
     publish(&mut f, now(), now() + Duration::SECOND);
     let t = now() + Duration::SECOND;
     f.sched.set_upload(push::UploadInfo {
@@ -4917,6 +4948,34 @@ fn a_satellite_that_takes_a_copy_keeps_its_pushes_record() {
     let start = unit_chunk(&f, 1, 0);
     f.sched.s.tap.set(true);
     assert!(ask_from(&mut f, &mut q, peers[0], 0, start, t));
+    (f, q, peers, t)
+}
+
+/// A satellite that relays nothing is barred on its children's misses from
+/// the first chunk the seed pushed it, as a holder of a copy is.
+#[test]
+fn a_satellite_is_barred_on_misses_from_its_first_chunk() {
+    let (mut f, mut q, peers, mut t) = satellite_seed();
+    let ms = Duration::from_millis;
+    let lags = [(peers[0], ms(20)), (peers[2], ms(100)), (peers[3], ms(100))];
+    let unserved = [(peers[2], &[1u8][..], 0, 4), (peers[3], &[1u8][..], 0, 4)];
+    let fed = [peers[0], peers[1]];
+    // Misses from unit 1's chunk on.
+    t = report_check(&mut f, &mut q, t, 1, &lags, &fed, ms(5), &unserved);
+    for u in 2..4 {
+        assert!(holders(&f).contains(&peers[0]));
+        t = report_check(&mut f, &mut q, t, u, &lags, &fed, ms(5), &[]);
+    }
+    assert!(neighbour(&f, peers[0], t).barred);
+}
+
+/// A satellite that takes a free copy keeps the record of the seed's pushes
+/// to it: it was owed them, so what its children missed while they didn't
+/// keep up is the seed's doing, and their reports of it don't count.
+#[test]
+fn a_satellite_that_takes_a_copy_keeps_its_pushes_record() {
+    let (mut f, mut q, peers, t) = satellite_seed();
+    let ms = Duration::from_millis;
     // The seed's pushes to it wait past the overload limit at a check, and
     // those to peers[1] don't: the copies stay.
     let lags = [(peers[0], ms(20)), (peers[2], ms(100)), (peers[3], ms(100))];

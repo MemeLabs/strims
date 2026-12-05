@@ -3213,6 +3213,19 @@ mod tests {
         assert_eq!(vote(0, None, None), (2, 2, 3));
     }
 
+    #[test]
+    fn a_tenure_starts_each_stream_at_its_latest_take() {
+        let mut t = Tenure::default();
+        assert_eq!(t.start(1), None);
+        t.subscribed(2, 0, Bin(8), true);
+        t.subscribed(2, 1, Bin(42), true);
+        // A repeat request moves nothing; a take moves its stream's.
+        t.subscribed(2, 1, Bin(50), false);
+        assert_eq!((t.start(0), t.start(1)), (Some(Bin(8)), Some(Bin(42))));
+        t.subscribed(2, 0, Bin(60), true);
+        assert_eq!((t.start(0), t.start(1)), (Some(Bin(60)), Some(Bin(42))));
+    }
+
     fn signals(pushed: usize, behind: usize, over: usize, in_use: usize, sat: bool) -> Signals {
         Signals {
             pushed,
