@@ -441,6 +441,28 @@ bursts (wan-super-peer ×1.06), and raw delivery rates (under half the best
 other link's) took far links that TCP holds back under a competing upload
 (seed 4 again), which the window's base round trip corrects.
 
+**Pushes held in the runner, each link given only 50 ms of its rate below
+it.** (`runner-holds`, lane-b-hold 9a8d1d77a..0f2c5cd91; against 1197e2327)
+Each link took at most 50 ms of its delivered rate (at least a frame) below
+the runner, which held and ordered the rest. The push wait at start fell
+from 235-283 ms to 20-30 ms and star-31-5's lag p99 from 4.4 s to 2.0 s, but
+the busy time, read from the runner's queue, lost the uplink's: at steady
+state a full uplink's queue sits in the links' flight (TCP's window, a
+channel's), not in what the runner can hold. Counting a link at its cap as
+busy over-read links held by their own window (cwnd 26-54 kB over a
+10-14 kB cap); not counting it under-read every seed by .16-.45 (relays .24)
+against the truth in 100 ms bins (DEV-core's 16 cells, seeds 7001-7003). No
+signal the node has tracked the truth in every cell: the bytes below the
+runner drained at each link's rate over-read where a link's own path or
+window holds them (wan-mobile seed +.40, browsers' relays +.55); a standing
+queue (the links' latest excess's low quantile at 10 ms or more) read in
+on/off stretches, its 2 s error .09-.28, so the shed gate's 2 s window
+crossed .9 two to three times as often as the truth's and thin-15-10
+collapsed 16 of 16. Over four rules (16 seeds): with main's meter 17-40
+collapses against 18, with the carried meter 26-31 against its 20, told the
+capacity 12-18 against 12. A busy measure is judged by how often its 2 s
+window reads .9 or more against the truth's, as well as by its bias.
+
 **The uplink meter at every node, relays too.** (d91412567, on e986683ab)
 One meter for every role: a relay's hold of the subscriptions it serves, never
 cut, and several swarms' of what they pay for together. A relay hears of few
