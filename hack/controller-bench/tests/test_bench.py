@@ -951,6 +951,34 @@ class LedgerTest(unittest.TestCase):
             self.use()
         self.assertEqual(self.ledger.entries(), [])
 
+    def test_files_written_whole(self):
+        # A kept file (a use's tables, sides, failure) is written as the
+        # ledger's lines are: a temp file beside it, synced, renamed over
+        # it, its directory synced; 0600.
+        calls = []
+        fsync, replace = os.fsync, os.replace
+
+        def synced(fd):
+            calls.append("sync dir" if stat.S_ISDIR(os.fstat(fd).st_mode) else "sync file")
+            fsync(fd)
+
+        def replaced(src, dst):
+            calls.append(("replace", Path(dst).name))
+            replace(src, dst)
+        path = self.tmp / "kept.json"
+        with mock.patch.object(ledger.os, "fsync", side_effect=synced), \
+                mock.patch.object(ledger.os, "replace", side_effect=replaced):
+            ledger.keep_json(path, {"a": 1})
+            self.assertEqual(calls, ["sync file", ("replace", "kept.json"), "sync dir"])
+            calls.clear()
+            self.ledger.root.mkdir()
+            self.ledger.write([b'{"a": 1}'])
+            self.assertEqual(calls, ["sync file", ("replace", "ledger.jsonl"), "sync dir"])
+        self.assertEqual(json.loads(path.read_text()), {"a": 1})
+        for p in (path, self.ledger.path):
+            self.assertEqual(stat.S_IMODE(p.stat().st_mode), 0o600)
+        self.assertEqual(sorted(x.name for x in self.tmp.iterdir() if x.name.endswith(".tmp")), [])
+
     def test_freeze_once(self):
         self.freeze()
         self.assertEqual(stat.S_IMODE(os.stat(self.ledger.root).st_mode), 0o700)

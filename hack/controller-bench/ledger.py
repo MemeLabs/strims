@@ -87,7 +87,9 @@ worktree shares them, in a directory of mode 0700:
   started) before its arms run or are scored, so a use that crashes, or
   whose call is killed, is spent. A line that isn't a use (torn, or
   edited) stops every charge until it is seen to. A line is written by
-  replacing the file, so a killed call leaves no torn one.
+  replacing the file, and so is every kept file (write_whole: a temp file
+  synced, renamed over it, its directory synced), so a killed call or a
+  crash leaves no torn one.
 - A use's line: n, id (`<kind>-NN`), kind, lane, time, status (started,
   done, failed, or a held use's interrupted), arms ([{name, ref, sha,
   env}], the base first, then the judged arm, then any diagnostic ones
@@ -193,15 +195,31 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def keep_json(path, record):
-    """`record` written to `path` (0600) as JSON, whole or not at all."""
+def write_whole(path, data):
+    """`data` (bytes) written to `path` (0600) whole or not at all, and
+    kept: a temp file beside it, synced, renamed over it, and its
+    directory synced. The ledger's lines and every kept file are written
+    so."""
     tmp = path.with_name(f".{path.name}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump(record, f, indent=1, sort_keys=True)
-        f.write("\n")
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp, 0o600)
     os.replace(tmp, path)
+    d = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(d)
+    finally:
+        os.close(d)
     return path
+
+
+def keep_json(path, record):
+    """`record` written to `path` (0600) as JSON, whole or not at all
+    (write_whole)."""
+    return write_whole(path, (json.dumps(record, indent=1, sort_keys=True) + "\n").encode())
 
 
 def pins_changed(was, pins):
@@ -376,19 +394,8 @@ class Ledger:
         return max(0, spec.KINDS[kind]["budget"] - len(self.of(kind)))
 
     def write(self, lines):
-        """Replaces the file with `lines` (bytes each), synced."""
-        tmp = self.path.with_name(self.path.name + ".tmp")
-        with open(tmp, "wb") as f:
-            f.write(b"".join(x + b"\n" for x in lines))
-            f.flush()
-            os.fsync(f.fileno())
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, self.path)
-        d = os.open(self.root, os.O_RDONLY)
-        try:
-            os.fsync(d)
-        finally:
-            os.close(d)
+        """Replaces the file with `lines` (bytes each), synced (write_whole)."""
+        write_whole(self.path, b"".join(x + b"\n" for x in lines))
 
     def append(self, record):
         self.write([raw for raw, _ in self.lines()] + [json.dumps(record, sort_keys=True).encode()])
