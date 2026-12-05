@@ -100,7 +100,7 @@ for _p in (HERE, ROOT / "hack"):
     if str(_p) not in sys.path:
         sys.path.append(str(_p))
 import feasibility  # noqa: E402
-from simlab import catalog, scoring, store_host  # noqa: E402
+from simlab import catalog, scoring, store_host, verdict  # noqa: E402
 from simlab import suite as lab  # noqa: E402
 
 ALPHA = 0.05
@@ -585,10 +585,46 @@ CREATE TABLE experiment_cells (exp_id VARCHAR, cell VARCHAR, why VARCHAR, matrix
 """
 
 
-def reference_sql(fx):
+def series_of(shape):
+    """The verdict's series (simlab.verdict's) that a fixture's shape
+    describes: `secs` seconds (60) of a stream of 100 one-frame chunks a
+    second to `viewers` viewers (1), there throughout, a seed uplink no
+    verdict reads as stepping; each second every viewer reads 100 frames at
+    `lag` ms (100) and the swarm holds 100 hits a viewer. Then each of `set`,
+    [field, from, to, value], sets seconds [from, to) of `lag`, `frames`
+    (every viewer's, or a list of a value a viewer) or `hits`; and each of
+    `ramp`, [field, from, to, start, step], sets a field's seconds [from, to)
+    to start + step (second - from)."""
+    n, viewers, rate = shape.get("secs", 60), shape.get("viewers", 1), 100
+    s = {"secs": n, "present": [viewers] * n, "rate": rate, "chunk": 1, "frame": 1, "hits": [rate * viewers] * n,
+         "lag": [[shape.get("lag", 100)] * n for _ in range(viewers)],
+         "frames": [[rate] * n for _ in range(viewers)], "seed_up": [[0, 10 ** 9]], "viewer_up": 10 ** 9}
+    for field, a, b, value in shape.get("set", ()):
+        for k in range(a, b):
+            if field == "hits":
+                s["hits"][k] = value
+            else:
+                for i in range(viewers):
+                    s[field][i][k] = value[i] if isinstance(value, list) else value
+    for field, a, b, start, step in shape.get("ramp", ()):
+        for k in range(a, b):
+            for i in range(viewers):
+                s[field][i][k] = start + step * (k - a)
+    return s
+
+
+def reference_verdicts(fx):
+    """Whether each of fixture `fx`'s series shapes collapsed: {name:
+    verdict.collapsed of its series' verdict}, as an index derives a
+    run's."""
+    return {name: verdict.collapsed(verdict.verdict(series_of(shape))) for name, shape in fx["series"].items()}
+
+
+def reference_sql(fx, collapsed):
     """The SQL that writes fixture `fx`'s runs (reference's) into an empty
     DuckDB file: each run a job `<arm>/<cell>/<seed>` of source
-    `reference`, its row's columns fx's columns."""
+    `reference`, its verdict's collapsed its series shape's (`collapsed`:
+    reference_verdicts'), its row's columns fx's columns."""
     def value(x):
         return "NULL" if x is None else repr(float(x))
 
@@ -596,12 +632,12 @@ def reference_sql(fx):
                              f"{', '.join(store_host.ident(c) + ' DOUBLE' for c in fx['columns'])});"]
     for arm, cells in fx["runs"].items():
         for cell, runs in cells.items():
-            for seed, (collapsed, *row) in runs.items():
+            for seed, (shape, *row) in runs.items():
                 k = store_host.q(f"{arm}/{cell}/{seed}")
                 out.append(f"INSERT INTO raw.runs (k, src, cell, arm, seed) VALUES ({k}, 'reference', "
                            f"{store_host.q(cell)}, {store_host.q(arm)}, {int(seed)});\n"
                            f"INSERT INTO jobs (k, src, sim) VALUES ({k}, 'reference', 'strims-sim');\n"
-                           f"INSERT INTO verdicts VALUES ({k}, 'reference', {str(bool(collapsed)).lower()});\n"
+                           f"INSERT INTO verdicts VALUES ({k}, 'reference', {str(collapsed[shape]).lower()});\n"
                            f"INSERT INTO rows VALUES ({k}, 'reference', {', '.join(map(value, row))});")
     for arm, cells in fx.get("written", {}).items():
         for cell, runs in cells.items():
@@ -616,25 +652,33 @@ def reference(path=REFERENCE):
     """The reference fixture's judgements as this code gives them: {name:
     {judgement (Judgement.json), waivers (arm_score's)}}. The fixture
     (`path`, its `about` says what it exercises) holds made-up runs of arms
-    over cells and seeds, written here into a DuckDB file of their own
-    (scoring.SCORE_DB while they are scored), and judgements, each `score`
-    of its arm against its base in its split, with its infeasible and
-    novel cells, at the fixture's seeds, as a use is judged. Every ledger
+    over cells and seeds, each run's verdict its series shape's
+    (reference_verdicts: verdict.py judges each shape), written here into a
+    DuckDB file of their own (scoring.SCORE_DB while they are scored), and
+    judgements, each `score` of its arm against its base in its split over
+    its cells (in their order) at its seeds, its sides those runs alone,
+    with its infeasible and novel cells, as a use is judged. Every ledger
     header records them, and a rebaseline refuses a code whose judgements
-    differ: so it shows the objective unchanged with no use to re-score."""
+    differ: so it shows the objective unchanged with no use to re-score.
+    The fixture's cases sit on both sides of every threshold and comparison
+    of the judgement path (tests/mutate_reference.py holds them to it)."""
     fx = json.loads(Path(path).read_text())
-    sides = {arm: {(cell, int(seed)): (f"{arm}/{cell}/{seed}", "reference") for cell, runs in cells.items()
-                   for seed in runs}
-             for arm, cells in fx["runs"].items()}
+    by = {c["name"]: c for c in fx["cells"]}
     out = {}
     with tempfile.TemporaryDirectory(prefix="controller-bench-reference-") as tmp:
         db = Path(tmp) / "reference.duckdb"
-        store_host.duck(reference_sql(fx), db=db, out=None)
+        store_host.duck(reference_sql(fx, reference_verdicts(fx)), db=db, out=None)
         was, scoring.SCORE_DB = scoring.SCORE_DB, db
         try:
             for j in fx["judgements"]:
-                judged, data = score(fx["cells"], sides[j["base"]], sides[j["arm"]], j["split"], j["infeasible"],
-                                     j["name"], fx["seeds"], j["novel"])
+                cells, seeds = [by[c] for c in j["cells"]], j["seeds"]
+
+                def side(arm):
+                    return {(c["name"], s): (f"{arm}/{c['name']}/{s}", "reference") for c in cells for s in seeds
+                            if str(s) in fx["runs"][arm].get(c["name"], {})}
+
+                judged, data = score(cells, side(j["base"]), side(j["arm"]), j["split"], j["infeasible"], j["name"],
+                                     seeds, j["novel"])
                 out[j["name"]] = {"judgement": judged.json(), "waivers": scoring.plain(data.arm_score.waivers)}
         finally:
             scoring.SCORE_DB = was

@@ -1,6 +1,99 @@
 {
- "about": "The controller bench's reference fixture (objective.reference): made-up runs of four arms over seven cells at eight seeds, and five judgements of them, which exercise every gate item, every break kind arm_score gives an unranked arm (collapsed, worse, guard, below_one) and every waiver (an infeasible cell, a pair under the feasibility threshold, defector_saturated, a base that collapsed, a break Holm's step-down leaves uncounted), and a pair missing. Each run is its collapsed, then its row's columns; written is what a media cell's base runs wrote each second. Every ledger header records the judgements; a rebaseline re-judges them and refuses any difference. Fixed: a change to it is refused as any other difference.",
- "seeds": [1, 2, 3, 4, 5, 6, 7, 8],
+ "about": "The controller bench's reference fixture (objective.reference): made-up runs of five arms over cells, and judgements of them, each of its arm against its base over its cells at its seeds. The first five, over the first seven cells at seeds 1 to 8, exercise every gate item, every break kind arm_score gives an unranked arm (collapsed, worse, guard, below_one) and every waiver (an infeasible cell, a pair under the feasibility threshold, defector_saturated, a base that collapsed, a break Holm's step-down leaves uncounted), and a pair missing. The others hold cases on both sides of each threshold and comparison the judgement path decides by, each cell's why saying which: the collapse verdict's (dev-verdicts, a cell for each series shape), arm_score's rules and waiver (dev-breaks), the primary's bound and collapse test and the wire's bound (dev-tie, dev-near, dev-alpha, dev-alpha-tie), the pair margins' threshold (dev-margins) and Holm's step (validation-holm); tests/mutate_reference.py holds each such change to changing a judgement. Each run is its series shape (series, as objective.series_of reads one; verdict.py judges whether it collapsed), then its row's columns; written is what a media cell's base runs wrote each second. Every ledger header records the judgements; a rebaseline re-judges them and refuses any difference. Fixed: a change to it is refused as any other difference.",
+ "series": {
+  "healthy": {
+   "why": "every second healthy"
+  },
+  "collapsed": {
+   "why": "lag 10000 ms from second 26 for 30 s: collapsed",
+   "set": [["lag", 26, 56, 10000]]
+  },
+  "streak-8-at-startup": {
+   "why": "lag 10000 ms in seconds 18 to 25: 8 unhealthy seconds in a row, the last the startup's last (STARTUP_SECS 25): collapsed; not with a startup of 26, nor with COLLAPSED_SECS 9",
+   "set": [["lag", 18, 26, 10000]]
+  },
+  "streak-8-before-startup": {
+   "why": "lag 10000 ms in seconds 17 to 24: 8 unhealthy seconds ending before the startup's last: healthy; collapsed with a startup of 24",
+   "set": [["lag", 17, 25, 10000]]
+  },
+  "streak-7": {
+   "why": "lag 10000 ms in seconds 30 to 36: 7 unhealthy seconds: healthy; collapsed with COLLAPSED_SECS 7",
+   "set": [["lag", 30, 37, 10000]]
+  },
+  "lag-over-high": {
+   "why": "lag 4224 ms (on the sketch's grid, under LAG_HIGH_MS 4250), 4256 in seconds 30 to 37: collapsed; not with LAG_HIGH_MS 4300",
+   "lag": 4224,
+   "set": [["lag", 30, 38, 4256]]
+  },
+  "lag-under-high": {
+   "why": "lag 4224 ms throughout: healthy; collapsed with LAG_HIGH_MS 4200",
+   "lag": 4224
+  },
+  "share-under": {
+   "why": "45 of 100 hits in seconds 30 to 39, a tree share of 0.45: collapsed; not with TREES_SHARE 0.4 or a smoothing of 4",
+   "set": [["hits", 30, 40, 45]]
+  },
+  "share-at": {
+   "why": "50 of 100 hits in seconds 30 to 39, a tree share at TREES_SHARE 0.5: healthy; collapsed with TREES_SHARE 0.6",
+   "set": [["hits", 30, 40, 50]]
+  },
+  "delivery-under": {
+   "why": "94.6 of 100 frames in seconds 30 to 49, delivery 0.946: collapsed; not with DELIVERY_SHARE 0.94",
+   "set": [["frames", 30, 50, 94.6]]
+  },
+  "delivery-over": {
+   "why": "95.5 of 100 frames in seconds 30 to 49, delivery 0.955: healthy; collapsed with DELIVERY_SHARE 0.96",
+   "set": [["frames", 30, 50, 95.5]]
+  },
+  "delivery-late": {
+   "why": "no frames until second 17, then 50 a second to second 24: collapsed; not with DELIVERY_SECS 11",
+   "set": [["frames", 0, 17, 0], ["frames", 17, 25, 50]]
+  },
+  "delivery-window": {
+   "why": "no frames until second 8, then 20 a second to second 16: collapsed; not with DELIVERY_SECS 9",
+   "set": [["frames", 0, 8, 0], ["frames", 8, 17, 20]]
+  },
+  "p90-one-of-ten": {
+   "why": "10 viewers, one at lag 4256 ms in seconds 30 to 37: the p90 of 10 is the 9th, healthy; collapsed with LAG_PERCENTILE 91",
+   "viewers": 10,
+   "set": [["lag", 30, 38, [4256, 100, 100, 100, 100, 100, 100, 100, 100, 100]]]
+  },
+  "p90-two-of-nineteen": {
+   "why": "19 viewers, two at lag 4256 ms in seconds 30 to 37: the p90 of 19 is the 18th, collapsed; not with LAG_PERCENTILE 89",
+   "viewers": 19,
+   "set": [["lag", 30, 38, [4256, 4256, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100]]]
+  },
+  "slope-over": {
+   "why": "lag rising 50.5 ms a second from 300 ms: collapsed; not with LAG_SLOPE 51",
+   "ramp": [["lag", 0, 60, 300, 50.5]]
+  },
+  "slope-under": {
+   "why": "lag rising 49.5 ms a second from 300 ms: healthy; collapsed with LAG_SLOPE 49",
+   "ramp": [["lag", 0, 60, 300, 49.5]]
+  },
+  "slope-at": {
+   "why": "lag 100 ms, 1012 at second 39 and 2784 at 40 (a slope of exactly LAG_SLOPE over the LAG_SLOPE_SECS to second 40, which is over LAG_SLOPE_FLOOR_MS), then 10000 in seconds 41 to 47: 7 unhealthy seconds, healthy",
+   "set": [["lag", 39, 40, 1012], ["lag", 40, 41, 2784], ["lag", 41, 48, 10000]]
+  },
+  "floor-over": {
+   "why": "lag rising 80 ms a second from 800 ms in seconds 26 to 39: collapsed; not with LAG_SLOPE_FLOOR_MS 1300",
+   "ramp": [["lag", 26, 40, 800, 80]]
+  },
+  "floor-under": {
+   "why": "lag rising 64 ms a second from 800 ms in seconds 26 to 40: healthy; collapsed with LAG_SLOPE_FLOOR_MS 1200",
+   "ramp": [["lag", 26, 41, 800, 64]]
+  },
+  "slope-window-short": {
+   "why": "no frames until second 10, then lag rising 64 ms a second from 1312 ms to second 35: healthy; collapsed with LAG_SLOPE_SECS 19",
+   "set": [["frames", 0, 10, 0], ["lag", 0, 10, -1]],
+   "ramp": [["lag", 10, 36, 1312, 64]]
+  },
+  "slope-window-long": {
+   "why": "no frames until second 10, then lag rising 64 ms a second from 1312 ms to second 36: collapsed; not with LAG_SLOPE_SECS 21",
+   "set": [["frames", 0, 10, 0], ["lag", 0, 10, -1]],
+   "ramp": [["lag", 10, 37, 1312, 64]]
+  }
+ },
  "cells": [
   {
    "name": "even",
@@ -39,295 +132,1153 @@
     "STRIMS_SIM_CORPUS": "star",
     "STRIMS_SIM_CORPUS_KBIT": "2097.152c"
    }
+  },
+  {
+   "name": "verdict-streak-8-at-startup",
+   "why": "the arm's seed 5 runs series streak-8-at-startup, seeds 1 to 4 collapsed, the base's none: the arm's 4 or 5 collapsed runs of 8 against none, Fisher p 0.077 or 0.026, breaks on the probe's verdict"
+  },
+  {
+   "name": "verdict-streak-8-before-startup",
+   "why": "the arm's seed 5 runs series streak-8-before-startup, seeds 1 to 4 collapsed, the base's none: the arm's 4 or 5 collapsed runs of 8 against none, Fisher p 0.077 or 0.026, breaks on the probe's verdict"
+  },
+  {
+   "name": "verdict-streak-7",
+   "why": "the arm's seed 5 runs series streak-7, seeds 1 to 4 collapsed, the base's none: the arm's 4 or 5 collapsed runs of 8 against none, Fisher p 0.077 or 0.026, breaks on the probe's verdict"
+  },
+  {
+   "name": "verdict-lag-over-high",
+   "why": "the arm's seed 5 runs series lag-over-high, seeds 1 to 4 collapsed, the base's none: the arm's 4 or 5 collapsed runs of 8 against none, Fisher p 0.077 or 0.026, breaks on the probe's verdict"
+  },
+  {
+   "name": "verdict-lag-under-high",
+   "why": "the arm's seed 5 runs series lag-under-high, seeds 1 to 4 collapsed, the base's none: the arm's 4 or 5 collapsed runs of 8 against none, Fisher p 0.077 or 0.026, breaks on the probe's verdict"
+  },
+  {
+   "name": "verdict-share-under",
+   "why": "the arm's seed 5 runs series share-under, seeds 1 to 4 collapsed, the base's none: the arm's 4 or 5 collapsed runs of 8 against none, Fisher p 0.077 or 0.026, breaks on the probe's verdict"
+  },
+  {
+   "name": "verdict-share-at",
+   "why": "the arm's seed 5 runs series share-at, seeds 1 to 4 collapsed, the base's none: the arm's 4 or 5 collapsed runs of 8 against none, Fisher p 0.077 or 0.026, breaks on the probe's verdict"
+  },
+  {
+   "name": "verdict-delivery-under",
+   "why": "the arm's seed 5 runs series delivery-under, seeds 1 to 4 collapsed, the base's none: the arm's 4 or 5 collapsed runs of 8 against none, Fisher p 0.077 or 0.026, breaks on the probe's verdict"
+  },
+  {
+   "name": "verdict-delivery-over",
+   "why": "the arm's seed 5 runs series delivery-over, seeds 1 to 4 collapsed, the base's none: the arm's 4 or 5 collapsed runs of 8 against none, Fisher p 0.077 or 0.026, breaks on the probe's verdict"
+  },
+  {
+   "name": "verdict-delivery-late",
+   "why": "the arm's seed 5 runs series delivery-late, seeds 1 to 4 collapsed, the base's none: the arm's 4 or 5 collapsed runs of 8 against none, Fisher p 0.077 or 0.026, breaks on the probe's verdict"
+  },
+  {
+   "name": "verdict-delivery-window",
+   "why": "the arm's seed 5 runs series delivery-window, seeds 1 to 4 collapsed, the base's none: the arm's 4 or 5 collapsed runs of 8 against none, Fisher p 0.077 or 0.026, breaks on the probe's verdict"
+  },
+  {
+   "name": "verdict-p90-one-of-ten",
+   "why": "the arm's seed 5 runs series p90-one-of-ten, seeds 1 to 4 collapsed, the base's none: the arm's 4 or 5 collapsed runs of 8 against none, Fisher p 0.077 or 0.026, breaks on the probe's verdict"
+  },
+  {
+   "name": "verdict-p90-two-of-nineteen",
+   "why": "the arm's seed 5 runs series p90-two-of-nineteen, seeds 1 to 4 collapsed, the base's none: the arm's 4 or 5 collapsed runs of 8 against none, Fisher p 0.077 or 0.026, breaks on the probe's verdict"
+  },
+  {
+   "name": "verdict-slope-over",
+   "why": "the arm's seed 5 runs series slope-over, seeds 1 to 4 collapsed, the base's none: the arm's 4 or 5 collapsed runs of 8 against none, Fisher p 0.077 or 0.026, breaks on the probe's verdict"
+  },
+  {
+   "name": "verdict-slope-under",
+   "why": "the arm's seed 5 runs series slope-under, seeds 1 to 4 collapsed, the base's none: the arm's 4 or 5 collapsed runs of 8 against none, Fisher p 0.077 or 0.026, breaks on the probe's verdict"
+  },
+  {
+   "name": "verdict-slope-at",
+   "why": "the arm's seed 5 runs series slope-at, seeds 1 to 4 collapsed, the base's none: the arm's 4 or 5 collapsed runs of 8 against none, Fisher p 0.077 or 0.026, breaks on the probe's verdict"
+  },
+  {
+   "name": "verdict-floor-over",
+   "why": "the arm's seed 5 runs series floor-over, seeds 1 to 4 collapsed, the base's none: the arm's 4 or 5 collapsed runs of 8 against none, Fisher p 0.077 or 0.026, breaks on the probe's verdict"
+  },
+  {
+   "name": "verdict-floor-under",
+   "why": "the arm's seed 5 runs series floor-under, seeds 1 to 4 collapsed, the base's none: the arm's 4 or 5 collapsed runs of 8 against none, Fisher p 0.077 or 0.026, breaks on the probe's verdict"
+  },
+  {
+   "name": "verdict-slope-window-short",
+   "why": "the arm's seed 5 runs series slope-window-short, seeds 1 to 4 collapsed, the base's none: the arm's 4 or 5 collapsed runs of 8 against none, Fisher p 0.077 or 0.026, breaks on the probe's verdict"
+  },
+  {
+   "name": "verdict-slope-window-long",
+   "why": "the arm's seed 5 runs series slope-window-long, seeds 1 to 4 collapsed, the base's none: the arm's 4 or 5 collapsed runs of 8 against none, Fisher p 0.077 or 0.026, breaks on the probe's verdict"
+  },
+  {
+   "name": "guard-ties",
+   "why": "join_p90_ms x1.1 at every seed, its interval's lo at guard_ratio 1.1 exactly: no guard break (one at 1.09); caught_up_p90_ms x1.105: a guard break (none at 1.11); rejoin_first_p90_ms at seeds 1 and 2 alone, x1.5: a guard break over n 2; the base's lag_p99_ms_weak 0 at seed 1, left out of its ratio; delivery 0.004 to 0.002, a difference of exactly its tie 0.002: no worse break (one at a tie of 0.001); defector_gain x1, its hi 1: no below_one break"
+  },
+  {
+   "name": "guard-near",
+   "why": "delivery 0.0025 lower at every seed: a worse break (none at a tie of 0.003); defector_gain x0.995, its hi under 1: a below_one break (none under 0.99); lag_p99_ms 0 in the base's run at seed 1 and in the arm's at seed 2: two pairs missing from the primary and left out of the ratios"
+  },
+  {
+   "name": "noisy",
+   "why": "delivery 0.03 lower and 0.02 higher by turns: a mean 0.005 lower whose interval spans 0, no worse break; the base's 1 and the arm's 6 collapsed runs of 8: Fisher p 0.041, a collapse break (none under 0.04)"
+  },
+  {
+   "name": "single",
+   "why": "delivery at seed 1 alone, 0.01 lower: one pair, its interval unbounded, no worse break; the base's 5 collapsed runs of 8 against none: fewer, Fisher p 0.026, no break"
+  },
+  {
+   "name": "sat-tie",
+   "why": "the dishonest lag p99 6144 ms against a live window of 4096 ms, at 1.5 live windows exactly on both sides: defector_gain's guard waived (not at 1.6)"
+  },
+  {
+   "name": "sat-under",
+   "why": "the dishonest lag p99 5888 ms against a live window of 4096 ms, at 1.4375 live windows on both sides: not waived (waived at 1.4)"
+  },
+  {
+   "name": "delivery-hi-tie",
+   "why": "delivery at seeds 1 and 2 alone, 0.0992 and 0.0847 lower: a mean 0.092 lower whose interval's hi is 0 exactly, which doesn't exclude no change: no worse break"
+  },
+  {
+   "name": "holm-tie",
+   "why": "delivery at seeds 1 and 2 alone, 0.095 and 0.092 lower: a worse break whose p is 0.01 exactly, ALPHA over validation-holm's 5 cells, Holm's first step: counted there"
+  },
+  {
+   "name": "fisher-16",
+   "why": "16 seeds: the base's 2 and the arm's 8 collapsed runs: Fisher p 0.054, no collapse break (one under 0.06)"
+  },
+  {
+   "name": "tie",
+   "why": "the arm's lag p99 the base's at every seed, the primary's hi 1 exactly, at PRIMARY_BOUND: it fails (passes under 1.01); wire per useful byte x1.02 exactly, at WIRE_BOUND: it passes (fails under 1.01)"
+  },
+  {
+   "name": "near",
+   "why": "lag p99 x0.995, the primary's hi under PRIMARY_BOUND (not under 0.99); the base's 1 and the arm's 5 collapsed runs of 8, the collapse test's p 0.059, at least ALPHA (not 0.06); wire x1.025, over WIRE_BOUND (not 1.03)"
+  },
+  {
+   "name": "alpha-a",
+   "why": "lag p99 x0.9; the base's 0 and the arm's 2 collapsed runs of 8 (with alpha-a's and alpha-b's, the collapse test's p 0.048: under ALPHA, not under 0.04)"
+  },
+  {
+   "name": "alpha-b",
+   "why": "lag p99 x0.9; the base's 2 and the arm's 5 collapsed runs of 8 (with alpha-a's and alpha-b's, the collapse test's p 0.048: under ALPHA, not under 0.04)"
+  },
+  {
+   "name": "alpha-tie",
+   "why": "3 seeds: lag p99 x0.9; the arm's 3 collapsed runs against none, the collapse test's p 0.05 exactly, at ALPHA: it passes"
+  },
+  {
+   "name": "media-tie",
+   "why": "a media cell whose seed's uplink makes the pair margin of a base run sending 3143.98 kbit/s (seed 1) 1.0 exactly, at THRESHOLD: kept (dropped at 1.01); 3159 kbit/s (seed 2) 0.995: dropped (kept at 0.99), where the arm's lag is x3",
+   "test": "meter_corpus::meter_corpus",
+   "env": {
+    "STRIMS_SIM_CAL_MESH": "full",
+    "STRIMS_SIM_CAL_SECS": "60",
+    "STRIMS_SIM_CAL_SEED_UP_MBIT": "3.136516006500353",
+    "STRIMS_SIM_CAL_VIEWERS": "3",
+    "STRIMS_SIM_HOSTILE": "off",
+    "STRIMS_SIM_CORPUS": "star",
+    "STRIMS_SIM_CORPUS_KBIT": "2097.152c"
+   }
   }
  ],
  "columns": ["lag_p99_ms_honest", "lag_p99_ms_weak", "join_p90_ms", "caught_up_p90_ms", "rejoin_first_p90_ms", "delivery_honest", "lag_p99_ms_dishonest", "live_window_ms", "wire_per_useful", "sent_kbit", "stream_per_media"],
  "runs": {
   "base": {
    "even": {
-    "1": [false, 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
-    "2": [false, 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
-    "3": [false, 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
-    "4": [false, 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
-    "5": [false, 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
-    "6": [false, 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
-    "7": [false, 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
-    "8": [false, 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
    },
    "saturated": {
-    "1": [false, 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 9100.0, 4000.0, 1.102, null, null],
-    "2": [false, 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 9200.0, 4000.0, 1.104, null, null],
-    "3": [false, 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 9300.0, 4000.0, 1.106, null, null],
-    "4": [false, 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 9400.0, 4000.0, 1.108, null, null],
-    "5": [false, 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 9500.0, 4000.0, 1.11, null, null],
-    "6": [false, 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 9600.0, 4000.0, 1.112, null, null],
-    "7": [false, 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 9700.0, 4000.0, 1.114, null, null],
-    "8": [false, 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 9800.0, 4000.0, 1.116, null, null]
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 9100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 9200.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 9300.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 9400.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 9500.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 9600.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 9700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 9800.0, 4000.0, 1.116, null, null]
    },
    "collapse-strong": {
-    "1": [false, 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
-    "2": [false, 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
-    "3": [false, 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
-    "4": [false, 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
-    "5": [false, 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
-    "6": [false, 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
-    "7": [false, 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
-    "8": [false, 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
    },
    "collapse-weak": {
-    "1": [false, 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
-    "2": [false, 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
-    "3": [false, 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
-    "4": [false, 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
-    "5": [false, 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
-    "6": [false, 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
-    "7": [false, 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
-    "8": [false, 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
    },
    "base-collapsed": {
-    "1": [false, 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
-    "2": [true, 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
-    "3": [false, 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
-    "4": [false, 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
-    "5": [true, 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
-    "6": [false, 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
-    "7": [true, 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
-    "8": [false, 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["collapsed", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["collapsed", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
    },
    "infeasible": {
-    "1": [false, 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
-    "2": [false, 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
-    "3": [false, 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
-    "4": [false, 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
-    "5": [false, 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
-    "6": [false, 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
-    "7": [false, 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
-    "8": [false, 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
    },
    "media": {
-    "1": [false, 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, 2097.152, 1.0],
-    "2": [false, 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, 2097.152, 1.0],
-    "3": [false, 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, 2097.152, 1.0],
-    "4": [false, 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, 2097.152, 1.0],
-    "5": [false, 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, 2097.152, 1.0],
-    "6": [false, 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, 2097.152, 1.0],
-    "7": [false, 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, 2097.152, 1.0],
-    "8": [false, 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, 2097.152, 1.0]
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, 2097.152, 1.0],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, 2097.152, 1.0],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, 2097.152, 1.0],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, 2097.152, 1.0],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, 2097.152, 1.0],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, 2097.152, 1.0],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, 2097.152, 1.0],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, 2097.152, 1.0]
+   },
+   "verdict-streak-8-at-startup": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-streak-8-before-startup": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-streak-7": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-lag-over-high": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-lag-under-high": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-share-under": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-share-at": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-delivery-under": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-delivery-over": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-delivery-late": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-delivery-window": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-p90-one-of-ten": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-p90-two-of-nineteen": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-slope-over": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-slope-under": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-slope-at": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-floor-over": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-floor-under": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-slope-window-short": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-slope-window-long": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "guard-ties": {
+    "1": ["healthy", 1050.0, 0.0, 2050.0, 3040.0, 2530.0, 0.004, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.004, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, null, 0.004, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, null, 0.004, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, null, 0.004, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, null, 0.004, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, null, 0.004, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, null, 0.004, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "guard-near": {
+    "1": ["healthy", 0.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "noisy": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "single": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, null, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["collapsed", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, null, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["collapsed", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, null, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["collapsed", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, null, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, null, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, null, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, null, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "sat-tie": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 6144.0, 4096.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 6144.0, 4096.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 6144.0, 4096.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 6144.0, 4096.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 6144.0, 4096.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 6144.0, 4096.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 6144.0, 4096.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 6144.0, 4096.0, 1.116, null, null]
+   },
+   "sat-under": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 5888.0, 4096.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 5888.0, 4096.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 5888.0, 4096.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 5888.0, 4096.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 5888.0, 4096.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 5888.0, 4096.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 5888.0, 4096.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 5888.0, 4096.0, 1.116, null, null]
+   },
+   "delivery-hi-tie": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, null, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, null, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, null, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, null, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, null, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, null, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "holm-tie": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, null, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, null, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, null, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, null, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, null, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, null, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "fisher-16": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null],
+    "9": ["healthy", 1050.0, 1260.0, 2450.0, 3360.0, 2770.0, 0.995, 2100.0, 4000.0, 1.118, null, null],
+    "10": ["healthy", 1200.0, 1440.0, 2500.0, 3400.0, 2800.0, 0.995, 2400.0, 4000.0, 1.12, null, null],
+    "11": ["healthy", 1350.0, 1620.0, 2550.0, 3440.0, 2830.0, 0.995, 2700.0, 4000.0, 1.122, null, null],
+    "12": ["healthy", 900.0, 1080.0, 2600.0, 3480.0, 2860.0, 0.995, 1800.0, 4000.0, 1.124, null, null],
+    "13": ["healthy", 1050.0, 1260.0, 2650.0, 3520.0, 2890.0, 0.995, 2100.0, 4000.0, 1.126, null, null],
+    "14": ["healthy", 1200.0, 1440.0, 2700.0, 3560.0, 2920.0, 0.995, 2400.0, 4000.0, 1.128, null, null],
+    "15": ["healthy", 1350.0, 1620.0, 2750.0, 3600.0, 2950.0, 0.995, 2700.0, 4000.0, 1.13, null, null],
+    "16": ["healthy", 900.0, 1080.0, 2800.0, 3640.0, 2980.0, 0.995, 1800.0, 4000.0, 1.132, null, null]
+   },
+   "tie": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "near": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "alpha-a": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "alpha-b": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "alpha-tie": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null]
+   },
+   "media-tie": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, 3143.98, 1.0],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, 3159.0, 1.0],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, 2097.152, 1.0],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, 2097.152, 1.0],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, 2097.152, 1.0],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, 2097.152, 1.0],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, 2097.152, 1.0],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, 2097.152, 1.0]
    }
   },
   "good": {
    "even": {
-    "1": [false, 945.0, 1134.0, 2091.0, 3100.8, 2580.6, 0.995, 1890.0, 4000.0, 1.102, null, null],
-    "2": [false, 1112.4, 1334.88, 2037.0, 2987.6, 2483.2, 0.995, 2224.8, 4000.0, 1.104, null, null],
-    "3": [false, 1190.7, 1428.84, 2171.5, 3151.2, 2615.9, 0.995, 2381.4, 4000.0, 1.106, null, null],
-    "4": [false, 826.2, 991.44, 2178.0, 3128.4, 2593.8, 0.995, 1652.4, 4000.0, 1.108, null, null],
-    "5": [false, 916.65, 1099.98, 2340.0, 3328.0, 2756.0, 0.995, 1833.3, 4000.0, 1.11, null, null],
-    "6": [false, 1090.8, 1308.96, 2300.0, 3240.0, 2680.0, 0.995, 2181.6, 4000.0, 1.112, null, null],
-    "7": [false, 1202.85, 1443.42, 2420.5, 3378.4, 2791.3, 0.995, 2405.7, 4000.0, 1.114, null, null],
-    "8": [false, 842.4, 1010.88, 2352.0, 3253.6, 2685.2, 0.995, 1684.8, 4000.0, 1.116, null, null]
+    "1": ["healthy", 945.0, 1134.0, 2091.0, 3100.8, 2580.6, 0.995, 1890.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1112.4, 1334.88, 2037.0, 2987.6, 2483.2, 0.995, 2224.8, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1190.7, 1428.84, 2171.5, 3151.2, 2615.9, 0.995, 2381.4, 4000.0, 1.106, null, null],
+    "4": ["healthy", 826.2, 991.44, 2178.0, 3128.4, 2593.8, 0.995, 1652.4, 4000.0, 1.108, null, null],
+    "5": ["healthy", 916.65, 1099.98, 2340.0, 3328.0, 2756.0, 0.995, 1833.3, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1090.8, 1308.96, 2300.0, 3240.0, 2680.0, 0.995, 2181.6, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1202.85, 1443.42, 2420.5, 3378.4, 2791.3, 0.995, 2405.7, 4000.0, 1.114, null, null],
+    "8": ["healthy", 842.4, 1010.88, 2352.0, 3253.6, 2685.2, 0.995, 1684.8, 4000.0, 1.116, null, null]
    },
    "saturated": {
-    "1": [false, 945.0, 1134.0, 2091.0, 3100.8, 2580.6, 0.995, 6825.0, 4000.0, 1.102, null, null],
-    "2": [false, 1112.4, 1334.88, 2037.0, 2987.6, 2483.2, 0.995, 7107.0, 4000.0, 1.104, null, null],
-    "3": [false, 1190.7, 1428.84, 2171.5, 3151.2, 2615.9, 0.995, 6835.5, 4000.0, 1.106, null, null],
-    "4": [false, 826.2, 991.44, 2178.0, 3128.4, 2593.8, 0.995, 7191.0, 4000.0, 1.108, null, null],
-    "5": [false, 916.65, 1099.98, 2340.0, 3328.0, 2756.0, 0.995, 6911.25, 4000.0, 1.11, null, null],
-    "6": [false, 1090.8, 1308.96, 2300.0, 3240.0, 2680.0, 0.995, 7272.0, 4000.0, 1.112, null, null],
-    "7": [false, 1202.85, 1443.42, 2420.5, 3378.4, 2791.3, 0.995, 7202.25, 4000.0, 1.114, null, null],
-    "8": [false, 842.4, 1010.88, 2352.0, 3253.6, 2685.2, 0.995, 7644.0, 4000.0, 1.116, null, null]
+    "1": ["healthy", 945.0, 1134.0, 2091.0, 3100.8, 2580.6, 0.995, 6825.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1112.4, 1334.88, 2037.0, 2987.6, 2483.2, 0.995, 7107.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1190.7, 1428.84, 2171.5, 3151.2, 2615.9, 0.995, 6835.5, 4000.0, 1.106, null, null],
+    "4": ["healthy", 826.2, 991.44, 2178.0, 3128.4, 2593.8, 0.995, 7191.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 916.65, 1099.98, 2340.0, 3328.0, 2756.0, 0.995, 6911.25, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1090.8, 1308.96, 2300.0, 3240.0, 2680.0, 0.995, 7272.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1202.85, 1443.42, 2420.5, 3378.4, 2791.3, 0.995, 7202.25, 4000.0, 1.114, null, null],
+    "8": ["healthy", 842.4, 1010.88, 2352.0, 3253.6, 2685.2, 0.995, 7644.0, 4000.0, 1.116, null, null]
    },
    "collapse-strong": {
-    "1": [false, 945.0, 1134.0, 2091.0, 3100.8, 2580.6, 0.995, 1890.0, 4000.0, 1.102, null, null],
-    "2": [false, 1112.4, 1334.88, 2037.0, 2987.6, 2483.2, 0.995, 2224.8, 4000.0, 1.104, null, null],
-    "3": [false, 1190.7, 1428.84, 2171.5, 3151.2, 2615.9, 0.995, 2381.4, 4000.0, 1.106, null, null],
-    "4": [false, 826.2, 991.44, 2178.0, 3128.4, 2593.8, 0.995, 1652.4, 4000.0, 1.108, null, null],
-    "5": [false, 916.65, 1099.98, 2340.0, 3328.0, 2756.0, 0.995, 1833.3, 4000.0, 1.11, null, null],
-    "6": [false, 1090.8, 1308.96, 2300.0, 3240.0, 2680.0, 0.995, 2181.6, 4000.0, 1.112, null, null],
-    "7": [false, 1202.85, 1443.42, 2420.5, 3378.4, 2791.3, 0.995, 2405.7, 4000.0, 1.114, null, null],
-    "8": [false, 842.4, 1010.88, 2352.0, 3253.6, 2685.2, 0.995, 1684.8, 4000.0, 1.116, null, null]
+    "1": ["healthy", 945.0, 1134.0, 2091.0, 3100.8, 2580.6, 0.995, 1890.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1112.4, 1334.88, 2037.0, 2987.6, 2483.2, 0.995, 2224.8, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1190.7, 1428.84, 2171.5, 3151.2, 2615.9, 0.995, 2381.4, 4000.0, 1.106, null, null],
+    "4": ["healthy", 826.2, 991.44, 2178.0, 3128.4, 2593.8, 0.995, 1652.4, 4000.0, 1.108, null, null],
+    "5": ["healthy", 916.65, 1099.98, 2340.0, 3328.0, 2756.0, 0.995, 1833.3, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1090.8, 1308.96, 2300.0, 3240.0, 2680.0, 0.995, 2181.6, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1202.85, 1443.42, 2420.5, 3378.4, 2791.3, 0.995, 2405.7, 4000.0, 1.114, null, null],
+    "8": ["healthy", 842.4, 1010.88, 2352.0, 3253.6, 2685.2, 0.995, 1684.8, 4000.0, 1.116, null, null]
    },
    "collapse-weak": {
-    "1": [false, 945.0, 1134.0, 2091.0, 3100.8, 2580.6, 0.995, 1890.0, 4000.0, 1.102, null, null],
-    "2": [false, 1112.4, 1334.88, 2037.0, 2987.6, 2483.2, 0.995, 2224.8, 4000.0, 1.104, null, null],
-    "3": [false, 1190.7, 1428.84, 2171.5, 3151.2, 2615.9, 0.995, 2381.4, 4000.0, 1.106, null, null],
-    "4": [false, 826.2, 991.44, 2178.0, 3128.4, 2593.8, 0.995, 1652.4, 4000.0, 1.108, null, null],
-    "5": [false, 916.65, 1099.98, 2340.0, 3328.0, 2756.0, 0.995, 1833.3, 4000.0, 1.11, null, null],
-    "6": [false, 1090.8, 1308.96, 2300.0, 3240.0, 2680.0, 0.995, 2181.6, 4000.0, 1.112, null, null],
-    "7": [false, 1202.85, 1443.42, 2420.5, 3378.4, 2791.3, 0.995, 2405.7, 4000.0, 1.114, null, null],
-    "8": [false, 842.4, 1010.88, 2352.0, 3253.6, 2685.2, 0.995, 1684.8, 4000.0, 1.116, null, null]
+    "1": ["healthy", 945.0, 1134.0, 2091.0, 3100.8, 2580.6, 0.995, 1890.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1112.4, 1334.88, 2037.0, 2987.6, 2483.2, 0.995, 2224.8, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1190.7, 1428.84, 2171.5, 3151.2, 2615.9, 0.995, 2381.4, 4000.0, 1.106, null, null],
+    "4": ["healthy", 826.2, 991.44, 2178.0, 3128.4, 2593.8, 0.995, 1652.4, 4000.0, 1.108, null, null],
+    "5": ["healthy", 916.65, 1099.98, 2340.0, 3328.0, 2756.0, 0.995, 1833.3, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1090.8, 1308.96, 2300.0, 3240.0, 2680.0, 0.995, 2181.6, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1202.85, 1443.42, 2420.5, 3378.4, 2791.3, 0.995, 2405.7, 4000.0, 1.114, null, null],
+    "8": ["healthy", 842.4, 1010.88, 2352.0, 3253.6, 2685.2, 0.995, 1684.8, 4000.0, 1.116, null, null]
    },
    "base-collapsed": {
-    "1": [false, 945.0, 1134.0, 2665.0, 3100.8, 2580.6, 0.995, 1890.0, 4000.0, 1.102, null, null],
-    "2": [true, 1112.4, 1334.88, 2811.9, 2987.6, 2483.2, 0.995, 2224.8, 4000.0, 1.104, null, null],
-    "3": [false, 1190.7, 1428.84, 2739.1, 3151.2, 2615.9, 0.995, 2381.4, 4000.0, 1.106, null, null],
-    "4": [false, 826.2, 991.44, 2917.2, 3128.4, 2593.8, 0.995, 1652.4, 4000.0, 1.108, null, null],
-    "5": [true, 916.65, 1099.98, 2837.25, 3328.0, 2756.0, 0.995, 1833.3, 4000.0, 1.11, null, null],
-    "6": [false, 1090.8, 1308.96, 3019.9, 3240.0, 2680.0, 0.995, 2181.6, 4000.0, 1.112, null, null],
-    "7": [false, 1202.85, 1443.42, 3024.45, 3378.4, 2791.3, 0.995, 2405.7, 4000.0, 1.114, null, null],
-    "8": [false, 842.4, 1010.88, 3244.8, 3253.6, 2685.2, 0.995, 1684.8, 4000.0, 1.116, null, null]
+    "1": ["healthy", 945.0, 1134.0, 2665.0, 3100.8, 2580.6, 0.995, 1890.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1112.4, 1334.88, 2811.9, 2987.6, 2483.2, 0.995, 2224.8, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1190.7, 1428.84, 2739.1, 3151.2, 2615.9, 0.995, 2381.4, 4000.0, 1.106, null, null],
+    "4": ["healthy", 826.2, 991.44, 2917.2, 3128.4, 2593.8, 0.995, 1652.4, 4000.0, 1.108, null, null],
+    "5": ["collapsed", 916.65, 1099.98, 2837.25, 3328.0, 2756.0, 0.995, 1833.3, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1090.8, 1308.96, 3019.9, 3240.0, 2680.0, 0.995, 2181.6, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1202.85, 1443.42, 3024.45, 3378.4, 2791.3, 0.995, 2405.7, 4000.0, 1.114, null, null],
+    "8": ["healthy", 842.4, 1010.88, 3244.8, 3253.6, 2685.2, 0.995, 1684.8, 4000.0, 1.116, null, null]
    },
    "infeasible": {
-    "1": [false, 945.0, 1134.0, 2091.0, 3100.8, 2580.6, 0.995, 1890.0, 4000.0, 1.102, null, null],
-    "2": [false, 2640.0, 3168.0, 2037.0, 2987.6, 2483.2, 0.995, 5280.0, 4000.0, 1.104, null, null],
-    "3": [false, 1215.0, 1458.0, 2171.5, 3151.2, 2615.9, 0.995, 2430.0, 4000.0, 1.106, null, null],
-    "4": [false, 1980.0, 2376.0, 2178.0, 3128.4, 2593.8, 0.995, 3960.0, 4000.0, 1.108, null, null],
-    "5": [false, 945.0, 1134.0, 2340.0, 3328.0, 2756.0, 0.995, 1890.0, 4000.0, 1.11, null, null],
-    "6": [false, 2640.0, 3168.0, 2300.0, 3240.0, 2680.0, 0.995, 5280.0, 4000.0, 1.112, null, null],
-    "7": [false, 1215.0, 1458.0, 2420.5, 3378.4, 2791.3, 0.995, 2430.0, 4000.0, 1.114, null, null],
-    "8": [false, 1980.0, 2376.0, 2352.0, 3253.6, 2685.2, 0.995, 3960.0, 4000.0, 1.116, null, null]
+    "1": ["healthy", 945.0, 1134.0, 2091.0, 3100.8, 2580.6, 0.995, 1890.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 2640.0, 3168.0, 2037.0, 2987.6, 2483.2, 0.995, 5280.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1215.0, 1458.0, 2171.5, 3151.2, 2615.9, 0.995, 2430.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 1980.0, 2376.0, 2178.0, 3128.4, 2593.8, 0.995, 3960.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 945.0, 1134.0, 2340.0, 3328.0, 2756.0, 0.995, 1890.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 2640.0, 3168.0, 2300.0, 3240.0, 2680.0, 0.995, 5280.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1215.0, 1458.0, 2420.5, 3378.4, 2791.3, 0.995, 2430.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 1980.0, 2376.0, 2352.0, 3253.6, 2685.2, 0.995, 3960.0, 4000.0, 1.116, null, null]
    },
    "media": {
-    "1": [false, 945.0, 1134.0, 2091.0, 3100.8, 2580.6, 0.995, 1890.0, 4000.0, 1.102, 2097.152, 1.0],
-    "2": [false, 1112.4, 1334.88, 2037.0, 2987.6, 2483.2, 0.995, 2224.8, 4000.0, 1.104, 2097.152, 1.0],
-    "3": [false, 3969.0, 4762.8, 2171.5, 3151.2, 2615.9, 0.995, 7938.0, 4000.0, 1.106, 2097.152, 1.0],
-    "4": [false, 2754.0, 3304.8, 2178.0, 3128.4, 2593.8, 0.995, 5508.0, 4000.0, 1.108, 2097.152, 1.0],
-    "5": [false, 916.65, 1099.98, 2340.0, 3328.0, 2756.0, 0.995, 1833.3, 4000.0, 1.11, 2097.152, 1.0],
-    "6": [false, 1090.8, 1308.96, 2300.0, 3240.0, 2680.0, 0.995, 2181.6, 4000.0, 1.112, 2097.152, 1.0],
-    "7": [false, 1202.85, 1443.42, 2420.5, 3378.4, 2791.3, 0.995, 2405.7, 4000.0, 1.114, 2097.152, 1.0],
-    "8": [false, 842.4, 1010.88, 2352.0, 3253.6, 2685.2, 0.995, 1684.8, 4000.0, 1.116, 2097.152, 1.0]
+    "1": ["healthy", 945.0, 1134.0, 2091.0, 3100.8, 2580.6, 0.995, 1890.0, 4000.0, 1.102, 2097.152, 1.0],
+    "2": ["healthy", 1112.4, 1334.88, 2037.0, 2987.6, 2483.2, 0.995, 2224.8, 4000.0, 1.104, 2097.152, 1.0],
+    "3": ["healthy", 3969.0, 4762.8, 2171.5, 3151.2, 2615.9, 0.995, 7938.0, 4000.0, 1.106, 2097.152, 1.0],
+    "4": ["healthy", 2754.0, 3304.8, 2178.0, 3128.4, 2593.8, 0.995, 5508.0, 4000.0, 1.108, 2097.152, 1.0],
+    "5": ["healthy", 916.65, 1099.98, 2340.0, 3328.0, 2756.0, 0.995, 1833.3, 4000.0, 1.11, 2097.152, 1.0],
+    "6": ["healthy", 1090.8, 1308.96, 2300.0, 3240.0, 2680.0, 0.995, 2181.6, 4000.0, 1.112, 2097.152, 1.0],
+    "7": ["healthy", 1202.85, 1443.42, 2420.5, 3378.4, 2791.3, 0.995, 2405.7, 4000.0, 1.114, 2097.152, 1.0],
+    "8": ["healthy", 842.4, 1010.88, 2352.0, 3253.6, 2685.2, 0.995, 1684.8, 4000.0, 1.116, 2097.152, 1.0]
    }
   },
   "bad": {
    "even": {
-    "1": [false, 1365.0, 1638.0, 2718.3, 4031.04, 3354.78, 0.975, 2100.0, 4000.0, 1.1571, null, null],
-    "2": [false, 1606.8, 1928.16, 2648.1, 3883.88, 3228.16, 0.9744, 2472.0, 4000.0, 1.1592, null, null],
-    "3": [false, 1719.9, 2063.88, 2822.95, 4096.56, 3400.67, 0.9754, 2646.0, 4000.0, 1.1613, null, null],
-    "4": [false, 1193.4, 1432.08, 2831.4, 4066.92, 3371.94, 0.9746, 1836.0, 4000.0, 1.1634, null, null],
-    "5": [false, 1324.05, 1588.86, 3042.0, 4326.4, 3582.8, 0.9756, 2037.0, 4000.0, 1.1655, null, null],
-    "6": [false, 1575.6, 1890.72, 2990.0, 4212.0, 3484.0, 0.9748, 2424.0, 4000.0, 1.1676, null, null],
-    "7": [false, 1737.45, 2084.94, 3146.65, 4391.92, 3628.69, 0.9752, 2673.0, 4000.0, 1.1697, null, null]
+    "1": ["healthy", 1365.0, 1638.0, 2718.3, 4031.04, 3354.78, 0.975, 2100.0, 4000.0, 1.1571, null, null],
+    "2": ["healthy", 1606.8, 1928.16, 2648.1, 3883.88, 3228.16, 0.9744, 2472.0, 4000.0, 1.1592, null, null],
+    "3": ["healthy", 1719.9, 2063.88, 2822.95, 4096.56, 3400.67, 0.9754, 2646.0, 4000.0, 1.1613, null, null],
+    "4": ["healthy", 1193.4, 1432.08, 2831.4, 4066.92, 3371.94, 0.9746, 1836.0, 4000.0, 1.1634, null, null],
+    "5": ["healthy", 1324.05, 1588.86, 3042.0, 4326.4, 3582.8, 0.9756, 2037.0, 4000.0, 1.1655, null, null],
+    "6": ["healthy", 1575.6, 1890.72, 2990.0, 4212.0, 3484.0, 0.9748, 2424.0, 4000.0, 1.1676, null, null],
+    "7": ["healthy", 1737.45, 2084.94, 3146.65, 4391.92, 3628.69, 0.9752, 2673.0, 4000.0, 1.1697, null, null]
    },
    "saturated": {
-    "1": [false, 945.0, 1134.0, 2091.0, 3100.8, 2580.6, 0.995, 6825.0, 4000.0, 1.1571, null, null],
-    "2": [false, 1112.4, 1334.88, 2037.0, 2987.6, 2483.2, 0.995, 7107.0, 4000.0, 1.1592, null, null],
-    "3": [false, 1190.7, 1428.84, 2171.5, 3151.2, 2615.9, 0.995, 6835.5, 4000.0, 1.1613, null, null],
-    "4": [false, 826.2, 991.44, 2178.0, 3128.4, 2593.8, 0.995, 7191.0, 4000.0, 1.1634, null, null],
-    "5": [false, 916.65, 1099.98, 2340.0, 3328.0, 2756.0, 0.995, 6911.25, 4000.0, 1.1655, null, null],
-    "6": [false, 1090.8, 1308.96, 2300.0, 3240.0, 2680.0, 0.995, 7272.0, 4000.0, 1.1676, null, null],
-    "7": [false, 1202.85, 1443.42, 2420.5, 3378.4, 2791.3, 0.995, 7202.25, 4000.0, 1.1697, null, null],
-    "8": [false, 842.4, 1010.88, 2352.0, 3253.6, 2685.2, 0.995, 7644.0, 4000.0, 1.1718, null, null]
+    "1": ["healthy", 945.0, 1134.0, 2091.0, 3100.8, 2580.6, 0.995, 6825.0, 4000.0, 1.1571, null, null],
+    "2": ["healthy", 1112.4, 1334.88, 2037.0, 2987.6, 2483.2, 0.995, 7107.0, 4000.0, 1.1592, null, null],
+    "3": ["healthy", 1190.7, 1428.84, 2171.5, 3151.2, 2615.9, 0.995, 6835.5, 4000.0, 1.1613, null, null],
+    "4": ["healthy", 826.2, 991.44, 2178.0, 3128.4, 2593.8, 0.995, 7191.0, 4000.0, 1.1634, null, null],
+    "5": ["healthy", 916.65, 1099.98, 2340.0, 3328.0, 2756.0, 0.995, 6911.25, 4000.0, 1.1655, null, null],
+    "6": ["healthy", 1090.8, 1308.96, 2300.0, 3240.0, 2680.0, 0.995, 7272.0, 4000.0, 1.1676, null, null],
+    "7": ["healthy", 1202.85, 1443.42, 2420.5, 3378.4, 2791.3, 0.995, 7202.25, 4000.0, 1.1697, null, null],
+    "8": ["healthy", 842.4, 1010.88, 2352.0, 3253.6, 2685.2, 0.995, 7644.0, 4000.0, 1.1718, null, null]
    },
    "collapse-strong": {
-    "1": [false, 1365.0, 1638.0, 2091.0, 3100.8, 2580.6, 0.995, 2730.0, 4000.0, 1.1571, null, null],
-    "2": [true, 1606.8, 1928.16, 2037.0, 2987.6, 2483.2, 0.995, 3213.6, 4000.0, 1.1592, null, null],
-    "3": [true, 1719.9, 2063.88, 2171.5, 3151.2, 2615.9, 0.995, 3439.8, 4000.0, 1.1613, null, null],
-    "4": [true, 1193.4, 1432.08, 2178.0, 3128.4, 2593.8, 0.995, 2386.8, 4000.0, 1.1634, null, null],
-    "5": [true, 1324.05, 1588.86, 2340.0, 3328.0, 2756.0, 0.995, 2648.1, 4000.0, 1.1655, null, null],
-    "6": [true, 1575.6, 1890.72, 2300.0, 3240.0, 2680.0, 0.995, 3151.2, 4000.0, 1.1676, null, null],
-    "7": [true, 1737.45, 2084.94, 2420.5, 3378.4, 2791.3, 0.995, 3474.9, 4000.0, 1.1697, null, null],
-    "8": [true, 1216.8, 1460.16, 2352.0, 3253.6, 2685.2, 0.995, 2433.6, 4000.0, 1.1718, null, null]
+    "1": ["healthy", 1365.0, 1638.0, 2091.0, 3100.8, 2580.6, 0.995, 2730.0, 4000.0, 1.1571, null, null],
+    "2": ["collapsed", 1606.8, 1928.16, 2037.0, 2987.6, 2483.2, 0.995, 3213.6, 4000.0, 1.1592, null, null],
+    "3": ["collapsed", 1719.9, 2063.88, 2171.5, 3151.2, 2615.9, 0.995, 3439.8, 4000.0, 1.1613, null, null],
+    "4": ["collapsed", 1193.4, 1432.08, 2178.0, 3128.4, 2593.8, 0.995, 2386.8, 4000.0, 1.1634, null, null],
+    "5": ["collapsed", 1324.05, 1588.86, 2340.0, 3328.0, 2756.0, 0.995, 2648.1, 4000.0, 1.1655, null, null],
+    "6": ["collapsed", 1575.6, 1890.72, 2300.0, 3240.0, 2680.0, 0.995, 3151.2, 4000.0, 1.1676, null, null],
+    "7": ["collapsed", 1737.45, 2084.94, 2420.5, 3378.4, 2791.3, 0.995, 3474.9, 4000.0, 1.1697, null, null],
+    "8": ["collapsed", 1216.8, 1460.16, 2352.0, 3253.6, 2685.2, 0.995, 2433.6, 4000.0, 1.1718, null, null]
    },
    "collapse-weak": {
-    "1": [true, 1365.0, 1638.0, 2091.0, 3100.8, 2580.6, 0.995, 2730.0, 4000.0, 1.1571, null, null],
-    "2": [false, 1606.8, 1928.16, 2037.0, 2987.6, 2483.2, 0.995, 3213.6, 4000.0, 1.1592, null, null],
-    "3": [true, 1719.9, 2063.88, 2171.5, 3151.2, 2615.9, 0.995, 3439.8, 4000.0, 1.1613, null, null],
-    "4": [true, 1193.4, 1432.08, 2178.0, 3128.4, 2593.8, 0.995, 2386.8, 4000.0, 1.1634, null, null],
-    "5": [false, 1324.05, 1588.86, 2340.0, 3328.0, 2756.0, 0.995, 2648.1, 4000.0, 1.1655, null, null],
-    "6": [true, 1575.6, 1890.72, 2300.0, 3240.0, 2680.0, 0.995, 3151.2, 4000.0, 1.1676, null, null],
-    "7": [false, 1737.45, 2084.94, 2420.5, 3378.4, 2791.3, 0.995, 3474.9, 4000.0, 1.1697, null, null],
-    "8": [true, 1216.8, 1460.16, 2352.0, 3253.6, 2685.2, 0.995, 2433.6, 4000.0, 1.1718, null, null]
+    "1": ["collapsed", 1365.0, 1638.0, 2091.0, 3100.8, 2580.6, 0.995, 2730.0, 4000.0, 1.1571, null, null],
+    "2": ["healthy", 1606.8, 1928.16, 2037.0, 2987.6, 2483.2, 0.995, 3213.6, 4000.0, 1.1592, null, null],
+    "3": ["collapsed", 1719.9, 2063.88, 2171.5, 3151.2, 2615.9, 0.995, 3439.8, 4000.0, 1.1613, null, null],
+    "4": ["collapsed", 1193.4, 1432.08, 2178.0, 3128.4, 2593.8, 0.995, 2386.8, 4000.0, 1.1634, null, null],
+    "5": ["healthy", 1324.05, 1588.86, 2340.0, 3328.0, 2756.0, 0.995, 2648.1, 4000.0, 1.1655, null, null],
+    "6": ["collapsed", 1575.6, 1890.72, 2300.0, 3240.0, 2680.0, 0.995, 3151.2, 4000.0, 1.1676, null, null],
+    "7": ["healthy", 1737.45, 2084.94, 2420.5, 3378.4, 2791.3, 0.995, 3474.9, 4000.0, 1.1697, null, null],
+    "8": ["collapsed", 1216.8, 1460.16, 2352.0, 3253.6, 2685.2, 0.995, 2433.6, 4000.0, 1.1718, null, null]
    },
    "base-collapsed": {
-    "1": [false, 945.0, 1134.0, 2665.0, 3100.8, 2580.6, 0.995, 1890.0, 4000.0, 1.1571, null, null],
-    "2": [true, 1112.4, 1334.88, 2811.9, 2987.6, 2483.2, 0.995, 2224.8, 4000.0, 1.1592, null, null],
-    "3": [false, 1190.7, 1428.84, 2739.1, 3151.2, 2615.9, 0.995, 2381.4, 4000.0, 1.1613, null, null],
-    "4": [false, 826.2, 991.44, 2917.2, 3128.4, 2593.8, 0.995, 1652.4, 4000.0, 1.1634, null, null],
-    "5": [true, 916.65, 1099.98, 2837.25, 3328.0, 2756.0, 0.995, 1833.3, 4000.0, 1.1655, null, null],
-    "6": [false, 1090.8, 1308.96, 3019.9, 3240.0, 2680.0, 0.995, 2181.6, 4000.0, 1.1676, null, null],
-    "7": [true, 1202.85, 1443.42, 3024.45, 3378.4, 2791.3, 0.995, 2405.7, 4000.0, 1.1697, null, null],
-    "8": [false, 842.4, 1010.88, 3244.8, 3253.6, 2685.2, 0.995, 1684.8, 4000.0, 1.1718, null, null]
+    "1": ["healthy", 945.0, 1134.0, 2665.0, 3100.8, 2580.6, 0.995, 1890.0, 4000.0, 1.1571, null, null],
+    "2": ["collapsed", 1112.4, 1334.88, 2811.9, 2987.6, 2483.2, 0.995, 2224.8, 4000.0, 1.1592, null, null],
+    "3": ["healthy", 1190.7, 1428.84, 2739.1, 3151.2, 2615.9, 0.995, 2381.4, 4000.0, 1.1613, null, null],
+    "4": ["healthy", 826.2, 991.44, 2917.2, 3128.4, 2593.8, 0.995, 1652.4, 4000.0, 1.1634, null, null],
+    "5": ["collapsed", 916.65, 1099.98, 2837.25, 3328.0, 2756.0, 0.995, 1833.3, 4000.0, 1.1655, null, null],
+    "6": ["healthy", 1090.8, 1308.96, 3019.9, 3240.0, 2680.0, 0.995, 2181.6, 4000.0, 1.1676, null, null],
+    "7": ["collapsed", 1202.85, 1443.42, 3024.45, 3378.4, 2791.3, 0.995, 2405.7, 4000.0, 1.1697, null, null],
+    "8": ["healthy", 842.4, 1010.88, 3244.8, 3253.6, 2685.2, 0.995, 1684.8, 4000.0, 1.1718, null, null]
    },
    "infeasible": {
-    "1": [false, 945.0, 1134.0, 2091.0, 3100.8, 2580.6, 0.995, 1890.0, 4000.0, 1.1571, null, null],
-    "2": [false, 2640.0, 3168.0, 2037.0, 2987.6, 2483.2, 0.995, 5280.0, 4000.0, 1.1592, null, null],
-    "3": [false, 1215.0, 1458.0, 2171.5, 3151.2, 2615.9, 0.995, 2430.0, 4000.0, 1.1613, null, null],
-    "4": [false, 1980.0, 2376.0, 2178.0, 3128.4, 2593.8, 0.995, 3960.0, 4000.0, 1.1634, null, null],
-    "5": [false, 945.0, 1134.0, 2340.0, 3328.0, 2756.0, 0.995, 1890.0, 4000.0, 1.1655, null, null],
-    "6": [false, 2640.0, 3168.0, 2300.0, 3240.0, 2680.0, 0.995, 5280.0, 4000.0, 1.1676, null, null],
-    "7": [false, 1215.0, 1458.0, 2420.5, 3378.4, 2791.3, 0.995, 2430.0, 4000.0, 1.1697, null, null],
-    "8": [false, 1980.0, 2376.0, 2352.0, 3253.6, 2685.2, 0.995, 3960.0, 4000.0, 1.1718, null, null]
+    "1": ["healthy", 945.0, 1134.0, 2091.0, 3100.8, 2580.6, 0.995, 1890.0, 4000.0, 1.1571, null, null],
+    "2": ["healthy", 2640.0, 3168.0, 2037.0, 2987.6, 2483.2, 0.995, 5280.0, 4000.0, 1.1592, null, null],
+    "3": ["healthy", 1215.0, 1458.0, 2171.5, 3151.2, 2615.9, 0.995, 2430.0, 4000.0, 1.1613, null, null],
+    "4": ["healthy", 1980.0, 2376.0, 2178.0, 3128.4, 2593.8, 0.995, 3960.0, 4000.0, 1.1634, null, null],
+    "5": ["healthy", 945.0, 1134.0, 2340.0, 3328.0, 2756.0, 0.995, 1890.0, 4000.0, 1.1655, null, null],
+    "6": ["healthy", 2640.0, 3168.0, 2300.0, 3240.0, 2680.0, 0.995, 5280.0, 4000.0, 1.1676, null, null],
+    "7": ["healthy", 1215.0, 1458.0, 2420.5, 3378.4, 2791.3, 0.995, 2430.0, 4000.0, 1.1697, null, null],
+    "8": ["healthy", 1980.0, 2376.0, 2352.0, 3253.6, 2685.2, 0.995, 3960.0, 4000.0, 1.1718, null, null]
    },
    "media": {
-    "1": [false, 945.0, 1134.0, 2091.0, 3100.8, 2580.6, 0.995, 1890.0, 4000.0, 1.1571, 2097.152, 1.0],
-    "2": [false, 1112.4, 1334.88, 2037.0, 2987.6, 2483.2, 0.995, 2224.8, 4000.0, 1.1592, 2097.152, 1.0],
-    "3": [false, 3969.0, 4762.8, 2171.5, 3151.2, 2615.9, 0.995, 7938.0, 4000.0, 1.1613, 2097.152, 1.0],
-    "4": [false, 2754.0, 3304.8, 2178.0, 3128.4, 2593.8, 0.995, 5508.0, 4000.0, 1.1634, 2097.152, 1.0],
-    "5": [false, 916.65, 1099.98, 2340.0, 3328.0, 2756.0, 0.995, 1833.3, 4000.0, 1.1655, 2097.152, 1.0],
-    "6": [false, 1090.8, 1308.96, 2300.0, 3240.0, 2680.0, 0.995, 2181.6, 4000.0, 1.1676, 2097.152, 1.0],
-    "7": [false, 1202.85, 1443.42, 2420.5, 3378.4, 2791.3, 0.995, 2405.7, 4000.0, 1.1697, 2097.152, 1.0],
-    "8": [false, 842.4, 1010.88, 2352.0, 3253.6, 2685.2, 0.995, 1684.8, 4000.0, 1.1718, 2097.152, 1.0]
+    "1": ["healthy", 945.0, 1134.0, 2091.0, 3100.8, 2580.6, 0.995, 1890.0, 4000.0, 1.1571, 2097.152, 1.0],
+    "2": ["healthy", 1112.4, 1334.88, 2037.0, 2987.6, 2483.2, 0.995, 2224.8, 4000.0, 1.1592, 2097.152, 1.0],
+    "3": ["healthy", 3969.0, 4762.8, 2171.5, 3151.2, 2615.9, 0.995, 7938.0, 4000.0, 1.1613, 2097.152, 1.0],
+    "4": ["healthy", 2754.0, 3304.8, 2178.0, 3128.4, 2593.8, 0.995, 5508.0, 4000.0, 1.1634, 2097.152, 1.0],
+    "5": ["healthy", 916.65, 1099.98, 2340.0, 3328.0, 2756.0, 0.995, 1833.3, 4000.0, 1.1655, 2097.152, 1.0],
+    "6": ["healthy", 1090.8, 1308.96, 2300.0, 3240.0, 2680.0, 0.995, 2181.6, 4000.0, 1.1676, 2097.152, 1.0],
+    "7": ["healthy", 1202.85, 1443.42, 2420.5, 3378.4, 2791.3, 0.995, 2405.7, 4000.0, 1.1697, 2097.152, 1.0],
+    "8": ["healthy", 842.4, 1010.88, 2352.0, 3253.6, 2685.2, 0.995, 1684.8, 4000.0, 1.1718, 2097.152, 1.0]
    }
   },
   "slow": {
    "even": {
-    "1": [false, 1113.0, 1335.6, 2091.0, 3100.8, 2580.6, 0.995, 2226.0, 4000.0, 1.102, null, null],
-    "2": [false, 1310.16, 1572.192, 2037.0, 2987.6, 2483.2, 0.995, 2620.32, 4000.0, 1.104, null, null],
-    "3": [false, 1402.38, 1682.856, 2171.5, 3151.2, 2615.9, 0.995, 2804.76, 4000.0, 1.106, null, null],
-    "4": [false, 973.08, 1167.696, 2178.0, 3128.4, 2593.8, 0.995, 1946.16, 4000.0, 1.108, null, null],
-    "5": [false, 1079.61, 1295.532, 2340.0, 3328.0, 2756.0, 0.995, 2159.22, 4000.0, 1.11, null, null],
-    "6": [false, 1284.72, 1541.664, 2300.0, 3240.0, 2680.0, 0.995, 2569.44, 4000.0, 1.112, null, null],
-    "7": [false, 1416.69, 1700.028, 2420.5, 3378.4, 2791.3, 0.995, 2833.38, 4000.0, 1.114, null, null],
-    "8": [false, 992.16, 1190.592, 2352.0, 3253.6, 2685.2, 0.995, 1984.32, 4000.0, 1.116, null, null]
+    "1": ["healthy", 1113.0, 1335.6, 2091.0, 3100.8, 2580.6, 0.995, 2226.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1310.16, 1572.192, 2037.0, 2987.6, 2483.2, 0.995, 2620.32, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1402.38, 1682.856, 2171.5, 3151.2, 2615.9, 0.995, 2804.76, 4000.0, 1.106, null, null],
+    "4": ["healthy", 973.08, 1167.696, 2178.0, 3128.4, 2593.8, 0.995, 1946.16, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1079.61, 1295.532, 2340.0, 3328.0, 2756.0, 0.995, 2159.22, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1284.72, 1541.664, 2300.0, 3240.0, 2680.0, 0.995, 2569.44, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1416.69, 1700.028, 2420.5, 3378.4, 2791.3, 0.995, 2833.38, 4000.0, 1.114, null, null],
+    "8": ["healthy", 992.16, 1190.592, 2352.0, 3253.6, 2685.2, 0.995, 1984.32, 4000.0, 1.116, null, null]
    },
    "saturated": {
-    "1": [false, 1113.0, 1335.6, 2091.0, 3100.8, 2580.6, 0.995, 6825.0, 4000.0, 1.102, null, null],
-    "2": [false, 1310.16, 1572.192, 2037.0, 2987.6, 2483.2, 0.995, 7107.0, 4000.0, 1.104, null, null],
-    "3": [false, 1402.38, 1682.856, 2171.5, 3151.2, 2615.9, 0.995, 6835.5, 4000.0, 1.106, null, null],
-    "4": [false, 973.08, 1167.696, 2178.0, 3128.4, 2593.8, 0.995, 7191.0, 4000.0, 1.108, null, null],
-    "5": [false, 1079.61, 1295.532, 2340.0, 3328.0, 2756.0, 0.995, 6911.25, 4000.0, 1.11, null, null],
-    "6": [false, 1284.72, 1541.664, 2300.0, 3240.0, 2680.0, 0.995, 7272.0, 4000.0, 1.112, null, null],
-    "7": [false, 1416.69, 1700.028, 2420.5, 3378.4, 2791.3, 0.995, 7202.25, 4000.0, 1.114, null, null],
-    "8": [false, 992.16, 1190.592, 2352.0, 3253.6, 2685.2, 0.995, 7644.0, 4000.0, 1.116, null, null]
+    "1": ["healthy", 1113.0, 1335.6, 2091.0, 3100.8, 2580.6, 0.995, 6825.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1310.16, 1572.192, 2037.0, 2987.6, 2483.2, 0.995, 7107.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1402.38, 1682.856, 2171.5, 3151.2, 2615.9, 0.995, 6835.5, 4000.0, 1.106, null, null],
+    "4": ["healthy", 973.08, 1167.696, 2178.0, 3128.4, 2593.8, 0.995, 7191.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1079.61, 1295.532, 2340.0, 3328.0, 2756.0, 0.995, 6911.25, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1284.72, 1541.664, 2300.0, 3240.0, 2680.0, 0.995, 7272.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1416.69, 1700.028, 2420.5, 3378.4, 2791.3, 0.995, 7202.25, 4000.0, 1.114, null, null],
+    "8": ["healthy", 992.16, 1190.592, 2352.0, 3253.6, 2685.2, 0.995, 7644.0, 4000.0, 1.116, null, null]
    },
    "collapse-strong": {
-    "1": [false, 1113.0, 1335.6, 2091.0, 3100.8, 2580.6, 0.995, 2226.0, 4000.0, 1.102, null, null],
-    "2": [false, 1310.16, 1572.192, 2037.0, 2987.6, 2483.2, 0.995, 2620.32, 4000.0, 1.104, null, null],
-    "3": [false, 1402.38, 1682.856, 2171.5, 3151.2, 2615.9, 0.995, 2804.76, 4000.0, 1.106, null, null],
-    "4": [false, 973.08, 1167.696, 2178.0, 3128.4, 2593.8, 0.995, 1946.16, 4000.0, 1.108, null, null],
-    "5": [false, 1079.61, 1295.532, 2340.0, 3328.0, 2756.0, 0.995, 2159.22, 4000.0, 1.11, null, null],
-    "6": [false, 1284.72, 1541.664, 2300.0, 3240.0, 2680.0, 0.995, 2569.44, 4000.0, 1.112, null, null],
-    "7": [false, 1416.69, 1700.028, 2420.5, 3378.4, 2791.3, 0.995, 2833.38, 4000.0, 1.114, null, null],
-    "8": [false, 992.16, 1190.592, 2352.0, 3253.6, 2685.2, 0.995, 1984.32, 4000.0, 1.116, null, null]
+    "1": ["healthy", 1113.0, 1335.6, 2091.0, 3100.8, 2580.6, 0.995, 2226.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1310.16, 1572.192, 2037.0, 2987.6, 2483.2, 0.995, 2620.32, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1402.38, 1682.856, 2171.5, 3151.2, 2615.9, 0.995, 2804.76, 4000.0, 1.106, null, null],
+    "4": ["healthy", 973.08, 1167.696, 2178.0, 3128.4, 2593.8, 0.995, 1946.16, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1079.61, 1295.532, 2340.0, 3328.0, 2756.0, 0.995, 2159.22, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1284.72, 1541.664, 2300.0, 3240.0, 2680.0, 0.995, 2569.44, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1416.69, 1700.028, 2420.5, 3378.4, 2791.3, 0.995, 2833.38, 4000.0, 1.114, null, null],
+    "8": ["healthy", 992.16, 1190.592, 2352.0, 3253.6, 2685.2, 0.995, 1984.32, 4000.0, 1.116, null, null]
    },
    "collapse-weak": {
-    "1": [false, 1113.0, 1335.6, 2091.0, 3100.8, 2580.6, 0.995, 2226.0, 4000.0, 1.102, null, null],
-    "2": [false, 1310.16, 1572.192, 2037.0, 2987.6, 2483.2, 0.995, 2620.32, 4000.0, 1.104, null, null],
-    "3": [false, 1402.38, 1682.856, 2171.5, 3151.2, 2615.9, 0.995, 2804.76, 4000.0, 1.106, null, null],
-    "4": [false, 973.08, 1167.696, 2178.0, 3128.4, 2593.8, 0.995, 1946.16, 4000.0, 1.108, null, null],
-    "5": [false, 1079.61, 1295.532, 2340.0, 3328.0, 2756.0, 0.995, 2159.22, 4000.0, 1.11, null, null],
-    "6": [false, 1284.72, 1541.664, 2300.0, 3240.0, 2680.0, 0.995, 2569.44, 4000.0, 1.112, null, null],
-    "7": [false, 1416.69, 1700.028, 2420.5, 3378.4, 2791.3, 0.995, 2833.38, 4000.0, 1.114, null, null],
-    "8": [false, 992.16, 1190.592, 2352.0, 3253.6, 2685.2, 0.995, 1984.32, 4000.0, 1.116, null, null]
+    "1": ["healthy", 1113.0, 1335.6, 2091.0, 3100.8, 2580.6, 0.995, 2226.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1310.16, 1572.192, 2037.0, 2987.6, 2483.2, 0.995, 2620.32, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1402.38, 1682.856, 2171.5, 3151.2, 2615.9, 0.995, 2804.76, 4000.0, 1.106, null, null],
+    "4": ["healthy", 973.08, 1167.696, 2178.0, 3128.4, 2593.8, 0.995, 1946.16, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1079.61, 1295.532, 2340.0, 3328.0, 2756.0, 0.995, 2159.22, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1284.72, 1541.664, 2300.0, 3240.0, 2680.0, 0.995, 2569.44, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1416.69, 1700.028, 2420.5, 3378.4, 2791.3, 0.995, 2833.38, 4000.0, 1.114, null, null],
+    "8": ["healthy", 992.16, 1190.592, 2352.0, 3253.6, 2685.2, 0.995, 1984.32, 4000.0, 1.116, null, null]
    },
    "base-collapsed": {
-    "1": [false, 1113.0, 1335.6, 2665.0, 3100.8, 2580.6, 0.995, 2226.0, 4000.0, 1.102, null, null],
-    "2": [true, 1310.16, 1572.192, 2811.9, 2987.6, 2483.2, 0.995, 2620.32, 4000.0, 1.104, null, null],
-    "3": [false, 1402.38, 1682.856, 2739.1, 3151.2, 2615.9, 0.995, 2804.76, 4000.0, 1.106, null, null],
-    "4": [false, 973.08, 1167.696, 2917.2, 3128.4, 2593.8, 0.995, 1946.16, 4000.0, 1.108, null, null],
-    "5": [true, 1079.61, 1295.532, 2837.25, 3328.0, 2756.0, 0.995, 2159.22, 4000.0, 1.11, null, null],
-    "6": [false, 1284.72, 1541.664, 3019.9, 3240.0, 2680.0, 0.995, 2569.44, 4000.0, 1.112, null, null],
-    "7": [true, 1416.69, 1700.028, 3024.45, 3378.4, 2791.3, 0.995, 2833.38, 4000.0, 1.114, null, null],
-    "8": [false, 992.16, 1190.592, 3244.8, 3253.6, 2685.2, 0.995, 1984.32, 4000.0, 1.116, null, null]
+    "1": ["healthy", 1113.0, 1335.6, 2665.0, 3100.8, 2580.6, 0.995, 2226.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1310.16, 1572.192, 2811.9, 2987.6, 2483.2, 0.995, 2620.32, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1402.38, 1682.856, 2739.1, 3151.2, 2615.9, 0.995, 2804.76, 4000.0, 1.106, null, null],
+    "4": ["healthy", 973.08, 1167.696, 2917.2, 3128.4, 2593.8, 0.995, 1946.16, 4000.0, 1.108, null, null],
+    "5": ["collapsed", 1079.61, 1295.532, 2837.25, 3328.0, 2756.0, 0.995, 2159.22, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1284.72, 1541.664, 3019.9, 3240.0, 2680.0, 0.995, 2569.44, 4000.0, 1.112, null, null],
+    "7": ["collapsed", 1416.69, 1700.028, 3024.45, 3378.4, 2791.3, 0.995, 2833.38, 4000.0, 1.114, null, null],
+    "8": ["healthy", 992.16, 1190.592, 3244.8, 3253.6, 2685.2, 0.995, 1984.32, 4000.0, 1.116, null, null]
    },
    "infeasible": {
-    "1": [false, 945.0, 1134.0, 2091.0, 3100.8, 2580.6, 0.995, 1890.0, 4000.0, 1.102, null, null],
-    "2": [false, 2640.0, 3168.0, 2037.0, 2987.6, 2483.2, 0.995, 5280.0, 4000.0, 1.104, null, null],
-    "3": [false, 1215.0, 1458.0, 2171.5, 3151.2, 2615.9, 0.995, 2430.0, 4000.0, 1.106, null, null],
-    "4": [false, 1980.0, 2376.0, 2178.0, 3128.4, 2593.8, 0.995, 3960.0, 4000.0, 1.108, null, null],
-    "5": [false, 945.0, 1134.0, 2340.0, 3328.0, 2756.0, 0.995, 1890.0, 4000.0, 1.11, null, null],
-    "6": [false, 2640.0, 3168.0, 2300.0, 3240.0, 2680.0, 0.995, 5280.0, 4000.0, 1.112, null, null],
-    "7": [false, 1215.0, 1458.0, 2420.5, 3378.4, 2791.3, 0.995, 2430.0, 4000.0, 1.114, null, null],
-    "8": [false, 1980.0, 2376.0, 2352.0, 3253.6, 2685.2, 0.995, 3960.0, 4000.0, 1.116, null, null]
+    "1": ["healthy", 945.0, 1134.0, 2091.0, 3100.8, 2580.6, 0.995, 1890.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 2640.0, 3168.0, 2037.0, 2987.6, 2483.2, 0.995, 5280.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1215.0, 1458.0, 2171.5, 3151.2, 2615.9, 0.995, 2430.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 1980.0, 2376.0, 2178.0, 3128.4, 2593.8, 0.995, 3960.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 945.0, 1134.0, 2340.0, 3328.0, 2756.0, 0.995, 1890.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 2640.0, 3168.0, 2300.0, 3240.0, 2680.0, 0.995, 5280.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1215.0, 1458.0, 2420.5, 3378.4, 2791.3, 0.995, 2430.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 1980.0, 2376.0, 2352.0, 3253.6, 2685.2, 0.995, 3960.0, 4000.0, 1.116, null, null]
    },
    "media": {
-    "1": [false, 1113.0, 1335.6, 2091.0, 3100.8, 2580.6, 0.995, 2226.0, 4000.0, 1.102, 2097.152, 1.0],
-    "2": [false, 1310.16, 1572.192, 2037.0, 2987.6, 2483.2, 0.995, 2620.32, 4000.0, 1.104, 2097.152, 1.0],
-    "3": [false, 3969.0, 4762.8, 2171.5, 3151.2, 2615.9, 0.995, 7938.0, 4000.0, 1.106, 2097.152, 1.0],
-    "4": [false, 2754.0, 3304.8, 2178.0, 3128.4, 2593.8, 0.995, 5508.0, 4000.0, 1.108, 2097.152, 1.0],
-    "5": [false, 1079.61, 1295.532, 2340.0, 3328.0, 2756.0, 0.995, 2159.22, 4000.0, 1.11, 2097.152, 1.0],
-    "6": [false, 1284.72, 1541.664, 2300.0, 3240.0, 2680.0, 0.995, 2569.44, 4000.0, 1.112, 2097.152, 1.0],
-    "7": [false, 1416.69, 1700.028, 2420.5, 3378.4, 2791.3, 0.995, 2833.38, 4000.0, 1.114, 2097.152, 1.0],
-    "8": [false, 992.16, 1190.592, 2352.0, 3253.6, 2685.2, 0.995, 1984.32, 4000.0, 1.116, 2097.152, 1.0]
+    "1": ["healthy", 1113.0, 1335.6, 2091.0, 3100.8, 2580.6, 0.995, 2226.0, 4000.0, 1.102, 2097.152, 1.0],
+    "2": ["healthy", 1310.16, 1572.192, 2037.0, 2987.6, 2483.2, 0.995, 2620.32, 4000.0, 1.104, 2097.152, 1.0],
+    "3": ["healthy", 3969.0, 4762.8, 2171.5, 3151.2, 2615.9, 0.995, 7938.0, 4000.0, 1.106, 2097.152, 1.0],
+    "4": ["healthy", 2754.0, 3304.8, 2178.0, 3128.4, 2593.8, 0.995, 5508.0, 4000.0, 1.108, 2097.152, 1.0],
+    "5": ["healthy", 1079.61, 1295.532, 2340.0, 3328.0, 2756.0, 0.995, 2159.22, 4000.0, 1.11, 2097.152, 1.0],
+    "6": ["healthy", 1284.72, 1541.664, 2300.0, 3240.0, 2680.0, 0.995, 2569.44, 4000.0, 1.112, 2097.152, 1.0],
+    "7": ["healthy", 1416.69, 1700.028, 2420.5, 3378.4, 2791.3, 0.995, 2833.38, 4000.0, 1.114, 2097.152, 1.0],
+    "8": ["healthy", 992.16, 1190.592, 2352.0, 3253.6, 2685.2, 0.995, 1984.32, 4000.0, 1.116, 2097.152, 1.0]
+   }
+  },
+  "probe": {
+   "verdict-streak-8-at-startup": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["collapsed", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["collapsed", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["streak-8-at-startup", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-streak-8-before-startup": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["collapsed", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["collapsed", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["streak-8-before-startup", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-streak-7": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["collapsed", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["collapsed", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["streak-7", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-lag-over-high": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["collapsed", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["collapsed", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["lag-over-high", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-lag-under-high": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["collapsed", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["collapsed", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["lag-under-high", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-share-under": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["collapsed", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["collapsed", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["share-under", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-share-at": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["collapsed", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["collapsed", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["share-at", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-delivery-under": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["collapsed", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["collapsed", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["delivery-under", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-delivery-over": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["collapsed", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["collapsed", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["delivery-over", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-delivery-late": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["collapsed", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["collapsed", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["delivery-late", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-delivery-window": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["collapsed", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["collapsed", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["delivery-window", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-p90-one-of-ten": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["collapsed", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["collapsed", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["p90-one-of-ten", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-p90-two-of-nineteen": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["collapsed", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["collapsed", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["p90-two-of-nineteen", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-slope-over": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["collapsed", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["collapsed", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["slope-over", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-slope-under": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["collapsed", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["collapsed", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["slope-under", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-slope-at": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["collapsed", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["collapsed", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["slope-at", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-floor-over": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["collapsed", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["collapsed", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["floor-over", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-floor-under": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["collapsed", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["collapsed", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["floor-under", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-slope-window-short": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["collapsed", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["collapsed", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["slope-window-short", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "verdict-slope-window-long": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["collapsed", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["collapsed", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["slope-window-long", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "guard-ties": {
+    "1": ["healthy", 1050.0, 1260.0, 2255.0, 3359.2, 3795.0, 0.002, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2310.0, 3403.4, 3843.84, 0.002, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2365.0, 3447.6, null, 0.002, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2420.0, 3491.7999999999997, null, 0.002, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2475.0, 3536.0, null, 0.002, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2530.0, 3580.2, null, 0.002, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2585.0, 3624.4, null, 0.002, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2640.0, 3668.6, null, 0.002, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "guard-near": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.9925, 2089.5, 4000.0, 1.102, null, null],
+    "2": ["healthy", 0.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.9925, 2388.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.9925, 2686.5, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.9925, 1791.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.9925, 2089.5, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.9925, 2388.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.9925, 2686.5, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.9925, 1791.0, 4000.0, 1.116, null, null]
+   },
+   "noisy": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.965, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 1.015, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["collapsed", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.965, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["collapsed", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 1.015, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["collapsed", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.965, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["collapsed", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 1.015, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.965, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 1.015, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "single": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.985, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, null, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, null, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, null, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, null, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, null, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, null, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, null, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "sat-tie": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 6144.0, 4096.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 6144.0, 4096.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 6144.0, 4096.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 6144.0, 4096.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 6144.0, 4096.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 6144.0, 4096.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 6144.0, 4096.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 6144.0, 4096.0, 1.116, null, null]
+   },
+   "sat-under": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 5888.0, 4096.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 5888.0, 4096.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 5888.0, 4096.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 5888.0, 4096.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 5888.0, 4096.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 5888.0, 4096.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 5888.0, 4096.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 5888.0, 4096.0, 1.116, null, null]
+   },
+   "delivery-hi-tie": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.89582, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.9102922776157334, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, null, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, null, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, null, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, null, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, null, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, null, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "holm-tie": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.9000000000000056, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.902938595366595, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, null, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, null, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, null, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, null, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, null, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, null, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "fisher-16": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["collapsed", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["collapsed", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["collapsed", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["collapsed", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["collapsed", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["collapsed", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null],
+    "9": ["healthy", 1050.0, 1260.0, 2450.0, 3360.0, 2770.0, 0.995, 2100.0, 4000.0, 1.118, null, null],
+    "10": ["healthy", 1200.0, 1440.0, 2500.0, 3400.0, 2800.0, 0.995, 2400.0, 4000.0, 1.12, null, null],
+    "11": ["healthy", 1350.0, 1620.0, 2550.0, 3440.0, 2830.0, 0.995, 2700.0, 4000.0, 1.122, null, null],
+    "12": ["healthy", 900.0, 1080.0, 2600.0, 3480.0, 2860.0, 0.995, 1800.0, 4000.0, 1.124, null, null],
+    "13": ["healthy", 1050.0, 1260.0, 2650.0, 3520.0, 2890.0, 0.995, 2100.0, 4000.0, 1.126, null, null],
+    "14": ["healthy", 1200.0, 1440.0, 2700.0, 3560.0, 2920.0, 0.995, 2400.0, 4000.0, 1.128, null, null],
+    "15": ["healthy", 1350.0, 1620.0, 2750.0, 3600.0, 2950.0, 0.995, 2700.0, 4000.0, 1.13, null, null],
+    "16": ["healthy", 900.0, 1080.0, 2800.0, 3640.0, 2980.0, 0.995, 1800.0, 4000.0, 1.132, null, null]
+   },
+   "tie": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.02, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.02, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.02, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.02, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.02, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.02, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.02, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.02, null, null]
+   },
+   "near": {
+    "1": ["collapsed", 1044.75, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.025, null, null],
+    "2": ["collapsed", 1194.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.025, null, null],
+    "3": ["collapsed", 1343.25, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.025, null, null],
+    "4": ["collapsed", 895.5, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.025, null, null],
+    "5": ["collapsed", 1044.75, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.025, null, null],
+    "6": ["healthy", 1194.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.025, null, null],
+    "7": ["healthy", 1343.25, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.025, null, null],
+    "8": ["healthy", 895.5, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.025, null, null]
+   },
+   "alpha-a": {
+    "1": ["collapsed", 945.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1080.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["healthy", 1215.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["healthy", 810.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["healthy", 945.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1080.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1215.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 810.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "alpha-b": {
+    "1": ["collapsed", 945.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1080.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["collapsed", 1215.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["collapsed", 810.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["collapsed", 945.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["healthy", 1080.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["healthy", 1215.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["healthy", 810.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "alpha-tie": {
+    "1": ["collapsed", 945.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["collapsed", 1080.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["collapsed", 1215.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null]
+   },
+   "media-tie": {
+    "1": ["healthy", 945.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, 3143.98, 1.0],
+    "2": ["healthy", 3600.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, 3159.0, 1.0],
+    "3": ["healthy", 1215.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, 2097.152, 1.0],
+    "4": ["healthy", 810.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, 2097.152, 1.0],
+    "5": ["healthy", 945.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, 2097.152, 1.0],
+    "6": ["healthy", 1080.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, 2097.152, 1.0],
+    "7": ["healthy", 1215.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, 2097.152, 1.0],
+    "8": ["healthy", 810.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, 2097.152, 1.0]
    }
   }
  },
@@ -342,6 +1293,16 @@
     "6": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
     "7": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
     "8": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25]
+   },
+   "media-tie": {
+    "1": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
+    "2": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
+    "3": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
+    "4": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
+    "5": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
+    "6": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
+    "7": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
+    "8": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25]
    }
   }
  },
@@ -352,7 +1313,9 @@
    "arm": "good",
    "split": "dev",
    "infeasible": ["infeasible"],
-   "novel": null
+   "novel": null,
+   "cells": ["even", "saturated", "collapse-strong", "collapse-weak", "base-collapsed", "infeasible", "media"],
+   "seeds": [1, 2, 3, 4, 5, 6, 7, 8]
   },
   {
    "name": "dev-bad",
@@ -360,7 +1323,9 @@
    "arm": "bad",
    "split": "dev",
    "infeasible": ["infeasible"],
-   "novel": null
+   "novel": null,
+   "cells": ["even", "saturated", "collapse-strong", "collapse-weak", "base-collapsed", "infeasible", "media"],
+   "seeds": [1, 2, 3, 4, 5, 6, 7, 8]
   },
   {
    "name": "dev-slow",
@@ -368,7 +1333,9 @@
    "arm": "slow",
    "split": "dev",
    "infeasible": ["infeasible"],
-   "novel": null
+   "novel": null,
+   "cells": ["even", "saturated", "collapse-strong", "collapse-weak", "base-collapsed", "infeasible", "media"],
+   "seeds": [1, 2, 3, 4, 5, 6, 7, 8]
   },
   {
    "name": "validation-bad",
@@ -376,7 +1343,9 @@
    "arm": "bad",
    "split": "validation",
    "infeasible": ["infeasible"],
-   "novel": ["even", "media"]
+   "novel": ["even", "media"],
+   "cells": ["even", "saturated", "collapse-strong", "collapse-weak", "base-collapsed", "infeasible", "media"],
+   "seeds": [1, 2, 3, 4, 5, 6, 7, 8]
   },
   {
    "name": "test-good",
@@ -384,7 +1353,89 @@
    "arm": "good",
    "split": "test",
    "infeasible": ["infeasible"],
-   "novel": ["even", "media"]
+   "novel": ["even", "media"],
+   "cells": ["even", "saturated", "collapse-strong", "collapse-weak", "base-collapsed", "infeasible", "media"],
+   "seeds": [1, 2, 3, 4, 5, 6, 7, 8]
+  },
+  {
+   "name": "dev-verdicts",
+   "base": "base",
+   "arm": "probe",
+   "split": "dev",
+   "infeasible": [],
+   "novel": null,
+   "cells": ["verdict-streak-8-at-startup", "verdict-streak-8-before-startup", "verdict-streak-7", "verdict-lag-over-high", "verdict-lag-under-high", "verdict-share-under", "verdict-share-at", "verdict-delivery-under", "verdict-delivery-over", "verdict-delivery-late", "verdict-delivery-window", "verdict-p90-one-of-ten", "verdict-p90-two-of-nineteen", "verdict-slope-over", "verdict-slope-under", "verdict-slope-at", "verdict-floor-over", "verdict-floor-under", "verdict-slope-window-short", "verdict-slope-window-long"],
+   "seeds": [1, 2, 3, 4, 5, 6, 7, 8]
+  },
+  {
+   "name": "dev-breaks",
+   "base": "base",
+   "arm": "probe",
+   "split": "dev",
+   "infeasible": [],
+   "novel": null,
+   "cells": ["guard-ties", "guard-near", "noisy", "single", "sat-tie", "sat-under", "delivery-hi-tie", "fisher-16"],
+   "seeds": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+  },
+  {
+   "name": "dev-tie",
+   "base": "base",
+   "arm": "probe",
+   "split": "dev",
+   "infeasible": [],
+   "novel": null,
+   "cells": ["tie"],
+   "seeds": [1, 2, 3, 4, 5, 6, 7, 8]
+  },
+  {
+   "name": "dev-near",
+   "base": "base",
+   "arm": "probe",
+   "split": "dev",
+   "infeasible": [],
+   "novel": null,
+   "cells": ["near"],
+   "seeds": [1, 2, 3, 4, 5, 6, 7, 8]
+  },
+  {
+   "name": "dev-alpha",
+   "base": "base",
+   "arm": "probe",
+   "split": "dev",
+   "infeasible": [],
+   "novel": null,
+   "cells": ["alpha-a", "alpha-b"],
+   "seeds": [1, 2, 3, 4, 5, 6, 7, 8]
+  },
+  {
+   "name": "dev-alpha-tie",
+   "base": "base",
+   "arm": "probe",
+   "split": "dev",
+   "infeasible": [],
+   "novel": null,
+   "cells": ["alpha-tie"],
+   "seeds": [1, 2, 3]
+  },
+  {
+   "name": "dev-margins",
+   "base": "base",
+   "arm": "probe",
+   "split": "dev",
+   "infeasible": [],
+   "novel": null,
+   "cells": ["media-tie"],
+   "seeds": [1, 2, 3, 4, 5, 6, 7, 8]
+  },
+  {
+   "name": "validation-holm",
+   "base": "base",
+   "arm": "probe",
+   "split": "validation",
+   "infeasible": [],
+   "novel": null,
+   "cells": ["holm-tie", "tie", "near", "alpha-a", "alpha-b"],
+   "seeds": [1, 2, 3, 4, 5, 6, 7, 8]
   }
  ]
 }

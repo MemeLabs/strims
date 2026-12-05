@@ -954,6 +954,18 @@ def cached_reference(path=objective.REFERENCE):
     return json.loads(json.dumps(REFERENCE[key]))
 
 
+# Whether each of the reference fixture's series shapes collapsed, as each
+# shape's why says.
+REFERENCE_VERDICTS = {
+    "healthy": False, "collapsed": True, "streak-8-at-startup": True, "streak-8-before-startup": False,
+    "streak-7": False, "lag-over-high": True, "lag-under-high": False, "share-under": True, "share-at": False,
+    "delivery-under": True, "delivery-over": False, "delivery-late": True, "delivery-window": True,
+    "p90-one-of-ten": False, "p90-two-of-nineteen": True, "slope-over": True, "slope-under": False,
+    "slope-at": False, "floor-over": True, "floor-under": False, "slope-window-short": False,
+    "slope-window-long": True,
+}
+
+
 def git(repo, *args):
     """git in `repo`, its output; a test's own identity, nothing signed."""
     return subprocess.run(["git", "-C", str(repo), "-c", "user.name=bench", "-c", "user.email=bench@example.invalid",
@@ -1672,7 +1684,9 @@ class LedgerTest(unittest.TestCase):
         # novel primary. Its judgements are the same every time.
         got = real_reference()
         self.assertEqual(got, real_reference())
-        self.assertEqual(list(got), ["dev-good", "dev-bad", "dev-slow", "validation-bad", "test-good"])
+        first = ["dev-good", "dev-bad", "dev-slow", "validation-bad", "test-good"]
+        self.assertEqual(list(got), first + ["dev-verdicts", "dev-breaks", "dev-tie", "dev-near", "dev-alpha",
+                                             "dev-alpha-tie", "dev-margins", "validation-holm"])
         items = ["primary", "collapsed", *lab.GUARDRAILS, "wire/useful"]
         judged = {n: g["judgement"] for n, g in got.items()}
         for n in ("dev-good", "test-good"):
@@ -1689,7 +1703,8 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual({(b["cell"], b["counted"]) for b in judged["validation-bad"]["breaks"]
                           if b["kind"] == "collapsed"}, {("collapse-strong", True), ("collapse-weak", False)})
         self.assertTrue(all(b["counted"] for b in judged["dev-bad"]["breaks"]))
-        for n, g in got.items():
+        for n in first:
+            g = got[n]
             self.assertEqual([(w["cell"], w["kind"]) for w in g["waivers"]], [("saturated", "defector_saturated")], n)
             p = g["judgement"]["primary"]
             # The infeasible cell out, the media cell's two pairs under the
@@ -1699,6 +1714,63 @@ class LedgerTest(unittest.TestCase):
         self.assertGreater(judged["dev-good"]["primary"]["base_collapsed"], 0)
         self.assertNotIn("join_p90_ms", {b["metric"] for b in judged["dev-good"]["breaks"]})
         self.assertEqual((judged["test-good"]["novel"]["cells"], judged["dev-good"]["novel"]), (2, None))
+        # The threshold cases sit where their cells say: a collapse break
+        # in each verdict cell whose probe collapsed, and none in the others.
+        collapsed = {n for n, c in REFERENCE_VERDICTS.items() if c and n not in ("healthy", "collapsed")}
+        self.assertEqual({b["cell"] for b in judged["dev-verdicts"]["breaks"]}, {f"verdict-{n}" for n in collapsed})
+        self.assertTrue(all(b["kind"] == "collapsed" for b in judged["dev-verdicts"]["breaks"]))
+        self.assertEqual([(b["cell"], b["kind"], b["metric"]) for b in judged["dev-breaks"]["breaks"]],
+                         [("guard-ties", "guard", "caught_up_p90_ms"), ("guard-ties", "guard", "rejoin_first_p90_ms"),
+                          ("guard-near", "worse", "delivery"), ("guard-near", "below_one", "defector_gain"),
+                          ("noisy", "collapsed", "collapsed")])
+        self.assertEqual([(w["cell"], w["kind"]) for w in got["dev-breaks"]["waivers"]],
+                         [("sat-tie", "defector_saturated")])
+        tie, near = judged["dev-tie"], judged["dev-near"]
+        self.assertEqual((tie["primary"]["hi"], tie["primary"]["passed"], tie["wire"], tie["items"][-1]),
+                         (1.0, False, 1.02, ["wire/useful", True]))
+        self.assertTrue(near["primary"]["passed"])
+        self.assertTrue(0.99 <= near["primary"]["hi"] < 1 and 0.05 <= near["primary"]["collapse_p"] < 0.06)
+        self.assertEqual((near["wire"], near["items"][-1]), (1.025, ["wire/useful", False]))
+        alpha = judged["dev-alpha"]["primary"]
+        self.assertTrue(0.04 <= alpha["collapse_p"] < 0.05 and alpha["hi"] < 1 and not alpha["passed"])
+        alpha = judged["dev-alpha-tie"]["primary"]
+        self.assertEqual((alpha["collapse_p"], alpha["passed"]), (0.05, True))
+        self.assertEqual(judged["dev-margins"]["primary"]["dropped"], 1)
+        self.assertEqual([(b["cell"], b["metric"], b["p"], b["counted"]) for b in judged["validation-holm"]["breaks"]],
+                         [("holm-tie", "delivery", 0.01, True)])
+
+    def test_reference_verdicts(self):
+        # Each run's verdict is computed: verdict.py judges its series
+        # shape, and a change to the verdict's thresholds moves them.
+        fx = json.loads(objective.REFERENCE.read_text())
+        self.assertEqual(objective.reference_verdicts(fx), REFERENCE_VERDICTS)
+        with mock.patch.object(objective.verdict, "COLLAPSED_SECS", 7):
+            self.assertTrue(objective.reference_verdicts(fx)["streak-7"])
+        with mock.patch.object(objective.verdict, "LAG_SLOPE", 49):
+            self.assertTrue(objective.reference_verdicts(fx)["slope-under"])
+        s = objective.series_of({"viewers": 2, "set": [["lag", 1, 3, [7, 8]], ["hits", 0, 1, 5]],
+                                 "ramp": [["frames", 2, 4, 10, 3]], "secs": 5})
+        self.assertEqual((s["lag"], s["hits"], s["frames"][1]),
+                         ([[100, 7, 7, 100, 100], [100, 8, 8, 100, 100]], [5, 200, 200, 200, 200],
+                          [100, 100, 10, 13, 100]))
+
+    def test_mutants_apply(self):
+        # Every mutant of the mutation check names text its file holds
+        # once, in a tree the check copies; every mutant listed equivalent
+        # is one.
+        sys.path.insert(0, str(HERE))
+        try:
+            import mutate_reference
+        finally:
+            sys.path.remove(str(HERE))
+        labels = set()
+        for label, path, old, new in mutate_reference.mutants():
+            self.assertNotIn(label, labels)
+            labels.add(label)
+            self.assertEqual((objective.ROOT / path).read_text().count(old), 1, label)
+            self.assertNotEqual(old, new, label)
+            self.assertTrue(any(path == t or path.startswith(t + "/") for t in objective.TREES), label)
+        self.assertLessEqual(set(mutate_reference.EQUIVALENT), labels)
 
     def test_rebaseline_reference_differs(self):
         # A change that moves the reference's judgements is refused, with
