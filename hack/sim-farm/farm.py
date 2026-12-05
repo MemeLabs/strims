@@ -21,8 +21,8 @@ A matrix (matrices/*.toml) names tests that run one config from their
 environment and print one `ROW {json}` line: a strims-sim sweep (target
 "scenarios") under STRIMS_SIM_JOB=1, which runs the one seed
 STRIMS_SIM_SEED names. It names the arms to run them at (git refs, each
-with settings of its own or none), the environment every job shares, and
-the axes whose product gives the jobs:
+with settings of its own or none), the environment its jobs share but for
+those settings, and the axes whose product gives the jobs:
 
   package = "strims-sim"        # the tests' crate,
   target = "scenarios"          # integration test target
@@ -42,14 +42,16 @@ the axes whose product gives the jobs:
   set = { SIM_Z = "field:round" }  # and take SIM_Z from its row
 
 An arm is a git ref, or a table of `ref`, its git ref, and `env`, a table
-of strings: settings its jobs take (no other key; a table without `env`,
-or with it empty, is its ref alone). A job's environment is [env], its
-arm's settings over that, and its axes' values over both: a setting may
-override [env], and one an axis sets is an error, as is a [[derive]]
-`set` naming one ([[derive]]'s `when` and `from` may name them). A job of
-an arm with settings is the job a matrix with those settings in [env] and
-the arm a plain ref gives, of the same id and key (below), so either form
-reuses the other's rows. A testbed matrix's arms are refs alone (below).
+read as [env] is: settings its jobs take (no other key; a table without
+`env`, or with it empty, is its ref alone). A job's environment is [env],
+its arm's settings over that, and its axes' values over both: a setting
+may override [env], and one an axis sets is an error, as is a [[derive]]
+`set` naming one. [[derive]]'s `when` may name a setting, selecting only
+the jobs that have it; its `from` may name only variables every job it
+selects has. A job of an arm with settings is the job a matrix with
+those settings in [env] and the arm a plain ref gives, of the same id
+and key (below), so either form reuses the other's rows. A testbed
+matrix's arms are refs alone (below).
 
 A [[derive]] table's jobs each wait for the job of the same arm, test
 and environment but for `from`, which is a job of the matrix whether or
@@ -1252,11 +1254,13 @@ class Matrix:
             if not isinstance(v.get("ref"), str):
                 bad(name, "an arm's table needs ref, a git ref")
             env = v.get("env", {})
-            if not isinstance(env, dict) or not all(isinstance(x, str) for x in env.values()):
-                bad(name, "env is a table of strings")
+            if not isinstance(env, dict):
+                bad(name, "env is a table, as [env] is")
             if set(env) & set(self.axes):
                 bad(name, f"env sets {sorted(set(env) & set(self.axes))}, which [axes] set")
-            refs[name], envs[name] = v["ref"], dict(env)
+            # Its values read as [env]'s, so a line moved between them
+            # keeps its value.
+            refs[name], envs[name] = v["ref"], {k: str(x) for k, x in env.items()}
         return refs, envs
 
     def parse_testbed(self, m: dict) -> None:
@@ -1417,7 +1421,8 @@ class Matrix:
     def jobs(self) -> list[Job]:
         """The axes' jobs, and the jobs derived ones wait on, then the
         derived jobs. A job's environment is [env], its arm's settings
-        over that, and its axes' values over both."""
+        over that, and its axes' values over both. The job a derived one
+        waits on differs from it only in variables its environment has."""
         if self.kind == "testbed":
             return self.testbed_jobs()
         keys = list(self.axes)
@@ -1432,6 +1437,10 @@ class Matrix:
                         plain.append(self.job(arm, test, env))
                         ids.add(plain[-1].id)
                         continue
+                    if set(d.src) - set(env):
+                        i = next(i for i, x in enumerate(self.derives) if x is d)
+                        sys.exit(f"{self.path}: [[derive]] {i + 1}: from names {sorted(set(d.src) - set(env))}, "
+                                 f"which arm {arm}'s jobs it selects don't have")
                     src_env = {**env, **d.src}
                     if src_env == env:
                         sys.exit(f"{self.path}: a [[derive]] job would wait on itself: {env}")

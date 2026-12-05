@@ -1219,11 +1219,12 @@ X = ["a", "b"]
 
 
 class ArmSettings(unittest.TestCase):
-    """An arm is a git ref or a table {ref, env}: its jobs take [env], the
-    arm's settings over that and the axes over both, and are the jobs, ids
-    and keys, of a matrix with those settings in [env], which the priors
-    time alike; a table's other keys, no ref, settings an axis or
-    [[derive]]'s set names, and a testbed matrix's table are errors."""
+    """An arm is a git ref or a table {ref, env}, its env read as [env] is:
+    its jobs take [env], the arm's settings over that and the axes over
+    both, and are the jobs, ids and keys, of a matrix with those settings
+    in [env], which the priors time alike; a table's other keys, no ref,
+    settings an axis or [[derive]]'s set names, a [[derive]] from naming
+    what a job it selects lacks, and a testbed matrix's table are errors."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="simlab-farm-arms-")
@@ -1243,8 +1244,9 @@ class ArmSettings(unittest.TestCase):
         return m
 
     def refused(self, arms, more="", text=None):
+        """The error the matrix, or else its jobs, exit with."""
         with self.assertRaises(SystemExit) as e:
-            self.matrix(arms, more=more, name="bad", text=text)
+            self.matrix(arms, more=more, name="bad", text=text).jobs()
         msg = str(e.exception)
         self.assertIn(str(self.dir / "bad.toml"), msg)
         return msg
@@ -1267,31 +1269,69 @@ class ArmSettings(unittest.TestCase):
         self.assertEqual(len(m.jobs()), 4 * 2 * 4)
 
     def test_an_arms_settings_layer_over_env_and_under_the_axes(self):
-        m = self.matrix('base = "HEAD"\ntold = { ref = "HEAD", env = { B = "arm", C = "arm" } }',
+        m = self.matrix('told = { ref = "HEAD", env = { B = "arm", C = "arm" } }\nbase = "HEAD"',
                         env='A = "env"\nB = "env"\nX = "env"')
         envs = {(j.arm, j.test, dict(j.env)["STRIMS_SIM_SEED"], dict(j.env)["X"]): dict(j.env) for j in m.jobs()}
         common = {"STRIMS_SIM_JOB": "1", "STRIMS_SIM_TICK_US": "250", "STRIMS_SIM_SEED": "2", "X": "b"}
         self.assertEqual(envs[("base", "t1", "2", "b")], {**common, "A": "env", "B": "env"})
         self.assertEqual(envs[("told", "t1", "2", "b")], {**common, "A": "env", "B": "arm", "C": "arm"})
-        # The canary takes its overrides over the arm's.
+        # The canary, of the first job, told's, takes its overrides over
+        # the arm's settings.
         m.canary = {"C": "canary"}
-        self.assertEqual(dict(m.canary_job().env)["C"], "canary")
+        canary = m.canary_job()
+        self.assertEqual(canary.arm, "told")
+        self.assertEqual(dict(canary.env), {**common, "STRIMS_SIM_SEED": "1", "X": "a", "A": "env", "B": "arm",
+                                            "C": "canary"})
 
     def test_a_derive_may_select_and_wait_by_an_arms_settings(self):
-        m = self.matrix('told = { ref = "HEAD", env = { C = "on" } }', more=(
+        m = self.matrix('base = "HEAD"\ntold = { ref = "HEAD", env = { C = "on" } }', more=(
             '[[derive]]\nwhen = { C = "on", X = "b" }\nfrom = { X = "a" }\nset = { Y = "frames" }\n'))
-        by = {(j.test, dict(j.env)["STRIMS_SIM_SEED"], dict(j.env)["X"]): j for j in m.jobs()}
-        derived = by[("t1", "1", "b")]
-        self.assertEqual((derived.after, derived.derive), (by[("t1", "1", "a")].id, (("Y", "frames"),)))
-        self.assertEqual(sum(bool(j.after) for j in m.jobs()), 4)
+        by = {(j.arm, j.test, dict(j.env)["STRIMS_SIM_SEED"], dict(j.env)["X"]): j for j in m.jobs()}
+        derived = by[("told", "t1", "1", "b")]
+        self.assertEqual((derived.after, derived.derive), (by[("told", "t1", "1", "a")].id, (("Y", "frames"),)))
+        # when names C, which base doesn't set: it selects told's jobs alone.
+        self.assertEqual([j.arm for j in m.jobs() if j.after], ["told"] * 4)
+
+    def test_a_derives_from_names_only_what_the_jobs_it_selects_have(self):
+        derive = '[[derive]]\nwhen = { X = ["b"] }\nfrom = { X = "a", C = "off" }\nset = { Y = "frames" }\n'
+        msg = self.refused('base = "HEAD"\ntold = { ref = "HEAD", env = { C = "on" } }', more=derive)
+        self.assertIn("[[derive]] 1: from names ['C'], which arm base's jobs it selects don't have", msg)
+        # base's [env]-form twin, a matrix of base alone, is refused too.
+        msg = self.refused('base = "HEAD"', more=derive)
+        self.assertIn("[[derive]] 1: when and from name ['C']", msg)
+        # Where every arm's jobs have C, from [env] or from each arm's
+        # settings, the jobs are those of the arms' [env]-form twins (the
+        # C=off jobs waited on, one per test and seed at the one commit,
+        # are shared).
+        cases = (
+            ('base = "HEAD"\ntold = { ref = "HEAD", env = { C = "on" } }', 'C = "env"', {"base": "env", "told": "on"}),
+            ('lo = { ref = "HEAD", env = { C = "lo" } }\nhi = { ref = "HEAD", env = { C = "hi" } }', "",
+             {"lo": "lo", "hi": "hi"}),
+        )
+        for arms, env, twins in cases:
+            with self.subTest(arms=arms):
+                m = self.matrix(arms, env=env, more=derive, sub="table")
+                self.assertEqual(sum(bool(j.after) for j in m.jobs()), 2 * 2 * 2)
+                want = set()
+                for arm, c in twins.items():
+                    want |= set(self.jobs(self.matrix(f'{arm} = "HEAD"', env=f'C = "{c}"', more=derive,
+                                                      sub=f"env-{arm}")))
+                self.assertEqual(len(self.jobs(m)), len(want))
+                self.assertEqual(set(self.jobs(m)), want)
+
+    def test_an_arms_env_reads_as_env_does(self):
+        table = self.matrix('told = { ref = "HEAD", env = { K = 1, F = 0.5 } }', sub="table")
+        plain = self.matrix('told = "HEAD"', env='K = 1\nF = 0.5', sub="env")
+        self.assertEqual(table.arm_env, {"told": {"K": "1", "F": "0.5"}})
+        self.assertEqual(self.jobs(table), self.jobs(plain))
+        self.assertTrue(all(j[1] for j in self.jobs(table)))
 
     def test_what_an_arm_may_not_be(self):
         cases = (
             ('told = { ref = "HEAD", envs = { K = "on" } }', "an arm's table takes ref and env, not envs"),
             ('told = { env = { K = "on" } }', "an arm's table needs ref"),
             ('told = { ref = 3 }', "an arm's table needs ref"),
-            ('told = { ref = "HEAD", env = { K = 1 } }', "env is a table of strings"),
-            ('told = { ref = "HEAD", env = "K=on" }', "env is a table of strings"),
+            ('told = { ref = "HEAD", env = "K=on" }', "env is a table, as [env] is"),
             ('told = { ref = "HEAD", env = { X = "c", K = "on" } }', "env sets ['X'], which [axes] set"),
         )
         for arms, want in cases:
