@@ -3887,11 +3887,8 @@ mod tests {
         );
     }
 
-    /// The five hosts' run (see [`five`]) under the legacy controller where
-    /// `legacy` and under another where not: each viewer the seed's child,
-    /// with the legacy controller's counters in its transfer samples and
-    /// node bins under the legacy one alone, as each controller's nodes
-    /// record them; the viewers' node bins end at 20 s, the seed's at 40 s.
+    /// The five hosts' run (see [`five`]) under the legacy controller if
+    /// `legacy`, else under another.
     fn five_under(legacy: bool) -> Report {
         use strims_node::event::{LegacyBin, NodeBin, SwarmBin};
         let sample = |t: u64, h: HostIx| {
@@ -3975,14 +3972,8 @@ mod tests {
         r
     }
 
-    /// Under another controller than the legacy one, the row leaves out
-    /// the fields measured from the legacy controller's stats and logs and
-    /// keeps every other; the `seconds` columns of its counters are -1
-    /// throughout; and the summary's runner line leaves out the seed's
-    /// distinct ratio and the duplicates, with no runner peaks, its meter
-    /// line the push commitment and its departures line the parents lost.
-    /// The run has departures, and the seed a meter sample each second,
-    /// with its four push subscriptions under the legacy controller alone.
+    /// Under another controller, the row, the `seconds` columns and the
+    /// summary leave out the legacy controller's measures.
     #[test]
     fn another_controller_leaves_the_legacy_measures_out() {
         let (mut legacy, mut other) = (five_under(true), five_under(false));
@@ -4079,12 +4070,8 @@ mod tests {
         }
     }
 
-    /// Under another controller than the legacy one the `bins` and
-    /// `node_bins` columns of the legacy controller's counters and waits
-    /// are empty, and the runner's kept; a bin without any viewer's
-    /// readings has the viewers' node columns empty there, where under the
-    /// legacy one they read 0; and a seed whose swarm took no meter reading
-    /// (`SwarmBin::upload_capacity`) has the meter's columns empty.
+    /// Under another controller, the `bins` and `node_bins` columns of the
+    /// legacy controller's counters are empty.
     #[test]
     fn another_controllers_bins_leave_the_legacy_counters_empty() {
         let dir = std::env::temp_dir().join(format!("strims-bins-other-{}", std::process::id()));

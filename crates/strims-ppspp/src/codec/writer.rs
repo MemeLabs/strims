@@ -14,11 +14,11 @@ use super::wire::uvarint_len;
 pub const MESSAGE_TYPE_LEN: usize = 1;
 
 /// Something messages can be written to: [`Writer`], [`ChannelWriter`], or
-/// the channel layer's metrics wrapper. Integrity, data and scheduler
+/// the channel layer's metrics wrapper. Integrity, data and control
 /// messages all go through it.
 pub trait MessageWriter {
-    /// Writes `m` with its type byte. Returns the bytes written, or
-    /// [`Error::NotEnoughSpace`] having written nothing.
+    /// Writes `m` with its type byte. Returns the bytes written, or an
+    /// error having written nothing.
     fn write(&mut self, m: &Message<'_>) -> Result<usize, Error>;
 }
 

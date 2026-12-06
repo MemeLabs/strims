@@ -23,19 +23,20 @@
 //!   configure it.
 //! - [`Runner`]: swarms, peers and their channels behind keys; the driver
 //!   surface.
-//! - [`swarm_controller`]: what a node sends, to whom and when, behind
-//!   [`SwarmController`]; [`swarm_controller::registry`] names the
-//!   controllers, and [`Legacy`] is the default.
+//! - [`swarm_controller`]: the node's [`SwarmController`]; [`Legacy`] is
+//!   the default.
 //! - [`channel`]: handshake validation and per-message counters.
 //! - [`scheduler_peer`]: [`Legacy`]'s per-swarm pull scheduler, and in
 //!   [`scheduler_peer::push`] the push/pull hybrid selected by [`PushMode`].
-//! - [`controller`]: the per-channel request window, [`ledbat`] (RFC 6817).
-//! - [`answer_gate`]: a hybrid node's answers to requests from the uplink
-//!   its pushes leave.
-//! - [`route`]: a hybrid node's requests to whoever is expected to deliver
+//! - [`controller`]: [`Legacy`]'s per-channel request window, [`ledbat`]
+//!   (RFC 6817).
+//! - [`answer_gate`]: [`Legacy`]'s answers to requests in a swarm it pushes
+//!   in, from the uplink its pushes leave.
+//! - [`route`]: [`Legacy`]'s requests to whoever is expected to deliver
 //!   first.
-//! - [`upload_meter`]: a hybrid node's upload, and the one meter of its
-//!   capacity that its role and its driver's kind pick ([`UploadMeterKind`]).
+//! - [`upload_meter`]: the node's upload while it pushes in some swarm, and
+//!   the one meter of its capacity that its role and its driver's kind pick
+//!   ([`UploadMeterKind`]).
 //! - [`meter_obs`]: what an upload meter observes of a node's links,
 //!   [`looped_meter`]: a meter that reads them through a looped transformer
 //!   of hand-written weights, and [`uplink_meter`]: one that computes the
@@ -44,8 +45,8 @@
 //! - [`meter_log`]: what a node's upload meter takes, logged and replayed,
 //!   and [`candidate_meter`]: what a meter proposed for every node is to do
 //!   with it.
-//! - [`push_read`]: how a child read the units pushed to it, which a hybrid
-//!   node tells its parents when the driver turns it on.
+//! - [`push_read`]: how a node read the units pushed to it, which it tells
+//!   the peers that push them when the driver turns it on.
 //!
 //! # Driving the runner
 //!
@@ -64,18 +65,12 @@
 //! # Hostile peers
 //!
 //! Peer input is untrusted. Decoding never panics, and malformed input
-//! fails decoding or verification. Every bin from the wire passes [`peer_bin_ok`] (below
-//! [`MAX_BIN`], at most a window of chunks) or a narrower check before it
-//! reaches a buffer index or a binmap walk. Every per-message path costs at
-//! most O(live window), usually O(new bins), and every collection a peer
-//! can grow is bounded: HAVE history to two windows, outstanding requests
-//! and pending signatures to one window, a channel's queued answers to one
-//! window of what it can still be sent, data queues to [`DATA_QUEUE_CAP`]
-//! entries per priority, extra messages to a fixed set per stream. A peer
-//! that announces chunks and withholds them, or sends invalid data, only
-//! delays them: they go to the other channels while the failing one backs
-//! off. [`scheduler_peer`] lists the scheduler's bounds;
-//! `tests/codec_fuzz.rs` and `tests/runner_fuzz.rs` check them.
+//! fails decoding or verification. Every bin from the wire passes
+//! [`peer_bin_ok`] (below [`MAX_BIN`], at most a window of chunks) or a
+//! narrower check before it reaches a buffer index or a binmap walk, and
+//! every collection a peer can grow is bounded. [`scheduler_peer`] lists
+//! the legacy controller's bounds; `tests/codec_fuzz.rs` and
+//! `tests/runner_fuzz.rs` check them.
 //!
 //! # Compatibility
 //!
@@ -87,6 +82,7 @@
 //! byte for byte.
 //! Local options ([`PushMode`], the delivery and scheduling methods) never
 //! reach the wire, so nodes with different local options interoperate.
+//! Every node in a swarm runs the same swarm controller.
 //!
 //! [`scheduler_peer`]: crate::swarm_controller::legacy::scheduler_peer
 //! [`scheduler_peer::push`]: crate::swarm_controller::legacy::scheduler_peer::push
@@ -123,10 +119,9 @@ mod writer;
 
 pub use constants::{MINIMUM_PROTOCOL_VERSION, PROTOCOL_VERSION};
 pub use epoch::{Epoch, EpochError};
-pub use options::{
-    DeliveryMode, PushMode, SchedulingMethod, SeedAllocation, SeedPolicy, SeedQos, SwarmOptions,
-};
+pub use options::{DeliveryMode, SchedulingMethod, SwarmOptions};
 pub use swarm::{Published, Swarm, SwarmError, SwarmEvent, SwarmHandshake};
+pub use swarm_controller::legacy::options::{PushMode, SeedAllocation, SeedPolicy, SeedQos};
 pub use swarm_id::{SwarmId, SwarmIdError};
 pub use upload_meter::UploadMeterKind;
 pub use uri::{Uri, UriError, UriOptions};

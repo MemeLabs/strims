@@ -10,7 +10,9 @@
 //! meter samples that are the meter readings the row scores, every hybrid
 //! swarm's hosts';
 //! and the same trace with viewers departing, gracefully and abruptly, whose
-//! nodes hand over what they logged as they go.
+//! nodes hand over what they logged as they go. And a run under another
+//! swarm controller than the legacy one, `pull`: its tables with the
+//! runner's measures and without the legacy controller's.
 
 #![allow(
     clippy::unwrap_used,
@@ -25,8 +27,8 @@ use std::time::Duration;
 use std::collections::{BTreeMap, BTreeSet};
 
 use strims_base::rng::det_rng;
-use strims_ppspp::PushMode;
 use strims_ppspp::codec::FrameReader;
+use strims_ppspp::{PushMode, SwarmControllerKind};
 use strims_ppspp_capture::{Dir, Reader, Record, sample_kind};
 use strims_sim::tables::UP_COUNTERS;
 use strims_sim::topology::random_mesh;
@@ -536,6 +538,72 @@ fn the_bins_count_push_reads_as_a_kind_of_message() {
         let up = row["up_push_read"].as_i64().unwrap();
         assert!(nodes <= up, "{nodes} of {up}");
         assert_eq!(up > 0, flag, "{up}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A run under the `pull` controller ([`Scenario::controller`]) has the
+/// runner's measures and leaves the legacy controller's out.
+#[test]
+fn a_pull_controllers_run_has_the_runners_measures_alone() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "a_pull_controllers_run_has_the_runners_measures_alone-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let bin = Duration::from_secs(1);
+    let mut spec = wan_mesh();
+    spec.controller = SwarmControllerKind::from_name("pull").unwrap();
+    spec.transfer_samples = true;
+    spec.wire_bins = Some(bin);
+    spec.node_bins = true;
+    let r = run(spec, 1).unwrap();
+    let sw = &r.scenario.swarms[0];
+    let written = r.frames_between(0, sw.start, sw.stop);
+    assert!(!written.is_empty());
+    for v in &r.viewers {
+        assert_eq!(r.missing(v, written.clone()), 0, "{}", v.name);
+    }
+    r.write_tables(&dir, bin, true).unwrap();
+    // The stream starts at 2 s and the run ends at 10 s.
+    let seconds = table_rows(&dir, "seconds");
+    assert_eq!(seconds.len(), 8);
+    assert_eq!(table_rows(&dir, "viewer_seconds").len(), 3 * 8);
+    // The legacy controller's columns: -1 in `seconds`, empty elsewhere.
+    for row in &seconds {
+        for c in ["hits", "parents", "sent", "pushed"] {
+            assert_eq!(int(row, c), Some(-1), "{c}: {row:?}");
+        }
+    }
+    let peers = table_rows(&dir, "peer_samples");
+    assert!(peers.iter().any(|p| int(p, "sent_bytes") > Some(0)));
+    for p in &peers {
+        assert!(int(p, "received_bytes").is_some(), "{p:?}");
+        for c in ["queued_push", "queued_answer", "pending"] {
+            assert_eq!(int(p, c), None, "{c}: {p:?}");
+        }
+    }
+    let bins = table_rows(&dir, "node_bins");
+    let sum = |c: &str| bins.iter().filter_map(|b| int(b, c)).sum::<i64>();
+    for c in ["have_bytes", "request_bytes", "data_bytes", "payloads"] {
+        assert!(sum(c) > 0, "{c}");
+    }
+    for c in ["hits", "parents", "timeouts", "wasted", "switched", "shed"] {
+        assert!(bins.iter().all(|b| int(b, c).is_none()), "{c}");
+    }
+    let row: serde_json::Value = serde_json::from_str(&r.row("pull", None)).unwrap();
+    for k in ["delivery", "lag_p50_ms"] {
+        assert!(row.get(k).is_some(), "{k}");
+    }
+    for k in [
+        "push_hits",
+        "duplicates",
+        "wasted",
+        "timeouts_honest",
+        "parent_changes_per_min",
+        "fanout_p50",
+    ] {
+        assert!(row.get(k).is_none(), "{k}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -170,15 +170,10 @@
 //!   A positive number; `off` or unset keeps them (1), as every real node
 //!   does.
 //! - `STRIMS_SIM_CONTROLLER=<name>` gives every node the swarm controller
-//!   of that name in ppspp's registry ([`Scenario::controller`],
-//!   `strims_ppspp::swarm_controller::registry`); unset or `off`, the
-//!   legacy one, every real node's. A name the registry lacks fails the
-//!   test. Leave it unset for the legacy controller: a run's knobs key its
-//!   rows as set, so `legacy` keys them apart from the unset knob's. Under
-//!   another controller the legacy one's logs and stats are absent (see
-//!   [`Scenario::controller`]), and the knobs that read them fail the
-//!   test: `STRIMS_SIM_LOOPS=1`, and the pool's `STRIMS_SIM_EXP` flags
-//!   (`pool-*`).
+//!   of that name in ppspp's registry ([`Scenario::controller`]); unset or
+//!   `off`, the legacy one. Leave it unset for the legacy controller: a set
+//!   knob keys the rows apart. Another controller fails with
+//!   `STRIMS_SIM_LOOPS=1` and the pool's `STRIMS_SIM_EXP` flags (`pool-*`).
 //! - `STRIMS_SIM_CLOCK_SKEW=<skew>` puts every host's clock off true time
 //!   ([`Scenario::clock_skew`]): `real` draws each host's offset from web
 //!   telemetry's distribution ([`SkewClass`](crate::skew::SkewClass)), and

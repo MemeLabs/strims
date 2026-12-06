@@ -20,13 +20,13 @@
 //!   the unit's chunks verifies, from the count its writer signed. They
 //!   are stored as zeros, published like the others, and never sent
 //!   ([`store::Buffer::is_dataless`]).
-//! - Every published bin is also queued for the scheduler, and
+//! - Every published bin is also queued for the swarm controller, and
 //!   [`Swarm::reset`] queues a reset. [`Swarm::poll_event`] yields
 //!   [`SwarmEvent::Reset`] first, then [`SwarmEvent::Published`] in
 //!   ascending bin order, then [`SwarmEvent::Readable`].
 //! - The owner drains the queue after every call that can publish or reset
 //!   (`handle_data`, `reset`, and the writer's `write`, `flush` and
-//!   `reset`), before it handles the next message, so the scheduler sees
+//!   `reset`), before it handles the next message, so the controller sees
 //!   each chunk before anything that follows it. Other store changes
 //!   (`set_offset`, `close`, a cache import) only produce `Readable`.
 //! - [`SwarmEvent::Readable`] tells the driver that local readers may have
@@ -71,13 +71,14 @@ pub enum SwarmError {
     Epoch(#[from] EpochError),
 }
 
-/// What the scheduler and driver learn from a swarm. See the module docs.
+/// What the swarm controller and driver learn from a swarm. See the module
+/// docs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SwarmEvent {
-    /// The swarm was reset (epoch change or writer reset): reset the
-    /// scheduler.
+    /// The swarm was reset (epoch change or writer reset): the controller
+    /// starts the swarm over.
     Reset,
-    /// Chunks were stored: hand them to the scheduler.
+    /// Chunks were stored: hand them to the controller.
     Published(Bin),
     /// Readers may have new data or errors.
     Readable,
@@ -331,8 +332,8 @@ impl Swarm {
         self.store.close_backlog();
     }
 
-    /// Sets the read offset. The scheduler calls this once it knows where
-    /// the stream is. Bins at or past [`MAX_BIN`](crate::MAX_BIN) are
+    /// Sets the read offset. The swarm controller calls this once it knows
+    /// where the stream is. Bins at or past [`MAX_BIN`](crate::MAX_BIN) are
     /// ignored.
     pub fn set_offset(&mut self, b: Bin) {
         if b < crate::MAX_BIN {
@@ -426,11 +427,11 @@ impl Swarm {
             .set_signed_integrity(b, t, dataless, sig);
     }
 
-    /// A `Data` message from a peer that the scheduler expected, `data`
-    /// and then `zeros` zero bytes: verifies the bin's bytes against the
-    /// integrity messages that preceded it and publishes them, with its
-    /// unit's data-less chunks the first time. An error means the data was
-    /// invalid; the caller tells the scheduler either way.
+    /// A `Data` message from a peer, `data` and then `zeros` zero bytes:
+    /// verifies the bin's bytes against the integrity messages that preceded it
+    /// and publishes them, with its unit's data-less chunks the first time. An
+    /// error means the data was invalid; the caller tells the controller either
+    /// way.
     pub fn handle_data(
         &mut self,
         cv: &mut ChannelVerifier,
@@ -497,7 +498,7 @@ impl Swarm {
         self.store.write_data(b, t, w)
     }
 
-    /// Stores a verified chunk and queues it for the scheduler.
+    /// Stores a verified chunk and queues it for the controller.
     pub(crate) fn publish(&mut self, b: Bin, data: &[u8]) -> Result<Published, SwarmError> {
         let new = !self.store.bins_filled_at(b);
         self.store.consume(b, data)?;
@@ -508,7 +509,7 @@ impl Swarm {
 
     /// Stores the data-less chunks of integrity unit `root`, those past its
     /// first `chunks`, unless stored already, and queues them for the
-    /// scheduler. At most one bin per layer of the unit.
+    /// controller. At most one bin per layer of the unit.
     pub(crate) fn publish_dataless(&mut self, root: Bin, chunks: u64) -> Result<(), SwarmError> {
         for z in integrity::dataless_subtrees(root, chunks) {
             if self.store.bins_filled_at(z) {
@@ -759,7 +760,7 @@ mod tests {
         assert!(s.store().is_empty());
     }
 
-    /// Published chunks reach the store and the scheduler queue, and resets
+    /// Published chunks reach the store and the controller's queue, and resets
     /// reach both.
     #[test]
     fn publish_and_reset_reach_store_and_queue() {

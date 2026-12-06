@@ -291,9 +291,9 @@ use super::{DEADLINE_MARGIN, PRUNE_MISS_RATE, PRUNE_SILENT_MISSES, PUSH_OVERHEAD
 use super::{SHED_UTILIZATION, UtilizationTargets};
 use crate::codec::{Announce, AnnounceEntry, Delays, Stream};
 use crate::meter_log::{BudgetFacts, SwarmFacts};
-use crate::options::{SeedAllocation, SeedQos};
 use crate::runner::{MAX_PEER_QOS_WEIGHT, MIN_PEER_QOS_WEIGHT, PeerKey};
 use crate::swarm_controller::legacy::controller::RequestController;
+use crate::swarm_controller::legacy::options::{SeedAllocation, SeedQos};
 use crate::swarm_controller::legacy::scheduler::PeerTaskQueue;
 use crate::swarm_controller::legacy::scheduler_peer::PeerSwarmScheduler;
 use crate::swarm_controller::legacy::scheduler_peer::seed_log::{

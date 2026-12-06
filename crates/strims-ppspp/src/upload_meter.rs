@@ -96,9 +96,9 @@
 //!   measures.
 //! - The uplink meter has no reading before its first, and has seen no byte,
 //!   unit or unsent level of before. A check measures once it was there for
-//!   [`ALLOC_MEASURE`](crate::swarm_controller::legacy::scheduler_peer::push::seed::ALLOC_MEASURE), as long
-//!   as a first one waits. (The store rate's own wait is over once.) So does a
-//!   carried meter that a kind set later makes.
+//!   [`ALLOC_MEASURE`](crate::swarm_controller::legacy::scheduler_peer::push::seed::ALLOC_MEASURE),
+//!   as long as a first one waits. (The store rate's own wait is over once.) So
+//!   does a carried meter that a kind set later makes.
 //! - An uplink meter that the node lost it has again [`RETURN_AFTER`] of having
 //!   its role, and links that tell, without a break. A young one reads the hold
 //!   of the copies in effect, so a budget whose checks found only such would stay
@@ -359,9 +359,9 @@ pub const SENSED_FOR: Duration = UNIT_MAX_AGE;
 /// How long a node that lost its uplink meter has to have had that one's role
 /// and links again before it has one. Each starts blank, and a budget then
 /// stays at its copies for
-/// [`ALLOC_MEASURE`](crate::swarm_controller::legacy::scheduler_peer::push::seed::ALLOC_MEASURE) and
-/// to the next check: of a node whose role keeps changing a fifth of the time
-/// at most, and of one whose role changes sooner none.
+/// [`ALLOC_MEASURE`](crate::swarm_controller::legacy::scheduler_peer::push::seed::ALLOC_MEASURE)
+/// and to the next check: of a node whose role keeps changing a fifth of the
+/// time at most, and of one whose role changes sooner none.
 pub const RETURN_AFTER: Duration = Duration::from_secs(10);
 
 /// How long the least of the links' latest excesses counts

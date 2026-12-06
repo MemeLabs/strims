@@ -7,9 +7,9 @@
 use strims_base::path::PathReading;
 use strims_base::time::{Duration, Time};
 
+use crate::SeedAllocation;
 use crate::codec::Stream;
 use crate::meter_log::{BudgetFacts, MeterPick};
-use crate::options::SeedAllocation;
 use crate::push_read::PushReadReport;
 use crate::runner::{FrameRead, PeerKey, SwarmKey};
 

@@ -3,10 +3,9 @@
 
 //! The sans-IO multi-peer driver surface. The [`Runner`] owns the swarms,
 //! the peers, a channel (integrity verifier, message counters, transfer
-//! metrics) per peer and swarm, the node's upload meter, and one swarm
-//! controller ([`SwarmController`]) that decides what the node sends, all
-//! addressed by keys. It does no I/O and reads no clock: every call that
-//! depends on time takes `now`.
+//! metrics) per peer and swarm, the node's upload meter and one swarm
+//! controller ([`SwarmController`]), all addressed by keys. It does no I/O
+//! and reads no clock: every call that depends on time takes `now`.
 //!
 //! [`Runner`]'s docs give the contract a driver must honour.
 
@@ -85,8 +84,7 @@ pub enum RunnerError {
     /// The peer already uses this channel id for another swarm.
     #[error("channel id in use")]
     ChannelInUse,
-    /// The peer's handshake hasn't arrived on the channel, so it can't
-    /// request streams yet (`ChannelSchedulerStats::handshake_received`).
+    /// The peer's handshake hasn't arrived on the channel.
     #[error("peer handshake pending")]
     HandshakePending,
     /// A decode error in a frame.
@@ -97,7 +95,6 @@ pub enum RunnerError {
     /// An epoch whose signature doesn't verify.
     #[error(transparent)]
     Epoch(#[from] EpochError),
-    /// A message the controller refused as breaking the protocol.
     #[error(transparent)]
     Control(#[from] ControlError),
     #[error(transparent)]
@@ -141,8 +138,8 @@ pub(crate) struct Channel {
     pub(crate) metrics_out: ChannelMetrics,
     read: TransferMetrics,
     pub(crate) write: TransferMetrics,
-    /// The peer's handshake arrived, since the channel opened or the
-    /// swarm's store last reset: data from it is taken.
+    /// The peer's handshake arrived since the channel opened or the store
+    /// last reset.
     pub(crate) handshake: bool,
 }
 
@@ -183,9 +180,7 @@ pub(crate) struct Core {
 }
 
 impl Core {
-    /// The swarm's next store event for the controller, its readers told of
-    /// what they may read on the way. A reset starts the channels'
-    /// handshakes, and the swarm's reading of the upload, over.
+    /// The swarm's next store event for the controller.
     pub(crate) fn poll_store(&mut self, swarm: SwarmKey) -> Option<StoreEvent> {
         let rs = self.swarms.get_mut(swarm)?;
         loop {
@@ -278,9 +273,7 @@ pub struct UplinkReadings {
     /// The share of the meter's window the uplink was busy, in
     /// thousandths.
     pub busy_permille: u32,
-    /// The capacity in bytes per second the meter reads, at most a few
-    /// times what the node has carried while no queue stands below the
-    /// runner and at most what it carries once one does; 0 before a
+    /// The capacity in bytes per second the meter reads; 0 without a
     /// reading.
     pub capacity: u64,
     /// The queueing delay below the runner, from the links' probes; `None`
@@ -299,8 +292,7 @@ pub struct UplinkReadings {
 /// narrow downlink, or a peer that reads slowly. A peer that reads slowly
 /// or delays its echoes leaves out only its own data. One that reads fast
 /// raises the best window, which leaves out at most the data of links that
-/// carry under half of it under a standing queue, and only from the seed's
-/// budget: the window and shedding read the whole busy time.
+/// carry under half of it under a standing queue.
 fn holds_back(link: Option<PathReading>, queued_for: Duration, best: [f64; 2]) -> bool {
     let Some(r) = link else {
         return false;
@@ -360,10 +352,8 @@ impl ChannelTotals {
 /// and a weight for its share of the uplink) and must:
 ///
 /// - **Peers.** Call [`Runner::add_peer`] when a transport peer appears
-///   and [`Runner::remove_peer`] when it goes. `add_peer` queues the peer's
-///   initial [`Event::QosWeight`]; drain events before the peer's writer
-///   carries data, or it runs at the transport's default weight until the
-///   next update.
+///   and [`Runner::remove_peer`] when it goes. Drain events before the
+///   peer's writer carries data.
 /// - **Channels.** Call [`Runner::run_swarm`] with the channel ids agreed
 ///   with the peer out of band (the peer's frames carry `channel`, ours
 ///   carry `peer_channel`) and [`Runner::stop_swarm`] when it closes. A
@@ -386,13 +376,9 @@ impl ChannelTotals {
 ///   fetched elsewhere.
 /// - **Timers.** Call [`Runner::handle_timeout`] at
 ///   [`Runner::poll_timeout`]. The runner ticks every [`TICK_INTERVAL`]
-///   while any channel runs, and the controller may ask for an earlier
-///   call ([`SwarmController::poll_timeout`]). `None` means no channel
-///   runs. The controller updates upload weights in the calls it chooses.
+///   while any channel runs. `None` means no channel runs.
 /// - **Events.** Drain [`Runner::poll_event`] after every call that takes
-///   input or time (`add_peer`, `run_swarm`, `handle_frame`,
-///   `handle_timeout`, `write` and the [`SwarmMut`] guard, `rewind`,
-///   `cancel_rewind`, and the calls through [`Runner::legacy_mut`]):
+///   input or time or changes the topology.
 ///   [`Event::Transmit`] sets the
 ///   peer's backlog, [`Event::QosWeight`] sets its writer's weight
 ///   ([`MIN_PEER_QOS_WEIGHT`]..=[`MAX_PEER_QOS_WEIGHT`]), and
@@ -414,9 +400,6 @@ impl ChannelTotals {
 /// - **Clock.** Pass wall-clock time with millisecond precision or better.
 ///   Peers' clocks may differ: the congestion controllers use only
 ///   differences of one-way delays.
-///
-/// What the node sends, to whom and when, and each peer's upload weight,
-/// are its controller's ([`SwarmController`]; [`Runner::with_controller`]).
 #[derive(Debug)]
 pub struct Runner {
     core: Core,
@@ -425,8 +408,7 @@ pub struct Runner {
     next_tick: Time,
     /// The latest time a call passed (for calls that take none).
     last_now: Time,
-    /// Swarms the controller pushes in ([`SwarmController::pushes`]); the
-    /// upload meter runs while any.
+    /// Swarms the controller pushes in; the upload meter runs while any.
     pushing: usize,
     /// The upload as the runner last gave it to the controller
     /// ([`SwarmController::uplink`]).
@@ -634,19 +616,15 @@ fn handle_payload(
 }
 
 impl Runner {
-    /// A runner without swarms or peers, with the default controller
-    /// ([`SwarmControllerKind::default`]). `rng` is the node's one rng
-    /// ([`Cx::rng`]).
+    /// A runner without swarms or peers, with the default controller.
     pub fn new(rng: DetRng) -> Runner {
         Runner::with_controller(rng, SwarmControllerKind::default())
     }
 
     /// A runner without swarms or peers, with the controller `kind`.
     pub fn with_controller(rng: DetRng, kind: SwarmControllerKind) -> Runner {
-        // invariant: a kind is made of a registered name alone
-        // (`SwarmControllerKind::from_name`, its default); a build with
-        // test-support has `SwarmControllerKind::unregistered` too, whose
-        // kinds go to the tests of metrics' readers, never to a runner.
+        // invariant: kinds are made of registered names; test-support's
+        // `SwarmControllerKind::unregistered` never reaches a runner.
         #[allow(clippy::expect_used)]
         let control = registry::make(kind.name()).expect("a kind names a registered controller");
         Runner {
@@ -888,12 +866,8 @@ impl Runner {
 
     /// The node's upload capacity in bytes per second, when its driver
     /// knows it (an upload limit it was configured with); `None`, or 0,
-    /// leaves the measurement alone. The meter reads it as the capacity,
-    /// or the measurement where that shows a saturated link below it (the
-    /// uplink meter's: where that is less): the controller's next
-    /// [`Uplink`] carries it ([`Uplink::hint`]), and every swarm's readings
-    /// ([`Self::uplink_readings`]) take it at once. It comes from the node's
-    /// own configuration, never from a peer. A test's meter
+    /// leaves the measurement alone. It comes from the node's own
+    /// configuration, never from a peer. A test's meter
     /// ([`UploadMeterKind::Told`]) takes it as the capacity whatever it
     /// measures, 0 too.
     pub fn set_upload_capacity(&mut self, bytes_per_sec: Option<u64>) {
@@ -923,8 +897,7 @@ impl Runner {
     }
 
     /// A round trip of the link to `peer`, from the driver's path measure:
-    /// one call per echo, for the controller
-    /// ([`SwarmController::path_sample`]).
+    /// one call per echo.
     pub fn on_path_sample(&mut self, peer: PeerKey, sample: PathSample) {
         if !self.core.peers.contains_key(peer) {
             return;
@@ -992,8 +965,7 @@ impl Runner {
 
     /// Feeds the upload meter whether any data is queued that the node
     /// would send now (while a swarm pushes), and whether any is for a peer
-    /// whose link doesn't hold it back ([`holds_back`]), by the
-    /// controller's [`queued`](SwarmController::queued).
+    /// whose link doesn't hold it back ([`holds_back`]).
     fn observe_upload(&mut self, now: Time) {
         if self.pushing == 0 {
             return;
@@ -1078,8 +1050,7 @@ impl Runner {
         key
     }
 
-    /// Stops the swarm's channels and returns it. The controller keeps
-    /// what it logged of it ([`Legacy::take_forecasts`]).
+    /// Stops the swarm's channels and returns it.
     pub fn remove_swarm(&mut self, key: SwarmKey) -> Option<Swarm> {
         let peers: Vec<PeerKey> = self
             .core
@@ -1187,13 +1158,10 @@ impl Runner {
     ///
     /// [`Rewind::Done`] once every chunk from there to the reader's
     /// position is stored. While chunks before the store's tail that it
-    /// lacks must come from peers, [`Rewind::Pending`]: the controller
-    /// fetches them as the store's backlog ([`SwarmController::rewind`]),
-    /// which stores them for local readers alone (they are never announced,
-    /// pushed or counted in the store rate). Call again at the swarm's next
-    /// [`Event::Readable`]. So too before the swarm's first read position.
-    /// Readers asking for chunks one backlog holds share it; an earlier
-    /// chunk extends it.
+    /// lacks must come from peers, [`Rewind::Pending`]: call again at the
+    /// swarm's next [`Event::Readable`]. So too before the swarm's first
+    /// read position. Readers asking for chunks one backlog holds share it;
+    /// an earlier chunk extends it.
     ///
     /// An error leaves the reader where it was:
     /// - [`RewindError::Ahead`]: `offset` is past the reader's next byte;
@@ -1201,7 +1169,8 @@ impl Runner {
     ///   newer chunk, or its munro is behind the verifier's ring;
     /// - [`RewindError::Unavailable`]: a chunk from there on that the swarm
     ///   lacks can't be requested from any channel (none announced it, it
-    ///   is below every channel's request floor, or there are no channels);
+    ///   is below what every channel can still be asked for, or there are no
+    ///   channels);
     ///   a pending backlog ends so too, or once it stops fitting the ring,
     ///   and the next call says why;
     /// - [`RewindError::Read`]: the reader's next read returns that error
@@ -1256,11 +1225,8 @@ impl Runner {
 
     // --- peers ----------------------------------------------------------
 
-    /// Adds a peer; `id` names it in the reports a swarm's seed asks for,
-    /// so it must name the same peer at every node, in at most
-    /// [`MAX_PEER_ID`](crate::codec::MAX_PEER_ID) bytes. The controller
-    /// gives it an upload weight at once ([`SwarmController::peer_added`]),
-    /// queued as an [`Event::QosWeight`].
+    /// Adds a peer; `id` must name the same peer at every node, in at most
+    /// [`MAX_PEER_ID`](crate::codec::MAX_PEER_ID) bytes.
     pub fn add_peer(&mut self, id: &[u8], now: Time) -> PeerKey {
         self.touch_clock(now);
         let key = self.core.peers.insert(RunnerPeer::new(id, now));
@@ -1537,8 +1503,7 @@ impl Runner {
         dispatch!(&self.control, c => c.wants_write(peer))
     }
 
-    /// Fills `buf` with one frame body for `peer` and returns its length:
-    /// what the controller writes ([`SwarmController::write`]). Returns 0
+    /// Fills `buf` with one frame body for `peer` and returns its length; 0
     /// when there is nothing to send.
     pub fn poll_transmit(&mut self, peer: PeerKey, now: Time, buf: &mut [u8]) -> usize {
         if !self.wants_transmit(peer) {
@@ -1584,9 +1549,8 @@ impl Runner {
     // --- timers ---------------------------------------------------------
 
     /// The next tick while any channel runs, or an earlier call the
-    /// controller asks for ([`SwarmController::poll_timeout`]). `None`
-    /// while no channel runs: peers without channels have nothing to tick,
-    /// which keeps idle runners free.
+    /// controller asks for. `None` while no channel runs: peers without
+    /// channels have nothing to tick, which keeps idle runners free.
     pub fn poll_timeout(&self) -> Option<Time> {
         let idle = self.core.swarms.values().all(|rs| rs.channels.is_empty());
         if self.next_tick.is_nil() || idle {
@@ -1597,9 +1561,7 @@ impl Runner {
         Some(asked.map_or(t, |a| t.min(a)))
     }
 
-    /// The controller's [`timeout`](SwarmController::timeout), and the tick
-    /// if it is due: the upload meter's, then the controller's
-    /// ([`SwarmController::tick`]).
+    /// Runs the controller's timeout, and the tick if it is due.
     pub fn handle_timeout(&mut self, now: Time) {
         self.touch_clock(now);
         call!(&mut self.core, &mut self.control, now, |c, cx| c
@@ -1642,13 +1604,7 @@ impl Runner {
     }
 
     /// The upload meter's readings as `swarm` last took them, while the
-    /// controller pushes in it ([`SwarmController::pushes`]) and it has
-    /// channels: those the runner gave the controller
-    /// ([`SwarmController::uplink`]) with the swarm's latest payload from a
-    /// peer or the latest tick, with the driver's latest hint
-    /// ([`Self::set_upload_capacity`]) and a new meter's first reading
-    /// taken at once; blank from its first channel on and from each reset
-    /// of its store. Every swarm reads the node's one meter.
+    /// controller pushes in it and it has channels.
     pub fn uplink_readings(&self, swarm: SwarmKey) -> Option<UplinkReadings> {
         let rs = self.core.swarms.get(swarm)?;
         if !rs.pushes || rs.channels.is_empty() {
@@ -1733,17 +1689,9 @@ impl Runner {
         t
     }
 
-    /// Turns the PUSH_READs on or off (off at first), in every swarm: with
-    /// them on, the node reports to its parents how it read what they push
-    /// it ([`codec::PushRead`]) and takes its children's reports
-    /// ([`Self::take_push_reads`]), as [`crate::push_read`]'s docs say. Off,
-    /// it sends none, drops what comes and keeps nothing of either. No
-    /// decision reads a report, but sending them moves the swarm: a message
-    /// goes with any frame to its peer, and otherwise in one of its own at
-    /// the tick, which queues the peer for a write, its requests and held
-    /// HAVEs included. The control of an experiment whose meter reads the
-    /// reports is one with this alone on, not one with it off. Turn it on
-    /// before the runner's first channel, so that every push counts.
+    /// Turns the PUSH_READs on or off (off at first), in every swarm, as
+    /// [`crate::push_read`]'s docs say. Turn it on before the runner's first
+    /// channel, so that every push counts.
     pub fn set_push_read(&mut self, on: bool) {
         self.push_read = on;
         dispatch!(&mut self.control, c => c.set_push_read(on));
@@ -1754,14 +1702,9 @@ impl Runner {
         }
     }
 
-    /// Scales the utilization targets by `margin` (1 at first), each capped
-    /// ([`UtilizationTargets::scaled`]): for a sim's study of how close to
-    /// its capacity a swarm can run. The uplink meter holds the copies a
-    /// budget pays for at the budget's share, and the legacy controller
-    /// scales admission's, shedding's and an adaptive seed's budget's
-    /// ([`Legacy::set_utilization_margin`]). Every real node keeps 1. Set it
-    /// before the runner's first channel. A meter log doesn't carry it: a
-    /// replay of one of another margin reads as at 1.
+    /// Scales the node's utilization targets by `margin` (1 at first), each
+    /// capped; every real node keeps 1. Set it before the runner's first
+    /// channel.
     pub fn set_utilization_margin(&mut self, margin: f64) {
         let targets = UtilizationTargets::scaled(margin);
         self.upload.set_alloc(targets.alloc);
@@ -1816,8 +1759,7 @@ fn channel_facts(core: &Core, control: &Control) -> Vec<ChannelFacts> {
 }
 
 /// The number of the integrity unit holding `b` in a swarm of these
-/// options, as a PUSH_READ names it ([`ReadUnit::unit`]): a munro's under
-/// Merkle trees, `b`'s own otherwise.
+/// options, as a PUSH_READ names it ([`ReadUnit::unit`]).
 pub(crate) fn unit_number(o: &SwarmOptions, b: Bin) -> u32 {
     let layer = if o.integrity.protection_method == ProtectionMethod::MERKLE_TREE {
         u64::from(o.chunks_per_signature.trailing_zeros())
@@ -1847,12 +1789,9 @@ pub(crate) struct PushedChunk {
     pub(crate) parent: bool,
 }
 
-/// Of the data of a DATA at `b`, `len` bytes, in a swarm of `chunk_size`
-/// byte chunks, the chunks that may have been pushed: those `received`
-/// (requested, subscribed) says the node had no request open for with the
-/// sender, and those of a stream it takes or asks to take from it. `unit`
-/// and `stream` number a chunk's integrity unit and stream. The decoder
-/// bounds `b` to a frame's payload.
+/// The chunks of a DATA at `b`, `len` bytes, that may have been pushed:
+/// those `received` (requested, subscribed) reports unrequested or
+/// subscribed. The decoder bounds `b` to a frame's payload.
 pub(crate) fn pushed_chunks<'a>(
     b: Bin,
     len: usize,

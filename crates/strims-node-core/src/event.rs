@@ -734,10 +734,7 @@ pub enum DecisionLogEntry {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunnerMetrics {
     /// The swarm controller the runner holds
-    /// ([`crate::NodeConfig::swarm_controller`]). The legacy controller's
-    /// fields below ([`SwarmInfo::scheduler`], [`SwarmInfo::push`],
-    /// [`ChannelInfo::scheduler`], ...) are `None` under another, and
-    /// under the legacy one while it keeps no state of theirs.
+    /// ([`crate::NodeConfig::swarm_controller`]).
     pub controller: SwarmControllerKind,
     /// Every swarm the node has (created or added), in key order.
     pub swarms: Vec<SwarmInfo>,

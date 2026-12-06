@@ -4,7 +4,8 @@
 //! Runner-level fuzzing: whatever frames a peer sends (mutated real
 //! traffic, or messages of every type with hostile bins, streams, nonces
 //! and timestamps), the runner never panics (debug builds check overflow),
-//! keeps writing and ticking, and stays within its bounds.
+//! keeps writing and ticking, and stays within its bounds, under every
+//! registered swarm controller.
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
@@ -19,9 +20,11 @@ use strims_ppspp::codec::{
     StreamCancel, StreamClose, StreamOpen, StreamRequest,
 };
 use strims_ppspp::integrity::{ProtectionMethod, VerifierOptions};
+use strims_ppspp::swarm_controller::registry;
 use strims_ppspp::{
     DATA_QUEUE_CAP, FrameRead, MAX_BIN, PeerKey, PushMode, Runner, SeedAllocation, SeedPolicy,
-    SeedQos, Swarm, SwarmId, SwarmKey, SwarmOptions, TAP_CAP, TapLevel, Writer, WriterOptions,
+    SeedQos, Swarm, SwarmControllerKind, SwarmId, SwarmKey, SwarmOptions, TAP_CAP, TapLevel,
+    Writer, WriterOptions,
 };
 
 const MTU: usize = 4096;
@@ -67,25 +70,40 @@ fn t(ms: i64) -> Time {
     Time::from_unix_millis(1_700_000_000_000 + ms)
 }
 
+/// Every registered swarm controller, the legacy one first.
+fn controllers() -> impl Iterator<Item = SwarmControllerKind> {
+    registry::names().map(|n| SwarmControllerKind::from_name(n).unwrap())
+}
+
 struct Node {
     runner: Runner,
     swarm: SwarmKey,
     peer: PeerKey,
 }
 
-/// A seed with data and a leech, each with one peer on channel 1.
-fn victims(pm: ProtectionMethod) -> (Node, Node, Writer) {
-    victims_with(pm, PushMode::Off)
+/// A seed with data and a leech under the controller `kind`, each with one
+/// peer on channel 1.
+fn victims(kind: SwarmControllerKind, pm: ProtectionMethod) -> (Node, Node, Writer) {
+    victims_with(kind, pm, PushMode::Off)
 }
 
 /// Victims in a push mode (the corpus is always Off traffic; the
 /// synthetic messages cover every STREAM_* message).
-fn victims_with(pm: ProtectionMethod, push: PushMode) -> (Node, Node, Writer) {
-    victims_seed(pm, push, SeedPolicy::default())
+fn victims_with(
+    kind: SwarmControllerKind,
+    pm: ProtectionMethod,
+    push: PushMode,
+) -> (Node, Node, Writer) {
+    victims_seed(kind, pm, push, SeedPolicy::default())
 }
 
 /// Victims whose seed spends its upload by `policy`.
-fn victims_seed(pm: ProtectionMethod, push: PushMode, policy: SeedPolicy) -> (Node, Node, Writer) {
+fn victims_seed(
+    kind: SwarmControllerKind,
+    pm: ProtectionMethod,
+    push: PushMode,
+    policy: SeedPolicy,
+) -> (Node, Node, Writer) {
     let key = strims_crypto::key_from_seed(&[7; 32]);
     let (mut w, swarm) = Writer::new(
         WriterOptions {
@@ -95,7 +113,7 @@ fn victims_seed(pm: ProtectionMethod, push: PushMode, policy: SeedPolicy) -> (No
         t(0),
     )
     .unwrap();
-    let mut seed = Runner::new(det_rng(1));
+    let mut seed = Runner::with_controller(det_rng(1), kind);
     seed.set_push_read(true);
     let ss = seed.add_swarm(swarm);
     let sp = seed.add_peer(b"peer", t(0));
@@ -103,7 +121,7 @@ fn victims_seed(pm: ProtectionMethod, push: PushMode, policy: SeedPolicy) -> (No
     let data: Vec<u8> = (0..64 * 40).map(|i| (i * 7 % 251) as u8).collect();
     seed.write(ss, &mut w, t(1), &data).unwrap();
 
-    let mut leech = Runner::new(det_rng(2));
+    let mut leech = Runner::with_controller(det_rng(2), kind);
     leech.set_push_read(true);
     let ls =
         leech.add_swarm(Swarm::new(SwarmId::new(&key.public), options_with(pm, push)).unwrap());
@@ -134,17 +152,21 @@ fn read_at(now: Time, body: usize) -> FrameRead {
     }
 }
 
-/// Real traffic both ways between a seed and a leech, starting with the
-/// handshakes. Built once per method.
-fn corpus(pm: ProtectionMethod) -> &'static [Vec<u8>] {
-    static CORPUS: std::sync::OnceLock<Vec<Vec<Vec<u8>>>> = std::sync::OnceLock::new();
-    let all = CORPUS.get_or_init(|| METHODS.iter().map(|&pm| build_corpus(pm)).collect());
-    let i = METHODS.iter().position(|&m| m == pm).unwrap();
-    &all[i]
+/// Real traffic both ways between a seed and a leech under the controller
+/// `kind`, starting with the handshakes.
+fn corpus(kind: SwarmControllerKind, pm: ProtectionMethod) -> &'static [Vec<u8>] {
+    type Corpora = Vec<(SwarmControllerKind, ProtectionMethod, Vec<Vec<u8>>)>;
+    static CORPUS: std::sync::OnceLock<Corpora> = std::sync::OnceLock::new();
+    let all = CORPUS.get_or_init(|| {
+        controllers()
+            .flat_map(|k| METHODS.iter().map(move |&pm| (k, pm, build_corpus(k, pm))))
+            .collect()
+    });
+    &all.iter().find(|c| c.0 == kind && c.1 == pm).unwrap().2
 }
 
-fn build_corpus(pm: ProtectionMethod) -> Vec<Vec<u8>> {
-    let (mut a, mut b, mut w) = victims(pm);
+fn build_corpus(kind: SwarmControllerKind, pm: ProtectionMethod) -> Vec<Vec<u8>> {
+    let (mut a, mut b, mut w) = victims(kind, pm);
     let mut out = vec![];
     let mut buf = vec![0u8; MTU];
     let mut now = t(0);
@@ -461,40 +483,22 @@ fn run(victim: &mut Node, corpus: &[Vec<u8>], handshake: &[u8], actions: &[Actio
         }
     }
 
-    let ps = victim
-        .runner
-        .legacy()
-        .unwrap()
-        .peer_stats(victim.peer)
-        .unwrap();
+    let Some(legacy) = victim.runner.legacy() else {
+        return;
+    };
+    let ps = legacy.peer_stats(victim.peer).unwrap();
     for q in 0..2 {
         assert!(ps.queued_data[q] <= DATA_QUEUE_CAP, "{ps:?}");
         assert!(ps.queue_ring[q] <= 2 * DATA_QUEUE_CAP + 64, "{ps:?}");
     }
-    let cs = victim
-        .runner
-        .legacy()
-        .unwrap()
-        .channel_stats(victim.peer, victim.swarm)
-        .unwrap();
-    let s = cs;
+    let s = legacy.channel_stats(victim.peer, victim.swarm).unwrap();
     assert!(s.pending_requests <= WINDOW, "{s:?}");
     assert!(s.extra_messages <= 4 + 2 * STREAMS, "{s:?}");
     assert!(s.peer_have_map_size < 512, "{s:?}");
-    let ss = victim
-        .runner
-        .legacy()
-        .unwrap()
-        .swarm_stats(victim.swarm)
-        .unwrap();
+    let ss = legacy.swarm_stats(victim.swarm).unwrap();
     assert!(ss.bin_time_nodes <= 16 * WINDOW + 128, "{ss:?}");
     assert!(ss.subscribers <= STREAMS, "{ss:?}");
-    let ps = victim
-        .runner
-        .legacy()
-        .unwrap()
-        .push_stats(victim.swarm)
-        .unwrap();
+    let ps = legacy.push_stats(victim.swarm).unwrap();
     assert!(ps.children <= STREAMS, "{ps:?}");
     // Misses come only from chunks marked as expected.
     assert!(ps.misses <= ps.expected, "{ps:?}");
@@ -512,11 +516,13 @@ proptest! {
         push in prop::sample::select(vec![PushMode::Off, PushMode::Hybrid]),
         actions in prop::collection::vec(action(), 1..30),
     ) {
-        let corpus = corpus(pm);
-        let (mut seed, _, _) = victims_with(pm, push);
-        // The leech's handshake is in the corpus' first leech frame.
-        let hs = handshake_from(corpus, seed.runner.swarm(seed.swarm).unwrap());
-        run(&mut seed, corpus, &hs, &actions);
+        for kind in controllers() {
+            let corpus = corpus(kind, pm);
+            let (mut seed, _, _) = victims_with(kind, pm, push);
+            // The leech's handshake is in the corpus' first leech frame.
+            let hs = handshake_from(corpus, seed.runner.swarm(seed.swarm).unwrap());
+            run(&mut seed, corpus, &hs, &actions);
+        }
     }
 
     #[test]
@@ -524,12 +530,13 @@ proptest! {
         pm in prop::sample::select(METHODS.to_vec()),
         actions in prop::collection::vec(action(), 1..30),
     ) {
-        let corpus = corpus(pm);
+        let corpus = corpus(SwarmControllerKind::LEGACY, pm);
         let policy = SeedPolicy {
             allocation: SeedAllocation::Adaptive,
             qos: SeedQos::ByAllocation,
         };
-        let (mut seed, _, _) = victims_seed(pm, PushMode::Hybrid, policy);
+        let (mut seed, _, _) =
+            victims_seed(SwarmControllerKind::LEGACY, pm, PushMode::Hybrid, policy);
         let hs = handshake_from(corpus, seed.runner.swarm(seed.swarm).unwrap());
         run(&mut seed, corpus, &hs, &actions);
     }
@@ -540,10 +547,12 @@ proptest! {
         push in prop::sample::select(vec![PushMode::Off, PushMode::Hybrid]),
         actions in prop::collection::vec(action(), 1..30),
     ) {
-        let corpus = corpus(pm);
-        let (_, mut leech, _) = victims_with(pm, push);
-        let hs = handshake_from(corpus, leech.runner.swarm(leech.swarm).unwrap());
-        run(&mut leech, corpus, &hs, &actions);
+        for kind in controllers() {
+            let corpus = corpus(kind, pm);
+            let (_, mut leech, _) = victims_with(kind, pm, push);
+            let hs = handshake_from(corpus, leech.runner.swarm(leech.swarm).unwrap());
+            run(&mut leech, corpus, &hs, &actions);
+        }
     }
 }
 

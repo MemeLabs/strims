@@ -313,8 +313,8 @@ pub enum AdmitRule {
     SeedStreamsHeld,
     /// No capacity measured yet, or no span of chunks stored to cost a
     /// subscriber by: at most
-    /// [`UNMEASURED_FANOUT`](crate::swarm_controller::legacy::scheduler_peer::push::UNMEASURED_FANOUT) children of the
-    /// interior stream.
+    /// [`UNMEASURED_FANOUT`](crate::swarm_controller::legacy::scheduler_peer::push::UNMEASURED_FANOUT)
+    /// children of the interior stream.
     Unmeasured,
     /// The upload rate or the committed push rate, whichever is higher,
     /// plus a subscriber, against the capacity at the target.
@@ -356,13 +356,12 @@ pub struct Admission {
 pub enum Shed {
     /// The uplink was busy at least the shed target of the time
     /// ([`UtilizationTargets::shed`](crate::swarm_controller::legacy::scheduler_peer::push::UtilizationTargets::shed),
-    /// [`SHED_UTILIZATION`](crate::swarm_controller::legacy::scheduler_peer::push::SHED_UTILIZATION) at
-    /// margin 1; `busy` in thousandths), and the committed push rate
+    /// [`SHED_UTILIZATION`](crate::swarm_controller::legacy::scheduler_peer::push::SHED_UTILIZATION)
+    /// at margin 1; `busy` in thousandths), and the committed push rate
     /// (`committed`, as [`Admission`]'s: our children at a subscriber's cost
     /// plus `others`, the node's other swarms' share of it) was over the
-    /// interior target of `capacity` ([`Upload`]'s): `excess` is this
-    /// swarm's share of the difference, and `count` the subscribers it closed
-    /// for it.
+    /// interior target of `capacity` ([`Upload`]'s): `excess` is this swarm's
+    /// share of the difference, and `count` the subscribers it closed for it.
     Saturated {
         busy: u64,
         committed: u64,
@@ -387,10 +386,13 @@ pub enum Shed {
 /// it was pruned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Prune {
-    /// [`PRUNE_SILENT_MISSES`](crate::swarm_controller::legacy::scheduler_peer::push::PRUNE_SILENT_MISSES) misses since
-    /// the last hit, and [`PRUNE_SILENCE`](crate::swarm_controller::legacy::scheduler_peer::push::PRUNE_SILENCE) since it.
+    /// [`PRUNE_SILENT_MISSES`](crate::swarm_controller::legacy::scheduler_peer::push::PRUNE_SILENT_MISSES)
+    /// misses since the last hit, and
+    /// [`PRUNE_SILENCE`](crate::swarm_controller::legacy::scheduler_peer::push::PRUNE_SILENCE)
+    /// since it.
     pub silent: bool,
-    /// A miss rate over [`PRUNE_MISS_RATE`](crate::swarm_controller::legacy::scheduler_peer::push::PRUNE_MISS_RATE).
+    /// A miss rate over
+    /// [`PRUNE_MISS_RATE`](crate::swarm_controller::legacy::scheduler_peer::push::PRUNE_MISS_RATE).
     pub lossy: bool,
     pub silent_misses: u64,
     /// Since the last hit (or the open); `None` before the parent opened.
@@ -492,9 +494,9 @@ impl ParentAction {
 
 /// A parent check's weighing of the candidates for a stream: those that
 /// announced it within
-/// [`CANDIDATE_FRESHNESS`](crate::swarm_controller::legacy::scheduler_peer::push::CANDIDATE_FRESHNESS), by their mean
-/// announcement lag, the lowest first; and how many neighbours it passed
-/// over and why. The parent itself isn't a candidate.
+/// [`CANDIDATE_FRESHNESS`](crate::swarm_controller::legacy::scheduler_peer::push::CANDIDATE_FRESHNESS),
+/// by their mean announcement lag, the lowest first; and how many neighbours it
+/// passed over and why. The parent itself isn't a candidate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParentChoice {
     pub action: ParentAction,

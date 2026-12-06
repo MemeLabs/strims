@@ -1,7 +1,7 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The channel layer between frames and the scheduler: handshake
+//! The channel layer between frames and the swarm controller: handshake
 //! validation, per-direction message counters, and the metered payload
 //! writer.
 //!
@@ -436,9 +436,7 @@ fn add(c: &mut u64, n: u64) {
     *c = c.saturating_add(n);
 }
 
-/// One channel payload being written: messages go in through
-/// [`MessageWriter`], counted for the
-/// channel's metrics.
+/// A [`MessageWriter`] of one channel payload that counts what it writes.
 #[derive(Debug)]
 pub struct MeteredWriter<'b> {
     cw: ChannelWriter<'b>,

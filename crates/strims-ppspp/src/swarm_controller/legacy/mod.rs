@@ -1,47 +1,17 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The legacy controller: a [scheduler](crate::swarm_controller::legacy::scheduler_peer) per swarm
-//! while it has channels, pull and the push/pull hybrid, and the node-wide
-//! policy over them: the peers' write queues and their order across swarms,
-//! the answer gate and its pace ([`crate::swarm_controller::legacy::answer_gate`]), the peers' upload
-//! weights, the push the swarms commit together, and the logs that outlive
-//! a scheduler.
-//!
-//! Its own surface ([`Runner::legacy`](crate::Runner::legacy)) reads its
-//! state, takes its logs and sets what experiments vary.
-//!
-//! # Write queues
-//!
-//! Each peer has one queue of channels with control messages to write and
-//! three data queues by `PeerPriority`, shared by every swarm on the
-//! peer. A write cycle (`Wake`) writes the queued channels first, then
-//! data by priority. `enqueue` defers the cycle to the next tick,
-//! `enqueue_now` starts it at once, and `push_data` starts none.
-//!
-//! Bounds: the task queue holds each of the peer's channels at most once,
-//! and each data queue at most [`DATA_QUEUE_CAP`](crate::DATA_QUEUE_CAP)
-//! live entries, a channel's answers at most a window of them (the
-//! scheduler's `handle_request`); refused entries are counted in
-//! [`PeerStats::dropped`].
-//!
-//! # Upload weights
-//!
-//! Upload weights reward reciprocity: each peer's weight is its rate of
-//! verified, new data sent to us ([`Cx::useful_rate`]), normalized to the
-//! top peer's rate and clamped to the weight range, every
-//! [`PEER_QOS_UPDATE_INTERVAL`]. With no useful data in the window every
-//! peer gets the maximum. A newcomer gets the median of the current
-//! weights. A hybrid seed under
-//! [`SeedQos::ByAllocation`](crate::SeedQos::ByAllocation) gives each peer
-//! at least its share of the streams pushed to it, and updates them in the
-//! call that changed its subscribers.
+//! The legacy controller: a [scheduler](scheduler_peer) per swarm while it
+//! has channels, pull and the push/pull hybrid, and the node-wide policy
+//! over them: the peers' write queues, the answer gate, upload weights and
+//! the logs that outlive a scheduler.
 
 pub mod answer_gate;
 mod bin_queue;
 mod bin_range;
 pub mod controller;
 pub mod ledbat;
+pub mod options;
 pub(crate) mod peer_data_queue;
 mod peer_writer_queue;
 pub mod route;
@@ -66,7 +36,7 @@ use super::{
 };
 use crate::codec::Stream;
 use crate::meter_log::SwarmFacts;
-use crate::options::{PushMode, SchedulingMethod, SeedAllocation, SwarmOptions};
+use crate::options::{SchedulingMethod, SwarmOptions};
 use crate::push_read::{FrameMark, PushReadOutcome, PushReadReport};
 use crate::runner::{
     Core, MAX_PEER_QOS_WEIGHT, MIN_PEER_QOS_WEIGHT, PeerKey, RunnerError, SwarmKey,
@@ -88,16 +58,24 @@ use crate::swarm_controller::legacy::scheduler_peer::{
 };
 use crate::tap::{TapEvent, TapKind, TapLevel};
 use crate::upload_meter::{CapacityReading, UploadInfo};
+use options::{PushMode, SeedAllocation};
 
 /// How often the peers' upload weights are recomputed.
 pub const PEER_QOS_UPDATE_INTERVAL: Duration = Duration::SECOND;
 
 /// The bytes a second of hybrid answers a peer silent in every swarm we
-/// share takes ([`SILENT`](crate::swarm_controller::legacy::scheduler_peer::push::SILENT)): a chunk
+/// share takes ([`SILENT`](scheduler_peer::push::SILENT)): a chunk
 /// or two a neighbour, enough for a starving viewer's first chunks, after
 /// which it announces them, and next to nothing of a stream for one that
 /// gives nothing back.
 pub const SILENT_ANSWERS: u64 = 8 * 1024;
+
+/// The key to the `legacy_` hatches of [`Cx`], [`Uplink`] and
+/// [`ControlWriter`](super::ControlWriter); only this module can build one.
+pub(in crate::swarm_controller) struct LegacyKey(());
+
+/// The legacy controller's [`LegacyKey`].
+const KEY: LegacyKey = LegacyKey(());
 
 /// When a peer writes next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,7 +87,7 @@ pub(crate) enum Wake {
     /// In a write cycle: the driver polls frames.
     Now,
     /// Start a write cycle then, for HAVEs held
-    /// ([`crate::swarm_controller::legacy::scheduler_peer::HAVE_HOLD`]).
+    /// ([`HAVE_HOLD`](scheduler_peer::HAVE_HOLD)).
     At(Time),
 }
 
@@ -456,7 +434,7 @@ pub struct Legacy {
     /// Bound: one per swarm removed with a log the driver hasn't taken.
     removed_logs: BTreeMap<SwarmKey, ForecastLog>,
     /// Peers whose hybrid answers the answer gate held back at their last
-    /// poll ([`crate::swarm_controller::legacy::answer_gate`]). Bound: one per peer.
+    /// poll ([`answer_gate`]). Bound: one per peer.
     held: BTreeSet<PeerKey>,
     /// The pace of hybrid answers while a queue stands below the runner.
     answer_rate: AnswerRate,
@@ -575,7 +553,7 @@ impl SwarmController for Legacy {
             rng,
             events,
             ..
-        } = cx.legacy_core();
+        } = cx.legacy_core(KEY);
         let Some(rs) = swarms.get(swarm) else {
             return;
         };
@@ -613,7 +591,7 @@ impl SwarmController for Legacy {
             events,
             tap,
             ..
-        } = cx.legacy_core();
+        } = cx.legacy_core(KEY);
         let Some(rs) = swarms.get(swarm) else {
             return;
         };
@@ -632,7 +610,7 @@ impl SwarmController for Legacy {
     }
 
     fn uplink(&mut self, _cx: &mut Cx<'_>, up: Option<&Uplink>) {
-        self.upload = up.map(|u| *u.legacy_info());
+        self.upload = up.map(|u| *u.legacy_info(KEY));
     }
 
     fn payload_begins(
@@ -689,7 +667,7 @@ impl SwarmController for Legacy {
                 Heard::Taken
             }
             Incoming::Data(d) => {
-                let mut q = queues!(self.peers, cx.legacy_core().events.transmit);
+                let mut q = queues!(self.peers, cx.legacy_core(KEY).events.transmit);
                 match d.fate {
                     DataFate::Stale => sched.handle_stale_data(peer, d.bin, d.sent_at, now),
                     DataFate::Invalid => sched.handle_data(
@@ -722,14 +700,14 @@ impl SwarmController for Legacy {
                 let Some(window_start) = window_start(cx) else {
                     return Ok(Heard::Taken);
                 };
-                let mut q = queues!(self.peers, cx.legacy_core().events.transmit);
+                let mut q = queues!(self.peers, cx.legacy_core(KEY).events.transmit);
                 taken(sched.handle_request(peer, b, window_start, now, &mut q))
             }
             Incoming::Cancel(b) => {
                 let Some(window_start) = window_start(cx) else {
                     return Ok(Heard::Taken);
                 };
-                let mut q = queues!(self.peers, cx.legacy_core().events.transmit);
+                let mut q = queues!(self.peers, cx.legacy_core(KEY).events.transmit);
                 sched.handle_cancel(peer, b, window_start, now, &mut q);
                 Heard::Taken
             }
@@ -753,7 +731,7 @@ impl SwarmController for Legacy {
                 let Some(tail) = cx.swarm(swarm).map(|s| s.store().tail()) else {
                     return Ok(Heard::Taken);
                 };
-                let mut q = queues!(self.peers, cx.legacy_core().events.transmit);
+                let mut q = queues!(self.peers, cx.legacy_core(KEY).events.transmit);
                 taken(sched.handle_stream_request(peer, stream, bin, tail, now, &mut q)?)
             }
             Incoming::StreamCancel(stream) => {
@@ -761,7 +739,7 @@ impl SwarmController for Legacy {
                 Heard::Taken
             }
             Incoming::StreamOpen { stream, bin } => {
-                let mut q = queues!(self.peers, cx.legacy_core().events.transmit);
+                let mut q = queues!(self.peers, cx.legacy_core(KEY).events.transmit);
                 match sched.handle_stream_open(peer, stream, bin, now, &mut q)? {
                     StreamOpenOutcome::Accepted | StreamOpenOutcome::BeforeHandshake => {
                         Heard::Taken
@@ -774,7 +752,7 @@ impl SwarmController for Legacy {
                 let Some(window_start) = window_start(cx) else {
                     return Ok(Heard::Taken);
                 };
-                let mut q = queues!(self.peers, cx.legacy_core().events.transmit);
+                let mut q = queues!(self.peers, cx.legacy_core(KEY).events.transmit);
                 sched.handle_stream_close(peer, stream, window_start, now, &mut q)?;
                 Heard::Taken
             }
@@ -802,7 +780,7 @@ impl SwarmController for Legacy {
     fn frame_end(&mut self, cx: &mut Cx<'_>, peer: PeerKey, whole: bool) {
         let now = cx.now();
         if whole {
-            let mut q = queues!(self.peers, cx.legacy_core().events.transmit);
+            let mut q = queues!(self.peers, cx.legacy_core(KEY).events.transmit);
             for &key in &self.touched {
                 if let Some(sched) = self
                     .swarms
@@ -883,7 +861,7 @@ impl SwarmController for Legacy {
             .swarm(swarm)
             .is_some_and(|s| s.store().backlog().is_some());
         if pending {
-            let mut q = queues!(self.peers, cx.legacy_core().events.transmit);
+            let mut q = queues!(self.peers, cx.legacy_core(KEY).events.transmit);
             sched.open_backlog(from, to, &mut q);
         }
         Ok(())
@@ -895,7 +873,7 @@ impl SwarmController for Legacy {
         };
         match ls.scheduler.as_mut() {
             Some(sched) => {
-                if let Some(sw) = cx.legacy_swarm_mut(swarm) {
+                if let Some(sw) = cx.legacy_swarm_mut(KEY, swarm) {
                     sched.close_backlog(sw);
                 }
             }
@@ -934,7 +912,7 @@ impl SwarmController for Legacy {
                 });
                 sched.tap_upload(ls.committed);
             }
-            let Core { swarms, events, .. } = cx.legacy_core();
+            let Core { swarms, events, .. } = cx.legacy_core(KEY);
             let Some(rs) = swarms.get_mut(key) else {
                 continue;
             };
@@ -942,14 +920,14 @@ impl SwarmController for Legacy {
             sched.run(now, &mut rs.swarm, &mut q);
             // The run's store events reach the scheduler before the next
             // swarm's run.
-            while let Some(ev) = cx.legacy_poll_store(key) {
+            while let Some(ev) = cx.legacy_poll_store(KEY, key) {
                 on_store(sched, &mut self.peers, cx, key, ev);
             }
         }
         for (key, p) in self.peers.iter_mut() {
             if p.wake == Wake::AtTick {
                 p.wake = Wake::Now;
-                cx.legacy_core().events.transmit.insert(key);
+                cx.legacy_core(KEY).events.transmit.insert(key);
             }
         }
         self.release_held_haves(cx, now, true);
@@ -991,7 +969,7 @@ impl SwarmController for Legacy {
     /// The channels queued to write (handshakes, HAVEs, CANCELs, requests)
     /// first, then queued data by priority, each channel payload as large as
     /// fits. Hybrid swarms' answers go only while the answer gate admits
-    /// them ([`crate::swarm_controller::legacy::answer_gate`]).
+    /// them ([`answer_gate`]).
     fn write(&mut self, frame: &mut Frame<'_, '_>) {
         let (peer, now) = (frame.peer(), frame.now());
         let mut detached = match self.peers.get_mut(peer) {
@@ -1013,9 +991,9 @@ impl SwarmController for Legacy {
                 .get_mut(key)
                 .and_then(|ls| ls.scheduler.as_mut());
             let written = match sched {
-                Some(sched) => {
-                    frame.payload(key, |swarm, cw| sched.write(peer, now, swarm, cw, ride))
-                }
+                Some(sched) => frame.payload(key, |swarm, cw| {
+                    sched.write(peer, now, swarm, cw.legacy_writer(KEY), ride)
+                }),
                 None => Payload::default(),
             };
             if written.full {
@@ -1114,7 +1092,7 @@ impl SwarmController for Legacy {
         }
         frame
             .cx_mut()
-            .legacy_core()
+            .legacy_core(KEY)
             .events
             .transmit
             .append(&mut self.transmit);
@@ -1228,7 +1206,7 @@ fn on_store(
     ev: StoreEvent,
 ) {
     let now = cx.now();
-    let Core { swarms, events, .. } = cx.legacy_core();
+    let Core { swarms, events, .. } = cx.legacy_core(KEY);
     let mut q = queues!(*peers, events.transmit);
     match ev {
         StoreEvent::Reset => sched.reset(now, &mut q),
@@ -1315,9 +1293,8 @@ impl Legacy {
         self.swarms.get(swarm)?.scheduler.as_ref()
     }
 
-    /// The upload capacity the driver knows changed
-    /// ([`Runner::set_upload_capacity`](crate::Runner::set_upload_capacity)):
-    /// every scheduler takes it into its reading of the upload at once.
+    /// Hands every scheduler the driver's upload capacity
+    /// ([`Runner::set_upload_capacity`](crate::Runner::set_upload_capacity)).
     pub(crate) fn upload_hint(&mut self, hint: Option<u64>) {
         for sched in self.schedulers_mut() {
             sched.set_upload_hint(hint);
@@ -1332,9 +1309,7 @@ impl Legacy {
         }
     }
 
-    /// Whether the node seeds a swarm and allocates its copies by its own
-    /// measurements, unless it is pinned: the runner's upload meter is
-    /// picked by it.
+    /// Whether the node seeds any swarm adaptively ([`seeds_adaptively`]).
     pub(crate) fn seeds_adaptively(&self) -> bool {
         self.swarms.values().any(|ls| ls.adaptive)
     }
@@ -1394,7 +1369,7 @@ impl Legacy {
             let Wake::At(t) = p.wake else { continue };
             if tick || t <= now {
                 p.wake = Wake::Now;
-                cx.legacy_core().events.transmit.insert(key);
+                cx.legacy_core(KEY).events.transmit.insert(key);
             } else if self.next_hold.is_nil() || t < self.next_hold {
                 self.next_hold = t;
             }
@@ -1405,7 +1380,10 @@ impl Legacy {
     /// admits answers again.
     fn reopen(&mut self, cx: &mut Cx<'_>, now: Time) {
         self.reopen_into(now);
-        cx.legacy_core().events.transmit.append(&mut self.transmit);
+        cx.legacy_core(KEY)
+            .events
+            .transmit
+            .append(&mut self.transmit);
     }
 
     /// [`Self::reopen`] into the frame's transmits.
@@ -1425,7 +1403,7 @@ impl Legacy {
         }
     }
 
-    /// The tick of the answers' pace ([`crate::swarm_controller::legacy::answer_gate`]): reads the
+    /// The tick of the answers' pace ([`answer_gate`]): reads the
     /// links' queueing excess and how long the oldest push queued for each
     /// peer pushed to within a span has waited, and taps the rate and
     /// reading when they change.
@@ -1470,7 +1448,7 @@ impl Legacy {
                 continue;
             };
             if sched.next_push_deadline().is_some_and(|d| d <= now) {
-                let mut q = queues!(self.peers, cx.legacy_core().events.transmit);
+                let mut q = queues!(self.peers, cx.legacy_core(KEY).events.transmit);
                 sched.expire_push(now, &mut q);
             }
         }
@@ -1613,7 +1591,7 @@ impl Legacy {
     /// round makes, with what it knew of the chunk, the rivals it weighed
     /// and how it ended ([`RequestRecord`], [`Self::take_requests`]); the
     /// held log too ([`Self::take_held`]); and in a swarm the node seeds,
-    /// the seed log ([`crate::swarm_controller::legacy::scheduler_peer::seed_log`]): its decisions
+    /// the seed log ([`seed_log`](scheduler_peer::seed_log)): its decisions
     /// about its neighbours and what became of each chunk it sent, kept
     /// until [`Self::take_seed_log`]. It changes no decision.
     pub fn set_request_log(&mut self, on: bool) {
@@ -1768,10 +1746,7 @@ impl Legacy {
 
     /// Scales every swarm's utilization targets, admission's, shedding's and
     /// an adaptive seed's budget's, by `margin` (1 at first), each capped
-    /// ([`UtilizationTargets::scaled`]). [`Runner::set_utilization_margin`]
-    /// sets it with the uplink meter's share of the budget.
-    ///
-    /// [`Runner::set_utilization_margin`]: crate::Runner::set_utilization_margin
+    /// ([`UtilizationTargets::scaled`]).
     pub fn set_utilization_margin(&mut self, margin: f64) {
         self.targets = UtilizationTargets::scaled(margin);
         let targets = self.targets;
@@ -1807,8 +1782,7 @@ impl Legacy {
 }
 
 /// The legacy controller with the runner around it
-/// ([`Runner::legacy_mut`](crate::Runner::legacy_mut)): its surface, and the
-/// calls that change what it queues.
+/// ([`Runner::legacy_mut`](crate::Runner::legacy_mut)).
 pub struct LegacyMut<'a> {
     pub(crate) legacy: &'a mut Legacy,
     pub(crate) core: &'a mut Core,

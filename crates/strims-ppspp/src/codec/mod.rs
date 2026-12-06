@@ -59,8 +59,8 @@ pub enum Error {
     /// A handshake option type byte with no encoding.
     #[error("unsupported protocol option")]
     UnsupportedProtocolOption(u8),
-    /// The message doesn't fit the buffer; nothing was written. The
-    /// scheduler relies on this to stop filling a frame.
+    /// The message doesn't fit the buffer; nothing was written: the frame
+    /// is full.
     #[error("write buffer has insufficient space for message")]
     NotEnoughSpace,
     /// The input ends inside a message or channel payload.
@@ -88,8 +88,7 @@ pub enum Error {
     /// A PUSH_READ whose count is 0 or more than [`MAX_PUSH_READ_UNITS`].
     #[error("invalid push read")]
     InvalidPushRead,
-    /// A message the writer doesn't take: a writer of control messages
-    /// takes no DATA, INTEGRITY or SIGNED_INTEGRITY. Nothing was written.
+    /// A message the writer doesn't take; nothing was written.
     #[error("message refused by the writer")]
     Refused,
 }

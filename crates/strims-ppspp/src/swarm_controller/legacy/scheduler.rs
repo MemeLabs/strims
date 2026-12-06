@@ -1,7 +1,7 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The interface between the [peer scheduler](crate::swarm_controller::legacy::scheduler_peer) and
+//! The interface between the [peer scheduler](super::scheduler_peer) and
 //! the peers' write queues.
 //!
 //! The scheduler sees a peer through [`PeerTaskQueue`], a trait so the
@@ -24,7 +24,7 @@ pub(crate) enum PeerPriority {
     Low = 1,
     /// Answers to requests in [`PushMode::Hybrid`](crate::PushMode::Hybrid)
     /// swarms, which go only while no push waits
-    /// ([`crate::swarm_controller::legacy::answer_gate`]).
+    /// ([`answer_gate`](super::answer_gate)).
     Scavenger = 2,
 }
 

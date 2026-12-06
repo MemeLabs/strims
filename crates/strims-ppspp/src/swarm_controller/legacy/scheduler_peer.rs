@@ -44,7 +44,7 @@
 //! - **Routed by expected delivery.** In [`PushMode::Hybrid`], a channel
 //!   leaves a chunk to one expected to deliver it sooner, by their peers'
 //!   measured answer times, its peer's announcement predicted from its
-//!   announcement lag if it hasn't come ([`crate::swarm_controller::legacy::route`]).
+//!   announcement lag if it hasn't come ([`route`](super::route)).
 //! - **A rewind's backlog after the live chunks.** Chunks before the
 //!   store's window that a local reader moves back to
 //!   ([`Runner::rewind`]) take the room a round's live requests leave,
@@ -176,7 +176,7 @@
 //! - invalid data releases its bin only inside our window;
 //! - routing keeps one route per channel, with one lag per stream.
 //!
-//! [`Ledbat::set_min_cwnd`]: crate::swarm_controller::legacy::ledbat::Ledbat::set_min_cwnd
+//! [`Ledbat::set_min_cwnd`]: super::ledbat::Ledbat::set_min_cwnd
 //! [`LegacyMut::request_stream`]: crate::LegacyMut::request_stream
 //! [`Runner::rewind`]: crate::Runner::rewind
 //! [`peer_bin_ok`]: crate::peer_bin_ok
@@ -189,6 +189,7 @@ use strims_base::stats::{Sma, WaitHistogram};
 use strims_base::time::{Duration, Time};
 use strims_binmap::{Bin, Cursor, IntersectionIter, Map};
 
+use super::options::{PushMode, SeedPolicy};
 use crate::MAX_BIN;
 use crate::channel::MeteredWriter;
 use crate::codec::{
@@ -196,7 +197,7 @@ use crate::codec::{
     Request, Stream, StreamCancel, StreamClose, StreamOpen, StreamRequest,
 };
 use crate::integrity::ProtectionMethod;
-use crate::options::{DeliveryMode, PushMode, SchedulingMethod, SeedPolicy};
+use crate::options::{DeliveryMode, SchedulingMethod};
 use crate::push_read::{FrameMark, MIN_STREAMS, PushReads};
 use crate::runner::{PeerKey, SwarmKey, TICK_INTERVAL};
 #[cfg(test)]
@@ -331,7 +332,7 @@ enum OpenRace {
     Cancelled,
 }
 
-/// Why [`PeerSwarmScheduler::write_data`] wrote nothing.
+/// Why [`PeerSwarmScheduler::write_data_to`] wrote nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WriteDataError {
     /// The frame is full; the bin (or its parts) went back to the front of
@@ -431,7 +432,7 @@ pub(crate) struct SwarmState {
     /// window at GC.
     sent_bins: Map,
     /// Per channel, what routing predicts its deliveries from
-    /// ([`crate::swarm_controller::legacy::route`]). Bound: one per channel.
+    /// ([`route`](super::route)). Bound: one per channel.
     route: BTreeMap<PeerKey, Route>,
     distinct_chunks_sent: u64,
 
@@ -697,7 +698,7 @@ impl SwarmState {
     }
 
     /// The queue answers go to: a hybrid swarm's wait for its pushes
-    /// ([`crate::swarm_controller::legacy::answer_gate`]).
+    /// ([`answer_gate`](super::answer_gate)).
     fn answer_priority(&self) -> PeerPriority {
         if self.push.is_some() {
             PeerPriority::Scavenger
@@ -1493,7 +1494,7 @@ impl PeerChannelScheduler {
     /// Writes requests: as many as the request window, the frame and
     /// [`max_pending_requests`] allow, from [`Self::request_floor`] on, by
     /// request group, leaving the chunks another channel is expected to
-    /// deliver sooner to it ([`crate::swarm_controller::legacy::route`]). Updates the channel's
+    /// deliver sooner to it ([`route`](super::route)). Updates the channel's
     /// [`Route`].
     ///
     /// With a backlog, live chunks come first and never from below it; the
@@ -3549,7 +3550,7 @@ impl PeerSwarmScheduler {
     }
 
     /// With the seed log on, the answer gate's pace at `now`
-    /// ([`crate::swarm_controller::legacy::answer_gate`]): its rate, its reading, and whether the
+    /// ([`answer_gate`](super::answer_gate)): its rate, its reading, and whether the
     /// rate binds.
     pub(crate) fn seed_answer_rate(
         &mut self,
@@ -3723,8 +3724,7 @@ impl PeerSwarmScheduler {
 }
 
 /// Where [`PeerSwarmScheduler::write_data_to`] writes a bin: one channel
-/// payload of its integrity messages and DATA, which goes whole or not at
-/// all.
+/// payload, written whole or not at all.
 pub(crate) trait DataOut {
     /// Some chunk of `b` is data-less.
     fn has_dataless(&self, b: Bin) -> bool;
@@ -3732,9 +3732,8 @@ pub(crate) trait DataOut {
     fn is_dataless(&self, b: Bin) -> bool;
     /// The payload space left.
     fn room(&mut self) -> usize;
-    /// Writes the integrity for a peer that holds `known`, then the data,
-    /// of `b`, and returns the bytes of the messages. `NotEnoughSpace`
-    /// keeps nothing.
+    /// Writes `b`'s integrity for a peer that holds `known`, then its data,
+    /// and returns the bytes written. `NotEnoughSpace` keeps nothing.
     fn bin(&mut self, b: Bin, known: &Map, now: Time, push: bool) -> Result<usize, WriteDataError>;
 }
 

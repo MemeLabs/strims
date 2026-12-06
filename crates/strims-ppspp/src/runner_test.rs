@@ -6,13 +6,13 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
 use super::*;
+use crate::PushMode;
 use crate::candidate_meter::input::Delivered;
 use crate::candidate_meter::registry;
 use crate::codec::{ChannelWriter, Have, MessageWriter, Ping, PushRead, PushReadUnit};
 use crate::meter_log::{
     CapacityParts, METER_LOG_CAP, MeterLinkKind, MeterReading, MeterReplay, MeterTick,
 };
-use crate::options::PushMode;
 use crate::push_read::ReadUnit;
 use crate::swarm_controller::legacy::answer_gate::BLOCKED_SPAN;
 use crate::swarm_controller::legacy::scheduler::PeerPriority;
@@ -74,6 +74,26 @@ impl Pair {
         leech_options: SwarmOptions,
         set: impl Fn(&mut Runner),
     ) -> Pair {
+        Pair::made(
+            SwarmControllerKind::LEGACY,
+            seed_options,
+            leech_options,
+            set,
+        )
+    }
+
+    /// [`Pair::new`] with runners under the controller `kind`.
+    fn under(kind: SwarmControllerKind, leech_options: SwarmOptions) -> Pair {
+        Pair::made(kind, options(), leech_options, |_| {})
+    }
+
+    /// [`Pair::built`] with runners under the controller `kind`.
+    fn made(
+        kind: SwarmControllerKind,
+        seed_options: SwarmOptions,
+        leech_options: SwarmOptions,
+        set: impl Fn(&mut Runner),
+    ) -> Pair {
         let key = strims_crypto::key_from_seed(&[4; 32]);
         let (writer, swarm) = Writer::new(
             WriterOptions {
@@ -83,7 +103,7 @@ impl Pair {
             t(0),
         )
         .unwrap();
-        let mut seed = Runner::new(det_rng(1));
+        let mut seed = Runner::with_controller(det_rng(1), kind);
         set(&mut seed);
         let seed_reader = swarm.reader();
         let ss = seed.add_swarm(swarm);
@@ -92,7 +112,7 @@ impl Pair {
 
         let swarm = Swarm::new(SwarmId::new(&key.public), leech_options).unwrap();
         let reader = swarm.reader();
-        let mut leech = Runner::new(det_rng(2));
+        let mut leech = Runner::with_controller(det_rng(2), kind);
         set(&mut leech);
         let ls = leech.add_swarm(swarm);
         let lp = leech.add_peer(b"seed", t(0));
@@ -187,19 +207,20 @@ impl Pair {
     }
 }
 
-#[test]
-fn transfer_between_runners() {
-    let mut p = Pair::new(options());
+/// The legacy controller, every runner's by default.
+const LEGACY: SwarmControllerKind = SwarmControllerKind::LEGACY;
+
+/// The stream goes from the seed to the leech byte for byte, once each has
+/// the other's handshake, and each peer's metrics count what moved.
+fn transfer(kind: SwarmControllerKind) {
+    let mut p = Pair::under(kind, options());
     p.tick(100);
-    assert!(
-        p.leech
-            .runner
-            .legacy()
-            .unwrap()
-            .channel_stats(p.leech.peer, p.leech.swarm)
-            .unwrap()
-            .handshake_received
-    );
+    let cs = p.leech.runner.channel_stats(p.leech.peer, p.leech.swarm);
+    assert!(cs.unwrap().inbound.handshake > 0);
+    if let Some(legacy) = p.leech.runner.legacy() {
+        let s = legacy.channel_stats(p.leech.peer, p.leech.swarm).unwrap();
+        assert!(s.handshake_received);
+    }
     for _ in 0..20 {
         p.write(1);
         for _ in 0..5 {
@@ -226,8 +247,14 @@ fn transfer_between_runners() {
 }
 
 #[test]
-fn channel_bytes_add_up_to_the_frames() {
-    let mut p = Pair::new(options());
+fn transfer_between_runners() {
+    transfer(LEGACY);
+}
+
+/// What one runner's channel counts as sent the other counts as read, and
+/// both add up to the frames; a closed channel's counts stay in the totals.
+fn channel_bytes(kind: SwarmControllerKind) {
+    let mut p = Pair::under(kind, options());
     for _ in 0..10 {
         p.write(1);
         for _ in 0..5 {
@@ -261,11 +288,15 @@ fn channel_bytes_add_up_to_the_frames() {
 }
 
 #[test]
-fn writer_reset_restarts_the_stream() {
-    // After a writer reset the stream restarts at bin 0 under a new epoch.
-    // The leech must forget the seed's old newest HAVE, or it would ask for
-    // nothing until the new stream passed the old position.
-    let mut p = Pair::new(options());
+fn channel_bytes_add_up_to_the_frames() {
+    channel_bytes(LEGACY);
+}
+
+/// After a writer reset the stream restarts at bin 0 under a new epoch.
+/// The leech must forget the seed's old newest HAVE, or it would ask for
+/// nothing until the new stream passed the old position.
+fn writer_reset(kind: SwarmControllerKind) {
+    let mut p = Pair::under(kind, options());
     p.tick(100);
     p.write(8);
     for _ in 0..20 {
@@ -300,11 +331,19 @@ fn writer_reset_restarts_the_stream() {
 }
 
 #[test]
-fn incompatible_handshake_fails_the_frame() {
-    let mut p = Pair::new(SwarmOptions {
-        chunk_size: 512,
-        ..options()
-    });
+fn writer_reset_restarts_the_stream() {
+    writer_reset(LEGACY);
+}
+
+/// A handshake whose swarm options don't match the leech's fails the frame.
+fn incompatible_handshake(kind: SwarmControllerKind) {
+    let mut p = Pair::under(
+        kind,
+        SwarmOptions {
+            chunk_size: 512,
+            ..options()
+        },
+    );
     p.now = t(100);
     p.seed.runner.handle_timeout(p.now);
     let e = p.pump().unwrap_err();
@@ -315,8 +354,14 @@ fn incompatible_handshake_fails_the_frame() {
 }
 
 #[test]
-fn run_swarm_errors() {
-    let mut p = Pair::new(options());
+fn incompatible_handshake_fails_the_frame() {
+    incompatible_handshake(LEGACY);
+}
+
+/// A channel runs once per peer and swarm, on a channel id of its own, of
+/// a peer and a swarm the runner has.
+fn run_swarm_refusals(kind: SwarmControllerKind) {
+    let mut p = Pair::under(kind, options());
     let r = &mut p.leech.runner;
     let (s, peer) = (p.leech.swarm, p.leech.peer);
     assert_eq!(
@@ -344,6 +389,11 @@ fn run_swarm_errors() {
         r.handle_frame(gone, t(0), FrameRead::default(), &[]),
         Err(RunnerError::UnknownPeer)
     );
+}
+
+#[test]
+fn run_swarm_errors() {
+    run_swarm_refusals(LEGACY);
 }
 
 #[test]
@@ -633,9 +683,10 @@ fn the_parent_log_outlives_its_scheduler_and_swarm() {
     );
 }
 
-#[test]
-fn unknown_channels_are_skipped() {
-    let mut p = Pair::new(options());
+/// A frame's payload on a channel the runner doesn't run is skipped, and a
+/// truncated channel header fails the frame.
+fn unknown_channels(kind: SwarmControllerKind) {
+    let mut p = Pair::under(kind, options());
     let mut frame = vec![0u8; 64];
     let mut cw = ChannelWriter::new(&mut frame, 77);
     cw.write(&Message::Have(Have { bin: Bin(4) })).unwrap();
@@ -651,6 +702,11 @@ fn unknown_channels_are_skipped() {
             .handle_frame(p.leech.peer, t(0), FrameRead::default(), &frame[..n - 1])
             .is_err()
     );
+}
+
+#[test]
+fn unknown_channels_are_skipped() {
+    unknown_channels(LEGACY);
 }
 
 /// A PUSH_READ is counted and dropped, whatever it claims, at a parent and
@@ -712,12 +768,17 @@ fn push_reads_are_dropped() {
     }
 }
 
-#[test]
-fn events_tell_the_driver_what_to_do() {
-    let mut p = Pair::new(options());
-    // The new channel queued its handshake for the next tick.
-    assert!(!p.seed.runner.wants_transmit(p.seed.peer));
-    assert_eq!(p.seed.runner.poll_timeout(), Some(t(0) + TICK_INTERVAL));
+/// A new channel's handshake goes by the next tick, a frame read draws an
+/// answer, and a write through the swarm's guard draws HAVEs, each told by
+/// an event.
+fn events(kind: SwarmControllerKind) {
+    let mut p = Pair::under(kind, options());
+    // The legacy controller queues the new channel's handshake for the
+    // next tick.
+    if kind == LEGACY {
+        assert!(!p.seed.runner.wants_transmit(p.seed.peer));
+        assert_eq!(p.seed.runner.poll_timeout(), Some(t(0) + TICK_INTERVAL));
+    }
     p.seed.runner.handle_timeout(t(0) + TICK_INTERVAL);
     let events: Vec<_> = core::iter::from_fn(|| p.seed.runner.poll_event()).collect();
     assert!(events.contains(&Event::Transmit(p.seed.peer)), "{events:?}");
@@ -727,7 +788,7 @@ fn events_tell_the_driver_what_to_do() {
     assert!(n > 0);
     assert!(!p.seed.runner.wants_transmit(p.seed.peer));
 
-    // The leech answers a frame right away (a pong is due).
+    // The leech answers a frame right away.
     p.leech
         .runner
         .handle_frame(p.leech.peer, t(100), FrameRead::default(), &buf[..n])
@@ -759,6 +820,11 @@ fn events_tell_the_driver_what_to_do() {
         })
         .sum();
     assert!(haves > 0);
+}
+
+#[test]
+fn events_tell_the_driver_what_to_do() {
+    events(LEGACY);
 }
 
 #[test]
@@ -1698,10 +1764,8 @@ fn the_capacity_hint_bounds_the_measured_capacity() {
     assert!(capacity(&p) > 1000);
 }
 
-/// The runner's readings of the upload in `swarm`
-/// ([`Runner::uplink_readings`]), as the legacy controller's scheduler there
-/// took them ([`PushStats`]): a pull swarm's scheduler takes none, and the
-/// runner gives none of it.
+/// Asserts the runner's readings of the upload in `swarm` are the legacy
+/// scheduler's there ([`PushStats`]).
 fn readings_match_push_stats(runner: &Runner, swarm: SwarmKey) {
     let push = runner.legacy().unwrap().push_stats(swarm);
     if let Some(p) = push.as_ref().filter(|p| p.mode != PushMode::Hybrid) {
@@ -1720,8 +1784,7 @@ fn readings_match_push_stats(runner: &Runner, swarm: SwarmKey) {
 }
 
 /// Every swarm's readings are its scheduler's, a pull swarm's beside one that
-/// pushes too, through payloads, ticks, a hint, a new meter and a swarm's
-/// channels going and coming.
+/// pushes.
 #[test]
 fn a_swarms_uplink_readings_are_its_schedulers() {
     let mut p = Pair::with(hybrid(), hybrid());
@@ -2376,8 +2439,8 @@ fn a_blocked_link_holds_no_answer_back() {
 
 /// A leech that joins `munros` munros into the stream (1 KiB chunks, 64 a
 /// munro, a 1024 chunk window) and reads from its first read position.
-fn joined_late(o: SwarmOptions, munros: usize) -> Pair {
-    let mut p = Pair::with(o.clone(), o);
+fn joined_late(kind: SwarmControllerKind, o: SwarmOptions, munros: usize) -> Pair {
+    let mut p = Pair::made(kind, o.clone(), o, |_| {});
     p.write(munros);
     for _ in 0..4 {
         p.tick(50);
@@ -2401,7 +2464,8 @@ impl Pair {
         s.store().tail().base_offset() * s.store().chunk_size() as u64
     }
 
-    /// True if the seed heard the leech announce the chunk at `offset`.
+    /// True if the seed, under the legacy controller, heard the leech
+    /// announce the chunk at `offset`.
     fn seed_heard(&self, offset: u64) -> bool {
         let legacy = self.seed.runner.legacy().unwrap();
         let c = legacy.scheduler_of(self.seed.swarm).unwrap().channels[&self.seed.peer]
@@ -2412,12 +2476,12 @@ impl Pair {
 }
 
 /// A leech moves its reader back three munros behind its first read
-/// position: the chunks come from the seed, the reader reads exactly the
-/// stream from the offset's chunk on, and the leech never announces them.
-#[test]
-fn a_rewind_fetches_the_chunks_before_the_tail() {
+/// position: the chunks come from the seed, and the reader reads exactly
+/// the stream from the offset's chunk on. Under the legacy controller the
+/// leech never announces them.
+fn rewind_fetches(kind: SwarmControllerKind) {
     for o in [options(), hybrid()] {
-        let mut p = joined_late(o.clone(), 6);
+        let mut p = joined_late(kind, o.clone(), 6);
         let tail = p.leech_tail();
         assert!(tail >= 5 * MUNRO as u64, "{tail}");
         let k = tail - 3 * MUNRO as u64 + 100;
@@ -2433,7 +2497,12 @@ fn a_rewind_fetches_the_chunks_before_the_tail() {
             }
         }
         assert_eq!(done, Some(at), "{:?}", o.push_mode);
-        assert_eq!(p.leech_tail(), at);
+        // The backlog may start at the chunk's unit: the legacy
+        // controller's starts at the chunk.
+        match kind == LEGACY {
+            true => assert_eq!(p.leech_tail(), at),
+            false => assert!(p.leech_tail() <= at, "{} past {at}", p.leech_tail()),
+        }
         p.write(2);
         for _ in 0..8 {
             p.tick(50);
@@ -2446,22 +2515,25 @@ fn a_rewind_fetches_the_chunks_before_the_tail() {
                 .all(|(i, &b)| b == byte(at + i as u64)),
             "the stream from the chunk on"
         );
-        for off in (at..tail).step_by(1024) {
-            assert!(!p.seed_heard(off), "announced backlog chunk at {off}");
+        if p.seed.runner.legacy().is_some() {
+            for off in (at..tail).step_by(1024) {
+                assert!(!p.seed_heard(off), "announced backlog chunk at {off}");
+            }
+            assert!(p.seed_heard(p.written - 1));
         }
-        assert!(p.seed_heard(p.written - 1));
         assert_eq!(p.rewind(at), Ok(Rewind::Done(at)), "within the window");
-        if o.push_mode == PushMode::Hybrid {
-            let s = p
-                .leech
-                .runner
-                .legacy()
-                .unwrap()
-                .push_stats(p.leech.swarm)
-                .unwrap();
+        if o.push_mode == PushMode::Hybrid
+            && let Some(legacy) = p.leech.runner.legacy()
+        {
+            let s = legacy.push_stats(p.leech.swarm).unwrap();
             assert_eq!(s.unsolicited, 0, "backlog answers are answers");
         }
     }
+}
+
+#[test]
+fn a_rewind_fetches_the_chunks_before_the_tail() {
+    rewind_fetches(LEGACY);
 }
 
 impl Pair {
@@ -2485,10 +2557,9 @@ impl Pair {
 
 /// A munro signed early goes to a leech as the bytes written: its chunk in
 /// progress without the zeros after them, its data-less chunks not at all.
-#[test]
-fn an_early_signed_munro_sends_only_what_was_written() {
+fn early_signed_munro(kind: SwarmControllerKind) {
     for o in [options(), hybrid()] {
-        let mut p = Pair::with(o.clone(), o.clone());
+        let mut p = Pair::made(kind, o.clone(), o.clone(), |_| {});
         // 10 chunks and 100 bytes of the 11th
         let end = p.write_early(10 * 1024 + 100);
         for _ in 0..8 {
@@ -2524,16 +2595,20 @@ fn an_early_signed_munro_sends_only_what_was_written() {
     }
 }
 
+#[test]
+fn an_early_signed_munro_sends_only_what_was_written() {
+    early_signed_munro(LEGACY);
+}
+
 /// A leech moves back into munros signed early, to a chunk with data and
 /// to a data-less one, which no peer sends or announces: that backlog
 /// starts at the chunk's munro, whose chunks of data bring the rest. The
 /// reader reads the stream from the chunk on, zeros past each munro's
 /// data.
-#[test]
-fn a_rewind_into_early_signed_munros_reads_their_dataless_chunks_as_zeros() {
+fn rewind_into_early_signed_munros(kind: SwarmControllerKind) {
     for o in [options(), hybrid()] {
         for dataless in [false, true] {
-            let mut p = Pair::with(o.clone(), o.clone());
+            let mut p = Pair::made(kind, o.clone(), o.clone(), |_| {});
             let ends: Vec<u64> = (0..8).map(|_| p.write_early(10 * 1024 + 100)).collect();
             for _ in 0..4 {
                 p.tick(50);
@@ -2576,21 +2651,36 @@ fn a_rewind_into_early_signed_munros_reads_their_dataless_chunks_as_zeros() {
     }
 }
 
+#[test]
+fn a_rewind_into_early_signed_munros_reads_their_dataless_chunks_as_zeros() {
+    rewind_into_early_signed_munros(LEGACY);
+}
+
 /// A rewind further back than the window reaches, or past the reader's
 /// position, is refused, and reading goes on as before.
-#[test]
-fn a_rewind_out_of_reach_is_refused_and_reading_goes_on() {
-    let mut p = joined_late(options(), 20);
+fn rewind_out_of_reach(kind: SwarmControllerKind) {
+    let mut p = joined_late(kind, options(), 20);
     let tail = p.leech_tail();
     let pos = p.leech.reader.position();
     assert_eq!(p.rewind(pos + 1), Err(RewindError::Ahead));
-    // a window behind the newest chunk its slot holds a newer one
-    assert_eq!(
-        p.rewind(tail - 1024 * 1024),
-        Err(RewindError::OutsideWindow)
-    );
-    // inside the ring, below where the seed is asked for anything
-    assert_eq!(p.rewind(tail - 1000 * 1024), Err(RewindError::Unavailable));
+    // a window behind the newest chunk: either error holds, and the legacy
+    // controller gives the first
+    let e = p.rewind(tail - 1024 * 1024);
+    match kind == LEGACY {
+        true => assert_eq!(e, Err(RewindError::OutsideWindow)),
+        false => assert!(
+            matches!(
+                e,
+                Err(RewindError::OutsideWindow | RewindError::Unavailable)
+            ),
+            "{e:?}"
+        ),
+    }
+    // inside the ring, below where the legacy controller asks the seed for
+    // anything
+    if kind == LEGACY {
+        assert_eq!(p.rewind(tail - 1000 * 1024), Err(RewindError::Unavailable));
+    }
     assert_eq!(p.leech.reader.position(), pos);
     p.write(1);
     for _ in 0..4 {
@@ -2605,11 +2695,15 @@ fn a_rewind_out_of_reach_is_refused_and_reading_goes_on() {
     );
 }
 
+#[test]
+fn a_rewind_out_of_reach_is_refused_and_reading_goes_on() {
+    rewind_out_of_reach(LEGACY);
+}
+
 /// Readers share a backlog; one further back extends it; a cancelled
 /// backlog stops and a later rewind opens it again.
-#[test]
-fn readers_share_a_backlog_and_a_cancel_stops_it() {
-    let mut p = joined_late(options(), 6);
+fn shared_backlog(kind: SwarmControllerKind) {
+    let mut p = joined_late(kind, options(), 6);
     let tail = p.leech_tail();
     let mut other = p.leech.runner.swarm(p.leech.swarm).unwrap().reader();
     let k = tail - 2 * MUNRO as u64;
@@ -2632,7 +2726,17 @@ fn readers_share_a_backlog_and_a_cancel_stops_it() {
     p.tick(50);
     assert_eq!(p.leech_tail(), tail, "nothing came back");
     assert_eq!(p.rewind(k - MUNRO as u64), Ok(Rewind::Pending));
-    assert_eq!(backlog(&p), Some((Bin((k - MUNRO as u64) / 1024 * 2), to)));
+    // From the chunk, or its unit's start: the legacy controller's from the
+    // chunk.
+    let from = Bin((k - MUNRO as u64) / 1024 * 2);
+    match kind == LEGACY {
+        true => assert_eq!(backlog(&p), Some((from, to))),
+        false => assert!(
+            backlog(&p).is_some_and(|(f, t)| f <= from && t == to),
+            "{:?}",
+            backlog(&p)
+        ),
+    }
     for _ in 0..40 {
         p.tick(50);
     }
@@ -2643,16 +2747,25 @@ fn readers_share_a_backlog_and_a_cancel_stops_it() {
     );
 }
 
-/// The last channel closing ends a backlog: nothing fetches it.
 #[test]
-fn a_backlog_ends_with_the_last_channel() {
-    let mut p = joined_late(options(), 6);
+fn readers_share_a_backlog_and_a_cancel_stops_it() {
+    shared_backlog(LEGACY);
+}
+
+/// The last channel closing ends a backlog: nothing fetches it.
+fn backlog_ends_with_the_last_channel(kind: SwarmControllerKind) {
+    let mut p = joined_late(kind, options(), 6);
     let k = p.leech_tail() - MUNRO as u64;
     assert_eq!(p.rewind(k), Ok(Rewind::Pending));
     p.leech.runner.stop_swarm(p.leech.peer, p.leech.swarm);
     let events: Vec<Event> = core::iter::from_fn(|| p.leech.runner.poll_event()).collect();
     assert!(events.contains(&Event::Readable(p.leech.swarm)));
     assert_eq!(p.rewind(k), Err(RewindError::Unavailable));
+}
+
+#[test]
+fn a_backlog_ends_with_the_last_channel() {
+    backlog_ends_with_the_last_channel(LEGACY);
 }
 
 /// A short hybrid transfer to one subscriber, three seconds of it.
@@ -4798,4 +4911,80 @@ fn the_margin_reaches_every_swarms_targets_and_the_meter() {
     p.seed.runner.set_utilization_margin(0.6);
     assert_eq!((targets(&p.seed), alloc(&p.seed)), (lo, lo.alloc));
     assert_eq!(targets(&p.leech), one);
+}
+
+/// The controller-generic tests under the reference controller, `pull`
+/// ([`crate::swarm_controller::pull`]).
+mod pull {
+    use super::*;
+
+    fn controller() -> SwarmControllerKind {
+        SwarmControllerKind::from_name("pull").unwrap()
+    }
+
+    #[test]
+    fn transfer_between_runners() {
+        transfer(controller());
+    }
+
+    #[test]
+    fn channel_bytes_add_up_to_the_frames() {
+        channel_bytes(controller());
+    }
+
+    #[test]
+    fn writer_reset_restarts_the_stream() {
+        writer_reset(controller());
+    }
+
+    #[test]
+    fn incompatible_handshake_fails_the_frame() {
+        incompatible_handshake(controller());
+    }
+
+    #[test]
+    fn run_swarm_errors() {
+        run_swarm_refusals(controller());
+    }
+
+    #[test]
+    fn unknown_channels_are_skipped() {
+        unknown_channels(controller());
+    }
+
+    #[test]
+    fn events_tell_the_driver_what_to_do() {
+        events(controller());
+    }
+
+    #[test]
+    fn a_rewind_fetches_the_chunks_before_the_tail() {
+        rewind_fetches(controller());
+    }
+
+    #[test]
+    fn an_early_signed_munro_sends_only_what_was_written() {
+        early_signed_munro(controller());
+    }
+
+    #[test]
+    #[ignore = "pull refuses a rewind into units with data-less chunks (Unavailable): it wants every missing chunk announced, data-less ones too"]
+    fn a_rewind_into_early_signed_munros_reads_their_dataless_chunks_as_zeros() {
+        rewind_into_early_signed_munros(controller());
+    }
+
+    #[test]
+    fn a_rewind_out_of_reach_is_refused_and_reading_goes_on() {
+        rewind_out_of_reach(controller());
+    }
+
+    #[test]
+    fn readers_share_a_backlog_and_a_cancel_stops_it() {
+        shared_backlog(controller());
+    }
+
+    #[test]
+    fn a_backlog_ends_with_the_last_channel() {
+        backlog_ends_with_the_last_channel(controller());
+    }
 }

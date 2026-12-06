@@ -1,7 +1,7 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The swarm controllers by name: a line each, and nothing else.
+//! The swarm controllers by name.
 
 use super::Control;
 
@@ -12,7 +12,12 @@ pub(crate) const LEGACY: &str = "legacy";
 type Make = fn() -> Control;
 
 /// Each controller's name and how it is made.
-const CONTROLLERS: &[(&str, Make)] = &[(LEGACY, || Control::Legacy(Box::default()))];
+const CONTROLLERS: &[(&str, Make)] = &[
+    (LEGACY, || Control::Legacy(Box::default())),
+    ("pull", || {
+        Control::Other(Box::new(super::pull::Controller::new()))
+    }),
+];
 
 /// The registered name equal to `name`, if there is one.
 pub(crate) fn name(name: &str) -> Option<&'static str> {

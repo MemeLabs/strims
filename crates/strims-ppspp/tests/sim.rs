@@ -130,8 +130,8 @@ use strims_ppspp::codec::{
 use strims_ppspp::store::{self, BufferReader, ChunkBytes, ChunkCodec};
 use strims_ppspp::{
     ChannelStats, ChannelTotals, DATA_QUEUE_CAP, DeliveryMode, Event, FrameRead, MAX_BIN, PeerKey,
-    PushMode, PushReadReport, PushStats, Runner, SeedAllocation, SeedPolicy, SeedQos, SwarmId,
-    SwarmKey, SwarmOptions, UploadMeterKind, Writer, WriterOptions,
+    PushMode, PushReadReport, PushStats, Runner, SeedAllocation, SeedPolicy, SeedQos,
+    SwarmControllerKind, SwarmId, SwarmKey, SwarmOptions, UploadMeterKind, Writer, WriterOptions,
 };
 use strims_ppspp_capture::{Capture, Clock, Dir, Options as CaptureOptions, Sample};
 use strims_wan::live::{self, Encoder, Op, Plan, Sign, Signer};
@@ -622,6 +622,8 @@ struct Config {
     /// (`Runner::set_reads_unsent`): a seed has the uplink meter from its first
     /// report on.
     upload_meter: UploadMeterKind,
+    /// Every node's swarm controller, the legacy one by default.
+    controller: SwarmControllerKind,
 }
 
 /// A media run: the seed writes `encoder`'s access units as they arrive,
@@ -845,6 +847,7 @@ impl Config {
             depart: None,
             push_read: false,
             upload_meter: UploadMeterKind::Main,
+            controller: SwarmControllerKind::LEGACY,
         }
     }
 }
@@ -1197,7 +1200,8 @@ struct Report {
     underruns: u64,
     resets: u64,
     /// Push counters: a child's summed over honest peers, a parent's over
-    /// every node but the greedy viewers.
+    /// every node but the greedy viewers. The legacy controller's alone:
+    /// empty under another.
     push: PushStats,
     /// The cross-traffic swarm's readers.
     cross: Option<CrossReport>,
@@ -1303,7 +1307,7 @@ impl Sim {
         let runners: Vec<Runner> = roles
             .iter()
             .map(|_| {
-                let mut r = Runner::new(fork(&mut rng));
+                let mut r = Runner::with_controller(fork(&mut rng), cfg.controller);
                 r.set_push_read(cfg.push_read);
                 r.set_upload_meter(cfg.upload_meter);
                 r
@@ -2003,7 +2007,7 @@ impl Sim {
             let (Ev::Arrive { link, .. } | Ev::Deliver { link, .. }) = e;
             links[*link].from != i && links[*link].to != i
         });
-        let mut runner = Runner::new(fork(&mut self.rng));
+        let mut runner = Runner::with_controller(fork(&mut self.rng), self.cfg.controller);
         runner.set_push_read(self.cfg.push_read);
         runner.set_upload_meter(self.cfg.upload_meter);
         let swarm = strims_ppspp::Swarm::new(self.swarm_id.clone(), self.options.clone()).unwrap();
@@ -2455,8 +2459,7 @@ impl Sim {
         if let Some(a) = seed
             .runner
             .legacy()
-            .unwrap()
-            .seed_allocation(seed.swarm, seed.local(self.now))
+            .and_then(|l| l.seed_allocation(seed.swarm, seed.local(self.now)))
         {
             for nb in &a.neighbours {
                 let Some(id) = seed.runner.peer_id(nb.peer).map(id_node) else {
@@ -3026,7 +3029,7 @@ impl Sim {
         let peers = self.nodes.iter().filter(|n| n.watched());
         let mut push = PushStats::default();
         for n in peers.clone() {
-            if let Some(p) = n.runner.legacy().unwrap().push_stats(n.swarm) {
+            if let Some(p) = n.runner.legacy().and_then(|l| l.push_stats(n.swarm)) {
                 push.mode = p.mode;
                 push.expected += p.expected;
                 push.hits += p.hits;
@@ -3051,7 +3054,7 @@ impl Sim {
             .iter()
             .filter(|n| !matches!(n.kind, Role::Greedy(_)))
         {
-            if let Some(p) = n.runner.legacy().unwrap().push_stats(n.swarm) {
+            if let Some(p) = n.runner.legacy().and_then(|l| l.push_stats(n.swarm)) {
                 push.accepted += p.accepted;
                 push.rejected += p.rejected;
                 push.sheds_sent += p.sheds_sent;
@@ -3800,16 +3803,23 @@ fn check_delivery(r: &Report) {
     }
 }
 
-#[test]
-fn sim_1_plus_8_full_mesh() {
-    let mut sim = Sim::new(Config::new(1, 8));
+/// The legacy controller, every node's by default ([`Config::controller`]).
+const LEGACY: SwarmControllerKind = SwarmControllerKind::LEGACY;
+
+/// Every honest viewer of a 1+8 full mesh reads the whole stream.
+fn full_mesh_of_8(controller: SwarmControllerKind) {
+    let mut cfg = Config::new(1, 8);
+    cfg.controller = controller;
+    let mut sim = Sim::new(cfg);
     let r = sim.run();
     for (i, n) in sim.nodes.iter().enumerate() {
-        let ss = n.runner.legacy().unwrap().swarm_stats(n.swarm).unwrap();
+        let wasted = n
+            .runner
+            .legacy()
+            .map(|l| l.swarm_stats(n.swarm).unwrap().wasted_chunks);
         eprintln!(
-            "node {i} {:?}: wasted chunks {} uploaded {}",
+            "node {i} {:?}: wasted chunks {wasted:?} uploaded {}",
             n.role,
-            ss.wasted_chunks,
             sim.uploaded(i)
         );
     }
@@ -3818,8 +3828,16 @@ fn sim_1_plus_8_full_mesh() {
 }
 
 #[test]
-fn sim_1_plus_30_sparse_mesh() {
+fn sim_1_plus_8_full_mesh() {
+    full_mesh_of_8(LEGACY);
+}
+
+/// Every honest viewer of a 1+30 mesh of degree 6, 6 of them linked to
+/// the seed, over links that lose 1 % of their frames, reads the whole
+/// stream.
+fn sparse_mesh_of_30(controller: SwarmControllerKind) {
     let mut cfg = Config::new(2, 30);
+    cfg.controller = controller;
     cfg.degree = 6;
     cfg.seed_degree = 6;
     cfg.stream_rate = 128 * 1024;
@@ -3833,8 +3851,15 @@ fn sim_1_plus_30_sparse_mesh() {
 }
 
 #[test]
-fn sim_mandatory_delivery_gets_everything() {
+fn sim_1_plus_30_sparse_mesh() {
+    sparse_mesh_of_30(LEGACY);
+}
+
+/// Under mandatory delivery every honest viewer reads the whole stream
+/// from its first byte.
+fn mandatory_delivery_gets_everything(controller: SwarmControllerKind) {
     let mut cfg = Config::new(3, 8);
+    cfg.controller = controller;
     cfg.delivery_mode = DeliveryMode::MANDATORY;
     cfg.degree = 3;
     let r = Sim::new(cfg).run();
@@ -3845,8 +3870,15 @@ fn sim_mandatory_delivery_gets_everything() {
 }
 
 #[test]
-fn sim_same_seed_same_trace() {
+fn sim_mandatory_delivery_gets_everything() {
+    mandatory_delivery_gets_everything(LEGACY);
+}
+
+/// A run replays: the same seed sends the same frames, and another seed
+/// others.
+fn same_seed_same_trace(controller: SwarmControllerKind) {
     let mut cfg = Config::new(4, 6);
+    cfg.controller = controller;
     cfg.stream_secs = 4;
     cfg.loss = 0.02;
     cfg.degree = 3;
@@ -3860,21 +3892,27 @@ fn sim_same_seed_same_trace() {
     assert_ne!(a.trace, c.trace);
 }
 
+#[test]
+fn sim_same_seed_same_trace() {
+    same_seed_same_trace(LEGACY);
+}
+
 /// Capture only observes: a captured run, with or without the runners'
 /// decisions, sends the frames an uncaptured one does, and its dumps hold
 /// every frame the run sent.
-#[test]
-fn sim_capture_changes_no_trace() {
+fn capture_changes_no_trace(controller: SwarmControllerKind) {
     let mut cfg = Config::new(3, 8);
+    cfg.controller = controller;
     cfg.stream_secs = 4;
     cfg.degree = 4;
     cfg.loss = 0.01;
     cfg.push_mode = PushMode::Hybrid;
     cfg.stream_count = 4;
     let plain = Sim::new(cfg.clone()).run();
-    // Per process: test binaries running at once share the directory.
+    // Per process and controller: test binaries running at once share the
+    // directory.
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
-        "sim_capture_changes_no_trace-{}",
+        "sim_capture_changes_no_trace-{controller}-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
@@ -3909,17 +3947,27 @@ fn sim_capture_changes_no_trace() {
             }
         }
         assert_eq!((frames, bytes), (plain.frames, plain.bytes));
-        assert_eq!(taps > 0, tap);
+        // The tap's records are the controller's decisions, which the legacy
+        // controller's tap reports and another's may not.
+        assert!(tap || taps == 0, "{taps} tap records untapped");
+        if controller == LEGACY {
+            assert_eq!(taps > 0, tap);
+        }
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sim_capture_changes_no_trace() {
+    capture_changes_no_trace(LEGACY);
 }
 
 /// An honest node's runners' counters add up to the frames it sent,
 /// through a viewer's place taken again, and every node's frames to the
 /// run's.
-#[test]
-fn sim_runner_totals_are_the_frames_it_sent() {
+fn runner_totals_are_the_frames_it_sent(controller: SwarmControllerKind) {
     let mut cfg = Config::new(3, 8);
+    cfg.controller = controller;
     cfg.stream_secs = 6;
     cfg.degree = 4;
     cfg.push_mode = PushMode::Hybrid;
@@ -3939,11 +3987,15 @@ fn sim_runner_totals_are_the_frames_it_sent() {
     assert_eq!(frames, r.bytes);
 }
 
+#[test]
+fn sim_runner_totals_are_the_frames_it_sent() {
+    runner_totals_are_the_frames_it_sent(LEGACY);
+}
+
 /// Stores that keep no state or a little per chunk, and make their chunks'
 /// bytes with codecs, send the frames that stores keeping the bytes do,
 /// cross traffic's included.
-#[test]
-fn sim_chunk_codecs_change_no_trace() {
+fn chunk_codecs_change_no_trace(controller: SwarmControllerKind) {
     let mut mesh = Config::new(3, 8);
     mesh.stream_secs = 4;
     mesh.degree = 4;
@@ -3953,6 +4005,7 @@ fn sim_chunk_codecs_change_no_trace() {
     let mut cross = cross_traffic_config(3, PushMode::Hybrid, CROSS_UPLINK_TENTHS);
     cross.stream_secs = 6;
     for mut cfg in [mesh, cross] {
+        cfg.controller = controller;
         cfg.keep = Keep::Bytes;
         let stored = Sim::new(cfg.clone()).run();
         assert_eq!(stored.mismatches, 0);
@@ -3968,15 +4021,20 @@ fn sim_chunk_codecs_change_no_trace() {
     }
 }
 
+#[test]
+fn sim_chunk_codecs_change_no_trace() {
+    chunk_codecs_change_no_trace(LEGACY);
+}
+
 /// The harness labels each read with the chunks the reader truly read
 /// when the store moves the reader on its own: a read offset set again
 /// after reads, past every chunk written, resyncs the viewer's reader to
 /// its new tail at its next read with no error. The bytes it reads from
 /// there match the stream at their offsets, its reads' chunks jump to the
 /// new offset and climb from it, and the viewer reads to the stream's end.
-#[test]
-fn sim_follows_a_moved_reader() {
+fn follows_a_moved_reader(controller: SwarmControllerKind) {
     let mut cfg = Config::new(5, 8);
+    cfg.controller = controller;
     cfg.stream_secs = 6;
     cfg.degree = 4;
     cfg.push_mode = PushMode::Hybrid;
@@ -4010,6 +4068,11 @@ fn sim_follows_a_moved_reader() {
     assert_eq!(n.pos, r.total, "node {i} read to the end");
 }
 
+#[test]
+fn sim_follows_a_moved_reader() {
+    follows_a_moved_reader(LEGACY);
+}
+
 /// A media run of `encoder` signed under `sign`: 8 viewers in a full mesh,
 /// 4 KiB chunks, Hybrid on 4 streams, 6 s.
 fn media_config(seed: u64, encoder: &str, sign: &str) -> Config {
@@ -4029,14 +4092,14 @@ fn media_config(seed: u64, encoder: &str, sign: &str) -> Config {
 
 /// A media run replays its trace, and its padding codec makes the bytes a
 /// store keeping them holds: the same frames go out.
-#[test]
-fn sim_media_runs_replay_and_pad_like_stored_bytes() {
+fn media_runs_replay_and_pad_like_stored_bytes(controller: SwarmControllerKind) {
     for (encoder, sign) in [
         ("1500v", "u8,t200"),
         ("128c", "u2,t100"),
         ("512c", "u1,t250"),
     ] {
         let mut cfg = media_config(4, encoder, sign);
+        cfg.controller = controller;
         let a = Sim::new(cfg.clone()).run();
         let b = Sim::new(cfg.clone()).run();
         assert_eq!((a.trace, a.frames, a.bytes), (b.trace, b.frames, b.bytes));
@@ -4051,13 +4114,19 @@ fn sim_media_runs_replay_and_pad_like_stored_bytes() {
     }
 }
 
+#[test]
+fn sim_media_runs_replay_and_pad_like_stored_bytes() {
+    media_runs_replay_and_pad_like_stored_bytes(LEGACY);
+}
+
 /// Every honest viewer of a healthy media run reads the stream from its
 /// first two units to its end, each media chunk no sooner than its unit
 /// was signed, and no honest message names a data-less chunk.
-#[test]
-fn sim_media_viewers_read_the_whole_stream() {
+fn media_viewers_read_the_whole_stream(controller: SwarmControllerKind) {
     for (encoder, sign) in [("3000c", "ur200,t300"), ("128c", "u4,t100-500x1.5")] {
-        let mut sim = Sim::new(media_config(5, encoder, sign));
+        let mut cfg = media_config(5, encoder, sign);
+        cfg.controller = controller;
+        let mut sim = Sim::new(cfg);
         let r = sim.run();
         check_delivery(&r);
         let m = sim.media.as_ref().unwrap();
@@ -4071,32 +4140,44 @@ fn sim_media_viewers_read_the_whole_stream() {
 }
 
 #[test]
-fn sim_ledbat_constrained_downlink() {
-    // One peer's downlink is 1.5x the stream rate; everyone else would
-    // happily send it more than that.
+fn sim_media_viewers_read_the_whole_stream() {
+    media_viewers_read_the_whole_stream(LEGACY);
+}
+
+/// One peer's downlink is 1.5x the stream rate, and everyone else would
+/// happily send it more than that: every honest viewer reads the whole
+/// stream, and under the legacy controller that peer's LEDBAT windows stay
+/// within their bounds.
+fn constrained_downlink(controller: SwarmControllerKind) {
     let mut cfg = Config::new(6, 8);
+    cfg.controller = controller;
     cfg.constrained = vec![(3, 3 * 256 * 1024 / 2)];
     let mut sim = Sim::new(cfg);
     let r = sim.run();
     eprintln!("constrained: {r:?}");
     check_delivery(&r);
-    // Its windows stay within their bounds.
     let node = &sim.nodes[3];
+    let Some(legacy) = node.runner.legacy() else {
+        return;
+    };
     for (&remote, &l) in &node.links {
-        let s = node
-            .runner
-            .legacy()
-            .unwrap()
-            .channel_stats(sim.links[l].peer, node.swarm)
-            .unwrap();
+        let s = legacy.channel_stats(sim.links[l].peer, node.swarm).unwrap();
         assert!(s.cwnd >= 2 * 1024, "{remote}: {s:?}");
         assert!(s.flight_size >= 0);
     }
 }
 
 #[test]
-fn sim_adversaries_dont_stall_honest_peers() {
+fn sim_ledbat_constrained_downlink() {
+    constrained_downlink(LEGACY);
+}
+
+/// Adversaries flooding HAVEs, serving garbage and naming huge bins stall
+/// no honest viewer, and the garbage is rejected. Under the legacy
+/// controller every honest node's state stays within its stated bounds.
+fn adversaries_dont_stall_honest_peers(controller: SwarmControllerKind) {
     let mut cfg = Config::new(8, 8);
+    cfg.controller = controller;
     cfg.adversaries = vec![Attack::HaveFlood, Attack::Garbage, Attack::HugeBins];
     cfg.degree = 0;
     cfg.stream_secs = 8;
@@ -4105,25 +4186,32 @@ fn sim_adversaries_dont_stall_honest_peers() {
     eprintln!("adversaries: {r:?}");
     check_delivery(&r);
 
-    // Memory stays within the stated bounds on every honest node.
     let window = sim.cfg.live_window;
     for (i, node) in sim.nodes.iter().enumerate() {
         if matches!(node.role, Role::Adversary(_)) {
             continue;
         }
-        let ss = node
-            .runner
-            .legacy()
-            .unwrap()
-            .swarm_stats(node.swarm)
-            .unwrap();
+        for (&remote, &l) in &node.links {
+            if let Some(cs) = node.runner.channel_stats(sim.links[l].peer, node.swarm)
+                && matches!(sim.nodes[remote].role, Role::Adversary(_))
+            {
+                eprintln!(
+                    "{i}<-{remote} {:?}: in {:?}",
+                    sim.nodes[remote].role, cs.inbound
+                );
+            }
+        }
+        let Some(legacy) = node.runner.legacy() else {
+            continue;
+        };
+        let ss = legacy.swarm_stats(node.swarm).unwrap();
         assert!(ss.bin_time_nodes <= 8 * window + 128, "{i}: {ss:?}");
         assert!(ss.have_map_size < 1024, "{i}: {ss:?}");
         assert!(ss.request_map_size < 1024, "{i}: {ss:?}");
         assert_eq!(ss.stream_sources, 0, "{i}: {ss:?}");
         for (&remote, &l) in &node.links {
             let peer = sim.links[l].peer;
-            if let Some(ps) = node.runner.legacy().unwrap().peer_stats(peer) {
+            if let Some(ps) = legacy.peer_stats(peer) {
                 for q in 0..2 {
                     assert!(ps.queued_data[q] <= DATA_QUEUE_CAP, "{i}->{remote}: {ps:?}");
                     assert!(
@@ -4132,12 +4220,9 @@ fn sim_adversaries_dont_stall_honest_peers() {
                     );
                 }
             }
-            let (Some(cs), Some(s)) = (
+            let (Some(_), Some(s)) = (
                 node.runner.channel_stats(peer, node.swarm),
-                node.runner
-                    .legacy()
-                    .unwrap()
-                    .channel_stats(peer, node.swarm),
+                legacy.channel_stats(peer, node.swarm),
             ) else {
                 continue;
             };
@@ -4149,16 +4234,15 @@ fn sim_adversaries_dont_stall_honest_peers() {
             assert!(s.extra_messages <= 5, "{i}->{remote}: {s:?}");
             assert!(s.peer_have_map_size < 4096, "{i}->{remote}: {s:?}");
             assert!(s.cto < Duration::from_secs(60), "{i}->{remote}: {s:?}");
-            if matches!(sim.nodes[remote].role, Role::Adversary(_)) {
-                eprintln!(
-                    "{i}<-{remote} {:?}: in {:?}",
-                    sim.nodes[remote].role, cs.inbound
-                );
-            }
         }
     }
     // The garbage peer's data was rejected somewhere.
     assert!(count_invalid(&sim) > 0);
+}
+
+#[test]
+fn sim_adversaries_dont_stall_honest_peers() {
+    adversaries_dont_stall_honest_peers(LEGACY);
 }
 
 fn count_invalid(sim: &Sim) -> u64 {
@@ -4174,11 +4258,12 @@ fn count_invalid(sim: &Sim) -> u64 {
         .sum()
 }
 
-#[test]
-fn sim_garbage_relays_dont_stall() {
-    // A sparse mesh where some peers depend on relays, two of which serve
-    // corrupted data for everything they announce.
+/// A sparse mesh where some peers depend on relays, two of which serve
+/// corrupted data for everything they announce: every honest viewer reads
+/// the whole stream, and the garbage is rejected.
+fn garbage_relays_dont_stall(controller: SwarmControllerKind) {
     let mut cfg = Config::new(8, 8);
+    cfg.controller = controller;
     cfg.adversaries = vec![Attack::Garbage, Attack::Garbage];
     cfg.degree = 4;
     cfg.seed_degree = 3;
@@ -4187,6 +4272,11 @@ fn sim_garbage_relays_dont_stall() {
     eprintln!("garbage: {r:?} invalid {}", count_invalid(&sim));
     check_delivery(&r);
     assert!(count_invalid(&sim) > 0);
+}
+
+#[test]
+fn sim_garbage_relays_dont_stall() {
+    garbage_relays_dont_stall(LEGACY);
 }
 
 // --- push/pull scenarios ----------------------------------------------------
@@ -4402,14 +4492,14 @@ fn check_arrivals(sim: &Sim, r: &Report) -> AudienceReport {
     a
 }
 
-#[test]
-fn sim_trickle_arrivals_read_from_the_live_edge() {
-    // The seed starts alone and the viewers trickle in over the stream's
-    // first third: each links on arrival to nodes already there, keeps its
-    // role, reads from the live edge (a mandatory-delivery cell's arrivals
-    // too), and every honest one reads to the end.
+/// The seed starts alone and the viewers trickle in over the stream's
+/// first third: each links on arrival to nodes already there, keeps its
+/// role, reads from the live edge (a mandatory-delivery cell's arrivals
+/// too), and every honest one reads to the end.
+fn trickle_arrivals_read_from_the_live_edge(controller: SwarmControllerKind) {
     for mode in [DeliveryMode::LOW_LATENCY, DeliveryMode::MANDATORY] {
         let mut cfg = audience_config(21, 12, 15, Arrivals::Trickle(None));
+        cfg.controller = controller;
         cfg.delivery_mode = mode;
         let greedy = greedy(&cfg);
         let mut sim = Sim::new(cfg);
@@ -4451,10 +4541,13 @@ fn sim_trickle_arrivals_read_from_the_live_edge() {
 }
 
 #[test]
-fn sim_event_burst_joins_a_warm_swarm() {
-    // A scheduled event: a quarter of 16 viewers trickles in over the
-    // first 6 s, the rest within 3 s from there. Every honest one reads to
-    // the end.
+fn sim_trickle_arrivals_read_from_the_live_edge() {
+    trickle_arrivals_read_from_the_live_edge(LEGACY);
+}
+
+/// A scheduled event: a quarter of 16 viewers trickles in over the first
+/// 6 s, the rest within 3 s from there. Every honest one reads to the end.
+fn event_burst_joins_a_warm_swarm(controller: SwarmControllerKind) {
     let at = Duration::from_secs(6);
     let window = Duration::from_secs(3);
     let event = Arrivals::Event {
@@ -4462,7 +4555,9 @@ fn sim_event_burst_joins_a_warm_swarm() {
         at,
         window,
     };
-    let mut sim = Sim::new(audience_config(22, 16, 16, event));
+    let mut cfg = audience_config(22, 16, 16, event);
+    cfg.controller = controller;
+    let mut sim = Sim::new(cfg);
     let warm = sim
         .arrivals
         .iter()
@@ -4487,15 +4582,20 @@ fn sim_event_burst_joins_a_warm_swarm() {
 }
 
 #[test]
-fn sim_departures_leave_the_rest_watching() {
-    // 16 honest viewers trickle in over the stream's first 7 s, and half
-    // of them leave for good within 2 s from 8 s in, closing their links
-    // or going silent. The rest read every chunk to the end, none of them
-    // is left without a link to a node still there, and none keeps a
-    // viewer gone as a parent.
+fn sim_event_burst_joins_a_warm_swarm() {
+    event_burst_joins_a_warm_swarm(LEGACY);
+}
+
+/// 16 honest viewers trickle in over the stream's first 7 s, and half of
+/// them leave for good within 2 s from 8 s in, closing their links or
+/// going silent. The rest read every chunk to the end, none of them is
+/// left without a link to a node still there, and under the legacy
+/// controller none keeps a viewer gone as a parent.
+fn departures_leave_the_rest_watching(controller: SwarmControllerKind) {
     let mut traces = Vec::new();
     for abrupt in [false, true] {
         let mut cfg = audience_config(23, 16, 20, Arrivals::Trickle(None));
+        cfg.controller = controller;
         cfg.greedy = Greedy::Nodes(vec![]);
         cfg.depart = Some(Depart {
             share: 0.5,
@@ -4523,15 +4623,18 @@ fn sim_departures_leave_the_rest_watching() {
             .filter(|(_, n)| n.role == Role::Peer)
         {
             assert_eq!(n.pos, r.total, "abrupt {abrupt}: node {i} incomplete");
-            let p = n.runner.legacy().unwrap().push_stats(n.swarm).unwrap();
+            let p = n.runner.legacy().map(|l| l.push_stats(n.swarm).unwrap());
             for &g in &gone {
                 // Gracefully, its link closed; abruptly it stays, silent,
                 // short of its read timeout.
                 let link = n.links.get(&g);
                 assert!(abrupt || link.is_none(), "node {i} kept its link to {g}");
-                let key = link.map(|&l| sim.links[l].peer);
+                let (Some(&l), Some(p)) = (link, &p) else {
+                    continue;
+                };
+                let k = sim.links[l].peer;
                 assert!(
-                    key.is_none_or(|k| !p.parents.contains(&Some(k))),
+                    !p.parents.contains(&Some(k)),
                     "abrupt {abrupt}: node {i} keeps {g} as a parent: {p:?}"
                 );
             }
@@ -4543,18 +4646,23 @@ fn sim_departures_leave_the_rest_watching() {
 }
 
 #[test]
-fn sim_departures_relink_as_a_tracker_answers() {
-    // 24 honest viewers on 3 links each trickle in over the stream's first
-    // 15 s, and 60 % of them leave within 2 s from 16 s in. Each viewer
-    // whose link to one that left closes asks for another neighbour: at
-    // the departure gracefully, at its read timeout abruptly. Every stayer
-    // ends linked only to nodes there. Gracefully, each reads every chunk.
-    // Abruptly, the stream stops reaching stayers whose links toward the
-    // seed went silent until those links close and the viewers asking
-    // again link to the seed; each stayer reads again once they do, some
-    // too far behind by then to read every chunk by the stream's end.
+fn sim_departures_leave_the_rest_watching() {
+    departures_leave_the_rest_watching(LEGACY);
+}
+
+/// 24 honest viewers on 3 links each trickle in over the stream's first
+/// 15 s, and 60 % of them leave within 2 s from 16 s in. Each viewer whose
+/// link to one that left closes asks for another neighbour: at the
+/// departure gracefully, at its read timeout abruptly. Every stayer ends
+/// linked only to nodes there. Gracefully, each reads every chunk.
+/// Abruptly, the stream stops reaching stayers whose links toward the seed
+/// went silent until those links close and the viewers asking again link
+/// to the seed; each stayer reads again once they do, some too far behind
+/// by then to read every chunk by the stream's end.
+fn departures_relink_as_a_tracker_answers(controller: SwarmControllerKind) {
     for abrupt in [false, true] {
         let mut cfg = audience_config(24, 24, 45, Arrivals::Trickle(None));
+        cfg.controller = controller;
         cfg.greedy = Greedy::Nodes(vec![]);
         cfg.depart = Some(Depart {
             share: 0.6,
@@ -4597,6 +4705,11 @@ fn sim_departures_relink_as_a_tracker_answers() {
 }
 
 #[test]
+fn sim_departures_relink_as_a_tracker_answers() {
+    departures_relink_as_a_tracker_answers(LEGACY);
+}
+
+#[test]
 fn sim_push_slow_parent() {
     // The busiest relay's uplink drops to half the stream rate at 6 s.
     let r = Sim::new(Scenario::SlowParent.config(PushMode::Hybrid, 1)).run();
@@ -4633,9 +4746,9 @@ withheld opens {}",
 /// Greedy viewers take the stream and serve none of it: no data or
 /// integrity of theirs reaches anyone; a liar's HAVEs draw requests, and a
 /// free rider, announcing nothing, draws none.
-#[test]
-fn sim_greedy_viewers_serve_nothing() {
+fn greedy_viewers_serve_nothing(controller: SwarmControllerKind) {
     let mut cfg = Scenario::FullMesh.config(PushMode::Hybrid, 4);
+    cfg.controller = controller;
     // A draw whose honest nodes pull some chunks: most of them are pushed.
     cfg.seed = 13;
     cfg.greedy = Greedy::Nodes(vec![(1, Greed::FreeRider), (2, Greed::Liar)]);
@@ -4643,8 +4756,9 @@ fn sim_greedy_viewers_serve_nothing() {
     let r = sim.run();
     eprintln!("{r:?}");
     check_delivery(&r);
-    // Per kind: what honest nodes asked of them, and they of honest nodes.
-    let (mut asked, mut asking) = ([0, 0], [0, 0]);
+    // Per kind: what honest nodes asked of them, and they of honest nodes;
+    // and the HAVEs the liar sent them.
+    let (mut asked, mut asking, mut lies) = ([0, 0], [0, 0], 0);
     for n in sim
         .nodes
         .iter()
@@ -4661,17 +4775,31 @@ fn sim_greedy_viewers_serve_nothing() {
                 (0, 0, 0),
                 "{remote}: {i:?}"
             );
+            // Under the legacy controller every neighbour hears a liar's
+            // HAVEs.
             match g {
                 Greed::FreeRider => assert_eq!(i.have, 0, "{remote}: {i:?}"),
-                Greed::Liar | Greed::Grabber => assert!(i.have > 0, "{remote}: {i:?}"),
+                Greed::Liar | Greed::Grabber if controller == LEGACY => {
+                    assert!(i.have > 0, "{remote}: {i:?}");
+                }
+                Greed::Liar | Greed::Grabber => {}
+            }
+            if g == Greed::Liar {
+                lies += i.have;
             }
             asked[usize::from(g == Greed::Liar)] += cs.outbound.request;
             asking[usize::from(g == Greed::Liar)] += i.request + i.stream_request;
         }
     }
     assert_eq!(asked[0], 0, "requests to the free rider");
+    assert!(lies > 0, "no HAVEs from the liar");
     assert!(asked[1] > 0, "no requests to the liar");
     assert!(asking.iter().all(|&n| n > 0), "{asking:?}");
+}
+
+#[test]
+fn sim_greedy_viewers_serve_nothing() {
+    greedy_viewers_serve_nothing(LEGACY);
 }
 
 /// Grabbers serve like honest viewers, ask everyone who announces a chunk
@@ -4683,11 +4811,10 @@ fn sim_greedy_viewers_serve_nothing() {
 /// nearly every chunk, so only a few are pulled, from whoever is expected to
 /// deliver them first ([`strims_ppspp::swarm_controller::legacy::route`]), and at some draws no
 /// grabber is asked for any: over these draws the grabbers serve some.
-#[test]
-fn sim_grabbers_ask_everyone_and_never_cancel() {
+fn grabbers_ask_everyone_and_never_cancel(controller: SwarmControllerKind) {
     let served: u64 = std::thread::scope(|s| {
         let runs: Vec<_> = [13, 14, 15, 16]
-            .map(|seed| s.spawn(move || grabbers_serve(seed)))
+            .map(|seed| s.spawn(move || grabbers_serve(seed, controller)))
             .into_iter()
             .collect();
         runs.into_iter().map(|r| r.join().unwrap()).sum()
@@ -4695,10 +4822,16 @@ fn sim_grabbers_ask_everyone_and_never_cancel() {
     assert!(served > 0);
 }
 
-/// [`sim_grabbers_ask_everyone_and_never_cancel`]'s run at `seed`: the data
-/// the grabbers sent honest nodes.
-fn grabbers_serve(seed: u64) -> u64 {
+#[test]
+fn sim_grabbers_ask_everyone_and_never_cancel() {
+    grabbers_ask_everyone_and_never_cancel(LEGACY);
+}
+
+/// [`grabbers_ask_everyone_and_never_cancel`]'s run at `seed` under
+/// `controller`: the data the grabbers sent honest nodes.
+fn grabbers_serve(seed: u64, controller: SwarmControllerKind) -> u64 {
     let mut cfg = Scenario::FullMesh.config(PushMode::Hybrid, 4);
+    cfg.controller = controller;
     cfg.seed = seed;
     cfg.greedy = Greedy::Nodes(vec![(1, Greed::Grabber), (2, Greed::Grabber)]);
     let mut sim = Sim::new(cfg);
@@ -4740,8 +4873,14 @@ fn grabbers_serve(seed: u64) -> u64 {
             (0, 0),
             "{seed} {k}<-{remote}: {i:?}"
         );
+        // It answered every request but those withdrawn, whose CANCEL may
+        // cross the answer; under the legacy controller, every one.
+        let withdrawn = match controller == LEGACY {
+            true => 0,
+            false => cs.outbound.cancel,
+        };
         assert!(
-            i.data >= cs.outbound.request,
+            i.data + withdrawn >= cs.outbound.request,
             "{seed} {k}<-{remote}: {cs:?}"
         );
         served += i.data;
@@ -4781,11 +4920,15 @@ fn early_and_whole(cfg: Config) -> (Report, u64, Report) {
 
 /// Pull with munros signed early: no message names a data-less chunk,
 /// and every reader reads them as zeros and the stream to its end, as with
-/// whole munros.
-#[test]
-fn sim_early_signed_units_pull() {
-    for mode in [PushMode::Off, PushMode::EagerHave] {
+/// whole munros. Under the legacy controller, with eager HAVEs too.
+fn early_signed_units_pull(controller: SwarmControllerKind) {
+    let modes: &[PushMode] = match controller == LEGACY {
+        true => &[PushMode::Off, PushMode::EagerHave],
+        false => &[PushMode::Off],
+    };
+    for &mode in modes {
         let mut cfg = Config::new(41, 10);
+        cfg.controller = controller;
         cfg.degree = 4;
         cfg.seed_degree = 4;
         cfg.munro_chunks = 8;
@@ -4796,6 +4939,11 @@ fn sim_early_signed_units_pull() {
         check_delivery(&r);
         check_delivery(&whole);
     }
+}
+
+#[test]
+fn sim_early_signed_units_pull() {
+    early_signed_units_pull(LEGACY);
 }
 
 /// The hybrid with munros signed early over 16 streams, so that most
@@ -5188,56 +5336,82 @@ impl NodeScenario {
     }
 }
 
-/// Runs a node-level scenario and checks it.
-fn node_sim(sc: NodeScenario, seed: u64, mode: PushMode) -> (Sim, Report, Result<(), String>) {
-    let mut sim = Sim::new(sc.config(seed, mode));
+/// Runs a node-level scenario under `controller` and checks it.
+fn node_sim(
+    sc: NodeScenario,
+    seed: u64,
+    mode: PushMode,
+    controller: SwarmControllerKind,
+) -> (Sim, Report, Result<(), String>) {
+    let mut cfg = sc.config(seed, mode);
+    cfg.controller = controller;
+    let mut sim = Sim::new(cfg);
     let r = sim.run();
     let ok = sc.check(&sim, &r);
     (sim, r, ok)
 }
 
-#[test]
-fn sim_seed_starved_recovers() {
-    // The seed's uplink falls to half the stream rate for 80 s on links
-    // that stay up, and the peers fall more than a window behind it. Their
-    // requests must stay inside the seed's window, so they keep getting
-    // chunks and catch up once the uplink is back.
-    for (seed, mode) in [
-        (1, PushMode::Off),
-        (2, PushMode::Off),
-        (1, PushMode::Hybrid),
-    ] {
-        let (_, r, ok) = node_sim(NodeScenario::SeedStarved, seed, mode);
+/// The seed's uplink falls to half the stream rate for 80 s on links
+/// that stay up, and the peers fall more than a window behind it. Their
+/// requests must stay inside the seed's window, so they keep getting
+/// chunks and catch up once the uplink is back.
+fn seed_starved_recovers(controller: SwarmControllerKind, runs: &[(u64, PushMode)]) {
+    for &(seed, mode) in runs {
+        let (_, r, ok) = node_sim(NodeScenario::SeedStarved, seed, mode, controller);
         eprintln!("starved {mode:?}: {r:?}");
         ok.unwrap();
     }
 }
 
 #[test]
-fn sim_latency_step_recovers() {
-    // The seed's links step from 2–20 ms to 150 ms one way at 20 s. LEDBAT
-    // reads the step as queueing until its base delay ages out, so the
-    // request window's floor has to carry the stream meanwhile.
+fn sim_seed_starved_recovers() {
+    seed_starved_recovers(
+        LEGACY,
+        &[
+            (1, PushMode::Off),
+            (2, PushMode::Off),
+            (1, PushMode::Hybrid),
+        ],
+    );
+}
+
+/// The seed's links step from 2–20 ms to 150 ms one way at 20 s, and the
+/// peers keep reading the stream: under the legacy controller LEDBAT
+/// reads the step as queueing until its base delay ages out, so the
+/// request window's floor has to carry the stream meanwhile.
+fn latency_step_recovers(controller: SwarmControllerKind) {
     for seed in [1, 2] {
-        let (_, r, ok) = node_sim(NodeScenario::LatencyStep, seed, PushMode::Off);
+        let (_, r, ok) = node_sim(NodeScenario::LatencyStep, seed, PushMode::Off, controller);
         eprintln!("latency step: {r:?}");
         ok.unwrap();
     }
 }
 
 #[test]
-fn sim_capped_seed_delivers_through_relays() {
-    // 16 peers, the seed at 3x the stream rate: the relays carry what the
-    // seed can't, and every peer reads the whole stream.
-    for (seed, mode) in [
-        (1, PushMode::Off),
-        (2, PushMode::Off),
-        (1, PushMode::EagerHave),
-    ] {
-        let (_, r, ok) = node_sim(NodeScenario::CappedSeed, seed, mode);
+fn sim_latency_step_recovers() {
+    latency_step_recovers(LEGACY);
+}
+
+/// 16 peers, the seed at 3x the stream rate: the relays carry what the
+/// seed can't, and every peer reads the whole stream.
+fn capped_seed_delivers_through_relays(controller: SwarmControllerKind, runs: &[(u64, PushMode)]) {
+    for &(seed, mode) in runs {
+        let (_, r, ok) = node_sim(NodeScenario::CappedSeed, seed, mode, controller);
         eprintln!("capped {mode:?}: {r:?}");
         ok.unwrap();
     }
+}
+
+#[test]
+fn sim_capped_seed_delivers_through_relays() {
+    capped_seed_delivers_through_relays(
+        LEGACY,
+        &[
+            (1, PushMode::Off),
+            (2, PushMode::Off),
+            (1, PushMode::EagerHave),
+        ],
+    );
 }
 
 // --- cross traffic ----------------------------------------------------------
@@ -5261,21 +5435,23 @@ fn cross_traffic_config(seed: u64, mode: PushMode, tenths: u64) -> Config {
 /// Cross traffic's uplinks, in tenths of the stream rate.
 const CROSS_UPLINK_TENTHS: u64 = 35;
 
-#[test]
-fn sim_cross_traffic_delivers_both_streams() {
-    // Two streams through the same runners and uplinks (3.5x the stream
-    // each).
-    let mut sim = Sim::new(cross_traffic_config(
-        1,
-        PushMode::Hybrid,
-        CROSS_UPLINK_TENTHS,
-    ));
+/// Two streams through the same runners and uplinks (3.5x the stream
+/// each): every reader of each reads it whole.
+fn cross_traffic_delivers_both_streams(controller: SwarmControllerKind) {
+    let mut cfg = cross_traffic_config(1, PushMode::Hybrid, CROSS_UPLINK_TENTHS);
+    cfg.controller = controller;
+    let mut sim = Sim::new(cfg);
     let r = sim.run();
     let c = r.cross.as_ref().unwrap();
     eprintln!("cross: {r:?}");
     assert!(complete(&r), "{r:?}");
     assert_eq!(c.incomplete, 0, "{c:?}");
     assert_eq!(count_invalid(&sim), 0);
+}
+
+#[test]
+fn sim_cross_traffic_delivers_both_streams() {
+    cross_traffic_delivers_both_streams(LEGACY);
 }
 
 // --- real-world paths -------------------------------------------------------
@@ -5359,12 +5535,35 @@ const ADAPTIVE_QOS: SeedPolicy = SeedPolicy {
     qos: SeedQos::ByAllocation,
 };
 
+/// Viewers on five continents, on residential links, of a datacenter seed
+/// in Frankfurt, read the whole stream in each push mode of `modes`.
+fn wan_global_audience(controller: SwarmControllerKind, modes: &[PushMode]) {
+    for &mode in modes {
+        let mut cfg = Scenario::WanGlobal.config(mode, 4);
+        cfg.controller = controller;
+        let mut sim = Sim::new(cfg);
+        let r = sim.run();
+        eprintln!(
+            "{r:?}
+retransmits {}",
+            sim.retransmits()
+        );
+        check_delivery(&r);
+    }
+}
+
 #[test]
 fn sim_wan_global_audience() {
-    // Viewers on five continents, on residential links, of a datacenter
-    // seed in Frankfurt.
-    for mode in [PushMode::Off, PushMode::Hybrid] {
-        let mut sim = Sim::new(Scenario::WanGlobal.config(mode, 4));
+    wan_global_audience(LEGACY, &[PushMode::Off, PushMode::Hybrid]);
+}
+
+/// The seed's cable uplink carries fewer than 10 of the 24 viewers'
+/// streams, so viewers relay the rest, in each push mode of `modes`.
+fn wan_residential_seed_relays(controller: SwarmControllerKind, modes: &[PushMode]) {
+    for &mode in modes {
+        let mut cfg = Scenario::WanResidentialSeed.config(mode, 4);
+        cfg.controller = controller;
+        let mut sim = Sim::new(cfg);
         let r = sim.run();
         eprintln!(
             "{r:?}
@@ -5377,29 +5576,24 @@ retransmits {}",
 
 #[test]
 fn sim_wan_residential_seed_relays() {
-    // The seed's cable uplink carries fewer than 10 of the 24 viewers'
-    // streams, so viewers relay the rest.
-    for mode in [PushMode::Off, PushMode::Hybrid] {
-        let mut sim = Sim::new(Scenario::WanResidentialSeed.config(mode, 4));
-        let r = sim.run();
-        eprintln!(
-            "{r:?}
-retransmits {}",
-            sim.retransmits()
-        );
-        check_delivery(&r);
-    }
+    wan_residential_seed_relays(LEGACY, &[PushMode::Off, PushMode::Hybrid]);
 }
 
-#[test]
-fn sim_wan_lossy_mobile_viewers() {
-    // Every other viewer on LTE: a frame that loses a packet holds back
-    // every frame behind it on its link, and the stream still arrives whole.
-    let mut sim = Sim::new(wan_mobile_config(1));
+/// Every other viewer on LTE: a frame that loses a packet holds back every
+/// frame behind it on its link, and the stream still arrives whole.
+fn wan_lossy_mobile_viewers(controller: SwarmControllerKind) {
+    let mut cfg = wan_mobile_config(1);
+    cfg.controller = controller;
+    let mut sim = Sim::new(cfg);
     let r = sim.run();
     eprintln!("{r:?}\nretransmits {}", sim.retransmits());
     check_delivery(&r);
     assert!(sim.retransmits() > 0);
+}
+
+#[test]
+fn sim_wan_lossy_mobile_viewers() {
+    wan_lossy_mobile_viewers(LEGACY);
 }
 
 #[test]
@@ -5482,8 +5676,7 @@ fn sim_adaptive_seed_same_seed_same_trace() {
 /// deadlines it returns back: a call left in true time would see that
 /// node's clock jump. Whole minutes keep the clocks' phase on every grid
 /// the runners align times to, and the timestamps' lengths on the wire.
-#[test]
-fn sim_agreeing_clocks_change_no_timing() {
+fn agreeing_clocks_change_no_timing(controller: SwarmControllerKind) {
     let ahead = ClockSkew::All(MAX_SKEW);
     // Pushes, losses, churn, a reconnected seed, early signing, grabbers.
     let mut mesh = Config::new(6, 8);
@@ -5518,9 +5711,10 @@ fn sim_agreeing_clocks_change_no_timing() {
     wan.push_mode = PushMode::Hybrid;
     wan.stream_count = 16;
     wan.seed_policy = ADAPTIVE_QOS;
-    // Per process: test binaries running at once share the directory.
+    // Per process and controller: test binaries running at once share the
+    // directory.
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
-        "sim_agreeing_clocks_change_no_timing-{}",
+        "sim_agreeing_clocks_change_no_timing-{controller}-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
@@ -5531,6 +5725,7 @@ fn sim_agreeing_clocks_change_no_timing() {
     for (k, cfg) in [mesh, wan, media, cross].into_iter().enumerate() {
         let run = |skew| {
             let mut cfg = cfg.clone();
+            cfg.controller = controller;
             cfg.clock_skew = skew;
             if k == 1 {
                 cfg.capture = Some(CaptureTo {
@@ -5575,6 +5770,11 @@ fn sim_agreeing_clocks_change_no_timing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn sim_agreeing_clocks_change_no_timing() {
+    agreeing_clocks_change_no_timing(LEGACY);
+}
+
 /// Clocks off as in the wild fall in each class at its share, inside its
 /// bounds, in whole milliseconds, ahead as often as behind.
 #[test]
@@ -5606,12 +5806,14 @@ fn sim_real_clocks_take_their_shares() {
     assert!((share - 0.5).abs() < 0.01, "{share}");
 }
 
-#[test]
-fn sim_wan_same_seed_same_trace() {
+/// A WAN run replays, its paths' counters too, and another seed sends
+/// other frames.
+fn wan_same_seed_same_trace(controller: SwarmControllerKind) {
     let run = |seed| {
         let mix = [(Access::Lte, 1), (Access::Starlink, 1)];
         let sites = wan_sites(seed, 8, DATACENTER_SEED, GLOBAL_AUDIENCE, &mix);
         let mut cfg = wan_config(seed, sites, 3, 0);
+        cfg.controller = controller;
         cfg.stream_secs = 4;
         let mut sim = Sim::new(cfg);
         let r = sim.run();
@@ -5629,4 +5831,164 @@ fn sim_wan_same_seed_same_trace() {
     assert!(sa.iter().any(|s| s.retransmits > 0), "{sa:?}");
     let (c, _) = run(5);
     assert_ne!(a.trace, c.trace);
+}
+
+#[test]
+fn sim_wan_same_seed_same_trace() {
+    wan_same_seed_same_trace(LEGACY);
+}
+
+/// The controller-generic tests under the reference controller, `pull`
+/// ([`strims_ppspp::swarm_controller::pull`]).
+mod pull {
+    use super::*;
+
+    fn pull() -> SwarmControllerKind {
+        SwarmControllerKind::from_name("pull").unwrap()
+    }
+
+    #[test]
+    fn sim_1_plus_8_full_mesh() {
+        full_mesh_of_8(pull());
+    }
+
+    #[test]
+    fn sim_1_plus_30_sparse_mesh() {
+        sparse_mesh_of_30(pull());
+    }
+
+    #[test]
+    fn sim_mandatory_delivery_gets_everything() {
+        mandatory_delivery_gets_everything(pull());
+    }
+
+    #[test]
+    fn sim_same_seed_same_trace() {
+        same_seed_same_trace(pull());
+    }
+
+    #[test]
+    fn sim_capture_changes_no_trace() {
+        capture_changes_no_trace(pull());
+    }
+
+    #[test]
+    fn sim_runner_totals_are_the_frames_it_sent() {
+        runner_totals_are_the_frames_it_sent(pull());
+    }
+
+    #[test]
+    fn sim_chunk_codecs_change_no_trace() {
+        chunk_codecs_change_no_trace(pull());
+    }
+
+    #[test]
+    fn sim_follows_a_moved_reader() {
+        follows_a_moved_reader(pull());
+    }
+
+    #[test]
+    fn sim_media_runs_replay_and_pad_like_stored_bytes() {
+        media_runs_replay_and_pad_like_stored_bytes(pull());
+    }
+
+    #[test]
+    fn sim_media_viewers_read_the_whole_stream() {
+        media_viewers_read_the_whole_stream(pull());
+    }
+
+    #[test]
+    fn sim_constrained_downlink() {
+        constrained_downlink(pull());
+    }
+
+    #[test]
+    fn sim_adversaries_dont_stall_honest_peers() {
+        adversaries_dont_stall_honest_peers(pull());
+    }
+
+    #[test]
+    fn sim_garbage_relays_dont_stall() {
+        garbage_relays_dont_stall(pull());
+    }
+
+    #[test]
+    fn sim_trickle_arrivals_read_from_the_live_edge() {
+        trickle_arrivals_read_from_the_live_edge(pull());
+    }
+
+    #[test]
+    fn sim_event_burst_joins_a_warm_swarm() {
+        event_burst_joins_a_warm_swarm(pull());
+    }
+
+    #[test]
+    fn sim_departures_leave_the_rest_watching() {
+        departures_leave_the_rest_watching(pull());
+    }
+
+    #[test]
+    fn sim_departures_relink_as_a_tracker_answers() {
+        departures_relink_as_a_tracker_answers(pull());
+    }
+
+    #[test]
+    fn sim_greedy_viewers_serve_nothing() {
+        greedy_viewers_serve_nothing(pull());
+    }
+
+    #[test]
+    fn sim_grabbers_ask_everyone_and_never_cancel() {
+        grabbers_ask_everyone_and_never_cancel(pull());
+    }
+
+    #[test]
+    fn sim_early_signed_units() {
+        early_signed_units_pull(pull());
+    }
+
+    #[test]
+    fn sim_seed_starved_recovers() {
+        seed_starved_recovers(pull(), &[(1, PushMode::Off), (2, PushMode::Off)]);
+    }
+
+    #[test]
+    fn sim_latency_step_recovers() {
+        latency_step_recovers(pull());
+    }
+
+    #[test]
+    fn sim_capped_seed_delivers_through_relays() {
+        capped_seed_delivers_through_relays(pull(), &[(1, PushMode::Off), (2, PushMode::Off)]);
+    }
+
+    #[test]
+    fn sim_cross_traffic_delivers_both_streams() {
+        cross_traffic_delivers_both_streams(pull());
+    }
+
+    #[test]
+    fn sim_wan_global_audience() {
+        wan_global_audience(pull(), &[PushMode::Off]);
+    }
+
+    #[test]
+    fn sim_wan_residential_seed_relays() {
+        wan_residential_seed_relays(pull(), &[PushMode::Off]);
+    }
+
+    #[test]
+    fn sim_wan_lossy_mobile_viewers() {
+        wan_lossy_mobile_viewers(pull());
+    }
+
+    #[test]
+    fn sim_agreeing_clocks_change_no_timing() {
+        agreeing_clocks_change_no_timing(pull());
+    }
+
+    #[test]
+    fn sim_wan_same_seed_same_trace() {
+        wan_same_seed_same_trace(pull());
+    }
 }

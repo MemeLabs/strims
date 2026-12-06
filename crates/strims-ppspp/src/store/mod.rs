@@ -6,7 +6,8 @@
 //! ([`BufferReader::rewind`]), and the local [`Writer`]'s bin assignment.
 //!
 //! The store is written only through [`crate::Swarm`], which also queues
-//! every stored chunk for the scheduler ([`crate::Swarm::poll_event`]).
+//! every stored chunk for the swarm controller
+//! ([`crate::Swarm::poll_event`]).
 
 mod buffer;
 mod writer;

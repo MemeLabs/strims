@@ -37,7 +37,7 @@
 //! first seen, as a parent may; one that answers late routes requests away
 //! from itself.
 //!
-//! [`DEADLINE_MAX`]: crate::swarm_controller::legacy::scheduler_peer::push::DEADLINE_MAX
+//! [`DEADLINE_MAX`]: super::scheduler_peer::push::DEADLINE_MAX
 
 use strims_base::time::{Duration, Time};
 

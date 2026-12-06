@@ -154,7 +154,7 @@ impl RequestEnd {
 /// HAVE from its peer first covered the chunk (`announced`; `None` if
 /// none had); for a rival, when the request round's route expected it to
 /// hold the chunk, by its announcement lag's mean and horizon from the
-/// chunk's first sight ([`crate::swarm_controller::legacy::route`]); and its smoothed round trip
+/// chunk's first sight ([`route`](super::super::route)); and its smoothed round trip
 /// and opening.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RequestChannel {

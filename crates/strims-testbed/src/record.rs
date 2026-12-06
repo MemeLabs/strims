@@ -69,17 +69,15 @@ pub fn put_opt(out: &mut String, v: Option<impl std::fmt::Display>) {
     }
 }
 
-/// A node's upload meter at one sample, as the runner gave its first swarm
-/// that pushes (`UplinkReadings`: `rate`, `busy_permille`, `capacity`,
-/// `queue_delay` in milliseconds), with, under the legacy controller, the
+/// A node's upload meter at one sample (`UplinkReadings`: `rate`,
+/// `busy_permille`, `capacity`, `queue_delay` in milliseconds), with the
 /// subscriptions it served per scenario swarm (`PushStats::children`) and
 /// the STREAM_REQUESTs it answered (`accepted` plus `rejected`, over its
-/// hybrid swarms, since the incarnation started): those, and the legacy
-/// controller's fields below, are `None` or empty under another
-/// controller. `capacity` is the reading of the meter that the node has,
-/// which its role and `NodeConfig::upload_meter` pick
-/// (`UplinkReadings::capacity`), a seed's too. Per scenario swarm, the
-/// reading an adaptive seed's latest allocation
+/// hybrid swarms, since the incarnation started); the legacy controller's
+/// fields are `None` or empty under another.
+/// `capacity` is the reading of the meter that the node has, which its role and
+/// `NodeConfig::upload_meter` pick (`UplinkReadings::capacity`), a seed's
+/// too. Per scenario swarm, the reading an adaptive seed's latest allocation
 /// check measured its budget from (`budget_capacity`,
 /// `PushStats::seed_budget_capacity`: of the busy time's meter its own, of the
 /// uplink meter `capacity`'s at the check; zero until measured), and the latest
@@ -313,14 +311,9 @@ pub const NODE_BIN_COUNTERS: [&str; 31] = [
     "push_read_bytes",
 ];
 
-/// [`NODE_BIN_COUNTERS`]' values at a bin edge `b`, of its swarm `sw`.
-/// Those of the legacy controller's counters ([`SwarmBin::legacy`]: the
-/// push stats', the scheduler's, a seed's copies and budget capacity) are
-/// `None` without them, under another controller; the runner's (the
-/// outbound messages' bytes by kind, the payloads, the overhead) are there
-/// under any, and the upload meter's capacity and busy thousandths
-/// ([`SwarmBin::upload_capacity`]) where the swarm took a reading, or under
-/// the legacy controller.
+/// [`NODE_BIN_COUNTERS`]' values at a bin edge `b`, of its swarm `sw`;
+/// `None` where `sw` has none ([`SwarmBin::legacy`],
+/// [`SwarmBin::upload_capacity`]).
 pub fn bin_counters(b: &NodeBin, sw: &SwarmBin) -> [Option<u64>; NODE_BIN_COUNTERS.len()] {
     let o = &b.outbound;
     let l = sw.legacy.as_ref();
@@ -720,9 +713,7 @@ mod tests {
     }
 
     /// A bin of a swarm without the legacy controller's counters keeps the
-    /// runner's (the meter's readings, the outbound messages, the
-    /// overhead), its legacy counters and waits `None`, and its meter's
-    /// `None` where it took no reading; with them, every counter is there.
+    /// runner's.
     #[test]
     fn a_bin_without_the_legacy_counters_keeps_the_runners() {
         let mut b = NodeBin {

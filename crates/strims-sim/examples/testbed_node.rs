@@ -69,13 +69,8 @@
 //! `--controller` names the node's swarm controller in ppspp's registry
 //! (`NodeConfig::swarm_controller`), as strims-sim's
 //! `STRIMS_SIM_CONTROLLER` names a simulated node's: `legacy`, the
-//! default; a name the registry lacks is refused. The parent, forecast,
-//! request and seed logs are the legacy controller's: under another they
-//! stay empty, and its counters are `null` in the records: a stats bin's
-//! legacy counters and waits, the runner's (the outbound messages, the
-//! overhead, and the meter's readings where the swarm takes them) kept
-//! (`strims_testbed::record::bin_counters`), and a transfer sample's
-//! (`strims_testbed::transfer::TransferSample`).
+//! default. Under another, the legacy controller's counters are `null` in
+//! the records.
 //!
 //! `--relay-only` runs the relay: it listens where the topology's `relay`
 //! line says, joins the testbed network, serves its peers' transfers and

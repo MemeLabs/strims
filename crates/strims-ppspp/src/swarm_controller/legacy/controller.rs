@@ -75,7 +75,7 @@ impl RequestController for Ledbat {
     /// ping round trip
     /// ([`Ledbat::floor_rtt`], at most [`STREAM_WINDOW_FLOOR_RTT`]): in
     /// [`PushMode::Hybrid`](crate::PushMode::Hybrid) the smallest of the
-    /// last [`MIN_RTT_WINDOW`](crate::swarm_controller::legacy::ledbat::MIN_RTT_WINDOW), otherwise
+    /// last [`MIN_RTT_WINDOW`](super::ledbat::MIN_RTT_WINDOW), otherwise
     /// the smoothed one.
     ///
     /// LEDBAT's minimum of 2 KiB per round trip is a fifth of a 32 KiB/s
@@ -85,7 +85,7 @@ impl RequestController for Ledbat {
     /// window sits at that minimum all the while. At the floor one channel
     /// still carries the stream and can catch up. The floor overrides only
     /// LEDBAT's delay signal; after a timed out request LEDBAT governs
-    /// alone for a while ([`crate::swarm_controller::legacy::ledbat::FLOOR_LOSS_HOLD`]).
+    /// alone for a while ([`FLOOR_LOSS_HOLD`](super::ledbat::FLOOR_LOSS_HOLD)).
     ///
     /// A window under one chunk asks for nothing: with nothing in flight
     /// no answer comes to grow it, and the chunk the reader waits for goes

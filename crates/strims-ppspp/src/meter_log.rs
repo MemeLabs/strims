@@ -67,10 +67,10 @@
 
 use strims_base::time::{Duration, Time};
 
+use crate::SeedAllocation;
 pub use crate::candidate_meter::input::{
     ChannelFacts, MeterInput, MeterLinkKind, MeterTick, SwarmFacts,
 };
-use crate::options::SeedAllocation;
 use crate::runner::PeerKey;
 use crate::uplink_meter::node::SeedLoad;
 use crate::upload_meter::{

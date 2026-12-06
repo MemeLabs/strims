@@ -566,10 +566,8 @@ pub struct NodeBinRecord {
     pub bin: u64,
     /// Its incarnation: the counters restart with each.
     pub incarnation: u32,
-    /// [`NODE_BIN_COUNTERS`]' values so far; the legacy controller's are
-    /// `None` under another, and so are the meter's `capacity` and `busy`
-    /// there while its swarm takes no reading
-    /// (`strims_testbed::record::bin_counters`).
+    /// [`NODE_BIN_COUNTERS`]' values so far; `None` where the node keeps
+    /// none (`strims_testbed::record::bin_counters`).
     pub counters: [Option<u64>; NODE_BIN_COUNTERS.len()],
     /// Its push and answer waits so far, the legacy controller's: `None`
     /// under another.
@@ -1596,9 +1594,7 @@ impl Report {
     }
 
     /// Whether the nodes run the legacy controller
-    /// ([`Scenario::controller`]), whose stats and logs the push, scheduler
-    /// and seed allocation measures read: under another, those are left
-    /// out.
+    /// ([`Scenario::controller`]).
     pub fn legacy(&self) -> bool {
         self.scenario.controller == strims_ppspp::SwarmControllerKind::LEGACY
     }

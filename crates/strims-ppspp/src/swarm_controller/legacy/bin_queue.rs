@@ -13,7 +13,7 @@ use strims_binmap::Bin;
 
 /// Bins by deadline. The owner bounds its length (see
 /// [`BinQueue::len`]); the peer scheduler stops requesting at
-/// [`max_pending_requests`](crate::swarm_controller::legacy::scheduler_peer::max_pending_requests).
+/// [`max_pending_requests`](super::scheduler_peer::max_pending_requests).
 #[derive(Debug, Default)]
 pub(crate) struct BinQueue {
     heap: BinaryHeap<Reverse<(Time, u64, Bin)>>,

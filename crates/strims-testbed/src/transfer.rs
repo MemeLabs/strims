@@ -12,11 +12,7 @@ use strims_ppspp::ChannelSchedulerStats;
 /// strims-sim's `calibration_star` the same, so who serves whom in a real
 /// swarm compares line for line with the simulated one.
 ///
-/// The fields that are the legacy controller's counters (its scheduler's
-/// and push stats, ppspp `SwarmSchedulerStats` and `PushStats`, and a
-/// peer's queues and request window) are `None` under another controller
-/// ([`RunnerMetrics::controller`](strims_node_core::RunnerMetrics::controller)),
-/// which keeps none of them.
+/// The legacy controller's counters are `None` under another controller.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TransferSample {
     /// Chunks written to peers, and of them pushes to subscribers.
@@ -300,10 +296,8 @@ mod tests {
         Some(h.0[0] as usize)
     }
 
-    /// Under another controller than the legacy one, a swarm with channels
-    /// has its transfers, the legacy controller's counters `None` and
-    /// written `null`, the runner's there; without channels it has none.
-    /// Under the legacy one a swarm without its scheduler has none.
+    /// Under another controller, a swarm's transfers lack the legacy
+    /// controller's counters and keep the runner's.
     #[test]
     fn another_controllers_transfers_lack_the_legacy_counters() {
         let other = SwarmControllerKind::unregistered("other");

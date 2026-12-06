@@ -28,11 +28,11 @@
 //!   behind its pushes.
 //! - **Late pushes.** The parent may still push a chunk until
 //!   [`DEADLINE_MAX`] past its first announcement, and a repair that comes
-//!   after the push only adds load. So while no other holder is expected
-//!   to answer before then (by its mean answer time,
-//!   [`crate::swarm_controller::legacy::route::AnswerTime`]; a holder not yet timed counts as quick),
-//!   a chunk past its deadline stays expected, looked at again every
-//!   [`RELEASE_RECHECK`].
+//!   after the push only adds load. So while no other holder is expected to
+//!   answer before then (by its mean answer time,
+//!   [`AnswerTime`](super::super::route::AnswerTime); a holder not yet timed
+//!   counts as quick), a chunk past its deadline stays expected, looked at
+//!   again every [`RELEASE_RECHECK`].
 //! - **Deadlines** run from when anyone first announced the chunk, and come
 //!   from the parent's push delay (see [`DEADLINE_K`] to
 //!   [`DEADLINE_GRANULARITY`]). Pushes leave in munro bursts, so the delay
@@ -207,7 +207,7 @@
 //!   admission, shedding, the child's deadlines and prunes, and stale drops;
 //!   pull answers on the same link see push queueing in their delays.
 //! - Pushes go before request answers: within a peer's queue, and across
-//!   peers through the answer gate ([`crate::swarm_controller::legacy::answer_gate`]), which writes
+//!   peers through the answer gate ([`answer_gate`](super::super::answer_gate)), which writes
 //!   no answer while a push waits on a link that drains. Otherwise the
 //!   transport's weights decide between peers.
 //! - Pushed data counts toward upload weights like pulled data (verified
@@ -267,10 +267,10 @@ use crate::codec::{
     self, Announce, AnnounceEntry, AnnounceStream, Delays, HavePace, MAX_ANNOUNCE_ENTRIES,
     MAX_ANNOUNCE_STREAMS, MESSAGE_TYPE_LEN, Message, MessageWriter, Stream,
 };
-use crate::options::PushMode;
 use crate::push_read::{MIN_STREAMS, PushReadOutcome, PushReads};
 use crate::runner::{PeerKey, SwarmKey};
 use crate::swarm_controller::legacy::bin_queue::BinQueue;
+use crate::swarm_controller::legacy::options::PushMode;
 use crate::swarm_controller::legacy::route::ROUTE_MARGIN;
 use crate::swarm_controller::legacy::scheduler::{PeerPriority, PeerTaskQueue};
 use crate::tap::{
@@ -331,7 +331,7 @@ pub const DEADLINE_GRANULARITY: Duration = Duration::from_millis(10);
 /// this often.
 pub const RELEASE_RECHECK: Duration = Duration::from_millis(100);
 /// A peer's announcement lag stays plausible this many mean deviations
-/// past its mean ([`crate::swarm_controller::legacy::route`]).
+/// past its mean ([`route`](super::super::route)).
 pub const HORIZON_DEVS: f64 = 2.0;
 /// A parent that delivered nothing for this long while at least
 /// [`PRUNE_SILENT_MISSES`] chunks missed is pruned (dead, withholding, or
@@ -2241,9 +2241,8 @@ impl PeerSwarmScheduler {
         )
     }
 
-    /// Of chunk `bin` of a DATA from `peer`: whether we had a request for it
-    /// open with the peer, and whether the peer is the open or pending
-    /// parent of its stream from `bin` on.
+    /// Of chunk `bin` from `peer`: whether a request for it was open, and
+    /// whether the peer is its stream's open or pending parent from `bin` on.
     pub(crate) fn received(&self, peer: PeerKey, bin: Bin) -> (bool, bool) {
         let Some(c) = self.channels.get(&peer) else {
             return (false, false);

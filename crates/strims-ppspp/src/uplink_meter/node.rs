@@ -100,15 +100,17 @@
 //!   the rate the budget was last set at too: a higher bitrate cuts nothing.
 //!   (The meter's node has no other swarm whose pushes could.) And once the
 //!   budget has bound nothing for
-//!   [`CUT_UNBOUND`](crate::swarm_controller::legacy::scheduler_peer::push::seed::CUT_UNBOUND) it is cut no
-//!   longer, and grows as before its first cut. It binds while the copies in
-//!   effect are all it pays for and it pays for fewer than there are neighbours,
-//!   takers or not: the window's cap is the least of the two, so where it pays
-//!   for as many, or there are none, a copy more would change nothing.
+//!   [`CUT_UNBOUND`](crate::swarm_controller::legacy::scheduler_peer::push::seed::CUT_UNBOUND)
+//!   it is cut no longer, and grows as before its first cut. It binds while the
+//!   copies in effect are all it pays for and it pays for fewer than there are
+//!   neighbours, takers or not: the window's cap is the least of the two, so
+//!   where it pays for as many, or there are none, a copy more would change
+//!   nothing.
 //!
 //! A meter that starts while a budget is measured, by the busy time's readings,
 //! takes neither from it: the budget pays for the copies in effect, uncut, and
-//! stays there for [`ALLOC_MEASURE`](crate::swarm_controller::legacy::scheduler_peer::push::seed::ALLOC_MEASURE),
+//! stays there for
+//! [`ALLOC_MEASURE`](crate::swarm_controller::legacy::scheduler_peer::push::seed::ALLOC_MEASURE),
 //! as long as `dl` is of (a queue of its first second would read low, and what
 //! it carried so far is of no more than it was there for). One that was lost is
 //! back no sooner than [`RETURN_AFTER`](crate::upload_meter::RETURN_AFTER), so

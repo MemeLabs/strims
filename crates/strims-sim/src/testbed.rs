@@ -1509,10 +1509,7 @@ impl Run {
     }
 
     /// A line's bin edge (`strims_testbed::node`'s `rec.bins`), its bin
-    /// counted from the run's `start_ms`: a counter and the waits its
-    /// node's controller keeps none of are `null` there
-    /// (`strims_testbed::record::bin_counters`), and the counters an older
-    /// record's list lacks read 0.
+    /// counted from the run's `start_ms`; a `null` counter reads as none.
     fn bin_of(start_ms: u64, b: &Value) -> Option<NodeBinRecord> {
         let edge = b.get(0)?.as_u64()?;
         let since = edge.checked_sub(start_ms)?;
@@ -4349,10 +4346,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The swarm controller the nodes ran (`--controller`) is the report's
-    /// scenario's: the legacy one by name reads as a run without the flag,
-    /// a name the registry lacks is refused, and under another controller
-    /// the seconds' legacy columns are none.
+    /// The nodes' `--controller` is the report's scenario's controller.
     #[test]
     fn a_runs_controller_is_its_reports() {
         let dir = fixture("controller");

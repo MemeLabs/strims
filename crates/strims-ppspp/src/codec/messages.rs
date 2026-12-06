@@ -386,6 +386,7 @@ impl Data<'_> {
     }
 }
 
+/// An acknowledgement of `bin` with a one-way delay sample.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ack {
     pub bin: Bin,
@@ -509,7 +510,7 @@ impl PushRead {
     }
 }
 
-/// Withdraws requests for the chunks of `bin`.
+/// Withdraws the sender's request, or expected push, of the chunks of `bin`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cancel {
     pub bin: Bin,
@@ -535,17 +536,20 @@ pub struct SignedIntegrity<'a> {
     pub signature: &'a [u8],
 }
 
+/// Asks the receiver for the chunks of `bin`, as DATA.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Request {
     pub bin: Bin,
     pub timestamp: Time,
 }
 
+/// Asks the receiver for a PONG carrying `nonce`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ping {
     pub nonce: u64,
 }
 
+/// The answer to a PING of `nonce`; `delay` is how long the sender held it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pong {
     pub nonce: u64,
@@ -559,7 +563,7 @@ pub struct StreamRequest {
     pub bin: Bin,
 }
 
-/// Ends a subscription to `stream`.
+/// Ends the sender's subscription to `stream`, or withdraws its request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StreamCancel {
     pub stream: Stream,
@@ -646,11 +650,11 @@ fn stream_from_wire(d: &mut Dec<'_>) -> Result<Stream, Error> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AnnounceEntry<'a> {
     pub stream: Stream,
-    /// Pushes that arrived before their deadline.
+    /// Pushes that arrived while the sender still waited for them.
     pub hits: u64,
-    /// Pushes that arrived after their chunk was released to pull.
+    /// Pushes that arrived after the sender stopped waiting for them.
     pub late: u64,
-    /// Deadlines that passed; a late push was a miss first.
+    /// Pushes the sender stopped waiting for; a late push was a miss first.
     pub misses: u64,
     /// The oldest chunk of the misses, with misses: a reader can tell
     /// misses of the chunks the parent was pushed from those of earlier
@@ -1062,6 +1066,7 @@ impl Iterator for AnnounceStreams<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Message<'a> {
     Handshake(Handshake<'a>),
+    /// Asks the receiver for its HANDSHAKE again.
     Restart,
     Data(Data<'a>),
     Ack(Ack),
@@ -1070,6 +1075,7 @@ pub enum Message<'a> {
     SignedIntegrity(SignedIntegrity<'a>),
     Request(Request),
     Cancel(Cancel),
+    /// The sender answers no new REQUEST until its UNCHOKE.
     Choke,
     Unchoke,
     Ping(Ping),
@@ -1081,6 +1087,7 @@ pub enum Message<'a> {
     Announce(Announce<'a>),
     HavePace(HavePace),
     PushRead(PushRead),
+    /// The end of a channel payload's messages.
     End,
 }
 

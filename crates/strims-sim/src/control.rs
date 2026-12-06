@@ -153,16 +153,12 @@ async fn in_host_order<F: Future, S>(
     }
 }
 
-/// The runner's state in one line: its peers; under the `legacy`
-/// controller, that controller's stats of them (`RunnerPeerInfo::queues`,
-/// `ChannelInfo::scheduler`): the longest data queues (pushes, requests)
-/// and queue refusals, and over the channels the request deadlines and
-/// flight size summed, LEDBAT's window range and the longest CTO. Under
-/// any controller it goes on with the bytes and blocked links vnic holds
-/// and vpn's queued copies, and per swarm the store's next missing chunk
-/// and its channels, then the push hits and misses where the swarm has
-/// the legacy controller's push stats (`SwarmInfo::push`) in hybrid
-/// mode.
+/// The runner's state in one line: peers, the longest data queues (pushes,
+/// requests), queue refusals, request deadlines and flight size summed
+/// over channels, LEDBAT's window range and longest CTO (those under the
+/// `legacy` controller alone), the bytes and blocked links vnic holds,
+/// vpn's queued copies, and per swarm the store's next missing chunk, its
+/// channels and the push hits and misses.
 fn runner_line(name: &str, m: &NodeMetrics, swarms: &[Option<SwarmKey>], legacy: bool) -> String {
     let mut s = format!("{name} runner peers {}", m.runner.peers.len());
     if legacy {

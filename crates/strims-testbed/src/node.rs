@@ -1486,10 +1486,8 @@ mod tests {
         assert_eq!(back.links.len(), 1);
     }
 
-    /// A bin without the legacy controller's counters, as another
-    /// controller's node records it: its parts cross as bytes whole, and
-    /// its line writes those counters and the waits `null`, the runner's as
-    /// numbers.
+    /// A bin without the legacy controller's counters crosses as bytes
+    /// whole, and its line writes them `null`.
     #[test]
     fn a_bin_without_the_legacy_counters_writes_them_null() {
         let mut f = fixture();

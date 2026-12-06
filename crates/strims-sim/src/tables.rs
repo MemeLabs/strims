@@ -62,15 +62,9 @@
 //! leaves its requests still open unrecorded. A departed host's bins end
 //! at its last sample. The seed's log, its `seed_decisions` and
 //! `seed_sends`, comes the same way, and so do its links' path probes
-//! (`path_probes`). Those logs but the path probes, and the parent log
-//! (`parents`), are the legacy controller's: under another
-//! ([`Scenario::controller`](crate::Scenario::controller)) their tables
-//! are written empty, with their columns. So are the legacy controller's
-//! counters in the other tables (the push and scheduler counters of
-//! `seconds`, `bins` and `node_bins`, a peer's queues and request window
-//! in `peer_samples`, a node's push subscriptions, the requests it
-//! answered and its seed's budget in `meter_samples`): their fields are
-//! empty there, or -1 where the table writes none so.
+//! (`path_probes`). Under another controller than the legacy one
+//! ([`Scenario::controller`](crate::Scenario::controller)), the legacy
+//! controller's logs' tables are empty and its fields empty or -1.
 //!
 //! [`Scenario::stats_every`]: crate::Scenario::stats_every
 //! [`Scenario::decisions`]: crate::Scenario::decisions

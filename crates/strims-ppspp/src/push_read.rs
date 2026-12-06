@@ -59,14 +59,13 @@
 //!   kernel held, in a native node, and in a browser the last message's where
 //!   the read joins several (its `Inbox`), so that the earlier ones' come
 //!   late. Frames of one read have no time between them, and a unit all of
-//!   one read spans 0. The meter ([`crate::uplink_meter::program`]) takes such
-//!   a unit as released, and leaves out the one before a run of them too.
+//!   one read spans 0, which tells no rate.
 //! - **WebSocket messages** are stamped whole. A message is a write of the
 //!   sender's, at most 16 KiB of a native node's (`DEFAULT_NOTSENT_LOWAT`,
 //!   about four frames) and 64 KiB of a browser's, and what it brought of a
-//!   unit drained before the stamp the unit starts at. The meter takes off
-//!   one frame's bytes for that (4312), so a unit of 33 KB whose first message
-//!   held 16 KiB of it reads about 1.7 times its rate: the bias of a
+//!   unit drained before the stamp the unit starts at. Timed past its first
+//!   frame (one frame's bytes, 4312, taken off), a unit of 33 KB whose first
+//!   message held 16 KiB of it reads about 1.7 times its rate: the bias of a
 //!   hand-over's time, which the stamps leave on a WebSocket. A WebRTC message
 //!   holds one chunk's frame (`WebRtcConfig::max_message`, 4.5 KB).
 //! - **Resolution.** A native node's stamps are nanoseconds. strims-sim's are
@@ -77,12 +76,11 @@
 //!   Safari's, on iOS too, are unknown here. A span is told in whole
 //!   microseconds. Ends floored to steps of r put 0.41 r rms in it, and ends
 //!   rounded at random 0.58 r. A unit of 28.9 KB past its first frame that
-//!   drains at the uplink's rate, as the meter times them, then reads its rate
-//!   with an rms error, in octaves, of 0.07 at 100 Mbit/s in a sim; of 0.014
-//!   at 40 Mbit/s, 0.036 at 100 and 0.054 at 150 in Chromium; and of 0.15 at
-//!   40 and 0.40 at 100 in Firefox, where 5 % of units read 1 ms at 100, which
-//!   the meter takes as released. It counts none that reads over 134 Mbit/s
-//!   (`RATE_MAX`).
+//!   drains at the uplink's rate, timed past its first frame, then reads its
+//!   rate with an rms error, in octaves, of 0.07 at 100 Mbit/s in a sim; of
+//!   0.014 at 40 Mbit/s, 0.036 at 100 and 0.054 at 150 in Chromium; and of
+//!   0.15 at 40 and 0.40 at 100 in Firefox, where 5 % of units read 1 ms at
+//!   100.
 //! - A clock that goes back between a unit's reads makes the span 0, never
 //!   negative. A driver's doesn't, unless its platform has no monotonic one
 //!   (a browser scope without `performance` reads `Date.now()`).
@@ -159,8 +157,7 @@ impl FrameMark {
         FrameMark { seq, read }
     }
 
-    /// The frame's number: the runner numbers the frames it handles while
-    /// PUSH_READs are on, from 1.
+    /// The frame's number, from 1.
     pub fn seq(&self) -> u64 {
         self.seq
     }

@@ -3927,7 +3927,7 @@ fn requests_go_to_whoever_is_expected_to_deliver_first() {
 }
 
 /// Answers queue below pushes, a hybrid swarm's apart for the answer gate
-/// ([`crate::swarm_controller::legacy::answer_gate`]); a CANCEL takes them from the same queue.
+/// ([`answer_gate`](super::super::answer_gate)); a CANCEL takes them from the same queue.
 #[test]
 fn answers_queue_by_push_mode() {
     for (options, pri) in [

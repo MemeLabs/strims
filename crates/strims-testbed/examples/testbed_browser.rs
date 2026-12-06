@@ -36,14 +36,7 @@
 //!    cross-origin isolated,
 //!    [`Site::serve_isolated`](strims_testbed::browser::Site::serve_isolated)),
 //!    running the swarm controller `--controller` names in ppspp's
-//!    registry, as testbed_node's flag does (`legacy`, the default; a name
-//!    the registry lacks is refused before the browser starts, and a node
-//!    whose `started` names another, or names none under another than the
-//!    legacy one (a page built before `started` echoed the controller,
-//!    which runs the legacy one), fails the run; under another than the
-//!    legacy one its parent, forecast, request and seed logs stay empty,
-//!    its bins' legacy counters `null`, and its meter's readings `null`
-//!    where its swarm takes none),
+//!    registry, as testbed_node's flag does (`legacy`, the default),
 //!    and has it run the testbed's swarm, with `--timer-probe` the timer
 //!    probe too (strims-testbed's `node::probe`)
 //!    (`testbed`), with
@@ -1037,13 +1030,10 @@ async fn run() -> Result<(), String> {
     }
 }
 
-/// How the run ends: as the page's lines end it (`receive` returns: the
-/// line 5 s after the stream's end came, the lines worker died, or the
-/// control socket closed), as `drive` fails, with its error (the node
-/// didn't start, or runs another controller than `--controller` names), or
-/// at `deadline`, which covers a page that died; `rest` runs beside them.
-/// Biased, as every select (CONVENTIONS): a last line that comes with the
-/// deadline ends the run as the page's.
+/// How the run ends: as the page's lines end it, as `drive` fails, with
+/// its error, or at `deadline`; `rest` runs beside them. Biased, as every
+/// select (CONVENTIONS): a last line that comes with the deadline ends the
+/// run as the page's.
 async fn run_until(
     receive: impl Future<Output = ()>,
     drive: impl Future<Output = String>,
@@ -1062,10 +1052,8 @@ async fn run_until(
     }
 }
 
-/// Whether the node's `started` event says it runs `controller`: its
-/// `controller` names it, or under the legacy one names none (a page built
-/// before the event named its controller, which runs the legacy one). A
-/// node that names another, or names none under another, is refused.
+/// Whether the node's `started` event says it runs `controller`; one that
+/// names none runs the legacy one.
 fn runs_controller(started: &Value, controller: SwarmControllerKind) -> Result<(), String> {
     match started.get("controller") {
         Some(v) if v == controller.name() => Ok(()),

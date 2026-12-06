@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use strims_base::rng::{DetRng, det_rng};
-use strims_ppspp::{DeliveryMode, PushMode, SeedPolicy, SendFate, SendHow};
+use strims_ppspp::{DeliveryMode, PushMode, SeedPolicy, SendFate, SendHow, SwarmControllerKind};
 use strims_sim::calibration::{
     self, ADAPTIVE, Calibration, STRIPES, UPLINK_QUEUE, WAN_RATE, WAN_WINDOW, full_mesh, striped,
 };
@@ -60,6 +60,15 @@ struct Streaming {
     seed: HostIx,
     viewers: Vec<HostIx>,
     rng: DetRng,
+}
+
+/// `s` with every node under the reference swarm controller, `pull`
+/// ([`Scenario::controller`]), whatever its push mode: pull pushes
+/// nothing.
+fn under_pull(mut s: Scenario) -> Scenario {
+    s.controller = SwarmControllerKind::from_name("pull").unwrap();
+    s.name = format!("{} pull controller", s.name);
+    s
 }
 
 fn streaming(
@@ -207,6 +216,15 @@ fn live_mesh_hybrid() {
     sweep(
         "live_mesh_hybrid",
         |s| live_mesh(s, PushMode::Hybrid),
+        check_live_mesh,
+    );
+}
+
+#[test]
+fn live_mesh_pull_controller() {
+    sweep(
+        "live_mesh_pull_controller",
+        |s| under_pull(live_mesh(s, PushMode::Off)),
         check_live_mesh,
     );
 }
@@ -856,6 +874,15 @@ fn capped_seed_pull() {
 }
 
 #[test]
+fn capped_seed_pull_controller() {
+    sweep(
+        "capped_seed_pull_controller",
+        |s| under_pull(capped_seed(s, PushMode::Off)),
+        check_capped_seed,
+    );
+}
+
+#[test]
 fn capped_seed_eager_have() {
     sweep(
         "capped_seed_eager_have",
@@ -1019,6 +1046,15 @@ fn viewer_churn_hybrid() {
     sweep(
         "viewer_churn_hybrid",
         |s| viewer_churn(s, PushMode::Hybrid),
+        check_viewer_churn,
+    );
+}
+
+#[test]
+fn viewer_churn_pull_controller() {
+    sweep(
+        "viewer_churn_pull_controller",
+        |s| under_pull(viewer_churn(s, PushMode::Off)),
         check_viewer_churn,
     );
 }
@@ -1249,63 +1285,98 @@ fn arriving_mesh(seed: u64, arrivals: &str, viewers: usize, stop: u64) -> Scenar
 
 /// A trickle of viewers into a random mesh: each dials only hosts already
 /// there, reads from the live edge, catches up and then reads everything.
+fn check_trickle(r: &Report) -> Result<(), String> {
+    sound(r)?;
+    arrived_whole(r, secs(CATCH_UP))?;
+    let at: Vec<Duration> = all_viewers(r)
+        .iter()
+        .map(|&h| r.scenario.hosts[h].arrive_at.unwrap())
+        .collect();
+    if at.iter().any(|&t| t < secs(3) || t >= secs(13)) {
+        return Err(format!("arrivals outside the first third: {at:?}"));
+    }
+    Ok(())
+}
+
 #[test]
 fn arrivals_trickle_into_a_mesh() {
     sweep(
         "arrivals_trickle_into_a_mesh",
         |s| arriving_mesh(s, "trickle", 10, 33),
-        |r| {
-            sound(r)?;
-            arrived_whole(r, secs(CATCH_UP))?;
-            let at: Vec<Duration> = all_viewers(r)
-                .iter()
-                .map(|&h| r.scenario.hosts[h].arrive_at.unwrap())
-                .collect();
-            if at.iter().any(|&t| t < secs(3) || t >= secs(13)) {
-                return Err(format!("arrivals outside the first third: {at:?}"));
-            }
-            Ok(())
-        },
+        check_trickle,
+    );
+}
+
+#[test]
+fn arrivals_trickle_into_a_mesh_pull_controller() {
+    sweep(
+        "arrivals_trickle_into_a_mesh_pull_controller",
+        |s| under_pull(arriving_mesh(s, "trickle", 10, 33)),
+        check_trickle,
     );
 }
 
 /// A scheduled event: a quarter of the viewers trickle in over 12 s, the
 /// rest arrive within 4 s at 12 s, into the warm swarm.
+fn check_burst(r: &Report) -> Result<(), String> {
+    sound(r)?;
+    arrived_whole(r, secs(CATCH_UP))?;
+    let burst = all_viewers(r)
+        .iter()
+        .filter(|&&h| r.scenario.hosts[h].arrive_at.unwrap() >= secs(15))
+        .count();
+    if burst != 12 {
+        return Err(format!("{burst} of 16 viewers arrived in the burst"));
+    }
+    Ok(())
+}
+
 #[test]
 fn arrivals_burst_into_a_warm_swarm() {
     sweep(
         "arrivals_burst_into_a_warm_swarm",
         |s| arriving_mesh(s, "event:25:12:4", 16, 40),
-        |r| {
-            sound(r)?;
-            arrived_whole(r, secs(CATCH_UP))?;
-            let burst = all_viewers(r)
-                .iter()
-                .filter(|&&h| r.scenario.hosts[h].arrive_at.unwrap() >= secs(15))
-                .count();
-            if burst != 12 {
-                return Err(format!("{burst} of 16 viewers arrived in the burst"));
-            }
-            Ok(())
-        },
+        check_burst,
+    );
+}
+
+#[test]
+fn arrivals_burst_into_a_warm_swarm_pull_controller() {
+    sweep(
+        "arrivals_burst_into_a_warm_swarm_pull_controller",
+        |s| under_pull(arriving_mesh(s, "event:25:12:4", 16, 40)),
+        check_burst,
     );
 }
 
 /// The organic mesh's viewers trickling in: each finds the others through
 /// the relay's index as it arrives.
+fn trickling_organic_mesh(seed: u64) -> Scenario {
+    let mut s = organic_mesh(seed);
+    s.arrivals = Arrivals::Trickle { rate: None };
+    s
+}
+
+fn check_trickle_organic(r: &Report) -> Result<(), String> {
+    sound(r)?;
+    arrived_whole(r, secs(CATCH_UP))
+}
+
 #[test]
 fn arrivals_trickle_into_an_organic_mesh() {
     sweep(
         "arrivals_trickle_into_an_organic_mesh",
-        |s| {
-            let mut sc = organic_mesh(s);
-            sc.arrivals = Arrivals::Trickle { rate: None };
-            sc
-        },
-        |r| {
-            sound(r)?;
-            arrived_whole(r, secs(CATCH_UP))
-        },
+        trickling_organic_mesh,
+        check_trickle_organic,
+    );
+}
+
+#[test]
+fn arrivals_trickle_into_an_organic_mesh_pull_controller() {
+    sweep(
+        "arrivals_trickle_into_an_organic_mesh_pull_controller",
+        |s| under_pull(trickling_organic_mesh(s)),
+        check_trickle_organic,
     );
 }
 
@@ -1369,35 +1440,59 @@ fn stayers_recover(r: &Report, recover: Duration) -> Result<(), String> {
 
 /// Six of ten viewers leave as closed tabs do: their peers see the links
 /// close, and the stayers lose no frame.
+fn check_graceful(r: &Report) -> Result<(), String> {
+    stayers_recover(r, secs(2))?;
+    let late: Vec<&ParentLoss> = r
+        .parent_losses
+        .iter()
+        .filter(|l| r.scenario.departure(l.viewer).is_none())
+        .filter(|l| l.noticed_ms.is_none_or(|n| n > l.departed_ms + 1000))
+        .collect();
+    if !late.is_empty() {
+        return Err(format!("losses noticed late: {late:?}"));
+    }
+    Ok(())
+}
+
 #[test]
 fn departures_graceful_leave_the_rest_whole() {
     sweep(
         "departures_graceful_leave_the_rest_whole",
         |s| departing_mesh(s, "60:9:4"),
-        |r| {
-            stayers_recover(r, secs(2))?;
-            let late: Vec<&ParentLoss> = r
-                .parent_losses
-                .iter()
-                .filter(|l| r.scenario.departure(l.viewer).is_none())
-                .filter(|l| l.noticed_ms.is_none_or(|n| n > l.departed_ms + 1000))
-                .collect();
-            if !late.is_empty() {
-                return Err(format!("losses noticed late: {late:?}"));
-            }
-            Ok(())
-        },
+        check_graceful,
+    );
+}
+
+#[test]
+fn departures_graceful_leave_the_rest_whole_pull_controller() {
+    sweep(
+        "departures_graceful_leave_the_rest_whole_pull_controller",
+        |s| under_pull(departing_mesh(s, "60:9:4")),
+        check_graceful,
     );
 }
 
 /// Six of ten viewers go silent: their peers notice by timeouts, and the
 /// stayers recover.
+fn check_abrupt(r: &Report) -> Result<(), String> {
+    stayers_recover(r, secs(10))
+}
+
 #[test]
 fn departures_abrupt_leave_the_rest_recovering() {
     sweep(
         "departures_abrupt_leave_the_rest_recovering",
         |s| departing_mesh(s, "60:9:4:abrupt"),
-        |r| stayers_recover(r, secs(10)),
+        check_abrupt,
+    );
+}
+
+#[test]
+fn departures_abrupt_leave_the_rest_recovering_pull_controller() {
+    sweep(
+        "departures_abrupt_leave_the_rest_recovering_pull_controller",
+        |s| under_pull(departing_mesh(s, "60:9:4:abrupt")),
+        check_abrupt,
     );
 }
 
@@ -1463,6 +1558,15 @@ fn partition_heal() {
     );
 }
 
+#[test]
+fn partition_heal_pull_controller() {
+    sweep(
+        "partition_heal_pull_controller",
+        |s| under_pull(partition_heal_scenario(s)),
+        check_partition_heal,
+    );
+}
+
 // --- 5. the seed crashes and restarts, then resets its writer --------------
 
 const SEED_DOWN: u64 = 15;
@@ -1522,6 +1626,15 @@ fn seed_restart_hybrid() {
     sweep(
         "seed_restart_hybrid",
         |s| seed_restart(s, PushMode::Hybrid),
+        check_seed_restart,
+    );
+}
+
+#[test]
+fn seed_restart_pull_controller() {
+    sweep(
+        "seed_restart_pull_controller",
+        |s| under_pull(seed_restart(s, PushMode::Off)),
         check_seed_restart,
     );
 }
@@ -2199,6 +2312,15 @@ fn latency_step_hybrid() {
     sweep(
         "latency_step_hybrid",
         |s| latency_step(s, PushMode::Hybrid, false),
+        check_latency_step,
+    );
+}
+
+#[test]
+fn latency_step_pull_controller() {
+    sweep(
+        "latency_step_pull_controller",
+        |s| under_pull(latency_step(s, PushMode::Off, false)),
         check_latency_step,
     );
 }

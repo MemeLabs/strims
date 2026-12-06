@@ -1078,20 +1078,9 @@ pub struct Scenario {
     /// `None`: 1, every real node's.
     pub margin: Option<f64>,
     /// Every node's swarm controller (`STRIMS_SIM_CONTROLLER`,
-    /// `NodeConfig::swarm_controller`): the legacy one by default, as on
-    /// every real node. The parent, forecast, held, request and seed logs,
-    /// the push and scheduler stats and the seed allocations are the legacy
-    /// controller's alone; the parent checks and decisions hold what the
-    /// controller's tap gives. Under another, what reads the legacy
-    /// controller's is absent: the trace's runner lines and the summary
-    /// leave it out, the tables of its logs are written empty, the row
-    /// leaves out the fields measured from it, and `seconds`, `bins`,
-    /// `node_bins`, `peer_samples` and `meter_samples` leave its columns
-    /// empty (or -1 where the table writes none so); the runner's own
-    /// measures (the meter's readings, the wire, the lag and the stalls)
-    /// stay. [`Scenario::loops`] and the pool's flags (`pool-*`) read it:
-    /// `STRIMS_SIM_CONTROLLER` refuses another controller with them
-    /// ([`crate::sweep`]).
+    /// `NodeConfig::swarm_controller`); the legacy one by default. Under
+    /// another, the measures of the legacy controller's logs and stats are
+    /// absent.
     pub controller: SwarmControllerKind,
 }
 
