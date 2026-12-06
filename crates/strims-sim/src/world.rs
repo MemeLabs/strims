@@ -904,6 +904,7 @@ impl World {
             self.spec.exp_upload_meter()
         };
         c.utilization_margin = self.spec.margin.unwrap_or(1.0);
+        c.swarm_controller = self.spec.controller;
         c.upload_capacity = if spec.upload_capacity_live {
             self.told_upload(h)
         } else {
@@ -2620,6 +2621,35 @@ mod tests {
             };
             assert_eq!(meter_times(&w, 1), meter, "held {held}");
             assert_eq!(w.st.borrow().hosts[1].report().uploaded, 200, "held {held}");
+        }
+    }
+
+    /// Every node's config names the scenario's swarm controller
+    /// (`STRIMS_SIM_CONTROLLER`), the legacy one by default.
+    #[test]
+    fn every_node_runs_the_scenarios_controller() {
+        use strims_ppspp::SwarmControllerKind;
+        let (w, _) = viewer_world();
+        assert_eq!(w.spec.controller, SwarmControllerKind::LEGACY);
+        for name in strims_ppspp::swarm_controller::registry::names() {
+            let kind = SwarmControllerKind::from_name(name);
+            assert!(kind.is_some(), "{name}");
+            let (mut w, _) = viewer_world();
+            w.spec.controller = kind.unwrap_or_default();
+            // The node's config reads its address from the simulation.
+            let w = std::rc::Rc::new(w);
+            let got = std::rc::Rc::new(RefCell::new(Vec::new()));
+            let mut sim = turmoil::Builder::new().build();
+            for h in 0..w.spec.hosts.len() {
+                let (wc, out) = (w.clone(), got.clone());
+                sim.client(w.name(h).to_owned(), async move {
+                    let c = wc.node_config(h, 1).map(|c| c.swarm_controller);
+                    out.borrow_mut().push(c);
+                    Ok(())
+                });
+            }
+            let _ = sim.run();
+            assert_eq!(*got.borrow(), vec![kind; w.spec.hosts.len()], "{name}");
         }
     }
 

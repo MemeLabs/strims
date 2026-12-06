@@ -454,7 +454,7 @@ fn seed_answers_relays_and_holders_hold_under_any_schedule() {
                     .transfers
                     .iter()
                     .filter(|(t, s, _)| *s == 0 && *t >= from && *t <= to)
-                    .map(|(_, _, x)| x.misses)
+                    .filter_map(|(_, _, x)| x.misses)
                     .collect();
                 misses.windows(2).any(|w| w[1] > w[0])
             });
@@ -494,9 +494,9 @@ fn a_seeds_allocation_samples_are_its_own_snapshots() {
                     .iter()
                     .find(|(at, sw, _)| at == t && *sw == 0)
                     .ok_or(format!("no transfer sample of the seed at {t:?}"))?;
-                if own.2.children != slots {
+                if own.2.children != Some(slots) {
                     return Err(format!(
-                        "at {t:?} the seed pushes {slots} slots and serves {} subscriptions",
+                        "at {t:?} the seed pushes {slots} slots and serves {:?} subscriptions",
                         own.2.children
                     ));
                 }
@@ -780,7 +780,7 @@ fn a_pinned_seed_pushes_each_stream_to_its_pinned_viewers() {
             let mut pushed = 0;
             for &v in &r.scenario.swarms[0].viewers {
                 for (t, sw, x) in &r.hosts[v].transfers {
-                    for (i, p) in x.parent_peers.iter().enumerate() {
+                    for (i, p) in x.parent_peers.iter().flatten().enumerate() {
                         if *sw != 0 || *p != Some(seed) {
                             continue;
                         }
@@ -5199,7 +5199,9 @@ fn collapse_pull_lock_in() {
             .iter()
             .rev()
             .find(|(_, s, _)| *s == 0)
-            .map_or((0, 0), |(_, _, x)| (x.chunks_sent, x.pushed_chunks));
+            .map_or((0, 0), |(_, _, x)| {
+                (x.chunks_sent.unwrap_or(0), x.pushed_chunks.unwrap_or(0))
+            });
         let late = r.lag_between(0, start + secs(40), start + secs(60)).p99;
         if pushed * 2 >= sent && late < 2000 {
             Ok(())
@@ -5928,11 +5930,11 @@ fn transfer_samples_name_who_serves_whom() {
         seed.peers.iter().map(|p| p.peer).collect::<Vec<_>>(),
         [Some(1)]
     );
-    assert!(seed.peers[0].sent > 0 && seed.pushed_chunks > 0);
+    assert!(seed.peers[0].sent > 0 && seed.pushed_chunks > Some(0));
     let v0 = at(1);
-    assert!(v0.parents > 0);
+    assert!(v0.parents > Some(0));
     let to_seed = v0.peers.iter().find(|p| p.peer == Some(0)).unwrap();
-    assert!(to_seed.received > 0 && to_seed.cwnd > 0 && to_seed.rtt_ms > 0);
+    assert!(to_seed.received > 0 && to_seed.cwnd > Some(0) && to_seed.rtt_ms > Some(0));
 }
 
 // --- transports ---------------------------------------------------------------

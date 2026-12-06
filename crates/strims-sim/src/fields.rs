@@ -439,17 +439,24 @@ pub(crate) enum RowInt {
     /// The STREAM_REQUESTs the first swarm's honest viewers (the seed aside)
     /// declined as parents, each counted at the viewer's first sample after it,
     /// from its previous sample of the same incarnation (an incarnation's first
-    /// sample counts none): `declined_idle`'s denominator.
+    /// sample counts none): `declined_idle`'s denominator. Left out under
+    /// another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose
+    /// push stats it reads.
     ///
     /// strims-sim: At its meter samples, each stats tick (Report::declined).
+    ///
+    /// None is written as an empty field.
     Declined,
     /// Of `declined`, the STREAM_REQUESTs declined idle: at a sample at which
     /// the bytes the viewer sent since its previous one, per second, were under
     /// half the upload it could make then (its uplink's steps and competing
-    /// uploads in).
+    /// uploads in). Left out under another controller than the legacy one
+    /// (`STRIMS_SIM_CONTROLLER`), whose push stats it reads.
     ///
     /// strims-sim: The bytes it handed to vnic (`MeterSample::bytes_written`)
     /// against `Report::upload_cap_at` at the sample.
+    ///
+    /// None is written as an empty field.
     DeclinedIdle,
     /// with departures, the stayers' recovery (`Report::departure_recovery`):
     /// `depart_stayed`, `depart_stranded`, `depart_lag_peak_ms`,
@@ -734,12 +741,17 @@ pub(crate) enum RowInt {
     /// strims-sim: The nodes' decision logs' `DecisionLogEntry::Lost`, summed.
     LoopsTapLost,
     /// The first swarm's honest viewers (the seed aside) in each population
-    /// (`meter_{pop}_p{p}`'s): `n_accepting`, `n_delivering`, `n_others`.
+    /// (`meter_{pop}_p{p}`'s): `n_accepting`, `n_delivering`, `n_others`. Left
+    /// out under another controller than the legacy one
+    /// (`STRIMS_SIM_CONTROLLER`), whose push stats class the viewers into
+    /// populations.
+    ///
+    /// None is written as an empty field.
     NPop(u16),
     /// The p50 and p90 (`meter_seed_outage_over_bps_p50`,
     /// `meter_seed_outage_over_bps_p90`) of the first swarm's seed's upload
     /// meter at its samples whose truth is 0 (`meter_seed_outage_share`'s, each
-    /// with a reading): its capacity (`PushStats::upload_capacity`,
+    /// with a reading): its capacity (`UplinkReadings::capacity`,
     /// `meter_seed_p*`'s) in bytes per second, all of it an over-read of a link
     /// that carried nothing for the seed. A sample without a reading (a
     /// capacity of 0, which the push policy takes as none) isn't among them, as
@@ -759,6 +771,11 @@ pub(crate) enum RowInt {
     /// before the next: drops (`meter_off_drop_n_seeds`, ...) and rises
     /// (`meter_off_rise_n_seeds`, ...) (Report::tracking). 0 where they had
     /// changes of the other direction alone, and left out where they had none.
+    /// The `accepting` and `delivering` roles' are left out under another
+    /// controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose push
+    /// stats class the viewers into populations.
+    ///
+    /// None is written as an empty field.
     MeterOffChangeNRole(u16),
     /// The row's `packets_ack` and `up_acks` count both kinds, over the whole
     /// run and every host.
@@ -770,40 +787,62 @@ pub(crate) enum RowInt {
     /// counted per departure: `parent_lost`) and the streams they parented
     /// (`parent_lost_streams`), and how long the viewers took to notice
     /// (`parent_lost_noticed_p50_ms`, `parent_lost_noticed_p90_ms`;
-    /// `parent_lost_unnoticed`, never);
+    /// `parent_lost_unnoticed`, never). Left out under another controller than
+    /// the legacy one (`STRIMS_SIM_CONTROLLER`), whose push parents these are.
+    ///
+    /// None is written as an empty field.
     ParentLost,
     /// the honest viewers' push parents that departed (`Report::parent_losses`,
     /// counted per departure: `parent_lost`) and the streams they parented
     /// (`parent_lost_streams`), and how long the viewers took to notice
     /// (`parent_lost_noticed_p50_ms`, `parent_lost_noticed_p90_ms`;
-    /// `parent_lost_unnoticed`, never);
+    /// `parent_lost_unnoticed`, never). Left out under another controller than
+    /// the legacy one (`STRIMS_SIM_CONTROLLER`), whose push parents these are.
     ///
-    /// Unit: ms.
+    /// Unit: ms. None is written as an empty field.
     ParentLostNoticedPPMs(u16),
     /// the honest viewers' push parents that departed (`Report::parent_losses`,
     /// counted per departure: `parent_lost`) and the streams they parented
     /// (`parent_lost_streams`), and how long the viewers took to notice
     /// (`parent_lost_noticed_p50_ms`, `parent_lost_noticed_p90_ms`;
-    /// `parent_lost_unnoticed`, never);
+    /// `parent_lost_unnoticed`, never). Left out under another controller than
+    /// the legacy one (`STRIMS_SIM_CONTROLLER`), whose push parents these are.
+    ///
+    /// None is written as an empty field.
     ParentLostStreams,
     /// the honest viewers' push parents that departed (`Report::parent_losses`,
     /// counted per departure: `parent_lost`) and the streams they parented
     /// (`parent_lost_streams`), and how long the viewers took to notice
     /// (`parent_lost_noticed_p50_ms`, `parent_lost_noticed_p90_ms`;
-    /// `parent_lost_unnoticed`, never);
+    /// `parent_lost_unnoticed`, never). Left out under another controller than
+    /// the legacy one (`STRIMS_SIM_CONTROLLER`), whose push parents these are.
+    ///
+    /// None is written as an empty field.
     ParentLostUnnoticed,
     /// 1 when the test's check passed, else 0.
     ///
     /// None is written as an empty field.
     Passed,
     /// Parents cancelled for misses: the first swarm's runner counters summed
-    /// over every host (SwarmCounters::pruned).
+    /// over every host (SwarmCounters::pruned). Left out under another
+    /// controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter
+    /// it is.
+    ///
+    /// None is written as an empty field.
     Pruned,
     /// Pushes that arrived before their deadline: the first swarm's runner
-    /// counters summed over every host (SwarmCounters::hits).
+    /// counters summed over every host (SwarmCounters::hits). Left out under
+    /// another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose
+    /// counter it is.
+    ///
+    /// None is written as an empty field.
     PushHits,
     /// Pushes that didn't arrive by their deadline, released to pull: the first
     /// swarm's runner counters summed over every host (SwarmCounters::misses).
+    /// Left out under another controller than the legacy one
+    /// (`STRIMS_SIM_CONTROLLER`), whose counter it is.
+    ///
+    /// None is written as an empty field.
     PushMisses,
     /// Over the first swarm's honest viewers' later joins (their restarts): the
     /// ms from each to its first frame read (`rejoin_first_p50_ms`,
@@ -838,16 +877,24 @@ pub(crate) enum RowInt {
     /// as `join_p50_ms` is.
     RejoinUnread,
     /// Subscriptions the honest viewers accepted as parents: PushStats'
-    /// accepted, summed over the honest viewers at the run's end.
+    /// accepted, summed over the honest viewers at the run's end. Left out
+    /// under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`),
+    /// whose push stats it reads.
     ///
     /// strims-sim: The first swarm's honest viewers', every incarnation's
     /// (Report::honest_relay_counters).
+    ///
+    /// None is written as an empty field.
     RelayAccepted,
     /// Subscriptions the honest viewers rejected as parents: PushStats'
-    /// rejected, summed over the honest viewers at the run's end.
+    /// rejected, summed over the honest viewers at the run's end. Left out
+    /// under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`),
+    /// whose push stats it reads.
     ///
     /// strims-sim: The first swarm's honest viewers', every incarnation's
     /// (Report::honest_relay_counters).
+    ///
+    /// None is written as an empty field.
     RelayRejected,
     /// The report entries from honest viewers that were invalid: the parent is
     /// the reporter, the stream is past the count, or the entry is past
@@ -919,33 +966,53 @@ pub(crate) enum RowInt {
     /// runner's queues: their p50 and p99, in ms, of the node's WaitHistogram,
     /// quarter-octave buckets (under 1 ms, then from 2^((i-1)/4) ms) read at
     /// their lower bound, to the ms below: never above the wait, at most a
-    /// sixth under it below 46 s; left out without any.
+    /// sixth under it below 46 s; left out without any. Left out under another
+    /// controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose waits
+    /// these are.
     ///
-    /// Unit: ms.
+    /// Unit: ms. None is written as an empty field.
     SeedQueueWaitPPMs(u16),
     /// The seed's answers dropped at write time
-    /// (SwarmCounters::answers_dropped).
+    /// (SwarmCounters::answers_dropped). Left out under another controller than
+    /// the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is.
+    ///
+    /// None is written as an empty field.
     SeedAnswersDropped,
     /// The seed's answers queued in its runner (SwarmCounters::answers_queued).
+    /// Left out under another controller than the legacy one
+    /// (`STRIMS_SIM_CONTROLLER`), whose counter it is.
+    ///
+    /// None is written as an empty field.
     SeedAnswersQueued,
     /// The seed's answers its full queue refused
-    /// (SwarmCounters::answers_refused).
+    /// (SwarmCounters::answers_refused). Left out under another controller than
+    /// the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is.
+    ///
+    /// None is written as an empty field.
     SeedAnswersRefused,
     /// With the request logs, the chunks the first swarm's honest viewers asked
     /// its seed for, by how many of the asker's other neighbours had held them
     /// for 100 ms (HELD_FOR) when it asked: none (`held_by_none`), one or two
-    /// (`held_by_1_2`), three or more (`held_by_3_plus`).
+    /// (`held_by_1_2`), three or more (`held_by_3_plus`). Left out under
+    /// another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose
+    /// request and parent logs it reads.
     ///
     /// strims-sim: With STRIMS_SIM_SPEC=1 under STRIMS_SIM_OUT: each request
     /// record naming the seed (`HostReport::requests`), the asker's neighbours
     /// at its stats sample before it, and each neighbour's first hold of the
     /// chunk (`HostReport::arrivals`) (`Report::seed_asks`).
+    ///
+    /// None is written as an empty field.
     SeedAsksHeld(u16),
     /// With the request logs, of the chunks asked of the seed that no other
-    /// neighbour held, those whose stream had no open parent at the asker.
+    /// neighbour held, those whose stream had no open parent at the asker. Left
+    /// out under another controller than the legacy one
+    /// (`STRIMS_SIM_CONTROLLER`), whose request and parent logs it reads.
     ///
     /// strims-sim: The asker's parent log at the request
     /// (`Report::parent_changes`, `Report::seed_asks`).
+    ///
+    /// None is written as an empty field.
     SeedAsksHeldByNoneParentless,
     /// An adaptive seed's budget in stream slots at its latest check, 0 until
     /// measured (PushStats::seed_budget).
@@ -1006,7 +1073,10 @@ pub(crate) enum RowInt {
     /// (SwarmCounters::timeouts). On the HAVE-removal lines (decl, p4tf), which
     /// send speculative requests, it also counts the speculative ones that
     /// expired or that their holder answered NOT_YET, so there it differs from
-    /// main's.
+    /// main's. Left out under another controller than the legacy one
+    /// (`STRIMS_SIM_CONTROLLER`), whose counter it is.
+    ///
+    /// None is written as an empty field.
     SeedTimeouts,
     /// The scenario's send buffer's uplink queue, in ms
     /// (STRIMS_SIM_SEND_BUFFER, WAN mode); 0 without one.
@@ -1015,13 +1085,20 @@ pub(crate) enum RowInt {
     SendBufferMs,
     /// Parents lost because the parent closed the subscription: the first
     /// swarm's runner counters summed over every host (SwarmCounters::shed).
+    /// Left out under another controller than the legacy one
+    /// (`STRIMS_SIM_CONTROLLER`), whose counter it is.
+    ///
+    /// None is written as an empty field.
     Shed,
     /// Subscribers the honest viewers closed because their uplink saturated:
     /// PushStats' sheds_sent, summed over the first swarm's honest viewers at
-    /// the run's end.
+    /// the run's end. Left out under another controller than the legacy one
+    /// (`STRIMS_SIM_CONTROLLER`), whose push stats it reads.
     ///
     /// strims-sim: Over their incarnations too (Report::honest_relay_counters);
     /// the bins' and node_bins' `sheds_sent` count it per bin.
+    ///
+    /// None is written as an empty field.
     ShedsSent,
     /// The median wait in ms of each media chunk to be signed; left out without
     /// media.
@@ -1115,7 +1192,10 @@ pub(crate) enum RowInt {
     /// Unit: ms.
     StripeP99Ms,
     /// Parents replaced: the first swarm's runner counters summed over every
-    /// host (SwarmCounters::switched).
+    /// host (SwarmCounters::switched). Left out under another controller than
+    /// the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is.
+    ///
+    /// None is written as an empty field.
     Switched,
     /// With STRIMS_SIM_LOOPS=1, the switches the first swarm's honest viewers
     /// asked: a candidate that beat a stream's parent at enough checks in a
@@ -1139,14 +1219,21 @@ pub(crate) enum RowInt {
     /// it also counts the speculative ones that expired or that their holder
     /// answered NOT_YET, so there it differs from main's. Its parts there are
     /// `request_timeouts` (main's count), `timeouts_spec_expired` and
-    /// `timeouts_spec_not_yet`.
+    /// `timeouts_spec_not_yet`. Left out under another controller than the
+    /// legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is.
+    ///
+    /// None is written as an empty field.
     TimeoutsHonest,
     /// With dishonest peers, their requests that ended without data, over every
     /// incarnation: those that timed out unanswered (SwarmCounters::timeouts),
     /// the hostile hosts'. Left out without dishonest peers. On the
     /// HAVE-removal lines (decl, p4tf), which send speculative requests, it
     /// also counts the speculative ones that expired or that their holder
-    /// answered NOT_YET, so there it differs from main's.
+    /// answered NOT_YET, so there it differs from main's. Left out under
+    /// another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose
+    /// counter it is.
+    ///
+    /// None is written as an empty field.
     TimeoutsDishonest,
     /// A media swarm's chunks per unit; left out without media.
     Unit,
@@ -1364,9 +1451,13 @@ pub(crate) enum RowInt {
     /// transfer samples.
     VWithReporters,
     /// Transport chunks the first swarm's honest viewers received that they
-    /// already had (SwarmSchedulerStats::wasted_chunks), summed over them.
+    /// already had (SwarmSchedulerStats::wasted_chunks), summed over them. Left
+    /// out under another controller than the legacy one
+    /// (`STRIMS_SIM_CONTROLLER`), whose scheduler's counter it reads.
     ///
     /// strims-sim: Every incarnation's (`Report::chunk_reads`).
+    ///
+    /// None is written as an empty field.
     Wasted,
     /// The first swarm's dishonest viewers that whitewash: free riders that
     /// rejoin under a fresh identity every 30 s, newcomers to their peers each
@@ -1870,16 +1961,24 @@ pub(crate) enum RowNum {
     /// `<reading>_fn_<role>` score the meter's delay (`qd`), vnic's path excess
     /// (`qdv`) and queued time (`qdb`) against the standing queue, and the
     /// queued time (`qdbi`) and the latest round trips' excess (`qdl`) against
-    /// the wait at the moment.
+    /// the wait at the moment. The `accepting` and `delivering` roles' are left
+    /// out under another controller than the legacy one
+    /// (`STRIMS_SIM_CONTROLLER`), whose push stats class the viewers into
+    /// populations.
     ///
-    /// Unit: ms.
+    /// Unit: ms. None is written as an empty field.
     ReadingErrRoleMs(u16),
     /// In WAN mode, the share of the truth's positives that reading `reading`
     /// read negative, over the meter samples of role `role` (`seeds`, the
     /// swarms' seeds; `accepting` and `delivering`, the first swarm's honest
     /// viewers of each population, `meter_{pop}_p{p}`'s) while a swarm streams
     /// (Report::queue_delay_accuracy), the readings and thresholds as
-    /// `{reading}_fp_{role}`'s. Left out without samples.
+    /// `{reading}_fp_{role}`'s. Left out without samples. The `accepting` and
+    /// `delivering` roles' are left out under another controller than the
+    /// legacy one (`STRIMS_SIM_CONTROLLER`), whose push stats class the viewers
+    /// into populations.
+    ///
+    /// None is written as an empty field.
     ReadingFnRole(u16),
     /// In WAN mode, the share of the truth's negatives that reading `reading`
     /// read positive, over the meter samples of role `role` (`seeds`, the
@@ -1889,7 +1988,12 @@ pub(crate) enum RowNum {
     /// delay, vnic's path excess and queued time) against the standing queue,
     /// `qdbi` and `qdl` (the queued time, the latest round trips' excess)
     /// against the wait at the moment; positive from QUEUE_DELAY_THRESHOLD_MS,
-    /// the truth from SATURATED_STANDING_MS. Left out without samples.
+    /// the truth from SATURATED_STANDING_MS. Left out without samples. The
+    /// `accepting` and `delivering` roles' are left out under another
+    /// controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose push
+    /// stats class the viewers into populations.
+    ///
+    /// None is written as an empty field.
     ReadingFpRole(u16),
     /// Most samples of a push channel have nothing out, so the flight and the
     /// requests out also read over the samples with any (`*_busy_*`), with the
@@ -1912,7 +2016,11 @@ pub(crate) enum RowNum {
     /// Unit: fraction.
     AnnounceShare,
     /// The median busy fraction of the seeds' meters over their samples while a
-    /// swarm streams (Report::busy_median).
+    /// swarm streams (Report::busy_median). Left out under another controller
+    /// than the legacy one (`STRIMS_SIM_CONTROLLER`) where the seeds took no
+    /// meter sample (a controller that pushes in none of their swarms).
+    ///
+    /// None is written as an empty field.
     BusySeedsP50,
     /// `cap_depth_rho`: Spearman's rank correlation of the uplink with the mean
     /// push-tree depth (a stream's hops to the seed), and
@@ -1991,9 +2099,12 @@ pub(crate) enum RowNum {
     /// Chunks received that their node already had
     /// (SwarmSchedulerStats::wasted_chunks), over all chunks received (data
     /// bytes received over the chunk size), summed over the first swarm's hosts
-    /// (Report::duplicates).
+    /// (Report::duplicates). Left out under another controller than the legacy
+    /// one (`STRIMS_SIM_CONTROLLER`), whose scheduler's counter it reads.
     ///
     /// strims-sim: A meaning of its own, distinct from `dup_bytes`.
+    ///
+    /// None is written as an empty field.
     Duplicates,
     /// Over the honest viewers' stats samples from NET_WARM after their arrival
     /// on, in rounds of a second, the share with no honest neighbour (hostile
@@ -2009,15 +2120,17 @@ pub(crate) enum RowNum {
     FrameBytesMean,
     /// The honest viewers' mean share of their channels whose peer asked them
     /// for lazy HAVEs, over their meter samples with channels while a swarm
-    /// streams (Report::lazy_shares).
+    /// streams (Report::lazy_shares). Left out under another controller than
+    /// the legacy one (`STRIMS_SIM_CONTROLLER`), whose push stats it reads.
     ///
-    /// Unit: fraction.
+    /// Unit: fraction. None is written as an empty field.
     HaveLazyInShare,
     /// The honest viewers' mean share of their channels whose peer they ask for
     /// lazy HAVEs, over their meter samples with channels while a swarm streams
-    /// (Report::lazy_shares).
+    /// (Report::lazy_shares). Left out under another controller than the legacy
+    /// one (`STRIMS_SIM_CONTROLLER`), whose push stats it reads.
     ///
-    /// Unit: fraction.
+    /// Unit: fraction. None is written as an empty field.
     HaveLazyOutShare,
     /// Over the intervals `holder_short` counts (an honest viewer holding a
     /// whole copy from the seed at both ends), the median share of what the
@@ -2085,8 +2198,8 @@ pub(crate) enum RowNum {
     /// The upload meter of the first swarm's honest viewers (the seed aside),
     /// by population: the p10, p50 and p90 (`meter_accepting_p10`, ...,
     /// `meter_others_p90`) of the capacity its meter reads
-    /// (`PushStats::upload_capacity`, `meter_samples.capacity_bps`: of a
-    /// viewer, which allocates no copies, the busy time's with
+    /// (`UplinkReadings::capacity`, `meter_samples.capacity_bps`: of a viewer,
+    /// which allocates no copies, the busy time's with
     /// `STRIMS_SIM_EXP=uplink-meter` or not, so the readings of either and the
     /// samples there are of them compare, as the seed's `meter_seed_p*` don't;
     /// with `STRIMS_SIM_EXP=carried-meter` the carried meter's, which every
@@ -2099,16 +2212,20 @@ pub(crate) enum RowNum {
     /// `delivering`, those that pushed a chunk to a subscriber at least once
     /// (`pushed_chunks`); and `others`, those that never accepted one. Left out
     /// without a sample. A sample whose truth is 0 (an outage) is left out
-    /// (`meter_samples` keeps it).
+    /// (`meter_samples` keeps it). Left out under another controller than the
+    /// legacy one (`STRIMS_SIM_CONTROLLER`), whose push stats class the viewers
+    /// into populations.
     ///
     /// strims-sim: Each viewer's samples with a capacity
     /// (`Report::populations`, `Report::window_readings`), over its
     /// incarnations.
+    ///
+    /// None is written as an empty field.
     MeterPopPP(u16),
     /// The first swarm's seed's upload meter: the p10, p50 and p90
     /// (`meter_seed_p10`, `meter_seed_p50`, `meter_seed_p90`) of the capacity
-    /// it reads (`PushStats::upload_capacity`, `meter_samples.capacity_bps`: of
-    /// a seed that allocates the copies of its one hybrid swarm, with
+    /// it reads (`UplinkReadings::capacity`, `meter_samples.capacity_bps`: of a
+    /// seed that allocates the copies of its one hybrid swarm, with
     /// `STRIMS_SIM_EXP=uplink-meter` the uplink meter's, which its budget
     /// takes, and otherwise the busy time's as a relay's admission takes it;
     /// with `STRIMS_SIM_EXP=carried-meter` the carried meter's, whatever the
@@ -2157,20 +2274,30 @@ pub(crate) enum RowNum {
     /// overhead per second over its uplink: its wire bytes up less the chunk
     /// data it sent, over its uplink times the seconds; their median and p90
     /// (`ovh_accepting_p50`, ..., `ovh_others_p90`); left out without a viewer.
+    /// Left out under another controller than the legacy one
+    /// (`STRIMS_SIM_CONTROLLER`), whose push stats class the viewers into
+    /// populations.
     ///
     /// strims-sim: Over the run's seconds (`Report::populations`).
+    ///
+    /// None is written as an empty field.
     OvhPopPP(u16),
     /// The seed's overhead per second over its uplink: wire bytes less ppspp
     /// chunk data, over the uplink times the run's seconds.
     OvhSeed,
     /// Parent changes (prunes and switches) per viewer-minute: over the first
     /// swarm's viewers for the stream's span, or with arrivals or departures
-    /// per minute each viewer was there.
+    /// per minute each viewer was there. Left out under another controller than
+    /// the legacy one (`STRIMS_SIM_CONTROLLER`), whose parent changes it
+    /// counts.
     ///
-    /// Unit: per minute.
+    /// Unit: per minute. None is written as an empty field.
     ParentChangesPerMin,
     /// The highest push commitment over the uplink cap at any host
-    /// (Report::peak_committed).
+    /// (Report::peak_committed). Left out under another controller than the
+    /// legacy one (`STRIMS_SIM_CONTROLLER`), whose push stats it reads.
+    ///
+    /// None is written as an empty field.
     PeakCommitted,
     /// The bytes per link per second of ppspp's PING and PONG messages (9 and
     /// 17 bytes, before their payloads' headers), over every host
@@ -2189,7 +2316,11 @@ pub(crate) enum RowNum {
     /// packets per second through their uplinks.
     PpsP90,
     /// The share of the seeds' meter samples while a swarm streams that had a
-    /// queueing delay (Report::queue_delay_deciles).
+    /// queueing delay (Report::queue_delay_deciles). Left out under another
+    /// controller than the legacy one (`STRIMS_SIM_CONTROLLER`) where the seeds
+    /// took no meter sample (a controller that pushes in none of their swarms).
+    ///
+    /// None is written as an empty field.
     QueueDelaySeedsHad,
     /// Over the samples after the first swarm's startup, the share of its
     /// honest viewers' samples at which the viewer had at least one push
@@ -2212,15 +2343,17 @@ pub(crate) enum RowNum {
     ReqsOutShare,
     /// An adaptive seed's budget changes per minute of stream: consecutive seed
     /// samples of the first swarm, from its start to its stop, whose budgets
-    /// differ.
+    /// differ. Left out under another controller than the legacy one
+    /// (`STRIMS_SIM_CONTROLLER`), whose seed allocation it reads.
     ///
-    /// Unit: per minute.
+    /// Unit: per minute. None is written as an empty field.
     SeedBudgetChangesPerMin,
     /// An adaptive seed's copies changes per minute of stream: consecutive seed
     /// samples of the first swarm, from its start to its stop, whose copies
-    /// differ.
+    /// differ. Left out under another controller than the legacy one
+    /// (`STRIMS_SIM_CONTROLLER`), whose seed allocation it reads.
     ///
-    /// Unit: per minute.
+    /// Unit: per minute. None is written as an empty field.
     SeedCopiesChangesPerMin,
     /// `seed_nbr_up_p50` and `depth1_up_p50`: the median uplink of the seed's
     /// neighbours, and of the viewers it pushes to, each second's median over
@@ -2323,7 +2456,12 @@ pub(crate) enum RowNum {
     /// The share of the uplink queue samples of the first swarm's honest
     /// viewers of each population (`meter_{pop}_p{p}`'s) while a swarm streams
     /// that waited longer than STANDING_QUEUE (Report::standing_queue):
-    /// `standing_accepting`, `standing_delivering`; 0 outside WAN mode.
+    /// `standing_accepting`, `standing_delivering`; 0 outside WAN mode. Left
+    /// out under another controller than the legacy one
+    /// (`STRIMS_SIM_CONTROLLER`), whose push stats class the viewers into
+    /// populations.
+    ///
+    /// None is written as an empty field.
     StandingPop(u16),
     /// The share of the seeds' uplink queue samples while a swarm streams that
     /// waited longer than STANDING_QUEUE (Report::standing_queue); 0 outside
@@ -2890,11 +3028,15 @@ pub(crate) enum RowNums {
     /// Per BUCKET (30 s) of the first swarm's stream from its start, the median
     /// of the upload meter's capacity ÷ the uplink over the samples of each
     /// population's viewers (`meter_{pop}_p{p}`'s), as `meter_bucket_seeds` is
-    /// the seeds'.
+    /// the seeds'. Left out under another controller than the legacy one
+    /// (`STRIMS_SIM_CONTROLLER`), whose push stats class the viewers into
+    /// populations.
+    ///
+    /// None is written as an empty field.
     MeterBucketPop(u16),
     /// **meter readings**: the capacity the node's upload meter reads, the one
     /// its role and `NodeConfig::upload_meter` pick
-    /// (`PushStats::upload_capacity`, `MeterSample::capacity`,
+    /// (`UplinkReadings::capacity`, `MeterSample::capacity`,
     /// `meter_samples.capacity_bps`), ÷ the meter's truth
     /// (`Report::upload_cap_at`). They are the seed's quantiles
     /// `meter_seed_p*`, the populations' `meter_accepting_p*`,
@@ -2919,7 +3061,11 @@ pub(crate) enum RowNums {
     /// window what a full message carries of its link's charge (a TCP segment
     /// of two full packets, or a data channel's full datagram, at its framing);
     /// and its runner's channel bytes over what it handed vnic (1 before any
-    /// such window).
+    /// such window). Left out under another controller than the legacy one
+    /// (`STRIMS_SIM_CONTROLLER`) where the seeds took no meter sample (a
+    /// controller that pushes in none of their swarms).
+    ///
+    /// None is written as an empty field.
     MeterBucketSeeds,
     /// How the upload meter tracked each change of the host's available upload
     /// while a swarm streamed: a step of its uplink's rate, a competing
@@ -2937,13 +3083,20 @@ pub(crate) enum RowNums {
     /// (`meter_off_drop_seeds`, ...) and over the rises
     /// (`meter_off_rise_seeds`, ...) (Report::tracking). Left out where the
     /// role's hosts had no change of its direction
-    /// (`meter_off_{change}_n_{role}` 0, or none).
+    /// (`meter_off_{change}_n_{role}` 0, or none). The `accepting` and
+    /// `delivering` roles' are left out under another controller than the
+    /// legacy one (`STRIMS_SIM_CONTROLLER`), whose push stats class the viewers
+    /// into populations.
+    ///
+    /// None is written as an empty field.
     MeterOffChangeRole(u16),
     /// The p10, p50 and p90 in ms of the seeds' meters' queueing delay while a
     /// swarm streams, over the samples that had one
-    /// (Report::queue_delay_deciles).
+    /// (Report::queue_delay_deciles). Left out under another controller than
+    /// the legacy one (`STRIMS_SIM_CONTROLLER`) where the seeds took no meter
+    /// sample (a controller that pushes in none of their swarms).
     ///
-    /// Unit: ms.
+    /// Unit: ms. None is written as an empty field.
     QueueDelaySeedsMs,
 }
 
@@ -3199,29 +3352,34 @@ pub(crate) mod cols {
         Present,
         /// Over the viewers, pushes before their deadline, deadlines released
         /// to pull, and parents pruned (`hits`, `misses`, `pruned`, in that
-        /// order).
+        /// order). -1 under another controller than the legacy one
+        /// (`STRIMS_SIM_CONTROLLER`), whose counter it is.
         ///
         /// None is written as -1.
         Hits,
         /// Over the viewers, pushes before their deadline, deadlines released
         /// to pull, and parents pruned (`hits`, `misses`, `pruned`, in that
-        /// order).
+        /// order). -1 under another controller than the legacy one
+        /// (`STRIMS_SIM_CONTROLLER`), whose counter it is.
         ///
         /// None is written as -1.
         Misses,
         /// Over the viewers, pushes before their deadline, deadlines released
         /// to pull, and parents pruned (`hits`, `misses`, `pruned`, in that
-        /// order).
+        /// order). -1 under another controller than the legacy one
+        /// (`STRIMS_SIM_CONTROLLER`), whose counter it is.
         ///
         /// None is written as -1.
         Pruned,
-        /// The viewers' median count of streams with an open parent.
+        /// The viewers' median count of streams with an open parent. -1 under
+        /// another controller than the legacy one (`STRIMS_SIM_CONTROLLER`),
+        /// whose counter it is.
         ///
         /// None is written as -1.
         Parents,
-        /// the capacity the seed's meter reads, `PushStats::upload_capacity`,
-        /// at the second's end: its last reading of the second, at the stats
-        /// tick (the sample) the second's counters come from
+        /// the capacity the seed's meter reads, `UplinkReadings::capacity`, at
+        /// the second's end: its last reading of the second, at the stats tick
+        /// (the sample) the second's counters come from
         ///
         /// None is written as -1.
         Capacity,
@@ -3236,17 +3394,20 @@ pub(crate) mod cols {
         /// None is written as -1.
         Avail,
         /// The adaptive seed's copies at the second's middle (as of the tick
-        /// that opens it).
+        /// that opens it). -1 under another controller than the legacy one
+        /// (`STRIMS_SIM_CONTROLLER`), whose counter it is.
         ///
         /// None is written as -1.
         Copies,
         /// Chunks the seed sent, and of them pushes (`sent`, `pushed`, in that
-        /// order).
+        /// order). -1 under another controller than the legacy one
+        /// (`STRIMS_SIM_CONTROLLER`), whose counter it is.
         ///
         /// None is written as -1.
         Sent,
         /// Chunks the seed sent, and of them pushes (`sent`, `pushed`, in that
-        /// order).
+        /// order). -1 under another controller than the legacy one
+        /// (`STRIMS_SIM_CONTROLLER`), whose counter it is.
         ///
         /// None is written as -1.
         Pushed,
@@ -3266,7 +3427,8 @@ pub(crate) mod cols {
         ViewerOvh,
         /// the capacity reading the seed's budget was measured from,
         /// `PushStats::seed_budget_capacity`, at `capacity`'s reading, the
-        /// second's end
+        /// second's end. -1 under another controller than the legacy one
+        /// (`STRIMS_SIM_CONTROLLER`), whose counter it is.
         ///
         /// strims-sim: 0 until measured, -1 without a reading
         ///
@@ -3553,7 +3715,11 @@ pub(crate) mod cols {
         /// capture time less the node's egress delay, and no SACKs (a data
         /// channel's, inside DTLS, count with its data: the up_sack columns are
         /// empty); the queries add its class's overhead (scoring.sql's
-        /// link_overhead).
+        /// link_overhead). Empty under another controller than the legacy one
+        /// (`STRIMS_SIM_CONTROLLER`): its counters (`timeouts`, `wasted`,
+        /// `answers_refused`, `answers_dropped`, `switched`, `shed`,
+        /// `sheds_sent`) and the waits; the runner's (the message bytes and the
+        /// payloads) are written under any.
         ///
         /// None is written as -1.
         WhoCounter(u16),
@@ -3607,21 +3773,26 @@ pub(crate) mod cols {
         /// None is written as -1.
         Present,
         /// Pushes before their deadline in the bin, over the honest viewers
-        /// present.
+        /// present. Empty under another controller than the legacy one
+        /// (`STRIMS_SIM_CONTROLLER`), whose counter it is.
         ///
         /// None is written as -1.
         Hits,
         /// Deadlines released to pull in the bin, over the honest viewers
-        /// present.
+        /// present. Empty under another controller than the legacy one
+        /// (`STRIMS_SIM_CONTROLLER`), whose counter it is.
         ///
         /// None is written as -1.
         Misses,
-        /// Parents pruned in the bin, over the honest viewers present.
+        /// Parents pruned in the bin, over the honest viewers present. Empty
+        /// under another controller than the legacy one
+        /// (`STRIMS_SIM_CONTROLLER`), whose counter it is.
         ///
         /// None is written as -1.
         Pruned,
         /// The honest viewers present's median count of streams with an open
-        /// parent, at the bin's end.
+        /// parent, at the bin's end. Empty under another controller than the
+        /// legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is.
         ///
         /// None is written as -1.
         Parents,
@@ -3673,11 +3844,19 @@ pub(crate) mod cols {
         ///
         /// None is written as -1.
         ViewerSmallPackets,
-        /// the capacity the node's meter reads, `PushStats::upload_capacity`
+        /// the capacity the node's meter reads, `UplinkReadings::capacity`.
+        /// Empty under another controller than the legacy one
+        /// (`STRIMS_SIM_CONTROLLER`) where the seed's swarm took no reading
+        /// (its controller doesn't push in it), where under the legacy one it
+        /// reads 0.
         ///
         /// None is written as -1.
         Capacity,
         /// The seed's meter's busy fraction, in thousandths, at the bin's end.
+        /// Empty under another controller than the legacy one
+        /// (`STRIMS_SIM_CONTROLLER`) where the seed's swarm took no reading
+        /// (its controller doesn't push in it), where under the legacy one it
+        /// reads 0.
         ///
         /// None is written as -1.
         Busy,
@@ -3688,15 +3867,19 @@ pub(crate) mod cols {
         ///
         /// None is written as -1.
         Avail,
-        /// The adaptive seed's copies at the bin's end.
+        /// The adaptive seed's copies at the bin's end. Empty under another
+        /// controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose
+        /// counter it is.
         ///
         /// None is written as -1.
         Copies,
-        /// Chunks the seed sent in the bin.
+        /// Chunks the seed sent in the bin. Empty under another controller than
+        /// the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is.
         ///
         /// None is written as -1.
         Sent,
-        /// Chunks the seed pushed in the bin.
+        /// Chunks the seed pushed in the bin. Empty under another controller
+        /// than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is.
         ///
         /// None is written as -1.
         Pushed,
@@ -3748,7 +3931,9 @@ pub(crate) mod cols {
         /// None is written as -1.
         SeedSmallPackets,
         /// the capacity reading the seed's budget was measured from, at the
-        /// bin's end: `PushStats::seed_budget_capacity`, empty until measured
+        /// bin's end: `PushStats::seed_budget_capacity`, empty until measured.
+        /// Empty under another controller than the legacy one
+        /// (`STRIMS_SIM_CONTROLLER`), whose counter it is.
         ///
         /// None is written as -1.
         BudgetCapacity,
@@ -4944,7 +5129,11 @@ pub(crate) mod cols {
         /// capture time less the node's egress delay, and no SACKs (a data
         /// channel's, inside DTLS, count with its data: the up_sack columns are
         /// empty); the queries add its class's overhead (scoring.sql's
-        /// link_overhead).
+        /// link_overhead). Empty under another controller than the legacy one
+        /// (`STRIMS_SIM_CONTROLLER`): its counters (`timeouts`, `wasted`,
+        /// `answers_refused`, `answers_dropped`, `switched`, `shed`,
+        /// `sheds_sent`) and the waits; the runner's (the message bytes and the
+        /// payloads) are written under any.
         ///
         /// None is written as an empty field.
         Counter(u16),
@@ -4960,13 +5149,20 @@ pub(crate) mod cols {
         ///
         /// None is written as -1.
         Viewer,
-        /// The node's pushes before their deadline in the bin.
+        /// The node's pushes before their deadline in the bin. Empty under
+        /// another controller than the legacy one (`STRIMS_SIM_CONTROLLER`),
+        /// whose counter it is.
         Hits,
-        /// The node's deadlines released to pull in the bin.
+        /// The node's deadlines released to pull in the bin. Empty under
+        /// another controller than the legacy one (`STRIMS_SIM_CONTROLLER`),
+        /// whose counter it is.
         Misses,
-        /// The node's parents pruned in the bin.
+        /// The node's parents pruned in the bin. Empty under another controller
+        /// than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is.
         Pruned,
-        /// The node's streams with an open parent at the bin's end.
+        /// The node's streams with an open parent at the bin's end. Empty under
+        /// another controller than the legacy one (`STRIMS_SIM_CONTROLLER`),
+        /// whose counter it is.
         Parents,
         /// Bytes the node wrote to its links that weren't chunk data, in the
         /// bin.
@@ -5220,7 +5416,7 @@ pub(crate) mod cols {
         /// None is written as an empty field.
         Role,
         /// The capacity the node's upload meter reads at the sample
-        /// (`MeterSample::capacity`, `PushStats::upload_capacity`), of the one
+        /// (`MeterSample::capacity`, `UplinkReadings::capacity`), of the one
         /// meter it has by its role: with `STRIMS_SIM_EXP=uplink-meter`
         /// (`NodeConfig::upload_meter`'s `Uplink`) a seed that allocates the
         /// copies of its one hybrid swarm has the uplink meter, whose one
@@ -5279,7 +5475,7 @@ pub(crate) mod cols {
         /// Unit: bytes/s. None is written as an empty field.
         AvailBps,
         /// The upload meter's write rate at the sample (`MeterSample::rate`,
-        /// `PushStats::upload_rate`): the bytes the node handed its links per
+        /// `UplinkReadings::rate`): the bytes the node handed its links per
         /// second over the meter's window, payload and framing as the runner
         /// wrote them.
         ///
@@ -5287,11 +5483,11 @@ pub(crate) mod cols {
         RateBps,
         /// The share of the meter's window in which some peer had data queued
         /// in the runner, in thousandths (`MeterSample::busy_permille`,
-        /// `PushStats::upload_busy_permille`).
+        /// `UplinkReadings::busy_permille`).
         BusyPermille,
         /// The meter's queueing delay past the runner, from the driver's probes
         /// of its links (`MeterSample::queue_delay_ms`,
-        /// `PushStats::upload_queue_delay`); empty with too few peers to read
+        /// `UplinkReadings::queue_delay`); empty with too few peers to read
         /// one.
         ///
         /// Unit: ms. None is written as an empty field.
@@ -5320,16 +5516,23 @@ pub(crate) mod cols {
         /// The push subscriptions the node served in the first swarm at the
         /// sample (`MeterSample::children`, `PushStats::children`); empty where
         /// the node ran no hybrid scheduler of the first swarm then, as at a
-        /// host that isn't in it.
+        /// host that isn't in it. Empty under another controller than the
+        /// legacy one (`STRIMS_SIM_CONTROLLER`).
         ///
         /// None is written as an empty field.
         Children,
         /// The STREAM_REQUESTs the node had answered, accepted or declined,
         /// over its hybrid swarms since its incarnation started
-        /// (`MeterSample::requests_in`): cumulative.
+        /// (`MeterSample::requests_in`): cumulative; empty under another
+        /// controller than the legacy one.
+        ///
+        /// None is written as an empty field.
         RequestsIn,
         /// Of `requests_in`, those the node declined (`MeterSample::rejected`):
-        /// cumulative over the incarnation.
+        /// cumulative over the incarnation; empty under another controller than
+        /// the legacy one.
+        ///
+        /// None is written as an empty field.
         Rejected,
         /// The bytes the node's driver had handed its links since its
         /// incarnation started (`MeterSample::bytes_written`,
@@ -5358,7 +5561,8 @@ pub(crate) mod cols {
         /// and the carried meter (`carried-meter`) what `capacity_bps` was at
         /// the check; empty at a node that doesn't seed the first swarm
         /// adaptively, another swarm's seed among them, and before the budget
-        /// is measured.
+        /// is measured. Empty under another controller than the legacy one
+        /// (`STRIMS_SIM_CONTROLLER`).
         ///
         /// Unit: bytes/s. None is written as an empty field.
         BudgetCapacityBps,
@@ -5369,7 +5573,8 @@ pub(crate) mod cols {
         /// what it wrote lately; empty before the budget is measured, where the
         /// check read no fresh round trips, of the uplink meter and the carried
         /// meter, whose growth nothing bounds, and at nodes that don't seed the
-        /// first swarm.
+        /// first swarm. Empty under another controller than the legacy one
+        /// (`STRIMS_SIM_CONTROLLER`).
         ///
         /// Unit: ms. None is written as an empty field.
         LatestFloorMs,
@@ -5377,21 +5582,24 @@ pub(crate) mod cols {
         /// (`SeedSample::budget`, `PushStats::seed_budget`): its latest state
         /// change in the first swarm at or before the sample
         /// (`RunnerReport::seed_changes`); empty until measured, and at nodes
-        /// that don't seed the first swarm.
+        /// that don't seed the first swarm. Empty under another controller than
+        /// the legacy one (`STRIMS_SIM_CONTROLLER`).
         ///
         /// None is written as an empty field.
         Budget,
         /// The adaptive seed's copy window at the sample (`SeedSample::window`,
         /// `PushStats::seed_window`), as of its latest state change in the
         /// first swarm at or before it; empty at nodes that don't seed the
-        /// first swarm.
+        /// first swarm. Empty under another controller than the legacy one
+        /// (`STRIMS_SIM_CONTROLLER`).
         ///
         /// None is written as an empty field.
         Window,
         /// The copies the adaptive seed had in effect at the sample
         /// (`SeedSample::copies`, `PushStats::seed_copies`), as of its latest
         /// state change in the first swarm at or before it; empty at nodes that
-        /// don't seed the first swarm.
+        /// don't seed the first swarm. Empty under another controller than the
+        /// legacy one (`STRIMS_SIM_CONTROLLER`).
         ///
         /// None is written as an empty field.
         Copies,
@@ -5399,7 +5607,8 @@ pub(crate) mod cols {
         /// was measured (`SeedSample::first_wave`,
         /// `PushStats::seed_first_wave`), as of its latest state change in the
         /// first swarm at or before the sample; empty at nodes that don't seed
-        /// the first swarm.
+        /// the first swarm. Empty under another controller than the legacy one
+        /// (`STRIMS_SIM_CONTROLLER`).
         ///
         /// None is written as an empty field.
         FirstWave,
@@ -5410,7 +5619,8 @@ pub(crate) mod cols {
         /// (`SeedSample::first_wave_capacity`,
         /// `PushStats::seed_first_wave_capacity`), as of its latest state
         /// change in the first swarm at or before the sample; empty at nodes
-        /// that don't seed the first swarm.
+        /// that don't seed the first swarm. Empty under another controller than
+        /// the legacy one (`STRIMS_SIM_CONTROLLER`).
         ///
         /// Unit: bytes/s. None is written as an empty field.
         FirstWaveCapacityBps,

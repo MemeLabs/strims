@@ -106,19 +106,22 @@ sims = ["strims-sim"]
 type = "num"
 unit = "ms"
 params = { reading = ["qd", "qdv", "qdb", "qdbi", "qdl"], role = ["seeds", "accepting", "delivering"] }
-description = "The row's `<reading>_err_<role>_ms`, `<reading>_fp_<role>` and `<reading>_fn_<role>` score the meter's delay (`qd`), vnic's path excess (`qdv`) and queued time (`qdb`) against the standing queue, and the queued time (`qdbi`) and the latest round trips' excess (`qdl`) against the wait at the moment."
+none = "empty"
+description = "The row's `<reading>_err_<role>_ms`, `<reading>_fp_<role>` and `<reading>_fn_<role>` score the meter's delay (`qd`), vnic's path excess (`qdv`) and queued time (`qdb`) against the standing queue, and the queued time (`qdbi`) and the latest round trips' excess (`qdl`) against the wait at the moment. The `accepting` and `delivering` roles' are left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose push stats class the viewers into populations."
 
 [rows."{reading}_fn_{role}"]
 sims = ["strims-sim"]
 type = "num"
 params = { reading = ["qd", "qdv", "qdb", "qdbi", "qdl"], role = ["seeds", "accepting", "delivering"] }
-description = "In WAN mode, the share of the truth's positives that reading `reading` read negative, over the meter samples of role `role` (`seeds`, the swarms' seeds; `accepting` and `delivering`, the first swarm's honest viewers of each population, `meter_{pop}_p{p}`'s) while a swarm streams (Report::queue_delay_accuracy), the readings and thresholds as `{reading}_fp_{role}`'s. Left out without samples."
+none = "empty"
+description = "In WAN mode, the share of the truth's positives that reading `reading` read negative, over the meter samples of role `role` (`seeds`, the swarms' seeds; `accepting` and `delivering`, the first swarm's honest viewers of each population, `meter_{pop}_p{p}`'s) while a swarm streams (Report::queue_delay_accuracy), the readings and thresholds as `{reading}_fp_{role}`'s. Left out without samples. The `accepting` and `delivering` roles' are left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose push stats class the viewers into populations."
 
 [rows."{reading}_fp_{role}"]
 sims = ["strims-sim"]
 type = "num"
 params = { reading = ["qd", "qdv", "qdb", "qdbi", "qdl"], role = ["seeds", "accepting", "delivering"] }
-description = "In WAN mode, the share of the truth's negatives that reading `reading` read positive, over the meter samples of role `role` (`seeds`, the swarms' seeds; `accepting` and `delivering`, the first swarm's honest viewers of each population, `meter_{pop}_p{p}`'s) while a swarm streams (Report::queue_delay_accuracy): `qd`, `qdv` and `qdb` (the meter's delay, vnic's path excess and queued time) against the standing queue, `qdbi` and `qdl` (the queued time, the latest round trips' excess) against the wait at the moment; positive from QUEUE_DELAY_THRESHOLD_MS, the truth from SATURATED_STANDING_MS. Left out without samples."
+none = "empty"
+description = "In WAN mode, the share of the truth's negatives that reading `reading` read positive, over the meter samples of role `role` (`seeds`, the swarms' seeds; `accepting` and `delivering`, the first swarm's honest viewers of each population, `meter_{pop}_p{p}`'s) while a swarm streams (Report::queue_delay_accuracy): `qd`, `qdv` and `qdb` (the meter's delay, vnic's path excess and queued time) against the standing queue, `qdbi` and `qdl` (the queued time, the latest round trips' excess) against the wait at the moment; positive from QUEUE_DELAY_THRESHOLD_MS, the truth from SATURATED_STANDING_MS. Left out without samples. The `accepting` and `delivering` roles' are left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose push stats class the viewers into populations."
 
 [rows."{window}_p{p}"]
 sims = ["strims-sim"]
@@ -273,7 +276,8 @@ description = "Per BUCKET (30 s) of the first swarm's stream time from its start
 [rows.busy_seeds_p50]
 sims = ["strims-sim"]
 type = "num"
-description = "The median busy fraction of the seeds' meters over their samples while a swarm streams (Report::busy_median)."
+none = "empty"
+description = "The median busy fraction of the seeds' meters over their samples while a swarm streams (Report::busy_median). Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`) where the seeds took no meter sample (a controller that pushes in none of their swarms)."
 
 [rows.cap_depth_rho]
 sims = ["strims-sim"]
@@ -382,13 +386,15 @@ description = "Over the honest viewers' stats samples from NET_WARM after their 
 [rows.declined]
 sims = ["strims-sim"]
 type = "int"
-description = "The STREAM_REQUESTs the first swarm's honest viewers (the seed aside) declined as parents, each counted at the viewer's first sample after it, from its previous sample of the same incarnation (an incarnation's first sample counts none): `declined_idle`'s denominator."
+none = "empty"
+description = "The STREAM_REQUESTs the first swarm's honest viewers (the seed aside) declined as parents, each counted at the viewer's first sample after it, from its previous sample of the same incarnation (an incarnation's first sample counts none): `declined_idle`'s denominator. Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose push stats it reads."
 notes.strims-sim = "At its meter samples, each stats tick (Report::declined)."
 
 [rows.declined_idle]
 sims = ["strims-sim"]
 type = "int"
-description = "Of `declined`, the STREAM_REQUESTs declined idle: at a sample at which the bytes the viewer sent since its previous one, per second, were under half the upload it could make then (its uplink's steps and competing uploads in)."
+none = "empty"
+description = "Of `declined`, the STREAM_REQUESTs declined idle: at a sample at which the bytes the viewer sent since its previous one, per second, were under half the upload it could make then (its uplink's steps and competing uploads in). Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose push stats it reads."
 notes.strims-sim = "The bytes it handed to vnic (`MeterSample::bytes_written`) against `Report::upload_cap_at` at the sample."
 
 [rows.delivery]
@@ -503,7 +509,8 @@ description = "The waste in the honest viewers' inbound data: data bytes receive
 [rows.duplicates]
 sims = ["strims-sim"]
 type = "num"
-description = "Chunks received that their node already had (SwarmSchedulerStats::wasted_chunks), over all chunks received (data bytes received over the chunk size), summed over the first swarm's hosts (Report::duplicates)."
+none = "empty"
+description = "Chunks received that their node already had (SwarmSchedulerStats::wasted_chunks), over all chunks received (data bytes received over the chunk size), summed over the first swarm's hosts (Report::duplicates). Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose scheduler's counter it reads."
 notes.strims-sim = "A meaning of its own, distinct from `dup_bytes`."
 
 [rows.echo_forged]
@@ -644,13 +651,15 @@ description = "The longest a greedy viewer held a slot without a break, sampled 
 sims = ["strims-sim"]
 type = "num"
 unit = "fraction"
-description = "The honest viewers' mean share of their channels whose peer asked them for lazy HAVEs, over their meter samples with channels while a swarm streams (Report::lazy_shares)."
+none = "empty"
+description = "The honest viewers' mean share of their channels whose peer asked them for lazy HAVEs, over their meter samples with channels while a swarm streams (Report::lazy_shares). Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose push stats it reads."
 
 [rows.have_lazy_out_share]
 sims = ["strims-sim"]
 type = "num"
 unit = "fraction"
-description = "The honest viewers' mean share of their channels whose peer they ask for lazy HAVEs, over their meter samples with channels while a swarm streams (Report::lazy_shares)."
+none = "empty"
+description = "The honest viewers' mean share of their channels whose peer they ask for lazy HAVEs, over their meter samples with channels while a swarm streams (Report::lazy_shares). Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose push stats it reads."
 
 [rows.hogs]
 sims = ["strims-sim"]
@@ -861,27 +870,30 @@ sims = ["strims-sim"]
 type = "num"
 params = { pop = ["accepting", "delivering", "others"], p = ["10", "50", "90"] }
 consts.strims-sim = ["p"]
-description = "The upload meter of the first swarm's honest viewers (the seed aside), by population: the p10, p50 and p90 (`meter_accepting_p10`, ..., `meter_others_p90`) of the capacity its meter reads (`PushStats::upload_capacity`, `meter_samples.capacity_bps`: of a viewer, which allocates no copies, the busy time's with `STRIMS_SIM_EXP=uplink-meter` or not, so the readings of either and the samples there are of them compare, as the seed's `meter_seed_p*` don't; with `STRIMS_SIM_EXP=carried-meter` the carried meter's, which every node has) over what the viewer could upload (the meter's truth, `Report::upload_cap_at`: see `meter_bucket_seeds`), at each sample from the end of the startup phase to the stream's last write (`meter_seed_p*`'s window). Each viewer is classed over the whole run, and all its samples count: `accepting`, those that accepted a subscription as a parent at least once (`PushStats::accepted`); `delivering`, those that pushed a chunk to a subscriber at least once (`pushed_chunks`); and `others`, those that never accepted one. Left out without a sample. A sample whose truth is 0 (an outage) is left out (`meter_samples` keeps it)."
+none = "empty"
+description = "The upload meter of the first swarm's honest viewers (the seed aside), by population: the p10, p50 and p90 (`meter_accepting_p10`, ..., `meter_others_p90`) of the capacity its meter reads (`UplinkReadings::capacity`, `meter_samples.capacity_bps`: of a viewer, which allocates no copies, the busy time's with `STRIMS_SIM_EXP=uplink-meter` or not, so the readings of either and the samples there are of them compare, as the seed's `meter_seed_p*` don't; with `STRIMS_SIM_EXP=carried-meter` the carried meter's, which every node has) over what the viewer could upload (the meter's truth, `Report::upload_cap_at`: see `meter_bucket_seeds`), at each sample from the end of the startup phase to the stream's last write (`meter_seed_p*`'s window). Each viewer is classed over the whole run, and all its samples count: `accepting`, those that accepted a subscription as a parent at least once (`PushStats::accepted`); `delivering`, those that pushed a chunk to a subscriber at least once (`pushed_chunks`); and `others`, those that never accepted one. Left out without a sample. A sample whose truth is 0 (an outage) is left out (`meter_samples` keeps it). Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose push stats class the viewers into populations."
 notes.strims-sim = "Each viewer's samples with a capacity (`Report::populations`, `Report::window_readings`), over its incarnations."
 
 [rows."n_{pop}"]
 sims = ["strims-sim"]
 type = "int"
 params = { pop = ["accepting", "delivering", "others"] }
-description = "The first swarm's honest viewers (the seed aside) in each population (`meter_{pop}_p{p}`'s): `n_accepting`, `n_delivering`, `n_others`."
+none = "empty"
+description = "The first swarm's honest viewers (the seed aside) in each population (`meter_{pop}_p{p}`'s): `n_accepting`, `n_delivering`, `n_others`. Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose push stats class the viewers into populations."
 
 [rows."meter_bucket_{pop}"]
 sims = ["strims-sim"]
 type = "nums"
 params = { pop = ["accepting", "delivering", "others"] }
-description = "Per BUCKET (30 s) of the first swarm's stream from its start, the median of the upload meter's capacity ÷ the uplink over the samples of each population's viewers (`meter_{pop}_p{p}`'s), as `meter_bucket_seeds` is the seeds'."
+none = "empty"
+description = "Per BUCKET (30 s) of the first swarm's stream from its start, the median of the upload meter's capacity ÷ the uplink over the samples of each population's viewers (`meter_{pop}_p{p}`'s), as `meter_bucket_seeds` is the seeds'. Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose push stats class the viewers into populations."
 
 [rows."meter_seed_p{p}"]
 sims = ["strims-sim"]
 type = "num"
 params = { p = ["10", "50", "90"] }
 consts.strims-sim = ["p"]
-description = "The first swarm's seed's upload meter: the p10, p50 and p90 (`meter_seed_p10`, `meter_seed_p50`, `meter_seed_p90`) of the capacity it reads (`PushStats::upload_capacity`, `meter_samples.capacity_bps`: of a seed that allocates the copies of its one hybrid swarm, with `STRIMS_SIM_EXP=uplink-meter` the uplink meter's, which its budget takes, and otherwise the busy time's as a relay's admission takes it; with `STRIMS_SIM_EXP=carried-meter` the carried meter's, whatever the seed's swarms, which its budget and its admission take alike; with `uplink-meter` the busy time's in runs that have `meter_samples.metered_bps`, so don't pool them across the commit that retired it) over what the seed could upload (the meter's truth, `Report::upload_cap_at`: see `meter_bucket_seeds`), at each of its samples from the end of the startup phase (`STARTUP_SECS` after the stream's first write, vocab.toml's `start` horizon) to the stream's last write. Left out without a sample there (a stream no longer than its startup). A sample whose truth is 0 (an outage) has no ratio and is left out (`meter_samples` keeps it); `meter_seed_outage_share` and `meter_seed_outage_over_bps_p{p}` score it."
+description = "The first swarm's seed's upload meter: the p10, p50 and p90 (`meter_seed_p10`, `meter_seed_p50`, `meter_seed_p90`) of the capacity it reads (`UplinkReadings::capacity`, `meter_samples.capacity_bps`: of a seed that allocates the copies of its one hybrid swarm, with `STRIMS_SIM_EXP=uplink-meter` the uplink meter's, which its budget takes, and otherwise the busy time's as a relay's admission takes it; with `STRIMS_SIM_EXP=carried-meter` the carried meter's, whatever the seed's swarms, which its budget and its admission take alike; with `uplink-meter` the busy time's in runs that have `meter_samples.metered_bps`, so don't pool them across the commit that retired it) over what the seed could upload (the meter's truth, `Report::upload_cap_at`: see `meter_bucket_seeds`), at each of its samples from the end of the startup phase (`STARTUP_SECS` after the stream's first write, vocab.toml's `start` horizon) to the stream's last write. Left out without a sample there (a stream no longer than its startup). A sample whose truth is 0 (an outage) has no ratio and is left out (`meter_samples` keeps it); `meter_seed_outage_share` and `meter_seed_outage_over_bps_p{p}` score it."
 notes.strims-sim = "Each sample one with a capacity (`Report::seed_meter`)."
 
 [rows.meter_seed_outage_share]
@@ -897,7 +909,7 @@ type = "int"
 unit = "bytes/s"
 params = { p = ["50", "90"] }
 consts.strims-sim = ["p"]
-description = "The p50 and p90 (`meter_seed_outage_over_bps_p50`, `meter_seed_outage_over_bps_p90`) of the first swarm's seed's upload meter at its samples whose truth is 0 (`meter_seed_outage_share`'s, each with a reading): its capacity (`PushStats::upload_capacity`, `meter_seed_p*`'s) in bytes per second, all of it an over-read of a link that carried nothing for the seed. A sample without a reading (a capacity of 0, which the push policy takes as none) isn't among them, as `meter_seed_p*` leaves it out. Left out without such a sample."
+description = "The p50 and p90 (`meter_seed_outage_over_bps_p50`, `meter_seed_outage_over_bps_p90`) of the first swarm's seed's upload meter at its samples whose truth is 0 (`meter_seed_outage_share`'s, each with a reading): its capacity (`UplinkReadings::capacity`, `meter_seed_p*`'s) in bytes per second, all of it an over-read of a link that carried nothing for the seed. A sample without a reading (a capacity of 0, which the push policy takes as none) isn't among them, as `meter_seed_p*` leaves it out. Left out without such a sample."
 notes.strims-sim = "`Report::seed_outages`. A told seed (`STRIMS_SIM_KNOWN_UPLINK`) is told 0 there, which the node takes as no capacity known, so its meter measures."
 
 [rows."meter_budget_seed_p{p}"]
@@ -910,7 +922,8 @@ description = "The first swarm's seed's budget reading: the capacity its latest 
 [rows.meter_bucket_seeds]
 sims = ["strims-sim"]
 type = "nums"
-description = "**meter readings**: the capacity the node's upload meter reads, the one its role and `NodeConfig::upload_meter` pick (`PushStats::upload_capacity`, `MeterSample::capacity`, `meter_samples.capacity_bps`), ÷ the meter's truth (`Report::upload_cap_at`). They are the seed's quantiles `meter_seed_p*`, the populations' `meter_accepting_p*`, `meter_delivering_p*` and `meter_others_p*`, their median per bucket over the seeds' samples (`meter_bucket_seeds`) and the populations' (`meter_bucket_accepting`, `meter_bucket_delivering`, `meter_bucket_others`), and how the meter tracked changes (`meter_off_{change}_{role}`). The meter's truth is what the host could upload over the second before the sample, in the meter's units: the data bytes its runner writes (`UploadInfo::rate`'s, its channel payloads). It is what the host's uplink carries over that second (its rate's mean, its steps' from their times; with a capacity schedule, its opportunities in that second), less what its link charged its competing uploads in it, times the host's share of its link in channel bytes (`Report::own_share`, a property of its link, its transports and vnic), and at most its rate limit. That share is the product of two ratios, each over the host's near-saturated sample windows so far (those whose own charge is at least `NEAR_SATURATED`, 0.8, of what its link could carry for it): the bytes its transports took of its messages over what its link charged their first transmissions as they went to it (resends, pure acknowledgements and competing uploads apart), and before any such window what a full message carries of its link's charge (a TCP segment of two full packets, or a data channel's full datagram, at its framing); and its runner's channel bytes over what it handed vnic (1 before any such window)."
+none = "empty"
+description = "**meter readings**: the capacity the node's upload meter reads, the one its role and `NodeConfig::upload_meter` pick (`UplinkReadings::capacity`, `MeterSample::capacity`, `meter_samples.capacity_bps`), ÷ the meter's truth (`Report::upload_cap_at`). They are the seed's quantiles `meter_seed_p*`, the populations' `meter_accepting_p*`, `meter_delivering_p*` and `meter_others_p*`, their median per bucket over the seeds' samples (`meter_bucket_seeds`) and the populations' (`meter_bucket_accepting`, `meter_bucket_delivering`, `meter_bucket_others`), and how the meter tracked changes (`meter_off_{change}_{role}`). The meter's truth is what the host could upload over the second before the sample, in the meter's units: the data bytes its runner writes (`UploadInfo::rate`'s, its channel payloads). It is what the host's uplink carries over that second (its rate's mean, its steps' from their times; with a capacity schedule, its opportunities in that second), less what its link charged its competing uploads in it, times the host's share of its link in channel bytes (`Report::own_share`, a property of its link, its transports and vnic), and at most its rate limit. That share is the product of two ratios, each over the host's near-saturated sample windows so far (those whose own charge is at least `NEAR_SATURATED`, 0.8, of what its link could carry for it): the bytes its transports took of its messages over what its link charged their first transmissions as they went to it (resends, pure acknowledgements and competing uploads apart), and before any such window what a full message carries of its link's charge (a TCP segment of two full packets, or a data channel's full datagram, at its framing); and its runner's channel bytes over what it handed vnic (1 before any such window). Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`) where the seeds took no meter sample (a controller that pushes in none of their swarms)."
 
 [rows.msgs_per_payload]
 sims = ["strims-sim"]
@@ -927,20 +940,23 @@ description = "The swarms' seeds (`n_seeds`, `Report::seeds`); the populations' 
 sims = ["strims-sim"]
 type = "nums"
 params = { change = ["drop", "rise"], role = ["seeds", "accepting", "delivering"] }
-description = "How the upload meter tracked each change of the host's available upload while a swarm streamed: a step of its uplink's rate, a competing upload's start or stop, and an outage's start and end (a gap of its capacity schedule longer than a second, over which its truth falls to 0: a drop at the last delivery opportunity before the gap, a rise at the first after). Over the hosts of role `role` (`seeds`, the swarms' seeds; `accepting` and `delivering`, the first swarm's honest viewers of each population, `meter_{pop}_p{p}`'s), of the meter's samples from the change to the next, the share that read more than TRACK_BAND off the truth (`Report::upload_cap_at`), every sample whose truth was 0 counting off, as every sample without a reading (a capacity of 0) does, whatever the truth: a meter without a reading hasn't followed the change, whichever way it went. Its median and its largest over the drops (`meter_off_drop_seeds`, ...) and over the rises (`meter_off_rise_seeds`, ...) (Report::tracking). Left out where the role's hosts had no change of its direction (`meter_off_{change}_n_{role}` 0, or none)."
+none = "empty"
+description = "How the upload meter tracked each change of the host's available upload while a swarm streamed: a step of its uplink's rate, a competing upload's start or stop, and an outage's start and end (a gap of its capacity schedule longer than a second, over which its truth falls to 0: a drop at the last delivery opportunity before the gap, a rise at the first after). Over the hosts of role `role` (`seeds`, the swarms' seeds; `accepting` and `delivering`, the first swarm's honest viewers of each population, `meter_{pop}_p{p}`'s), of the meter's samples from the change to the next, the share that read more than TRACK_BAND off the truth (`Report::upload_cap_at`), every sample whose truth was 0 counting off, as every sample without a reading (a capacity of 0) does, whatever the truth: a meter without a reading hasn't followed the change, whichever way it went. Its median and its largest over the drops (`meter_off_drop_seeds`, ...) and over the rises (`meter_off_rise_seeds`, ...) (Report::tracking). Left out where the role's hosts had no change of its direction (`meter_off_{change}_n_{role}` 0, or none). The `accepting` and `delivering` roles' are left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose push stats class the viewers into populations."
 
 [rows."meter_off_{change}_n_{role}"]
 sims = ["strims-sim"]
 type = "int"
 params = { change = ["drop", "rise"], role = ["seeds", "accepting", "delivering"] }
-description = "The changes of the available upload that `meter_off_{change}_{role}` measured at the hosts of role `role`, those with a sample it judged before the next: drops (`meter_off_drop_n_seeds`, ...) and rises (`meter_off_rise_n_seeds`, ...) (Report::tracking). 0 where they had changes of the other direction alone, and left out where they had none."
+none = "empty"
+description = "The changes of the available upload that `meter_off_{change}_{role}` measured at the hosts of role `role`, those with a sample it judged before the next: drops (`meter_off_drop_n_seeds`, ...) and rises (`meter_off_rise_n_seeds`, ...) (Report::tracking). 0 where they had changes of the other direction alone, and left out where they had none. The `accepting` and `delivering` roles' are left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose push stats class the viewers into populations."
 
 [rows."ovh_{pop}_p{p}"]
 sims = ["strims-sim"]
 type = "num"
 params = { pop = ["accepting", "delivering", "others"], p = ["50", "90"] }
 consts.strims-sim = ["p"]
-description = "The first swarm's honest viewers (the seed aside) of each population (`meter_{pop}_p{p}`'s: `accepting`, `delivering`, `others`), each one's overhead per second over its uplink: its wire bytes up less the chunk data it sent, over its uplink times the seconds; their median and p90 (`ovh_accepting_p50`, ..., `ovh_others_p90`); left out without a viewer."
+none = "empty"
+description = "The first swarm's honest viewers (the seed aside) of each population (`meter_{pop}_p{p}`'s: `accepting`, `delivering`, `others`), each one's overhead per second over its uplink: its wire bytes up less the chunk data it sent, over its uplink times the seconds; their median and p90 (`ovh_accepting_p50`, ..., `ovh_others_p90`); left out without a viewer. Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose push stats class the viewers into populations."
 notes.strims-sim = "Over the run's seconds (`Report::populations`)."
 
 [rows.ovh_seed]
@@ -962,12 +978,14 @@ description = "In WAN mode, the packets through every host's uplink, acknowledge
 sims = ["strims-sim"]
 type = "num"
 unit = "per minute"
-description = "Parent changes (prunes and switches) per viewer-minute: over the first swarm's viewers for the stream's span, or with arrivals or departures per minute each viewer was there."
+none = "empty"
+description = "Parent changes (prunes and switches) per viewer-minute: over the first swarm's viewers for the stream's span, or with arrivals or departures per minute each viewer was there. Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose parent changes it counts."
 
 [rows.parent_lost]
 sims = ["strims-sim"]
 type = "int"
-description = "the honest viewers' push parents that departed (`Report::parent_losses`, counted per departure: `parent_lost`) and the streams they parented (`parent_lost_streams`), and how long the viewers took to notice (`parent_lost_noticed_p50_ms`, `parent_lost_noticed_p90_ms`; `parent_lost_unnoticed`, never);"
+none = "empty"
+description = "the honest viewers' push parents that departed (`Report::parent_losses`, counted per departure: `parent_lost`) and the streams they parented (`parent_lost_streams`), and how long the viewers took to notice (`parent_lost_noticed_p50_ms`, `parent_lost_noticed_p90_ms`; `parent_lost_unnoticed`, never). Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose push parents these are."
 
 [rows."parent_lost_noticed_p{p}_ms"]
 sims = ["strims-sim"]
@@ -975,17 +993,20 @@ type = "int"
 unit = "ms"
 params = { p = ["50", "90"] }
 consts.strims-sim = ["p"]
-description = "the honest viewers' push parents that departed (`Report::parent_losses`, counted per departure: `parent_lost`) and the streams they parented (`parent_lost_streams`), and how long the viewers took to notice (`parent_lost_noticed_p50_ms`, `parent_lost_noticed_p90_ms`; `parent_lost_unnoticed`, never);"
+none = "empty"
+description = "the honest viewers' push parents that departed (`Report::parent_losses`, counted per departure: `parent_lost`) and the streams they parented (`parent_lost_streams`), and how long the viewers took to notice (`parent_lost_noticed_p50_ms`, `parent_lost_noticed_p90_ms`; `parent_lost_unnoticed`, never). Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose push parents these are."
 
 [rows.parent_lost_streams]
 sims = ["strims-sim"]
 type = "int"
-description = "the honest viewers' push parents that departed (`Report::parent_losses`, counted per departure: `parent_lost`) and the streams they parented (`parent_lost_streams`), and how long the viewers took to notice (`parent_lost_noticed_p50_ms`, `parent_lost_noticed_p90_ms`; `parent_lost_unnoticed`, never);"
+none = "empty"
+description = "the honest viewers' push parents that departed (`Report::parent_losses`, counted per departure: `parent_lost`) and the streams they parented (`parent_lost_streams`), and how long the viewers took to notice (`parent_lost_noticed_p50_ms`, `parent_lost_noticed_p90_ms`; `parent_lost_unnoticed`, never). Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose push parents these are."
 
 [rows.parent_lost_unnoticed]
 sims = ["strims-sim"]
 type = "int"
-description = "the honest viewers' push parents that departed (`Report::parent_losses`, counted per departure: `parent_lost`) and the streams they parented (`parent_lost_streams`), and how long the viewers took to notice (`parent_lost_noticed_p50_ms`, `parent_lost_noticed_p90_ms`; `parent_lost_unnoticed`, never);"
+none = "empty"
+description = "the honest viewers' push parents that departed (`Report::parent_losses`, counted per departure: `parent_lost`) and the streams they parented (`parent_lost_streams`), and how long the viewers took to notice (`parent_lost_noticed_p50_ms`, `parent_lost_noticed_p90_ms`; `parent_lost_unnoticed`, never). Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose push parents these are."
 
 [rows.park_cancelled]
 sims = []
@@ -1026,7 +1047,8 @@ description = "1 when the test's check passed, else 0."
 [rows.peak_committed]
 sims = ["strims-sim"]
 type = "num"
-description = "The highest push commitment over the uplink cap at any host (Report::peak_committed)."
+none = "empty"
+description = "The highest push commitment over the uplink cap at any host (Report::peak_committed). Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose push stats it reads."
 
 [rows.ping_bps_link]
 sims = ["strims-sim"]
@@ -1056,28 +1078,33 @@ description = "In WAN mode, the p90 over the honest hosts but the seeds of their
 [rows.pruned]
 sims = ["strims-sim"]
 type = "int"
-description = "Parents cancelled for misses: the first swarm's runner counters summed over every host (SwarmCounters::pruned)."
+none = "empty"
+description = "Parents cancelled for misses: the first swarm's runner counters summed over every host (SwarmCounters::pruned). Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [rows.push_hits]
 sims = ["strims-sim"]
 type = "int"
-description = "Pushes that arrived before their deadline: the first swarm's runner counters summed over every host (SwarmCounters::hits)."
+none = "empty"
+description = "Pushes that arrived before their deadline: the first swarm's runner counters summed over every host (SwarmCounters::hits). Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [rows.push_misses]
 sims = ["strims-sim"]
 type = "int"
-description = "Pushes that didn't arrive by their deadline, released to pull: the first swarm's runner counters summed over every host (SwarmCounters::misses)."
+none = "empty"
+description = "Pushes that didn't arrive by their deadline, released to pull: the first swarm's runner counters summed over every host (SwarmCounters::misses). Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [rows.queue_delay_seeds_had]
 sims = ["strims-sim"]
 type = "num"
-description = "The share of the seeds' meter samples while a swarm streams that had a queueing delay (Report::queue_delay_deciles)."
+none = "empty"
+description = "The share of the seeds' meter samples while a swarm streams that had a queueing delay (Report::queue_delay_deciles). Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`) where the seeds took no meter sample (a controller that pushes in none of their swarms)."
 
 [rows.queue_delay_seeds_ms]
 sims = ["strims-sim"]
 type = "nums"
 unit = "ms"
-description = "The p10, p50 and p90 in ms of the seeds' meters' queueing delay while a swarm streams, over the samples that had one (Report::queue_delay_deciles)."
+none = "empty"
+description = "The p10, p50 and p90 in ms of the seeds' meters' queueing delay while a swarm streams, over the samples that had one (Report::queue_delay_deciles). Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`) where the seeds took no meter sample (a controller that pushes in none of their swarms)."
 
 [rows.reads_hash]
 sims = ["strims-sim"]
@@ -1109,13 +1136,15 @@ notes.strims-sim = "Every join after a viewer's first (`Report::joins`), timed a
 [rows.relay_accepted]
 sims = ["strims-sim"]
 type = "int"
-description = "Subscriptions the honest viewers accepted as parents: PushStats' accepted, summed over the honest viewers at the run's end."
+none = "empty"
+description = "Subscriptions the honest viewers accepted as parents: PushStats' accepted, summed over the honest viewers at the run's end. Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose push stats it reads."
 notes.strims-sim = "The first swarm's honest viewers', every incarnation's (Report::honest_relay_counters)."
 
 [rows.relay_rejected]
 sims = ["strims-sim"]
 type = "int"
-description = "Subscriptions the honest viewers rejected as parents: PushStats' rejected, summed over the honest viewers at the run's end."
+none = "empty"
+description = "Subscriptions the honest viewers rejected as parents: PushStats' rejected, summed over the honest viewers at the run's end. Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose push stats it reads."
 notes.strims-sim = "The first swarm's honest viewers', every incarnation's (Report::honest_relay_counters)."
 
 [rows.relay_share]
@@ -1212,35 +1241,41 @@ type = "int"
 unit = "ms"
 params = { queue = ["push", "answer"], p = ["50", "99"] }
 consts.strims-sim = ["p"]
-description = "How long the seed's pushes (`push`) and answers (`answer`) waited in its runner's queues: their p50 and p99, in ms, of the node's WaitHistogram, quarter-octave buckets (under 1 ms, then from 2^((i-1)/4) ms) read at their lower bound, to the ms below: never above the wait, at most a sixth under it below 46 s; left out without any."
+none = "empty"
+description = "How long the seed's pushes (`push`) and answers (`answer`) waited in its runner's queues: their p50 and p99, in ms, of the node's WaitHistogram, quarter-octave buckets (under 1 ms, then from 2^((i-1)/4) ms) read at their lower bound, to the ms below: never above the wait, at most a sixth under it below 46 s; left out without any. Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose waits these are."
 
 [rows.seed_answers_dropped]
 sims = ["strims-sim"]
 type = "int"
-description = "The seed's answers dropped at write time (SwarmCounters::answers_dropped)."
+none = "empty"
+description = "The seed's answers dropped at write time (SwarmCounters::answers_dropped). Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [rows.seed_answers_queued]
 sims = ["strims-sim"]
 type = "int"
-description = "The seed's answers queued in its runner (SwarmCounters::answers_queued)."
+none = "empty"
+description = "The seed's answers queued in its runner (SwarmCounters::answers_queued). Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [rows.seed_answers_refused]
 sims = ["strims-sim"]
 type = "int"
-description = "The seed's answers its full queue refused (SwarmCounters::answers_refused)."
+none = "empty"
+description = "The seed's answers its full queue refused (SwarmCounters::answers_refused). Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [rows."seed_asks_{held}"]
 sims = ["strims-sim"]
 type = "int"
 params = { held = ["held_by_none", "held_by_1_2", "held_by_3_plus"] }
 consts.strims-sim = ["held"]
-description = "With the request logs, the chunks the first swarm's honest viewers asked its seed for, by how many of the asker's other neighbours had held them for 100 ms (HELD_FOR) when it asked: none (`held_by_none`), one or two (`held_by_1_2`), three or more (`held_by_3_plus`)."
+none = "empty"
+description = "With the request logs, the chunks the first swarm's honest viewers asked its seed for, by how many of the asker's other neighbours had held them for 100 ms (HELD_FOR) when it asked: none (`held_by_none`), one or two (`held_by_1_2`), three or more (`held_by_3_plus`). Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose request and parent logs it reads."
 notes.strims-sim = "With STRIMS_SIM_SPEC=1 under STRIMS_SIM_OUT: each request record naming the seed (`HostReport::requests`), the asker's neighbours at its stats sample before it, and each neighbour's first hold of the chunk (`HostReport::arrivals`) (`Report::seed_asks`)."
 
 [rows.seed_asks_held_by_none_parentless]
 sims = ["strims-sim"]
 type = "int"
-description = "With the request logs, of the chunks asked of the seed that no other neighbour held, those whose stream had no open parent at the asker."
+none = "empty"
+description = "With the request logs, of the chunks asked of the seed that no other neighbour held, those whose stream had no open parent at the asker. Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose request and parent logs it reads."
 notes.strims-sim = "The asker's parent log at the request (`Report::parent_changes`, `Report::seed_asks`)."
 
 [rows.seed_budget]
@@ -1253,7 +1288,8 @@ notes.strims-sim = "The adaptive seed's budget in stream slots, distinct from `s
 sims = ["strims-sim"]
 type = "num"
 unit = "per minute"
-description = "An adaptive seed's budget changes per minute of stream: consecutive seed samples of the first swarm, from its start to its stop, whose budgets differ."
+none = "empty"
+description = "An adaptive seed's budget changes per minute of stream: consecutive seed samples of the first swarm, from its start to its stop, whose budgets differ. Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose seed allocation it reads."
 
 [rows.seed_copies]
 sims = ["strims-sim"]
@@ -1265,7 +1301,8 @@ notes.strims-sim = "The adaptive seed's copies, distinct from `seed_slots`."
 sims = ["strims-sim"]
 type = "num"
 unit = "per minute"
-description = "An adaptive seed's copies changes per minute of stream: consecutive seed samples of the first swarm, from its start to its stop, whose copies differ."
+none = "empty"
+description = "An adaptive seed's copies changes per minute of stream: consecutive seed samples of the first swarm, from its start to its stop, whose copies differ. Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose seed allocation it reads."
 
 [rows.seed_drop_lag_p99_ms]
 sims = ["strims-sim"]
@@ -1340,7 +1377,8 @@ notes.strims-sim = "The streams pushed to each neighbour at the seed's stats sam
 [rows.seed_timeouts]
 sims = ["strims-sim"]
 type = "int"
-description = "The seed's requests that ended without data, over every incarnation (Report::timeouts): those that timed out unanswered (SwarmCounters::timeouts). On the HAVE-removal lines (decl, p4tf), which send speculative requests, it also counts the speculative ones that expired or that their holder answered NOT_YET, so there it differs from main's."
+none = "empty"
+description = "The seed's requests that ended without data, over every incarnation (Report::timeouts): those that timed out unanswered (SwarmCounters::timeouts). On the HAVE-removal lines (decl, p4tf), which send speculative requests, it also counts the speculative ones that expired or that their holder answered NOT_YET, so there it differs from main's. Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [rows.seed_chunk_share]
 sims = ["strims-sim"]
@@ -1375,12 +1413,14 @@ notes.strims-sim = "Over all of the seed's allocation samples (`Report::settled`
 [rows.shed]
 sims = ["strims-sim"]
 type = "int"
-description = "Parents lost because the parent closed the subscription: the first swarm's runner counters summed over every host (SwarmCounters::shed)."
+none = "empty"
+description = "Parents lost because the parent closed the subscription: the first swarm's runner counters summed over every host (SwarmCounters::shed). Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [rows.sheds_sent]
 sims = ["strims-sim"]
 type = "int"
-description = "Subscribers the honest viewers closed because their uplink saturated: PushStats' sheds_sent, summed over the first swarm's honest viewers at the run's end."
+none = "empty"
+description = "Subscribers the honest viewers closed because their uplink saturated: PushStats' sheds_sent, summed over the first swarm's honest viewers at the run's end. Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose push stats it reads."
 notes.strims-sim = "Over their incarnations too (Report::honest_relay_counters); the bins' and node_bins' `sheds_sent` count it per bin."
 
 [rows.sign]
@@ -1498,7 +1538,8 @@ description = "The row's playback columns: per delay `D` of `DELAYS_MS`, `swarm`
 sims = ["strims-sim"]
 type = "num"
 params = { pop = ["accepting", "delivering"] }
-description = "The share of the uplink queue samples of the first swarm's honest viewers of each population (`meter_{pop}_p{p}`'s) while a swarm streams that waited longer than STANDING_QUEUE (Report::standing_queue): `standing_accepting`, `standing_delivering`; 0 outside WAN mode."
+none = "empty"
+description = "The share of the uplink queue samples of the first swarm's honest viewers of each population (`meter_{pop}_p{p}`'s) while a swarm streams that waited longer than STANDING_QUEUE (Report::standing_queue): `standing_accepting`, `standing_delivering`; 0 outside WAN mode. Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose push stats class the viewers into populations."
 
 [rows.standing_seeds]
 sims = ["strims-sim"]
@@ -1542,7 +1583,8 @@ notes.strims-sim = "A frame stream's munro is `chunks_per_signature` chunks of w
 [rows.switched]
 sims = ["strims-sim"]
 type = "int"
-description = "Parents replaced: the first swarm's runner counters summed over every host (SwarmCounters::switched)."
+none = "empty"
+description = "Parents replaced: the first swarm's runner counters summed over every host (SwarmCounters::switched). Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [rows.switches]
 sims = ["strims-sim"]
@@ -1565,13 +1607,15 @@ description = "The sweep test the job ran (strims-sim's tests/scenarios.rs name)
 sims = ["strims-sim"]
 type = "int"
 aggregate = "count"
-description = "The honest viewers' requests that ended without data, over every incarnation: those that timed out unanswered (SwarmCounters::timeouts). The honest viewers are every host but the seed and the dishonest ones. On the HAVE-removal lines (decl, p4tf), which send speculative requests, it also counts the speculative ones that expired or that their holder answered NOT_YET, so there it differs from main's. Its parts there are `request_timeouts` (main's count), `timeouts_spec_expired` and `timeouts_spec_not_yet`."
+none = "empty"
+description = "The honest viewers' requests that ended without data, over every incarnation: those that timed out unanswered (SwarmCounters::timeouts). The honest viewers are every host but the seed and the dishonest ones. On the HAVE-removal lines (decl, p4tf), which send speculative requests, it also counts the speculative ones that expired or that their holder answered NOT_YET, so there it differs from main's. Its parts there are `request_timeouts` (main's count), `timeouts_spec_expired` and `timeouts_spec_not_yet`. Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [rows.timeouts_dishonest]
 sims = ["strims-sim"]
 type = "int"
 aggregate = "count"
-description = "With dishonest peers, their requests that ended without data, over every incarnation: those that timed out unanswered (SwarmCounters::timeouts), the hostile hosts'. Left out without dishonest peers. On the HAVE-removal lines (decl, p4tf), which send speculative requests, it also counts the speculative ones that expired or that their holder answered NOT_YET, so there it differs from main's."
+none = "empty"
+description = "With dishonest peers, their requests that ended without data, over every incarnation: those that timed out unanswered (SwarmCounters::timeouts), the hostile hosts'. Left out without dishonest peers. On the HAVE-removal lines (decl, p4tf), which send speculative requests, it also counts the speculative ones that expired or that their holder answered NOT_YET, so there it differs from main's. Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [rows.timeouts_spec_expired]
 sims = []
@@ -1832,7 +1876,8 @@ description = "The wall-clock seconds the run took: no deterministic reading, it
 [rows.wasted]
 sims = ["strims-sim"]
 type = "int"
-description = "Transport chunks the first swarm's honest viewers received that they already had (SwarmSchedulerStats::wasted_chunks), summed over them."
+none = "empty"
+description = "Transport chunks the first swarm's honest viewers received that they already had (SwarmSchedulerStats::wasted_chunks), summed over them. Left out under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose scheduler's counter it reads."
 notes.strims-sim = "Every incarnation's (`Report::chunk_reads`)."
 
 [rows.whitewashers]
@@ -1918,7 +1963,7 @@ description = "An adaptive seed's budget reading (`MeterSample::budget_capacity`
 sims = []
 retired = ["strims-sim"]
 type = "nums"
-description = "The upload meter's capacity (`PushStats::upload_capacity`) ÷ the host's uplink: its p10/p50/p90 over the samples of every swarm's seed while any swarm streamed, from the stream's first write (its startup in), as a list (`Report::meter_deciles` over the seeds)."
+description = "The upload meter's capacity (`UplinkReadings::capacity`) ÷ the host's uplink: its p10/p50/p90 over the samples of every swarm's seed while any swarm streamed, from the stream's first write (its startup in), as a list (`Report::meter_deciles` over the seeds)."
 
 [rows."{reading}_err_forwarders_ms"]
 sims = []
@@ -2253,7 +2298,7 @@ sample = false
 zstd = false
 normalized = "-1 (no reading) NULL."
 none = "-1"
-description = "The first swarm second by second (`Report::series_data`): the honest viewers' pushes on time, deadlines released to pull, prunes and open parents, the seed's meter, its copies and what it sent, the overhead the seed and the honest viewers wrote, and a media run's chunks written."
+description = "The first swarm second by second (`Report::series_data`): the honest viewers' pushes on time, deadlines released to pull, prunes and open parents, the seed's meter, its copies and what it sent, the overhead the seed and the honest viewers wrote, and a media run's chunks written. The columns of the legacy controller's counters (`hits`, `misses`, `pruned`, `parents`, `copies`, `sent`, `pushed`, `budget_capacity`) are -1 under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`); the others are written under any."
 
 [columns.seconds.sec]
 sims = ["strims-sim"]
@@ -2270,31 +2315,31 @@ description = "The honest viewers' transfer samples in the second: the honest vi
 sims = ["strims-sim"]
 type = "int"
 none = "-1"
-description = "Over the viewers, pushes before their deadline, deadlines released to pull, and parents pruned (`hits`, `misses`, `pruned`, in that order)."
+description = "Over the viewers, pushes before their deadline, deadlines released to pull, and parents pruned (`hits`, `misses`, `pruned`, in that order). -1 under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [columns.seconds.misses]
 sims = ["strims-sim"]
 type = "int"
 none = "-1"
-description = "Over the viewers, pushes before their deadline, deadlines released to pull, and parents pruned (`hits`, `misses`, `pruned`, in that order)."
+description = "Over the viewers, pushes before their deadline, deadlines released to pull, and parents pruned (`hits`, `misses`, `pruned`, in that order). -1 under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [columns.seconds.pruned]
 sims = ["strims-sim"]
 type = "int"
 none = "-1"
-description = "Over the viewers, pushes before their deadline, deadlines released to pull, and parents pruned (`hits`, `misses`, `pruned`, in that order)."
+description = "Over the viewers, pushes before their deadline, deadlines released to pull, and parents pruned (`hits`, `misses`, `pruned`, in that order). -1 under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [columns.seconds.parents]
 sims = ["strims-sim"]
 type = "int"
 none = "-1"
-description = "The viewers' median count of streams with an open parent."
+description = "The viewers' median count of streams with an open parent. -1 under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [columns.seconds.capacity]
 sims = ["strims-sim"]
 type = "int"
 none = "-1"
-description = "the capacity the seed's meter reads, `PushStats::upload_capacity`, at the second's end: its last reading of the second, at the stats tick (the sample) the second's counters come from"
+description = "the capacity the seed's meter reads, `UplinkReadings::capacity`, at the second's end: its last reading of the second, at the stats tick (the sample) the second's counters come from"
 
 [columns.seconds.busy]
 sims = ["strims-sim"]
@@ -2312,19 +2357,19 @@ description = "the meter's truth for the seed at the second's middle (`Report::u
 sims = ["strims-sim"]
 type = "int"
 none = "-1"
-description = "The adaptive seed's copies at the second's middle (as of the tick that opens it)."
+description = "The adaptive seed's copies at the second's middle (as of the tick that opens it). -1 under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [columns.seconds.sent]
 sims = ["strims-sim"]
 type = "int"
 none = "-1"
-description = "Chunks the seed sent, and of them pushes (`sent`, `pushed`, in that order)."
+description = "Chunks the seed sent, and of them pushes (`sent`, `pushed`, in that order). -1 under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [columns.seconds.pushed]
 sims = ["strims-sim"]
 type = "int"
 none = "-1"
-description = "Chunks the seed sent, and of them pushes (`sent`, `pushed`, in that order)."
+description = "Chunks the seed sent, and of them pushes (`sent`, `pushed`, in that order). -1 under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [columns.seconds.seed_ovh]
 sims = ["strims-sim"]
@@ -2342,7 +2387,7 @@ description = "Bytes the seed and the honest viewers (summed) wrote to their lin
 sims = ["strims-sim"]
 type = "int"
 none = "-1"
-description = "the capacity reading the seed's budget was measured from, `PushStats::seed_budget_capacity`, at `capacity`'s reading, the second's end"
+description = "the capacity reading the seed's budget was measured from, `PushStats::seed_budget_capacity`, at `capacity`'s reading, the second's end. -1 under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 notes.strims-sim = "0 until measured, -1 without a reading"
 
 [columns.seconds.written]
@@ -2359,7 +2404,7 @@ joins = "viewers USING (k, src, viewer)"
 sample = false
 zstd = false
 normalized = "only the seconds the viewer was there (its stay overlaps the second); lag_ms NULL in a second without a read."
-description = "Each viewer's lag and what it read, each second it was there."
+description = "Each viewer's lag and what it read, each second it was there. Written under any controller (`STRIMS_SIM_CONTROLLER`): its columns are the readers'."
 
 [columns.viewer_seconds.viewer]
 sims = ["strims-sim"]
@@ -2457,7 +2502,7 @@ sample = false
 zstd = false
 normalized = "-1 (no reading) NULL."
 none = "-1"
-description = "The run in bins finer than its seconds: what the honest viewers present at both of a bin's edges did in it, summed; the seed's meter, its copies and what it sent; and the nodes' counters, summed over those viewers (`viewer_`) and the seed's (`seed_`)."
+description = "The run in bins finer than its seconds: what the honest viewers present at both of a bin's edges did in it, summed; the seed's meter, its copies and what it sent; and the nodes' counters, summed over those viewers (`viewer_`) and the seed's (`seed_`). The legacy controller's counters and waits are empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), the runner's (the outbound messages, the overhead, and the meter's readings where the seed's swarm took one) written; and there a bin no honest viewer is present at both edges of has the viewers' node columns (`hits` to `parents`, `viewer_ovh`, `viewer_{counter}`) empty, where under the legacy one they read 0."
 
 [columns.bins."{who}_{counter}"]
 sims = ["strims-sim"]
@@ -2467,7 +2512,7 @@ none = "-1"
 params = { who = ["viewer", "seed"], counter = { strims-sim = ["timeouts", "wasted", "answers_refused", "answers_dropped", "switched", "shed", "sheds_sent", "have_bytes", "ack_bytes", "request_bytes", "announce_bytes", "stream_bytes", "session_bytes", "ping_bytes", "header_bytes", "integrity_bytes", "push_read_bytes", "data_bytes", "payloads", "have_only_payloads", "retransmits", "drops", "push_waits", "push_wait_p50_ms", "push_wait_p99_ms", "answer_waits", "answer_wait_p50_ms", "answer_wait_p99_ms", "up_ack_packets", "up_ack_bytes", "up_sack_packets", "up_sack_bytes"], decl = ["state_bytes", "spec_sent", "spec_answered", "spec_not_yet", "spec_expired", "spec_cancelled", "requests_not_yet", "parked", "park_released", "park_expired", "park_cancelled", "park_refused", "not_yet_sent", "not_yet_received"], p4tf = ["state_bytes", "spec_sent", "spec_answered", "spec_not_yet", "spec_expired", "spec_cancelled", "requests_not_yet", "parked", "park_released", "park_expired", "park_cancelled", "park_refused", "not_yet_sent", "not_yet_received"] } }
 consts.strims-sim = ["who"]
 code.strims-sim = { counter = ["crate::tables::NODE_COLS", "crate::tables::WAIT_COLS", "crate::tables::ACK_COLS"] }
-description = "A node's counters in the bins beyond the series': requests timed out and chunks wasted, answers a full queue refused (`answers_refused`) and answers dropped at write time (`answers_dropped`, ppspp's `DataDropped`), parents replaced (`switched`), parents lost to their closing the subscription (`shed`) and subscribers closed for a saturated uplink (`sheds_sent`), outbound message bytes by kind (`push_read_bytes` the PUSH_READs', 0 without a `STRIMS_SIM_EXP` flag that turns them on (`push-read`, `uplink-meter`, `carried-meter`), and the seed's but where it views another swarm: only viewers send them), payloads and those of HAVEs alone (from the node's `NODE_BIN_COUNTERS`), then the packets that resent stream data their uplink had carried, each in the bin it left the uplink in (with the window model, those of a segment's resends that resend the packets its uplink carried from the path's first loss of it on, and a timeout's or a tail-loss probe's duplicate of a packet that had arrived (`Scheduler::rto_resend`, `Scheduler::tail_probe`); without the window model, a message's lost packet, its retransmission delay after it left), and packets lost (the network's `UP_COUNTERS`). A testbed run's retransmits are each of a native node's TCP packets to a swarm node that its capture (`PCAP=1`) saw resend bytes its link had carried before, at its capture time less the node's egress delay: a segment lost past its queue, as the window model's are its path's losses, a resend of what its own queue dropped counting in drops alone, and a spurious resend of a packet that had arrived (a tail-loss probe's or an early timeout's) counting here, as in the sim, whose timeout resends the head alone; a browser's, its data channels' resends inside DTLS, are empty, as are a native node's with a data channel to a browser (WebRTC). A testbed run's drops are its own queue's, each in the bin its packet was offered in, as the sim counts its as they come to its queue, which comes before its path's delay and takes each at its offer (the testbed's tbf, behind the node's egress delay, takes it that delay later): with its captures (`PCAP=1`), each of its packets its queue had no room for, and past their end, or without them, its tc log's count, each sample timed its delay before it, whose samples fall at their sampler's own phase, up to an interval before an edge; and those of its packets a receiver's downlink queue dropped (SLOW_DOWN_KBIT's viewer 1, its ifb's tbf), each its resend of carried bytes to that receiver, which isn't a retransmit, as the window model counts a full downlink queue's loss as the sender's drop (with SEED_LOSS_PCT too, the seed's resends to it are that loss's as well: its drops and retransmits are empty; and a data channel's to it can't be told: its sender's drops are empty). What a bin's waits give: pushes written and answers sent in it, and the p50 and p99 of their waits, of the node's WaitHistogram, quarter-octave buckets read at their lower bound (never above the wait, at most a sixth under it below 46 s; empty without any). The window model's acknowledgements alone through a host's uplink, as `UP_COUNTERS` names them (TCP's pure ACKs and the data channels' SACKs): of each, the packets and the bytes their links charge for them (their IP bytes, plus their framing at a site that charges it), each in the bin its last bit left the uplink's queue in (`Network::up_carried`'s count). The row's `packets_ack` and `up_acks` count both kinds, over the whole run and every host. A testbed run writes IP bytes there: each pure TCP ACK's IP length from its node's capture past the queue, at its capture time less the node's egress delay, and no SACKs (a data channel's, inside DTLS, count with its data: the up_sack columns are empty); the queries add its class's overhead (scoring.sql's link_overhead)."
+description = "A node's counters in the bins beyond the series': requests timed out and chunks wasted, answers a full queue refused (`answers_refused`) and answers dropped at write time (`answers_dropped`, ppspp's `DataDropped`), parents replaced (`switched`), parents lost to their closing the subscription (`shed`) and subscribers closed for a saturated uplink (`sheds_sent`), outbound message bytes by kind (`push_read_bytes` the PUSH_READs', 0 without a `STRIMS_SIM_EXP` flag that turns them on (`push-read`, `uplink-meter`, `carried-meter`), and the seed's but where it views another swarm: only viewers send them), payloads and those of HAVEs alone (from the node's `NODE_BIN_COUNTERS`), then the packets that resent stream data their uplink had carried, each in the bin it left the uplink in (with the window model, those of a segment's resends that resend the packets its uplink carried from the path's first loss of it on, and a timeout's or a tail-loss probe's duplicate of a packet that had arrived (`Scheduler::rto_resend`, `Scheduler::tail_probe`); without the window model, a message's lost packet, its retransmission delay after it left), and packets lost (the network's `UP_COUNTERS`). A testbed run's retransmits are each of a native node's TCP packets to a swarm node that its capture (`PCAP=1`) saw resend bytes its link had carried before, at its capture time less the node's egress delay: a segment lost past its queue, as the window model's are its path's losses, a resend of what its own queue dropped counting in drops alone, and a spurious resend of a packet that had arrived (a tail-loss probe's or an early timeout's) counting here, as in the sim, whose timeout resends the head alone; a browser's, its data channels' resends inside DTLS, are empty, as are a native node's with a data channel to a browser (WebRTC). A testbed run's drops are its own queue's, each in the bin its packet was offered in, as the sim counts its as they come to its queue, which comes before its path's delay and takes each at its offer (the testbed's tbf, behind the node's egress delay, takes it that delay later): with its captures (`PCAP=1`), each of its packets its queue had no room for, and past their end, or without them, its tc log's count, each sample timed its delay before it, whose samples fall at their sampler's own phase, up to an interval before an edge; and those of its packets a receiver's downlink queue dropped (SLOW_DOWN_KBIT's viewer 1, its ifb's tbf), each its resend of carried bytes to that receiver, which isn't a retransmit, as the window model counts a full downlink queue's loss as the sender's drop (with SEED_LOSS_PCT too, the seed's resends to it are that loss's as well: its drops and retransmits are empty; and a data channel's to it can't be told: its sender's drops are empty). What a bin's waits give: pushes written and answers sent in it, and the p50 and p99 of their waits, of the node's WaitHistogram, quarter-octave buckets read at their lower bound (never above the wait, at most a sixth under it below 46 s; empty without any). The window model's acknowledgements alone through a host's uplink, as `UP_COUNTERS` names them (TCP's pure ACKs and the data channels' SACKs): of each, the packets and the bytes their links charge for them (their IP bytes, plus their framing at a site that charges it), each in the bin its last bit left the uplink's queue in (`Network::up_carried`'s count). The row's `packets_ack` and `up_acks` count both kinds, over the whole run and every host. A testbed run writes IP bytes there: each pure TCP ACK's IP length from its node's capture past the queue, at its capture time less the node's egress delay, and no SACKs (a data channel's, inside DTLS, count with its data: the up_sack columns are empty); the queries add its class's overhead (scoring.sql's link_overhead). Empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`): its counters (`timeouts`, `wasted`, `answers_refused`, `answers_dropped`, `switched`, `shed`, `sheds_sent`) and the waits; the runner's (the message bytes and the payloads) are written under any."
 
 [columns.bins."{who}_window_cuts"]
 sims = ["strims-sim"]
@@ -2506,25 +2551,25 @@ description = "The honest viewers with readings at both of the bin's edges, the 
 sims = ["strims-sim"]
 type = "int"
 none = "-1"
-description = "Pushes before their deadline in the bin, over the honest viewers present."
+description = "Pushes before their deadline in the bin, over the honest viewers present. Empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [columns.bins.misses]
 sims = ["strims-sim"]
 type = "int"
 none = "-1"
-description = "Deadlines released to pull in the bin, over the honest viewers present."
+description = "Deadlines released to pull in the bin, over the honest viewers present. Empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [columns.bins.pruned]
 sims = ["strims-sim"]
 type = "int"
 none = "-1"
-description = "Parents pruned in the bin, over the honest viewers present."
+description = "Parents pruned in the bin, over the honest viewers present. Empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [columns.bins.parents]
 sims = ["strims-sim"]
 type = "int"
 none = "-1"
-description = "The honest viewers present's median count of streams with an open parent, at the bin's end."
+description = "The honest viewers present's median count of streams with an open parent, at the bin's end. Empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [columns.bins.viewer_ovh]
 sims = ["strims-sim"]
@@ -2555,13 +2600,13 @@ description = "Small packets through the honest viewers present's uplinks in the
 sims = ["strims-sim"]
 type = "int"
 none = "-1"
-description = "the capacity the node's meter reads, `PushStats::upload_capacity`"
+description = "the capacity the node's meter reads, `UplinkReadings::capacity`. Empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`) where the seed's swarm took no reading (its controller doesn't push in it), where under the legacy one it reads 0."
 
 [columns.bins.busy]
 sims = ["strims-sim"]
 type = "int"
 none = "-1"
-description = "The seed's meter's busy fraction, in thousandths, at the bin's end."
+description = "The seed's meter's busy fraction, in thousandths, at the bin's end. Empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`) where the seed's swarm took no reading (its controller doesn't push in it), where under the legacy one it reads 0."
 
 [columns.bins.avail]
 sims = ["strims-sim"]
@@ -2573,19 +2618,19 @@ description = "The meter's truth for the seed at the bin's end, in bytes per sec
 sims = ["strims-sim"]
 type = "int"
 none = "-1"
-description = "The adaptive seed's copies at the bin's end."
+description = "The adaptive seed's copies at the bin's end. Empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [columns.bins.sent]
 sims = ["strims-sim"]
 type = "int"
 none = "-1"
-description = "Chunks the seed sent in the bin."
+description = "Chunks the seed sent in the bin. Empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [columns.bins.pushed]
 sims = ["strims-sim"]
 type = "int"
 none = "-1"
-description = "Chunks the seed pushed in the bin."
+description = "Chunks the seed pushed in the bin. Empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [columns.bins.seed_ovh]
 sims = ["strims-sim"]
@@ -2616,7 +2661,7 @@ description = "Small packets through the seed's uplink in the bin (WAN mode), ea
 sims = ["strims-sim"]
 type = "int"
 none = "-1"
-description = "the capacity reading the seed's budget was measured from, at the bin's end: `PushStats::seed_budget_capacity`, empty until measured"
+description = "the capacity reading the seed's budget was measured from, at the bin's end: `PushStats::seed_budget_capacity`, empty until measured. Empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [columns.bins.seed_up_queue_ms]
 sims = ["strims-sim"]
@@ -2744,7 +2789,7 @@ joins = "viewers USING (k, src, node)"
 sample = false
 zstd = false
 normalized = "parent NULL for none; n NULL where the sim wrote none. Only hybrid push gives a stream push parents: empty in other modes."
-description = "Each node's push parents, stream by stream, as a history of changes in order: a parent opened, switched, pruned, shed or lost."
+description = "Each node's push parents, stream by stream, as a history of changes in order: a parent opened, switched, pruned, shed or lost. The changes are the legacy controller's parent log (`NodeConfig::parent_log`): under another controller the table is written empty."
 
 [columns.parents.t_ms]
 sims = ["strims-sim"]
@@ -2787,7 +2832,7 @@ knobs = ["PARENT_CHECKS"]
 sample = false
 zstd = true
 normalized = "chosen, best_peer, runner_up_peer and parent NULL for none, or a peer the node couldn't name; the lags NULL where unmeasured."
-description = "Each viewer's parent checks of the first swarm's streams that did something: a graft, a vote, a switch or a reset, and a check of a stream without a parent that found no candidate. Each gives the two candidates the check weighed lowest, by their mean announcement lag, the stream's open parent and its lags, and the neighbours it passed over and why. A check of a stream whose open parent no candidate beats, after none did at the check before, has no row. A neighbour's lag at a check where no column names it (the seed's, where it was neither the best nor the runner-up) is the `forecast` table's: of its samples of the node, the neighbour and the stream, the last before the check, its mean_ms moved an eighth of the way to its sample_ms (its sample_ms where mean_ms is NULL), as the node's estimate moves."
+description = "Each viewer's parent checks of the first swarm's streams that did something: a graft, a vote, a switch or a reset, and a check of a stream without a parent that found no candidate. Each gives the two candidates the check weighed lowest, by their mean announcement lag, the stream's open parent and its lags, and the neighbours it passed over and why. A check of a stream whose open parent no candidate beats, after none did at the check before, has no row. A neighbour's lag at a check where no column names it (the seed's, where it was neither the best nor the runner-up) is the `forecast` table's: of its samples of the node, the neighbour and the stream, the last before the check, its mean_ms moved an eighth of the way to its sample_ms (its sample_ms where mean_ms is NULL), as the node's estimate moves. The checks are the legacy controller's (the tap's `ParentChoice`s): under another controller the table holds those that controller gives the tap (`SwarmController::drain_tap`), and is written empty where it gives none."
 
 [columns.parent_checks.t_us]
 sims = ["strims-sim"]
@@ -2901,7 +2946,7 @@ knobs = ["DECISIONS"]
 sample = true
 zstd = true
 normalized = "Every column but t_ms, node, n and kind NULL where the row's kind has none (its kind says which it has), and where the node had no reading: a peer or parent it couldn't name, an unmeasured capacity or lag, an unknown first sight of a chunk."
-description = "Each node's swarm-controller decisions, a row each, in every swarm: its answers to children's requests and the children it shed; its parents' sheds and declines, its parent checks, prunes, switches and open timeouts; an adaptive seed's holders, budget, first wave and window; the push hits, late pushes and push misses its parent choices led to; and its request rounds. A row holds what the decision compared, as the node had it then; its kind says which columns hold it, the others empty."
+description = "Each node's swarm-controller decisions, a row each, in every swarm: its answers to children's requests and the children it shed; its parents' sheds and declines, its parent checks, prunes, switches and open timeouts; an adaptive seed's holders, budget, first wave and window; the push hits, late pushes and push misses its parent choices led to; and its request rounds. A row holds what the decision compared, as the node had it then; its kind says which columns hold it, the others empty. The kinds are the legacy controller's: under another controller the table holds that controller's tap events of these kinds (`SwarmController::drain_tap`), and is written empty where it gives none."
 notes.strims-sim = "With the tables and `STRIMS_SIM_DECISIONS=1` (`Scenario::decisions`): every node's decision log (`NodeConfig::decision_log`, the ppspp runner's tap at `TapLevel::All`), each event at the end of the node's pass that made it, of the kinds `strims_sim::decisions::kind_name` names; the tap's lifecycle and data events, request timeouts and upload and answer-rate readings are left out. The parent checks (`STRIMS_SIM_PARENT_CHECKS=1`) and the loop analysis (`STRIMS_SIM_LOOPS=1`) read the same log; a ppspp capture takes the tap, so the knob fails beside `STRIMS_SIM_CAPTURE` or `STRIMS_SIM_METER_CAPTURE`. `decisions_lost` (series_meta) counts the tap's events of any kind its buffers left out. The run writes the rows as it takes them, at each stats sample and once the nodes are gone: each node's in the order it made them, the nodes' interleaved as they came."
 
 [columns.decisions.t_ms]
@@ -3349,7 +3394,7 @@ knobs = ["BIN_NODES"]
 sample = false
 zstd = true
 normalized = "viewer NULL for the seed and hostile hosts."
-description = "Each node's counters in each bin, as the bins sum them."
+description = "Each node's counters in each bin, as the bins sum them. A node has its bins while it has channels in the first swarm; the legacy controller's counters and waits are empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), the runner's (the meter's readings, the outbound messages, the overhead) written."
 
 [columns.node_bins."{counter}"]
 sims = ["strims-sim"]
@@ -3358,7 +3403,7 @@ type = "int"
 none = "empty"
 params = { counter = { strims-sim = ["timeouts", "wasted", "answers_refused", "answers_dropped", "switched", "shed", "sheds_sent", "have_bytes", "ack_bytes", "request_bytes", "announce_bytes", "stream_bytes", "session_bytes", "ping_bytes", "header_bytes", "integrity_bytes", "push_read_bytes", "data_bytes", "payloads", "have_only_payloads", "retransmits", "drops", "push_waits", "push_wait_p50_ms", "push_wait_p99_ms", "answer_waits", "answer_wait_p50_ms", "answer_wait_p99_ms", "up_ack_packets", "up_ack_bytes", "up_sack_packets", "up_sack_bytes"], decl = ["state_bytes", "spec_sent", "spec_answered", "spec_not_yet", "spec_expired", "spec_cancelled", "requests_not_yet", "parked", "park_released", "park_expired", "park_cancelled", "park_refused", "not_yet_sent", "not_yet_received"], p4tf = ["state_bytes", "spec_sent", "spec_answered", "spec_not_yet", "spec_expired", "spec_cancelled", "requests_not_yet", "parked", "park_released", "park_expired", "park_cancelled", "park_refused", "not_yet_sent", "not_yet_received"] } }
 code.strims-sim = { counter = ["crate::tables::NODE_COLS", "crate::tables::WAIT_COLS", "crate::tables::ACK_COLS"] }
-description = "A node's counters in the bins beyond the series': requests timed out and chunks wasted, answers a full queue refused (`answers_refused`) and answers dropped at write time (`answers_dropped`, ppspp's `DataDropped`), parents replaced (`switched`), parents lost to their closing the subscription (`shed`) and subscribers closed for a saturated uplink (`sheds_sent`), outbound message bytes by kind (`push_read_bytes` the PUSH_READs', 0 without a `STRIMS_SIM_EXP` flag that turns them on (`push-read`, `uplink-meter`, `carried-meter`), and the seed's but where it views another swarm: only viewers send them), payloads and those of HAVEs alone (from the node's `NODE_BIN_COUNTERS`), then the packets that resent stream data their uplink had carried, each in the bin it left the uplink in (with the window model, those of a segment's resends that resend the packets its uplink carried from the path's first loss of it on, and a timeout's or a tail-loss probe's duplicate of a packet that had arrived (`Scheduler::rto_resend`, `Scheduler::tail_probe`); without the window model, a message's lost packet, its retransmission delay after it left), and packets lost (the network's `UP_COUNTERS`). A testbed run's retransmits are each of a native node's TCP packets to a swarm node that its capture (`PCAP=1`) saw resend bytes its link had carried before, at its capture time less the node's egress delay: a segment lost past its queue, as the window model's are its path's losses, a resend of what its own queue dropped counting in drops alone, and a spurious resend of a packet that had arrived (a tail-loss probe's or an early timeout's) counting here, as in the sim, whose timeout resends the head alone; a browser's, its data channels' resends inside DTLS, are empty, as are a native node's with a data channel to a browser (WebRTC). A testbed run's drops are its own queue's, each in the bin its packet was offered in, as the sim counts its as they come to its queue, which comes before its path's delay and takes each at its offer (the testbed's tbf, behind the node's egress delay, takes it that delay later): with its captures (`PCAP=1`), each of its packets its queue had no room for, and past their end, or without them, its tc log's count, each sample timed its delay before it, whose samples fall at their sampler's own phase, up to an interval before an edge; and those of its packets a receiver's downlink queue dropped (SLOW_DOWN_KBIT's viewer 1, its ifb's tbf), each its resend of carried bytes to that receiver, which isn't a retransmit, as the window model counts a full downlink queue's loss as the sender's drop (with SEED_LOSS_PCT too, the seed's resends to it are that loss's as well: its drops and retransmits are empty; and a data channel's to it can't be told: its sender's drops are empty). What a bin's waits give: pushes written and answers sent in it, and the p50 and p99 of their waits, of the node's WaitHistogram, quarter-octave buckets read at their lower bound (never above the wait, at most a sixth under it below 46 s; empty without any). The window model's acknowledgements alone through a host's uplink, as `UP_COUNTERS` names them (TCP's pure ACKs and the data channels' SACKs): of each, the packets and the bytes their links charge for them (their IP bytes, plus their framing at a site that charges it), each in the bin its last bit left the uplink's queue in (`Network::up_carried`'s count). The row's `packets_ack` and `up_acks` count both kinds, over the whole run and every host. A testbed run writes IP bytes there: each pure TCP ACK's IP length from its node's capture past the queue, at its capture time less the node's egress delay, and no SACKs (a data channel's, inside DTLS, count with its data: the up_sack columns are empty); the queries add its class's overhead (scoring.sql's link_overhead)."
+description = "A node's counters in the bins beyond the series': requests timed out and chunks wasted, answers a full queue refused (`answers_refused`) and answers dropped at write time (`answers_dropped`, ppspp's `DataDropped`), parents replaced (`switched`), parents lost to their closing the subscription (`shed`) and subscribers closed for a saturated uplink (`sheds_sent`), outbound message bytes by kind (`push_read_bytes` the PUSH_READs', 0 without a `STRIMS_SIM_EXP` flag that turns them on (`push-read`, `uplink-meter`, `carried-meter`), and the seed's but where it views another swarm: only viewers send them), payloads and those of HAVEs alone (from the node's `NODE_BIN_COUNTERS`), then the packets that resent stream data their uplink had carried, each in the bin it left the uplink in (with the window model, those of a segment's resends that resend the packets its uplink carried from the path's first loss of it on, and a timeout's or a tail-loss probe's duplicate of a packet that had arrived (`Scheduler::rto_resend`, `Scheduler::tail_probe`); without the window model, a message's lost packet, its retransmission delay after it left), and packets lost (the network's `UP_COUNTERS`). A testbed run's retransmits are each of a native node's TCP packets to a swarm node that its capture (`PCAP=1`) saw resend bytes its link had carried before, at its capture time less the node's egress delay: a segment lost past its queue, as the window model's are its path's losses, a resend of what its own queue dropped counting in drops alone, and a spurious resend of a packet that had arrived (a tail-loss probe's or an early timeout's) counting here, as in the sim, whose timeout resends the head alone; a browser's, its data channels' resends inside DTLS, are empty, as are a native node's with a data channel to a browser (WebRTC). A testbed run's drops are its own queue's, each in the bin its packet was offered in, as the sim counts its as they come to its queue, which comes before its path's delay and takes each at its offer (the testbed's tbf, behind the node's egress delay, takes it that delay later): with its captures (`PCAP=1`), each of its packets its queue had no room for, and past their end, or without them, its tc log's count, each sample timed its delay before it, whose samples fall at their sampler's own phase, up to an interval before an edge; and those of its packets a receiver's downlink queue dropped (SLOW_DOWN_KBIT's viewer 1, its ifb's tbf), each its resend of carried bytes to that receiver, which isn't a retransmit, as the window model counts a full downlink queue's loss as the sender's drop (with SEED_LOSS_PCT too, the seed's resends to it are that loss's as well: its drops and retransmits are empty; and a data channel's to it can't be told: its sender's drops are empty). What a bin's waits give: pushes written and answers sent in it, and the p50 and p99 of their waits, of the node's WaitHistogram, quarter-octave buckets read at their lower bound (never above the wait, at most a sixth under it below 46 s; empty without any). The window model's acknowledgements alone through a host's uplink, as `UP_COUNTERS` names them (TCP's pure ACKs and the data channels' SACKs): of each, the packets and the bytes their links charge for them (their IP bytes, plus their framing at a site that charges it), each in the bin its last bit left the uplink's queue in (`Network::up_carried`'s count). The row's `packets_ack` and `up_acks` count both kinds, over the whole run and every host. A testbed run writes IP bytes there: each pure TCP ACK's IP length from its node's capture past the queue, at its capture time less the node's egress delay, and no SACKs (a data channel's, inside DTLS, count with its data: the up_sack columns are empty); the queries add its class's overhead (scoring.sql's link_overhead). Empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`): its counters (`timeouts`, `wasted`, `answers_refused`, `answers_dropped`, `switched`, `shed`, `sheds_sent`) and the waits; the runner's (the message bytes and the payloads) are written under any."
 
 [columns.node_bins.bin]
 sims = ["strims-sim"]
@@ -3385,22 +3430,22 @@ description = "its number in `viewers`, -1 for the seed and hostile hosts"
 [columns.node_bins.hits]
 sims = ["strims-sim"]
 type = "int"
-description = "The node's pushes before their deadline in the bin."
+description = "The node's pushes before their deadline in the bin. Empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [columns.node_bins.misses]
 sims = ["strims-sim"]
 type = "int"
-description = "The node's deadlines released to pull in the bin."
+description = "The node's deadlines released to pull in the bin. Empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [columns.node_bins.pruned]
 sims = ["strims-sim"]
 type = "int"
-description = "The node's parents pruned in the bin."
+description = "The node's parents pruned in the bin. Empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [columns.node_bins.parents]
 sims = ["strims-sim"]
 type = "int"
-description = "The node's streams with an open parent at the bin's end."
+description = "The node's streams with an open parent at the bin's end. Empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), whose counter it is."
 
 [columns.node_bins.ovh]
 sims = ["strims-sim"]
@@ -3476,7 +3521,7 @@ joins = "viewers USING (k, src, node)"
 sample = false
 zstd = false
 description = "Each host's upload meter at each of its meter samples, beside what the host could upload then, from the first swarm's stream start to the run's end: every host of any hybrid swarm (seeds, viewers and relays, hostile ones in), a row a host and sample however many swarms it is in. The meter and its truth are the node's, one over all its swarms; `role`, `children` and the seed's budget columns read the first swarm alone and are empty at a host with nothing of the kind there. The row's `meter_seed_p*` and `meter_{pop}_p*` score the readings and the truth of the first swarm's seed and viewers."
-notes.strims-sim = "A host's samples are its stats ticks' (`HostStats::observe`, each `Scenario::stats_every`), its incarnations' in order, and only a runner with a hybrid swarm takes them: a pull run has none (`Report::write_tables`). The first swarm's seed's rows and its viewers' come first, then the other hosts' in host order."
+notes.strims-sim = "A host's samples are its stats ticks' (`HostStats::observe`, each `Scenario::stats_every`), its incarnations' in order, and only a runner with a swarm its controller pushes in (the legacy one's hybrid swarms) takes them: a pull run has none (`Report::write_tables`). The first swarm's seed's rows and its viewers' come first, then the other hosts' in host order."
 
 [columns.meter_samples.t_ms]
 sims = ["strims-sim"]
@@ -3500,7 +3545,7 @@ sims = ["strims-sim"]
 type = "int"
 unit = "bytes/s"
 none = "empty"
-description = "The capacity the node's upload meter reads at the sample (`MeterSample::capacity`, `PushStats::upload_capacity`), of the one meter it has by its role: with `STRIMS_SIM_EXP=uplink-meter` (`NodeConfig::upload_meter`'s `Uplink`) a seed that allocates the copies of its one hybrid swarm has the uplink meter, whose one reading its budget takes; with `STRIMS_SIM_EXP=carried-meter` (`Carried`) every node has the carried meter, whatever its roles and swarms, whose one reading every question takes, at most the upload capacity the host was told; every other node, a viewer, a seed that admits or one of two hybrid swarms, and every node without either flag has the busy time's, whose reading here is the one a relay's admission and shedding take, a seed's too; so has a flagged seed whose links tell its uplink meter nothing (a sim without send buffers, until a child reports). Empty without a reading: before the host sent anything, of the uplink meter before its first and while it is blind, and of the carried meter before its first, where the host was told no upload capacity (one it was told stands in). Of the uplink meter, once the stream ended, it falls within seconds to 1024, the least it reads: it says nothing of the uplink there. Runs that have `metered_bps` read the busy time's here at every node, the flag on or not, and runs from the commit that retired that column the uplink meter's at a flagged seed: don't pool a flagged seed's readings across it."
+description = "The capacity the node's upload meter reads at the sample (`MeterSample::capacity`, `UplinkReadings::capacity`), of the one meter it has by its role: with `STRIMS_SIM_EXP=uplink-meter` (`NodeConfig::upload_meter`'s `Uplink`) a seed that allocates the copies of its one hybrid swarm has the uplink meter, whose one reading its budget takes; with `STRIMS_SIM_EXP=carried-meter` (`Carried`) every node has the carried meter, whatever its roles and swarms, whose one reading every question takes, at most the upload capacity the host was told; every other node, a viewer, a seed that admits or one of two hybrid swarms, and every node without either flag has the busy time's, whose reading here is the one a relay's admission and shedding take, a seed's too; so has a flagged seed whose links tell its uplink meter nothing (a sim without send buffers, until a child reports). Empty without a reading: before the host sent anything, of the uplink meter before its first and while it is blind, and of the carried meter before its first, where the host was told no upload capacity (one it was told stands in). Of the uplink meter, once the stream ended, it falls within seconds to 1024, the least it reads: it says nothing of the uplink there. Runs that have `metered_bps` read the busy time's here at every node, the flag on or not, and runs from the commit that retired that column the uplink meter's at a flagged seed: don't pool a flagged seed's readings across it."
 
 [columns.meter_samples.avail_bps]
 sims = ["strims-sim"]
@@ -3513,19 +3558,19 @@ description = "What the host could upload at the sample, the meter's truth (`Rep
 sims = ["strims-sim"]
 type = "int"
 unit = "bytes/s"
-description = "The upload meter's write rate at the sample (`MeterSample::rate`, `PushStats::upload_rate`): the bytes the node handed its links per second over the meter's window, payload and framing as the runner wrote them."
+description = "The upload meter's write rate at the sample (`MeterSample::rate`, `UplinkReadings::rate`): the bytes the node handed its links per second over the meter's window, payload and framing as the runner wrote them."
 
 [columns.meter_samples.busy_permille]
 sims = ["strims-sim"]
 type = "int"
-description = "The share of the meter's window in which some peer had data queued in the runner, in thousandths (`MeterSample::busy_permille`, `PushStats::upload_busy_permille`)."
+description = "The share of the meter's window in which some peer had data queued in the runner, in thousandths (`MeterSample::busy_permille`, `UplinkReadings::busy_permille`)."
 
 [columns.meter_samples.queue_delay_ms]
 sims = ["strims-sim"]
 type = "int"
 unit = "ms"
 none = "empty"
-description = "The meter's queueing delay past the runner, from the driver's probes of its links (`MeterSample::queue_delay_ms`, `PushStats::upload_queue_delay`); empty with too few peers to read one."
+description = "The meter's queueing delay past the runner, from the driver's probes of its links (`MeterSample::queue_delay_ms`, `UplinkReadings::queue_delay`); empty with too few peers to read one."
 
 [columns.meter_samples.path_delay_ms]
 sims = ["strims-sim"]
@@ -3552,17 +3597,19 @@ description = "How far the links' latest round trips stand above their bases (`M
 sims = ["strims-sim"]
 type = "int"
 none = "empty"
-description = "The push subscriptions the node served in the first swarm at the sample (`MeterSample::children`, `PushStats::children`); empty where the node ran no hybrid scheduler of the first swarm then, as at a host that isn't in it."
+description = "The push subscriptions the node served in the first swarm at the sample (`MeterSample::children`, `PushStats::children`); empty where the node ran no hybrid scheduler of the first swarm then, as at a host that isn't in it. Empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`)."
 
 [columns.meter_samples.requests_in]
 sims = ["strims-sim"]
 type = "int"
-description = "The STREAM_REQUESTs the node had answered, accepted or declined, over its hybrid swarms since its incarnation started (`MeterSample::requests_in`): cumulative."
+none = "empty"
+description = "The STREAM_REQUESTs the node had answered, accepted or declined, over its hybrid swarms since its incarnation started (`MeterSample::requests_in`): cumulative; empty under another controller than the legacy one."
 
 [columns.meter_samples.rejected]
 sims = ["strims-sim"]
 type = "int"
-description = "Of `requests_in`, those the node declined (`MeterSample::rejected`): cumulative over the incarnation."
+none = "empty"
+description = "Of `requests_in`, those the node declined (`MeterSample::rejected`): cumulative over the incarnation; empty under another controller than the legacy one."
 
 [columns.meter_samples.bytes_written]
 sims = ["strims-sim"]
@@ -3582,45 +3629,45 @@ sims = ["strims-sim"]
 type = "int"
 unit = "bytes/s"
 none = "empty"
-description = "The capacity reading an adaptive seed's latest allocation check measured its first-swarm budget from (`MeterSample::budget_capacity`, `PushStats::seed_budget_capacity`): of the busy time's meter a reading of its own, bounded by what it wrote lately; of the uplink meter (`STRIMS_SIM_EXP=uplink-meter`) and the carried meter (`carried-meter`) what `capacity_bps` was at the check; empty at a node that doesn't seed the first swarm adaptively, another swarm's seed among them, and before the budget is measured."
+description = "The capacity reading an adaptive seed's latest allocation check measured its first-swarm budget from (`MeterSample::budget_capacity`, `PushStats::seed_budget_capacity`): of the busy time's meter a reading of its own, bounded by what it wrote lately; of the uplink meter (`STRIMS_SIM_EXP=uplink-meter`) and the carried meter (`carried-meter`) what `capacity_bps` was at the check; empty at a node that doesn't seed the first swarm adaptively, another swarm's seed among them, and before the budget is measured. Empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`)."
 
 [columns.meter_samples.latest_floor_ms]
 sims = ["strims-sim"]
 type = "int"
 unit = "ms"
 none = "empty"
-description = "The latest floor the seed's latest allocation check read its first-swarm budget's growth from (`MeterSample::latest_floor_ms`, `PushStats::seed_latest_floor_ms`): the least latest excess of its links over the second before the check, which sets the growth over what it wrote lately; empty before the budget is measured, where the check read no fresh round trips, of the uplink meter and the carried meter, whose growth nothing bounds, and at nodes that don't seed the first swarm."
+description = "The latest floor the seed's latest allocation check read its first-swarm budget's growth from (`MeterSample::latest_floor_ms`, `PushStats::seed_latest_floor_ms`): the least latest excess of its links over the second before the check, which sets the growth over what it wrote lately; empty before the budget is measured, where the check read no fresh round trips, of the uplink meter and the carried meter, whose growth nothing bounds, and at nodes that don't seed the first swarm. Empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`)."
 
 [columns.meter_samples.budget]
 sims = ["strims-sim"]
 type = "int"
 none = "empty"
-description = "The adaptive seed's budget in stream slots at the sample (`SeedSample::budget`, `PushStats::seed_budget`): its latest state change in the first swarm at or before the sample (`RunnerReport::seed_changes`); empty until measured, and at nodes that don't seed the first swarm."
+description = "The adaptive seed's budget in stream slots at the sample (`SeedSample::budget`, `PushStats::seed_budget`): its latest state change in the first swarm at or before the sample (`RunnerReport::seed_changes`); empty until measured, and at nodes that don't seed the first swarm. Empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`)."
 
 [columns.meter_samples.window]
 sims = ["strims-sim"]
 type = "int"
 none = "empty"
-description = "The adaptive seed's copy window at the sample (`SeedSample::window`, `PushStats::seed_window`), as of its latest state change in the first swarm at or before it; empty at nodes that don't seed the first swarm."
+description = "The adaptive seed's copy window at the sample (`SeedSample::window`, `PushStats::seed_window`), as of its latest state change in the first swarm at or before it; empty at nodes that don't seed the first swarm. Empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`)."
 
 [columns.meter_samples.copies]
 sims = ["strims-sim"]
 type = "int"
 none = "empty"
-description = "The copies the adaptive seed had in effect at the sample (`SeedSample::copies`, `PushStats::seed_copies`), as of its latest state change in the first swarm at or before it; empty at nodes that don't seed the first swarm."
+description = "The copies the adaptive seed had in effect at the sample (`SeedSample::copies`, `PushStats::seed_copies`), as of its latest state change in the first swarm at or before it; empty at nodes that don't seed the first swarm. Empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`)."
 
 [columns.meter_samples.first_wave]
 sims = ["strims-sim"]
 type = "int"
 none = "empty"
-description = "The most copies the adaptive seed's window opened before its budget was measured (`SeedSample::first_wave`, `PushStats::seed_first_wave`), as of its latest state change in the first swarm at or before the sample; empty at nodes that don't seed the first swarm."
+description = "The most copies the adaptive seed's window opened before its budget was measured (`SeedSample::first_wave`, `PushStats::seed_first_wave`), as of its latest state change in the first swarm at or before the sample; empty at nodes that don't seed the first swarm. Empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`)."
 
 [columns.meter_samples.first_wave_capacity_bps]
 sims = ["strims-sim"]
 type = "int"
 unit = "bytes/s"
 none = "empty"
-description = "The capacity reading that sized the adaptive seed's first wave, the busy time's unbounded one, of an uplink meter that shows the uplink its own, or the carried meter's one reading, at most the upload capacity the host was told, and that before a reading (`SeedSample::first_wave_capacity`, `PushStats::seed_first_wave_capacity`), as of its latest state change in the first swarm at or before the sample; empty at nodes that don't seed the first swarm."
+description = "The capacity reading that sized the adaptive seed's first wave, the busy time's unbounded one, of an uplink meter that shows the uplink its own, or the carried meter's one reading, at most the upload capacity the host was told, and that before a reading (`SeedSample::first_wave_capacity`, `PushStats::seed_first_wave_capacity`), as of its latest state change in the first swarm at or before the sample; empty at nodes that don't seed the first swarm. Empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`)."
 
 [columns.meter_samples.metered_bps]
 sims = []
@@ -3640,7 +3687,7 @@ knobs = ["FORECAST"]
 sample = true
 zstd = true
 normalized = "horizon_ms, held_ms and mean_ms NULL where -1 (no estimate, never held)."
-description = "A node's announcement-lag samples: each HAVE's lag against its peer's estimate before it, and when the peer stored the chunk."
+description = "A node's announcement-lag samples: each HAVE's lag against its peer's estimate before it, and when the peer stored the chunk. The legacy controller's forecast log (`NodeConfig::forecast_log`): under another controller the table is written empty."
 
 [columns.forecast.t_ms]
 sims = ["strims-sim"]
@@ -4057,7 +4104,7 @@ knobs = ["FORECAST", "SPEC"]
 sample = true
 zstd = true
 normalized = "peer, parent, last_ask_peer and viewer NULL where -1: no source (a chunk the node published), no open parent, no request, a node that is no viewer (the seed)."
-description = "Each chunk a node stored: how it came (its own, a push, an answer, other), from whom, and what the node expected and asked of it before. A node's earliest row of a chunk in an incarnation is the forecast table's `held_ms`."
+description = "Each chunk a node stored: how it came (its own, a push, an answer, other), from whom, and what the node expected and asked of it before. A node's earliest row of a chunk in an incarnation is the forecast table's `held_ms`. The legacy controller's held log, kept with its forecast log or its request log (`NodeConfig::forecast_log`, `request_log`): under another controller the table is written empty."
 
 [columns.arrivals.t_ms]
 sims = ["strims-sim"]
@@ -4153,7 +4200,7 @@ knobs = ["SPEC"]
 sample = true
 zstd = true
 normalized = "Every rival kept, in both rounds: a row per request and channel it weighed, the asked row (picked) first; grace_ms, outcome, reason and t_outcome_ms are the asked row's, NULL on a rival's. The sims write what a request was decided on (peer_honest the peer's at the request); the view adds its truth from arrivals, as spec_requests' columns are: held_ms, the peer's first hold of the chunk in its incarnation then (arrivals' earliest row of node = peer, seq, incarnation = peer_incarnation; NULL if none), and from it live (held by since_ms and channel_open_ms, in whole ms), err_ms, pred_err_ms, held_by_p50, held_by_p90 and held_by_p99, and held_by_horizon (held by predicted_horizon_ms, NULL where a log has none), all NULL (live too) for a job whose arrivals the catalog lacks: unknown, not never held. Main's (the HAVE world's request log) has one round, 'flight'; its predicted_ms and predicted_horizon_ms are a rival's route expectation (first sight plus its announcement lag's mean, and plus its horizon), NULL on the asked row, which a HAVE decided, and its predicted_p90_ms and predicted_p99_ms NULL (it predicts no quantiles); timeout_ms, predicted_horizon_ms, have_ms (the row's peer's HAVE of the chunk) and released_ms (push's release of it to pull) are its own; grace_ms, frontier_seq, hole_seq and state_age_ms are NULL there."
-description = "Every request a node made and the rival channels its request round weighed: the asked peer's row first, then one per rival, with what each route expected. The HAVE-removal lines' `grace_ms`, `frontier_seq`, `hole_seq` and `state_age_ms` are absent on main (no grace, no STATE summaries); the truth (`held_ms`, `live`, `err_ms`, `pred_err_ms`, `held_by_p50/p90/p99`, `held_by_horizon`) is the catalog's view's, from `arrivals`."
+description = "Every request a node made and the rival channels its request round weighed: the asked peer's row first, then one per rival, with what each route expected. The HAVE-removal lines' `grace_ms`, `frontier_seq`, `hole_seq` and `state_age_ms` are absent on main (no grace, no STATE summaries); the truth (`held_ms`, `live`, `err_ms`, `pred_err_ms`, `held_by_p50/p90/p99`, `held_by_horizon`) is the catalog's view's, from `arrivals`. The legacy controller's request log (`NodeConfig::request_log`): under another controller the table is written empty."
 notes.strims-sim = "A node that crashes leaves its requests still open unrecorded."
 
 [columns.asks.t_ms]
@@ -4337,7 +4384,7 @@ knobs = ["SPEC"]
 sample = true
 zstd = true
 normalized = "Main's HAVE log: a row per chunk a HAVE first announced on a channel; peer NULL where -1 (a key that named no link). The sims write the HAVE (haves_log); the view adds held_ms, the announcing peer's first hold of the chunk in its incarnation then (arrivals' earliest row of node = peer, seq, incarnation = peer_incarnation; NULL if none), delay_ms (t_ms - held_ms: the knowledge delay) and live (held by channel_open_ms: not a backlog the channel's first HAVEs announce), all NULL (live too) for a job whose arrivals the catalog lacks."
-description = "Every chunk a peer's HAVE first announced to a node on each channel, none past the node's tracked history. The forecast table samples the same HAVEs under a cap of its own; this table has every one. The knowledge delay is `t_ms` less the peer's hold: `arrivals`' earliest `t_ms` of node = peer, seq and incarnation = peer_incarnation."
+description = "Every chunk a peer's HAVE first announced to a node on each channel, none past the node's tracked history. The forecast table samples the same HAVEs under a cap of its own; this table has every one. The knowledge delay is `t_ms` less the peer's hold: `arrivals`' earliest `t_ms` of node = peer, seq and incarnation = peer_incarnation. The legacy controller's request log (`NodeConfig::request_log`): under another controller the table is written empty."
 
 [columns.haves.t_ms]
 sims = ["strims-sim"]
@@ -4398,7 +4445,7 @@ sample = false
 zstd = false
 normalized = "The seed's own decisions (its seed log, SPEC): a row per decision, n its place in the seed's log (k, node, n key it), its kind saying which columns hold it, the rest NULL; peer NULL for a decision about the allocation (window, answer_rate; an older run's -1 reads NULL too). A request row's subscribers are the stream's before the answer, its holders, copies, held and per_holder NULL where no admission read them; a released or closed row's subscribers those left; a window's capacity_bps NULL until measured, its signals (pushed, behind, overloaded, in_use, saturated) a check's alone. A check reads what the holder said of its due push, and the world decides how it said it: its latest STATE on the HAVE-removal lines (frontier_seq, hole_seq, state_age_ms; silent counts the checks its frontier hadn't reached the push), its HAVEs on main (those three NULL; silent counts the checks its HAVEs didn't announce it)."
 shared = "seed_log"
-description = "The seed's own decisions, in the order it logged them: requests answered or deferred, subscriptions released or closed, holders that joined, left or were barred, its allocation checks, CANCELs, windows and answer rates; a row's kind says which columns hold it."
+description = "The seed's own decisions, in the order it logged them: requests answered or deferred, subscriptions released or closed, holders that joined, left or were barred, its allocation checks, CANCELs, windows and answer rates; a row's kind says which columns hold it. The legacy controller's seed log (`NodeConfig::request_log`): under another controller the table is written empty."
 
 [columns.seed_decisions.t_ms]
 sims = ["strims-sim"]
@@ -4675,7 +4722,7 @@ sample = false
 zstd = false
 normalized = "Every chunk the seed pushed or answered, once its send ended (its seed log, SPEC): n is its place in the seed's log (k, node, n key it), peer the neighbour (an older run's -1, a neighbour gone before the log's take, reads NULL), t_ms the end (written to the frame, or dropped), queued_ms the push's queueing or the answered request's arrival; bytes NULL unless written; cancel_ms NULL without the peer's CANCEL of the chunk by the end. fate 'suppressed' is main's alone (the peer's HAVEs announced the chunk). declared reads what the peer said of the chunk as the world has it said: its latest STATE covering it on the HAVE-removal lines (by its frontier, after its hole), its HAVEs on main (asks' declares, the requester's side, reads the same). The sims write the send (seed_sends_log); the view adds held_ms, the peer's first hold of the chunk in its incarnation then (arrivals' earliest row of node = peer, seq, incarnation = peer_incarnation), a written push's delivery where it comes after queued_ms; NULL where the peer never held the chunk in that incarnation (written is the seed's side: the peer left with the push in flight, the link closed with it still unsent, or the peer never held the chunk), and NULL for a job whose arrivals the catalog lacks: unknown, not never held."
 shared = "seed_log"
-description = "Every chunk the seed pushed or answered, once its send ended: how, to whom, its fate and its bytes."
+description = "Every chunk the seed pushed or answered, once its send ended: how, to whom, its fate and its bytes. The legacy controller's seed log (`NodeConfig::request_log`): under another controller the table is written empty."
 
 [columns.seed_sends.t_ms]
 sims = ["strims-sim"]
@@ -4823,7 +4870,7 @@ joins = "viewers USING (k, src, node)"
 knobs = ["BIN_NODES"]
 sample = false
 zstd = true
-description = "Each node's channels with its peers in the first swarm, sample by sample, as its transfers count them (`TransferSample::peers`): data each way, requests each way, its data queues, and its request window toward the peer."
+description = "Each node's channels with its peers in the first swarm, sample by sample, as its transfers count them (`TransferSample::peers`): data each way, requests each way, its data queues, and its request window toward the peer. A peer's queues and request window (`queued_push`, `queued_answer`, `cwnd_bytes`, `flight_bytes`, `rtt_ms`, `cto_ms`, `pending`) are the legacy controller's: empty under another controller than the legacy one (`STRIMS_SIM_CONTROLLER`), and 0 under it while it keeps none for the peer."
 notes.strims-sim = "Written with each node's bins (`STRIMS_SIM_BIN_NODES=1`, as twins and testbed runs write them), as it scales with nodes, peers and seconds. A host's samples are its stats ticks' (`Scenario::transfer_samples`, each `Scenario::stats_every`, on with the tables), its incarnations' in order, from the stream's start; a testbed run's are its nodes' line timers' (`crate::testbed`). The counters are cumulative per channel and restart with it."
 
 [columns.peer_samples.t_ms]

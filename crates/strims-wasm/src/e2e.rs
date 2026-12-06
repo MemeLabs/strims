@@ -24,7 +24,7 @@
 //!
 //! | `type` | fields | what the node does |
 //! |---|---|---|
-//! | `start` | `profileKey: {type, private, public}`, `rngSeed`, `networkKey`, `bindPort`, `echoPort`, `replyPort`, and optionally `maxBufferedAmount`, `statsBins: {originMs, widthMs}`, `parentLog`, `parentChecks`, `forecastLog`, `requestLog`, `timerLog`, `linkLog` and `capture: {maxFileBytes, tap, label}` | Starts a node of [`node::browser_config`] with `ws://` dials allowed and no ICE servers (host candidates only), and `WebRtcConfig::max_buffered_amount` when given. `statsBins` keeps its stats bins (`NodeConfig::stats_bins`) of `widthMs` from `originMs` (Unix ms), `parentLog` its parent log (`NodeConfig::parent_log`), `parentChecks` its parent checks (`NodeConfig::decision_log`'s `ParentChoice`s, which take the tap `capture` would: not both), and `forecastLog` and `requestLog` (booleans) its scheduler's forecast log and its request and seed logs (`NodeConfig::forecast_log`, `request_log`), and `timerLog` (a boolean) its timers as they fire, read by the worker's `performance` clock (`NodeConfig::timer_log`, strims-testbed's `TimerLog`: the node task's, the host pacer's, the testbed line's and its frame writer's), and `linkLog` (a boolean) its links' I/O as it happens, read by that clock (`NodeConfig::link_log`, strims-testbed's `LinkLog`: the node task's hand-offs and takes, its links' writes, reads and messages, and its data channels' readings and `bufferedamountlow` events), for the testbed's records. With `capture`, the node captures its ppspp traffic (`NodeConfig::ppspp_capture`, labelled `label`) and sends the dump's bytes (see below). It joins the network `networkKey` with `NetworkOptions::auto_bind_port` `bindPort`, handles vpn messages on `echoPort` and `replyPort`, and reports `started`. Only the first `start` runs. |
+//! | `start` | `profileKey: {type, private, public}`, `rngSeed`, `networkKey`, `bindPort`, `echoPort`, `replyPort`, and optionally `maxBufferedAmount`, `statsBins: {originMs, widthMs}`, `parentLog`, `parentChecks`, `forecastLog`, `requestLog`, `timerLog`, `linkLog`, `controller` and `capture: {maxFileBytes, tap, label}` | Starts a node of [`node::browser_config`] with `ws://` dials allowed and no ICE servers (host candidates only), and `WebRtcConfig::max_buffered_amount` when given. `statsBins` keeps its stats bins (`NodeConfig::stats_bins`) of `widthMs` from `originMs` (Unix ms), `parentLog` its parent log (`NodeConfig::parent_log`), `parentChecks` its parent checks (`NodeConfig::decision_log`'s `ParentChoice`s, which take the tap `capture` would: not both), and `forecastLog` and `requestLog` (booleans) its scheduler's forecast log and its request and seed logs (`NodeConfig::forecast_log`, `request_log`), and `timerLog` (a boolean) its timers as they fire, read by the worker's `performance` clock (`NodeConfig::timer_log`, strims-testbed's `TimerLog`: the node task's, the host pacer's, the testbed line's and its frame writer's), and `linkLog` (a boolean) its links' I/O as it happens, read by that clock (`NodeConfig::link_log`, strims-testbed's `LinkLog`: the node task's hand-offs and takes, its links' writes, reads and messages, and its data channels' readings and `bufferedamountlow` events), for the testbed's records. `controller` names its swarm controller in ppspp's registry (`NodeConfig::swarm_controller`; `legacy` without it), and a name the registry lacks fails the command. With `capture`, the node captures its ppspp traffic (`NodeConfig::ppspp_capture`, labelled `label`) and sends the dump's bytes (see below). It joins the network `networkKey` with `NetworkOptions::auto_bind_port` `bindPort`, handles vpn messages on `echoPort` and `replyPort`, and reports `started`. Only the first `start` runs. |
 //! | `dial` | `uri` | Dials `uri` and reports `dialed`. |
 //! | `connectPeer` | `hostId` | Starts a peer exchange with the host on the network (`Node::connect_peer`) and reports `connecting`. |
 //! | `send` | `hostId`, `bytes` | Sends `bytes` from `replyPort` to the host's `echoPort`. Nothing is reported unless it fails. |
@@ -35,7 +35,7 @@
 //!
 //! | `type` | fields | when |
 //! |---|---|---|
-//! | `started` | `hostId` | The node runs. |
+//! | `started` | `hostId`, `controller` | The node runs, its swarm controller the one `controller` names in ppspp's registry. |
 //! | `dialed` | `uri`, `hostId` | A dial linked to `hostId`. |
 //! | `connecting` | `hostId`, `started`, `atMs` | A `connectPeer` returned; `started` is false when the host is this node, already a peer, or being exchanged with. `atMs` is when the command came (Unix ms). |
 //! | `peerAdded` | `hostId`, `kind` (`tcp`, `ws`, `webrtc` or `other`), `dialed` | A link finished its handshake; `dialed` is set when this node dialed or offered it. |
@@ -115,6 +115,7 @@ use js_sys::{Array, ArrayBuffer, JSON, Object, Reflect, Uint8Array};
 use strims_base::time::Time;
 use strims_node_core::{
     HostId, NetworkId, NetworkOptions, Node, NodeEvent, NodeEvents, PpsppCapture, StatsBins,
+    SwarmControllerKind,
 };
 use strims_proto::types::Key;
 use strims_testbed::media::Viewer;
@@ -492,6 +493,14 @@ impl Control {
             .unwrap_or(false)
             .then(|| LinkLog::new(Arc::new(clock::precise_now)));
         let request_log = property(cmd, "requestLog").as_bool().unwrap_or(false);
+        let controller = match property(cmd, "controller") {
+            c if c.is_undefined() || c.is_null() => SwarmControllerKind::default(),
+            c => c
+                .as_string()
+                .ok_or("controller: not a string")?
+                .parse::<SwarmControllerKind>()
+                .map_err(|e| format!("controller: {e}"))?,
+        };
         let capture = match property(cmd, "capture") {
             c if c.is_undefined() || c.is_null() => None,
             c => Some((
@@ -534,6 +543,7 @@ impl Control {
         config.decision_log = checks.as_ref().map(DecisionLog::sink);
         config.forecast_log = forecast_log;
         config.request_log = request_log;
+        config.swarm_controller = controller;
         config.timer_log = timers.as_ref().map(TimerLog::sink);
         config.link_log = links.as_ref().map(LinkLog::sink);
         let (node, events) = node::spawn(config, signal).map_err(|e| e.to_string())?;
@@ -571,8 +581,11 @@ impl Control {
         )));
         let id = running.node.host_id();
         tracing::info!(host_id = %id, "e2e node started");
-        self.out
-            .post(&[("type", "started".into()), ("hostId", host_id(id))]);
+        self.out.post(&[
+            ("type", "started".into()),
+            ("hostId", host_id(id)),
+            ("controller", controller.name().into()),
+        ]);
         self.running = Some(running);
         Ok(())
     }

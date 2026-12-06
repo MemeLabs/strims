@@ -566,10 +566,14 @@ pub struct NodeBinRecord {
     pub bin: u64,
     /// Its incarnation: the counters restart with each.
     pub incarnation: u32,
-    /// [`NODE_BIN_COUNTERS`]' values so far.
-    pub counters: [u64; NODE_BIN_COUNTERS.len()],
-    /// Its push and answer waits so far.
-    pub waits: [WaitHistogram; 2],
+    /// [`NODE_BIN_COUNTERS`]' values so far; the legacy controller's are
+    /// `None` under another, and so are the meter's `capacity` and `busy`
+    /// there while its swarm takes no reading
+    /// (`strims_testbed::record::bin_counters`).
+    pub counters: [Option<u64>; NODE_BIN_COUNTERS.len()],
+    /// Its push and answer waits so far, the legacy controller's: `None`
+    /// under another.
+    pub waits: Option<[WaitHistogram; 2]>,
 }
 
 /// [`NodeBinRecord::counters`]' names.
@@ -1591,6 +1595,14 @@ impl Report {
         }
     }
 
+    /// Whether the nodes run the legacy controller
+    /// ([`Scenario::controller`]), whose stats and logs the push, scheduler
+    /// and seed allocation measures read: under another, those are left
+    /// out.
+    pub fn legacy(&self) -> bool {
+        self.scenario.controller == strims_ppspp::SwarmControllerKind::LEGACY
+    }
+
     /// The runner, link and network gauges' extremes over every host.
     pub fn peaks(&self) -> Peaks {
         let mut p = Peaks::default();
@@ -1725,7 +1737,7 @@ impl Report {
     /// ([`upload_cap_at`](Report::upload_cap_at)):
     /// (capacity ÷ cap, the push rate its subscriptions commit ÷ cap) per
     /// sample, the capacity the reading of the meter the node has, as
-    /// `PushStats::upload_capacity` gives it
+    /// `UplinkReadings::capacity` gives it
     /// ([`MeterSample::capacity`](crate::stats::MeterSample::capacity)), a
     /// seed's too. A sample whose truth is 0 (an outage) has no ratio and
     /// is left out, as every sample is without a cap: the seed's are
@@ -1869,9 +1881,10 @@ impl Report {
     }
 
     /// The meter summary: capacity ÷ upload cap at the 10th, 50th and 90th
-    /// percentile of the seeds' samples and the viewers', the highest push
-    /// commitment ÷ upload cap at any host, and the most samples in a row
-    /// any host committed more than the seed budget's share of its cap
+    /// percentile of the seeds' samples and the viewers', and under the
+    /// legacy controller, whose push subscriptions they read, the highest
+    /// push commitment ÷ upload cap at any host and the most samples in a
+    /// row any host committed more than the seed budget's share of its cap
     /// ([`Scenario::targets`](crate::Scenario::targets)).
     fn meter_line(&self) -> Option<String> {
         let seeds: Vec<HostIx> = self.scenario.swarms.iter().map(|s| s.seed).collect();
@@ -1901,13 +1914,19 @@ impl Report {
             let at = |p: u32| sketch::percentile(v, p).unwrap_or(0.0);
             format!("{:.2}/{:.2}/{:.2}", at(10), at(50), at(90))
         };
-        Some(format!(
-            "\n  meter: capacity/cap p10/p50/p90 seeds {} viewers {}, peak committed/cap {:.2} at {}, over {alloc} for {over} samples",
+        let mut line = format!(
+            "\n  meter: capacity/cap p10/p50/p90 seeds {} viewers {}",
             pct(&mut at_seeds),
             pct(&mut at_viewers),
-            peak.0,
-            self.hosts.get(peak.1).map_or("-", |h| h.name.as_str()),
-        ))
+        );
+        if self.legacy() {
+            line.push_str(&format!(
+                ", peak committed/cap {:.2} at {}, over {alloc} for {over} samples",
+                peak.0,
+                self.hosts.get(peak.1).map_or("-", |h| h.name.as_str()),
+            ));
+        }
+        Some(line)
     }
 
     /// Swarm `swarm`'s adaptive seed: its first wave against what its
@@ -1983,19 +2002,29 @@ impl Report {
                 u.gini,
             ));
         }
+        // The push and scheduler counters, queue and channel stats are the
+        // legacy controller's.
+        let legacy = self.legacy();
         for (i, spec) in self.scenario.swarms.iter().enumerate() {
             let c = self.swarm_counters(i);
+            let sent = if legacy {
+                format!(
+                    "seed distinct ratio {:.3}, duplicates {:.2}%, ",
+                    self.seed_distinct_ratio(i),
+                    self.duplicates(i) * 100.0,
+                )
+            } else {
+                String::new()
+            };
             s.push_str(&format!(
-                "\n  swarm {i} runner: seed data share {:.0}%, seed distinct ratio {:.3}, duplicates {:.2}%, requests {}, haves {}, invalid {}, rejected {}",
+                "\n  swarm {i} runner: seed data share {:.0}%, {sent}requests {}, haves {}, invalid {}, rejected {}",
                 self.data_share(i) * 100.0,
-                self.seed_distinct_ratio(i),
-                self.duplicates(i) * 100.0,
                 c.requests,
                 c.haves,
                 c.invalid,
                 c.rejected,
             ));
-            if spec.options.push_mode.resolve() == strims_ppspp::PushMode::Hybrid {
+            if legacy && spec.options.push_mode.resolve() == strims_ppspp::PushMode::Hybrid {
                 s.push_str(&format!(
                     "\n  swarm {i} push: hits {} misses {} ({:.1}%), late {}, unsolicited {}, switched {} pruned {} shed {}, accepted {}, sheds sent {}, stale {}, suppressed {}",
                     c.hits,
@@ -2031,17 +2060,13 @@ impl Report {
             s.push_str(&line);
         }
         let p = self.peaks();
-        if !self.scenario.swarms.is_empty() {
+        if legacy && !self.scenario.swarms.is_empty() {
             let drops: u64 = self.hosts.iter().filter_map(|h| h.runner.queue_drops).sum();
-            // The queue stats are the legacy controller's.
-            let queues = p.queued_data.map_or(String::new(), |q| {
-                format!(
-                    "data queue {}/{} (pushes/requests), drops {drops}, ",
-                    q[0], q[1]
-                )
-            });
+            let queued = p.queued_data.unwrap_or_default();
             s.push_str(&format!(
-                "\n  runner peaks: {queues}request deadlines {}, cwnd {}–{} KiB, flight {} KiB, cto {} ms, rtt {} ms",
+                "\n  runner peaks: data queue {}/{} (pushes/requests), drops {drops}, request deadlines {}, cwnd {}–{} KiB, flight {} KiB, cto {} ms, rtt {} ms",
+                queued[0],
+                queued[1],
                 p.pending_requests,
                 p.cwnd_min.unwrap_or(0) / 1024,
                 p.cwnd_max / 1024,

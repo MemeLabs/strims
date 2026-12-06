@@ -752,7 +752,11 @@ def num(x):
 def run_env(kind, cell):
     """run.sh's settings for a tier cell ((kind, cell) of tier_cells), the
     knobs testbed_tables adds to the run's (its arrivals), and the topology
-    file (topologies/<name>, relative to the matrices)."""
+    file (topologies/<name>, relative to the matrices). A cell's swarm
+    controller (STRIMS_SIM_CONTROLLER) is every node's --controller, in
+    NODE_ARGS and BROWSER_ARGS, which testbed_tables reads back as the
+    twin's knob; unset, blank, off or legacy (every node's default) adds
+    none, so a legacy cell's runs keep their settings and keys."""
     env = cell["env"]
     viewers = int(env["STRIMS_SIM_CAL_VIEWERS"])
     mbit = float(env.get("STRIMS_SIM_CAL_SEED_UP_MBIT", "10"))
@@ -763,9 +767,14 @@ def run_env(kind, cell):
     if "STRIMS_SIM_CAL_SEED_UP_SCALE" in env:
         out["SEED_UP_STEPS"] = " ".join(f"{a}:{num(float(f) * mbit)}" for a, f in
                                         (p.split(":") for p in env["STRIMS_SIM_CAL_SEED_UP_SCALE"].split()))
+    args = []
     if "STRIMS_SIM_CHUNK" in env:
-        args = f"--chunk {env['STRIMS_SIM_CHUNK']} --munro {env['STRIMS_SIM_MUNRO']}"
-        out["NODE_ARGS"] = args
+        args.append(f"--chunk {env['STRIMS_SIM_CHUNK']} --munro {env['STRIMS_SIM_MUNRO']}")
+    controller = env.get("STRIMS_SIM_CONTROLLER", "").strip()
+    if controller not in ("", "off", "legacy"):
+        args.append(f"--controller {controller}")
+    if args:
+        out["NODE_ARGS"] = " ".join(args)
     mesh = env.get("STRIMS_SIM_CAL_MESH")
     topology = {"full": f"full-v{viewers}", "mesh6": f"mesh6-v{viewers}", None: None}[mesh]
     if kind == "browsers":

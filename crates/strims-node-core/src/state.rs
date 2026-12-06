@@ -40,7 +40,7 @@ use strims_ppspp::meter_log::MeterLinkKind;
 use strims_ppspp::store::{self, BufferReader};
 use strims_ppspp::{
     FrameRead, Rewind, RewindError, Runner, RunnerError, SwarmId, SwarmKey, SwarmOptions, TapKind,
-    TapLevel, UploadMeterKind, WriterOptions,
+    TapLevel, UplinkReadings, UploadMeterKind, WriterOptions,
 };
 use strims_proto::types::{Cache, Key};
 use strims_qos::ClassId;
@@ -66,10 +66,10 @@ use crate::driver::{IdleOk, Interfaces, LinkProbe, TaskGuard, link_id};
 use crate::error::{NodeError, ReadError};
 use crate::event::{
     ChannelInfo, DecisionInfo, DecisionLogEntry, DriverMetrics, ForecastInfo, HaveInfo, HeldInfo,
-    LinkEvent, LinkInfo, LinkState, LogInfo, MeterLogEntry, NetworkInfo, NodeBin, NodeEvent,
-    NodeMetrics, ParentInfo, ParentLogEntry, PathProbeInfo, PeerInfo, RequestInfo, RunnerMetrics,
-    RunnerPeerInfo, SeedAllocationInfo, SeedNeighbourInfo, StoreInfo, SwarmBin, SwarmInfo,
-    WriterInfo,
+    LegacyBin, LinkEvent, LinkInfo, LinkState, LogInfo, MeterLogEntry, NetworkInfo, NodeBin,
+    NodeEvent, NodeMetrics, ParentInfo, ParentLogEntry, PathProbeInfo, PeerInfo, RequestInfo,
+    RunnerMetrics, RunnerPeerInfo, SeedAllocationInfo, SeedNeighbourInfo, StoreInfo, SwarmBin,
+    SwarmInfo, WriterInfo,
 };
 
 /// Bin edges [`NodeConfig::stats_bins`] keeps between snapshots; past it the
@@ -415,11 +415,11 @@ pub(crate) struct State {
     /// counters at the edges passed since the last snapshot. Bound:
     /// [`MAX_BINS`], past which the oldest go.
     bins: Option<(crate::config::StatsBins, Time, VecDeque<NodeBin>)>,
-    /// With [`NodeConfig::forecast_log`], the runner's log since the last
-    /// snapshot. Bound: the runner's cap per swarm and snapshot.
+    /// With [`NodeConfig::forecast_log`], the legacy controller's log since
+    /// the last snapshot. Bound: its cap per swarm and snapshot.
     forecast_log: bool,
-    /// With [`NodeConfig::request_log`], the runner's request log since
-    /// the last snapshot. Bound: as the forecast log.
+    /// With [`NodeConfig::request_log`], the legacy controller's request
+    /// log since the last snapshot. Bound: as the forecast log.
     request_log: bool,
     /// With either log, the swarms removed since the last snapshot,
     /// whose logs the runner keeps for it. Bound: the app's calls.
@@ -554,7 +554,7 @@ impl State {
         let transfer_class = vnic.add_qos_class(vnic.qos_root(), TRANSFER_QOS_WEIGHT)?;
         let rpc_class = vnic.add_qos_class(vnic.qos_root(), rpc::PEER_RPC_QOS_WEIGHT)?;
         let broker_class = vnic.add_qos_class(vnic.qos_root(), rpc::BROKER_QOS_WEIGHT)?;
-        let mut runner = Runner::new(fork(&mut rng));
+        let mut runner = Runner::with_controller(fork(&mut rng), config.swarm_controller);
         let meter_reads_links = matches!(
             config.upload_meter,
             UploadMeterKind::Uplink | UploadMeterKind::Carried
@@ -1864,6 +1864,7 @@ impl State {
             driver: self.metrics,
             links: self.link_metrics(now),
             runner: RunnerMetrics {
+                controller: self.runner.controller(),
                 swarms,
                 peers: Vec::new(),
                 totals: self.runner.channel_totals(),
@@ -1872,8 +1873,9 @@ impl State {
         }
     }
 
-    /// Swarm `key`'s info but its scheduler's: its id, label, channels,
-    /// store and local handles, the rest empty.
+    /// Swarm `key`'s info but the legacy controller's: its id, label,
+    /// channels, store, the upload meter's readings and local handles, the
+    /// rest empty.
     fn swarm_basics(&self, key: SwarmKey) -> Option<SwarmInfo> {
         let swarm = self.runner.swarm(key)?;
         let store = swarm.store();
@@ -1917,30 +1919,43 @@ impl State {
             return;
         }
         let (width, mut next) = (bins.width.max(Duration::MILLISECOND), *next);
+        // A swarm without the meter's readings reads 0 under the legacy
+        // controller (`SwarmBin::upload_capacity`).
+        let legacy_runner = self.runner.legacy().is_some();
         let swarms: Vec<SwarmBin> = self
             .swarms
             .iter()
             .filter_map(|&key| {
-                let push = self.runner.legacy().and_then(|l| l.push_stats(key))?;
-                let uplink = self.runner.uplink_readings(key).unwrap_or_default();
+                let legacy = self.runner.legacy().and_then(|l| {
+                    let push = l.push_stats(key)?;
+                    Some(LegacyBin {
+                        hits: push.hits,
+                        misses: push.misses,
+                        pruned: push.pruned,
+                        switched: push.switched,
+                        shed: push.shed,
+                        sheds_sent: push.sheds_sent,
+                        parents: push.parents.iter().filter(|p| p.is_some()).count() as u64,
+                        seed_copies: push.seed_copies as u64,
+                        seed_budget_capacity: push.seed_budget_capacity,
+                        counters: l.swarm_counters(key).unwrap_or_default(),
+                    })
+                });
+                // A swarm's readings and its legacy counters are there
+                // while it has channels.
+                let channels = || self.runner.channels().any(|(_, s, _, _)| s == key);
+                if legacy.is_none() && !channels() {
+                    return None;
+                }
+                let uplink = self.runner.uplink_readings(key);
+                let read = |f: fn(&UplinkReadings) -> u64| {
+                    uplink.as_ref().map(f).or(legacy_runner.then_some(0))
+                };
                 Some(SwarmBin {
                     swarm: key,
-                    hits: push.hits,
-                    misses: push.misses,
-                    pruned: push.pruned,
-                    switched: push.switched,
-                    shed: push.shed,
-                    sheds_sent: push.sheds_sent,
-                    parents: push.parents.iter().filter(|p| p.is_some()).count() as u64,
-                    upload_capacity: uplink.capacity,
-                    upload_busy_permille: u64::from(uplink.busy_permille),
-                    seed_copies: push.seed_copies as u64,
-                    seed_budget_capacity: push.seed_budget_capacity,
-                    counters: self
-                        .runner
-                        .legacy()
-                        .and_then(|l| l.swarm_counters(key))
-                        .unwrap_or_default(),
+                    upload_capacity: read(|u| u.capacity),
+                    upload_busy_permille: read(|u| u64::from(u.busy_permille)),
+                    legacy,
                 })
             })
             .collect();
@@ -1964,9 +1979,9 @@ impl State {
         *at = next;
     }
 
-    /// Hands the runner's parent changes since the last call to the sink
-    /// (`NodeConfig::parent_log`), each at `now` and its parent named by
-    /// host, and how many its caps left out.
+    /// Hands the legacy controller's parent changes since the last call to
+    /// the sink (`NodeConfig::parent_log`), each at `now` and its parent
+    /// named by host, and how many its caps left out.
     fn drain_parents(&mut self, now: Time) {
         let Some(sink) = &self.parent_sink else {
             return;
@@ -2066,8 +2081,8 @@ impl State {
         });
     }
 
-    /// The runner's forecast and request logs since the last call, peers
-    /// named by host (a peer removed since the last call too, by
+    /// The legacy controller's forecast and request logs since the last
+    /// call, peers named by host (a peer removed since the last call too, by
     /// `gone_peers`), with how many records their caps left out.
     fn take_forecasts(&mut self) -> TakenLogs {
         let mut out = TakenLogs::default();
@@ -2305,6 +2320,7 @@ impl State {
             })
             .collect();
         RunnerMetrics {
+            controller: self.runner.controller(),
             swarms,
             peers,
             totals: self.runner.channel_totals(),
@@ -2943,8 +2959,8 @@ mod tests {
     }
 }
 
-/// The runner's logs a snapshot takes ([`NodeMetrics`]'s fields of the
-/// same names).
+/// The legacy controller's logs and vnic's path probes a snapshot takes
+/// ([`NodeMetrics`]'s fields of the same names).
 #[derive(Default)]
 struct TakenLogs {
     forecasts: Vec<ForecastInfo>,

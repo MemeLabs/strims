@@ -361,6 +361,7 @@ fn link(l: LinkInfo) -> v1::LinkInfo {
 
 fn runner(m: RunnerMetrics) -> v1::RunnerMetrics {
     let RunnerMetrics {
+        controller: _,
         swarms,
         peers,
         totals,
@@ -1271,6 +1272,7 @@ mod tests {
                 path: None,
             }],
             runner: RunnerMetrics {
+                controller: strims_ppspp::SwarmControllerKind::LEGACY,
                 swarms: vec![SwarmInfo {
                     uplink: None,
                     parent_hosts: Vec::new(),

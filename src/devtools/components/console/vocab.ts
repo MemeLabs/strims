@@ -329,7 +329,7 @@ export const KINDS = [
     value: "the streams it parented",
     detail: "how it left",
     details: ["graceful", "abrupt"],
-    notes: { "strims-sim": "`Report::parent_losses`: a host that departed while it was a push parent of one of the viewer's streams of the first swarm, at the viewer's last stats sample before. The viewer's notice is `parent_noticed`'s." },
+    notes: { "strims-sim": "`Report::parent_losses`: a host that departed while it was a push parent of one of the viewer's streams of the first swarm, at the viewer's last stats sample before. The viewer's notice is `parent_noticed`'s. The push parents are the legacy controller's (`SwarmInfo::parent_hosts`): a run under another controller has none of either kind." },
   },
   {
     id: "parent_noticed",

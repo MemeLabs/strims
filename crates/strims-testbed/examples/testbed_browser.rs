@@ -14,7 +14,7 @@
 //!                 [--cpu-profile <dir> [--cpu-profile-at <s>]
 //!                  [--cpu-profile-secs <s>] [--cpu-profile-us <us>]]
 //!                 [--forecast] [--spec] [--parent-checks] [--timer-log [--timer-probe]]
-//!                 [--link-log] [--trace-sctp <file>]
+//!                 [--link-log] [--trace-sctp <file>] [--controller <name>]
 //! ```
 //!
 //! The node's kind (`firefox` or `chromium`) comes from the topology
@@ -35,6 +35,15 @@
 //!    happens, as testbed_node's flags do, the page then served
 //!    cross-origin isolated,
 //!    [`Site::serve_isolated`](strims_testbed::browser::Site::serve_isolated)),
+//!    running the swarm controller `--controller` names in ppspp's
+//!    registry, as testbed_node's flag does (`legacy`, the default; a name
+//!    the registry lacks is refused before the browser starts, and a node
+//!    whose `started` names another, or names none under another than the
+//!    legacy one (a page built before `started` echoed the controller,
+//!    which runs the legacy one), fails the run; under another than the
+//!    legacy one its parent, forecast, request and seed logs stay empty,
+//!    its bins' legacy counters `null`, and its meter's readings `null`
+//!    where its swarm takes none),
 //!    and has it run the testbed's swarm, with `--timer-probe` the timer
 //!    probe too (strims-testbed's `node::probe`)
 //!    (`testbed`), with
@@ -58,8 +67,10 @@
 //! connections' signalling, `src/web/wasm.ts`'s `SignalTiming`) and the
 //! node's `connecting` (its `atMs` when the command came), and the
 //! harness's own `ask` of each peer exchange as it sends it. The harness ends 5 s after the stream does,
-//! like `testbed_node`, and kills the browser; it fails once the page
-//! says its lines worker died.
+//! like `testbed_node`, and kills the browser; it fails (`testbed_browser:
+//! <error>` on stderr, exit status 1) once the node doesn't start or runs
+//! another controller than `--controller` names, and once the page says
+//! its lines worker died.
 //!
 //! With `--units`, the stream is media in the unit format
 //! ([`strims_testbed::media`]): the page plays what the node reads through
@@ -110,6 +121,7 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
+use strims_ppspp::SwarmControllerKind;
 use strims_testbed::browser::{Bundle, Site, args as browser_args, firefox_profile};
 use strims_testbed::native::{now_ms, read_host, tree_cpu_ms, write_host};
 use strims_testbed::record::BIN_MS;
@@ -165,6 +177,7 @@ struct Args {
     timer_probe: bool,
     link_log: bool,
     trace_sctp: Option<PathBuf>,
+    controller: SwarmControllerKind,
 }
 
 impl Args {
@@ -180,7 +193,12 @@ impl Args {
 fn args() -> Result<Args, String> {
     // The testbed's settings come from its command line.
     #[allow(clippy::disallowed_methods)]
-    let mut it = std::env::args().skip(1);
+    parse(std::env::args().skip(1))
+}
+
+/// The settings of the command line `args`, its flags and their values.
+fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
+    let mut it = args.into_iter();
     let mut a = Args {
         index: usize::MAX,
         topology: String::new(),
@@ -208,6 +226,7 @@ fn args() -> Result<Args, String> {
         timer_probe: false,
         link_log: false,
         trace_sctp: None,
+        controller: SwarmControllerKind::LEGACY,
     };
     while let Some(flag) = it.next() {
         let mut value = || it.next().ok_or(format!("{flag} needs a value"));
@@ -246,6 +265,9 @@ fn args() -> Result<Args, String> {
                 std::process::exit(0);
             }
             "--trace-sctp" => a.trace_sctp = Some(value()?.into()),
+            "--controller" => {
+                a.controller = value()?.parse().map_err(|e| format!("{flag}: {e}"))?;
+            }
             _ => return Err(format!("unknown flag {flag}")),
         }
     }
@@ -893,6 +915,7 @@ async fn run() -> Result<(), String> {
             "parentChecks": a.parent_checks,
             "timerLog": a.timer_log,
             "linkLog": a.link_log,
+            "controller": a.controller.name(),
         });
         if a.capture.is_some() {
             start["capture"] = json!({
@@ -902,9 +925,11 @@ async fn run() -> Result<(), String> {
             });
         }
         let Some(started) = control.ask(start, |e| e["type"] == "started").await else {
-            eprintln!("the node didn't start");
-            return;
+            return "the node didn't start".to_owned();
         };
+        if let Err(e) = runs_controller(&started, a.controller) {
+            return e;
+        }
         let mut testbed = json!({
             "type": "testbed",
             "index": a.index,
@@ -977,7 +1002,7 @@ async fn run() -> Result<(), String> {
             }
         };
         tokio::join!(dialed, exchanged);
-        std::future::pending::<()>().await;
+        std::future::pending::<String>().await
     };
     let sample = async {
         let Some(dir) = &a.cpu_profile else {
@@ -991,16 +1016,11 @@ async fn run() -> Result<(), String> {
         }
         std::future::pending::<()>().await
     };
-    // The page's lines end the run; the deadline covers a page that died.
-    // Biased, as every select (CONVENTIONS): a last line that comes with
-    // the deadline ends the run as the page's.
     let deadline = Duration::from_millis((end_ms + 15_000).saturating_sub(now_ms()));
-    tokio::select! {
-        biased;
-        () = receive => {}
-        () = async { tokio::join!(send, drive, sample); } => {}
-        () = tokio::time::sleep(deadline) => eprintln!("the page sent no last line"),
-    }
+    let rest = async {
+        tokio::join!(send, sample);
+    };
+    let ended = run_until(receive, drive, rest, deadline).await;
     if let Some(c) = capture.as_mut() {
         c.flush();
     }
@@ -1010,9 +1030,53 @@ async fn run() -> Result<(), String> {
         eprintln!("player file: {e}");
     }
     let _ = std::fs::remove_dir_all(&profile);
+    ended?;
     match lines_died {
         Some(message) => Err(format!("the page's lines worker died: {message}")),
         None => Ok(()),
+    }
+}
+
+/// How the run ends: as the page's lines end it (`receive` returns: the
+/// line 5 s after the stream's end came, the lines worker died, or the
+/// control socket closed), as `drive` fails, with its error (the node
+/// didn't start, or runs another controller than `--controller` names), or
+/// at `deadline`, which covers a page that died; `rest` runs beside them.
+/// Biased, as every select (CONVENTIONS): a last line that comes with the
+/// deadline ends the run as the page's.
+async fn run_until(
+    receive: impl Future<Output = ()>,
+    drive: impl Future<Output = String>,
+    rest: impl Future<Output = ()>,
+    deadline: Duration,
+) -> Result<(), String> {
+    tokio::select! {
+        biased;
+        () = receive => Ok(()),
+        e = drive => Err(e),
+        () = rest => Ok(()),
+        () = tokio::time::sleep(deadline) => {
+            eprintln!("the page sent no last line");
+            Ok(())
+        }
+    }
+}
+
+/// Whether the node's `started` event says it runs `controller`: its
+/// `controller` names it, or under the legacy one names none (a page built
+/// before the event named its controller, which runs the legacy one). A
+/// node that names another, or names none under another, is refused.
+fn runs_controller(started: &Value, controller: SwarmControllerKind) -> Result<(), String> {
+    match started.get("controller") {
+        Some(v) if v == controller.name() => Ok(()),
+        None if controller == SwarmControllerKind::LEGACY => Ok(()),
+        Some(v) => Err(format!(
+            "the node runs controller {v} where --controller names {controller}"
+        )),
+        None => Err(format!(
+            "the node names no controller where --controller names {controller}: a page built before \
+             its started event named one runs the legacy controller"
+        )),
     }
 }
 
@@ -1023,4 +1087,84 @@ fn secs_ms(v: &str) -> Result<u64, String> {
         return Err(format!("{v}: seconds, 0 or more"));
     }
     Ok((s * 1000.0).round() as u64)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn words(s: &str) -> Vec<String> {
+        s.split_whitespace().map(str::to_owned).collect()
+    }
+
+    /// `--controller` names the node's swarm controller, the legacy one
+    /// without it; a name ppspp's registry lacks is refused.
+    #[test]
+    fn controller_names_a_registered_controller() {
+        let base = "--index 1 --topology /out/topology --web /web";
+        assert_eq!(
+            parse(words(base)).unwrap().controller,
+            SwarmControllerKind::LEGACY
+        );
+        for name in strims_ppspp::swarm_controller::registry::names() {
+            let a = parse(words(&format!("{base} --controller {name}"))).unwrap();
+            assert_eq!(a.controller.name(), name);
+        }
+        let e = parse(words(&format!("{base} --controller bogus")))
+            .err()
+            .unwrap();
+        assert!(
+            e.starts_with("--controller: ") && e.contains("legacy"),
+            "{e}"
+        );
+        assert!(parse(words(&format!("{base} --controller"))).is_err());
+    }
+
+    /// The node's `started` names the controller `--controller` does, or
+    /// none under the legacy one; another name, or none under another
+    /// controller, ends the run.
+    #[test]
+    fn a_node_runs_the_flags_controller() {
+        let legacy = SwarmControllerKind::LEGACY;
+        let other = SwarmControllerKind::unregistered("other");
+        let started = |c: Option<&str>| match c {
+            Some(c) => json!({"type": "started", "controller": c}),
+            None => json!({"type": "started"}),
+        };
+        assert_eq!(runs_controller(&started(Some("legacy")), legacy), Ok(()));
+        assert_eq!(runs_controller(&started(None), legacy), Ok(()));
+        assert_eq!(runs_controller(&started(Some("other")), other), Ok(()));
+        for (c, flag) in [
+            (Some("other"), legacy),
+            (Some("legacy"), other),
+            (None, other),
+        ] {
+            assert!(runs_controller(&started(c), flag).is_err(), "{c:?} {flag}");
+        }
+        assert!(
+            runs_controller(&started(None), other)
+                .unwrap_err()
+                .contains("names no controller")
+        );
+    }
+
+    /// A drive that fails ends the run with its error while the page's
+    /// lines go on; the lines' end and the deadline end it without one.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_failed_drive_ends_the_run() {
+        let lines = std::future::pending::<()>;
+        let driving = std::future::pending::<String>;
+        let hour = Duration::from_secs(3600);
+        let failed = async { "the node didn't start".to_owned() };
+        assert_eq!(
+            run_until(lines(), failed, lines(), hour).await,
+            Err("the node didn't start".to_owned())
+        );
+        assert_eq!(run_until(async {}, driving(), lines(), hour).await, Ok(()));
+        assert_eq!(
+            run_until(lines(), driving(), lines(), Duration::ZERO).await,
+            Ok(())
+        );
+    }
 }

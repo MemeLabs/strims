@@ -21,6 +21,11 @@ sha3.workspace = true
 slotmap.workspace = true
 rand_core.workspace = true
 
+[features]
+# What other crates' tests take: a controller kind the registry lacks
+# (`SwarmControllerKind::unregistered`).
+test-support = []
+
 [dev-dependencies]
 strims-golden.workspace = true
 hex.workspace = true

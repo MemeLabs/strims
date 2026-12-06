@@ -320,7 +320,7 @@ detail = "how it left"
 details = ["graceful", "abrupt"]
 
 [kinds.parent_departed.notes]
-strims-sim = "`Report::parent_losses`: a host that departed while it was a push parent of one of the viewer's streams of the first swarm, at the viewer's last stats sample before. The viewer's notice is `parent_noticed`'s."
+strims-sim = "`Report::parent_losses`: a host that departed while it was a push parent of one of the viewer's streams of the first swarm, at the viewer's last stats sample before. The viewer's notice is `parent_noticed`'s. The push parents are the legacy controller's (`SwarmInfo::parent_hosts`): a run under another controller has none of either kind."
 
 [kinds.parent_noticed]
 class = "observation"
@@ -838,7 +838,9 @@ pub enum Kind {
     /// - strims-sim: `Report::parent_losses`: a host that departed while it was
     ///   a push parent of one of the viewer's streams of the first swarm, at
     ///   the viewer's last stats sample before. The viewer's notice is
-    ///   `parent_noticed`'s.
+    ///   `parent_noticed`'s. The push parents are the legacy controller's
+    ///   (`SwarmInfo::parent_hosts`): a run under another controller has none
+    ///   of either kind.
     ParentDeparted,
     /// A viewer stopped counting on a push parent that departed
     /// (`parent_departed`): its link to it closed, or a stats sample named it

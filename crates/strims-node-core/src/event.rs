@@ -10,8 +10,8 @@ use strims_ppspp::codec::Stream;
 use strims_ppspp::{
     AllocCounters, ChannelMetrics, ChannelSchedulerStats, ChannelStats, ChannelTotals, HaveRecord,
     LagForecast, MetricsSnapshot, ParentWhy, PeerStats, PushStats, ReportCounters, RequestRecord,
-    SeedDecision, SeedSend, SwarmCounters, SwarmId, SwarmKey, SwarmSchedulerStats, TapKind,
-    UplinkReadings,
+    SeedDecision, SeedSend, SwarmControllerKind, SwarmCounters, SwarmId, SwarmKey,
+    SwarmSchedulerStats, TapKind, UplinkReadings,
 };
 use strims_vnic::{HostMetrics, LinkKind, LinkMetrics, LinkPath};
 use strims_vpn::{Delivery, ExchangeOutcome, NetworkId};
@@ -224,8 +224,9 @@ pub struct PathProbeInfo {
     pub record: strims_base::path::ProbeRecord,
 }
 
-/// A record of the ppspp runner's seed log ([`NodeMetrics::seed_decisions`],
-/// [`NodeMetrics::seed_sends`]), its peer named by host.
+/// A record of the ppspp legacy controller's seed log
+/// ([`NodeMetrics::seed_decisions`], [`NodeMetrics::seed_sends`]), its
+/// peer named by host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LogInfo<T> {
     pub swarm: SwarmKey,
@@ -273,7 +274,7 @@ pub struct RequestInfo {
 pub struct NodeBin {
     /// The edge, by the node's clock.
     pub at: Time,
-    /// Each swarm with a scheduler, in key order.
+    /// Each swarm with channels, in key order.
     pub swarms: Vec<SwarmBin>,
     /// Every channel's outbound message counters so far
     /// ([`RunnerMetrics::totals`]).
@@ -283,18 +284,33 @@ pub struct NodeBin {
     pub bytes_written: u64,
 }
 
-/// A swarm's counters at a bin edge ([`NodeBin`]): ppspp's `PushStats`'
-/// pushes before their deadline (`hits`), deadlines released to pull
-/// (`misses`), parents pruned, replaced (`switched`) and lost to their
-/// closing the subscription (`shed`), subscribers closed for a saturated
-/// uplink (`sheds_sent`), streams with an open parent, the upload meter's
-/// capacity (`PushStats::upload_capacity`)
-/// and busy thousandths, a seed's copies and the capacity its budget was
-/// measured from (`PushStats::seed_budget_capacity`, zero elsewhere), and
-/// the scheduler's counters.
+/// A swarm at a bin edge ([`NodeBin`]): the upload meter's capacity and
+/// busy thousandths as the swarm last took them (ppspp
+/// `Runner::uplink_readings`), and the legacy controller's counters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SwarmBin {
     pub swarm: SwarmKey,
+    /// The meter's capacity reading; while the swarm takes none (its
+    /// controller doesn't push in it), 0 under the legacy controller and
+    /// `None` under another.
+    pub upload_capacity: Option<u64>,
+    /// The meter's busy thousandths, as `upload_capacity`.
+    pub upload_busy_permille: Option<u64>,
+    /// The legacy controller's counters, while its scheduler runs in the
+    /// swarm; `None` under another controller.
+    pub legacy: Option<LegacyBin>,
+}
+
+/// The legacy controller's counters of a swarm at a bin edge
+/// ([`SwarmBin::legacy`]): ppspp's `PushStats`' pushes before their
+/// deadline (`hits`), deadlines released to pull (`misses`), parents
+/// pruned, replaced (`switched`) and lost to their closing the
+/// subscription (`shed`), subscribers closed for a saturated uplink
+/// (`sheds_sent`), streams with an open parent, a seed's copies and the
+/// capacity its budget was measured from (`PushStats::seed_budget_capacity`,
+/// zero elsewhere), and the scheduler's counters (`Legacy::swarm_counters`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LegacyBin {
     pub hits: u64,
     pub misses: u64,
     pub pruned: u64,
@@ -302,15 +318,13 @@ pub struct SwarmBin {
     pub shed: u64,
     pub sheds_sent: u64,
     pub parents: u64,
-    pub upload_capacity: u64,
-    pub upload_busy_permille: u64,
     pub seed_copies: u64,
     pub seed_budget_capacity: u64,
     pub counters: SwarmCounters,
 }
 
-/// One sample of the ppspp runner's forecast log ([`NodeMetrics::forecasts`]),
-/// its peer named by host.
+/// One sample of the ppspp legacy controller's forecast log
+/// ([`NodeMetrics::forecasts`]), its peer named by host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ForecastInfo {
     pub swarm: SwarmKey,
@@ -337,8 +351,8 @@ pub struct ParentInfo {
 pub enum ParentLogEntry {
     /// A change of a hybrid stream's open parent.
     Change(ParentInfo),
-    /// Changes the runner's log caps (ppspp's `PARENT_LOG_CAP`) left out
-    /// since the last entry: what the sink lacks of the log.
+    /// Changes the legacy controller's log caps (ppspp's `PARENT_LOG_CAP`)
+    /// left out since the last entry: what the sink lacks of the log.
     Lost(u64),
 }
 
@@ -719,6 +733,12 @@ pub enum DecisionLogEntry {
 /// The ppspp runner's state.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunnerMetrics {
+    /// The swarm controller the runner holds
+    /// ([`crate::NodeConfig::swarm_controller`]). The legacy controller's
+    /// fields below ([`SwarmInfo::scheduler`], [`SwarmInfo::push`],
+    /// [`ChannelInfo::scheduler`], ...) are `None` under another, and
+    /// under the legacy one while it keeps no state of theirs.
+    pub controller: SwarmControllerKind,
     /// Every swarm the node has (created or added), in key order.
     pub swarms: Vec<SwarmInfo>,
     /// Every connected peer, in vnic link order.

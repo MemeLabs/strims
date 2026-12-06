@@ -62,7 +62,15 @@
 //! leaves its requests still open unrecorded. A departed host's bins end
 //! at its last sample. The seed's log, its `seed_decisions` and
 //! `seed_sends`, comes the same way, and so do its links' path probes
-//! (`path_probes`).
+//! (`path_probes`). Those logs but the path probes, and the parent log
+//! (`parents`), are the legacy controller's: under another
+//! ([`Scenario::controller`](crate::Scenario::controller)) their tables
+//! are written empty, with their columns. So are the legacy controller's
+//! counters in the other tables (the push and scheduler counters of
+//! `seconds`, `bins` and `node_bins`, a peer's queues and request window
+//! in `peer_samples`, a node's push subscriptions, the requests it
+//! answered and its seed's budget in `meter_samples`): their fields are
+//! empty there, or -1 where the table writes none so.
 //!
 //! [`Scenario::stats_every`]: crate::Scenario::stats_every
 //! [`Scenario::decisions`]: crate::Scenario::decisions
@@ -687,24 +695,28 @@ struct Span<'a> {
 }
 
 impl Span<'_> {
-    fn delta(&self, f: usize) -> i64 {
-        let at = |r: &NodeBinRecord| r.counters.get(f).copied().unwrap_or(0);
-        at(self.b).saturating_sub(at(self.a)) as i64
+    /// Counter `f` added in the bin; `None` where an edge lacks it (the
+    /// legacy controller's, under another).
+    fn delta(&self, f: usize) -> Option<i64> {
+        let at = |r: &NodeBinRecord| r.counters.get(f).copied().unwrap_or(Some(0));
+        Some(at(self.b)?.saturating_sub(at(self.a)?) as i64)
     }
 
-    fn gauge(&self, f: usize) -> i64 {
-        self.b.counters.get(f).copied().unwrap_or(0) as i64
+    /// Counter `f` at the bin's end; `None` where it lacks it.
+    fn gauge(&self, f: usize) -> Option<i64> {
+        Some(self.b.counters.get(f).copied().unwrap_or(Some(0))? as i64)
     }
 
-    /// Its waits' histograms in the bin.
-    fn waits(&self) -> [WaitHistogram; 2] {
+    /// Its waits' histograms in the bin; `None` where an edge lacks them.
+    fn waits(&self) -> Option<[WaitHistogram; 2]> {
+        let (b, a) = (self.b.waits.as_ref()?, self.a.waits.as_ref()?);
         let mut w = [WaitHistogram::default(); 2];
-        for (x, (p, q)) in w.iter_mut().zip(self.b.waits.iter().zip(&self.a.waits)) {
+        for (x, (p, q)) in w.iter_mut().zip(b.iter().zip(a)) {
             for (y, (m, n)) in x.buckets.iter_mut().zip(p.buckets.iter().zip(&q.buckets)) {
                 *y = m.saturating_sub(*n);
             }
         }
-        w
+        Some(w)
     }
 }
 
@@ -1135,14 +1147,24 @@ impl Report {
         let wire_sum = |hosts: &[HostIx], k: usize, f: usize| -> Option<i64> {
             hosts.iter().map(|&h| self.wire_delta(h, k, f)).sum()
         };
+        // Under another controller than the legacy one, a sum over no
+        // viewer's readings is none.
+        let legacy = self.legacy();
         for k in 0..edges.saturating_sub(1) {
             let spans: Vec<Span<'_>> = honest.iter().filter_map(|&h| nb.span(h, k)).collect();
-            let sum = |f: usize| -> Option<i64> { Some(spans.iter().map(|s| s.delta(f)).sum()) };
-            let mut parents: Vec<i64> = spans.iter().map(|s| s.gauge(nc("parents"))).collect();
+            let read = legacy || !spans.is_empty();
+            let sum = |f: usize| -> Option<i64> {
+                read.then(|| spans.iter().map(|s| s.delta(f)).sum())
+                    .flatten()
+            };
+            let mut parents: Vec<i64> = spans
+                .iter()
+                .filter_map(|s| s.gauge(nc("parents")))
+                .collect();
             parents.sort_unstable();
             let s = nb.span(seed, k);
-            let gauge = |f: usize| s.as_ref().map(|s| s.gauge(f));
-            let delta = |f: usize| s.as_ref().map(|s| s.delta(f));
+            let gauge = |f: usize| s.as_ref().and_then(|s| s.gauge(f));
+            let delta = |f: usize| s.as_ref().and_then(|s| s.delta(f));
             let ku = k as usize;
             let avail = self
                 .upload_cap_at(seed, start + width * (k as u32 + 1))
@@ -1175,18 +1197,21 @@ impl Report {
             row.extend(node_cols.iter().map(|c| sum(nc(c))));
             row.push(wire_sum(honest, ku, uc("retransmits")));
             row.push(wire_sum(honest, ku, uc("drops")));
-            let mut waits = [WaitHistogram::default(); 2];
+            let mut waits = read.then_some([WaitHistogram::default(); 2]);
             for sp in &spans {
-                for (x, y) in waits.iter_mut().zip(&sp.waits()) {
-                    x.merge(y);
-                }
+                waits = waits.zip(sp.waits()).map(|(mut w, sw)| {
+                    for (x, y) in w.iter_mut().zip(&sw) {
+                        x.merge(y);
+                    }
+                    w
+                });
             }
-            row.extend(wait_cols(&waits));
+            row.extend(waits.map_or([None; WAIT_COLS.len()], |w| wait_cols(&w)));
             row.extend(node_cols.iter().map(|c| delta(nc(c))));
             row.push(self.wire_delta(seed, ku, uc("retransmits")));
             row.push(self.wire_delta(seed, ku, uc("drops")));
-            match &s {
-                Some(s) => row.extend(wait_cols(&s.waits())),
+            match s.as_ref().and_then(Span::waits) {
+                Some(w) => row.extend(wait_cols(&w)),
                 None => row.extend([None; WAIT_COLS.len()]),
             }
             row.push(wire_sum(honest, ku, uc("window_cuts")));
@@ -1242,19 +1267,19 @@ impl Report {
                     Some(k as i64 * w),
                     Some(h as i64),
                     Some(number.get(&h).map_or(-1, |&i| i as i64)),
-                    Some(s.delta(nc("hits"))),
-                    Some(s.delta(nc("misses"))),
-                    Some(s.delta(nc("pruned"))),
-                    Some(s.gauge(nc("parents"))),
-                    Some(s.delta(nc("ovh"))),
+                    s.delta(nc("hits")),
+                    s.delta(nc("misses")),
+                    s.delta(nc("pruned")),
+                    s.gauge(nc("parents")),
+                    s.delta(nc("ovh")),
                     self.wire_delta(h, ku, uc("up_bytes")),
                     self.wire_delta(h, ku, uc("up_packets")),
                     self.wire_delta(h, ku, uc("small_packets")),
                 ];
-                row.extend(node_cols.iter().map(|c| Some(s.delta(nc(c)))));
+                row.extend(node_cols.iter().map(|c| s.delta(nc(c))));
                 row.push(self.wire_delta(h, ku, uc("retransmits")));
                 row.push(self.wire_delta(h, ku, uc("drops")));
-                row.extend(wait_cols(&s.waits()));
+                row.extend(s.waits().map_or([None; WAIT_COLS.len()], |w| wait_cols(&w)));
                 row.push(self.wire_delta(h, ku, uc("window_cuts")));
                 row.push(self.wire_delta(h, ku, uc("rtos")));
                 row.extend(ACK_COLS.iter().map(|c| self.wire_delta(h, ku, uc(c))));
@@ -1433,22 +1458,23 @@ impl Report {
                 .filter(|(at, s, _)| *s == 0 && *at >= start)
             {
                 let at = ms_since(*at, start).to_string();
+                let opt = |v: Option<String>| v.unwrap_or_default();
                 for p in &x.peers {
                     t.fields(&[
                         at.clone(),
                         h.to_string(),
-                        p.peer.map_or(String::new(), |p| p.to_string()),
+                        opt(p.peer.map(|p| p.to_string())),
                         p.sent.to_string(),
                         p.received.to_string(),
                         p.requests_in.to_string(),
                         p.requests_out.to_string(),
-                        p.queued[0].to_string(),
-                        p.queued[1].to_string(),
-                        p.cwnd.to_string(),
-                        p.flight.to_string(),
-                        p.rtt_ms.to_string(),
-                        p.cto_ms.to_string(),
-                        p.pending.to_string(),
+                        opt(p.queued.map(|q| q[0].to_string())),
+                        opt(p.queued.map(|q| q[1].to_string())),
+                        opt(p.cwnd.map(|x| x.to_string())),
+                        opt(p.flight.map(|x| x.to_string())),
+                        opt(p.rtt_ms.map(|x| x.to_string())),
+                        opt(p.cto_ms.map(|x| x.to_string())),
+                        opt(p.pending.map(|x| x.to_string())),
                     ]);
                 }
             }

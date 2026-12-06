@@ -13,7 +13,7 @@
 //!              [--units <chunks per signature> [--media <flv file>]]
 //!              [--record <file>] [--join-at <s>] [--arrive] [--hosts <dir>]
 //!              [--capture <dir>] [--forecast] [--spec] [--parent-checks] [--timer-log]
-//!              [--timer-probe] [--link-log]
+//!              [--timer-probe] [--link-log] [--controller <name>]
 //! testbed_node --relay-only --topology <file> [--secs <s>] [--start <unix ms>]
 //! ```
 //!
@@ -66,6 +66,16 @@
 //! takes, its link tasks' writes and reads and its sockets' readings, by
 //! the wall clock to the nanosecond, which its lines' records carry, as
 //! strims-sim's `STRIMS_SIM_LINK_LOG` keeps a simulated node's.
+//! `--controller` names the node's swarm controller in ppspp's registry
+//! (`NodeConfig::swarm_controller`), as strims-sim's
+//! `STRIMS_SIM_CONTROLLER` names a simulated node's: `legacy`, the
+//! default; a name the registry lacks is refused. The parent, forecast,
+//! request and seed logs are the legacy controller's: under another they
+//! stay empty, and its counters are `null` in the records: a stats bin's
+//! legacy counters and waits, the runner's (the outbound messages, the
+//! overhead, and the meter's readings where the swarm takes them) kept
+//! (`strims_testbed::record::bin_counters`), and a transfer sample's
+//! (`strims_testbed::transfer::TransferSample`).
 //!
 //! `--relay-only` runs the relay: it listens where the topology's `relay`
 //! line says, joins the testbed network, serves its peers' transfers and
@@ -89,6 +99,7 @@ use strims_node::{
     CaptureConfig, Clock, NetworkOptions, Node, NodeConfig, NodeEvent, NodeEvents, SystemClock,
     TokioNet, WebRtcConfig,
 };
+use strims_ppspp::SwarmControllerKind;
 use strims_testbed::media::FlvFile;
 use strims_testbed::native::{now_ms, self_cpu_ms, write_host};
 use strims_testbed::node::{LineParts, LineWriter, Runtime, Settings, Stream};
@@ -123,12 +134,18 @@ struct Args {
     timer_log: bool,
     timer_probe: bool,
     link_log: bool,
+    controller: SwarmControllerKind,
 }
 
 fn args() -> Result<Args, String> {
     // The testbed's settings come from its command line.
     #[allow(clippy::disallowed_methods)]
-    let mut it = std::env::args().skip(1);
+    parse(std::env::args().skip(1))
+}
+
+/// The settings of the command line `args`, its flags and their values.
+fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
+    let mut it = args.into_iter();
     let mut a = Args {
         index: usize::MAX,
         relay_only: false,
@@ -151,6 +168,7 @@ fn args() -> Result<Args, String> {
         timer_log: false,
         timer_probe: false,
         link_log: false,
+        controller: SwarmControllerKind::LEGACY,
     };
     while let Some(flag) = it.next() {
         let mut value = || it.next().ok_or(format!("{flag} needs a value"));
@@ -177,6 +195,9 @@ fn args() -> Result<Args, String> {
             "--timer-log" => a.timer_log = true,
             "--timer-probe" => a.timer_probe = true,
             "--link-log" => a.link_log = true,
+            "--controller" => {
+                a.controller = value()?.parse().map_err(|e| format!("{flag}: {e}"))?;
+            }
             // What run.sh stamps the run with (topology::JOIN_LINKS); a
             // binary from before it, which made its links one at a time,
             // refuses the flag.
@@ -361,6 +382,7 @@ async fn run() -> Result<(), String> {
     config.max_peers = 64;
     config.rate_limit = None;
     config.upload_capacity = None;
+    config.swarm_controller = a.controller;
     // The records strims-sim's tables take: stats bins from the stream's
     // start, and the parent log.
     config.stats_bins = Some(StatsBins {
@@ -550,4 +572,37 @@ fn secs_ms(v: &str) -> Result<u64, String> {
         return Err(format!("{v}: seconds, 0 or more"));
     }
     Ok((s * 1000.0).round() as u64)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn words(s: &str) -> Vec<String> {
+        s.split_whitespace().map(str::to_owned).collect()
+    }
+
+    /// `--controller` names the node's swarm controller, the legacy one
+    /// without it; a name ppspp's registry lacks is refused.
+    #[test]
+    fn controller_names_a_registered_controller() {
+        let base = "--index 1 --topology /out/topology";
+        assert_eq!(
+            parse(words(base)).unwrap().controller,
+            SwarmControllerKind::LEGACY
+        );
+        for name in strims_ppspp::swarm_controller::registry::names() {
+            let a = parse(words(&format!("{base} --controller {name}"))).unwrap();
+            assert_eq!(a.controller.name(), name);
+        }
+        let e = parse(words(&format!("{base} --controller bogus")))
+            .err()
+            .unwrap();
+        assert!(
+            e.starts_with("--controller: ") && e.contains("legacy"),
+            "{e}"
+        );
+        assert!(parse(words(&format!("{base} --controller"))).is_err());
+    }
 }

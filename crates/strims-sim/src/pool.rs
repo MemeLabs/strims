@@ -8,7 +8,8 @@
 //! layer has, the node's public API (its links and their counters, the
 //! runner's data per peer, how its peer exchanges ended), and acts through
 //! it (`connect_peer`, `close_peer`, `set_max_peers`). Its policies read
-//! the ppspp legacy controller's stats (`SwarmInfo::push` and `scheduler`,
+//! the upload meter's readings (`SwarmInfo::uplink`) and the ppspp legacy
+//! controller's stats (`SwarmInfo::scheduler` and `seed_allocation`,
 //! `ChannelInfo::scheduler`), which a node under another controller lacks.
 //!
 //! Without a pool flag an honest node keeps transfer discovery's own
@@ -34,7 +35,7 @@
 //!   link, closes its oldest swarm link every [`STARVE_FOR`] whatever its
 //!   budget, so one cut off from the stream links elsewhere.
 //! - `pool-uplink`, with `pool-evict`'s: the budget follows the uplink
-//!   the runner measured (its push admission's capacity) over the stream
+//!   the runner measured (its upload meter's capacity) over the stream
 //!   rate the node takes in: [`D_LO`] and [`LINKS_PER_COPY`] for each
 //!   copy of the stream the capacity carries, at most [`D_HI`].
 //! - `pool-busy`, with `pool-evict`'s: the budget grows by one each time
@@ -698,7 +699,7 @@ impl Pool {
             .runner
             .swarms
             .iter()
-            .filter_map(|s| s.push.as_ref()?.upload_queue_delay?.to_std())
+            .filter_map(|s| s.uplink?.queue_delay?.to_std())
             .any(|d| d >= HOT_QUEUE);
         st.ticks.push((queued, wire, data));
         st.seed = m.runner.swarms.iter().any(|s| s.publishers > 0);
@@ -746,16 +747,12 @@ impl Pool {
     /// `pool-busy`).
     fn control(&self, m: &strims_node::NodeMetrics) {
         let now = sim_now();
-        let push = m.runner.swarms.iter().filter_map(|s| s.push.as_ref());
+        let uplink = m.runner.swarms.iter().filter_map(|s| s.uplink);
         let (mut capacity, mut busy, mut queue) = (0u64, 0.0f64, Duration::ZERO);
-        for p in push {
-            capacity = capacity.max(p.upload_capacity);
-            busy = busy.max(f64::from(p.upload_busy_permille) / 1000.0);
-            queue = queue.max(
-                p.upload_queue_delay
-                    .and_then(|d| d.to_std())
-                    .unwrap_or_default(),
-            );
+        for u in uplink {
+            capacity = capacity.max(u.capacity);
+            busy = busy.max(f64::from(u.busy_permille) / 1000.0);
+            queue = queue.max(u.queue_delay.and_then(|d| d.to_std()).unwrap_or_default());
         }
         let mut st = self.st.borrow_mut();
         let top = self.cfg.budget;

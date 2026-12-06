@@ -589,8 +589,9 @@ async fn read_frames(
 /// "parents": [[t_ms, stream, peer, why], ...], "parents_lost": n,
 /// "reads": [[seq, stamp_ms, read_ms], ...]}`, times Unix ms, peers by
 /// index (`null`: none, or one without), waits as
-/// [`record::waits_json`]. The meter sample's `t_ms` is when the node's
-/// meter was read, which its readings are of. With the node's decision
+/// [`record::waits_json`], a counter and the waits the node's controller
+/// keeps none of `null` ([`record::bin_counters`]). The meter sample's
+/// `t_ms` is when the node's meter was read, which its readings are of. With the node's decision
 /// log ([`DecisionLog`]), its parent checks since the last line too,
 /// `"checks": [[t_us, stream, action, best, best_lag_us, runner_up,
 /// runner_up_lag_us, parent, parent_have_us, parent_push_us, unready,
@@ -654,7 +655,12 @@ pub struct LineParts {
     seed: String,
     /// Each bin edge of the line's swarm: its time (Unix ms), counters
     /// ([`record::NODE_BIN_COUNTERS`]) and waits ([`record::bin_waits`]).
-    bins: Vec<(i64, [u64; NODE_BIN_COUNTERS.len()], [WaitHistogram; 2])>,
+    #[allow(clippy::type_complexity)]
+    bins: Vec<(
+        i64,
+        [Option<u64>; NODE_BIN_COUNTERS.len()],
+        Option<[WaitHistogram; 2]>,
+    )>,
     /// Each parent change of the line's swarm: when (Unix ms), the stream,
     /// its parent by index, and why.
     parents: Vec<(i64, u64, Option<usize>, String)>,
@@ -867,15 +873,20 @@ impl LineWriter {
         let index = |id: &HostId| ids.iter().find(|(x, _)| x == id).map(|&(_, i)| i);
         let out = &mut head;
         let _ = write!(out, "{{\"meter\":{meter},\"seed\":{seed},\"bins\":");
-        record::list(out, &bins, |s, (at, counters, [p, a])| {
+        record::list(out, &bins, |s, (at, counters, waits)| {
             let _ = write!(s, "[{at},[");
             for (i, c) in counters.iter().enumerate() {
                 if i > 0 {
                     s.push(',');
                 }
-                let _ = write!(s, "{c}");
+                record::put_opt(s, *c);
             }
-            let _ = write!(s, "],{},{}]", record::waits_json(p), record::waits_json(a));
+            match waits {
+                Some([p, a]) => {
+                    let _ = write!(s, "],{},{}]", record::waits_json(p), record::waits_json(a));
+                }
+                None => s.push_str("],null,null]"),
+            }
         });
         out.push_str(",\"parents\":");
         record::list(out, &parents, |s, (at, stream, parent, why)| {
@@ -1069,8 +1080,8 @@ mod tests {
     use slotmap::KeyData;
     use strims_base::stats::WaitHistogram;
     use strims_node_core::{
-        LinkEvent, LinkInfo, LinkState, NodeBin, ParentInfo, RunnerMetrics, SampleSource,
-        StoreInfo, SwarmBin, SwarmInfo, WriteWait,
+        LegacyBin, LinkEvent, LinkInfo, LinkState, NodeBin, ParentInfo, RunnerMetrics,
+        SampleSource, StoreInfo, SwarmBin, SwarmInfo, WriteWait,
     };
     use strims_ppspp::{
         ParentAction, ParentChoice, ParentWhy, PeerKey, PushMode, PushStats, SwarmCounters,
@@ -1260,22 +1271,24 @@ mod tests {
         ];
         let swarm_bin = |swarm: SwarmKey, hits: u64| SwarmBin {
             swarm,
-            hits,
-            misses: 2,
-            pruned: 0,
-            switched: 1,
-            shed: 0,
-            sheds_sent: 0,
-            parents: 3,
-            upload_capacity: 250_000,
-            upload_busy_permille: 400,
-            seed_copies: 2,
-            seed_budget_capacity: 0,
-            counters: SwarmCounters {
-                chunks_sent: 40,
-                push_wait: waits,
-                ..SwarmCounters::default()
-            },
+            upload_capacity: Some(250_000),
+            upload_busy_permille: Some(400),
+            legacy: Some(LegacyBin {
+                hits,
+                misses: 2,
+                pruned: 0,
+                switched: 1,
+                shed: 0,
+                sheds_sent: 0,
+                parents: 3,
+                seed_copies: 2,
+                seed_budget_capacity: 0,
+                counters: SwarmCounters {
+                    chunks_sent: 40,
+                    push_wait: waits,
+                    ..SwarmCounters::default()
+                },
+            }),
         };
         let bin = |ms: i64, swarms: Vec<SwarmBin>| NodeBin {
             at: at(ms),
@@ -1471,6 +1484,37 @@ mod tests {
             (rows.writes, rows.reads, rows.samples)
         );
         assert_eq!(back.links.len(), 1);
+    }
+
+    /// A bin without the legacy controller's counters, as another
+    /// controller's node records it: its parts cross as bytes whole, and
+    /// its line writes those counters and the waits `null`, the runner's as
+    /// numbers.
+    #[test]
+    fn a_bin_without_the_legacy_counters_writes_them_null() {
+        let mut f = fixture();
+        for sw in f.m.bins.iter_mut().flat_map(|b| &mut b.swarms) {
+            sw.legacy = None;
+        }
+        let parts = parts_of(&f);
+        let mut bytes = Vec::new();
+        parts.to_wire(&mut bytes);
+        assert_eq!(
+            LineParts::from_wire(&mut bytes.as_slice()),
+            Some(parts.clone())
+        );
+        let line = LineWriter::default().write(parts);
+        let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+        let bin = &v["rec"]["bins"][0];
+        let at = |name: &str| {
+            &bin[1][record::NODE_BIN_COUNTERS
+                .iter()
+                .position(|&n| n == name)
+                .unwrap()]
+        };
+        assert!(at("hits").is_null() && at("sent").is_null() && at("copies").is_null());
+        assert_eq!((at("capacity"), at("ovh")), (&250_000.into(), &9100.into()));
+        assert!(bin[2].is_null() && bin[3].is_null());
     }
 
     /// A link the log named before the node's peer events named its peer

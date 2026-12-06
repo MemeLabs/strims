@@ -8,7 +8,8 @@ their shaper replays.
            (`<cell>@<tree>`) but for what a testbed run always sets
            (TESTBED_FIXED, tbf links); one with another TESTBED_ setting or
            of no cell names its knobs; each tier cell's run.sh settings,
-           through knobs_of, name that cell
+           through knobs_of, name that cell; a cell's swarm controller is
+           every node's --controller, the twin's knob, legacy none
   Joins    an arrivals profile's joins hold its bounds and the twin's
            arrival order (soonest first), to the ms, anywhere in the
            runner's tick, one seed's alike; the committed tier's off the
@@ -120,6 +121,28 @@ class Cells(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, f"{odd}, which no twin knob takes"):
                 testbed.twin_cells([("tb-x", {**env, odd: "1"})])
 
+    def test_a_cells_controller_is_every_nodes_flag(self):
+        # A tier cell's STRIMS_SIM_CONTROLLER is every node's --controller,
+        # the browsers' as the native nodes'; unset, blank, off and legacy
+        # (every node's default) set nothing, so a legacy cell's run.sh
+        # settings are the unset one's.
+        cells = testbed.tier_cells()
+        for kind in ("native", "browsers"):
+            tier = next(c for k, c in cells if k == kind)
+            no_chunks = {k: v for k, v in tier["env"].items() if k not in ("STRIMS_SIM_CHUNK", "STRIMS_SIM_MUNRO")}
+            for cell in (tier, {**tier, "env": no_chunks}):
+                with self.subTest(kind=kind, chunks="STRIMS_SIM_CHUNK" in cell["env"]):
+                    unset = testbed.run_env(kind, cell)
+                    for v in ("", " ", "off", "legacy"):
+                        named = {**cell, "env": {**cell["env"], "STRIMS_SIM_CONTROLLER": v}}
+                        self.assertEqual(testbed.run_env(kind, named), unset, repr(v))
+                    pull = {**cell, "env": {**cell["env"], "STRIMS_SIM_CONTROLLER": "pull"}}
+                    settings, knobs, topology = testbed.run_env(kind, pull)
+                    self.assertEqual((knobs, topology), unset[1:])
+                    want = (unset[0].get("NODE_ARGS", "") + " --controller pull").strip()
+                    self.assertEqual(settings, {**unset[0], "NODE_ARGS": want,
+                                                **({"BROWSER_ARGS": want} if kind == "browsers" else {})})
+
     def test_an_ingest_doesnt_overwrite_a_source(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"SIM_DB_ROOT": d}):
             (Path(d) / "cache" / "testbed" / "old").mkdir(parents=True)
@@ -138,22 +161,26 @@ class Cells(unittest.TestCase):
         # containers' neighbours were set before they started
         # (NEIGHBOURS=static), its nodes ran their swarm through their
         # transfers (SWARMS=transfers), and wrote their lines apart from
-        # their threads (LINES=apart).
+        # their threads (LINES=apart). A cell's run under another swarm
+        # controller than the legacy one has its twin run it too
+        # (STRIMS_SIM_CONTROLLER), its other knobs the cell's.
         if not testbed.BINARY.exists():
             self.skipTest(f"no {testbed.BINARY}: cargo build --release -p strims-sim --example testbed_tables")
         matrices = HACK / "sim-farm" / "matrices"
         tc = ("{t} qdisc tbf 10: root refcnt 2 rate 10Mbit burst 3028b lat 99ms  Sent 0 bytes 0 pkt (dropped 0, "
               "overlimits 0 requeues 0)  backlog 0b 0p requeues 0\n")
         cases = {"clock": ("STAMPS=clock\n", [1000, 1100, 1200]), "date": ("STAMPS=date\n", [1000, 1100, 1200]),
-                 "none": ("", [1000, 1100, 1200]), "back": ("STAMPS=clock\n", [1000, 1481, 1100])}
+                 "none": ("", [1000, 1100, 1200]), "back": ("STAMPS=clock\n", [1000, 1481, 1100]),
+                 "pull": ("STAMPS=clock\n", [1000, 1100, 1200])}
         got = {c: [] for c in cases}
         want = []
         with tempfile.TemporaryDirectory() as d:
             for kind, cell in testbed.tier_cells():
-                settings, knobs, topology = testbed.run_env(kind, cell)
-                viewers = int(settings["VIEWERS"])
                 want.append(f"{'robust' if kind == 'native' else 'browsers'}:{cell['name']}@root-class")
                 for case, (stamps, ts) in cases.items():
+                    env = {**cell["env"], "STRIMS_SIM_CONTROLLER": "pull"} if case == "pull" else cell["env"]
+                    settings, knobs, topology = testbed.run_env(kind, {**cell, "env": env})
+                    viewers = int(settings["VIEWERS"])
                     out = Path(d) / f"{kind}-{cell['name']}-{case}"
                     out.mkdir()
                     (out / "settings").write_text("".join(f"{k}={v}\n" for k, v in settings.items())
@@ -171,6 +198,7 @@ class Cells(unittest.TestCase):
                     self.assertEqual(p.returncode, 0, f"{kind} {cell['name']} {case}: {p.stderr}")
                     got[case].append({**json.loads(p.stdout), **knobs})
         self.assertEqual(testbed.cells_of(got["clock"]), want)
+        self.assertEqual(got["pull"], [{**k, "STRIMS_SIM_CONTROLLER": "pull"} for k in got["clock"]])
         for case in ("date", "none", "back"):
             with self.subTest(case=case):
                 stamps = {e.get("TESTBED_STAMPS") for e in got[case]}

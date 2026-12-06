@@ -14,6 +14,7 @@ use futures_util::StreamExt;
 use futures_util::stream::FuturesOrdered;
 use rand_core::Rng;
 use strims_node::{HashTableGetOptions, Node, NodeMetrics, SwarmKey};
+use strims_ppspp::SwarmControllerKind;
 use tokio::task::spawn_local;
 
 use crate::APP_PORT;
@@ -125,7 +126,8 @@ pub(crate) fn fold(
         return;
     }
     w.log("ctl", metrics_line(w.name(h), &m, last));
-    w.log("ctl", runner_line(w.name(h), &m, &w.swarm_keys(h)));
+    let legacy = w.spec.controller == SwarmControllerKind::LEGACY;
+    w.log("ctl", runner_line(w.name(h), &m, &w.swarm_keys(h), legacy));
     w.store_metrics(h, m);
 }
 
@@ -151,25 +153,29 @@ async fn in_host_order<F: Future, S>(
     }
 }
 
-/// The runner's state in one line: peers; while every peer has the legacy
-/// controller's queue stats (`RunnerPeerInfo::queues`), the longest data
-/// queues (pushes, requests) and queue refusals, and over the channels'
-/// scheduler stats the request deadlines and flight size summed, LEDBAT's
-/// window range and the longest CTO; the bytes and blocked links vnic
-/// holds, vpn's queued copies, and per swarm the store's next missing
-/// chunk, its channels and, with push stats, the push hits and misses.
-fn runner_line(name: &str, m: &NodeMetrics, swarms: &[Option<SwarmKey>]) -> String {
+/// The runner's state in one line: its peers; under the `legacy`
+/// controller, that controller's stats of them (`RunnerPeerInfo::queues`,
+/// `ChannelInfo::scheduler`): the longest data queues (pushes, requests)
+/// and queue refusals, and over the channels the request deadlines and
+/// flight size summed, LEDBAT's window range and the longest CTO. Under
+/// any controller it goes on with the bytes and blocked links vnic holds
+/// and vpn's queued copies, and per swarm the store's next missing chunk
+/// and its channels, then the push hits and misses where the swarm has
+/// the legacy controller's push stats (`SwarmInfo::push`) in hybrid
+/// mode.
+fn runner_line(name: &str, m: &NodeMetrics, swarms: &[Option<SwarmKey>], legacy: bool) -> String {
     let mut s = format!("{name} runner peers {}", m.runner.peers.len());
-    let queues: Option<Vec<_>> = m.runner.peers.iter().map(|p| p.queues).collect();
-    if let Some(queues) = queues {
+    if legacy {
         let (mut queued, mut drops) = ([0usize; 2], 0u64);
         let (mut pending, mut flight, mut cto) = (0usize, 0i64, 0i64);
         let (mut cwnd_min, mut cwnd_max) = (i64::MAX, 0i64);
-        for (p, q) in m.runner.peers.iter().zip(queues) {
-            for (a, b) in queued.iter_mut().zip(q.queued_data) {
-                *a = (*a).max(b);
+        for p in &m.runner.peers {
+            if let Some(q) = p.queues {
+                for (a, b) in queued.iter_mut().zip(q.queued_data) {
+                    *a = (*a).max(b);
+                }
+                drops += q.dropped;
             }
-            drops += q.dropped;
             for s in p.channels.iter().filter_map(|c| c.scheduler.as_ref()) {
                 pending += s.pending_requests;
                 flight += s.flight_size;
@@ -522,5 +528,71 @@ mod tests {
         // Hosts 1 to 3 answered before host 0 and were folded behind it, at
         // its answer; host 5 behind host 4's.
         assert!(folded[1].2 < folded[0].2 && folded[5].2 < folded[4].2);
+    }
+
+    /// A node's metrics with a peer's queues and a hybrid swarm's push
+    /// stats where `legacy`, as the legacy controller keeps them, and
+    /// neither as another keeps them.
+    fn runner_metrics(legacy: bool) -> (NodeMetrics, SwarmKey) {
+        let key = SwarmKey::default();
+        let mut m = NodeMetrics::default();
+        m.runner.peers.push(strims_node::RunnerPeerInfo {
+            host_id: strims_node::HostId([1, 0, 0, 0]),
+            qos_weight: None,
+            queues: legacy.then_some(strims_ppspp::PeerStats {
+                queued_data: [3, 1],
+                dropped: 2,
+                ..strims_ppspp::PeerStats::default()
+            }),
+            metrics: strims_ppspp::MetricsSnapshot::default(),
+            useful: 0,
+            writer: None,
+            channels: Vec::new(),
+        });
+        m.runner.swarms.push(strims_node::SwarmInfo {
+            swarm: key,
+            id: strims_node::SwarmId::new(&[1]),
+            label: String::new(),
+            channels: 1,
+            store: strims_node::StoreInfo {
+                ready: true,
+                tail: strims_binmap::Bin(0),
+                next: strims_binmap::Bin(8),
+                window: 16,
+                readable_seq: 0,
+            },
+            uplink: None,
+            scheduler: None,
+            push: legacy.then(|| strims_ppspp::PushStats {
+                mode: strims_ppspp::PushMode::Hybrid,
+                hits: 5,
+                misses: 1,
+                ..Default::default()
+            }),
+            parent_hosts: Vec::new(),
+            seed_allocation: None,
+            readers: 0,
+            readers_waiting: 0,
+            publishers: 0,
+        });
+        (m, key)
+    }
+
+    /// Under the legacy controller the line carries its queues and
+    /// windows and the push counters; under another it leaves them out and
+    /// keeps the peers, the links, vpn and each swarm's store and channels.
+    #[test]
+    fn the_runner_line_leaves_another_controllers_out_of_the_legacy_stats() {
+        let (m, key) = runner_metrics(true);
+        assert_eq!(
+            runner_line("v1", &m, &[Some(key)], true),
+            "v1 runner peers 1 queued 3/1 drops 2 pending 0 flight 0 cwnd 0-0 cto 0 \
+             links pending 0 blocked 0 vpn queued 0 | s0 next 4 ch 1 push 5/1"
+        );
+        let (m, key) = runner_metrics(false);
+        assert_eq!(
+            runner_line("v1", &m, &[Some(key)], false),
+            "v1 runner peers 1 links pending 0 blocked 0 vpn queued 0 | s0 next 4 ch 1"
+        );
     }
 }

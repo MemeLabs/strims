@@ -263,13 +263,16 @@ CREATE OR REPLACE MACRO effects_of(cell_list, a_jobs, b_jobs) AS TABLE
     FROM e;
 
 -- Each cell of cell_list's collapsed runs (verdicts.collapsed) over the
--- seeds both sides ran: ka of A's, kb of B's, n seeds, p their two-sided
--- Fisher exact p, mark + (fewer, p < 0.05), - (more), ' ' (p >= 0.05) or
--- NULL where neither collapsed.
+-- seeds both sides ran and have a verdict of: ka of A's, kb of B's, n
+-- seeds, p their two-sided Fisher exact p, mark + (fewer, p < 0.05), -
+-- (more), ' ' (p >= 0.05) or NULL where neither collapsed. A seed whose run
+-- on either side has no verdict is missing from all four, never a run
+-- that didn't collapse: n falls short of the pairs effects_of has.
 CREATE OR REPLACE MACRO collapse_test_of(cell_list, a_jobs, b_jobs) AS TABLE
     WITH c AS (
-        SELECT sa.cell, count(*) AS n, count(*) FILTER (WHERE va.collapsed) AS ka,
-               count(*) FILTER (WHERE vb.collapsed) AS kb
+        SELECT sa.cell, count(*) FILTER (WHERE va.k IS NOT NULL AND vb.k IS NOT NULL) AS n,
+               count(*) FILTER (WHERE va.collapsed AND vb.k IS NOT NULL) AS ka,
+               count(*) FILTER (WHERE vb.collapsed AND va.k IS NOT NULL) AS kb
         FROM side_jobs(a_jobs) sa JOIN side_jobs(b_jobs) sb ON sb.cell = sa.cell AND sb.seed = sa.seed
         LEFT JOIN verdicts va ON va.k = sa.k AND va.src = sa.src
         LEFT JOIN verdicts vb ON vb.k = sb.k AND vb.src = sb.src

@@ -1954,6 +1954,24 @@ mod tests {
         }
     }
 
+    /// A node's runner holds the swarm controller its config names, the
+    /// legacy one by default.
+    #[test]
+    fn a_node_runs_the_controller_its_config_names() {
+        use strims_ppspp::SwarmControllerKind;
+        assert_eq!(
+            browser(1).task.state.runner.controller(),
+            SwarmControllerKind::LEGACY
+        );
+        for name in strims_ppspp::swarm_controller::registry::names() {
+            let kind: SwarmControllerKind = name.parse().unwrap();
+            let mut config = NodeConfig::new(key_from_seed(&[2; 32]), 2);
+            config.swarm_controller = kind;
+            let s = browser_with(config);
+            assert_eq!(s.task.state.runner.controller(), kind, "{name}");
+        }
+    }
+
     /// With the kind `Uplink` a node has its links probed, and while its role is
     /// the uplink meter's, as a seed's of one hybrid swarm is, reads what each
     /// holds unsent once a tick; a viewer, a seed of two and a node of the kind

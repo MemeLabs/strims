@@ -94,7 +94,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use strims_base::stats::WaitHistogram;
 use strims_base::time::Time;
-use strims_ppspp::{ParentAction, ParentWhy, TICK_INTERVAL};
+use strims_ppspp::{ParentAction, ParentWhy, SwarmControllerKind, TICK_INTERVAL};
 use strims_testbed::record::links::{LinkLines, link_log_of};
 use strims_testbed::record::logs::Logs;
 use strims_testbed::record::{
@@ -295,6 +295,10 @@ pub struct Run {
     pub nodes: Vec<Vec<Value>>,
     /// The hosts of the twin's logs its knobs name, each of [`LOGS`].
     logs: [Option<HostSet>; 3],
+    /// The swarm controller its nodes ran, its knobs'
+    /// `STRIMS_SIM_CONTROLLER` ([`knobs_of`]), which its report's scenario
+    /// takes ([`Scenario::controller`]).
+    controller: SwarmControllerKind,
 }
 
 /// The twin's knobs that name the hosts of its logs ([`Run::logs`]):
@@ -341,6 +345,13 @@ fn flags_of(args: &str) -> Result<BTreeMap<String, String>, String> {
         }
     }
     Ok(out)
+}
+
+/// The swarm controller a node's flags (`flags_of`) name: its
+/// `--controller`, else the legacy one, a node's default.
+fn controller(args: &BTreeMap<String, String>) -> &str {
+    args.get("--controller")
+        .map_or(SwarmControllerKind::LEGACY.name(), String::as_str)
 }
 
 /// A number as a knob writes it: `0.5`, `30`.
@@ -425,7 +436,10 @@ fn logged_nodes(
 /// access link spec (its `links` file's, `STRIMS_SIM_CAL_SEED_LINK`,
 /// `STRIMS_SIM_CAL_VIEWER_LINK` where the viewers' are one, else
 /// `STRIMS_SIM_CAL_LINKS`), so a run pairs with the twin of its own links; the chunks
-/// and munros the nodes take; and with browsers, each node's stack
+/// and munros the nodes take; the swarm controller they run
+/// (`--controller`: `STRIMS_SIM_CONTROLLER` where it isn't the legacy
+/// one, a node's default, so a legacy run keys as one without the flag);
+/// and with browsers, each node's stack
 /// (`STRIMS_SIM_RTC`, native nodes str0m), its shortest repeating cycle.
 /// A setting the twin has no knob for (a seed's loss, another queue) goes
 /// in as `TESTBED_<SETTING>`, so the run pairs
@@ -677,20 +691,24 @@ pub fn knobs_of(
     let kind = |i: usize| kinds.get(i).copied().unwrap_or("native");
     let browsers = (0..=viewers).any(|i| kind(i) != "native");
     let natives = (0..=viewers).any(|i| kind(i) == "native");
-    // The chunks and munros: the native nodes' (NODE_ARGS) and the
-    // browsers' (BROWSER_ARGS), one where the run has both kinds.
+    // The chunks and munros, and the swarm controller: the native nodes'
+    // (NODE_ARGS) and the browsers' (BROWSER_ARGS), one where the run has
+    // both kinds.
     if natives && browsers {
         for f in ["--chunk", "--munro"] {
             if browser.get(f) != node.get(f) {
                 return Err(format!("NODE_ARGS and BROWSER_ARGS differ on {f}"));
             }
         }
+        if controller(&browser) != controller(&node) {
+            return Err("NODE_ARGS and BROWSER_ARGS differ on --controller".to_owned());
+        }
     }
     let shape = if natives { &node } else { &browser };
     for (name, args) in [("NODE_ARGS", &node), ("BROWSER_ARGS", &browser)] {
         if let Some(extra) = args
             .keys()
-            .find(|f| !matches!(f.as_str(), "--chunk" | "--munro"))
+            .find(|f| !matches!(f.as_str(), "--chunk" | "--munro" | "--controller"))
         {
             return Err(format!("{name} {extra}: the twin has no knob for it"));
         }
@@ -698,6 +716,13 @@ pub fn knobs_of(
     if let (Some(c), Some(m)) = (shape.get("--chunk"), shape.get("--munro")) {
         put("STRIMS_SIM_CHUNK", c.clone());
         put("STRIMS_SIM_MUNRO", m.clone());
+    }
+    // Another controller than the legacy one by its name, which the twin's
+    // knob and the report's scenario (Run::read) refuse where the registry
+    // lacks it; the legacy one keys as a run without the flag.
+    let controller = controller(shape);
+    if controller != SwarmControllerKind::LEGACY.name() {
+        put("STRIMS_SIM_CONTROLLER", controller.to_owned());
     }
     if browsers {
         if (0..=viewers).any(|i| kind(i) == "native") && get("BROWSER_LINKS") != Some("webrtc") {
@@ -972,6 +997,14 @@ impl Run {
                 *log = crate::sweep::log_of(k, v)?;
             }
         }
+        // The controller as the sim's knob reads it: a name the registry
+        // lacks is refused, since the report can't stand for its runs.
+        let controller = match knobs.get("STRIMS_SIM_CONTROLLER") {
+            Some(v) => crate::sweep::parse_controller(v)
+                .map_err(|e| format!("STRIMS_SIM_CONTROLLER={e}"))?
+                .unwrap_or_default(),
+            None => SwarmControllerKind::LEGACY,
+        };
         let run = Run {
             dir: dir.to_owned(),
             settings,
@@ -979,6 +1012,7 @@ impl Run {
             start_ms,
             nodes,
             logs,
+            controller,
         };
         run.scenario().check_logs()?;
         Ok(run)
@@ -1079,6 +1113,7 @@ impl Run {
             self.knobs.get(k).cloned()
         });
         let mut s = calibration_star(&cal);
+        s.controller = self.controller;
         let get = |k: &str| self.knobs.get(k).and_then(|v| v.parse::<usize>().ok());
         if let (Some(c), Some(m), Some(sw)) = (
             get("STRIMS_SIM_CHUNK"),
@@ -1257,7 +1292,7 @@ impl Run {
                     .into_iter()
                     .flatten()
                 {
-                    if let Some(r) = self.bin_of(b) {
+                    if let Some(r) = Self::bin_of(self.start_ms, b) {
                         host.node_bins.push(r);
                     }
                 }
@@ -1473,13 +1508,21 @@ impl Run {
         })
     }
 
-    fn bin_of(&self, b: &Value) -> Option<NodeBinRecord> {
+    /// A line's bin edge (`strims_testbed::node`'s `rec.bins`), its bin
+    /// counted from the run's `start_ms`: a counter and the waits its
+    /// node's controller keeps none of are `null` there
+    /// (`strims_testbed::record::bin_counters`), and the counters an older
+    /// record's list lacks read 0.
+    fn bin_of(start_ms: u64, b: &Value) -> Option<NodeBinRecord> {
         let edge = b.get(0)?.as_u64()?;
-        let since = edge.checked_sub(self.start_ms)?;
-        let mut counters = [0u64; NODE_BIN_COUNTERS.len()];
+        let since = edge.checked_sub(start_ms)?;
+        let mut counters = [Some(0u64); NODE_BIN_COUNTERS.len()];
         let c = b.get(1)?.as_array()?;
         for (x, v) in counters.iter_mut().zip(c) {
-            *x = v.as_u64()?;
+            *x = match v {
+                Value::Null => None,
+                v => Some(v.as_u64()?),
+            };
         }
         let waits = |k: usize| {
             let mut h = WaitHistogram::default();
@@ -1494,11 +1537,15 @@ impl Run {
             }
             h
         };
+        let waits = match (b.get(2), b.get(3)) {
+            (Some(Value::Null), _) | (_, Some(Value::Null)) => None,
+            _ => Some([waits(2), waits(3)]),
+        };
         Some(NodeBinRecord {
             bin: since / BIN_MS.unsigned_abs(),
             incarnation: 1,
             counters,
-            waits: [waits(2), waits(3)],
+            waits,
         })
     }
 
@@ -1602,10 +1649,17 @@ fn seed_of(v: &Value) -> Option<SeedSample> {
     })
 }
 
-/// A node's transfers from its line (`TransferSample::json`).
+/// A node's transfers from its line (`TransferSample::json`): a field its
+/// node's controller keeps none of is `null` there, and one an older
+/// line lacks reads 0.
 fn transfer_of(v: &Value) -> Option<TransferSample> {
     let o = v.as_object()?;
-    let u = |k: &str| o.get(k).and_then(Value::as_u64).unwrap_or(0);
+    // A number, `None` for `null`, and 0 where the line lacks it.
+    let opt = |v: Option<&Value>| match v {
+        Some(Value::Null) => None,
+        v => Some(v.and_then(Value::as_u64).unwrap_or(0)),
+    };
+    let u = |k: &str| opt(o.get(k));
     let peers = o
         .get("peers")
         .and_then(Value::as_array)
@@ -1613,12 +1667,21 @@ fn transfer_of(v: &Value) -> Option<TransferSample> {
         .flatten()
         .map(|p| {
             let u = |k: &str| p.get(k).and_then(Value::as_u64).unwrap_or(0);
-            let i = |k: &str| p.get(k).and_then(Value::as_i64).unwrap_or(0);
-            let q = |k: usize| {
-                p.get("queued")
-                    .and_then(|q| q.get(k))
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0) as usize
+            let ou = |k: &str| opt(p.get(k));
+            let oi = |k: &str| match p.get(k) {
+                Some(Value::Null) => None,
+                v => Some(v.and_then(Value::as_i64).unwrap_or(0)),
+            };
+            let queued = match p.get("queued") {
+                Some(Value::Null) => None,
+                q => {
+                    let q = |k: usize| {
+                        q.and_then(|q| q.get(k))
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0) as usize
+                    };
+                    Some([q(0), q(1)])
+                }
             };
             PeerTransfer {
                 peer: p.get("peer").and_then(Value::as_u64).map(|x| x as usize),
@@ -1626,34 +1689,32 @@ fn transfer_of(v: &Value) -> Option<TransferSample> {
                 received: u("received"),
                 requests_in: u("requests_in"),
                 requests_out: u("requests_out"),
-                queued: [q(0), q(1)],
-                cwnd: i("cwnd"),
-                flight: i("flight"),
-                rtt_ms: u("rtt_ms"),
-                cto_ms: u("cto_ms"),
-                pending: u("pending") as usize,
+                queued,
+                cwnd: oi("cwnd"),
+                flight: oi("flight"),
+                rtt_ms: ou("rtt_ms"),
+                cto_ms: ou("cto_ms"),
+                pending: ou("pending").map(|x| x as usize),
             }
         })
         .collect();
-    let parent_lag = o
-        .get("parent_lag")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .map(|l| Some((l.get(0)?.as_u64()?, l.get(1)?.as_u64()?)))
-        .collect();
+    // A list, `None` for `null`, and empty where the line lacks it.
+    let list = |k: &str| match o.get(k) {
+        Some(Value::Null) => None,
+        v => Some(v.and_then(Value::as_array).cloned().unwrap_or_default()),
+    };
+    let parent_lag = list("parent_lag").map(|v| {
+        v.iter()
+            .map(|l| Some((l.get(0)?.as_u64()?, l.get(1)?.as_u64()?)))
+            .collect()
+    });
     Some(TransferSample {
         chunks_sent: u("chunks_sent"),
         pushed_chunks: u("pushed_chunks"),
-        children: u("children") as usize,
-        parents: u("parents") as usize,
-        parent_peers: o
-            .get("parent_peers")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .map(|p| p.as_u64().map(|x| x as usize))
-            .collect(),
+        children: u("children").map(|x| x as usize),
+        parents: u("parents").map(|x| x as usize),
+        parent_peers: list("parent_peers")
+            .map(|v| v.iter().map(|p| p.as_u64().map(|x| x as usize)).collect()),
         hits: u("hits"),
         misses: u("misses"),
         late: u("late"),
@@ -1669,7 +1730,7 @@ fn transfer_of(v: &Value) -> Option<TransferSample> {
         stale_drops: u("stale_drops"),
         parent_lag,
         peers,
-        overhead: u("overhead"),
+        overhead: u("overhead").unwrap_or(0),
     })
 }
 
@@ -3780,6 +3841,47 @@ mod tests {
             "{base}KINDS=chromium firefox chromium\nBROWSER_ARGS=--chunk 1024 --munro 8192\n"
         );
         assert_eq!(of(&all, None).unwrap()["STRIMS_SIM_CHUNK"], "1024");
+        // The swarm controller: another than the legacy one by name, which
+        // the native and browser nodes agree on; the legacy one by name or
+        // by default keys as no flag does.
+        let unset = of(base, None).unwrap();
+        assert!(!unset.contains_key("STRIMS_SIM_CONTROLLER"));
+        assert_eq!(
+            of(&format!("{base}NODE_ARGS=--controller legacy\n"), None).unwrap(),
+            unset
+        );
+        assert_eq!(
+            of(&format!("{base}NODE_ARGS=--controller pull\n"), None).unwrap()["STRIMS_SIM_CONTROLLER"],
+            "pull"
+        );
+        let mixed = |node: &str, browser: &str| {
+            of(
+                &format!("{browsers}NODE_ARGS={node}\nBROWSER_ARGS={browser}\n"),
+                None,
+            )
+        };
+        let both = "--controller pull";
+        assert_eq!(mixed(both, both).unwrap()["STRIMS_SIM_CONTROLLER"], "pull");
+        assert!(
+            !mixed("--controller legacy", "")
+                .unwrap()
+                .contains_key("STRIMS_SIM_CONTROLLER")
+        );
+        for (node, browser) in [(both, ""), ("", both), ("--controller legacy", both)] {
+            assert_eq!(
+                mixed(node, browser).unwrap_err(),
+                "NODE_ARGS and BROWSER_ARGS differ on --controller",
+                "{node:?} {browser:?}"
+            );
+        }
+        assert_eq!(
+            of(
+                &format!("{all}BROWSER_ARGS=--chunk 1024 --munro 8192 {both}\n"),
+                None
+            )
+            .unwrap()["STRIMS_SIM_CONTROLLER"],
+            "pull"
+        );
         // A join in whole seconds, as the tiers' cells give it, else in ms.
         assert_eq!(
             of(&format!("{base}JOIN_AT=3\n"), None).unwrap()["STRIMS_SIM_CAL_JOIN_AT"],
@@ -4244,6 +4346,56 @@ mod tests {
         let seed = &r.hosts[0];
         assert_eq!(seed.transfers[0].0, LEAD + Duration::from_millis(1007));
         assert_eq!(seed.runner.meter[0].t, LEAD + Duration::from_secs(1));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The swarm controller the nodes ran (`--controller`) is the report's
+    /// scenario's: the legacy one by name reads as a run without the flag,
+    /// a name the registry lacks is refused, and under another controller
+    /// the seconds' legacy columns are none.
+    #[test]
+    fn a_runs_controller_is_its_reports() {
+        let dir = fixture("controller");
+        let settings = std::fs::read_to_string(dir.join("settings")).unwrap();
+        let seconds = |run: &Run, name: &str| {
+            let out = dir.join(name);
+            run.report()
+                .write_tables(&out, Duration::from_millis(100), true)
+                .unwrap();
+            crate::tables::read_table(&out, "seconds").unwrap()
+        };
+        let plain = Run::read(&dir, &BTreeMap::new()).unwrap();
+        let with = |args: &str| {
+            std::fs::write(
+                dir.join("settings"),
+                format!("{settings}NODE_ARGS={args}\n"),
+            )
+            .unwrap();
+            Run::read(&dir, &BTreeMap::new())
+        };
+        let named = with("--controller legacy").unwrap();
+        assert_eq!(named.knobs, plain.knobs);
+        assert_eq!(named.scenario().controller, SwarmControllerKind::LEGACY);
+        assert_eq!(seconds(&named, "named"), seconds(&plain, "plain"));
+        let e = with("--controller bogus").err().unwrap();
+        assert!(
+            e.starts_with("STRIMS_SIM_CONTROLLER=\"bogus\" names no swarm controller"),
+            "{e}"
+        );
+        let mut other = plain;
+        other.controller = SwarmControllerKind::unregistered("other");
+        assert_eq!(other.scenario().controller, other.controller);
+        let (legacy, other) = (seconds(&named, "legacy"), seconds(&other, "other"));
+        let head: Vec<&str> = other.lines().next().unwrap().split(',').collect();
+        let hits = head.iter().position(|c| *c == "hits").unwrap();
+        let col = |t: &str| -> Vec<String> {
+            t.lines()
+                .skip(1)
+                .map(|l| l.split(',').nth(hits).unwrap().to_owned())
+                .collect()
+        };
+        assert!(col(&legacy).iter().any(|h| h != "-1"), "{legacy}");
+        assert!(col(&other).iter().all(|h| h == "-1"), "{other}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -7223,6 +7375,42 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A line's bin edge and transfers under another controller than the
+    /// legacy one read its `null`s as none, the runner's counters as
+    /// written; an older line's missing counters read 0.
+    #[test]
+    fn a_lines_nulls_read_as_none() {
+        let n = NODE_BIN_COUNTERS.len();
+        let mut counters = vec![serde_json::json!(null); n];
+        counters[4] = serde_json::json!(250_000);
+        let b = Run::bin_of(1000, &serde_json::json!([3000, counters, null, null])).unwrap();
+        assert_eq!(b.bin, 2000 / BIN_MS.unsigned_abs());
+        assert_eq!((b.counters[0], b.counters[4]), (None, Some(250_000)));
+        assert_eq!(b.waits, None);
+        let old = Run::bin_of(1000, &serde_json::json!([3000, [5], [[2, 3]], []])).unwrap();
+        assert_eq!((old.counters[0], old.counters[n - 1]), (Some(5), Some(0)));
+        assert_eq!(old.waits.unwrap()[0].buckets[2], 3);
+        assert!(Run::bin_of(1000, &serde_json::json!([3000, ["x"], [], []])).is_none());
+        let x = transfer_of(&serde_json::json!({
+            "hits": null,
+            "children": null,
+            "parent_peers": null,
+            "parent_lag": null,
+            "peers": [{"peer": 1, "sent": 9, "queued": null, "cwnd": null, "rtt_ms": null}],
+            "overhead": 70,
+        }))
+        .unwrap();
+        assert_eq!((x.hits, x.children, x.misses), (None, None, Some(0)));
+        assert_eq!((x.parent_peers, x.parent_lag), (None, None));
+        let p = x.peers[0];
+        assert_eq!(
+            (p.peer, p.sent, p.queued, p.cwnd, p.rtt_ms),
+            (Some(1), 9, None, None, None)
+        );
+        assert_eq!((p.flight, p.pending), (Some(0), Some(0)));
+        assert_eq!(x.overhead, 70);
+    }
+
     /// A testbed run's report reads its records as the sim's: each read a
     /// lag from its frame's due time, each meter sample and seed change,
     /// the bins, the parents; and its captures in the sim's wire bytes:
@@ -7247,8 +7435,8 @@ mod tests {
         assert_eq!(seed.runner.meter[0].children[&0], 2);
         assert_eq!(seed.runner.seed_changes.len(), 2);
         assert_eq!(seed.node_bins[0].bin, 1);
-        assert_eq!(seed.node_bins[0].waits[0].buckets[2], 3);
-        assert_eq!(seed.transfers[0].2.parent_peers, [Some(0)]);
+        assert_eq!(seed.node_bins[0].waits.unwrap()[0].buckets[2], 3);
+        assert_eq!(seed.transfers[0].2.parent_peers, Some(vec![Some(0)]));
         assert_eq!(r.parent_changes.len(), 1);
         assert_eq!(r.parent_changes[0].parent, Some(0));
         let last = r.wire_bins.last().unwrap();

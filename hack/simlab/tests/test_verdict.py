@@ -76,6 +76,28 @@ class Verdict(unittest.TestCase):
         self.assertEqual(got["verdict"]["onset"], 20)
         self.assertIsNotNone(got["verdict"]["recovered"])
 
+    def test_a_series_without_hits_has_no_trees_to_judge(self):
+        # Another controller's series has no push hits (its seconds' -1, or
+        # none at all): the trees are judged nowhere, delivery and lag
+        # still are. With pushes missing for 20 s and nothing else wrong,
+        # the legacy series collapses on its trees alone; without hits it
+        # is healthy throughout.
+        trees = {**SERIES, "seed_up": [[0, 10 * 125000]], "hits": [0 if k in range(30, 50) else 2 * 256
+                                                                    for k in range(SECS)],
+                 "lag": [[400] * SECS] * 2, "frames": [[256] * SECS] * 2}
+        v = verdict.verdict(trees)
+        self.assertEqual((v["trees"], v["delivery"], v["latency"], verdict.collapsed(v)), (30, None, None, True))
+        for s in ({**trees, "hits": [-1] * SECS}, {k: x for k, x in trees.items() if k != "hits"}):
+            v, metrics = verdict.judge(s)
+            self.assertEqual((v["trees"], v["onset"], verdict.collapsed(v)), (None, None, False))
+            self.assertEqual(v["hit_share"], [None] * SECS)
+            self.assertTrue(all(v["healthy"]))
+            self.assertEqual(metrics["collapses"], 0)
+        # Delivery is still judged: frames falling short collapse it.
+        short = {**trees, "hits": [-1] * SECS, "frames": [[64 if k in range(30, 50) else 256 for k in range(SECS)]] * 2}
+        v, _ = verdict.judge(short)
+        self.assertEqual((v["trees"], v["delivery"], verdict.collapsed(v)), (None, 30, True))
+
     def test_the_versions_hash_the_code_that_loaded(self):
         # A process that outlives an edit to its source files (the console
         # server's forkserver children) hashes what it runs: the versions

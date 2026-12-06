@@ -651,6 +651,46 @@ class ObjectiveTest(unittest.TestCase):
         self.assertEqual((j.primary["missing"], j.primary["passed"]), (4, False))
         self.assertIn("4 pairs missing", view.primary_line(j.primary))
 
+    def test_a_pair_without_a_verdict_is_missing(self):
+        # A run the index judged nothing of (Data.fell's None) is a pair
+        # missing, never a run that didn't collapse: it fails the primary
+        # and leaves the collapses' strata, counted once with its lag.
+        d = data(["a", "b"], [[0.9] * 8] * 2)
+        d.fell = {c: {s: (False, False) for s in range(1, 9)} for c in ("a", "b")}
+        self.assertEqual(objective.judge(d, "dev", guardrails={}).primary["missing"], 0)
+        d.fell["b"][3] = (False, None)
+        j = objective.judge(d, "dev", guardrails={})
+        self.assertEqual((j.primary["missing"], j.primary["passed"]), (1, False))
+        d.lag["b"][2] = (3, None, 900.0)
+        self.assertEqual(objective.judge(d, "dev", guardrails={}).primary["missing"], 1)
+        d.fell["b"][4] = (None, True)
+        d.margins = {"b": {5: 0.5}}
+        self.assertEqual(objective.strata(d, "b", {5}), (0, 0, 5))
+        self.assertEqual(objective.judge(d, "dev", guardrails={}).primary["missing"], 2)
+
+    def test_gather_reads_a_missing_verdict(self):
+        # Over a DuckDB file of made-up runs, the arm's run at seed 2 has no
+        # verdict: the collapse test counts the seed that has both, and the
+        # pair is missing from the primary.
+        cell = {"name": "v", "why": ""}
+        sql = [SCORE_TABLES]
+        for k in ("a1", "a2", "b1", "b2"):
+            sql.append(f"INSERT INTO raw.runs (k, src, cell, seed) VALUES ('{k}', 'src', 'v', {k[1]});\n"
+                       f"INSERT INTO jobs (k, src, sim) VALUES ('{k}', 'src', 'strims-sim');\n"
+                       f"INSERT INTO rows VALUES ('{k}', 'src', {1000 if k[0] == 'a' else 900}, NULL, NULL);\n"
+                       + (f"INSERT INTO verdicts VALUES ('{k}', 'src', false);\n" if k != "b2" else ""))
+        from simlab import scoring, store_host
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "score.duckdb"
+            store_host.duck("".join(sql), db=db, out=None)
+            with mock.patch.object(scoring, "SCORE_DB", db):
+                side = lambda arm: {("v", s): (f"{arm}{s}", "src") for s in (1, 2)}
+                j, d = objective.score([cell], side("a"), side("b"), "dev")
+        self.assertEqual(d.fell, {"v": {1: (False, False), 2: (False, None)}})
+        self.assertEqual(d.collapses["v"][:3], (0, 0, 1))
+        self.assertEqual(len(d.lag["v"]), 2)
+        self.assertEqual((j.primary["missing"], j.primary["passed"]), (1, False))
+
     def test_novel_primary(self):
         d = data(["a", "b", "c"], [[0.8] * 8, [1.2] * 8, [0.9] * 8])
         j = objective.judge(d, "validation", guardrails={}, novel=["a", "c"])

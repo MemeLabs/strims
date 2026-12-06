@@ -39,5 +39,13 @@ tokio-tungstenite.workspace = true
 futures-util = { workspace = true, features = ["sink", "std"] }
 strims-video = { workspace = true, features = ["test-support"] }
 
+[dev-dependencies]
+strims-ppspp = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true
+
+# Its flag parsing's tests.
+[[example]]
+name = "testbed_browser"
+test = true

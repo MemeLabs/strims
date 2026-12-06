@@ -319,7 +319,8 @@ pub struct RunnerReport {
     /// (`PeerStats::dropped`); `None` without the legacy controller's queue
     /// stats of any peer.
     pub queue_drops: Option<u64>,
-    /// The upload meter at each sample while a swarm ran in hybrid mode,
+    /// The upload meter at each sample while a swarm took its readings
+    /// (`SwarmInfo::uplink`: one its controller pushes in, with channels),
     /// every incarnation.
     pub meter: Vec<MeterSample>,
     /// Per scenario swarm, an adaptive seed's state at its last sample.

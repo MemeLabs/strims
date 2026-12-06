@@ -314,47 +314,57 @@ pub const NODE_BIN_COUNTERS: [&str; 31] = [
 ];
 
 /// [`NODE_BIN_COUNTERS`]' values at a bin edge `b`, of its swarm `sw`.
-pub fn bin_counters(b: &NodeBin, sw: &SwarmBin) -> [u64; NODE_BIN_COUNTERS.len()] {
+/// Those of the legacy controller's counters ([`SwarmBin::legacy`]: the
+/// push stats', the scheduler's, a seed's copies and budget capacity) are
+/// `None` without them, under another controller; the runner's (the
+/// outbound messages' bytes by kind, the payloads, the overhead) are there
+/// under any, and the upload meter's capacity and busy thousandths
+/// ([`SwarmBin::upload_capacity`]) where the swarm took a reading, or under
+/// the legacy controller.
+pub fn bin_counters(b: &NodeBin, sw: &SwarmBin) -> [Option<u64>; NODE_BIN_COUNTERS.len()] {
     let o = &b.outbound;
-    let c = &sw.counters;
+    let l = sw.legacy.as_ref();
+    let c = l.map(|l| &l.counters);
     [
-        sw.hits,
-        sw.misses,
-        sw.pruned,
-        sw.parents,
+        l.map(|l| l.hits),
+        l.map(|l| l.misses),
+        l.map(|l| l.pruned),
+        l.map(|l| l.parents),
         sw.upload_capacity,
         sw.upload_busy_permille,
-        sw.seed_copies,
-        c.chunks_sent,
-        c.pushed_chunks,
-        c.requests_timed_out,
-        c.wasted_chunks,
-        c.answers_refused,
-        c.answers_dropped,
-        sw.switched,
-        sw.shed,
-        sw.sheds_sent,
-        o.have_bytes,
-        o.ack_bytes,
-        o.request_bytes,
-        o.announce_bytes,
-        o.stream_bytes,
-        o.session_bytes,
-        o.ping_bytes,
-        o.header_bytes,
-        o.integrity_bytes + o.signed_integrity_bytes,
-        o.data_bytes,
-        o.payloads,
-        o.have_only_payloads,
-        b.bytes_written.saturating_sub(o.data_bytes),
-        sw.seed_budget_capacity,
-        o.push_read_bytes,
+        l.map(|l| l.seed_copies),
+        c.map(|c| c.chunks_sent),
+        c.map(|c| c.pushed_chunks),
+        c.map(|c| c.requests_timed_out),
+        c.map(|c| c.wasted_chunks),
+        c.map(|c| c.answers_refused),
+        c.map(|c| c.answers_dropped),
+        l.map(|l| l.switched),
+        l.map(|l| l.shed),
+        l.map(|l| l.sheds_sent),
+        Some(o.have_bytes),
+        Some(o.ack_bytes),
+        Some(o.request_bytes),
+        Some(o.announce_bytes),
+        Some(o.stream_bytes),
+        Some(o.session_bytes),
+        Some(o.ping_bytes),
+        Some(o.header_bytes),
+        Some(o.integrity_bytes + o.signed_integrity_bytes),
+        Some(o.data_bytes),
+        Some(o.payloads),
+        Some(o.have_only_payloads),
+        Some(b.bytes_written.saturating_sub(o.data_bytes)),
+        l.map(|l| l.seed_budget_capacity),
+        Some(o.push_read_bytes),
     ]
 }
 
-/// Swarm `sw`'s push and answer waits so far, at a bin edge.
-pub fn bin_waits(sw: &SwarmBin) -> [WaitHistogram; 2] {
-    [sw.counters.push_wait, sw.counters.answer_wait]
+/// Swarm `sw`'s push and answer waits so far, at a bin edge: the legacy
+/// controller's ([`SwarmBin::legacy`]), `None` without them.
+pub fn bin_waits(sw: &SwarmBin) -> Option<[WaitHistogram; 2]> {
+    let c = &sw.legacy.as_ref()?.counters;
+    Some([c.push_wait, c.answer_wait])
 }
 
 /// The parent changes a testbed node's log hands over
@@ -707,6 +717,89 @@ mod tests {
             requested: Span::from_millis(2),
             repoll: (source == TimerSource::Pacer).then_some(true),
         }
+    }
+
+    /// A bin of a swarm without the legacy controller's counters keeps the
+    /// runner's (the meter's readings, the outbound messages, the
+    /// overhead), its legacy counters and waits `None`, and its meter's
+    /// `None` where it took no reading; with them, every counter is there.
+    #[test]
+    fn a_bin_without_the_legacy_counters_keeps_the_runners() {
+        let mut b = NodeBin {
+            at: Time::from_unix_millis(1_700_000_000_000),
+            swarms: Vec::new(),
+            outbound: strims_ppspp::ChannelMetrics {
+                have_bytes: 40,
+                data_bytes: 1_000,
+                push_read_bytes: 6,
+                ..Default::default()
+            },
+            bytes_written: 1_500,
+        };
+        let sw = SwarmBin {
+            swarm: strims_node_core::SwarmKey::default(),
+            upload_capacity: Some(250_000),
+            upload_busy_permille: Some(400),
+            legacy: None,
+        };
+        b.swarms.push(sw);
+        let c = bin_counters(&b, &sw);
+        let at = |name: &str| c[NODE_BIN_COUNTERS.iter().position(|&n| n == name).unwrap()];
+        for name in [
+            "hits",
+            "misses",
+            "pruned",
+            "parents",
+            "copies",
+            "sent",
+            "pushed",
+            "timeouts",
+            "wasted",
+            "answers_refused",
+            "answers_dropped",
+            "switched",
+            "shed",
+            "sheds_sent",
+            "budget_capacity",
+        ] {
+            assert_eq!(at(name), None, "{name}");
+        }
+        assert_eq!(c.iter().filter(|x| x.is_some()).count(), 16);
+        assert_eq!(at("capacity"), Some(250_000));
+        assert_eq!(at("busy"), Some(400));
+        assert_eq!(at("have_bytes"), Some(40));
+        assert_eq!(at("data_bytes"), Some(1_000));
+        assert_eq!(at("ovh"), Some(500));
+        assert_eq!(at("push_read_bytes"), Some(6));
+        assert_eq!(bin_waits(&sw), None);
+        let unread = SwarmBin {
+            upload_capacity: None,
+            upload_busy_permille: None,
+            ..sw
+        };
+        let c = bin_counters(&b, &unread);
+        assert_eq!(c.iter().filter(|x| x.is_some()).count(), 14);
+        let at = |name: &str| c[NODE_BIN_COUNTERS.iter().position(|&n| n == name).unwrap()];
+        assert_eq!((at("capacity"), at("busy")), (None, None));
+        let legacy = SwarmBin {
+            legacy: Some(strims_node_core::LegacyBin {
+                hits: 3,
+                misses: 0,
+                pruned: 0,
+                switched: 0,
+                shed: 0,
+                sheds_sent: 0,
+                parents: 1,
+                seed_copies: 0,
+                seed_budget_capacity: 0,
+                counters: strims_ppspp::SwarmCounters::default(),
+            }),
+            ..sw
+        };
+        let c = bin_counters(&b, &legacy);
+        assert!(c.iter().all(Option::is_some));
+        assert_eq!(c[0], Some(3));
+        assert!(bin_waits(&legacy).is_some());
     }
 
     /// A log keeps what its sink and its harness hand it in order, up to

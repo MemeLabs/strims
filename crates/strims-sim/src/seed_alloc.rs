@@ -247,7 +247,9 @@ impl Report {
                 .min_by_key(|(at, _, _)| at.abs_diff(t));
             for p in nearest
                 .into_iter()
-                .flat_map(|(_, _, x)| x.parent_peers.iter().flatten())
+                .filter_map(|(_, _, x)| x.parent_peers.as_ref())
+                .flatten()
+                .flatten()
             {
                 out.entry(*p).or_default().insert(h);
             }
@@ -426,11 +428,12 @@ impl Report {
     /// them for [`HELD_FOR`] (their arrival logs' first holds): none, one
     /// or two, three or more; and of those none held, the ones whose stream
     /// had no open parent at the asker then (its parent log). `None`
-    /// without the logs.
+    /// without the logs, and under another controller than the legacy one,
+    /// whose logs they are.
     ///
     /// [`Scenario::request_logs`]: crate::Scenario::request_logs
     pub fn seed_asks(&self) -> Option<[u64; 4]> {
-        if !self.scenario.request_logs || self.scenario.wire_bins.is_none() {
+        if !self.scenario.request_logs || self.scenario.wire_bins.is_none() || !self.legacy() {
             return None;
         }
         let sw = self.scenario.swarms.first()?;
@@ -669,7 +672,7 @@ mod tests {
             ));
             for (h, parent) in [(1, Some(0)), (2, Some(1)), (3, Some(0))] {
                 let x = TransferSample {
-                    parent_peers: vec![parent; 2],
+                    parent_peers: Some(vec![parent; 2]),
                     ..TransferSample::default()
                 };
                 hosts[h]

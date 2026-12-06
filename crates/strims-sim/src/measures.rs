@@ -8,7 +8,7 @@
 //!   stream time from its start.
 //! - **seeds** ([`Report::seeds`]): the swarms' seeds.
 //! - **meter readings**: the capacity the node's upload meter reads, the one
-//!   its role and `NodeConfig::upload_meter` pick (`PushStats::upload_capacity`,
+//!   its role and `NodeConfig::upload_meter` pick (`UplinkReadings::capacity`,
 //!   [`MeterSample::capacity`]), a seed's too, ÷ the host's uplink at each
 //!   sample while a swarm streams ([`Report::meter_readings`]): its median
 //!   per bucket over the seeds' samples and the populations'
@@ -725,15 +725,18 @@ impl Report {
             .filter_map(|l| Some(l.noticed_ms?.saturating_sub(l.departed_ms)))
             .collect();
         took.sort_unstable();
-        j.int(RowInt::ParentLost, losses.len() as u64)
-            .int(
-                RowInt::ParentLostStreams,
-                losses.iter().map(|l| l.streams as u64).sum::<u64>(),
-            )
-            .int(
-                RowInt::ParentLostUnnoticed,
-                (losses.len() - took.len()) as u64,
-            );
+        // The push parents are the legacy controller's.
+        if self.legacy() {
+            j.int(RowInt::ParentLost, losses.len() as u64)
+                .int(
+                    RowInt::ParentLostStreams,
+                    losses.iter().map(|l| l.streams as u64).sum::<u64>(),
+                )
+                .int(
+                    RowInt::ParentLostUnnoticed,
+                    (losses.len() - took.len()) as u64,
+                );
+        }
         for p in RowInt::P_OF_PARENT_LOST_NOTICED_P_P_MS.map(u32::from) {
             if let Some(x) = Joins::at(&took, p) {
                 j.int(RowInt::parent_lost_noticed_p_p_ms(p), x);
@@ -749,7 +752,9 @@ impl Report {
         }
     }
 
-    /// With arrivals or departures, their line of the summary.
+    /// With arrivals or departures, their line of the summary: with
+    /// departures, how the stayers came through them, and under the legacy
+    /// controller, whose push parents they are, the parents lost.
     pub(crate) fn profile_line(&self) -> Option<String> {
         if !self.scenario.profiled() {
             return None;
@@ -769,24 +774,29 @@ impl Report {
             s.n - s.caught_up.len() as u64,
         );
         if let (Some(d), Some(r)) = (self.scenario.departures, self.departure_recovery(0)) {
-            let mut took: Vec<u64> = self
-                .parent_losses
-                .iter()
-                .filter_map(|l| Some(l.noticed_ms?.saturating_sub(l.departed_ms)))
-                .collect();
-            took.sort_unstable();
             line.push_str(&format!(
-                "\n  departures {d}: {} stayed, {} stranded; lag peak {} ms, {} ms s past {CAUGHT_UP_MS} ms, recovered {} ms after the window opened{}; {} parents lost, noticed p50/p90 {} ms, {} never",
+                "\n  departures {d}: {} stayed, {} stranded; lag peak {} ms, {} ms s past {CAUGHT_UP_MS} ms, recovered {} ms after the window opened{}",
                 r.stayed,
                 r.stranded,
                 r.peak_ms,
                 r.excess_ms_s,
                 r.recover_ms,
                 if r.censored { " (not by the stream's end)" } else { "" },
-                self.parent_losses.len(),
-                q(&took),
-                self.parent_losses.len() - took.len(),
             ));
+            if self.legacy() {
+                let mut took: Vec<u64> = self
+                    .parent_losses
+                    .iter()
+                    .filter_map(|l| Some(l.noticed_ms?.saturating_sub(l.departed_ms)))
+                    .collect();
+                took.sort_unstable();
+                line.push_str(&format!(
+                    "; {} parents lost, noticed p50/p90 {} ms, {} never",
+                    self.parent_losses.len(),
+                    q(&took),
+                    self.parent_losses.len() - took.len(),
+                ));
+            }
         }
         Some(line)
     }
@@ -902,11 +912,13 @@ impl Report {
     /// a parent at least once ([`SwarmCounters::accepted`]); `delivering`,
     /// those that pushed a chunk to a subscriber at least once
     /// (`pushed_chunks`); and the others, those that never accepted one.
+    /// The counters are the legacy controller's: under another, every
+    /// population is empty.
     ///
     /// [`SwarmCounters::accepted`]: crate::stats::SwarmCounters::accepted
     pub fn populations(&self, swarm: usize) -> Populations {
         let mut out = Populations::default();
-        let Some(spec) = self.scenario.swarms.get(swarm) else {
+        let Some(spec) = self.scenario.swarms.get(swarm).filter(|_| self.legacy()) else {
             return out;
         };
         for &h in &spec.viewers {
@@ -1456,8 +1468,8 @@ impl Report {
             return None;
         }
         let join = |v: Vec<String>| v.join(" ");
-        Some(format!(
-            "\n  swarm 0 per {} s: p99 ms {}\n    meter seeds {}\n    meter accepting {}",
+        let mut line = format!(
+            "\n  swarm 0 per {} s: p99 ms {}\n    meter seeds {}",
             BUCKET.as_secs(),
             join(
                 self.lag_buckets(0)
@@ -1471,13 +1483,20 @@ impl Report {
                     .map(|c| format!("{c:.2}"))
                     .collect()
             ),
-            join(
-                self.meter_buckets(0, &self.populations(0).accepting)
-                    .iter()
-                    .map(|c| format!("{c:.2}"))
-                    .collect()
-            ),
-        ))
+        );
+        // The populations are the legacy controller's.
+        if self.legacy() {
+            line.push_str(&format!(
+                "\n    meter accepting {}",
+                join(
+                    self.meter_buckets(0, &self.populations(0).accepting)
+                        .iter()
+                        .map(|c| format!("{c:.2}"))
+                        .collect()
+                ),
+            ));
+        }
+        Some(line)
     }
 
     /// The hosts' clock offsets counted per [`SkewClass`], in
@@ -1526,6 +1545,9 @@ impl Report {
     /// `depart_recover_ms`, `depart_recover_censored`).
     pub fn row(&self, test: &str, failure: Option<&str>) -> String {
         let reads = self.reads_hash();
+        // The fields of the legacy controller's counters are left out
+        // under another controller.
+        let legacy = self.legacy();
         let mut j = JsonRow::default();
         j.str(RowText::Test, test)
             .str(RowText::Scenario, &self.scenario.name)
@@ -1630,10 +1652,12 @@ impl Report {
                     j.num(RowNum::meter_pop_p_p(name, p), x);
                 }
             }
-            j.int(RowInt::n_pop(name), hosts.len() as u64).nums(
-                RowNums::meter_bucket_pop(name),
-                self.meter_buckets(swarm, hosts),
-            );
+            if legacy {
+                j.int(RowInt::n_pop(name), hosts.len() as u64).nums(
+                    RowNums::meter_bucket_pop(name),
+                    self.meter_buckets(swarm, hosts),
+                );
+            }
         }
         let (mut capacity, mut budget) = self.seed_meter(swarm);
         capacity.sort_by(f64::total_cmp);
@@ -1657,19 +1681,29 @@ impl Report {
                 }
             }
         }
-        j.nums(RowNums::MeterBucketSeeds, self.meter_buckets(swarm, &seeds));
-        let (qd, had) = self.queue_delay_deciles(&seeds);
-        j.nums(RowNums::QueueDelaySeedsMs, qd)
-            .num(RowNum::QueueDelaySeedsHad, had)
-            .num(RowNum::BusySeedsP50, self.busy_median(&seeds))
-            .num(RowNum::StandingSeeds, self.standing_queue(&seeds));
-        for (name, hosts) in pop_list {
-            j.num(RowNum::standing_pop(name), self.standing_queue(hosts));
+        // Under another controller than the legacy one, the seeds' meter
+        // fields want its samples: one that doesn't push takes none.
+        let metered = seeds
+            .iter()
+            .filter_map(|&h| self.hosts.get(h))
+            .any(|h| !h.runner.meter.is_empty());
+        if legacy || metered {
+            j.nums(RowNums::MeterBucketSeeds, self.meter_buckets(swarm, &seeds));
+            let (qd, had) = self.queue_delay_deciles(&seeds);
+            j.nums(RowNums::QueueDelaySeedsMs, qd)
+                .num(RowNum::QueueDelaySeedsHad, had)
+                .num(RowNum::BusySeedsP50, self.busy_median(&seeds));
         }
-        j.num(RowNum::PeakCommitted, self.peak_committed());
-        let [lazy_out, lazy_in] = self.lazy_shares();
-        j.num(RowNum::HaveLazyOutShare, lazy_out)
-            .num(RowNum::HaveLazyInShare, lazy_in);
+        j.num(RowNum::StandingSeeds, self.standing_queue(&seeds));
+        if legacy {
+            for (name, hosts) in pop_list {
+                j.num(RowNum::standing_pop(name), self.standing_queue(hosts));
+            }
+            let [lazy_out, lazy_in] = self.lazy_shares();
+            j.num(RowNum::PeakCommitted, self.peak_committed())
+                .num(RowNum::HaveLazyOutShare, lazy_out)
+                .num(RowNum::HaveLazyInShare, lazy_in);
+        }
         type Reading = fn(&MeterSample) -> Option<u32>;
         let readings: [(&str, QueueTruth, Reading); 5] = [
             ("qd", QueueTruth::Standing, |m| m.queue_delay_ms),
@@ -1698,13 +1732,15 @@ impl Report {
                     .num(RowNum::contended_share_side_role("upload", role), upload);
             }
         }
-        let (idle, declined) = self.declined(swarm);
-        j.int(RowInt::Declined, declined)
-            .int(RowInt::DeclinedIdle, idle);
-        let (accepted, rejected, sheds) = self.honest_relay_counters(swarm);
-        j.int(RowInt::RelayAccepted, accepted)
-            .int(RowInt::RelayRejected, rejected)
-            .int(RowInt::ShedsSent, sheds);
+        if legacy {
+            let (idle, declined) = self.declined(swarm);
+            j.int(RowInt::Declined, declined)
+                .int(RowInt::DeclinedIdle, idle);
+            let (accepted, rejected, sheds) = self.honest_relay_counters(swarm);
+            j.int(RowInt::RelayAccepted, accepted)
+                .int(RowInt::RelayRejected, rejected)
+                .int(RowInt::ShedsSent, sheds);
+        }
         if let Some((control, pings)) = self.path_overhead() {
             j.num(RowNum::ControlBpsLink, control)
                 .num(RowNum::PingBpsLink, pings);
@@ -1740,9 +1776,11 @@ impl Report {
             j.int(RowInt::SeedDropLagP99Ms, u64::from(drop.p99))
                 .int(RowInt::SeedRiseLagP99Ms, u64::from(rise.p99));
         }
-        let (budget, copies) = self.seed_changes(swarm);
-        j.num(RowNum::SeedBudgetChangesPerMin, budget)
-            .num(RowNum::SeedCopiesChangesPerMin, copies);
+        if legacy {
+            let (budget, copies) = self.seed_changes(swarm);
+            j.num(RowNum::SeedBudgetChangesPerMin, budget)
+                .num(RowNum::SeedCopiesChangesPerMin, copies);
+        }
         if let Some(seed) = self
             .scenario
             .swarms
@@ -1763,6 +1801,7 @@ impl Report {
             .get(swarm)
             .and_then(|s| self.hosts.get(s.seed))
             .map(|h| &h.runner)
+            .filter(|_| legacy)
         {
             let c = r.swarm(swarm);
             j.int(RowInt::SeedAnswersQueued, c.answers_queued)
@@ -1816,8 +1855,8 @@ impl Report {
                 .flat_map(|r| {
                     r.transfers
                         .iter()
-                        .filter(|(_, s, x)| *s == swarm && x.children > 0)
-                        .map(|(_, _, x)| x.children)
+                        .filter(|(_, s, _)| *s == swarm)
+                        .filter_map(|(_, _, x)| x.children.filter(|&c| c > 0))
                 })
                 .collect();
             fanout.sort_unstable();
@@ -1852,10 +1891,12 @@ impl Report {
                 }
                 false => viewers * secs / 60.0,
             };
-            j.num(
-                RowNum::ParentChangesPerMin,
-                (c.pruned + c.switched) as f64 / minutes,
-            );
+            if legacy {
+                j.num(
+                    RowNum::ParentChangesPerMin,
+                    (c.pruned + c.switched) as f64 / minutes,
+                );
+            }
         }
         let c = self.swarm_counters(swarm);
         // Requests timed out ([`Report::timeouts`]): the honest viewers',
@@ -1866,18 +1907,22 @@ impl Report {
             j.num(RowNum::SeedPullShare, x);
         }
         j.num(RowNum::SeedChunkShare, self.data_share(swarm))
-            .num(RowNum::SeedUploadShare, self.uploads(swarm).seed_share)
-            .num(RowNum::Duplicates, self.duplicates(swarm))
-            .int(RowInt::PushHits, c.hits)
-            .int(RowInt::PushMisses, c.misses)
-            .int(RowInt::Pruned, c.pruned)
-            .int(RowInt::Shed, c.shed)
-            .int(RowInt::Switched, c.switched)
-            .int(RowInt::TimeoutsHonest, timeouts)
-            .int(RowInt::ChunksRead, chunks_read)
-            .int(RowInt::Wasted, wasted)
-            .int(RowInt::SeedTimeouts, seed_timeouts)
-            .num(RowNum::SimSecs, self.sim_secs)
+            .num(RowNum::SeedUploadShare, self.uploads(swarm).seed_share);
+        if legacy {
+            j.num(RowNum::Duplicates, self.duplicates(swarm))
+                .int(RowInt::PushHits, c.hits)
+                .int(RowInt::PushMisses, c.misses)
+                .int(RowInt::Pruned, c.pruned)
+                .int(RowInt::Shed, c.shed)
+                .int(RowInt::Switched, c.switched)
+                .int(RowInt::TimeoutsHonest, timeouts);
+        }
+        j.int(RowInt::ChunksRead, chunks_read);
+        if legacy {
+            j.int(RowInt::Wasted, wasted)
+                .int(RowInt::SeedTimeouts, seed_timeouts);
+        }
+        j.num(RowNum::SimSecs, self.sim_secs)
             .num(RowNum::WallSecs, self.wall_secs);
         self.window_cols(swarm, &mut j);
         let [links_p50, links_p90] = self.link_counts();
@@ -1906,7 +1951,7 @@ impl Report {
                 .int(RowInt::lag_p50_ms_who(name), u64::from(lag.p50))
                 .num(RowNum::delivery_who(name), self.delivery_of(swarm, hosts));
         }
-        if !hostile.is_empty() {
+        if legacy && !hostile.is_empty() {
             j.int(RowInt::TimeoutsDishonest, hostile_timeouts);
         }
         let stripes = self.stripe_lags(swarm);
@@ -2362,14 +2407,18 @@ impl Report {
     /// Of the transfer samples of `swarm`'s honest viewers in its steady
     /// window ([`Report::seed_meter_window`]), the share at which the
     /// viewer had at least one push subscriber: the row's `relay_share`.
-    /// `None` without any (no transfer samples, or no window).
+    /// `None` without any (no transfer samples with the legacy controller's
+    /// push stats, or no window).
     pub fn relay_share(&self, swarm: usize) -> Option<f64> {
         let (from, to) = self.seed_meter_window(swarm)?;
         let (mut relays, mut samples) = (0u64, 0u64);
         for h in self.honest_in(swarm) {
             for (_, _, x) in self.transfers_between(h, swarm, from, to) {
+                let Some(children) = x.children else {
+                    continue;
+                };
                 samples += 1;
-                relays += u64::from(x.children > 0);
+                relays += u64::from(children > 0);
             }
         }
         (samples > 0).then(|| relays as f64 / samples as f64)
@@ -2422,7 +2471,9 @@ impl Report {
             .unwrap_or(Duration::from_secs(1))
             .saturating_mul(2);
         let whole = |x: &TransferSample| {
-            x.parent_peers.len() == streams && x.parent_peers.iter().all(|&p| p == Some(spec.seed))
+            x.parent_peers
+                .as_ref()
+                .is_some_and(|p| p.len() == streams && p.iter().all(|&p| p == Some(spec.seed)))
         };
         let mut shares = Vec::new();
         for h in self.honest_in(swarm) {
@@ -2431,13 +2482,18 @@ impl Report {
                 let [(ta, _, a), (tb, _, b)] = w else {
                     continue;
                 };
+                // The legacy controller's push counters.
+                let (Some(ah), Some(am), Some(bh), Some(bm)) = (a.hits, a.misses, b.hits, b.misses)
+                else {
+                    continue;
+                };
                 let dt = tb.saturating_sub(*ta);
-                let fell = b.hits < a.hits || b.misses < a.misses;
+                let fell = bh < ah || bm < am;
                 if dt.is_zero() || dt > gap || fell || !whole(a) || !whole(b) {
                     continue;
                 }
-                let hits = b.hits.saturating_sub(a.hits);
-                let due = hits + b.misses.saturating_sub(a.misses);
+                let hits = bh.saturating_sub(ah);
+                let due = hits + bm.saturating_sub(am);
                 if due == 0 {
                     continue;
                 }
@@ -2717,9 +2773,12 @@ impl Report {
         let mut children: BTreeMap<HostIx, (f64, u64)> = BTreeMap::new();
         for &h in up.keys() {
             for (t, s, x) in self.hosts.get(h).map_or(&[][..], |r| &r.transfers[..]) {
-                if *s == swarm && *t >= spec.start + DEPTH_WARM {
+                if *s == swarm
+                    && *t >= spec.start + DEPTH_WARM
+                    && let Some(c) = x.children
+                {
                     let e = children.entry(h).or_default();
-                    e.0 += x.children as f64;
+                    e.0 += c as f64;
                     e.1 += 1;
                 }
             }
@@ -2823,7 +2882,8 @@ impl Report {
     /// was there, from the transfer samples (each host's latest by then): `(second,
     /// viewer, k)`, `k` the hops to the seed (1-6), 7 deeper, 0 no parent,
     /// 8 a cycle, 9 a chain that ends at a viewer with no parent (or one
-    /// that departed). `None` without transfer samples.
+    /// that departed). `None` without transfer samples with the legacy
+    /// controller's parents.
     fn depth_walk(&self, swarm: usize) -> Option<Vec<(Duration, HostIx, usize)>> {
         let spec = self.scenario.swarms.get(swarm)?;
         let hosts: Vec<HostIx> = spec.viewers.iter().chain(&spec.relays).copied().collect();
@@ -2834,7 +2894,7 @@ impl Report {
                 r.transfers
                     .iter()
                     .filter(|(_, s, _)| *s == swarm)
-                    .map(move |(t, _, x)| (*t, h, x.parent_peers.as_slice()))
+                    .filter_map(move |(t, _, x)| Some((*t, h, x.parent_peers.as_deref()?)))
             })
             .collect();
         if samples.is_empty() {
@@ -2948,9 +3008,9 @@ impl Report {
     /// | `viewer_up` | the viewers' uplinks, summed |
     /// | `lag`, `frames` | per viewer, the p99 lag in ms of the frames it read in each second (-1 without any) and how many it read; with arrivals or departures, `frames` is -1 in a second it wasn't there in ([`Report::presence`]) |
     /// | `present` | the honest viewers' transfer samples in the second: the honest viewers there while the stats tick once a second, more with a finer [`Scenario::stats_every`] (each viewer once per tick) |
-    /// | `hits`, `misses`, `pruned` | over the viewers, pushes before their deadline, deadlines released to pull, and parents pruned |
+    /// | `hits`, `misses`, `pruned` | over the viewers, pushes before their deadline, deadlines released to pull, and parents pruned; -1 under another controller than the legacy one, whose counters they are, as `parents`, `copies`, `sent` and `pushed` are |
     /// | `parents` | the viewers' median count of streams with an open parent |
-    /// | `capacity`, `busy`, `avail` | the seed's meter at its last reading of the second, the stats tick that closes it (the one the second's counters come from): `capacity` the seed's meter's (`PushStats::upload_capacity`), `busy` in thousandths; and the uplink it had at the second's middle |
+    /// | `capacity`, `busy`, `avail` | the seed's meter at its last reading of the second, the stats tick that closes it (the one the second's counters come from): `capacity` the seed's meter's (`UplinkReadings::capacity`), `busy` in thousandths; and the uplink it had at the second's middle |
     /// | `copies` | the adaptive seed's copies at the second's middle (as of the tick that opens it) |
     /// | `sent`, `pushed` | chunks the seed sent, and of them pushes |
     /// | `seed_ovh`, `viewer_ovh` | bytes the seed and the honest viewers (summed) wrote to their links that weren't chunk data ([`crate::TransferSample::overhead`]; the row's `up_transport` and `up_acks` have the transports') |
@@ -3026,6 +3086,9 @@ impl Report {
         }
         // Counters restart from 0 with a restarted node.
         let delta = |now: u64, before: u64| if now >= before { now - before } else { now };
+        // The legacy controller's counters, which a sample under another
+        // controller lacks: read as 0 here, their columns written -1 below.
+        let n0 = |x: Option<u64>| x.unwrap_or(0);
         let (mut hits, mut misses, mut pruned, mut present) =
             (vec![0; n], vec![0; n], vec![0; n], vec![0; n]);
         let mut parents: Vec<Vec<i64>> = vec![Vec::new(); n];
@@ -3038,8 +3101,9 @@ impl Report {
             let mut last: Option<&crate::TransferSample> = None;
             for (t, x) in sampled(v.host) {
                 if let Some(k) = sample_second(t) {
-                    let (h, m, p, o) =
-                        last.map_or((0, 0, 0, 0), |l| (l.hits, l.misses, l.pruned, l.overhead));
+                    let (h, m, p, o) = last.map_or((0, 0, 0, 0), |l| {
+                        (n0(l.hits), n0(l.misses), n0(l.pruned), l.overhead)
+                    });
                     if let (Some(a), Some(b), Some(c), Some(d), Some(e), Some(f)) = (
                         hits.get_mut(k),
                         misses.get_mut(k),
@@ -3048,11 +3112,13 @@ impl Report {
                         parents.get_mut(k),
                         viewer_ovh.get_mut(k),
                     ) {
-                        *a += delta(x.hits, h) as i64;
-                        *b += delta(x.misses, m) as i64;
-                        *c += delta(x.pruned, p) as i64;
+                        *a += delta(n0(x.hits), h) as i64;
+                        *b += delta(n0(x.misses), m) as i64;
+                        *c += delta(n0(x.pruned), p) as i64;
                         *d += 1;
-                        e.push(x.parents as i64);
+                        if let Some(n) = x.parents {
+                            e.push(n as i64);
+                        }
                         *f += delta(x.overhead, o) as i64;
                     }
                 }
@@ -3074,10 +3140,11 @@ impl Report {
                 && let (Some(a), Some(b), Some(o)) =
                     (sent.get_mut(k), pushed.get_mut(k), seed_ovh.get_mut(k))
             {
-                let (c, p, v) =
-                    last.map_or((0, 0, 0), |l| (l.chunks_sent, l.pushed_chunks, l.overhead));
-                *a += delta(x.chunks_sent, c) as i64;
-                *b += delta(x.pushed_chunks, p) as i64;
+                let (c, p, v) = last.map_or((0, 0, 0), |l| {
+                    (n0(l.chunks_sent), n0(l.pushed_chunks), l.overhead)
+                });
+                *a += delta(n0(x.chunks_sent), c) as i64;
+                *b += delta(n0(x.pushed_chunks), p) as i64;
                 *o += delta(x.overhead, v) as i64;
             }
             last = Some(x);
@@ -3137,18 +3204,20 @@ impl Report {
             .filter(|(_, v)| matches!(self.class(v.host), HostClass::Hostile(_)))
             .map(|(i, _)| i as i64)
             .collect();
+        // The legacy controller's columns, none under another.
+        let legacy = |v: Vec<i64>| if self.legacy() { v } else { vec![-1; n] };
         let mut cols = vec![
             (cols::Seconds::Present, present),
-            (cols::Seconds::Hits, hits),
-            (cols::Seconds::Misses, misses),
-            (cols::Seconds::Pruned, pruned),
-            (cols::Seconds::Parents, parents),
+            (cols::Seconds::Hits, legacy(hits)),
+            (cols::Seconds::Misses, legacy(misses)),
+            (cols::Seconds::Pruned, legacy(pruned)),
+            (cols::Seconds::Parents, legacy(parents)),
             (cols::Seconds::Capacity, capacity),
             (cols::Seconds::Busy, busy),
             (cols::Seconds::Avail, avail),
-            (cols::Seconds::Copies, copies),
-            (cols::Seconds::Sent, sent),
-            (cols::Seconds::Pushed, pushed),
+            (cols::Seconds::Copies, legacy(copies)),
+            (cols::Seconds::Sent, legacy(sent)),
+            (cols::Seconds::Pushed, legacy(pushed)),
             (cols::Seconds::SeedOvh, seed_ovh),
             (cols::Seconds::ViewerOvh, viewer_ovh),
             (cols::Seconds::BudgetCapacity, budget_capacity),
@@ -3246,6 +3315,11 @@ impl SeriesData {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::indexing_slicing, clippy::unwrap_used)]
+
+    use std::collections::BTreeSet;
+
+    use strims_node::SwarmKey;
+    use strims_ppspp::SwarmControllerKind;
 
     use super::*;
     use crate::report::HostReport;
@@ -3446,12 +3520,12 @@ mod tests {
                 transfers: (0..20)
                     .map(|t| {
                         let x = strims_testbed::transfer::TransferSample {
-                            parent_peers: if h == 0 {
+                            parent_peers: Some(if h == 0 {
                                 vec![None]
                             } else {
                                 vec![Some(parent(h))]
-                            },
-                            children: usize::from(h < 4),
+                            }),
+                            children: Some(usize::from(h < 4)),
                             ..Default::default()
                         };
                         (Duration::from_secs(t), 0, x)
@@ -3743,10 +3817,10 @@ mod tests {
                 _ => (Some(0), 5, 0, after(0)),
             };
             Some(TransferSample {
-                parent_peers: vec![parent],
-                children,
-                hits,
-                misses,
+                parent_peers: Some(vec![parent]),
+                children: Some(children),
+                hits: Some(hits),
+                misses: Some(misses),
                 ..TransferSample::default()
             })
         });
@@ -3780,17 +3854,18 @@ mod tests {
         };
         let r = five(40, |t, h| {
             (h == 1).then(|| TransferSample {
-                parent_peers: vec![Some(0)],
-                hits: swing(t),
+                parent_peers: Some(vec![Some(0)]),
+                hits: Some(swing(t)),
+                misses: Some(0),
                 ..TransferSample::default()
             })
         });
         assert_eq!(r.holder_short(0), Some(0.0));
         let r = five(40, |t, h| {
             (h == 1).then(|| TransferSample {
-                parent_peers: vec![Some(0)],
-                hits: swing(t),
-                misses: if t >= 31 { 4 } else { 0 },
+                parent_peers: Some(vec![Some(0)]),
+                hits: Some(swing(t)),
+                misses: Some(if t >= 31 { 4 } else { 0 }),
                 ..TransferSample::default()
             })
         });
@@ -3800,9 +3875,9 @@ mod tests {
         assert_eq!(r.holder_copy(0), Some(1.0));
         let r = five(40, |t, h| {
             (h == 1).then(|| TransferSample {
-                parent_peers: vec![Some(0)],
-                hits: 12 * t,
-                misses: 4 * t,
+                parent_peers: Some(vec![Some(0)]),
+                hits: Some(12 * t),
+                misses: Some(4 * t),
                 ..TransferSample::default()
             })
         });
@@ -3810,6 +3885,272 @@ mod tests {
             (r.holder_short(0), r.holder_copy(0)),
             (Some(1.0), Some(0.75))
         );
+    }
+
+    /// The five hosts' run (see [`five`]) under the legacy controller where
+    /// `legacy` and under another where not: each viewer the seed's child,
+    /// with the legacy controller's counters in its transfer samples and
+    /// node bins under the legacy one alone, as each controller's nodes
+    /// record them; the viewers' node bins end at 20 s, the seed's at 40 s.
+    fn five_under(legacy: bool) -> Report {
+        use strims_node::event::{LegacyBin, NodeBin, SwarmBin};
+        let sample = |t: u64, h: HostIx| {
+            let n = |x: u64| legacy.then_some(x);
+            Some(TransferSample {
+                chunks_sent: n(if h == 0 { 64 * t } else { 0 }),
+                pushed_chunks: n(if h == 0 { 48 * t } else { 0 }),
+                children: legacy.then_some(if h == 0 { 4 } else { 0 }),
+                parents: legacy.then_some(usize::from(h > 0)),
+                parent_peers: legacy.then(|| vec![(h > 0).then_some(0)]),
+                hits: n(if h > 0 { 16 * t } else { 0 }),
+                misses: n(0),
+                late: n(0),
+                opens: n(u64::from(h > 0)),
+                declined: n(0),
+                open_timeouts: n(0),
+                shed: n(0),
+                pruned: n(0),
+                switched: n(0),
+                accepted: n(if h == 0 { 4 } else { 0 }),
+                rejected: n(0),
+                sheds_sent: n(0),
+                stale_drops: n(0),
+                parent_lag: legacy.then(Vec::new),
+                peers: Vec::new(),
+                overhead: 100 * t,
+            })
+        };
+        let mut r = five(40, sample);
+        r.scenario.transfer_samples = true;
+        r.viewers = (1..5)
+            .map(|h| reader(h, 0, vec![(0, 100), (1, 200)]))
+            .collect();
+        if !legacy {
+            r.scenario.controller = SwarmControllerKind::unregistered("other");
+        }
+        for (h, host) in r.hosts.iter_mut().enumerate() {
+            let last = if h == 0 { 40 } else { 20 };
+            host.node_bins = (0..=last)
+                .map(|k| {
+                    let sw = SwarmBin {
+                        swarm: SwarmKey::default(),
+                        upload_capacity: Some(5000),
+                        upload_busy_permille: Some(100),
+                        legacy: legacy.then(|| LegacyBin {
+                            hits: 16 * k,
+                            misses: 0,
+                            pruned: 0,
+                            switched: 0,
+                            shed: 0,
+                            sheds_sent: 0,
+                            parents: 1,
+                            seed_copies: 0,
+                            seed_budget_capacity: 0,
+                            counters: strims_ppspp::SwarmCounters::default(),
+                        }),
+                    };
+                    let b = NodeBin {
+                        at: strims_base::time::Time::from_unix_millis(0),
+                        swarms: vec![sw],
+                        outbound: strims_ppspp::ChannelMetrics {
+                            data_bytes: 1000 * k,
+                            ..Default::default()
+                        },
+                        bytes_written: 1100 * k,
+                    };
+                    crate::report::NodeBinRecord {
+                        bin: k,
+                        incarnation: 1,
+                        counters: strims_testbed::record::bin_counters(&b, &sw),
+                        waits: strims_testbed::record::bin_waits(&sw),
+                    }
+                })
+                .collect();
+        }
+        r.hosts[0].runner.swarms = vec![crate::stats::SwarmCounters {
+            chunks_sent: 100,
+            pushed_chunks: 75,
+            ..Default::default()
+        }];
+        r
+    }
+
+    /// Under another controller than the legacy one, the row leaves out
+    /// the fields measured from the legacy controller's stats and logs and
+    /// keeps every other; the `seconds` columns of its counters are -1
+    /// throughout; and the summary's runner line leaves out the seed's
+    /// distinct ratio and the duplicates, with no runner peaks, its meter
+    /// line the push commitment and its departures line the parents lost.
+    /// The run has departures, and the seed a meter sample each second,
+    /// with its four push subscriptions under the legacy controller alone.
+    #[test]
+    fn another_controller_leaves_the_legacy_measures_out() {
+        let (mut legacy, mut other) = (five_under(true), five_under(false));
+        for r in [&mut legacy, &mut other] {
+            r.scenario.departures = Some("50:8:2".parse().unwrap());
+            r.scenario.hosts[0].uplink = Some(1000);
+            let children: BTreeMap<usize, usize> =
+                r.legacy().then_some((0, 4)).into_iter().collect();
+            r.hosts[0].runner.meter = (0..40)
+                .map(|t| MeterSample {
+                    t: Duration::from_secs(t),
+                    asked: Duration::from_secs(t),
+                    capacity: 800,
+                    children: children.clone(),
+                    ..MeterSample::default()
+                })
+                .collect();
+        }
+        let keys = |r: &Report| -> BTreeSet<String> {
+            let row: serde_json::Value = serde_json::from_str(&r.row("t", None)).unwrap();
+            row.as_object().unwrap().keys().cloned().collect()
+        };
+        let (with, without) = (keys(&legacy), keys(&other));
+        assert!(without.is_subset(&with), "{:?}", without.difference(&with));
+        let gone: Vec<&String> = with.difference(&without).collect();
+        for k in [
+            "parent_lost",
+            "n_accepting",
+            "standing_accepting",
+            "peak_committed",
+            "have_lazy_out_share",
+            "duplicates",
+            "push_hits",
+            "push_misses",
+            "parent_changes_per_min",
+            "timeouts_honest",
+            "wasted",
+            "fanout_p50",
+        ] {
+            assert!(
+                !without.contains(k),
+                "{k} under another controller: gone {gone:?}"
+            );
+        }
+        assert!(gone.len() >= 10, "{gone:?}");
+        for k in ["delivery", "lag_p50_ms", "seed_up_share"] {
+            assert_eq!(with.contains(k), without.contains(k), "{k}");
+        }
+        let col = |r: &Report, c: cols::Seconds| {
+            let s = r.series_data(0).unwrap();
+            s.cols.iter().find(|(n, _)| *n == c).unwrap().1.clone()
+        };
+        for c in [
+            cols::Seconds::Hits,
+            cols::Seconds::Parents,
+            cols::Seconds::Sent,
+        ] {
+            assert!(col(&other, c).iter().all(|&x| x == -1), "{c:?}");
+            assert!(col(&legacy, c).iter().any(|&x| x >= 0), "{c:?}");
+        }
+        assert_eq!(
+            col(&other, cols::Seconds::Present),
+            col(&legacy, cols::Seconds::Present)
+        );
+        assert_eq!(
+            col(&other, cols::Seconds::SeedOvh),
+            col(&legacy, cols::Seconds::SeedOvh)
+        );
+        let (with, without) = (legacy.summary(), other.summary());
+        for line in [
+            "seed distinct ratio",
+            "runner peaks",
+            "peak committed/cap",
+            "parents lost",
+        ] {
+            assert!(with.contains(line), "{line}: {with}");
+        }
+        for line in [
+            "seed distinct ratio",
+            "duplicates",
+            "runner peaks",
+            " push: ",
+            "peak committed/cap",
+            "parents lost",
+        ] {
+            assert!(!without.contains(line), "{line}: {without}");
+        }
+        for line in [
+            "swarm 0 runner: seed data share",
+            "meter: capacity/cap p10/p50/p90 seeds 0.80/0.80/0.80",
+            "departures 50",
+        ] {
+            assert!(without.contains(line), "{line}: {without}");
+        }
+    }
+
+    /// Under another controller than the legacy one the `bins` and
+    /// `node_bins` columns of the legacy controller's counters and waits
+    /// are empty, and the runner's kept; a bin without any viewer's
+    /// readings has the viewers' node columns empty there, where under the
+    /// legacy one they read 0; and a seed whose swarm took no meter reading
+    /// (`SwarmBin::upload_capacity`) has the meter's columns empty.
+    #[test]
+    fn another_controllers_bins_leave_the_legacy_counters_empty() {
+        let dir = std::env::temp_dir().join(format!("strims-bins-other-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let table = |r: &Report, name: &str| -> Vec<BTreeMap<String, String>> {
+            let d = dir.join(format!("{}-{name}", r.legacy()));
+            r.write_tables(&d, Duration::from_secs(1), true).unwrap();
+            let csv = crate::tables::read_table(&d, name).unwrap();
+            let mut lines = csv.lines();
+            let head: Vec<&str> = lines.next().unwrap().split(',').collect();
+            lines
+                .map(|l| {
+                    head.iter()
+                        .zip(l.split(','))
+                        .map(|(h, v)| ((*h).to_owned(), v.to_owned()))
+                        .collect()
+                })
+                .collect()
+        };
+        let (legacy, other) = (five_under(true), five_under(false));
+        let bins = table(&other, "bins");
+        let viewers = &bins[5];
+        assert_eq!(viewers["present"], "3");
+        assert_eq!((&*viewers["hits"], &*viewers["parents"]), ("", ""));
+        assert_eq!(viewers["viewer_ovh"], "300");
+        assert_eq!(viewers["viewer_data_bytes"], "3000");
+        assert_eq!(viewers["viewer_push_waits"], "");
+        assert_eq!((&*viewers["capacity"], &*viewers["sent"]), ("5000", ""));
+        let late = &bins[30];
+        assert_eq!(late["present"], "0");
+        assert_eq!(
+            (&*late["viewer_ovh"], &*late["viewer_data_bytes"]),
+            ("", "")
+        );
+        assert_eq!(late["seed_data_bytes"], "1000");
+        let bins = table(&legacy, "bins");
+        assert_eq!((&*bins[5]["hits"], &*bins[5]["parents"]), ("48", "1"));
+        assert_eq!((&*bins[30]["hits"], &*bins[30]["viewer_ovh"]), ("0", "0"));
+        let nodes = table(&other, "node_bins");
+        let seed = nodes.iter().find(|r| r["node"] == "0").unwrap();
+        assert_eq!(
+            (&*seed["hits"], &*seed["parents"], &*seed["push_waits"]),
+            ("", "", "")
+        );
+        assert_eq!((&*seed["ovh"], &*seed["data_bytes"]), ("100", "1000"));
+        let nodes = table(&legacy, "node_bins");
+        let seed = nodes.iter().find(|r| r["node"] == "0").unwrap();
+        assert_eq!(
+            (&*seed["hits"], &*seed["parents"], &*seed["push_waits"]),
+            ("16", "1", "0")
+        );
+        let mut unread = five_under(false);
+        let at = |name: &str| {
+            crate::report::NODE_BIN_COUNTERS
+                .iter()
+                .position(|&n| n == name)
+                .unwrap()
+        };
+        for b in &mut unread.hosts[0].node_bins {
+            b.counters[at("capacity")] = None;
+            b.counters[at("busy")] = None;
+        }
+        let bins = table(&unread, "bins");
+        assert_eq!((&*bins[5]["capacity"], &*bins[5]["busy"]), ("", ""));
+        assert_eq!(bins[5]["seed_data_bytes"], "1000");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

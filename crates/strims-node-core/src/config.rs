@@ -9,7 +9,7 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use strims_base::time::{Duration, Time};
-use strims_ppspp::UploadMeterKind;
+use strims_ppspp::{SwarmControllerKind, UploadMeterKind};
 use strims_proto::types::Key;
 use strims_vnic::TcpOptions;
 use strims_vnic::ws::WsOptions;
@@ -90,6 +90,10 @@ pub struct NodeConfig {
     /// node whatever its role, which turns `push_read` on and reads what the
     /// transports hold unsent every 100 ms.
     pub upload_meter: UploadMeterKind,
+    /// The ppspp swarm controller the node's runner holds
+    /// (`Runner::with_controller`): one per node, deciding everything its
+    /// swarms send. The legacy one by default, and on every real node.
+    pub swarm_controller: SwarmControllerKind,
     /// Scales ppspp's utilization targets, push admission's, shedding's and
     /// an adaptive seed's budget's, together (`Runner::set_utilization_margin`),
     /// for a simulation's study of how close to its capacity a swarm runs;
@@ -457,6 +461,7 @@ impl NodeConfig {
             upload_capacity: None,
             push_read: false,
             upload_meter: UploadMeterKind::Main,
+            swarm_controller: SwarmControllerKind::LEGACY,
             utilization_margin: 1.0,
             max_peers: 0,
             tcp: TcpOptions::default(),

@@ -157,7 +157,9 @@
 //! - `STRIMS_SIM_LOOPS=1` feeds every node's parent and decision logs to
 //!   the loop analysis ([`Scenario::loops`]), which the row's `loops*`,
 //!   `grafts*` and `switches*` report; it takes the tap a capture would,
-//!   so it fails with `STRIMS_SIM_CAPTURE`. Changes no trace.
+//!   so it fails with `STRIMS_SIM_CAPTURE`, and the logs are the legacy
+//!   controller's, so it fails with another `STRIMS_SIM_CONTROLLER`.
+//!   Changes no trace.
 //! - `STRIMS_SIM_EXP=<flag>,...` sets experiment flags
 //!   ([`Scenario::exp`]); `off` sets none.
 //! - `STRIMS_SIM_MARGIN=<factor>` scales every node's ppspp utilization
@@ -167,6 +169,16 @@
 //!   ([`UtilizationTargets::scaled`](strims_ppspp::swarm_controller::legacy::scheduler_peer::push::UtilizationTargets::scaled)).
 //!   A positive number; `off` or unset keeps them (1), as every real node
 //!   does.
+//! - `STRIMS_SIM_CONTROLLER=<name>` gives every node the swarm controller
+//!   of that name in ppspp's registry ([`Scenario::controller`],
+//!   `strims_ppspp::swarm_controller::registry`); unset or `off`, the
+//!   legacy one, every real node's. A name the registry lacks fails the
+//!   test. Leave it unset for the legacy controller: a run's knobs key its
+//!   rows as set, so `legacy` keys them apart from the unset knob's. Under
+//!   another controller the legacy one's logs and stats are absent (see
+//!   [`Scenario::controller`]), and the knobs that read them fail the
+//!   test: `STRIMS_SIM_LOOPS=1`, and the pool's `STRIMS_SIM_EXP` flags
+//!   (`pool-*`).
 //! - `STRIMS_SIM_CLOCK_SKEW=<skew>` puts every host's clock off true time
 //!   ([`Scenario::clock_skew`]): `real` draws each host's offset from web
 //!   telemetry's distribution ([`SkewClass`](crate::skew::SkewClass)), and
@@ -285,7 +297,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::thread;
 use std::time::Duration;
 
-use strims_ppspp::PushMode;
+use strims_ppspp::{PushMode, SwarmControllerKind};
 use strims_wan::access::{Bucket, Site};
 use strims_wan::live::{Encoder, Sign};
 
@@ -636,6 +648,47 @@ fn parse_push_mode(v: &str) -> Result<PushMode, String> {
 fn push_mode_knob() -> Option<PushMode> {
     let v = env("STRIMS_SIM_PUSH_MODE").filter(|v| !v.trim().is_empty())?;
     Some(parse_push_mode(&v).unwrap_or_else(|e| panic!("STRIMS_SIM_PUSH_MODE={e}")))
+}
+
+/// `STRIMS_SIM_CONTROLLER`'s names: those of ppspp's controller registry
+/// (`strims_ppspp::swarm_controller::registry`); `off` or blank, none (the
+/// scenario's own, the legacy one).
+pub(crate) fn parse_controller(v: &str) -> Result<Option<SwarmControllerKind>, String> {
+    match v.trim() {
+        "off" | "" => Ok(None),
+        v => v.parse().map(Some),
+    }
+}
+
+/// Refuses the knobs that read the legacy controller's logs and stats
+/// under another controller `kind`: `STRIMS_SIM_LOOPS=1` (`loops`) and
+/// the pool's `STRIMS_SIM_EXP` flags among `exp`.
+fn controller_takes(kind: SwarmControllerKind, exp: &[&str], loops: bool) -> Result<(), String> {
+    if kind == SwarmControllerKind::LEGACY {
+        return Ok(());
+    }
+    if loops {
+        return Err(format!(
+            "STRIMS_SIM_LOOPS=1 reads the legacy controller's parent and decision logs: not with STRIMS_SIM_CONTROLLER={kind}"
+        ));
+    }
+    if let Some(f) = exp.iter().find(|f| f.starts_with("pool-")) {
+        return Err(format!(
+            "STRIMS_SIM_EXP={f}: the pool reads the legacy controller's stats: not with STRIMS_SIM_CONTROLLER={kind}"
+        ));
+    }
+    Ok(())
+}
+
+/// `STRIMS_SIM_CONTROLLER` ([`parse_controller`]), if set and not `off`;
+/// it fails with the knobs [`controller_takes`] refuses, the experiment
+/// flags `exp` and `STRIMS_SIM_LOOPS` (`loops`).
+#[allow(clippy::panic)] // a mistyped setting fails its test
+fn controller_knob(exp: &[&str], loops: bool) -> Option<SwarmControllerKind> {
+    let v = env("STRIMS_SIM_CONTROLLER")?;
+    let kind = parse_controller(&v).unwrap_or_else(|e| panic!("STRIMS_SIM_CONTROLLER={e}"))?;
+    controller_takes(kind, exp, loops).unwrap_or_else(|e| panic!("{e}"));
+    Some(kind)
 }
 
 /// `STRIMS_SIM_STREAMS`, if set and not blank: at least 1.
@@ -1114,6 +1167,7 @@ fn sweep_seeds(
     let seed_pin = seed_pin_knob();
     let seed_links = seed_links_knob();
     let loops = knob::<u32>("STRIMS_SIM_LOOPS") == Some(1);
+    let controller = controller_knob(&exp, loops);
     // A run's tables' directory: the one named, or its seed's within it.
     let seed_dir = |dir: &std::path::Path, seed: u64| match seeds.len() {
         1 => dir.to_owned(),
@@ -1266,6 +1320,9 @@ fn sweep_seeds(
         spec.exp.extend(exp.iter().copied());
         if margin.is_some() {
             spec.margin = margin;
+        }
+        if let Some(c) = controller {
+            spec.controller = c;
         }
         match &hostile {
             Some(Hostile::Shares(kinds)) => spec.hostile(kinds),
@@ -1575,6 +1632,47 @@ mod tests {
         for bad in ["off", "Hybrid", "eager", "push", "default"] {
             assert!(parse_push_mode(bad).is_err(), "{bad}");
         }
+    }
+
+    /// The knob takes every name in ppspp's controller registry, and `off`
+    /// or blank for none, and refuses any other, naming the registered
+    /// ones.
+    #[test]
+    fn controller_knob_takes_the_registrys_names() {
+        assert_eq!(
+            parse_controller(" legacy "),
+            Ok(Some(SwarmControllerKind::LEGACY))
+        );
+        assert_eq!(parse_controller("off"), Ok(None));
+        assert_eq!(parse_controller(" "), Ok(None));
+        for name in strims_ppspp::swarm_controller::registry::names() {
+            assert_eq!(
+                parse_controller(name).map(|k| k.map(|k| k.name())),
+                Ok(Some(name))
+            );
+        }
+        for bad in ["bogus", "Off", "Legacy", "default"] {
+            let e = parse_controller(bad).unwrap_err();
+            assert!(e.contains("legacy"), "{bad}: {e}");
+        }
+    }
+
+    /// Under another controller than the legacy one, the knobs that read
+    /// its logs and stats are refused, each by name: the loop analysis and
+    /// the pool's flags; the legacy one takes them.
+    #[test]
+    fn another_controller_refuses_the_knobs_of_the_legacy_ones_stats() {
+        let other = SwarmControllerKind::unregistered("other");
+        let legacy = SwarmControllerKind::LEGACY;
+        assert_eq!(controller_takes(legacy, &["pool-evict"], true), Ok(()));
+        assert_eq!(
+            controller_takes(other, &["push-read", "cap8"], false),
+            Ok(())
+        );
+        let e = controller_takes(other, &[], true).unwrap_err();
+        assert!(e.contains("STRIMS_SIM_LOOPS") && e.contains("other"), "{e}");
+        let e = controller_takes(other, &["push-read", "pool-busy"], false).unwrap_err();
+        assert!(e.contains("pool-busy") && e.contains("other"), "{e}");
     }
 
     #[test]

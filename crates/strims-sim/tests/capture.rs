@@ -524,11 +524,11 @@ fn the_bins_count_push_reads_as_a_kind_of_message() {
                 let (a, b) = (h.node_bins.first()?, h.node_bins.last()?);
                 assert_eq!(a.incarnation, b.incarnation, "{}", h.name);
                 assert!(
-                    b.counters[i] <= h.ppspp.outbound.push_read_bytes,
+                    b.counters[i]? <= h.ppspp.outbound.push_read_bytes,
                     "{}",
                     h.name
                 );
-                Some(b.counters[i] - a.counters[i])
+                Some(b.counters[i]? - a.counters[i]?)
             })
             .sum();
         assert_eq!(nodes as u64, between, "{flag}");
@@ -1580,19 +1580,18 @@ fn peer_samples_say_what_they_are(r: &strims_sim::Report, d: &Path) {
                         int(&row, "pending"),
                     ],
                     [
-                        p.sent as i64,
-                        p.received as i64,
-                        p.requests_in as i64,
-                        p.requests_out as i64,
-                        p.queued[0] as i64,
-                        p.queued[1] as i64,
+                        Some(p.sent as i64),
+                        Some(p.received as i64),
+                        Some(p.requests_in as i64),
+                        Some(p.requests_out as i64),
+                        p.queued.map(|q| q[0] as i64),
+                        p.queued.map(|q| q[1] as i64),
                         p.cwnd,
                         p.flight,
-                        p.rtt_ms as i64,
-                        p.cto_ms as i64,
-                        p.pending as i64,
-                    ]
-                    .map(Some),
+                        p.rtt_ms.map(|x| x as i64),
+                        p.cto_ms.map(|x| x as i64),
+                        p.pending.map(|x| x as i64),
+                    ],
                     "{at}"
                 );
                 seen += 1;

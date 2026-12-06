@@ -25,7 +25,10 @@ run's), over the stream's seconds (not the run's tail):
   the chunks the viewers needed arrive as pushes before their deadline
   (hits), averaged over TREES_SMOOTH seconds. Counting against the chunks
   needed, not the pushes that came, makes a swarm with no parents left a
-  failure rather than undefined.
+  failure rather than undefined. The hits are the legacy controller's
+  push counter: a series without them (another controller's, `hits`
+  absent or -1 a second) has no hit share in those seconds, and its
+  trees fail nowhere.
 - Delivery collapses when the median viewer's frames over its last
   DELIVERY_SECS come to under DELIVERY_SHARE of the stream.
 - Latency collapses when the swarm's lag stays over LAG_HIGH_MS for
@@ -486,9 +489,11 @@ def measures(s):
     leave out the viewers a series marks hostile (`hostile`), and every
     measure the seconds a viewer doesn't count in (`presence`): its hits
     are the series' sum over the viewers present, so an arrival's before it
-    counts stay in it (the share then held to 1)."""
+    counts stay in it (the share then held to 1). A second without hits
+    (`hits` absent, or -1: another controller's series) has no share."""
     n = seconds(s)
     per_s = s["rate"] / s["chunk"]
+    hits = s.get("hits") or [-1] * n
     chunks, written = s.get("chunks"), s.get("written")
     need = lambda k: chunks[k] if chunks else written[k] if written else per_s
     hostile = set(s.get("hostile", []))
@@ -499,7 +504,7 @@ def measures(s):
     share = []
     for k in range(n):
         present = s["present"][k] - early[k]
-        x = s["hits"][k] / (present * need(k)) if present > 0 and need(k) else None
+        x = hits[k] / (present * need(k)) if hits[k] >= 0 and present > 0 and need(k) else None
         share.append(min(x, 1.0) if x is not None and early[k] else x)
     smooth = []
     for k in range(n):

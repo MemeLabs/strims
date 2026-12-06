@@ -132,10 +132,11 @@ pub use driver::{
 pub use error::{NodeError, ReadError};
 pub use event::{
     ChannelInfo, DecisionInfo, DecisionLogEntry, DriverMetrics, ForecastInfo, HaveInfo, HeldInfo,
-    LinkEvent, LinkInfo, LinkRecord, LinkState, LogInfo, MeterLogEntry, NetworkInfo, NodeBin,
-    NodeEvent, NodeMetrics, ParentInfo, ParentLogEntry, PathProbeInfo, PeerInfo, RequestInfo,
-    RunnerMetrics, RunnerPeerInfo, SampleSource, SeedAllocationInfo, SeedNeighbourInfo, StoreInfo,
-    SwarmBin, SwarmInfo, TimerRecord, TimerSource, WriteWait, WriterInfo,
+    LegacyBin, LinkEvent, LinkInfo, LinkRecord, LinkState, LogInfo, MeterLogEntry, NetworkInfo,
+    NodeBin, NodeEvent, NodeMetrics, ParentInfo, ParentLogEntry, PathProbeInfo, PeerInfo,
+    RequestInfo, RunnerMetrics, RunnerPeerInfo, SampleSource, SeedAllocationInfo,
+    SeedNeighbourInfo, StoreInfo, SwarmBin, SwarmInfo, TimerRecord, TimerSource, WriteWait,
+    WriterInfo,
 };
 pub use handle::{
     HashTableGet, Node, NodeEvents, NodeInfo, PeerIndexSearch, SpawnNode, SwarmReader, SwarmWriter,
@@ -150,7 +151,9 @@ pub use strims_ppspp_capture::Sample as CaptureSample;
 pub use vpn_port::{VpnPort, VpnReader, VpnWriter};
 
 pub use strims_kademlia::ID as HostId;
-pub use strims_ppspp::{DeliveryMode, SwarmId, SwarmKey, SwarmOptions, WriterOptions};
+pub use strims_ppspp::{
+    DeliveryMode, SwarmControllerKind, SwarmId, SwarmKey, SwarmOptions, WriterOptions,
+};
 pub use strims_vnic::{LinkKind, PeerKey as LinkKey, TcpOptions};
 pub use strims_vpn::{
     Delivery, ExchangeOutcome, HashTableGetOptions, HashTablePublisherId, HostAddr, NetworkId,

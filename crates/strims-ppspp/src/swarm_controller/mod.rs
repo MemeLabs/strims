@@ -128,7 +128,16 @@
 //! judged on whole swarms by the controller bench (`hack/controller-bench`),
 //! never by replaying another controller's inputs.
 //!
+//! # Choosing one
+//!
+//! A controller is a line in the [`registry`], under its name. A node's
+//! runner holds the one its [`SwarmControllerKind`] names
+//! ([`Runner::with_controller`]), [`Legacy`] by default: strims-node-core's
+//! `NodeConfig::swarm_controller`, which strims-sim's
+//! `STRIMS_SIM_CONTROLLER` and the testbed nodes' `--controller` set.
+//!
 //! [`Runner`]: crate::Runner
+//! [`Runner::with_controller`]: crate::Runner::with_controller
 //! [`Runner::handle_timeout`]: crate::Runner::handle_timeout
 //! [`codec`]: crate::codec
 //! [`Swarm::poll_event`]: crate::Swarm::poll_event
@@ -512,11 +521,16 @@ pub struct Payload {
 }
 
 /// Which controller a node's runner holds: a name in the [`registry`],
-/// `legacy` by default.
+/// [`LEGACY`](Self::LEGACY) by default. Its text form is the name, which
+/// [`FromStr`](std::str::FromStr) reads back, refusing a name the registry
+/// lacks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SwarmControllerKind(&'static str);
 
 impl SwarmControllerKind {
+    /// The legacy controller ([`Legacy`]), the default.
+    pub const LEGACY: SwarmControllerKind = SwarmControllerKind(registry::LEGACY);
+
     /// The kind of the registered controller `name`, if there is one.
     pub fn from_name(name: &str) -> Option<SwarmControllerKind> {
         registry::name(name).map(SwarmControllerKind)
@@ -526,11 +540,42 @@ impl SwarmControllerKind {
     pub fn name(&self) -> &'static str {
         self.0
     }
+
+    /// A kind named `name` that the registry needn't have, which no runner
+    /// holds ([`Runner::with_controller`] panics on it): what the tests of
+    /// a node's metrics' readers take for another controller than the
+    /// legacy one.
+    #[cfg(any(test, feature = "test-support"))]
+    pub const fn unregistered(name: &'static str) -> SwarmControllerKind {
+        SwarmControllerKind(name)
+    }
 }
 
 impl Default for SwarmControllerKind {
     fn default() -> Self {
-        SwarmControllerKind(registry::LEGACY)
+        SwarmControllerKind::LEGACY
+    }
+}
+
+impl std::fmt::Display for SwarmControllerKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::str::FromStr for SwarmControllerKind {
+    type Err = String;
+
+    /// The kind of the registered controller `name`, or an error naming
+    /// the registered ones.
+    fn from_str(name: &str) -> Result<SwarmControllerKind, String> {
+        SwarmControllerKind::from_name(name).ok_or_else(|| {
+            let names: Vec<&str> = registry::names().collect();
+            format!(
+                "{name:?} names no swarm controller (the registry's: {})",
+                names.join(", ")
+            )
+        })
     }
 }
 
@@ -593,6 +638,35 @@ mod tests {
                     i + 1
                 );
             }
+        }
+    }
+
+    /// Every registered name reads back as its kind, and a runner made
+    /// with it holds it; a name the registry lacks is refused, the error
+    /// naming the registered ones.
+    #[test]
+    fn a_controllers_name_reaches_the_runner() {
+        use super::{SwarmControllerKind, registry};
+        assert_eq!(SwarmControllerKind::default(), SwarmControllerKind::LEGACY);
+        assert_eq!(SwarmControllerKind::LEGACY.name(), "legacy");
+        let mut seen = 0;
+        for name in registry::names() {
+            let kind: SwarmControllerKind = name.parse().unwrap();
+            assert_eq!(kind.name(), name);
+            assert_eq!(kind.to_string(), name);
+            let runner = crate::Runner::with_controller(strims_base::rng::det_rng(1), kind);
+            assert_eq!(runner.controller(), kind);
+            assert_eq!(
+                runner.legacy().is_some(),
+                kind == SwarmControllerKind::LEGACY
+            );
+            seen += 1;
+        }
+        assert!(seen >= 1);
+        for bad in ["bogus", "", "Legacy", " legacy"] {
+            let e = bad.parse::<SwarmControllerKind>().unwrap_err();
+            assert!(e.contains("legacy"), "{bad:?}: {e}");
+            assert_eq!(SwarmControllerKind::from_name(bad), None, "{bad:?}");
         }
     }
 }

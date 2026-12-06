@@ -644,7 +644,9 @@ impl Runner {
     /// A runner without swarms or peers, with the controller `kind`.
     pub fn with_controller(rng: DetRng, kind: SwarmControllerKind) -> Runner {
         // invariant: a kind is made of a registered name alone
-        // (`SwarmControllerKind::from_name`, its default).
+        // (`SwarmControllerKind::from_name`, its default); a build with
+        // test-support has `SwarmControllerKind::unregistered` too, whose
+        // kinds go to the tests of metrics' readers, never to a runner.
         #[allow(clippy::expect_used)]
         let control = registry::make(kind.name()).expect("a kind names a registered controller");
         Runner {

@@ -57,8 +57,10 @@ An arm passes when every gate item passes:
   hypergeometric on its margins, as fisher_strata_p's strata, their sum's
   upper tail, has a p of ALPHA or more), and no pair is missing: every
   feasible cell has its collapses and, at every seed of the use
-  (Data.seeds) but its infeasible pairs', a lag p99 above 0 on both sides.
-  A pair missing never leaves the primary unseen.
+  (Data.seeds) but its infeasible pairs', a lag p99 above 0 and a verdict
+  on both sides. A pair missing never leaves the primary unseen, and a pair
+  without a verdict is in no count of collapses (collapse_test_of's), never
+  a run that didn't collapse.
 - collapsed, and each of suite.GUARDRAILS: arm_score's breaks, its rules
   unchanged (scoring.sql's arm_cells_of, ranked by lag): more collapsed
   runs with a Fisher p under 0.05; delivery marked worse; a guard 'lo'
@@ -358,7 +360,8 @@ class Data:
     metric), effects_of's rows; the ArmScore itself (None in a fixture),
     whose text a DEV view shows; the use's seeds, each of which every cell
     owes a pair (None: every seed of `lag`); each pair's collapses, {cell:
-    {seed: (base's, arm's)}}; what the base's run of each pair of a media
+    {seed: (base's, arm's)}}, None for a run without a verdict; what the
+    base's run of each pair of a media
     cell sent, {cell: {seed: (its seconds' written, its sent_kbit, its
     stream_per_media)}}; and those pairs' margins, {cell: {seed: margin}}
     (pair_margins')."""
@@ -417,28 +420,37 @@ def dropped(data, c):
     return {s for s, v in data.margins.get(c, {}).items() if v < feasibility.THRESHOLD}
 
 
+def unjudged(data, c):
+    """The seeds of cell `c` whose pair lacks a verdict on a side (Data.fell's
+    None)."""
+    return {s for s, ab in data.fell.get(c, {}).items() if None in ab}
+
+
 def strata(data, c, out):
     """Cell `c`'s collapses (ka, kb, n) over its pairs but those of seeds
-    `out`: arm_score's, or with any out its pairs' (Data.fell)."""
+    `out`: arm_score's, or with any out its pairs' (Data.fell) that have
+    both verdicts, as arm_score counts them."""
     if not out:
         return data.collapses[c][:3]
-    kept = [ab for s, ab in data.fell.get(c, {}).items() if s not in out]
+    kept = [ab for s, ab in data.fell.get(c, {}).items() if s not in out and None not in ab]
     return sum(1 for a, _ in kept if a), sum(1 for _, b in kept if b), len(kept)
 
 
 def primary_of(data, cells, seeds):
     """The primary over `cells` (feasible ones) at `seeds`, each cell's
     infeasible pairs left out (dropped): the module's docs. `missing`
-    counts each seed of a cell's feasible pairs without a usable pair, and
-    every one of a cell without its collapses; `dropped` the pairs left
-    out."""
+    counts each seed of a cell's feasible pairs without a usable pair or
+    without both verdicts, and every one of a cell without its collapses;
+    `dropped` the pairs left out."""
     groups, missing, out, strata_of = [], 0, 0, []
     for c in cells:
         drop = dropped(data, c) & set(seeds)
         kept = [s for s in seeds if s not in drop]
         pairs = {s: (a, b) for s, a, b in data.lag.get(c, ())}
         groups.append([math.log(pairs[s][1] / pairs[s][0]) for s in kept if s in pairs and usable(*pairs[s])])
-        missing += len(kept) - len(groups[-1]) + (0 if c in data.collapses else len(kept))
+        blind = unjudged(data, c)
+        missing += sum(1 for s in kept if s not in pairs or not usable(*pairs[s]) or s in blind)
+        missing += 0 if c in data.collapses else len(kept)
         out += len(drop)
         if c in data.collapses:
             strata_of.append(strata(data, c, drop))
@@ -490,7 +502,7 @@ def gather(cells, base, arm, title=None, seeds=None):
     `cells` ({name, why}, a media cell's test and env too) at `seeds` (by
     default every seed either side ran): arm_score (simlab.scoring, titled
     `title`), and in the same session's terms each pair's lag p99
-    (pairs_of), collapses (verdicts', as collapse_test_of counts them) and
+    (pairs_of), collapses (verdicts', None for a run without one) and
     the guardrails' effects (effects_of), and of each media cell's pairs
     (feasibility.media) what the base's run sent: its seconds' `written`
     and its row's sent_kbit and stream_per_media."""
@@ -517,8 +529,8 @@ SELECT (SELECT list({{'cell': cell, 'seed': seed, 'a': a_value, 'b': b_value}} O
                      'lo': e.lo, 'hi': e.hi, 'n': e.n, 'mark': e.mark}} ORDER BY e.cell_ord, e.ord)
         FROM effects_of({cl}, {ab}) e JOIN metric_defs m ON m.name = e.metric
         WHERE m.guard IS NOT NULL) AS effects,
-       (SELECT list({{'cell': sa.cell, 'seed': sa.seed, 'a': coalesce(va.collapsed, false),
-                     'b': coalesce(vb.collapsed, false)}} ORDER BY sa.cell, sa.seed)
+       (SELECT list({{'cell': sa.cell, 'seed': sa.seed, 'a': va.collapsed, 'b': vb.collapsed}}
+                    ORDER BY sa.cell, sa.seed)
         FROM {sides} LEFT JOIN verdicts va ON va.k = sa.k AND va.src = sa.src
         LEFT JOIN verdicts vb ON vb.k = sb.k AND vb.src = sb.src
         WHERE list_contains({cl}, sa.cell)) AS fell{output};""")[0]
