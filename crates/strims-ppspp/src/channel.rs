@@ -436,11 +436,15 @@ fn add(c: &mut u64, n: u64) {
     *c = c.saturating_add(n);
 }
 
-/// A [`ChannelWriter`] that counts the messages it writes.
+/// One channel payload being written: messages go in through
+/// [`MessageWriter`], counted for the
+/// channel's metrics.
 #[derive(Debug)]
-pub(crate) struct MeteredWriter<'b> {
+pub struct MeteredWriter<'b> {
     cw: ChannelWriter<'b>,
     pending: ChannelMetrics,
+    /// It takes control messages alone ([`MeteredWriter::control`]).
+    control: bool,
 }
 
 impl<'b> MeteredWriter<'b> {
@@ -448,16 +452,26 @@ impl<'b> MeteredWriter<'b> {
         MeteredWriter {
             cw: ChannelWriter::new(buf, channel),
             pending: ChannelMetrics::default(),
+            control: false,
+        }
+    }
+
+    /// A writer of control messages alone: it refuses DATA, INTEGRITY and
+    /// SIGNED_INTEGRITY ([`codec::Error::Refused`]).
+    pub(crate) fn control(buf: &'b mut [u8], channel: u64) -> MeteredWriter<'b> {
+        MeteredWriter {
+            control: true,
+            ..MeteredWriter::new(buf, channel)
         }
     }
 
     /// Payload space left.
-    pub(crate) fn available(&self) -> usize {
+    pub fn available(&self) -> usize {
         self.cw.available()
     }
 
     /// Discards the payload and its counts.
-    pub(crate) fn reset(&mut self) {
+    pub fn reset(&mut self) {
         self.cw.reset();
         self.pending = ChannelMetrics::default();
     }
@@ -482,6 +496,14 @@ impl<'b> MeteredWriter<'b> {
 
 impl MessageWriter for MeteredWriter<'_> {
     fn write(&mut self, m: &Message<'_>) -> Result<usize, codec::Error> {
+        if self.control
+            && matches!(
+                m,
+                Message::Data(_) | Message::Integrity(_) | Message::SignedIntegrity(_)
+            )
+        {
+            return Err(codec::Error::Refused);
+        }
         let n = self.cw.write(m)?;
         self.pending.count(m);
         Ok(n)
@@ -603,6 +625,31 @@ mod tests {
         assert_eq!(out.have_bytes, 2);
         assert_eq!((out.payloads, out.header_bytes), (1, 3));
         assert_eq!(out.wire_bytes(), n as u64);
+    }
+
+    #[test]
+    fn a_control_writer_refuses_data_and_integrity() {
+        let mut buf = [0u8; 64];
+        let mut out = ChannelMetrics::default();
+        let mut w = MeteredWriter::control(&mut buf, 3);
+        let data = Message::Data(crate::codec::Data {
+            bin: Bin(0),
+            timestamp: strims_base::time::Time::NIL,
+            zeros: 0,
+            data: &[1, 2],
+        });
+        let hash = [0u8; 32];
+        let integrity = Message::Integrity(crate::codec::Integrity {
+            bin: Bin(0),
+            hash: &hash,
+        });
+        assert_eq!(w.write(&data), Err(codec::Error::Refused));
+        assert_eq!(w.write(&integrity), Err(codec::Error::Refused));
+        w.write(&Message::Have(Have { bin: Bin(6) })).unwrap();
+        let (n, data) = w.finish(&mut out);
+        assert!(n > 0);
+        assert_eq!(data, 0);
+        assert_eq!((out.data, out.have), (0, 1));
     }
 
     #[test]

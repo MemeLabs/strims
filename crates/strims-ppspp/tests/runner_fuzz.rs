@@ -461,23 +461,40 @@ fn run(victim: &mut Node, corpus: &[Vec<u8>], handshake: &[u8], actions: &[Actio
         }
     }
 
-    let ps = victim.runner.peer_stats(victim.peer).unwrap();
+    let ps = victim
+        .runner
+        .legacy()
+        .unwrap()
+        .peer_stats(victim.peer)
+        .unwrap();
     for q in 0..2 {
         assert!(ps.queued_data[q] <= DATA_QUEUE_CAP, "{ps:?}");
         assert!(ps.queue_ring[q] <= 2 * DATA_QUEUE_CAP + 64, "{ps:?}");
     }
     let cs = victim
         .runner
+        .legacy()
+        .unwrap()
         .channel_stats(victim.peer, victim.swarm)
         .unwrap();
-    let s = cs.scheduler;
+    let s = cs;
     assert!(s.pending_requests <= WINDOW, "{s:?}");
     assert!(s.extra_messages <= 4 + 2 * STREAMS, "{s:?}");
     assert!(s.peer_have_map_size < 512, "{s:?}");
-    let ss = victim.runner.swarm_stats(victim.swarm).unwrap();
+    let ss = victim
+        .runner
+        .legacy()
+        .unwrap()
+        .swarm_stats(victim.swarm)
+        .unwrap();
     assert!(ss.bin_time_nodes <= 16 * WINDOW + 128, "{ss:?}");
     assert!(ss.subscribers <= STREAMS, "{ss:?}");
-    let ps = victim.runner.push_stats(victim.swarm).unwrap();
+    let ps = victim
+        .runner
+        .legacy()
+        .unwrap()
+        .push_stats(victim.swarm)
+        .unwrap();
     assert!(ps.children <= STREAMS, "{ps:?}");
     // Misses come only from chunks marked as expected.
     assert!(ps.misses <= ps.expected, "{ps:?}");

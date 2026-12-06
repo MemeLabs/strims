@@ -106,8 +106,9 @@ pub fn sample_kind(code: u32) -> Option<&'static KindInfo> {
 /// One reading below ppspp.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sample {
-    /// The node's own queues for a link: the runner's data queue for the
-    /// peer (entries of pushes and of answers to requests), the ppspp
+    /// The node's own queues for a link: the legacy controller's data queue
+    /// for the peer (entries of pushes and of answers to requests; `None`,
+    /// -1 in a record, under another controller), the ppspp
     /// writer's QoS session (the length of its next frame, `None` with
     /// nothing to send; whether its link is blocked, and whether it left
     /// the queue for that; its weight), vnic's link buffer (bytes pending,
@@ -115,8 +116,8 @@ pub enum Sample {
     /// buffers (held by the transport's writer, and the bytes each holds at
     /// most).
     Queues {
-        runner_pushes: u64,
-        runner_answers: u64,
+        runner_pushes: Option<u64>,
+        runner_answers: Option<u64>,
         qos_backlog: Option<u64>,
         qos_blocked: bool,
         qos_parked: bool,
@@ -241,8 +242,8 @@ impl Sample {
             } => (
                 1,
                 vec![
-                    u(runner_pushes),
-                    u(runner_answers),
+                    opt(runner_pushes),
+                    opt(runner_answers),
                     opt(qos_backlog),
                     b(qos_blocked),
                     b(qos_parked),
@@ -354,8 +355,8 @@ mod tests {
         let d = Duration::from_millis(3);
         let all = [
             Sample::Queues {
-                runner_pushes: 1,
-                runner_answers: 2,
+                runner_pushes: Some(1),
+                runner_answers: Some(2),
                 qos_backlog: None,
                 qos_blocked: true,
                 qos_parked: false,

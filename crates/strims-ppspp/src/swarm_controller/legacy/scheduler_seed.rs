@@ -252,7 +252,7 @@
 //!
 //! # Pins and uplink shares
 //!
-//! - **A pin** (`Runner::pin_seed_allocation`) fixes the peers each stream
+//! - **A pin** (`LegacyMut::pin_seed_allocation`) fixes the peers each stream
 //!   is pushed to: their requests are accepted, everyone else's declined
 //!   and every other subscriber closed, and nothing is shed.
 //! - **Uplink shares.** With [`SeedQos::ByAllocation`] the runner weights
@@ -290,13 +290,13 @@ use super::{DEADLINE_MARGIN, PRUNE_MISS_RATE, PRUNE_SILENT_MISSES, PUSH_OVERHEAD
 #[cfg(doc)]
 use super::{SHED_UTILIZATION, UtilizationTargets};
 use crate::codec::{Announce, AnnounceEntry, Delays, Stream};
-use crate::controller::RequestController;
 use crate::meter_log::{BudgetFacts, SwarmFacts};
 use crate::options::{SeedAllocation, SeedQos};
 use crate::runner::{MAX_PEER_QOS_WEIGHT, MIN_PEER_QOS_WEIGHT, PeerKey};
-use crate::scheduler::PeerTaskQueue;
-use crate::scheduler_peer::PeerSwarmScheduler;
-use crate::scheduler_peer::seed_log::{
+use crate::swarm_controller::legacy::controller::RequestController;
+use crate::swarm_controller::legacy::scheduler::PeerTaskQueue;
+use crate::swarm_controller::legacy::scheduler_peer::PeerSwarmScheduler;
+use crate::swarm_controller::legacy::scheduler_peer::seed_log::{
     SeedBar, SeedClose, SeedDecisionKind, SeedWindow, WindowPhase,
 };
 use crate::tap::{AdmitRule, BudgetCause, HolderLeft, Shed, TapKind};

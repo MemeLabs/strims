@@ -2030,7 +2030,10 @@ mod tests {
             assert_eq!((runs(&a), runs(&b)), (uplink, false), "{case}");
             // The reading a tick makes shows in what the node says of itself:
             // none of a meter that is told nothing.
-            let push = |s: &Side, k| s.task.state.runner.push_stats(k).unwrap();
+            let push = |s: &Side, k| {
+                let legacy = s.task.state.runner.legacy().unwrap();
+                legacy.push_stats(k).unwrap()
+            };
             let blind = uplink && mute;
             assert_eq!(push(&a, sa).upload_capacity == 0, blind, "{case}");
             // With a second swarm that pushes it reads none more. Once that

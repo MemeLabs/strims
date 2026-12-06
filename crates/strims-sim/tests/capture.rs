@@ -1181,8 +1181,8 @@ fn a_starved_runs_stalls_are_its_reads_playout() {
 /// carry it, empty until measured. ppspp's unit tests check the reading
 /// exactly.
 fn budget_reading_is_the_budgets(r: &strims_sim::Report, d: &Path) {
-    use strims_ppspp::scheduler_peer::push::PUSH_OVERHEAD;
-    use strims_ppspp::scheduler_peer::push::seed::OVER_BUDGET;
+    use strims_ppspp::swarm_controller::legacy::scheduler_peer::push::PUSH_OVERHEAD;
+    use strims_ppspp::swarm_controller::legacy::scheduler_peer::push::seed::OVER_BUDGET;
     let alloc = r.scenario.targets().alloc;
     let swarm = &r.scenario.swarms[0];
     let seed = &r.hosts[swarm.seed].runner;
@@ -1449,8 +1449,8 @@ fn meter_samples_say_what_they_are(
                     opt(m.path_queued_ms),
                     opt(m.path_latest_ms),
                     m.children.get(&0).map(|&c| c as i64),
-                    Some(i64::from(m.requests_in)),
-                    Some(i64::from(m.rejected)),
+                    m.requests_in.map(i64::from),
+                    m.rejected.map(i64::from),
                     Some(m.bytes_written as i64),
                     m.channel_bytes.map(|b| b as i64),
                 ],

@@ -354,8 +354,8 @@ async fn scenario(kind: Kind) {
             .iter()
             .find(|c| c.swarm == sa)
             .expect("a channel for the seed's swarm");
-        let stats = ch.stats.expect("channel stats");
-        assert!(stats.scheduler.cwnd > 0, "cwnd {}", stats.scheduler.cwnd);
+        let stats = ch.scheduler.expect("channel scheduler stats");
+        assert!(stats.cwnd > 0, "cwnd {}", stats.cwnd);
         // The seed only sends data on the swarm; its out counters moved.
         assert!(ch.metrics.write.count > 0);
         assert!(peer.qos_weight.is_some());

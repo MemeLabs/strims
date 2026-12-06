@@ -4,16 +4,16 @@
 //! The scheduler's measurement logs, for the drivers that turn them on
 //! (the sims); none of them changes a decision.
 //!
-//! - The held log ([`Held`], [`crate::Runner::take_held`]): every chunk
+//! - The held log ([`Held`], [`crate::Legacy::take_held`]): every chunk
 //!   the swarm stored, when, and its timeline here: from whom and how it
 //!   came, the stream's open parent then, when push first expected it,
 //!   when it was released to pull, and the requests we sent for it. On
 //!   with the forecast log or the request log.
-//! - The request log ([`crate::Runner::set_request_log`]): when each HAVE
+//! - The request log ([`crate::Legacy::set_request_log`]): when each HAVE
 //!   first told us a neighbour holds a chunk ([`HaveRecord`],
-//!   [`crate::Runner::take_haves`]), and every request the request round
+//!   [`crate::Legacy::take_haves`]), and every request the request round
 //!   makes, with what it knew of the chunk and the rivals it weighed, once
-//!   it ended ([`RequestRecord`], [`crate::Runner::take_requests`]).
+//!   it ended ([`RequestRecord`], [`crate::Legacy::take_requests`]).
 //!
 //! Each is bound per swarm between the driver's takes
 //! ([`super::FORECAST_CAP`] records, a request counting with its rivals),
@@ -57,7 +57,7 @@ impl HeldHow {
 }
 
 /// A chunk the scheduler stored, with the forecast or the request log on
-/// ([`crate::Runner::take_held`]): when it first held it, the truth the
+/// ([`crate::Legacy::take_held`]): when it first held it, the truth the
 /// logs are judged by, and its timeline here: from whom and how it came,
 /// the stream's open parent then, when push first expected it, when it
 /// was released to pull, and the requests we sent for it. It changes no
@@ -100,7 +100,7 @@ impl HeldMarks {
 }
 
 /// A chunk a HAVE first announced on a channel, with the request log on
-/// ([`crate::Runner::take_haves`]): when the HAVE arrived, from whom, and
+/// ([`crate::Legacy::take_haves`]): when the HAVE arrived, from whom, and
 /// when the channel opened (a chunk the peer held before then comes in the
 /// channel's first HAVEs, a backlog rather than an arrival). Once per
 /// chunk and channel: a later HAVE covering it again, or a chunk past the
@@ -154,7 +154,7 @@ impl RequestEnd {
 /// HAVE from its peer first covered the chunk (`announced`; `None` if
 /// none had); for a rival, when the request round's route expected it to
 /// hold the chunk, by its announcement lag's mean and horizon from the
-/// chunk's first sight ([`crate::route`]); and its smoothed round trip
+/// chunk's first sight ([`crate::swarm_controller::legacy::route`]); and its smoothed round trip
 /// and opening.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RequestChannel {
@@ -165,7 +165,7 @@ pub struct RequestChannel {
     pub channel_open: Time,
 }
 
-/// A request the request round sent ([`crate::Runner::take_requests`]):
+/// A request the request round sent ([`crate::Legacy::take_requests`]):
 /// when, for which chunk, its timeout, when push's deadline released the
 /// chunk to pull (`None` if push never expected it), the asked channel,
 /// the rivals the round weighed for it (the other channels whose route

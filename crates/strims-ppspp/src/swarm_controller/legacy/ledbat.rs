@@ -18,7 +18,7 @@
 use strims_base::stats::Ema;
 use strims_base::time::{Duration, Time};
 
-use crate::windowed::WindowedMin;
+use crate::swarm_controller::legacy::windowed::WindowedMin;
 
 /// RFC 6817 `TARGET`: the queuing delay LEDBAT aims for, in nanoseconds.
 const TARGET: i64 = 100_000_000;

@@ -1365,8 +1365,8 @@ impl Report {
                     opt(m.path_queued_ms.map(u64::from)),
                     opt(m.path_latest_ms.map(u64::from)),
                     opt(m.children.get(&0).map(|&c| c as u64)),
-                    m.requests_in.to_string(),
-                    m.rejected.to_string(),
+                    opt(m.requests_in.map(u64::from)),
+                    opt(m.rejected.map(u64::from)),
                     m.bytes_written.to_string(),
                     opt(m.channel_bytes),
                     // Zero until measured: no reading.
@@ -2130,7 +2130,9 @@ impl Report {
     /// numbered by its place in its seed's log (the order taken), every
     /// column as `strims_ppspp`'s seed log writes it.
     fn seed_tables(&self, dir: &Path, start: Duration) -> io::Result<(Table, Table)> {
-        use strims_ppspp::scheduler_peer::seed_log::{RowHead, decision_fields, send_fields};
+        use strims_ppspp::swarm_controller::legacy::scheduler_peer::seed_log::{
+            RowHead, decision_fields, send_fields,
+        };
         let starts = incarnations(self);
         let mut t = Table::new(dir, &cols::SeedDecisions::all())?;
         let mut sends = Table::new(dir, &cols::SeedSends::all())?;

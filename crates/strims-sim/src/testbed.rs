@@ -1459,11 +1459,11 @@ impl Run {
                 .into_iter()
                 .map(|(s, c)| (s, c as usize))
                 .collect(),
-            requests_in: n("requests_in"),
-            rejected: n("rejected"),
-            pace_channels: n("pace_channels"),
-            lazy_out: n("lazy_out"),
-            lazy_in: n("lazy_in"),
+            requests_in: o("requests_in"),
+            rejected: o("rejected"),
+            pace_channels: o("pace_channels"),
+            lazy_out: o("lazy_out"),
+            lazy_in: o("lazy_in"),
             bytes_written: u("bytes_written").unwrap_or(0),
             // A node runs one incarnation: its channel and vnic bytes are
             // the run's.

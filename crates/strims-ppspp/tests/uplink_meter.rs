@@ -15,7 +15,7 @@ use strims_base::time::{Duration, Time};
 use strims_looped::Tokens;
 use strims_ppspp::looped_meter::{BINS, CATEGORICAL_FIELDS, NUMERIC_FIELDS, lg, numeric_field};
 use strims_ppspp::meter_obs::{Class, Ctx, Obs, Report, Role, UnitReport};
-use strims_ppspp::scheduler_peer::push::seed::ALLOC_UTILIZATION;
+use strims_ppspp::swarm_controller::legacy::scheduler_peer::push::seed::ALLOC_UTILIZATION;
 use strims_ppspp::uplink_meter::UplinkMeter;
 use strims_ppspp::uplink_meter::program::{Inputs, Link, Trace, UnitRule, read, trace};
 use tracking_allocator::{

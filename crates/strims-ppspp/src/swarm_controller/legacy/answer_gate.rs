@@ -57,13 +57,13 @@
 
 use std::collections::VecDeque;
 
-use slotmap::SlotMap;
+use slotmap::SecondaryMap;
 use strims_base::path::{self, PROBE_INTERVAL, PathReading};
 use strims_base::time::{Duration, Time};
 
-use crate::peer::RunnerPeer;
 use crate::runner::PeerKey;
-use crate::scheduler::PeerPriority;
+use crate::swarm_controller::legacy::QueuedPeer;
+use crate::swarm_controller::legacy::scheduler::PeerPriority;
 
 /// How long a peer's oldest queued push may have waited for its pushes to
 /// hold answers back.
@@ -113,7 +113,7 @@ pub const ANSWER_BUCKET_MIN: u64 = 8 * 1024;
 /// queued push is younger than [`BLOCKED_SPAN`], and `rate` has tokens while
 /// it paces. Drops the dead entries ahead of each peer's oldest live push.
 pub(crate) fn admits(
-    peers: &mut SlotMap<PeerKey, RunnerPeer>,
+    peers: &mut SecondaryMap<PeerKey, QueuedPeer>,
     rate: &mut AnswerRate,
     now: Time,
 ) -> bool {

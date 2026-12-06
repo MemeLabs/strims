@@ -471,7 +471,7 @@ def holders(a):
             d = per[(r["peer"], k)]
             if r["type"] == "DATA" and r["dir"] == "out" and r.get("ann") == "push":
                 d["pushed"].append(r["len"])
-            elif r["type"] == "Queues":
+            elif r["type"] == "Queues" and r["runner_pushes"] >= 0:
                 d["queued"].append(r["runner_pushes"])
             elif r["type"] in ("SimConn", "Tcp"):
                 d["cwnd"].append(r["cwnd"])

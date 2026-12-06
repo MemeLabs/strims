@@ -10,7 +10,9 @@
 //!
 //! [`Swarm::new`]: crate::Swarm::new
 
-use crate::codec::ProtocolOptionType;
+use strims_binmap::Bin;
+
+use crate::codec::{ProtocolOptionType, Stream};
 use crate::integrity::{SwarmVerifierOptions, VerifierOptions};
 use crate::store::{BufferLayout, ChunkBytes};
 use crate::uri::UriOptions;
@@ -40,7 +42,7 @@ impl DeliveryMode {
 }
 
 /// How the scheduler mixes push into pull; see
-/// [`scheduler_peer::push`](crate::scheduler_peer::push). Local to this
+/// [`scheduler_peer::push`](crate::swarm_controller::legacy::scheduler_peer::push). Local to this
 /// node: every mode speaks the same v2 messages, so nodes in different
 /// modes interoperate.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -77,7 +79,7 @@ impl PushMode {
 }
 
 /// How a seed in [`PushMode::Hybrid`] spends its upload; see
-/// [`scheduler_peer::push`](crate::scheduler_peer::push). Local to this
+/// [`scheduler_peer::push`](crate::swarm_controller::legacy::scheduler_peer::push). Local to this
 /// node, like `push_mode`; a non-seed ignores it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SeedPolicy {
@@ -117,7 +119,7 @@ pub enum SeedAllocation {
     Admission,
     /// The whole copies its measured upload pays for, to the neighbours
     /// nearest it; see
-    /// [`scheduler_peer::push::seed`](crate::scheduler_peer::push::seed).
+    /// [`scheduler_peer::push::seed`](crate::swarm_controller::legacy::scheduler_peer::push::seed).
     Adaptive,
 }
 
@@ -181,14 +183,25 @@ pub struct SwarmOptions {
     /// makes the chunk from again ([`ChunkBytes::Codec`]).
     pub chunk_bytes: ChunkBytes,
     /// How push is mixed into pull; local, in neither handshakes nor
-    /// URIs. `Default` resolves to [`PushMode::DEFAULT`].
+    /// URIs. `Default` resolves to [`PushMode::DEFAULT`]. The legacy
+    /// controller's option ([`crate::swarm_controller::Legacy`]): another
+    /// controller may ignore it.
     pub push_mode: PushMode,
     /// How a hybrid seed spends its upload, local to this node. Each
-    /// `Default` field resolves to its type's `DEFAULT`.
+    /// `Default` field resolves to its type's `DEFAULT`. The legacy
+    /// controller's option, as `push_mode` is.
     pub seed: SeedPolicy,
 }
 
 impl SwarmOptions {
+    /// The stream chunk `b` belongs to: its chunk number masked by
+    /// `stream_count - 1`, the number modulo a power-of-two count (0 reads
+    /// as one stream).
+    pub fn stream_of(&self, b: Bin) -> Stream {
+        let streams = u16::try_from(self.stream_count).unwrap_or(u16::MAX).max(1);
+        ((b.0 >> 1) & (u64::from(streams) - 1)) as Stream
+    }
+
     /// The defaults: 1 KiB chunks, 64 per signature, one
     /// stream, a 64 Ki chunk (64 MiB) window, Merkle/BLAKE3/ed25519,
     /// the peer scheduler, low latency delivery, a circular buffer, and

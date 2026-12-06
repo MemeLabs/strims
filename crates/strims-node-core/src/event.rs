@@ -8,9 +8,10 @@ use strims_binmap::Bin;
 use strims_kademlia::ID;
 use strims_ppspp::codec::Stream;
 use strims_ppspp::{
-    AllocCounters, ChannelMetrics, ChannelStats, ChannelTotals, HaveRecord, LagForecast,
-    MetricsSnapshot, ParentWhy, PeerStats, PushStats, ReportCounters, RequestRecord, SeedDecision,
-    SeedSend, SwarmCounters, SwarmId, SwarmKey, SwarmSchedulerStats, TapKind,
+    AllocCounters, ChannelMetrics, ChannelSchedulerStats, ChannelStats, ChannelTotals, HaveRecord,
+    LagForecast, MetricsSnapshot, ParentWhy, PeerStats, PushStats, ReportCounters, RequestRecord,
+    SeedDecision, SeedSend, SwarmCounters, SwarmId, SwarmKey, SwarmSchedulerStats, TapKind,
+    UplinkReadings,
 };
 use strims_vnic::{HostMetrics, LinkKind, LinkMetrics, LinkPath};
 use strims_vpn::{Delivery, ExchangeOutcome, NetworkId};
@@ -184,27 +185,27 @@ pub struct NodeMetrics {
     /// With [`crate::NodeConfig::stats_bins`], the counters at each bin
     /// edge passed since the last snapshot; empty otherwise.
     pub bins: Vec<NodeBin>,
-    /// With [`crate::NodeConfig::forecast_log`], the ppspp runner's
-    /// forecast log since the last snapshot (`Runner::take_forecasts`), and
+    /// With [`crate::NodeConfig::forecast_log`], the ppspp legacy
+    /// controller's forecast log since the last snapshot (`Legacy::take_forecasts`), and
     /// the samples its caps left out; empty otherwise.
     pub forecasts: Vec<ForecastInfo>,
     pub forecasts_lost: u64,
     /// With [`crate::NodeConfig::forecast_log`] or
-    /// [`crate::NodeConfig::request_log`], the chunks the runner stored
-    /// since the last snapshot (`Runner::take_held`), and those its cap
+    /// [`crate::NodeConfig::request_log`], the chunks the node stored
+    /// since the last snapshot (`Legacy::take_held`), and those its cap
     /// left out.
     pub held: Vec<HeldInfo>,
     pub held_lost: u64,
     /// With [`crate::NodeConfig::request_log`], the chunks HAVEs announced
-    /// (`Runner::take_haves`) and the requests that ended
-    /// (`Runner::take_requests`) since the last snapshot, and those the
+    /// (`Legacy::take_haves`) and the requests that ended
+    /// (`Legacy::take_requests`) since the last snapshot, and those the
     /// caps left out; empty otherwise.
     pub haves: Vec<HaveInfo>,
     pub haves_lost: u64,
     pub requests: Vec<RequestInfo>,
     pub requests_lost: u64,
     /// With [`crate::NodeConfig::request_log`], the seed log of each swarm
-    /// the node seeds since the last snapshot (`Runner::take_seed_log`):
+    /// the node seeds since the last snapshot (`Legacy::take_seed_log`):
     /// its decisions about its neighbours, what became of each chunk it
     /// pushed or answered, and the records its caps left out.
     pub seed_decisions: Vec<LogInfo<SeedDecision>>,
@@ -737,16 +738,23 @@ pub struct SwarmInfo {
     /// Peers running a channel for it.
     pub channels: usize,
     pub store: StoreInfo,
-    /// The scheduler's state (ppspp `Runner::swarm_stats`); `None` while
-    /// the swarm has no channel, as the scheduler exists only then.
+    /// The upload meter's readings as the swarm last took them (ppspp
+    /// `Runner::uplink_readings`); `None` while the swarm has no channel or
+    /// its controller doesn't push in it.
+    pub uplink: Option<UplinkReadings>,
+    /// The legacy controller's scheduler's state (ppspp
+    /// `Legacy::swarm_stats`); `None` while the swarm has no channel, as
+    /// the scheduler exists only then, and under another controller.
     pub scheduler: Option<SwarmSchedulerStats>,
-    /// Push/pull state and counters (ppspp `Runner::push_stats`); `None`
-    /// while the swarm has no channel.
+    /// The legacy controller's push/pull state and counters (ppspp
+    /// `Legacy::push_stats`); `None` while the swarm has no channel, and
+    /// under another controller.
     pub push: Option<PushStats>,
     /// Per stream, the host of its open parent (`PushStats::parents`).
     pub parent_hosts: Vec<Option<ID>>,
     /// A hybrid seed's view of its neighbours and its allocation (ppspp
-    /// `Runner::seed_allocation`); `None` elsewhere.
+    /// `Legacy::seed_allocation`); `None` elsewhere, and under another
+    /// controller than the legacy one.
     pub seed_allocation: Option<SeedAllocationInfo>,
     /// Open [`crate::SwarmReader`]s, and those waiting for data.
     pub readers: usize,
@@ -816,10 +824,11 @@ pub struct RunnerPeerInfo {
     pub host_id: ID,
     /// The upload weight the runner gives the peer.
     pub qos_weight: Option<u64>,
-    /// The runner peer's write queues: whether a write cycle runs, channels
-    /// queued to write, data queue lengths per priority (pushes, then
-    /// requests) and refusals on a full queue.
-    pub queues: PeerStats,
+    /// The legacy controller's write queues for the peer (ppspp
+    /// `Legacy::peer_stats`): whether a write cycle runs, channels queued
+    /// to write, data queue lengths per priority (pushes, then requests)
+    /// and refusals on a full queue; `None` under another controller.
+    pub queues: Option<PeerStats>,
     /// Data bytes read from and written to the peer, and their rates over
     /// the last minute. The upload weights come from a separate meter.
     pub metrics: MetricsSnapshot,
@@ -851,15 +860,19 @@ pub struct ChannelInfo {
     pub peer_channel: u64,
     /// Data bytes and rates on this channel.
     pub metrics: MetricsSnapshot,
-    /// The scheduler's view of the channel (handshake, choke, LEDBAT's
-    /// cwnd, flight size, CTO and RTT, outstanding requests, binmap sizes)
-    /// and the message counters both ways (ppspp `Runner::channel_stats`).
+    /// The message counters both ways (ppspp `Runner::channel_stats`).
     /// `None` if the runner has no such channel.
     pub stats: Option<ChannelStats>,
+    /// The legacy controller's scheduler's view of the channel (handshake,
+    /// choke, LEDBAT's cwnd, flight size, CTO and RTT, outstanding requests,
+    /// binmap sizes) (ppspp `Legacy::channel_stats`). `None` if the runner
+    /// has no such channel or another controller.
+    pub scheduler: Option<ChannelSchedulerStats>,
 }
 
-// ppspp's `ChannelStats` derives only `PartialEq`, but every field in it is
-// an integer, a bool, a `Duration` or a `Bin`, so equality is reflexive.
+// ppspp's `ChannelStats` and `ChannelSchedulerStats` derive only
+// `PartialEq`, but every field in them is an integer, a bool, a `Duration`
+// or a `Bin`, so equality is reflexive.
 impl Eq for ChannelInfo {}
 
 /// One joined vpn network.

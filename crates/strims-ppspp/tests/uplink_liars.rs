@@ -16,7 +16,9 @@ mod uplink_streams;
 use std::collections::BTreeMap;
 
 use strims_ppspp::meter_obs::{Report, UnitReport};
-use strims_ppspp::scheduler_peer::push::seed::{ALLOC_CHECK_INTERVAL, CUT_UNBOUND};
+use strims_ppspp::swarm_controller::legacy::scheduler_peer::push::seed::{
+    ALLOC_CHECK_INTERVAL, CUT_UNBOUND,
+};
 use strims_ppspp::uplink_meter::program::{LINKS, Trace, UnitRule};
 use uplink_streams::{
     BURST, Claim, Draw, Event, FIRST, Feed, IDS, PUSH, REPORT, Steady, UNIT, at_rate, claim, held,

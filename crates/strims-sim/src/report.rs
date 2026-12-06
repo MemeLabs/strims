@@ -42,7 +42,7 @@ use std::time::Duration;
 
 use strims_base::stats::WaitHistogram;
 use strims_base::stats::sketch;
-use strims_ppspp::scheduler_peer::push::PUSH_OVERHEAD;
+use strims_ppspp::swarm_controller::legacy::scheduler_peer::push::PUSH_OVERHEAD;
 use strims_ppspp::{
     ChannelTotals, HaveRecord, Held, LagForecast, RequestRecord, SeedDecision, SeedSend,
 };
@@ -2032,11 +2032,16 @@ impl Report {
         }
         let p = self.peaks();
         if !self.scenario.swarms.is_empty() {
-            let drops: u64 = self.hosts.iter().map(|h| h.runner.queue_drops).sum();
+            let drops: u64 = self.hosts.iter().filter_map(|h| h.runner.queue_drops).sum();
+            // The queue stats are the legacy controller's.
+            let queues = p.queued_data.map_or(String::new(), |q| {
+                format!(
+                    "data queue {}/{} (pushes/requests), drops {drops}, ",
+                    q[0], q[1]
+                )
+            });
             s.push_str(&format!(
-                "\n  runner peaks: data queue {}/{} (pushes/requests), drops {drops}, request deadlines {}, cwnd {}–{} KiB, flight {} KiB, cto {} ms, rtt {} ms",
-                p.queued_data[0],
-                p.queued_data[1],
+                "\n  runner peaks: {queues}request deadlines {}, cwnd {}–{} KiB, flight {} KiB, cto {} ms, rtt {} ms",
                 p.pending_requests,
                 p.cwnd_min.unwrap_or(0) / 1024,
                 p.cwnd_max / 1024,

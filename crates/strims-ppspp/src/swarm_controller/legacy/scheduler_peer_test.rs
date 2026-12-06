@@ -515,7 +515,7 @@ fn invalid_streams_are_errors() {
     let mut f = fixture(eight_streams());
     let mut q = MockQueue::default();
     let p = ready_channel(&mut f, &mut q);
-    let e = Err(SchedulerError::InvalidStream(8));
+    let e = Err(ControlError::InvalidStream(8));
     assert_eq!(
         f.sched
             .handle_stream_request(p, 8, Bin(0), Bin(0), now(), &mut q)
@@ -3927,7 +3927,7 @@ fn requests_go_to_whoever_is_expected_to_deliver_first() {
 }
 
 /// Answers queue below pushes, a hybrid swarm's apart for the answer gate
-/// ([`crate::answer_gate`]); a CANCEL takes them from the same queue.
+/// ([`crate::swarm_controller::legacy::answer_gate`]); a CANCEL takes them from the same queue.
 #[test]
 fn answers_queue_by_push_mode() {
     for (options, pri) in [

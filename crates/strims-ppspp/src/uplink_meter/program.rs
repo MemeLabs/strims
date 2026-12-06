@@ -218,7 +218,7 @@
 use strims_base::math::log2;
 
 use crate::looped_meter::lg;
-use crate::scheduler_peer::push::seed::ALLOC_UTILIZATION;
+use crate::swarm_controller::legacy::scheduler_peer::push::seed::ALLOC_UTILIZATION;
 
 /// A unit's first frame, which the neighbour has read by its first read: a
 /// chunk (4096) with its frame overhead (120) and the unit's signature (96).

@@ -151,37 +151,41 @@ async fn in_host_order<F: Future, S>(
     }
 }
 
-/// The runner's state in one line: peers, the longest data queues (pushes,
-/// requests), queue refusals, request deadlines and flight size summed
-/// over channels, LEDBAT's window range and longest CTO, the bytes and
-/// blocked links vnic holds, vpn's queued copies, and per swarm the
-/// store's next missing chunk, its channels and the push hits and misses.
+/// The runner's state in one line: peers; while every peer has the legacy
+/// controller's queue stats (`RunnerPeerInfo::queues`), the longest data
+/// queues (pushes, requests) and queue refusals, and over the channels'
+/// scheduler stats the request deadlines and flight size summed, LEDBAT's
+/// window range and the longest CTO; the bytes and blocked links vnic
+/// holds, vpn's queued copies, and per swarm the store's next missing
+/// chunk, its channels and, with push stats, the push hits and misses.
 fn runner_line(name: &str, m: &NodeMetrics, swarms: &[Option<SwarmKey>]) -> String {
-    let (mut queued, mut drops) = ([0usize; 2], 0u64);
-    let (mut pending, mut flight, mut cto) = (0usize, 0i64, 0i64);
-    let (mut cwnd_min, mut cwnd_max) = (i64::MAX, 0i64);
-    for p in &m.runner.peers {
-        for (a, b) in queued.iter_mut().zip(p.queues.queued_data) {
-            *a = (*a).max(b);
+    let mut s = format!("{name} runner peers {}", m.runner.peers.len());
+    let queues: Option<Vec<_>> = m.runner.peers.iter().map(|p| p.queues).collect();
+    if let Some(queues) = queues {
+        let (mut queued, mut drops) = ([0usize; 2], 0u64);
+        let (mut pending, mut flight, mut cto) = (0usize, 0i64, 0i64);
+        let (mut cwnd_min, mut cwnd_max) = (i64::MAX, 0i64);
+        for (p, q) in m.runner.peers.iter().zip(queues) {
+            for (a, b) in queued.iter_mut().zip(q.queued_data) {
+                *a = (*a).max(b);
+            }
+            drops += q.dropped;
+            for s in p.channels.iter().filter_map(|c| c.scheduler.as_ref()) {
+                pending += s.pending_requests;
+                flight += s.flight_size;
+                cto = cto.max(s.cto.as_millis());
+                cwnd_min = cwnd_min.min(s.cwnd);
+                cwnd_max = cwnd_max.max(s.cwnd);
+            }
         }
-        drops += p.queues.dropped;
-        for c in p.channels.iter().filter_map(|c| c.stats.as_ref()) {
-            let s = &c.scheduler;
-            pending += s.pending_requests;
-            flight += s.flight_size;
-            cto = cto.max(s.cto.as_millis());
-            cwnd_min = cwnd_min.min(s.cwnd);
-            cwnd_max = cwnd_max.max(s.cwnd);
-        }
+        s.push_str(&format!(
+            " queued {}/{} drops {drops} pending {pending} flight {flight} cwnd {}-{} cto {cto}",
+            queued[0],
+            queued[1],
+            if cwnd_max == 0 { 0 } else { cwnd_min },
+            cwnd_max,
+        ));
     }
-    let mut s = format!(
-        "{name} runner peers {} queued {}/{} drops {drops} pending {pending} flight {flight} cwnd {}-{} cto {cto}",
-        m.runner.peers.len(),
-        queued[0],
-        queued[1],
-        if cwnd_max == 0 { 0 } else { cwnd_min },
-        cwnd_max,
-    );
     let link_pending: usize = m.links.iter().map(|l| l.transmit_pending).sum();
     let blocked = m.links.iter().filter(|l| l.write_blocked).count();
     let vpn_queued: usize = m.networks.iter().map(|n| n.queued).sum();

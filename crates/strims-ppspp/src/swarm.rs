@@ -298,7 +298,7 @@ impl Swarm {
     /// The first base bin of the integrity unit holding base bin `b`: a
     /// munro's, or `b` itself without Merkle trees. Only a chunk of a munro
     /// with data shows which of its chunks are data-less.
-    pub(crate) fn unit_start(&self, b: Bin) -> Bin {
+    pub fn unit_start(&self, b: Bin) -> Bin {
         let o = &self.options;
         if o.integrity.protection_method != ProtectionMethod::MERKLE_TREE {
             return b.base_left();

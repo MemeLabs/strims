@@ -1008,11 +1008,18 @@ impl Report {
             .into_iter()
             .filter_map(|h| self.hosts.get(h))
             .flat_map(|h| h.runner.meter.iter())
-            .filter(|m| self.live(m.t) && m.pace_channels > 0)
+            .filter(|m| self.live(m.t))
         {
-            let c = f64::from(m.pace_channels);
-            sum[0] += f64::from(m.lazy_out) / c;
-            sum[1] += f64::from(m.lazy_in) / c;
+            // The legacy controller's counts alone.
+            let (Some(c), Some(out), Some(r#in)) = (m.pace_channels, m.lazy_out, m.lazy_in) else {
+                continue;
+            };
+            if c == 0 {
+                continue;
+            }
+            let c = f64::from(c);
+            sum[0] += f64::from(out) / c;
+            sum[1] += f64::from(r#in) / c;
             n += 1;
         }
         sum.map(|x| x / n.max(1) as f64)
@@ -1246,10 +1253,14 @@ impl Report {
                 let [a, m] = w else {
                     continue;
                 };
-                if m.rejected < a.rejected || m.bytes_written < a.bytes_written || m.t <= a.t {
+                // The legacy controller's counts alone.
+                let (Some(was), Some(rejected)) = (a.rejected, m.rejected) else {
+                    continue;
+                };
+                if rejected < was || m.bytes_written < a.bytes_written || m.t <= a.t {
                     continue;
                 }
-                let d = u64::from(m.rejected - a.rejected);
+                let d = u64::from(rejected - was);
                 all += d;
                 let rate = (m.bytes_written - a.bytes_written) as f64 / (m.t - a.t).as_secs_f64();
                 let cap = self.upload_cap_at(h, m.asked).unwrap_or(0) as f64;

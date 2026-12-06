@@ -275,7 +275,7 @@ impl Buffer {
     }
 
     /// The first bin of the window, whether or not a read offset is set.
-    pub(crate) fn window_start(&self) -> Bin {
+    pub fn window_start(&self) -> Bin {
         Bin(self.head.0.saturating_sub(self.size.0))
     }
 
@@ -775,7 +775,7 @@ impl Buffer {
 
     /// True if every chunk of `b` is stored in the window, before the read
     /// offset or not.
-    fn contains(&self, b: Bin) -> bool {
+    pub fn contains(&self, b: Bin) -> bool {
         self.window_start() <= b.base_left() && b.base_right() < self.head && self.bins.filled_at(b)
     }
 

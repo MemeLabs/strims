@@ -382,6 +382,7 @@ fn swarm(s: SwarmInfo) -> v1::SwarmInfo {
         label,
         channels,
         store: st,
+        uplink: _,
         scheduler,
         push: p,
         parent_hosts: _,
@@ -557,7 +558,7 @@ fn peer(p: RunnerPeerInfo) -> v1::RunnerPeerInfo {
     v1::RunnerPeerInfo {
         host_id: host_id.to_bytes().to_vec(),
         qos_weight,
-        queues: Some(peer_stats(queues)),
+        queues: queues.map(peer_stats),
         metrics: Some(snapshot(metrics)),
         writer: w.map(writer),
         channels: channels.into_iter().map(channel).collect(),
@@ -571,7 +572,6 @@ fn peer_stats(s: PeerStats) -> v1::PeerStats {
         queued_data,
         queue_ring,
         dropped,
-        path: _,
     } = s;
     v1::PeerStats {
         wants_transmit,
@@ -615,24 +615,21 @@ fn channel(c: ChannelInfo) -> v1::ChannelInfo {
         peer_channel,
         metrics,
         stats,
+        scheduler,
     } = c;
     v1::ChannelInfo {
         swarm: key(swarm),
         channel,
         peer_channel,
         metrics: Some(snapshot(metrics)),
-        stats: stats.map(channel_stats),
+        stats: stats.map(|s| channel_stats(s, scheduler)),
     }
 }
 
-fn channel_stats(s: ChannelStats) -> v1::ChannelStats {
-    let ChannelStats {
-        scheduler,
-        inbound,
-        outbound,
-    } = s;
+fn channel_stats(s: ChannelStats, scheduler: Option<ChannelSchedulerStats>) -> v1::ChannelStats {
+    let ChannelStats { inbound, outbound } = s;
     v1::ChannelStats {
-        scheduler: Some(channel_scheduler(scheduler)),
+        scheduler: scheduler.map(channel_scheduler),
         inbound: Some(channel_metrics(inbound)),
         outbound: Some(channel_metrics(outbound)),
     }
@@ -1275,6 +1272,7 @@ mod tests {
             }],
             runner: RunnerMetrics {
                 swarms: vec![SwarmInfo {
+                    uplink: None,
                     parent_hosts: Vec::new(),
                     seed_allocation: None,
                     swarm: swarm_key,
@@ -1306,10 +1304,10 @@ mod tests {
                 peers: vec![RunnerPeerInfo {
                     host_id,
                     qos_weight: Some(4),
-                    queues: PeerStats {
+                    queues: Some(PeerStats {
                         queued_data: [1, 2],
                         ..PeerStats::default()
-                    },
+                    }),
                     metrics: MetricsSnapshot::default(),
                     useful: 0,
                     writer: None,
@@ -1325,13 +1323,13 @@ mod tests {
                             write: TransferMetricsSnapshot::default(),
                         },
                         stats: Some(ChannelStats {
-                            scheduler: scheduler(),
                             inbound: ChannelMetrics {
                                 data_bytes: 100,
                                 ..ChannelMetrics::default()
                             },
                             outbound: ChannelMetrics::default(),
                         }),
+                        scheduler: Some(scheduler()),
                     }],
                 }],
                 totals: ChannelTotals::default(),

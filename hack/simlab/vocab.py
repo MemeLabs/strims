@@ -13,7 +13,7 @@ them, committed beside their readers:
   crates/strims-sim/src/fields.rs            the sim's recorded names, the
                                              enums it writes them through
                                              (templates/fields.rs.j2)
-  crates/strims-ppspp/src/seed_log_columns.rs
+  crates/strims-ppspp/src/swarm_controller/legacy/seed_log_columns.rs
                                              the seed log's tables' columns
                                              (templates/seed_log_columns.rs.j2),
                                              once a sim writes them
@@ -692,8 +692,8 @@ FIELD_MODULES = {"strims-sim": ROOT / "crates" / "strims-sim" / "src" / "fields.
 # The shared formatters, by fields.toml's tables' `shared`: the module made
 # of their tables' columns, the Rust path of the formatter that writes them
 # (its Column and ColumnType), and each table's const there.
-SHARED = {"seed_log": {"module": ROOT / "crates" / "strims-ppspp" / "src" / "seed_log_columns.rs",
-                       "rust": "strims_ppspp::scheduler_peer::seed_log",
+SHARED = {"seed_log": {"module": ROOT / "crates" / "strims-ppspp" / "src" / "swarm_controller" / "legacy" / "seed_log_columns.rs",
+                       "rust": "strims_ppspp::swarm_controller::legacy::scheduler_peer::seed_log",
                        "consts": {"seed_decisions": ("DECISION_COLUMNS", "decision_fields", "DecisionCol"),
                                   "seed_sends": ("SEND_COLUMNS", "send_fields", "SendCol")},
                        "head": "HeadCol"}}

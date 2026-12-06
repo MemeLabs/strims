@@ -164,7 +164,7 @@
 //!   targets together ([`Scenario::margin`]): push admission's for the
 //!   interior stream and for another, the busy fraction that sheds, and an
 //!   adaptive seed's budget share, each at most 1
-//!   ([`UtilizationTargets::scaled`](strims_ppspp::scheduler_peer::push::UtilizationTargets::scaled)).
+//!   ([`UtilizationTargets::scaled`](strims_ppspp::swarm_controller::legacy::scheduler_peer::push::UtilizationTargets::scaled)).
 //!   A positive number; `off` or unset keeps them (1), as every real node
 //!   does.
 //! - `STRIMS_SIM_CLOCK_SKEW=<skew>` puts every host's clock off true time

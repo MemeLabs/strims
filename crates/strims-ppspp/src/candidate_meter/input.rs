@@ -226,7 +226,7 @@ pub struct SwarmFacts {
     /// How it allocates what it seeds.
     pub allocation: SeedAllocation,
     /// The seed's allocation is pinned
-    /// ([`Runner::pin_seed_allocation`](crate::Runner::pin_seed_allocation)).
+    /// ([`LegacyMut::pin_seed_allocation`](crate::LegacyMut::pin_seed_allocation)).
     pub pinned: bool,
     pub streams: u16,
     /// The store rate per stream with the push overhead, bytes per second,

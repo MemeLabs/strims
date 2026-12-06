@@ -5539,8 +5539,8 @@ pub(crate) mod cols {
         /// Unit: ms.
         SeenMs,
         /// when the peer first stored the chunk, in the incarnation it had at
-        /// the sample: its runner's held log, `Runner::take_held`, a seed's own
-        /// writes included; empty if that incarnation never did
+        /// the sample: its legacy controller's held log, `Legacy::take_held`, a
+        /// seed's own writes included; empty if that incarnation never did
         ///
         /// Unit: ms. None is written as -1.
         HeldMs,
@@ -7377,14 +7377,16 @@ pub(crate) mod cols {
     }
 
     /// The `seed_decisions` table's columns: the seed_log formatter's
-    /// ([`strims_ppspp::scheduler_peer::seed_log::DECISION_COLUMNS`]), as `fields.toml` declares them.
+    /// ([`strims_ppspp::swarm_controller::legacy::scheduler_peer::seed_log::DECISION_COLUMNS`]), as `fields.toml` declares them.
     #[derive(Clone, Copy, Debug)]
-    pub(crate) struct SeedDecisions(&'static strims_ppspp::scheduler_peer::seed_log::Column);
+    pub(crate) struct SeedDecisions(
+        &'static strims_ppspp::swarm_controller::legacy::scheduler_peer::seed_log::Column,
+    );
 
     impl SeedDecisions {
         /// Every column, in the formatter's order.
         pub(crate) fn all() -> Vec<SeedDecisions> {
-            strims_ppspp::scheduler_peer::seed_log::DECISION_COLUMNS
+            strims_ppspp::swarm_controller::legacy::scheduler_peer::seed_log::DECISION_COLUMNS
                 .iter()
                 .map(SeedDecisions)
                 .collect()
@@ -7404,22 +7406,24 @@ pub(crate) mod cols {
 
         fn ty(self) -> Ty {
             match self.0.ty {
-                strims_ppspp::scheduler_peer::seed_log::ColumnType::Int => Ty::Int,
-                strims_ppspp::scheduler_peer::seed_log::ColumnType::Text => Ty::Text,
-                strims_ppspp::scheduler_peer::seed_log::ColumnType::Bool => Ty::Bool,
+                strims_ppspp::swarm_controller::legacy::scheduler_peer::seed_log::ColumnType::Int => Ty::Int,
+                strims_ppspp::swarm_controller::legacy::scheduler_peer::seed_log::ColumnType::Text => Ty::Text,
+                strims_ppspp::swarm_controller::legacy::scheduler_peer::seed_log::ColumnType::Bool => Ty::Bool,
             }
         }
     }
 
     /// The `seed_sends` table's columns: the seed_log formatter's
-    /// ([`strims_ppspp::scheduler_peer::seed_log::SEND_COLUMNS`]), as `fields.toml` declares them.
+    /// ([`strims_ppspp::swarm_controller::legacy::scheduler_peer::seed_log::SEND_COLUMNS`]), as `fields.toml` declares them.
     #[derive(Clone, Copy, Debug)]
-    pub(crate) struct SeedSends(&'static strims_ppspp::scheduler_peer::seed_log::Column);
+    pub(crate) struct SeedSends(
+        &'static strims_ppspp::swarm_controller::legacy::scheduler_peer::seed_log::Column,
+    );
 
     impl SeedSends {
         /// Every column, in the formatter's order.
         pub(crate) fn all() -> Vec<SeedSends> {
-            strims_ppspp::scheduler_peer::seed_log::SEND_COLUMNS
+            strims_ppspp::swarm_controller::legacy::scheduler_peer::seed_log::SEND_COLUMNS
                 .iter()
                 .map(SeedSends)
                 .collect()
@@ -7439,9 +7443,9 @@ pub(crate) mod cols {
 
         fn ty(self) -> Ty {
             match self.0.ty {
-                strims_ppspp::scheduler_peer::seed_log::ColumnType::Int => Ty::Int,
-                strims_ppspp::scheduler_peer::seed_log::ColumnType::Text => Ty::Text,
-                strims_ppspp::scheduler_peer::seed_log::ColumnType::Bool => Ty::Bool,
+                strims_ppspp::swarm_controller::legacy::scheduler_peer::seed_log::ColumnType::Int => Ty::Int,
+                strims_ppspp::swarm_controller::legacy::scheduler_peer::seed_log::ColumnType::Text => Ty::Text,
+                strims_ppspp::swarm_controller::legacy::scheduler_peer::seed_log::ColumnType::Bool => Ty::Bool,
             }
         }
     }

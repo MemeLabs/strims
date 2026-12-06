@@ -30,7 +30,7 @@
 //!   [`DEADLINE_MAX`] past its first announcement, and a repair that comes
 //!   after the push only adds load. So while no other holder is expected
 //!   to answer before then (by its mean answer time,
-//!   [`crate::route::AnswerTime`]; a holder not yet timed counts as quick),
+//!   [`crate::swarm_controller::legacy::route::AnswerTime`]; a holder not yet timed counts as quick),
 //!   a chunk past its deadline stays expected, looked at again every
 //!   [`RELEASE_RECHECK`].
 //! - **Deadlines** run from when anyone first announced the chunk, and come
@@ -120,7 +120,7 @@
 //!   uplink halved, would otherwise lose its child for many times the
 //!   moment), each doubling with the prunes in a row, which start over
 //!   once its pushes arrived over [`SERVED_SPAN`].
-//! - **Parent log.** At the driver's word ([`crate::Runner::set_parent_log`])
+//! - **Parent log.** At the driver's word ([`crate::Legacy::set_parent_log`])
 //!   each change of a stream's open parent is kept for the driver
 //!   ([`ParentChange`]): an open, a switch, our prune or cancel, the
 //!   parent's shed, and a parent lost with its channel or to a new stream.
@@ -207,7 +207,7 @@
 //!   admission, shedding, the child's deadlines and prunes, and stale drops;
 //!   pull answers on the same link see push queueing in their delays.
 //! - Pushes go before request answers: within a peer's queue, and across
-//!   peers through the answer gate ([`crate::answer_gate`]), which writes
+//!   peers through the answer gate ([`crate::swarm_controller::legacy::answer_gate`]), which writes
 //!   no answer while a push waits on a link that drains. Otherwise the
 //!   transport's weights decide between peers.
 //! - Pushed data counts toward upload weights like pulled data (verified
@@ -262,7 +262,6 @@ use super::{
     PeerChannelScheduler, PeerSwarmScheduler, REQUEST_BACKOFF, StreamMessage, SwarmState,
     max_pending_requests,
 };
-use crate::bin_queue::BinQueue;
 use crate::channel::MeteredWriter;
 use crate::codec::{
     self, Announce, AnnounceEntry, AnnounceStream, Delays, HavePace, MAX_ANNOUNCE_ENTRIES,
@@ -270,9 +269,10 @@ use crate::codec::{
 };
 use crate::options::PushMode;
 use crate::push_read::{MIN_STREAMS, PushReadOutcome, PushReads};
-use crate::route::ROUTE_MARGIN;
 use crate::runner::{PeerKey, SwarmKey};
-use crate::scheduler::{PeerPriority, PeerTaskQueue};
+use crate::swarm_controller::legacy::bin_queue::BinQueue;
+use crate::swarm_controller::legacy::route::ROUTE_MARGIN;
+use crate::swarm_controller::legacy::scheduler::{PeerPriority, PeerTaskQueue};
 use crate::tap::{
     Admission, AdmitRule, LagEstimate, ParentAction, ParentChoice, Prune, Shed, TapKind, Upload,
 };
@@ -331,7 +331,7 @@ pub const DEADLINE_GRANULARITY: Duration = Duration::from_millis(10);
 /// this often.
 pub const RELEASE_RECHECK: Duration = Duration::from_millis(100);
 /// A peer's announcement lag stays plausible this many mean deviations
-/// past its mean ([`crate::route`]).
+/// past its mean ([`crate::swarm_controller::legacy::route`]).
 pub const HORIZON_DEVS: f64 = 2.0;
 /// A parent that delivered nothing for this long while at least
 /// [`PRUNE_SILENT_MISSES`] chunks missed is pruned (dead, withholding, or
@@ -578,7 +578,7 @@ pub(crate) struct Parent {
     pub(crate) peer: PeerKey,
     start: Bin,
     /// `NIL` until the next tick when set without a clock
-    /// (`Runner::request_stream`).
+    /// (`LegacyMut::request_stream`).
     since: Time,
     /// The peer's announcement lag when we asked: the first estimate of
     /// its push delay.
@@ -939,17 +939,6 @@ struct PushCounters {
     suppressed: u64,
 }
 
-/// A chunk of a DATA that may have been pushed
-/// ([`PeerSwarmScheduler::maybe_pushed`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PushedChunk {
-    pub(crate) unit: u32,
-    pub(crate) stream: Stream,
-    pub(crate) bytes: u32,
-    pub(crate) requested: bool,
-    pub(crate) parent: bool,
-}
-
 /// The swarm side of the hybrid: subscriptions, push deadlines, and the
 /// provider's interior stream and load.
 #[derive(Debug)]
@@ -1004,7 +993,7 @@ pub(crate) struct PushState {
     cost: Option<f64>,
     pub(crate) upload: UploadInfo,
     stats: PushCounters,
-    /// A seed's fixed peers per stream (`Runner::pin_seed_allocation`).
+    /// A seed's fixed peers per stream (`LegacyMut::pin_seed_allocation`).
     /// Bound: the caller's lists, one per stream.
     pin: Option<Vec<Vec<PeerKey>>>,
     /// An adaptive seed's allocation, from its first request or check.
@@ -1253,12 +1242,12 @@ pub struct PushStats {
 }
 
 /// Changes a swarm's parent log holds between the driver's takes
-/// ([`crate::Runner::take_parent_changes`]); later ones are counted as
+/// ([`crate::Legacy::take_parent_changes`]); later ones are counted as
 /// lost.
 pub const PARENT_LOG_CAP: usize = 1 << 12;
 
 /// A change of a stream's open parent, as the parent log records it
-/// ([`crate::Runner::set_parent_log`]).
+/// ([`crate::Legacy::set_parent_log`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParentChange {
     pub swarm: SwarmKey,
@@ -1279,7 +1268,7 @@ pub enum ParentWhy {
     /// reset): no one ended the subscription.
     Lost,
     /// We cancelled the parent: for its misses, for an OPEN past our
-    /// window, or at the driver's word (`Runner::cancel_stream`).
+    /// window, or at the driver's word (`LegacyMut::cancel_stream`).
     Prune,
     /// The parent closed the subscription (STREAM_CLOSE).
     Shed,
@@ -2002,7 +1991,8 @@ impl PeerSwarmScheduler {
             let asked = c.request_times.get(h.bin).is_some() || late;
             h.peer = Some(peer);
             h.parent = parent;
-            h.rtt = crate::controller::RequestController::rtt(&c.controller);
+            h.rtt =
+                crate::swarm_controller::legacy::controller::RequestController::rtt(&c.controller);
             h.how = if asked {
                 super::log::HeldHow::Answer
             } else if parent == Some(peer) {
@@ -2251,46 +2241,45 @@ impl PeerSwarmScheduler {
         )
     }
 
+    /// Of chunk `bin` of a DATA from `peer`: whether we had a request for it
+    /// open with the peer, and whether the peer is the open or pending
+    /// parent of its stream from `bin` on.
+    pub(crate) fn received(&self, peer: PeerKey, bin: Bin) -> (bool, bool) {
+        let Some(c) = self.channels.get(&peer) else {
+            return (false, false);
+        };
+        let stream = ((bin.0 >> 1) & self.s.stream_bits) as Stream;
+        let requested = c.request_times.get(bin).is_some();
+        let ours = |o: Parent| o.peer == peer && bin >= o.start;
+        let parent = self
+            .s
+            .push
+            .as_ref()
+            .and_then(|p| p.subs.get(usize::from(stream)))
+            .is_some_and(|sub| sub.open.is_some_and(ours) || sub.pending.is_some_and(ours));
+        (requested, parent)
+    }
+
     /// Of the data of a DATA from `peer` at `b`, `len` bytes, in a hybrid
     /// swarm, the chunks that may have been pushed
-    /// ([`MeterInput::Pushed`](crate::meter_log::MeterInput::Pushed)): those we
-    /// have no request open for with it, and those of a stream we take or ask
-    /// to take from it. The decoder bounds `b` to a frame's payload.
+    /// ([`MeterInput::Pushed`](crate::meter_log::MeterInput::Pushed)).
+    #[cfg(test)]
     pub(crate) fn maybe_pushed(
         &self,
         peer: PeerKey,
         b: Bin,
         len: usize,
-    ) -> impl Iterator<Item = PushedChunk> + '_ {
-        let chunk_size = self.s.chunk_size.max(1);
-        let c = self.channels.get(&peer).filter(|_| self.s.hybrid());
-        c.into_iter().flat_map(move |c| {
-            (0..b.base_length()).filter_map(move |i| {
-                let bin = Bin(b.base_left().0 + 2 * i);
-                let stream = ((bin.0 >> 1) & self.s.stream_bits) as Stream;
-                let requested = c.request_times.get(bin).is_some();
-                let ours = |o: Parent| o.peer == peer && bin >= o.start;
-                let parent = self
-                    .s
-                    .push
-                    .as_ref()
-                    .and_then(|p| p.subs.get(usize::from(stream)))
-                    .is_some_and(|sub| sub.open.is_some_and(ours) || sub.pending.is_some_and(ours));
-                if requested && !parent {
-                    return None;
-                }
-                let before = usize::try_from(i).unwrap_or(usize::MAX);
-                let bytes = len
-                    .saturating_sub(before.saturating_mul(chunk_size))
-                    .min(chunk_size);
-                Some(PushedChunk {
-                    unit: self.push_unit(bin),
-                    stream,
-                    bytes: u32::try_from(bytes).unwrap_or(u32::MAX),
-                    requested,
-                    parent,
-                })
-            })
+    ) -> impl Iterator<Item = crate::runner::PushedChunk> + '_ {
+        let ok = self.s.hybrid() && self.channels.contains_key(&peer);
+        ok.then_some(b).into_iter().flat_map(move |b| {
+            crate::runner::pushed_chunks(
+                b,
+                len,
+                self.s.chunk_size,
+                |x| self.push_unit(x),
+                |x| ((x.0 >> 1) & self.s.stream_bits) as Stream,
+                move |x| self.received(peer, x),
+            )
         })
     }
 
@@ -2755,7 +2744,7 @@ impl PeerSwarmScheduler {
         }
     }
 
-    /// `Runner::request_stream` in hybrid mode: ask `peer` for the stream
+    /// `LegacyMut::request_stream` in hybrid mode: ask `peer` for the stream
     /// (it replaces a pending request; the open parent stays until the new
     /// one opens).
     pub(crate) fn push_subscribe(&mut self, peer: PeerKey, stream: Stream, start: Bin) -> bool {
@@ -2784,7 +2773,7 @@ impl PeerSwarmScheduler {
         true
     }
 
-    /// `Runner::cancel_stream` in hybrid mode.
+    /// `LegacyMut::cancel_stream` in hybrid mode.
     pub(crate) fn push_unsubscribe(
         &mut self,
         peer: PeerKey,

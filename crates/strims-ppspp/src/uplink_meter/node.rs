@@ -11,7 +11,7 @@
 //! With [`UploadMeterKind::Uplink`], while the node's one swarm that pushes
 //! (`PushMode::Hybrid`) is one it seeds and whose copies it allocates itself
 //! (not `SeedAllocation::Admission`), by the swarm's options: a pin
-//! ([`Runner::pin_seed_allocation`](crate::Runner::pin_seed_allocation))
+//! ([`LegacyMut::pin_seed_allocation`](crate::LegacyMut::pin_seed_allocation))
 //! neither starts nor stops it. Where the driver doesn't read every link's
 //! unsent bytes, only while a link tells it something ([`crate::upload_meter`],
 //! "A node that can be blind"). Every other node has none, and none is fed. It
@@ -100,7 +100,7 @@
 //!   the rate the budget was last set at too: a higher bitrate cuts nothing.
 //!   (The meter's node has no other swarm whose pushes could.) And once the
 //!   budget has bound nothing for
-//!   [`CUT_UNBOUND`](crate::scheduler_peer::push::seed::CUT_UNBOUND) it is cut no
+//!   [`CUT_UNBOUND`](crate::swarm_controller::legacy::scheduler_peer::push::seed::CUT_UNBOUND) it is cut no
 //!   longer, and grows as before its first cut. It binds while the copies in
 //!   effect are all it pays for and it pays for fewer than there are neighbours,
 //!   takers or not: the window's cap is the least of the two, so where it pays
@@ -108,7 +108,7 @@
 //!
 //! A meter that starts while a budget is measured, by the busy time's readings,
 //! takes neither from it: the budget pays for the copies in effect, uncut, and
-//! stays there for [`ALLOC_MEASURE`](crate::scheduler_peer::push::seed::ALLOC_MEASURE),
+//! stays there for [`ALLOC_MEASURE`](crate::swarm_controller::legacy::scheduler_peer::push::seed::ALLOC_MEASURE),
 //! as long as `dl` is of (a queue of its first second would read low, and what
 //! it carried so far is of no more than it was there for). One that was lost is
 //! back no sooner than [`RETURN_AFTER`](crate::upload_meter::RETURN_AFTER), so
@@ -591,7 +591,8 @@ impl NodeMeter {
     pub(crate) fn inputs(&mut self, now: Time, load: &SeedLoad) -> super::program::Inputs {
         let mut out = super::program::Inputs::default();
         let rule = super::program::UnitRule::Window;
-        let ctx = load.ctx(crate::scheduler_peer::push::seed::ALLOC_UTILIZATION);
+        let ctx = load
+            .ctx(crate::swarm_controller::legacy::scheduler_peer::push::seed::ALLOC_UTILIZATION);
         self.meter.windows.inputs(now, &ctx, rule, &mut out);
         out
     }

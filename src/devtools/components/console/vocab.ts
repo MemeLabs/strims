@@ -80,7 +80,7 @@ export const REASONS = [
   },
   {
     name: "prune",
-    description: "The node cancelled the parent: for its misses, for an OPEN past its window, or at the driver's word (`Runner::cancel_stream`).",
+    description: "The node cancelled the parent: for its misses, for an OPEN past its window, or at the driver's word (`Legacy::cancel_stream`).",
     colour: "#eda100",
   },
   {

@@ -16,7 +16,7 @@ use strims_base::path::{LATEST_MAX_AGE, PathMeter, PathReading, aggregate, lates
 use strims_base::stats::Sma;
 use strims_base::time::{Duration, Time};
 use strims_ppspp::looped_meter::LoopedMeter;
-use strims_ppspp::scheduler_peer::push::seed::CUT_UNBOUND;
+use strims_ppspp::swarm_controller::legacy::scheduler_peer::push::seed::CUT_UNBOUND;
 use strims_ppspp::uplink_meter::UplinkMeter;
 
 use super::Truth;

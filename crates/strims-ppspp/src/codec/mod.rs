@@ -88,6 +88,10 @@ pub enum Error {
     /// A PUSH_READ whose count is 0 or more than [`MAX_PUSH_READ_UNITS`].
     #[error("invalid push read")]
     InvalidPushRead,
+    /// A message the writer doesn't take: a writer of control messages
+    /// takes no DATA, INTEGRITY or SIGNED_INTEGRITY. Nothing was written.
+    #[error("message refused by the writer")]
+    Refused,
 }
 
 macro_rules! wire_enum {

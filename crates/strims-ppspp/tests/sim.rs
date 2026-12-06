@@ -2454,6 +2454,8 @@ impl Sim {
         let (mut holders, mut pushed) = (BTreeSet::new(), BTreeSet::new());
         if let Some(a) = seed
             .runner
+            .legacy()
+            .unwrap()
             .seed_allocation(seed.swarm, seed.local(self.now))
         {
             for nb in &a.neighbours {
@@ -3024,7 +3026,7 @@ impl Sim {
         let peers = self.nodes.iter().filter(|n| n.watched());
         let mut push = PushStats::default();
         for n in peers.clone() {
-            if let Some(p) = n.runner.push_stats(n.swarm) {
+            if let Some(p) = n.runner.legacy().unwrap().push_stats(n.swarm) {
                 push.mode = p.mode;
                 push.expected += p.expected;
                 push.hits += p.hits;
@@ -3049,7 +3051,7 @@ impl Sim {
             .iter()
             .filter(|n| !matches!(n.kind, Role::Greedy(_)))
         {
-            if let Some(p) = n.runner.push_stats(n.swarm) {
+            if let Some(p) = n.runner.legacy().unwrap().push_stats(n.swarm) {
                 push.accepted += p.accepted;
                 push.rejected += p.rejected;
                 push.sheds_sent += p.sheds_sent;
@@ -3803,7 +3805,7 @@ fn sim_1_plus_8_full_mesh() {
     let mut sim = Sim::new(Config::new(1, 8));
     let r = sim.run();
     for (i, n) in sim.nodes.iter().enumerate() {
-        let ss = n.runner.swarm_stats(n.swarm).unwrap();
+        let ss = n.runner.legacy().unwrap().swarm_stats(n.swarm).unwrap();
         eprintln!(
             "node {i} {:?}: wasted chunks {} uploaded {}",
             n.role,
@@ -4083,10 +4085,12 @@ fn sim_ledbat_constrained_downlink() {
     for (&remote, &l) in &node.links {
         let s = node
             .runner
+            .legacy()
+            .unwrap()
             .channel_stats(sim.links[l].peer, node.swarm)
             .unwrap();
-        assert!(s.scheduler.cwnd >= 2 * 1024, "{remote}: {s:?}");
-        assert!(s.scheduler.flight_size >= 0);
+        assert!(s.cwnd >= 2 * 1024, "{remote}: {s:?}");
+        assert!(s.flight_size >= 0);
     }
 }
 
@@ -4107,14 +4111,19 @@ fn sim_adversaries_dont_stall_honest_peers() {
         if matches!(node.role, Role::Adversary(_)) {
             continue;
         }
-        let ss = node.runner.swarm_stats(node.swarm).unwrap();
+        let ss = node
+            .runner
+            .legacy()
+            .unwrap()
+            .swarm_stats(node.swarm)
+            .unwrap();
         assert!(ss.bin_time_nodes <= 8 * window + 128, "{i}: {ss:?}");
         assert!(ss.have_map_size < 1024, "{i}: {ss:?}");
         assert!(ss.request_map_size < 1024, "{i}: {ss:?}");
         assert_eq!(ss.stream_sources, 0, "{i}: {ss:?}");
         for (&remote, &l) in &node.links {
             let peer = sim.links[l].peer;
-            if let Some(ps) = node.runner.peer_stats(peer) {
+            if let Some(ps) = node.runner.legacy().unwrap().peer_stats(peer) {
                 for q in 0..2 {
                     assert!(ps.queued_data[q] <= DATA_QUEUE_CAP, "{i}->{remote}: {ps:?}");
                     assert!(
@@ -4123,10 +4132,15 @@ fn sim_adversaries_dont_stall_honest_peers() {
                     );
                 }
             }
-            let Some(cs) = node.runner.channel_stats(peer, node.swarm) else {
+            let (Some(cs), Some(s)) = (
+                node.runner.channel_stats(peer, node.swarm),
+                node.runner
+                    .legacy()
+                    .unwrap()
+                    .channel_stats(peer, node.swarm),
+            ) else {
                 continue;
             };
-            let s = cs.scheduler;
             assert!(s.pending_requests <= window, "{i}->{remote}: {s:?}");
             assert!(
                 s.request_time_nodes <= 8 * window + 128,
@@ -4264,7 +4278,12 @@ fn sim_push_full_mesh() {
     eprintln!("{r:?}");
     check_delivery(&r);
     let seed = &sim.nodes[0];
-    let p = seed.runner.push_stats(seed.swarm).unwrap();
+    let p = seed
+        .runner
+        .legacy()
+        .unwrap()
+        .push_stats(seed.swarm)
+        .unwrap();
     assert!(p.parents.iter().all(Option::is_none), "{p:?}");
 }
 
@@ -4290,7 +4309,7 @@ fn sim_push_parent_dies() {
     // Nobody keeps the dead peer as a parent.
     for n in sim.nodes.iter().filter(|n| n.role == Role::Peer) {
         let dead = n.links.get(&victim).map(|&l| sim.links[l].peer);
-        let p = n.runner.push_stats(n.swarm).unwrap();
+        let p = n.runner.legacy().unwrap().push_stats(n.swarm).unwrap();
         assert!(dead.is_none_or(|d| !p.parents.contains(&Some(d))), "{p:?}");
     }
 }
@@ -4330,7 +4349,7 @@ fn sim_push_churn() {
             );
         }
         assert_eq!(n.pos, r.total, "node {i} incomplete");
-        let p = n.runner.push_stats(n.swarm).unwrap();
+        let p = n.runner.legacy().unwrap().push_stats(n.swarm).unwrap();
         for parent in p.parents.iter().flatten() {
             assert!(n.runner.peer_id(*parent).is_some(), "node {i}: {p:?}");
         }
@@ -4504,7 +4523,7 @@ fn sim_departures_leave_the_rest_watching() {
             .filter(|(_, n)| n.role == Role::Peer)
         {
             assert_eq!(n.pos, r.total, "abrupt {abrupt}: node {i} incomplete");
-            let p = n.runner.push_stats(n.swarm).unwrap();
+            let p = n.runner.legacy().unwrap().push_stats(n.swarm).unwrap();
             for &g in &gone {
                 // Gracefully, its link closed; abruptly it stays, silent,
                 // short of its read timeout.
@@ -4602,7 +4621,7 @@ withheld opens {}",
     assert!(sim.withheld_opens > 0, "the adversaries were never chosen");
     // Nobody keeps a withholding parent.
     for n in sim.nodes.iter().filter(|n| n.role == Role::Peer) {
-        let p = n.runner.push_stats(n.swarm).unwrap();
+        let p = n.runner.legacy().unwrap().push_stats(n.swarm).unwrap();
         for (&remote, &l) in &n.links {
             if matches!(sim.nodes[remote].role, Role::Adversary(_)) {
                 assert!(!p.parents.contains(&Some(sim.links[l].peer)), "{p:?}");
@@ -4662,7 +4681,7 @@ fn sim_greedy_viewers_serve_nothing() {
 /// announced chunks to a grabber since is asked for some. Each grabber
 /// answers every request an honest node made of it. The seed here pushes
 /// nearly every chunk, so only a few are pulled, from whoever is expected to
-/// deliver them first ([`strims_ppspp::route`]), and at some draws no
+/// deliver them first ([`strims_ppspp::swarm_controller::legacy::route`]), and at some draws no
 /// grabber is asked for any: over these draws the grabbers serve some.
 #[test]
 fn sim_grabbers_ask_everyone_and_never_cancel() {
@@ -4903,7 +4922,7 @@ fn sim_the_uplink_meter_runs_at_a_seed_that_allocates_and_replays() {
             let role = upload_meter == UploadMeterKind::Uplink && n.role == Role::Seed && allocates;
             assert_eq!(n.runner.wants_unsent(), role, "{:?}", n.role);
             assert_eq!(n.runner.runs_uplink_meter(), role && push_read);
-            let stats = n.runner.push_stats(n.swarm).unwrap();
+            let stats = n.runner.legacy().unwrap().push_stats(n.swarm).unwrap();
             if n.role == Role::Seed {
                 assert_eq!(stats.seed_budget > 0, allocates, "{stats:?}");
                 assert_eq!(stats.seed_budget_capacity > 0, allocates, "{stats:?}");
@@ -4952,7 +4971,7 @@ fn driven_copies(cfg: Config) -> Vec<(usize, usize)> {
         let t = sim.next_time();
         for s in out.len() as i64 + 1..=secs.min((t - stream_start()).as_secs()) {
             let n = &sim.nodes[0];
-            let stats = n.runner.push_stats(n.swarm);
+            let stats = n.runner.legacy().unwrap().push_stats(n.swarm);
             out.push((n.links.len(), stats.map_or(0, |p| p.seed_copies)));
             assert_eq!(out.len() as i64, s);
         }

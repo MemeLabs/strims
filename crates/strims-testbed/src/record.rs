@@ -37,7 +37,6 @@ use strims_node_core::{
     DecisionInfo, DecisionLogEntry, DecisionSink, NodeBin, NodeMetrics, ParentLogEntry, ParentSink,
     SwarmBin, SwarmKey, TimerRecord, TimerSink, TimerSource,
 };
-use strims_ppspp::PushMode;
 use strims_ppspp::TapKind;
 
 /// The width of the tables' bins, in ms, unless a sim run sets its own
@@ -70,14 +69,17 @@ pub fn put_opt(out: &mut String, v: Option<impl std::fmt::Display>) {
     }
 }
 
-/// A node's upload meter at one sample (`PushStats::upload_rate`,
-/// `upload_busy_permille`, `upload_capacity`, `upload_queue_delay` in
-/// milliseconds), with the subscriptions it served per scenario swarm
-/// (`PushStats::children`) and the STREAM_REQUESTs it answered (`accepted`
-/// plus `rejected`, over its hybrid swarms, since the incarnation started).
-/// `capacity` is the reading of the meter that the node has, which its role and
-/// `NodeConfig::upload_meter` pick (`PushStats::upload_capacity`), a seed's
-/// too. Per scenario swarm, the reading an adaptive seed's latest allocation
+/// A node's upload meter at one sample, as the runner gave its first swarm
+/// that pushes (`UplinkReadings`: `rate`, `busy_permille`, `capacity`,
+/// `queue_delay` in milliseconds), with, under the legacy controller, the
+/// subscriptions it served per scenario swarm (`PushStats::children`) and
+/// the STREAM_REQUESTs it answered (`accepted` plus `rejected`, over its
+/// hybrid swarms, since the incarnation started): those, and the legacy
+/// controller's fields below, are `None` or empty under another
+/// controller. `capacity` is the reading of the meter that the node has,
+/// which its role and `NodeConfig::upload_meter` pick
+/// (`UplinkReadings::capacity`), a seed's too. Per scenario swarm, the
+/// reading an adaptive seed's latest allocation
 /// check measured its budget from (`budget_capacity`,
 /// `PushStats::seed_budget_capacity`: of the busy time's meter its own, of the
 /// uplink meter `capacity`'s at the check; zero until measured), and the latest
@@ -130,11 +132,11 @@ pub struct MeterSample {
     pub budget_capacity: BTreeMap<usize, u64>,
     pub latest_floor_ms: BTreeMap<usize, u32>,
     pub children: BTreeMap<usize, usize>,
-    pub requests_in: u32,
-    pub rejected: u32,
-    pub pace_channels: u32,
-    pub lazy_out: u32,
-    pub lazy_in: u32,
+    pub requests_in: Option<u32>,
+    pub rejected: Option<u32>,
+    pub pace_channels: Option<u32>,
+    pub lazy_out: Option<u32>,
+    pub lazy_in: Option<u32>,
     pub bytes_written: u64,
     pub channel_bytes: Option<u64>,
     pub link_bytes: u64,
@@ -178,10 +180,11 @@ pub struct SeedSample {
 }
 
 /// The meter sample of `m`, taken at `t` when the node's clock read
-/// `clock` (its readings' times are by it), `None` without a hybrid swarm
-/// (one meter per node: every hybrid swarm reads the same); and the
-/// adaptive seed's state in each swarm it seeds, by scenario swarm.
-/// `index` maps the node's swarm keys to scenario swarms.
+/// `clock` (its readings' times are by it), `None` without a swarm that
+/// pushes and has channels (one meter per node: every such swarm reads the
+/// same); and the adaptive seed's state in each swarm it seeds, by
+/// scenario swarm, under the legacy controller. `index` maps the node's
+/// swarm keys to scenario swarms.
 pub fn meter_sample(
     m: &NodeMetrics,
     index: impl Fn(SwarmKey) -> Option<usize>,
@@ -191,38 +194,38 @@ pub fn meter_sample(
     let mut meter: Option<MeterSample> = None;
     let mut seeds = Vec::new();
     for sw in &m.runner.swarms {
-        // A swarm's push stats are there while its scheduler is, as its
-        // scheduler's state is (a meter query leaves that out).
-        let (Some(s), Some(push)) = (index(sw.swarm), &sw.push) else {
+        // A swarm's readings are there while it pushes and has channels (a
+        // meter query keeps them), its push stats while the legacy
+        // controller's scheduler is.
+        let (Some(s), Some(up)) = (index(sw.swarm), sw.uplink) else {
             continue;
         };
-        if push.mode.resolve() != PushMode::Hybrid {
-            continue;
-        }
         let ms = meter.get_or_insert_with(|| MeterSample {
             t,
             asked: t,
             bytes_written: m.driver.bytes_written,
             channel_bytes: Some(m.runner.totals.outbound.wire_bytes()),
             vnic_bytes: m.driver.bytes_written,
-            rate: push.upload_rate,
-            busy_permille: push.upload_busy_permille,
-            capacity: push.upload_capacity,
-            queue_delay_ms: push
-                .upload_queue_delay
+            rate: up.rate,
+            busy_permille: up.busy_permille,
+            capacity: up.capacity,
+            queue_delay_ms: up
+                .queue_delay
                 .map(|d| u32::try_from(d.as_millis().max(0)).unwrap_or(u32::MAX)),
             ..MeterSample::default()
         });
+        let Some(push) = &sw.push else {
+            continue;
+        };
         ms.children.insert(s, push.children);
         let count = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
-        ms.requests_in = ms
-            .requests_in
-            .saturating_add(count(push.accepted + push.rejected));
-        ms.rejected = ms.rejected.saturating_add(count(push.rejected));
+        let add = |sum: Option<u32>, n: u32| Some(sum.unwrap_or(0).saturating_add(n));
+        ms.requests_in = add(ms.requests_in, count(push.accepted + push.rejected));
+        ms.rejected = add(ms.rejected, count(push.rejected));
         let n = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
-        ms.pace_channels = ms.pace_channels.saturating_add(n(push.pace_channels));
-        ms.lazy_out = ms.lazy_out.saturating_add(n(push.have_lazy_out));
-        ms.lazy_in = ms.lazy_in.saturating_add(n(push.have_lazy_in));
+        ms.pace_channels = add(ms.pace_channels, n(push.pace_channels));
+        ms.lazy_out = add(ms.lazy_out, n(push.have_lazy_out));
+        ms.lazy_in = add(ms.lazy_in, n(push.have_lazy_in));
         if push.seed_window > 0 {
             ms.budget_capacity.insert(s, push.seed_budget_capacity);
             if let Some(f) = push.seed_latest_floor_ms {
@@ -260,7 +263,7 @@ pub fn meter_sample(
 
 /// [`bin_counters`]: pushes before their deadline, deadlines released to
 /// pull, parents pruned and streams with an open parent; the upload
-/// meter's capacity (`PushStats::upload_capacity`) and busy thousandths and a
+/// meter's capacity (`UplinkReadings::capacity`) and busy thousandths and a
 /// seed's copies;
 /// chunks sent and pushed; requests timed out and chunks wasted; answers a
 /// full queue refused and answers dropped at write time
@@ -651,11 +654,11 @@ impl MeterSample {
             by_swarm(&self.budget_capacity),
             by_swarm(&self.latest_floor_ms),
             by_swarm(&self.children),
-            self.requests_in,
-            self.rejected,
-            self.pace_channels,
-            self.lazy_out,
-            self.lazy_in,
+            opt(self.requests_in),
+            opt(self.rejected),
+            opt(self.pace_channels),
+            opt(self.lazy_out),
+            opt(self.lazy_in),
             self.bytes_written,
             opt(self.channel_bytes),
         )

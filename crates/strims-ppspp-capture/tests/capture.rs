@@ -113,7 +113,10 @@ impl Pair {
         let ss = seed.add_swarm(swarm);
         let sp = seed.add_peer(b"leech", t(0));
         seed.run_swarm(sp, ss, 1, 2, t(0)).unwrap();
-        seed.pin_seed_allocation(ss, Some(vec![vec![sp]])).unwrap();
+        seed.legacy_mut()
+            .unwrap()
+            .pin_seed_allocation(ss, Some(vec![vec![sp]]))
+            .unwrap();
 
         let swarm = Swarm::new(SwarmId::new(&key.public), options()).unwrap();
         let mut leech = Runner::new(det_rng(2));
@@ -233,7 +236,11 @@ impl Pair {
             self.tick(50);
         }
         let n = &mut self.nodes[1];
-        n.runner.request_stream(n.peer, n.swarm, 0, Bin(0)).unwrap();
+        n.runner
+            .legacy_mut()
+            .unwrap()
+            .request_stream(n.peer, n.swarm, 0, Bin(0))
+            .unwrap();
         for _ in 0..10 {
             self.write(64 * 1024);
             for _ in 0..5 {
@@ -362,7 +369,12 @@ fn a_capture_holds_frames_and_decisions() {
     // every chunk sent is a push or an answer
     assert!(seed.sent_push > 0 && seed.sent_answer > 0, "{seed:?}");
     assert_eq!(seed.sent_push + seed.sent_answer, seed.data_out);
-    let s = p.nodes[0].runner.swarm_stats(p.nodes[0].swarm).unwrap();
+    let s = p.nodes[0]
+        .runner
+        .legacy()
+        .unwrap()
+        .swarm_stats(p.nodes[0].swarm)
+        .unwrap();
     assert_eq!(seed.sent_push, s.pushed_chunks);
     assert!(leech.hits > 0);
 }

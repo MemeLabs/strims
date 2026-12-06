@@ -4,7 +4,7 @@
 //! The seed log: what a seed decided about its neighbours and what became
 //! of every chunk it sent, record by record, for a driver's tables to join
 //! with what its neighbours held. On only at a seed, with the runner's
-//! log that [`Runner::take_seed_log`](crate::Runner::take_seed_log) names,
+//! log that [`Legacy::take_seed_log`](crate::Legacy::take_seed_log) names,
 //! and taken with it; it draws no randomness and no decision reads it, so a
 //! run with it traces as one without.
 //!
@@ -68,7 +68,7 @@ pub enum SeedDecisionKind {
     /// A STREAM_REQUEST the first wave's ramp holds: the copies it opened
     /// have their holders, and the peer holds none. It is answered (a
     /// [`SeedDecisionKind::Request`]) once the ramp ends, its copies grow
-    /// or it waited [`PENDING_MAX`](crate::scheduler_peer::push::seed::PENDING_MAX).
+    /// or it waited [`PENDING_MAX`](crate::swarm_controller::legacy::scheduler_peer::push::seed::PENDING_MAX).
     Deferred { stream: Stream },
     /// The peer cancelled its subscription to `stream` (STREAM_CANCEL),
     /// leaving `subscribers`; `kept`: a holder's own cancel of a stream of
@@ -123,7 +123,7 @@ pub enum SeedDecisionKind {
     },
     /// The allocation's window and budget.
     Window(SeedWindow),
-    /// The pace of the node's hybrid answers ([`crate::answer_gate`]) as
+    /// The pace of the node's hybrid answers ([`crate::swarm_controller::legacy::answer_gate`]) as
     /// it changed: its rate in bytes per second, the node's queueing delay
     /// below the runner it read, and whether the rate binds.
     AnswerRate {
@@ -158,7 +158,7 @@ pub enum SeedClose {
     /// The peer stopped being a holder.
     Left(HolderLeft),
     /// The peer went silent
-    /// ([`SILENT`](crate::scheduler_peer::push::SILENT)).
+    /// ([`SILENT`](crate::swarm_controller::legacy::scheduler_peer::push::SILENT)).
     Silent,
     /// A spill moved the stream between a holder whose link falls behind
     /// and a satellite (make-before-break).
@@ -193,11 +193,11 @@ impl SeedClose {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SeedBar {
     /// Its STATEs didn't declare its sampled pushes at
-    /// [`SILENT_CHECKS`](crate::scheduler_peer::push::seed::SILENT_CHECKS)
+    /// [`SILENT_CHECKS`](crate::swarm_controller::legacy::scheduler_peer::push::seed::SILENT_CHECKS)
     /// checks in a row.
     Silent,
     /// Most of its reporters got less than
-    /// [`UNSERVED_SHARE`](crate::scheduler_peer::push::seed::UNSERVED_SHARE)
+    /// [`UNSERVED_SHARE`](crate::swarm_controller::legacy::scheduler_peer::push::seed::UNSERVED_SHARE)
     /// of what they expected from it.
     Unserved,
 }
@@ -249,7 +249,7 @@ pub struct SeedCheck {
     /// in that interval), its stream and when it was written, which the
     /// holder must say it holds by this check; `judged`: it was written at
     /// least
-    /// [`ANNOUNCE_TIMEOUT`](crate::scheduler_peer::push::seed::ANNOUNCE_TIMEOUT)
+    /// [`ANNOUNCE_TIMEOUT`](crate::swarm_controller::legacy::scheduler_peer::push::seed::ANNOUNCE_TIMEOUT)
     /// before, so this check judged it.
     pub due: Option<(Bin, Time)>,
     pub stream: Option<Stream>,
@@ -356,7 +356,7 @@ pub enum SendFate {
     /// Written to the peer's frame.
     Written,
     /// A push dropped for waiting longer than
-    /// [`PUSH_STALE`](crate::scheduler_peer::push::PUSH_STALE): at write
+    /// [`PUSH_STALE`](crate::swarm_controller::legacy::scheduler_peer::push::PUSH_STALE): at write
     /// time, or when a STREAM_REQUEST queued its chunk afresh.
     Stale,
     /// A push dropped at write time: the peer cancelled the chunk.
@@ -789,7 +789,7 @@ impl SeedLog {
 }
 
 /// A seed log's records since the driver's last take
-/// ([`Runner::take_seed_log`](crate::Runner::take_seed_log)), and how many
+/// ([`Legacy::take_seed_log`](crate::Legacy::take_seed_log)), and how many
 /// its caps left out.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SeedLogTake {

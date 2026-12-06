@@ -524,7 +524,7 @@ mod tests {
             cut: false,
             copies: 1,
             copy_rate: 250_000.0,
-            alloc: crate::scheduler_peer::push::seed::ALLOC_UTILIZATION,
+            alloc: crate::swarm_controller::legacy::scheduler_peer::push::seed::ALLOC_UTILIZATION,
             elapsed: Duration::ZERO,
         };
         let mut state = 7u64;

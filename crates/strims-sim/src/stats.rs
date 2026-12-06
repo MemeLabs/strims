@@ -44,8 +44,9 @@ use crate::spec::HostIx;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Peaks {
     /// The longest data queue toward one peer, per priority: pushes, then
-    /// requests (ppspp `PeerStats::queued_data`).
-    pub queued_data: [usize; 2],
+    /// requests (ppspp `PeerStats::queued_data`); `None` without the legacy
+    /// controller's queue stats in any sample.
+    pub queued_data: Option<[usize; 2]>,
     /// The most request deadlines one channel tracked
     /// (`ChannelSchedulerStats::pending_requests`: requests sent within
     /// the last CTO, answered or not).
@@ -73,8 +74,11 @@ pub struct Peaks {
 impl Peaks {
     /// Keeps the extremes of both (sums the blocked samples).
     pub fn merge(&mut self, o: &Peaks) {
-        for (a, b) in self.queued_data.iter_mut().zip(o.queued_data) {
-            *a = (*a).max(b);
+        if let Some(o) = o.queued_data {
+            let q = self.queued_data.get_or_insert_default();
+            for (a, b) in q.iter_mut().zip(o) {
+                *a = (*a).max(b);
+            }
         }
         self.pending_requests = self.pending_requests.max(o.pending_requests);
         self.cwnd_min = match (self.cwnd_min, o.cwnd_min) {
@@ -312,8 +316,9 @@ pub struct RunnerReport {
     /// Per scenario swarm.
     pub swarms: Vec<SwarmCounters>,
     /// Requests and pushes refused because a peer's data queue was full
-    /// (`PeerStats::dropped`).
-    pub queue_drops: u64,
+    /// (`PeerStats::dropped`); `None` without the legacy controller's queue
+    /// stats of any peer.
+    pub queue_drops: Option<u64>,
     /// The upload meter at each sample while a swarm ran in hybrid mode,
     /// every incarnation.
     pub meter: Vec<MeterSample>,
@@ -368,7 +373,9 @@ impl RunnerReport {
         for (a, b) in self.swarms.iter_mut().zip(&o.swarms) {
             a.add(b);
         }
-        self.queue_drops += o.queue_drops;
+        if let Some(o) = o.queue_drops {
+            *self.queue_drops.get_or_insert(0) += o;
+        }
         self.meter.extend(o.meter.iter().cloned());
         self.seeds.extend(o.seeds.iter().map(|(&s, &x)| (s, x)));
         self.seed_changes.extend(o.seed_changes.iter().copied());
@@ -629,9 +636,12 @@ pub(crate) fn gated(
 /// What one sample showed that the invariants check.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SampleGauges {
-    pub queued_data: usize,
+    /// The longest data queue toward one peer and the refusals on a full
+    /// one, of the peers with the legacy controller's queue stats; `None`
+    /// without any.
+    pub queued_data: Option<usize>,
     pub pending_requests: usize,
-    pub queue_drops: u64,
+    pub queue_drops: Option<u64>,
     pub invalid: u64,
     pub rejected: u64,
     pub vpn_bad_input: u64,
@@ -702,26 +712,27 @@ impl HostStats {
         let mut g = SampleGauges::default();
         let p = &mut self.peaks;
         for peer in &m.runner.peers {
-            let q = peer.queues;
-            for (a, b) in p.queued_data.iter_mut().zip(q.queued_data) {
-                *a = (*a).max(b);
+            if let Some(q) = peer.queues {
+                let peak = p.queued_data.get_or_insert_default();
+                for (a, b) in peak.iter_mut().zip(q.queued_data) {
+                    *a = (*a).max(b);
+                }
+                let longest = q.queued_data.iter().copied().max().unwrap_or(0);
+                g.queued_data = Some(g.queued_data.unwrap_or(0).max(longest));
+                g.queue_drops = Some(g.queue_drops.unwrap_or(0) + q.dropped);
+                self.peers
+                    .entry(peer.host_id)
+                    .or_default()
+                    .observe([q.dropped]);
             }
-            g.queued_data = g
-                .queued_data
-                .max(q.queued_data.iter().copied().max().unwrap_or(0));
-            g.queue_drops += q.dropped;
-            self.peers
-                .entry(peer.host_id)
-                .or_default()
-                .observe([q.dropped]);
             for ch in &peer.channels {
                 let Some(s) = index(ch.swarm) else {
                     continue;
                 };
                 let tracked = self.channels.entry((peer.host_id, s)).or_default();
-                // Without stats (no scheduler right now), the message
-                // counters keep their last values, so the gap doesn't read
-                // as a restart.
+                // Without the channel's counters (a channel the runner doesn't
+                // run now), the message counters keep their last values, so
+                // the gap doesn't read as a restart.
                 let [_, _, invalid, rejected, requests, haves] = tracked.last;
                 let mut c = [
                     ch.metrics.write.count,
@@ -736,7 +747,8 @@ impl HostStats {
                         .entry((peer.host_id, s))
                         .or_default()
                         .observe([st.outbound.ping, st.outbound.pong]);
-                    let sc = &st.scheduler;
+                }
+                if let Some(sc) = &ch.scheduler {
                     if sc.handshake_received {
                         p.cwnd_min = Some(p.cwnd_min.map_or(sc.cwnd, |x| x.min(sc.cwnd)));
                     }
@@ -749,6 +761,8 @@ impl HostStats {
                     if live.get(s).copied().unwrap_or(false) {
                         self.windows.entry(s).or_default().add(sc);
                     }
+                }
+                if let Some(st) = &ch.stats {
                     let (i, o) = (&st.inbound, &st.outbound);
                     self.messages
                         .entry((peer.host_id, s))
@@ -976,7 +990,8 @@ impl HostStats {
             r.waits.insert(s, w);
         }
         r.windows = self.windows.clone();
-        r.queue_drops = self.peers.values().map(|t| t.total()[0]).sum();
+        r.queue_drops =
+            (!self.peers.is_empty()).then(|| self.peers.values().map(|t| t.total()[0]).sum());
         r.meter = self.meter.clone();
         r.seeds = self.seeds.clone();
         r.seed_changes = self.seed_changes.clone();

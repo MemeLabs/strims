@@ -6,14 +6,17 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
 use super::*;
-use crate::answer_gate::BLOCKED_SPAN;
 use crate::candidate_meter::input::Delivered;
 use crate::candidate_meter::registry;
 use crate::codec::{ChannelWriter, Have, MessageWriter, Ping, PushRead, PushReadUnit};
 use crate::meter_log::{
     CapacityParts, METER_LOG_CAP, MeterLinkKind, MeterReading, MeterReplay, MeterTick,
 };
+use crate::options::PushMode;
 use crate::push_read::ReadUnit;
+use crate::swarm_controller::legacy::answer_gate::BLOCKED_SPAN;
+use crate::swarm_controller::legacy::scheduler::PeerPriority;
+use crate::swarm_controller::legacy::scheduler_peer::push::PushStats;
 use crate::upload_meter::{CARRIED, CapacityReading, RETURN_AFTER};
 use crate::{SwarmId, SwarmOptions, WriterOptions, store};
 use strims_base::rng::det_rng;
@@ -191,9 +194,10 @@ fn transfer_between_runners() {
     assert!(
         p.leech
             .runner
+            .legacy()
+            .unwrap()
             .channel_stats(p.leech.peer, p.leech.swarm)
             .unwrap()
-            .scheduler
             .handshake_received
     );
     for _ in 0..20 {
@@ -346,9 +350,23 @@ fn run_swarm_errors() {
 fn scheduler_lives_with_its_channels() {
     let mut p = Pair::new(options());
     p.tick(100);
-    assert!(p.leech.runner.swarm_stats(p.leech.swarm).is_some());
+    assert!(
+        p.leech
+            .runner
+            .legacy()
+            .unwrap()
+            .swarm_stats(p.leech.swarm)
+            .is_some()
+    );
     p.leech.runner.stop_swarm(p.leech.peer, p.leech.swarm);
-    assert!(p.leech.runner.swarm_stats(p.leech.swarm).is_none());
+    assert!(
+        p.leech
+            .runner
+            .legacy()
+            .unwrap()
+            .swarm_stats(p.leech.swarm)
+            .is_none()
+    );
     assert!(
         p.leech
             .runner
@@ -364,7 +382,14 @@ fn scheduler_lives_with_its_channels() {
             .poll_transmit(p.leech.peer, p.now, &mut [0; 64]),
         0
     );
-    assert!(p.leech.runner.peer_stats(p.leech.peer).is_none());
+    assert!(
+        p.leech
+            .runner
+            .legacy()
+            .unwrap()
+            .peer_stats(p.leech.peer)
+            .is_none()
+    );
 }
 
 /// Subscribes a hybrid leech to the seed's stream (the seed's allocation
@@ -372,11 +397,15 @@ fn scheduler_lives_with_its_channels() {
 fn push_to_leech(p: &mut Pair, munros: usize) {
     p.seed
         .runner
+        .legacy_mut()
+        .unwrap()
         .pin_seed_allocation(p.seed.swarm, Some(vec![vec![p.seed.peer]]))
         .unwrap();
     p.tick(100);
     p.leech
         .runner
+        .legacy_mut()
+        .unwrap()
         .request_stream(p.leech.peer, p.leech.swarm, 0, Bin(0))
         .unwrap();
     for _ in 0..munros {
@@ -390,7 +419,7 @@ fn push_to_leech(p: &mut Pair, munros: usize) {
 /// A hybrid transfer with the leech's forecast log on.
 fn forecast_transfer() -> Pair {
     let mut p = Pair::with(hybrid(), hybrid());
-    p.leech.runner.set_forecasts(true);
+    p.leech.runner.legacy_mut().unwrap().set_forecasts(true);
     push_to_leech(&mut p, 4);
     p
 }
@@ -399,8 +428,8 @@ fn forecast_transfer() -> Pair {
 fn the_forecast_log_outlives_its_scheduler_and_swarm() {
     let take = |n: &mut Node| {
         (
-            n.runner.take_forecasts(n.swarm),
-            n.runner.take_held(n.swarm),
+            n.runner.legacy_mut().unwrap().take_forecasts(n.swarm),
+            n.runner.legacy_mut().unwrap().take_held(n.swarm),
         )
     };
     let mut p = forecast_transfer();
@@ -411,7 +440,14 @@ fn the_forecast_log_outlives_its_scheduler_and_swarm() {
     // The scheduler goes with the last channel.
     let mut p = forecast_transfer();
     p.leech.runner.stop_swarm(p.leech.peer, p.leech.swarm);
-    assert!(p.leech.runner.swarm_stats(p.leech.swarm).is_none());
+    assert!(
+        p.leech
+            .runner
+            .legacy()
+            .unwrap()
+            .swarm_stats(p.leech.swarm)
+            .is_none()
+    );
     assert_eq!(take(&mut p.leech), want);
     assert_eq!(take(&mut p.leech), Default::default());
 
@@ -432,7 +468,7 @@ fn the_forecast_log_outlives_its_scheduler_and_swarm() {
     let mut p = forecast_transfer();
     assert!(p.leech.runner.remove_swarm(p.leech.swarm).is_some());
     assert_eq!(take(&mut p.leech), want);
-    assert!(p.leech.runner.removed_logs.is_empty());
+    assert_eq!(p.leech.runner.legacy().unwrap().kept_removed_logs(), 0);
 }
 
 /// The seed's seed log, with the request log on, outlives its scheduler and
@@ -442,12 +478,12 @@ fn the_seed_log_outlives_its_scheduler_and_swarm() {
     use crate::{SeedClose, SeedDecisionKind, SendFate, SendHow};
     let run = || {
         let mut p = Pair::with(hybrid(), hybrid());
-        p.seed.runner.set_request_log(true);
-        p.leech.runner.set_request_log(true);
+        p.seed.runner.legacy_mut().unwrap().set_request_log(true);
+        p.leech.runner.legacy_mut().unwrap().set_request_log(true);
         push_to_leech(&mut p, 2);
         p
     };
-    let take = |n: &mut Node| n.runner.take_seed_log(n.swarm);
+    let take = |n: &mut Node| n.runner.legacy_mut().unwrap().take_seed_log(n.swarm);
     // The live scheduler's: the leech's request, granted by the pin, and
     // the pushes written to it.
     let mut p = run();
@@ -482,7 +518,14 @@ fn the_seed_log_outlives_its_scheduler_and_swarm() {
     // The scheduler goes with the last channel: what it held stays.
     let mut p = run();
     p.seed.runner.stop_swarm(p.seed.peer, p.seed.swarm);
-    assert!(p.seed.runner.swarm_stats(p.seed.swarm).is_none());
+    assert!(
+        p.seed
+            .runner
+            .legacy()
+            .unwrap()
+            .swarm_stats(p.seed.swarm)
+            .is_none()
+    );
     let kept = take(&mut p.seed);
     assert!(closed(&kept), "{kept:?}");
     assert_eq!(take(&mut p.seed), Default::default());
@@ -495,40 +538,54 @@ fn the_seed_log_outlives_its_scheduler_and_swarm() {
     assert_eq!(take(&mut p.seed), Default::default());
     // Kept with the request log's, it goes once they're taken too.
     let (r, s) = (&mut p.seed.runner, p.seed.swarm);
-    r.take_held(s);
-    r.take_held_lost(s);
-    r.take_haves(s);
-    r.take_requests(s);
-    assert!(r.removed_logs.is_empty());
+    r.legacy_mut().unwrap().take_held(s);
+    r.legacy_mut().unwrap().take_held_lost(s);
+    r.legacy_mut().unwrap().take_haves(s);
+    r.legacy_mut().unwrap().take_requests(s);
+    assert_eq!(r.legacy().unwrap().kept_removed_logs(), 0);
 }
 
 #[test]
 fn the_held_log_has_every_chunk_a_seed_writes_with_or_without_a_channel() {
     let mut p = Pair::with(hybrid(), hybrid());
-    p.seed.runner.set_forecasts(true);
+    p.seed.runner.legacy_mut().unwrap().set_forecasts(true);
     push_to_leech(&mut p, 2);
-    let pushed = p.seed.runner.take_held(p.seed.swarm);
+    let pushed = p.seed.runner.legacy_mut().unwrap().take_held(p.seed.swarm);
     let chunks = pushed.len();
     assert!(chunks > 0 && chunks.is_multiple_of(2), "{pushed:?}");
     // The scheduler goes with the last channel; the runner logs the
     // seed's writes in its place, each at its write.
     p.seed.runner.stop_swarm(p.seed.peer, p.seed.swarm);
-    assert!(p.seed.runner.swarm_stats(p.seed.swarm).is_none());
+    assert!(
+        p.seed
+            .runner
+            .legacy()
+            .unwrap()
+            .swarm_stats(p.seed.swarm)
+            .is_none()
+    );
     p.tick(50);
     p.write(2);
-    let alone = p.seed.runner.take_held(p.seed.swarm);
+    let alone = p.seed.runner.legacy_mut().unwrap().take_held(p.seed.swarm);
     let next: Vec<Bin> = (0..chunks as u64)
         .map(|i| Bin(2 * (chunks as u64 + i)))
         .collect();
     assert_eq!(alone.iter().map(|h| h.bin).collect::<Vec<_>>(), next);
     assert!(alone.iter().all(|h| h.at == p.now), "{alone:?}");
-    assert!(p.seed.runner.take_held(p.seed.swarm).is_empty());
+    assert!(
+        p.seed
+            .runner
+            .legacy_mut()
+            .unwrap()
+            .take_held(p.seed.swarm)
+            .is_empty()
+    );
 }
 
 #[test]
 fn the_parent_log_outlives_its_scheduler_and_swarm() {
     let mut p = Pair::with(hybrid(), hybrid());
-    p.leech.runner.set_parent_log(true);
+    p.leech.runner.legacy_mut().unwrap().set_parent_log(true);
     push_to_leech(&mut p, 2);
     let (peer, swarm) = (p.leech.peer, p.leech.swarm);
     let open = crate::ParentChange {
@@ -542,19 +599,38 @@ fn the_parent_log_outlives_its_scheduler_and_swarm() {
         why: crate::ParentWhy::Lost,
         ..open
     };
-    assert_eq!(p.leech.runner.take_parent_changes(), (vec![open], 0));
-    assert_eq!(p.leech.runner.take_parent_changes(), Default::default());
+    assert_eq!(
+        p.leech.runner.legacy_mut().unwrap().take_parent_changes(),
+        (vec![open], 0)
+    );
+    assert_eq!(
+        p.leech.runner.legacy_mut().unwrap().take_parent_changes(),
+        Default::default()
+    );
 
     // The scheduler goes with the last channel, and the swarm with it.
     p.leech.runner.stop_swarm(peer, swarm);
-    assert!(p.leech.runner.swarm_stats(swarm).is_none());
+    assert!(
+        p.leech
+            .runner
+            .legacy()
+            .unwrap()
+            .swarm_stats(swarm)
+            .is_none()
+    );
     assert!(p.leech.runner.remove_swarm(swarm).is_some());
-    assert_eq!(p.leech.runner.take_parent_changes(), (vec![lost], 0));
+    assert_eq!(
+        p.leech.runner.legacy_mut().unwrap().take_parent_changes(),
+        (vec![lost], 0)
+    );
 
     // Off, it keeps nothing.
     let mut p = Pair::with(hybrid(), hybrid());
     push_to_leech(&mut p, 2);
-    assert_eq!(p.leech.runner.take_parent_changes(), Default::default());
+    assert_eq!(
+        p.leech.runner.legacy_mut().unwrap().take_parent_changes(),
+        Default::default()
+    );
 }
 
 #[test]
@@ -727,7 +803,7 @@ fn weights_for(rates: &[u64]) -> (Runner, Vec<PeerKey>) {
     while r.poll_event().is_some() {}
     for ms in (0..3000).step_by(100) {
         for (i, &rate) in rates.iter().enumerate() {
-            r.peers[peers[i]].useful.add(rate / 10, t(ms));
+            r.core.peers[peers[i]].useful.add(rate / 10, t(ms));
         }
         r.handle_timeout(t(ms));
     }
@@ -809,12 +885,20 @@ fn request_stream_waits_for_the_handshake() {
     let mut p = Pair::new(options());
     let (peer, swarm) = (p.leech.peer, p.leech.swarm);
     assert_eq!(
-        p.leech.runner.request_stream(peer, swarm, 0, Bin(0)),
+        p.leech
+            .runner
+            .legacy_mut()
+            .unwrap()
+            .request_stream(peer, swarm, 0, Bin(0)),
         Err(RunnerError::HandshakePending)
     );
     p.tick(100);
     assert_eq!(
-        p.leech.runner.request_stream(peer, swarm, 0, Bin(0)),
+        p.leech
+            .runner
+            .legacy_mut()
+            .unwrap()
+            .request_stream(peer, swarm, 0, Bin(0)),
         Ok(())
     );
 }
@@ -822,7 +906,7 @@ fn request_stream_waits_for_the_handshake() {
 #[test]
 fn stream_subscription_pushes_data() {
     // STREAM_REQUEST -> STREAM_OPEN -> pushes, through
-    // `Runner::request_stream`.
+    // `LegacyMut::request_stream`.
     let mut p = Pair::new(options());
     p.tick(100);
     p.write(2);
@@ -831,16 +915,26 @@ fn stream_subscription_pushes_data() {
     }
     p.leech
         .runner
+        .legacy_mut()
+        .unwrap()
         .request_stream(p.leech.peer, p.leech.swarm, 0, Bin(0))
         .unwrap();
     p.tick(100);
     assert_eq!(
-        p.seed.runner.swarm_stats(p.seed.swarm).unwrap().subscribers,
+        p.seed
+            .runner
+            .legacy()
+            .unwrap()
+            .swarm_stats(p.seed.swarm)
+            .unwrap()
+            .subscribers,
         1
     );
     assert_eq!(
         p.leech
             .runner
+            .legacy()
+            .unwrap()
             .swarm_stats(p.leech.swarm)
             .unwrap()
             .stream_sources,
@@ -880,16 +974,26 @@ fn stream_subscription_pushes_data() {
     // Cancelling the subscription returns to pull.
     p.leech
         .runner
+        .legacy_mut()
+        .unwrap()
         .cancel_stream(p.leech.peer, p.leech.swarm, 0)
         .unwrap();
     p.tick(100);
     assert_eq!(
-        p.seed.runner.swarm_stats(p.seed.swarm).unwrap().subscribers,
+        p.seed
+            .runner
+            .legacy()
+            .unwrap()
+            .swarm_stats(p.seed.swarm)
+            .unwrap()
+            .subscribers,
         0
     );
     assert_eq!(
         p.leech
             .runner
+            .legacy()
+            .unwrap()
             .swarm_stats(p.leech.swarm)
             .unwrap()
             .stream_sources,
@@ -946,11 +1050,28 @@ fn chunks_that_never_fit_are_dropped() {
                 .handle_frame(p.seed.peer, p.now, FrameRead::default(), &buf[..n])
                 .unwrap();
         }
-        if p.seed.runner.peer_stats(p.seed.peer).unwrap().queued_data[1] > 0 {
+        if p.seed
+            .runner
+            .legacy()
+            .unwrap()
+            .peer_stats(p.seed.peer)
+            .unwrap()
+            .queued_data[1]
+            > 0
+        {
             break;
         }
     }
-    assert!(p.seed.runner.peer_stats(p.seed.peer).unwrap().queued_data[1] > 0);
+    assert!(
+        p.seed
+            .runner
+            .legacy()
+            .unwrap()
+            .peer_stats(p.seed.peer)
+            .unwrap()
+            .queued_data[1]
+            > 0
+    );
     let mut small = [0u8; 300];
     let mut polls = 0;
     while p.seed.runner.wants_transmit(p.seed.peer) {
@@ -959,7 +1080,13 @@ fn chunks_that_never_fit_are_dropped() {
         assert!(polls < 1000, "spinning");
     }
     assert_eq!(
-        p.seed.runner.peer_stats(p.seed.peer).unwrap().queued_data,
+        p.seed
+            .runner
+            .legacy()
+            .unwrap()
+            .peer_stats(p.seed.peer)
+            .unwrap()
+            .queued_data,
         [0, 0]
     );
 }
@@ -1019,6 +1146,8 @@ fn resubscribing(o: SwarmOptions) -> (Pair, Message<'static>, Message<'static>) 
     let mut p = Pair::with(o.clone(), o);
     p.seed
         .runner
+        .legacy_mut()
+        .unwrap()
         .pin_seed_allocation(p.seed.swarm, Some(vec![vec![p.seed.peer]]))
         .unwrap();
     p.tick(100);
@@ -1034,7 +1163,13 @@ fn resubscribing(o: SwarmOptions) -> (Pair, Message<'static>, Message<'static>) 
 
 /// The pushes queued to the leech.
 fn pushes(p: &Pair) -> usize {
-    p.seed.runner.peer_stats(p.seed.peer).unwrap().queued_data[0]
+    p.seed
+        .runner
+        .legacy()
+        .unwrap()
+        .peer_stats(p.seed.peer)
+        .unwrap()
+        .queued_data[0]
 }
 
 /// The chunks the seed has stored, all of the one stream.
@@ -1140,7 +1275,16 @@ fn a_resubscription_queues_each_push_once() {
     p.send_seed(&[cancel]);
     p.send_seed(&[request]);
     assert_eq!(pushes(&p), once + new);
-    assert_eq!(p.seed.runner.peer_stats(p.seed.peer).unwrap().dropped, 0);
+    assert_eq!(
+        p.seed
+            .runner
+            .legacy()
+            .unwrap()
+            .peer_stats(p.seed.peer)
+            .unwrap()
+            .dropped,
+        0
+    );
     let at = p.now;
     assert_eq!(drain_pushes(&mut p), written_once(once + new, at, &[]));
 }
@@ -1157,7 +1301,7 @@ fn a_pull_resubscription_queues_each_push_once() {
     let once = pushes(&p);
     assert_eq!(once, stored(&p));
     for _ in 0..4 {
-        p.now += crate::scheduler_peer::push::PUSH_STALE * 2;
+        p.now += crate::swarm_controller::legacy::scheduler_peer::push::PUSH_STALE * 2;
         p.send_seed(&[cancel]);
         p.send_seed(&[request]);
         assert_eq!(pushes(&p), once);
@@ -1176,7 +1320,7 @@ fn a_resubscription_keeps_fresh_pushes_as_they_are() {
     let first = p.now;
     let once = pushes(&p);
     assert_eq!(once, stored(&p));
-    p.now += crate::scheduler_peer::push::PUSH_STALE / 2;
+    p.now += crate::swarm_controller::legacy::scheduler_peer::push::PUSH_STALE / 2;
     p.send_seed(&[cancel]);
     p.send_seed(&[request]);
     assert_eq!(pushes(&p), once);
@@ -1200,7 +1344,7 @@ fn a_request_from_an_earlier_bin_writes_the_kept_pushes_first() {
     })]);
     let first = p.now;
     assert_eq!(pushes(&p), usize::try_from(n - mid).unwrap());
-    p.now += crate::scheduler_peer::push::PUSH_STALE / 2;
+    p.now += crate::swarm_controller::legacy::scheduler_peer::push::PUSH_STALE / 2;
     let second = p.now;
     p.send_seed(&[from_first]);
     assert_eq!(pushes(&p), usize::try_from(n).unwrap());
@@ -1222,7 +1366,8 @@ fn a_resubscription_after_a_stall_pushes_the_backlog() {
     let once = pushes(&p);
     assert_eq!(once, stored(&p));
     p.seed.runner.set_tap(TapLevel::All);
-    p.now += crate::scheduler_peer::push::PUSH_STALE + Duration::from_millis(500);
+    p.now += crate::swarm_controller::legacy::scheduler_peer::push::PUSH_STALE
+        + Duration::from_millis(500);
     let again = p.now;
     p.send_seed(&[cancel]);
     p.send_seed(&[request]);
@@ -1231,9 +1376,24 @@ fn a_resubscription_after_a_stall_pushes_the_backlog() {
         drain_pushes(&mut p),
         written_once(once, again, &[(first, once)])
     );
-    let st = p.seed.runner.push_stats(p.seed.swarm).unwrap();
+    let st = p
+        .seed
+        .runner
+        .legacy()
+        .unwrap()
+        .push_stats(p.seed.swarm)
+        .unwrap();
     assert_eq!(st.stale_drops, once as u64);
-    assert_eq!(p.seed.runner.peer_stats(p.seed.peer).unwrap().dropped, 0);
+    assert_eq!(
+        p.seed
+            .runner
+            .legacy()
+            .unwrap()
+            .peer_stats(p.seed.peer)
+            .unwrap()
+            .dropped,
+        0
+    );
 }
 
 #[test]
@@ -1248,7 +1408,7 @@ fn a_resubscription_at_push_stale_keeps_the_pushes() {
     let first = p.now;
     let once = pushes(&p);
     assert_eq!(once, stored(&p));
-    p.now += crate::scheduler_peer::push::PUSH_STALE;
+    p.now += crate::swarm_controller::legacy::scheduler_peer::push::PUSH_STALE;
     p.send_seed(&[cancel]);
     p.send_seed(&[request]);
     assert_eq!(pushes(&p), once);
@@ -1272,10 +1432,20 @@ fn a_request_flood_queues_at_most_a_window_of_answers() {
         p.write(1);
     }
     let from = p.seed_window_start();
-    let queued = |p: &Pair| p.seed.runner.peer_stats(p.seed.peer).unwrap().queued_data[1];
+    let queued = |p: &Pair| {
+        p.seed
+            .runner
+            .legacy()
+            .unwrap()
+            .peer_stats(p.seed.peer)
+            .unwrap()
+            .queued_data[1]
+    };
     let dropped = |p: &Pair| {
         p.seed
             .runner
+            .legacy()
+            .unwrap()
             .swarm_counters(p.seed.swarm)
             .unwrap()
             .answers_dropped
@@ -1297,7 +1467,16 @@ fn a_request_flood_queues_at_most_a_window_of_answers() {
     p.request(from + window..from + 2 * window);
     assert_eq!(queued(&p), window as usize);
     assert_eq!(dropped(&p), from + window);
-    assert_eq!(p.seed.runner.peer_stats(p.seed.peer).unwrap().dropped, 0);
+    assert_eq!(
+        p.seed
+            .runner
+            .legacy()
+            .unwrap()
+            .peer_stats(p.seed.peer)
+            .unwrap()
+            .dropped,
+        0
+    );
 
     // Once the window moves past them, the queued answers go with the
     // peer's next request.
@@ -1460,6 +1639,8 @@ fn tapped_transfer(tap: bool) -> (Pair, Vec<TapEvent>, Vec<TapEvent>) {
     let mut p = Pair::with(hybrid(), hybrid());
     p.seed
         .runner
+        .legacy_mut()
+        .unwrap()
         .pin_seed_allocation(p.seed.swarm, Some(vec![vec![p.seed.peer]]))
         .unwrap();
     let level = if tap { TapLevel::All } else { TapLevel::Off };
@@ -1478,6 +1659,8 @@ fn tapped_transfer(tap: bool) -> (Pair, Vec<TapEvent>, Vec<TapEvent>) {
     }
     p.leech
         .runner
+        .legacy_mut()
+        .unwrap()
         .request_stream(p.leech.peer, p.leech.swarm, 0, Bin(0))
         .unwrap();
     for _ in 0..10 {
@@ -1499,6 +1682,8 @@ fn the_capacity_hint_bounds_the_measured_capacity() {
     let capacity = |p: &Pair| {
         p.seed
             .runner
+            .legacy()
+            .unwrap()
             .push_stats(p.seed.swarm)
             .unwrap()
             .upload_capacity
@@ -1511,6 +1696,108 @@ fn the_capacity_hint_bounds_the_measured_capacity() {
     p.seed.runner.set_upload_capacity(None);
     p.tick(100);
     assert!(capacity(&p) > 1000);
+}
+
+/// The runner's readings of the upload in `swarm`
+/// ([`Runner::uplink_readings`]), as the legacy controller's scheduler there
+/// took them ([`PushStats`]): a pull swarm's scheduler takes none, and the
+/// runner gives none of it.
+fn readings_match_push_stats(runner: &Runner, swarm: SwarmKey) {
+    let push = runner.legacy().unwrap().push_stats(swarm);
+    if let Some(p) = push.as_ref().filter(|p| p.mode != PushMode::Hybrid) {
+        let read = (p.upload_rate, p.upload_busy_permille, p.upload_capacity);
+        assert_eq!((read, p.upload_queue_delay), ((0, 0, 0), None));
+    }
+    let push = push
+        .filter(|p| p.mode == PushMode::Hybrid)
+        .map(|p| UplinkReadings {
+            rate: p.upload_rate,
+            busy_permille: p.upload_busy_permille,
+            capacity: p.upload_capacity,
+            queue_delay: p.upload_queue_delay,
+        });
+    assert_eq!(runner.uplink_readings(swarm), push);
+}
+
+/// Every swarm's readings are its scheduler's, a pull swarm's beside one that
+/// pushes too, through payloads, ticks, a hint, a new meter and a swarm's
+/// channels going and coming.
+#[test]
+fn a_swarms_uplink_readings_are_its_schedulers() {
+    let mut p = Pair::with(hybrid(), hybrid());
+    let key = strims_crypto::key_from_seed(&[5; 32]);
+    let (mut writer, swarm) = Writer::new(
+        WriterOptions {
+            swarm_options: pull(),
+            key: key.clone(),
+        },
+        p.now,
+    )
+    .unwrap();
+    let ss = p.seed.runner.add_swarm(swarm);
+    let ls = p
+        .leech
+        .runner
+        .add_swarm(Swarm::new(SwarmId::new(&key.public), pull()).unwrap());
+    let check = |p: &Pair| {
+        for (n, other) in [(&p.seed, ss), (&p.leech, ls)] {
+            readings_match_push_stats(&n.runner, n.swarm);
+            readings_match_push_stats(&n.runner, other);
+        }
+    };
+    check(&p);
+    for i in 0..30 {
+        if i == 5 {
+            p.seed
+                .runner
+                .run_swarm(p.seed.peer, ss, 3, 4, p.now)
+                .unwrap();
+            p.leech
+                .runner
+                .run_swarm(p.leech.peer, ls, 4, 3, p.now)
+                .unwrap();
+            check(&p);
+        }
+        p.write(1);
+        p.seed
+            .runner
+            .write(ss, &mut writer, p.now, &[i as u8; MUNRO])
+            .unwrap();
+        check(&p);
+        p.pump().unwrap();
+        check(&p);
+        p.tick(100);
+        check(&p);
+        if i == 10 {
+            p.seed.runner.set_upload_capacity(Some(5000));
+            check(&p);
+        }
+        if i == 20 {
+            p.seed.runner.set_upload_meter(UploadMeterKind::Uplink);
+            check(&p);
+        }
+    }
+    let readings = |p: &Pair, swarm| p.seed.runner.uplink_readings(swarm).unwrap();
+    assert!(readings(&p, p.seed.swarm).rate > 0);
+    assert_eq!(p.seed.runner.uplink_readings(ss), None);
+    p.seed.runner.stop_swarm(p.seed.peer, p.seed.swarm);
+    assert_eq!(p.seed.runner.uplink_readings(p.seed.swarm), None);
+    p.tick(100);
+    check(&p);
+    p.seed
+        .runner
+        .run_swarm(p.seed.peer, p.seed.swarm, 1, 2, p.now)
+        .unwrap();
+    check(&p);
+
+    let mut p = Pair::with(pull(), pull());
+    p.seed.runner.set_upload_capacity(Some(5000));
+    p.write(1);
+    p.pump().unwrap();
+    p.tick(100);
+    assert_eq!(p.seed.runner.uplink_readings(p.seed.swarm), None);
+    readings_match_push_stats(&p.seed.runner, p.seed.swarm);
+    readings_match_push_stats(&p.leech.runner, p.leech.swarm);
 }
 
 #[test]
@@ -1526,6 +1813,8 @@ fn a_told_capacity_of_nothing_is_the_reading() {
     let capacity = |p: &Pair| {
         p.seed
             .runner
+            .legacy()
+            .unwrap()
             .push_stats(p.seed.swarm)
             .unwrap()
             .upload_capacity
@@ -1555,6 +1844,8 @@ fn a_known_capacity_takes_effect_at_once() {
     let capacity = |p: &Pair| {
         p.seed
             .runner
+            .legacy()
+            .unwrap()
             .push_stats(p.seed.swarm)
             .unwrap()
             .upload_capacity
@@ -1595,6 +1886,8 @@ fn a_seeds_shares_follow_its_subscribers_at_once() {
     // The leech's cancel goes out at its next tick; the seed only reads it.
     p.leech
         .runner
+        .legacy_mut()
+        .unwrap()
         .cancel_stream(p.leech.peer, p.leech.swarm, 0)
         .unwrap();
     p.now += Duration::from_millis(100);
@@ -1605,6 +1898,8 @@ fn a_seeds_shares_follow_its_subscribers_at_once() {
 
     p.leech
         .runner
+        .legacy_mut()
+        .unwrap()
         .request_stream(p.leech.peer, p.leech.swarm, 0, Bin(0))
         .unwrap();
     p.pump().unwrap();
@@ -1671,7 +1966,13 @@ fn the_tap_tells_pushes_from_answers() {
             }
         }
     }
-    let stats = p.seed.runner.swarm_stats(p.seed.swarm).unwrap();
+    let stats = p
+        .seed
+        .runner
+        .legacy()
+        .unwrap()
+        .swarm_stats(p.seed.swarm)
+        .unwrap();
     assert!(pushed > 0 && answered > 0, "{pushed} {answered}");
     assert_eq!(pushed, stats.pushed_chunks);
     assert_eq!(pushed + answered, stats.chunks_sent);
@@ -1747,10 +2048,10 @@ fn a_path_sample_reaches_every_swarm_the_peer_shares() {
         },
     );
     for s in swarms {
-        let a = r.seed_allocation(s, t(10)).unwrap();
+        let a = r.legacy().unwrap().seed_allocation(s, t(10)).unwrap();
         let n = a.neighbours.iter().find(|n| n.peer == peer).unwrap();
         assert_eq!(n.min_rtt, Some(Duration::from_millis(30)));
-        let c = r.channel_stats(peer, s).unwrap().scheduler;
+        let c = r.legacy().unwrap().channel_stats(peer, s).unwrap();
         assert_eq!(c.rtt_mean, Duration::ZERO);
     }
 }
@@ -1825,7 +2126,10 @@ fn busy_with(links: &[PathReading], queued: &[usize]) -> (f64, f64) {
         r.set_peer_path(p, Some(l));
     }
     for &i in queued {
-        r.peers[peers[i]]
+        r.legacy_mut()
+            .unwrap()
+            .queued_peer_mut(peers[i])
+            .unwrap()
             .queue_mut(PeerPriority::High)
             .push(swarm, Bin::new(0, 0), t(1000));
     }
@@ -1996,19 +2300,31 @@ impl Star {
     /// Leech 0 holds every stream from the seed, the others pull.
     fn subscribe_first(&mut self) {
         self.seed
+            .legacy_mut()
+            .unwrap()
             .pin_seed_allocation(self.swarm, Some(vec![vec![self.peers[0]]]))
             .unwrap();
         self.tick(100);
         self.tick(100);
         let l = &mut self.leeches[0];
-        l.runner.request_stream(l.peer, l.swarm, 0, Bin(0)).unwrap();
+        l.runner
+            .legacy_mut()
+            .unwrap()
+            .request_stream(l.peer, l.swarm, 0, Bin(0))
+            .unwrap();
         self.pump();
         self.write(1);
         for _ in 0..5 {
             self.tick(100);
         }
         assert!(
-            self.seed.swarm_stats(self.swarm).unwrap().pushed_chunks > 0,
+            self.seed
+                .legacy()
+                .unwrap()
+                .swarm_stats(self.swarm)
+                .unwrap()
+                .pushed_chunks
+                > 0,
             "no pushes"
         );
     }
@@ -2028,7 +2344,7 @@ fn answers_wait_while_a_push_waits() {
     let held = s.down(1);
     assert_eq!(s.data(&held), 0, "an answer went ahead of a push");
     assert!(!s.seed.wants_transmit(s.peers[1]));
-    assert_eq!(s.seed.held.len(), 1);
+    assert_eq!(s.seed.legacy().unwrap().held_len(), 1);
     // The pushes go; the answers follow.
     s.now += Duration::from_millis(100);
     s.seed.handle_timeout(s.now);
@@ -2087,8 +2403,8 @@ impl Pair {
 
     /// True if the seed heard the leech announce the chunk at `offset`.
     fn seed_heard(&self, offset: u64) -> bool {
-        let rs = self.seed.runner.swarms.get(self.seed.swarm).unwrap();
-        let c = rs.scheduler.as_ref().unwrap().channels[&self.seed.peer]
+        let legacy = self.seed.runner.legacy().unwrap();
+        let c = legacy.scheduler_of(self.seed.swarm).unwrap().channels[&self.seed.peer]
             .peer_have_bins
             .clone();
         c.filled_at(Bin(offset / 1024 * 2))
@@ -2136,7 +2452,13 @@ fn a_rewind_fetches_the_chunks_before_the_tail() {
         assert!(p.seed_heard(p.written - 1));
         assert_eq!(p.rewind(at), Ok(Rewind::Done(at)), "within the window");
         if o.push_mode == PushMode::Hybrid {
-            let s = p.leech.runner.push_stats(p.leech.swarm).unwrap();
+            let s = p
+                .leech
+                .runner
+                .legacy()
+                .unwrap()
+                .push_stats(p.leech.swarm)
+                .unwrap();
             assert_eq!(s.unsolicited, 0, "backlog answers are answers");
         }
     }
@@ -2361,10 +2683,22 @@ fn has_pace(p: &Pair) -> bool {
 fn a_seed_asks_its_viewer_for_lazy_haves_then_prompt_ones_once_it_pushes() {
     let p = pace_pair();
     assert!(has_pace(&p));
-    let st = p.seed.runner.push_stats(p.seed.swarm).unwrap();
+    let st = p
+        .seed
+        .runner
+        .legacy()
+        .unwrap()
+        .push_stats(p.seed.swarm)
+        .unwrap();
     assert_eq!(st.children, 1);
     assert_eq!((st.pace_channels, st.have_lazy_out), (1, 0));
-    let st = p.leech.runner.push_stats(p.leech.swarm).unwrap();
+    let st = p
+        .leech
+        .runner
+        .legacy()
+        .unwrap()
+        .push_stats(p.leech.swarm)
+        .unwrap();
     assert_eq!((st.have_lazy_out, st.have_lazy_in), (0, 0));
 }
 
@@ -2383,6 +2717,8 @@ fn read_pair(streams: u16, seed: bool, leech: bool) -> Pair {
     let pin = vec![vec![p.seed.peer]; usize::from(streams)];
     p.seed
         .runner
+        .legacy_mut()
+        .unwrap()
         .pin_seed_allocation(p.seed.swarm, Some(pin))
         .unwrap();
     p.tick(100);
@@ -2390,6 +2726,8 @@ fn read_pair(streams: u16, seed: bool, leech: bool) -> Pair {
         let start = Bin(2 * u64::from(s));
         p.leech
             .runner
+            .legacy_mut()
+            .unwrap()
             .request_stream(p.leech.peer, p.leech.swarm, s, start)
             .unwrap();
     }
@@ -2632,7 +2970,7 @@ fn a_childs_claims_are_held_to_what_the_node_pushed() {
 fn a_flood_of_push_reads_leaves_bounded_state() {
     let mut p = read_pair(2, true, false);
     pushed_munros(&mut p);
-    let queue = |p: &Pair| p.seed.runner.peers[p.seed.peer].push_reads.len();
+    let queue = |p: &Pair| p.seed.runner.core.peers[p.seed.peer].push_reads.len();
     let mut most = 0;
     for round in 0..40u64 {
         for i in 0..50 {
@@ -2715,12 +3053,16 @@ fn two_swarms_of_a_link_report_units_of_the_same_numbers_apart() {
         .unwrap();
     p.seed
         .runner
+        .legacy_mut()
+        .unwrap()
         .pin_seed_allocation(ss, Some(vec![vec![p.seed.peer]; 2]))
         .unwrap();
     p.tick(100);
     for s in 0..2 {
         p.leech
             .runner
+            .legacy_mut()
+            .unwrap()
             .request_stream(p.leech.peer, ls, s, Bin(2 * u64::from(s)))
             .unwrap();
     }
@@ -2789,6 +3131,8 @@ fn metered_pair_set(kind: UploadMeterKind, reads_unsent: bool, set: impl Fn(&mut
         let start = Bin(2 * u64::from(s));
         p.leech
             .runner
+            .legacy_mut()
+            .unwrap()
             .request_stream(p.leech.peer, p.leech.swarm, s, start)
             .unwrap();
     }
@@ -2943,7 +3287,10 @@ fn a_nodes_role_picks_its_meter() {
                 assert_eq!(r.runs_carried_meter(), carried, "{kind:?} {set:?}");
                 assert_eq!(r.upload.carried_made(), u64::from(carried));
                 // A pin says nothing of it.
-                r.pin_seed_allocation(key, Some(vec![vec![]])).unwrap();
+                r.legacy_mut()
+                    .unwrap()
+                    .pin_seed_allocation(key, Some(vec![vec![]]))
+                    .unwrap();
                 assert_eq!(r.runs_uplink_meter(), uplink, "{kind:?} {set:?}");
                 assert_eq!(r.upload.uses().0, made, "{kind:?} {set:?}");
             }
@@ -3057,7 +3404,13 @@ fn a_runner_feeds_its_one_meter() {
         }
         // With no meter that takes them the reports are the driver's.
         assert_eq!(left > 5, kind == Main, "{left}");
-        let stats = p.seed.runner.push_stats(p.seed.swarm).unwrap();
+        let stats = p
+            .seed
+            .runner
+            .legacy()
+            .unwrap()
+            .push_stats(p.seed.swarm)
+            .unwrap();
         assert!(stats.seed_budget > 0 && stats.seed_budget_capacity > 0);
         let read = p.seed.runner.upload.info(p.now);
         assert_eq!(stats.upload_capacity > 0, read.relay_capacity().is_some());
@@ -3120,7 +3473,13 @@ fn another_kind_of_meter_starts_anew() {
     assert_eq!((m.drained, m.written_peak), (None, read.rate as f64));
     pushed_munros(&mut p);
     pushed_munros(&mut p);
-    let stats = p.seed.runner.push_stats(p.seed.swarm).unwrap();
+    let stats = p
+        .seed
+        .runner
+        .legacy()
+        .unwrap()
+        .push_stats(p.seed.swarm)
+        .unwrap();
     assert!(stats.seed_budget_capacity > 0 && stats.upload_capacity > 0);
     p.seed.runner.set_upload_meter(Uplink);
     assert_eq!((driven(&mut p), last_reading(&mut p)), (None, None));
@@ -3130,7 +3489,13 @@ fn another_kind_of_meter_starts_anew() {
     // the other read of it being none of its own.
     assert!(stats.seed_budget > 2 && stats.seed_copies == 1, "{stats:?}");
     p.tick(1_000);
-    let blind = p.seed.runner.push_stats(p.seed.swarm).unwrap();
+    let blind = p
+        .seed
+        .runner
+        .legacy()
+        .unwrap()
+        .push_stats(p.seed.swarm)
+        .unwrap();
     assert_eq!(blind.upload_capacity, 0);
     assert_eq!(
         (blind.seed_budget, blind.seed_budget_capacity),
@@ -3146,7 +3511,14 @@ fn a_role_switch_starts_blank() {
     let mut p = metered_pair(UploadMeterKind::Uplink);
     pushed_munros(&mut p);
     pushed_munros(&mut p);
-    let stats = |p: &Pair| p.seed.runner.push_stats(p.seed.swarm).unwrap();
+    let stats = |p: &Pair| {
+        p.seed
+            .runner
+            .legacy()
+            .unwrap()
+            .push_stats(p.seed.swarm)
+            .unwrap()
+    };
     let read = driven(&mut p).unwrap();
     assert_eq!(stats(&p).upload_capacity, read as u64);
     assert!(stats(&p).seed_budget > 2, "{:?}", stats(&p));
@@ -3246,7 +3618,7 @@ fn a_seed_whose_role_flips_still_follows_its_budget() {
                 s.seed.set_peer_unsent(peer, Some(0), s.now);
             }
             s.tick(50);
-            let stats = s.seed.push_stats(s.swarm).unwrap();
+            let stats = s.seed.legacy().unwrap().push_stats(s.swarm).unwrap();
             budgets.push(stats.seed_budget);
             copies.push(stats.seed_copies);
         }
@@ -3360,7 +3732,14 @@ fn untold(kind: UploadMeterKind, reports: bool, secs: usize) -> (Pair, Said) {
         let peer = p.seed.peer;
         p.seed.runner.set_peer_unsent(peer, None, p.now);
         infos.push(p.seed.runner.upload.info(p.now));
-        stats.push(p.seed.runner.push_stats(p.seed.swarm).unwrap());
+        stats.push(
+            p.seed
+                .runner
+                .legacy()
+                .unwrap()
+                .push_stats(p.seed.swarm)
+                .unwrap(),
+        );
     }
     let frames = p.frames.clone();
     (p, (infos, stats, frames))
@@ -3422,7 +3801,14 @@ fn a_seeds_first_report_picks_the_uplink_meter() {
     );
     assert_eq!(p.seed.runner.upload.uses().0, (2, 1));
     // With its budget of the copies in effect, measured again in a second.
-    let stats = |p: &Pair| p.seed.runner.push_stats(p.seed.swarm).unwrap();
+    let stats = |p: &Pair| {
+        p.seed
+            .runner
+            .legacy()
+            .unwrap()
+            .push_stats(p.seed.swarm)
+            .unwrap()
+    };
     assert_eq!(stats(&p).seed_budget, 2 * stats(&p).seed_copies);
     for _ in 0..11 {
         pushed_one(&mut p);
@@ -3464,7 +3850,13 @@ fn a_level_is_enough_for_an_uplink_meter_to_read() {
     assert_eq!(driven(&mut p), None);
     // Blind it has no reading, and the node says of none; its window alone
     // holds its copies.
-    let blind = p.seed.runner.push_stats(p.seed.swarm).unwrap();
+    let blind = p
+        .seed
+        .runner
+        .legacy()
+        .unwrap()
+        .push_stats(p.seed.swarm)
+        .unwrap();
     assert_eq!((blind.upload_capacity, blind.seed_budget_capacity), (0, 0));
     assert_eq!((blind.seed_budget, blind.seed_copies), (0, 1));
     let peer = p.seed.peer;
@@ -3491,6 +3883,8 @@ fn the_uplink_meter_takes_answers_as_no_push() {
     p.seed.runner.set_upload_meter(UploadMeterKind::Uplink);
     p.seed
         .runner
+        .legacy_mut()
+        .unwrap()
         .pin_seed_allocation(p.seed.swarm, Some(vec![vec![]]))
         .unwrap();
     p.tick(100);
@@ -3499,7 +3893,13 @@ fn the_uplink_meter_takes_answers_as_no_push() {
         .runner
         .set_peer_unsent(p.seed.peer, Some(1_000), p.now);
     pushed_munros(&mut p);
-    let stats = p.seed.runner.swarm_stats(p.seed.swarm).unwrap();
+    let stats = p
+        .seed
+        .runner
+        .legacy()
+        .unwrap()
+        .swarm_stats(p.seed.swarm)
+        .unwrap();
     assert_eq!(stats.pushed_chunks, 0);
     let i = metered_inputs(&mut p);
     assert_eq!(i.taken_10s, seeds_bytes(&p, 0));
@@ -3511,6 +3911,8 @@ fn the_uplink_meter_takes_answers_as_no_push() {
     // With its budget its own again it reads.
     p.seed
         .runner
+        .legacy_mut()
+        .unwrap()
         .pin_seed_allocation(p.seed.swarm, None)
         .unwrap();
     p.tick(100);
@@ -3550,7 +3952,12 @@ fn a_seed_of_two_swarms_is_as_one_of_the_busy_times_kind() {
         p.tick(100);
         for s in 0..2 {
             let start = Bin(2 * u64::from(s));
-            p.leech.runner.request_stream(lp, ls, s, start).unwrap();
+            p.leech
+                .runner
+                .legacy_mut()
+                .unwrap()
+                .request_stream(lp, ls, s, start)
+                .unwrap();
         }
         p.tick(100);
         let data: Vec<u8> = (0..MUNRO as u64).map(byte).collect();
@@ -3562,7 +3969,7 @@ fn a_seed_of_two_swarms_is_as_one_of_the_busy_times_kind() {
                 p.tick(20);
                 infos.push(p.seed.runner.upload.info(p.now));
                 for k in [p.seed.swarm, ss] {
-                    stats.push(p.seed.runner.push_stats(k).unwrap());
+                    stats.push(p.seed.runner.legacy().unwrap().push_stats(k).unwrap());
                 }
             }
         }
@@ -3674,7 +4081,11 @@ fn a_relay_is_as_one_of_the_busy_times_kind() {
             if k == 2 {
                 for s in 0..2 {
                     let start = Bin(2 * u64::from(s));
-                    leaf.runner.request_stream(lp, ls, s, start).unwrap();
+                    leaf.runner
+                        .legacy_mut()
+                        .unwrap()
+                        .request_stream(lp, ls, s, start)
+                        .unwrap();
                 }
             }
             for &peer in &links {
@@ -3690,7 +4101,7 @@ fn a_relay_is_as_one_of_the_busy_times_kind() {
             }
             relayed_one(&mut p, &mut leaf, rp);
             infos.push(p.leech.runner.upload.info(p.now));
-            stats.push(p.leech.runner.push_stats(rs).unwrap());
+            stats.push(p.leech.runner.legacy().unwrap().push_stats(rs).unwrap());
             reports.extend(p.leech.runner.take_push_reads());
         }
         let (made, uses) = p.leech.runner.upload.uses();
@@ -4032,7 +4443,10 @@ fn assert_facts(case: &str, keys: &[(SwarmKey, PeerKey); 2], logs: &[Vec<MeterRe
             // the push overhead, once the munros of the window are stored:
             // 16, the last 1.5 s after the first.
             let children: usize = s.children.iter().sum();
-            let cost = MUNRO as f64 * 10.0 * crate::scheduler_peer::push::PUSH_OVERHEAD / 2.0;
+            let cost = MUNRO as f64
+                * 10.0
+                * crate::swarm_controller::legacy::scheduler_peer::push::PUSH_OVERHEAD
+                / 2.0;
             let want = if s.elapsed > Duration::from_millis(1500) {
                 children as f64 * cost
             } else {
@@ -4190,15 +4604,21 @@ fn a_meter_log_says_whose_each_frames_bytes_are() {
     // The first swarm is pushed, the second pulled.
     p.seed
         .runner
+        .legacy_mut()
+        .unwrap()
         .pin_seed_allocation(first, Some(vec![vec![sp]]))
         .unwrap();
     p.seed
         .runner
+        .legacy_mut()
+        .unwrap()
         .pin_seed_allocation(second, Some(vec![vec![]]))
         .unwrap();
     p.tick(100);
     p.leech
         .runner
+        .legacy_mut()
+        .unwrap()
         .request_stream(lp, p.leech.swarm, 0, Bin(0))
         .unwrap();
     p.tick(100);
@@ -4355,9 +4775,10 @@ fn a_meter_log_counts_what_it_lacks() {
 #[test]
 fn the_margin_reaches_every_swarms_targets_and_the_meter() {
     let targets = |n: &Node| {
-        n.runner.swarms[n.swarm]
-            .scheduler
-            .as_ref()
+        n.runner
+            .legacy()
+            .unwrap()
+            .scheduler_of(n.swarm)
             .unwrap()
             .s
             .targets

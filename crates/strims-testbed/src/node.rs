@@ -1073,7 +1073,8 @@ mod tests {
         StoreInfo, SwarmBin, SwarmInfo, WriteWait,
     };
     use strims_ppspp::{
-        ParentAction, ParentChoice, ParentWhy, PeerKey, PushMode, PushStats, SwarmCounters, SwarmId,
+        ParentAction, ParentChoice, ParentWhy, PeerKey, PushMode, PushStats, SwarmCounters,
+        SwarmId, UplinkReadings,
     };
 
     use crate::record::logs::tests::every;
@@ -1104,6 +1105,12 @@ mod tests {
                 window: 16,
                 readable_seq: 2,
             },
+            uplink: Some(UplinkReadings {
+                rate: 123_456 + n,
+                busy_permille: 321,
+                capacity: 2_000_000 + n,
+                queue_delay: Some(Duration::from_micros(4_700)),
+            }),
             scheduler: None,
             push: Some(PushStats {
                 mode: PushMode::Hybrid,

@@ -77,7 +77,7 @@
 //! nothing read.
 //!
 //! The swarms' options decide, and a seed's pin doesn't
-//! ([`Runner::pin_seed_allocation`]): a pinned seed decides nothing by a
+//! ([`LegacyMut::pin_seed_allocation`]): a pinned seed decides nothing by a
 //! reading. What children send their parents doesn't go by the meter either: a
 //! relay of a run with PUSH_READs on gets them, keeps the last few
 //! ([`crate::push_read`]'s bounds), and nothing but the carried meter reads
@@ -96,7 +96,7 @@
 //!   measures.
 //! - The uplink meter has no reading before its first, and has seen no byte,
 //!   unit or unsent level of before. A check measures once it was there for
-//!   [`ALLOC_MEASURE`](crate::scheduler_peer::push::seed::ALLOC_MEASURE), as long
+//!   [`ALLOC_MEASURE`](crate::swarm_controller::legacy::scheduler_peer::push::seed::ALLOC_MEASURE), as long
 //!   as a first one waits. (The store rate's own wait is over once.) So does a
 //!   carried meter that a kind set later makes.
 //! - An uplink meter that the node lost it has again [`RETURN_AFTER`] of having
@@ -186,7 +186,7 @@
 //!
 //! | What | Asks for | Without a reading |
 //! |---|---|---|
-//! | Admission | `relay_capacity` | [`UNMEASURED_FANOUT`](crate::scheduler_peer::push::UNMEASURED_FANOUT) subscribers an interior stream |
+//! | Admission | `relay_capacity` | [`UNMEASURED_FANOUT`](crate::swarm_controller::legacy::scheduler_peer::push::UNMEASURED_FANOUT) subscribers an interior stream |
 //! | Shedding, once the uplink is busy | `relay_capacity` | nothing is shed |
 //!
 //! And the tap and `PushStats` of any node: `relay_capacity`, 0 without a
@@ -232,7 +232,7 @@
 //! [`Runner::set_push_read`]: crate::Runner::set_push_read
 //! [`Runner::set_upload_meter`]: crate::Runner::set_upload_meter
 //! [`Runner::set_reads_unsent`]: crate::Runner::set_reads_unsent
-//! [`Runner::pin_seed_allocation`]: crate::Runner::pin_seed_allocation
+//! [`LegacyMut::pin_seed_allocation`]: crate::LegacyMut::pin_seed_allocation
 //! [`PushStats::upload_capacity`]: crate::PushStats::upload_capacity
 //! [`PushStats::seed_budget_capacity`]: crate::PushStats::seed_budget_capacity
 
@@ -248,7 +248,7 @@ use crate::meter_log::{MeterInput, MeterLog, MeterPick, MeterReading, MeterRecor
 use crate::push_read::{PushReadReport, UNIT_MAX_AGE};
 use crate::queue_delay;
 use crate::runner::PeerKey;
-use crate::scheduler_peer::push::seed::ALLOC_UTILIZATION;
+use crate::swarm_controller::legacy::scheduler_peer::push::seed::ALLOC_UTILIZATION;
 use crate::uplink_meter::node::NodeMeter;
 use crate::uplink_meter::node::SeedLoad;
 
@@ -359,7 +359,7 @@ pub const SENSED_FOR: Duration = UNIT_MAX_AGE;
 /// How long a node that lost its uplink meter has to have had that one's role
 /// and links again before it has one. Each starts blank, and a budget then
 /// stays at its copies for
-/// [`ALLOC_MEASURE`](crate::scheduler_peer::push::seed::ALLOC_MEASURE) and
+/// [`ALLOC_MEASURE`](crate::swarm_controller::legacy::scheduler_peer::push::seed::ALLOC_MEASURE) and
 /// to the next check: of a node whose role keeps changing a fifth of the time
 /// at most, and of one whose role changes sooner none.
 pub const RETURN_AFTER: Duration = Duration::from_secs(10);

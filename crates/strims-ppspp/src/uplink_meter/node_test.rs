@@ -12,7 +12,7 @@ use strims_binmap::Bin;
 
 use super::*;
 use crate::push_read::ReadUnit;
-use crate::scheduler_peer::push::seed::ALLOC_UTILIZATION;
+use crate::swarm_controller::legacy::scheduler_peer::push::seed::ALLOC_UTILIZATION;
 use crate::uplink_meter::program::Inputs;
 
 fn at(ms: i64) -> Time {
@@ -182,7 +182,7 @@ fn a_report_counts_only_of_units_pushed_on_the_reporters_link() {
     ] {
         m.report(at(200), &r);
     }
-    assert_eq!(units(&inputs(&mut m, at(300))), []);
+    assert_eq!(units(&inputs(&mut m, at(300))), [0u32; 0]);
     // Of one swarm's and the other's 5 each its own, newest take first.
     m.report(at(310), &report(p[0], a, &[(5, 20_000), (6, 30_000)]));
     m.report(at(310), &report(p[0], b, &[(5, 10_000)]));

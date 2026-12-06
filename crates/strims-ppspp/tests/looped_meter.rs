@@ -16,7 +16,7 @@ use strims_ppspp::looped_meter::{
     check, lg, numeric_field, schema,
 };
 use strims_ppspp::meter_obs::{Class, Ctx, Obs, Report, Role, UnitReport};
-use strims_ppspp::scheduler_peer::push::seed::ALLOC_UTILIZATION;
+use strims_ppspp::swarm_controller::legacy::scheduler_peer::push::seed::ALLOC_UTILIZATION;
 use tracking_allocator::{
     AllocationGroupId, AllocationGroupToken, AllocationRegistry, AllocationTracker, Allocator,
 };

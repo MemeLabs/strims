@@ -148,7 +148,7 @@ pub(crate) const REPORTS_PER_PEER: usize = 16;
 
 /// A frame the runner handles: which one, and how it was read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct FrameMark {
+pub struct FrameMark {
     /// Numbers the frames the runner handles.
     seq: u64,
     read: FrameRead,
@@ -157,6 +157,17 @@ pub(crate) struct FrameMark {
 impl FrameMark {
     pub(crate) fn new(seq: u64, read: FrameRead) -> FrameMark {
         FrameMark { seq, read }
+    }
+
+    /// The frame's number: the runner numbers the frames it handles while
+    /// PUSH_READs are on, from 1.
+    pub fn seq(&self) -> u64 {
+        self.seq
+    }
+
+    /// How the transport read the frame.
+    pub fn read(&self) -> FrameRead {
+        self.read
     }
 
     fn bytes(&self) -> u64 {

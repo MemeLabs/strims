@@ -14,7 +14,7 @@ mod uplink_streams;
 use strims_base::time::{Duration, Time};
 use strims_ppspp::looped_meter::{STEP, Tokenizer};
 use strims_ppspp::meter_obs::{Class, Ctx, Obs, Report, Role, UnitReport};
-use strims_ppspp::scheduler_peer::push::seed::ALLOC_UTILIZATION;
+use strims_ppspp::swarm_controller::legacy::scheduler_peer::push::seed::ALLOC_UTILIZATION;
 use strims_ppspp::uplink_meter::UplinkMeter;
 use strims_ppspp::uplink_meter::program::{Inputs, LINKS, Link, UNITS, Unit, UnitRule, read};
 use strims_ppspp::uplink_meter::windows::Windows;

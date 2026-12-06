@@ -2070,19 +2070,20 @@ impl World {
                     found.push(what);
                 }
             };
-            if let Some(max) = inv.max_data_queue {
+            // The queue stats are the legacy controller's: another keeps
+            // none to check.
+            if let (Some(max), Some(queued), Some(drops)) =
+                (inv.max_data_queue, g.queued_data, g.queue_drops)
+            {
                 check(
                     "data queue",
-                    g.queued_data > max,
-                    format!("a data queue holds {} chunks, above {max}", g.queued_data),
+                    queued > max,
+                    format!("a data queue holds {queued} chunks, above {max}"),
                 );
                 check(
                     "queue drops",
-                    g.queue_drops > 0,
-                    format!(
-                        "{} requests or pushes refused on a full queue",
-                        g.queue_drops
-                    ),
+                    drops > 0,
+                    format!("{drops} requests or pushes refused on a full queue"),
                 );
             }
             if let Some(max) = inv.max_pending_requests {
@@ -2534,6 +2535,7 @@ mod tests {
                 window: 0,
                 readable_seq: 0,
             },
+            uplink: Some(strims_ppspp::UplinkReadings::default()),
             scheduler: None,
             push: Some(strims_ppspp::PushStats {
                 mode: strims_ppspp::PushMode::Hybrid,

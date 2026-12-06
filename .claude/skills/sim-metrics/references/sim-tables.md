@@ -10,17 +10,17 @@ Main gets it first where main has the mechanism, and the lines merge
 main (SKILL.md's order of work).
 
 1. **The ppspp crate.** The scheduler's measurement logs live in
-   `crates/strims-ppspp/src/scheduler_log.rs`, whose module docs list
+   `crates/strims-ppspp/src/swarm_controller/legacy/scheduler_log.rs`, whose module docs list
    them. A record is written beside the decision it describes, kept
    outside decision state, and read by nothing that decides.
-   - The log is on only under its setting (`Runner::set_request_log`
+   - The log is on only under its setting (`Legacy::set_request_log`
      and the forecast log's).
    - It is bounded per swarm between the driver's takes
      (`FORECAST_CAP`), and counts the records it drops.
    - Work done only for the log runs only while logging, and is pure.
-   - The driver takes it through the runner (`Runner::take_held`,
-     `Runner::take_requests`), which keeps it past the swarm's
-     schedulers.
+   - The driver takes it through the legacy controller
+     (`Legacy::take_held`, `Legacy::take_requests`), which keeps it past
+     the swarm's schedulers.
    - A module the lines share stays world-agnostic: callers pass in
      their world's reading (a STATE or a HAVE), and the variants are a
      superset, so a line's merge of main resolves to one file.
@@ -88,8 +88,8 @@ main (SKILL.md's order of work).
      A wide log with per-kind columns says each column's meaning by
      kind in that column's description. A shared formatter's columns
      are one list (the seed log's formatter,
-     `crates/strims-ppspp/src/scheduler_seed_log.rs`, takes its columns
-     from the generated `crates/strims-ppspp/src/seed_log_columns.rs`).
+     `crates/strims-ppspp/src/swarm_controller/legacy/scheduler_seed_log.rs`, takes its columns
+     from the generated `crates/strims-ppspp/src/swarm_controller/legacy/seed_log_columns.rs`).
    - The `series_meta.json` key in fields.toml's `meta`, and the sim's
      paragraphs listing the logs.
 6. **Truth that needs later holds** goes in the lab's view, not the sim:

@@ -94,14 +94,14 @@ impl TransferSample {
                 let (requests_in, requests_out) = ch
                     .stats
                     .map_or((0, 0), |s| (s.inbound.request, s.outbound.request));
-                let w = ch.stats.map(|s| s.scheduler);
+                let w = ch.scheduler;
                 Some(PeerTransfer {
                     peer: index_of(&p.host_id),
                     sent: ch.metrics.write.count,
                     received: ch.metrics.read.count,
                     requests_in,
                     requests_out,
-                    queued: p.queues.queued_data,
+                    queued: p.queues.map_or([0, 0], |q| q.queued_data),
                     cwnd: w.map_or(0, |w| w.cwnd),
                     flight: w.map_or(0, |w| w.flight_size),
                     rtt_ms: w.map_or(0, |w| w.rtt_mean.as_millis() as u64),

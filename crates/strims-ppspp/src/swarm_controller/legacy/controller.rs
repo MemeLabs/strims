@@ -15,7 +15,7 @@
 
 use strims_base::time::{Duration, Time};
 
-use crate::ledbat::Ledbat;
+use crate::swarm_controller::legacy::ledbat::Ledbat;
 
 /// The request window's floor under LEDBAT, in bandwidth-delay products of
 /// the stream: whatever LEDBAT reads into the path's delay, a channel can
@@ -75,7 +75,7 @@ impl RequestController for Ledbat {
     /// ping round trip
     /// ([`Ledbat::floor_rtt`], at most [`STREAM_WINDOW_FLOOR_RTT`]): in
     /// [`PushMode::Hybrid`](crate::PushMode::Hybrid) the smallest of the
-    /// last [`MIN_RTT_WINDOW`](crate::ledbat::MIN_RTT_WINDOW), otherwise
+    /// last [`MIN_RTT_WINDOW`](crate::swarm_controller::legacy::ledbat::MIN_RTT_WINDOW), otherwise
     /// the smoothed one.
     ///
     /// LEDBAT's minimum of 2 KiB per round trip is a fifth of a 32 KiB/s
@@ -85,7 +85,7 @@ impl RequestController for Ledbat {
     /// window sits at that minimum all the while. At the floor one channel
     /// still carries the stream and can catch up. The floor overrides only
     /// LEDBAT's delay signal; after a timed out request LEDBAT governs
-    /// alone for a while ([`crate::ledbat::FLOOR_LOSS_HOLD`]).
+    /// alone for a while ([`crate::swarm_controller::legacy::ledbat::FLOOR_LOSS_HOLD`]).
     ///
     /// A window under one chunk asks for nothing: with nothing in flight
     /// no answer comes to grow it, and the chunk the reader waits for goes
@@ -176,7 +176,7 @@ impl RequestController for Ledbat {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ledbat::{MIN_RTT_WINDOW, MSS};
+    use crate::swarm_controller::legacy::ledbat::{MIN_RTT_WINDOW, MSS};
 
     fn t(ms: i64) -> Time {
         Time::from_unix_millis(1_700_000_000_000 + ms)

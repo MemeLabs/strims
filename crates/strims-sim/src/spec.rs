@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use strims_node::event::MeterLogEntry;
-use strims_ppspp::scheduler_peer::push::UtilizationTargets;
+use strims_ppspp::swarm_controller::legacy::scheduler_peer::push::UtilizationTargets;
 use strims_ppspp::{DeliveryMode, PushMode, SeedPolicy, SwarmOptions, UploadMeterKind};
 use strims_testbed::shape::LiveShape;
 use strims_vpn::Routing;
@@ -539,9 +539,11 @@ impl Invariants {
     pub fn for_window(chunks: usize) -> Invariants {
         Invariants {
             max_data_queue: Some(chunks),
-            max_pending_requests: Some(strims_ppspp::scheduler_peer::max_pending_requests(
-                chunks as u64,
-            )),
+            max_pending_requests: Some(
+                strims_ppspp::swarm_controller::legacy::scheduler_peer::max_pending_requests(
+                    chunks as u64,
+                ),
+            ),
             clean_input: true,
             ..Invariants::default()
         }
@@ -555,7 +557,7 @@ pub const MAX_DATA_QUEUE: usize = LIVE_WINDOW;
 /// The default [`Invariants::max_pending_requests`]: ppspp's cap for the
 /// live window.
 pub fn max_pending_requests() -> usize {
-    strims_ppspp::scheduler_peer::max_pending_requests(LIVE_WINDOW as u64)
+    strims_ppspp::swarm_controller::legacy::scheduler_peer::max_pending_requests(LIVE_WINDOW as u64)
 }
 
 /// Some of a scenario's hosts: those a log keeps
@@ -817,12 +819,12 @@ pub struct Scenario {
     /// forecast log for the tables' `forecast` (a row per neighbour per
     /// chunk announced: tens of MB a run). Changes no trace.
     pub forecast_log: bool,
-    /// With [`Scenario::wire_bins`], every node keeps its ppspp runner's
-    /// request log (`Runner::set_request_log`, with the held log) for the
-    /// tables' `arrivals`, `haves` and `asks` (`STRIMS_SIM_SPEC=1`: a row
-    /// per neighbour per chunk announced, and per request and rival), its
-    /// seed log, and its links' path probes for `path_probes`. Changes no
-    /// trace.
+    /// With [`Scenario::wire_bins`], every node keeps its ppspp legacy
+    /// controller's request log (`Legacy::set_request_log`, with the held
+    /// log) for the tables' `arrivals`, `haves` and `asks`
+    /// (`STRIMS_SIM_SPEC=1`: a row per neighbour per chunk announced, and
+    /// per request and rival), its seed log, and its links' path probes for
+    /// `path_probes`. Changes no trace.
     pub request_logs: bool,
     /// WAN mode: the hosts whose every packet offered to their uplink the
     /// WAN scheduler logs as its queue takes or drops it, for the tables'

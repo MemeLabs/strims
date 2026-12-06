@@ -7,7 +7,9 @@
 //! keeps, and which it drops. It decides from what a deployed node's app
 //! layer has, the node's public API (its links and their counters, the
 //! runner's data per peer, how its peer exchanges ended), and acts through
-//! it (`connect_peer`, `close_peer`, `set_max_peers`).
+//! it (`connect_peer`, `close_peer`, `set_max_peers`). Its policies read
+//! the ppspp legacy controller's stats (`SwarmInfo::push` and `scheduler`,
+//! `ChannelInfo::scheduler`), which a node under another controller lacks.
 //!
 //! Without a pool flag an honest node keeps transfer discovery's own
 //! policy: link every host a search finds, and leave a refused one for
@@ -114,7 +116,7 @@ use std::time::Duration;
 use strims_node::{
     ExchangeOutcome, HashTableGetOptions, HostId, NetworkId, Node, NodeError, NodeEvent,
 };
-use strims_ppspp::scheduler_peer::push::seed::NEAR_MARGIN;
+use strims_ppspp::swarm_controller::legacy::scheduler_peer::push::seed::NEAR_MARGIN;
 
 use crate::spec::HostIx;
 use crate::world::{World, sim_now};
@@ -654,13 +656,11 @@ impl Pool {
                 l.valued.remove(0);
             }
             l.useful = p.useful;
-            let stats = || p.channels.iter().filter_map(|c| c.stats.as_ref());
-            l.child = stats().any(|s| s.scheduler.subscribed > 0);
-            l.silent = l.swarm
-                && stats().count() == p.channels.len()
-                && stats().all(|s| s.scheduler.silent);
+            let stats = || p.channels.iter().filter_map(|c| c.scheduler.as_ref());
+            l.child = stats().any(|s| s.subscribed > 0);
+            l.silent = l.swarm && stats().count() == p.channels.len() && stats().all(|s| s.silent);
             l.min_rtt = stats()
-                .filter_map(|s| s.scheduler.min_rtt.to_std())
+                .filter_map(|s| s.min_rtt.to_std())
                 .filter(|d| !d.is_zero())
                 .min();
         }

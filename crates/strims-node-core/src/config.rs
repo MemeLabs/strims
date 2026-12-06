@@ -167,25 +167,31 @@ pub struct NodeConfig {
     /// none. They are read with getters only, before the first pass past
     /// an edge, so the node does the same with them or without.
     pub stats_bins: Option<StatsBins>,
-    /// Keeps the ppspp runner's forecast log (`Runner::set_forecasts`) for
-    /// the next `Node::metrics` (`NodeMetrics::forecasts`); off by default
-    /// and on every real node. It changes no decision.
+    /// Keeps the ppspp legacy controller's forecast log
+    /// (`Legacy::set_forecasts`) for the next `Node::metrics`
+    /// (`NodeMetrics::forecasts`); off by default and on every real node.
+    /// It changes no decision. The log is the legacy controller's alone: a
+    /// runner that holds another keeps none, and the list stays empty.
     pub forecast_log: bool,
-    /// Keeps the ppspp runner's request log (`Runner::set_request_log`:
-    /// the HAVEs' chunks and the request round's requests, with the held
-    /// log) for the next `Node::metrics` (`NodeMetrics::haves`,
-    /// `NodeMetrics::requests`, `NodeMetrics::held`), and in each swarm the
-    /// node seeds its seed log (`NodeMetrics::seed_decisions`,
-    /// `NodeMetrics::seed_sends`), and its links' path probes
-    /// (`strims_vnic::Host::set_probe_log`, `NodeMetrics::path_probes`);
-    /// off by default and on every real node. It changes no decision.
+    /// Keeps the ppspp legacy controller's request log
+    /// (`Legacy::set_request_log`: the HAVEs' chunks and the request
+    /// round's requests, with the held log) for the next `Node::metrics`
+    /// (`NodeMetrics::haves`, `NodeMetrics::requests`, `NodeMetrics::held`),
+    /// and in each swarm the node seeds its seed log
+    /// (`NodeMetrics::seed_decisions`, `NodeMetrics::seed_sends`), and its
+    /// links' path probes (`strims_vnic::Host::set_probe_log`,
+    /// `NodeMetrics::path_probes`); off by default and on every real node.
+    /// It changes no decision. All but the path probes are the legacy
+    /// controller's logs alone: a runner that holds another keeps none of
+    /// them, and their lists stay empty.
     pub request_log: bool,
     /// Hands every change of a hybrid stream's open parent (the ppspp
-    /// runner's parent log, `Runner::set_parent_log`) to the sink as it
-    /// happens, and how many the log's caps left out: at the end of the
-    /// node's pass that made it, before the pass forgets the peer it names;
-    /// `None` (the default, and every real node's) keeps none. It changes
-    /// no decision.
+    /// legacy controller's parent log, `Legacy::set_parent_log`) to the
+    /// sink as it happens, and how many the log's caps left out: at the end
+    /// of the node's pass that made it, before the pass forgets the peer it
+    /// names; `None` (the default, and every real node's) keeps none. It
+    /// changes no decision. The log is the legacy controller's alone: a
+    /// runner that holds another hands the sink nothing.
     pub parent_log: Option<ParentSink>,
     /// Turns the ppspp runner's tap on (`Runner::set_tap` at
     /// `TapLevel::All`: its decisions, and its peers', swarms' and
@@ -196,7 +202,10 @@ pub struct NodeConfig {
     /// before the pass forgets the peer it names; `None` (the default, and
     /// every real node's) leaves the tap off. It changes no decision. A
     /// capture (`ppspp_capture`) takes the same tap, so a node given both
-    /// doesn't start ([`NodeError::Config`]).
+    /// doesn't start ([`NodeError::Config`]). The decisions are the legacy
+    /// controller's: a runner that holds another hands the sink the
+    /// comings and goings and whatever that controller's tap gives
+    /// (`SwarmController::drain_tap`).
     pub decision_log: Option<DecisionSink>,
     /// Hands a last `Node::metrics` snapshot, taken at the node's last pass,
     /// to the sink when the node task goes: a node that stops, or one

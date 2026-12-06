@@ -3734,7 +3734,7 @@ sims = ["strims-sim"]
 type = "int"
 unit = "ms"
 none = "-1"
-description = "when the peer first stored the chunk, in the incarnation it had at the sample: its runner's held log, `Runner::take_held`, a seed's own writes included; empty if that incarnation never did"
+description = "when the peer first stored the chunk, in the incarnation it had at the sample: its legacy controller's held log, `Legacy::take_held`, a seed's own writes included; empty if that incarnation never did"
 
 [columns.forecast.channel_open_ms]
 sims = ["strims-sim"]

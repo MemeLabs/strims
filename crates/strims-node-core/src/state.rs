@@ -567,9 +567,11 @@ impl State {
         runner.set_upload_capacity(upload_hint(config.upload_capacity, config.rate_limit));
         let meter_capture = config.ppspp_capture.as_ref().is_some_and(|c| c.meter);
         runner.set_meter_log(config.meter_log.is_some() || meter_capture);
-        runner.set_forecasts(config.forecast_log);
-        runner.set_request_log(config.request_log);
-        runner.set_parent_log(config.parent_log.is_some());
+        if let Some(mut legacy) = runner.legacy_mut() {
+            legacy.set_forecasts(config.forecast_log);
+            legacy.set_request_log(config.request_log);
+            legacy.set_parent_log(config.parent_log.is_some());
+        }
         if config.decision_log.is_some() {
             if config.ppspp_capture.is_some() {
                 return Err(NodeError::Config(
@@ -1083,7 +1085,10 @@ impl State {
         *capture_sampled = now;
         let qos = vnic.qos();
         for (link, ps) in peers.iter() {
-            let [pushes, answers] = runner.peer_stats(ps.pp).map_or([0, 0], |s| s.queued_data);
+            let queued = runner
+                .legacy()
+                .and_then(|l| l.peer_stats(ps.pp))
+                .map(|s| s.queued_data.map(|n| n as u64));
             let session = ps.transfer.and_then(|w| vnic.writer_session(w));
             let slot = links.get_mut(link);
             let (held, max_write, transport) = match slot.map(|s| (&mut s.io, s.rtc)) {
@@ -1102,8 +1107,8 @@ impl State {
                 _ => (0, 0, None),
             };
             let queues = CaptureSample::Queues {
-                runner_pushes: pushes as u64,
-                runner_answers: answers as u64,
+                runner_pushes: queued.map(|[pushes, _]| pushes),
+                runner_answers: queued.map(|[_, answers]| answers),
                 qos_backlog: session.and_then(|s| qos.backlog_of(s).ok().flatten()),
                 qos_blocked: session.is_some_and(|s| qos.is_blocked(s).unwrap_or(false)),
                 qos_parked: session.is_some_and(|s| qos.is_parked(s).unwrap_or(false)),
@@ -1839,18 +1844,18 @@ impl State {
 
     /// What a meter sample reads of [`State::metrics`]
     /// ([`crate::Node::meter_metrics`]): the driver's counters, the links,
-    /// each swarm's push stats and its store, and the channels' totals. The
-    /// swarms' scheduler state, parents and seed allocations, the peers,
-    /// vnic's, vpn's and the networks' counters are left out, and no bin
-    /// or log is taken: those walk every channel. `&mut` and `now` as for
-    /// [`State::metrics`].
+    /// each swarm's uplink readings, push stats and store, and the
+    /// channels' totals. The swarms' scheduler state, parents and seed
+    /// allocations, the peers, vnic's, vpn's and the networks' counters are
+    /// left out, and no bin or log is taken: those walk every channel.
+    /// `&mut` and `now` as for [`State::metrics`].
     pub(crate) fn meter_metrics(&mut self, now: Time) -> NodeMetrics {
         let swarms = self
             .swarms
             .iter()
             .filter_map(|&key| {
                 Some(SwarmInfo {
-                    push: self.runner.push_stats(key),
+                    push: self.runner.legacy().and_then(|l| l.push_stats(key)),
                     ..self.swarm_basics(key)?
                 })
             })
@@ -1889,6 +1894,7 @@ impl State {
                 window: store.window(),
                 readable_seq: store.readable_seq(),
             },
+            uplink: self.runner.uplink_readings(key),
             scheduler: None,
             push: None,
             parent_hosts: Vec::new(),
@@ -1915,7 +1921,8 @@ impl State {
             .swarms
             .iter()
             .filter_map(|&key| {
-                let push = self.runner.push_stats(key)?;
+                let push = self.runner.legacy().and_then(|l| l.push_stats(key))?;
+                let uplink = self.runner.uplink_readings(key).unwrap_or_default();
                 Some(SwarmBin {
                     swarm: key,
                     hits: push.hits,
@@ -1925,11 +1932,15 @@ impl State {
                     shed: push.shed,
                     sheds_sent: push.sheds_sent,
                     parents: push.parents.iter().filter(|p| p.is_some()).count() as u64,
-                    upload_capacity: push.upload_capacity,
-                    upload_busy_permille: u64::from(push.upload_busy_permille),
+                    upload_capacity: uplink.capacity,
+                    upload_busy_permille: u64::from(uplink.busy_permille),
                     seed_copies: push.seed_copies as u64,
                     seed_budget_capacity: push.seed_budget_capacity,
-                    counters: self.runner.swarm_counters(key).unwrap_or_default(),
+                    counters: self
+                        .runner
+                        .legacy()
+                        .and_then(|l| l.swarm_counters(key))
+                        .unwrap_or_default(),
                 })
             })
             .collect();
@@ -1960,7 +1971,11 @@ impl State {
         let Some(sink) = &self.parent_sink else {
             return;
         };
-        let (changes, lost) = self.runner.take_parent_changes();
+        let (changes, lost) = self
+            .runner
+            .legacy_mut()
+            .map(|mut l| l.take_parent_changes())
+            .unwrap_or_default();
         if lost > 0 {
             (sink.0)(ParentLogEntry::Lost(lost));
         }
@@ -2066,7 +2081,11 @@ impl State {
         let host = |p: Option<PpsppPeer>| p.and_then(|p| hosts.get(&p).copied());
         let removed = std::mem::take(&mut self.removed_swarms);
         for &key in self.swarms.iter().chain(&removed) {
-            let (log, n) = self.runner.take_forecasts(key);
+            let (log, n) = self
+                .runner
+                .legacy_mut()
+                .map(|mut l| l.take_forecasts(key))
+                .unwrap_or_default();
             out.forecasts_lost += n;
             out.forecasts
                 .extend(log.into_iter().map(|forecast| ForecastInfo {
@@ -2074,26 +2093,44 @@ impl State {
                     peer: host(Some(forecast.peer)),
                     forecast,
                 }));
-            out.held
-                .extend(self.runner.take_held(key).into_iter().map(|h| HeldInfo {
-                    swarm: key,
-                    bin: h.bin,
-                    at: h.at,
-                    peer: host(h.peer),
-                    parent: host(h.parent),
-                    asked: host(h.last_ask.map(|(p, _)| p)),
-                    held: h,
-                }));
-            out.held_lost += self.runner.take_held_lost(key);
+            out.held.extend(
+                self.runner
+                    .legacy_mut()
+                    .map(|mut l| l.take_held(key))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|h| HeldInfo {
+                        swarm: key,
+                        bin: h.bin,
+                        at: h.at,
+                        peer: host(h.peer),
+                        parent: host(h.parent),
+                        asked: host(h.last_ask.map(|(p, _)| p)),
+                        held: h,
+                    }),
+            );
+            out.held_lost += self
+                .runner
+                .legacy_mut()
+                .map(|mut l| l.take_held_lost(key))
+                .unwrap_or_default();
             if self.request_log {
-                let (haves, n) = self.runner.take_haves(key);
+                let (haves, n) = self
+                    .runner
+                    .legacy_mut()
+                    .map(|mut l| l.take_haves(key))
+                    .unwrap_or_default();
                 out.haves_lost += n;
                 out.haves.extend(haves.into_iter().map(|have| HaveInfo {
                     swarm: key,
                     peer: host(Some(have.peer)),
                     have,
                 }));
-                let (requests, n) = self.runner.take_requests(key);
+                let (requests, n) = self
+                    .runner
+                    .legacy_mut()
+                    .map(|mut l| l.take_requests(key))
+                    .unwrap_or_default();
                 out.requests_lost += n;
                 out.requests
                     .extend(requests.into_iter().map(|record| RequestInfo {
@@ -2102,7 +2139,11 @@ impl State {
                         rivals: record.rivals.iter().map(|w| host(Some(w.peer))).collect(),
                         record,
                     }));
-                let seed = self.runner.take_seed_log(key);
+                let seed = self
+                    .runner
+                    .legacy_mut()
+                    .map(|mut l| l.take_seed_log(key))
+                    .unwrap_or_default();
                 out.seed_log_lost += seed.lost;
                 out.seed_decisions
                     .extend(seed.decisions.into_iter().map(|record| LogInfo {
@@ -2171,16 +2212,22 @@ impl State {
             .filter_map(|&key| {
                 let basics = self.swarm_basics(key)?;
                 Some(SwarmInfo {
-                    scheduler: self.runner.swarm_stats(key),
-                    push: self.runner.push_stats(key),
-                    parent_hosts: self.runner.push_stats(key).map_or(Vec::new(), |p| {
-                        p.parents
-                            .iter()
-                            .map(|k| k.and_then(|k| hosts.get(&k).copied()))
-                            .collect()
-                    }),
-                    seed_allocation: self.runner.seed_allocation(key, now).map(|a| {
-                        SeedAllocationInfo {
+                    scheduler: self.runner.legacy().and_then(|l| l.swarm_stats(key)),
+                    push: self.runner.legacy().and_then(|l| l.push_stats(key)),
+                    parent_hosts: self.runner.legacy().and_then(|l| l.push_stats(key)).map_or(
+                        Vec::new(),
+                        |p| {
+                            p.parents
+                                .iter()
+                                .map(|k| k.and_then(|k| hosts.get(&k).copied()))
+                                .collect()
+                        },
+                    ),
+                    seed_allocation: self
+                        .runner
+                        .legacy()
+                        .and_then(|l| l.seed_allocation(key, now))
+                        .map(|a| SeedAllocationInfo {
                             neighbours: a
                                 .neighbours
                                 .into_iter()
@@ -2205,8 +2252,7 @@ impl State {
                             window: a.window,
                             copies: a.copies,
                             counters: a.counters,
-                        }
-                    }),
+                        }),
                     ..basics
                 })
             })
@@ -2244,12 +2290,13 @@ impl State {
                             .map(|(_, m)| *m)
                             .unwrap_or_default(),
                         stats: runner.channel_stats(ps.pp, swarm),
+                        scheduler: runner.legacy().and_then(|l| l.channel_stats(ps.pp, swarm)),
                     })
                     .collect();
                 RunnerPeerInfo {
                     host_id: ps.host_id,
                     qos_weight: runner.peer_qos_weight(ps.pp),
-                    queues: runner.peer_stats(ps.pp).unwrap_or_default(),
+                    queues: runner.legacy().and_then(|l| l.peer_stats(ps.pp)),
                     metrics: snapshot.metrics,
                     useful: runner.peer_useful(ps.pp).unwrap_or(0),
                     writer,
@@ -2592,7 +2639,12 @@ impl State {
                 })
                 .collect()
         });
-        self.runner.pin_seed_allocation(swarm, pin)?;
+        self.runner
+            .legacy_mut()
+            .ok_or(NodeError::Unsupported(
+                "a seed pin needs the legacy controller",
+            ))?
+            .pin_seed_allocation(swarm, pin)?;
         Ok(())
     }
 

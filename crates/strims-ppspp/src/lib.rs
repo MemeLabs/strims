@@ -23,8 +23,11 @@
 //!   configure it.
 //! - [`Runner`]: swarms, peers and their channels behind keys; the driver
 //!   surface.
+//! - [`swarm_controller`]: what a node sends, to whom and when, behind
+//!   [`SwarmController`]; [`swarm_controller::registry`] names the
+//!   controllers, and [`Legacy`] is the default.
 //! - [`channel`]: handshake validation and per-message counters.
-//! - [`scheduler_peer`]: the pull scheduler, and in
+//! - [`scheduler_peer`]: [`Legacy`]'s per-swarm pull scheduler, and in
 //!   [`scheduler_peer::push`] the push/pull hybrid selected by [`PushMode`].
 //! - [`controller`]: the per-channel request window, [`ledbat`] (RFC 6817).
 //! - [`answer_gate`]: a hybrid node's answers to requests from the uplink
@@ -53,7 +56,7 @@
 //! [`Runner::handle_timeout`] at [`Runner::poll_timeout`], and drains
 //! [`Runner::poll_event`] after every call: transmit backlogs and upload
 //! weights go to its transport, readable swarms wake their readers. Local
-//! chunks are published through [`Runner::write`] and reach the scheduler
+//! chunks are published through [`Runner::write`] and reach the controller
 //! before it returns. A reader moves back within the live window through
 //! [`Runner::rewind`], which fetches chunks before the store's window for
 //! it. [`Runner`]'s docs give the full contract.
@@ -84,42 +87,38 @@
 //! byte for byte.
 //! Local options ([`PushMode`], the delivery and scheduling methods) never
 //! reach the wire, so nodes with different local options interoperate.
+//!
+//! [`scheduler_peer`]: crate::swarm_controller::legacy::scheduler_peer
+//! [`scheduler_peer::push`]: crate::swarm_controller::legacy::scheduler_peer::push
+//! [`controller`]: crate::swarm_controller::legacy::controller
+//! [`ledbat`]: crate::swarm_controller::legacy::ledbat
+//! [`answer_gate`]: crate::swarm_controller::legacy::answer_gate
+//! [`route`]: crate::swarm_controller::legacy::route
 
-pub mod answer_gate;
-mod bin_queue;
-mod bin_range;
 pub mod candidate_meter;
 pub mod channel;
 pub mod codec;
 mod constants;
-pub mod controller;
 mod epoch;
 pub mod integrity;
-pub mod ledbat;
 pub mod looped_meter;
 pub mod merkle;
 pub mod meter_log;
 pub mod meter_obs;
 mod options;
 mod peer;
-mod peer_data_queue;
-mod peer_writer_queue;
 pub mod push_read;
 mod queue_delay;
-pub mod route;
 mod runner;
-mod scheduler;
-pub mod scheduler_peer;
 mod step_ring;
 pub mod store;
 mod swarm;
+pub mod swarm_controller;
 mod swarm_id;
 mod tap;
-mod time_set;
 pub mod uplink_meter;
 pub mod upload_meter;
 mod uri;
-mod windowed;
 mod writer;
 
 pub use constants::{MINIMUM_PROTOCOL_VERSION, PROTOCOL_VERSION};
@@ -134,31 +133,36 @@ pub use uri::{Uri, UriError, UriOptions};
 pub use writer::{Writer, WriterOptions};
 
 pub use channel::{ChannelMetrics, HandshakeError};
-pub use peer::{MetricsSnapshot, PeerMetricsSnapshot, PeerStats, TransferMetricsSnapshot};
-pub use peer_data_queue::DATA_QUEUE_CAP;
+pub use peer::{MetricsSnapshot, PeerMetricsSnapshot, TransferMetricsSnapshot};
 pub use push_read::{PushReadReport, ReadUnit};
 pub use runner::{
     ChannelStats, ChannelTotals, Event, FrameRead, MAX_PEER_QOS_WEIGHT, MIN_PEER_QOS_WEIGHT,
-    PEER_QOS_UPDATE_INTERVAL, PeerKey, Rewind, Runner, RunnerError, SwarmKey, SwarmMut,
-    TICK_INTERVAL,
+    PeerKey, Rewind, Runner, RunnerError, SwarmKey, SwarmMut, TICK_INTERVAL, UplinkReadings,
 };
-pub use scheduler_peer::log::{
+pub use store::RewindError;
+pub use swarm_controller::legacy::peer_data_queue::DATA_QUEUE_CAP;
+pub use swarm_controller::legacy::scheduler_peer::log::{
     HaveRecord, Held, HeldHow, RequestChannel, RequestEnd, RequestRecord,
 };
-pub use scheduler_peer::push::seed::{
+pub use swarm_controller::legacy::scheduler_peer::push::seed::{
     AllocCounters, ReportCounters, SeedAllocationStats, SeedNeighbour,
 };
-pub use scheduler_peer::push::{PARENT_LOG_CAP, ParentChange, ParentWhy, PushStats};
-pub use scheduler_peer::seed_log::{
+pub use swarm_controller::legacy::scheduler_peer::push::{
+    PARENT_LOG_CAP, ParentChange, ParentWhy, PushStats,
+};
+pub use swarm_controller::legacy::scheduler_peer::seed_log::{
     CancelOpen, SEED_LOG_CAP, SeedBar, SeedCheck, SeedClose, SeedDecision, SeedDecisionKind,
     SeedLogTake, SeedRequest, SeedSend, SeedWindow, SendFate, SendHow, WindowPhase,
     admit_rule_name, holder_left_name,
 };
-pub use scheduler_peer::{
+pub use swarm_controller::legacy::scheduler_peer::{
     ChannelSchedulerStats, FORECAST_CAP, LagForecast, LagSnapshot, SwarmCounters,
     SwarmSchedulerStats,
 };
-pub use store::RewindError;
+pub use swarm_controller::legacy::{
+    Legacy, LegacyMut, PEER_QOS_UPDATE_INTERVAL, PeerStats, SILENT_ANSWERS,
+};
+pub use swarm_controller::{SwarmController, SwarmControllerKind};
 pub use tap::{
     Admission, AdmitRule, BudgetCause, HolderLeft, LagEstimate, ParentAction, ParentChoice, Prune,
     RequestRound, Shed, TAP_CAP, TapEvent, TapKind, TapLevel, Upload,

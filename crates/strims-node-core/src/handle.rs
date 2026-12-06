@@ -282,10 +282,10 @@ impl Node {
     }
 
     /// What a meter sample reads of [`Node::metrics`]: the driver's
-    /// counters, the links, each swarm's push stats and store, and the
-    /// channels' totals, the rest empty, no bin or log taken. Cheap enough
-    /// to take in the pass a burst of writes takes, where
-    /// [`Node::metrics`] walks every channel. A query, as it is.
+    /// counters, the links, each swarm's uplink readings, push stats and
+    /// store, and the channels' totals, the rest empty, no bin or log
+    /// taken. Cheap enough to take in the pass a burst of writes takes,
+    /// where [`Node::metrics`] walks every channel. A query, as it is.
     pub async fn meter_metrics(&self) -> Result<NodeMetrics, NodeError> {
         self.query(|s, now| s.meter_metrics(now)).await
     }
@@ -653,11 +653,12 @@ impl Node {
 
     /// Fixes the peers a hybrid seed pushes each stream of `swarm` to, one
     /// list of hosts per stream, for an experiment's fixed allocation
-    /// (ppspp `Runner::pin_seed_allocation`): while pinned, the seed
+    /// (ppspp `LegacyMut::pin_seed_allocation`): while pinned, the seed
     /// accepts a stream's STREAM_REQUESTs from its listed peers only,
     /// closes its other subscribers and sheds none. `None` lifts the pin.
     /// The pin names the hosts that are peers when it's made: one that
-    /// links later is in a pin made again after its link.
+    /// links later is in a pin made again after its link. Unsupported
+    /// under another swarm controller.
     pub async fn pin_seed_allocation(
         &self,
         swarm: SwarmKey,

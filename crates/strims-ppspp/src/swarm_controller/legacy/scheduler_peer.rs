@@ -44,7 +44,7 @@
 //! - **Routed by expected delivery.** In [`PushMode::Hybrid`], a channel
 //!   leaves a chunk to one expected to deliver it sooner, by their peers'
 //!   measured answer times, its peer's announcement predicted from its
-//!   announcement lag if it hasn't come ([`crate::route`]).
+//!   announcement lag if it hasn't come ([`crate::swarm_controller::legacy::route`]).
 //! - **A rewind's backlog after the live chunks.** Chunks before the
 //!   store's window that a local reader moves back to
 //!   ([`Runner::rewind`]) take the room a round's live requests leave,
@@ -144,7 +144,7 @@
 //! [`PushMode::Hybrid`], a source's announced chunks that nobody else was
 //! asked for are marked requested with no deadline and stay with it until
 //! it sends STREAM_CLOSE or the channel closes; such a source exists only
-//! after [`Runner::request_stream`]. In `Hybrid` the [`push`] module
+//! after [`LegacyMut::request_stream`]. In `Hybrid` the [`push`] module
 //! manages subscriptions, and every chunk expected by push has a deadline
 //! after which pull takes it back.
 //!
@@ -176,8 +176,8 @@
 //! - invalid data releases its bin only inside our window;
 //! - routing keeps one route per channel, with one lag per stream.
 //!
-//! [`Ledbat::set_min_cwnd`]: crate::ledbat::Ledbat::set_min_cwnd
-//! [`Runner::request_stream`]: crate::Runner::request_stream
+//! [`Ledbat::set_min_cwnd`]: crate::swarm_controller::legacy::ledbat::Ledbat::set_min_cwnd
+//! [`LegacyMut::request_stream`]: crate::LegacyMut::request_stream
 //! [`Runner::rewind`]: crate::Runner::rewind
 //! [`peer_bin_ok`]: crate::peer_bin_ok
 
@@ -190,24 +190,28 @@ use strims_base::time::{Duration, Time};
 use strims_binmap::{Bin, Cursor, IntersectionIter, Map};
 
 use crate::MAX_BIN;
-use crate::bin_queue::BinQueue;
 use crate::channel::MeteredWriter;
 use crate::codec::{
     self, Announce, Cancel, Have, HavePace, MAX_PEER_ID, Message, MessageWriter, Ping, Pong,
     Request, Stream, StreamCancel, StreamClose, StreamOpen, StreamRequest,
 };
-use crate::controller::RequestController;
 use crate::integrity::ProtectionMethod;
-use crate::ledbat::Ledbat;
 use crate::options::{DeliveryMode, PushMode, SchedulingMethod, SeedPolicy};
-use crate::push_read::{FrameMark, MIN_STREAMS, PushReads, ReadUnit};
-use crate::route::{AnswerTime, PREDICT_SLACK, ROOM_FRESH, ROUTE_MARGIN, Route};
+use crate::push_read::{FrameMark, MIN_STREAMS, PushReads};
 use crate::runner::{PeerKey, SwarmKey, TICK_INTERVAL};
-use crate::scheduler::{PeerPriority, PeerTaskQueue, stream_bin_offset};
+#[cfg(test)]
 use crate::store;
 use crate::swarm::Swarm;
+use crate::swarm_controller::ControlError;
+use crate::swarm_controller::legacy::bin_queue::BinQueue;
+use crate::swarm_controller::legacy::controller::RequestController;
+use crate::swarm_controller::legacy::ledbat::Ledbat;
+use crate::swarm_controller::legacy::route::{
+    AnswerTime, PREDICT_SLACK, ROOM_FRESH, ROUTE_MARGIN, Route,
+};
+use crate::swarm_controller::legacy::scheduler::{PeerPriority, PeerTaskQueue, stream_bin_offset};
+use crate::swarm_controller::legacy::time_set::TimeSet;
 use crate::tap::{RequestRound, Tap, TapKind};
-use crate::time_set::TimeSet;
 use crate::upload_meter::QUEUE_FORMED;
 
 #[path = "scheduler_log.rs"]
@@ -253,7 +257,9 @@ pub const HISTORY_WINDOWS: u64 = 2;
 /// can't take a whole group.
 pub const REQUEST_GROUP: u64 = 64;
 
-pub use crate::controller::{STREAM_WINDOW_FLOOR, STREAM_WINDOW_FLOOR_RTT};
+pub use crate::swarm_controller::legacy::controller::{
+    STREAM_WINDOW_FLOOR, STREAM_WINDOW_FLOOR_RTT,
+};
 
 /// The group of chunk bin `b`.
 fn request_group(b: Bin) -> u64 {
@@ -290,14 +296,6 @@ const CANDIDATE_CAPACITY: usize = 256;
 /// congestion window were full.
 pub fn max_pending_requests(live_window: u64) -> usize {
     usize::try_from(live_window).unwrap_or(usize::MAX)
-}
-
-/// Errors a channel scheduler returns for a message; the frame fails with
-/// them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum SchedulerError {
-    #[error("stream {0} out of range")]
-    InvalidStream(Stream),
 }
 
 /// What [`PeerSwarmScheduler::handle_stream_open`] made of a STREAM_OPEN.
@@ -433,7 +431,7 @@ pub(crate) struct SwarmState {
     /// window at GC.
     sent_bins: Map,
     /// Per channel, what routing predicts its deliveries from
-    /// ([`crate::route`]). Bound: one per channel.
+    /// ([`crate::swarm_controller::legacy::route`]). Bound: one per channel.
     route: BTreeMap<PeerKey, Route>,
     distinct_chunks_sent: u64,
 
@@ -479,7 +477,7 @@ pub(crate) struct SwarmState {
     push: Option<PushState>,
     /// Decisions for the driver's capture.
     pub(crate) tap: Tap,
-    /// With the forecast log on ([`crate::Runner::set_forecasts`]), each
+    /// With the forecast log on ([`crate::Legacy::set_forecasts`]), each
     /// announcement-lag sample since the driver last took them. Bound:
     /// [`FORECAST_CAP`], past which samples are counted in
     /// `forecasts_lost` instead.
@@ -494,7 +492,7 @@ pub(crate) struct SwarmState {
     /// With the held log on, what was noted of each chunk not yet stored
     /// ([`log::HeldMarks`]). Bound: the window.
     pub(crate) held_marks: BTreeMap<Bin, log::HeldMarks>,
-    /// With the request log on ([`crate::Runner::set_request_log`]), each
+    /// With the request log on ([`crate::Legacy::set_request_log`]), each
     /// chunk a HAVE first announced on a channel since the driver last
     /// took them ([`log::HaveRecord`]). Bound: as `forecasts`, past which
     /// they're counted in `haves_lost`.
@@ -511,7 +509,7 @@ pub(crate) struct SwarmState {
     /// At a seed with the request log on, its decisions and sends since
     /// the driver last took them ([`seed_log`]).
     pub(crate) seed_log: Option<seed_log::SeedLog>,
-    /// With the parent log on ([`crate::Runner::set_parent_log`]), each
+    /// With the parent log on ([`crate::Legacy::set_parent_log`]), each
     /// change of a stream's open parent since the driver last took them.
     pub(crate) parent_log: Option<push::ParentLog>,
     /// Our subscribers changed since the runner last asked.
@@ -699,7 +697,7 @@ impl SwarmState {
     }
 
     /// The queue answers go to: a hybrid swarm's wait for its pushes
-    /// ([`crate::answer_gate`]).
+    /// ([`crate::swarm_controller::legacy::answer_gate`]).
     fn answer_priority(&self) -> PeerPriority {
         if self.push.is_some() {
             PeerPriority::Scavenger
@@ -785,16 +783,20 @@ impl SwarmState {
         let mut m = self.announce_bins.clone();
         if !self.unannounced.is_empty() {
             let all = self.unannounced.root_bin();
-            crate::bin_range::subtract_filled(&mut m, &self.unannounced, all);
+            crate::swarm_controller::legacy::bin_range::subtract_filled(
+                &mut m,
+                &self.unannounced,
+                all,
+            );
         }
         m
     }
 
-    fn check_stream(&self, s: Stream) -> Result<(), SchedulerError> {
+    fn check_stream(&self, s: Stream) -> Result<(), ControlError> {
         if s < self.stream_count {
             Ok(())
         } else {
-            Err(SchedulerError::InvalidStream(s))
+            Err(ControlError::InvalidStream(s))
         }
     }
 }
@@ -1491,7 +1493,7 @@ impl PeerChannelScheduler {
     /// Writes requests: as many as the request window, the frame and
     /// [`max_pending_requests`] allow, from [`Self::request_floor`] on, by
     /// request group, leaving the chunks another channel is expected to
-    /// deliver sooner to it ([`crate::route`]). Updates the channel's
+    /// deliver sooner to it ([`crate::swarm_controller::legacy::route`]). Updates the channel's
     /// [`Route`].
     ///
     /// With a backlog, live chunks come first and never from below it; the
@@ -2184,7 +2186,7 @@ impl PeerSwarmScheduler {
         if let Some(bl) = s.backlog {
             let (l, r) = bin.base();
             let (lo, hi) = (l.max(bl.from), (r + 2).min(bl.to));
-            for b in crate::bin_range::aligned(lo, hi) {
+            for b in crate::swarm_controller::legacy::bin_range::aligned(lo, hi) {
                 s.unannounced.set(b);
             }
             hidden = l >= bl.from && r < bl.to;
@@ -2239,7 +2241,11 @@ impl PeerSwarmScheduler {
                     }
                     c.have_bins.set(hb);
                     if !s.unannounced.is_empty() {
-                        crate::bin_range::subtract_filled(&mut c.have_bins, &s.unannounced, hb);
+                        crate::swarm_controller::legacy::bin_range::subtract_filled(
+                            &mut c.have_bins,
+                            &s.unannounced,
+                            hb,
+                        );
                     }
                 }
             }
@@ -2299,12 +2305,22 @@ impl PeerSwarmScheduler {
                 continue;
             }
             let lo = c.request_floor(s, rate).max(from);
-            crate::bin_range::copy_filled(&mut held, &c.peer_have_bins, lo, to);
+            crate::swarm_controller::legacy::bin_range::copy_filled(
+                &mut held,
+                &c.peer_have_bins,
+                lo,
+                to,
+            );
         }
         if s.signature_layer > 0 {
-            crate::bin_range::fill_to_unit_ends(&mut held, s.signature_layer, from, to);
+            crate::swarm_controller::legacy::bin_range::fill_to_unit_ends(
+                &mut held,
+                s.signature_layer,
+                from,
+                to,
+            );
         }
-        crate::bin_range::empty_covered(&s.have_bins, &held, from, to)
+        crate::swarm_controller::legacy::bin_range::empty_covered(&s.have_bins, &held, from, to)
     }
 
     /// Fetches chunks `[from, to)`, before the store's window, for local
@@ -2337,8 +2353,13 @@ impl PeerSwarmScheduler {
             ),
         };
         if from < lim {
-            crate::bin_range::reset(&mut s.request_bins, from, lim);
-            crate::bin_range::copy_filled(&mut s.request_bins, &s.have_bins, from, lim);
+            crate::swarm_controller::legacy::bin_range::reset(&mut s.request_bins, from, lim);
+            crate::swarm_controller::legacy::bin_range::copy_filled(
+                &mut s.request_bins,
+                &s.have_bins,
+                from,
+                lim,
+            );
         }
         s.backlog = Some(bl);
         for &peer in self.channels.keys() {
@@ -2444,7 +2465,7 @@ impl PeerSwarmScheduler {
     }
 
     /// Subscribes to `stream` from `peer`, starting at `start_bin`
-    /// (`Runner::request_stream`). Outside the hybrid the peer becomes the
+    /// (`LegacyMut::request_stream`). Outside the hybrid the peer becomes the
     /// stream's source at once, and the stream's bins up to the highest
     /// HAVE, within the tracked HAVE history, are left to it; chunks
     /// requested from other channels stay theirs.
@@ -2488,7 +2509,7 @@ impl PeerSwarmScheduler {
         true
     }
 
-    /// Unsubscribes from `stream` (`Runner::cancel_stream`).
+    /// Unsubscribes from `stream` (`LegacyMut::cancel_stream`).
     pub(crate) fn cancel_stream_sub(
         &mut self,
         peer: PeerKey,
@@ -2525,12 +2546,6 @@ impl PeerSwarmScheduler {
         self.channels
             .get(&peer)
             .is_some_and(|c| c.handshake_received)
-    }
-
-    /// Whether to take data from `peer`: any data, once its handshake
-    /// arrived. Unrequested data is verified and stored like any other.
-    pub(crate) fn expect_data(&self, peer: PeerKey, _b: Bin) -> bool {
-        self.handshake_received(peer)
     }
 
     /// The peer's handshake arrived: requests and data may flow.
@@ -2955,7 +2970,7 @@ impl PeerSwarmScheduler {
         tail: Bin,
         now: Time,
         q: &mut impl PeerTaskQueue,
-    ) -> Result<bool, SchedulerError> {
+    ) -> Result<bool, ControlError> {
         let Some((s, c)) = self.channel(peer) else {
             return Ok(true);
         };
@@ -3023,7 +3038,7 @@ impl PeerSwarmScheduler {
         peer: PeerKey,
         stream: Stream,
         now: Time,
-    ) -> Result<(), SchedulerError> {
+    ) -> Result<(), ControlError> {
         let Some((s, c)) = self.channel(peer) else {
             return Ok(());
         };
@@ -3069,7 +3084,7 @@ impl PeerSwarmScheduler {
         b: Bin,
         now: Time,
         q: &mut impl PeerTaskQueue,
-    ) -> Result<StreamOpenOutcome, SchedulerError> {
+    ) -> Result<StreamOpenOutcome, ControlError> {
         let Some((s, c)) = self.channel(peer) else {
             return Ok(StreamOpenOutcome::BeforeHandshake);
         };
@@ -3128,7 +3143,7 @@ impl PeerSwarmScheduler {
         window_start: Bin,
         now: Time,
         q: &mut impl PeerTaskQueue,
-    ) -> Result<(), SchedulerError> {
+    ) -> Result<(), ControlError> {
         let Some((s, c)) = self.channel(peer) else {
             return Ok(());
         };
@@ -3241,15 +3256,14 @@ impl PeerSwarmScheduler {
     /// returns the bin it wrote. `frame_empty` says nothing else is in the
     /// frame: a chunk that doesn't fit then never will, and is dropped.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn write_data(
+    pub(crate) fn write_data_to(
         &mut self,
         peer: PeerKey,
         b: Bin,
         t: Time,
         pri: PeerPriority,
         now: Time,
-        swarm: &Swarm,
-        cw: &mut MeteredWriter<'_>,
+        out: &mut impl DataOut,
         frame_empty: bool,
         q: &mut impl PeerTaskQueue,
     ) -> Result<Bin, WriteDataError> {
@@ -3264,8 +3278,8 @@ impl PeerSwarmScheduler {
         loop {
             // Data-less chunks are never sent: a bin with some is sent in
             // parts, and its parts without data are dropped.
-            if swarm.store().has_dataless(b) {
-                if b.is_base() || swarm.store().is_dataless(b) {
+            if out.has_dataless(b) {
+                if b.is_base() || out.is_dataless(b) {
                     s.drop_data(peer, b, push);
                     s.seed_sent(peer, Some(&*c), b, t, pri, SendFate::Dropped, 0, now);
                     return Err(WriteDataError::Dropped);
@@ -3278,16 +3292,14 @@ impl PeerSwarmScheduler {
             // depends on what the peer has, so writing it is what tells
             // whether `b` fits; a write that runs out of space is discarded.
             let chunks = (b.base_length() as usize).saturating_mul(s.chunk_size);
-            if chunks <= cw.available() {
+            if chunks <= out.room() {
                 let known = if push {
                     &c.known_bins
                 } else {
                     &c.peer_have_bins
                 };
-                let before = cw.available();
-                match write_bin(swarm, b, known, now, cw) {
-                    Ok(()) => {
-                        let n = before.saturating_sub(cw.available());
+                match out.bin(b, known, now, push) {
+                    Ok(n) => {
                         if c.quiet_since.is_nil() {
                             c.quiet_since = now;
                         }
@@ -3303,7 +3315,7 @@ impl PeerSwarmScheduler {
                         s.seed_sent(peer, Some(&*c), b, t, pri, SendFate::Written, n as u64, now);
                         break;
                     }
-                    Err(WriteDataError::NotEnoughSpace) => cw.reset(),
+                    Err(WriteDataError::NotEnoughSpace) => {}
                     Err(e) => {
                         s.drop_data(peer, b, push);
                         s.seed_sent(peer, Some(&*c), b, t, pri, SendFate::Dropped, 0, now);
@@ -3327,6 +3339,25 @@ impl PeerSwarmScheduler {
             self.note_push(peer, b, t, push::seed::PushFate::Written, now);
         }
         Ok(b)
+    }
+
+    /// [`Self::write_data_to`] into `cw`, of `swarm`'s store.
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn write_data(
+        &mut self,
+        peer: PeerKey,
+        b: Bin,
+        t: Time,
+        pri: PeerPriority,
+        now: Time,
+        swarm: &Swarm,
+        cw: &mut MeteredWriter<'_>,
+        frame_empty: bool,
+        q: &mut impl PeerTaskQueue,
+    ) -> Result<Bin, WriteDataError> {
+        let mut out = WriterOut { swarm, cw };
+        self.write_data_to(peer, b, t, pri, now, &mut out, frame_empty, q)
     }
 
     /// Diagnostics for one channel.
@@ -3493,7 +3524,7 @@ impl PeerSwarmScheduler {
         s.requests_sent = sent;
     }
 
-    /// Turns the forecast log on or off ([`crate::Runner::set_forecasts`]).
+    /// Turns the forecast log on or off ([`crate::Legacy::set_forecasts`]).
     pub(crate) fn set_forecasts(&mut self, on: bool) {
         if on != self.s.forecasts.is_some() {
             self.s.forecasts = on.then(Vec::new);
@@ -3501,7 +3532,7 @@ impl PeerSwarmScheduler {
         self.set_held_log();
     }
 
-    /// Turns the request log on or off ([`crate::Runner::set_request_log`]).
+    /// Turns the request log on or off ([`crate::Legacy::set_request_log`]).
     pub(crate) fn set_request_log(&mut self, on: bool) {
         if on != self.s.request_log.is_some() {
             self.s.have_log = on.then(Vec::new);
@@ -3518,7 +3549,7 @@ impl PeerSwarmScheduler {
     }
 
     /// With the seed log on, the answer gate's pace at `now`
-    /// ([`crate::answer_gate`]): its rate, its reading, and whether the
+    /// ([`crate::swarm_controller::legacy::answer_gate`]): its rate, its reading, and whether the
     /// rate binds.
     pub(crate) fn seed_answer_rate(
         &mut self,
@@ -3533,7 +3564,7 @@ impl PeerSwarmScheduler {
     }
 
     /// The seed log's records since the last call, and how many its caps
-    /// left out ([`crate::Runner::take_seed_log`]); with `close`, the
+    /// left out ([`crate::Legacy::take_seed_log`]); with `close`, the
     /// pushes still queued end closed first (the scheduler goes).
     pub(crate) fn take_seed_log(&mut self, close: bool, now: Time) -> seed_log::SeedLogTake {
         let s = &mut self.s;
@@ -3581,7 +3612,7 @@ impl PeerSwarmScheduler {
     }
 
     /// The HAVEs' chunks since the last call, and how many the cap left
-    /// out ([`crate::Runner::take_haves`]).
+    /// out ([`crate::Legacy::take_haves`]).
     pub(crate) fn take_haves(&mut self) -> (Vec<log::HaveRecord>, u64) {
         let lost = std::mem::take(&mut self.s.haves_lost);
         (
@@ -3595,7 +3626,7 @@ impl PeerSwarmScheduler {
     }
 
     /// The requests ended since the last call, and how many the cap left
-    /// out ([`crate::Runner::take_requests`]); with `close`, the open ones
+    /// out ([`crate::Legacy::take_requests`]); with `close`, the open ones
     /// end closed first (the scheduler goes).
     pub(crate) fn take_requests(
         &mut self,
@@ -3639,9 +3670,10 @@ impl PeerSwarmScheduler {
     }
 
     /// The number of the unit of the push `b`, as a PUSH_READ of it names it
-    /// ([`ReadUnit::unit`]).
+    /// ([`ReadUnit::unit`](crate::push_read::ReadUnit::unit)).
+    #[cfg(test)]
     pub(crate) fn push_unit(&self, b: Bin) -> u32 {
-        let read = ReadUnit {
+        let read = crate::push_read::ReadUnit {
             bin: self.s.unit_of(b),
             bytes: 0,
             span: Duration::ZERO,
@@ -3649,7 +3681,7 @@ impl PeerSwarmScheduler {
         read.unit()
     }
 
-    /// Turns the parent log on or off ([`crate::Runner::set_parent_log`]).
+    /// Turns the parent log on or off ([`crate::Legacy::set_parent_log`]).
     pub(crate) fn set_parent_log(&mut self, on: bool) {
         if on != self.s.parent_log.is_some() {
             self.s.parent_log = on.then(push::ParentLog::default);
@@ -3666,7 +3698,7 @@ impl PeerSwarmScheduler {
     }
 
     /// The chunks stored since the last call, and when (the forecast log's
-    /// [`crate::Runner::take_held`]).
+    /// [`crate::Legacy::take_held`]).
     pub(crate) fn take_held(&mut self) -> Vec<log::Held> {
         self.s
             .held_log
@@ -3690,8 +3722,65 @@ impl PeerSwarmScheduler {
     }
 }
 
+/// Where [`PeerSwarmScheduler::write_data_to`] writes a bin: one channel
+/// payload of its integrity messages and DATA, which goes whole or not at
+/// all.
+pub(crate) trait DataOut {
+    /// Some chunk of `b` is data-less.
+    fn has_dataless(&self, b: Bin) -> bool;
+    /// Every chunk of `b` is data-less.
+    fn is_dataless(&self, b: Bin) -> bool;
+    /// The payload space left.
+    fn room(&mut self) -> usize;
+    /// Writes the integrity for a peer that holds `known`, then the data,
+    /// of `b`, and returns the bytes of the messages. `NotEnoughSpace`
+    /// keeps nothing.
+    fn bin(&mut self, b: Bin, known: &Map, now: Time, push: bool) -> Result<usize, WriteDataError>;
+}
+
+/// A swarm's store written into one payload.
+#[cfg(test)]
+struct WriterOut<'s, 'w, 'b> {
+    swarm: &'s Swarm,
+    cw: &'w mut MeteredWriter<'b>,
+}
+
+#[cfg(test)]
+impl DataOut for WriterOut<'_, '_, '_> {
+    fn has_dataless(&self, b: Bin) -> bool {
+        self.swarm.store().has_dataless(b)
+    }
+
+    fn is_dataless(&self, b: Bin) -> bool {
+        self.swarm.store().is_dataless(b)
+    }
+
+    fn room(&mut self) -> usize {
+        self.cw.available()
+    }
+
+    fn bin(
+        &mut self,
+        b: Bin,
+        known: &Map,
+        now: Time,
+        _push: bool,
+    ) -> Result<usize, WriteDataError> {
+        let before = self.cw.available();
+        match write_bin(self.swarm, b, known, now, self.cw) {
+            Ok(()) => Ok(before.saturating_sub(self.cw.available())),
+            Err(WriteDataError::NotEnoughSpace) => {
+                self.cw.reset();
+                Err(WriteDataError::NotEnoughSpace)
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
 /// Writes the integrity for a peer that has `peer_have`, then the data, for
 /// `b`. `NotEnoughSpace` leaves part of it in `cw`.
+#[cfg(test)]
 fn write_bin(
     swarm: &Swarm,
     b: Bin,
@@ -3796,7 +3885,7 @@ pub struct SwarmSchedulerStats {
     pub answer_wait: WaitHistogram,
 }
 
-/// [`SwarmSchedulerStats`]' counters ([`crate::Runner::swarm_counters`]).
+/// [`SwarmSchedulerStats`]' counters ([`crate::Legacy::swarm_counters`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SwarmCounters {
     pub wasted_chunks: u64,
