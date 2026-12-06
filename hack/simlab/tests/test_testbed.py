@@ -9,7 +9,8 @@ their shaper replays.
            (TESTBED_FIXED, tbf links); one with another TESTBED_ setting or
            of no cell names its knobs; each tier cell's run.sh settings,
            through knobs_of, name that cell; a cell's swarm controller is
-           every node's --controller, the twin's knob, legacy none
+           every node's --controller, the twin's knob, unset none, the
+           legacy one named refused
   Joins    an arrivals profile's joins hold its bounds and the twin's
            arrival order (soonest first), to the ms, anywhere in the
            runner's tick, one seed's alike; the committed tier's off the
@@ -123,9 +124,10 @@ class Cells(unittest.TestCase):
 
     def test_a_cells_controller_is_every_nodes_flag(self):
         # A tier cell's STRIMS_SIM_CONTROLLER is every node's --controller,
-        # the browsers' as the native nodes'; unset, blank, off and legacy
-        # (every node's default) set nothing, so a legacy cell's run.sh
-        # settings are the unset one's.
+        # the browsers' as the native nodes'; unset (every node's default,
+        # the legacy one) sets nothing, and a cell naming the legacy one
+        # (blank, off, legacy) is refused: its runs' knobs never name it,
+        # so they would key apart from it.
         cells = testbed.tier_cells()
         for kind in ("native", "browsers"):
             tier = next(c for k, c in cells if k == kind)
@@ -133,9 +135,12 @@ class Cells(unittest.TestCase):
             for cell in (tier, {**tier, "env": no_chunks}):
                 with self.subTest(kind=kind, chunks="STRIMS_SIM_CHUNK" in cell["env"]):
                     unset = testbed.run_env(kind, cell)
-                    for v in ("", " ", "off", "legacy"):
+                    for v in ("", " ", "off", "legacy", " legacy "):
                         named = {**cell, "env": {**cell["env"], "STRIMS_SIM_CONTROLLER": v}}
-                        self.assertEqual(testbed.run_env(kind, named), unset, repr(v))
+                        with self.assertRaisesRegex(ValueError, f"cell {cell['name']}: STRIMS_SIM_CONTROLLER="
+                                                    f"{re.escape(repr(v))} names the legacy controller, every "
+                                                    "node's default: leave it unset"):
+                            testbed.run_env(kind, named)
                     pull = {**cell, "env": {**cell["env"], "STRIMS_SIM_CONTROLLER": "pull"}}
                     settings, knobs, topology = testbed.run_env(kind, pull)
                     self.assertEqual((knobs, topology), unset[1:])

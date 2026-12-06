@@ -25,13 +25,19 @@ fixtures:
               arm_score's defector_gain guard, waived where both arms'
               dishonest lag p99 is at 1.5 live windows or past them,
               over made-up runs, and the race's tables of it.
-  Dynamics    structural, dynamics and dynamics_phases over a made-up
-              experiment.
+  Unjudged    runs without a verdict, over made-up runs: in no count of
+              the collapse test, said beside the seeds in the scorecard,
+              the arm score and the race's tables, and breaking the arm,
+              which ranks among the broken arms as though each such
+              seed's run collapsed.
+  Dynamics    structural (no cell with a run without a verdict),
+              dynamics and dynamics_phases over a made-up experiment.
   LagSince    lag_since over a made-up run's phase windows.
 
   python3 hack/sim-suite/suite_test.py [-v]
 """
 
+import dataclasses
 import gzip
 import importlib.util
 import json
@@ -681,7 +687,8 @@ class DefectorSaturated(unittest.TestCase):
     window; `one`, about 31 s in the base and 13 s in the arm; `eight`,
     about 8 s in the base and 3 s in the arm, past the delivery target
     (1250 ms); `unwindowed`, as `both` with no run's window; `patchy`, as
-    `both` with the arm's seed 1 run's window missing."""
+    `both` with the arm's seed 1 run's window missing. Every run has a
+    verdict, none collapsed."""
 
     WINDOW_MS = 16000
     EDGE_WINDOW_MS = 16384
@@ -721,7 +728,8 @@ class DefectorSaturated(unittest.TestCase):
         database(cls.db, "CREATE SCHEMA raw;"
                          f"CREATE TABLE rows AS SELECT * FROM (VALUES {', '.join(rows)}) "
                          "v(k, src, lag_p99_ms, lag_p99_ms_honest, lag_p99_ms_dishonest, live_window_ms);"
-                         "CREATE TABLE jobs AS SELECT k, src, 't' AS trace, '' AS reads_hash FROM rows;")
+                         "CREATE TABLE jobs AS SELECT k, src, 't' AS trace, '' AS reads_hash FROM rows;"
+                         "CREATE TABLE verdicts AS SELECT k, src, false AS collapsed FROM rows;")
         cls.cells = [{"name": c, "why": c} for c in cls.CELLS]
         cls.scores = {rank: scoring.arm_score(cls.cells, cls.sides["a"], cls.sides["b"], "b against a", rank)
                       for rank in ("lag", "overhead")}
@@ -813,6 +821,79 @@ class DefectorSaturated(unittest.TestCase):
                     self.assertTrue(line.endswith(f"  defector_gain waived{waived}"), line)
                 else:
                     self.assertNotIn("waived", line)
+
+
+class Unjudged(unittest.TestCase):
+    """The collapse test, the scorecard and the arm score over made-up runs
+    of which some have no verdict: cell `u`'s six seeds, the base's run at
+    seed 1 collapsed and at seed 2 unjudged, the arm's at seeds 2 and 3
+    collapsed and at seeds 1 and 4 unjudged; cell `j`'s two seeds, every
+    run judged, none collapsed."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.db = Path(cls.tmp.name) / "unjudged.duckdb"
+        runs, verdicts, cls.sides = [], [], {"a": {}, "b": {}}
+        fell = {("u", "a"): {1: True, 2: None}, ("u", "b"): {1: None, 2: True, 3: True, 4: None}}
+        for cell, seeds in (("u", range(1, 7)), ("j", range(1, 3))):
+            for arm in ("a", "b"):
+                for seed in seeds:
+                    k = f"{arm}:{cell}:{seed}"
+                    runs.append(f"('{k}', 's', 1000)")
+                    v = fell.get((cell, arm), {}).get(seed, False)
+                    if v is not None:
+                        verdicts.append(f"('{k}', 's', {str(v).lower()})")
+                    cls.sides[arm][(cell, seed)] = (k, "s")
+        database(cls.db, f"CREATE TABLE rows AS SELECT * FROM (VALUES {', '.join(runs)}) v(k, src, lag_p99_ms);"
+                         "CREATE TABLE jobs AS SELECT k, src, 't' AS trace, '' AS reads_hash FROM rows;"
+                         f"CREATE TABLE verdicts AS SELECT * FROM (VALUES {', '.join(verdicts)}) v(k, src, collapsed);")
+        cls.cells = [{"name": c, "why": c} for c in ("u", "j")]
+
+    @classmethod
+    def tearDownClass(cls):
+        scoring.SCORE_DB = None
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        scoring.SCORE_DB = self.db
+
+    def test_the_collapse_test_counts_judged_seeds_alone(self):
+        got = {t["cell"]: (t["ka"], t["kb"], t["n"], t["unjudged"]) for t in scored(
+            scoring.sides_sql(side_a=self.sides["a"], side_b=self.sides["b"])
+            + f"FROM collapse_test_of({scoring.cell_list(self.cells)}, (SELECT s FROM side_a), "
+              "(SELECT s FROM side_b));")}
+        # u: seeds 3, 5 and 6 judged on both sides, the arm's 3 collapsed.
+        self.assertEqual(got, {"u": (0, 1, 3, 3), "j": (0, 0, 2, 0)})
+
+    def test_the_scorecard_says_how_many_lack_one(self):
+        text = scoring.scorecard(self.cells, self.sides["a"], self.sides["b"], "a", "b", traces=False).text()
+        self.assertIn("\nu, 6 seeds, 3 without a verdict (u)\n", text)
+        self.assertIn("\nj, 2 seeds (j)\n", text)
+
+    def test_the_arm_score_breaks_the_arm(self):
+        for rank in ("lag", "overhead"):
+            with self.subTest(rank=rank):
+                sc = scoring.arm_score(self.cells, self.sides["a"], self.sides["b"], "b against a", rank)
+                [b] = sc.breaks
+                self.assertEqual((b["cell"], b["kind"], b["metric"], b["x"], b["n"]), ("u", "unjudged", "collapsed",
+                                                                                       3.0, 3))
+                # It ranks with the broken arms, by its 1 collapsed run and
+                # its 3 seeds without a verdict, each as though it
+                # collapsed: behind an arm broken by 2 collapsed runs, which
+                # its 1 counted alone would rank it ahead of.
+                self.assertEqual((sc.collapsed, sc.rank_key[:2]), (1, (True, 4)))
+                other = dataclasses.replace(sc, collapsed=2, rank_key=(True, 2, sc.rank_key[2]))
+                table = suite.race_table("t", {("b",): sc, ("c",): other})
+                self.assertEqual([x.split()[0] for x in table[2:]], ["c", "b"])
+                lines = sc.text().splitlines()
+                self.assertIn("u 6 seeds, 3 without a verdict", sc.text())
+                [u] = [x for x in lines if x.startswith("   u ")]
+                [j] = [x for x in lines if x.startswith("   j ")]
+                self.assertTrue(u.endswith("  6 seeds, 3 without a verdict"), u)
+                self.assertNotIn("verdict", j)
+                [u] = [x for x in suite.race_table("t", {("b",): sc}, per_cell=True) if x.startswith("      u ")]
+                self.assertTrue(u.endswith("  6 seeds, 3 without a verdict"), u)
 
 
 class Dynamics(unittest.TestCase):
@@ -912,6 +993,13 @@ class Dynamics(unittest.TestCase):
 
     def test_structural(self):
         self.assertEqual(scoring.structural("dyn"), [{"cell": "d", "arms": 1, "runs": 2}])
+        # A run without a verdict isn't known to have collapsed: its cell
+        # isn't structural.
+        suite.simdb().duck("DELETE FROM verdicts WHERE k = 'k4';", db=self.db, out=None)
+        try:
+            self.assertEqual(scoring.structural("dyn"), [])
+        finally:
+            suite.simdb().duck("INSERT INTO verdicts VALUES ('k4', 's', true);", db=self.db, out=None)
 
     def test_dynamics(self):
         got = {r["cell"]: r for r in scoring.dynamics("dyn")}

@@ -48,6 +48,14 @@ the catalog, or over SCORE_DB.
                  each arm and cell's lag by phase, spikes, stalls, startup
                  and unhealthy spells
 
+A run without a verdict (a source the index hasn't judged yet, or one
+whose run the verdict failed on: verdict.derive_source) is in no collapse
+count: a scorecard's cell says how many of its seeds lack one, and an arm
+score breaks the arm in that cell (arm_cells_of's unjudged), so it ranks
+with the broken arms, and among them as though each such seed's run had
+collapsed (rank_key's collapsed: arm_score_from's), never ahead on the
+collapses it wasn't counted for.
+
 The catalog's queries need the duckdb module (simlab.bootstrap.engine);
 SCORE_DB's run in store_host.duck (the CLI, or its executor).
 """
@@ -149,6 +157,15 @@ def signed(x):
     return "+0.000" if text == "-0.000" else text
 
 
+def seeds_text(n, unjudged):
+    """A collapse test's seeds (collapse_test_of's n and unjudged) as the
+    scorecard and the arm score name them: "N seeds", every seed both
+    sides ran, and where some lack a verdict on either side, ", M without a
+    verdict" (n is the others)."""
+    unjudged = unjudged or 0
+    return f"{n + unjudged} seeds" + (f", {unjudged} without a verdict" if unjudged else "")
+
+
 def effect_text(e):
     """An effect (effects_of's) as the scorecard prints it."""
     if e["effect"] is None:
@@ -165,7 +182,9 @@ class Scorecard:
     (collapse_test_of's row, None where it has none), and how many runs B
     ran as A did in each cell the sides share (traces_of's rows). The text
     shows each cell's moved metrics and SHOWN's (every one with
-    `show_all`), and the traces with `show_traces`."""
+    `show_all`), and the traces with `show_traces`; a cell whose seeds
+    lack a verdict on either side (the test's unjudged) says how many,
+    beside the seeds both sides ran."""
     a_label: str
     b_label: str
     cells: list = dataclasses.field(default_factory=list)
@@ -196,7 +215,7 @@ class Scorecard:
             ka, kb, n = t["ka"], t["kb"], t["n"]
             if t["mark"] is not None:
                 lines.insert(0, f"   {t['mark']} {'collapsed':20} {ka:>7}/{n} {kb:>7}/{n}  Fisher p={t['p']:.2f}")
-            out.append(f"\n{c['name']}, {n} seeds ({c['why']})")
+            out.append(f"\n{c['name']}, {seeds_text(n, t.get('unjudged'))} ({c['why']})")
             out.append("\n".join(lines) if lines else "   (no rows)")
         totals = self.totals()
         out.append(f"\nmoved: {totals['+']} better, {totals['-']} worse, {totals['~']} changed; {totals[' ']} ties")
@@ -244,6 +263,8 @@ def break_text(b):
     """A guardrail an arm broke (arm_cells_of's), as the arm score names it."""
     if b["kind"] == "collapsed":
         return f"{b['cell']} collapsed {b['ka']}->{b['kb']}/{b['n']}"
+    if b["kind"] == "unjudged":
+        return f"{b['cell']} {seeds_text(b['n'], int(b['x']))}"
     if b["kind"] == "lag_ceiling":
         return f"{b['cell']} lag p99 {b['a']:.0f}->{b['b']:.0f} ms past {b['x']:.0f}"
     if b["kind"] == "worse":
@@ -264,17 +285,27 @@ def ratio_text(x):
     return "-" if x is None else f"x{x:.3f}"
 
 
+def unjudged_text(c):
+    """What an arm score's line of cell `c` (arm_cells_of's) adds where
+    some of its seeds lack a verdict: their count, and every seed's
+    (seeds_text); nothing where none does."""
+    return f"  {seeds_text(c['n'], c['unjudged'])}" if c.get("unjudged") else ""
+
+
 @dataclasses.dataclass
 class ArmScore:
     """An arm against the base on the same seeds (arm_cells_of, and
     arm_score_from over the same rows): its collapsed runs and the base's,
     the geometric means over cells of its lag p99 ratio (p99) and its wire
     bytes per useful byte (wire), the guardrails it broke (GUARDRAILS;
-    arm_cells_of's breaks), each cell's collapses, lag p99 ratio and waived
-    guards (arm_cells_of's rows), whether it was ranked for overhead, its
-    rank key (broken arms last, then fewer collapsed runs, then the lower
-    lag p99 ratio, or wire per useful byte when ranked for overhead), and
-    the guards its cells waived (arm_cells_of's waivers)."""
+    arm_cells_of's breaks, an unjudged one where a cell's seeds lack a
+    verdict), each cell's collapses, lag p99 ratio, waived guards and
+    seeds without a verdict (arm_cells_of's rows, the last in its line
+    only where it has some), whether it was ranked for overhead, its
+    rank key (broken arms last, then fewer collapsed runs and seeds
+    without a verdict, then the lower lag p99 ratio, or wire per useful
+    byte when ranked for overhead), and the guards its cells waived
+    (arm_cells_of's waivers)."""
     title: str
     collapsed: int
     base_collapsed: int
@@ -300,7 +331,8 @@ class ArmScore:
         for c in self.cells:
             lag = "-" if c["lag"] is None else f"x{c['lag']:.2f} [{c['lag_lo']:.2f},{c['lag_hi']:.2f}]"
             out.append(f"   {c['cell']:22} collapsed {c['ka']:>3} -> {c['kb']:>3} of {c['n']:<3} Fisher p={c['p']:.2f}"
-                       f"  lag p99 {lag}" + "".join(f"  {waiver_text(w)}" for w in c.get("waivers") or []))
+                       f"  lag p99 {lag}" + "".join(f"  {waiver_text(w)}" for w in c.get("waivers") or [])
+                       + unjudged_text(c))
         return "".join(line + "\n" for line in out)
 
     def json(self):

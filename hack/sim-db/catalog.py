@@ -61,6 +61,11 @@ catalog with the next index. From a checkout whose code isn't main's (a
 branch's worktree) it adds the data alone, leaving the catalog's doc
 tables, verdicts and scoring objects main's: its own verdicts go to its
 checkout's target/sim-db-private/, which its `lake` and `view` read.
+With `--quiet` its progress is left out: it still prints its warnings
+(simlab.catalog's warn_undocumented, warn_branch_ids and warn_not_ran)
+and its errors, exiting non-zero, and the runs the verdict failed on,
+each source's with their errors (simlab.catalog's unjudged_lines), which
+no later index names: their sources count as judged.
 `fetch` copies what S3 still holds of an
 experiment's jobs into the cache (with `--tables` the bulky sample
 tables of the jobs picked by `--cells` and `--arms`, asks, haves and
@@ -97,9 +102,10 @@ def printed(quiet=False):
     return None if quiet else (lambda p: print(p.message, file=sys.stderr))
 
 
-def index(workers=None, quiet=False, wait=True):
-    """catalog.index, its progress on stderr unless `quiet`."""
-    return catalog.index(workers, printed(quiet), wait)
+def index(workers=None, quiet=False, wait=True, held_use=False):
+    """catalog.index, its progress on stderr unless `quiet` (its warnings
+    whatever, naming no job, source, cell or seed with `held_use`)."""
+    return catalog.index(workers, printed(quiet), wait, held_use)
 
 
 def need_catalog():
@@ -128,7 +134,10 @@ def printed_result(r, as_json):
 
 
 def cmd_index(a):
-    index(a.workers, quiet=a.quiet)
+    got = index(a.workers, quiet=a.quiet)
+    if a.quiet:
+        for line in catalog.unjudged_lines(got):
+            print(line, file=sys.stderr)
 
 
 def cmd_fetch(a):

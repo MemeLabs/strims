@@ -313,8 +313,8 @@ def race_table(title, scores, per_cell=False):
     tuple: scoring.ArmScore}) in rank order, with its collapsed runs, its
     ratios, the guardrails it broke and the guards its cells waived (a cell
     and metric each); with `per_cell`, each cell's collapses and lag p99
-    ratio under it, and the cell's waivers as the arm score's line of the
-    cell names them (ArmScore.text)."""
+    ratio under it, and the cell's waivers and seeds without a verdict as
+    the arm score's line of the cell names them (ArmScore.text)."""
     out = [f"\n{title}: {len(scores)} arms",
            f"   {'arm':58} collapsed (base)   p99 ratio  wire ratio   guardrails"]
     for arm in sorted(scores, key=lambda x: scores[x].rank_key):
@@ -326,7 +326,8 @@ def race_table(title, scores, per_cell=False):
         for c in sc.cells if per_cell else ():
             p99 = "-" if c["lag"] is None else f"x{c['lag']:.2f} [{c['lag_lo']:.2f},{c['lag_hi']:.2f}]"
             out.append(f"      {c['cell']:22} collapsed {c['ka']:>3} -> {c['kb']:>3} of {c['n']:<3}  lag p99 {p99}"
-                       + "".join(f"  {scoring.waiver_text(w)}" for w in c.get("waivers") or []))
+                       + "".join(f"  {scoring.waiver_text(w)}" for w in c.get("waivers") or [])
+                       + scoring.unjudged_text(c))
     return out
 
 

@@ -9,18 +9,27 @@ code whose judgements differ, refuses such a change too.
 
 MUTANTS are the judgement path's decisions: the collapse verdict's
 (simlab.verdict's thresholds and comparisons as `collapsed` reads them,
-vocab.toml's startup), arm_score's (scoring.sql's arm_cells_of rules and
-waiver, effects_of's pairs and intervals, effect_mark's difference branch,
-which delivery's worse rule reads, fisher_p's tail, suite.py's
-GUARD_RATIO and SATURATED_WINDOWS, metrics.toml's delivery tie), the
-objective's (ALPHA, PRIMARY_BOUND, WIRE_BOUND, the bootstrap's draws and
-percentiles, the primary's and wire's comparisons, Holm's step, which
-pairs are usable and which dropped) and feasibility.THRESHOLD. Each is a
-constant a step either way, or a comparison made strict or not and
-negated. Off the path, and so not here: what `collapsed` doesn't read
+a second's hits read as a share from 0 and as none at -1, a series
+without hits as none, vocab.toml's startup), arm_score's
+(collapse_test_of's runs without a verdict in no count, scoring.sql's
+arm_cells_of rules and waiver, effects_of's pairs and intervals,
+effect_mark's difference branch, which delivery's worse rule reads,
+fisher_p's tail, suite.py's GUARD_RATIO and SATURATED_WINDOWS,
+metrics.toml's delivery tie), the objective's (ALPHA, PRIMARY_BOUND,
+WIRE_BOUND, the bootstrap's draws and percentiles, the primary's and
+wire's comparisons, Holm's step and its families, a break rule and
+metric each, an unknown test's p of 0, which pairs are usable, which
+dropped and which lack a verdict, COLLAPSE_KINDS) and
+feasibility.THRESHOLD. Each is a constant a step either way, a
+comparison made strict or not and negated, or a rule's condition
+dropped. Off the path, and so not here: what `collapsed` doesn't read
 (the verdict's onset, recovery and absorbing rules), effect_mark's ratio
 branch (no ratio's mark breaks anything ranked by lag), the overhead
-ranking's rules (lag_ceiling, lag_budget) and the collapse test's mark.
+ranking's rules (lag_ceiling, lag_budget), the collapse test's mark, the
+arms' rank key and structural (no judgement reads them), and what is
+refused or said before or beside a judgement (the ledger's checks of
+arms, an index's runs without a verdict), which test_bench, suite_test
+and test_catalog hold.
 
 Each mutant runs in a copy of objective.TREES of its own (one per job,
 the mutated file put back after), in a process of its own; it is killed
@@ -96,9 +105,23 @@ def mutants():
     compare(VERDICT, "first is not None and k ", ">=", " first + DELIVERY_SECS - 1", (">", "<"))
     compare(VERDICT, "if run ", ">=", " COLLAPSED_SECS and k", (">", "<"))
     compare(VERDICT, "COLLAPSED_SECS and k ", ">=", " first:", (">", "<"))
+    # A second's hits: 0 a share of 0, -1 (another controller's) none, and
+    # a series without hits none in any second.
+    at(VERDICT, "if hits[k] >= 0 and", "if hits[k] > 0 and", "if hits[k] >= -1 and")
+    at(VERDICT, 'hits = s.get("hits") or [-1] * n', 'hits = s.get("hits") or [0] * n')
+
+    # The collapse test's runs without a verdict, in no count.
+    at(SQL, "count(*) FILTER (WHERE va.k IS NOT NULL AND vb.k IS NOT NULL) AS n", "count(*) AS n")
+    at(SQL, "count(*) FILTER (WHERE va.collapsed AND vb.k IS NOT NULL) AS ka",
+       "count(*) FILTER (WHERE va.collapsed) AS ka")
+    at(SQL, "count(*) FILTER (WHERE vb.collapsed AND va.k IS NOT NULL) AS kb",
+       "count(*) FILTER (WHERE vb.collapsed) AS kb")
+    at(SQL, "WHERE va.k IS NULL OR vb.k IS NULL", "WHERE va.k IS NULL AND vb.k IS NULL")
 
     # arm_score, ranked by lag.
     compare(SQL, "FROM c WHERE kb ", ">", " ka AND p < 0.05", (">=", "<="))
+    compare(SQL, "FROM c WHERE unjudged ", ">", " 0", (">=", "<="))
+    at(SQL, "FROM c WHERE unjudged > 0", "FROM c WHERE unjudged > 1")
     compare(SQL, "FROM c WHERE kb > ka AND p ", "<", " 0.05", ("<=", ">="))
     at(SQL, "FROM c WHERE kb > ka AND p < 0.05", "FROM c WHERE kb > ka AND p < 0.04",
        "FROM c WHERE kb > ka AND p < 0.06")
@@ -146,10 +169,20 @@ def mutants():
     compare(OBJECTIVE, "hi is not None and hi ", "<", " PRIMARY_BOUND", ("<=", ">="))
     compare(OBJECTIVE, "PRIMARY_BOUND and collapse_p ", ">=", " ALPHA", (">", "<"))
     compare(OBJECTIVE, "if ps[i] ", ">", " alpha / (m - rank)", (">=", "<="))
+    # Holm's families, a break rule and metric each (an unjudged break
+    # apart from a collapsed one), and a break whose test isn't known (an
+    # unjudged one) at p 0, counted.
+    at(OBJECTIVE, 'families.setdefault((b["kind"], b["metric"]), [])', 'families.setdefault(b["metric"], [])')
+    at(OBJECTIVE, "return 0.0 if t is None else", "return 1.0 if t is None else")
     compare(OBJECTIVE, "data.wire ", "<=", " WIRE_BOUND", ("<", ">"))
     compare(OBJECTIVE, "b is not None and a ", ">", " 0 and b > 0", (">=", "<="))
     compare(OBJECTIVE, "and a > 0 and b ", ">", " 0\n", (">=", "<="))
     compare(OBJECTIVE, "if v ", "<", " feasibility.THRESHOLD", ("<=", ">="))
+    # A pair without a verdict: missing from the primary, in no stratum,
+    # and its unjudged break the collapsed item's.
+    at(OBJECTIVE, " or s in blind", "")
+    at(OBJECTIVE, " and None not in ab", "")
+    constant(OBJECTIVE, "COLLAPSE_KINDS", '("collapsed", "unjudged")', '("collapsed",)')
     constant(FEASIBILITY, "THRESHOLD", "1.0", "0.99", "1.01")
     return out
 

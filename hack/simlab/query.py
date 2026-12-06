@@ -37,6 +37,13 @@ they always were), then the predictions' (`kind` "prediction"). A table's
 columns its era lacks read NULL in the queries over it (OPTIONAL_COLS),
 the views keeping the files' own.
 
+The views of seconds and bins (none_read: fields.toml declares their none
+-1) read each numeric column's -1 but the ids' as NULL, by the lake's
+views' rule (catalog.none_all_read): the legacy controller's counters
+under another controller, which a sum (`aligned`, bins_by) would
+otherwise take as counts. The other tables' views keep their files'
+values, whose -1 ids and times their commands read as none.
+
 The decision log's view, asks, is the table as the sims write it
 (asks_log: what each request was decided on) with its truth, the peers'
 holds joined from arrivals, as spec_requests' columns hold theirs
@@ -240,12 +247,15 @@ def judged(src):
 def derive(srcs):
     """Makes the derived tables of the sources `srcs` that lack them
     (verdict.derive): one in this process, more in a pool. Refused names
-    those that failed."""
+    those that failed; the runs the verdict failed on, which have no
+    verdict, are said on stderr."""
     lacking = [s for s in srcs if not judged(s)]
     if not lacking:
         return
     with store.installed():
         got = verdict.derive(lacking, workers=0 if len(lacking) == 1 else WORKERS)
+    for src, runs in sorted(got.unjudged.items()):
+        stderr(verdict.unjudged_text(src, runs))
     if got.failed:
         raise Refused("\n".join(f"verdicts: {s}: {e}" for s, e in sorted(got.failed.items())))
 
@@ -482,7 +492,7 @@ def views(sel, derived=True, fetch=True, say=None):
     for t in ("scalars", *TABLES):
         f = files(srcs, t)
         if f:
-            cols = "x.*"
+            cols = none_read(t, f)
             if t == "viewers":
                 # strims-sim names a viewer's node its host: `node` in both
                 # sims, as events, node_bins and forecast name it.
@@ -569,10 +579,34 @@ def current_value_sql(kind, sim, value):
 
 def columns(paths):
     """The columns of Parquet files `paths`, read by name (none for none)."""
+    return set(column_types(paths))
+
+
+def column_types(paths):
+    """The columns of Parquet files `paths`, read by name, with their types:
+    {name: DuckDB's type} (none for none)."""
     if not paths:
-        return set()
-    return {r["column_name"] for r in records(f"DESCRIBE SELECT * FROM read_parquet({plist(paths)}, "
-                                              "union_by_name=true);")}
+        return {}
+    return {r["column_name"]: r["column_type"]
+            for r in records(f"DESCRIBE SELECT * FROM read_parquet({plist(paths)}, union_by_name=true);")}
+
+
+def none_read(t, paths):
+    """The select list of table `t`'s view (its files `paths`): in a table
+    fields.toml declares none -1 (catalog.NONE_ALL: seconds and bins, the
+    per-second and per-bin counters `aligned` and bins_by sum), each
+    numeric column but the ids read as NULL at -1, declared or not, and a
+    text one as written (catalog.none_all_read, by which the lake's view
+    reads it too: catalog.view_sql); every column as written in any other
+    table."""
+    from . import catalog
+
+    if t not in catalog.NONE_ALL:
+        return "x.*"
+    none = sorted(catalog.none_all_read(column_types(paths)))
+    if not none:
+        return "x.*"
+    return "x.* REPLACE (" + ", ".join(f"nullif(x.{ident(c)}, -1) AS {ident(c)}" for c in none) + ")"
 
 
 # An ask's truth, as spec_requests' (catalog.NORMALIZED's asks), from h.held_ms: the

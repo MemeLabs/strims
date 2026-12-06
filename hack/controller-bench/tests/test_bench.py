@@ -667,6 +667,19 @@ class ObjectiveTest(unittest.TestCase):
         d.margins = {"b": {5: 0.5}}
         self.assertEqual(objective.strata(d, "b", {5}), (0, 0, 5))
         self.assertEqual(objective.judge(d, "dev", guardrails={}).primary["missing"], 2)
+        # Their unjudged break (arm_cells_of's) fails the collapsed item as
+        # a collapsed break does, counted in every split whatever its test,
+        # and a held view counts it among the kinds.
+        d.breaks = [{"cell": "b", "kind": "unjudged", "metric": "collapsed", "x": 2.0}]
+        for split in ("dev", "validation", "test"):
+            with self.subTest(split=split):
+                j = objective.judge(d, split, guardrails={})
+                self.assertEqual([b["counted"] for b in j.breaks], [True])
+                self.assertEqual([n for n, ok in j.items if not ok], ["primary", "collapsed"])
+        self.assertIn("breaks by kind (surviving Holm, of those found): collapsed 0 (0), worse 0 (0), guard 0 (0), "
+                      "below_one 0 (0), unjudged 1 (1), wire/useful 0", view.held("arm", "base", j))
+        d.breaks = []
+        self.assertNotIn("unjudged", view.held("arm", "base", objective.judge(d, "test", guardrails={})))
 
     def test_gather_reads_a_missing_verdict(self):
         # Over a DuckDB file of made-up runs, the arm's run at seed 2 has no
@@ -690,6 +703,9 @@ class ObjectiveTest(unittest.TestCase):
         self.assertEqual(d.collapses["v"][:3], (0, 0, 1))
         self.assertEqual(len(d.lag["v"]), 2)
         self.assertEqual((j.primary["missing"], j.primary["passed"]), (1, False))
+        # The arm score breaks the arm for it, and the collapsed item fails.
+        self.assertEqual([(b["kind"], b["x"], b["n"], b["counted"]) for b in j.breaks], [("unjudged", 1.0, 1, True)])
+        self.assertFalse(dict(j.items)["collapsed"])
 
     def test_novel_primary(self):
         d = data(["a", "b", "c"], [[0.8] * 8, [1.2] * 8, [0.9] * 8])
@@ -945,7 +961,197 @@ class ExpTest(unittest.TestCase):
         ledger.check_arms("dev-core", [self.base, {**self.base, "name": "other", "sha": "0" * 40}])
 
 
+class ControllerTest(unittest.TestCase):
+    """Every arm of a use runs one swarm controller: the verdict's trees
+    criterion reads the legacy controller's push hits alone, so two
+    controllers' collapses wouldn't be judged alike. Unset, blank, off and
+    legacy are the legacy one, as strims-sim reads STRIMS_SIM_CONTROLLER.
+    Each arm's controller is checked before anything is charged against
+    what strims-sim at its commit takes, read from its source there
+    (controller_rules: ppspp's registry, and sweep.rs's knob and
+    controller_takes): the made-up arms' commits a sim whose registry
+    holds `pull` too (RULES), and HEAD's flags."""
+
+    RULES = {"names": ("legacy", "pull"), "legacy": "legacy", "off": True, "loops": True, "prefixes": ("pool-",),
+             "unread": ()}
+
+    def setUp(self):
+        self.base = {"name": "base", "ref": "HEAD", "sha": "a" * 40, "env": {}}
+        # Two commits of other builds: no arm is refused as the other's rows.
+        for p in (mock.patch.object(ledger, "build_key", side_effect=lambda sha: sha),
+                  mock.patch.object(ledger, "controller_rules", side_effect=lambda *_: self.RULES)):
+            p.start()
+            self.addCleanup(p.stop)
+        flags_at_head(self)
+
+    def arm(self, value, name="cand", **env):
+        return {"name": name, "ref": "HEAD", "sha": "b" * 40, "env": {"STRIMS_SIM_CONTROLLER": value, **env}}
+
+    def test_rules_read_at_the_commit(self):
+        # HEAD's: its registry's names, legacy and pull first, each quoted
+        # there, and nothing unread.
+        head = lab.git("rev-parse", "HEAD")
+        registry = git(objective.ROOT, "show", f"{head}:{ledger.CONTROLLER_REGISTRY}")
+        got = real_controller_rules(head)
+        self.assertEqual(got["names"][:2], ("legacy", "pull"))
+        self.assertTrue(all(f'"{n}"' in registry for n in got["names"]), got)
+        self.assertEqual({k: v for k, v in got.items() if k != "names"},
+                         {"legacy": "legacy", "off": True, "loops": True, "prefixes": ("pool-",), "unread": ()})
+        # Each commit's own: a repo whose sim reads no knob; one that takes
+        # no `off` and has no controller_takes (as e5032e88a's); one whose
+        # registry names two more, by a const and by a string past a
+        # comment, and whose controller_takes refuses the loops and two
+        # prefixes; then, beside that controller_takes, what the bench
+        # can't read: a const of another module, a path to one, a static
+        # array, and controller_takes renamed.
+        registry_rs = ('pub(crate) const LEGACY: &str = "legacy";\nconst PULL: &str = "pull";\n'
+                       "const CONTROLLERS: &[(&str, Make)] = &[\n    (LEGACY, || Control::Legacy(Box::default())),\n"
+                       "{}];\n")
+        takes = ("fn controller_takes(kind: K, exp: &[&str], loops: bool) {\n    if loops {\n        return Err(x);\n"
+                 '    }\n    if let Some(f) = exp.iter().find(|f| f.starts_with("pool-") || f.starts_with("seed-")) {\n'
+                 "    }\n}\n")
+        knob = 'fn controller_knob() {\n    let v = env("STRIMS_SIM_CONTROLLER")?;\n}\n'
+        off = 'fn parse_controller(v: &str) {\n    match v.trim() {\n        "off" | "" => Ok(None),\n    }\n}\n'
+        pull = "    (pull::NAME, || x()),\n"
+        two = ("    (PULL, || Control::Other(Box::new(Pull::new(1, 2)))),\n"
+               '    // the probe (a test\'s, "for now")\n    ("probe", || x()),\n')
+        commits = [
+            ("fn exp_knob() {}\n", registry_rs.format("")),
+            ("fn parse_controller(v: &str) -> Result<SwarmControllerKind, String> {\n    v.trim().parse()\n}\n" + knob,
+             registry_rs.format("")),
+            (off + takes + knob, registry_rs.format(two)),
+            (off + takes + knob, "use super::pull::NAME as PROBE;\n" + registry_rs.format("    (PROBE, || x()),\n")),
+            (off + takes + knob, registry_rs.format(pull)),
+            (off + takes + knob, registry_rs.replace("const CONTROLLERS", "static CONTROLLERS").format(pull)),
+            (off + takes.replace("controller_takes", "controller_allows") + knob, registry_rs.format("")),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            src, reg = repo / "crates" / "strims-sim" / "src", repo / Path(ledger.CONTROLLER_REGISTRY).parent
+            src.mkdir(parents=True)
+            reg.mkdir(parents=True)
+            git(repo, "init", "-q")
+            shas = []
+            for sweep, registry in commits:
+                (src / "sweep.rs").write_text(sweep)
+                (repo / ledger.CONTROLLER_REGISTRY).write_text(registry)
+                git(repo, "add", "-A")
+                git(repo, "commit", "-q", "-m", "knob")
+                shas.append(git(repo, "rev-parse", "HEAD"))
+            rules = [real_controller_rules(sha, repo) for sha in shas]
+            self.assertIsNone(real_controller_rules("0" * 40, repo))
+        self.assertIsNone(rules[0])
+        read = {"legacy": "legacy", "off": True, "loops": True, "prefixes": ("pool-", "seed-")}
+        entry = "its registry's CONTROLLERS entry {} is no string or const of the registry"
+        self.assertEqual(rules[1:], [
+            {"names": ("legacy",), "legacy": "legacy", "off": False, "loops": False, "prefixes": (),
+             "unread": ("its sweep.rs has no controller_takes",)},
+            {"names": ("legacy", "pull", "probe"), **read, "unread": ()},
+            {"names": ("legacy",), **read, "unread": (entry.format("PROBE"),)},
+            {"names": ("legacy",), **read, "unread": (entry.format("pull::NAME"),)},
+            {"names": (), **read, "unread": ("its registry has no const CONTROLLERS array",)},
+            {"names": ("legacy",), "legacy": "legacy", "off": True, "loops": False, "prefixes": (),
+             "unread": ("its sweep.rs has no controller_takes",)},
+        ])
+        # Whatever is unread, an unset, blank or legacy arm passes (`off`
+        # too where parse_controller takes it), and any other is refused,
+        # naming it, even one the registry's names hold.
+        at = "strims-sim at bbbbbbbbbbbb"
+        for r in rules[1:]:
+            if not r["unread"]:
+                continue
+            with self.subTest(unread=r["unread"]), mock.patch.object(self, "RULES", r):
+                for arm in ({**self.base, "sha": "b" * 40}, self.arm(" "), self.arm("legacy"), self.arm(" legacy "),
+                            *([self.arm("off")] if r["off"] else [])):
+                    ledger.check_controller(arm)
+                for value in ("pull", "probe", "Legacy", *([] if r["off"] else ["off"])):
+                    why = (rf"^cand sets STRIMS_SIM_CONTROLLER {value}, but the bench can't read what {at} takes "
+                           rf"\({re.escape('; '.join(r['unread']))}\), so it takes the legacy controller alone there; "
+                           "nothing is spent$")
+                    with self.assertRaisesRegex(Refused, why):
+                        ledger.check_arms("dev-core", [self.base, self.arm(value)])
+
+    def test_checked_before_charging(self):
+        # Taken: a name the registry has, `off` and blank; the legacy one
+        # with the loops and the pool's flags.
+        for arm in (self.arm("pull"), self.arm(" pull ", STRIMS_SIM_LOOPS="0"),
+                    self.arm("pull", STRIMS_SIM_EXP="carried-meter,push-read"), self.arm("off"), self.arm(" "),
+                    self.arm("legacy", STRIMS_SIM_LOOPS="1", STRIMS_SIM_EXP="pool-busy")):
+            ledger.check_controller(arm)
+        at = "strims-sim at bbbbbbbbbbbb"
+        for arm, why in ((self.arm("bogus"), f"^cand sets STRIMS_SIM_CONTROLLER bogus, which names no swarm controller "
+                                             rf"of {at} \(its registry's: legacy, pull\); nothing is spent$"),
+                         (self.arm("Legacy"), "STRIMS_SIM_CONTROLLER Legacy, which names no swarm controller"),
+                         (self.arm("pull", STRIMS_SIM_LOOPS=" 1 "),
+                          f"^cand sets STRIMS_SIM_LOOPS=1 with STRIMS_SIM_CONTROLLER pull, which {at} refuses "
+                          r"\(its controller_takes: .*\); nothing is spent$"),
+                         (self.arm("pull", STRIMS_SIM_LOOPS="+1"), "STRIMS_SIM_LOOPS=1 with"),
+                         (self.arm("pull", STRIMS_SIM_EXP="push-read, pool-busy,pool-shed"),
+                          f"^cand sets STRIMS_SIM_EXP pool-busy, pool-shed with STRIMS_SIM_CONTROLLER pull, which "
+                          rf"{at} refuses \(its controller_takes: .*\); nothing is spent$")):
+            with self.subTest(env=arm["env"]):
+                for check in (ledger.check_controller, lambda a: ledger.check_arms("dev-core", [self.base, a])):
+                    with self.assertRaisesRegex(Refused, why):
+                        check(arm)
+        # A sim that takes no `off` (e5032e88a's) refuses it; one that
+        # reads no STRIMS_SIM_CONTROLLER runs the legacy controller, which
+        # an arm naming another would not get.
+        with mock.patch.object(self, "RULES", {**self.RULES, "off": False}):
+            with self.assertRaisesRegex(Refused, "STRIMS_SIM_CONTROLLER off, which names no swarm controller"):
+                ledger.check_controller(self.arm("off"))
+        with mock.patch.object(ledger, "controller_rules", return_value=None):
+            for value in ("legacy", "off", " "):
+                ledger.check_controller(self.arm(value))
+            with self.assertRaisesRegex(Refused, f"^cand sets STRIMS_SIM_CONTROLLER pull, but {at} reads no "
+                                                 r"STRIMS_SIM_CONTROLLER \(crates/strims-sim/src/sweep.rs\): it would "
+                                                 "run the legacy controller; nothing is spent$"):
+                ledger.check_arms("dev-core", [self.base, self.arm("pull")])
+
+    def test_one_build_compares_the_controller_as_it_runs(self):
+        # Unset, blank, off and legacy are one setting: two arms of one
+        # build so are refused as the same rows; so are two spellings of
+        # another controller.
+        with mock.patch.object(ledger, "build_key", return_value="k1"):
+            for value in ("", " ", "off", "legacy", " legacy "):
+                with self.assertRaisesRegex(Refused, r"^base and cand are one build of strims-sim .* with the same "
+                                                     "settings: .*; nothing is spent$"):
+                    ledger.check_arms("dev-core", [self.base, self.arm(value)])
+            with self.assertRaisesRegex(Refused, "base and cand are one build"):
+                ledger.check_arms("dev-core", [self.arm("pull", "base"), self.arm(" pull ")])
+            ledger.check_arms("dev-core", [self.arm("pull", "base"), self.arm("pull", STRIMS_SIM_LOOPS="0")])
+        self.assertEqual(ledger.settings_of(self.arm(" off ", STRIMS_SIM_EXP="push-read")),
+                         {"STRIMS_SIM_EXP": "push-read"})
+        self.assertEqual(ledger.settings_of(self.arm(" pull ")), {"STRIMS_SIM_CONTROLLER": "pull"})
+
+    def test_one_controller(self):
+        self.assertEqual(ledger.controller_of(self.base), "legacy")
+        for value in ("", " ", "off", " off ", "legacy", " legacy "):
+            self.assertEqual(ledger.controller_of(self.arm(value)), "legacy", repr(value))
+            for kind in spec.KINDS:
+                ledger.check_arms(kind, [self.base, self.arm(value)])
+        self.assertEqual(ledger.controller_of(self.arm(" pull ")), "pull")
+        for kind in spec.KINDS:
+            ledger.check_arms(kind, [{**self.arm("pull", "base"), "sha": "c" * 40}, self.arm(" pull ")])
+
+    def test_different_controllers_refused(self):
+        why = (r"^the arms run different swarm controllers \(base the legacy one, cand the pull one: "
+               r"STRIMS_SIM_CONTROLLER\): the verdict's trees criterion isn't defined across controllers, .*"
+               r"; nothing is spent$")
+        for base_value in (None, "", "off", "legacy"):
+            base = self.base if base_value is None else self.arm(base_value, "base")
+            for kind in spec.KINDS:
+                with self.assertRaisesRegex(Refused, why):
+                    ledger.check_arms(kind, [base, self.arm("pull")])
+        # The base's own, against a legacy arm; and of a diagnostic use's
+        # arms, any.
+        with self.assertRaisesRegex(Refused, r"\(base the pull one, cand the legacy one"):
+            ledger.check_arms("dev-core", [self.arm("pull", "base"), self.arm("legacy")])
+        with self.assertRaisesRegex(Refused, r"base the legacy one, cand the legacy one, diag the pull one"):
+            ledger.check_arms("dev-core", [self.base, self.arm("off"), {**self.arm("pull", "diag"), "sha": "c" * 40}])
+
+
 real_exp_rules = ledger.exp_rules
+real_controller_rules = ledger.controller_rules
 
 
 @functools.cache
@@ -1008,7 +1214,7 @@ REFERENCE_VERDICTS = {
     "delivery-under": True, "delivery-over": False, "delivery-late": True, "delivery-window": True,
     "p90-one-of-ten": False, "p90-two-of-nineteen": True, "slope-over": True, "slope-under": False,
     "slope-at": False, "floor-over": True, "floor-under": False, "slope-window-short": False,
-    "slope-window-long": True,
+    "slope-window-long": True, "hits-zero": True, "hits-unknown": False, "hits-absent": False,
 }
 
 
@@ -1761,13 +1967,15 @@ class LedgerTest(unittest.TestCase):
         # The reference fixture exercises every gate item, passing and
         # failing, every break kind an unranked arm_score gives, and every
         # waiver: the infeasible cell and pairs, defector_saturated, a base
-        # that collapsed, a break Holm leaves uncounted; a pair missing, the
-        # novel primary. Its judgements are the same every time.
+        # that collapsed, a break Holm leaves uncounted; a pair missing, a
+        # run without a verdict, the novel primary. Its judgements are the
+        # same every time.
         got = real_reference()
         self.assertEqual(got, real_reference())
         first = ["dev-good", "dev-bad", "dev-slow", "validation-bad", "test-good"]
         self.assertEqual(list(got), first + ["dev-verdicts", "dev-breaks", "dev-tie", "dev-near", "dev-alpha",
-                                             "dev-alpha-tie", "dev-margins", "validation-holm"])
+                                             "dev-alpha-tie", "dev-margins", "validation-holm", "dev-unjudged",
+                                             "dev-hits-absent", "validation-unjudged"])
         items = ["primary", "collapsed", *lab.GUARDRAILS, "wire/useful"]
         judged = {n: g["judgement"] for n, g in got.items()}
         for n in ("dev-good", "test-good"):
@@ -1797,7 +2005,8 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual((judged["test-good"]["novel"]["cells"], judged["dev-good"]["novel"]), (2, None))
         # The threshold cases sit where their cells say: a collapse break
         # in each verdict cell whose probe collapsed, and none in the others.
-        collapsed = {n for n, c in REFERENCE_VERDICTS.items() if c and n not in ("healthy", "collapsed")}
+        collapsed = {n for n, c in REFERENCE_VERDICTS.items()
+                     if c and n not in ("healthy", "collapsed") and not n.startswith("hits-")}
         self.assertEqual({b["cell"] for b in judged["dev-verdicts"]["breaks"]}, {f"verdict-{n}" for n in collapsed})
         self.assertTrue(all(b["kind"] == "collapsed" for b in judged["dev-verdicts"]["breaks"]))
         self.assertEqual([(b["cell"], b["kind"], b["metric"]) for b in judged["dev-breaks"]["breaks"]],
@@ -1819,6 +2028,27 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(judged["dev-margins"]["primary"]["dropped"], 1)
         self.assertEqual([(b["cell"], b["metric"], b["p"], b["counted"]) for b in judged["validation-holm"]["breaks"]],
                          [("holm-tie", "delivery", 0.01, True)])
+        # Runs without a verdict: an unjudged break in each cell holding
+        # one, the collapsed item failing on them and their pairs missing
+        # from the primary; hits 0 over a span collapses the arm's run,
+        # hits -1 (another controller's) doesn't.
+        unjudged = judged["dev-unjudged"]
+        self.assertEqual([(b["cell"], b["kind"], b["x"], b["counted"]) for b in unjudged["breaks"]],
+                         [("unjudged", "unjudged", 2.0, True), ("media-unjudged", "unjudged", 1.0, True)])
+        self.assertEqual([i for i, ok in unjudged["items"] if not ok], ["primary", "collapsed"])
+        self.assertEqual((unjudged["primary"]["missing"], unjudged["primary"]["collapsed"]), (3, 4))
+        # A series without hits is read as none in every second: the arm's
+        # run of one doesn't collapse.
+        self.assertEqual((judged["dev-hits-absent"]["breaks"], judged["dev-hits-absent"]["passed"]), ([], True))
+        # Holm's families are a break rule and metric each: the unjudged
+        # break (p 0) counts, and the collapsed break beside it is tested
+        # in its own family at alpha / 2, which it misses.
+        held = judged["validation-unjudged"]
+        self.assertEqual([(b["cell"], b["kind"], b["counted"]) for b in held["breaks"]],
+                         [("unjudged", "unjudged", True), ("verdict-streak-8-at-startup", "collapsed", False)])
+        streak = held["breaks"][1]["p"]
+        self.assertTrue(objective.ALPHA / 2 < streak <= objective.ALPHA, streak)
+        self.assertEqual([i for i, ok in held["items"] if not ok], ["primary", "collapsed"])
 
     def test_reference_verdicts(self):
         # Each run's verdict is computed: verdict.py judges its series
@@ -1834,6 +2064,7 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual((s["lag"], s["hits"], s["frames"][1]),
                          ([[100, 7, 7, 100, 100], [100, 8, 8, 100, 100]], [5, 200, 200, 200, 200],
                           [100, 100, 10, 13, 100]))
+        self.assertNotIn("hits", objective.series_of({"hits": False, "secs": 5}))
 
     def test_mutants_apply(self):
         # Every mutant of the mutation check names text its file holds
@@ -2095,7 +2326,7 @@ class LedgerTest(unittest.TestCase):
         def catalog():
             if os.environ.get("SIM_DB_ROOT") == str(self.ledger.sim_db):
                 raise SystemExit("val-chain-tcp at 7123: no such flush")
-            return mock.Mock()
+            return mock.Mock(**{"unjudged_lines.return_value": []})
         with mock.patch.object(lab_suite, "catalog", side_effect=catalog), \
                 mock.patch.object(ledger, "rows_gone", return_value=0), self.assertRaises(Refused) as got:
             ledger.rebaseline(self.ledger, "a fix", pins=self.pins(), paths=self.paths, say=self.said.append)
@@ -2197,11 +2428,13 @@ def judgement_path():
         if p.parent.name == "__pycache__":
             # A module loaded from its bytecode: its source's.
             p = p.parent.parent / (p.name.split(".")[0] + ".py")
-        if p.is_relative_to(root):
-            files.add(str(p.relative_to(root)))
-        elif "site-packages" in p.parts:
+        # A library's file first: hack/.venv, its site-packages among it,
+        # may be the checkout's own.
+        if "site-packages" in p.parts:
             top = p.parts[p.parts.index("site-packages") + 1]
             dists.add(re.split(r"[.-]", top.lstrip("_"))[0])
+        elif p.is_relative_to(root):
+            files.add(str(p.relative_to(root)))
     return files, dists
 
 
@@ -2537,6 +2770,42 @@ class RunnerTest(unittest.TestCase):
             self.assertIsNone(catalog.main_key()[0])
             self.assertEqual(catalog.owns({"verdict_version": "other", "scoring_version": "other"}),
                              {"verdicts": True, "scoring": True})
+
+    def test_index_says_the_runs_without_a_verdict_held_by_count(self):
+        # The runs the verdict failed on, which no later index names: the
+        # shared catalog's index (ledger.index, a re-score's; the runner's
+        # through simlab.suite's index_catalog) says each source's with
+        # their keys and errors, a held use's private catalog their count
+        # alone, its index held too (its warnings' counts alone). The
+        # runner hands its use's split to both of its indexes.
+        from simlab import catalog
+
+        runs = {"held-cell/7001": "ValueError: no such second", "held-cell/7002": "ValueError: no such second"}
+        got = catalog.Indexed(unjudged={"suite/wt/inv": runs})
+        for held, want in ((False, [catalog.verdict.unjudged_text("suite/wt/inv", runs)]),
+                           (True, ["verdicts: 2 runs in 1 sources have no verdict, the verdict failing on them: no "
+                                   "collapse count holds them, and a scorecard or arm score of them says so"])):
+            err, asked = io.StringIO(), []
+            with mock.patch.object(lab.catalog(), "index", lambda quiet, held_use: asked.append(held_use) or got), \
+                    contextlib.redirect_stderr(err):
+                ledger.index(self.tmp / "sim-db" if held else None, held=held)
+            self.assertEqual((err.getvalue(), asked), ("".join(f"{x}\n" for x in want), [held]))
+            if held:
+                self.assertFalse(re.search("held-cell|7001|ValueError|suite/wt", err.getvalue()))
+        for held in (False, True):
+            with mock.patch.object(lab, "run_cells", return_value=({}, [])) as run_cells:
+                local = runner.Local.__new__(runner.Local)
+                local.cells, local.arms, local.slots, local.mem_gib, local.held = [], [], 1, 1, held
+                local.labels, local.runs = {}, {}
+                local.run(self.tmp)
+            self.assertEqual(run_cells.call_args.kwargs["held_use"], held)
+        for held in (False, True):
+            with mock.patch.object(runner, "Local") as local, \
+                    mock.patch.object(runner.spec, "subset", return_value={}), \
+                    mock.patch.object(runner.ledger_lib, "use", return_value="used"):
+                self.assertEqual(runner.run_use(None, "validation", "lane", [], "note", "local", [{"name": "c"}], [1],
+                                                held, None, 1, 1, (), True, print), "used")
+            self.assertEqual(local.call_args.args[-1], held)
 
     def test_file_cells(self):
         chain = spec.by_name(spec.VALIDATION)["val-chain-tcp"]
@@ -3033,6 +3302,9 @@ class FarmArmsTest(FakeFarmTest):
             self.assertEqual(sides[a["name"]], {(c, s): (f"{name}:{a['name']}:{s}", f"farm/{run['run']}/local/0")
                                                 for c, name in zip(self.CELLS, names) for s in (7101, 7102)})
         self.assertEqual(self.shared_state(), [])
+        # Its index is the private catalog's: it says only how many runs
+        # the verdict failed on (simlab.suite's index_catalog).
+        self.assertEqual([c.args for c in lab.index_catalog.call_args_list], [(True,)])
 
     def test_arm_the_matrices_cant_take_refused(self):
         # An arm write_matrices can't write (a setting's value not a string,

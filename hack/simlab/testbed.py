@@ -754,9 +754,12 @@ def run_env(kind, cell):
     knobs testbed_tables adds to the run's (its arrivals), and the topology
     file (topologies/<name>, relative to the matrices). A cell's swarm
     controller (STRIMS_SIM_CONTROLLER) is every node's --controller, in
-    NODE_ARGS and BROWSER_ARGS, which testbed_tables reads back as the
-    twin's knob; unset, blank, off or legacy (every node's default) adds
-    none, so a legacy cell's runs keep their settings and keys."""
+    NODE_ARGS (and a browsers cell's BROWSER_ARGS, which only it sets),
+    which testbed_tables reads back as the twin's knob; unset (the legacy
+    one, every node's default) adds none, so a legacy cell's runs keep
+    their settings and keys. A cell that names the legacy one (blank, off
+    or legacy) is refused: its env would differ from its runs' knobs,
+    which never name it, and its runs would key apart from it."""
     env = cell["env"]
     viewers = int(env["STRIMS_SIM_CAL_VIEWERS"])
     mbit = float(env.get("STRIMS_SIM_CAL_SEED_UP_MBIT", "10"))
@@ -770,8 +773,11 @@ def run_env(kind, cell):
     args = []
     if "STRIMS_SIM_CHUNK" in env:
         args.append(f"--chunk {env['STRIMS_SIM_CHUNK']} --munro {env['STRIMS_SIM_MUNRO']}")
-    controller = env.get("STRIMS_SIM_CONTROLLER", "").strip()
-    if controller not in ("", "off", "legacy"):
+    if "STRIMS_SIM_CONTROLLER" in env:
+        controller = env["STRIMS_SIM_CONTROLLER"].strip()
+        if controller in ("", "off", "legacy"):
+            raise ValueError(f"cell {cell['name']}: STRIMS_SIM_CONTROLLER={env['STRIMS_SIM_CONTROLLER']!r} names the "
+                             "legacy controller, every node's default: leave it unset")
         args.append(f"--controller {controller}")
     if args:
         out["NODE_ARGS"] = " ".join(args)

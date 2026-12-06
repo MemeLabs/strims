@@ -4,7 +4,8 @@
 """simlab.query over golden_cli's fixture cache and farm state (the text
 simdb.py prints of it is golden_cli's):
 
-  Views        a selection's views and their connection; a selection of
+  Views        a selection's views and their connection; a declared
+               counter's -1 read NULL, as in the lake; a selection of
                nothing refused
   Sql          a script's Results, their text the CLI's, an error's LINE
                the CLI's
@@ -138,6 +139,30 @@ class Views(Fixture):
                 self.assertEqual([r["k"] for r in got], ["k1", "k2"][-len(paths):])
                 for r in got:
                     self.assertFalse(set(store_host.RETIRED_RUN_COLS) & set(r), r)
+
+    def test_a_counters_none_reads_null_as_in_the_lake(self):
+        # A bins file of declared counters at -1 (the legacy controller's
+        # under another), a numeric column fields.toml doesn't declare and a
+        # text one: the view reads every numeric column's -1 but the ids'
+        # NULL, declared or not, and the ids and the text as written, as the
+        # lake's view does (the same columns: catalog.none_all_read); a
+        # table without a none of -1 as written.
+        from simlab import catalog
+
+        d = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        f = str(d / "bins.parquet")
+        with mock.patch.object(store_host, "EXECUTOR", None):
+            store_host.duck(f"COPY (SELECT 'k' AS k, 's' AS src, -1::BIGINT AS bin, -1::BIGINT AS t_ms, "
+                            "-1::BIGINT AS hits, -1::BIGINT AS seed_up_queue_ms, 5::BIGINT AS pushed, "
+                            "-1::BIGINT AS seed_meter, -1::DECIMAL(9, 3) AS share, '-1' AS note) "
+                            f"TO {store_host.q(f)};", out=None)
+        got = store.execute(f"SELECT {query.none_read('bins', [f])} FROM read_parquet({store_host.q(f)}) x;")
+        self.assertEqual(got, [{"k": "k", "src": "s", "bin": -1, "t_ms": -1, "hits": None, "seed_up_queue_ms": None,
+                                "pushed": 5, "seed_meter": None, "share": None, "note": "-1"}])
+        self.assertEqual(query.none_read("viewers", [f]), "x.*")
+        lake = catalog.view_sql("bins", query.column_types([f]), "bins", {})
+        nulled = {c for c in query.column_types([f]) if f"nullif(x.{store_host.ident(c)}, -1)" in lake}
+        self.assertEqual(nulled, {"hits", "seed_up_queue_ms", "pushed", "seed_meter", "share"})
 
     def test_a_selection_of_nothing_is_refused(self):
         with self.assertRaises(query.Refused) as cm:

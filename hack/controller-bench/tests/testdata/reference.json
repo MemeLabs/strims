@@ -1,5 +1,5 @@
 {
- "about": "The controller bench's reference fixture (objective.reference): made-up runs of five arms over cells, and judgements of them, each of its arm against its base over its cells at its seeds. The first five, over the first seven cells at seeds 1 to 8, exercise every gate item, every break kind arm_score gives an unranked arm (collapsed, worse, guard, below_one) and every waiver (an infeasible cell, a pair under the feasibility threshold, defector_saturated, a base that collapsed, a break Holm's step-down leaves uncounted), and a pair missing. The others hold cases on both sides of each threshold and comparison the judgement path decides by, each cell's why saying which: the collapse verdict's (dev-verdicts, a cell for each series shape), arm_score's rules and waiver (dev-breaks), the primary's bound and collapse test and the wire's bound (dev-tie, dev-near, dev-alpha, dev-alpha-tie), the pair margins' threshold (dev-margins) and Holm's step (validation-holm); tests/mutate_reference.py holds each such change to changing a judgement. Each run is its series shape (series, as objective.series_of reads one; verdict.py judges whether it collapsed), then its row's columns; written is what a media cell's base runs wrote each second. Every ledger header records the judgements; a rebaseline re-judges them and refuses any difference. Fixed: a change to it is refused as any other difference.",
+ "about": "The controller bench's reference fixture (objective.reference): made-up runs of five arms over cells, and judgements of them, each of its arm against its base over its cells at its seeds. The first five, over the first seven cells at seeds 1 to 8, exercise every gate item, every break kind arm_score gives an unranked arm (collapsed, worse, guard, below_one) and every waiver (an infeasible cell, a pair under the feasibility threshold, defector_saturated, a base that collapsed, a break Holm's step-down leaves uncounted), and a pair missing. The others hold cases on both sides of each threshold and comparison the judgement path decides by, each cell's why saying which: the collapse verdict's (dev-verdicts, a cell for each series shape), arm_score's rules and waiver (dev-breaks), the primary's bound and collapse test and the wire's bound (dev-tie, dev-near, dev-alpha, dev-alpha-tie), the pair margins' threshold (dev-margins), Holm's step (validation-holm), runs without a verdict and the trees' reading of a second's hits (dev-unjudged), a series without hits (dev-hits-absent), and Holm's families, a rule and metric each, an unjudged break (its p 0) beside a collapsed break at the step (validation-unjudged); tests/mutate_reference.py holds each such change to changing a judgement. Each run is its series shape (series, as objective.series_of reads one; verdict.py judges whether it collapsed), or null for a run the index judged nothing of (no verdict), then its row's columns; written is what a media cell's base runs wrote each second. Every ledger header records the judgements; a rebaseline re-judges them and refuses any difference. Fixed: a change to it is refused as any other difference.",
  "series": {
   "healthy": {
    "why": "every second healthy"
@@ -92,6 +92,18 @@
    "why": "no frames until second 10, then lag rising 64 ms a second from 1312 ms to second 36: collapsed; not with LAG_SLOPE_SECS 21",
    "set": [["frames", 0, 10, 0], ["lag", 0, 10, -1]],
    "ramp": [["lag", 10, 37, 1312, 64]]
+  },
+  "hits-zero": {
+   "why": "no push hits (0 of 100) in seconds 30 to 49, a tree share of 0: collapsed; not where a second's share is read from hits above 0 alone",
+   "set": [["hits", 30, 50, 0]]
+  },
+  "hits-unknown": {
+   "why": "hits -1 in seconds 30 to 49 (another controller's series: none counted), no tree share there: healthy; collapsed where -1 is read as a count",
+   "set": [["hits", 30, 50, -1]]
+  },
+  "hits-absent": {
+   "why": "no hits at all (a series without them, as another controller's may be), no tree share in any second: healthy; collapsed where a series without hits is read as 0 hits a second",
+   "hits": false
   }
  },
  "cells": [
@@ -277,6 +289,36 @@
     "STRIMS_SIM_CAL_MESH": "full",
     "STRIMS_SIM_CAL_SECS": "60",
     "STRIMS_SIM_CAL_SEED_UP_MBIT": "3.136516006500353",
+    "STRIMS_SIM_CAL_VIEWERS": "3",
+    "STRIMS_SIM_HOSTILE": "off",
+    "STRIMS_SIM_CORPUS": "star",
+    "STRIMS_SIM_CORPUS_KBIT": "2097.152c"
+   }
+  },
+  {
+   "name": "verdict-hits-zero",
+   "why": "the arm's seed 5 runs series hits-zero, every other run healthy, lag x0.9: the arm's 1 collapsed run of 8 or none"
+  },
+  {
+   "name": "verdict-hits-unknown",
+   "why": "the arm's seed 5 runs series hits-unknown, every other run healthy, lag x0.9: no collapsed run, or the arm's 1 of 8"
+  },
+  {
+   "name": "verdict-hits-absent",
+   "why": "the arm's seed 5 runs series hits-absent, every other run healthy, lag x0.9: no collapsed run, or the arm's 1 of 8"
+  },
+  {
+   "name": "unjudged",
+   "why": "lag x0.9; the base's run at seed 1 collapsed and the arm's has no verdict, the arm's at seed 2 collapsed and the base's has no verdict, the arm's at seeds 3 and 4 collapsed: the collapse test over seeds 3 to 8 alone (0 and 2 of 6), seeds 1 and 2 missing from the primary, an unjudged break of 2 seeds"
+  },
+  {
+   "name": "media-unjudged",
+   "why": "a media cell as media (its base's runs at seeds 3 and 4 dropped from the primary, under THRESHOLD): the base's run at seed 6 has no verdict and the arm's collapsed, the arm's at seed 7 collapsed: the collapse test over the kept pairs with both verdicts (seeds 1, 2, 5, 7 and 8: 0 and 1 of 5), seed 6 missing from the primary, an unjudged break of 1 seed",
+   "test": "meter_corpus::meter_corpus",
+   "env": {
+    "STRIMS_SIM_CAL_MESH": "full",
+    "STRIMS_SIM_CAL_SECS": "60",
+    "STRIMS_SIM_CAL_SEED_UP_MBIT": "3.136516",
     "STRIMS_SIM_CAL_VIEWERS": "3",
     "STRIMS_SIM_HOSTILE": "off",
     "STRIMS_SIM_CORPUS": "star",
@@ -707,6 +749,56 @@
     "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, 2097.152, 1.0],
     "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, 2097.152, 1.0],
     "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, 2097.152, 1.0],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, 2097.152, 1.0],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, 2097.152, 1.0]
+   },
+   "verdict-hits-zero": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "verdict-hits-unknown": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "verdict-hits-absent": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "unjudged": {
+    "1": ["collapsed", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": [null, 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "media-unjudged": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, 2097.152, 1.0],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, 2097.152, 1.0],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, 2097.152, 1.0],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, 2097.152, 1.0],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, 2097.152, 1.0],
+    "6": [null, 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, 2097.152, 1.0],
     "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, 2097.152, 1.0],
     "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, 2097.152, 1.0]
    }
@@ -1279,6 +1371,56 @@
     "6": ["healthy", 1080.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, 2097.152, 1.0],
     "7": ["healthy", 1215.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, 2097.152, 1.0],
     "8": ["healthy", 810.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, 2097.152, 1.0]
+   },
+   "verdict-hits-zero": {
+    "1": ["healthy", 945.0, 1134.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["healthy", 1080.0, 1296.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["healthy", 1215.0, 1458.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["healthy", 810.0, 972.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["hits-zero", 945.0, 1134.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["healthy", 1080.0, 1296.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["healthy", 1215.0, 1458.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["healthy", 810.0, 972.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "verdict-hits-unknown": {
+    "1": ["healthy", 945.0, 1134.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["healthy", 1080.0, 1296.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["healthy", 1215.0, 1458.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["healthy", 810.0, 972.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["hits-unknown", 945.0, 1134.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["healthy", 1080.0, 1296.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["healthy", 1215.0, 1458.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["healthy", 810.0, 972.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "verdict-hits-absent": {
+    "1": ["healthy", 945.0, 1134.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["healthy", 1080.0, 1296.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["healthy", 1215.0, 1458.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["healthy", 810.0, 972.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["hits-absent", 945.0, 1134.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["healthy", 1080.0, 1296.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["healthy", 1215.0, 1458.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["healthy", 810.0, 972.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "unjudged": {
+    "1": [null, 945.0, 1134.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["collapsed", 1080.0, 1296.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["collapsed", 1215.0, 1458.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["collapsed", 810.0, 972.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["healthy", 945.0, 1134.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["healthy", 1080.0, 1296.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["healthy", 1215.0, 1458.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["healthy", 810.0, 972.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "media-unjudged": {
+    "1": ["healthy", 945.0, 1134.0, 2091.0, 3100.8, 2580.6, 0.995, 1890.0, 4000.0, 1.102, 2097.152, 1.0],
+    "2": ["healthy", 1112.4, 1334.88, 2037.0, 2987.6, 2483.2, 0.995, 2224.8, 4000.0, 1.104, 2097.152, 1.0],
+    "3": ["healthy", 3969.0, 4762.8, 2171.5, 3151.2, 2615.9, 0.995, 7938.0, 4000.0, 1.106, 2097.152, 1.0],
+    "4": ["healthy", 2754.0, 3304.8, 2178.0, 3128.4, 2593.8, 0.995, 5508.0, 4000.0, 1.108, 2097.152, 1.0],
+    "5": ["healthy", 916.65, 1099.98, 2340.0, 3328.0, 2756.0, 0.995, 1833.3, 4000.0, 1.11, 2097.152, 1.0],
+    "6": ["collapsed", 1090.8, 1308.96, 2300.0, 3240.0, 2680.0, 0.995, 2181.6, 4000.0, 1.112, 2097.152, 1.0],
+    "7": ["collapsed", 1202.85, 1443.42, 2420.5, 3378.4, 2791.3, 0.995, 2405.7, 4000.0, 1.114, 2097.152, 1.0],
+    "8": ["healthy", 842.4, 1010.88, 2352.0, 3253.6, 2685.2, 0.995, 1684.8, 4000.0, 1.116, 2097.152, 1.0]
    }
   }
  },
@@ -1299,6 +1441,16 @@
     "2": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
     "3": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
     "4": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
+    "5": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
+    "6": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
+    "7": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
+    "8": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25]
+   },
+   "media-unjudged": {
+    "1": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
+    "2": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
+    "3": [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
+    "4": [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
     "5": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
     "6": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
     "7": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
@@ -1435,6 +1587,36 @@
    "infeasible": [],
    "novel": null,
    "cells": ["holm-tie", "tie", "near", "alpha-a", "alpha-b"],
+   "seeds": [1, 2, 3, 4, 5, 6, 7, 8]
+  },
+  {
+   "name": "dev-unjudged",
+   "base": "base",
+   "arm": "probe",
+   "split": "dev",
+   "infeasible": [],
+   "novel": null,
+   "cells": ["verdict-hits-zero", "verdict-hits-unknown", "unjudged", "media-unjudged"],
+   "seeds": [1, 2, 3, 4, 5, 6, 7, 8]
+  },
+  {
+   "name": "dev-hits-absent",
+   "base": "base",
+   "arm": "probe",
+   "split": "dev",
+   "infeasible": [],
+   "novel": null,
+   "cells": ["verdict-hits-absent"],
+   "seeds": [1, 2, 3, 4, 5, 6, 7, 8]
+  },
+  {
+   "name": "validation-unjudged",
+   "base": "base",
+   "arm": "probe",
+   "split": "validation",
+   "infeasible": [],
+   "novel": null,
+   "cells": ["unjudged", "verdict-streak-8-at-startup"],
    "seeds": [1, 2, 3, 4, 5, 6, 7, 8]
   }
  ]

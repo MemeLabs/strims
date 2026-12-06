@@ -122,7 +122,9 @@ told only that the use failed (ledger.use), and its farm run's output
 private/<id>/farm.log. Its index is of the private cache under the
 ledger's sim-db/, a lake other than the main checkout's, whose verdicts
 are that lake's own (simlab.catalog.owns): none goes to a checkout's
-private copy (target/sim-db-private).
+private copy (target/sim-db-private), and of the runs the verdict
+failed on it says how many alone, never their keys or errors
+(simlab.suite's index_catalog).
 
 # Interrupts
 
@@ -286,10 +288,12 @@ def interruptible():
 class Local:
     """A use's local runs: each arm's binary (built at construction) and
     label, and run(work), every arm's jobs in one run_cells invocation
-    (one experiment): each arm's side and the failures."""
+    (one experiment): each arm's side and the failures. A held use's
+    (`held`) index of them says only how many runs the verdict failed on
+    (simlab.suite's index_catalog)."""
 
-    def __init__(self, cells, seeds, arms, slots, mem_gib, say):
-        self.cells, self.arms, self.slots, self.mem_gib = cells, arms, slots, mem_gib
+    def __init__(self, cells, seeds, arms, slots, mem_gib, say, held=False):
+        self.cells, self.arms, self.slots, self.mem_gib, self.held = cells, arms, slots, mem_gib, held
         self.labels, self.runs = {}, {}
         built = {}
         for a in arms:
@@ -304,7 +308,8 @@ class Local:
             f"({len(cells) * len(seeds) * len(self.runs)} runs at most)")
 
     def run(self, work):
-        rows, failures = lab.run_cells(file_cells(self.cells, work), self.runs, self.slots, self.mem_gib, work=work)
+        rows, failures = lab.run_cells(file_cells(self.cells, work), self.runs, self.slots, self.mem_gib, work=work,
+                                       held_use=self.held)
         return {a["name"]: rows.get(self.labels[a["name"]], {}) for a in self.arms}, failures
 
 
@@ -567,7 +572,7 @@ class Farm:
                 charged.record(farm_usd=round(cost_since(self.run_name, began), 4), farm_run=self.run_name)
             if code:
                 raise Refused(f"farm.py run exited {code}")
-            jobs = lab.farm_jobs(self.suite_name, self.cells)
+            jobs = lab.farm_jobs(self.suite_name, self.cells, held_use=self.held)
             if self.held:
                 self.own(jobs, began)
             rows, clash = lab.by_arm(jobs, None)
@@ -685,7 +690,7 @@ def run_use(ledger, kind, lane, arms, note, where, cells, seeds, held, tokens, s
     away = [c for c in cells if c not in here]
     if away and here:
         say(f"{len(here)} cells set a file (spec.FILE_KNOBS), which a farm job can't take: they run here")
-    local = Local(here, seeds, arms, slots, mem_gib, say) if here else None
+    local = Local(here, seeds, arms, slots, mem_gib, say, held) if here else None
     remote = (Farm(away, seeds, arms, held, own_dir(ledger.root / "sim-suite") if held else None, farm_args, say)
               if away else None)
     if remote:

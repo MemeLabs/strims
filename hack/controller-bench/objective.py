@@ -63,18 +63,21 @@ An arm passes when every gate item passes:
   a run that didn't collapse.
 - collapsed, and each of suite.GUARDRAILS: arm_score's breaks, its rules
   unchanged (scoring.sql's arm_cells_of, ranked by lag): more collapsed
-  runs with a Fisher p under 0.05; delivery marked worse; a guard 'lo'
-  metric's ratio interval past GUARD_RATIO in a cell the base never
-  collapsed; defector_gain's under 1, but in a cell where both arms'
-  median dishonest lag p99 is at SATURATED_WINDOWS (1.5) live windows or
-  past them (the dishonest hosts saturated), which waives it
-  (defector_saturated, no break). Every cell and pair counts here,
-  feasible or not. In VALIDATION and TEST (HELD) a break counts only where it
-  survives Holm's step-down at ALPHA across the split's cells, a family
-  each break rule and metric: each break's p is its own test's (the
-  collapse test's Fisher p; a t-interval's, two-sided, or for the one-sided
-  rules twice the one-sided p, so that a break is a p under ALPHA), and
-  every cell without the break stands in its family at p 1.
+  runs with a Fisher p under 0.05, or seeds whose run on a side has no
+  verdict (unjudged: COLLAPSE_KINDS, the collapsed item's both); delivery
+  marked worse; a guard 'lo' metric's ratio interval past GUARD_RATIO in a
+  cell the base never collapsed; defector_gain's under 1, but in a cell
+  where both arms' median dishonest lag p99 is at SATURATED_WINDOWS (1.5)
+  live windows or past them (the dishonest hosts saturated), which waives
+  it (defector_saturated, no break). Every cell and pair counts here,
+  feasible or not. In VALIDATION and TEST (HELD) a break counts only where
+  it survives Holm's step-down at ALPHA across the split's cells, a family
+  each break rule and metric (an unjudged break's apart from a collapsed
+  one's): each break's p is its own test's (the collapse test's Fisher p;
+  a t-interval's, two-sided, or for the one-sided rules twice the
+  one-sided p, so that a break is a p under ALPHA), and every cell without
+  the break stands in its family at p 1. An unjudged break has no test,
+  its p is 0 (break_p), so it always counts.
 - wire/useful: arm_score's geometric mean over cells of the wire per useful
   byte ratio is at most WIRE_BOUND.
 
@@ -111,6 +114,10 @@ WIRE_BOUND = 1.02
 BOOTSTRAP = 10000
 BOOTSTRAP_SEED = 20261204
 HELD = ("validation", "test")
+# The break kinds (arm_cells_of's) the gate's collapsed item reads: more
+# collapsed runs, and seeds whose run on a side has no verdict, whose
+# collapses no count holds.
+COLLAPSE_KINDS = ("collapsed", "unjudged")
 # The reference fixture: made-up runs of arms over cells and seeds, and
 # judgements of them, which every ledger header records (`reference`); and
 # its pin's name.
@@ -332,7 +339,7 @@ def break_p(b, data, guard_ratio):
     """A break's (arm_cells_of's) p, on the scale where it broke under
     ALPHA: the collapse test's Fisher p, a 'worse' metric's two-sided t p,
     twice a one-sided rule's p. 0, so that it counts, where its test isn't
-    known."""
+    known (an unjudged break's: seeds without a verdict are no test's)."""
     if b["kind"] == "collapsed":
         return data.collapses[b["cell"]][3]
     e = data.effects.get((b["cell"], b["metric"]))
@@ -361,10 +368,9 @@ class Data:
     whose text a DEV view shows; the use's seeds, each of which every cell
     owes a pair (None: every seed of `lag`); each pair's collapses, {cell:
     {seed: (base's, arm's)}}, None for a run without a verdict; what the
-    base's run of each pair of a media
-    cell sent, {cell: {seed: (its seconds' written, its sent_kbit, its
-    stream_per_media)}}; and those pairs' margins, {cell: {seed: margin}}
-    (pair_margins')."""
+    base's run of each pair of a media cell sent, {cell: {seed: (its
+    seconds' written, its sent_kbit, its stream_per_media)}}; and those
+    pairs' margins, {cell: {seed: margin}} (pair_margins')."""
     cells: list
     lag: dict
     collapses: dict
@@ -485,11 +491,11 @@ def judge(data, split, infeasible=(), guardrails=None, guard_ratio=None, novel=N
     wire_ok = data.wire is not None and data.wire <= WIRE_BOUND
 
     def clear(item):
-        return not any(b["counted"] and (b["kind"] == "collapsed" if item == "collapsed" else
-                                         b["kind"] != "collapsed" and b["metric"] == item) for b in breaks)
+        return not any(b["counted"] and (b["kind"] in COLLAPSE_KINDS if item == "collapsed" else
+                                         b["kind"] not in COLLAPSE_KINDS and b["metric"] == item) for b in breaks)
 
     names = ["collapsed", *guardrails]
-    names += sorted({b["metric"] for b in breaks if b["kind"] != "collapsed"} - set(names))
+    names += sorted({b["metric"] for b in breaks if b["kind"] not in COLLAPSE_KINDS} - set(names))
     items = [("primary", primary["passed"]), *((n, clear(n)) for n in names), ("wire/useful", wire_ok)]
     return Judgement(split, primary, breaks, data.wire, items, novel)
 
@@ -606,7 +612,9 @@ def series_of(shape):
     [field, from, to, value], sets seconds [from, to) of `lag`, `frames`
     (every viewer's, or a list of a value a viewer) or `hits`; and each of
     `ramp`, [field, from, to, start, step], sets a field's seconds [from, to)
-    to start + step (second - from)."""
+    to start + step (second - from). A shape whose `hits` is false has no
+    hits at all, as a series of another controller's may have none (the
+    verdict reads no hit share in any second)."""
     n, viewers, rate = shape.get("secs", 60), shape.get("viewers", 1), 100
     s = {"secs": n, "present": [viewers] * n, "rate": rate, "chunk": 1, "frame": 1, "hits": [rate * viewers] * n,
          "lag": [[shape.get("lag", 100)] * n for _ in range(viewers)],
@@ -622,6 +630,8 @@ def series_of(shape):
         for k in range(a, b):
             for i in range(viewers):
                 s[field][i][k] = start + step * (k - a)
+    if shape.get("hits") is False:
+        del s["hits"]
     return s
 
 
@@ -636,7 +646,8 @@ def reference_sql(fx, collapsed):
     """The SQL that writes fixture `fx`'s runs (reference's) into an empty
     DuckDB file: each run a job `<arm>/<cell>/<seed>` of source
     `reference`, its verdict's collapsed its series shape's (`collapsed`:
-    reference_verdicts'), its row's columns fx's columns."""
+    reference_verdicts'), none for a run whose shape is None (one the
+    index judged nothing of), its row's columns fx's columns."""
     def value(x):
         return "NULL" if x is None else repr(float(x))
 
@@ -646,11 +657,12 @@ def reference_sql(fx, collapsed):
         for cell, runs in cells.items():
             for seed, (shape, *row) in runs.items():
                 k = store_host.q(f"{arm}/{cell}/{seed}")
+                judged = ("" if shape is None else
+                          f"INSERT INTO verdicts VALUES ({k}, 'reference', {str(collapsed[shape]).lower()});\n")
                 out.append(f"INSERT INTO raw.runs (k, src, cell, arm, seed) VALUES ({k}, 'reference', "
                            f"{store_host.q(cell)}, {store_host.q(arm)}, {int(seed)});\n"
                            f"INSERT INTO jobs (k, src, sim) VALUES ({k}, 'reference', 'strims-sim');\n"
-                           f"INSERT INTO verdicts VALUES ({k}, 'reference', {str(collapsed[shape]).lower()});\n"
-                           f"INSERT INTO rows VALUES ({k}, 'reference', {', '.join(map(value, row))});")
+                           f"{judged}INSERT INTO rows VALUES ({k}, 'reference', {', '.join(map(value, row))});")
     for arm, cells in fx.get("written", {}).items():
         for cell, runs in cells.items():
             for seed, written in runs.items():

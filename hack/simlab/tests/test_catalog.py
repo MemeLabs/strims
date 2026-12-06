@@ -11,7 +11,7 @@ simlab.verdict's derive pool:
                catalog and not by one with nothing to do, read throughout
                an index without holding it up, none while the metadata
                stays busy
-  Child       an index in a forkserver's child, as the console runs one,
+  Child        an index in a forkserver's child, as the console runs one,
                its derives in a pool of the child's
   Locks        locks other processes hold on the metadata (HOLD): an index
                commits while another process reads throughout (WAL); with
@@ -91,12 +91,15 @@ simlab.verdict's derive pool:
                catalog's events view and the cache's read each as its
                replacement for the job's sim (strims-sim's parent_lost by
                its value), written_kind the id written; a parent_lost in a
-               job with the scheduler log on warned of
-  Renamed      a row field fields.toml renames for one sim: the rows and
+               job with the scheduler log on warned of, naming the job,
+               and a testbed run with a node that never ran, naming its
+               source; a held use's private catalog's index their counts
+               alone
+  Renamed     a row field fields.toml renames for one sim: the rows and
                scalars views and the cache's rows read that sim's older
                value under the current name, raw.rows as written; the
                index that makes the docs again alone makes them again
-  Docs       a change to the docs alone (a registry's entry, a column's
+  Docs         a change to the docs alone (a registry's entry, a column's
                doc in fields.toml, the vocabulary) makes the doc tables
                again and nothing else, describe showing it, the event
                counts kept, then nothing to do; the docs as they were give
@@ -137,7 +140,13 @@ simlab.verdict's derive pool:
                what they read with the catalog its own (the index before
                this one). A branch's reader in latest() reads the
                catalog; one whose copy lacks a source main's index added
-               reads none of its verdicts, saying so, until its index
+               reads none of its verdicts, saying so, until its index.
+               An index keeps the runs the verdict failed on, of the
+               catalog's verdicts and of a branch's private copy, which
+               no later index names: a quiet index's caller (index_catalog,
+               simdb.py index --quiet) says each source's, or a held
+               use's private catalog their count alone, and its failure
+               by its kind.
   Served       scoring.sql edited after an index, over a lake outside the
                main checkout (owned) and over the main checkout's when
                main's scoring moved: lake, the CLI's Readers (lake
@@ -1047,6 +1056,32 @@ class Derive(Fixture):
         self.assertEqual(list(got.failed), ["suite/wt/broken"])
         self.assertEqual(sorted(got.judged), [s for s in srcs if s != "suite/wt/broken"])
         self.assertTrue(any(m.startswith("verdicts: suite/wt/broken: ") for m in said), said)
+
+    def test_a_run_the_verdict_fails_on_comes_back_unjudged(self):
+        # A run whose series the verdict raises on has no verdict and no
+        # derived rows, and the derive names it and why, its source judged.
+        src = sorted(catalog.scan_cache())[0]
+        derived = store_host.cache_root() / "derived"
+        shutil.rmtree(derived, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, derived, ignore_errors=True)
+        said = []
+        with mock.patch.object(verdict, "verdict", side_effect=ValueError("no such second")):
+            got = verdict.derive([src], workers=0, progress=lambda m, done, total: said.append(m))
+        self.assertEqual((got.judged, got.failed, list(got.unjudged)), ([src], {}, [src]))
+        runs = got.unjudged[src]
+        self.assertTrue(runs)
+        self.assertEqual(set(runs.values()), {"ValueError: no such second"})
+        self.assertEqual({t: len(rows) for t, rows in self.tables([src]).items()},
+                         {t: 0 for t in [*verdict.DERIVED, "verdicts"]})
+        first = sorted(runs)[0]
+        self.assertTrue(said[0].startswith(f"verdicts: {src}: {len(runs)} runs without a verdict, the verdict failing "
+                                           f"on them ({first}: ValueError: no such second"), said)
+        self.assertTrue(said[-1].startswith(f"verdicts: {len(runs)} runs in 1 of the 1 sources have no verdict"), said)
+        # Judged again unmocked, every run has its verdict.
+        shutil.rmtree(derived)
+        got = verdict.derive([src], workers=0)
+        self.assertEqual((got.judged, got.unjudged), ([src], {}))
+        self.assertEqual(len(self.tables([src])["verdicts"]), len(runs))
 
 
 class Schema(Fixture):
@@ -2163,11 +2198,29 @@ class Retired(Fixture):
         db = self.root / "jobs-retired" / f"{src.replace('/', '~')}.duckdb"
         store_host.fold(db, [meta], src)
         store_host.export(db, store_host.cache_root() / "cache" / src)
+        # A held use's private catalog's index says their count alone, no
+        # job's key; the warning names the first few's otherwise.
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            self.index()
+            catalog.index(2, held_use=True)
+        self.assertIn("index: 1 parent_lost events in 1 jobs that ran with SIM_SPEC: a branch older than the "
+                      "vocabulary wrote them", err.getvalue())
+        self.assertNotIn(k, err.getvalue())
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            catalog.warn_branch_ids()
         self.assertIn(f"index: 1 parent_lost events in 1 jobs that ran with SIM_SPEC ({k}): a branch older than "
                       "the vocabulary wrote them", err.getvalue())
+        # So do the testbed runs with a node that never ran: their sources,
+        # or held, their count.
+        for held, want in ((False, "index: 2 testbed runs with a node that never ran aren't jobs (no seconds of "
+                                   "their own: testbed/tb-a, testbed/tb-b)\n"),
+                           (True, "index: 2 testbed runs with a node that never ran aren't jobs (no seconds of "
+                                  "their own)\n")):
+            err, found = io.StringIO(), [{"n": 2, "some": ["testbed/tb-a", "testbed/tb-b"]}]
+            with mock.patch.object(catalog, "lake", return_value=found), contextlib.redirect_stderr(err):
+                catalog.warn_not_ran(held)
+            self.assertEqual(err.getvalue(), want)
         # Read as a departure all the same.
         self.assertEqual(catalog.lake(f"SELECT written_kind, kind FROM events WHERE k = {catalog.q(k)};"),
                          [{"written_kind": "parent_lost", "kind": "parent_noticed"}])
@@ -2743,6 +2796,64 @@ class Private(DocsFixture):
             self.assertTrue(catalog.state()["current"])
             self.assertEqual(catalog.lake("SELECT count(*) FILTER (WHERE NOT collapsed) AS n FROM verdicts;"),
                              [{"n": 0}])
+
+    def test_an_index_keeps_the_runs_the_verdict_failed_on_for_a_quiet_caller(self):
+        # A run the verdict fails on has no verdict, and its source counts
+        # judged, so no later index names it: Indexed keeps them, the
+        # catalog's verdicts' and a branch's private copy's alike, and a
+        # quiet index's caller says them on stderr (unjudged_lines): each
+        # source's with its runs' errors, or for a held use's private
+        # catalog their count alone, no source, run key or error.
+        self.index()
+        failing = lambda: mock.patch.object(verdict, "verdict", side_effect=ValueError("no such second"))  # noqa: E731
+        self.add_source("suite/wt/failing")
+        with failing():
+            got, events = self.index(0)
+        runs = got.unjudged["suite/wt/failing"]
+        self.assertEqual((list(got.unjudged), set(runs.values())),
+                         (["suite/wt/failing"], {"ValueError: no such second"}))
+        lines = catalog.unjudged_lines(got)
+        self.assertEqual(lines, [verdict.unjudged_text("suite/wt/failing", runs)])
+        self.assertIn(lines[0], [e.message for e in events])
+        count = catalog.unjudged_lines(got, held=True)
+        self.assertEqual(count, [f"verdicts: {len(runs)} runs in 1 sources have no verdict, the verdict failing on "
+                                 "them: no collapse count holds them, and a scorecard or arm score of them says so"])
+        self.assertFalse(any(x in count[0] for x in ["suite/wt/failing", "ValueError", *runs]), count)
+        self.assertEqual((catalog.unjudged_lines(None), catalog.unjudged_lines(catalog.Indexed())), ([], []))
+        # The next index names them nowhere: the source is judged.
+        again, _ = self.index(0)
+        self.assertEqual(again.unjudged, {})
+        # simlab.suite's index_catalog (local runs, farm pulls, the bench's
+        # runner) and simdb.py index --quiet say them; held, their count,
+        # its index held too (its warnings' counts alone).
+        for held, want in ((False, lines), (True, count)):
+            err, asked = io.StringIO(), []
+            with mock.patch.object(suite.catalog(), "index", lambda quiet, held_use: asked.append(held_use) or got), \
+                    contextlib.redirect_stderr(err):
+                suite.index_catalog(held)
+            self.assertEqual((err.getvalue(), asked), ("".join(f"{x}\n" for x in want), [held]))
+        err = io.StringIO()
+        with mock.patch.object(suite.catalog(), "index", lambda workers, quiet: got), contextlib.redirect_stderr(err):
+            suite.catalog().cmd_index(mock.Mock(workers=0, quiet=True))
+        self.assertEqual(err.getvalue(), "".join(f"{x}\n" for x in lines))
+        # A held index that fails says its kind alone.
+        err = io.StringIO()
+        with mock.patch.object(suite.catalog(), "index", side_effect=SystemExit("index: suite/wt/failing")), \
+                contextlib.redirect_stderr(err):
+            suite.index_catalog(True)
+        self.assertEqual(err.getvalue(), "the catalog's index failed, scoring what it holds: SystemExit\n")
+        # A branch's index judges the sources its private copy lacks
+        # (made_private): its runs the verdict failed on, every one here.
+        with self.branch():
+            cache = catalog.scan_cache()
+            lacking = set(cache) - set(catalog.private_files(cache)[1])
+            self.assertIn("suite/wt/failing", lacking)
+            with failing():
+                got, _ = self.index(0)
+            self.assertEqual((got.verdicts_kept, got.private), (True, True))
+            self.assertEqual(set(got.unjudged), lacking)
+            again, _ = self.index(0)
+            self.assertEqual((again.private, again.unjudged), (False, {}))
 
 
 class Served(DocsFixture):

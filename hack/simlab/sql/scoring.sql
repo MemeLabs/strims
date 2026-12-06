@@ -265,21 +265,23 @@ CREATE OR REPLACE MACRO effects_of(cell_list, a_jobs, b_jobs) AS TABLE
 -- Each cell of cell_list's collapsed runs (verdicts.collapsed) over the
 -- seeds both sides ran and have a verdict of: ka of A's, kb of B's, n
 -- seeds, p their two-sided Fisher exact p, mark + (fewer, p < 0.05), -
--- (more), ' ' (p >= 0.05) or NULL where neither collapsed. A seed whose run
--- on either side has no verdict is missing from all four, never a run
--- that didn't collapse: n falls short of the pairs effects_of has.
+-- (more), ' ' (p >= 0.05) or NULL where neither collapsed, and unjudged,
+-- the seeds both sides ran whose run on either side has no verdict. Such a
+-- seed is missing from the other four, never a run that didn't collapse:
+-- n falls short of the pairs effects_of has by unjudged.
 CREATE OR REPLACE MACRO collapse_test_of(cell_list, a_jobs, b_jobs) AS TABLE
     WITH c AS (
         SELECT sa.cell, count(*) FILTER (WHERE va.k IS NOT NULL AND vb.k IS NOT NULL) AS n,
                count(*) FILTER (WHERE va.collapsed AND vb.k IS NOT NULL) AS ka,
-               count(*) FILTER (WHERE vb.collapsed AND va.k IS NOT NULL) AS kb
+               count(*) FILTER (WHERE vb.collapsed AND va.k IS NOT NULL) AS kb,
+               count(*) FILTER (WHERE va.k IS NULL OR vb.k IS NULL) AS unjudged
         FROM side_jobs(a_jobs) sa JOIN side_jobs(b_jobs) sb ON sb.cell = sa.cell AND sb.seed = sa.seed
         LEFT JOIN verdicts va ON va.k = sa.k AND va.src = sa.src
         LEFT JOIN verdicts vb ON vb.k = sb.k AND vb.src = sb.src
         WHERE list_contains(cell_list, sa.cell) GROUP BY sa.cell)
     SELECT cell, list_position(cell_list, cell) AS cell_ord, ka, kb, n, fisher_p(ka, n, kb, n) AS p,
            CASE WHEN ka = 0 AND kb = 0 THEN NULL WHEN fisher_p(ka, n, kb, n) >= 0.05 THEN ' '
-                WHEN kb < ka THEN '+' ELSE '-' END AS mark
+                WHEN kb < ka THEN '+' ELSE '-' END AS mark, unjudged
     FROM c;
 
 -- How many of each cell's runs both sides have, with a trace each, B ran
@@ -297,10 +299,14 @@ CREATE OR REPLACE MACRO traces_of(a_jobs, b_jobs) AS TABLE
     GROUP BY sa.cell;
 
 -- An arm (B) against the base (A) cell by cell, as races and farm runs
--- rank arms: each cell of cell_list both ran, its collapses (ka, kb, n, p),
--- its lag p99 ratio (lag, lag_lo, lag_hi) and wire per useful byte ratio
--- (wire), and the guardrails it breaks there (breaks, in order):
+-- rank arms: each cell of cell_list both ran, its collapses (ka, kb, n, p,
+-- and unjudged: collapse_test_of's), its lag p99 ratio (lag, lag_lo,
+-- lag_hi) and wire per useful byte ratio (wire), and the guardrails it
+-- breaks there (breaks, in order):
 --   collapsed    more collapsed runs (kb > ka) with p < 0.05;
+--   unjudged     seeds whose run on either side has no verdict (x of
+--                them): their collapses are no count's, so the test
+--                can't tell whether the arm collapsed more;
 --   lag_ceiling  ranked for overhead (overhead true), the base's median
 --                lag p99 (a, sketch_quantile's p50) under lag_ceiling and
 --                the arm's (b) not;
@@ -311,9 +317,10 @@ CREATE OR REPLACE MACRO traces_of(a_jobs, b_jobs) AS TABLE
 --   below_one    a guard 'hi' metric's (defector_gain) ratio interval
 --                lying under 1 (defecting pays more), but in a cell that
 --                waives it (waivers).
--- A break: {cell, kind, metric, x (the effect; lag_ceiling's ceiling), a, b,
--- ka, kb, n}. A cell's waivers (waivers, of the same shape) are the
--- guards it holds no arm to, a kind each:
+-- A break: {cell, kind, metric, x (the effect; collapsed's p, unjudged's
+-- seeds, lag_ceiling's ceiling), a, b, ka, kb, n}. A cell's waivers
+-- (waivers, of the same shape) are the guards it holds no arm to, a kind
+-- each:
 --   defector_saturated  defector_gain, in a cell that has its effect,
 --                       where on each side the median dishonest lag p99
 --                       (hostile_lag_p99_ms: a and b, sketch_quantile's
@@ -368,6 +375,10 @@ CREATE OR REPLACE MACRO arm_cells_of(cell_list, a_jobs, b_jobs, overhead := fals
                'b': NULL::DOUBLE, 'ka': ka, 'kb': kb, 'n': n} AS br
         FROM c WHERE kb > ka AND p < 0.05
         UNION ALL
+        SELECT cell, 0, 1, {'cell': cell, 'kind': 'unjudged', 'metric': 'collapsed', 'x': unjudged::DOUBLE,
+               'a': NULL::DOUBLE, 'b': NULL::DOUBLE, 'ka': ka, 'kb': kb, 'n': n}
+        FROM c WHERE unjudged > 0
+        UNION ALL
         SELECT cell, 1, 0, {'cell': cell, 'kind': 'lag_ceiling', 'metric': 'lag_p99_ms', 'x': lag_ceiling::DOUBLE, 'a': a_mid,
                'b': b_mid, 'ka': NULL::BIGINT, 'kb': NULL::BIGINT, 'n': NULL::BIGINT}
         FROM mid WHERE overhead AND a_mid < lag_ceiling AND lag_ceiling <= b_mid
@@ -389,7 +400,7 @@ CREATE OR REPLACE MACRO arm_cells_of(cell_list, a_jobs, b_jobs, overhead := fals
     brks AS (SELECT cell, list(br ORDER BY o, mo) AS breaks FROM brk GROUP BY cell),
     wvs AS (SELECT cell, list(w ORDER BY metric) AS waivers FROM wv GROUP BY cell)
     SELECT c.cell, c.cell_ord, c.ka, c.kb, c.n, c.p, l.effect AS lag, l.lo AS lag_lo, l.hi AS lag_hi,
-           w.effect AS wire, coalesce(b.breaks, []) AS breaks, coalesce(v.waivers, []) AS waivers
+           w.effect AS wire, coalesce(b.breaks, []) AS breaks, coalesce(v.waivers, []) AS waivers, c.unjudged
     FROM c LEFT JOIN e l ON l.cell = c.cell AND l.metric = 'lag_p99_ms'
     LEFT JOIN e w ON w.cell = c.cell AND w.metric = 'wire/useful'
     LEFT JOIN brks b ON b.cell = c.cell
@@ -400,8 +411,11 @@ CREATE OR REPLACE MACRO arm_cells_of(cell_list, a_jobs, b_jobs, overhead := fals
 -- collapsed runs and the base's, the geometric means over cells of its
 -- lag p99 ratio (p99) and its wire per useful byte ratio (wire), every
 -- break, every waiver, and rank_key, by which arms rank: broken ones
--- last, then fewer collapsed runs, then the lower p99 (wire when ranked
--- for overhead). Given the cells a caller shows, it sums those very rows:
+-- last, then fewer collapsed runs and seeds without a verdict (each
+-- unjudged seed as if its run collapsed, so an arm broken by them ranks
+-- among the broken ones by every collapse it may hold, never ahead on
+-- those no count holds), then the lower p99 (wire when ranked for
+-- overhead). Given the cells a caller shows, it sums those very rows:
 -- two evaluations of arm_cells_of in one query are two reads of its
 -- tables, which needn't agree, so simlab.scoring evaluates it once for
 -- both.
@@ -409,6 +423,7 @@ CREATE OR REPLACE MACRO arm_score_from(cells, overhead := false) AS TABLE
     WITH c AS (SELECT unnest(cell) FROM (SELECT unnest(cells) AS cell)),
     t AS (
         SELECT coalesce(sum(kb), 0) AS collapsed, coalesce(sum(ka), 0) AS base_collapsed,
+               coalesce(sum(unjudged), 0) AS unjudged,
                exp(compensated_sum(list(ln(lag) ORDER BY cell_ord) FILTER (WHERE lag IS NOT NULL)) / count(lag)) AS p99,
                exp(compensated_sum(list(ln(wire) ORDER BY cell_ord) FILTER (WHERE wire IS NOT NULL)) / count(wire))
                    AS wire,
@@ -417,7 +432,7 @@ CREATE OR REPLACE MACRO arm_score_from(cells, overhead := false) AS TABLE
         FROM c)
     SELECT collapsed, base_collapsed, p99, wire, breaks, waivers, len(breaks) > 0 AS broken,
            overhead::BOOLEAN AS overhead,
-           {'broken': len(breaks) > 0, 'collapsed': collapsed,
+           {'broken': len(breaks) > 0, 'collapsed': collapsed + unjudged,
             'by': coalesce(CASE WHEN overhead THEN wire ELSE p99 END, 'inf'::DOUBLE)} AS rank_key
     FROM t;
 
@@ -470,11 +485,13 @@ CREATE OR REPLACE MACRO arm_score(exp_a, arm_a, exp_b, arm_b, overhead := false,
 
 -- The cells where every arm of experiment exp_name collapsed on every
 -- seed it ran (verdicts.collapsed): no arm can be told from another there.
+-- A run without a verdict isn't known to have collapsed: its cell isn't
+-- structural.
 CREATE OR REPLACE MACRO structural(exp_name) AS TABLE
     SELECT e.cell, count(DISTINCT e.arm_label) AS arms, count(*) AS runs
-    FROM experiment_jobs e JOIN verdicts v ON v.k = e.k AND v.src = e.src
+    FROM experiment_jobs e LEFT JOIN verdicts v ON v.k = e.k AND v.src = e.src
     WHERE e.exp_id = exp_name
-    GROUP BY e.cell HAVING bool_and(v.collapsed)
+    GROUP BY e.cell HAVING bool_and(v.collapsed IS TRUE)
     ORDER BY min(e.matrix), e.cell;
 
 -- Each viewer's phases in the runs `runs`, a list of structs with a run's

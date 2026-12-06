@@ -20,7 +20,8 @@
                  builds in the checkout's one base worktree, one build at
                  a time (target/sim-suite/build.lock), whatever the
                  invocations' `work`
-  run_cells(cells, runs, slots, mem_gib, work=None) -> (sides, failures)
+  run_cells(cells, runs, slots, mem_gib, work=None, held_use=False)
+      -> (sides, failures)
                  local runs of each cell at each binary's seeds, under its
                  settings and the binary's alone (never the environment's
                  STRIMS_SIM_*), their tables folded into the cache, each
@@ -28,6 +29,11 @@
                  indexed: each label's side, {(cell, seed): (k, src)};
                  `work` keeps the kept rows, the invocation's store and
                  the runs' outputs (WORK by default)
+  index_catalog(held_use=False)
+                 the catalog indexed, the runs the verdict failed on said
+                 on stderr; with `held_use` (a held use's private catalog,
+                 the controller bench's, as run_cells and farm_jobs take
+                 it) their count alone
   farm_rows(name, cells, knob) -> {arm: side}
                  a farm run's sides by arm, its tables pulled and indexed
   arm_rows(run, cells, arm, index, knob) -> side
@@ -707,15 +713,25 @@ def catalog():
     return _catalog
 
 
-def index_catalog():
+def index_catalog(held_use=False):
     """Brings the catalog up to date with the cache (catalog.index), so it
     holds every run this script scores. An index that fails leaves the
     catalog as it was: the runs it lacks then fail, and their rows stay
-    kept for the next invocation to score."""
+    kept for the next invocation to score. The runs the verdict failed on,
+    which have no verdict and which no later index names, are said on
+    stderr (catalog.unjudged_lines): each source's with their errors, or,
+    `held_use` (a held use's private catalog, the controller bench's, whose
+    run keys and errors could name its cells and seeds), their count
+    alone, as the index's warnings say counts alone and a failure is told
+    by its kind alone."""
     try:
-        catalog().index(quiet=True)
+        got = catalog().index(quiet=True, held_use=held_use)
     except SystemExit as e:
-        print(f"the catalog's index failed, scoring what it holds: {e}", file=sys.stderr)
+        why = "SystemExit" if held_use else e
+        print(f"the catalog's index failed, scoring what it holds: {why}", file=sys.stderr)
+        return
+    for line in catalog().unjudged_lines(got, held_use):
+        print(line, file=sys.stderr)
 
 
 def q(s):
@@ -1029,7 +1045,7 @@ def kept_rows(path):
     return {i: r for i, r in load_rows(path).items() if r.get("src") and simdb().have_src(r["src"])}
 
 
-def run_cells(cells, runs, slots, mem_gib, work=None):
+def run_cells(cells, runs, slots, mem_gib, work=None, held_use=False):
     """Runs every binary of `runs` ({label: (bin_dir, seeds, sim, env)})
     at its seeds for the cells of its sim, each job under its cell's
     settings and `env` alone, as its row is kept (by its label, which tags
@@ -1046,7 +1062,8 @@ def run_cells(cells, runs, slots, mem_gib, work=None):
     invocation holds the CSV of the jobs running and folding alone; its
     line is written once they are folded. The invocation's tables go to
     the cache, and the catalog indexes them before a side is made of
-    them: a run whose rows the catalog lacks fails."""
+    them: a run whose rows the catalog lacks fails. `held_use`: the
+    catalog is a held use's private one (index_catalog's)."""
     if dropped := inherited():
         print(f"ignoring {' '.join(f'{k}={v}' for k, v in sorted(dropped.items()))} from the environment: a run "
               "takes its cell's settings and its arm's alone (suite.py's --env and --tree-env)", file=sys.stderr)
@@ -1137,7 +1154,7 @@ def run_cells(cells, runs, slots, mem_gib, work=None):
             if c["sim"] == sim
             for s in seeds(c)
             if job_id(label, c, s) in have[label]}
-    index_catalog()
+    index_catalog(held_use)
     got = held([rec["id"] for rec in want.values()])
     rows = {label: {} for label in runs}
     for (label, cell_name, s), rec in want.items():
@@ -1182,12 +1199,13 @@ def peak_gib(sha, work=None):
     return peaks
 
 
-def farm_jobs(name, cells):
+def farm_jobs(name, cells, held_use=False):
     """Farm run `name`'s jobs (its matrices are `cells`, in order): (cell,
     seed, index line) each. A matrix's index names each job's tables
     (`src`), which are pulled into the cache from S3 (hack/sim-db) and
-    indexed by the catalog, as local runs' are; a job whose data has
-    expired is left out, to run again."""
+    indexed by the catalog, as local runs' are (a held use's private one
+    with `held_use`: index_catalog's); a job whose data has expired is left
+    out, to run again."""
     want = []
     for i, c in enumerate(cells):
         seed_key = SEED_KNOB[c["sim"]]
@@ -1202,7 +1220,7 @@ def farm_jobs(name, cells):
     if gone:
         print(f"{name}: {len(gone)} flushes' tables are gone from S3 (a week's): rerun their jobs",
               file=sys.stderr)
-    index_catalog()
+    index_catalog(held_use)
     return [(c, int(rec["env"][seed_key]), rec) for c, seed_key, rec in want if rec["src"] not in gone]
 
 

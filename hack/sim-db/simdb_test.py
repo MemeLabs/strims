@@ -306,7 +306,7 @@ class ArmLabels(unittest.TestCase):
         for p in (*checkout(root),
                   mock.patch.object(suite.lab, "farm_root", lambda: root),
                   mock.patch.object(query, "pull_sources", lambda s, reads=False: []),
-                  mock.patch.object(suite.lab, "index_catalog", lambda: None),
+                  mock.patch.object(suite.lab, "index_catalog", lambda held_use=False: None),
                   mock.patch.object(sys, "stderr", io.StringIO()),
                   mock.patch.dict(os.environ, {"SIM_DB_ROOT": str(root / "target" / "sim-db")})):
             p.start()

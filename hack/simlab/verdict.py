@@ -108,16 +108,21 @@ store_host.duck (the DuckDB CLI, or the executor installed):
                  the series of the runs `pairs` of (src, k), from the
                  cache
   judge(series) -> (verdict, run metrics) | (None, None)
+  judgement(series) -> (verdict, run metrics, None) | (None, None, why)
+                 judge's, with the error the verdict failed with (None
+                 for no series)
   derived_version()
                  a hash of what defines the derived tables (DERIVED,
                  VERDICT_COLS, VERDICT_VERSION and the code that writes
                  them), their directories' `v=`
-  derive_source(src)
+  derive_source(src) -> {k: why} | None
                  the derived tables (verdicts, verdict_seconds, episodes,
                  derived_events, viewer_phases, phase_windows) of cache
                  source `src`
                  where it lacks them, in this process, under a lock of
-                 the source's own
+                 the source's own; the runs the verdict failed on, which
+                 have none, come back with their errors, never dropped
+                 unsaid
   derive(sources, workers=None, progress=None) -> Derived
                  derive_source of each source, in a pool of `workers`
                  processes (half the cores by default, at most 8; 0 for
@@ -130,9 +135,12 @@ store_host.duck (the DuckDB CLI, or the executor installed):
                  store_host.EXECUTOR); a pool takes RECYCLE sources a
                  worker, and the next pool's workers are new, so memory
                  can't creep. A source that fails comes back in
-                 `failed`, its verdicts left for the next index;
-                 `progress(message, done, total)` hears of each failure
-                 and of every 50th source
+                 `failed`, its verdicts left for the next index, and a
+                 run the verdict failed on in `unjudged`, by its source;
+                 `progress(message, done, total)` hears of each failure,
+                 of each source's runs without a verdict (how many, and
+                 the first few's errors) and their total once done, and
+                 of every 50th source
 """
 
 import concurrent.futures as cf
@@ -1000,13 +1008,21 @@ def load_series(pairs):
 
 def judge(s):
     """A series' verdict and run metrics, or (None, None)."""
+    v, m, _ = judgement(s)
+    return v, m
+
+
+def judgement(s):
+    """A series' verdict and run metrics, and why it has none: (verdict,
+    run metrics, None); (None, None, None) for no series; (None, None, the
+    error) where the verdict failed on it."""
     if not s:
-        return None, None
+        return None, None, None
     try:
         v = verdict(s)
-    except Exception:
-        return None, None
-    return v, run_metrics(s, v)
+    except Exception as e:
+        return None, None, f"{type(e).__name__}: {e}"
+    return v, run_metrics(s, v), None
 
 
 DERIVED = {
@@ -1056,20 +1072,27 @@ def derived_dir(table):
 def derive_source(src):
     """Makes the derived tables of cache source `src` where it lacks them
     under the current derived_version, under a lock of its own
-    (derived/locks/), so processes deriving other sources don't wait."""
+    (derived/locks/), so processes deriving other sources don't wait.
+    Returns the runs it made them of whose series the verdict failed on,
+    {k: the error} (judgement's), which have no verdict and no derived
+    rows; a run without a series (no seconds) has none either, and isn't
+    one of them. None where the source had its tables already."""
     name = src.replace("/", "~") + ".parquet"
     if all((derived_dir(t) / name).exists() for t in [*DERIVED, "verdicts"]):
-        return
+        return None
     with store_host.locked(store_host.cache_root() / "derived" / "locks" / f"{name}.lock"):
         if all((derived_dir(t) / name).exists() for t in [*DERIVED, "verdicts"]):
-            return
+            return None
         keys = [r["k"] for r in store_host.duck(f"SELECT k FROM read_parquet({plist(files([src], 'runs'))});")]
         got = load_series([(src, k) for k in keys])
         out = {t: [] for t in DERIVED}
         verdicts = []
         metric_names = None
+        failed = {}
         for (_, k), (meta, s) in got.items():
-            v, m = judge(s)
+            v, m, why = judgement(s)
+            if why is not None:
+                failed[k] = why
             if v is None:
                 continue
             if metric_names is None:
@@ -1092,6 +1115,7 @@ def derive_source(src):
         write_table(derived_dir("verdicts") / name, cols, verdicts)
         for t, c in DERIVED.items():
             write_table(derived_dir(t) / name, c, out[t])
+        return failed
 
 
 def write_table(path, cols, data):
@@ -1139,10 +1163,12 @@ WORKER_MEMORY = "2GB"
 
 @dataclasses.dataclass
 class Derived:
-    """What a derive made: the sources it judged, and those it couldn't,
-    {src: error}."""
+    """What a derive made: the sources it judged, those it couldn't, {src:
+    error}, and of those it judged, the runs the verdict failed on, {src:
+    {k: error}} (derive_source's), which have no verdict."""
     judged: list = dataclasses.field(default_factory=list)
     failed: dict = dataclasses.field(default_factory=dict)
+    unjudged: dict = dataclasses.field(default_factory=dict)
 
 
 def default_workers():
@@ -1157,14 +1183,20 @@ def derive(sources, workers=None, progress=None):
     out = Derived()
     total = len(srcs)
 
-    def record(src, err, done):
+    def record(src, got, done):
+        err, runs = got
         if err is None:
             out.judged.append(src)
         else:
             out.failed[src] = err
             say(f"verdicts: {src}: {err}", done, total)
+        if runs:
+            out.unjudged[src] = runs
+            say(unjudged_text(src, runs), done, total)
         if done % 50 == 0 or done == total:
             say(f"verdicts: {done}/{total} sources", done, total)
+        if done == total and out.unjudged:
+            say(unjudged_total_text(out.unjudged, total), done, total)
 
     if not srcs:
         return out
@@ -1187,22 +1219,41 @@ def derive(sources, workers=None, progress=None):
             futures = {pool.submit(judged, src): src for src in part}
             for f in cf.as_completed(futures):
                 try:
-                    err = f.result()
+                    got = f.result()
                 except cf.BrokenExecutor as e:
                     # A worker that died took the sources it held with it.
-                    err = f"its worker died: {e}"
+                    got = f"its worker died: {e}", None
                 done += 1
-                record(futures[f], err, done)
+                record(futures[f], got, done)
     return out
 
 
+def unjudged_text(src, runs):
+    """The line naming source `src`'s runs the verdict failed on, {k:
+    error} (derive_source's): how many, and the first few with their
+    errors."""
+    some = "; ".join(f"{k}: {why}" for k, why in sorted(runs.items())[:3])
+    return (f"verdicts: {src}: {len(runs)} runs without a verdict, the verdict failing on them ({some}"
+            f"{'; ...' if len(runs) > 3 else ''})")
+
+
+def unjudged_total_text(unjudged, total=None):
+    """The line counting the runs the verdict failed on, {src: {k: error}}
+    (derive's unjudged): how many, in how many sources (of `total` judged,
+    where given), never which."""
+    n = sum(map(len, unjudged.values()))
+    of = "" if total is None else f" of the {total}"
+    return (f"verdicts: {n} runs in {len(unjudged)}{of} sources have no verdict, the verdict failing on them: no "
+            "collapse count holds them, and a scorecard or arm score of them says so")
+
+
 def judged(src):
-    """derive_source of `src`: None, or why it failed."""
+    """derive_source of `src`: (None, or why it failed; the runs the
+    verdict failed on, {k: error}, or None)."""
     try:
-        derive_source(src)
+        return None, derive_source(src)
     except Exception as e:
-        return str(e) or type(e).__name__
-    return None
+        return str(e) or type(e).__name__, None
 
 
 def start_worker(root):

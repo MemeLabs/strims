@@ -133,11 +133,25 @@ worktree shares them, in a directory of mode 0700:
   its commit would refuse (check_exp: a flag its spec.rs's EXP_FLAGS lacks,
   or two its sweep.rs's exp_knob refuses together, read at that commit),
   which would panic every run once the use is charged.
+- No arm sets a STRIMS_SIM_CONTROLLER that strims-sim at its commit
+  would refuse or ignore (check_controller, read at that commit as
+  check_exp reads its flags: controller_rules): a name its ppspp
+  registry lacks, or another than the legacy one with STRIMS_SIM_LOOPS=1
+  or a STRIMS_SIM_EXP flag its sweep.rs's controller_takes refuses, which
+  would panic every run once charged; or another than the legacy one at a
+  commit whose sweep.rs reads no STRIMS_SIM_CONTROLLER, which would run
+  the legacy one, or whose registry table or controller_takes the bench
+  can't read, which it can't check (an unset or legacy arm always passes).
+- Every arm runs one swarm controller (check_arms, controller_of: its
+  STRIMS_SIM_CONTROLLER, unset, blank, `off` and `legacy` the legacy
+  one): the verdict's trees criterion isn't defined across controllers
+  (a series without the legacy controller's push hits fails no trees;
+  crates/PLAN.md), so two arms' collapses wouldn't be judged alike.
 - No two arms have the same settings at commits of one build (check_arms,
-  same_build): they would run the same binary alike, and the sims are
-  deterministic, so their rows are the same rows, which a farm run gives
-  one of them alone (farm.py names a job by its sources, test and
-  settings, not its arm), failing the use once charged.
+  same_build; their STRIMS_SIM_CONTROLLER as controller_of reads it, so
+  unset, blank, `off` and `legacy` are one setting): they would run the
+  same binary alike, and the sims are deterministic, so their rows would
+  be the same rows: an A/A use that spends its budget telling nothing.
 - TEST is charged only for a base and an arm a VALIDATION use passed:
   the same base commit and settings, the same arm commit and settings.
 - A VALIDATION or TEST use scores only the runs it made once charged, in
@@ -564,6 +578,9 @@ def arm(name, ref, env=None, repo=REPO):
 # the pairs it refuses together.
 SIM_FLAGS = "crates/strims-sim/src/spec.rs"
 SIM_KNOB = "crates/strims-sim/src/sweep.rs"
+# ppspp's swarm controller registry, whose names STRIMS_SIM_CONTROLLER
+# takes (sweep.rs's parse_controller).
+CONTROLLER_REGISTRY = "crates/strims-ppspp/src/swarm_controller/registry.rs"
 
 
 @functools.cache
@@ -582,16 +599,21 @@ def exp_rules(sha, repo=REPO):
     return tuple(re.findall(r'"([^"]+)"', flags.group(1))), tuple(together)
 
 
+def exp_flags(a):
+    """Arm `a`'s STRIMS_SIM_EXP flags as exp_knob reads them: `off` none,
+    else its comma-separated pieces, trimmed, blanks skipped."""
+    value = a["env"].get("STRIMS_SIM_EXP")
+    if value is None or value.strip() == "off":
+        return []
+    return [f.strip() for f in value.split(",") if f.strip()]
+
+
 def check_exp(a):
     """Refuses arm `a`'s STRIMS_SIM_EXP where strims-sim at its commit
     would refuse it, a panic once the use is charged: a flag it doesn't
-    know, or two it refuses together (exp_rules). As exp_knob reads it,
-    `off` is none, and the flags are its comma-separated pieces, trimmed,
-    blanks skipped."""
-    value = a["env"].get("STRIMS_SIM_EXP")
-    if value is None or value.strip() == "off":
-        return
-    flags = [f.strip() for f in value.split(",") if f.strip()]
+    know, or two it refuses together (exp_rules). Its flags are
+    exp_flags'."""
+    flags = exp_flags(a)
     if not flags:
         return
     rules = exp_rules(a["sha"])
@@ -615,19 +637,194 @@ def cell_settings():
     return {k for cells in spec.SPLITS.values() for c in cells for k in c["env"]}
 
 
+def controller_of(a):
+    """Arm `a`'s swarm controller: its STRIMS_SIM_CONTROLLER, trimmed, as
+    strims-sim's controller_knob reads it, the legacy one (`legacy`)
+    where it is unset, blank, `off` or `legacy`. Unset (blank, `off`) is
+    the legacy one because the knob then leaves each scenario its own
+    controller, and every scenario's is the legacy one (spec.rs's
+    Scenario default, SwarmControllerKind::LEGACY): a scenario of another
+    would make this name it."""
+    value = (a["env"].get("STRIMS_SIM_CONTROLLER") or "").strip()
+    return "legacy" if value in ("", "off") else value
+
+
+def settings_of(a):
+    """Arm `a`'s settings as its run takes them: its STRIMS_SIM_CONTROLLER
+    as controller_of reads it, left out for the legacy one, so that unset,
+    blank, `off` and `legacy` are one setting (check_arms compares arms of
+    one build so)."""
+    env = {k: v for k, v in a["env"].items() if k != "STRIMS_SIM_CONTROLLER"}
+    controller = controller_of(a)
+    return env if controller == "legacy" else {**env, "STRIMS_SIM_CONTROLLER": controller}
+
+
+def rust_fn(source, name):
+    """Rust function `name`'s text in `source` (its signature to the first
+    closing brace at a line's start), or ""."""
+    got = re.search(rf"\bfn {name}\(.*?\n}}", source, re.S)
+    return got.group(0) if got else ""
+
+
+# A Rust token as array_heads reads one: a string, a comment, a bracket, a
+# comma, a lone quote (a string that doesn't close), or a run of anything
+# else.
+RUST_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/|[()\[\]{},"]|[^\s()\[\]{},"]+', re.S)
+RUST_OPEN = {"(": ")", "[": "]", "{": "}"}
+
+
+def array_heads(source, pos):
+    """The first element, as written (its tokens joined), of each tuple of
+    the Rust array whose elements start at `pos` of `source` (after its
+    `[`), up to its closing `]`; or None where an element isn't a tuple of
+    two or more, a bracket doesn't match, or the array doesn't close.
+    Comments are skipped and strings read whole."""
+    heads, stack, head = [], [], None
+    for m in RUST_TOKEN.finditer(source, pos):
+        t = m.group(0)
+        if t.startswith(("//", "/*")):
+            continue
+        if t == '"':
+            return None
+        if not stack:
+            if t == "]":
+                return tuple(heads)
+            if t == "(":
+                stack.append(")")
+                head = []
+            elif t != ",":
+                return None
+            continue
+        if t in RUST_OPEN:
+            stack.append(RUST_OPEN[t])
+        elif t in RUST_OPEN.values():
+            if stack.pop() != t:
+                return None
+            if not stack:
+                if head is not None:
+                    return None
+                continue
+        elif t == "," and len(stack) == 1:
+            if head is not None:
+                heads.append("".join(head))
+                head = None
+            continue
+        if head is not None:
+            head.append(t)
+    return None
+
+
+@functools.cache
+def controller_rules(sha, repo=REPO):
+    """What strims-sim at commit `sha` of `repo` takes in
+    STRIMS_SIM_CONTROLLER, read from its source there, never a list of the
+    bench's own: {names: ppspp's registry's (registry.rs's const
+    CONTROLLERS array, each pair's name a string or a const of the
+    registry naming one), legacy: its LEGACY, off: whether sweep.rs's
+    parse_controller takes `off` for none, loops: whether its
+    controller_takes refuses STRIMS_SIM_LOOPS=1 beside another controller
+    than the legacy one, prefixes: the STRIMS_SIM_EXP flags' prefixes it
+    refuses there, unread: what of these it can't read (no such array, an
+    entry naming no string it reads, such as a const of another module or
+    a path to one, or no controller_takes), for which check_controller
+    takes the legacy controller alone}. None where the commit's sweep.rs
+    reads no STRIMS_SIM_CONTROLLER: its sim runs the legacy controller
+    whatever the knob says."""
+    sweep = git(repo, "show", f"{sha}:{SIM_KNOB}") or ""
+    if 'env("STRIMS_SIM_CONTROLLER")' not in sweep:
+        return None
+    registry = git(repo, "show", f"{sha}:{CONTROLLER_REGISTRY}") or ""
+    consts = dict(re.findall(r'\bconst ([A-Z][A-Z0-9_]*): &(?:\'static )?str = "([^"\\]*)";', registry))
+    table = re.search(r"\bconst CONTROLLERS\s*:[^=;]*=\s*&\[", registry)
+    heads = array_heads(registry, table.end()) if table else None
+    unread = []
+    if table is None:
+        unread.append("its registry has no const CONTROLLERS array")
+    elif heads is None:
+        unread.append("its registry's CONTROLLERS isn't an array of pairs")
+    names = []
+    for h in heads or ():
+        got = re.fullmatch(r'"([^"\\]*)"', h)
+        name = got.group(1) if got else consts.get(h)
+        if name is None:
+            unread.append(f"its registry's CONTROLLERS entry {h or '(blank)'} is no string or const of the registry")
+        else:
+            names.append(name)
+    takes = rust_fn(sweep, "controller_takes")
+    if not takes:
+        unread.append("its sweep.rs has no controller_takes")
+    return {"names": tuple(names), "legacy": consts.get("LEGACY", "legacy"),
+            "off": '"off"' in rust_fn(sweep, "parse_controller"), "loops": bool(re.search(r"\bif loops\b", takes)),
+            "prefixes": tuple(re.findall(r'starts_with\("([^"]+)"\)', takes)), "unread": tuple(unread)}
+
+
+def loops_on(a):
+    """Whether arm `a` sets STRIMS_SIM_LOOPS=1 as strims-sim reads it (an
+    unsigned integer, trimmed, of 1)."""
+    value = (a["env"].get("STRIMS_SIM_LOOPS") or "").strip()
+    return bool(re.fullmatch(r"\+?[0-9]+", value)) and int(value) == 1
+
+
+def check_controller(a):
+    """Refuses arm `a`'s STRIMS_SIM_CONTROLLER where strims-sim at its
+    commit (controller_rules) would panic on it once the use is charged,
+    or run another controller than controller_of names: a name its
+    registry lacks (`off` too, where its parse_controller takes no
+    `off`); another than the legacy one with STRIMS_SIM_LOOPS=1 or a
+    STRIMS_SIM_EXP flag (exp_flags') its controller_takes refuses; or
+    another than the legacy one where its sweep.rs reads no
+    STRIMS_SIM_CONTROLLER, which runs the legacy one, or where the bench
+    can't read its registry's names or its controller_takes (the rules'
+    unread), which it then can't check. Unset or blank is the legacy
+    controller at any commit, and its name passes whatever is unread."""
+    value = a["env"].get("STRIMS_SIM_CONTROLLER")
+    if value is None or not value.strip():
+        return
+    name, at = value.strip(), f"strims-sim at {a['sha'][:12]}"
+    rules = controller_rules(a["sha"])
+    if rules is None:
+        if controller_of(a) != "legacy":
+            raise Refused(f"{a['name']} sets STRIMS_SIM_CONTROLLER {name}, but {at} reads no STRIMS_SIM_CONTROLLER "
+                          f"({SIM_KNOB}): it would run the legacy controller; nothing is spent")
+        return
+    if name == "off" and rules["off"]:
+        return
+    if rules["unread"]:
+        if name == rules["legacy"]:
+            return
+        raise Refused(f"{a['name']} sets STRIMS_SIM_CONTROLLER {name}, but the bench can't read what {at} takes "
+                      f"({'; '.join(rules['unread'])}), so it takes the legacy controller alone there; nothing is "
+                      "spent")
+    if name not in rules["names"]:
+        raise Refused(f"{a['name']} sets STRIMS_SIM_CONTROLLER {name}, which names no swarm controller of {at} (its "
+                      f"registry's: {', '.join(rules['names']) or 'none'}); nothing is spent")
+    if name == rules["legacy"]:
+        return
+    if rules["loops"] and loops_on(a):
+        raise Refused(f"{a['name']} sets STRIMS_SIM_LOOPS=1 with STRIMS_SIM_CONTROLLER {name}, which {at} refuses "
+                      "(its controller_takes: the loops read the legacy controller's logs); nothing is spent")
+    bad = [f for f in exp_flags(a) if f.startswith(rules["prefixes"])] if rules["prefixes"] else []
+    if bad:
+        raise Refused(f"{a['name']} sets STRIMS_SIM_EXP {', '.join(bad)} with STRIMS_SIM_CONTROLLER {name}, which "
+                      f"{at} refuses (its controller_takes: they read the legacy controller's stats); nothing is "
+                      "spent")
+
+
 def check_arms(kind, arms):
     """Refuses arms a use of `kind` can't take: fewer than two, a name
     twice, diagnostic arms outside DIAGNOSTIC_KINDS, an arm that isn't a
     name, a sha and settings, an arm setting what a cell of any split sets
     (cell_settings), which would run that cell otherwise than the split
     holds it, a STRIMS_SIM_EXP its commit's sim would refuse (check_exp),
-    and two arms of the same settings whose commits are one build
-    (same_build). Those run the same binary with the same settings, and
-    the sims are deterministic, so their rows are the same rows; farm.py
-    names a job by its arm's sources (of which the build's inputs are
-    some), test and settings, not by its arm, and runs a matrix's jobs of
-    one name as the first arm's, so the other's side would come back
-    empty once the use is charged."""
+    a STRIMS_SIM_CONTROLLER its commit's sim would refuse or ignore
+    (check_controller), arms running different swarm controllers
+    (controller_of), whose collapses the verdict's trees criterion would
+    judge apart (it reads the legacy controller's push hits alone), and
+    two arms of the same settings (settings_of: the controller as it runs,
+    unset, blank, `off` and `legacy` one setting) whose commits are one
+    build (same_build). Those run the same binary alike, and the sims are
+    deterministic, so their rows would be the same rows: an A/A use that
+    spends its budget telling nothing."""
     names = [a["name"] for a in arms]
     if len(arms) < 2:
         raise Refused("a use takes the base and an arm at least; nothing is spent")
@@ -645,9 +842,15 @@ def check_arms(kind, arms):
             raise Refused(f"{a['name']} sets {', '.join(over)}, which cells set: an arm changes no cell's "
                           "settings; nothing is spent")
         check_exp(a)
+        check_controller(a)
+    if len({controller_of(a) for a in arms}) > 1:
+        ran = ", ".join(f"{a['name']} the {controller_of(a)} one" for a in arms)
+        raise Refused(f"the arms run different swarm controllers ({ran}: STRIMS_SIM_CONTROLLER): the verdict's trees "
+                      "criterion isn't defined across controllers, so their collapses wouldn't be judged alike; "
+                      "nothing is spent")
     for i, a in enumerate(arms):
         for b in arms[:i]:
-            if a["env"] == b["env"] and same_build(b["sha"], a["sha"]):
+            if settings_of(a) == settings_of(b) and same_build(b["sha"], a["sha"]):
                 raise Refused(f"{b['name']} and {a['name']} are one build of strims-sim ({b['sha'][:12]}, "
                               f"{a['sha'][:12]}) with the same settings: their rows would be the same rows; "
                               "nothing is spent")
@@ -891,12 +1094,17 @@ def index(root=None, held=False):
     to date with its cache (simlab.catalog's index), its verdicts this
     checkout's verdict.py's: what a re-score reads. The ledger's private
     catalog (`held`) failing is told by the error's kind alone: its text
-    could name a held cell or seed."""
+    could name a held cell or seed. The runs the verdict failed on, which
+    no later index names, are said on stderr (simlab.catalog's
+    unjudged_lines): the shared catalog's each source's with their
+    errors, the private one's their count alone, as its index's warnings
+    say counts alone (held_use)."""
     from simlab import suite as lab
 
     with cache_root(root):
         try:
-            lab.catalog().index(quiet=True)
+            cat = lab.catalog()
+            got = cat.index(quiet=True, held_use=held)
         except (Exception, SystemExit) as e:
             if held:
                 raise Refused(f"the ledger's private catalog's index failed ({type(e).__name__}); nothing is "
@@ -904,6 +1112,8 @@ def index(root=None, held=False):
             if isinstance(e, SystemExit):
                 raise Refused(f"the catalog's index failed ({e}); nothing is written") from None
             raise
+        for line in cat.unjudged_lines(got, held):
+            print(line, file=sys.stderr)
 
 
 def rows_gone(sides):

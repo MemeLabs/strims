@@ -223,9 +223,9 @@ on it is in `CONVENTIONS.md`.
   - Where the code differs only in strims-sim's harness, which should
     leave the timeline alone, rerun the base at a couple of the run's
     seeds and reuse the rest only if their traces match.
-- Define the verdict's trees criterion for a swarm controller that
-  doesn't push (`hack/simlab/verdict.py`): its series has no hit share,
-  so its trees fail nowhere.
+- Define the verdict's trees criterion under another controller than the
+  legacy one and for legacy's pull mode (hits 0); the bench refuses a use
+  whose arms run different controllers until then.
 - Retire the vendored turmoil (`third_party/turmoil`). Check back on
   upstream (tokio-rs/turmoil) once its turmoil-net stack lands: the
   harness API (#299) and the swap onto it (#296). Then drive turmoil-net

@@ -40,9 +40,11 @@ def primary_line(p):
 
 
 def held(name, base, j):
-    """A VALIDATION or TEST arm's view: aggregates alone."""
-    counted = {k: sum(1 for b in j.breaks if b["kind"] == k and b["counted"]) for k in KINDS}
-    found = {k: sum(1 for b in j.breaks if b["kind"] == k) for k in KINDS}
+    """A VALIDATION or TEST arm's view: aggregates alone, every kind of
+    KINDS and any other kind found (unjudged: seeds without a verdict)."""
+    kinds = [*KINDS, *sorted({b["kind"] for b in j.breaks} - set(KINDS))]
+    counted = {k: sum(1 for b in j.breaks if b["kind"] == k and b["counted"]) for k in kinds}
+    found = {k: sum(1 for b in j.breaks if b["kind"] == k) for k in kinds}
     out = [f"{name} against {base}: {'PASS' if j.passed else 'FAIL'}",
            f"  primary: {primary_line(j.primary)}"]
     if j.novel is not None:
@@ -50,7 +52,7 @@ def held(name, base, j):
     out.append("  gate:")
     out += [f"    {item:22} {word(ok)}" for item, ok in j.items]
     out.append("  breaks by kind (surviving Holm, of those found): "
-               + ", ".join(f"{k} {counted[k]} ({found[k]})" for k in KINDS)
+               + ", ".join(f"{k} {counted[k]} ({found[k]})" for k in kinds)
                + f", wire/useful {0 if dict(j.items)['wire/useful'] else 1}")
     return "\n".join(out) + "\n"
 

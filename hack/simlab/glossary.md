@@ -47,7 +47,10 @@ them, so a change here changes that prompt too.
   sooner): unhealthy seconds during startup never count toward a
   collapse, which is the **startup exclusion**. A **ramp** is a collapse whose honest q0.9 lag never
   passed 4250 ms (viewers some seconds behind who catch up); it still
-  counts as a collapse.
+  counts as a collapse. The trees trigger reads the legacy controller's
+  push hits: under another controller a series has none, so its
+  `hit_share` is NULL, `trees_bad` false and `trees` NULL in every
+  second, and only delivery and lag can collapse it.
 - **Phases.** What each second is, from the run's scenario events by one
   rule (`describe phases` gives it, the phases and their anchors):
   `startup` (the run's first 25 s, and a viewer's first 20 s after each
@@ -91,7 +94,11 @@ them, so a change here changes that prompt too.
   collapse, so collapses move between seeds even when nothing improved.
   The same seed collapsing in both arms, or not, says little. Call a
   difference at p < 0.05, and say when the seeds are too few to tell
-  (8 seeds rarely can).
+  (8 seeds rarely can). A run without a verdict (the verdict failed on its
+  series, or its source isn't judged yet) is in no count, collapsed or
+  not: `collapse_test` counts the seeds whose run on either side has none
+  (`unjudged`), `arm_score` breaks the arm in such a cell, and a cell
+  holding one isn't structural.
 - **Startup tails and steady spikes.** Always say which a tail is. A high
   lag p99 can be the startup of an adversarial cell (every viewer joins
   while the trees form, which no real audience does at once) or spikes in

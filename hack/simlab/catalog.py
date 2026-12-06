@@ -3,10 +3,13 @@
 """The sims' results catalog: every sim result the machine knows of, in one
 DuckLake, so that any question is one SQL statement over it.
 
-  index(workers=None, progress=None, wait=True) -> Indexed | None
+  index(workers=None, progress=None, wait=True, held_use=False)
+      -> Indexed | None
                  brings the catalog up to date (below); None when `wait`
                  is false and another index holds lake/index.lock (one
-                 that waits for it then does only what it left)
+                 that waits for it then does only what it left); with
+                 `held_use` (a held use's private catalog) its warnings
+                 name no job, source, cell or seed
   fetch(exp, cells=None, arms=None, tables=(), workers=None, limit_mb=None,
         progress=None) -> Fetched
                  copies what S3 still holds of experiment `exp`'s jobs
@@ -182,7 +185,13 @@ engine.home) is refused by every reader, and an index of it exits first,
 leaving it as it was: a copy of a lake is its cache indexed anew.
 The verdicts are the derived tables (simlab.verdict's derive_source:
 verdict and run_metrics), made for every source that lacks them in a
-pool of `workers` processes (verdict.derive).
+pool of `workers` processes (verdict.derive). A run the verdict fails on
+has none: the index's progress names it ("derive": how many of a
+source's runs, the first few's errors, and their total), Indexed keeps
+them (`unjudged`), which a quiet index's caller prints (unjudged_lines:
+a held use's private catalog their count alone), since no later index
+names them, and a scorecard or arm score of it counts it apart from
+every collapse count (simlab.scoring).
 
 `fetch` copies what S3 still holds of an experiment's jobs into the cache
 (simlab.store's pulls, and with `tables` the bulky sample tables of the
@@ -1440,14 +1449,20 @@ class Indexed:
     it added, replaced or let go, and how many files each way; the sources
     it judged for the catalog (their verdicts made, or found made), and
     those whose verdicts failed, {src: why} (they wait for the next
-    index); why it skipped compacting (the catalog's lock refused it: the
-    next index compacts), or None; the tables whose damaged files it made
-    again (repair), "schema.table"; whether it made this checkout's
-    private copy of its own verdicts again (`private`: made_private)."""
+    index), and of the sources it judged, for the catalog or for this
+    checkout's private copy (made_private), the runs the verdict failed
+    on, {src: {k: why}} (`unjudged`: verdict.derive's, its progress naming
+    them), which have no verdict and which no later index names, their
+    sources judged (a quiet index's caller says them: unjudged_lines); why
+    it skipped compacting (the catalog's lock refused it: the next index
+    compacts), or None; the tables whose damaged files it made again
+    (repair), "schema.table"; whether it made this checkout's private copy
+    of its own verdicts again (`private`: made_private)."""
     changed: bool = False
     sources: list = dataclasses.field(default_factory=list)
     judged: list = dataclasses.field(default_factory=list)
     failed: dict = dataclasses.field(default_factory=dict)
+    unjudged: dict = dataclasses.field(default_factory=dict)
     new: int = 0
     replaced: int = 0
     gone: int = 0
@@ -1474,6 +1489,24 @@ class Fetched:
     gone: list = dataclasses.field(default_factory=list)
 
 
+def unjudged_lines(got, held=False):
+    """The lines saying index `got`'s (an Indexed, or None) runs the verdict
+    failed on (its unjudged), which no later index names: each source's
+    (verdict.unjudged_text: how many, the first few with their errors), or
+    with `held` (a held use's private catalog, the controller bench's,
+    whose run keys name its cells and seeds) their count alone
+    (verdict.unjudged_total_text); empty where it found none. A quiet
+    index's caller prints them on stderr (simdb.py index --quiet,
+    simlab.suite's index_catalog, the bench's ledger.index); a progress
+    hears each source's as derive judges it."""
+    runs = (got.unjudged if got is not None else None) or {}
+    if not runs:
+        return []
+    if held:
+        return [verdict.unjudged_total_text(runs)]
+    return [verdict.unjudged_text(src, r) for src, r in sorted(runs.items())]
+
+
 def sayer(progress):
     """say(kind, message, done=0, total=0): a Progress to `progress`, if
     any."""
@@ -1483,9 +1516,12 @@ def sayer(progress):
     return say
 
 
-def index(workers=None, progress=None, wait=True):
+def index(workers=None, progress=None, wait=True, held_use=False):
     """Brings the catalog up to date (the module docs); returns what it did,
-    or None when `wait` is false and another index holds the lock."""
+    or None when `wait` is false and another index holds the lock. With
+    `held_use` (a held use's private catalog, the controller bench's, whose
+    job keys and sources could name its cells and seeds) its warnings say
+    counts alone (warn_branch_ids, warn_not_ran)."""
     say = sayer(progress)
     t0 = time.monotonic()
     took = lambda: time.monotonic() - t0  # noqa: E731
@@ -1558,11 +1594,12 @@ def index(workers=None, progress=None, wait=True):
                 moved |= {k: v for k, v in (("docs_version", docs["version"]), ("docs_main", docs["main"])) if v}
             if kept:
                 say("index", docs_kept(docs))
-            private = not mine["verdicts"] and made_private(cache, workers, say)
+            private, unjudged = (False, {}) if mine["verdicts"] else made_private(cache, workers, say)
             if not moved:
                 skipped = owed(say)
                 say("done", f"the catalog is up to date ({took():.1f} s)")
-                return Indexed(docs_kept=kept, elapsed_s=took(), compact_skipped=skipped, private=private, **held)
+                return Indexed(unjudged=unjudged, docs_kept=kept, elapsed_s=took(), compact_skipped=skipped,
+                               private=private, **held)
             # Only the docs or the scoring objects changed: the doc tables,
             # the scoring objects where theirs did, and the versions, alone;
             # the events counted again where an index left the doc tables
@@ -1588,8 +1625,8 @@ def index(workers=None, progress=None, wait=True):
                                 if on)
             say("done", f"index: {what} made again ({', '.join(f'{k} {v}' for k, v in moved.items())}; "
                 f"{took():.1f} s)")
-            return Indexed(changed=True, scoring="scoring_version" in moved, docs=remade, docs_kept=kept,
-                           elapsed_s=took(), compact_skipped=skipped, private=private, **held)
+            return Indexed(changed=True, unjudged=unjudged, scoring="scoring_version" in moved, docs=remade,
+                           docs_kept=kept, elapsed_s=took(), compact_skipped=skipped, private=private, **held)
         say("scan", f"index: {len(new)} new files, {len(changed)} changed, {len(gone)} gone; "
             f"{len(ins_changed)} metadata files changed; verdicts for {len(need_verdicts)} sources")
         kept = not docs["own"] and not docs["fresh"]
@@ -1625,15 +1662,16 @@ def index(workers=None, progress=None, wait=True):
             if not locked_out(e):
                 raise
         warn_undocumented()
-        warn_branch_ids()
-        warn_not_ran()
+        warn_branch_ids(held_use)
+        warn_not_ran(held_use)
         say("write", f"index: compacting ({took():.0f} s in)")
         skipped = compacted(say)
-        private = not mine["verdicts"] and made_private(cache, workers, say)
+        private, unjudged = (False, {}) if mine["verdicts"] else made_private(cache, workers, say)
         say("done", f"index: done in {took():.0f} s")
         return Indexed(changed=True, sources=sorted({s for s, _ in [*new, *changed, *gone]}), judged=derived.judged,
-                       failed=failed, new=len(new), replaced=len(changed), gone=len(gone), docs_kept=kept,
-                       elapsed_s=took(), compact_skipped=skipped, repaired=repaired, private=private, **held)
+                       failed=failed, unjudged={**derived.unjudged, **unjudged}, new=len(new), replaced=len(changed),
+                       gone=len(gone), docs_kept=kept, elapsed_s=took(), compact_skipped=skipped, repaired=repaired,
+                       private=private, **held)
 
 
 def build(cache, have, gone, changed, new, runs_redo, ins, ins_changed, kind_of, need_verdicts, version, tmp, docs,
@@ -2408,6 +2446,14 @@ NONE_NEGATIVE = {t: frozenset(n for n, (_, e) in cols.items() if e.get("none") =
 # arrivals' nodes the sims write -1 for none; its times they leave empty.
 
 
+def none_all_read(cols):
+    """The columns of a NONE_ALL table, its columns `cols` ({name: type}),
+    whose -1 its views read as NULL: every numeric one (NUMERIC) but the
+    ids (ID_COLS), declared or not; a text one as written. The lake's view
+    (view_sql) and simlab.query's (none_read) both read them so."""
+    return [c for c, ty in cols.items() if c not in ID_COLS and ty.split("(")[0] in NUMERIC]
+
+
 def view_sql(t, cols, name, viewers, arrivals=None, hidden=None):
     """The view `name` of sim table `t` (its columns `cols`), normalized as
     the module docs say; `viewers` the viewers table's columns, for the
@@ -2461,7 +2507,8 @@ def view_sql(t, cols, name, viewers, arrivals=None, hidden=None):
                        "'value': p[strpos(p, '=') + 1:]})) END AS detail_map")
         return f"{head} {', '.join(sel)} {canon(t)};"
     if t in NONE_ALL:
-        sel = ["x.k", "x.src"] + [plain(c) if c in ID_COLS else nullify(c) for c in rest]
+        none_all = set(none_all_read(cols))
+        sel = ["x.k", "x.src"] + [nullify(c) if c in none_all else plain(c) for c in rest]
         return f"{head} {', '.join(sel)} {canon(t)};"
     if t in ("node_bins", "forecast", "arrivals", "seed_decisions"):
         sel = ["x.k", "x.src"] + [sentinel(c) for c in rest]
@@ -2868,7 +2915,8 @@ STANDARD_JOINS = {t: e["joins"] for t, e in TABLE_DOCS_OF.items() if e.get("join
 # another thing in each table (kind, sec, start, stop).
 VERDICT_DOCS = {
     "onset": "the first second a trigger held (trees, delivery or latency), NULL if none",
-    "trees": "the first second of TREES_SECS with the smoothed hit share under TREES_SHARE",
+    "trees": "the first second of TREES_SECS with the smoothed hit share under TREES_SHARE; NULL under another "
+             "controller than the legacy one, whose series has no hits",
     "delivery": "the first second the delivery share fell under DELIVERY_SHARE",
     "latency": "the first second of LAG_HIGH_SECS of lag past LAG_HIGH_MS or rising past LAG_SLOPE",
     "recovered": "the first second of RECOVER_SECS healthy ones after the onset",
@@ -2885,10 +2933,13 @@ VERDICT_DOCS = {
     "stop_s": "when the window stops holding seconds: its anchor (a span's end, or the run's end) plus horizon_s",
     "horizon_s": "how long the window lasts past its anchor, or past its span's end (the vocabulary's horizon_s)",
     "phase": f"{either(verdict_phases())}: the vocabulary's phases, as the table's description gives them",
-    "healthy": "no trigger held this second", "trees_bad": "the smoothed hit share under TREES_SHARE",
+    "healthy": "no trigger held this second",
+    "trees_bad": "the smoothed hit share under TREES_SHARE; false where it is NULL (under another controller than "
+                 "the legacy one, every second)",
     "deliv_bad": "the delivery share under DELIVERY_SHARE", "lag_high": "the lag q0.9 past LAG_HIGH_MS",
     "lag_rise": "the lag rising past LAG_SLOPE ms/s over LAG_SLOPE_SECS while past LAG_SLOPE_FLOOR_MS",
-    "hit_share": "the honest viewers' hits over what they needed",
+    "hit_share": "the honest viewers' hits over what they needed, smoothed; NULL for a second without hits (the "
+                 "series' -1 or none: under another controller than the legacy one, every second)",
     "lag_q": "the honest present viewers' p90 lag (simlab.sketch's), ms",
     "verdict_version": "the verdicts' version (simdb.derived_version)",
     # derived_events (verdict.events)
@@ -3170,13 +3221,15 @@ def names_text(names, most=8):
     return ", ".join(names[:most]) + (f" and {len(names) - most} more" if len(names) > most else "")
 
 
-def warn_branch_ids():
+def warn_branch_ids(held=False):
     """Warns on stderr of the jobs that ran with the scheduler log on
     (SIM_SPEC) whose events hold parent_lost: a branch older than the
     vocabulary wrote them, whose scheduler named a parent's channel
     closing (parent_channel_closed's meaning) by that id too. The views
     read such rows as departures all the same (query.current_kind_sql),
-    so the jobs want running again on a branch rebased onto it."""
+    so the jobs want running again on a branch rebased onto it. It names
+    the first few jobs' keys, or with `held` (a held use's private
+    catalog, whose keys name its cells and seeds) their count alone."""
     try:
         r = lake("SELECT count(*) AS n, count(DISTINCT e.k) AS jobs, list(DISTINCT e.k ORDER BY e.k)[:3] AS some "
                  "FROM raw.events e SEMI JOIN (SELECT k, src FROM main.jobs WHERE "
@@ -3185,23 +3238,25 @@ def warn_branch_ids():
     except store_host.DuckError:
         return
     if r["n"]:
-        print(f"index: {r['n']} parent_lost events in {r['jobs']} jobs that ran with SIM_SPEC ({', '.join(r['some'])}"
-              f"{', ...' if r['jobs'] > 3 else ''}): a branch older than the vocabulary wrote them, under which the id "
-              "also names a parent's channel closing; the views read them as departures: run them again on a branch "
-              "rebased onto the vocabulary", file=sys.stderr)
+        some = "" if held else f" ({', '.join(r['some'])}{', ...' if r['jobs'] > 3 else ''})"
+        print(f"index: {r['n']} parent_lost events in {r['jobs']} jobs that ran with SIM_SPEC{some}: a branch older "
+              "than the vocabulary wrote them, under which the id also names a parent's channel closing; the views "
+              "read them as departures: run them again on a branch rebased onto the vocabulary", file=sys.stderr)
 
 
-def warn_not_ran():
+def warn_not_ran(held=False):
     """Warns on stderr of the testbed runs the jobs leave out for a node
-    that never ran (RAN)."""
+    that never ran (RAN), naming the first few's sources, or with `held`
+    (a held use's private catalog, whose sources could name its cells)
+    their count alone."""
     try:
         r = lake(f"SELECT count(*) AS n, list(DISTINCT split_part(src, '/', 1) || '/' || split_part(src, '/', 2))[:3] "
                  f"AS some FROM raw.runs r WHERE NOT {RAN};")[0]
     except store_host.DuckError:
         return
     if r["n"]:
-        print(f"index: {r['n']} testbed runs with a node that never ran aren't jobs (no seconds of their own: "
-              f"{', '.join(r['some'])})", file=sys.stderr)
+        print(f"index: {r['n']} testbed runs with a node that never ran aren't jobs (no seconds of their own"
+              f"{'' if held else ': ' + ', '.join(r['some'])})", file=sys.stderr)
 
 
 def warn_undocumented():
@@ -4023,16 +4078,19 @@ def made_private(cache, workers=None, say=None):
     of its derived_version judged (verdict.derive, `workers` at a time),
     and the copy made again where their files aren't those it was made of
     (private_files' key), into a new file that then takes its place, so a
-    reader keeps the one it attached. Whether it made it again; a failure
-    to make it says why, the copy left as it was."""
+    reader keeps the one it attached. Whether it made it again, and the
+    runs of the sources it judged that the verdict failed on, {src: {k:
+    why}} (verdict.derive's unjudged); a failure to make it says why, the
+    copy left as it was."""
     say = say or (lambda kind, message, done=0, total=0: None)
     _, judged, _ = private_files(cache)
     lacking = sorted(set(cache) - set(judged))
+    unjudged = {}
     if lacking:
-        verdict.derive(lacking, workers, lambda m, done, total: say("derive", m, done, total))
+        unjudged = verdict.derive(lacking, workers, lambda m, done, total: say("derive", m, done, total)).unjudged
     files, judged, key = private_files(cache)
     if private_info().get("key") == key:
-        return False
+        return False, unjudged
     dv = verdict.derived_version()
     private_root().mkdir(parents=True, exist_ok=True)
     part = private_root() / f"verdicts.{os.getpid()}.part"
@@ -4060,10 +4118,10 @@ def made_private(cache, workers=None, say=None):
     except (engine.duckdb.Error, OSError) as e:
         part.unlink(missing_ok=True)
         say("index", f"index: this checkout's own verdicts weren't made again ({e}); its copy is as it was")
-        return False
+        return False, unjudged
     say("index", f"index: this checkout's own verdicts made again ({len(judged)} of {len(cache)} sources, "
         f"derived_version {dv}): {private_path()}")
-    return True
+    return True, unjudged
 
 
 def warn_once(text):

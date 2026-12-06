@@ -193,9 +193,9 @@ def ref_metrics(ref):
     restated = [(m[0], RESTATED.get(m[0], m[1]), *m[2:]) for m in ref.METRICS if m[0] in ours]
     own, index = lab.METRICS, lab.index_catalog
 
-    def indexed():
+    def indexed(held_use=False):
         with mock.patch.object(lab, "METRICS", own):
-            index()
+            index(held_use)
 
     with mock.patch.object(lab, "METRICS", [m for m in lab.METRICS if m[0] in theirs]), \
             mock.patch.object(ref, "METRICS", restated), mock.patch.object(lab, "index_catalog", indexed):
