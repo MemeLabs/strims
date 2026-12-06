@@ -130,6 +130,11 @@ DEFAULT_KNOB = "STRIMS_SIM_EXP"
 # and who leaves for good.
 ARRIVALS = {SIM: "STRIMS_SIM_ARRIVALS"}
 DEPART = {SIM: "STRIMS_SIM_DEPART"}
+# Each sim's knobs that schedule something at a time from the stream's
+# start which its run must reach, or the sim refuses the setting (strims-sim's
+# Scenario::in_run): uplink steps and competing uploads. A farm canary's
+# short run moves their times inside it (canary_overrides).
+TIMED = {SIM: ("STRIMS_SIM_UP_SCALE", "STRIMS_SIM_COMPETE")}
 # The cells whose viewers trickle in (the audience default), by sim and
 # name, and how: every scripted event of theirs comes after the last
 # arrival and its grace. The rest keep every viewer at the start: the
@@ -1316,6 +1321,68 @@ def toml_key(k):
     return k if BARE_KEY.fullmatch(k) else json.dumps(k)
 
 
+# A farm canary's stream, in seconds (canary_overrides): long enough to
+# show that the binary and its setup run alike everywhere.
+CANARY_SECS = 5
+
+# The values of the audience knobs the canary replaces, in forms strims-sim
+# takes (its Arrivals::from_str and Departures::from_str): arrivals spread
+# past the canary's stream (a trickle at a rate, an event), and a
+# departure. Their numbers are NUMBERs: plain decimals, short enough for
+# every one of strims-sim's number parsers to take.
+NUMBER = re.compile(r"[0-9]{1,9}(?:\.[0-9]+)?")
+SPREAD = re.compile(rf"trickle:(?P<rate>{NUMBER.pattern})|event:(?P<share>{NUMBER.pattern})"
+                    rf"(?::{NUMBER.pattern}){{2}}")
+DEPARTURE = re.compile(rf"(?P<share>{NUMBER.pattern})(?::{NUMBER.pattern}){{2}}(?::abrupt|:graceful)?")
+
+
+def taken(form, v):
+    """Whether audience knob value `v` is in `form` (SPREAD, DEPARTURE) as
+    strims-sim takes it: a share of at most 100 %, a rate over 0."""
+    m = form.fullmatch(v.strip())
+    return bool(m) and float(m["share"] or 0) <= 100 and float(m.groupdict().get("rate") or 1) > 0
+
+
+def canary_times(v):
+    """TIMED knob value `v` (`<hosts>@<s>:<x> ...[;<hosts>@...]`) with each
+    time `s` past CANARY_SECS moved to it where `s` is a NUMBER. Its hosts,
+    its `x`s and whatever else it holds stay as they are, for strims-sim to
+    refuse in the canary what it refuses in the job."""
+    def pair(p):
+        at, colon, x = p[0].partition(":")
+        return f"{CANARY_SECS}:{x}" if colon and NUMBER.fullmatch(at) and float(at) > CANARY_SECS else p[0]
+    return ";".join(hosts + at + re.sub(r"\S+", pair, pairs)
+                    for hosts, at, pairs in (g.partition("@") for g in v.split(";")))
+
+
+def canary_overrides(sim, env):
+    """A matrix's [canary] for its first job's settings `env` under `sim`:
+    farm.py runs that job with these over it, its stream CANARY_SECS long
+    (the run ends 10 s after it). An audience that doesn't fit in it
+    (arrivals spread past it, departures) starts with the seed and stays,
+    and a TIMED knob's times past it move to its end (canary_times): the
+    canary still runs the knob's hosts and amounts, and refuses what
+    strims-sim refuses of them (a host set naming no host, a host without a
+    WAN site, an upload without STRIMS_SIM_TCP=1, a step reaching its
+    bucket's peak), only a time past the job's own run going unchecked. An
+    audience value is replaced only where strims-sim takes it (`taken`):
+    one it refuses, `off` arrivals among them, fails the canary as it fails
+    every job."""
+    out = {"STRIMS_SIM_STREAM_SECS": str(CANARY_SECS)}
+    arrivals, depart = (env.get(knob[sim], "").strip() for knob in (ARRIVALS, DEPART))
+    spread, departs = taken(SPREAD, arrivals), taken(DEPARTURE, depart)
+    if spread or departs:
+        if spread or arrivals in ("", "t0", "trickle"):
+            out[ARRIVALS[sim]] = "t0"
+        if departs or depart in ("", "off"):
+            out[DEPART[sim]] = "off"
+    for k in TIMED[sim]:
+        moved = canary_times(env.get(k, ""))
+        if moved != env.get(k, ""):
+            out[k] = moved
+    return out
+
+
 def arm_line(name, sha, settings):
     """A matrix's [arms] line of arm `name`: its commit, or with
     `settings` an inline table of its commit (`ref`) and settings
@@ -1396,14 +1463,11 @@ def write_matrices(cells, seeds, arms=None, sets=None, ref="HEAD", knob=None, en
         if c["name"] in peaks:
             mem = min(mem, math.ceil(1.25 * peaks[c["name"]] * 2) / 2)
         mems.append(mem)
-        canary = {"STRIMS_SIM_STREAM_SECS": "5"}
-        # An audience that doesn't fit in the canary's stream starts with
-        # the seed and stays (the module docs). The canary is farm.py's
-        # first job of the first arm (canary_job), whose env is the cell's
-        # with that arm's settings over it.
-        ran = {**c["env"], **first}
-        if ran.get(ARRIVALS[c["sim"]], "trickle") != "trickle" or ran.get(DEPART[c["sim"]]):
-            canary |= {ARRIVALS[c["sim"]]: "t0", DEPART[c["sim"]]: "off"}
+        # The canary is farm.py's first job of the first arm (canary_job),
+        # whose env is the cell's with that arm's settings over it, and a
+        # run of sets' knob at its first value over both.
+        ran = {**c["env"], **first, **({} if refs or not values else {knob[c["sim"]]: values[0]})}
+        canary = canary_overrides(c["sim"], ran)
         q = json.dumps
         text = "\n".join([
             f"# sim-suite farm {name}: {c['name']}, {c['why']}",

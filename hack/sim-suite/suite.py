@@ -217,9 +217,15 @@ run's arms are its sets alone, and a ref name never stands for one. A
 run without an index is read as the cells of `--tier` and `--only` in the
 order `farm` wrote them, which must be the run's, and its arms both ways,
 its sets by `--knob`'s value: an ARM naming a set and a ref with other
-rows is refused as ambiguous. A farm canary runs a cell's stream for 5 s,
-so it starts every viewer with the seed and lets none leave when the
-cell's audience wouldn't fit in it (an event, departures).
+rows is refused as ambiguous. A farm canary runs the first job of a
+matrix (its settings the cell's, the first arm's over them, or a `--sets`
+run's first value over both) with a stream simlab.suite's CANARY_SECS
+long, so it starts every viewer with the seed and lets none leave where
+the first job's audience wouldn't fit in it (an event, a trickle at a
+rate, departures), and moves the first job's uplink steps and competing
+uploads (`STRIMS_SIM_UP_SCALE`, `STRIMS_SIM_COMPETE`) that come later to
+the stream's end, since strims-sim refuses a time past the run's end
+(simlab.suite's canary_overrides).
 
 `list` prints a tier's cells: each one's sim, test, audience (arrivals
 and departures), seeds and settings.

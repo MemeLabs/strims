@@ -4,7 +4,10 @@
 """simlab.suite: write_matrices called as the console calls it writes what
 `suite.py farm --no-run` writes (golden_suite's golden), and an arm with
 settings of its own as farm.py reads one, the run named and indexed by
-them and the canary's audience the first arm's; run_cells runs a cell's
+them; the canary, as farm.py runs it, is the first job with an audience
+and uplink steps' and competing uploads' times (the timed knobs) that fit
+its short run, a value strims-sim refuses left for it to refuse, and a
+second arm's settings its own; run_cells runs a cell's
 seeds under a binary, folds their tables into the cache (in the duckdb
 module) as each ends, with its binary's commit, dirty flag and sha256,
 indexes them and gives their sides, keeping them for the next call, over
@@ -16,7 +19,9 @@ its own commit's label, over a scratch repo with a stand-in cargo:
 """
 
 import concurrent.futures as cf
+import functools
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -37,6 +42,19 @@ sys.path.insert(0, str(HACK))
 
 from simlab import store, store_host  # noqa: E402
 from simlab import suite as lab  # noqa: E402
+
+
+@functools.cache
+def farm_py():
+    """This checkout's hack/sim-farm/farm.py as a module of its own (it
+    imports worker beside it): the authority on a matrix's canary job."""
+    if str(HACK / "sim-farm") not in sys.path:
+        sys.path.insert(0, str(HACK / "sim-farm"))
+    spec = importlib.util.spec_from_file_location("sim_farm_farm_suite", HACK / "sim-farm" / "farm.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
 
 # A sim binary as run_jobs runs one: it writes the job dir made for its
 # seed into its output dir and prints its row, or fails without one. With
@@ -120,23 +138,115 @@ class Matrices(unittest.TestCase):
         files = dict(f.split("\n", 1) for f in text.split("=== ")[1:])
         return {x.cell: tomllib.loads(files[str(Path(x.path).relative_to(tmp))])["canary"] for x in m.matrices}
 
+    def farm_jobs(self, written):
+        """Each matrix of write_matrices' `written` as farm.py reads and
+        resolves it (its keys hashing a stand-in binary), by its cell: its
+        canary job's env, and each arm's jobs' envs in farm.py's order."""
+        text, m, tmp = written
+        files = dict(f.split("\n", 1) for f in text.split("=== ")[1:])
+        fp, out = farm_py(), {}
+        with tempfile.TemporaryDirectory(prefix="simlab-farm-matrices-") as d, \
+                mock.patch.object(fp, "bin_hash", lambda name: "h"):
+            for x in m.matrices:
+                path = Path(d) / Path(x.path).name
+                path.write_text(files[str(Path(x.path).relative_to(tmp))])
+                matrix = fp.Matrix(str(path))
+                matrix.resolve()
+                jobs = {}
+                for j in matrix.jobs():
+                    jobs.setdefault(j.arm, []).append(dict(j.env))
+                out[x.cell] = dict(matrix.canary_job().env), jobs
+        return out
+
     def test_the_canary_runs_the_first_arms_audience(self):
         """farm.py's canary is the first arm's first job: where that arm's
         settings give an audience the canary's stream can't hold, every
         viewer starts with the seed and stays, as for the same settings in
         the cell's env; another arm's settings don't reach it."""
-        burst = {"STRIMS_SIM_ARRIVALS": "burst:5"}
+        event = {"STRIMS_SIM_ARRIVALS": lab.EVENT}
         held = {"STRIMS_SIM_STREAM_SECS": "5", "STRIMS_SIM_ARRIVALS": "t0", "STRIMS_SIM_DEPART": "off"}
         cells = [c["name"] for c in lab.cells("smoke")]
-        own = self.canaries(self.written(arms={"base": {"ref": golden_suite.A, "env": burst},
+        own = self.canaries(self.written(arms={"base": {"ref": golden_suite.A, "env": event},
                                                "new": golden_suite.B}))
-        folded = self.canaries(self.written(cell_env=["STRIMS_SIM_ARRIVALS=burst:5"],
+        folded = self.canaries(self.written(cell_env=[f"STRIMS_SIM_ARRIVALS={lab.EVENT}"],
                                             arms={"base": golden_suite.A, "new": golden_suite.B}))
         self.assertEqual(own, folded)
         self.assertEqual(own, {c: held for c in cells})
         second = self.canaries(self.written(arms={"base": golden_suite.A,
-                                                  "new": {"ref": golden_suite.B, "env": burst}}))
+                                                  "new": {"ref": golden_suite.B, "env": event}}))
         self.assertEqual(second, {c: {"STRIMS_SIM_STREAM_SECS": "5"} for c in cells})
+
+    def test_the_canary_replaces_only_an_audience_strims_sim_takes(self):
+        """A run of sets of an audience knob, `off` first unless no_off: a
+        departures knob's off is no departure, so the canary keeps the
+        first job's trickle; an arrivals knob's off, which strims-sim
+        refuses, stays the canary's, which fails as that knob's every off
+        job would, as does any audience value that doesn't parse, the
+        other knob's value replaced where strims-sim takes it."""
+        arrivals, depart = "STRIMS_SIM_ARRIVALS", "STRIMS_SIM_DEPART"
+        secs = {"STRIMS_SIM_STREAM_SECS": str(lab.CANARY_SECS)}
+        held = {**secs, arrivals: "t0", depart: "off"}
+        for knob, value, cell_env, no_off, first, want in [
+            (depart, lab.END, [f"{arrivals}=trickle"], False, {arrivals: "trickle", depart: "off"}, secs),
+            (depart, lab.END, [f"{arrivals}=trickle"], True, {arrivals: "trickle", depart: lab.END}, held),
+            (arrivals, "trickle:1", [], False, {arrivals: "off"}, secs),
+            (arrivals, "trickle:1", [], True, {arrivals: "trickle:1"}, held),
+            (depart, lab.END, [f"{arrivals}=burst:5"], True, {arrivals: "burst:5", depart: lab.END},
+             {**secs, depart: "off"}),
+            (arrivals, lab.EVENT, [f"{depart}=60:40"], True, {arrivals: lab.EVENT, depart: "60:40"},
+             {**secs, arrivals: "t0"}),
+        ]:
+            with self.subTest(knob=knob, cell_env=cell_env, no_off=no_off):
+                written = self.written(cell_env=cell_env, sets=[value], no_off=no_off, ref=golden_suite.A,
+                                       knob={"strims-sim": knob})
+                for canary, jobs in self.farm_jobs(written).values():
+                    job = jobs["x"][0]
+                    self.assertEqual({k: job.get(k) for k in first}, first)
+                    self.assertEqual(canary, {**job, **want})
+
+    def test_the_canary_moves_timed_settings_inside_its_run(self):
+        """A first job with a competing upload or an uplink step, from the
+        cell, the first arm or a run of sets' first value, gets a canary,
+        as farm.py runs it, whose times past its stream (CANARY_SECS) move
+        to the stream's end: strims-sim refuses a time past the run's end
+        (Scenario::in_run). The rest of the setting (its hosts, uploads'
+        lengths, steps' factors) and the job's other settings stay as they
+        are, so strims-sim refuses in the canary what it refuses of them in
+        the job; a time inside the stream, a setting off or blank and a
+        time that doesn't parse aren't moved, and a second arm's settings
+        stay its own."""
+        compete, scale = "STRIMS_SIM_COMPETE", "STRIMS_SIM_UP_SCALE"
+        timed = {compete: "seed@20:30", scale: "viewers@3:0.5 60:1"}
+        moved = {compete: "seed@5:30", scale: "viewers@3:0.5 5:1"}
+        secs = {"STRIMS_SIM_STREAM_SECS": str(lab.CANARY_SECS)}
+        refs = {"base": golden_suite.A, "new": golden_suite.B}
+        for how, kw in [
+            ("cell", dict(cell_env=[f"{k}={v}" for k, v in timed.items()], arms=refs)),
+            ("arm", dict(arms={"base": {"ref": golden_suite.A, "env": timed}, "new": golden_suite.B})),
+        ]:
+            with self.subTest(how=how):
+                for canary, jobs in self.farm_jobs(self.written(**kw)).values():
+                    self.assertEqual({k: jobs["base"][0][k] for k in timed}, timed)
+                    self.assertEqual(canary, {**jobs["base"][0], **secs, **moved})
+        # A run of sets whose knob is one: its first value's job.
+        written = self.written(sets=["seed@20:30"], no_off=True, ref=golden_suite.A, knob={"strims-sim": compete})
+        for canary, jobs in self.farm_jobs(written).values():
+            self.assertEqual(jobs["x"][0][compete], "seed@20:30")
+            self.assertEqual(canary, {**jobs["x"][0], **secs, compete: "seed@5:30"})
+        # Nothing to move: the canary runs the job's own value.
+        for v in ("seed@5:30", "seed@20s:30", "off", ""):
+            with self.subTest(v=v):
+                for canary, jobs in self.farm_jobs(self.written(cell_env=[f"{compete}={v}"], arms=refs)).values():
+                    self.assertEqual(canary, {**jobs["base"][0], **secs})
+                    self.assertEqual(canary[compete], v)
+        # A second arm's: the canary, the first arm's job, has none, and
+        # the second arm's jobs keep theirs.
+        written = self.written(arms={"base": golden_suite.A, "new": {"ref": golden_suite.B, "env": timed}})
+        for canary, jobs in self.farm_jobs(written).values():
+            self.assertEqual(canary, {**jobs["base"][0], **secs})
+            self.assertFalse(set(timed) & set(canary))
+            self.assertTrue(jobs["new"])
+            self.assertTrue(all({k: env[k] for k in timed} == timed for env in jobs["new"]))
 
     def test_arm_settings_in_the_matrices_name_and_index(self):
         told = {"STRIMS_SIM_KNOWN_UPLINK": "full", "X.Y": 'a "b"'}
