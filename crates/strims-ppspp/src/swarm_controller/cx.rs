@@ -13,6 +13,7 @@ use super::legacy::LegacyKey;
 use super::{DataClass, DataError, DataWritten, Payload, StoreEvent};
 use crate::channel::MeteredWriter;
 use crate::codec::{self, Message, MessageWriter};
+use crate::loop_meter::{CongestionLevel, LoopReading, PeerLinkInfo};
 use crate::meter_log::MeterInput;
 use crate::meter_obs::Class;
 use crate::push_read::PushReadReport;
@@ -119,6 +120,17 @@ impl<'a> Cx<'a> {
     /// The upload weight `peer` has ([`Cx::set_weight`]), if one was set.
     pub fn weight(&self, peer: PeerKey) -> Option<u64> {
         self.core.peers.get(peer).and_then(|p| p.qos_weight)
+    }
+
+    /// Per-peer link telemetry from the coupled [`LoopMeter`](crate::loop_meter::LoopMeter),
+    /// when active.
+    pub fn peer_link(&self, peer: PeerKey) -> Option<PeerLinkInfo> {
+        self.core.peer_links.get(&peer).copied()
+    }
+
+    /// Utilization margin scaling factor configured on the runner (1.0 by default).
+    pub fn utilization_margin(&self) -> f64 {
+        self.core.utilization_margin
     }
 
     // --- outputs ----------------------------------------------------------
@@ -264,6 +276,40 @@ impl Uplink {
     /// The links' delivery rates summed, bytes per second.
     pub fn delivered(&self) -> f64 {
         self.info.delivered
+    }
+
+    /// Closed-loop meter reading, when the coupled loop meter is active.
+    pub fn loop_reading(&self) -> Option<LoopReading> {
+        self.info.loop_reading
+    }
+
+    /// Shared uplink congestion level (`Clear` when the loop meter is inactive).
+    pub fn congestion(&self) -> CongestionLevel {
+        self.info
+            .loop_reading
+            .map_or(CongestionLevel::Clear, |r| r.congestion)
+    }
+
+    /// Standing low-quantile queueing excess across active non-stalled links.
+    pub fn shared_queue(&self) -> Option<Duration> {
+        self.info.loop_reading.and_then(|r| r.shared_queue)
+    }
+
+    /// Causally verified carried rate lower bound (bytes/s).
+    pub fn verified_carried(&self) -> f64 {
+        self.info
+            .loop_reading
+            .map_or(0.0, |r| r.verified_carried_bps)
+    }
+
+    /// Fraction of tracked peers using WebRTC data channels (`0.0..=1.0`).
+    pub fn datachannel_share(&self) -> f64 {
+        self.info.loop_reading.map_or(0.0, |r| r.datachannel_share)
+    }
+
+    /// Whether `UploadMeterKind::Told` is active.
+    pub fn is_told(&self) -> bool {
+        self.info.told
     }
 
     /// The meter's whole reading.

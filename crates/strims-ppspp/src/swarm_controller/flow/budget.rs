@@ -1,0 +1,574 @@
+// Copyright 2026 Strims contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Unified node-level closed-loop uplink budget and answer pacing.
+
+use std::collections::VecDeque;
+
+use strims_base::time::{Duration, Time};
+
+use crate::loop_meter::{CongestionLevel, LoopReading};
+use crate::swarm_controller::flow::wire::PeerTier;
+
+/// Default target utilization of estimated capacity on TCP/WebSocket links.
+pub const TCP_UTILIZATION: f64 = 0.72;
+/// Target utilization on WebRTC DataChannel stacks (reserving room for SCTP
+/// framing and reverse-path SACKs).
+pub const DC_UTILIZATION: f64 = 0.66;
+/// Estimated control and SACK overhead reserved per active DataChannel peer
+/// (bytes/s).
+const DC_PER_PEER_TAX_BPS: f64 = 3_500.0;
+/// Push overhead multiplier over raw chunk bytes (headers + integrity).
+pub const PUSH_OVERHEAD: f64 = 1.06;
+/// Initial floor budget before any capacity is measured (bytes/s): enough for
+/// an idle relay to accept initial interior fanout and start probing.
+pub const INITIAL_BUDGET_BPS: f64 = 200_000.0;
+/// Minimum push budget floor (bytes/s).
+const MIN_BUDGET_BPS: f64 = 32_000.0;
+/// Maximum push budget cap (bytes/s).
+const MAX_BUDGET_BPS: f64 = 256.0 * 1024.0 * 1024.0;
+/// Slow-start probe cadence when `Clear` and demand is unmet (faster on pure
+/// relays so flash-crowd holders scale up without overshooting constrained seeds).
+const SLOW_START_STEP_INTERVAL: Duration = Duration::from_millis(300);
+const RELAY_SLOW_START_STEP_INTERVAL: Duration = Duration::from_millis(200);
+/// Slow-start multiplicative step per interval.
+const SLOW_START_FACTOR: f64 = 1.6;
+/// Steady additive probe cadence after the first congestion event.
+const STEADY_PROBE_INTERVAL: Duration = Duration::from_secs(2);
+/// Steady probe fractional step.
+const STEADY_PROBE_FRACTION: f64 = 0.10;
+/// Cooldown after a congestion backoff before probing upward again.
+const BACKOFF_COOLDOWN: Duration = Duration::from_secs(2);
+/// Multiplicative cut applied on `Congested`.
+const CONGESTED_CUT: f64 = 0.80;
+/// Multiplicative cut applied on `Severe`.
+const SEVERE_CUT: f64 = 0.65;
+/// Minimum interval between consecutive multiplicative cuts so one standing
+/// queue episode does not collapse budget to zero.
+const MIN_CUT_INTERVAL: Duration = Duration::from_millis(500);
+/// Sustained ticks (at 100 ms) of committed-push delivery shortfall behind a
+/// standing queue before a relay cuts its budget to match delivered rate.
+const SHORTFALL_TICKS: u8 = 5;
+/// Delivery-to-committed ratio below which a relay is failing to carry its own
+/// committed push subscriptions.
+const SHORTFALL_RATIO: f64 = 0.75;
+/// Standing shared queue threshold accompanying a committed-push shortfall.
+const SHORTFALL_QUEUE: Duration = Duration::from_millis(40);
+/// Minimum committed push rate (bytes/s) before shortfall shedding applies.
+const MIN_SHORTFALL_COMMITTED_BPS: f64 = 48_000.0;
+/// Target queueing delay below which pull answers grow cleanly.
+const ANSWER_TARGET_DELAY: Duration = Duration::from_millis(40);
+/// Deep standing delay threshold that engages answer pacing within a quarter span.
+const ANSWER_DEEP_MULT: i64 = 4;
+/// Standing queue observation horizon for engaging/disengaging answer pacing.
+const ANSWER_STANDING_SPAN: Duration = Duration::SECOND;
+/// Minimum cadence between AIMD rate updates on the answer pacer.
+const ANSWER_MOVE_INTERVAL: Duration = Duration::from_millis(200);
+/// Minimum share of recent written bytes from answers for delay-driven pacing.
+const ANSWER_ENGAGE_SHARE: f64 = 0.25;
+/// Minimum answer repair rate floor during congestion (bytes/s).
+pub const ANSWER_FLOOR_BPS: f64 = 32_000.0;
+/// Answer rate floor on a severely congested seed (bytes/s).
+const SEED_SEVERE_ANSWER_BPS: f64 = 16_000.0;
+/// Answer bucket span (seconds) and minimum burst bytes.
+const ANSWER_BUCKET_SPAN: f64 = 0.03;
+const ANSWER_BUCKET_MIN: f64 = 8_192.0;
+/// Residual answer rate cap for defectors while uplink is `Clear` (bytes/s).
+const DEFECTOR_ANSWER_BPS: f64 = 24_000.0;
+
+/// Node-wide uplink budget and closed-loop answer token bucket.
+#[derive(Debug)]
+pub(crate) struct UplinkBudget {
+    /// Current target push budget in runner payload bytes/s.
+    push_budget_bps: f64,
+    /// Whether the node has observed at least one shared congestion event.
+    seen_congestion: bool,
+    /// Last time the budget probed upward.
+    last_probe_at: Time,
+    /// Last time the budget cut on congestion.
+    last_cut_at: Time,
+    /// Consecutive ticks where delivered rate fell well short of committed push
+    /// rate behind a standing shared queue.
+    shortfall_ticks: u8,
+    /// Last congestion level observed.
+    congestion: CongestionLevel,
+    /// Last known DataChannel share (`0.0..=1.0`).
+    dc_share: f64,
+    /// Whether `Told` oracle capacity is active.
+    is_told: bool,
+    /// Closed-loop queue-delay answer pacer state.
+    answer_engaged: bool,
+    answer_aimd_bps: f64,
+    answer_tokens: f64,
+    answer_rate_bps: f64,
+    answer_paced: bool,
+    answer_refilled: Time,
+    answer_moved: Time,
+    answer_waited: bool,
+    answer_limited: bool,
+    answer_last_limited: Time,
+    answer_sent_tick: u64,
+    total_written_tick: u64,
+    /// Sliding 1 s history: `(at, queue_signal, answer_bytes, total_bytes)`.
+    answer_hist: VecDeque<(Time, Option<Duration>, u64, u64)>,
+    /// Answer token bucket for defector peers.
+    defector_tokens: f64,
+    defector_refilled: Time,
+}
+
+impl Default for UplinkBudget {
+    fn default() -> Self {
+        UplinkBudget {
+            push_budget_bps: INITIAL_BUDGET_BPS,
+            seen_congestion: false,
+            last_probe_at: Time::NIL,
+            last_cut_at: Time::NIL,
+            shortfall_ticks: 0,
+            congestion: CongestionLevel::Clear,
+            dc_share: 0.0,
+            is_told: false,
+            answer_engaged: false,
+            answer_aimd_bps: 128_000.0,
+            answer_tokens: ANSWER_BUCKET_MIN,
+            answer_rate_bps: INITIAL_BUDGET_BPS,
+            answer_paced: false,
+            answer_refilled: Time::NIL,
+            answer_moved: Time::NIL,
+            answer_waited: false,
+            answer_limited: false,
+            answer_last_limited: Time::NIL,
+            answer_sent_tick: 0,
+            total_written_tick: 0,
+            answer_hist: VecDeque::with_capacity(16),
+            defector_tokens: ANSWER_BUCKET_MIN,
+            defector_refilled: Time::NIL,
+        }
+    }
+}
+
+impl UplinkBudget {
+    /// Target utilization factor for the current transport mix and margin.
+    pub(crate) fn utilization(&self, margin: f64) -> f64 {
+        let base = TCP_UTILIZATION * (1.0 - self.dc_share) + DC_UTILIZATION * self.dc_share;
+        (base * margin).clamp(0.25, 0.92)
+    }
+
+    /// Current push budget in bytes/s.
+    pub(crate) fn push_budget_bps(&self) -> f64 {
+        self.push_budget_bps
+    }
+
+    /// Latest congestion level.
+    pub(crate) fn congestion(&self) -> CongestionLevel {
+        self.congestion
+    }
+
+    /// Whether congestion-driven AIMD answer pacing is currently engaged.
+    pub(crate) fn is_answer_paced(&self) -> bool {
+        self.answer_engaged
+    }
+
+    /// Records bytes written to the wire (pushes or answers) for answer-share
+    /// tracking.
+    pub(crate) fn record_written(&mut self, bytes: u64, is_answer: bool) {
+        self.total_written_tick = self.total_written_tick.saturating_add(bytes);
+        if is_answer {
+            self.answer_sent_tick = self.answer_sent_tick.saturating_add(bytes);
+        }
+    }
+
+    /// Updates the node budget on a tick from the latest [`LoopReading`] and
+    /// low-quantile push queue wait.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn tick(
+        &mut self,
+        now: Time,
+        reading: &LoopReading,
+        committed_push_bps: f64,
+        unmet_demand: bool,
+        min_step_bps: f64,
+        peer_count: usize,
+        margin: f64,
+        seeds_any: bool,
+        push_wait: Option<Duration>,
+    ) {
+        self.congestion = reading.congestion;
+        self.dc_share = reading.datachannel_share;
+        self.is_told = reading.is_told;
+
+        let eta = self.utilization(margin);
+        let dc_tax = self.dc_share * (peer_count as f64) * DC_PER_PEER_TAX_BPS;
+
+        // Exact oracle mode (`UploadMeterKind::Told`): track hint directly.
+        if reading.is_told {
+            if let Some(cap) = reading.capacity_bps {
+                let net = (cap * eta - dc_tax).max(MIN_BUDGET_BPS);
+                self.push_budget_bps = net.clamp(MIN_BUDGET_BPS, MAX_BUDGET_BPS);
+            }
+            self.update_answer_pace(now, reading, committed_push_bps, seeds_any, push_wait);
+            return;
+        }
+
+        // Detect sustained delivery shortfall on an overcommitted relay behind
+        // a shared standing queue (e.g. competing TCP upload that throttled the
+        // relay's link while TCP cwnd keeps transport unsent near zero).
+        let relay_standing_queue = !seeds_any
+            && reading.active_links >= 2
+            && reading.shared_queue.is_some_and(|q| q >= SHORTFALL_QUEUE);
+        let shortfall_now = relay_standing_queue
+            && committed_push_bps >= MIN_SHORTFALL_COMMITTED_BPS
+            && reading.delivered_bps > 0.0
+            && reading.delivered_bps < committed_push_bps * SHORTFALL_RATIO;
+        if shortfall_now {
+            self.shortfall_ticks = self.shortfall_ticks.saturating_add(1);
+        } else {
+            self.shortfall_ticks = 0;
+        }
+        let relay_shortfall = self.shortfall_ticks >= SHORTFALL_TICKS;
+
+        // Fast multiplicative backoff on shared congestion or sustained relay shortfall.
+        if matches!(
+            reading.congestion,
+            CongestionLevel::Congested | CongestionLevel::Severe
+        ) || relay_shortfall
+        {
+            self.seen_congestion = true;
+            let can_cut = self.last_cut_at.is_nil() || now - self.last_cut_at >= MIN_CUT_INTERVAL;
+            if can_cut {
+                let cut = if reading.congestion == CongestionLevel::Severe {
+                    SEVERE_CUT
+                } else {
+                    CONGESTED_CUT
+                };
+                let delivered_target = if reading.delivered_bps > 0.0 {
+                    let util = if relay_shortfall && reading.congestion < CongestionLevel::Congested
+                    {
+                        0.85
+                    } else {
+                        eta
+                    };
+                    (reading.delivered_bps * util - dc_tax).max(MIN_BUDGET_BPS)
+                } else {
+                    self.push_budget_bps * cut
+                };
+                let stepped = (self.push_budget_bps * cut)
+                    .min(delivered_target)
+                    .clamp(MIN_BUDGET_BPS, MAX_BUDGET_BPS);
+                self.push_budget_bps = stepped;
+                self.last_cut_at = now;
+                self.last_probe_at = now;
+                self.shortfall_ticks = 0;
+            }
+        } else {
+            // Pull up to verified capacity floor whenever verified carried rate exceeds budget.
+            if let Some(cap) = reading.capacity_bps {
+                let cap_target = (cap * eta - dc_tax).max(MIN_BUDGET_BPS);
+                if reading.congestion == CongestionLevel::Clear && cap_target > self.push_budget_bps
+                {
+                    self.push_budget_bps = cap_target;
+                }
+            }
+
+            // Closed-loop probing when Clear and push demand is unmet.
+            let ceiling_cap = reading
+                .ceiling_bps
+                .map(|c| (c * eta - dc_tax).max(MIN_BUDGET_BPS));
+            let cooldown_over =
+                self.last_cut_at.is_nil() || now - self.last_cut_at >= BACKOFF_COOLDOWN;
+            if reading.congestion == CongestionLevel::Clear && unmet_demand && cooldown_over {
+                let near_budget = committed_push_bps >= self.push_budget_bps * 0.70
+                    || committed_push_bps + min_step_bps > self.push_budget_bps;
+                if near_budget {
+                    let interval = if self.seen_congestion {
+                        STEADY_PROBE_INTERVAL
+                    } else if seeds_any {
+                        SLOW_START_STEP_INTERVAL
+                    } else {
+                        RELAY_SLOW_START_STEP_INTERVAL
+                    };
+                    if self.last_probe_at.is_nil() || now - self.last_probe_at >= interval {
+                        let next = if self.seen_congestion {
+                            let step = if seeds_any {
+                                (self.push_budget_bps * STEADY_PROBE_FRACTION).max(16_000.0)
+                            } else {
+                                (self.push_budget_bps * STEADY_PROBE_FRACTION)
+                                    .max(min_step_bps.max(16_000.0))
+                            };
+                            self.push_budget_bps + step
+                        } else {
+                            (self.push_budget_bps * SLOW_START_FACTOR)
+                                .max(self.push_budget_bps + 32_000.0)
+                        };
+                        let bounded = match ceiling_cap {
+                            Some(cap) if seeds_any => next.min(cap),
+                            Some(cap) => next.min(cap + min_step_bps * 0.5),
+                            None => next,
+                        };
+                        self.push_budget_bps = bounded.clamp(MIN_BUDGET_BPS, MAX_BUDGET_BPS);
+                        self.last_probe_at = now;
+                    }
+                }
+            }
+        }
+
+        // Never exceed configured driver hint (rate limit).
+        if let Some(hint) = reading.hint_bps {
+            let max_from_hint = (hint as f64 * eta - dc_tax).max(MIN_BUDGET_BPS);
+            if self.push_budget_bps > max_from_hint {
+                self.push_budget_bps = max_from_hint;
+            }
+        }
+
+        self.update_answer_pace(now, reading, committed_push_bps, seeds_any, push_wait);
+    }
+
+    fn update_answer_pace(
+        &mut self,
+        now: Time,
+        reading: &LoopReading,
+        committed_push_bps: f64,
+        seeds_any: bool,
+        push_wait: Option<Duration>,
+    ) {
+        self.refill(now);
+        let q_signal = match (reading.shared_queue, push_wait) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+        let sent = std::mem::take(&mut self.answer_sent_tick);
+        let written = std::mem::take(&mut self.total_written_tick);
+        if std::mem::take(&mut self.answer_waited) {
+            self.answer_last_limited = now;
+        }
+
+        self.answer_hist.push_back((now, q_signal, sent, written));
+        while self
+            .answer_hist
+            .get(1)
+            .is_some_and(|&(t, ..)| now - t >= ANSWER_STANDING_SPAN)
+        {
+            self.answer_hist.pop_front();
+        }
+
+        let least = |span: Duration| {
+            let from = self
+                .answer_hist
+                .iter()
+                .rposition(|&(t, ..)| now - t >= span)?;
+            self.answer_hist
+                .range(from..)
+                .map(|&(_, d, ..)| d)
+                .min()
+                .flatten()
+        };
+        let quarter_idx = self
+            .answer_hist
+            .iter()
+            .rposition(|&(t, ..)| now - t >= ANSWER_STANDING_SPAN / 4)
+            .map_or(0, |i| i + 1);
+        let (q_sent, q_written) = self
+            .answer_hist
+            .range(quarter_idx..)
+            .fold((0u64, 0u64), |(s, w), &(.., b, all)| (s + b, w + all));
+        let share = if q_written == 0 {
+            1.0
+        } else {
+            (q_sent as f64 / q_written as f64).min(1.0)
+        };
+
+        let standing = least(ANSWER_STANDING_SPAN);
+        let settled = least(ANSWER_STANDING_SPAN / 4);
+        let floor = if seeds_any && reading.congestion == CongestionLevel::Severe {
+            SEED_SEVERE_ANSWER_BPS
+        } else {
+            ANSWER_FLOOR_BPS
+        };
+
+        if !self.answer_engaged {
+            let deep = settled.filter(|&d| d > ANSWER_TARGET_DELAY * ANSWER_DEEP_MULT);
+            let stood = standing.filter(|&d| d > ANSWER_TARGET_DELAY);
+            let congested_trig = matches!(
+                reading.congestion,
+                CongestionLevel::Congested | CongestionLevel::Severe
+            ) && share >= 0.15;
+            let trigger_d = deep.or(stood);
+            if (trigger_d.is_some() && share >= ANSWER_ENGAGE_SHARE) || congested_trig {
+                let d_secs = trigger_d
+                    .or(q_signal)
+                    .unwrap_or(ANSWER_TARGET_DELAY)
+                    .as_secs_f64();
+                let target_secs = ANSWER_TARGET_DELAY.as_secs_f64();
+                let full = (1.0 - 0.5 * (d_secs - target_secs).max(0.0) / target_secs).max(0.5);
+                let cut = 1.0 - share * (1.0 - full);
+                let recent_sent: u64 = self.answer_hist.iter().skip(1).map(|&(.., b, _)| b).sum();
+                let span_secs = self
+                    .answer_hist
+                    .front()
+                    .map_or(1.0, |&(t, ..)| (now - t).as_secs_f64().max(0.25));
+                let measured_rate = recent_sent as f64 / span_secs;
+                let init_floor = if deep.is_some() || congested_trig {
+                    floor
+                } else {
+                    floor.max(64_000.0)
+                };
+                let mut init = (measured_rate * cut).clamp(init_floor, MAX_BUDGET_BPS);
+                // When shared congestion triggers pacing, cap initial answer rate
+                // by current delivered spare headroom so pull lock-in stops on tick 1.
+                if congested_trig && reading.delivered_bps > 0.0 && committed_push_bps > 0.0 {
+                    let spare = (reading.delivered_bps * 0.85 - committed_push_bps).max(floor);
+                    init = init.min(spare);
+                }
+                self.answer_aimd_bps = init;
+                self.answer_engaged = true;
+                self.answer_moved = now;
+                self.answer_limited = false;
+            }
+        } else {
+            let bound_lately = !self.answer_last_limited.is_nil()
+                && now - self.answer_last_limited < ANSWER_STANDING_SPAN;
+            let covered = self
+                .answer_hist
+                .front()
+                .is_some_and(|&(t, ..)| now - t >= ANSWER_STANDING_SPAN);
+            let flowed = covered && self.answer_hist.iter().skip(1).any(|&(.., b, _)| b > 0);
+            if flowed
+                && !bound_lately
+                && reading.congestion == CongestionLevel::Clear
+                && standing.is_none_or(|d| d < ANSWER_TARGET_DELAY / 2)
+            {
+                self.answer_engaged = false;
+                self.answer_limited = false;
+            } else if self.answer_moved.is_nil() || now - self.answer_moved >= ANSWER_MOVE_INTERVAL
+            {
+                let d_opt = settled.or_else(|| {
+                    (reading.congestion == CongestionLevel::Clear).then_some(Duration::ZERO)
+                });
+                if let Some(d) = d_opt {
+                    self.answer_moved = now;
+                    let limited = std::mem::take(&mut self.answer_limited);
+                    let d_secs = d.as_secs_f64();
+                    let target_secs = ANSWER_TARGET_DELAY.as_secs_f64();
+                    if share < ANSWER_ENGAGE_SHARE {
+                        if limited {
+                            self.answer_aimd_bps *= 2.0;
+                        }
+                    } else if d_secs < target_secs {
+                        if limited && d_secs < target_secs * 0.5 {
+                            self.answer_aimd_bps *= 2.0;
+                        } else if limited {
+                            let add = (self.answer_aimd_bps * 0.15).max(12_000.0)
+                                * (1.0 - d_secs / target_secs);
+                            self.answer_aimd_bps += add;
+                        }
+                    } else {
+                        let full = (1.0 - 0.5 * (d_secs - target_secs) / target_secs).max(0.5);
+                        self.answer_aimd_bps *= 1.0 - share * (1.0 - full);
+                    }
+                    self.answer_aimd_bps = self.answer_aimd_bps.clamp(floor, MAX_BUDGET_BPS);
+                }
+            }
+        }
+
+        let _ = committed_push_bps;
+        if self.answer_engaged {
+            let was_paced = self.answer_paced;
+            self.answer_paced = true;
+            self.answer_rate_bps = self.answer_aimd_bps.max(floor);
+            if !was_paced {
+                self.answer_tokens = self.answer_bucket_cap();
+                self.answer_refilled = now;
+            } else {
+                self.answer_tokens = self.answer_tokens.min(self.answer_bucket_cap());
+            }
+        } else {
+            self.answer_paced = false;
+            self.answer_rate_bps = MAX_BUDGET_BPS;
+        }
+    }
+
+    fn refill(&mut self, now: Time) {
+        if self.answer_refilled.is_nil() {
+            self.answer_refilled = now;
+            self.answer_tokens = self.answer_bucket_cap();
+        } else if now > self.answer_refilled {
+            let dt = (now - self.answer_refilled).as_secs_f64();
+            self.answer_tokens =
+                (self.answer_tokens + self.answer_rate_bps * dt).min(self.answer_bucket_cap());
+            self.answer_refilled = now;
+        }
+
+        if self.defector_refilled.is_nil() {
+            self.defector_refilled = now;
+            self.defector_tokens = ANSWER_BUCKET_MIN;
+        } else if now > self.defector_refilled {
+            let dt = (now - self.defector_refilled).as_secs_f64();
+            self.defector_tokens =
+                (self.defector_tokens + DEFECTOR_ANSWER_BPS * dt).min(ANSWER_BUCKET_MIN);
+            self.defector_refilled = now;
+        }
+    }
+
+    fn answer_bucket_cap(&self) -> f64 {
+        (self.answer_rate_bps * ANSWER_BUCKET_SPAN).max(ANSWER_BUCKET_MIN)
+    }
+
+    /// Whether an answer to a peer of `tier` is admitted by the answer gate.
+    pub(crate) fn admits_answer(&mut self, now: Time, tier: PeerTier) -> bool {
+        self.refill(now);
+        match tier {
+            PeerTier::Defector => {
+                self.congestion == CongestionLevel::Clear && self.defector_tokens > 0.0
+            }
+            PeerTier::Contributor | PeerTier::Participant | PeerTier::Newcomer => {
+                if !self.answer_paced || self.answer_tokens > 0.0 {
+                    true
+                } else {
+                    if self.answer_engaged {
+                        self.answer_waited = true;
+                        self.answer_limited = true;
+                    }
+                    false
+                }
+            }
+        }
+    }
+
+    /// Charges `bytes` for an answer sent to a peer of `tier`.
+    pub(crate) fn spend_answer(&mut self, now: Time, tier: PeerTier, bytes: u64) {
+        self.refill(now);
+        let b = bytes as f64;
+        if tier == PeerTier::Defector {
+            self.defector_tokens -= b;
+        }
+        if self.answer_paced {
+            self.answer_tokens -= b;
+        }
+    }
+
+    /// Non-mutating check matching [`Self::admits_answer`] for `wants_write`.
+    pub(crate) fn can_admit_answer(&self, tier: PeerTier) -> bool {
+        match tier {
+            PeerTier::Defector => {
+                self.congestion == CongestionLevel::Clear && self.defector_tokens > 0.0
+            }
+            PeerTier::Contributor | PeerTier::Participant | PeerTier::Newcomer => {
+                !self.answer_paced || self.answer_tokens > 0.0
+            }
+        }
+    }
+
+    /// Next time an exhausted answer bucket refills, if pacing is active.
+    pub(crate) fn next_answer_wake(&self, now: Time) -> Option<Time> {
+        if self.answer_paced && self.answer_tokens <= 0.0 && !self.answer_refilled.is_nil() {
+            let need = (-self.answer_tokens).max(1.0);
+            let secs = (need / self.answer_rate_bps.max(1.0)).clamp(0.005, 0.2);
+            let at = self.answer_refilled + Duration::from_secs_f64(secs);
+            if at > now {
+                return Some(at);
+            }
+        }
+        None
+    }
+}

@@ -5992,3 +5992,161 @@ mod pull {
         wan_same_seed_same_trace(pull());
     }
 }
+
+/// The controller-generic tests under the closed-loop controller, `flow`
+/// ([`strims_ppspp::swarm_controller::flow`]).
+mod flow {
+    use super::*;
+
+    fn flow() -> SwarmControllerKind {
+        SwarmControllerKind::from_name("flow").unwrap()
+    }
+
+    #[test]
+    fn sim_1_plus_8_full_mesh() {
+        full_mesh_of_8(flow());
+    }
+
+    #[test]
+    fn sim_1_plus_30_sparse_mesh() {
+        sparse_mesh_of_30(flow());
+    }
+
+    #[test]
+    fn sim_mandatory_delivery_gets_everything() {
+        mandatory_delivery_gets_everything(flow());
+    }
+
+    #[test]
+    fn sim_same_seed_same_trace() {
+        same_seed_same_trace(flow());
+    }
+
+    #[test]
+    fn sim_capture_changes_no_trace() {
+        capture_changes_no_trace(flow());
+    }
+
+    #[test]
+    fn sim_runner_totals_are_the_frames_it_sent() {
+        runner_totals_are_the_frames_it_sent(flow());
+    }
+
+    #[test]
+    fn sim_chunk_codecs_change_no_trace() {
+        chunk_codecs_change_no_trace(flow());
+    }
+
+    #[test]
+    fn sim_follows_a_moved_reader() {
+        follows_a_moved_reader(flow());
+    }
+
+    #[test]
+    fn sim_media_runs_replay_and_pad_like_stored_bytes() {
+        media_runs_replay_and_pad_like_stored_bytes(flow());
+    }
+
+    #[test]
+    fn sim_media_viewers_read_the_whole_stream() {
+        media_viewers_read_the_whole_stream(flow());
+    }
+
+    #[test]
+    fn sim_constrained_downlink() {
+        constrained_downlink(flow());
+    }
+
+    #[test]
+    fn sim_adversaries_dont_stall_honest_peers() {
+        adversaries_dont_stall_honest_peers(flow());
+    }
+
+    #[test]
+    fn sim_garbage_relays_dont_stall() {
+        garbage_relays_dont_stall(flow());
+    }
+
+    #[test]
+    fn sim_trickle_arrivals_read_from_the_live_edge() {
+        trickle_arrivals_read_from_the_live_edge(flow());
+    }
+
+    #[test]
+    fn sim_event_burst_joins_a_warm_swarm() {
+        event_burst_joins_a_warm_swarm(flow());
+    }
+
+    #[test]
+    fn sim_departures_leave_the_rest_watching() {
+        departures_leave_the_rest_watching(flow());
+    }
+
+    #[test]
+    fn sim_departures_relink_as_a_tracker_answers() {
+        departures_relink_as_a_tracker_answers(flow());
+    }
+
+    #[test]
+    fn sim_greedy_viewers_serve_nothing() {
+        greedy_viewers_serve_nothing(flow());
+    }
+
+    #[test]
+    fn sim_grabbers_ask_everyone_and_never_cancel() {
+        grabbers_ask_everyone_and_never_cancel(flow());
+    }
+
+    #[test]
+    fn sim_early_signed_units() {
+        early_signed_units_pull(flow());
+    }
+
+    #[test]
+    fn sim_seed_starved_recovers() {
+        seed_starved_recovers(flow(), &[(1, PushMode::Hybrid), (2, PushMode::Hybrid)]);
+    }
+
+    #[test]
+    fn sim_latency_step_recovers() {
+        latency_step_recovers(flow());
+    }
+
+    #[test]
+    fn sim_capped_seed_delivers_through_relays() {
+        capped_seed_delivers_through_relays(
+            flow(),
+            &[(1, PushMode::Hybrid), (2, PushMode::Hybrid)],
+        );
+    }
+
+    #[test]
+    fn sim_cross_traffic_delivers_both_streams() {
+        cross_traffic_delivers_both_streams(flow());
+    }
+
+    #[test]
+    fn sim_wan_global_audience() {
+        wan_global_audience(flow(), &[PushMode::Hybrid]);
+    }
+
+    #[test]
+    fn sim_wan_residential_seed_relays() {
+        wan_residential_seed_relays(flow(), &[PushMode::Hybrid]);
+    }
+
+    #[test]
+    fn sim_wan_lossy_mobile_viewers() {
+        wan_lossy_mobile_viewers(flow());
+    }
+
+    #[test]
+    fn sim_agreeing_clocks_change_no_timing() {
+        agreeing_clocks_change_no_timing(flow());
+    }
+
+    #[test]
+    fn sim_wan_same_seed_same_trace() {
+        wan_same_seed_same_trace(flow());
+    }
+}

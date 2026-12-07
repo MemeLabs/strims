@@ -17,6 +17,9 @@ const CONTROLLERS: &[(&str, Make)] = &[
     ("pull", || {
         Control::Other(Box::new(super::pull::Controller::new()))
     }),
+    ("flow", || {
+        Control::Other(Box::new(super::flow::Controller::new()))
+    }),
 ];
 
 /// The registered name equal to `name`, if there is one.

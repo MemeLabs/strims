@@ -231,6 +231,7 @@ impl MeterReading {
             // A test's meter, whose readings no replay makes again: the
             // parts are its busy time's, with the told figure as the hint.
             told: _,
+            loop_reading: _,
         } = self.0;
         let capacity = match reading {
             CapacityReading::Busy(BusyReading {
@@ -312,6 +313,7 @@ impl MeterReading {
             delivered: p.delivered,
             reading,
             told: false,
+            loop_reading: None,
         })
     }
 

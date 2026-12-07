@@ -4988,3 +4988,78 @@ mod pull {
         backlog_ends_with_the_last_channel(controller());
     }
 }
+
+/// The controller-generic tests under the closed-loop controller, `flow`
+/// ([`crate::swarm_controller::flow`]).
+mod flow {
+    use super::*;
+
+    fn controller() -> SwarmControllerKind {
+        SwarmControllerKind::from_name("flow").unwrap()
+    }
+
+    #[test]
+    fn transfer_between_runners() {
+        transfer(controller());
+    }
+
+    #[test]
+    fn channel_bytes_add_up_to_the_frames() {
+        channel_bytes(controller());
+    }
+
+    #[test]
+    fn writer_reset_restarts_the_stream() {
+        writer_reset(controller());
+    }
+
+    #[test]
+    fn incompatible_handshake_fails_the_frame() {
+        incompatible_handshake(controller());
+    }
+
+    #[test]
+    fn run_swarm_errors() {
+        run_swarm_refusals(controller());
+    }
+
+    #[test]
+    fn unknown_channels_are_skipped() {
+        unknown_channels(controller());
+    }
+
+    #[test]
+    fn events_tell_the_driver_what_to_do() {
+        events(controller());
+    }
+
+    #[test]
+    fn a_rewind_fetches_the_chunks_before_the_tail() {
+        rewind_fetches(controller());
+    }
+
+    #[test]
+    fn an_early_signed_munro_sends_only_what_was_written() {
+        early_signed_munro(controller());
+    }
+
+    #[test]
+    fn a_rewind_into_early_signed_munros_reads_their_dataless_chunks_as_zeros() {
+        rewind_into_early_signed_munros(controller());
+    }
+
+    #[test]
+    fn a_rewind_out_of_reach_is_refused_and_reading_goes_on() {
+        rewind_out_of_reach(controller());
+    }
+
+    #[test]
+    fn readers_share_a_backlog_and_a_cancel_stops_it() {
+        shared_backlog(controller());
+    }
+
+    #[test]
+    fn a_backlog_ends_with_the_last_channel() {
+        backlog_ends_with_the_last_channel(controller());
+    }
+}

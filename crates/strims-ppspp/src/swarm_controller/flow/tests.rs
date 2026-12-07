@@ -1,0 +1,438 @@
+// Copyright 2026 Strims contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Unit tests for the `flow` swarm controller subsystems.
+
+#![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+
+use slotmap::SlotMap;
+use strims_base::time::{Duration, Time};
+use strims_binmap::Bin;
+
+use crate::loop_meter::{CongestionLevel, LoopReading, PeerLinkInfo};
+use crate::runner::PeerKey;
+use crate::swarm_controller::flow::budget::{INITIAL_BUDGET_BPS, UplinkBudget};
+use crate::swarm_controller::flow::pull::PullPeer;
+use crate::swarm_controller::flow::push::{CandStream, ParentState, RelayPush};
+use crate::swarm_controller::flow::seed::SeedAllocator;
+use crate::swarm_controller::flow::wire::{PeerReputation, PeerTier};
+
+fn t(ms: i64) -> Time {
+    Time::from_unix_millis(1_700_000_000_000 + ms)
+}
+
+fn make_peers(n: usize) -> Vec<PeerKey> {
+    let mut m: SlotMap<PeerKey, ()> = SlotMap::with_key();
+    (0..n).map(|_| m.insert(())).collect()
+}
+
+#[test]
+fn budget_probes_up_when_clear_and_cuts_fast_on_congestion() {
+    let mut b = UplinkBudget::default();
+    assert_eq!(b.push_budget_bps(), INITIAL_BUDGET_BPS);
+
+    let clear = LoopReading {
+        capacity_bps: None,
+        ceiling_bps: None,
+        verified_carried_bps: 0.0,
+        delivered_bps: 120_000.0,
+        write_rate_bps: 120_000.0,
+        shared_queue: Some(Duration::ZERO),
+        congestion: CongestionLevel::Clear,
+        datachannel_share: 0.0,
+        active_links: 2,
+        is_told: false,
+        hint_bps: None,
+    };
+    b.tick(t(0), &clear, 260_000.0, true, 16_000.0, 4, 1.0, false, None);
+    let after_probe = b.push_budget_bps();
+    assert!(after_probe > INITIAL_BUDGET_BPS);
+
+    let congested = LoopReading {
+        congestion: CongestionLevel::Congested,
+        delivered_bps: 100_000.0,
+        ..clear
+    };
+    b.tick(
+        t(600),
+        &congested,
+        after_probe,
+        true,
+        16_000.0,
+        4,
+        1.0,
+        false,
+        None,
+    );
+    assert!(b.push_budget_bps() < 90_000.0);
+}
+
+#[test]
+fn defectors_are_gated_on_congestion_and_throttled_when_clear() {
+    let mut b = UplinkBudget::default();
+    let clear = LoopReading {
+        congestion: CongestionLevel::Clear,
+        ..LoopReading::default()
+    };
+    b.tick(t(0), &clear, 0.0, false, 16_000.0, 2, 1.0, false, None);
+    assert!(b.admits_answer(t(0), PeerTier::Contributor));
+    assert!(b.admits_answer(t(0), PeerTier::Defector));
+    b.spend_answer(t(0), PeerTier::Defector, 16_384);
+    assert!(!b.admits_answer(t(10), PeerTier::Defector));
+    assert!(b.admits_answer(t(10), PeerTier::Contributor));
+
+    let cong = LoopReading {
+        congestion: CongestionLevel::Congested,
+        delivered_bps: 200_000.0,
+        ..clear
+    };
+    b.tick(
+        t(500),
+        &cong,
+        150_000.0,
+        false,
+        16_000.0,
+        2,
+        1.0,
+        false,
+        None,
+    );
+    assert!(!b.admits_answer(t(500), PeerTier::Defector));
+}
+
+#[test]
+fn seed_allocator_evicts_dead_holder_quickly_and_covers_all_streams() {
+    let peers = make_peers(3);
+    let mut seed = SeedAllocator::new(4);
+    for &p in &peers {
+        seed.add_peer(p);
+    }
+    for s in 0..4u16 {
+        let (ok, _) = seed.on_request(peers[0], s, Bin(0), t(0), PeerTier::Participant, None, 4);
+        assert!(ok);
+    }
+    assert_eq!(seed.peer_stream_count(peers[0]), 4);
+
+    // Peer 0 goes abruptly silent while the seed's own uplink has a 60 ms
+    // standing queue (competing upload): must NOT self-evict healthy holders.
+    let dead_link = PeerLinkInfo {
+        echo_age: Duration::from_millis(700),
+        stalled: true,
+        ..PeerLinkInfo::default()
+    };
+    let a_q1 = seed.reconcile(
+        t(100),
+        4,
+        16_000.0,
+        CongestionLevel::Clear,
+        Some(Duration::from_millis(60)),
+        |_| PeerTier::Participant,
+        |p| (p == peers[0]).then_some(dead_link),
+        |_| true,
+    );
+    assert!(a_q1.close.is_empty());
+    let a_q2 = seed.reconcile(
+        t(900),
+        4,
+        16_000.0,
+        CongestionLevel::Clear,
+        Some(Duration::from_millis(60)),
+        |_| PeerTier::Participant,
+        |p| (p == peers[0]).then_some(dead_link),
+        |_| true,
+    );
+    assert!(a_q2.close.is_empty());
+    assert_eq!(seed.peer_stream_count(peers[0]), 4);
+
+    // Once the seed's own uplink is clear, abrupt silence evicts within 600 ms.
+    let a1 = seed.reconcile(
+        t(1200),
+        4,
+        16_000.0,
+        CongestionLevel::Clear,
+        None,
+        |_| PeerTier::Participant,
+        |p| (p == peers[0]).then_some(dead_link),
+        |_| true,
+    );
+    assert!(a1.close.is_empty());
+    let a2 = seed.reconcile(
+        t(1900),
+        4,
+        16_000.0,
+        CongestionLevel::Clear,
+        None,
+        |_| PeerTier::Participant,
+        |p| (p == peers[0]).then_some(dead_link),
+        |_| true,
+    );
+    assert_eq!(a2.close.len(), 4);
+    assert_eq!(seed.peer_stream_count(peers[0]), 0);
+}
+
+#[test]
+fn zero_delivery_parent_pruned_immediately_for_liar_isolation() {
+    let peers = make_peers(1);
+    let mut p = ParentState::new(peers[0], Bin(0), 100.0, t(0));
+    p.on_miss(Bin(0));
+    assert_eq!(p.should_prune(t(200)), None);
+    p.on_miss(Bin(2));
+    assert_eq!(p.should_prune(t(250)), Some(true));
+}
+
+#[test]
+fn relay_sheds_defectors_and_extra_streams_before_interior() {
+    let peers = make_peers(3);
+    let mut r = RelayPush::default();
+    let tier_fn = |p| {
+        if p == peers[0] {
+            PeerTier::Contributor
+        } else {
+            PeerTier::Participant
+        }
+    };
+    assert!(
+        r.on_request(
+            peers[0],
+            0,
+            Bin(0),
+            t(0),
+            PeerTier::Contributor,
+            false,
+            true,
+            0.0,
+            100_000.0,
+            30_000.0,
+            tier_fn,
+        )
+        .0
+    );
+    assert_eq!(r.interior, Some(0));
+    assert!(
+        r.on_request(
+            peers[1],
+            0,
+            Bin(0),
+            t(50),
+            PeerTier::Participant,
+            false,
+            true,
+            30_000.0,
+            100_000.0,
+            30_000.0,
+            tier_fn,
+        )
+        .0
+    );
+    assert!(
+        r.on_request(
+            peers[2],
+            1,
+            Bin(0),
+            t(100),
+            PeerTier::Participant,
+            false,
+            true,
+            60_000.0,
+            100_000.0,
+            30_000.0,
+            tier_fn,
+        )
+        .0
+    );
+    // Shed 30 KB/s excess -> redundant subscriber on stream 0 (`peers[1]`) sheds
+    // BEFORE the sole subscriber on stream 1 (`peers[2]`), keeping both streams covered.
+    let closed = r.shed(t(200), 30_000.0, 30_000.0, tier_fn, |_| None);
+    assert_eq!(closed, vec![(peers[1], 0)]);
+    assert_eq!(r.stream_subs(0), 1);
+    assert_eq!(r.stream_subs(1), 1);
+    // Shed another 30 KB/s -> now all streams have cov == 1, so extra stream 1 sheds before interior 0.
+    let closed2 = r.shed(t(300), 30_000.0, 30_000.0, tier_fn, |_| None);
+    assert_eq!(closed2, vec![(peers[2], 1)]);
+    assert_eq!(r.total_subs(), 1);
+}
+
+#[test]
+fn pull_coalesces_power_of_two_aligned_ranges() {
+    let mut pp = PullPeer::new(4096);
+    for i in 0..4u64 {
+        pp.unsent.push_back(Bin(i * 2));
+    }
+    let (req_bin, chunks) = pp.pop_coalesced_request().unwrap();
+    assert_eq!(req_bin.base_length(), 4);
+    assert_eq!(chunks.len(), 4);
+    assert!(pp.unsent.is_empty());
+}
+
+#[test]
+fn pull_cwnd_trims_under_queue_excess_and_floor_ignores_srtt_inflation() {
+    let mut pp = PullPeer::new(4096);
+    // Establish a 30 ms base RTT and grow cwnd while clear.
+    for i in 0..8 {
+        pp.on_answered(4096, Duration::from_millis(30), 4096, t(i * 50));
+    }
+    let peak_cwnd = pp.cwnd_bytes;
+    assert!(peak_cwnd > 4096 * 4);
+
+    // Queueing drives answer RTT up to 300 ms: cwnd must trim, and
+    // `refresh_floor` must NOT inflate cwnd using the queued `srtt`.
+    for i in 0..8 {
+        pp.on_answered(4096, Duration::from_millis(300), 4096, t(500 + i * 50));
+    }
+    let trimmed = pp.cwnd_bytes;
+    assert!(trimmed < peak_cwnd);
+    pp.refresh_floor(400_000.0, 4096);
+    assert_eq!(pp.cwnd_bytes, trimmed);
+}
+
+#[test]
+fn reputation_classifies_silent_peers_as_defectors_after_grace() {
+    let mut rep = PeerReputation::new(t(0));
+    assert_eq!(rep.tier(t(1000), 0), PeerTier::Newcomer);
+    assert_eq!(rep.tier(t(4000), 0), PeerTier::Defector);
+    rep.note_have(t(4100));
+    assert_eq!(rep.tier(t(4200), 0), PeerTier::Participant);
+    rep.note_valid_data(t(4300), true, false);
+    assert_eq!(rep.tier(t(4400), 10_000), PeerTier::Contributor);
+    rep.add_liar_strike(t(4500));
+    assert_eq!(rep.tier(t(4600), 10_000), PeerTier::Defector);
+}
+
+#[test]
+fn reputation_protects_verified_peers_from_timeout_strikes_and_debounces() {
+    // An unverified peer failing probes/pushes is struck immediately and debounced
+    // within its active strike window so simultaneous multi-stream prunes do not
+    // jump straight to a 60 s ban.
+    let mut liar = PeerReputation::new(t(0));
+    liar.note_have(t(100));
+    liar.add_timeout_liar_strike(t(600));
+    liar.add_timeout_liar_strike(t(600));
+    assert_eq!(liar.liar_strikes, 1);
+    assert_eq!(liar.tier(t(700), 0), PeerTier::Defector);
+
+    // An honest peer that has delivered verified data is protected from false
+    // timeout/prune strikes during transient congestion bursts.
+    let mut relay = PeerReputation::new(t(0));
+    relay.note_valid_data(t(500), true, true);
+    relay.add_timeout_liar_strike(t(5000));
+    assert_eq!(relay.liar_strikes, 0);
+    assert_eq!(relay.tier(t(5100), 10_000), PeerTier::Contributor);
+}
+
+#[test]
+fn cand_stream_enforces_causal_ahead_invariant() {
+    let mut c = CandStream::default();
+    c.observe_have(Bin(10), Duration::from_millis(20), false, t(100));
+    assert!(c.is_ahead_of(Some(Bin(10))));
+    assert!(!c.is_ahead_of(Some(Bin(12))));
+    // Observing a chunk we ALREADY hold does not advance `ahead_chunk`.
+    c.observe_have(Bin(14), Duration::from_millis(20), true, t(200));
+    assert!(!c.is_ahead_of(Some(Bin(12))));
+}
+
+#[test]
+fn seed_allocator_stripes_streams_and_sheds_worst_ranked_first() {
+    let peers = make_peers(4);
+    let mut seed = SeedAllocator::new(16);
+    for &p in &peers {
+        seed.add_peer(p);
+    }
+    seed.note_rtt(peers[0], Duration::from_millis(20));
+    seed.note_rtt(peers[1], Duration::from_millis(25));
+    seed.note_rtt(peers[2], Duration::from_millis(90));
+    seed.note_rtt(peers[3], Duration::from_millis(95));
+    // Peer 0 joins first and temporarily covers all 16 streams (1 copy = 16 slots).
+    for s in 0..16u16 {
+        let (ok, disp) =
+            seed.on_request(peers[0], s, Bin(0), t(0), PeerTier::Participant, None, 16);
+        assert!(ok && disp.is_none());
+    }
+    assert_eq!(seed.peer_stream_count(peers[0]), 16);
+
+    // Peers 1..3 join and request all 16 streams -> rebalance to <= 8 streams each.
+    for &p in &peers[1..] {
+        for s in 0..16u16 {
+            let _ = seed.on_request(p, s, Bin(0), t(10), PeerTier::Participant, None, 16);
+        }
+    }
+    assert_eq!(seed.total_slots(), 16);
+    for &p in &peers {
+        assert!(seed.peer_stream_count(p) <= 8);
+    }
+
+    // Budget rises to 2 copies (32 slots) then halves back to 1 copy (16 slots):
+    // shedding drops higher-RTT holders before low-RTT holders.
+    for &p in &peers {
+        for s in 0..16u16 {
+            let _ = seed.on_request(p, s, Bin(0), t(100), PeerTier::Participant, None, 32);
+        }
+    }
+    assert_eq!(seed.total_slots(), 32);
+    let a = seed.reconcile(
+        t(400),
+        16,
+        16_000.0,
+        CongestionLevel::Clear,
+        None,
+        |_| PeerTier::Participant,
+        |_| None,
+        |_| true,
+    );
+    assert_eq!(a.close.len(), 16);
+    assert_eq!(seed.total_slots(), 16);
+    assert!(seed.peer_stream_count(peers[0]) + seed.peer_stream_count(peers[1]) >= 8);
+}
+
+#[test]
+fn budget_cuts_overcommitted_relay_shortfall_but_ignores_latency_step() {
+    let mut b = UplinkBudget::default();
+    // Flat latency step (80 ms queue reading) while keeping up (delivered == committed):
+    // must NOT cut push budget.
+    let latency_step = LoopReading {
+        delivered_bps: 200_000.0,
+        write_rate_bps: 200_000.0,
+        shared_queue: Some(Duration::from_millis(80)),
+        congestion: CongestionLevel::Clear,
+        active_links: 3,
+        ..LoopReading::default()
+    };
+    for i in 0..8 {
+        b.tick(
+            t(i * 100),
+            &latency_step,
+            200_000.0,
+            false,
+            16_000.0,
+            3,
+            1.0,
+            false,
+            None,
+        );
+    }
+    assert_eq!(b.push_budget_bps(), INITIAL_BUDGET_BPS);
+
+    // Competing upload throttles relay to 50 KB/s while 200 KB/s is committed behind
+    // a 70 ms standing queue: cuts budget down near delivered rate after 5 ticks.
+    let throttled = LoopReading {
+        delivered_bps: 50_000.0,
+        write_rate_bps: 50_000.0,
+        shared_queue: Some(Duration::from_millis(70)),
+        congestion: CongestionLevel::Clear,
+        active_links: 3,
+        ..LoopReading::default()
+    };
+    for i in 8..14 {
+        b.tick(
+            t(i * 100),
+            &throttled,
+            200_000.0,
+            false,
+            16_000.0,
+            3,
+            1.0,
+            false,
+            None,
+        );
+    }
+    assert!(b.push_budget_bps() <= 50_000.0);
+}

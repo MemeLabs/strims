@@ -557,8 +557,8 @@ impl State {
         let mut runner = Runner::with_controller(fork(&mut rng), config.swarm_controller);
         let meter_reads_links = matches!(
             config.upload_meter,
-            UploadMeterKind::Uplink | UploadMeterKind::Carried
-        );
+            UploadMeterKind::Uplink | UploadMeterKind::Carried | UploadMeterKind::Loop
+        ) || runner.wants_link_readings();
         runner.set_push_read(config.push_read || meter_reads_links);
         runner.set_reads_unsent(reads_unsent);
         runner.set_upload_meter(config.upload_meter);

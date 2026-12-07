@@ -97,6 +97,7 @@ pub mod codec;
 mod constants;
 mod epoch;
 pub mod integrity;
+pub mod loop_meter;
 pub mod looped_meter;
 pub mod merkle;
 pub mod meter_log;
@@ -119,6 +120,7 @@ mod writer;
 
 pub use constants::{MINIMUM_PROTOCOL_VERSION, PROTOCOL_VERSION};
 pub use epoch::{Epoch, EpochError};
+pub use loop_meter::{CongestionLevel, LoopReading, PeerLinkInfo};
 pub use options::{DeliveryMode, SchedulingMethod, SwarmOptions};
 pub use swarm::{Published, Swarm, SwarmError, SwarmEvent, SwarmHandshake};
 pub use swarm_controller::legacy::options::{PushMode, SeedAllocation, SeedPolicy, SeedQos};

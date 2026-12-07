@@ -244,6 +244,7 @@ use strims_base::time::{Duration, Time};
 
 use crate::candidate_meter::input::Delivered;
 use crate::candidate_meter::{CandidateMeter, registry};
+use crate::loop_meter::{LoopMeter, LoopReading, PeerLinkInfo};
 use crate::meter_log::{MeterInput, MeterLog, MeterPick, MeterReading, MeterRecord, PickedMeter};
 use crate::push_read::{PushReadReport, UNIT_MAX_AGE};
 use crate::queue_delay;
@@ -276,6 +277,10 @@ pub enum UploadMeterKind {
     /// answers every question of a capacity (the [module docs](self), "Which
     /// meter a node has"). Experimental.
     Carried,
+    /// Closed-loop meter ([`crate::loop_meter::LoopMeter`]) exposing verified
+    /// carried capacity, corroborated shared-uplink congestion, and per-link
+    /// stall isolation.
+    Loop,
     /// For tests and sims alone: a meter with perfect knowledge, that of a
     /// driver which tells it. The capacity the driver knows
     /// ([`crate::Runner::set_upload_capacity`]) is the reading of every
@@ -422,6 +427,8 @@ pub(crate) struct UploadInfo {
     pub(crate) reading: CapacityReading,
     /// The hint is the capacity, whoever asks ([`UploadMeterKind::Told`]).
     pub(crate) told: bool,
+    /// Closed-loop reading when [`LoopMeter`] is active.
+    pub(crate) loop_reading: Option<LoopReading>,
 }
 
 /// What a runner's one capacity meter reads, which `UploadInfo`'s questions
@@ -629,6 +636,9 @@ impl UploadInfo {
         if self.told {
             return self.hint.map(|h| h as f64);
         }
+        if let Some(lr) = self.loop_reading {
+            return lr.capacity_bps;
+        }
         let capacity = match &self.reading {
             CapacityReading::Busy(m) => return busy(m),
             CapacityReading::Uplink(u) => u.capacity,
@@ -728,6 +738,10 @@ pub(crate) struct UploadMeter {
     able_since: Time,
     lost: bool,
     capacity: CapacityMeter,
+    /// Coupled closed-loop meter, active when the controller requests it or
+    /// when `kind == UploadMeterKind::Loop`.
+    loop_meter: Option<Box<LoopMeter>>,
+    loop_coupled: bool,
     /// The latest time any input had: that of an input which gets none, as the
     /// log keeps it ([`MeterLog::keep`]), for the carried meter.
     latest: Time,
@@ -906,6 +920,8 @@ impl UploadMeter {
             able_since: Time::NIL,
             lost: false,
             capacity: CapacityMeter::Busy(BusyMeter::default()),
+            loop_meter: None,
+            loop_coupled: false,
             latest: Time::NIL,
             log: None,
             #[cfg(test)]
@@ -920,7 +936,48 @@ impl UploadMeter {
         if kind != self.kind {
             self.kind = kind;
             self.lost = false;
+            self.sync_loop_meter();
         }
+    }
+
+    /// Enables or disables the coupled [`LoopMeter`] requested by the
+    /// controller.
+    pub(crate) fn set_loop_coupled(&mut self, coupled: bool) {
+        if coupled != self.loop_coupled {
+            self.loop_coupled = coupled;
+            self.sync_loop_meter();
+        }
+    }
+
+    fn sync_loop_meter(&mut self) {
+        let want = self.loop_coupled || self.kind == UploadMeterKind::Loop;
+        if want {
+            let m = self
+                .loop_meter
+                .get_or_insert_with(|| Box::new(LoopMeter::new()));
+            m.set_told(self.kind == UploadMeterKind::Told);
+            if self.hint.is_some() {
+                m.input(self.latest, &MeterInput::Hint(self.hint));
+            }
+        } else {
+            self.loop_meter = None;
+        }
+    }
+
+    /// Copies the coupled loop meter's per-peer link table into `dst`.
+    pub(crate) fn copy_peer_links(
+        &self,
+        now: Time,
+        dst: &mut std::collections::BTreeMap<PeerKey, PeerLinkInfo>,
+    ) {
+        if let Some(m) = &self.loop_meter {
+            m.write_peer_infos(now, dst);
+        }
+    }
+
+    /// Whether the coupled loop meter is active.
+    pub(crate) fn has_loop_meter(&self) -> bool {
+        self.loop_meter.is_some()
     }
 
     /// Whether the driver reads every link's unsent bytes, from the next
@@ -1075,6 +1132,10 @@ impl UploadMeter {
 
     /// What `input` does to the meter but the carried meter.
     fn take(&mut self, now: Time, input: &MeterInput) -> Option<UploadInfo> {
+        if let Some(lm) = &mut self.loop_meter {
+            let at = if now.is_nil() { self.latest } else { now };
+            lm.input(at, input);
+        }
         match input {
             MeterInput::Hint(hint) => self.hint = *hint,
             MeterInput::Meter(pick) => self.switch(pick.meter, pick.peers.iter().copied()),
@@ -1134,7 +1195,7 @@ impl UploadMeter {
     /// Whether the meter takes every input, as the log keeps them: the log is
     /// on, or the carried meter is the node's.
     pub(crate) fn takes_all(&self) -> bool {
-        self.logging() || self.runs_carried()
+        self.logging() || self.runs_carried() || self.loop_meter.is_some()
     }
 
     /// Turns the log on or off. One turned on keeps first the meter of the
@@ -1206,7 +1267,9 @@ impl UploadMeter {
     /// Whether the links' levels are to be read for the meter: the uplink
     /// meter reads them, or they pick it, or the carried meter reads them.
     pub(crate) fn wants_levels(&self) -> bool {
-        (self.wants_uplink() && (self.runs_uplink() || !self.reads_unsent)) || self.runs_carried()
+        (self.wants_uplink() && (self.runs_uplink() || !self.reads_unsent))
+            || self.runs_carried()
+            || self.loop_meter.is_some()
     }
 
     /// Whether the pick can fall otherwise with time alone: as the links tell
@@ -1307,6 +1370,7 @@ impl UploadMeter {
             latest_delay: self.latest_delay,
             delivered: self.delivered,
             told: self.kind == UploadMeterKind::Told,
+            loop_reading: self.loop_meter.as_ref().map(|m| m.reading()),
             reading: match &mut self.capacity {
                 CapacityMeter::Busy(m) => CapacityReading::Busy(m.reading(rate, now)),
                 CapacityMeter::Uplink(m) => CapacityReading::Uplink(m.reading()),

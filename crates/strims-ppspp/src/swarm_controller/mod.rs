@@ -8,6 +8,7 @@
 //! [`Runner`]: crate::Runner
 
 mod cx;
+pub mod flow;
 pub mod legacy;
 pub mod pull;
 pub mod registry;
@@ -44,6 +45,12 @@ pub trait SwarmController {
     /// Whether the controller pushes in `swarm`, asked once as the swarm is
     /// added. While any swarm pushes, the runner runs its upload meter.
     fn pushes(&self, swarm: SwarmKey) -> bool;
+
+    /// Whether the controller uses the coupled [`LoopMeter`](crate::loop_meter::LoopMeter),
+    /// per-link unsent levels, and `PUSH_READ` reports by default.
+    fn wants_loop_meter(&self) -> bool {
+        false
+    }
 
     /// A swarm was removed, after each of its channels closed.
     fn swarm_removed(&mut self, cx: &mut Cx<'_>, swarm: SwarmKey);

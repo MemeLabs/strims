@@ -25,6 +25,7 @@ use crate::codec::{self, FrameReader, Message, Reader, ReaderConfig};
 use crate::epoch::EpochError;
 use crate::integrity::ChannelVerifier;
 use crate::integrity::ProtectionMethod;
+use crate::loop_meter::PeerLinkInfo;
 use crate::meter_log::{ChannelFacts, MeterInput, MeterLinkKind, MeterRecord, MeterTick};
 use crate::meter_obs::Class;
 use crate::options::SwarmOptions;
@@ -177,6 +178,10 @@ pub(crate) struct Core {
     /// The swarms whose stores a controller changed through [`Cx`] whose
     /// events it hasn't been handed. Bound: one per swarm.
     pub(crate) changed: BTreeSet<SwarmKey>,
+    /// Per-peer telemetry snapshot from the coupled loop meter, when active.
+    pub(crate) peer_links: BTreeMap<PeerKey, PeerLinkInfo>,
+    /// Utilization margin scaling factor (1.0 by default).
+    pub(crate) utilization_margin: f64,
 }
 
 impl Core {
@@ -627,6 +632,11 @@ impl Runner {
         // `SwarmControllerKind::unregistered` never reaches a runner.
         #[allow(clippy::expect_used)]
         let control = registry::make(kind.name()).expect("a kind names a registered controller");
+        let mut upload = UploadMeter::new();
+        let wants_loop = dispatch!(&control, c => c.wants_loop_meter());
+        if wants_loop {
+            upload.set_loop_coupled(true);
+        }
         Runner {
             core: Core {
                 swarms: SlotMap::with_key(),
@@ -635,6 +645,8 @@ impl Runner {
                 events: Events::default(),
                 tap: Tap::default(),
                 changed: BTreeSet::new(),
+                peer_links: BTreeMap::new(),
+                utilization_margin: 1.0,
             },
             control,
             kind,
@@ -643,7 +655,7 @@ impl Runner {
             pushing: 0,
             uplink: None,
             best_windows: None,
-            upload: UploadMeter::new(),
+            upload,
             closed: ChannelTotals::default(),
             push_read: false,
             frames_read: 0,
@@ -719,6 +731,12 @@ impl Runner {
         self.upload.runs_carried()
     }
 
+    /// Whether the node's controller or meter wants transport unsent levels
+    /// and `PUSH_READ` reports enabled by the driver.
+    pub fn wants_link_readings(&self) -> bool {
+        self.upload.has_loop_meter()
+    }
+
     /// Whether the driver is to pass what its transports hold unsent
     /// ([`Self::set_peer_unsent`]): the node's meter wants them
     /// ([`Self::meter_wants_unsent`]), or the meter log is on.
@@ -785,6 +803,9 @@ impl Runner {
             p.sensed = now;
         }
         self.upload.feed(now, MeterInput::Unsent { peer, bytes });
+        if self.upload.has_loop_meter() {
+            self.upload.copy_peer_links(now, &mut self.core.peer_links);
+        }
     }
 
     /// Makes the node's meter the one its kind, its swarms' options and, where
@@ -862,6 +883,9 @@ impl Runner {
             channels: channel_facts(core, control),
         };
         upload.feed(now, MeterInput::Tick(Box::new(tick)));
+        if upload.has_loop_meter() {
+            upload.copy_peer_links(now, &mut core.peer_links);
+        }
     }
 
     /// The node's upload capacity in bytes per second, when its driver
@@ -1259,6 +1283,7 @@ impl Runner {
             clock: self.last_now,
         };
         self.upload.feed_untimed(removed);
+        self.core.peer_links.remove(&peer);
         self.best_windows = None;
         self.core.events.transmit.remove(&peer);
         self.core.events.weights.remove(&peer);
@@ -1706,6 +1731,11 @@ impl Runner {
     /// capped; every real node keeps 1. Set it before the runner's first
     /// channel.
     pub fn set_utilization_margin(&mut self, margin: f64) {
+        self.core.utilization_margin = if margin.is_finite() && margin > 0.0 {
+            margin
+        } else {
+            1.0
+        };
         let targets = UtilizationTargets::scaled(margin);
         self.upload.set_alloc(targets.alloc);
         if let Control::Legacy(l) = &mut self.control {
