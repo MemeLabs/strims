@@ -11,14 +11,23 @@ use crate::{DeliveryMode, MAX_PEER_QOS_WEIGHT, MIN_PEER_QOS_WEIGHT};
 
 /// Grace period for a newly joined peer before silence classifies it as a
 /// defector.
-pub const NEWCOMER_GRACE: Duration = Duration::from_secs(3);
-/// Silence horizon past which a peer that neither announces nor sends verified
-/// data is classified as a defector.
+pub const NEWCOMER_GRACE: Duration = Duration::from_secs(2);
+/// Silence horizon for recent valid data before falling back to participant/defector.
 pub const SILENT_HORIZON: Duration = Duration::from_secs(4);
+/// Longer silence horizon for peers that have previously announced chunks, so a
+/// temporarily stalled honest viewer during a capacity drop is not misclassified
+/// as a defector while never-announcing free riders are still caught at `NEWCOMER_GRACE`.
+const PARTICIPANT_SILENT_HORIZON: Duration = Duration::from_secs(12);
 /// Prompt HAVE hold before sending a lone HAVE frame.
 pub const PROMPT_HAVE_HOLD: Duration = Duration::from_millis(15);
+/// Coalescing hold for echoed HAVEs back to an open parent or data sender
+/// (coalesces a munro burst while keeping parent ACKs and link echoes fresh).
+pub const ECHO_HAVE_HOLD: Duration = Duration::from_millis(100);
 /// Lazy HAVE hold before sending a lone HAVE frame.
 pub const LAZY_HAVE_HOLD: Duration = Duration::from_millis(300);
+/// Coalescing hold for a seed's fresh-chunk HAVEs to its active holders so a
+/// whole munro coalesces into a single power-of-2 bin.
+pub const SEED_HOLDER_HAVE_HOLD: Duration = Duration::from_millis(5);
 /// Extra HAVE coalescing hold on DataChannel stacks when congested.
 pub const DC_CONGESTED_HAVE_HOLD: Duration = Duration::from_millis(250);
 /// Window after channel open during which HAVEs go promptly.
@@ -111,7 +120,7 @@ impl PeerReputation {
 
     pub(crate) fn add_liar_strike(&mut self, now: Time) {
         self.liar_strikes = self.liar_strikes.saturating_add(1).min(5);
-        let secs = 4i64.saturating_mul(1i64 << (self.liar_strikes - 1));
+        let secs = 12i64.saturating_mul(1i64 << (self.liar_strikes - 1));
         self.liar_until = now + Duration::from_secs(secs.min(60));
     }
 
@@ -125,7 +134,8 @@ impl PeerReputation {
         if useful_rate > 0 || recent_data {
             return PeerTier::Contributor;
         }
-        let recent_have = !self.last_have_at.is_nil() && now - self.last_have_at <= SILENT_HORIZON;
+        let recent_have =
+            !self.last_have_at.is_nil() && now - self.last_have_at <= PARTICIPANT_SILENT_HORIZON;
         if recent_have {
             return PeerTier::Participant;
         }
@@ -200,24 +210,33 @@ pub(crate) fn compute_qos_weight(
         let share = (pushed_streams as u64).saturating_mul(MAX_PEER_QOS_WEIGHT) / denom;
         return share.clamp(250, MAX_PEER_QOS_WEIGHT);
     }
-    let mut w = match tier {
-        PeerTier::Contributor => 400u64,
-        PeerTier::Participant => 200u64,
-        PeerTier::Newcomer => 150u64,
-        PeerTier::Defector => MIN_PEER_QOS_WEIGHT,
-    };
+    if max_useful_rate == 0 {
+        return match tier {
+            PeerTier::Contributor => MAX_PEER_QOS_WEIGHT,
+            PeerTier::Newcomer => 250,
+            PeerTier::Participant => {
+                if pushed_streams > 0 {
+                    600
+                } else if parent_streams > 0 {
+                    300
+                } else {
+                    MIN_PEER_QOS_WEIGHT
+                }
+            }
+            PeerTier::Defector => MIN_PEER_QOS_WEIGHT,
+        };
+    }
+    let mut w = (u128::from(useful_rate) * u128::from(MAX_PEER_QOS_WEIGHT)
+        / u128::from(max_useful_rate)) as u64;
     if pushed_streams > 0 {
-        w = w.saturating_add((pushed_streams as u64).saturating_mul(80));
-    }
-    if parent_streams > 0 {
-        w = w.saturating_add((parent_streams as u64).saturating_mul(50));
-    }
-    if max_useful_rate > 0 && useful_rate > 0 {
-        let bonus = useful_rate
-            .saturating_mul(300)
-            .checked_div(max_useful_rate)
-            .unwrap_or(0);
-        w = w.saturating_add(bonus);
+        // Downstream push children receive data from us rather than sending
+        // useful data back; keep their forwarding weight high so relay trees
+        // are not starved behind upstream/sibling traffic.
+        w = w.max(600);
+    } else if parent_streams > 0 {
+        w = w.max(300);
+    } else if tier == PeerTier::Newcomer {
+        w = w.max(250);
     }
     w.clamp(MIN_PEER_QOS_WEIGHT, MAX_PEER_QOS_WEIGHT)
 }

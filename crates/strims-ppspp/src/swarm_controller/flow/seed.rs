@@ -307,6 +307,11 @@ impl SeedAllocator {
         self.peers.get(&peer).map_or(0, |sp| sp.streams.len())
     }
 
+    /// Whether `peer` is currently barred by the seed.
+    pub(crate) fn is_barred(&self, peer: PeerKey, now: Time) -> bool {
+        self.peers.get(&peer).is_some_and(|sp| sp.is_barred(now))
+    }
+
     /// Decides whether to admit a `STREAM_REQUEST` for `(peer, stream)` from `bin`.
     ///
     /// Returns `(accepted, optional_displaced_peer)` so make-before-break

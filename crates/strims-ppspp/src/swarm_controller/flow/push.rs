@@ -45,9 +45,10 @@ const SWITCH_STREAK: u8 = 3;
 /// Minimum absolute and relative lag improvement required to switch parents.
 const SWITCH_MARGIN_MS: f64 = 50.0;
 const SWITCH_RATIO: f64 = 0.75;
-/// Push deadline bounds.
+/// Push deadline bounds (capped below `PUSH_STALE` so overdue chunks start
+/// pull repair before sender-side stale push drops).
 pub const DEADLINE_MIN: Duration = Duration::from_millis(80);
-pub const DEADLINE_MAX: Duration = Duration::from_millis(1200);
+pub const DEADLINE_MAX: Duration = Duration::from_millis(950);
 pub const DEADLINE_INITIAL: Duration = Duration::from_millis(250);
 /// Probation deadline cap for a parent that has not yet delivered any push.
 pub const ZERO_DELIVERY_DEADLINE_CAP: Duration = Duration::from_millis(350);

@@ -35,6 +35,7 @@ fn budget_probes_up_when_clear_and_cuts_fast_on_congestion() {
         capacity_bps: None,
         ceiling_bps: None,
         verified_carried_bps: 0.0,
+        recent_carried_bps: 0.0,
         delivered_bps: 120_000.0,
         write_rate_bps: 120_000.0,
         shared_queue: Some(Duration::ZERO),
@@ -44,7 +45,18 @@ fn budget_probes_up_when_clear_and_cuts_fast_on_congestion() {
         is_told: false,
         hint_bps: None,
     };
-    b.tick(t(0), &clear, 260_000.0, true, 16_000.0, 4, 1.0, false, None);
+    b.tick(
+        t(0),
+        &clear,
+        260_000.0,
+        true,
+        16_000.0,
+        4,
+        1.0,
+        false,
+        None,
+        None,
+    );
     let after_probe = b.push_budget_bps();
     assert!(after_probe > INITIAL_BUDGET_BPS);
 
@@ -63,6 +75,7 @@ fn budget_probes_up_when_clear_and_cuts_fast_on_congestion() {
         1.0,
         false,
         None,
+        None,
     );
     assert!(b.push_budget_bps() < 90_000.0);
 }
@@ -74,7 +87,18 @@ fn defectors_are_gated_on_congestion_and_throttled_when_clear() {
         congestion: CongestionLevel::Clear,
         ..LoopReading::default()
     };
-    b.tick(t(0), &clear, 0.0, false, 16_000.0, 2, 1.0, false, None);
+    b.tick(
+        t(0),
+        &clear,
+        0.0,
+        false,
+        16_000.0,
+        2,
+        1.0,
+        false,
+        None,
+        None,
+    );
     assert!(b.admits_answer(t(0), PeerTier::Contributor));
     assert!(b.admits_answer(t(0), PeerTier::Defector));
     b.spend_answer(t(0), PeerTier::Defector, 16_384);
@@ -95,6 +119,7 @@ fn defectors_are_gated_on_congestion_and_throttled_when_clear() {
         2,
         1.0,
         false,
+        None,
         None,
     );
     assert!(!b.admits_answer(t(500), PeerTier::Defector));
@@ -407,6 +432,7 @@ fn budget_cuts_overcommitted_relay_shortfall_but_ignores_latency_step() {
             1.0,
             false,
             None,
+            None,
         );
     }
     assert_eq!(b.push_budget_bps(), INITIAL_BUDGET_BPS);
@@ -431,6 +457,7 @@ fn budget_cuts_overcommitted_relay_shortfall_but_ignores_latency_step() {
             3,
             1.0,
             false,
+            None,
             None,
         );
     }

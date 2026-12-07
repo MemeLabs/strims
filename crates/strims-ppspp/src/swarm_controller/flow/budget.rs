@@ -29,23 +29,27 @@ const MIN_BUDGET_BPS: f64 = 32_000.0;
 const MAX_BUDGET_BPS: f64 = 256.0 * 1024.0 * 1024.0;
 /// Slow-start probe cadence when `Clear` and demand is unmet (faster on pure
 /// relays so flash-crowd holders scale up without overshooting constrained seeds).
-const SLOW_START_STEP_INTERVAL: Duration = Duration::from_millis(300);
+const SLOW_START_STEP_INTERVAL: Duration = Duration::from_millis(350);
 const RELAY_SLOW_START_STEP_INTERVAL: Duration = Duration::from_millis(200);
 /// Slow-start multiplicative step per interval.
-const SLOW_START_FACTOR: f64 = 1.6;
+const SEED_SLOW_START_FACTOR: f64 = 1.45;
+const RELAY_SLOW_START_FACTOR: f64 = 1.6;
 /// Steady additive probe cadence after the first congestion event.
 const STEADY_PROBE_INTERVAL: Duration = Duration::from_secs(2);
+/// Maximum exponentially backed-off steady probe interval on a seed after
+/// repeated probe overloads at a copy boundary.
+const MAX_STEADY_PROBE_INTERVAL: Duration = Duration::from_secs(16);
 /// Steady probe fractional step.
-const STEADY_PROBE_FRACTION: f64 = 0.10;
+const STEADY_PROBE_FRACTION: f64 = 0.12;
 /// Cooldown after a congestion backoff before probing upward again.
 const BACKOFF_COOLDOWN: Duration = Duration::from_secs(2);
 /// Multiplicative cut applied on `Congested`.
-const CONGESTED_CUT: f64 = 0.80;
+const CONGESTED_CUT: f64 = 0.78;
 /// Multiplicative cut applied on `Severe`.
-const SEVERE_CUT: f64 = 0.65;
+const SEVERE_CUT: f64 = 0.62;
 /// Minimum interval between consecutive multiplicative cuts so one standing
 /// queue episode does not collapse budget to zero.
-const MIN_CUT_INTERVAL: Duration = Duration::from_millis(500);
+const MIN_CUT_INTERVAL: Duration = Duration::from_millis(400);
 /// Sustained ticks (at 100 ms) of committed-push delivery shortfall behind a
 /// standing queue before a relay cuts its budget to match delivered rate.
 const SHORTFALL_TICKS: u8 = 5;
@@ -56,6 +60,12 @@ const SHORTFALL_RATIO: f64 = 0.75;
 const SHORTFALL_QUEUE: Duration = Duration::from_millis(40);
 /// Minimum committed push rate (bytes/s) before shortfall shedding applies.
 const MIN_SHORTFALL_COMMITTED_BPS: f64 = 48_000.0;
+/// Sustained ticks (at 100 ms) of multi-target push queue wait before cutting
+/// the push budget directly (catches startup overload and abrupt capacity drops
+/// even when link drop-tail queues cap RTT excess).
+const PUSH_WAIT_CUT_TICKS: u8 = 2;
+const PUSH_WAIT_CONGESTED: Duration = Duration::from_millis(200);
+const PUSH_WAIT_SEVERE: Duration = Duration::from_millis(400);
 /// Target queueing delay below which pull answers grow cleanly.
 const ANSWER_TARGET_DELAY: Duration = Duration::from_millis(40);
 /// Deep standing delay threshold that engages answer pacing within a quarter span.
@@ -74,7 +84,9 @@ const SEED_SEVERE_ANSWER_BPS: f64 = 16_000.0;
 const ANSWER_BUCKET_SPAN: f64 = 0.03;
 const ANSWER_BUCKET_MIN: f64 = 8_192.0;
 /// Residual answer rate cap for defectors while uplink is `Clear` (bytes/s).
-const DEFECTOR_ANSWER_BPS: f64 = 24_000.0;
+const DEFECTOR_ANSWER_BPS: f64 = 16_000.0;
+/// Defector token bucket ceiling.
+const DEFECTOR_BUCKET_MAX: f64 = 8_192.0;
 
 /// Node-wide uplink budget and closed-loop answer token bucket.
 #[derive(Debug)]
@@ -87,9 +99,13 @@ pub(crate) struct UplinkBudget {
     last_probe_at: Time,
     /// Last time the budget cut on congestion.
     last_cut_at: Time,
+    /// Exponential backoff exponent when upward probes repeatedly trigger congestion.
+    probe_backoff_exp: u32,
     /// Consecutive ticks where delivered rate fell well short of committed push
     /// rate behind a standing shared queue.
     shortfall_ticks: u8,
+    /// Consecutive ticks where multi-target push queue wait exceeded threshold.
+    push_wait_ticks: u8,
     /// Last congestion level observed.
     congestion: CongestionLevel,
     /// Last known DataChannel share (`0.0..=1.0`).
@@ -123,7 +139,9 @@ impl Default for UplinkBudget {
             seen_congestion: false,
             last_probe_at: Time::NIL,
             last_cut_at: Time::NIL,
+            probe_backoff_exp: 0,
             shortfall_ticks: 0,
+            push_wait_ticks: 0,
             congestion: CongestionLevel::Clear,
             dc_share: 0.0,
             is_told: false,
@@ -190,7 +208,8 @@ impl UplinkBudget {
         peer_count: usize,
         margin: f64,
         seeds_any: bool,
-        push_wait: Option<Duration>,
+        push_only_wait: Option<Duration>,
+        answer_queue_wait: Option<Duration>,
     ) {
         self.congestion = reading.congestion;
         self.dc_share = reading.datachannel_share;
@@ -205,9 +224,26 @@ impl UplinkBudget {
                 let net = (cap * eta - dc_tax).max(MIN_BUDGET_BPS);
                 self.push_budget_bps = net.clamp(MIN_BUDGET_BPS, MAX_BUDGET_BPS);
             }
-            self.update_answer_pace(now, reading, committed_push_bps, seeds_any, push_wait);
+            self.update_answer_pace(
+                now,
+                reading,
+                committed_push_bps,
+                seeds_any,
+                answer_queue_wait,
+            );
             return;
         }
+
+        // Track sustained multi-target push queue backlog on seeds (lower
+        // quantile across active push targets, immune to a single slow peer).
+        if seeds_any && push_only_wait.is_some_and(|w| w >= PUSH_WAIT_CONGESTED) {
+            self.push_wait_ticks = self.push_wait_ticks.saturating_add(1);
+        } else {
+            self.push_wait_ticks = 0;
+        }
+        let push_queue_overload = self.push_wait_ticks >= PUSH_WAIT_CUT_TICKS;
+        let push_queue_severe =
+            push_queue_overload && push_only_wait.is_some_and(|w| w >= PUSH_WAIT_SEVERE);
 
         // Detect sustained delivery shortfall on an overcommitted relay behind
         // a shared standing queue (e.g. competing TCP upload that throttled the
@@ -226,28 +262,45 @@ impl UplinkBudget {
         }
         let relay_shortfall = self.shortfall_ticks >= SHORTFALL_TICKS;
 
-        // Fast multiplicative backoff on shared congestion or sustained relay shortfall.
+        // Fast multiplicative backoff on shared congestion, sustained multi-target
+        // push queue overload, or sustained relay shortfall.
         if matches!(
             reading.congestion,
             CongestionLevel::Congested | CongestionLevel::Severe
-        ) || relay_shortfall
+        ) || push_queue_overload
+            || relay_shortfall
         {
             self.seen_congestion = true;
             let can_cut = self.last_cut_at.is_nil() || now - self.last_cut_at >= MIN_CUT_INTERVAL;
             if can_cut {
-                let cut = if reading.congestion == CongestionLevel::Severe {
+                if seeds_any
+                    && !self.last_probe_at.is_nil()
+                    && now - self.last_probe_at <= Duration::from_secs(6)
+                {
+                    self.probe_backoff_exp = self.probe_backoff_exp.saturating_add(1).min(3);
+                }
+                let cut = if reading.congestion == CongestionLevel::Severe || push_queue_severe {
                     SEVERE_CUT
                 } else {
                     CONGESTED_CUT
                 };
-                let delivered_target = if reading.delivered_bps > 0.0 {
+                let live_rate = match (
+                    reading.delivered_bps > 0.0,
+                    reading.recent_carried_bps > 0.0,
+                ) {
+                    (true, true) => reading.delivered_bps.min(reading.recent_carried_bps * 1.25),
+                    (true, false) => reading.delivered_bps,
+                    (false, true) => reading.recent_carried_bps,
+                    (false, false) => 0.0,
+                };
+                let delivered_target = if live_rate > 0.0 {
                     let util = if relay_shortfall && reading.congestion < CongestionLevel::Congested
                     {
                         0.85
                     } else {
                         eta
                     };
-                    (reading.delivered_bps * util - dc_tax).max(MIN_BUDGET_BPS)
+                    (live_rate * util - dc_tax).max(MIN_BUDGET_BPS)
                 } else {
                     self.push_budget_bps * cut
                 };
@@ -258,14 +311,25 @@ impl UplinkBudget {
                 self.last_cut_at = now;
                 self.last_probe_at = now;
                 self.shortfall_ticks = 0;
+                self.push_wait_ticks = 0;
             }
         } else {
-            // Pull up to verified capacity floor whenever verified carried rate exceeds budget.
-            if let Some(cap) = reading.capacity_bps {
-                let cap_target = (cap * eta - dc_tax).max(MIN_BUDGET_BPS);
-                if reading.congestion == CongestionLevel::Clear && cap_target > self.push_budget_bps
-                {
-                    self.push_budget_bps = cap_target;
+            let cooldown_over =
+                self.last_cut_at.is_nil() || now - self.last_cut_at >= BACKOFF_COOLDOWN;
+            // Pull up to verified capacity floor only when Clear and past backoff
+            // cooldown; on seeds after congestion use live 1 s carried rate so an
+            // aged pre-drop peak never snaps the budget back into overload.
+            if reading.congestion == CongestionLevel::Clear && cooldown_over {
+                let lift_src = if seeds_any && self.seen_congestion {
+                    (reading.recent_carried_bps > 0.0).then_some(reading.recent_carried_bps)
+                } else {
+                    reading.capacity_bps
+                };
+                if let Some(cap) = lift_src {
+                    let cap_target = (cap * eta - dc_tax).max(MIN_BUDGET_BPS);
+                    if cap_target > self.push_budget_bps {
+                        self.push_budget_bps = cap_target;
+                    }
                 }
             }
 
@@ -273,14 +337,20 @@ impl UplinkBudget {
             let ceiling_cap = reading
                 .ceiling_bps
                 .map(|c| (c * eta - dc_tax).max(MIN_BUDGET_BPS));
-            let cooldown_over =
-                self.last_cut_at.is_nil() || now - self.last_cut_at >= BACKOFF_COOLDOWN;
+            let queue_low = reading
+                .shared_queue
+                .is_none_or(|q| q < Duration::from_millis(20));
             if reading.congestion == CongestionLevel::Clear && unmet_demand && cooldown_over {
                 let near_budget = committed_push_bps >= self.push_budget_bps * 0.70
                     || committed_push_bps + min_step_bps > self.push_budget_bps;
-                if near_budget {
+                if near_budget && (!seeds_any || self.seen_congestion || queue_low) {
                     let interval = if self.seen_congestion {
-                        STEADY_PROBE_INTERVAL
+                        if seeds_any {
+                            let mult = 1i64 << self.probe_backoff_exp;
+                            (STEADY_PROBE_INTERVAL * mult).min(MAX_STEADY_PROBE_INTERVAL)
+                        } else {
+                            STEADY_PROBE_INTERVAL
+                        }
                     } else if seeds_any {
                         SLOW_START_STEP_INTERVAL
                     } else {
@@ -296,8 +366,12 @@ impl UplinkBudget {
                             };
                             self.push_budget_bps + step
                         } else {
-                            (self.push_budget_bps * SLOW_START_FACTOR)
-                                .max(self.push_budget_bps + 32_000.0)
+                            let factor = if seeds_any {
+                                SEED_SLOW_START_FACTOR
+                            } else {
+                                RELAY_SLOW_START_FACTOR
+                            };
+                            (self.push_budget_bps * factor).max(self.push_budget_bps + 32_000.0)
                         };
                         let bounded = match ceiling_cap {
                             Some(cap) if seeds_any => next.min(cap),
@@ -306,6 +380,13 @@ impl UplinkBudget {
                         };
                         self.push_budget_bps = bounded.clamp(MIN_BUDGET_BPS, MAX_BUDGET_BPS);
                         self.last_probe_at = now;
+                        if self.seen_congestion
+                            && self.probe_backoff_exp > 0
+                            && !self.last_cut_at.is_nil()
+                            && now - self.last_cut_at >= Duration::from_secs(12)
+                        {
+                            self.probe_backoff_exp = self.probe_backoff_exp.saturating_sub(1);
+                        }
                     }
                 }
             }
@@ -319,7 +400,13 @@ impl UplinkBudget {
             }
         }
 
-        self.update_answer_pace(now, reading, committed_push_bps, seeds_any, push_wait);
+        self.update_answer_pace(
+            now,
+            reading,
+            committed_push_bps,
+            seeds_any,
+            answer_queue_wait,
+        );
     }
 
     fn update_answer_pace(
@@ -501,11 +588,11 @@ impl UplinkBudget {
 
         if self.defector_refilled.is_nil() {
             self.defector_refilled = now;
-            self.defector_tokens = ANSWER_BUCKET_MIN;
+            self.defector_tokens = DEFECTOR_BUCKET_MAX;
         } else if now > self.defector_refilled {
             let dt = (now - self.defector_refilled).as_secs_f64();
             self.defector_tokens =
-                (self.defector_tokens + DEFECTOR_ANSWER_BPS * dt).min(ANSWER_BUCKET_MIN);
+                (self.defector_tokens + DEFECTOR_ANSWER_BPS * dt).min(DEFECTOR_BUCKET_MAX);
             self.defector_refilled = now;
         }
     }

@@ -56,9 +56,10 @@ use push::{
 };
 use seed::SeedAllocator;
 use wire::{
-    DC_CONGESTED_HAVE_HOLD, EAGER_AFTER_OPEN, EAGER_AFTER_REQUEST, INITIAL_RESTART_INTERVAL,
-    LAZY_HAVE_HOLD, PROMPT_HAVE_HOLD, PeerReputation, PeerTier, RESTART_INTERVAL, announce_window,
-    compute_qos_weight, first_position, set_data_parts, window_floor,
+    DC_CONGESTED_HAVE_HOLD, EAGER_AFTER_OPEN, EAGER_AFTER_REQUEST, ECHO_HAVE_HOLD,
+    INITIAL_RESTART_INTERVAL, LAZY_HAVE_HOLD, PROMPT_HAVE_HOLD, PeerReputation, PeerTier,
+    RESTART_INTERVAL, SEED_HOLDER_HAVE_HOLD, announce_window, compute_qos_weight, first_position,
+    set_data_parts, window_floor,
 };
 
 /// Maximum queued pushes per peer across all swarms.
@@ -375,6 +376,16 @@ impl Chan {
     }
 
     fn schedule_have(&mut self, now: Time, immediate: bool, congested_dc: bool) {
+        self.schedule_have_with_hold(now, immediate, false, congested_dc);
+    }
+
+    fn schedule_have_with_hold(
+        &mut self,
+        now: Time,
+        immediate: bool,
+        echo_hold: bool,
+        congested_dc: bool,
+    ) {
         if self.haves.is_empty() {
             self.have_since = Time::NIL;
             self.have_due_at = Time::NIL;
@@ -387,16 +398,38 @@ impl Chan {
             Duration::ZERO
         } else if congested_dc {
             DC_CONGESTED_HAVE_HOLD
+        } else if echo_hold {
+            ECHO_HAVE_HOLD
+        } else if !self.opened_at.is_nil() && now - self.opened_at < EAGER_AFTER_OPEN {
+            Duration::ZERO
         } else {
-            let prompt_window = (!self.opened_at.is_nil()
-                && now - self.opened_at < EAGER_AFTER_OPEN)
-                || (!self.last_request_in.is_nil()
-                    && now - self.last_request_in < EAGER_AFTER_REQUEST);
-            if prompt_window || self.peer_pace == HavePace::Prompt {
+            let prompt_req =
+                !self.last_request_in.is_nil() && now - self.last_request_in < EAGER_AFTER_REQUEST;
+            if prompt_req || self.peer_pace == HavePace::Prompt {
                 PROMPT_HAVE_HOLD
             } else {
                 LAZY_HAVE_HOLD
             }
+        };
+        let due = self.have_since + hold;
+        if self.have_due_at.is_nil() || due < self.have_due_at {
+            self.have_due_at = due;
+        }
+    }
+
+    fn schedule_seed_holder_have(&mut self, now: Time, congested_dc: bool) {
+        if self.haves.is_empty() {
+            self.have_since = Time::NIL;
+            self.have_due_at = Time::NIL;
+            return;
+        }
+        if self.have_since.is_nil() {
+            self.have_since = now;
+        }
+        let hold = if congested_dc {
+            DC_CONGESTED_HAVE_HOLD
+        } else {
+            SEED_HOLDER_HAVE_HOLD
         };
         let due = self.have_since + hold;
         if self.have_due_at.is_nil() || due < self.have_due_at {
@@ -886,13 +919,13 @@ impl Controller {
     }
 
     /// Low-quantile oldest queued push wait across peers pushed to within 1 s,
-    /// combined with multi-peer answer backlog wait so answer lock-in on a
-    /// constrained seed engages pacing even when link RTT echoes stay short.
-    fn push_wait_quantile(&self, now: Time) -> Option<Duration> {
+    /// returning `(push_only_wait, combined_push_or_answer_wait)`.
+    fn push_wait_quantiles(&self, now: Time) -> (Option<Duration>, Option<Duration>) {
         let mut waits: Vec<Duration> = Vec::new();
         let mut ans_waits: Vec<Duration> = Vec::new();
         for ps in self.peers.values() {
-            if !ps.last_push_at.is_nil() && now - ps.last_push_at < Duration::SECOND {
+            if !ps.stalled && !ps.last_push_at.is_nil() && now - ps.last_push_at < Duration::SECOND
+            {
                 let w = ps
                     .pushes
                     .front()
@@ -920,12 +953,13 @@ impl Controller {
         } else {
             None
         };
-        match (push_q, ans_q) {
+        let combined = match (push_q, ans_q) {
             (Some(a), Some(b)) => Some(a.max(b)),
             (Some(a), None) => Some(a),
             (None, Some(b)) => Some(b),
             (None, None) => None,
-        }
+        };
+        (push_q, combined)
     }
 
     fn update_peer_backpressure(&mut self, cx: &Cx<'_>) {
@@ -956,8 +990,16 @@ impl Controller {
         let keys: Vec<PeerKey> = self.peers.keys().copied().collect();
         for peer in keys {
             let useful = cx.useful_rate(peer);
+            let barred_by_seed = self
+                .swarms
+                .values()
+                .any(|sw| sw.is_seed && sw.seed.is_barred(peer, now));
             if let Some(ps) = self.peers.get_mut(&peer) {
-                ps.tier = ps.reputation.tier(now, useful);
+                ps.tier = if barred_by_seed {
+                    PeerTier::Defector
+                } else {
+                    ps.reputation.tier(now, useful)
+                };
             }
         }
     }
@@ -1087,7 +1129,16 @@ impl Controller {
             sw.backlog = v.backlog;
             let floor = v.store_from();
             sw.held.reset_before(floor);
-            sw.any_have.reset_before(floor);
+            let min_peer_floor = sw
+                .channels
+                .values()
+                .filter(|c| c.askable())
+                .filter_map(|c| c.newest.map(|n| window_floor(n, c.window.min(v.window))))
+                .min();
+            sw.any_have.reset_before(match min_peer_floor {
+                Some(pf) if pf > floor => pf,
+                _ => floor,
+            });
             sw.first_seen.retain(|&b, _| b >= floor);
             sw.prune_expected_before(floor);
 
@@ -1213,6 +1264,7 @@ impl Controller {
             // Live repair pass: request oldest missing chunks in small randomized groups.
             let mut cursor = live_from;
             let mut rounds = 0usize;
+            let mut rebuilt_any_have = false;
             while rounds < 16 {
                 rounds += 1;
                 let Some(sw) = self.swarms.get_mut(&sk) else {
@@ -1243,6 +1295,18 @@ impl Controller {
                     sw.pull_scratch = group;
                 }
                 if !placed_any {
+                    if !rebuilt_any_have
+                        && let Some(sw) = self.swarms.get_mut(&sk)
+                        && sw
+                            .channels
+                            .values()
+                            .any(|c| c.askable() && c.pull.has_room(chunk_size, now, true))
+                    {
+                        rebuilt_any_have = true;
+                        sw.any_have_dirty = true;
+                        sw.ensure_any_have();
+                        continue;
+                    }
                     break;
                 }
                 cursor = last_bin + 2;
@@ -1667,10 +1731,7 @@ impl Controller {
             if !ch.handshake {
                 continue;
             }
-            let want = if all_prompt
-                || !ch.subscribed_from_us.is_empty()
-                || prompt_peers.contains(&peer)
-            {
+            let want = if all_prompt || prompt_peers.contains(&peer) {
                 HavePace::Prompt
             } else {
                 HavePace::Lazy
@@ -1709,7 +1770,7 @@ impl Controller {
         }
 
         let seeds_any = self.swarms.values().any(|s| s.is_seed);
-        let push_wait = self.push_wait_quantile(now);
+        let (push_only_wait, combined_wait) = self.push_wait_quantiles(now);
         self.budget.tick(
             now,
             &reading,
@@ -1719,7 +1780,8 @@ impl Controller {
             self.peers.len(),
             cx.utilization_margin(),
             seeds_any,
-            push_wait,
+            push_only_wait,
+            combined_wait,
         );
 
         let total_budget = self.budget.push_budget_bps();
@@ -2541,7 +2603,12 @@ impl SwarmController for Controller {
                         sw.is_seed && self.budget.congestion() >= CongestionLevel::Congested;
                     let seed_paced = sw.is_seed && self.budget.is_answer_paced();
                     if let Some(ch) = sw.channels.get_mut(&peer) {
-                        if !sw.is_seed || !ch.subscribed_from_us.is_empty() {
+                        if (!sw.is_seed || !ch.subscribed_from_us.is_empty())
+                            && self
+                                .peers
+                                .get(&peer)
+                                .is_some_and(|p| p.tier != PeerTier::Defector)
+                        {
                             ch.last_request_in = now;
                         }
                         let win_cap = if seed_congested && ch.subscribed_from_us.is_empty() {
@@ -2654,25 +2721,33 @@ impl SwarmController for Controller {
                                 .on_request(peer, stream, bin, now, peer_tier, link_info, slots);
                             (ok, old_peer.map(|p| (p, stream)))
                         } else {
-                            let has_healthy_parent = sw
-                                .subs
-                                .get(usize::from(stream))
-                                .and_then(|s| s.parent)
-                                .is_some_and(|p| p.delivered > 0 && p.silent_misses == 0);
-                            let peers_ref = &self.peers;
-                            sw.relay.on_request(
-                                peer,
-                                stream,
-                                bin,
-                                now,
-                                peer_tier,
-                                link_info.is_some_and(|l| l.stalled),
-                                has_healthy_parent,
-                                node_committed,
-                                node_budget,
-                                cost,
-                                |p| peers_ref.get(&p).map_or(PeerTier::Newcomer, |ps| ps.tier),
-                            )
+                            let is_upstream = sw.subs.get(usize::from(stream)).is_some_and(|s| {
+                                s.parent.is_some_and(|p| p.peer == peer)
+                                    || s.pending.is_some_and(|p| p.peer == peer)
+                            });
+                            if is_upstream {
+                                (false, None)
+                            } else {
+                                let has_healthy_parent = sw
+                                    .subs
+                                    .get(usize::from(stream))
+                                    .and_then(|s| s.parent)
+                                    .is_some_and(|p| p.delivered > 0 && p.silent_misses == 0);
+                                let peers_ref = &self.peers;
+                                sw.relay.on_request(
+                                    peer,
+                                    stream,
+                                    bin,
+                                    now,
+                                    peer_tier,
+                                    link_info.is_some_and(|l| l.stalled),
+                                    has_healthy_parent,
+                                    node_committed,
+                                    node_budget,
+                                    cost,
+                                    |p| peers_ref.get(&p).map_or(PeerTier::Newcomer, |ps| ps.tier),
+                                )
+                            }
                         };
 
                         if accepted {
@@ -2701,7 +2776,7 @@ impl SwarmController for Controller {
                             }
                         } else {
                             if peer_tier != PeerTier::Defector {
-                                sw.unmet_demand_until = now + Duration::from_secs(3);
+                                sw.unmet_demand_until = now + Duration::from_secs(6);
                             }
                             if let Some(ch) = sw.channels.get_mut(&peer) {
                                 ch.stream_closes.insert(stream);
@@ -2769,10 +2844,22 @@ impl SwarmController for Controller {
                             sub.parent = Some(ParentState::new(peer, bin, init_lag, now));
                             prev
                         });
-                        if let Some(ch) = sw.channels.get_mut(&peer)
-                            && let Some(c) = ch.cands.get_mut(s_idx)
-                        {
-                            c.note_opened();
+                        if let Some(ch) = sw.channels.get_mut(&peer) {
+                            if let Some(c) = ch.cands.get_mut(s_idx) {
+                                c.note_opened();
+                            }
+                            // Break simultaneous cross-request 2-cycles immediately: if
+                            // we had also admitted `peer` as a downstream child on this
+                            // stream, close that reverse edge now.
+                            if ch.subscribed_from_us.remove(&stream) {
+                                sw.relay.remove_sub(peer, stream, now);
+                                ch.stream_opens.remove(&stream);
+                                ch.stream_closes.insert(stream);
+                                self.wake.insert(peer);
+                                if let Some(ps) = self.peers.get_mut(&peer) {
+                                    ps.clear_stream_pushes(sk, stream, sw.stream_count);
+                                }
+                            }
                         }
                         if let Some(old) = old_parent
                             && old.peer != peer
@@ -2968,17 +3055,21 @@ impl SwarmController for Controller {
                         let keepalive_due = ch.last_have_sent.is_nil()
                             || now - ch.last_have_sent >= HAVE_KEEPALIVE_INTERVAL;
                         let is_sender = self.sender == Some(peer);
-                        if peer_already_has
-                            && !keepalive_due
-                            && !is_sender
-                            && !open_parents.contains(&peer)
-                        {
+                        let is_open_parent = open_parents.contains(&peer);
+                        if peer_already_has && !keepalive_due && !is_sender && !is_open_parent {
                             continue;
                         }
                         set_data_parts(&mut ch.haves, store, bin);
                         ch.haves.reset_before(v.window_start);
-                        let immediate = is_seed && !ch.subscribed_from_us.is_empty();
-                        ch.schedule_have(now, immediate, cong_dc);
+                        if is_seed && !ch.subscribed_from_us.is_empty() {
+                            ch.schedule_seed_holder_have(now, cong_dc);
+                        } else if peer_already_has && (is_sender || is_open_parent) {
+                            // Coalesce echoed HAVEs back to parents/senders across
+                            // a short hold while keeping parent ACKs and link echoes fresh.
+                            ch.schedule_have_with_hold(now, false, true, cong_dc);
+                        } else {
+                            ch.schedule_have(now, false, cong_dc);
+                        }
                         if ch.wants_have_now(now) {
                             self.wake.insert(peer);
                         }

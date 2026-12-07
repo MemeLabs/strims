@@ -57,18 +57,23 @@ const SILENT_ECHO_AGE: Duration = Duration::from_millis(1200);
 /// Maximum age for an active link's path reading in shared-queue aggregation.
 const ACTIVE_ECHO_AGE: Duration = Duration::from_millis(1200);
 /// Maximum age for an active link's path reading when summing aggregate
-/// delivery rate (wider so congestion-delayed echoes are not dropped).
-const DELIVERED_ECHO_AGE: Duration = Duration::from_secs(3);
+/// delivery rate (kept tight so capacity drops reflect quickly).
+const DELIVERED_ECHO_AGE: Duration = Duration::from_millis(1500);
 /// Recent write horizon for a link to participate in shared-queue aggregation.
 const ACTIVE_WRITE_AGE: Duration = Duration::from_secs(2);
 /// Window over which the minimum shared excess defines a standing queue.
 const STANDING_WINDOW: Duration = Duration::from_millis(500);
 /// Minimum ticks in the standing window before declaring standing excess.
 const STANDING_MIN_TICKS: usize = 3;
-/// Standing excess thresholds for congestion levels.
+/// Standing excess base floors for congestion levels (scaled up mildly with
+/// median active base RTT on high-RTT WAN paths to avoid false triggers on
+/// normal WAN jitter).
 const FORMING_EXCESS: Duration = Duration::from_millis(15);
 const CONGESTED_EXCESS: Duration = Duration::from_millis(40);
 const SEVERE_EXCESS: Duration = Duration::from_millis(120);
+const MAX_FORMING_EXCESS: Duration = Duration::from_millis(55);
+const MAX_CONGESTED_EXCESS: Duration = Duration::from_millis(110);
+const MAX_SEVERE_EXCESS: Duration = Duration::from_millis(240);
 /// Latest excess threshold for early `Forming` when transport unsent is active.
 const LATEST_FORMING_EXCESS: Duration = Duration::from_millis(25);
 /// Excess rise over the standing window that corroborates active queue growth.
@@ -76,7 +81,7 @@ const RISING_EXCESS_DELTA: Duration = Duration::from_millis(15);
 /// Delay before a congestion ceiling starts relaxing upward while `Clear`.
 const CEILING_RELAX_AFTER: Duration = Duration::from_secs(3);
 /// Upward relaxation rate of the congestion ceiling per second while `Clear`.
-const CEILING_RELAX_PER_SEC: f64 = 0.08;
+const CEILING_RELAX_PER_SEC: f64 = 0.10;
 /// Ratio below which a link's delivery window indicates individual bottlenecking.
 const SLOW_WINDOW_SHARE: f64 = 0.4;
 /// Minimum write rate (bytes/s) before rate-deficit corroboration activates.
@@ -149,6 +154,8 @@ pub struct LoopReading {
     pub ceiling_bps: Option<f64>,
     /// Causally verified carried rate lower bound (bytes/s).
     pub verified_carried_bps: f64,
+    /// Live 1 s causally verified carried rate (bytes/s, un-aged).
+    pub recent_carried_bps: f64,
     /// Current aggregate delivery rate across active links (bytes/s).
     pub delivered_bps: f64,
     /// Current 1 s runner data+control write rate (bytes/s).
@@ -691,6 +698,7 @@ impl LoopMeter {
 
         let mut active_non_stalled = 0usize;
         let mut shared_excesses: Vec<Duration> = Vec::new();
+        let mut active_base_rtts: Vec<Duration> = Vec::new();
         let mut unsent_corrob_links = 0usize;
         let mut unsent_held_300_links = 0usize;
         let mut unsent_held_500_links = 0usize;
@@ -752,6 +760,9 @@ impl LoopMeter {
             {
                 active_non_stalled += 1;
                 shared_excesses.push(r.latest_excess());
+                if let Some(b) = r.base {
+                    active_base_rtts.push(b);
+                }
                 total_active_unsent = total_active_unsent.saturating_add(slot.unsent.unwrap_or(0));
                 let backed = slot.unsent.is_some_and(|u| {
                     u >= CORROBORATE_LARGE_UNSENT_BYTES
@@ -837,17 +848,37 @@ impl LoopMeter {
         let multi_held_500 = unsent_held_500_links >= need_links;
         let corroborated = multi_unsent || rate_deficit || rising_excess || push_busy >= 0.45;
 
-        let congestion = if (standing_excess.is_some_and(|d| d >= SEVERE_EXCESS) && corroborated)
+        let median_base = if active_base_rtts.is_empty() {
+            Duration::ZERO
+        } else {
+            active_base_rtts.sort_unstable();
+            active_base_rtts
+                .get(active_base_rtts.len() / 2)
+                .copied()
+                .unwrap_or(Duration::ZERO)
+        };
+        let forming_th = FORMING_EXCESS.max(median_base / 4).min(MAX_FORMING_EXCESS);
+        let congested_th = CONGESTED_EXCESS
+            .max(median_base / 2)
+            .min(MAX_CONGESTED_EXCESS);
+        let severe_th = SEVERE_EXCESS.max(median_base).min(MAX_SEVERE_EXCESS);
+        let latest_forming_th = LATEST_FORMING_EXCESS
+            .max(median_base / 3)
+            .min(MAX_CONGESTED_EXCESS);
+
+        let congestion = if (standing_excess.is_some_and(|d| d >= severe_th) && corroborated)
             || (multi_held_500 && rate_deficit)
-            || (multi_held_500 && standing_excess.is_some_and(|d| d >= CONGESTED_EXCESS))
+            || (multi_held_500 && standing_excess.is_some_and(|d| d >= congested_th))
         {
             CongestionLevel::Severe
-        } else if (standing_excess.is_some_and(|d| d >= CONGESTED_EXCESS) && corroborated)
+        } else if (standing_excess.is_some_and(|d| d >= congested_th) && corroborated)
             || (multi_held_300 && standing_excess.is_some_and(|d| d >= Duration::from_millis(20)))
+            || (push_busy >= 0.85
+                && standing_excess.is_some_and(|d| d >= Duration::from_millis(25)))
         {
             CongestionLevel::Congested
-        } else if (standing_excess.is_some_and(|d| d >= FORMING_EXCESS) && corroborated)
-            || (latest_shared.is_some_and(|d| d >= LATEST_FORMING_EXCESS) && multi_unsent)
+        } else if (standing_excess.is_some_and(|d| d >= forming_th) && corroborated)
+            || (latest_shared.is_some_and(|d| d >= latest_forming_th) && multi_unsent)
         {
             CongestionLevel::Forming
         } else {
@@ -871,10 +902,11 @@ impl LoopMeter {
         ) {
             self.last_congested_at = now;
             let live_delivered = delivered_bps * runner_share;
-            let observed_cap = if live_delivered > 0.0 {
-                live_delivered
-            } else {
-                carried_1s
+            let observed_cap = match (live_delivered > 0.0, carried_1s > 0.0) {
+                (true, true) => live_delivered.min(carried_1s * 1.25),
+                (true, false) => live_delivered,
+                (false, true) => carried_1s,
+                (false, false) => 0.0,
             };
             let multi_corroborated = active_non_stalled >= 2 || (multi_held_500 && rate_deficit);
             if multi_corroborated
@@ -882,7 +914,10 @@ impl LoopMeter {
                 && (write_rate_bps >= MIN_DEFICIT_WRITE_BPS || multi_unsent)
             {
                 let next_ceil = match self.ceiling {
-                    Some(prev) if observed_cap < prev => prev * 0.5 + observed_cap * 0.5,
+                    Some(prev) if observed_cap < prev && congestion == CongestionLevel::Severe => {
+                        prev * 0.25 + observed_cap * 0.75
+                    }
+                    Some(prev) if observed_cap < prev => prev * 0.40 + observed_cap * 0.60,
                     Some(prev) => prev * 0.8 + observed_cap * 0.2,
                     None => observed_cap,
                 };
@@ -891,7 +926,7 @@ impl LoopMeter {
                 verified = verified.min(next_ceil);
             }
         } else if congestion == CongestionLevel::Clear
-            && standing_excess.is_none_or(|d| d < CONGESTED_EXCESS)
+            && standing_excess.is_none_or(|d| d < congested_th)
             && let Some(c) = self.ceiling
             && !self.last_congested_at.is_nil()
         {
@@ -931,6 +966,7 @@ impl LoopMeter {
             capacity_bps: raw_cap,
             ceiling_bps: self.ceiling,
             verified_carried_bps: verified,
+            recent_carried_bps: carried_1s,
             delivered_bps: delivered_bps * runner_share,
             write_rate_bps,
             shared_queue: standing_excess.or(latest_shared),
