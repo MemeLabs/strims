@@ -22,7 +22,7 @@ the header recorded.
 Over sides as simlab.scoring takes them ({(cell, seed): (k, src)}, the
 base's and the arm's, paired by cell and seed):
 
-  gather(cells, base, arm, title=None, seeds=None) -> Data
+  gather(cells, base, arm, title=None, seeds=None, collapse_rule=None) -> Data
                  what the objective reads of the catalog: arm_score's
                  breaks, collapses and wire, each pair's lag p99 and
                  collapses, the guardrails' effects (simlab.scoring), and
@@ -31,8 +31,8 @@ base's and the arm's, paired by cell and seed):
                  each pair's margin at its seed, from that output
   judge(data, split, infeasible=(), novel=None) -> Judgement
                  the objective over Data, pure
-  score(cells, base, arm, split, infeasible=(), title=None, seeds=None, novel=None)
-      -> (Judgement, Data)
+  score(cells, base, arm, split, infeasible=(), title=None, seeds=None, novel=None,
+        collapse_rule=None) -> (Judgement, Data)
                  judge(gather(...)) with its pairs' margins, and what it
                  judged
   reference(path=REFERENCE) -> {name: {judgement, waivers}}
@@ -84,6 +84,14 @@ An arm passes when every gate item passes:
 Beside the gate, a VALIDATION or TEST use's judgement gives the primary
 over its novel cells alone (`novel`: the feasible cells whose shape no DEV
 cell has, spec.py), which gates nothing.
+
+Whether a run collapsed is one rule's for every count above (the
+primary's pooled collapses, the collapsed item's breaks, "the base never
+collapsed"): `collapse_rule`, simlab.scoring's VERDICT (the verdict's) or
+OUTCOME (delivery and lag alone, scoring.sql's outcome_collapsed_of),
+which a use whose arms run different swarm controllers is judged by
+(ledger.collapse_rule), every arm's runs alike; None leaves it to the
+sides' jobs' settings (scoring.sql's collapse_rule_of).
 """
 
 import dataclasses
@@ -503,16 +511,19 @@ def judge(data, split, infeasible=(), guardrails=None, guard_ratio=None, novel=N
 # --- the catalog's side ------------------------------------------------------------
 
 
-def gather(cells, base, arm, title=None, seeds=None):
+def gather(cells, base, arm, title=None, seeds=None, collapse_rule=None):
     """What judge reads of the catalog, side `arm` against side `base` over
     `cells` ({name, why}, a media cell's test and env too) at `seeds` (by
     default every seed either side ran): arm_score (simlab.scoring, titled
     `title`), and in the same session's terms each pair's lag p99
-    (pairs_of), collapses (verdicts', None for a run without one) and
-    the guardrails' effects (effects_of), and of each media cell's pairs
-    (feasibility.media) what the base's run sent: its seconds' `written`
-    and its row's sent_kbit and stream_per_media."""
-    sc = scoring.arm_score(cells, base, arm, title or "arm against base")
+    (pairs_of), collapses (collapsed_of's, None for a run without a
+    verdict) and the guardrails' effects (effects_of), and of each media
+    cell's pairs (feasibility.media) what the base's run sent: its seconds'
+    `written` and its row's sent_kbit and stream_per_media. Every collapse
+    is `collapse_rule`'s (the module's docs): arm_score's, the pairs' and
+    the effects' are by the one rule arm_score counted by, which no call
+    derives again."""
+    sc = scoring.arm_score(cells, base, arm, title or "arm against base", collapse_rule=collapse_rule)
     cl, ab = scoring.cell_list(cells), "(SELECT s FROM side_a), (SELECT s FROM side_b)"
     sides = "side_jobs((SELECT s FROM side_a)) sa JOIN side_jobs((SELECT s FROM side_b)) sb " \
             "ON sb.cell = sa.cell AND sb.seed = sa.seed"
@@ -528,17 +539,18 @@ def gather(cells, base, arm, title=None, seeds=None):
               JOIN seconds x ON x.k = sa.k AND x.src = sa.src
               WHERE list_contains({scoring.cell_list(streams)}, sa.cell) GROUP BY sa.cell, sa.seed)) AS output""" \
         if streams else ", NULL AS output"
-    got = scoring.query(scoring.sides_sql(side_a=base, side_b=arm) + f"""
+    got = scoring.query(scoring.sides_sql(side_a=base, side_b=arm) + scoring.rule_sql(sc.collapse_rule) + f"""
+WITH fell AS MATERIALIZED (FROM collapsed_of((SELECT s FROM side_a) || (SELECT s FROM side_b), {scoring.RULE}))
 SELECT (SELECT list({{'cell': cell, 'seed': seed, 'a': a_value, 'b': b_value}} ORDER BY cell, seed)
-        FROM pairs_of({ab}) WHERE metric = 'lag_p99_ms' AND list_contains({cl}, cell)) AS lag,
+        FROM pairs_of({ab}, {scoring.RULE}) WHERE metric = 'lag_p99_ms' AND list_contains({cl}, cell)) AS lag,
        (SELECT list({{'cell': e.cell, 'metric': e.metric, 'kind': e.kind, 'guard': m.guard, 'effect': e.effect,
                      'lo': e.lo, 'hi': e.hi, 'n': e.n, 'mark': e.mark}} ORDER BY e.cell_ord, e.ord)
-        FROM effects_of({cl}, {ab}) e JOIN metric_defs m ON m.name = e.metric
+        FROM effects_of({cl}, {ab}, {scoring.RULE}) e JOIN metric_defs m ON m.name = e.metric
         WHERE m.guard IS NOT NULL) AS effects,
        (SELECT list({{'cell': sa.cell, 'seed': sa.seed, 'a': va.collapsed, 'b': vb.collapsed}}
                     ORDER BY sa.cell, sa.seed)
-        FROM {sides} LEFT JOIN verdicts va ON va.k = sa.k AND va.src = sa.src
-        LEFT JOIN verdicts vb ON vb.k = sb.k AND vb.src = sb.src
+        FROM {sides} LEFT JOIN fell va ON va.k = sa.k AND va.src = sa.src
+        LEFT JOIN fell vb ON vb.k = sb.k AND vb.src = sb.src
         WHERE list_contains({cl}, sa.cell)) AS fell{output};""")[0]
     lag = {}
     for r in got["lag"] or []:
@@ -575,10 +587,11 @@ def number(x):
     return float(x)
 
 
-def score(cells, base, arm, split, infeasible=(), title=None, seeds=None, novel=None):
-    """Side `arm` against side `base` over `cells` at `seeds` in `split`:
-    (its Judgement, the Data it judged, its pairs' margins in)."""
-    data = gather(cells, base, arm, title, seeds)
+def score(cells, base, arm, split, infeasible=(), title=None, seeds=None, novel=None, collapse_rule=None):
+    """Side `arm` against side `base` over `cells` at `seeds` in `split`,
+    its collapses counted by `collapse_rule` (gather's): (its Judgement,
+    the Data it judged, its pairs' margins in)."""
+    data = gather(cells, base, arm, title, seeds, collapse_rule)
     data.margins = pair_margins(cells, data.output, infeasible)
     return judge(data, split, infeasible, novel=novel), data
 
@@ -586,14 +599,16 @@ def score(cells, base, arm, split, infeasible=(), title=None, seeds=None, novel=
 # --- the reference fixture -----------------------------------------------------------
 
 # The tables of the reference's DuckDB file (scoring.SCORE_DB), as the
-# scoring reads them: the runs' rows, verdicts, jobs and seconds, and the
-# others empty.
+# scoring reads them: the runs' rows, verdicts, the verdicts' seconds
+# (their flags alone), jobs and seconds, and the others empty.
 REFERENCE_TABLES = """
 CREATE SCHEMA raw;
 CREATE TABLE raw.runs (k VARCHAR, src VARCHAR, cell VARCHAR, arm VARCHAR, seed BIGINT, trace VARCHAR, wall_s DOUBLE,
     rss_mb DOUBLE, "at" VARCHAR);
 CREATE TABLE jobs (k VARCHAR, src VARCHAR, sim VARCHAR, trace VARCHAR, reads_hash VARCHAR);
-CREATE TABLE verdicts (k VARCHAR, src VARCHAR, collapsed BOOLEAN);
+CREATE TABLE verdicts (k VARCHAR, src VARCHAR, collapsed BOOLEAN, startup_s BIGINT);
+CREATE TABLE verdict_seconds (k VARCHAR, src VARCHAR, sec BIGINT, healthy BOOLEAN, trees_bad BOOLEAN,
+    deliv_bad BOOLEAN, lag_high BOOLEAN, lag_rise BOOLEAN);
 CREATE TABLE seconds (k VARCHAR, src VARCHAR, sec BIGINT, written BIGINT);
 CREATE TABLE viewer_seconds (k VARCHAR, src VARCHAR, viewer BIGINT, sec BIGINT, lag_ms DOUBLE, frames BIGINT);
 CREATE TABLE episodes (k VARCHAR, src VARCHAR, kind VARCHAR, len BIGINT);
@@ -635,34 +650,66 @@ def series_of(shape):
     return s
 
 
+def reference_judged(fx):
+    """The verdict of each of fixture `fx`'s series shapes: {name:
+    verdict.verdict of its series}, as an index derives a run's."""
+    return {name: verdict.verdict(series_of(shape)) for name, shape in fx["series"].items()}
+
+
 def reference_verdicts(fx):
     """Whether each of fixture `fx`'s series shapes collapsed: {name:
-    verdict.collapsed of its series' verdict}, as an index derives a
-    run's."""
-    return {name: verdict.collapsed(verdict.verdict(series_of(shape))) for name, shape in fx["series"].items()}
+    verdict.collapsed of its verdict (reference_judged)}."""
+    return {name: verdict.collapsed(v) for name, v in reference_judged(fx).items()}
 
 
-def reference_sql(fx, collapsed):
+# The flags of a verdict's second, as verdict_seconds holds them.
+FLAGS = ("healthy", "trees_bad", "deliv_bad", "lag_high", "lag_rise")
+
+
+def reference_sql(fx, judged):
     """The SQL that writes fixture `fx`'s runs (reference's) into an empty
     DuckDB file: each run a job `<arm>/<cell>/<seed>` of source
-    `reference`, its verdict's collapsed its series shape's (`collapsed`:
-    reference_verdicts'), none for a run whose shape is None (one the
-    index judged nothing of), its row's columns fx's columns."""
+    `reference`, its verdict its series shape's (`judged`:
+    reference_judged's), as an index writes one: whether it collapsed, its
+    startup and each second's flags; none for a run whose shape is None
+    (one the index judged nothing of), its row's columns fx's columns. A
+    run of fx's `lacks` ({arm: {cell: {seed: what}}}) has its verdict
+    without its seconds (`seconds`) or its startup (`startup`), as a
+    catalog that lacks them holds it."""
     def value(x):
         return "NULL" if x is None else repr(float(x))
 
+    def flag(x):
+        return str(bool(x)).lower()
+
     out = [REFERENCE_TABLES, f"CREATE TABLE rows (k VARCHAR, src VARCHAR, "
                              f"{', '.join(store_host.ident(c) + ' DOUBLE' for c in fx['columns'])});"]
+    shaped, lacks = [], fx.get("lacks", {})
     for arm, cells in fx["runs"].items():
         for cell, runs in cells.items():
             for seed, (shape, *row) in runs.items():
                 k = store_host.q(f"{arm}/{cell}/{seed}")
-                judged = ("" if shape is None else
-                          f"INSERT INTO verdicts VALUES ({k}, 'reference', {str(collapsed[shape]).lower()});\n")
+                verdict_sql = ""
+                if shape is not None:
+                    v, lack = judged[shape], lacks.get(arm, {}).get(cell, {}).get(seed)
+                    if lack not in (None, "seconds", "startup"):
+                        raise ValueError(f"{arm}/{cell}/{seed} lacks {lack!r}: seconds or startup")
+                    startup = "NULL" if lack == "startup" else int(verdict.run_startup(v))
+                    verdict_sql = (f"INSERT INTO verdicts VALUES ({k}, 'reference', {flag(verdict.collapsed(v))}, "
+                                   f"{startup});\n")
+                    if lack != "seconds":
+                        shaped.append(f"({k}, {store_host.q(shape)})")
                 out.append(f"INSERT INTO raw.runs (k, src, cell, arm, seed) VALUES ({k}, 'reference', "
                            f"{store_host.q(cell)}, {store_host.q(arm)}, {int(seed)});\n"
                            f"INSERT INTO jobs (k, src, sim) VALUES ({k}, 'reference', 'strims-sim');\n"
-                           f"{judged}INSERT INTO rows VALUES ({k}, 'reference', {', '.join(map(value, row))});")
+                           f"{verdict_sql}INSERT INTO rows VALUES ({k}, 'reference', {', '.join(map(value, row))});")
+    seconds = [f"({store_host.q(name)}, {sec}, {', '.join(flag(v[f][sec]) for f in FLAGS)})"
+               for name, v in judged.items() for sec in range(len(v["healthy"]))]
+    if shaped and seconds:
+        out.append(f"INSERT INTO verdict_seconds (k, src, sec, {', '.join(FLAGS)})\n"
+                   f"SELECT r.k, 'reference', s.sec, {', '.join('s.' + f for f in FLAGS)}\n"
+                   f"FROM (VALUES {', '.join(shaped)}) r(k, shape)\n"
+                   f"JOIN (VALUES {', '.join(seconds)}) s(shape, sec, {', '.join(FLAGS)}) USING (shape);")
     for arm, cells in fx.get("written", {}).items():
         for cell, runs in cells.items():
             for seed, written in runs.items():
@@ -677,21 +724,24 @@ def reference(path=REFERENCE):
     {judgement (Judgement.json), waivers (arm_score's)}}. The fixture
     (`path`, its `about` says what it exercises) holds made-up runs of arms
     over cells and seeds, each run's verdict its series shape's
-    (reference_verdicts: verdict.py judges each shape), written here into a
+    (reference_judged: verdict.py judges each shape), written here into a
     DuckDB file of their own (scoring.SCORE_DB while they are scored), and
     judgements, each `score` of its arm against its base in its split over
     its cells (in their order) at its seeds, its sides those runs alone,
-    with its infeasible and novel cells, as a use is judged. Every ledger
-    header records them, and a rebaseline refuses a code whose judgements
-    differ: so it shows the objective unchanged with no use to re-score.
-    The fixture's cases sit on both sides of every threshold and comparison
-    of the judgement path (tests/mutate_reference.py holds them to it)."""
+    with its infeasible and novel cells, its collapses counted by the rule
+    of its `settings` ({base, arm}: the settings a use's arms would run
+    them with, none by default; scoring.rule_of, as ledger.collapse_rule
+    names a use's), as a use is judged. Every ledger header records them,
+    and a rebaseline refuses a code whose judgements differ: so it shows
+    the objective unchanged with no use to re-score. The fixture's cases
+    sit on both sides of every threshold and comparison of the judgement
+    path (tests/mutate_reference.py holds them to it)."""
     fx = json.loads(Path(path).read_text())
     by = {c["name"]: c for c in fx["cells"]}
     out = {}
     with tempfile.TemporaryDirectory(prefix="controller-bench-reference-") as tmp:
         db = Path(tmp) / "reference.duckdb"
-        store_host.duck(reference_sql(fx, reference_verdicts(fx)), db=db, out=None)
+        store_host.duck(reference_sql(fx, reference_judged(fx)), db=db, out=None)
         was, scoring.SCORE_DB = scoring.SCORE_DB, db
         try:
             for j in fx["judgements"]:
@@ -701,8 +751,10 @@ def reference(path=REFERENCE):
                     return {(c["name"], s): (f"{arm}/{c['name']}/{s}", "reference") for c in cells for s in seeds
                             if str(s) in fx["runs"][arm].get(c["name"], {})}
 
+                settings = j.get("settings", {})
+                rule = scoring.rule_of([settings.get(a, {}) for a in ("base", "arm")])
                 judged, data = score(cells, side(j["base"]), side(j["arm"]), j["split"], j["infeasible"], j["name"],
-                                     seeds, j["novel"])
+                                     seeds, j["novel"], collapse_rule=rule)
                 out[j["name"]] = {"judgement": judged.json(), "waivers": scoring.plain(data.arm_score.waivers)}
         finally:
             scoring.SCORE_DB = was

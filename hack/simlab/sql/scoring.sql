@@ -201,18 +201,33 @@ CREATE OR REPLACE MACRO side_jobs(side) AS TABLE
 
 -- Every metric both sides' runs at a cell and seed have a value of
 -- (job_metrics_of): cell, seed, metric, a_value, b_value, and the runs'
--- jobs, a_k and b_k.
-CREATE OR REPLACE MACRO pairs_of(a_jobs, b_jobs) AS TABLE
+-- jobs, a_k and b_k. The metrics that read the verdict's health are the
+-- comparison's rule's (collapse_rule_of over the sides, or the rule
+-- `collapse_rule` names): the verdict's, or by outcome alone where in
+-- some cell the sides ran different swarm controllers (job_metrics_of's
+-- outcome).
+CREATE OR REPLACE MACRO pairs_of(a_jobs, b_jobs, collapse_rule := '') AS TABLE
     WITH sa AS (FROM side_jobs(a_jobs)), sb AS (FROM side_jobs(b_jobs)),
+    r_ AS MATERIALIZED (SELECT collapse_rule_of(a_jobs || b_jobs, collapse_rule := collapse_rule) AS rule),
     ab AS (
         SELECT sa.cell, sa.seed, sa.k AS a_k, sa.run_src AS a_src, sb.k AS b_k, sb.run_src AS b_src
         FROM sa JOIN sb ON sb.cell = sa.cell AND sb.seed = sa.seed),
     runs AS (SELECT cell, seed, a_k AS k, a_src AS src, true AS is_a FROM ab
              UNION ALL SELECT cell, seed, b_k, b_src, false FROM ab),
+    m_ AS (
+        SELECT k, src, metric, value
+        FROM job_metrics_of(list_transform(a_jobs || b_jobs, lambda s: {'k': s.k, 'src': s.src}))
+        WHERE (SELECT rule FROM r_) = 'verdict'
+        UNION ALL
+        -- No run's seconds are read for another rule: none planned where
+        -- `collapse_rule` names the verdict's, none scanned where r_ gives it.
+        SELECT k, src, metric, value
+        FROM job_metrics_of((SELECT list_transform(a_jobs || b_jobs, lambda s: {'k': s.k, 'src': s.src})
+                             FROM r_ WHERE rule = 'outcome'), collapse_rule := 'outcome')
+        WHERE collapse_rule IS DISTINCT FROM 'verdict'),
     vals AS (
         SELECT u.cell, u.seed, u.is_a, u.k, v.metric, v.value
-        FROM runs u JOIN job_metrics_of(list_transform(a_jobs || b_jobs, lambda s: {'k': s.k, 'src': s.src})) v
-          ON v.k = u.k AND v.src = u.src)
+        FROM runs u JOIN m_ v ON v.k = u.k AND v.src = u.src)
     SELECT cell, seed, metric, any_value(value) FILTER (WHERE is_a) AS a_value,
            any_value(value) FILTER (WHERE NOT is_a) AS b_value, any_value(k) FILTER (WHERE is_a) AS a_k,
            any_value(k) FILTER (WHERE NOT is_a) AS b_k
@@ -226,14 +241,15 @@ CREATE OR REPLACE MACRO pairs_of(a_jobs, b_jobs) AS TABLE
 -- of the mean ln(b/a), or the mean difference b - a, over the seeds in
 -- order), lo and hi (its 95 % t-interval; one pair gives 0 or -inf to inf),
 -- their sums compensated_sum's, mark (effect_mark; h for a host metric that
--- moved) and metric_defs' columns.
-CREATE OR REPLACE MACRO effects_of(cell_list, a_jobs, b_jobs) AS TABLE
+-- moved) and metric_defs' columns. The pairs are pairs_of's, by its
+-- `collapse_rule`.
+CREATE OR REPLACE MACRO effects_of(cell_list, a_jobs, b_jobs, collapse_rule := '') AS TABLE
     WITH p AS (
         SELECT p.*, m.ord, m.kind, m.better, m.tie, m.host, m.shown,
                CASE WHEN m.kind = 'ratio' THEN CASE WHEN p.a_value > 0 AND p.b_value > 0
                                                     THEN ln(p.b_value / p.a_value) END
                     ELSE p.b_value - p.a_value END AS x
-        FROM pairs_of(a_jobs, b_jobs) p JOIN metric_defs m ON m.name = p.metric
+        FROM pairs_of(a_jobs, b_jobs, collapse_rule := collapse_rule) p JOIN metric_defs m ON m.name = p.metric
         WHERE list_contains(cell_list, p.cell)),
     g AS (
         SELECT cell, metric, any_value(ord) AS ord, any_value(kind) AS kind, any_value(better) AS better,
@@ -262,22 +278,275 @@ CREATE OR REPLACE MACRO effects_of(cell_list, a_jobs, b_jobs) AS TABLE
                 ELSE effect_mark(better, kind, tie, effect, lo, hi) END AS mark
     FROM e;
 
--- Each cell of cell_list's collapsed runs (verdicts.collapsed) over the
--- seeds both sides ran and have a verdict of: ka of A's, kb of B's, n
--- seeds, p their two-sided Fisher exact p, mark + (fewer, p < 0.05), -
--- (more), ' ' (p >= 0.05) or NULL where neither collapsed, and unjudged,
--- the seeds both sides ran whose run on either side has no verdict. Such a
--- seed is missing from the other four, never a run that didn't collapse:
--- n falls short of the pairs effects_of has by unjudged.
-CREATE OR REPLACE MACRO collapse_test_of(cell_list, a_jobs, b_jobs) AS TABLE
-    WITH c AS (
+-- The swarm controller a job's settings (jobs.env) run, as strims-sim
+-- reads STRIMS_SIM_CONTROLLER: its value trimmed, and 'legacy', the
+-- legacy one, where it is unset, blank, off or legacy.
+CREATE OR REPLACE MACRO controller_of(env) AS
+    CASE WHEN coalesce(regexp_replace(env['STRIMS_SIM_CONTROLLER'], '^\s+|\s+$', '', 'g'), '') IN ('', 'off')
+         THEN 'legacy' ELSE regexp_replace(env['STRIMS_SIM_CONTROLLER'], '^\s+|\s+$', '', 'g') END;
+
+-- The swarm controllers (controller_of) the jobs of `runs` (structs with
+-- a run's `cell` and its job's `k`) ran in each cell, a row each: cell,
+-- controller. A farm job's settings are its cell's, its arm's and its
+-- seed's; a local run's job holds its cell's alone (its arm's are its
+-- label's tag), so a caller that gave a local arm its controller names
+-- the rule itself (collapse_rule_of).
+-- needs: jobs.env
+-- else none: cell VARCHAR, controller VARCHAR
+CREATE OR REPLACE MACRO controllers_of(runs) AS TABLE
+    SELECT DISTINCT u.cell, controller_of(j.env) AS controller
+    FROM (SELECT unnest(list_transform(runs, lambda s: {'cell': s.cell, 'k': s.k}), recursive := true)) u
+    JOIN jobs j ON j.k = u.k;
+
+-- The rule that says whether each run of a comparison's arms collapsed,
+-- `runs` their sides together (structs with a run's `cell` and its job's
+-- `k`): 'verdict', the verdict's (verdicts.collapsed), where in every
+-- cell the arms ran one swarm controller (controllers_of), and 'outcome',
+-- delivery and lag alone (outcome_collapsed_of), where in some cell they
+-- ran different ones: the verdict's trees trigger reads the legacy
+-- controller's push hits, which another controller's runs don't have, so
+-- it would judge the arms by different rules. Every run of the
+-- comparison is then judged by the one rule, the legacy controller's
+-- too. Where `collapse_rule` isn't '' it names the rule (another name,
+-- or NULL, is an error), and no job's settings are read: where it is a
+-- constant, none planned.
+CREATE OR REPLACE MACRO collapse_rule_of(runs, collapse_rule := '') AS
+    CASE WHEN collapse_rule IN ('verdict', 'outcome') THEN collapse_rule
+         WHEN collapse_rule IS DISTINCT FROM ''
+         THEN error('collapse rule ' || coalesce(collapse_rule, 'NULL') || ': verdict or outcome')
+         WHEN EXISTS (SELECT 1 FROM controllers_of(runs) WHERE collapse_rule = ''
+                      GROUP BY cell HAVING count(*) > 1) THEN 'outcome'
+         ELSE 'verdict' END;
+
+-- The collapse rule a statement's calls take: the session's (its variable
+-- collapse_rule, which the statement's runner sets before it is planned:
+-- simlab.engine's set_rule, simlab.scoring's rule_sql), a constant as the
+-- statement is planned, so that under 'verdict' no call plans a scan of
+-- the runs' seconds; `otherwise` in a session that set none.
+CREATE OR REPLACE MACRO session_rule(otherwise) AS
+    CASE WHEN getvariable('collapse_rule') IS NULL THEN otherwise ELSE getvariable('collapse_rule') END;
+
+-- The collapse rule of a statement comparing arms of experiment exp_name,
+-- all of them (arms_rule) or two (pair_rule): the session's
+-- (session_rule), else collapse_rule_of over those arms' runs. A statement
+-- names its rule by one call of either over its own `$name`s, which its
+-- runner reads to set the session's (simlab.engine's set_rule), and passes
+-- each macro `collapse_rule := session_rule(<the call's value>)`. A
+-- statement holding calls that differ compares more than one set of
+-- arms: its runner sets no session rule, and each call reads its own
+-- arms'.
+CREATE OR REPLACE MACRO arms_rule(exp_name) AS
+    collapse_rule_of((SELECT coalesce(list({'cell': cell, 'k': k}), []) FROM experiment_jobs
+                      WHERE exp_id = exp_name), collapse_rule := session_rule(''));
+CREATE OR REPLACE MACRO pair_rule(exp_name, arm_a, arm_b) AS
+    collapse_rule_of((SELECT coalesce(list({'cell': cell, 'k': k}), []) FROM experiment_jobs
+                      WHERE exp_id = exp_name AND arm_label IN (arm_a, arm_b)), collapse_rule := session_rule(''));
+
+-- The spells of the runs `runs` (structs with a job's `k`) from their
+-- seconds (verdict_seconds), as `episodes` holds the verdict's: every run
+-- of healthy seconds (kind @{episode_healthy}) and of unhealthy ones
+-- (@{episode_unhealthy}), and the unhealthy ones that make a collapse
+-- (@{collapsed_secs} seconds or more, lasting to the end of the run's
+-- startup, verdicts.startup_s, or past it) again as @{episode_collapse}:
+-- k, src (each source holding a verdict of the job: a run's own is its
+-- job's, jobs.src), kind, start, stop (the second after its last) and
+-- len. A second is unhealthy by its outcome alone: too little delivered,
+-- or the lag high or rising (deliv_bad, lag_high, lag_rise), which is the
+-- verdict's rule (verdict.verdict's `healthy`) with the trees trigger left
+-- out. With `trees` the trees failing (trees_bad) makes a second
+-- unhealthy too: the verdict's own rule, whose rows are episodes'. A run
+-- without startup_s has no collapse rows, and a run without seconds no
+-- rows. The jobs are semi-joined by k alone, a list the planner takes as
+-- small: joined by (k, src) through jobs, it hashes every run's seconds.
+-- needs: verdict_seconds.trees_bad verdict_seconds.deliv_bad verdict_seconds.lag_high verdict_seconds.lag_rise verdicts.startup_s
+-- else none: k VARCHAR, src VARCHAR, kind VARCHAR, start BIGINT, stop BIGINT, len BIGINT
+CREATE OR REPLACE MACRO episodes_of(runs, trees := false) AS TABLE
+    WITH u_ AS MATERIALIZED (SELECT DISTINCT k FROM (SELECT unnest(list_transform(runs, lambda s: s.k)) AS k)),
+    s_ AS (
+        SELECT s.k, s.src, s.sec,
+               NOT coalesce((trees AND s.trees_bad) OR s.deliv_bad OR s.lag_high OR s.lag_rise, false) AS healthy
+        FROM verdict_seconds s SEMI JOIN u_ USING (k)),
+    -- A spell's seconds share their second less their place among the run's seconds of its kind.
+    g_ AS (SELECT *, sec - row_number() OVER (PARTITION BY k, src, healthy ORDER BY sec) AS g FROM s_),
+    e_ AS (
+        SELECT k, src, healthy, min(sec) AS start, max(sec) + 1 AS stop, count(*) AS len
+        FROM g_ GROUP BY k, src, healthy, g)
+    SELECT k, src, CASE WHEN healthy THEN @{episode_healthy} ELSE @{episode_unhealthy} END AS kind, start, stop, len
+    FROM e_
+    UNION ALL
+    SELECT e.k, e.src, @{episode_collapse}, e.start, e.stop, e.len
+    FROM e_ e JOIN verdicts v ON v.k = e.k AND v.src = e.src
+    WHERE NOT e.healthy AND e.len >= @{collapsed_secs} AND e.stop - 1 >= v.startup_s;
+
+-- The seed's uplink steps in the runs `runs` (structs with a job's `k`),
+-- derived_events' @{kind_seed_down} and @{kind_seed_up}: k, src, t (s
+-- from the stream's start), kind, and i, the step's place among its
+-- run's.
+-- needs: derived_events
+-- else none: k VARCHAR, src VARCHAR, t DOUBLE, kind VARCHAR, i BIGINT
+CREATE OR REPLACE MACRO seed_steps_of(runs) AS TABLE
+    SELECT d.k, d.src, d.sec AS t, d.kind, row_number() OVER (PARTITION BY d.k, d.src ORDER BY d.sec, d.kind) AS i
+    FROM derived_events d
+    SEMI JOIN (SELECT DISTINCT k FROM (SELECT unnest(list_transform(runs, lambda s: s.k)) AS k)) u USING (k)
+    WHERE d.kind IN (@{kind_seed_down}, @{kind_seed_up});
+
+-- Each of the runs `runs` (structs with a job's `k`) by the health of its
+-- seconds, from its spells (episodes_of, by outcome alone, or with
+-- `trees` the verdict's own), as verdict.py takes each from the verdict's
+-- healthy seconds: k, src, collapsed (a collapse spell), unhealthy (the
+-- share of unhealthy seconds), collapses (collapse spells), flaps_per_min
+-- (changes between healthy and unhealthy seconds from the run's startup's
+-- end, verdicts.startup_s, on, a minute; NULL for a run that ends with
+-- it), unhealthy_dwell_p90_s (sketch_quantile's p90 of the unhealthy
+-- spells' lengths), and how the run took its seed's first uplink step
+-- down (seed_steps_of; NULL without one, or over a catalog without
+-- derived_events): onset_after_drop_s (the seconds from the step to the
+-- first unhealthy second in its window, which ends at the next step,
+-- @{step_secs} s on or the run's end; the window's length where none is)
+-- and recover_after_rise_s (the seconds from the first step up after it
+-- to the first of @{recover_secs} healthy seconds in a row; to the run's
+-- end where none is; NULL without a step up). With `trees` each is
+-- verdicts' column of its name. A row for each run with a verdict and
+-- seconds; collapsed, collapses and flaps_per_min are NULL for one
+-- without startup_s. The runs' seconds are read once.
+-- needs: verdict_seconds.trees_bad verdict_seconds.deliv_bad verdict_seconds.lag_high verdict_seconds.lag_rise verdicts.startup_s
+-- else none: k VARCHAR, src VARCHAR, collapsed BOOLEAN, unhealthy DOUBLE, collapses BIGINT, flaps_per_min DOUBLE, unhealthy_dwell_p90_s DOUBLE, onset_after_drop_s DOUBLE, recover_after_rise_s DOUBLE
+CREATE OR REPLACE MACRO spell_health_of(runs, trees := false) AS TABLE
+    WITH e_ AS MATERIALIZED (FROM episodes_of(runs, trees := trees)),
+    h_ AS MATERIALIZED (
+        SELECT e.k, e.src, max(e.stop) AS n, any_value(v.startup_s) AS first,
+               coalesce(sum(e.len) FILTER (WHERE e.kind = @{episode_healthy}), 0) AS healthy_s,
+               count(*) FILTER (WHERE e.kind = @{episode_collapse}) AS collapses,
+               -- A spell that starts past the startup's end starts with a change.
+               count(*) FILTER (WHERE e.kind <> @{episode_collapse} AND e.start > v.startup_s) AS flaps,
+               sketch_quantile(CASE WHEN e.kind = @{episode_unhealthy} THEN e.len END, 90) AS unhealthy_dwell_p90_s
+        FROM e_ e JOIN verdicts v ON v.k = e.k AND v.src = e.src
+        GROUP BY e.k, e.src),
+    d_ AS MATERIALIZED (FROM seed_steps_of(runs)),
+    down_ AS (SELECT k, src, min(i) AS i FROM d_ WHERE kind = @{kind_seed_down} GROUP BY k, src),
+    next_ AS (
+        -- The first step after the step down, and the first step up after it.
+        SELECT w.k, w.src, min(x.t) AS t, min(x.t) FILTER (WHERE x.kind = @{kind_seed_up}) AS up
+        FROM down_ w JOIN d_ x ON x.k = w.k AND x.src = w.src AND x.i > w.i GROUP BY w.k, w.src),
+    w_ AS (
+        -- The step down, the window it opens and the seconds the two measures start at.
+        SELECT n.k, n.src, n.n, d.t, greatest(0, ceil(d.t - 0.5)::BIGINT) AS k0,
+               least(n.n::DOUBLE, d.t + @{step_secs}, x.t) AS stop, x.up,
+               greatest(0, ceil(x.up - 0.5)::BIGINT) AS k1
+        FROM down_ w JOIN d_ d ON d.k = w.k AND d.src = w.src AND d.i = w.i
+        JOIN h_ n ON n.k = w.k AND n.src = w.src
+        LEFT JOIN next_ x ON x.k = w.k AND x.src = w.src),
+    s_ AS (
+        SELECT w.k, w.src,
+               coalesce((min(greatest(e.start, w.k0)) FILTER (WHERE e.kind = @{episode_unhealthy} AND e.stop > w.k0
+                                                                AND greatest(e.start, w.k0) < floor(w.stop)::BIGINT))::DOUBLE,
+                        any_value(w.stop)) - any_value(w.t) AS onset_after_drop_s,
+               coalesce(min(greatest(e.start, w.k1)) FILTER (WHERE e.kind = @{episode_healthy}
+                                                               AND e.stop - greatest(e.start, w.k1) >= @{recover_secs}),
+                        any_value(w.n))::DOUBLE - any_value(w.up) AS recover_after_rise_s
+        FROM w_ w JOIN e_ e ON e.k = w.k AND e.src = w.src
+        GROUP BY w.k, w.src)
+    SELECT h.k, h.src, CASE WHEN h.first IS NOT NULL THEN h.collapses > 0 END AS collapsed,
+           1 - h.healthy_s::DOUBLE / h.n AS unhealthy,
+           CASE WHEN h.first IS NOT NULL THEN h.collapses END AS collapses,
+           CASE WHEN h.n > h.first THEN (h.flaps * 60)::DOUBLE / (h.n - h.first) END AS flaps_per_min,
+           h.unhealthy_dwell_p90_s, s.onset_after_drop_s, s.recover_after_rise_s
+    FROM h_ h LEFT JOIN s_ s ON s.k = h.k AND s.src = h.src;
+
+-- Whether a run collapsed by its outcome alone, from `spells` (whether its
+-- spells by that rule hold a collapse, episodes_of's; NULL for a run
+-- whose seconds or startup the catalog lacks) and `by_verdict`
+-- (verdicts.collapsed): the spells', and false for a run without them
+-- that the verdict didn't collapse, its unhealthy seconds among the
+-- verdict's. NULL, unjudged, for one without them that the verdict
+-- collapsed: its collapse may be the trees' alone.
+CREATE OR REPLACE MACRO outcome_collapsed(spells, by_verdict) AS
+    CASE WHEN spells IS NOT NULL THEN spells WHEN NOT by_verdict THEN false END;
+
+-- Whether each judged run of `runs` (structs with a job's `k`) collapsed
+-- by its outcome alone: a collapse spell among its spells by that rule
+-- (episodes_of: @{collapsed_secs} seconds in a row with too little
+-- delivered or the lag high or rising, lasting past its startup), which
+-- is the verdict's rule (verdict.collapsed) with the trees trigger
+-- (trees_bad) left out. k, src (each source holding a verdict of the job)
+-- and collapsed (outcome_collapsed). A run without a verdict has no row,
+-- and neither has one the verdict collapsed whose seconds or startup
+-- (verdicts.startup_s) the catalog lacks: it is no count's.
+-- needs: verdict_seconds.trees_bad verdict_seconds.deliv_bad verdict_seconds.lag_high verdict_seconds.lag_rise verdicts.startup_s
+-- else none: k VARCHAR, src VARCHAR, collapsed BOOLEAN
+CREATE OR REPLACE MACRO outcome_collapsed_of(runs) AS TABLE
+    WITH u_ AS MATERIALIZED (SELECT DISTINCT k FROM (SELECT unnest(list_transform(runs, lambda s: s.k)) AS k)),
+    j_ AS (
+        SELECT v.k, v.src,
+               outcome_collapsed(CASE WHEN count(e.k) > 0 AND any_value(v.startup_s) IS NOT NULL
+                                      THEN count(*) FILTER (WHERE e.kind = @{episode_collapse}) > 0 END,
+                                 any_value(v.collapsed)) AS collapsed
+        FROM verdicts v SEMI JOIN u_ USING (k) LEFT JOIN episodes_of(runs) e ON e.k = v.k AND e.src = v.src
+        GROUP BY v.k, v.src)
+    SELECT k, src, collapsed FROM j_ WHERE collapsed IS NOT NULL;
+
+-- Whether each judged run of `runs` (structs with a run's `cell` and its
+-- job's `k`) collapsed, as a comparison of arms counts it, by the rule
+-- collapse_rule_of gives (`runs` the comparison's sides together): k, src
+-- (as outcome_collapsed_of's) and collapsed, the verdict's or
+-- outcome_collapsed_of's; no row for a run without a verdict.
+CREATE OR REPLACE MACRO collapsed_of(runs, collapse_rule := '') AS TABLE
+    WITH u_ AS MATERIALIZED (SELECT DISTINCT k FROM (SELECT unnest(list_transform(runs, lambda s: s.k)) AS k)),
+    r_ AS MATERIALIZED (SELECT collapse_rule_of(runs, collapse_rule := collapse_rule) AS rule)
+    SELECT v.k, v.src, v.collapsed FROM verdicts v SEMI JOIN u_ USING (k) WHERE (SELECT rule FROM r_) = 'verdict'
+    UNION ALL
+    -- No run's seconds are read for another rule: none planned where
+    -- `collapse_rule` names the verdict's, none scanned where r_ gives it.
+    SELECT k, src, collapsed
+    FROM outcome_collapsed_of((SELECT list({'k': u_.k}) FROM u_, r_ WHERE r_.rule = 'outcome'))
+    WHERE collapse_rule IS DISTINCT FROM 'verdict';
+
+-- Each judged run of `runs` (structs with a run's `cell` and its job's
+-- `k`) by its health, as a comparison of arms counts it, by the rule
+-- collapse_rule_of gives (`runs` the comparison's sides together): k, src
+-- and collapsed (collapsed_of's rows), onset (the first second a trigger
+-- held), unhealthy, collapses, flaps_per_min, unhealthy_dwell_p90_s,
+-- onset_after_drop_s and recover_after_rise_s. By the verdict's rule each
+-- is verdicts' column; by outcome alone, spell_health_of's, from the
+-- run's seconds without the trees trigger (collapsed outcome_collapsed's
+-- of them), and onset the earlier of the delivery's and the latency's
+-- (verdicts.delivery, verdicts.latency: verdict.verdict's onset without
+-- the trees').
+-- needs: verdicts.onset verdicts.delivery verdicts.latency verdicts.unhealthy verdicts.collapses verdicts.flaps_per_min verdicts.unhealthy_dwell_p90_s verdicts.onset_after_drop_s verdicts.recover_after_rise_s
+CREATE OR REPLACE MACRO health_of(runs, collapse_rule := '') AS TABLE
+    WITH u_ AS MATERIALIZED (SELECT DISTINCT k FROM (SELECT unnest(list_transform(runs, lambda s: s.k)) AS k)),
+    r_ AS MATERIALIZED (SELECT collapse_rule_of(runs, collapse_rule := collapse_rule) AS rule)
+    SELECT v.k, v.src, v.collapsed, v.onset, v.unhealthy, v.collapses, v.flaps_per_min, v.unhealthy_dwell_p90_s,
+           v.onset_after_drop_s, v.recover_after_rise_s
+    FROM verdicts v SEMI JOIN u_ USING (k) WHERE (SELECT rule FROM r_) = 'verdict'
+    UNION ALL
+    -- As collapsed_of reads no run's seconds for another rule.
+    SELECT v.k, v.src, outcome_collapsed(h.collapsed, v.collapsed), least(v.delivery, v.latency), h.unhealthy,
+           h.collapses::DOUBLE, h.flaps_per_min, h.unhealthy_dwell_p90_s, h.onset_after_drop_s, h.recover_after_rise_s
+    FROM verdicts v SEMI JOIN (SELECT u_.k FROM u_, r_ WHERE r_.rule = 'outcome') o USING (k)
+    LEFT JOIN spell_health_of((SELECT list({'k': u_.k}) FROM u_, r_ WHERE r_.rule = 'outcome')) h
+      ON h.k = v.k AND h.src = v.src
+    WHERE collapse_rule IS DISTINCT FROM 'verdict' AND outcome_collapsed(h.collapsed, v.collapsed) IS NOT NULL;
+
+-- Each cell of cell_list's collapsed runs (collapsed_of: the verdict's,
+-- or by outcome alone where in some cell the sides ran different swarm
+-- controllers, collapse_rule_of) over the seeds both sides ran and have a
+-- verdict of: ka of A's, kb of B's, n seeds, p their two-sided Fisher
+-- exact p, mark + (fewer, p < 0.05), - (more), ' ' (p >= 0.05) or NULL
+-- where neither collapsed, and unjudged, the seeds both sides ran whose
+-- run on either side has no verdict. Such a seed is missing from the
+-- other four, never a run that didn't collapse: n falls short of the
+-- pairs effects_of has by unjudged.
+CREATE OR REPLACE MACRO collapse_test_of(cell_list, a_jobs, b_jobs, collapse_rule := '') AS TABLE
+    WITH v AS MATERIALIZED (FROM collapsed_of(a_jobs || b_jobs, collapse_rule := collapse_rule)),
+    c AS (
         SELECT sa.cell, count(*) FILTER (WHERE va.k IS NOT NULL AND vb.k IS NOT NULL) AS n,
                count(*) FILTER (WHERE va.collapsed AND vb.k IS NOT NULL) AS ka,
                count(*) FILTER (WHERE vb.collapsed AND va.k IS NOT NULL) AS kb,
                count(*) FILTER (WHERE va.k IS NULL OR vb.k IS NULL) AS unjudged
         FROM side_jobs(a_jobs) sa JOIN side_jobs(b_jobs) sb ON sb.cell = sa.cell AND sb.seed = sa.seed
-        LEFT JOIN verdicts va ON va.k = sa.k AND va.src = sa.src
-        LEFT JOIN verdicts vb ON vb.k = sb.k AND vb.src = sb.src
+        LEFT JOIN v va ON va.k = sa.k AND va.src = sa.src
+        LEFT JOIN v vb ON vb.k = sb.k AND vb.src = sb.src
         WHERE list_contains(cell_list, sa.cell) GROUP BY sa.cell)
     SELECT cell, list_position(cell_list, cell) AS cell_ord, ka, kb, n, fisher_p(ka, n, kb, n) AS p,
            CASE WHEN ka = 0 AND kb = 0 THEN NULL WHEN fisher_p(ka, n, kb, n) >= 0.05 THEN ' '
@@ -300,9 +569,10 @@ CREATE OR REPLACE MACRO traces_of(a_jobs, b_jobs) AS TABLE
 
 -- An arm (B) against the base (A) cell by cell, as races and farm runs
 -- rank arms: each cell of cell_list both ran, its collapses (ka, kb, n, p,
--- and unjudged: collapse_test_of's), its lag p99 ratio (lag, lag_lo,
--- lag_hi) and wire per useful byte ratio (wire), and the guardrails it
--- breaks there (breaks, in order):
+-- and unjudged: collapse_test_of's, by its collapse_rule), its lag p99
+-- ratio (lag, lag_lo, lag_hi) and wire per useful byte ratio (wire:
+-- effects_of's, by the same rule), and the guardrails it breaks there
+-- (breaks, in order):
 --   collapsed    more collapsed runs (kb > ka) with p < 0.05;
 --   unjudged     seeds whose run on either side has no verdict (x of
 --                them): their collapses are no count's, so the test
@@ -345,15 +615,17 @@ CREATE OR REPLACE MACRO traces_of(a_jobs, b_jobs) AS TABLE
 --                       a rise under the ceiling, or from past it, breaks
 --                       nothing.
 CREATE OR REPLACE MACRO arm_cells_of(cell_list, a_jobs, b_jobs, overhead := false, lag_ceiling := @{lag_ceiling},
-                                     lag_budget := 'inf'::DOUBLE, guard_ratio := @{guard_ratio}) AS TABLE
-    WITH c AS (FROM collapse_test_of(cell_list, a_jobs, b_jobs)),
+                                     lag_budget := 'inf'::DOUBLE, guard_ratio := @{guard_ratio},
+                                     collapse_rule := '') AS TABLE
+    WITH c AS (FROM collapse_test_of(cell_list, a_jobs, b_jobs, collapse_rule := collapse_rule)),
     e AS (
-        SELECT e.*, m.guard, m.guard_ord FROM effects_of(cell_list, a_jobs, b_jobs) e
+        SELECT e.*, m.guard, m.guard_ord FROM effects_of(cell_list, a_jobs, b_jobs, collapse_rule := collapse_rule) e
         JOIN metric_defs m ON m.name = e.metric
         WHERE m.guard IS NOT NULL OR e.metric IN ('lag_p99_ms', 'wire/useful')),
     mid AS (
         SELECT cell, sketch_quantile(a_value, 50) AS a_mid, sketch_quantile(b_value, 50) AS b_mid
-        FROM pairs_of(a_jobs, b_jobs) WHERE metric = 'lag_p99_ms' AND list_contains(cell_list, cell) GROUP BY cell),
+        FROM pairs_of(a_jobs, b_jobs, collapse_rule := collapse_rule)
+        WHERE metric = 'lag_p99_ms' AND list_contains(cell_list, cell) GROUP BY cell),
     win AS (
         SELECT r.k, max(@{r.live_window_ms})::DOUBLE AS w FROM rows r
         SEMI JOIN (SELECT unnest(list_transform(a_jobs || b_jobs, lambda s: s.k)) AS k) u ON u.k = r.k
@@ -361,7 +633,8 @@ CREATE OR REPLACE MACRO arm_cells_of(cell_list, a_jobs, b_jobs, overhead := fals
     sat AS (
         SELECT p.cell, sketch_quantile(p.a_value, 50) AS a_mid, sketch_quantile(p.b_value, 50) AS b_mid,
                max(wa.w) AS a_win, max(wb.w) AS b_win, count(wa.w) = count(*) AND count(wb.w) = count(*) AS whole
-        FROM pairs_of(a_jobs, b_jobs) p LEFT JOIN win wa ON wa.k = p.a_k LEFT JOIN win wb ON wb.k = p.b_k
+        FROM pairs_of(a_jobs, b_jobs, collapse_rule := collapse_rule) p
+        LEFT JOIN win wa ON wa.k = p.a_k LEFT JOIN win wb ON wb.k = p.b_k
         WHERE p.metric = 'hostile_lag_p99_ms' AND list_contains(cell_list, p.cell) GROUP BY p.cell),
     wv AS (
         SELECT e.cell, e.metric, {'cell': e.cell, 'kind': 'defector_saturated', 'metric': e.metric,
@@ -439,10 +712,12 @@ CREATE OR REPLACE MACRO arm_score_from(cells, overhead := false) AS TABLE
 -- An arm's score against the base over the cells: arm_score_from of
 -- arm_cells_of's rows.
 CREATE OR REPLACE MACRO arm_score_of(cell_list, a_jobs, b_jobs, overhead := false, lag_ceiling := @{lag_ceiling},
-                                     lag_budget := 'inf'::DOUBLE, guard_ratio := @{guard_ratio}) AS TABLE
+                                     lag_budget := 'inf'::DOUBLE, guard_ratio := @{guard_ratio},
+                                     collapse_rule := '') AS TABLE
     FROM arm_score_from((SELECT list(c ORDER BY cell_ord)
                          FROM arm_cells_of(cell_list, a_jobs, b_jobs, overhead := overhead, lag_ceiling := lag_ceiling,
-                                           lag_budget := lag_budget, guard_ratio := guard_ratio) c),
+                                           lag_budget := lag_budget, guard_ratio := guard_ratio,
+                                           collapse_rule := collapse_rule) c),
                         overhead := overhead);
 
 -- An experiment's arm as a side: its jobs (experiment_jobs), each run's
@@ -461,36 +736,46 @@ CREATE OR REPLACE MACRO exp_cells(exp_a, exp_b) AS (
     WHERE exp_id = exp_b AND cell IN (SELECT cell FROM experiment_cells WHERE exp_id = exp_a));
 
 -- pairs_of over arm_b of exp_b against arm_a of exp_a, in exp_cells' cells.
-CREATE OR REPLACE MACRO pairs(exp_a, arm_a, exp_b, arm_b) AS TABLE
-    FROM pairs_of(arm_side(exp_a, arm_a), arm_side(exp_b, arm_b)) WHERE list_contains(exp_cells(exp_a, exp_b), cell);
+CREATE OR REPLACE MACRO pairs(exp_a, arm_a, exp_b, arm_b, collapse_rule := '') AS TABLE
+    FROM pairs_of(arm_side(exp_a, arm_a), arm_side(exp_b, arm_b), collapse_rule := collapse_rule)
+    WHERE list_contains(exp_cells(exp_a, exp_b), cell);
 -- effects_of over arm_b of exp_b against arm_a of exp_a, in exp_cells' cells: a scorecard's lines.
-CREATE OR REPLACE MACRO effects(exp_a, arm_a, exp_b, arm_b) AS TABLE
-    FROM effects_of(exp_cells(exp_a, exp_b), arm_side(exp_a, arm_a), arm_side(exp_b, arm_b));
+CREATE OR REPLACE MACRO effects(exp_a, arm_a, exp_b, arm_b, collapse_rule := '') AS TABLE
+    FROM effects_of(exp_cells(exp_a, exp_b), arm_side(exp_a, arm_a), arm_side(exp_b, arm_b),
+                    collapse_rule := collapse_rule);
 -- collapse_test_of over arm_b of exp_b against arm_a of exp_a, in exp_cells' cells.
-CREATE OR REPLACE MACRO collapse_test(exp_a, arm_a, exp_b, arm_b) AS TABLE
-    FROM collapse_test_of(exp_cells(exp_a, exp_b), arm_side(exp_a, arm_a), arm_side(exp_b, arm_b));
+CREATE OR REPLACE MACRO collapse_test(exp_a, arm_a, exp_b, arm_b, collapse_rule := '') AS TABLE
+    FROM collapse_test_of(exp_cells(exp_a, exp_b), arm_side(exp_a, arm_a), arm_side(exp_b, arm_b),
+                          collapse_rule := collapse_rule);
 -- traces_of over arm_b of exp_b against arm_a of exp_a, every cell they share.
 CREATE OR REPLACE MACRO traces(exp_a, arm_a, exp_b, arm_b) AS TABLE
     FROM traces_of(arm_side(exp_a, arm_a), arm_side(exp_b, arm_b));
 -- arm_cells_of over arm_b of exp_b against arm_a of exp_a, in exp_cells' cells.
 CREATE OR REPLACE MACRO arm_cells(exp_a, arm_a, exp_b, arm_b, overhead := false, lag_ceiling := @{lag_ceiling},
-                                  lag_budget := 'inf'::DOUBLE, guard_ratio := @{guard_ratio}) AS TABLE
+                                  lag_budget := 'inf'::DOUBLE, guard_ratio := @{guard_ratio},
+                                  collapse_rule := '') AS TABLE
     FROM arm_cells_of(exp_cells(exp_a, exp_b), arm_side(exp_a, arm_a), arm_side(exp_b, arm_b), overhead := overhead,
-                      lag_ceiling := lag_ceiling, lag_budget := lag_budget, guard_ratio := guard_ratio);
+                      lag_ceiling := lag_ceiling, lag_budget := lag_budget, guard_ratio := guard_ratio,
+                      collapse_rule := collapse_rule);
 -- arm_score_of over arm_b of exp_b against arm_a of exp_a, in exp_cells' cells.
 CREATE OR REPLACE MACRO arm_score(exp_a, arm_a, exp_b, arm_b, overhead := false, lag_ceiling := @{lag_ceiling},
-                                  lag_budget := 'inf'::DOUBLE, guard_ratio := @{guard_ratio}) AS TABLE
+                                  lag_budget := 'inf'::DOUBLE, guard_ratio := @{guard_ratio},
+                                  collapse_rule := '') AS TABLE
     FROM arm_score_of(exp_cells(exp_a, exp_b), arm_side(exp_a, arm_a), arm_side(exp_b, arm_b), overhead := overhead,
-                      lag_ceiling := lag_ceiling, lag_budget := lag_budget, guard_ratio := guard_ratio);
+                      lag_ceiling := lag_ceiling, lag_budget := lag_budget, guard_ratio := guard_ratio,
+                      collapse_rule := collapse_rule);
 
 -- The cells where every arm of experiment exp_name collapsed on every
--- seed it ran (verdicts.collapsed): no arm can be told from another there.
--- A run without a verdict isn't known to have collapsed: its cell isn't
--- structural.
-CREATE OR REPLACE MACRO structural(exp_name) AS TABLE
+-- seed it ran (collapsed_of over all its runs: the verdict's, or by
+-- outcome alone where in some cell its arms ran different swarm
+-- controllers): no arm can be told from another there. A run without a
+-- verdict isn't known to have collapsed: its cell isn't structural.
+CREATE OR REPLACE MACRO structural(exp_name, collapse_rule := '') AS TABLE
+    WITH ej_ AS MATERIALIZED (SELECT cell, arm_label, k, src, matrix FROM experiment_jobs WHERE exp_id = exp_name)
     SELECT e.cell, count(DISTINCT e.arm_label) AS arms, count(*) AS runs
-    FROM experiment_jobs e LEFT JOIN verdicts v ON v.k = e.k AND v.src = e.src
-    WHERE e.exp_id = exp_name
+    FROM ej_ e
+    LEFT JOIN collapsed_of((SELECT coalesce(list({'cell': cell, 'k': k}), []) FROM ej_),
+                           collapse_rule := collapse_rule) v ON v.k = e.k AND v.src = e.src
     GROUP BY e.cell HAVING bool_and(v.collapsed IS TRUE)
     ORDER BY min(e.matrix), e.cell;
 
@@ -608,7 +893,12 @@ CREATE OR REPLACE MACRO viewer_lag_of(jobs) AS TABLE
 
 -- Each arm and cell of experiment exp_name, in the terms that tell a
 -- startup tail from a steady spike:
---   runs, collapsed          its runs and the collapsed ones;
+--   runs, collapsed          its judged runs and the collapsed ones
+--                            (collapsed_of over all the experiment's
+--                            runs: the verdict's, or by outcome alone
+--                            where in some cell its arms ran different
+--                            swarm controllers, or the rule
+--                            `collapse_rule` names);
 --   lag_p99_<phase>_ms       the p99 of the honest viewers' lag over their
 --                            seconds of startup and of steady, and of
 --                            every after_* phase pooled (after: an uplink
@@ -630,14 +920,22 @@ CREATE OR REPLACE MACRO viewer_lag_of(jobs) AS TABLE
 --                            dishonest viewers, its <name>, the same
 --                            there; NULL in rows from before the sims
 --                            played them);
---   unhealthy_max_s,         the longest unhealthy spell (episodes) of any
---   unhealthy_p50_s          run, and the median of each run's longest;
+--   unhealthy_max_s,         the longest unhealthy spell of any run, and
+--   unhealthy_p50_s          the median of each run's longest, by the
+--                            same rule (episodes; by outcome alone,
+--                            episodes_of's);
 -- for D in @{delay_target_ms} and @{delay_max_ms} (verdict.py's
 -- DELIVERY_TARGET_MS and DELIVERY_MAX_MS).
 -- needs: viewer_phases verdict_seconds viewers
-CREATE OR REPLACE MACRO dynamics(exp_name) AS TABLE
+CREATE OR REPLACE MACRO dynamics(exp_name, collapse_rule := '') AS TABLE
     WITH ej AS (
         SELECT DISTINCT cell, arm_label, k, src, matrix FROM experiment_jobs WHERE exp_id = exp_name),
+    r_ AS MATERIALIZED (
+        SELECT collapse_rule_of((SELECT coalesce(list({'cell': cell, 'k': k}), []) FROM experiment_jobs
+                                 WHERE exp_id = exp_name), collapse_rule := collapse_rule) AS rule),
+    judged AS (
+        FROM collapsed_of((SELECT coalesce(list({'cell': cell, 'k': k}), []) FROM experiment_jobs
+                           WHERE exp_id = exp_name), collapse_rule := collapse_rule)),
     lags AS (
         FROM viewer_lag_of((SELECT list({'k': k}) FROM experiment_jobs WHERE exp_id = exp_name))),
     phased AS (
@@ -657,7 +955,13 @@ CREATE OR REPLACE MACRO dynamics(exp_name) AS TABLE
                count(DISTINCT sec) FILTER (WHERE lag_ms > @{delay_max_ms}) AS s2
         FROM phased WHERE phase <> 'startup' GROUP BY ALL),
     spells AS (
-        SELECT k, src, max(len) AS longest FROM episodes WHERE kind = 'unhealthy' GROUP BY ALL),
+        SELECT k, src, max(len) AS longest FROM episodes
+        WHERE kind = @{episode_unhealthy} AND (SELECT rule FROM r_) = 'verdict' GROUP BY ALL
+        UNION ALL
+        SELECT k, src, max(len)
+        FROM episodes_of((SELECT list({'k': e.k}) FROM experiment_jobs e, r_
+                          WHERE e.exp_id = exp_name AND r_.rule = 'outcome'))
+        WHERE kind = @{episode_unhealthy} AND collapse_rule IS DISTINCT FROM 'verdict' GROUP BY ALL),
     runs AS (
         SELECT e.cell, e.arm_label, any_value(e.matrix) AS matrix, count(*) AS runs,
                count(*) FILTER (WHERE v.collapsed) AS collapsed,
@@ -683,7 +987,7 @@ CREATE OR REPLACE MACRO dynamics(exp_name) AS TABLE
                    / count(pb.startup_ms_@{delay_max_ms}) AS startup_ms_@{delay_max_ms},
                coalesce(max(u.longest), 0) AS unhealthy_max_s,
                sketch_quantile(coalesce(u.longest, 0), 50) AS unhealthy_p50_s
-        FROM ej e JOIN verdicts v USING (k, src)
+        FROM ej e JOIN judged v USING (k, src)
         JOIN (SELECT k, src,
                       coalesce(@{r.stalls_per_min_@{delay_target_ms}_honest}, @{r.stalls_per_min_@{delay_target_ms}})
                           AS stalls_per_min_@{delay_target_ms},

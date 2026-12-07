@@ -57,12 +57,14 @@ name = "unhealthy"
 sql = "v.unhealthy"
 better = "lower"
 score = { kind = "diff", tie = 0.03, shown = true }
+note = "Arms that ran different swarm controllers score it by delivery and lag alone (spell_health_of)."
 
 [[scored]]
 name = "collapses"
 sql = "v.collapses"
 better = "lower"
 score = { kind = "diff", tie = 0.5 }
+note = "Arms that ran different swarm controllers score it by delivery and lag alone (spell_health_of)."
 
 [[scored]]
 name = "flaps_per_min"
@@ -70,6 +72,7 @@ sql = "v.flaps_per_min"
 better = "lower"
 score = { kind = "diff", tie = 0.2 }
 unit = "per minute"
+note = "Arms that ran different swarm controllers score it by delivery and lag alone (spell_health_of)."
 
 [[scored]]
 name = "unhealthy_dwell_p90_s"
@@ -77,6 +80,7 @@ sql = "v.unhealthy_dwell_p90_s"
 better = "lower"
 score = { kind = "diff", tie = 2 }
 unit = "s"
+note = "Arms that ran different swarm controllers score it by delivery and lag alone (spell_health_of)."
 
 [[scored]]
 name = "onset_after_drop_s"
@@ -84,6 +88,7 @@ sql = "v.onset_after_drop_s"
 better = "higher"
 score = { kind = "diff", tie = 2 }
 unit = "s"
+note = "Arms that ran different swarm controllers score it by delivery and lag alone (spell_health_of)."
 
 [[scored]]
 name = "recover_after_rise_s"
@@ -91,6 +96,7 @@ sql = "v.recover_after_rise_s"
 better = "lower"
 score = { kind = "diff", tie = 2 }
 unit = "s"
+note = "Arms that ran different swarm controllers score it by delivery and lag alone (spell_health_of)."
 
 [[scored]]
 name = "excess_lag_area"

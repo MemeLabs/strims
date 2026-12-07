@@ -1,6 +1,6 @@
 {
   "title": "Collapse diff",
-  "description": "Two arms seed by seed: the collapses that stay on the same seeds (both) and those that move (only the first arm, or only the second). A ramp counts as a collapse, as the verdict counts it. Structural cells are greyed. Click a run for the first arm's timeline.",
+  "description": "Two arms seed by seed: the collapses that stay on the same seeds (both) and those that move (only the first arm, or only the second). A ramp counts as a collapse. One rule counts both arms' runs and the structural cells, the collapse_rule column: the verdict's, or delivery and lag alone (outcome) where in some cell the two arms ran different swarm controllers, which the header then says. Structural cells are greyed. Click a run for the first arm's timeline.",
   "params": [
     {
       "name": "exp",

@@ -3321,6 +3321,58 @@ class Commands(Fixture):
         self.assertTrue(err.startswith("describe: no topic 'verdict' (did you mean verdicts"), err)
 
 
+class Ruled(unittest.TestCase):
+    def test_a_metric_of_the_verdicts_health_reads_it_by_the_rule(self):
+        import types
+
+        from simlab import verdict
+
+        any_cols = {"r": None, "v": None, "j": None}
+        case = lambda by_outcome, own: f"(CASE WHEN collapse_rule = 'outcome' THEN {by_outcome} ELSE {own} END)"
+        self.assertEqual(catalog.getter_sql("v.unhealthy", any_cols, ruled=True), case("h.unhealthy", "v.unhealthy"))
+        # One the seconds give no form of has no value by outcome.
+        self.assertEqual(catalog.getter_sql("v.recovered - r.x", any_cols, ruled=True),
+                         case("NULL::DOUBLE", "v.recovered") + " - r.x")
+        # A verdict's column that reads no healthy second, and every
+        # getter read without a rule, as they are.
+        self.assertEqual(catalog.getter_sql("v.lag_max / v.unhealthy", any_cols, ruled=True),
+                         "v.lag_max / " + case("h.unhealthy", "v.unhealthy"))
+        self.assertEqual(catalog.getter_sql("v.unhealthy", any_cols), "v.unhealthy")
+        # A column the catalog's verdicts lack reads NULL by the verdict's rule alone.
+        self.assertEqual(catalog.getter_sql("v.collapses", {"r": None, "v": {"collapsed"}, "j": None}, ruled=True),
+                         case("h.collapses", "NULL::DOUBLE"))
+        fake = types.SimpleNamespace(METRICS=[("a", "v.unhealthy", "lower", "diff", 0), ("b", "r.x", "lower", "diff", 0),
+                                              ("c", "v.recovered", "lower", "diff", 0),
+                                              ("d", "v.collapses + v.absorbing", "lower", "diff", 0)])
+        self.assertEqual(catalog.outcome_metrics(fake), (["a"], ["c", "d"]))
+        self.assertEqual(catalog.outcome_metrics(), (["unhealthy", "collapses", "flaps_per_min", "unhealthy_dwell_p90_s",
+                                                      "onset_after_drop_s", "recover_after_rise_s"], []))
+        # The names are the verdict's columns, and spell_health_of's.
+        run_metrics = set(catalog.run_metric_docs())
+        self.assertLessEqual(set(catalog.VERDICT_HEALTH), set(verdict.VERDICT_COLS) | run_metrics)
+        self.assertLessEqual(set(catalog.OUTCOME_HEALTH), set(catalog.VERDICT_HEALTH))
+        text = catalog.scoring_sql(catalog.scoring_cols({}, have=None))
+        fallback = text[text.index("MACRO spell_health_of"):].split("AS TABLE", 1)[0]
+        above = text[:text.index("CREATE OR REPLACE MACRO spell_health_of")].rsplit("-- else none: ", 1)[1]
+        self.assertEqual(fallback.strip(), "MACRO spell_health_of(runs, trees := false)")
+        self.assertEqual({c.split()[0] for c in above.splitlines()[0].split(", ")} - {"k", "src"},
+                         set(catalog.OUTCOME_HEALTH))
+
+    def test_every_verdict_column_and_run_metric_is_classed(self):
+        # Each is of the verdict's health (VERDICT_HEALTH: it reads the
+        # healthy seconds, the trees trigger among them) or named here as
+        # one that reads none of them, the same by either rule: a column
+        # or a metric added later fails this until it is placed.
+        from simlab import verdict
+
+        health = set(catalog.VERDICT_HEALTH)
+        self.assertEqual(set(verdict.VERDICT_COLS) - health,
+                         {"k", "src", "delivery", "latency", "feasible", "lag_p50", "lag_max", "startup_s"})
+        self.assertEqual(set(catalog.run_metric_docs()) - health,
+                         {"excess_lag_area_ms_s", "excess_lag_peak_ms", "osc_amp_ms", "osc_period_s", "osc_acf",
+                          "lag_p99_startup_ms", "lag_p99_steady_ms"})
+
+
 class Needed(unittest.TestCase):
     def test_a_stub_ends_where_its_statement_does(self):
         # A macro whose body holds a `;` in a string becomes one stub, and

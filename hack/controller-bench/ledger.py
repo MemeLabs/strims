@@ -113,11 +113,12 @@ worktree shares them, in a directory of mode 0700:
   subset (a DEV-core use's declared cells and seeds, None for every one:
   spec.plan), cells and runs, wall (s, every run of it), farm_usd (given,
   or the runner's: its farm runs' costs lines since its charge), tokens
-  (given), note, what the runner records (runner.py: `where` it ran, and a
-  farm run's name, `farm_run`), resumed (the times it was resumed), once
-  done, passed and view (the designer's: view.py), and once failed or
-  interrupted, its reason (a held use's: that it failed, why in its
-  private dir, or that it was interrupted).
+  (given), note, collapse_rule (the rule its collapses are counted by,
+  its arms' as it is charged: collapse_rule's), what the runner records
+  (runner.py: `where` it ran, and a farm run's name, `farm_run`), resumed
+  (the times it was resumed), once done, passed and view (the designer's:
+  view.py), and once failed or interrupted, its reason (a held use's:
+  that it failed, why in its private dir, or that it was interrupted).
 - A VALIDATION or TEST use interrupted (KeyboardInterrupt: a ^C or the
   runner's SIGTERM) is marked interrupted, and `resume` runs it again
   under its id, charged once, its runs taken up where they stopped
@@ -142,11 +143,17 @@ worktree shares them, in a directory of mode 0700:
   commit whose sweep.rs reads no STRIMS_SIM_CONTROLLER, which would run
   the legacy one, or whose registry table or controller_takes the bench
   can't read, which it can't check (an unset or legacy arm always passes).
-- Every arm runs one swarm controller (check_arms, controller_of: its
-  STRIMS_SIM_CONTROLLER, unset, blank, `off` and `legacy` the legacy
-  one): the verdict's trees criterion isn't defined across controllers
-  (a series without the legacy controller's push hits fails no trees;
-  crates/PLAN.md), so two arms' collapses wouldn't be judged alike.
+- A use whose arms run different swarm controllers (controller_of: an
+  arm's STRIMS_SIM_CONTROLLER, unset, blank, `off` and `legacy` the
+  legacy one) counts every arm's collapses by outcome alone
+  (collapse_rule: simlab.scoring's OUTCOME, delivery and lag): the
+  verdict's trees trigger reads the legacy controller's push hits, which
+  another controller's runs don't have, so it would judge the arms by
+  different rules. A use whose arms run one controller counts them by
+  the verdict. Its line, its view and `bench.py status` say which, and
+  it is scored by that rule alone (use_rule): a resume, or a rebaseline's
+  re-score, under a code that gives its arms another is refused, naming
+  both.
 - No two arms have the same settings at commits of one build (check_arms,
   same_build; their STRIMS_SIM_CONTROLLER as controller_of reads it, so
   unset, blank, `off` and `legacy` are one setting): they would run the
@@ -645,8 +652,41 @@ def controller_of(a):
     controller, and every scenario's is the legacy one (spec.rs's
     Scenario default, SwarmControllerKind::LEGACY): a scenario of another
     would make this name it."""
-    value = (a["env"].get("STRIMS_SIM_CONTROLLER") or "").strip()
-    return "legacy" if value in ("", "off") else value
+    return objective.scoring.controller_of(a["env"])
+
+
+def collapse_rule(arms):
+    """The rule a use of `arms` counts every arm's collapses by
+    (simlab.scoring's rule_of over the arms' settings): OUTCOME, delivery
+    and lag alone, where they run different swarm controllers
+    (controller_of), else VERDICT, the verdict's. The bench names it to
+    the scoring: a local job records its cell's settings alone."""
+    return objective.scoring.rule_of([a["env"] for a in arms])
+
+
+class RuleDiffers(Refused):
+    """A use whose line records another collapse rule than the code gives
+    its arms: its text names the use and the two rules, no cell or seed."""
+
+
+def use_rule(e):
+    """The rule use `e` (its line) counts every arm's collapses by, which
+    its run, its view and every re-score of it take from here:
+    collapse_rule of its arms, refused (RuleDiffers) where its line
+    records another. A line records its rule as it is charged; a done one
+    that records none was counted by the verdict."""
+    rule = collapse_rule(e["arms"])
+    recorded = e.get("collapse_rule") or (objective.scoring.VERDICT if e.get("status") == "done" else rule)
+    if recorded != rule:
+        raise RuleDiffers(f"{e['id']} counts its collapses by the rule its line records, `{recorded}`, and this "
+                          f"code gives its arms `{rule}`: it is scored by no other rule")
+    return rule
+
+
+def rule_told(e):
+    """Use `e`'s collapse rule as `bench.py status` tells it: its line's,
+    a done line's that records none the verdict's, else none yet."""
+    return e.get("collapse_rule") or (objective.scoring.VERDICT if e.get("status") == "done" else "-")
 
 
 def settings_of(a):
@@ -817,14 +857,13 @@ def check_arms(kind, arms):
     (cell_settings), which would run that cell otherwise than the split
     holds it, a STRIMS_SIM_EXP its commit's sim would refuse (check_exp),
     a STRIMS_SIM_CONTROLLER its commit's sim would refuse or ignore
-    (check_controller), arms running different swarm controllers
-    (controller_of), whose collapses the verdict's trees criterion would
-    judge apart (it reads the legacy controller's push hits alone), and
-    two arms of the same settings (settings_of: the controller as it runs,
-    unset, blank, `off` and `legacy` one setting) whose commits are one
-    build (same_build). Those run the same binary alike, and the sims are
-    deterministic, so their rows would be the same rows: an A/A use that
-    spends its budget telling nothing."""
+    (check_controller), and two arms of the same settings (settings_of:
+    the controller as it runs, unset, blank, `off` and `legacy` one
+    setting) whose commits are one build (same_build). Those run the same
+    binary alike, and the sims are deterministic, so their rows would be
+    the same rows: an A/A use that spends its budget telling nothing. Arms
+    may run different swarm controllers: the use's collapses are then
+    counted by outcome alone (collapse_rule)."""
     names = [a["name"] for a in arms]
     if len(arms) < 2:
         raise Refused("a use takes the base and an arm at least; nothing is spent")
@@ -843,11 +882,6 @@ def check_arms(kind, arms):
                           "settings; nothing is spent")
         check_exp(a)
         check_controller(a)
-    if len({controller_of(a) for a in arms}) > 1:
-        ran = ", ".join(f"{a['name']} the {controller_of(a)} one" for a in arms)
-        raise Refused(f"the arms run different swarm controllers ({ran}: STRIMS_SIM_CONTROLLER): the verdict's trees "
-                      "criterion isn't defined across controllers, so their collapses wouldn't be judged alike; "
-                      "nothing is spent")
     for i, a in enumerate(arms):
         for b in arms[:i]:
             if settings_of(a) == settings_of(b) and same_build(b["sha"], a["sha"]):
@@ -865,14 +899,15 @@ def validated(ledger, base, candidate):
                for e in ledger.of("validation"))
 
 
-def scorecard(cells, base, arm, base_name, arm_name):
+def scorecard(cells, base, arm, base_name, arm_name, rule):
     """The scorecard of side `arm` against side `base` over the cells both
     ran, as suite.py prints one (each cell's moved metrics and the shown
-    ones)."""
+    ones), its collapses counted by `rule` (collapse_rule's)."""
     from simlab import scoring
 
     both = {c for c, _ in base} & {c for c, _ in arm}
-    return scoring.scorecard([c for c in cells if c["name"] in both], base, arm, base_name, arm_name)
+    return scoring.scorecard([c for c in cells if c["name"] in both], base, arm, base_name, arm_name,
+                             collapse_rule=rule)
 
 
 def preflight(ledger, kind, lane, arms, note, farm_usd, pins=None):
@@ -953,7 +988,8 @@ def use(ledger, kind, lane, arms, sides_of, note, farm_usd, tokens=None, pins=No
         pins = preflight(ledger, kind, lane, arms, note, farm_usd, pins)
         entry = ledger.charge(kind, {
             "lane": lane, "arms": arms, "commits": [a["sha"] for a in arms], "spec_sha": spec.SPEC_SHA, "pins": pins,
-            "subset": spec.subset(kind, cells, seeds), "farm_usd": farm_usd, "tokens": tokens, "note": note})
+            "subset": spec.subset(kind, cells, seeds), "farm_usd": farm_usd, "tokens": tokens, "note": note,
+            "collapse_rule": collapse_rule(arms)})
         hold = ledger.hold(entry["id"]) if held else None
     say(f"{entry['id']} charged ({ledger.left(kind)} {kind} uses left after it)")
     return run_charged(ledger, entry, sides_of, hold, say)
@@ -962,7 +998,8 @@ def use(ledger, kind, lane, arms, sides_of, note, farm_usd, tokens=None, pins=No
 def resumable(ledger, uid, pins=None):
     """Use `uid`'s line, refused unless it is a VALIDATION or TEST use
     marked interrupted, the objective unchanged since it was frozen (`pins`
-    objective.pins', by default this checkout's) and every line a use."""
+    objective.pins', by default this checkout's), its collapse rule its
+    line's (use_rule) and every line a use."""
     e = ledger.entry(uid)
     if e is None:
         raise Refused(f"{uid}: no such use in {ledger.path}")
@@ -974,6 +1011,7 @@ def resumable(ledger, uid, pins=None):
     if computed != spec.SPEC_SHA:
         raise Refused("spec.py's constants aren't its SPEC_SHA; nothing is run")
     ledger.check_pins(pins or objective.pins(computed))
+    use_rule(e)
     if ledger.unreadable():
         raise Refused(f"a line of {ledger.path} isn't a use: nothing runs until it is seen to")
     return e
@@ -1000,20 +1038,24 @@ def plan_of(entry):
     return spec.plan(entry["kind"], sub.get("cells"), sub.get("seeds"))
 
 
-def score_arms(kind, arms, cells, seeds, sides, cards=True):
+def score_arms(kind, arms, cells, seeds, sides, cards=True, *, rule):
     """Each judged arm of `arms` (every one but the base, the first)
     against the base over `sides` at `cells` and `seeds`, as `kind`'s split
     judges (objective.score): (results [(name, Judgement, ArmScore or None,
     Scorecard or None)], tables [{arm, judgement, data, arm_score,
-    scorecard}], in the arms' order). No scorecard without `cards`."""
+    scorecard}], in the arms' order). No scorecard without `cards`. Every
+    arm's collapses are counted by `rule`, the use's one rule (use_rule:
+    that of all its arms, the diagnostic ones too)."""
     split = spec.KINDS[kind]["split"]
     novel = [c["name"] for c in cells if c.get("tag") == "novel"] if split in objective.HELD else None
     base = arms[0]
     results, tables = [], []
     for a in arms[1:]:
         judged, data = objective.score(cells, sides[base["name"]], sides[a["name"]], split,
-                                       spec.INFEASIBLE, f"{a['name']} against {base['name']}", seeds, novel)
-        card = scorecard(cells, sides[base["name"]], sides[a["name"]], base["name"], a["name"]) if cards else None
+                                       spec.INFEASIBLE, f"{a['name']} against {base['name']}", seeds, novel,
+                                       collapse_rule=rule)
+        card = (scorecard(cells, sides[base["name"]], sides[a["name"]], base["name"], a["name"], rule)
+                if cards else None)
         results.append((a["name"], judged, data.arm_score, card))
         tables.append({"arm": a["name"], "judgement": judged.json(), "data": data.json(),
                        "arm_score": data.arm_score.json() if data.arm_score else None,
@@ -1042,12 +1084,13 @@ def run_charged(ledger, entry, sides_of, hold=None, say=print):
     wall = lambda: round(before + time.monotonic() - began, 1)  # noqa: E731
     charged = Charged(ledger, entry)
     try:
+        rule = use_rule(entry)
         sides = sides_of(cells, seeds, charged)
         check_ran(arms, sides, cells, seeds)
-        results, tables = score_arms(kind, arms, cells, seeds, sides)
-        text = view.render(kind, arms[0]["name"], results)
-        done = {"status": "done", "wall": wall(), "passed": results[0][1].passed, "cells": len(cells),
-                "runs": sum(len(s) for s in sides.values()), "view": text,
+        results, tables = score_arms(kind, arms, cells, seeds, sides, rule=rule)
+        text = view.render(kind, arms[0]["name"], results, rule)
+        done = {"status": "done", "wall": wall(), "passed": results[0][1].passed, "collapse_rule": rule,
+                "cells": len(cells), "runs": sum(len(s) for s in sides.values()), "view": text,
                 **({"reason": None} if "reason" in entry else {})}
         kept = {"id": uid, "arms": arms, "results": tables, "sides": sides_json(sides)}
         if split in objective.HELD:
@@ -1178,8 +1221,8 @@ def differences(e, kept, got):
 def rescore_failed(e, error):
     """How use `e`'s re-score failing with `error` is told: a held use's by
     its id and the error's kind alone, whatever the error (its text could
-    name a cell or a seed), another's whole."""
-    if is_held(e):
+    name a cell or a seed) but a RuleDiffers, another's whole."""
+    if is_held(e) and not isinstance(error, RuleDiffers):
         return f"{e['id']}: its re-score failed ({type(error).__name__})"
     if isinstance(error, Refused):
         return str(error)

@@ -19,7 +19,9 @@ of the catalog (catalog.pinned), the latest once its farm rows are read
 them. Each
 prints the arm score, ranked by
 lag and for overhead (with no budget, and with one of 1.05), and the
-scorecard, every metric and the default's. The reference's t table is the
+scorecard, every metric and the default's, the macros' by the verdict's
+collapse rule (scoring.VERDICT), which is the reference's, whatever swarm
+controllers an experiment's arms ran. The reference's t table is the
 macros' (t975), and both score the METRICS both have (ref_metrics: those
 added since it, which it can't print, and those dropped since, which the
 macros can't, are left out), the reference reading those METRICS read
@@ -242,15 +244,18 @@ ORDER BY started_at DESC, exp_id;""")
 
 def texts(cells, base_rows, arm_rows, exp, base, arm):
     """What simlab.scoring prints scoring side `arm_rows` against side
-    `base_rows` over `cells`: {name: text}."""
+    `base_rows` over `cells`, by the verdict's rule, the reference's one,
+    whatever controllers the arms ran: {name: text}."""
     out = {}
     for kind, budgets in RANKS.items():
         for budget in budgets:
             out[f"arm {kind} {budget}"] = scoring.arm_score(
-                cells, base_rows, arm_rows, f"{exp}:{arm} against {exp}:{base}", kind, budget).text()
+                cells, base_rows, arm_rows, f"{exp}:{arm} against {exp}:{base}", kind, budget,
+                collapse_rule=scoring.VERDICT).text()
     for show_all in (False, True):
         out[f"scorecard all={show_all}"] = scoring.scorecard(
-            cells, base_rows, arm_rows, f"{exp}:{base}", f"{exp}:{arm}", show_all).text()
+            cells, base_rows, arm_rows, f"{exp}:{base}", f"{exp}:{arm}", show_all,
+            collapse_rule=scoring.VERDICT).text()
     return out
 
 

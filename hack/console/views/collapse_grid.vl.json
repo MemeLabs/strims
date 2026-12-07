@@ -88,6 +88,10 @@
           "field": "structural"
         },
         {
+          "field": "collapse_rule",
+          "title": "collapse rule"
+        },
+        {
           "field": "onset",
           "title": "onset (s)"
         },

@@ -978,6 +978,127 @@ class Played(unittest.TestCase):
                                           r["stall_ms"]) for r in played), delay)
 
 
+@unittest.skipIf(engine.duckdb is None, "needs the duckdb module (uv)")
+class CollapseRule(unittest.TestCase):
+    """The collapse views over golden_cli's fixture catalog with arm a's
+    jobs of sf0001 given another swarm controller (jobs.env): each counts
+    by one rule, that of the arms it compares, which its runner sets the
+    session's to before the statement is planned (engine.set_rule)."""
+
+    PAIR = {"exp": "sf0001", "arm": "a", "arm2": "off"}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory(prefix="simlab-views-rule-")
+        root = Path(cls.tmp.name)
+        lake = catalog_fixture(root / "fixture")
+        w = engine.writer(lake)
+        try:
+            w.execute("UPDATE main.jobs SET env = map_concat(env, MAP {'STRIMS_SIM_CONTROLLER': 'pull'}) "
+                      "WHERE k IN (SELECT k FROM main.experiment_jobs WHERE exp_id = 'sf0001' AND arm_label = 'a')")
+        finally:
+            w.close()
+        cls.pool = engine.Pool(lake, root / "spill", size=1, guard=engine.Guard("1GB", 1, "1GiB"))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.pool.close()
+        cls.tmp.cleanup()
+
+    def rows(self, name, params):
+        return views.run(self.pool, name, params).records()
+
+    def sql(self, sql, params=None):
+        return self.pool.query(sql, params).records()
+
+    def test_each_view_counts_by_the_rule_of_the_arms_it_compares(self):
+        own = {**self.PAIR, "arm2": "a"}
+        self.assertEqual([r["r"] for r in self.sql(
+            "SELECT arms_rule('sf0001') AS r UNION ALL SELECT pair_rule('sf0001', 'a', 'off') "
+            "UNION ALL SELECT pair_rule('sf0001', 'a', 'a')")], ["outcome", "outcome", "verdict"])
+        for name, params, rule in (("collapse_grid", {"exp": "sf0001"}, "outcome"),
+                                   ("collapse_diff", self.PAIR, "outcome"), ("scorecard", self.PAIR, "outcome"),
+                                   # An arm against itself is one controller's, in an experiment of two.
+                                   ("collapse_diff", own, "verdict"), ("scorecard", own, "verdict")):
+            with self.subTest(view=name, params=params):
+                got = self.rows(name, params)
+                self.assertTrue(got)
+                self.assertEqual({r["collapse_rule"] for r in got}, {rule})
+
+    def test_a_statement_of_two_comparisons_counts_each_by_its_own(self):
+        # Calls that differ leave the session without a rule
+        # (engine.set_rule): a same-controller pair beside a
+        # cross-controller one, and an experiment of two controllers
+        # beside one of one, each read their own arms', in either order.
+        params = {"exp": "sf0001", "exp2": "sf0002", "a": "a", "off": "off"}
+        calls = {"pair_rule($exp, $off, $off)": "verdict", "pair_rule($exp, $a, $off)": "outcome",
+                 "arms_rule($exp)": "outcome", "arms_rule($exp2)": "verdict"}
+        for first, second in ((0, 1), (1, 0), (2, 3), (3, 2)):
+            first, second = (list(calls)[i] for i in (first, second))
+            got = self.sql(f"SELECT getvariable('collapse_rule') AS seen, {first} AS first, {second} AS second", params)
+            self.assertEqual(got, [{"seen": None, "first": calls[first], "second": calls[second]}], (first, second))
+
+    def test_each_chart_says_the_rule(self):
+        # collapse_diff's header is its `summary`, which says the rule
+        # where it is by outcome and no more than its counts by the
+        # verdict; every tooltip of the other two charts holds the
+        # collapse_rule column.
+        from simlab import scoring
+
+        counts = r"a \(first\) against {} \(second\): both \d+ \(\d+ of them structural\), only a \d+, only {} \d+"
+        for arm2, said in (("off", "; " + scoring.OUTCOME_TEXT), ("a", "")):
+            (summary,) = {r["summary"] for r in self.rows("collapse_diff", {**self.PAIR, "arm2": arm2})}
+            self.assertRegex(summary, "^" + counts.format(arm2, arm2) + re.escape(said) + "$")
+        self.assertEqual(views.get("collapse_diff").spec["facet"]["row"]["field"], "summary")
+
+        def tooltips(node):
+            if isinstance(node, dict):
+                own = [node["tooltip"]] if isinstance(node.get("tooltip"), list) else []
+                return own + [t for v in node.values() for t in tooltips(v)]
+            return [t for v in node for t in tooltips(v)] if isinstance(node, list) else []
+
+        for name, n in (("collapse_grid", 1), ("scorecard", 2)):
+            tips = tooltips(views.get(name).spec)
+            self.assertEqual([sum(c.get("field") == "collapse_rule" for c in tip) for tip in tips], [1] * n, name)
+
+    def test_the_grid_is_health_ofs_by_its_rule(self):
+        runs = "(SELECT list({'cell': cell, 'k': k}) FROM experiment_jobs WHERE exp_id = 'sf0001')"
+        want = {r["k"]: r for r in self.sql(f"FROM health_of({runs}, collapse_rule := 'outcome')")}
+        by_verdict = {r["k"]: r for r in self.sql(f"FROM health_of({runs}, collapse_rule := 'verdict')")}
+        got = self.rows("collapse_grid", {"exp": "sf0001"})
+        self.assertEqual(sorted(r["k"] for r in got), sorted(want))
+        for r in got:
+            h = want[r["k"]]
+            self.assertEqual((r["state"] == "healthy", r["onset"], r["unhealthy"]),
+                             (not h["collapsed"], h["onset"], round(h["unhealthy"], 3)), r["k"])
+        # The verdict's own are verdicts' columns.
+        stored = {r["k"]: r for r in self.sql("SELECT k, collapsed, onset, unhealthy FROM verdicts")}
+        self.assertEqual({k: (h["collapsed"], h["onset"], h["unhealthy"]) for k, h in by_verdict.items()},
+                         {k: (stored[k]["collapsed"], stored[k]["onset"], stored[k]["unhealthy"]) for k in by_verdict})
+
+    def test_the_runner_plans_no_read_of_the_seconds_for_one_controllers_arms(self):
+        # The session's rule is a constant as the statement is planned:
+        # under the verdict's no macro's outcome side is, and no job's
+        # settings are read again.
+        def reads(name, params):
+            plan = self.pool.query("EXPLAIN (FORMAT json) " + views.get(name).sql, params).rows[0][1]
+            return {x for x in ("verdict_seconds", "STRIMS_SIM_CONTROLLER") if x in plan}
+
+        own = {**self.PAIR, "arm2": "a"}
+        for name in ("collapse_diff", "scorecard"):
+            with self.subTest(view=name):
+                self.assertEqual(reads(name, self.PAIR), {"verdict_seconds"})
+                self.assertEqual(reads(name, own), set())
+        self.assertEqual(reads("collapse_grid", {"exp": "sf0001"}), {"verdict_seconds"})
+        # A reader holds no rule after its statement.
+        self.assertEqual(self.sql("SELECT getvariable('collapse_rule') AS r"), [{"r": None}])
+        # Without a runner's rule the statement reads its arms' itself.
+        with self.pool.connection() as conn:
+            sql = views.get("collapse_diff").sql
+            values = engine.bind(engine.one(conn, sql), self.PAIR)
+            self.assertEqual({r[-1] for r in conn.execute(sql, values).fetchall()}, {"outcome"})
+
+
 # golden_cli's rows and bins hold no ledger: each run's rows a fixed one
 # (bytes of each kind, every host's) and the wire per useful byte, and
 # its bins the seed's and the viewers' HAVE bytes (100 and 300 a bin), the

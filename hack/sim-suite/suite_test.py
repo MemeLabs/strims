@@ -30,6 +30,13 @@ fixtures:
               the arm score and the race's tables, and breaking the arm,
               which ranks among the broken arms as though each such
               seed's run collapsed.
+  Controllers the rule a comparison's collapses are counted by, over
+              made-up runs: the verdict's where in every cell its arms'
+              jobs ran one swarm controller, delivery and lag alone where
+              in some cell they ran different ones (outcome_collapsed_of
+              against verdict.collapsed with no second's trees), named by
+              a caller for local arms; said by the scorecard and the arm
+              score.
   Dynamics    structural (no cell with a run without a verdict),
               dynamics and dynamics_phases over a made-up experiment.
   LagSince    lag_since over a made-up run's phase windows.
@@ -37,9 +44,11 @@ fixtures:
   python3 hack/sim-suite/suite_test.py [-v]
 """
 
+import contextlib
 import dataclasses
 import gzip
 import importlib.util
+import io
 import json
 import math
 import random
@@ -896,6 +905,448 @@ class Unjudged(unittest.TestCase):
                 self.assertTrue(u.endswith("  6 seeds, 3 without a verdict"), u)
 
 
+class Controllers(unittest.TestCase):
+    """The collapse rule over made-up runs of 40 s, each a spell of flagged
+    seconds (SPELLS: its trees, delivery, high lag and rising lag spans,
+    and its startup): cell c's seeds in arms `legacy` (its jobs' settings
+    name no controller, `off` or `legacy`), `pull` (STRIMS_SIM_CONTROLLER
+    pull) and `local` (jobs of the cell's settings alone, as a local run
+    records them, whatever its arm ran). Each seed's spell is the same in
+    every arm, a seed without one has no verdict, and the verdict stored
+    is verdict.collapsed of every flag; experiment `x` holds legacy and
+    pull, `y` legacy alone. Each arm's seed steps its uplink at its own
+    times (LEVELS: derived_events holds verdict.steps of them)."""
+
+    # seed: (trees, delivery, high, rise) spans [from, to), and the startup.
+    SPELLS = {
+        1: ((), (), (), (), 25),                              # healthy
+        2: (((20, 36),), (), (), (), 25),                     # trees alone
+        3: ((), ((26, 34),), (), (), 25),                     # 8 s of delivery
+        4: ((), (), ((26, 33),), (), 25),                     # 7 s of a high lag
+        5: ((), (), (), ((18, 26),), 25),                     # 8 s to the startup's last second
+        6: ((), (), (), ((17, 25),), 25),                     # 8 s ending before it
+        7: ((), ((26, 29),), ((29, 32),), ((32, 34),), 25),   # 8 s of the three in turn
+        8: (((30, 34),), ((26, 30),), ((34, 38),), (), 25),   # 4 s and 4 s, trees between
+        9: ((), ((0, 31),), (), (), 25),                      # from the run's first second
+        10: ((), (), ((22, 30),), (), 30),                    # 8 s before a later startup's last
+        11: ((), (), ((23, 31),), (), 30),                    # 8 s to it
+        12: None,                                             # no verdict
+    }
+    SECS = 40
+    # arm: its seed's uplink levels, (from s, bit/s): a step down and up
+    # early, the same late (no 20 healthy seconds left after it), and two
+    # steps down.
+    LEVELS = {"legacy": ((0, 8e6), (5.5, 4e6), (9.25, 8e6)), "pull": ((0, 8e6), (19.5, 4e6), (27.25, 8e6)),
+              "local": ((0, 8e6), (24.0, 4e6), (30.0, 2e6))}
+
+    @classmethod
+    def series(cls, arm):
+        """A series of SECS seconds, two viewers reading throughout, the
+        seed's uplink `arm`'s LEVELS: what verdict.steps and
+        verdict.run_metrics read beside a verdict."""
+        n = cls.SECS
+        return {"secs": n, "rate": 10 * 4096, "chunk": 4096, "frame": 4096, "viewer_up": 10 ** 9,
+                "seed_up": [list(x) for x in cls.LEVELS[arm]], "present": [2] * n, "hits": [20] * n,
+                "lag": [[200] * n, [200] * n], "frames": [[10] * n, [10] * n], "node": [1, 2], "viewer": [0, 1]}
+
+    @classmethod
+    def judged(cls, seed, trees):
+        """Seed's verdict as verdict.py reads one, of its flags without
+        the trees' unless `trees`."""
+        return {"healthy": [not any(f if trees else f[1:]) for f in cls.flags(seed)], "startup": cls.SPELLS[seed][4],
+                "lag_q": [200.0] * cls.SECS}
+
+    @classmethod
+    def flags(cls, seed):
+        """Seed's seconds' (trees_bad, deliv_bad, lag_high, lag_rise)."""
+        spans = cls.SPELLS[seed][:4]
+        return [tuple(any(a <= sec < b for a, b in s) for s in spans) for sec in range(cls.SECS)]
+
+    @classmethod
+    def fell(cls, seed, trees=True):
+        """verdict.collapsed of seed's verdict, without its trees unless
+        `trees`; None without a verdict."""
+        from simlab import verdict
+
+        if cls.SPELLS[seed] is None:
+            return None
+        healthy = [not any(f if trees else f[1:]) for f in cls.flags(seed)]
+        return verdict.collapsed({"healthy": healthy, "startup": cls.SPELLS[seed][4]})
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.db = Path(cls.tmp.name) / "controllers.duckdb"
+        envs = {"legacy": ["MAP {'STRIMS_SIM_CAL_SECS': '40'}", "MAP {'STRIMS_SIM_CONTROLLER': ' off '}",
+                           "MAP {'STRIMS_SIM_CONTROLLER': 'legacy'}"],
+                "pull": ["MAP {'STRIMS_SIM_CONTROLLER': ' pull', 'STRIMS_SIM_CAL_SECS': '40'}"],
+                "local": ["MAP {'STRIMS_SIM_CAL_SECS': '40'}"]}
+        from simlab import verdict
+
+        jobs, verdicts, seconds, exps, steps, cls.sides = [], [], [], [], [], {a: {} for a in envs}
+        for arm, maps in envs.items():
+            for seed, spell in cls.SPELLS.items():
+                k = f"{arm}:c:{seed}"
+                jobs.append(f"('{k}', 's', 1000 + {seed}, {maps[seed % len(maps)]})")
+                cls.sides[arm][("c", seed)] = (k, "s")
+                exps += [f"('{x}', 'c', '{arm}', {seed}, '{k}', 's')" for x in ("x", "y")
+                         if arm == "legacy" or (arm, x) == ("pull", "x")]
+                if spell is None:
+                    continue
+                verdicts.append(f"('{k}', 's', {str(cls.fell(seed)).lower()}, {spell[4]})")
+                seconds += [f"('{k}', 's', {sec}, {', '.join(str(x).lower() for x in f)})"
+                            for sec, f in enumerate(cls.flags(seed))]
+                steps += [f"('{k}', 's', {t!r}, '{kind}', {ratio!r})" for t, kind, ratio in verdict.steps(cls.series(arm))]
+        database(cls.db, f"""
+CREATE TABLE jobs AS SELECT k, src, 't' AS trace, '' AS reads_hash, env
+    FROM (VALUES {', '.join(jobs)}) v(k, src, lag, env);
+CREATE TABLE rows AS SELECT k, src, lag AS lag_p99_ms FROM (VALUES {', '.join(jobs)}) v(k, src, lag, env);
+CREATE TABLE verdicts AS SELECT * FROM (VALUES {', '.join(verdicts)}) v(k, src, collapsed, startup_s);
+CREATE TABLE verdict_seconds AS SELECT * FROM (VALUES {', '.join(seconds)})
+    v(k, src, sec, trees_bad, deliv_bad, lag_high, lag_rise);
+CREATE TABLE derived_events AS SELECT * FROM (VALUES {', '.join(steps)}) v(k, src, sec, kind, value);
+CREATE TABLE experiment_jobs AS SELECT *, '' AS flush, 'm' AS matrix FROM (VALUES {', '.join(exps)})
+    v(exp_id, cell, arm_label, seed, k, src);
+CREATE TABLE experiment_cells AS SELECT * FROM (VALUES ('x', 'c', 'c', 'm'), ('y', 'c', 'c', 'm'))
+    v(exp_id, cell, why, matrix);""")
+        cls.cells = [{"name": "c", "why": "c"}]
+
+    @classmethod
+    def tearDownClass(cls):
+        scoring.SCORE_DB = None
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        scoring.SCORE_DB = self.db
+
+    def runs(self, *arms, cells=None):
+        """SQL: the jobs of `arms`, as the macros take a comparison's runs:
+        each in cell c, or in its arm's cell of `cells`."""
+        runs = [((cells or {}).get(arm, "c"), k) for arm in arms for k, _ in self.sides[arm].values()]
+        return ("[" + ", ".join(f"{{'cell': '{c}', 'k': '{k}'}}" for c, k in runs)
+                + "]::STRUCT(cell VARCHAR, k VARCHAR)[]")
+
+    def collapsed(self, arms, rule=""):
+        """{seed: collapsed} of the first of `arms`' runs, by collapsed_of
+        over all of them."""
+        got = scored(f"SELECT k, collapsed FROM collapsed_of({self.runs(*arms)}, collapse_rule := '{rule}');")
+        return {int(r["k"].split(":")[2]): r["collapsed"] for r in got if r["k"].startswith(arms[0] + ":")}
+
+    def test_the_controller_a_job_ran(self):
+        # scoring.sql's controller_of and scoring.controller_of read a
+        # job's settings alike, as strims-sim reads STRIMS_SIM_CONTROLLER.
+        values = (None, "", " ", "off", " off ", "legacy", " legacy\t", "pull", " pull ", "Off")
+        want = ["legacy"] * 7 + ["pull", "pull", "Off"]
+        self.assertEqual([scoring.controller_of({} if v is None else {"STRIMS_SIM_CONTROLLER": v}) for v in values],
+                         want)
+        maps = ["MAP {'STRIMS_SIM_HOSTILE': 'off'}" if v is None else f"MAP {{'STRIMS_SIM_CONTROLLER': '{v}'}}"
+                for v in values]
+        got = scored("SELECT " + ", ".join(f"controller_of({m}) AS c{i}" for i, m in enumerate(maps))
+                     + ", controller_of(NULL::MAP(VARCHAR, VARCHAR)) AS none;")[0]
+        self.assertEqual([got[f"c{i}"] for i in range(len(values))], want)
+        self.assertEqual(got["none"], "legacy")
+        self.assertEqual({(r["cell"], r["controller"])
+                          for r in scored(f"FROM controllers_of({self.runs('legacy', 'pull', 'local')});")},
+                         {("c", "legacy"), ("c", "pull")})
+
+    def test_the_rule_is_the_arms_controllers(self):
+        rule = lambda *arms, named="", cells=None: scored(
+            f"SELECT collapse_rule_of({self.runs(*arms, cells=cells)}, collapse_rule := '{named}') AS r;")[0]["r"]
+        self.assertEqual((rule("legacy"), rule("pull"), rule("legacy", "pull"), rule("pull", "legacy", "local")),
+                         ("verdict", "verdict", "outcome", "outcome"))
+        # Cells of different controllers, each cell's arms of one: the
+        # arms ran no different controllers.
+        self.assertEqual((rule("legacy", "local", "pull", cells={"pull": "d"}),
+                          rule("legacy", "local", "pull", cells={"local": "d", "pull": "d"})), ("verdict", "outcome"))
+        self.assertEqual(scoring.collapse_rule(self.sides["legacy"], self.sides["pull"]), scoring.OUTCOME)
+        self.assertEqual(scoring.collapse_rule(self.sides["legacy"]), scoring.VERDICT)
+        # Sides without a run ask the catalog nothing.
+        with mock.patch.object(scoring, "query", side_effect=AssertionError("asked")):
+            self.assertEqual(scoring.collapse_rule({}, {}), scoring.VERDICT)
+        # A local arm's job holds its cell's settings alone: the catalog
+        # reads one controller, and the caller that set the arm's names
+        # the rule (rule_of over the arms' settings).
+        self.assertEqual(rule("legacy", "local"), "verdict")
+        pull = {"STRIMS_SIM_CONTROLLER": "pull"}
+        self.assertEqual((scoring.rule_of([{}, pull]), scoring.rule_of([{}, {"STRIMS_SIM_CONTROLLER": "off"}]),
+                          scoring.rule_of([pull, pull]), scoring.rule_of([])),
+                         (scoring.OUTCOME, scoring.VERDICT, scoring.VERDICT, scoring.VERDICT))
+        # An arm's settings go over its cell's: cells of different
+        # controllers that no arm sets are one controller's in each cell.
+        self.assertEqual((scoring.rule_of([{}, {"STRIMS_SIM_EXP": "x"}], [{}, pull]),
+                          scoring.rule_of([{}, pull], [{}, pull]), scoring.rule_of([pull, pull], [{}, pull]),
+                          suite.local_rule([{"env": {}}, {"env": pull}], [{}, {"STRIMS_SIM_EXP": "x"}]),
+                          suite.local_rule([{"env": {}}, {"env": pull}], [{}, pull])),
+                         (scoring.VERDICT, scoring.OUTCOME, scoring.VERDICT, scoring.VERDICT, scoring.OUTCOME))
+        self.assertEqual((rule("legacy", "local", named="outcome"), rule("legacy", "pull", named="verdict")),
+                         ("outcome", "verdict"))
+        with self.assertRaisesRegex(suite.simdb().DuckError, "collapse rule trees: verdict or outcome"):
+            rule("legacy", named="trees")
+        # NULL names no rule either, whatever the arms' controllers.
+        for arms in (("legacy",), ("legacy", "pull")):
+            with self.assertRaisesRegex(suite.simdb().DuckError, "collapse rule NULL: verdict or outcome"):
+                scored(f"SELECT collapse_rule_of({self.runs(*arms)}, collapse_rule := NULL) AS r;")
+
+    def test_a_runs_metrics_take_a_rules_name(self):
+        # job_metrics_of reads no comparison: its rule is named, the
+        # verdict's by default, and any other name, '' and NULL are
+        # errors, of runs or of none.
+        some = "[" + ", ".join(f"{{'k': '{k}', 'src': '{src}'}}" for k, src in self.sides["legacy"].values()) + "]"
+        none = "[]::STRUCT(k VARCHAR, src VARCHAR)[]"
+        metrics = lambda runs, named: {(r["k"], r["metric"]) for r in scored(
+            f"FROM job_metrics_of({runs}{'' if named is None else f', collapse_rule := {named}'});")}
+        lag = {(k, "lag_p99_ms") for k, _ in self.sides["legacy"].values()}
+        self.assertEqual((metrics(some, None), metrics(some, "'verdict'")), (lag, lag))
+        self.assertLess(lag, metrics(some, "'outcome'"))
+        self.assertEqual((metrics(none, "'verdict'"), metrics(none, "'outcome'")), (set(), set()))
+        for named, said in (("'trees'", "trees"), ("''", ""), ("NULL", "NULL")):
+            for runs in (some, none):
+                with self.assertRaisesRegex(suite.simdb().DuckError, f"collapse rule {said}: verdict or outcome"):
+                    metrics(runs, named)
+
+    def test_a_race_counts_by_one_rule(self):
+        # A race's collapses are counted by the one rule of all its arms
+        # and its base, in every round, one that keeps arms of the base's
+        # controller alone too; each round's table says it.
+        knob, cells = "STRIMS_SIM_CONTROLLER", [{"name": "c", "why": "c", "env": {}, "sim": "strims-sim"}]
+        self.assertEqual((suite.race_rule(cells, knob, suite.design(["legacy", "pull"])),
+                          suite.race_rule(cells, knob, [("legacy",)])), (scoring.OUTCOME, scoring.VERDICT))
+        envs, given = {}, []
+
+        def run_cells(cells, runs, slots, mem_gib):
+            envs.update({label: env for label, (_, _, _, env) in runs.items()})
+            return {label: {("c", 1): label} for label in runs}, []
+
+        def arm_score(cells, base, arm, rank="lag", collapse_rule=None):
+            # The legacy arm alone breaks nothing: the later rounds keep it alone.
+            name = envs[arm[("c", 1)]][knob]
+            given.append((name, collapse_rule))
+            return types.SimpleNamespace(rank_key=(name != "legacy", 0), breaks=[] if name == "legacy" else [{}],
+                                         broken=[], p99=1.0, wire=1.0, collapsed=0, base_collapsed=0, waivers=[],
+                                         cells=[], collapse_rule=collapse_rule)
+        a = types.SimpleNamespace(flags="legacy,pull", knob=knob, slots=1, mem_gib=1, rank="lag", keep=1)
+        out = io.StringIO()
+        with mock.patch.object(suite.lab, "tree_binary", return_value=("tree", "bin")), \
+                mock.patch.object(suite.lab, "run_cells", side_effect=run_cells), \
+                mock.patch.object(scoring, "arm_score", side_effect=arm_score), contextlib.redirect_stdout(out):
+            suite.race(a, cells, lambda c: 2, "0" * 40, {"strims-sim": ("base", "bin")}, ["strims-sim"],
+                       lambda rows, labels: {k: r for label in labels for k, r in rows[label].items()})
+        self.assertEqual(given, [(name, scoring.OUTCOME)
+                                 for name in ("legacy", "pull", "legacy,pull", "legacy", "legacy", "legacy")])
+        self.assertEqual(out.getvalue().count(f"arms\n   {scoring.OUTCOME_TEXT}\n"), 4)
+        # A table of scores counted by the verdict names no rule.
+        sc = types.SimpleNamespace(rank_key=(False, 0), broken=[], p99=1.0, wire=1.0, collapsed=0, base_collapsed=0,
+                                   waivers=[], cells=[], collapse_rule=scoring.VERDICT)
+        self.assertNotIn(scoring.OUTCOME_TEXT, "\n".join(suite.race_table("t", {("x",): sc})))
+
+    def test_outcome_is_the_verdict_without_its_trees(self):
+        judged = [s for s in self.SPELLS if self.SPELLS[s] is not None]
+        by_verdict, by_outcome = ({s: self.fell(s, trees) for s in judged} for trees in (True, False))
+        # The cases: the trees alone collapse seeds 2 and 8 by the verdict
+        # and neither by outcome; 8 seconds lasting to the startup's last
+        # collapse a run, 7 seconds or 8 ending before it don't.
+        self.assertEqual([s for s in judged if by_verdict[s]], [2, 3, 5, 7, 8, 9, 11])
+        self.assertEqual([s for s in judged if by_outcome[s]], [3, 5, 7, 9, 11])
+        for arm in ("legacy", "pull"):
+            # One controller: the verdict's, read or named. Two: every
+            # arm's runs by outcome, the legacy controller's too.
+            self.assertEqual(self.collapsed([arm]), by_verdict, arm)
+            self.assertEqual(self.collapsed([arm, "legacy", "pull"]), by_outcome, arm)
+            self.assertEqual(self.collapsed([arm], "outcome"), by_outcome, arm)
+            self.assertEqual(self.collapsed([arm, "legacy", "pull"], "verdict"), by_verdict, arm)
+        self.assertEqual(self.collapsed(["legacy", "local"]), by_verdict)
+        got = scored(f"SELECT k, src, collapsed FROM outcome_collapsed_of({self.runs('pull')}) ORDER BY k;")
+        self.assertEqual({(r["k"], r["src"]): r["collapsed"] for r in got},
+                         {(f"pull:c:{s}", "s"): by_outcome[s] for s in judged})
+
+    def test_a_runs_health_from_its_seconds_is_verdict_pys(self):
+        # episodes_of and spell_health_of over the seconds give what
+        # verdict.py gives over the same flags: with the trees the
+        # verdict's own values (what `episodes` and `verdicts` store), and
+        # without them the outcome rule's.
+        from simlab import verdict
+
+        judged = [s for s in self.SPELLS if self.SPELLS[s] is not None]
+        measures = ("collapses", "flaps_per_min", "unhealthy_dwell_p90_s", "onset_after_drop_s", "recover_after_rise_s")
+        seen = {m: set() for m in measures}
+        for trees in (False, True):
+            spells = scored(f"SELECT k, kind, start, stop, len FROM episodes_of({self.runs(*self.LEVELS)}, "
+                            f"trees := {trees});")
+            health = {r["k"]: r for r in scored(f"FROM spell_health_of({self.runs(*self.LEVELS)}, trees := {trees});")}
+            self.assertEqual(len(health), len(judged) * len(self.LEVELS))
+            for arm in self.LEVELS:
+                for seed in judged:
+                    with self.subTest(trees=trees, arm=arm, seed=seed):
+                        k, v = f"{arm}:c:{seed}", self.judged(seed, trees)
+                        self.assertEqual(sorted((r["kind"], r["start"], r["stop"], r["len"]) for r in spells
+                                                if r["k"] == k),
+                                         sorted((kind, a, b, b - a) for kind, a, b in verdict.episodes(v)))
+                        want = verdict.run_metrics(self.series(arm), v)
+                        got = health[k]
+                        self.assertEqual((got["collapsed"], got["unhealthy"]),
+                                         (verdict.collapsed(v), 1 - sum(v["healthy"]) / self.SECS))
+                        for m in measures:
+                            self.assertEqual(got[m], want[m], m)
+                            seen[m].add(want[m])
+        # The cases hold more than one value of each: a spell that makes a
+        # collapse and one that doesn't, an onset within the window and at
+        # its end, a recovery and none.
+        self.assertTrue(all(len(x) > 1 for x in seen.values()), seen)
+        self.assertEqual({(a, verdict.run_metrics(self.series(a), self.judged(1, False))["recover_after_rise_s"])
+                          for a in self.LEVELS}, {("legacy", -0.25), ("pull", 12.75), ("local", None)})
+
+    def test_a_scorecards_health_follows_its_rule(self):
+        # By outcome the metrics of the verdict's health are read from the
+        # seconds without the trees, under their own names, and the
+        # scorecard names them; by the verdict's they are verdicts'
+        # columns, which this catalog's verdicts lack.
+        from simlab import catalog, verdict
+
+        a, b = self.sides["legacy"], self.sides["pull"]
+        health = ["unhealthy", "collapses", "flaps_per_min", "unhealthy_dwell_p90_s", "onset_after_drop_s",
+                  "recover_after_rise_s"]
+        self.assertEqual(catalog.outcome_metrics(), (health, []))
+        card = scoring.scorecard(self.cells, a, b, "legacy", "pull", show_all=True, traces=False)
+        self.assertEqual(card.text().splitlines()[2:4], [scoring.OUTCOME_TEXT, "by that rule too: " + ", ".join(health)])
+        self.assertEqual((card.json()["by_outcome"], card.json()["left_out"]), (health, []))
+        [cell] = card.cells
+        got = {e["metric"]: e for e in cell["effects"]}
+        self.assertLessEqual(set(health), set(got))
+        judged = [s for s in self.SPELLS if self.SPELLS[s] is not None]
+        unhealthy = [1 - sum(self.judged(s, False)["healthy"]) / self.SECS for s in judged]
+        self.assertEqual((got["unhealthy"]["pairs"], got["unhealthy"]["a_median"], got["unhealthy"]["b_median"]),
+                         (len(judged), verdict.quantile(unhealthy, 50), verdict.quantile(unhealthy, 50)))
+        self.assertEqual(got["collapses"]["a_median"], 0.0)
+        # The verdict's rule, read or named: its own columns, and nothing
+        # said of the rule.
+        for one in (scoring.scorecard(self.cells, a, self.sides["local"], "legacy", "local", show_all=True, traces=False),
+                    scoring.scorecard(self.cells, a, b, "legacy", "pull", show_all=True, traces=False,
+                                      collapse_rule=scoring.VERDICT)):
+            self.assertEqual(set(health) & {e["metric"] for e in one.cells[0]["effects"]}, set())
+            self.assertNotIn("by that rule", one.text())
+            self.assertEqual({"by_outcome", "left_out"} & set(one.json()), set())
+        # A metric of the verdict's health the seconds give no form of has
+        # no row by outcome, and the scorecard names it.
+        left = scoring.Scorecard("a", "b", collapse_rule=scoring.OUTCOME, by_outcome=["unhealthy"], left_out=["x", "y"])
+        self.assertEqual(left.text().splitlines()[2:5], [scoring.OUTCOME_TEXT, "by that rule too: unhealthy",
+                                                         "left out, the verdict's alone: x, y"])
+        self.assertEqual(left.json()["left_out"], ["x", "y"])
+
+    def test_a_run_without_its_seconds_is_unjudged_by_outcome(self):
+        # A run the verdict collapsed whose seconds or startup the catalog
+        # lacks is in no count by outcome (the trees alone may have
+        # collapsed it), never one that didn't collapse; one the verdict
+        # didn't collapse didn't by outcome either.
+        db = Path(self.tmp.name) / "partial.duckdb"
+        scoring.SCORE_DB = None
+        database(db, f"ATTACH '{self.db}' AS made (READ_ONLY);"
+                     "CREATE TABLE jobs AS FROM made.jobs; CREATE TABLE rows AS FROM made.rows;"
+                     "CREATE TABLE verdicts AS SELECT k, src, collapsed, "
+                     "CASE WHEN k LIKE '%:c:5' OR k LIKE '%:c:6' THEN NULL ELSE startup_s END AS startup_s, "
+                     # The second each trigger first held: the trees' the first of them.
+                     "20::BIGINT AS onset, CASE WHEN k LIKE '%:c:6' THEN 24 ELSE 29 END::BIGINT AS delivery, "
+                     "CASE WHEN k LIKE '%:c:6' THEN NULL ELSE 26 END::BIGINT AS latency, "
+                     + "".join(f"NULL::DOUBLE AS {c}, " for c in ("unhealthy", "collapses", "flaps_per_min",
+                                                                 "unhealthy_dwell_p90_s", "onset_after_drop_s"))
+                     + "NULL::DOUBLE AS recover_after_rise_s FROM made.verdicts;"
+                     "CREATE TABLE verdict_seconds AS FROM made.verdict_seconds "
+                     "WHERE k NOT LIKE '%:c:1' AND k NOT LIKE '%:c:3'; DETACH made;")
+        by_verdict = {s: self.fell(s) for s in self.SPELLS if self.SPELLS[s] is not None}
+        by_outcome = {s: self.fell(s, False) for s in by_verdict}
+        self.assertEqual({s: by_verdict[s] for s in (1, 3, 5, 6)}, {1: False, 3: True, 5: True, 6: False})
+        # Seeds 3 (no seconds) and 5 (no startup), which the verdict
+        # collapsed, have no row; 1 and 6, which it didn't, didn't.
+        want = {s: c for s, c in by_outcome.items() if s not in (3, 5)}
+        self.assertEqual((want[1], want[6]), (False, False))
+        for arm in ("legacy", "pull"):
+            self.assertEqual(self.collapsed([arm, "legacy", "pull"]), want, arm)
+            self.assertEqual(self.collapsed([arm], "outcome"), want, arm)
+            self.assertEqual(self.collapsed([arm]), by_verdict, arm)
+        # Those two seeds are the comparison's unjudged, with the seed
+        # that has no verdict.
+        a, b = self.sides["legacy"], self.sides["pull"]
+        (t,) = scored(scoring.sides_sql(side_a=a, side_b=b)
+                      + f"FROM collapse_test_of({scoring.cell_list(self.cells)}, (SELECT s FROM side_a), "
+                        "(SELECT s FROM side_b));")
+        self.assertEqual((t["ka"], t["kb"], t["n"], t["unjudged"]), (3, 3, 9, 3))
+        sc = scoring.arm_score(self.cells, a, b, "pull against legacy")
+        self.assertEqual([(x["kind"], x["x"]) for x in sc.breaks], [("unjudged", 3.0)])
+        # A run's health without its seconds is unknown, a count of zero
+        # for none.
+        health = {int(r["k"].split(":")[2]): r for r in scored(
+            f"FROM health_of({self.runs('pull')}, collapse_rule := 'outcome');")}
+        self.assertEqual(sorted(health), sorted(want))
+        self.assertEqual((health[1]["collapsed"], health[1]["unhealthy"], health[1]["collapses"]), (False, None, None))
+        self.assertEqual((health[6]["collapsed"], health[6]["collapses"]), (False, None))
+        self.assertEqual(health[6]["unhealthy"], 1 - sum(self.judged(6, False)["healthy"]) / self.SECS)
+        # Its onset by outcome is the earlier of its delivery's and its
+        # latency's (one alone where the other never held), and by the
+        # verdict the verdict's own, its trees' too.
+        self.assertEqual((health[1]["onset"], health[6]["onset"]), (26, 24))
+        stored = scored(f"SELECT DISTINCT onset FROM health_of({self.runs('pull')}, collapse_rule := 'verdict');")
+        self.assertEqual([r["onset"] for r in stored], [20])
+
+    def test_a_comparison_counts_by_its_rule(self):
+        a, b, local = (self.sides[n] for n in ("legacy", "pull", "local"))
+        test = lambda rule="": scored(
+            scoring.sides_sql(side_a=a, side_b=b)
+            + f"FROM collapse_test_of({scoring.cell_list(self.cells)}, (SELECT s FROM side_a), "
+              f"(SELECT s FROM side_b), collapse_rule := '{rule}');")[0]
+        self.assertEqual([(t["ka"], t["kb"], t["n"], t["unjudged"]) for t in (test(), test("verdict"))],
+                         [(5, 5, 11, 1), (7, 7, 11, 1)])
+        for rank in ("lag", "overhead"):
+            with self.subTest(rank=rank):
+                sc = scoring.arm_score(self.cells, a, b, "pull against legacy", rank)
+                self.assertEqual((sc.collapse_rule, sc.collapsed, sc.base_collapsed), (scoring.OUTCOME, 5, 5))
+                self.assertEqual(sc.text().splitlines()[2], "   " + scoring.OUTCOME_TEXT)
+                self.assertEqual(sc.json()["collapse_rule"], scoring.OUTCOME)
+                # Arms of one controller, read from their jobs or named: the
+                # verdict's, and nothing said of the rule.
+                for one in (scoring.arm_score(self.cells, a, local, "local against legacy", rank),
+                            scoring.arm_score(self.cells, a, b, "pull against legacy", rank,
+                                              collapse_rule=scoring.VERDICT)):
+                    self.assertEqual((one.collapse_rule, one.collapsed, one.base_collapsed), (scoring.VERDICT, 7, 7))
+                    self.assertNotIn("delivery and lag alone", one.text())
+                    self.assertNotIn("collapse_rule", one.json())
+                # A local arm of another controller, its rule named.
+                named = scoring.arm_score(self.cells, a, local, "local against legacy", rank,
+                                          collapse_rule=scoring.rule_of([{}, {"STRIMS_SIM_CONTROLLER": "pull"}]))
+                self.assertEqual((named.collapse_rule, named.collapsed), (scoring.OUTCOME, 5))
+        card = scoring.scorecard(self.cells, a, b, "legacy", "pull", traces=False)
+        self.assertEqual(card.collapse_rule, scoring.OUTCOME)
+        self.assertIn("\n" + scoring.OUTCOME_TEXT + "\n", card.text())
+        self.assertEqual(card.json()["collapse_rule"], scoring.OUTCOME)
+        one = scoring.scorecard(self.cells, a, local, "legacy", "local", traces=False)
+        self.assertEqual(one.collapse_rule, scoring.VERDICT)
+        self.assertNotIn("delivery and lag alone", one.text())
+        self.assertNotIn("collapse_rule", one.json())
+        # Several arms against a base are judged by one rule: a legacy arm
+        # beside another controller's by outcome too.
+        both = scoring.arm_scores("x", "legacy", ["legacy", "pull"])
+        self.assertEqual([(s.collapse_rule, s.collapsed) for s in both], [(scoring.OUTCOME, 5)] * 2)
+        [alone] = scoring.arm_scores("y", "legacy", ["legacy"])
+        self.assertEqual((alone.collapse_rule, alone.collapsed), (scoring.VERDICT, 7))
+        # Every arm of an experiment collapsed on every seed of a cell: by
+        # the experiment's rule.
+        self.assertEqual((scoring.structural("x"), scoring.structural("y")), ([], []))
+
+    def test_a_catalog_without_the_seconds_judges_nothing_by_outcome(self):
+        # Without the verdicts' seconds no run is judged by outcome, never
+        # taken for one that didn't collapse; the verdict's rule reads none.
+        db = Path(self.tmp.name) / "old.duckdb"
+        scoring.SCORE_DB = None
+        database(db, f"ATTACH '{self.db}' AS made (READ_ONLY);"
+                     "CREATE TABLE jobs AS FROM made.jobs; CREATE TABLE rows AS FROM made.rows;"
+                     "CREATE TABLE verdicts AS SELECT k, src, collapsed FROM made.verdicts; DETACH made;")
+        self.assertEqual(self.collapsed(["legacy", "pull"]), {})
+        self.assertEqual(len(self.collapsed(["legacy"])), 11)
+        sc = scoring.arm_score(self.cells, self.sides["legacy"], self.sides["pull"], "pull against legacy")
+        self.assertEqual([(b["kind"], b["x"]) for b in sc.breaks], [("unjudged", 12.0)])
+        # Without the jobs' settings every comparison is one controller's.
+        suite.simdb().duck("ALTER TABLE jobs DROP COLUMN env;", db=db, out=None)
+        self.assertEqual(len(self.collapsed(["legacy", "pull"])), 11)
+
+
 class Dynamics(unittest.TestCase):
     """A made-up experiment `dyn`, arm x, of 50 s runs: cell c's seed 1
     (k1) and seed 2 (k2, collapsed; its seed's uplink steps down at 35 s
@@ -1034,6 +1485,32 @@ class Dynamics(unittest.TestCase):
         self.assertEqual((c["unhealthy_max_s"], c["unhealthy_p50_s"]), (12, 5))
         d = got["d"]
         self.assertEqual((d["runs"], d["collapsed"], d["spike_s_1250"], d["unhealthy_max_s"]), (2, 2, 0.0, 25))
+
+    def test_dynamics_by_outcome_counts_the_seconds_without_the_trees(self):
+        # The runs' seconds, each (trees, delivery, high, rise) spans: k1
+        # 5 s of delivery; k2 12 s of trees, 4 of them delivery's too; k3
+        # 20 s of a high lag; k4 25 s of trees, the last 9 a rising lag's.
+        spans = {"k1": ((), ((30, 35),), (), ()), "k2": (((26, 38),), ((30, 34),), (), ()),
+                 "k3": ((), (), ((26, 46),), ()), "k4": (((20, 45),), (), (), ((36, 45),))}
+        seconds = ", ".join(f"('{k}', 's', {sec}, " + ", ".join(str(any(a <= sec < b for a, b in s)).lower() for s in f)
+                            + ")" for k, f in spans.items() for sec in range(50))
+        db = Path(self.tmp.name) / "seconds.duckdb"
+        scoring.SCORE_DB = None
+        tables = ("jobs", "experiment_jobs", "experiment_cells", "rows", "viewers", "viewer_seconds", "viewer_phases",
+                  "episodes")
+        database(db, f"ATTACH '{self.db}' AS made (READ_ONLY);"
+                     + "".join(f"CREATE TABLE {t} AS FROM made.{t};" for t in tables)
+                     + "CREATE TABLE verdicts AS SELECT *, 25 AS startup_s FROM made.verdicts; DETACH made;"
+                     f"CREATE TABLE verdict_seconds AS SELECT *, NULL::VARCHAR AS phase FROM (VALUES {seconds}) "
+                     "v(k, src, sec, trees_bad, deliv_bad, lag_high, lag_rise);")
+        by = lambda rule: {r["cell"]: (r["runs"], r["collapsed"], r["unhealthy_max_s"], r["unhealthy_p50_s"])
+                           for r in scored(f"FROM dynamics('dyn', collapse_rule := '{rule}');")}
+        # The verdict's: its collapsed and its episodes, as the fixture stores them.
+        self.assertEqual(by("verdict"), {"c": (2, 1, 12, 5), "d": (2, 2, 25, 20)})
+        self.assertEqual(by(""), by("verdict"))
+        # By outcome k2's 4 s collapse nothing and k4's 9 s do: the spells
+        # are the seconds' without the trees (5 and 4 s, 20 and 9 s).
+        self.assertEqual(by("outcome"), {"c": (2, 0, 5, 4), "d": (2, 2, 20, 9)})
 
     def test_dynamics_phases(self):
         got = scored("SELECT * FROM dynamics_phases('dyn');")

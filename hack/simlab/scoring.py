@@ -19,17 +19,25 @@ the catalog, or over SCORE_DB.
                  session
   load(conn)     the scoring objects made in an engine connection's
                  session, as query's (simlab.coverage's reports)
-  scorecard(cells, a, b, a_label, b_label, show_all=False, traces=True)
-                 -> Scorecard
+  scorecard(cells, a, b, a_label, b_label, show_all=False, traces=True,
+            collapse_rule=None) -> Scorecard
                  side B against side A over `cells`: per cell, the collapse
                  test and each metric's paired effect, the marks' totals
                  and how many runs B ran as A did
   arm_score(cells, base, arm, title=None, rank="lag", lag_budget=None,
-            lag_ceiling=None) -> ArmScore
+            lag_ceiling=None, collapse_rule=None) -> ArmScore
                  an arm against the base on the same seeds: collapses,
                  lag p99 and wire per useful byte, the guardrails it broke,
                  the guards its cells waived and its rank key (ranked by
                  lag, or for overhead)
+  controller_of(env) -> str
+                 the swarm controller a run of settings `env` runs
+  rule_of(arms, cells=({},)) -> str
+                 the collapse rule of a comparison of arms with the
+                 settings `arms` over cells of the settings `cells`
+  collapse_rule(*sides) -> str
+                 the collapse rule of a comparison of `sides`, by their
+                 jobs' settings
   sides(exp, arms) -> {arm: side}
   cells_of(exp_a, exp_b=None, only=None) -> [cell]
                  the cells of exp_b (exp_a) that exp_a has too, in exp_b's
@@ -55,6 +63,20 @@ score breaks the arm in that cell (arm_cells_of's unjudged), so it ranks
 with the broken arms, and among them as though each such seed's run had
 collapsed (rank_key's collapsed: arm_score_from's), never ahead on the
 collapses it wasn't counted for.
+
+A comparison's collapses are counted by one rule (scoring.sql's
+collapse_rule_of): the verdict's (VERDICT), or, where in some cell its
+arms ran different swarm controllers, delivery and lag alone (OUTCOME:
+outcome_collapsed_of), every run alike. The metrics that read the
+verdict's health (catalog.VERDICT_HEALTH: unhealthy, collapses and the
+spells') follow the rule under their own names: by OUTCOME each is read
+from the run's seconds without the trees trigger (spell_health_of), and
+one with no such form has no row (catalog.outcome_metrics). The catalog
+knows a farm job's controller by its settings; a local run's job records
+its cell's settings alone, so a caller that gave a local arm its
+controller passes the rule (`collapse_rule`: rule_of over the arms'
+settings). A scorecard and an arm score say so where the rule is OUTCOME,
+a scorecard naming the metrics it holds for and those left out.
 
 The catalog's queries need the duckdb module (simlab.bootstrap.engine);
 SCORE_DB's run in store_host.duck (the CLI, or its executor).
@@ -126,6 +148,53 @@ def cell_list(cells):
     return "[" + ", ".join(q(c["name"]) for c in cells) + "]::VARCHAR[]"
 
 
+# The collapse rules (scoring.sql's collapse_rule_of): the verdict's, and
+# delivery and lag alone.
+VERDICT, OUTCOME = "verdict", "outcome"
+# How a session's statements pass its rule to the macros (rule_sql's
+# variable): a constant when each is planned, so that under VERDICT none
+# plans a scan of the runs' seconds.
+RULE = "collapse_rule := getvariable('collapse_rule')"
+OUTCOME_TEXT = "collapses by delivery and lag alone: the arms ran different swarm controllers"
+
+
+def controller_of(env):
+    """The swarm controller a run of settings `env` runs, as strims-sim
+    reads STRIMS_SIM_CONTROLLER (scoring.sql's controller_of): its value
+    trimmed, and the legacy one (`legacy`) where it is unset, blank, `off`
+    or `legacy`."""
+    value = (env.get("STRIMS_SIM_CONTROLLER") or "").strip()
+    return "legacy" if value in ("", "off") else value
+
+
+def rule_of(arms, cells=({},)):
+    """The collapse rule of a comparison of arms with the settings `arms`
+    over cells of the settings `cells` (an arm's go over its cell's):
+    OUTCOME where in some cell they run different swarm controllers
+    (controller_of), else VERDICT."""
+    return OUTCOME if any(len({controller_of({**c, **a}) for a in arms}) > 1 for c in cells) else VERDICT
+
+
+def rule_sql(collapse_rule, runs="(SELECT s FROM side_a) || (SELECT s FROM side_b)"):
+    """SQL setting a session's `collapse_rule` variable, which its later
+    statements pass the macros (RULE) and return: the rule of a comparison
+    of the runs `runs` (SQL, its sides together), `collapse_rule` where
+    given, else by their jobs' controllers (collapse_rule_of)."""
+    return (f"SET VARIABLE collapse_rule = (SELECT collapse_rule_of({runs}, "
+            f"collapse_rule := {q(collapse_rule or '')}));\n")
+
+
+def collapse_rule(*sides):
+    """The collapse rule of a comparison of `sides`, by the controllers
+    their jobs' settings name (collapse_rule_of); VERDICT, unasked, of
+    sides without a run."""
+    runs = sorted({(cell, k) for side in sides for (cell, _), (k, _) in side.items()})
+    if not runs:
+        return VERDICT
+    runs = ", ".join(f"{{'cell': {q(c)}, 'k': {q(k)}}}" for c, k in runs)
+    return query(f"SELECT collapse_rule_of([{runs}]::STRUCT(cell VARCHAR, k VARCHAR)[]) AS rule;")[0]["rule"]
+
+
 def plain(x):
     """`x` with its non-finite floats as the console's JSON gives them
     ("NaN", "Infinity", "-Infinity"), in lists and dicts too."""
@@ -184,13 +253,20 @@ class Scorecard:
     shows each cell's moved metrics and SHOWN's (every one with
     `show_all`), and the traces with `show_traces`; a cell whose seeds
     lack a verdict on either side (the test's unjudged) says how many,
-    beside the seeds both sides ran."""
+    beside the seeds both sides ran. `collapse_rule` is the rule its
+    collapses and its health metrics were counted by, said (text and JSON)
+    where it is OUTCOME, with the metrics read by it (`by_outcome`) and
+    those it has no form of, which have no row (`left_out`:
+    catalog.outcome_metrics)."""
     a_label: str
     b_label: str
     cells: list = dataclasses.field(default_factory=list)
     traces: list = dataclasses.field(default_factory=list)
     show_all: bool = False
     show_traces: bool = True
+    collapse_rule: str = VERDICT
+    by_outcome: list = dataclasses.field(default_factory=list)
+    left_out: list = dataclasses.field(default_factory=list)
 
     def totals(self):
         """The marks' counts, {mark: n}: every effect but the host metrics',
@@ -205,6 +281,12 @@ class Scorecard:
     def text(self):
         out = [f"A = {self.a_label}   B = {self.b_label}",
                "legend: + better  - worse  ~ moved  (ratio B/A or difference B-A, 95 % t-interval over seeds)"]
+        if self.collapse_rule == OUTCOME:
+            out.append(OUTCOME_TEXT)
+            if self.by_outcome:
+                out.append(f"by that rule too: {', '.join(self.by_outcome)}")
+            if self.left_out:
+                out.append(f"left out, the verdict's alone: {', '.join(self.left_out)}")
         for c in self.cells:
             lines = [f"   {e['mark']} {e['metric']:20} {fmt(e['a_median']):>9} {fmt(e['b_median']):>9}  "
                      f"{effect_text(e)}" for e in c["effects"]
@@ -236,24 +318,30 @@ class Scorecard:
                                  "effects": c["effects"]} for c in self.cells],
                       "moved": {"better": totals["+"], "worse": totals["-"], "changed": totals["~"],
                                 "ties": totals[" "]},
-                      "traces": self.traces})
+                      "traces": self.traces,
+                      **({"collapse_rule": self.collapse_rule, "by_outcome": self.by_outcome,
+                          "left_out": self.left_out} if self.collapse_rule == OUTCOME else {})})
 
 
-def scorecard(cells, a, b, a_label, b_label, show_all=False, traces=True):
+def scorecard(cells, a, b, a_label, b_label, show_all=False, traces=True, collapse_rule=None):
     """Side `b` against side `a` over `cells` (effects_of, collapse_test_of
-    and traces_of)."""
+    and traces_of), its collapses and health metrics counted by
+    `collapse_rule`, or for None by the rule the sides' jobs' controllers
+    give (rule_sql)."""
     cl, ab = cell_list(cells), "(SELECT s FROM side_a), (SELECT s FROM side_b)"
-    got = query(sides_sql(side_a=a, side_b=b) + f"""
-SELECT (SELECT list(e ORDER BY cell_ord, ord) FROM effects_of({cl}, {ab}) e) AS effects,
-       (SELECT list(c) FROM collapse_test_of({cl}, {ab}) c) AS collapses,
-       (SELECT list(t ORDER BY a_first) FROM traces_of({ab}) t) AS traces;""")[0]
+    got = query(sides_sql(side_a=a, side_b=b) + rule_sql(collapse_rule) + f"""
+SELECT (SELECT list(e ORDER BY cell_ord, ord) FROM effects_of({cl}, {ab}, {RULE}) e) AS effects,
+       (SELECT list(c) FROM collapse_test_of({cl}, {ab}, {RULE}) c) AS collapses,
+       (SELECT list(t ORDER BY a_first) FROM traces_of({ab}) t) AS traces,
+       getvariable('collapse_rule') AS collapse_rule;""")[0]
     effects = collections.defaultdict(list)
     for e in got["effects"] or []:
         effects[e["cell"]].append(e)
     tests = {c["cell"]: c for c in got["collapses"] or []}
+    by_outcome, left_out = catalog.outcome_metrics() if got["collapse_rule"] == OUTCOME else ([], [])
     return Scorecard(a_label, b_label, [{"name": c["name"], "why": c["why"], "effects": effects.get(c["name"], []),
                                          "collapse": tests.get(c["name"])} for c in cells],
-                     got["traces"] or [], show_all, traces)
+                     got["traces"] or [], show_all, traces, got["collapse_rule"], by_outcome, left_out)
 
 
 # --- arm scores -------------------------------------------------------------
@@ -304,8 +392,9 @@ class ArmScore:
     only where it has some), whether it was ranked for overhead, its
     rank key (broken arms last, then fewer collapsed runs and seeds
     without a verdict, then the lower lag p99 ratio, or wire per useful
-    byte when ranked for overhead), and the guards its cells waived
-    (arm_cells_of's waivers)."""
+    byte when ranked for overhead), the guards its cells waived
+    (arm_cells_of's waivers), and the rule its collapses were counted by
+    (`collapse_rule`), said (text and JSON) where it is OUTCOME."""
     title: str
     collapsed: int
     base_collapsed: int
@@ -316,6 +405,7 @@ class ArmScore:
     overhead: bool
     rank_key: tuple
     waivers: list = dataclasses.field(default_factory=list)
+    collapse_rule: str = VERDICT
 
     @property
     def broken(self):
@@ -328,6 +418,8 @@ class ArmScore:
     def text(self):
         out = [f"\n{self.title}: collapsed {self.collapsed} ({self.base_collapsed}), p99 {ratio_text(self.p99)}, "
                f"wire/useful {ratio_text(self.wire)}, guardrails {'; '.join(self.broken) or 'ok'}"]
+        if self.collapse_rule == OUTCOME:
+            out.append(f"   {OUTCOME_TEXT}")
         for c in self.cells:
             lag = "-" if c["lag"] is None else f"x{c['lag']:.2f} [{c['lag_lo']:.2f},{c['lag_hi']:.2f}]"
             out.append(f"   {c['cell']:22} collapsed {c['ka']:>3} -> {c['kb']:>3} of {c['n']:<3} Fisher p={c['p']:.2f}"
@@ -339,10 +431,11 @@ class ArmScore:
         return plain({"title": self.title, "collapsed": self.collapsed, "base_collapsed": self.base_collapsed,
                       "p99": self.p99, "wire": self.wire, "broken": self.broken, "breaks": self.breaks,
                       "waived": self.waived, "waivers": self.waivers, "cells": self.cells, "overhead": self.overhead,
-                      "rank_key": list(self.rank_key)})
+                      "rank_key": list(self.rank_key),
+                      **({"collapse_rule": self.collapse_rule} if self.collapse_rule == OUTCOME else {})})
 
 
-def arm_score(cells, base, arm, title=None, rank="lag", lag_budget=None, lag_ceiling=None):
+def arm_score(cells, base, arm, title=None, rank="lag", lag_budget=None, lag_ceiling=None, collapse_rule=None):
     """Side `arm` against side `base` over `cells`, ranked by lag or for
     overhead (`rank`). Ranked for overhead, a cell whose median lag p99 the
     base kept under `lag_ceiling` (the delivery target by default:
@@ -353,7 +446,9 @@ def arm_score(cells, base, arm, title=None, rank="lag", lag_budget=None, lag_cei
     it on both sides waives defector_gain's guard (arm_cells_of's
     defector_saturated). The cells are evaluated once, into a TEMP table,
     and the header is summed from those rows (arm_score_from): it is its
-    cell lines' sums, whatever two evaluations of arm_cells_of would read."""
+    cell lines' sums, whatever two evaluations of arm_cells_of would read.
+    Its collapses are counted by `collapse_rule`, or for None by the rule
+    the sides' jobs' controllers give (rule_sql)."""
     overhead = rank == "overhead"
     # No budget is an infinite one.
     budget = lag_budget if overhead and lag_budget is not None else math.inf
@@ -361,15 +456,16 @@ def arm_score(cells, base, arm, title=None, rank="lag", lag_budget=None, lag_cei
     opts = (f"overhead := {str(overhead).lower()}, lag_ceiling := {float(ceiling)!r}, "
             f"lag_budget := '{float(budget)!r}'::DOUBLE")
     cl, ab = cell_list(cells), "(SELECT s FROM side_a), (SELECT s FROM side_b)"
-    got = query(sides_sql(side_a=base, side_b=arm) + f"""
+    got = query(sides_sql(side_a=base, side_b=arm) + rule_sql(collapse_rule) + f"""
 CREATE OR REPLACE TEMP TABLE arm_cells_got AS
-SELECT (SELECT list(c ORDER BY cell_ord) FROM arm_cells_of({cl}, {ab}, {opts}) c) AS cells;
+SELECT (SELECT list(c ORDER BY cell_ord) FROM arm_cells_of({cl}, {ab}, {opts}, {RULE}) c) AS cells;
 SELECT (SELECT cells FROM arm_cells_got) AS cells,
        (SELECT s FROM arm_score_from((SELECT cells FROM arm_cells_got), overhead := {str(overhead).lower()}) s)
-           AS score;""")[0]
+           AS score, getvariable('collapse_rule') AS collapse_rule;""")[0]
     sc, key = got["score"], got["score"]["rank_key"]
     return ArmScore(title, sc["collapsed"], sc["base_collapsed"], sc["p99"], sc["wire"], sc["breaks"],
-                    got["cells"] or [], overhead, (key["broken"], key["collapsed"], key["by"]), sc["waivers"] or [])
+                    got["cells"] or [], overhead, (key["broken"], key["collapsed"], key["by"]), sc["waivers"] or [],
+                    got["collapse_rule"])
 
 
 # --- experiments ------------------------------------------------------------
@@ -407,23 +503,35 @@ def score(exp_a, arm_a, exp_b, arm_b, cells=None, show_all=False, traces=True):
 def arm_scores(exp, base, arms=None, cells=None, rank="lag", lag_budget=None, lag_ceiling=None):
     """Each of `arms` of `exp` (its every arm but `base` by default: the
     experiment's arm_labels) against `base` over its cells (`cells` names
-    some), titled EXP:ARM against EXP:BASE, best first (rank_key)."""
+    some), titled EXP:ARM against EXP:BASE, best first (rank_key), every
+    arm's collapses counted by the one rule of them all (collapse_rule)."""
     if arms is None:
         labels = query(f"SELECT arm_labels FROM experiments WHERE exp_id = {q(exp)};")
         arms = [x for x in (labels[0]["arm_labels"] if labels else []) if x != base]
     got, where = sides(exp, [base, *arms]), cells_of(exp, only=cells)
-    out = [arm_score(where, got[base], got[arm], f"{exp}:{arm} against {exp}:{base}", rank, lag_budget, lag_ceiling)
+    # One arm's rule is its own query's.
+    rule = collapse_rule(*got.values()) if len(arms) > 1 else None
+    out = [arm_score(where, got[base], got[arm], f"{exp}:{arm} against {exp}:{base}", rank, lag_budget, lag_ceiling,
+                     rule)
            for arm in arms]
     return sorted(out, key=lambda sc: sc.rank_key)
 
 
+def arms_rule_sql(exp):
+    """SQL setting a session's `collapse_rule` variable (rule_sql's) to the
+    rule of a comparison of all `exp`'s arms (arms_rule)."""
+    return f"SET VARIABLE collapse_rule = (SELECT arms_rule({q(exp)}));\n"
+
+
 def structural(exp):
     """The cells where every arm of `exp` collapsed at every seed it ran
-    (structural): {cell, arms, runs}."""
-    return query(f"SELECT * FROM structural({q(exp)});")
+    (structural, by the rule its arms' controllers give): {cell, arms,
+    runs}."""
+    return query(arms_rule_sql(exp) + f"SELECT * FROM structural({q(exp)}, {RULE});")
 
 
 def dynamics(exp):
     """Each arm and cell of `exp` in the terms that tell a startup tail from
-    a steady spike (dynamics: scoring.sql says what each column is)."""
-    return query(f"SELECT * FROM dynamics({q(exp)});")
+    a steady spike (dynamics: scoring.sql says what each column is), its
+    collapses and unhealthy spells by the rule its arms' controllers give."""
+    return query(arms_rule_sql(exp) + f"SELECT * FROM dynamics({q(exp)}, {RULE});")

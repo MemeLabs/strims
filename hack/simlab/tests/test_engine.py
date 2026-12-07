@@ -309,6 +309,92 @@ class Parameters(Lake):
         self.assertEqual(r.values(), [[["a", "true", "null", "3"]]])
 
 
+class Rule(unittest.TestCase):
+    """A statement naming its comparison's collapse rule (RULE_CALL) runs
+    with the session's rule set to it, over stand-ins for scoring.sql's
+    arms_rule and pair_rule: the session's rule where one is set, as
+    scoring.sql's take it (session_rule), else 'outcome' for experiment x,
+    a name that is no rule for `bad` and 'verdict' for any other, a pair
+    of one arm 'verdict' in every experiment."""
+
+    SEEN = "getvariable('collapse_rule') AS seen"
+
+    def setUp(self):
+        self.conn = duckdb.connect()
+        self.addCleanup(self.conn.close)
+        self.conn.execute("CREATE MACRO own_rule(e) AS CASE e WHEN 'x' THEN 'outcome' WHEN 'bad' THEN 'trees' "
+                          "ELSE 'verdict' END")
+        self.conn.execute("CREATE MACRO arms_rule(e) AS coalesce(getvariable('collapse_rule'), own_rule(e))")
+        self.conn.execute("CREATE MACRO pair_rule(e, a, b) AS coalesce(getvariable('collapse_rule'), "
+                          "CASE WHEN a = b THEN 'verdict' ELSE own_rule(e) END)")
+
+    def row(self, sql, **params):
+        return engine.run(self.conn, sql, params, guard=True).rows[0]
+
+    def seen(self, sql, **params):
+        return self.row(sql, **params)[0]
+
+    def left(self):
+        return self.conn.execute("SELECT getvariable('collapse_rule')").fetchone()[0]
+
+    def test_the_session_holds_the_statements_rule_while_it_runs(self):
+        self.assertEqual(self.seen(f"SELECT {self.SEEN}, arms_rule($exp) AS own", exp="x"), "outcome")
+        self.assertIsNone(self.left())
+        self.assertEqual(self.seen(f"SELECT {self.SEEN}, arms_rule($exp) AS own", exp="y"), "verdict")
+        self.assertEqual(self.seen(f"SELECT {self.SEEN} FROM (SELECT pair_rule( $exp ,$arm, $arm2 ) AS own)",
+                                   exp="x", arm="a", arm2="b"), "outcome")
+        self.assertEqual(self.seen(f"SELECT {self.SEEN}, pair_rule($exp, $arm, $arm2) AS own", exp="x", arm="a",
+                                   arm2="a"), "verdict")
+        # Its text and its top-level dates' text are planned under it too.
+        for kw in ({"text": True}, {"temporal_text": True}):
+            r = engine.run(self.conn, f"SELECT {self.SEEN}, arms_rule($exp) AS own", {"exp": "x"}, guard=True, **kw)
+            self.assertEqual(r.rows[0][0], "outcome", kw)
+        self.assertIsNone(self.left())
+
+    def test_a_statement_naming_no_rule_sets_none(self):
+        # No call, one in a comment, a string or a quoted name, one over
+        # anything but its own `$name`s, and a rule that is no rule's name.
+        for sql, params in ((f"SELECT {self.SEEN}", {}),
+                            (f"SELECT {self.SEEN} -- arms_rule($exp)", {}),
+                            (f"SELECT {self.SEEN}, 'arms_rule($exp)' AS s /* arms_rule($exp) */", {}),
+                            (f'SELECT {self.SEEN}, 1 AS "arms_rule($exp)", 2 AS "it\'s ""arms_rule($exp)"""',
+                             {"exp": "x"}),
+                            (f"SELECT {self.SEEN}, arms_rule('x') AS own", {}),
+                            (f"SELECT {self.SEEN}, arms_rule($exp) AS own", {"exp": "bad"})):
+            self.assertIsNone(self.seen(sql, **params), sql)
+
+    def test_a_statement_naming_two_rules_sets_none(self):
+        # Calls that differ are each a comparison of their own: the
+        # session holds no rule, and a same-controller pair beside a
+        # cross-controller one, or two experiments, each count by their
+        # own, in either order.
+        pairs = ("pair_rule($exp, $off, $off)", "pair_rule($exp, $a, $off)")
+        exps = ("arms_rule($exp)", "arms_rule($exp2)")
+        for (first, second), want in ((pairs, ["verdict", "outcome"]), (pairs[::-1], ["outcome", "verdict"]),
+                                      (exps, ["outcome", "verdict"]), (exps[::-1], ["verdict", "outcome"]),
+                                      ((pairs[0], exps[0]), ["verdict", "outcome"]),
+                                      # One of them over anything but its own `$name`s.
+                                      ((pairs[0], "pair_rule('x', 'a', 'off')"), ["verdict", "outcome"]),
+                                      (("arms_rule($exp2 || '')", exps[0]), ["verdict", "outcome"])):
+            sql = f"SELECT {self.SEEN}, {first} AS first, {second} AS second"
+            self.assertEqual(self.row(sql, exp="x", exp2="y", a="a", off="off"), [None, *want], sql)
+        # One call written twice, whitespace aside, names one rule.
+        for sql in (f"SELECT {self.SEEN}, arms_rule($exp) AS first, arms_rule( $exp ) AS second",
+                    f"SELECT {self.SEEN}, pair_rule($exp, $a, $off) AS first, pair_rule($exp,$a,\n$off) AS second"):
+            self.assertEqual(self.row(sql, exp="x", a="a", off="off"), ["outcome"] * 3, sql)
+        self.assertIsNone(self.left())
+
+    def test_a_statement_that_fails_leaves_no_rule(self):
+        with self.assertRaisesRegex(engine.QueryError, "boom"):
+            engine.run(self.conn, "SELECT arms_rule($exp), error('boom')", {"exp": "x"}, guard=True)
+        self.assertIsNone(self.left())
+        # A rule that can't be read sets none: the statement's own run says why.
+        self.conn.execute("DROP MACRO arms_rule")
+        with self.assertRaisesRegex(engine.QueryError, "arms_rule"):
+            engine.run(self.conn, f"SELECT {self.SEEN}, arms_rule($exp) AS own", {"exp": "x"}, guard=True)
+        self.assertIsNone(self.left())
+
+
 class Timeout(Lake):
     LONG = "SELECT sum(hash(i)) FROM range(100000000000) t(i)"
 

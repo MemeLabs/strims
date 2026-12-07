@@ -48,6 +48,7 @@ import objective  # noqa: E402
 import rebaseline_side  # noqa: E402
 import runner  # noqa: E402
 import view  # noqa: E402
+from simlab import scoring  # noqa: E402
 from simlab import suite as lab  # noqa: E402
 from spec import Refused  # noqa: E402
 
@@ -166,6 +167,14 @@ class SpecTest(unittest.TestCase):
         self.assertEqual(stacks, {None, corpus_spec.STACK_ENV["mixed"]["RTC"]})
         variants = {c["name"] for c in spec.TEST if "-variant-" in c["name"]}
         self.assertEqual(len(variants), 2 * len(corpus_spec.VARIANTS))
+
+    def test_no_cell_names_a_swarm_controller(self):
+        # The controller is an arm's to set: a use's collapse rule is read
+        # from its arms' settings alone (ledger.collapse_rule), and
+        # check_arms refuses an arm over a setting a cell sets.
+        for split, cells in spec.SPLITS.items():
+            self.assertEqual([c["name"] for c in cells if "STRIMS_SIM_CONTROLLER" in c["env"]], [], split)
+        self.assertNotIn("STRIMS_SIM_CONTROLLER", ledger.cell_settings())
 
     def test_unread_settings_hold_out_nothing(self):
         # A setting the cell's test doesn't read changes nothing of its run,
@@ -621,14 +630,32 @@ class ObjectiveTest(unittest.TestCase):
                        f"INSERT INTO verdicts VALUES ('{k}', 'src', false);\n"
                        f"INSERT INTO seconds VALUES {seconds};\n")
         from simlab import scoring, store_host
+        real, asked = scoring.query, []
+
+        def query(sql, *args, **kw):
+            asked.append(sql)
+            return real(sql, *args, **kw)
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "score.duckdb"
             store_host.duck("".join(sql), db=db, out=None)
-            with mock.patch.object(scoring, "SCORE_DB", db):
-                j, d = objective.score([cell], {("v", 7): ("a7", "src")}, {("v", 7): ("b7", "src")}, "dev")
+            with mock.patch.object(scoring, "SCORE_DB", db), mock.patch.object(scoring, "query", query):
+                sides = ({("v", 7): ("a7", "src")}, {("v", 7): ("b7", "src")})
+                j, d = objective.score([cell], *sides, "dev")
+                objective.gather([cell], *sides, collapse_rule=scoring.OUTCOME)
         self.assertEqual(d.output, {"v": {7: runs["a7"]}})
         self.assertAlmostEqual(d.margins["v"][7], 1.4, places=9)
         self.assertEqual((j.primary["dropped"], j.primary["missing"], j.primary["cells"]), (0, 0, 1))
+        # Its statement sets the rule arm_score counted by (the verdict's
+        # of these jobs, or the one its caller names), and each of its
+        # calls that reads a rule takes that one.
+        gathered = [s for s in asked if "pairs_of(" in s and "effects_of(" in s]
+        self.assertEqual([[r for r in (scoring.VERDICT, scoring.OUTCOME) if scoring.rule_sql(r) in s]
+                          for s in gathered], [[scoring.VERDICT], [scoring.OUTCOME]])
+        for s in gathered:
+            calls = re.findall(r"\b(collapsed_of|pairs_of|effects_of)\((.*)", s)
+            self.assertEqual([name for name, _ in calls], ["collapsed_of", "pairs_of", "effects_of"])
+            for name, rest in calls:
+                self.assertIn(f", {scoring.RULE})", rest, name)
 
     def test_missing_pairs_fail(self):
         # A seed of the use without a pair, or a cell without its
@@ -842,7 +869,7 @@ class ViewTest(unittest.TestCase):
         d = planted()
         for split, kind in (("validation", "validation"), ("test", "test")):
             j = objective.judge(d, split, novel=[PLANTED[0], PLANTED[2]])
-            text = view.render(kind, "base", [("cand", j, None, None)])
+            text = view.render(kind, "base", [("cand", j, None, None)], scoring.VERDICT)
             for name in PLANTED + ["zqx", "planted"]:
                 self.assertNotIn(name, text)
             for number in self.numbers():
@@ -852,11 +879,24 @@ class ViewTest(unittest.TestCase):
             self.assertIn(f"{j.primary['ratio']:.3f}", text)
             self.assertIn(f"primary over the novel cells alone (gates nothing): lag p99 x{j.novel['ratio']:.3f}", text)
         # The DEV view tells them all: the planting shows.
-        text = view.render("dev-core", "base", [("cand", objective.judge(d, "dev"), None, None)])
+        text = view.render("dev-core", "base", [("cand", objective.judge(d, "dev"), None, None)], scoring.VERDICT)
         for name in PLANTED:
             self.assertIn(name, text)
         self.assertIn("0.0123", text)
         self.assertNotIn("novel", text)
+
+    def test_says_the_collapse_rule(self):
+        # A view's first line says the rule the use's collapses were
+        # counted by, a held view's too: its caller's, render names none.
+        for kind, split in (("dev-core", "dev"), ("validation", "validation")):
+            j = objective.judge(planted(), split)
+            for rule, words in ((scoring.VERDICT, "collapses by the verdict"),
+                                (scoring.OUTCOME, "collapses by delivery and lag alone, the arms running different "
+                                                  "swarm controllers")):
+                text = view.render(kind, "base", [("cand", j, None, None)], rule)
+                self.assertEqual(text.splitlines()[:2], [f"{kind} use, {split} split; {words}", ""])
+            with self.assertRaises(TypeError):
+                view.render(kind, "base", [("cand", j, None, None)])
 
 
 class ArmTest(unittest.TestCase):
@@ -962,10 +1002,11 @@ class ExpTest(unittest.TestCase):
 
 
 class ControllerTest(unittest.TestCase):
-    """Every arm of a use runs one swarm controller: the verdict's trees
-    criterion reads the legacy controller's push hits alone, so two
-    controllers' collapses wouldn't be judged alike. Unset, blank, off and
-    legacy are the legacy one, as strims-sim reads STRIMS_SIM_CONTROLLER.
+    """A use whose arms run different swarm controllers counts every
+    arm's collapses by outcome alone: the verdict's trees trigger reads
+    the legacy controller's push hits, which another's runs don't have.
+    Unset, blank, off and legacy are the legacy one, as strims-sim reads
+    STRIMS_SIM_CONTROLLER.
     Each arm's controller is checked before anything is charged against
     what strims-sim at its commit takes, read from its source there
     (controller_rules: ppspp's registry, and sweep.rs's knob and
@@ -1133,21 +1174,23 @@ class ControllerTest(unittest.TestCase):
         for kind in spec.KINDS:
             ledger.check_arms(kind, [{**self.arm("pull", "base"), "sha": "c" * 40}, self.arm(" pull ")])
 
-    def test_different_controllers_refused(self):
-        why = (r"^the arms run different swarm controllers \(base the legacy one, cand the pull one: "
-               r"STRIMS_SIM_CONTROLLER\): the verdict's trees criterion isn't defined across controllers, .*"
-               r"; nothing is spent$")
+    def test_different_controllers_judged_by_outcome(self):
+        # Arms of different controllers make a use of any kind, its
+        # collapses counted by outcome alone; arms of one, by the verdict.
         for base_value in (None, "", "off", "legacy"):
             base = self.base if base_value is None else self.arm(base_value, "base")
             for kind in spec.KINDS:
-                with self.assertRaisesRegex(Refused, why):
-                    ledger.check_arms(kind, [base, self.arm("pull")])
+                ledger.check_arms(kind, [base, self.arm("pull")])
+            self.assertEqual(ledger.collapse_rule([base, self.arm("pull")]), scoring.OUTCOME)
+            self.assertEqual(ledger.collapse_rule([base, self.arm(" legacy ")]), scoring.VERDICT)
         # The base's own, against a legacy arm; and of a diagnostic use's
-        # arms, any.
-        with self.assertRaisesRegex(Refused, r"\(base the pull one, cand the legacy one"):
-            ledger.check_arms("dev-core", [self.arm("pull", "base"), self.arm("legacy")])
-        with self.assertRaisesRegex(Refused, r"base the legacy one, cand the legacy one, diag the pull one"):
-            ledger.check_arms("dev-core", [self.base, self.arm("off"), {**self.arm("pull", "diag"), "sha": "c" * 40}])
+        # arms, any: every arm of the use is judged by the one rule.
+        self.assertEqual(ledger.collapse_rule([self.arm("pull", "base"), self.arm("legacy")]), scoring.OUTCOME)
+        self.assertEqual(ledger.collapse_rule([self.arm("pull", "base"), self.arm(" pull ")]), scoring.VERDICT)
+        diag = [self.base, self.arm("off"), {**self.arm("pull", "diag"), "sha": "c" * 40}]
+        ledger.check_arms("dev-core", diag)
+        self.assertEqual(ledger.collapse_rule(diag), scoring.OUTCOME)
+        self.assertEqual(ledger.collapse_rule(diag[:2]), scoring.VERDICT)
 
 
 real_exp_rules = ledger.exp_rules
@@ -1215,6 +1258,8 @@ REFERENCE_VERDICTS = {
     "p90-one-of-ten": False, "p90-two-of-nineteen": True, "slope-over": True, "slope-under": False,
     "slope-at": False, "floor-over": True, "floor-under": False, "slope-window-short": False,
     "slope-window-long": True, "hits-zero": True, "hits-unknown": False, "hits-absent": False,
+    "absent-collapsed": True, "absent-delivery-under": True, "absent-lag-over-high": True, "absent-floor-over": True,
+    "absent-streak-8-at-startup": True, "absent-streak-8-before-startup": False, "absent-streak-7": False,
 }
 
 
@@ -1282,6 +1327,8 @@ class LedgerTest(unittest.TestCase):
         flags_at_head(self)
         self.said = []
         self.judged = []
+        # The collapse rule each scoring was given.
+        self.rules = []
         # The cache root each scoring read (SIM_DB_ROOT, None for the shared one's).
         self.roots = []
         # The made-up judgement's ratio: under 1 passes, over fails; and
@@ -1321,9 +1368,11 @@ class LedgerTest(unittest.TestCase):
             return json.loads((tmp / f"{mode}.json").read_text())
         yield run, tmp
 
-    def fake_score(self, cells, base, arm, split, infeasible, title=None, seeds=None, novel=None):
+    def fake_score(self, cells, base, arm, split, infeasible, title=None, seeds=None, novel=None,
+                   collapse_rule=None):
         names = [c["name"] for c in cells]
         self.judged.append((split, names, seeds, novel))
+        self.rules.append(collapse_rule)
         self.roots.append(os.environ.get("SIM_DB_ROOT"))
         key = (split, tuple(names), tuple(seeds), self.ratio, self.wire)
         if key not in JUDGED:
@@ -1395,7 +1444,7 @@ class LedgerTest(unittest.TestCase):
         # fixture's judgements.
         self.assertEqual((head["pins"], head["objective"], head["commit"], head["reference"]),
                          (self.pins(), list(ledger.OBJECTIVE), git(self.repo, "rev-parse", "HEAD"),
-                          real_reference(self.paths[objective.REFERENCE_PIN])))
+                          cached_reference(self.paths[objective.REFERENCE_PIN])))
         with self.assertRaisesRegex(Refused, "frozen already"), self.ledger.lock():
             self.ledger.freeze(self.pins())
         # Not while a pinned file differs from HEAD.
@@ -1469,6 +1518,85 @@ class LedgerTest(unittest.TestCase):
             self.use()
         self.assertEqual(len(self.ledger.entries()), 1)
         self.assertEqual(self.use()["id"], "dev-core-02")
+
+    def test_a_use_says_its_collapse_rule(self):
+        # A use's collapses are counted by one rule, which each arm's
+        # judgement and scorecard are given: the verdict's where its arms
+        # run one swarm controller, outcome alone where they run different
+        # ones. Its line and its view say which, a held use's too.
+        self.freeze()
+        pull = {"STRIMS_SIM_CONTROLLER": "pull"}
+        diag = [*self.arms(), {"name": "diag", "ref": "lane", "sha": "c" * 40, "env": pull}]
+        with mock.patch.object(ledger, "controller_rules", return_value=ControllerTest.RULES), \
+                mock.patch.object(ledger, "build_key", side_effect=lambda sha: sha):
+            for kind, arms, rule, words in (
+                    ("dev-core", self.arms(), scoring.VERDICT, "collapses by the verdict"),
+                    ("dev-core", self.arms(pull), scoring.OUTCOME, "collapses by delivery and lag alone"),
+                    ("dev-core", diag, scoring.OUTCOME, "collapses by delivery and lag alone"),
+                    ("validation", self.arms(pull), scoring.OUTCOME, "collapses by delivery and lag alone")):
+                self.rules.clear()
+                ledger.scorecard.reset_mock()
+                entry = self.use(kind, arms=arms, sides_of=lambda cells, seeds, charged, arms=arms: {
+                    a["name"]: {(c["name"], s): (f"{c['name']}:{s}", "src") for c in cells for s in seeds}
+                    for a in arms})
+                self.assertEqual((entry["status"], entry["collapse_rule"]), ("done", rule), kind)
+                self.assertTrue(entry["view"].startswith(f"{kind} use, {spec.KINDS[kind]['split']} split; {words}"),
+                                entry["view"].splitlines()[0])
+                self.assertEqual(self.rules, [rule] * (len(arms) - 1))
+                self.assertEqual([c.args[-1] for c in ledger.scorecard.call_args_list], [rule] * (len(arms) - 1))
+                self.assertEqual(self.ledger.entries()[-1]["collapse_rule"], rule)
+
+    def test_a_use_is_scored_by_its_lines_rule(self):
+        # A use's line holds its rule from its charge, and its run, its
+        # view and every re-score take that one (use_rule): a resume or a
+        # rebaseline's re-score under a code that gives its arms another
+        # is refused, naming both, a held use's too, with nothing scored.
+        self.freeze()
+        pull = {"STRIMS_SIM_CONTROLLER": "pull"}
+
+        def charged_with(cells, seeds, charged):
+            self.assertEqual(self.ledger.entry(charged.id)["collapse_rule"], scoring.OUTCOME)
+            return self.sides(cells, seeds, charged)
+
+        def stopped(cells, seeds, charged):
+            raise KeyboardInterrupt
+        with mock.patch.object(ledger, "controller_rules", return_value=ControllerTest.RULES), \
+                mock.patch.object(ledger, "build_key", side_effect=lambda sha: sha):
+            self.use(arms=self.arms(pull), sides_of=charged_with)
+            with self.assertRaises(KeyboardInterrupt):
+                self.use("validation", arms=self.arms(pull), sides_of=stopped)
+        self.assertEqual([ledger.rule_told(e) for e in self.ledger.entries()], [scoring.OUTCOME] * 2)
+        differs = ("{} counts its collapses by the rule its line records, `outcome`, and this code gives its arms "
+                   "`verdict`")
+        n = len(self.judged)
+        with mock.patch.object(scoring, "rule_of", return_value=scoring.VERDICT):
+            with self.assertRaisesRegex(Refused, differs.format("validation-01")):
+                ledger.resume(self.ledger, "validation-01", self.sides, pins=self.pins())
+        self.assertEqual((self.ledger.entry("validation-01")["status"], len(self.judged)), ("interrupted", n))
+        entry = ledger.resume(self.ledger, "validation-01", self.sides, pins=self.pins(), say=self.said.append)
+        self.assertEqual((entry["status"], entry["collapse_rule"], self.rules[n:]), ("done", scoring.OUTCOME,
+                                                                                     [scoring.OUTCOME]))
+        self.touch()
+        n, before = len(self.judged), self.ledger.path.read_bytes()
+        with mock.patch.object(scoring, "rule_of", return_value=scoring.VERDICT), \
+                self.assertRaises(Refused) as got:
+            self.rebaseline()
+        for uid in ("dev-core-01", "validation-01"):
+            self.assertIn(differs.format(uid), str(got.exception))
+        self.assertEqual((len(self.judged), self.ledger.path.read_bytes()), (n, before))
+        self.assertEqual(self.rebaseline()["rescored"], ["dev-core-01", "validation-01"])
+        self.assertEqual(self.rules[n:], [scoring.OUTCOME] * 2)
+        # A done line that records no rule was counted by the verdict:
+        # re-scored so where its arms run one controller, refused where
+        # they run different ones.
+        line = self.ledger.entry("dev-core-01")
+        self.assertEqual(ledger.use_rule({**line, "collapse_rule": None, "arms": self.arms()}), scoring.VERDICT)
+        self.assertEqual(ledger.rule_told({**line, "collapse_rule": None}), scoring.VERDICT)
+        with self.assertRaisesRegex(Refused, "`verdict`, and this code gives its arms `outcome`"):
+            ledger.use_rule({**line, "collapse_rule": None})
+        # A line charged without one that isn't done has counted nothing.
+        started = {**line, "collapse_rule": None, "status": "started"}
+        self.assertEqual((ledger.use_rule(started), ledger.rule_told(started)), (scoring.OUTCOME, "-"))
 
     def test_budget(self):
         self.freeze()
@@ -1564,7 +1692,10 @@ class LedgerTest(unittest.TestCase):
                 self.use("validation", sides_of=fail)
             uid = f"validation-{i + 1:02d}"
             self.assertEqual(str(got.exception), f"{ledger.HELD_FAILURE}; {uid} is spent, marked failed in the ledger")
-            for text in (str(got.exception), self.ledger.path.read_text(), "\n".join(self.said)):
+            # The ledger's text without its digests (its header's pins,
+            # its commits): hex, which may hold a seed's digits.
+            lines = re.sub(r"[0-9a-f]{40,}", "", self.ledger.path.read_text())
+            for text in (str(got.exception), lines, "\n".join(self.said)):
                 self.assertNotIn("val-chain-tcp", text)
                 self.assertNotIn("7123", text)
             self.assertEqual(self.ledger.of("validation")[-1]["reason"], ledger.HELD_FAILURE)
@@ -1970,12 +2101,14 @@ class LedgerTest(unittest.TestCase):
         # that collapsed, a break Holm leaves uncounted; a pair missing, a
         # run without a verdict, the novel primary. Its judgements are the
         # same every time.
-        got = real_reference()
+        got = cached_reference()
         self.assertEqual(got, real_reference())
         first = ["dev-good", "dev-bad", "dev-slow", "validation-bad", "test-good"]
         self.assertEqual(list(got), first + ["dev-verdicts", "dev-breaks", "dev-tie", "dev-near", "dev-alpha",
                                              "dev-alpha-tie", "dev-margins", "validation-holm", "dev-unjudged",
-                                             "dev-hits-absent", "validation-unjudged"])
+                                             "dev-hits-absent", "validation-unjudged", "dev-controllers",
+                                             "dev-controllers-swapped", "dev-controller-names",
+                                             "dev-controllers-media", "dev-media-trees", "dev-controllers-lacking"])
         items = ["primary", "collapsed", *lab.GUARDRAILS, "wire/useful"]
         judged = {n: g["judgement"] for n, g in got.items()}
         for n in ("dev-good", "test-good"):
@@ -2006,7 +2139,7 @@ class LedgerTest(unittest.TestCase):
         # The threshold cases sit where their cells say: a collapse break
         # in each verdict cell whose probe collapsed, and none in the others.
         collapsed = {n for n, c in REFERENCE_VERDICTS.items()
-                     if c and n not in ("healthy", "collapsed") and not n.startswith("hits-")}
+                     if c and n not in ("healthy", "collapsed") and not n.startswith(("hits-", "absent-"))}
         self.assertEqual({b["cell"] for b in judged["dev-verdicts"]["breaks"]}, {f"verdict-{n}" for n in collapsed})
         self.assertTrue(all(b["kind"] == "collapsed" for b in judged["dev-verdicts"]["breaks"]))
         self.assertEqual([(b["cell"], b["kind"], b["metric"]) for b in judged["dev-breaks"]["breaks"]],
@@ -2049,6 +2182,89 @@ class LedgerTest(unittest.TestCase):
         streak = held["breaks"][1]["p"]
         self.assertTrue(objective.ALPHA / 2 < streak <= objective.ALPHA, streak)
         self.assertEqual([i for i, ok in held["items"] if not ok], ["primary", "collapsed"])
+        # Arms of different swarm controllers, their collapses counted by
+        # outcome alone: the legacy base's runs collapsed on their trees
+        # alone count for nothing (the arm's 5 of 8 against none break in
+        # outcome-trees, and the base that never collapsed leaves the
+        # arm's join guard standing in outcome-guard), both sides' on
+        # delivery count (5 of each, no break), an arm's series without
+        # hits collapse on each of the outcome's readings and at its
+        # bounds, and a run without a verdict is unjudged.
+        ctl = judged["dev-controllers"]
+        self.assertEqual([(b["cell"], b["kind"], b["metric"]) for b in ctl["breaks"]],
+                         [("outcome-trees", "collapsed", "collapsed"), ("outcome-guard", "guard", "join_p90_ms"),
+                          ("outcome-lag-over-high", "collapsed", "collapsed"),
+                          ("outcome-floor-over", "collapsed", "collapsed"),
+                          ("outcome-streak-8-at-startup", "collapsed", "collapsed"),
+                          ("outcome-unjudged", "unjudged", "collapsed")])
+        self.assertEqual((ctl["primary"]["collapsed"], ctl["primary"]["base_collapsed"], ctl["primary"]["missing"]),
+                         (33, 5, 1))
+        self.assertEqual(got["dev-controllers"]["waivers"], [])
+        # The legacy arm against a base of another controller: its run
+        # collapsed on its trees alone isn't counted (4 of 8, no break);
+        # the same runs as one controller's, named unset, off and legacy,
+        # are judged by the verdict (5 of 8, a break).
+        swapped, names = judged["dev-controllers-swapped"], judged["dev-controller-names"]
+        self.assertEqual((swapped["primary"]["collapsed"], swapped["breaks"]), (4, []))
+        self.assertEqual((names["primary"]["collapsed"], [(b["cell"], b["kind"]) for b in names["breaks"]]),
+                         (5, [("verdict-share-under", "collapsed")]))
+        # A media cell's collapses over its kept pairs (two dropped) are
+        # counted from the pairs, by the judgement's rule as arm_score's
+        # are: the base's two runs collapsed on their trees alone count by
+        # the verdict, and not by outcome.
+        by_outcome, by_verdict = judged["dev-controllers-media"]["primary"], judged["dev-media-trees"]["primary"]
+        self.assertEqual([(p["dropped"], p["missing"], p["collapsed"], p["base_collapsed"])
+                          for p in (by_outcome, by_verdict)], [(2, 0, 0, 0), (2, 0, 0, 2)])
+        # Runs whose verdict's seconds or startup the catalog lacks: by
+        # outcome the two the verdict collapsed are unjudged, their pairs
+        # missing from the primary, and the one it didn't collapse is a
+        # run that didn't (the collapse test's 6 seeds).
+        lacking = judged["dev-controllers-lacking"]
+        self.assertEqual([(b["cell"], b["kind"], b["x"], b["n"]) for b in lacking["breaks"]],
+                         [("outcome-lacking", "unjudged", 2.0, 6)])
+        self.assertEqual((lacking["primary"]["missing"], lacking["primary"]["collapsed"]), (2, 0))
+        fx = json.loads(objective.REFERENCE.read_text())
+        self.assertEqual({j["name"]: sorted(j.get("settings", {})) for j in fx["judgements"] if "settings" in j},
+                         {"dev-controllers": ["arm"], "dev-controllers-swapped": ["base"],
+                          "dev-controller-names": ["arm", "base"], "dev-controllers-media": ["arm"],
+                          "dev-controllers-lacking": ["arm"]})
+        self.assertEqual(fx["lacks"], {"pull": {"outcome-lacking": {"1": "seconds", "2": "seconds", "3": "startup"}}})
+
+    def test_reference_outcome(self):
+        # The fixture's catalog holds each run's verdict as an index writes
+        # it, and outcome_collapsed_of reads every series shape as
+        # verdict.collapsed reads its verdict with no second's trees; a
+        # run whose seconds or startup the catalog lacks (the fixture's
+        # `lacks`) has no row where its verdict collapsed, and one that
+        # says it didn't collapse where its verdict didn't.
+        fx = json.loads(objective.REFERENCE.read_text())
+        made = objective.reference_judged(fx)
+        want = {}
+        for name, v in made.items():
+            healthy = [not (d or h or r) for d, h, r in zip(v["deliv_bad"], v["lag_high"], v["lag_rise"])]
+            want[name] = objective.verdict.collapsed({**v, "healthy": healthy})
+        self.assertEqual({n for n in want if want[n] != REFERENCE_VERDICTS[n]}, {"share-under", "hits-zero"})
+        shape = {f"{arm}/{cell}/{seed}": run[0] for arm, cells in fx["runs"].items() for cell, runs in cells.items()
+                 for seed, run in runs.items()}
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "reference.duckdb"
+            objective.store_host.duck(objective.reference_sql(fx, made), db=db, out=None)
+            with mock.patch.object(scoring, "SCORE_DB", db):
+                got = scoring.query("SELECT o.k, o.collapsed AS outcome, v.collapsed AS verdict, v.startup_s FROM "
+                                    "outcome_collapsed_of((SELECT list({'k': k}) FROM jobs)) o JOIN verdicts v USING (k);")
+        lacks = {f"{arm}/{cell}/{seed}": what for arm, cells in fx["lacks"].items() for cell, runs in cells.items()
+                 for seed, what in runs.items()}
+        self.assertEqual({(what, REFERENCE_VERDICTS[shape[k]]) for k, what in lacks.items()},
+                         {("seconds", True), ("seconds", False), ("startup", True)})
+        self.assertEqual({r["k"] for r in got}, {k for k, s in shape.items() if s is not None
+                                                 and not (k in lacks and REFERENCE_VERDICTS[s])})
+        for r in got:
+            startup = None if lacks.get(r["k"]) == "startup" else objective.verdict.run_startup(made[shape[r["k"]]])
+            self.assertEqual((r["outcome"], r["verdict"], r["startup_s"]),
+                             (False if r["k"] in lacks else want[shape[r["k"]]], REFERENCE_VERDICTS[shape[r["k"]]],
+                              startup), r["k"])
+        with self.assertRaisesRegex(ValueError, "pull/outcome-lacking/1 lacks 'hits': seconds or startup"):
+            objective.reference_sql({**fx, "lacks": {"pull": {"outcome-lacking": {"1": "hits"}}}}, made)
 
     def test_reference_verdicts(self):
         # Each run's verdict is computed: verdict.py judges its series
@@ -2123,7 +2339,7 @@ class LedgerTest(unittest.TestCase):
             self.ledger.freeze(legacy, commit=git(self.repo, "rev-parse", "HEAD"))
         self.touch()
         head = self.rebaseline()
-        self.assertEqual(head["reference"], real_reference(self.paths[objective.REFERENCE_PIN]))
+        self.assertEqual(head["reference"], cached_reference(self.paths[objective.REFERENCE_PIN]))
         self.assertEqual(head["added"], sorted(set(self.pins()) - set(legacy)))
         self.assertIn("alpha", head["added"])
         self.assertEqual(head["changed"], ["git:hack/simlab", "hack/simlab/catalog.py"])
@@ -2358,8 +2574,12 @@ class LedgerTest(unittest.TestCase):
 
     def test_status_and_command(self):
         # `bench.py rebaseline --reason` writes the header, and `status`
-        # shows every one.
+        # shows every one, and every use with its collapse rule.
         self.freeze()
+        with mock.patch.object(ledger, "controller_rules", return_value=ControllerTest.RULES), \
+                mock.patch.object(ledger, "build_key", side_effect=lambda sha: sha):
+            self.use()
+            self.use(arms=self.arms({"STRIMS_SIM_CONTROLLER": "pull"}))
         self.touch()
         out = io.StringIO()
         with mock.patch.object(objective, "PINNED", self.paths), \
@@ -2378,8 +2598,10 @@ class LedgerTest(unittest.TestCase):
         first, head = self.ledger.headers()
         self.assertIn(f"frozen {first['time']} at {first['commit'][:12]}", text)
         self.assertIn(f"rebaselined {head['time']} at {head['commit'][:12]}: catalog.py's fix; changed "
-                      "git:hack/simlab, hack/simlab/catalog.py; re-scored none", text)
+                      "git:hack/simlab, hack/simlab/catalog.py; re-scored dev-core-01, dev-core-02", text)
         self.assertIn("every pin as the latest header has it", text)
+        for uid, rule in (("dev-core-01", "verdict"), ("dev-core-02", "outcome")):
+            self.assertRegex(text, rf"(?m)^{uid} .* done +lane-a +PASS +{rule} +base@")
 
 
 # The judgement path run under an audit hook, in a process of its own: the
@@ -3086,7 +3308,7 @@ class FakeFarmTest(unittest.TestCase):
                      {"name": "cand", "ref": "HEAD", "sha": sha, "env": {"STRIMS_SIM_EXP": "carried-meter"}}]
         self.said = []
 
-    def score(self, cells, base, arm, split, infeasible, title=None, seeds=None, novel=None):
+    def score(self, cells, base, arm, split, infeasible, title=None, seeds=None, novel=None, collapse_rule=None):
         names = [c["name"] for c in cells]
         d = data(names, [[0.9] * len(seeds)] * len(names), seeds=seeds)
         return objective.judge(d, split, novel=novel), d

@@ -42,7 +42,8 @@ objective.py, ledger.py, runner.py and view.py.
                        (ledger.py's rules)
   bench.py status      every header (the freeze, then each rebaseline) and
                        whether any pin changed since the latest, the
-                       budgets left, and every use
+                       budgets left, and every use with the rule its
+                       collapses are counted by (verdict or outcome)
   bench.py use KIND --lane LANE --arm NAME=REF[:KEY=VALUE,...] ... --note TEXT
                [--local | --farm] [--only CELL,...] [--seeds SEEDS]
                [--slots N] [--mem-gib GIB] [--farm-args ARGS] [--yes]
@@ -211,13 +212,13 @@ def show_status(ledger):
     print("budgets: " + ", ".join(f"{ledger.left(k)} of {v['budget']} {k}" for k, v in spec.KINDS.items()))
     if bad := ledger.unreadable():
         print(f"{bad} lines that aren't a use: nothing is charged until they are seen to")
-    print(f"\n{'id':15}{'time':27}{'status':11}{'lane':10}{'verdict':9}arms, note")
+    print(f"\n{'id':15}{'time':27}{'status':11}{'lane':10}{'verdict':9}{'collapses':11}arms, note")
     for e in ledger.entries():
         verdict = "" if e.get("status") != "done" else "PASS" if e.get("passed") else "FAIL"
         arms = ", ".join(f"{a['name']}@{a['sha'][:9]}" for a in e.get("arms") or ())
         why = f"  ({e['reason']})" if e.get("reason") else ""
         print(f"{e['id']:15}{e.get('time', '-'):27}{e.get('status', '?'):11}{str(e.get('lane')):10}{verdict:9}"
-              f"{arms}; {e.get('note', '')}{why}")
+              f"{ledger_lib.rule_told(e):11}{arms}; {e.get('note', '')}{why}")
 
 
 def use(ledger, args):

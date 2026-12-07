@@ -324,8 +324,10 @@ seed_sends.t_ms = due_ms; a send meets every CANCEL of its chunk; the
 path probes (path_probes) to viewers on node and on peer, the link's
 other end.
 
-  SELECT e.cell, e.arm_label, count(*) AS runs, sum(v.collapsed::INT) AS collapsed
-  FROM experiment_jobs e JOIN verdicts v USING (k, src)
+  SELECT e.cell, e.arm_label, count(*) AS runs, sum(c.collapsed::INT) AS collapsed
+  FROM experiment_jobs e
+  JOIN collapsed_of((SELECT list({'cell': cell, 'k': k}) FROM experiment_jobs WHERE exp_id = 'sa0755')) c
+    USING (k, src)
   WHERE e.exp_id = 'sa0755' GROUP BY ALL ORDER BY ALL
 
   SELECT cell, metric, a_median, b_median, effect, lo, hi, mark
@@ -3530,6 +3532,15 @@ def scoring_consts(suite=None):
     return {"guard_ratio": s.GUARD_RATIO, "saturated_windows": double(s.SATURATED_WINDOWS),
             "lag_ceiling": a.DELIVERY_TARGET_MS,
             "delay_target_ms": a.DELIVERY_TARGET_MS, "delay_max_ms": a.DELIVERY_MAX_MS,
+            # The collapse rule's spell (collapsed's), the spells' kinds
+            # (the vocabulary's episodes) and the seed's uplink steps and
+            # their windows (run_metrics'), as episodes_of, seed_steps_of
+            # and spell_health_of read them.
+            "collapsed_secs": a.COLLAPSED_SECS, "step_secs": a.STEP_SECS, "recover_secs": a.RECOVER_SECS,
+            "episode_healthy": q(vocab.named("episodes", "healthy")),
+            "episode_unhealthy": q(vocab.named("episodes", "unhealthy")),
+            "episode_collapse": q(vocab.named("episodes", "collapse")),
+            "kind_seed_down": q(vocab.named("kinds", "seed_down")), "kind_seed_up": q(vocab.named("kinds", "seed_up")),
             "t975_df": T975_DF, "t975_z": double(z),
             # The vocabulary's phases, in its order (dynamics_phases'), and
             # the one past the verdict's seconds (viewer_phases_of's and
@@ -3605,15 +3616,53 @@ def t975_expansion():
                (79 * z ** 9 + 776 * z ** 7 + 1482 * z ** 5 - 1920 * z ** 3 - 945 * z) / 92160]
 
 
-def getter_sql(sql, cols):
+# The verdict's columns that read its healthy seconds, the trees trigger
+# among them (verdict.verdict's onset, recovery and unhealthy share,
+# verdict.collapsed and verdict.run_metrics' spells): a comparison by
+# outcome alone (scoring.sql's collapse_rule_of) reads none of them as the
+# verdict stored it. OUTCOME_HEALTH are those scoring.sql's
+# spell_health_of gives by that rule, from the run's seconds without the
+# trees trigger; a metric that reads another has no value there
+# (outcome_metrics).
+VERDICT_HEALTH = ("onset", "trees", "recovered", "absorbing", "unhealthy", "collapsed", "collapses", "flaps_per_min",
+                  "healthy_dwell_p50_s", "healthy_dwell_p90_s", "unhealthy_dwell_p50_s", "unhealthy_dwell_p90_s",
+                  "onset_after_drop_s", "onset_after_drop_censored", "recover_after_rise_s",
+                  "recover_after_rise_censored")
+OUTCOME_HEALTH = ("collapsed", "unhealthy", "collapses", "flaps_per_min", "unhealthy_dwell_p90_s",
+                  "onset_after_drop_s", "recover_after_rise_s")
+
+
+def getter_sql(sql, cols, ruled=False):
     """A metric's SQL with each field of r, v or j that `cols` (by table
-    letter: a set of column names, or None for any) lacks read as NULL."""
+    letter: a set of column names, or None for any) lacks read as NULL.
+    With `ruled`, as job_metrics_of reads it by its `collapse_rule`: by
+    'outcome' a field of the verdict's health (VERDICT_HEALTH) is
+    spell_health_of's (h: OUTCOME_HEALTH), or NULL where it gives none;
+    by 'verdict', and every other field, as without."""
     def sub(m):
         have = cols.get(m.group(1))
-        if have is None or m.group(2) in have:
-            return m.group(0)
-        return "(NULL::DOUBLE[])" if sql[m.end():m.end() + 1] == "[" else "NULL::DOUBLE"
+        null = "(NULL::DOUBLE[])" if sql[m.end():m.end() + 1] == "[" else "NULL::DOUBLE"
+        own = m.group(0) if have is None or m.group(2) in have else null
+        if not ruled or m.group(1) != "v" or m.group(2) not in VERDICT_HEALTH:
+            return own
+        by_outcome = f"h.{m.group(2)}" if m.group(2) in OUTCOME_HEALTH else null
+        return f"(CASE WHEN collapse_rule = 'outcome' THEN {by_outcome} ELSE {own} END)"
     return FIELD.sub(sub, sql)
+
+
+def outcome_metrics(suite=None):
+    """The METRICS (`suite`'s, by default this checkout's) that read the
+    verdict's health (VERDICT_HEALTH), as a comparison by outcome alone
+    scores them: (computed, left_out), the names in METRICS' order of
+    those whose health fields spell_health_of gives every one of
+    (OUTCOME_HEALTH: scored by that rule, under the same name), and of
+    those reading one it doesn't, which have no value there."""
+    computed, left_out = [], []
+    for name, sql, *_ in (suite or suite_module()).METRICS:
+        health = {f for t, f in FIELD.findall(sql) if t == "v" and f in VERDICT_HEALTH}
+        if health:
+            (computed if health <= set(OUTCOME_HEALTH) else left_out).append(name)
+    return computed, left_out
 
 
 def scoring_sql(cols, temp=False, suite=None):
@@ -3640,8 +3689,8 @@ def scoring_sql(cols, temp=False, suite=None):
            "-- Student's t at 97.5 % by degrees of freedom (catalog.py's t975).",
            "CREATE OR REPLACE TABLE t975 (df BIGINT, t DOUBLE);",
            f"INSERT INTO t975 VALUES {', '.join(f'({df}, {double(t)})' for df, t in t975().items())};"]
-    getters = ",\n       ".join(f"TRY_CAST(({getter_sql(sql, cols)}) AS DOUBLE) AS {ident(name)}"
-                               for name, sql, *_ in s.METRICS)
+    getters, ruled = (",\n       ".join(f"TRY_CAST(({getter_sql(sql, cols, by)}) AS DOUBLE) AS {ident(name)}"
+                                         for name, sql, *_ in s.METRICS) for by in (False, True))
     out.append(f"""-- Every source's copy of a job (the catalog's raw.runs): its run's own
 -- numbers, which another copy's needn't share (wall_s, rss_mb: its host's);
 -- one copy of a source's (catalog.py's ONE_COPY).
@@ -3651,17 +3700,27 @@ SELECT k, src, cell, arm, seed, trace, wall_s, rss_mb FROM raw.runs
 -- The metric values (metric_defs') of the runs in `runs`, a list of
 -- {{'k', 'src'}}, one a metric a run has a value of: k, src (the run's
 -- source, the job's own, jobs.src, where NULL), metric, value. A run reads
--- the job's row and verdict (r, v) and its own copy's numbers (j). DISTINCT
--- goes over the unnested columns, not in unnest's own SELECT: there DuckDB
+-- the job's row and verdict (r, v) and its own copy's numbers (j). By
+-- `collapse_rule` 'outcome' (a comparison of arms that ran different swarm
+-- controllers: collapse_rule_of) a metric that reads the verdict's health
+-- (catalog.py's VERDICT_HEALTH) reads it by outcome alone, from the run's
+-- seconds without the trees trigger (spell_health_of: OUTCOME_HEALTH), and
+-- has no value where that gives none; by 'verdict', as the verdict stored
+-- it; another name, or NULL, is an error, whatever the runs. DISTINCT goes
+-- over the unnested columns, not in unnest's own SELECT: there DuckDB
 -- (1.5.6) keeps a row per value of the first field alone.
-CREATE OR REPLACE MACRO job_metrics_of(runs) AS TABLE
+CREATE OR REPLACE MACRO job_metrics_of(runs, collapse_rule := 'verdict') AS TABLE
 SELECT k, src, metric, value FROM (UNPIVOT (
     SELECT u.k, coalesce(u.src, r.src) AS src,
-       {getters}
+       {ruled}
     FROM (SELECT DISTINCT k, src FROM (SELECT unnest(runs, recursive := true))) u JOIN rows r ON r.k = u.k
     LEFT JOIN verdicts v ON v.k = r.k AND v.src = r.src
+    LEFT JOIN (SELECT * FROM spell_health_of(runs) WHERE collapse_rule = 'outcome') h ON h.k = r.k AND h.src = r.src
     LEFT JOIN job_runs j ON j.k = u.k AND j.src = coalesce(u.src, r.src)
-) ON COLUMNS(* EXCLUDE (k, src)) INTO NAME metric VALUE value);
+) ON COLUMNS(* EXCLUDE (k, src)) INTO NAME metric VALUE value),
+(SELECT CASE WHEN collapse_rule IN ('verdict', 'outcome') THEN true
+             ELSE error('collapse rule ' || coalesce(collapse_rule, 'NULL') || ': verdict or outcome') END AS named) n_
+WHERE n_.named;
 -- Every job's metric values, its own source's (jobs.src), as
 -- job_metrics_of gives them.
 CREATE OR REPLACE VIEW job_metrics AS

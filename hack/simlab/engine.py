@@ -107,7 +107,10 @@ number as DOUBLE, a list as a list of its numbers and strings; only the
 names the statement has bind (the module refuses extra ones). The timeout
 is a timer whose interrupt holds the query's lock: closing the query
 stops and joins the timer before its connection is used again, so an
-interrupt meant for one query never reaches the next. `script` runs every
+interrupt meant for one query never reaches the next. A statement that
+names its comparison's collapse rule (RULE_CALL) runs with the session's
+rule set to it (`set_rule`), one that names more than one comparison's
+with none. `script` runs every
 statement of a script, as the CLI does, and returns the results of those
 the CLI prints; with `guard`, the gate's for an untrusted one, each
 statement passes the gate before any runs. `Pool` keeps `size` guarded readers for a server: a query
@@ -922,6 +925,15 @@ def as_text(conn, statement):
 # A statement's end as extract_statements leaves it: its semicolon, and
 # the whitespace and comments after it.
 TAIL = re.compile(r";(?:\s+|--[^\n]*(?:\n|$)|/\*.*?\*/)*$", re.S)
+# A statement's reading of the collapse rule of the arms it compares: its
+# call of scoring.sql's arms_rule or pair_rule over its own `$name`s.
+RULE_CALL = re.compile(r"\b(?:arms_rule|pair_rule)\s*\(\s*\$\w+(?:\s*,\s*\$\w+)*\s*\)")
+# A call of either, whatever it is over.
+RULE_NAMED = re.compile(r"\b(?:arms_rule|pair_rule)\s*\(")
+# A statement's comments, strings and quoted names.
+QUIET = re.compile(r'''--[^\n]*|/\*[\s\S]*?\*/|'(?:[^']|'')*'|"(?:[^"]|"")*"''')
+# The session variable scoring.sql's session_rule reads.
+RULE_VARIABLE = "collapse_rule"
 
 
 def timed_out(timeout_s, why=None):
@@ -930,18 +942,49 @@ def timed_out(timeout_s, why=None):
     return QueryError(f"interrupted at the timeout ({timeout_s:g} s)" + (f": {why}" if why else ""), 408)
 
 
+def set_rule(conn, sql, params):
+    """Sets `conn`'s session's collapse rule (scoring.sql's session_rule)
+    to the one the statement `sql` names for itself, its RULE_CALL outside
+    its comments, strings and quoted names, read on `conn` with `params`:
+    the statement then plans with its rule a constant, and under 'verdict'
+    plans no read of its runs' seconds. Whether it set one: none for a
+    statement that names no rule, for one whose calls of arms_rule and
+    pair_rule aren't all one RULE_CALL, whitespace aside (it compares more
+    than one set of arms, and each call reads its own arms' rule), or for
+    one whose call fails (the statement's own run says how). The caller
+    resets RULE_VARIABLE after the statement."""
+    text = QUIET.sub(" ", sql)
+    found = RULE_CALL.findall(text)
+    calls = {re.sub(r"\s+", "", c) for c in found}
+    if len(calls) != 1 or len(RULE_NAMED.findall(text)) != len(found):
+        return False
+    try:
+        call = one(conn, f"SELECT {calls.pop()}")
+        (rule,) = conn.execute(call, bind(call, params or {})).fetchone()
+    except duckdb.InterruptException:
+        raise
+    except (duckdb.Error, QueryError):
+        return False
+    if rule not in ("verdict", "outcome"):
+        return False
+    conn.execute(f"SET VARIABLE {RULE_VARIABLE} = {q(rule)}")
+    return True
+
+
 def run(conn, sql, params=None, max_rows=None, timeout_s=None, guard=False, text=False, temporal_text=False):
     """Runs `sql`, one statement, on `conn`: through `gate` when `guard`,
-    its parameters bound from `params`, its rows streamed to `max_rows`
-    (all of them when None), interrupted at `timeout_s`; with `text` its
-    values DuckDB's strings, with `temporal_text` those of its top-level
-    dates, times and timestamps. QueryError says what failed, and how
-    (status)."""
+    its parameters bound from `params`, under the collapse rule it names
+    (set_rule), its rows streamed to `max_rows` (all of them when None),
+    interrupted at `timeout_s`; with `text` its values DuckDB's strings,
+    with `temporal_text` those of its top-level dates, times and
+    timestamps. QueryError says what failed, and how (status)."""
     t0 = time.perf_counter()
     deadline = Deadline(conn, timeout_s) if timeout_s else None
+    ruled = False
     try:
         statement = gate(conn, sql) if guard else one(conn, sql)
         values = bind(statement, params or {})
+        ruled = set_rule(conn, sql, params)
         query, cast = statement, {}
         if text and statement.type == duckdb.StatementType.SELECT:
             query = as_text(conn, statement) or statement
@@ -960,6 +1003,10 @@ def run(conn, sql, params=None, max_rows=None, timeout_s=None, guard=False, text
     finally:
         if deadline:
             deadline.close()
+        if ruled:
+            # After the timer's end: its interrupt is the statement's alone.
+            with contextlib.suppress(duckdb.Error):
+                conn.execute(f"RESET VARIABLE {RULE_VARIABLE}")
     truncated = max_rows is not None and len(rows) > max_rows
     if truncated:
         rows = rows[:max_rows]

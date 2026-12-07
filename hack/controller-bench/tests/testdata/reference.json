@@ -1,5 +1,5 @@
 {
- "about": "The controller bench's reference fixture (objective.reference): made-up runs of five arms over cells, and judgements of them, each of its arm against its base over its cells at its seeds. The first five, over the first seven cells at seeds 1 to 8, exercise every gate item, every break kind arm_score gives an unranked arm (collapsed, worse, guard, below_one) and every waiver (an infeasible cell, a pair under the feasibility threshold, defector_saturated, a base that collapsed, a break Holm's step-down leaves uncounted), and a pair missing. The others hold cases on both sides of each threshold and comparison the judgement path decides by, each cell's why saying which: the collapse verdict's (dev-verdicts, a cell for each series shape), arm_score's rules and waiver (dev-breaks), the primary's bound and collapse test and the wire's bound (dev-tie, dev-near, dev-alpha, dev-alpha-tie), the pair margins' threshold (dev-margins), Holm's step (validation-holm), runs without a verdict and the trees' reading of a second's hits (dev-unjudged), a series without hits (dev-hits-absent), and Holm's families, a rule and metric each, an unjudged break (its p 0) beside a collapsed break at the step (validation-unjudged); tests/mutate_reference.py holds each such change to changing a judgement. Each run is its series shape (series, as objective.series_of reads one; verdict.py judges whether it collapsed), or null for a run the index judged nothing of (no verdict), then its row's columns; written is what a media cell's base runs wrote each second. Every ledger header records the judgements; a rebaseline re-judges them and refuses any difference. Fixed: a change to it is refused as any other difference.",
+ "about": "The controller bench's reference fixture (objective.reference): made-up runs of six arms over cells, and judgements of them, each of its arm against its base over its cells at its seeds. The first five, over the first seven cells at seeds 1 to 8, exercise every gate item, every break kind arm_score gives an unranked arm (collapsed, worse, guard, below_one) and every waiver (an infeasible cell, a pair under the feasibility threshold, defector_saturated, a base that collapsed, a break Holm's step-down leaves uncounted), and a pair missing. The others hold cases on both sides of each threshold and comparison the judgement path decides by, each cell's why saying which: the collapse verdict's (dev-verdicts, a cell for each series shape), arm_score's rules and waiver (dev-breaks), the primary's bound and collapse test and the wire's bound (dev-tie, dev-near, dev-alpha, dev-alpha-tie), the pair margins' threshold (dev-margins), Holm's step (validation-holm), runs without a verdict and the trees' reading of a second's hits (dev-unjudged), a series without hits (dev-hits-absent), and Holm's families, a rule and metric each, an unjudged break (its p 0) beside a collapsed break at the step (validation-unjudged), and the rule that counts the collapses of arms of different swarm controllers, by outcome alone (dev-controllers, a legacy base against an arm whose series have no hits: the base's runs collapsed on their trees alone in no count, the collapse test's or the guards', both sides' collapsed on delivery, each of the outcome's readings and bounds, a run without a verdict; dev-controllers-swapped, the legacy arm's; dev-controller-names, unset, off and legacy one controller, judged by the verdict; dev-controllers-media and dev-media-trees, a media cell's kept pairs, counted by outcome and by the verdict; dev-controllers-lacking, runs whose verdict's seconds or startup the catalog lacks, unjudged by outcome where the verdict collapsed them and runs that didn't collapse where it didn't); tests/mutate_reference.py holds each such change to changing a judgement. Each run is its series shape (series, as objective.series_of reads one; verdict.py judges whether it collapsed), or null for a run the index judged nothing of (no verdict), then its row's columns; written is what a media cell's base runs wrote each second, and lacks what the catalog lacks of a run's verdict (seconds, or startup). A judgement's settings are those a use's arms would run its base and its arm with (none by default): where they name different swarm controllers (STRIMS_SIM_CONTROLLER) its collapses are counted by outcome alone, else by the verdict. Every ledger header records the judgements; a rebaseline re-judges them and refuses any difference. Fixed: a change to it is refused as any other difference.",
  "series": {
   "healthy": {
    "why": "every second healthy"
@@ -104,6 +104,42 @@
   "hits-absent": {
    "why": "no hits at all (a series without them, as another controller's may be), no tree share in any second: healthy; collapsed where a series without hits is read as 0 hits a second",
    "hits": false
+  },
+  "absent-collapsed": {
+   "why": "no hits at all, lag 10000 ms from second 26 for 30 s: collapsed",
+   "hits": false,
+   "set": [["lag", 26, 56, 10000]]
+  },
+  "absent-delivery-under": {
+   "why": "no hits at all, 94.6 of 100 frames in seconds 30 to 49: collapsed, on delivery alone",
+   "hits": false,
+   "set": [["frames", 30, 50, 94.6]]
+  },
+  "absent-lag-over-high": {
+   "why": "no hits at all, lag 4224 ms, 4256 in seconds 30 to 37: collapsed, on 8 seconds of a high lag alone",
+   "hits": false,
+   "lag": 4224,
+   "set": [["lag", 30, 38, 4256]]
+  },
+  "absent-floor-over": {
+   "why": "no hits at all, lag rising 80 ms a second from 800 ms in seconds 26 to 39: collapsed, on 8 seconds of a rising lag alone",
+   "hits": false,
+   "ramp": [["lag", 26, 40, 800, 80]]
+  },
+  "absent-streak-8-at-startup": {
+   "why": "no hits at all, lag 10000 ms in seconds 18 to 25: 8 unhealthy seconds, the last the startup's last: collapsed",
+   "hits": false,
+   "set": [["lag", 18, 26, 10000]]
+  },
+  "absent-streak-8-before-startup": {
+   "why": "no hits at all, lag 10000 ms in seconds 17 to 24: 8 unhealthy seconds ending before the startup's last: healthy",
+   "hits": false,
+   "set": [["lag", 17, 25, 10000]]
+  },
+  "absent-streak-7": {
+   "why": "no hits at all, lag 10000 ms in seconds 30 to 36: 7 unhealthy seconds: healthy",
+   "hits": false,
+   "set": [["lag", 30, 37, 10000]]
   }
  },
  "cells": [
@@ -314,6 +350,60 @@
   {
    "name": "media-unjudged",
    "why": "a media cell as media (its base's runs at seeds 3 and 4 dropped from the primary, under THRESHOLD): the base's run at seed 6 has no verdict and the arm's collapsed, the arm's at seed 7 collapsed: the collapse test over the kept pairs with both verdicts (seeds 1, 2, 5, 7 and 8: 0 and 1 of 5), seed 6 missing from the primary, an unjudged break of 1 seed",
+   "test": "meter_corpus::meter_corpus",
+   "env": {
+    "STRIMS_SIM_CAL_MESH": "full",
+    "STRIMS_SIM_CAL_SECS": "60",
+    "STRIMS_SIM_CAL_SEED_UP_MBIT": "3.136516",
+    "STRIMS_SIM_CAL_VIEWERS": "3",
+    "STRIMS_SIM_HOSTILE": "off",
+    "STRIMS_SIM_CORPUS": "star",
+    "STRIMS_SIM_CORPUS_KBIT": "2097.152c"
+   }
+  },
+  {
+   "name": "outcome-trees",
+   "why": "the base's runs at seeds 1 to 5 run series share-under, collapsed on its trees alone, which the outcome doesn't read; the arm's run absent-delivery-under: by outcome none of the base's and 5 of the arm's 8 runs collapsed, Fisher p 0.026, a collapse break (none by the verdict: 5 of each)"
+  },
+  {
+   "name": "outcome-delivery",
+   "why": "both sides' runs at seeds 1 to 5 collapsed on delivery (delivery-under, and absent-delivery-under): 5 of each side's 8 by outcome as by the verdict, no collapse break"
+  },
+  {
+   "name": "outcome-guard",
+   "why": "the base's runs at seeds 2, 5 and 7 run series share-under: by outcome the base never collapsed, and the arm's join_p90_ms x1.3 breaks its guard (none by the verdict, as in base-collapsed)"
+  },
+  {
+   "name": "outcome-lag-over-high",
+   "why": "the arm's seed 5 runs series absent-lag-over-high, seeds 1 to 4 absent-collapsed, the base's none: the arm's 4 or 5 collapsed runs of 8 against none, Fisher p 0.077 or 0.026, breaks on the outcome's reading of a high lag and on its spell's 8 seconds"
+  },
+  {
+   "name": "outcome-floor-over",
+   "why": "the arm's seed 5 runs series absent-floor-over, seeds 1 to 4 absent-collapsed, the base's none: the arm's 4 or 5 collapsed runs of 8 against none, Fisher p 0.077 or 0.026, breaks on the outcome's reading of a rising lag"
+  },
+  {
+   "name": "outcome-streak-8-at-startup",
+   "why": "the arm's seed 5 runs series absent-streak-8-at-startup, seeds 1 to 4 absent-collapsed, the base's none: the arm's 4 or 5 collapsed runs of 8 against none, Fisher p 0.077 or 0.026, breaks on the outcome's spell lasting to the startup's last second"
+  },
+  {
+   "name": "outcome-streak-8-before-startup",
+   "why": "the arm's seed 5 runs series absent-streak-8-before-startup, seeds 1 to 4 absent-collapsed, the base's none: the arm's 4 or 5 collapsed runs of 8 against none, Fisher p 0.077 or 0.026, breaks on the outcome's startup"
+  },
+  {
+   "name": "outcome-streak-7",
+   "why": "the arm's seed 5 runs series absent-streak-7, seeds 1 to 4 absent-collapsed, the base's none: the arm's 4 or 5 collapsed runs of 8 against none, Fisher p 0.077 or 0.026, breaks on the outcome's spell of 8 seconds"
+  },
+  {
+   "name": "outcome-unjudged",
+   "why": "the arm's run at seed 1 has no verdict: by outcome too it is no run that didn't collapse, an unjudged break, its pair missing from the primary"
+  },
+  {
+   "name": "outcome-lacking",
+   "why": "the catalog lacks the seconds of the arm's runs at seeds 1 (absent-collapsed) and 2 (hits-absent), and the startup of its run at seed 3 (absent-collapsed): by outcome the two the verdict collapsed are unjudged, an unjudged break of 2 seeds, their pairs missing from the primary, and the one it didn't collapse is a run that didn't"
+  },
+  {
+   "name": "outcome-media",
+   "why": "a media cell as media (the base's runs at seeds 3 and 4 dropped from the primary, under THRESHOLD), the base's runs at seeds 5 and 6 running series share-under, collapsed on their trees alone: the primary's collapses, counted from the kept pairs, are 2 of the base's 6 by the verdict and none by outcome",
    "test": "meter_corpus::meter_corpus",
    "env": {
     "STRIMS_SIM_CAL_MESH": "full",
@@ -799,6 +889,116 @@
     "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, 2097.152, 1.0],
     "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, 2097.152, 1.0],
     "6": [null, 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, 2097.152, 1.0],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, 2097.152, 1.0],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, 2097.152, 1.0]
+   },
+   "outcome-trees": {
+    "1": ["share-under", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["share-under", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["share-under", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["share-under", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["share-under", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "outcome-delivery": {
+    "1": ["delivery-under", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["delivery-under", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["delivery-under", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["delivery-under", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["delivery-under", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "outcome-guard": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["share-under", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["share-under", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["share-under", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "outcome-lag-over-high": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "outcome-floor-over": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "outcome-streak-8-at-startup": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "outcome-streak-8-before-startup": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "outcome-streak-7": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "outcome-unjudged": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "outcome-lacking": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["healthy", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["healthy", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "outcome-media": {
+    "1": ["healthy", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, 2097.152, 1.0],
+    "2": ["healthy", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, 2097.152, 1.0],
+    "3": ["healthy", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, 2097.152, 1.0],
+    "4": ["healthy", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, 2097.152, 1.0],
+    "5": ["share-under", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, 2097.152, 1.0],
+    "6": ["share-under", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, 2097.152, 1.0],
     "7": ["healthy", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, 2097.152, 1.0],
     "8": ["healthy", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, 2097.152, 1.0]
    }
@@ -1421,6 +1621,138 @@
     "6": ["collapsed", 1090.8, 1308.96, 2300.0, 3240.0, 2680.0, 0.995, 2181.6, 4000.0, 1.112, 2097.152, 1.0],
     "7": ["collapsed", 1202.85, 1443.42, 2420.5, 3378.4, 2791.3, 0.995, 2405.7, 4000.0, 1.114, 2097.152, 1.0],
     "8": ["healthy", 842.4, 1010.88, 2352.0, 3253.6, 2685.2, 0.995, 1684.8, 4000.0, 1.116, 2097.152, 1.0]
+   },
+   "outcome-media": {
+    "1": ["healthy", 945.0, 1134.0, 2091.0, 3100.8, 2580.6, 0.995, 1890.0, 4000.0, 1.102, 2097.152, 1.0],
+    "2": ["healthy", 1112.4, 1334.88, 2037.0, 2987.6, 2483.2, 0.995, 2224.8, 4000.0, 1.104, 2097.152, 1.0],
+    "3": ["healthy", 3969.0, 4762.8, 2171.5, 3151.2, 2615.9, 0.995, 7938.0, 4000.0, 1.106, 2097.152, 1.0],
+    "4": ["healthy", 2754.0, 3304.8, 2178.0, 3128.4, 2593.8, 0.995, 5508.0, 4000.0, 1.108, 2097.152, 1.0],
+    "5": ["healthy", 916.65, 1099.98, 2340.0, 3328.0, 2756.0, 0.995, 1833.3, 4000.0, 1.11, 2097.152, 1.0],
+    "6": ["healthy", 1090.8, 1308.96, 2300.0, 3240.0, 2680.0, 0.995, 2181.6, 4000.0, 1.112, 2097.152, 1.0],
+    "7": ["healthy", 1202.85, 1443.42, 2420.5, 3378.4, 2791.3, 0.995, 2405.7, 4000.0, 1.114, 2097.152, 1.0],
+    "8": ["healthy", 842.4, 1010.88, 2352.0, 3253.6, 2685.2, 0.995, 1684.8, 4000.0, 1.116, 2097.152, 1.0]
+   }
+  },
+  "pull": {
+   "outcome-trees": {
+    "1": ["absent-delivery-under", 945.0, 1134.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["absent-delivery-under", 1080.0, 1296.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["absent-delivery-under", 1215.0, 1458.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["absent-delivery-under", 810.0, 972.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["absent-delivery-under", 945.0, 1134.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["hits-absent", 1080.0, 1296.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["hits-absent", 1215.0, 1458.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["hits-absent", 810.0, 972.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "outcome-delivery": {
+    "1": ["absent-delivery-under", 945.0, 1134.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["absent-delivery-under", 1080.0, 1296.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["absent-delivery-under", 1215.0, 1458.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["absent-delivery-under", 810.0, 972.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["absent-delivery-under", 945.0, 1134.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["hits-absent", 1080.0, 1296.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["hits-absent", 1215.0, 1458.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["hits-absent", 810.0, 972.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "outcome-guard": {
+    "1": ["hits-absent", 945.0, 1134.0, 2665.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["hits-absent", 1080.0, 1296.0, 2730.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["hits-absent", 1215.0, 1458.0, 2795.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["hits-absent", 810.0, 972.0, 2860.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["hits-absent", 945.0, 1134.0, 2925.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["hits-absent", 1080.0, 1296.0, 2990.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["hits-absent", 1215.0, 1458.0, 3055.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["hits-absent", 810.0, 972.0, 3120.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "outcome-lag-over-high": {
+    "1": ["absent-collapsed", 945.0, 1134.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["absent-collapsed", 1080.0, 1296.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["absent-collapsed", 1215.0, 1458.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["absent-collapsed", 810.0, 972.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["absent-lag-over-high", 945.0, 1134.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["hits-absent", 1080.0, 1296.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["hits-absent", 1215.0, 1458.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["hits-absent", 810.0, 972.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "outcome-floor-over": {
+    "1": ["absent-collapsed", 945.0, 1134.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["absent-collapsed", 1080.0, 1296.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["absent-collapsed", 1215.0, 1458.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["absent-collapsed", 810.0, 972.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["absent-floor-over", 945.0, 1134.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["hits-absent", 1080.0, 1296.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["hits-absent", 1215.0, 1458.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["hits-absent", 810.0, 972.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "outcome-streak-8-at-startup": {
+    "1": ["absent-collapsed", 945.0, 1134.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["absent-collapsed", 1080.0, 1296.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["absent-collapsed", 1215.0, 1458.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["absent-collapsed", 810.0, 972.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["absent-streak-8-at-startup", 945.0, 1134.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["hits-absent", 1080.0, 1296.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["hits-absent", 1215.0, 1458.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["hits-absent", 810.0, 972.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "outcome-streak-8-before-startup": {
+    "1": ["absent-collapsed", 945.0, 1134.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["absent-collapsed", 1080.0, 1296.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["absent-collapsed", 1215.0, 1458.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["absent-collapsed", 810.0, 972.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["absent-streak-8-before-startup", 945.0, 1134.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["hits-absent", 1080.0, 1296.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["hits-absent", 1215.0, 1458.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["hits-absent", 810.0, 972.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "outcome-streak-7": {
+    "1": ["absent-collapsed", 945.0, 1134.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["absent-collapsed", 1080.0, 1296.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["absent-collapsed", 1215.0, 1458.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["absent-collapsed", 810.0, 972.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["absent-streak-7", 945.0, 1134.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["hits-absent", 1080.0, 1296.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["hits-absent", 1215.0, 1458.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["hits-absent", 810.0, 972.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "outcome-unjudged": {
+    "1": [null, 945.0, 1134.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["hits-absent", 1080.0, 1296.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["hits-absent", 1215.0, 1458.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["hits-absent", 810.0, 972.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["hits-absent", 945.0, 1134.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["hits-absent", 1080.0, 1296.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["hits-absent", 1215.0, 1458.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["hits-absent", 810.0, 972.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "outcome-lacking": {
+    "1": ["absent-collapsed", 945.0, 1134.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "2": ["hits-absent", 1080.0, 1296.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "3": ["absent-collapsed", 1215.0, 1458.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "4": ["hits-absent", 810.0, 972.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.0, null, null],
+    "5": ["hits-absent", 945.0, 1134.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.0, null, null],
+    "6": ["hits-absent", 1080.0, 1296.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.0, null, null],
+    "7": ["hits-absent", 1215.0, 1458.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.0, null, null],
+    "8": ["hits-absent", 810.0, 972.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.0, null, null]
+   },
+   "verdict-share-under": {
+    "1": ["hits-absent", 1050.0, 1260.0, 2050.0, 3040.0, 2530.0, 0.995, 2100.0, 4000.0, 1.102, null, null],
+    "2": ["hits-absent", 1200.0, 1440.0, 2100.0, 3080.0, 2560.0, 0.995, 2400.0, 4000.0, 1.104, null, null],
+    "3": ["hits-absent", 1350.0, 1620.0, 2150.0, 3120.0, 2590.0, 0.995, 2700.0, 4000.0, 1.106, null, null],
+    "4": ["hits-absent", 900.0, 1080.0, 2200.0, 3160.0, 2620.0, 0.995, 1800.0, 4000.0, 1.108, null, null],
+    "5": ["hits-absent", 1050.0, 1260.0, 2250.0, 3200.0, 2650.0, 0.995, 2100.0, 4000.0, 1.11, null, null],
+    "6": ["hits-absent", 1200.0, 1440.0, 2300.0, 3240.0, 2680.0, 0.995, 2400.0, 4000.0, 1.112, null, null],
+    "7": ["hits-absent", 1350.0, 1620.0, 2350.0, 3280.0, 2710.0, 0.995, 2700.0, 4000.0, 1.114, null, null],
+    "8": ["hits-absent", 900.0, 1080.0, 2400.0, 3320.0, 2740.0, 0.995, 1800.0, 4000.0, 1.116, null, null]
+   },
+   "outcome-media": {
+    "1": ["hits-absent", 945.0, 1134.0, 2091.0, 3100.8, 2580.6, 0.995, 1890.0, 4000.0, 1.102, 2097.152, 1.0],
+    "2": ["hits-absent", 1112.4, 1334.88, 2037.0, 2987.6, 2483.2, 0.995, 2224.8, 4000.0, 1.104, 2097.152, 1.0],
+    "3": ["hits-absent", 3969.0, 4762.8, 2171.5, 3151.2, 2615.9, 0.995, 7938.0, 4000.0, 1.106, 2097.152, 1.0],
+    "4": ["hits-absent", 2754.0, 3304.8, 2178.0, 3128.4, 2593.8, 0.995, 5508.0, 4000.0, 1.108, 2097.152, 1.0],
+    "5": ["hits-absent", 916.65, 1099.98, 2340.0, 3328.0, 2756.0, 0.995, 1833.3, 4000.0, 1.11, 2097.152, 1.0],
+    "6": ["hits-absent", 1090.8, 1308.96, 2300.0, 3240.0, 2680.0, 0.995, 2181.6, 4000.0, 1.112, 2097.152, 1.0],
+    "7": ["hits-absent", 1202.85, 1443.42, 2420.5, 3378.4, 2791.3, 0.995, 2405.7, 4000.0, 1.114, 2097.152, 1.0],
+    "8": ["hits-absent", 842.4, 1010.88, 2352.0, 3253.6, 2685.2, 0.995, 1684.8, 4000.0, 1.116, 2097.152, 1.0]
    }
   }
  },
@@ -1455,6 +1787,25 @@
     "6": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
     "7": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
     "8": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25]
+   },
+   "outcome-media": {
+    "1": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
+    "2": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
+    "3": [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
+    "4": [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
+    "5": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
+    "6": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
+    "7": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25],
+    "8": [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25]
+   }
+  }
+ },
+ "lacks": {
+  "pull": {
+   "outcome-lacking": {
+    "1": "seconds",
+    "2": "seconds",
+    "3": "startup"
    }
   }
  },
@@ -1617,6 +1968,94 @@
    "infeasible": [],
    "novel": null,
    "cells": ["unjudged", "verdict-streak-8-at-startup"],
+   "seeds": [1, 2, 3, 4, 5, 6, 7, 8]
+  },
+  {
+   "name": "dev-controllers",
+   "base": "base",
+   "arm": "pull",
+   "settings": {
+    "arm": {
+     "STRIMS_SIM_CONTROLLER": "pull"
+    }
+   },
+   "split": "dev",
+   "infeasible": [],
+   "novel": null,
+   "cells": ["outcome-trees", "outcome-delivery", "outcome-guard", "outcome-lag-over-high", "outcome-floor-over", "outcome-streak-8-at-startup", "outcome-streak-8-before-startup", "outcome-streak-7", "outcome-unjudged"],
+   "seeds": [1, 2, 3, 4, 5, 6, 7, 8]
+  },
+  {
+   "name": "dev-controllers-swapped",
+   "base": "pull",
+   "arm": "probe",
+   "settings": {
+    "base": {
+     "STRIMS_SIM_CONTROLLER": "pull"
+    }
+   },
+   "split": "dev",
+   "infeasible": [],
+   "novel": null,
+   "cells": ["verdict-share-under"],
+   "seeds": [1, 2, 3, 4, 5, 6, 7, 8]
+  },
+  {
+   "name": "dev-controller-names",
+   "base": "base",
+   "arm": "probe",
+   "settings": {
+    "base": {
+     "STRIMS_SIM_CONTROLLER": "legacy"
+    },
+    "arm": {
+     "STRIMS_SIM_CONTROLLER": " off "
+    }
+   },
+   "split": "dev",
+   "infeasible": [],
+   "novel": null,
+   "cells": ["verdict-share-under"],
+   "seeds": [1, 2, 3, 4, 5, 6, 7, 8]
+  },
+  {
+   "name": "dev-controllers-media",
+   "base": "base",
+   "arm": "pull",
+   "settings": {
+    "arm": {
+     "STRIMS_SIM_CONTROLLER": "pull"
+    }
+   },
+   "split": "dev",
+   "infeasible": [],
+   "novel": null,
+   "cells": ["outcome-media"],
+   "seeds": [1, 2, 3, 4, 5, 6, 7, 8]
+  },
+  {
+   "name": "dev-media-trees",
+   "base": "base",
+   "arm": "probe",
+   "split": "dev",
+   "infeasible": [],
+   "novel": null,
+   "cells": ["outcome-media"],
+   "seeds": [1, 2, 3, 4, 5, 6, 7, 8]
+  },
+  {
+   "name": "dev-controllers-lacking",
+   "base": "base",
+   "arm": "pull",
+   "settings": {
+    "arm": {
+     "STRIMS_SIM_CONTROLLER": "pull"
+    }
+   },
+   "split": "dev",
+   "infeasible": [],
+   "novel": null,
+   "cells": ["outcome-lacking"],
    "seeds": [1, 2, 3, 4, 5, 6, 7, 8]
   }
  ]

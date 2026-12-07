@@ -156,6 +156,10 @@
               },
               {
                 "field": "structural"
+              },
+              {
+                "field": "collapse_rule",
+                "title": "collapse rule"
               }
             ]
           }
@@ -336,6 +340,10 @@
               },
               {
                 "field": "structural"
+              },
+              {
+                "field": "collapse_rule",
+                "title": "collapse rule"
               }
             ]
           }

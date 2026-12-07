@@ -13,7 +13,10 @@
   cell's name and no cell's number: those stay in the ledger's private
   store.
 
-  render(kind, base, results) -> str
+Every view's first line says the rule the use's collapses were counted by
+(ledger.use_rule), which its caller gives.
+
+  render(kind, base, results, collapse_rule) -> str
                  results [(arm name, Judgement, ArmScore or None,
                  Scorecard or None)], in the arms' order
 """
@@ -22,6 +25,9 @@ import objective
 import spec
 
 KINDS = ("collapsed", "worse", "guard", "below_one")
+# A view's words for each collapse rule (simlab.scoring's).
+RULES = {objective.scoring.VERDICT: "collapses by the verdict",
+         objective.scoring.OUTCOME: "collapses by delivery and lag alone, the arms running different swarm controllers"}
 
 
 def word(ok):
@@ -84,9 +90,9 @@ def full(name, base, j, score=None, card=None):
     return text
 
 
-def render(kind, base, results):
+def render(kind, base, results, collapse_rule):
     split = spec.KINDS[kind]["split"]
     parts = []
     for name, j, score, card in results:
         parts.append(held(name, base, j) if split in objective.HELD else full(name, base, j, score, card))
-    return f"{kind} use, {split} split\n\n" + "\n".join(parts)
+    return f"{kind} use, {split} split; {RULES[collapse_rule]}\n\n" + "\n".join(parts)

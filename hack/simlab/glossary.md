@@ -50,7 +50,17 @@ them, so a change here changes that prompt too.
   counts as a collapse. The trees trigger reads the legacy controller's
   push hits: under another controller a series has none, so its
   `hit_share` is NULL, `trees_bad` false and `trees` NULL in every
-  second, and only delivery and lag can collapse it.
+  second, and only delivery and lag can collapse it. A comparison of
+  arms that ran different swarm controllers therefore counts every arm's
+  collapses, the legacy controller's too, by delivery and lag alone
+  (`collapsed_of`: the same rule with `trees_bad` left out), and says so.
+  The metrics of a run's health (`unhealthy`, `collapses`,
+  `flaps_per_min`, `unhealthy_dwell_p90_s`, `onset_after_drop_s`,
+  `recover_after_rise_s`) follow the comparison's rule under their own
+  names: by delivery and lag alone they are read from the run's seconds
+  with `trees_bad` left out (`spell_health_of`, `health_of`), and its
+  spells are `episodes_of`'s; the `verdicts` and `episodes` tables hold
+  the verdict's whatever the comparison.
 - **Phases.** What each second is, from the run's scenario events by one
   rule (`describe phases` gives it, the phases and their anchors):
   `startup` (the run's first 25 s, and a viewer's first 20 s after each
@@ -98,7 +108,12 @@ them, so a change here changes that prompt too.
   series, or its source isn't judged yet) is in no count, collapsed or
   not: `collapse_test` counts the seeds whose run on either side has none
   (`unjudged`), `arm_score` breaks the arm in such a cell, and a cell
-  holding one isn't structural.
+  holding one isn't structural. A comparison counts by one rule
+  (`collapse_rule_of`): the verdict's, or delivery and lag alone where
+  its arms ran different swarm controllers; `verdicts.collapsed` is the
+  verdict's whatever the comparison. By delivery and lag alone a run the
+  verdict collapsed whose seconds the catalog lacks is in no count
+  either: the trees alone may have collapsed it.
 - **Startup tails and steady spikes.** Always say which a tail is. A high
   lag p99 can be the startup of an adversarial cell (every viewer joins
   while the trees form, which no real audience does at once) or spikes in

@@ -35,7 +35,8 @@ def rescores(ledger, L, done):
     kept, in the catalog that scored it, each catalog indexed first: {id:
     [{arm, judgement}]}, None for a use whose catalog lost some of its
     runs' rows, {error} where it fails (rescore_failed: a held use's by its
-    kind alone)."""
+    kind alone), as where its line records another collapse rule than the
+    code gives its arms (use_rule)."""
     roots = []
     for e in done:
         if (root := L.sim_db if ledger.is_held(e) else None) not in roots:
@@ -54,7 +55,9 @@ def rescores(ledger, L, done):
                 if ledger.rows_gone(sides):
                     out[e["id"]] = None
                     continue
-                _, tables = ledger.score_arms(e["kind"], e["arms"], cells, seeds, sides, cards=False)
+                # A commit's ledger without use_rule names its own rule.
+                rule = {"rule": ledger.use_rule(e)} if hasattr(ledger, "use_rule") else {}
+                _, tables = ledger.score_arms(e["kind"], e["arms"], cells, seeds, sides, cards=False, **rule)
             out[e["id"]] = [{"arm": t["arm"], "judgement": json.loads(json.dumps(t["judgement"]))} for t in tables]
         except (Exception, SystemExit) as x:
             out[e["id"]] = {"error": ledger.rescore_failed(e, x)}

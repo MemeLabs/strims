@@ -116,9 +116,15 @@ join (simlab.verdict), so trickle cells need the stream to run past the last
 arrival and its grace.
 
 The scorecard, per cell, shows the seeds whose runs collapsed (8 unhealthy
-seconds in a row, lasting past the first 15 when viewers start with the
-seed) under each, with a Fisher exact test,
-then each metric's base and working-tree medians
+seconds in a row lasting past the run's startup) under each, with a
+Fisher exact test. One rule says which seconds are unhealthy, for both
+sides: the verdict's (the push trees fail, too little is delivered, or
+the lag is high or rising), or, where in some cell the sides ran
+different swarm controllers, delivery and lag alone (the trees trigger
+reads the legacy controller's push hits). The scorecard says when it is
+the second, and which metrics it then holds for (unhealthy, collapses and
+the spells', read from the seconds by that rule under their own names).
+Then each metric's base and working-tree medians
 and the paired effect over seeds: the geometric mean ratio of B to A for
 rates and times, the mean difference for shares, with a 95 % t-interval. A metric moved when the interval excludes no change and the
 effect passes its tie band; it is then marked better (+) or worse (-) by
@@ -314,8 +320,11 @@ def race_table(title, scores, per_cell=False):
     ratios, the guardrails it broke and the guards its cells waived (a cell
     and metric each); with `per_cell`, each cell's collapses and lag p99
     ratio under it, and the cell's waivers and seeds without a verdict as
-    the arm score's line of the cell names them (ArmScore.text)."""
-    out = [f"\n{title}: {len(scores)} arms",
+    the arm score's line of the cell names them (ArmScore.text). Under
+    its title, the rule the scores' collapses were counted by where it is
+    by outcome alone (ArmScore.collapse_rule: the race's one, race_rule)."""
+    by_outcome = any(sc.collapse_rule == scoring.OUTCOME for sc in scores.values())
+    out = [f"\n{title}: {len(scores)} arms", *([f"   {scoring.OUTCOME_TEXT}"] if by_outcome else []),
            f"   {'arm':58} collapsed (base)   p99 ratio  wire ratio   guardrails"]
     for arm in sorted(scores, key=lambda x: scores[x].rank_key):
         sc = scores[arm]
@@ -331,10 +340,25 @@ def race_table(title, scores, per_cell=False):
     return out
 
 
+def local_rule(cells, envs):
+    """The collapse rule (scoring.rule_of) of local arms with the settings
+    `envs` over `cells`: the catalog's job of a local run records its
+    cell's settings alone."""
+    return scoring.rule_of(envs, [c["env"] for c in cells])
+
+
+def race_rule(cells, knob, arms):
+    """The one collapse rule of a race of `arms` (flag tuples of `knob`,
+    design's) and its base over `cells` (local_rule): every round's scores
+    are counted by it, whichever arms the round keeps."""
+    return local_rule(cells, [{}, *({knob: ",".join(arm)} for arm in arms)])
+
+
 def race(a, cells, count, sha, base, sims, union):
     flags = [f.strip() for f in a.flags.split(",") if f.strip()]
     knob = a.knob.strip()
     tree = {sim: lab.tree_binary(sim, base[sim]) for sim in sims}
+    rule = race_rule(cells, knob, design(flags))
 
     def arm_runs(arm, seeds):
         env = {knob: ",".join(arm)}
@@ -350,7 +374,8 @@ def race(a, cells, count, sha, base, sims, union):
             runs.update(r)
         rows, failures = lab.run_cells(cells, runs, a.slots, a.mem_gib)
         base_rows = union(rows, [label for label, _ in base.values()])
-        scores = {arm: scoring.arm_score(cells, base_rows, union(rows, labels[arm]), **ranked(a)) for arm in arms}
+        scores = {arm: scoring.arm_score(cells, base_rows, union(rows, labels[arm]), **ranked(a), collapse_rule=rule)
+                  for arm in arms}
         print("\n".join(race_table(title, scores, per_cell)))
         for f in failures:
             print("   FAILURE " + f)
@@ -406,12 +431,15 @@ def farm(a, cells):
     others = [v for v in values if v != base]
     # A --refs arm is its own commit; a --sets arm runs the one commit.
     label = (lambda v: f"{arms[v][:8]} {v}") if a.refs else (lambda v: f"{sha[:8]} {v}")
+    # Every arm of the run by the one rule; one arm's is its own query's.
+    rule = scoring.collapse_rule(rows[base], *(rows[v] for v in others)) if len(others) > 1 else None
     for v in others:
         title = f"{label(v)} against {label(base)}" if a.refs else f"{v} against {base} at {sha[:8]}"
-        print(scoring.arm_score(cells, rows[base], rows[v], title, **ranked(a)).text(), end="")
+        print(scoring.arm_score(cells, rows[base], rows[v], title, **ranked(a), collapse_rule=rule).text(), end="")
     for v in others:
         print()
-        print(scoring.scorecard(cells, rows[base], rows[v], label(base), label(v), a.all).text(), end="")
+        print(scoring.scorecard(cells, rows[base], rows[v], label(base), label(v), a.all, collapse_rule=rule).text(),
+              end="")
 
 
 def list_cells(a):
@@ -617,7 +645,7 @@ def main():
         knobs = " ".join(a.tree_env)
         report = lambda: scoring.scorecard(cells, a_rows, b_rows, f"{a.base} {sha[:8]}",
                                            f"working tree ({tree_labels}){' with ' + knobs if knobs else ''}",
-                                           a.all)
+                                           a.all, collapse_rule=local_rule(cells, [{}, env]))
     if failures:
         print("FAILURES")
         for f in failures:
