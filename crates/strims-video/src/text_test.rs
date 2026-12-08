@@ -213,6 +213,31 @@ fn a_continued_cue_of_the_cue_showing_is_that_cue() {
 }
 
 #[test]
+fn a_repeat_after_a_later_cue_is_the_cue_it_repeats() {
+    let mut r = reader();
+    // Cues written ahead of the video's next keyframe, at 0.5 s, then
+    // that keyframe's repeats.
+    r.push(&unit(0, &payload(false, 100, "Hi")));
+    r.push(&unit(300, &payload(false, 2000, "there")));
+    r.push(&unit(1500, &payload(false, 1000, "ahead")));
+    r.push(&unit(500, &payload(true, 300, "Hi")));
+    r.push(&unit(500, &payload(true, 1000, "there")));
+    r.push(&unit(1500, &payload(true, 1000, "ahead")));
+    assert_eq!(
+        events(&mut r),
+        [
+            show(0, 0, 800, "Hi"),
+            show(1, 300, 2300, "there"),
+            CueEvent::End {
+                id: 1,
+                end: ms(1500)
+            },
+            show(2, 1500, 2500, "ahead"),
+        ]
+    );
+}
+
+#[test]
 fn a_reader_that_joins_shows_what_is_left_of_a_continued_cue() {
     let mut r = reader();
     r.push(&unit(1000, &payload(true, 300, "joined")));

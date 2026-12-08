@@ -335,12 +335,13 @@ impl CueReader {
             }
         };
         let at = to_duration(unit.pts, timescale);
-        self.showing.retain(|s| s.track != track || s.end > at);
+        // Ended cues stay held, up to the bound: a repeat comes after the
+        // cues written ahead of its keyframe, at an earlier time.
         if cue.continues
             && self
                 .showing
                 .iter()
-                .any(|s| s.track == track && s.start <= at && s.text == cue.text)
+                .any(|s| s.track == track && s.start <= at && at < s.end && s.text == cue.text)
         {
             return;
         }
