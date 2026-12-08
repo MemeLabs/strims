@@ -317,9 +317,8 @@ describe("UnitsPlayer", () => {
     p.destroy();
   });
 
-  it("plays an ended stream out at rate 1, and restarts no worker after", () => {
-    const { p, video, workers } = player();
-    video.playbackRate = 1.05;
+  it("restarts no worker after an ended stream", () => {
+    const { p, workers } = player();
     workers[0].send({
       type: "outputs",
       at: 0,
@@ -328,7 +327,6 @@ describe("UnitsPlayer", () => {
       bytes: 0,
     });
     assert.ok(p.stats().ended);
-    assert.strictEqual(video.playbackRate, 1);
     workers[0].onerror({ message: "late" });
     assert.strictEqual(workers.length, 1);
     p.destroy();

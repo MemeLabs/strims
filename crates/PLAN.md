@@ -54,12 +54,17 @@ on it is in `CONVENTIONS.md`.
     its type fails through the player's restarts and isn't remembered.
   - Measure the iPhone's playback energy (native player and swarm node)
     with pymobiledevice3 once the phone can be plugged into a host.
-  - The low-latency player stays opt-in (`?player=lowlatency`): it saves
-    0.2-0.3 s for about 1.5x the CPU on Chromium and 2-3x on Firefox, which
-    has no track generator. Revisit if Firefox ships `VideoTrackGenerator`;
-    before it becomes a default anywhere, check whether its ±2% resampled
-    rate control is audible and measure device CPU and iOS's display
+  - The low-latency player stays opt-in (`?player=lowlatency`): it costs
+    about 1.5x the CPU on Chromium and 2-3x on Firefox, which has no track
+    generator. Revisit if Firefox ships `VideoTrackGenerator`; before it
+    becomes a default anywhere, replace its ±2% resampled rate control,
+    which is audible in music, take its target's limits from the delivery
+    SLO as `LiveEdge` does, and measure device CPU and iOS's display
     latency under `VideoTrackGenerator`.
+  - `UnitsPlayer.restart()` drops its reason: log it and keep the last one
+    in `stats()`.
+  - `UnitsPlayer`'s `publishLag` reads the writer's clock against the
+    viewer's: sync the two first.
   - `VideoControls`' `remoteButtons` slot holds the rendition menu too;
     name it for what it holds.
 - **Signing.** A unit signed early sends no padding, so its interval

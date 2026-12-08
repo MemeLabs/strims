@@ -130,7 +130,7 @@ const defaultWorker = () =>
  *
  * At the stream's end, a writer session's END record in the stream or the
  * end `end` says, the worker writes out what the remuxer holds, the
- * MediaSource's stream ends, and the video plays out to its end at rate 1.
+ * MediaSource's stream ends, and the video plays out to its end.
  * Media the worker gives after that, a later session's, goes on playing; a
  * video that played out to the end, and stopped there, resumes there once
  * the later session's media is the target lag past it.
@@ -312,7 +312,6 @@ export class UnitsPlayer {
     this.video.removeEventListener("seeked", this.onPlaying);
     this.video.removeEventListener("ended", this.onEnded);
     this.video.removeEventListener(WIRELESS_CHANGED, this.onWirelessChanged);
-    this.video.playbackRate = 1;
     if (!this.handlers.attach) {
       this.video.srcObject = null;
       this.video.removeAttribute("src");
@@ -521,7 +520,6 @@ export class UnitsPlayer {
       case "end":
         this.ended = true;
         this.sink?.end();
-        this.video.playbackRate = 1;
         return;
       case "cue":
         this.cues.add(out);
@@ -563,7 +561,6 @@ export class UnitsPlayer {
     if (wireless) {
       this.stop();
       this.closeFeed();
-      this.video.playbackRate = 1;
       return;
     }
     this.handledError = this.video.error;
@@ -614,9 +611,6 @@ export class UnitsPlayer {
     });
     if (action.seek !== undefined) {
       v.currentTime = action.seek;
-    }
-    if (Math.abs(v.playbackRate - action.rate) > 0.001) {
-      v.playbackRate = action.rate;
     }
     if (action.play) {
       void (this.handlers.play ? this.handlers.play() : v.play().catch(() => undefined));
