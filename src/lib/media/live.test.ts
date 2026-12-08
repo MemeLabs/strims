@@ -184,6 +184,58 @@ describe("LiveEdge", () => {
     assert.strictEqual(live.stats().seeks, 1);
   });
 
+  it("sheds lag only down to the target lag of media buffered", () => {
+    const live = joined(MIN_TARGET);
+    // Arrivals come 1 s late, and 5 s of media is buffered ahead.
+    const actions = run(
+      live,
+      5,
+      5,
+      (t) => 99 + t,
+      (t) => ({ ranges: [[90, 99 + t]], currentTime: 94 + t })
+    );
+    const [seek] = seeks(actions);
+    assert.ok(
+      Math.abs(seek.action.seek - (99 + seek.t - MIN_TARGET)) < 1e-6,
+      `${seek.action.seek}`
+    );
+  });
+
+  it("seeks nothing toward the target while arrivals come too late to buffer its lag of media", () => {
+    const live = joined(MIN_TARGET);
+    // Arrivals come 8 s late at real time, and the video plays 0.2 s behind them.
+    const actions = run(
+      live,
+      5,
+      10,
+      (t) => 92 + t,
+      (t) => ({ ranges: [[90, 92 + t]], currentTime: 91.8 + t })
+    );
+    assert.ok(live.stats().lag > MIN_TARGET + SEEK_EXCESS, `lag ${live.stats().lag}`);
+    assert.strictEqual(seeks(actions).length, 0);
+  });
+
+  it("seeks once per stall", () => {
+    const live = joined(MIN_TARGET);
+    // Stalled 6 s behind the edge with all of it buffered but the last
+    // 0.2 s, and still waiting where the seek lands as media comes.
+    const state = (now: number, currentTime: number): PlaybackState => ({
+      now,
+      currentTime,
+      ranges: [[90, now + 99.8]],
+      paused: false,
+      seeking: false,
+      waiting: true,
+    });
+    const { seek } = live.tick(state(5.2, 99));
+    assert.ok(seek - 99 > SEEK_EXCESS, `${seek}`);
+    assert.deepStrictEqual(live.tick({ ...state(5.4, seek), seeking: true }), {});
+    assert.deepStrictEqual(live.tick(state(5.6, seek)), {});
+    assert.deepStrictEqual(live.tick(state(5.8, seek)), {});
+    const { stalls, seeks: skips, stallSeeks } = live.stats();
+    assert.deepStrictEqual({ stalls, skips, stallSeeks }, { stalls: 1, skips: 1, stallSeeks: 0 });
+  });
+
   it("jumps a position at a range's end to the next range", () => {
     const live = joined(MIN_TARGET);
     const actions = run(

@@ -42,7 +42,10 @@ export const STALL_HALF_LIFE = 60;
 /** The most the target falls per second, once JITTER_INFORMED seconds of arrivals came. */
 export const TARGET_FALL_RATE = 0.05;
 export const JITTER_INFORMED = 10;
-/** Lag beyond the target past which the player seeks to the target. */
+/**
+ * The least lag a seek toward the target sheds: a seek costs a decode from
+ * the keyframe before.
+ */
 export const SEEK_EXCESS = 2;
 /**
  * A join waits while the live edge rose more than JOIN_SETTLE_RISE in the
@@ -122,9 +125,10 @@ export const quantile = (values: number[], q: number): number => {
  * A join waits for the backlog its reader rewound to, then seeks to the
  * target lag behind the edge within the newest buffered range. A stall
  * ends with a seek to its own position once the target lag of media is
- * buffered past it. A lag past the target by SEEK_EXCESS seeks to the
- * target. A playback position in a hole, or at a range's end with a later
- * range, jumps to the next range.
+ * buffered past it, unless a seek already came in it. Playback seeks
+ * toward the target once that sheds more than SEEK_EXCESS of lag and
+ * leaves the target lag of media buffered. A playback position in a hole,
+ * or at a range's end with a later range, jumps to the next range.
  */
 export class LiveEdge {
   /** Arrivals, kept for their media time ahead of arrival time, `ahead`, decreasing. */
@@ -139,7 +143,7 @@ export class LiveEdge {
   private bump = 0;
   private lastTick: number | null = null;
   private stallStart: number | null = null;
-  /** The open stall's seek to its position was asked for. */
+  /** A seek came since the open stall began. */
   private stallSeeked = false;
   private counts = {
     stalls: 0,
@@ -225,15 +229,13 @@ export class LiveEdge {
     const next = s.ranges.find(([a]) => a > t);
     if (next && (!inRange || s.waiting)) {
       this.counts.holeJumps++;
-      return { seek: next[0] };
+      return this.seek(next[0]);
     }
 
-    if (edge !== null && edge - t - this.target > SEEK_EXCESS) {
-      const p = this.position(edge, s.ranges);
-      if (p !== null && p > t) {
-        this.counts.seeks++;
-        return { seek: p };
-      }
+    const p = edge === null ? null : this.position(edge, s.ranges);
+    if (p !== null && p - t > SEEK_EXCESS) {
+      this.counts.seeks++;
+      return this.seek(p);
     }
 
     // Chromium waits for more media after each underflow, doubling what it
@@ -241,12 +243,16 @@ export class LiveEdge {
     if (this.stallStart !== null && !this.stallSeeked) {
       const range = s.ranges.find(([a, b]) => t >= a && t <= b);
       if (range && range[1] - t >= this.target) {
-        this.stallSeeked = true;
         this.counts.stallSeeks++;
-        return { seek: t };
+        return this.seek(t);
       }
     }
     return {};
+  }
+
+  private seek(p: number): Action {
+    this.stallSeeked = true;
+    return { seek: p };
   }
 
   stats(): LiveStats {
@@ -290,11 +296,12 @@ export class LiveEdge {
     return { seek: p, play: true };
   }
 
-  // The target lag behind `edge`, within the newest range; null without room.
+  // The target lag behind `edge` in the newest range, at most its end less
+  // the target lag of media; null without room.
   private position(edge: number, ranges: Range[]): number | null {
     const last = ranges[ranges.length - 1];
     if (!last) return null;
-    const p = Math.min(Math.max(edge - this.target, last[0]), last[1] - MIN_AHEAD);
+    const p = Math.min(edge - this.target, last[1] - this.target);
     return p >= last[0] ? p : null;
   }
 
