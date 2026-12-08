@@ -886,3 +886,32 @@ fn cues_come_on_the_units_timeline() {
         }
     }
 }
+
+/// A skip keeps the cue showing: the next GOP's repeat of it is that cue.
+#[test]
+fn a_cue_showing_across_a_skip_shows_once() {
+    let events = script(ScriptConfig {
+        duration_secs: 4,
+        audio: false,
+        ..ScriptConfig::default()
+    });
+    let records = unit_records(&with_cues(&events, &[(500, "one")]));
+    let texts = records
+        .iter()
+        .filter(
+            |r| matches!(parse_record(r), Ok(Record::Unit { header, .. }) if header.track.0 == 3),
+        )
+        .count();
+    assert_eq!(texts, 2, "the cue and its repeat at the 2 s keyframe");
+    // The pictures from 1 s to 1.5 s are lost.
+    let (out, d) = demux_marked(&without(&records, 1, 90_000, 135_000, true));
+    assert_eq!(d.metrics().discontinuities, 1);
+    let cues: Vec<&str> = out
+        .iter()
+        .filter_map(|o| match o {
+            Out::Cue { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cues, ["one"]);
+}

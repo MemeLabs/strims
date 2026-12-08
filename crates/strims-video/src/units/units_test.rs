@@ -364,15 +364,42 @@ fn write_with_cues(gop: usize, tracks: u32, cues: &[TimedCue]) -> Vec<u8> {
     w.take_output()
 }
 
-/// The texts of the cues a reader of `stream` from its start shows.
-fn shown(stream: &[u8]) -> Vec<String> {
+/// The texts of the cues a reader of `stream` from its start shows,
+/// leaving out the chunks in `lost` as [`read`] does.
+fn shown(stream: &[u8], lost: &BTreeSet<usize>) -> Vec<String> {
+    let mut d = ChunkedRecordDecoder::new(FRAME, MAX_RECORD_LEN).unwrap();
     let mut r = UnitReader::new();
     let mut cues = CueReader::new();
     let mut out = Vec::new();
-    for rec in decode(FRAME, stream) {
-        if let Some(u) = r.read(&rec) {
-            cues.set_configs(r.text_configs());
-            cues.push(&u);
+    let mut gap = false;
+    for (i, chunk) in stream.chunks(FRAME).enumerate() {
+        if lost.contains(&i) {
+            gap = true;
+            continue;
+        }
+        if gap {
+            d.reset((i * FRAME) as u64);
+            r.lost();
+            cues.lost();
+            gap = false;
+        }
+        let mut at = 0;
+        loop {
+            let (n, item) = d.decode(&chunk[at..]);
+            at += n;
+            match item {
+                Some(Item::Record { payload, .. }) => {
+                    if let Some(u) = r.read(payload) {
+                        cues.set_configs(r.text_configs());
+                        cues.push(&u);
+                    }
+                }
+                Some(Item::Lost) => {
+                    r.lost();
+                    cues.lost();
+                }
+                None => break,
+            }
         }
         while let Some(e) = cues.poll_event() {
             if let CueEvent::Show { text, .. } = e {
@@ -387,7 +414,8 @@ proptest! {
     #![proptest_config(proptest_config())]
 
     /// Each cue shows once, its GOPs' repeats of it being that cue,
-    /// however far ahead of the video its track's cues come.
+    /// however far ahead of the video its track's cues come and whatever
+    /// chunks are lost.
     #[test]
     fn each_cue_shows_once_however_far_ahead_of_the_video(
         gop in 1usize..60,
@@ -396,16 +424,19 @@ proptest! {
             (0u32..3, 0i64..3000, 0u64..7000, 0i64..4000),
             0..30,
         ),
+        lost in proptest::collection::btree_set(0usize..400, 0..6),
     ) {
         let cues = timed_cues(tracks, &specs);
-        let shown = shown(&write_with_cues(gop, tracks, &cues));
+        let shown = shown(&write_with_cues(gop, tracks, &cues), &lost);
         let mut seen = BTreeSet::new();
         for text in &shown {
             prop_assert!(seen.insert(text.as_str()), "{} showed twice", text);
         }
-        // Those written after the first keyframe show.
-        for c in cues.iter().filter(|c| c.write_at > 0) {
-            prop_assert!(seen.contains(c.text.as_str()), "{} never showed", c.text);
+        // Read whole, those written after the first keyframe show.
+        if lost.is_empty() {
+            for c in cues.iter().filter(|c| c.write_at > 0) {
+                prop_assert!(seen.contains(c.text.as_str()), "{} never showed", c.text);
+            }
         }
     }
 }

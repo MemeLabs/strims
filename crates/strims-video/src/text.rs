@@ -306,8 +306,16 @@ impl CueReader {
         }
     }
 
-    /// The stream skipped or started over: the cues showing are
-    /// forgotten, and the next cue of each track starts afresh.
+    /// Records were lost: the stream skipped ahead on its timeline. The
+    /// cues shown stay held, so a GOP's repeat of one is that cue, and the
+    /// next caption decoded ends or continues the one showing.
+    pub fn lost(&mut self) {
+        self.frames.clear();
+        self.cc1 = Cc1Decoder::new();
+    }
+
+    /// The stream started over, at an end or a timeline restart: the cues
+    /// shown are forgotten, and the next cue of each track starts afresh.
     pub fn reset(&mut self) {
         self.held.clear();
         self.reset_captions();

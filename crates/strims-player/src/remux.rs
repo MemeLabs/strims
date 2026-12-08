@@ -485,7 +485,7 @@ impl Remuxer {
         self.record.clear();
         self.oversize = false;
         self.reader.lost();
-        self.cues.reset();
+        self.cues.lost();
         self.metrics.discontinuities += 1;
         self.queue.push_back(Queued::Discontinuity);
     }

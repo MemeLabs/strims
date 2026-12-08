@@ -276,6 +276,15 @@ fn a_reset_forgets_the_cues_showing() {
 }
 
 #[test]
+fn a_skip_keeps_the_cues_shown() {
+    let mut r = reader();
+    r.push(&unit(0, &payload(false, 3000, "kept")));
+    r.lost();
+    r.push(&unit(2000, &payload(true, 1000, "kept")));
+    assert_eq!(events(&mut r), [show(0, 0, 3000, "kept")]);
+}
+
+#[test]
 fn times_follow_the_tracks_timescale() {
     let mut r = CueReader::new();
     r.set_configs(&[DecoderConfig {
@@ -476,4 +485,34 @@ fn a_reset_or_another_video_track_starts_captions_afresh() {
     r.set_configs(&[]);
     feed_in_order(&mut r, 20, &[&eoc, &[], &eoc, &[]]);
     assert_eq!(events(&mut r), []);
+}
+
+#[test]
+fn the_caption_showing_at_a_skip_is_continued_or_ended_by_the_next() {
+    let mut r = CueReader::new();
+    r.set_configs(&[video_config()]);
+    let one = crate::synth::captions::pop_on("ONE");
+    let one: Vec<&[[u8; 2]]> = one.iter().map(std::slice::from_ref).collect();
+    feed_in_order(&mut r, 0, &one);
+    let shown = one.len() as i64 - 2;
+    assert_eq!(events(&mut r), [caption(0, shown, "ONE")]);
+    // Decoded afresh after a skip, the same caption is the one showing.
+    r.lost();
+    feed_in_order(&mut r, 100, &one);
+    assert_eq!(events(&mut r), []);
+    r.lost();
+    let two = crate::synth::captions::pop_on("TWO");
+    let two: Vec<&[[u8; 2]]> = two.iter().map(std::slice::from_ref).collect();
+    feed_in_order(&mut r, 200, &two);
+    let at = 200 + two.len() as i64 - 2;
+    assert_eq!(
+        events(&mut r),
+        [
+            CueEvent::End {
+                id: 0,
+                end: frame_at(at)
+            },
+            caption(1, at, "TWO"),
+        ]
+    );
 }
