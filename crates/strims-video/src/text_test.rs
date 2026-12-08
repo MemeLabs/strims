@@ -286,14 +286,51 @@ fn times_follow_the_tracks_timescale() {
     assert_eq!(events(&mut r), [show(0, 1000, 3000, "two seconds")]);
 }
 
-#[test]
-fn the_cues_showing_are_bounded() {
-    let mut r = reader();
-    for i in 0..(MAX_SHOWING as i64 + 4) {
-        r.push(&unit(i, &payload(false, 5000, "stacked")));
-        assert!(r.showing.len() <= MAX_SHOWING);
+const OTHER: TrackId = TrackId(4);
+
+fn two_tracks() -> CueReader {
+    let mut r = CueReader::new();
+    r.set_configs(&[config(TRACK), config(OTHER)]);
+    r
+}
+
+fn other_unit(pts: i64, payload: &[u8]) -> AccessUnit<'_> {
+    AccessUnit {
+        track: OTHER,
+        ..unit(pts, payload)
     }
-    assert_eq!(r.metrics().cues, MAX_SHOWING as u64 + 4);
+}
+
+#[test]
+fn the_cues_held_are_bounded_per_track() {
+    let mut r = two_tracks();
+    for i in 0..(MAX_HELD_CUES as i64 + 4) {
+        r.push(&unit(i, &payload(false, 5000, "stacked")));
+        r.push(&other_unit(i, &payload(false, 5000, "beside")));
+        for t in [TRACK, OTHER] {
+            assert!(r.held.iter().filter(|s| s.track == t).count() <= MAX_HELD_CUES);
+        }
+    }
+    assert_eq!(r.held.len(), 2 * MAX_HELD_CUES);
+    assert_eq!(r.metrics().cues, 2 * (MAX_HELD_CUES as u64 + 4));
+}
+
+#[test]
+fn a_busy_track_keeps_another_tracks_cue_held() {
+    let mut r = two_tracks();
+    r.push(&other_unit(0, &payload(false, 7000, "a sign")));
+    for i in 0..MAX_HELD_CUES as i64 {
+        r.push(&unit(
+            100 + 600 * i,
+            &payload(false, 500, &format!("line {i}")),
+        ));
+    }
+    r.push(&other_unit(6000, &payload(true, 1000, "a sign")));
+    let signs = events(&mut r)
+        .iter()
+        .filter(|e| matches!(e, CueEvent::Show { text, .. } if text == "a sign"))
+        .count();
+    assert_eq!(signs, 1);
 }
 
 // --- captions ---------------------------------------------------------------

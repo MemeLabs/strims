@@ -11,12 +11,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use proptest::prelude::*;
 use proptest::test_runner::{Config, RngSeed};
+use strims_base::time::Time;
 use strims_chunkstream::chunked::{ChunkedRecordDecoder, Item};
 
 use super::record::{Record, parse_record};
 use super::test_support::{audio, unit, video};
 use super::*;
-use crate::{AccessUnit, Muxer};
+use crate::text::{Cue, CueEvent, CueReader};
+use crate::{AccessUnit, Muxer, TrackId};
 
 /// The records of the chunked stream `stream` in frames of `frame`.
 pub(crate) fn decode(frame: usize, stream: &[u8]) -> Vec<Vec<u8>> {
@@ -271,4 +273,139 @@ fn a_reader_restarting_at_a_records_gop_reads_from_its_keyframe() {
         .find_map(|rec| r.read(rec).map(|u| (u.track.0, u.keyframe)));
     assert_eq!(first, Some((1, true)));
     assert_eq!(r.metrics().awaiting_keyframe, 0);
+}
+
+// --- cues ---------------------------------------------------------------------
+
+/// A text track's cue: its start and duration in milliseconds, when the
+/// writer gets it, on the video's clock, and its text.
+#[derive(Debug, Clone)]
+struct TimedCue {
+    track: u32,
+    start: i64,
+    duration: u64,
+    write_at: i64,
+    text: String,
+}
+
+/// The cues of `tracks` text tracks, 3 on, in write order, from (track,
+/// gap after its track's cue before, duration, lead): each written `lead`
+/// before the video reaches its start, after its track's cue before.
+fn timed_cues(tracks: u32, specs: &[(u32, i64, u64, i64)]) -> Vec<TimedCue> {
+    let mut last: BTreeMap<u32, (i64, i64)> = BTreeMap::new();
+    let mut out: Vec<TimedCue> = specs
+        .iter()
+        .enumerate()
+        .map(|(i, &(k, gap, duration, lead))| {
+            let track = 3 + k % tracks;
+            let (start, write_at) = last.get(&track).copied().unwrap_or((0, i64::MIN));
+            let start = start + gap;
+            let write_at = (start - lead).max(write_at);
+            last.insert(track, (start, write_at));
+            TimedCue {
+                track,
+                start,
+                duration,
+                write_at,
+                text: format!("cue {i}"),
+            }
+        })
+        .collect();
+    // Stable: a track's cues keep their order.
+    out.sort_by_key(|c| c.write_at);
+    out
+}
+
+/// The stream of 30 fps video, a keyframe every `gop` pictures, and
+/// `cues`, each written before the first picture at or after its write
+/// time.
+fn write_with_cues(gop: usize, tracks: u32, cues: &[TimedCue]) -> Vec<u8> {
+    let mut w = UnitWriter::new(FRAME).unwrap();
+    w.set_config(&video(1)).unwrap();
+    for t in 0..tracks {
+        w.set_config(&crate::text::config(TrackId(3 + t))).unwrap();
+    }
+    let end = cues
+        .iter()
+        .map(|c| c.start + c.duration as i64)
+        .max()
+        .unwrap_or(0)
+        + 1000;
+    let mut cues = cues.iter().peekable();
+    let mut payload = Vec::new();
+    for n in 0i64.. {
+        let at = n * 1000 / 30;
+        if at > end {
+            break;
+        }
+        while let Some(c) = cues.next_if(|c| c.write_at <= at) {
+            payload.clear();
+            crate::text::write_cue(
+                &Cue {
+                    continues: false,
+                    duration: c.duration,
+                    text: &c.text,
+                },
+                &mut payload,
+            );
+            w.push(&AccessUnit {
+                track: TrackId(c.track),
+                dts: c.start,
+                pts: c.start,
+                keyframe: true,
+                payload: &payload,
+                published: Time::from_unix_millis(1_793_275_200_000 + c.start),
+            })
+            .unwrap();
+        }
+        let key = (n as usize).is_multiple_of(gop);
+        w.push(&unit(1, n * 3000, key, 10)).unwrap();
+    }
+    w.take_output()
+}
+
+/// The texts of the cues a reader of `stream` from its start shows.
+fn shown(stream: &[u8]) -> Vec<String> {
+    let mut r = UnitReader::new();
+    let mut cues = CueReader::new();
+    let mut out = Vec::new();
+    for rec in decode(FRAME, stream) {
+        if let Some(u) = r.read(&rec) {
+            cues.set_configs(r.text_configs());
+            cues.push(&u);
+        }
+        while let Some(e) = cues.poll_event() {
+            if let CueEvent::Show { text, .. } = e {
+                out.push(text);
+            }
+        }
+    }
+    out
+}
+
+proptest! {
+    #![proptest_config(proptest_config())]
+
+    /// Each cue shows once, its GOPs' repeats of it being that cue,
+    /// however far ahead of the video its track's cues come.
+    #[test]
+    fn each_cue_shows_once_however_far_ahead_of_the_video(
+        gop in 1usize..60,
+        tracks in 1u32..4,
+        specs in proptest::collection::vec(
+            (0u32..3, 0i64..3000, 0u64..7000, 0i64..4000),
+            0..30,
+        ),
+    ) {
+        let cues = timed_cues(tracks, &specs);
+        let shown = shown(&write_with_cues(gop, tracks, &cues));
+        let mut seen = BTreeSet::new();
+        for text in &shown {
+            prop_assert!(seen.insert(text.as_str()), "{} showed twice", text);
+        }
+        // Those written after the first keyframe show.
+        for c in cues.iter().filter(|c| c.write_at > 0) {
+            prop_assert!(seen.contains(c.text.as_str()), "{} never showed", c.text);
+        }
+    }
 }

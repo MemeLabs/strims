@@ -12,7 +12,7 @@ use super::record::{ConfigEntry, UnitHeader, write_configs, write_end, write_uni
 use super::{AUDIO_SYNC_SPAN, MAX_RECORD_LEN};
 use crate::fmp4::{InitError, check_configs};
 use crate::media::{AccessUnit, DecoderConfig, MAX_CONFIG_LEN, Muxer, TrackId, TrackKind};
-use crate::text::{Cue, CueError, MIN_CUE, parse_cue, write_cue};
+use crate::text::{Cue, CueError, MAX_HELD_CUES, MIN_CUE, parse_cue, write_cue};
 
 /// Why a [`UnitWriter`] call failed. A failed call writes nothing.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -75,9 +75,6 @@ struct Track {
     /// or not, in the order they came. Bound: `MAX_HELD_CUES`.
     cues: Vec<HeldCue>,
 }
-
-/// The most cues a text track holds for repeats; past it the oldest goes.
-const MAX_HELD_CUES: usize = 8;
 
 impl Track {
     /// Holds a text track's cue that shows from `pts`: it ends the cues

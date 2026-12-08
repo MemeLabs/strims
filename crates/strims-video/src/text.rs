@@ -69,9 +69,10 @@ const MAX_REORDER: usize = 16;
 const READ_RATE: i64 = 15;
 /// A cue's flag of a cue already showing, repeated.
 const FLAG_CONTINUES: u8 = 0x01;
-/// The most cues a [`CueReader`] holds as showing; past it the oldest is
-/// forgotten, keeping the end it was shown with.
-const MAX_SHOWING: usize = 8;
+/// The most cues of a text track a [`UnitWriter`](crate::units::UnitWriter)
+/// repeats at a GOP's start, and a [`CueReader`] holds to know its
+/// repeats: past it the track's oldest goes.
+pub(crate) const MAX_HELD_CUES: usize = 8;
 
 /// The decoder config of text track `track`, at [`TIMESCALE`].
 pub fn config(track: TrackId) -> DecoderConfig {
@@ -246,15 +247,17 @@ struct Showing {
 /// # Bounds
 ///
 /// It holds at most [`MAX_TRACKS`](crate::fmp4::MAX_TRACKS) text tracks
-/// and 8 cues of at most [`MAX_CUE_TEXT`] bytes, 16 frames' caption tuples
-/// and a caption decoder's two memories; a push queues at most 34 events,
-/// two of each of 17 frames, and its work is linear in the unit.
+/// and 8 cues of each, of at most [`MAX_CUE_TEXT`] bytes, 16 frames'
+/// caption tuples and a caption decoder's two memories; a push queues at
+/// most 34 events, two of each of 17 frames, and its work is linear in
+/// the unit.
 #[derive(Debug, Default)]
 pub struct CueReader {
     /// The text tracks and their timescales.
     text: Vec<(TrackId, u32)>,
-    /// Bound: `MAX_SHOWING`.
-    showing: Vec<Showing>,
+    /// The text tracks' cues shown, ended or not: a GOP's repeat of one is
+    /// that cue. Bound: `MAX_HELD_CUES` per track.
+    held: Vec<Showing>,
     /// The video track whose captions are read, its timescale and its
     /// units' NAL format.
     video: Option<(TrackId, u32, NalFormat)>,
@@ -291,7 +294,7 @@ impl CueReader {
             .map(|c| (c.track, c.timescale))
             .collect();
         let text = &self.text;
-        self.showing
+        self.held
             .retain(|s| text.iter().any(|(track, _)| *track == s.track));
         let video = configs
             .iter()
@@ -306,7 +309,7 @@ impl CueReader {
     /// The stream skipped or started over: the cues showing are
     /// forgotten, and the next cue of each track starts afresh.
     pub fn reset(&mut self) {
-        self.showing.clear();
+        self.held.clear();
         self.reset_captions();
     }
 
@@ -335,18 +338,18 @@ impl CueReader {
             }
         };
         let at = to_duration(unit.pts, timescale);
-        // Ended cues stay held, up to the bound: a repeat comes after the
-        // cues written ahead of its keyframe, at an earlier time.
+        // Ended cues stay held, up to the track's bound: a repeat comes
+        // after the cues written ahead of its keyframe, at an earlier time.
         if cue.continues
             && self
-                .showing
+                .held
                 .iter()
                 .any(|s| s.track == track && s.start <= at && at < s.end && s.text == cue.text)
         {
             return;
         }
         for s in self
-            .showing
+            .held
             .iter_mut()
             .filter(|s| s.track == track && s.start <= at)
         {
@@ -370,10 +373,12 @@ impl CueReader {
             };
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1);
-        if self.showing.len() >= MAX_SHOWING {
-            self.showing.remove(0);
+        if self.held.iter().filter(|s| s.track == track).count() >= MAX_HELD_CUES
+            && let Some(oldest) = self.held.iter().position(|s| s.track == track)
+        {
+            self.held.remove(oldest);
         }
-        self.showing.push(Showing {
+        self.held.push(Showing {
             id,
             track,
             start: at,
