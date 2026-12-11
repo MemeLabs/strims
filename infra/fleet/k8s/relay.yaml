@@ -1,0 +1,62 @@
+# The relay: one headless strims-svc per relay node, on the host network.
+# IMAGE and RELAY_ZONE are filled in by apply.sh.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: relay
+  namespace: strims
+spec:
+  selector:
+    matchLabels: { app: relay }
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # The new pod can't bind the host ports while the old one holds them.
+      maxUnavailable: 1
+      maxSurge: 0
+  template:
+    metadata:
+      labels: { app: relay }
+    spec:
+      nodeSelector:
+        strims.gg/role: relay
+      tolerations:
+        - key: strims.gg/role
+          operator: Equal
+          value: relay
+          effect: NoSchedule
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      terminationGracePeriodSeconds: 10
+      containers:
+        - name: relay
+          image: ${IMAGE}
+          env:
+            - name: NODE_NAME
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+            - name: HOST_IP
+              valueFrom: { fieldRef: { fieldPath: status.hostIP } }
+            - name: RELAY_ZONE
+              value: ${RELAY_ZONE}
+          readinessProbe:
+            tcpSocket: { port: 443 }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 250m, memory: 256Mi }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/strims }
+            # Not subPath: a renewed certificate reaches the running relay.
+            - { name: tls, mountPath: /tls, readOnly: true }
+        # A test pattern until real publishers come.
+        - name: ingest
+          image: ${IMAGE}
+          command: [/usr/local/bin/ingest.sh]
+          resources:
+            requests: { cpu: 500m, memory: 128Mi }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/strims, readOnly: true }
+      volumes:
+        - name: data
+          hostPath: { path: /var/lib/strims, type: DirectoryOrCreate }
+        - name: tls
+          secret: { secretName: relay-tls }

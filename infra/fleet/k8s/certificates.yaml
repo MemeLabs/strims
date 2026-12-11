@@ -1,0 +1,33 @@
+# The relays' wildcard certificate, by Cloudflare DNS-01. RELAY_ZONE is
+# filled in by apply.sh.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: letsencrypt-account
+    solvers:
+      - dns01:
+          cloudflare:
+            apiTokenSecretRef:
+              name: cloudflare-dns
+              key: api-token
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: relay
+  namespace: strims
+spec:
+  secretName: relay-tls
+  issuerRef:
+    kind: ClusterIssuer
+    name: letsencrypt
+  dnsNames:
+    - "*.${RELAY_ZONE}"
+  privateKey:
+    algorithm: ECDSA
+    size: 256
