@@ -1,0 +1,94 @@
+#cloud-config
+# Joins the VM to the fleet's k3s cluster as ${role}. Nothing strims-specific:
+# workloads arrive through Kubernetes.
+package_update: true
+packages: [nftables, wireguard-tools]
+write_files:
+  - path: /etc/strims/host-fw.nft
+    permissions: "0644"
+    content: |
+      table inet strims_host
+      delete table inet strims_host
+      table inet strims_host {
+        chain input {
+          type filter hook input priority filter - 10; policy drop;
+          iif lo accept
+          ct state established,related accept
+          ct state invalid drop
+          meta l4proto { icmp, ipv6-icmp } accept
+          iifname { "cni0", "flannel-wg", "flannel-wg-v6" } accept
+          tcp dport 22 accept
+          udp dport { 51820, 51821 } accept
+%{ if length(tcp_ports) > 0 ~}
+          tcp dport { ${join(", ", tcp_ports)} } accept
+%{ endif ~}
+        }
+      }
+  - path: /etc/systemd/system/strims-host-fw.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=strims host firewall
+      Before=network-pre.target k3s.service k3s-agent.service
+      Wants=network-pre.target
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/usr/sbin/nft -f /etc/strims/host-fw.nft
+      [Install]
+      WantedBy=multi-user.target
+  - path: /etc/rancher/k3s/registries.yaml
+    permissions: "0644"
+    content: |
+      mirrors:
+        "${registry}":
+          endpoint: ["http://${registry}"]
+  - path: /etc/rancher/k3s/config.yaml.in
+    permissions: "0600"
+    content: |
+      token: "${token}"
+%{ if role == "server" ~}
+      flannel-backend: wireguard-native
+      flannel-external-ip: true
+      flannel-ipv6-masq: true
+      cluster-cidr: "10.42.0.0/16,fd42:42::/56"
+      service-cidr: "10.43.0.0/16,fd42:43::/112"
+      secrets-encryption: true
+      disable: [traefik, servicelb, metrics-server]
+      tls-san: ["${server_name}", "@IP4@", "@IP6@"]
+      kube-controller-manager-arg: ["node-monitor-grace-period=2m"]
+%{ else ~}
+      server: "https://${server_name}:6443"
+%{ endif ~}
+      node-ip: "@IP4@,@IP6@"
+      node-external-ip: "@IP4@,@IP6@"
+      node-label:
+%{ for l in node_labels ~}
+        - "${l}"
+%{ endfor ~}
+%{ if length(node_taints) > 0 ~}
+      node-taint:
+%{ for t in node_taints ~}
+        - "${t}"
+%{ endfor ~}
+%{ endif ~}
+  - path: /usr/local/sbin/strims-join
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      # Fills in the node's public addresses and installs k3s.
+      set -euo pipefail
+      src() { ip "$1" route get "$2" 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}'; }
+      for _ in $(seq 60); do
+        ip4=$(src -4 1.1.1.1); ip6=$(src -6 2606:4700:4700::1111)
+        [ -n "$ip4" ] && [ -n "$ip6" ] && break
+        sleep 2
+      done
+      [ -n "$ip4" ] && [ -n "$ip6" ] || { echo "no public IPv4 and IPv6: '$ip4' '$ip6'" >&2; exit 1; }
+      sed -e "s/@IP4@/$ip4/g" -e "s/@IP6@/$ip6/g" /etc/rancher/k3s/config.yaml.in > /etc/rancher/k3s/config.yaml
+      chmod 600 /etc/rancher/k3s/config.yaml
+      curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="${k3s_version}" INSTALL_K3S_EXEC="${role}" sh -
+runcmd:
+  - [systemctl, daemon-reload]
+  - [systemctl, enable, --now, strims-host-fw.service]
+  - [/usr/local/sbin/strims-join]
