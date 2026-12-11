@@ -1,0 +1,752 @@
+[
+  {
+    "method": "GET",
+    "url": "https://api.hetzner.cloud/v1/servers?page=1&per_page=50",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "servers": [
+        {
+          "id": 1,
+          "name": "core",
+          "status": "running",
+          "created": "2026-11-02T10:20:00Z",
+          "public_net": {
+            "ipv4": {
+              "id": 101,
+              "ip": "203.0.113.1",
+              "blocked": false,
+              "dns_ptr": "static.example"
+            },
+            "ipv6": {
+              "id": 201,
+              "ip": "2001:db8:0:1::/64",
+              "blocked": false,
+              "dns_ptr": []
+            },
+            "floating_ips": [],
+            "firewalls": []
+          },
+          "private_net": [],
+          "server_type": {
+            "architecture": "x86",
+            "category": "cost_optimized",
+            "cores": 2,
+            "cpu_type": "shared",
+            "deprecation": null,
+            "description": "CX 23",
+            "disk": 40,
+            "id": 114,
+            "locations": [
+              {
+                "available": false,
+                "deprecation": null,
+                "id": 1,
+                "name": "fsn1",
+                "recommended": false
+              },
+              {
+                "available": true,
+                "deprecation": null,
+                "id": 2,
+                "name": "nbg1",
+                "recommended": false
+              },
+              {
+                "available": true,
+                "deprecation": null,
+                "id": 3,
+                "name": "hel1",
+                "recommended": true
+              }
+            ],
+            "memory": 4,
+            "name": "cx23",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0104000000000000",
+                  "net": "0.0104000000"
+                },
+                "price_monthly": {
+                  "gross": "6.4900000000000000",
+                  "net": "6.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0104000000000000",
+                  "net": "0.0104000000"
+                },
+                "price_monthly": {
+                  "gross": "6.4900000000000000",
+                  "net": "6.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0104000000000000",
+                  "net": "0.0104000000"
+                },
+                "price_monthly": {
+                  "gross": "6.4900000000000000",
+                  "net": "6.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ],
+            "storage_type": "local"
+          },
+          "included_traffic": 21990232555520,
+          "outgoing_traffic": 1000000000000,
+          "ingoing_traffic": 1000,
+          "backup_window": null,
+          "rescue_enabled": false,
+          "iso": null,
+          "locked": false,
+          "location": {
+            "city": "Nuremberg",
+            "country": "DE",
+            "description": "Nuremberg DC Park 1",
+            "id": 2,
+            "latitude": 49.452102,
+            "longitude": 11.076665,
+            "name": "nbg1",
+            "network_zone": "eu-central"
+          },
+          "image": null,
+          "protection": {
+            "delete": false,
+            "rebuild": false
+          },
+          "labels": {},
+          "volumes": [],
+          "primary_disk_size": 40,
+          "placement_group": null,
+          "load_balancers": []
+        },
+        {
+          "id": 2,
+          "name": "relay-1",
+          "status": "running",
+          "created": "2026-11-02T10:20:00Z",
+          "public_net": {
+            "ipv4": {
+              "id": 102,
+              "ip": "203.0.113.2",
+              "blocked": false,
+              "dns_ptr": "static.example"
+            },
+            "ipv6": {
+              "id": 202,
+              "ip": "2001:db8:0:2::/64",
+              "blocked": false,
+              "dns_ptr": []
+            },
+            "floating_ips": [],
+            "firewalls": []
+          },
+          "private_net": [],
+          "server_type": {
+            "architecture": "x86",
+            "category": "cost_optimized",
+            "cores": 2,
+            "cpu_type": "shared",
+            "deprecation": null,
+            "description": "CX 23",
+            "disk": 40,
+            "id": 114,
+            "locations": [
+              {
+                "available": false,
+                "deprecation": null,
+                "id": 1,
+                "name": "fsn1",
+                "recommended": false
+              },
+              {
+                "available": true,
+                "deprecation": null,
+                "id": 2,
+                "name": "nbg1",
+                "recommended": false
+              },
+              {
+                "available": true,
+                "deprecation": null,
+                "id": 3,
+                "name": "hel1",
+                "recommended": true
+              }
+            ],
+            "memory": 4,
+            "name": "cx23",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0104000000000000",
+                  "net": "0.0104000000"
+                },
+                "price_monthly": {
+                  "gross": "6.4900000000000000",
+                  "net": "6.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0104000000000000",
+                  "net": "0.0104000000"
+                },
+                "price_monthly": {
+                  "gross": "6.4900000000000000",
+                  "net": "6.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0104000000000000",
+                  "net": "0.0104000000"
+                },
+                "price_monthly": {
+                  "gross": "6.4900000000000000",
+                  "net": "6.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ],
+            "storage_type": "local"
+          },
+          "included_traffic": 21990232555520,
+          "outgoing_traffic": 27487790694400,
+          "ingoing_traffic": 1000,
+          "backup_window": null,
+          "rescue_enabled": false,
+          "iso": null,
+          "locked": false,
+          "location": {
+            "city": "Nuremberg",
+            "country": "DE",
+            "description": "Nuremberg DC Park 1",
+            "id": 2,
+            "latitude": 49.452102,
+            "longitude": 11.076665,
+            "name": "nbg1",
+            "network_zone": "eu-central"
+          },
+          "image": null,
+          "protection": {
+            "delete": false,
+            "rebuild": false
+          },
+          "labels": {
+            "strims.gg/managed": "true",
+            "role": "relay"
+          },
+          "volumes": [],
+          "primary_disk_size": 40,
+          "placement_group": null,
+          "load_balancers": []
+        }
+      ],
+      "meta": {
+        "pagination": {
+          "page": 1,
+          "per_page": 50,
+          "previous_page": null,
+          "next_page": null,
+          "last_page": 1,
+          "total_entries": 2
+        }
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.hetzner.cloud/v1/servers/1",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "server": {
+        "id": 1,
+        "name": "core",
+        "status": "running",
+        "created": "2026-11-02T10:20:00Z",
+        "public_net": {
+          "ipv4": {
+            "id": 101,
+            "ip": "203.0.113.1",
+            "blocked": false,
+            "dns_ptr": "static.example"
+          },
+          "ipv6": {
+            "id": 201,
+            "ip": "2001:db8:0:1::/64",
+            "blocked": false,
+            "dns_ptr": []
+          },
+          "floating_ips": [],
+          "firewalls": []
+        },
+        "private_net": [],
+        "server_type": {
+          "architecture": "x86",
+          "category": "cost_optimized",
+          "cores": 2,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CX 23",
+          "disk": 40,
+          "id": 114,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": true
+            }
+          ],
+          "memory": 4,
+          "name": "cx23",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        "included_traffic": 21990232555520,
+        "outgoing_traffic": 1000000000000,
+        "ingoing_traffic": 1000,
+        "backup_window": null,
+        "rescue_enabled": false,
+        "iso": null,
+        "locked": false,
+        "location": {
+          "city": "Nuremberg",
+          "country": "DE",
+          "description": "Nuremberg DC Park 1",
+          "id": 2,
+          "latitude": 49.452102,
+          "longitude": 11.076665,
+          "name": "nbg1",
+          "network_zone": "eu-central"
+        },
+        "image": null,
+        "protection": {
+          "delete": false,
+          "rebuild": false
+        },
+        "labels": {},
+        "volumes": [],
+        "primary_disk_size": 40,
+        "placement_group": null,
+        "load_balancers": []
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.hetzner.cloud/v1/servers/2",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "server": {
+        "id": 2,
+        "name": "relay-1",
+        "status": "running",
+        "created": "2026-11-02T10:20:00Z",
+        "public_net": {
+          "ipv4": {
+            "id": 102,
+            "ip": "203.0.113.2",
+            "blocked": false,
+            "dns_ptr": "static.example"
+          },
+          "ipv6": {
+            "id": 202,
+            "ip": "2001:db8:0:2::/64",
+            "blocked": false,
+            "dns_ptr": []
+          },
+          "floating_ips": [],
+          "firewalls": []
+        },
+        "private_net": [],
+        "server_type": {
+          "architecture": "x86",
+          "category": "cost_optimized",
+          "cores": 2,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CX 23",
+          "disk": 40,
+          "id": 114,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": true
+            }
+          ],
+          "memory": 4,
+          "name": "cx23",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        "included_traffic": 21990232555520,
+        "outgoing_traffic": 27487790694400,
+        "ingoing_traffic": 1000,
+        "backup_window": null,
+        "rescue_enabled": false,
+        "iso": null,
+        "locked": false,
+        "location": {
+          "city": "Nuremberg",
+          "country": "DE",
+          "description": "Nuremberg DC Park 1",
+          "id": 2,
+          "latitude": 49.452102,
+          "longitude": 11.076665,
+          "name": "nbg1",
+          "network_zone": "eu-central"
+        },
+        "image": null,
+        "protection": {
+          "delete": false,
+          "rebuild": false
+        },
+        "labels": {
+          "strims.gg/managed": "true",
+          "role": "relay"
+        },
+        "volumes": [],
+        "primary_disk_size": 40,
+        "placement_group": null,
+        "load_balancers": []
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.hetzner.cloud/v1/servers/3",
+    "status": 404,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "error": {
+        "code": "not_found",
+        "message": "server with ID '3' not found",
+        "details": null
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.hetzner.cloud/v1/pricing",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "pricing": {
+        "currency": "USD",
+        "vat_rate": "0.000000",
+        "primary_ips": [
+          {
+            "prices": [
+              {
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0010000000000000",
+                  "net": "0.0010000000"
+                },
+                "price_monthly": {
+                  "gross": "0.6000000000000000",
+                  "net": "0.6000000000"
+                }
+              },
+              {
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0010000000000000",
+                  "net": "0.0010000000"
+                },
+                "price_monthly": {
+                  "gross": "0.6000000000000000",
+                  "net": "0.6000000000"
+                }
+              },
+              {
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0010000000000000",
+                  "net": "0.0010000000"
+                },
+                "price_monthly": {
+                  "gross": "0.6000000000000000",
+                  "net": "0.6000000000"
+                }
+              },
+              {
+                "location": "ash",
+                "price_hourly": {
+                  "gross": "0.0010000000000000",
+                  "net": "0.0010000000"
+                },
+                "price_monthly": {
+                  "gross": "0.6000000000000000",
+                  "net": "0.6000000000"
+                }
+              },
+              {
+                "location": "hil",
+                "price_hourly": {
+                  "gross": "0.0010000000000000",
+                  "net": "0.0010000000"
+                },
+                "price_monthly": {
+                  "gross": "0.6000000000000000",
+                  "net": "0.6000000000"
+                }
+              },
+              {
+                "location": "sin",
+                "price_hourly": {
+                  "gross": "0.0010000000000000",
+                  "net": "0.0010000000"
+                },
+                "price_monthly": {
+                  "gross": "0.6000000000000000",
+                  "net": "0.6000000000"
+                }
+              }
+            ],
+            "type": "ipv4"
+          }
+        ],
+        "server_types": [
+          {
+            "id": 114,
+            "name": "cx23",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0104000000000000",
+                  "net": "0.0104000000"
+                },
+                "price_monthly": {
+                  "gross": "6.4900000000000000",
+                  "net": "6.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0104000000000000",
+                  "net": "0.0104000000"
+                },
+                "price_monthly": {
+                  "gross": "6.4900000000000000",
+                  "net": "6.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0104000000000000",
+                  "net": "0.0104000000"
+                },
+                "price_monthly": {
+                  "gross": "6.4900000000000000",
+                  "net": "6.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+]

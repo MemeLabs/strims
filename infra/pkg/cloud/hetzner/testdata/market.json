@@ -1,0 +1,6117 @@
+[
+  {
+    "method": "GET",
+    "url": "https://api.hetzner.cloud/v1/locations?page=1\u0026per_page=50",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "locations": [
+        {
+          "city": "Falkenstein",
+          "country": "DE",
+          "description": "Falkenstein DC Park 1",
+          "id": 1,
+          "latitude": 50.47612,
+          "longitude": 12.370071,
+          "name": "fsn1",
+          "network_zone": "eu-central"
+        },
+        {
+          "city": "Nuremberg",
+          "country": "DE",
+          "description": "Nuremberg DC Park 1",
+          "id": 2,
+          "latitude": 49.452102,
+          "longitude": 11.076665,
+          "name": "nbg1",
+          "network_zone": "eu-central"
+        },
+        {
+          "city": "Helsinki",
+          "country": "FI",
+          "description": "Helsinki DC Park 1",
+          "id": 3,
+          "latitude": 60.169855,
+          "longitude": 24.938379,
+          "name": "hel1",
+          "network_zone": "eu-central"
+        },
+        {
+          "city": "Ashburn, VA",
+          "country": "US",
+          "description": "Ashburn, VA",
+          "id": 4,
+          "latitude": 39.045821,
+          "longitude": -77.487073,
+          "name": "ash",
+          "network_zone": "us-east"
+        },
+        {
+          "city": "Hillsboro, OR",
+          "country": "US",
+          "description": "Hillsboro, OR",
+          "id": 5,
+          "latitude": 45.54222,
+          "longitude": -122.951924,
+          "name": "hil",
+          "network_zone": "us-west"
+        },
+        {
+          "city": "Singapore",
+          "country": "SG",
+          "description": "Singapore",
+          "id": 6,
+          "latitude": 1.283333,
+          "longitude": 103.833333,
+          "name": "sin",
+          "network_zone": "ap-southeast"
+        }
+      ],
+      "meta": {
+        "pagination": {
+          "last_page": 1,
+          "next_page": null,
+          "page": 1,
+          "per_page": 50,
+          "previous_page": null,
+          "total_entries": 6
+        }
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.hetzner.cloud/v1/server_types?page=1\u0026per_page=50",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "meta": {
+        "pagination": {
+          "last_page": 1,
+          "next_page": null,
+          "page": 1,
+          "per_page": 50,
+          "previous_page": null,
+          "total_entries": 26
+        }
+      },
+      "server_types": [
+        {
+          "architecture": "x86",
+          "category": "regular_purpose",
+          "cores": 2,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CPX 11",
+          "disk": 40,
+          "id": 22,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": {
+                "announced": "2025-10-16T06:00:00Z",
+                "unavailable_after": "2025-12-31T23:59:59Z"
+              },
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": {
+                "announced": "2025-10-16T06:00:00Z",
+                "unavailable_after": "2025-12-31T23:59:59Z"
+              },
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": {
+                "announced": "2025-10-16T06:00:00Z",
+                "unavailable_after": "2025-12-31T23:59:59Z"
+              },
+              "id": 3,
+              "name": "hel1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 4,
+              "name": "ash",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 5,
+              "name": "hil",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": {
+                "announced": "2025-10-16T06:00:00Z",
+                "unavailable_after": "2025-12-31T23:59:59Z"
+              },
+              "id": 6,
+              "name": "sin",
+              "recommended": false
+            }
+          ],
+          "memory": 2,
+          "name": "cpx11",
+          "prices": [
+            {
+              "included_traffic": 1099511627776,
+              "location": "ash",
+              "price_hourly": {
+                "gross": "0.0328000000000000",
+                "net": "0.0328000000"
+              },
+              "price_monthly": {
+                "gross": "20.4900000000000000",
+                "net": "20.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0096000000000000",
+                "net": "0.0096000000"
+              },
+              "price_monthly": {
+                "gross": "5.9900000000000000",
+                "net": "5.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0096000000000000",
+                "net": "0.0096000000"
+              },
+              "price_monthly": {
+                "gross": "5.9900000000000000",
+                "net": "5.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 1099511627776,
+              "location": "hil",
+              "price_hourly": {
+                "gross": "0.0328000000000000",
+                "net": "0.0328000000"
+              },
+              "price_monthly": {
+                "gross": "20.4900000000000000",
+                "net": "20.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0096000000000000",
+                "net": "0.0096000000"
+              },
+              "price_monthly": {
+                "gross": "5.9900000000000000",
+                "net": "5.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 1099511627776,
+              "location": "sin",
+              "price_hourly": {
+                "gross": "0.0184000000000000",
+                "net": "0.0184000000"
+              },
+              "price_monthly": {
+                "gross": "11.4900000000000000",
+                "net": "11.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "8.3000000000000000",
+                "net": "8.3000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        {
+          "architecture": "x86",
+          "category": "regular_purpose",
+          "cores": 3,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CPX 21",
+          "disk": 80,
+          "id": 23,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": {
+                "announced": "2025-10-16T06:00:00Z",
+                "unavailable_after": "2025-12-31T23:59:59Z"
+              },
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": {
+                "announced": "2025-10-16T06:00:00Z",
+                "unavailable_after": "2025-12-31T23:59:59Z"
+              },
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": {
+                "announced": "2025-10-16T06:00:00Z",
+                "unavailable_after": "2025-12-31T23:59:59Z"
+              },
+              "id": 3,
+              "name": "hel1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 4,
+              "name": "ash",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 5,
+              "name": "hil",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": {
+                "announced": "2025-10-16T06:00:00Z",
+                "unavailable_after": "2025-12-31T23:59:59Z"
+              },
+              "id": 6,
+              "name": "sin",
+              "recommended": false
+            }
+          ],
+          "memory": 4,
+          "name": "cpx21",
+          "prices": [
+            {
+              "included_traffic": 2199023255552,
+              "location": "ash",
+              "price_hourly": {
+                "gross": "0.0601000000000000",
+                "net": "0.0601000000"
+              },
+              "price_monthly": {
+                "gross": "37.4900000000000000",
+                "net": "37.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0176000000000000",
+                "net": "0.0176000000"
+              },
+              "price_monthly": {
+                "gross": "10.9900000000000000",
+                "net": "10.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0176000000000000",
+                "net": "0.0176000000"
+              },
+              "price_monthly": {
+                "gross": "10.9900000000000000",
+                "net": "10.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 2199023255552,
+              "location": "hil",
+              "price_hourly": {
+                "gross": "0.0601000000000000",
+                "net": "0.0601000000"
+              },
+              "price_monthly": {
+                "gross": "37.4900000000000000",
+                "net": "37.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0176000000000000",
+                "net": "0.0176000000"
+              },
+              "price_monthly": {
+                "gross": "10.9900000000000000",
+                "net": "10.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 2199023255552,
+              "location": "sin",
+              "price_hourly": {
+                "gross": "0.0352000000000000",
+                "net": "0.0352000000"
+              },
+              "price_monthly": {
+                "gross": "21.9900000000000000",
+                "net": "21.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "8.3000000000000000",
+                "net": "8.3000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        {
+          "architecture": "x86",
+          "category": "regular_purpose",
+          "cores": 4,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CPX 31",
+          "disk": 160,
+          "id": 24,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": {
+                "announced": "2025-10-16T06:00:00Z",
+                "unavailable_after": "2025-12-31T23:59:59Z"
+              },
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": {
+                "announced": "2025-10-16T06:00:00Z",
+                "unavailable_after": "2025-12-31T23:59:59Z"
+              },
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": {
+                "announced": "2025-10-16T06:00:00Z",
+                "unavailable_after": "2025-12-31T23:59:59Z"
+              },
+              "id": 3,
+              "name": "hel1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 4,
+              "name": "ash",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 5,
+              "name": "hil",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": {
+                "announced": "2025-10-16T06:00:00Z",
+                "unavailable_after": "2025-12-31T23:59:59Z"
+              },
+              "id": 6,
+              "name": "sin",
+              "recommended": false
+            }
+          ],
+          "memory": 8,
+          "name": "cpx31",
+          "prices": [
+            {
+              "included_traffic": 3298534883328,
+              "location": "ash",
+              "price_hourly": {
+                "gross": "0.1178000000000000",
+                "net": "0.1178000000"
+              },
+              "price_monthly": {
+                "gross": "73.4900000000000000",
+                "net": "73.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0328000000000000",
+                "net": "0.0328000000"
+              },
+              "price_monthly": {
+                "gross": "20.4900000000000000",
+                "net": "20.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0328000000000000",
+                "net": "0.0328000000"
+              },
+              "price_monthly": {
+                "gross": "20.4900000000000000",
+                "net": "20.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 3298534883328,
+              "location": "hil",
+              "price_hourly": {
+                "gross": "0.1178000000000000",
+                "net": "0.1178000000"
+              },
+              "price_monthly": {
+                "gross": "73.4900000000000000",
+                "net": "73.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0328000000000000",
+                "net": "0.0328000000"
+              },
+              "price_monthly": {
+                "gross": "20.4900000000000000",
+                "net": "20.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 3298534883328,
+              "location": "sin",
+              "price_hourly": {
+                "gross": "0.0617000000000000",
+                "net": "0.0617000000"
+              },
+              "price_monthly": {
+                "gross": "38.4900000000000000",
+                "net": "38.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "8.3000000000000000",
+                "net": "8.3000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        {
+          "architecture": "x86",
+          "category": "regular_purpose",
+          "cores": 8,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CPX 41",
+          "disk": 240,
+          "id": 25,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": {
+                "announced": "2025-10-16T06:00:00Z",
+                "unavailable_after": "2025-12-31T23:59:59Z"
+              },
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": {
+                "announced": "2025-10-16T06:00:00Z",
+                "unavailable_after": "2025-12-31T23:59:59Z"
+              },
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": {
+                "announced": "2025-10-16T06:00:00Z",
+                "unavailable_after": "2025-12-31T23:59:59Z"
+              },
+              "id": 3,
+              "name": "hel1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 4,
+              "name": "ash",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 5,
+              "name": "hil",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": {
+                "announced": "2025-10-16T06:00:00Z",
+                "unavailable_after": "2025-12-31T23:59:59Z"
+              },
+              "id": 6,
+              "name": "sin",
+              "recommended": false
+            }
+          ],
+          "memory": 16,
+          "name": "cpx41",
+          "prices": [
+            {
+              "included_traffic": 4398046511104,
+              "location": "ash",
+              "price_hourly": {
+                "gross": "0.2267000000000000",
+                "net": "0.2267000000"
+              },
+              "price_monthly": {
+                "gross": "141.4900000000000000",
+                "net": "141.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0609000000000000",
+                "net": "0.0609000000"
+              },
+              "price_monthly": {
+                "gross": "37.9900000000000000",
+                "net": "37.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0609000000000000",
+                "net": "0.0609000000"
+              },
+              "price_monthly": {
+                "gross": "37.9900000000000000",
+                "net": "37.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 4398046511104,
+              "location": "hil",
+              "price_hourly": {
+                "gross": "0.2267000000000000",
+                "net": "0.2267000000"
+              },
+              "price_monthly": {
+                "gross": "141.4900000000000000",
+                "net": "141.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0609000000000000",
+                "net": "0.0609000000"
+              },
+              "price_monthly": {
+                "gross": "37.9900000000000000",
+                "net": "37.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 4398046511104,
+              "location": "sin",
+              "price_hourly": {
+                "gross": "0.1050000000000000",
+                "net": "0.1050000000"
+              },
+              "price_monthly": {
+                "gross": "65.4900000000000000",
+                "net": "65.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "8.3000000000000000",
+                "net": "8.3000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        {
+          "architecture": "x86",
+          "category": "regular_purpose",
+          "cores": 16,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CPX 51",
+          "disk": 360,
+          "id": 26,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": {
+                "announced": "2025-10-16T06:00:00Z",
+                "unavailable_after": "2025-12-31T23:59:59Z"
+              },
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": {
+                "announced": "2025-10-16T06:00:00Z",
+                "unavailable_after": "2025-12-31T23:59:59Z"
+              },
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": {
+                "announced": "2025-10-16T06:00:00Z",
+                "unavailable_after": "2025-12-31T23:59:59Z"
+              },
+              "id": 3,
+              "name": "hel1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 4,
+              "name": "ash",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 5,
+              "name": "hil",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": {
+                "announced": "2025-10-16T06:00:00Z",
+                "unavailable_after": "2025-12-31T23:59:59Z"
+              },
+              "id": 6,
+              "name": "sin",
+              "recommended": false
+            }
+          ],
+          "memory": 32,
+          "name": "cpx51",
+          "prices": [
+            {
+              "included_traffic": 5497558138880,
+              "location": "ash",
+              "price_hourly": {
+                "gross": "0.4479000000000000",
+                "net": "0.4479000000"
+              },
+              "price_monthly": {
+                "gross": "279.4900000000000000",
+                "net": "279.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.1338000000000000",
+                "net": "0.1338000000"
+              },
+              "price_monthly": {
+                "gross": "83.4900000000000000",
+                "net": "83.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.1338000000000000",
+                "net": "0.1338000000"
+              },
+              "price_monthly": {
+                "gross": "83.4900000000000000",
+                "net": "83.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 5497558138880,
+              "location": "hil",
+              "price_hourly": {
+                "gross": "0.4479000000000000",
+                "net": "0.4479000000"
+              },
+              "price_monthly": {
+                "gross": "279.4900000000000000",
+                "net": "279.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.1338000000000000",
+                "net": "0.1338000000"
+              },
+              "price_monthly": {
+                "gross": "83.4900000000000000",
+                "net": "83.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 5497558138880,
+              "location": "sin",
+              "price_hourly": {
+                "gross": "0.1891000000000000",
+                "net": "0.1891000000"
+              },
+              "price_monthly": {
+                "gross": "117.9900000000000000",
+                "net": "117.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "8.3000000000000000",
+                "net": "8.3000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        {
+          "architecture": "arm",
+          "category": "cost_optimized",
+          "cores": 2,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CAX11",
+          "disk": 40,
+          "id": 45,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": false
+            }
+          ],
+          "memory": 4,
+          "name": "cax11",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0112000000000000",
+                "net": "0.0112000000"
+              },
+              "price_monthly": {
+                "gross": "6.9900000000000000",
+                "net": "6.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0112000000000000",
+                "net": "0.0112000000"
+              },
+              "price_monthly": {
+                "gross": "6.9900000000000000",
+                "net": "6.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0112000000000000",
+                "net": "0.0112000000"
+              },
+              "price_monthly": {
+                "gross": "6.9900000000000000",
+                "net": "6.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        {
+          "architecture": "arm",
+          "category": "cost_optimized",
+          "cores": 4,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CAX21",
+          "disk": 80,
+          "id": 93,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": false
+            }
+          ],
+          "memory": 8,
+          "name": "cax21",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0200000000000000",
+                "net": "0.0200000000"
+              },
+              "price_monthly": {
+                "gross": "12.4900000000000000",
+                "net": "12.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0200000000000000",
+                "net": "0.0200000000"
+              },
+              "price_monthly": {
+                "gross": "12.4900000000000000",
+                "net": "12.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0200000000000000",
+                "net": "0.0200000000"
+              },
+              "price_monthly": {
+                "gross": "12.4900000000000000",
+                "net": "12.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        {
+          "architecture": "arm",
+          "category": "cost_optimized",
+          "cores": 8,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CAX31",
+          "disk": 160,
+          "id": 94,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": false
+            }
+          ],
+          "memory": 16,
+          "name": "cax31",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0400000000000000",
+                "net": "0.0400000000"
+              },
+              "price_monthly": {
+                "gross": "24.9900000000000000",
+                "net": "24.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0400000000000000",
+                "net": "0.0400000000"
+              },
+              "price_monthly": {
+                "gross": "24.9900000000000000",
+                "net": "24.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0400000000000000",
+                "net": "0.0400000000"
+              },
+              "price_monthly": {
+                "gross": "24.9900000000000000",
+                "net": "24.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        {
+          "architecture": "arm",
+          "category": "cost_optimized",
+          "cores": 16,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CAX41",
+          "disk": 320,
+          "id": 95,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": false
+            }
+          ],
+          "memory": 32,
+          "name": "cax41",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0777000000000000",
+                "net": "0.0777000000"
+              },
+              "price_monthly": {
+                "gross": "48.4900000000000000",
+                "net": "48.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0777000000000000",
+                "net": "0.0777000000"
+              },
+              "price_monthly": {
+                "gross": "48.4900000000000000",
+                "net": "48.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0777000000000000",
+                "net": "0.0777000000"
+              },
+              "price_monthly": {
+                "gross": "48.4900000000000000",
+                "net": "48.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        {
+          "architecture": "x86",
+          "category": "general_purpose",
+          "cores": 2,
+          "cpu_type": "dedicated",
+          "deprecation": null,
+          "description": "CCX13 Dedicated CPU",
+          "disk": 80,
+          "id": 96,
+          "locations": [
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": true
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 4,
+              "name": "ash",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 5,
+              "name": "hil",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 6,
+              "name": "sin",
+              "recommended": false
+            }
+          ],
+          "memory": 8,
+          "name": "ccx13",
+          "prices": [
+            {
+              "included_traffic": 1099511627776,
+              "location": "ash",
+              "price_hourly": {
+                "gross": "0.0817000000000000",
+                "net": "0.0817000000"
+              },
+              "price_monthly": {
+                "gross": "50.9900000000000000",
+                "net": "50.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0809000000000000",
+                "net": "0.0809000000"
+              },
+              "price_monthly": {
+                "gross": "50.4900000000000000",
+                "net": "50.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0681000000000000",
+                "net": "0.0681000000"
+              },
+              "price_monthly": {
+                "gross": "42.4900000000000000",
+                "net": "42.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 1099511627776,
+              "location": "hil",
+              "price_hourly": {
+                "gross": "0.0817000000000000",
+                "net": "0.0817000000"
+              },
+              "price_monthly": {
+                "gross": "50.9900000000000000",
+                "net": "50.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0809000000000000",
+                "net": "0.0809000000"
+              },
+              "price_monthly": {
+                "gross": "50.4900000000000000",
+                "net": "50.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 1099511627776,
+              "location": "sin",
+              "price_hourly": {
+                "gross": "0.1017000000000000",
+                "net": "0.1017000000"
+              },
+              "price_monthly": {
+                "gross": "63.4900000000000000",
+                "net": "63.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "8.3000000000000000",
+                "net": "8.3000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        {
+          "architecture": "x86",
+          "category": "general_purpose",
+          "cores": 4,
+          "cpu_type": "dedicated",
+          "deprecation": null,
+          "description": "CCX23 Dedicated CPU",
+          "disk": 160,
+          "id": 97,
+          "locations": [
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": true
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 4,
+              "name": "ash",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 5,
+              "name": "hil",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 6,
+              "name": "sin",
+              "recommended": false
+            }
+          ],
+          "memory": 16,
+          "name": "ccx23",
+          "prices": [
+            {
+              "included_traffic": 2199023255552,
+              "location": "ash",
+              "price_hourly": {
+                "gross": "0.1650000000000000",
+                "net": "0.1650000000"
+              },
+              "price_monthly": {
+                "gross": "102.9900000000000000",
+                "net": "102.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.1626000000000000",
+                "net": "0.1626000000"
+              },
+              "price_monthly": {
+                "gross": "101.4900000000000000",
+                "net": "101.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.1378000000000000",
+                "net": "0.1378000000"
+              },
+              "price_monthly": {
+                "gross": "85.9900000000000000",
+                "net": "85.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 2199023255552,
+              "location": "hil",
+              "price_hourly": {
+                "gross": "0.1650000000000000",
+                "net": "0.1650000000"
+              },
+              "price_monthly": {
+                "gross": "102.9900000000000000",
+                "net": "102.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.1626000000000000",
+                "net": "0.1626000000"
+              },
+              "price_monthly": {
+                "gross": "101.4900000000000000",
+                "net": "101.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 2199023255552,
+              "location": "sin",
+              "price_hourly": {
+                "gross": "0.2051000000000000",
+                "net": "0.2051000000"
+              },
+              "price_monthly": {
+                "gross": "127.9900000000000000",
+                "net": "127.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "8.3000000000000000",
+                "net": "8.3000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        {
+          "architecture": "x86",
+          "category": "general_purpose",
+          "cores": 8,
+          "cpu_type": "dedicated",
+          "deprecation": null,
+          "description": "CCX33 Dedicated CPU",
+          "disk": 240,
+          "id": 98,
+          "locations": [
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": true
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 4,
+              "name": "ash",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 5,
+              "name": "hil",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 6,
+              "name": "sin",
+              "recommended": false
+            }
+          ],
+          "memory": 32,
+          "name": "ccx33",
+          "prices": [
+            {
+              "included_traffic": 3298534883328,
+              "location": "ash",
+              "price_hourly": {
+                "gross": "0.2660000000000000",
+                "net": "0.2660000000"
+              },
+              "price_monthly": {
+                "gross": "165.9900000000000000",
+                "net": "165.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 32985348833280,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.2612000000000000",
+                "net": "0.2612000000"
+              },
+              "price_monthly": {
+                "gross": "162.9900000000000000",
+                "net": "162.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 32985348833280,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.2219000000000000",
+                "net": "0.2219000000"
+              },
+              "price_monthly": {
+                "gross": "138.4900000000000000",
+                "net": "138.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 3298534883328,
+              "location": "hil",
+              "price_hourly": {
+                "gross": "0.2660000000000000",
+                "net": "0.2660000000"
+              },
+              "price_monthly": {
+                "gross": "165.9900000000000000",
+                "net": "165.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 32985348833280,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.2612000000000000",
+                "net": "0.2612000000"
+              },
+              "price_monthly": {
+                "gross": "162.9900000000000000",
+                "net": "162.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 3298534883328,
+              "location": "sin",
+              "price_hourly": {
+                "gross": "0.3301000000000000",
+                "net": "0.3301000000"
+              },
+              "price_monthly": {
+                "gross": "205.9900000000000000",
+                "net": "205.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "8.3000000000000000",
+                "net": "8.3000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        {
+          "architecture": "x86",
+          "category": "general_purpose",
+          "cores": 16,
+          "cpu_type": "dedicated",
+          "deprecation": null,
+          "description": "CCX43 Dedicated CPU",
+          "disk": 360,
+          "id": 99,
+          "locations": [
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": true
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 4,
+              "name": "ash",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 5,
+              "name": "hil",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 6,
+              "name": "sin",
+              "recommended": false
+            }
+          ],
+          "memory": 64,
+          "name": "ccx43",
+          "prices": [
+            {
+              "included_traffic": 4398046511104,
+              "location": "ash",
+              "price_hourly": {
+                "gross": "0.5280000000000000",
+                "net": "0.5280000000"
+              },
+              "price_monthly": {
+                "gross": "329.4900000000000000",
+                "net": "329.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 43980465111040,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.5216000000000000",
+                "net": "0.5216000000"
+              },
+              "price_monthly": {
+                "gross": "325.4900000000000000",
+                "net": "325.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 43980465111040,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.4431000000000000",
+                "net": "0.4431000000"
+              },
+              "price_monthly": {
+                "gross": "276.4900000000000000",
+                "net": "276.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 4398046511104,
+              "location": "hil",
+              "price_hourly": {
+                "gross": "0.5280000000000000",
+                "net": "0.5280000000"
+              },
+              "price_monthly": {
+                "gross": "329.4900000000000000",
+                "net": "329.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 43980465111040,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.5216000000000000",
+                "net": "0.5216000000"
+              },
+              "price_monthly": {
+                "gross": "325.4900000000000000",
+                "net": "325.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 4398046511104,
+              "location": "sin",
+              "price_hourly": {
+                "gross": "0.6442000000000000",
+                "net": "0.6442000000"
+              },
+              "price_monthly": {
+                "gross": "401.9900000000000000",
+                "net": "401.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "8.3000000000000000",
+                "net": "8.3000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        {
+          "architecture": "x86",
+          "category": "general_purpose",
+          "cores": 32,
+          "cpu_type": "dedicated",
+          "deprecation": null,
+          "description": "CCX53 Dedicated CPU",
+          "disk": 600,
+          "id": 100,
+          "locations": [
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": true
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 4,
+              "name": "ash",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 5,
+              "name": "hil",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 6,
+              "name": "sin",
+              "recommended": false
+            }
+          ],
+          "memory": 128,
+          "name": "ccx53",
+          "prices": [
+            {
+              "included_traffic": 6597069766656,
+              "location": "ash",
+              "price_hourly": {
+                "gross": "1.0184000000000000",
+                "net": "1.0184000000"
+              },
+              "price_monthly": {
+                "gross": "635.4900000000000000",
+                "net": "635.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 54975581388800,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "1.0088000000000000",
+                "net": "1.0088000000"
+              },
+              "price_monthly": {
+                "gross": "629.4900000000000000",
+                "net": "629.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 54975581388800,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.8574000000000000",
+                "net": "0.8574000000"
+              },
+              "price_monthly": {
+                "gross": "534.9900000000000000",
+                "net": "534.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 6597069766656,
+              "location": "hil",
+              "price_hourly": {
+                "gross": "1.0184000000000000",
+                "net": "1.0184000000"
+              },
+              "price_monthly": {
+                "gross": "635.4900000000000000",
+                "net": "635.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 54975581388800,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "1.0088000000000000",
+                "net": "1.0088000000"
+              },
+              "price_monthly": {
+                "gross": "629.4900000000000000",
+                "net": "629.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 6597069766656,
+              "location": "sin",
+              "price_hourly": {
+                "gross": "1.2332000000000000",
+                "net": "1.2332000000"
+              },
+              "price_monthly": {
+                "gross": "769.4900000000000000",
+                "net": "769.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "8.3000000000000000",
+                "net": "8.3000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        {
+          "architecture": "x86",
+          "category": "general_purpose",
+          "cores": 48,
+          "cpu_type": "dedicated",
+          "deprecation": null,
+          "description": "CCX63 Dedicated CPU",
+          "disk": 960,
+          "id": 101,
+          "locations": [
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": true
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 4,
+              "name": "ash",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 5,
+              "name": "hil",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 6,
+              "name": "sin",
+              "recommended": false
+            }
+          ],
+          "memory": 192,
+          "name": "ccx63",
+          "prices": [
+            {
+              "included_traffic": 8796093022208,
+              "location": "ash",
+              "price_hourly": {
+                "gross": "1.6258000000000000",
+                "net": "1.6258000000"
+              },
+              "price_monthly": {
+                "gross": "1014.4900000000000000",
+                "net": "1014.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 65970697666560,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "1.6138000000000000",
+                "net": "1.6138000000"
+              },
+              "price_monthly": {
+                "gross": "1006.9900000000000000",
+                "net": "1006.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 65970697666560,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "1.3710000000000000",
+                "net": "1.3710000000"
+              },
+              "price_monthly": {
+                "gross": "855.4900000000000000",
+                "net": "855.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 8796093022208,
+              "location": "hil",
+              "price_hourly": {
+                "gross": "1.6258000000000000",
+                "net": "1.6258000000"
+              },
+              "price_monthly": {
+                "gross": "1014.4900000000000000",
+                "net": "1014.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 65970697666560,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "1.6138000000000000",
+                "net": "1.6138000000"
+              },
+              "price_monthly": {
+                "gross": "1006.9900000000000000",
+                "net": "1006.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 8796093022208,
+              "location": "sin",
+              "price_hourly": {
+                "gross": "1.9607000000000000",
+                "net": "1.9607000000"
+              },
+              "price_monthly": {
+                "gross": "1223.4900000000000000",
+                "net": "1223.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "8.3000000000000000",
+                "net": "8.3000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        {
+          "architecture": "x86",
+          "category": "regular_purpose",
+          "cores": 1,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CPX 12",
+          "disk": 40,
+          "id": 108,
+          "locations": [
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": true
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 6,
+              "name": "sin",
+              "recommended": false
+            }
+          ],
+          "memory": 2,
+          "name": "cpx12",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0216000000000000",
+                "net": "0.0216000000"
+              },
+              "price_monthly": {
+                "gross": "13.4900000000000000",
+                "net": "13.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0176000000000000",
+                "net": "0.0176000000"
+              },
+              "price_monthly": {
+                "gross": "10.9900000000000000",
+                "net": "10.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0216000000000000",
+                "net": "0.0216000000"
+              },
+              "price_monthly": {
+                "gross": "13.4900000000000000",
+                "net": "13.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 549755813888,
+              "location": "sin",
+              "price_hourly": {
+                "gross": "0.0288000000000000",
+                "net": "0.0288000000"
+              },
+              "price_monthly": {
+                "gross": "17.9900000000000000",
+                "net": "17.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "8.3000000000000000",
+                "net": "8.3000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        {
+          "architecture": "x86",
+          "category": "regular_purpose",
+          "cores": 2,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CPX 22",
+          "disk": 80,
+          "id": 109,
+          "locations": [
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": true
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 6,
+              "name": "sin",
+              "recommended": false
+            }
+          ],
+          "memory": 4,
+          "name": "cpx22",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0368000000000000",
+                "net": "0.0368000000"
+              },
+              "price_monthly": {
+                "gross": "22.9900000000000000",
+                "net": "22.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0312000000000000",
+                "net": "0.0312000000"
+              },
+              "price_monthly": {
+                "gross": "19.4900000000000000",
+                "net": "19.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0368000000000000",
+                "net": "0.0368000000"
+              },
+              "price_monthly": {
+                "gross": "22.9900000000000000",
+                "net": "22.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 1099511627776,
+              "location": "sin",
+              "price_hourly": {
+                "gross": "0.0497000000000000",
+                "net": "0.0497000000"
+              },
+              "price_monthly": {
+                "gross": "30.9900000000000000",
+                "net": "30.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "8.3000000000000000",
+                "net": "8.3000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        {
+          "architecture": "x86",
+          "category": "regular_purpose",
+          "cores": 4,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CPX 32",
+          "disk": 160,
+          "id": 110,
+          "locations": [
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": true
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 6,
+              "name": "sin",
+              "recommended": false
+            }
+          ],
+          "memory": 8,
+          "name": "cpx32",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0673000000000000",
+                "net": "0.0673000000"
+              },
+              "price_monthly": {
+                "gross": "41.9900000000000000",
+                "net": "41.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0569000000000000",
+                "net": "0.0569000000"
+              },
+              "price_monthly": {
+                "gross": "35.4900000000000000",
+                "net": "35.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0673000000000000",
+                "net": "0.0673000000"
+              },
+              "price_monthly": {
+                "gross": "41.9900000000000000",
+                "net": "41.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 2199023255552,
+              "location": "sin",
+              "price_hourly": {
+                "gross": "0.0929000000000000",
+                "net": "0.0929000000"
+              },
+              "price_monthly": {
+                "gross": "57.9900000000000000",
+                "net": "57.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "8.3000000000000000",
+                "net": "8.3000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        {
+          "architecture": "x86",
+          "category": "regular_purpose",
+          "cores": 8,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CPX 42",
+          "disk": 320,
+          "id": 111,
+          "locations": [
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": true
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 6,
+              "name": "sin",
+              "recommended": false
+            }
+          ],
+          "memory": 16,
+          "name": "cpx42",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.1314000000000000",
+                "net": "0.1314000000"
+              },
+              "price_monthly": {
+                "gross": "81.9900000000000000",
+                "net": "81.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.1114000000000000",
+                "net": "0.1114000000"
+              },
+              "price_monthly": {
+                "gross": "69.4900000000000000",
+                "net": "69.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.1314000000000000",
+                "net": "0.1314000000"
+              },
+              "price_monthly": {
+                "gross": "81.9900000000000000",
+                "net": "81.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 3298534883328,
+              "location": "sin",
+              "price_hourly": {
+                "gross": "0.1763000000000000",
+                "net": "0.1763000000"
+              },
+              "price_monthly": {
+                "gross": "109.9900000000000000",
+                "net": "109.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "8.3000000000000000",
+                "net": "8.3000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        {
+          "architecture": "x86",
+          "category": "regular_purpose",
+          "cores": 12,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CPX 52",
+          "disk": 480,
+          "id": 112,
+          "locations": [
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": true
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 6,
+              "name": "sin",
+              "recommended": false
+            }
+          ],
+          "memory": 24,
+          "name": "cpx52",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.1907000000000000",
+                "net": "0.1907000000"
+              },
+              "price_monthly": {
+                "gross": "118.9900000000000000",
+                "net": "118.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.1618000000000000",
+                "net": "0.1618000000"
+              },
+              "price_monthly": {
+                "gross": "100.9900000000000000",
+                "net": "100.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.1907000000000000",
+                "net": "0.1907000000"
+              },
+              "price_monthly": {
+                "gross": "118.9900000000000000",
+                "net": "118.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 4398046511104,
+              "location": "sin",
+              "price_hourly": {
+                "gross": "0.2540000000000000",
+                "net": "0.2540000000"
+              },
+              "price_monthly": {
+                "gross": "158.4900000000000000",
+                "net": "158.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "8.3000000000000000",
+                "net": "8.3000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        {
+          "architecture": "x86",
+          "category": "regular_purpose",
+          "cores": 16,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CPX 62",
+          "disk": 640,
+          "id": 113,
+          "locations": [
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": true
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 6,
+              "name": "sin",
+              "recommended": false
+            }
+          ],
+          "memory": 32,
+          "name": "cpx62",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.2452000000000000",
+                "net": "0.2452000000"
+              },
+              "price_monthly": {
+                "gross": "152.9900000000000000",
+                "net": "152.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.2083000000000000",
+                "net": "0.2083000000"
+              },
+              "price_monthly": {
+                "gross": "129.9900000000000000",
+                "net": "129.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.2452000000000000",
+                "net": "0.2452000000"
+              },
+              "price_monthly": {
+                "gross": "152.9900000000000000",
+                "net": "152.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 5497558138880,
+              "location": "sin",
+              "price_hourly": {
+                "gross": "0.3253000000000000",
+                "net": "0.3253000000"
+              },
+              "price_monthly": {
+                "gross": "202.9900000000000000",
+                "net": "202.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "8.3000000000000000",
+                "net": "8.3000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        {
+          "architecture": "x86",
+          "category": "cost_optimized",
+          "cores": 2,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CX 23",
+          "disk": 40,
+          "id": 114,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": true
+            }
+          ],
+          "memory": 4,
+          "name": "cx23",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        {
+          "architecture": "x86",
+          "category": "cost_optimized",
+          "cores": 4,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CX 33",
+          "disk": 80,
+          "id": 115,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": false
+            }
+          ],
+          "memory": 8,
+          "name": "cx33",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0160000000000000",
+                "net": "0.0160000000"
+              },
+              "price_monthly": {
+                "gross": "9.9900000000000000",
+                "net": "9.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0160000000000000",
+                "net": "0.0160000000"
+              },
+              "price_monthly": {
+                "gross": "9.9900000000000000",
+                "net": "9.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0160000000000000",
+                "net": "0.0160000000"
+              },
+              "price_monthly": {
+                "gross": "9.9900000000000000",
+                "net": "9.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        {
+          "architecture": "x86",
+          "category": "cost_optimized",
+          "cores": 8,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CX 43",
+          "disk": 160,
+          "id": 116,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": false
+            }
+          ],
+          "memory": 16,
+          "name": "cx43",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0296000000000000",
+                "net": "0.0296000000"
+              },
+              "price_monthly": {
+                "gross": "18.4900000000000000",
+                "net": "18.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0296000000000000",
+                "net": "0.0296000000"
+              },
+              "price_monthly": {
+                "gross": "18.4900000000000000",
+                "net": "18.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0296000000000000",
+                "net": "0.0296000000"
+              },
+              "price_monthly": {
+                "gross": "18.4900000000000000",
+                "net": "18.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        {
+          "architecture": "x86",
+          "category": "cost_optimized",
+          "cores": 16,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CX 53",
+          "disk": 320,
+          "id": 117,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": false
+            }
+          ],
+          "memory": 32,
+          "name": "cx53",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0561000000000000",
+                "net": "0.0561000000"
+              },
+              "price_monthly": {
+                "gross": "34.9900000000000000",
+                "net": "34.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0561000000000000",
+                "net": "0.0561000000"
+              },
+              "price_monthly": {
+                "gross": "34.9900000000000000",
+                "net": "34.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0561000000000000",
+                "net": "0.0561000000"
+              },
+              "price_monthly": {
+                "gross": "34.9900000000000000",
+                "net": "34.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        {
+          "architecture": "x86",
+          "category": "regular_purpose",
+          "cores": 1,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CPX 02",
+          "disk": 20,
+          "id": 118,
+          "locations": [
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": true
+            },
+            {
+              "available": true,
+              "deprecation": null,
+              "id": 6,
+              "name": "sin",
+              "recommended": false
+            }
+          ],
+          "memory": 1,
+          "name": "cpx02",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0120000000000000",
+                "net": "0.0120000000"
+              },
+              "price_monthly": {
+                "gross": "7.4900000000000000",
+                "net": "7.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0096000000000000",
+                "net": "0.0096000000"
+              },
+              "price_monthly": {
+                "gross": "5.9900000000000000",
+                "net": "5.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0120000000000000",
+                "net": "0.0120000000"
+              },
+              "price_monthly": {
+                "gross": "7.4900000000000000",
+                "net": "7.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 549755813888,
+              "location": "sin",
+              "price_hourly": {
+                "gross": "0.0144000000000000",
+                "net": "0.0144000000"
+              },
+              "price_monthly": {
+                "gross": "8.9900000000000000",
+                "net": "8.9900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "8.3000000000000000",
+                "net": "8.3000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        }
+      ]
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.hetzner.cloud/v1/pricing",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "pricing": {
+        "currency": "USD",
+        "floating_ip": {
+          "price_monthly": {
+            "gross": "3.5000000000000000",
+            "net": "3.5000000000"
+          }
+        },
+        "floating_ips": [
+          {
+            "prices": [
+              {
+                "location": "fsn1",
+                "price_monthly": {
+                  "gross": "3.5000000000000000",
+                  "net": "3.5000000000"
+                }
+              },
+              {
+                "location": "nbg1",
+                "price_monthly": {
+                  "gross": "3.5000000000000000",
+                  "net": "3.5000000000"
+                }
+              },
+              {
+                "location": "hel1",
+                "price_monthly": {
+                  "gross": "3.5000000000000000",
+                  "net": "3.5000000000"
+                }
+              },
+              {
+                "location": "ash",
+                "price_monthly": {
+                  "gross": "3.5000000000000000",
+                  "net": "3.5000000000"
+                }
+              },
+              {
+                "location": "hil",
+                "price_monthly": {
+                  "gross": "3.5000000000000000",
+                  "net": "3.5000000000"
+                }
+              },
+              {
+                "location": "sin",
+                "price_monthly": {
+                  "gross": "3.5000000000000000",
+                  "net": "3.5000000000"
+                }
+              }
+            ],
+            "type": "ipv4"
+          },
+          {
+            "prices": [
+              {
+                "location": "fsn1",
+                "price_monthly": {
+                  "gross": "1.5000000000000000",
+                  "net": "1.5000000000"
+                }
+              },
+              {
+                "location": "nbg1",
+                "price_monthly": {
+                  "gross": "1.5000000000000000",
+                  "net": "1.5000000000"
+                }
+              },
+              {
+                "location": "hel1",
+                "price_monthly": {
+                  "gross": "1.5000000000000000",
+                  "net": "1.5000000000"
+                }
+              },
+              {
+                "location": "ash",
+                "price_monthly": {
+                  "gross": "1.5000000000000000",
+                  "net": "1.5000000000"
+                }
+              },
+              {
+                "location": "hil",
+                "price_monthly": {
+                  "gross": "1.5000000000000000",
+                  "net": "1.5000000000"
+                }
+              },
+              {
+                "location": "sin",
+                "price_monthly": {
+                  "gross": "1.5000000000000000",
+                  "net": "1.5000000000"
+                }
+              }
+            ],
+            "type": "ipv6"
+          }
+        ],
+        "image": {
+          "price_per_gb_month": {
+            "gross": "0.0199000000000000",
+            "net": "0.0199000000"
+          }
+        },
+        "load_balancer_types": [
+          {
+            "id": 1,
+            "name": "lb11",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0126000000000000",
+                  "net": "0.0126000000"
+                },
+                "price_monthly": {
+                  "gross": "7.8900000000000000",
+                  "net": "7.8900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0126000000000000",
+                  "net": "0.0126000000"
+                },
+                "price_monthly": {
+                  "gross": "7.8900000000000000",
+                  "net": "7.8900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0126000000000000",
+                  "net": "0.0126000000"
+                },
+                "price_monthly": {
+                  "gross": "7.8900000000000000",
+                  "net": "7.8900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 1099511627776,
+                "location": "ash",
+                "price_hourly": {
+                  "gross": "0.0126000000000000",
+                  "net": "0.0126000000"
+                },
+                "price_monthly": {
+                  "gross": "7.8900000000000000",
+                  "net": "7.8900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 1099511627776,
+                "location": "hil",
+                "price_hourly": {
+                  "gross": "0.0126000000000000",
+                  "net": "0.0126000000"
+                },
+                "price_monthly": {
+                  "gross": "7.8900000000000000",
+                  "net": "7.8900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 1099511627776,
+                "location": "sin",
+                "price_hourly": {
+                  "gross": "0.0126000000000000",
+                  "net": "0.0126000000"
+                },
+                "price_monthly": {
+                  "gross": "7.8900000000000000",
+                  "net": "7.8900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "8.3000000000000000",
+                  "net": "8.3000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 2,
+            "name": "lb21",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0399000000000000",
+                  "net": "0.0399000000"
+                },
+                "price_monthly": {
+                  "gross": "24.8900000000000000",
+                  "net": "24.8900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0399000000000000",
+                  "net": "0.0399000000"
+                },
+                "price_monthly": {
+                  "gross": "24.8900000000000000",
+                  "net": "24.8900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0399000000000000",
+                  "net": "0.0399000000"
+                },
+                "price_monthly": {
+                  "gross": "24.8900000000000000",
+                  "net": "24.8900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 2199023255552,
+                "location": "ash",
+                "price_hourly": {
+                  "gross": "0.0399000000000000",
+                  "net": "0.0399000000"
+                },
+                "price_monthly": {
+                  "gross": "24.8900000000000000",
+                  "net": "24.8900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 2199023255552,
+                "location": "hil",
+                "price_hourly": {
+                  "gross": "0.0399000000000000",
+                  "net": "0.0399000000"
+                },
+                "price_monthly": {
+                  "gross": "24.8900000000000000",
+                  "net": "24.8900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 2199023255552,
+                "location": "sin",
+                "price_hourly": {
+                  "gross": "0.0399000000000000",
+                  "net": "0.0399000000"
+                },
+                "price_monthly": {
+                  "gross": "24.8900000000000000",
+                  "net": "24.8900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "8.3000000000000000",
+                  "net": "8.3000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 3,
+            "name": "lb31",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0800000000000000",
+                  "net": "0.0800000000"
+                },
+                "price_monthly": {
+                  "gross": "49.8900000000000000",
+                  "net": "49.8900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0800000000000000",
+                  "net": "0.0800000000"
+                },
+                "price_monthly": {
+                  "gross": "49.8900000000000000",
+                  "net": "49.8900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0800000000000000",
+                  "net": "0.0800000000"
+                },
+                "price_monthly": {
+                  "gross": "49.8900000000000000",
+                  "net": "49.8900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 3298534883328,
+                "location": "ash",
+                "price_hourly": {
+                  "gross": "0.0800000000000000",
+                  "net": "0.0800000000"
+                },
+                "price_monthly": {
+                  "gross": "49.8900000000000000",
+                  "net": "49.8900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 3298534883328,
+                "location": "hil",
+                "price_hourly": {
+                  "gross": "0.0800000000000000",
+                  "net": "0.0800000000"
+                },
+                "price_monthly": {
+                  "gross": "49.8900000000000000",
+                  "net": "49.8900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 3298534883328,
+                "location": "sin",
+                "price_hourly": {
+                  "gross": "0.0800000000000000",
+                  "net": "0.0800000000"
+                },
+                "price_monthly": {
+                  "gross": "49.8900000000000000",
+                  "net": "49.8900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "8.3000000000000000",
+                  "net": "8.3000000000"
+                }
+              }
+            ]
+          }
+        ],
+        "primary_ips": [
+          {
+            "prices": [
+              {
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0010000000000000",
+                  "net": "0.0010000000"
+                },
+                "price_monthly": {
+                  "gross": "0.6000000000000000",
+                  "net": "0.6000000000"
+                }
+              },
+              {
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0010000000000000",
+                  "net": "0.0010000000"
+                },
+                "price_monthly": {
+                  "gross": "0.6000000000000000",
+                  "net": "0.6000000000"
+                }
+              },
+              {
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0010000000000000",
+                  "net": "0.0010000000"
+                },
+                "price_monthly": {
+                  "gross": "0.6000000000000000",
+                  "net": "0.6000000000"
+                }
+              },
+              {
+                "location": "ash",
+                "price_hourly": {
+                  "gross": "0.0010000000000000",
+                  "net": "0.0010000000"
+                },
+                "price_monthly": {
+                  "gross": "0.6000000000000000",
+                  "net": "0.6000000000"
+                }
+              },
+              {
+                "location": "hil",
+                "price_hourly": {
+                  "gross": "0.0010000000000000",
+                  "net": "0.0010000000"
+                },
+                "price_monthly": {
+                  "gross": "0.6000000000000000",
+                  "net": "0.6000000000"
+                }
+              },
+              {
+                "location": "sin",
+                "price_hourly": {
+                  "gross": "0.0010000000000000",
+                  "net": "0.0010000000"
+                },
+                "price_monthly": {
+                  "gross": "0.6000000000000000",
+                  "net": "0.6000000000"
+                }
+              }
+            ],
+            "type": "ipv4"
+          }
+        ],
+        "server_backup": {
+          "percentage": "20.0000000000"
+        },
+        "server_types": [
+          {
+            "id": 22,
+            "name": "cpx11",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0096000000000000",
+                  "net": "0.0096000000"
+                },
+                "price_monthly": {
+                  "gross": "5.9900000000000000",
+                  "net": "5.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0096000000000000",
+                  "net": "0.0096000000"
+                },
+                "price_monthly": {
+                  "gross": "5.9900000000000000",
+                  "net": "5.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0096000000000000",
+                  "net": "0.0096000000"
+                },
+                "price_monthly": {
+                  "gross": "5.9900000000000000",
+                  "net": "5.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 1099511627776,
+                "location": "sin",
+                "price_hourly": {
+                  "gross": "0.0184000000000000",
+                  "net": "0.0184000000"
+                },
+                "price_monthly": {
+                  "gross": "11.4900000000000000",
+                  "net": "11.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "8.3000000000000000",
+                  "net": "8.3000000000"
+                }
+              },
+              {
+                "included_traffic": 1099511627776,
+                "location": "ash",
+                "price_hourly": {
+                  "gross": "0.0328000000000000",
+                  "net": "0.0328000000"
+                },
+                "price_monthly": {
+                  "gross": "20.4900000000000000",
+                  "net": "20.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 1099511627776,
+                "location": "hil",
+                "price_hourly": {
+                  "gross": "0.0328000000000000",
+                  "net": "0.0328000000"
+                },
+                "price_monthly": {
+                  "gross": "20.4900000000000000",
+                  "net": "20.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 23,
+            "name": "cpx21",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0176000000000000",
+                  "net": "0.0176000000"
+                },
+                "price_monthly": {
+                  "gross": "10.9900000000000000",
+                  "net": "10.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0176000000000000",
+                  "net": "0.0176000000"
+                },
+                "price_monthly": {
+                  "gross": "10.9900000000000000",
+                  "net": "10.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0176000000000000",
+                  "net": "0.0176000000"
+                },
+                "price_monthly": {
+                  "gross": "10.9900000000000000",
+                  "net": "10.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 2199023255552,
+                "location": "sin",
+                "price_hourly": {
+                  "gross": "0.0352000000000000",
+                  "net": "0.0352000000"
+                },
+                "price_monthly": {
+                  "gross": "21.9900000000000000",
+                  "net": "21.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "8.3000000000000000",
+                  "net": "8.3000000000"
+                }
+              },
+              {
+                "included_traffic": 2199023255552,
+                "location": "ash",
+                "price_hourly": {
+                  "gross": "0.0601000000000000",
+                  "net": "0.0601000000"
+                },
+                "price_monthly": {
+                  "gross": "37.4900000000000000",
+                  "net": "37.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 2199023255552,
+                "location": "hil",
+                "price_hourly": {
+                  "gross": "0.0601000000000000",
+                  "net": "0.0601000000"
+                },
+                "price_monthly": {
+                  "gross": "37.4900000000000000",
+                  "net": "37.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 24,
+            "name": "cpx31",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0328000000000000",
+                  "net": "0.0328000000"
+                },
+                "price_monthly": {
+                  "gross": "20.4900000000000000",
+                  "net": "20.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0328000000000000",
+                  "net": "0.0328000000"
+                },
+                "price_monthly": {
+                  "gross": "20.4900000000000000",
+                  "net": "20.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0328000000000000",
+                  "net": "0.0328000000"
+                },
+                "price_monthly": {
+                  "gross": "20.4900000000000000",
+                  "net": "20.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 3298534883328,
+                "location": "sin",
+                "price_hourly": {
+                  "gross": "0.0617000000000000",
+                  "net": "0.0617000000"
+                },
+                "price_monthly": {
+                  "gross": "38.4900000000000000",
+                  "net": "38.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "8.3000000000000000",
+                  "net": "8.3000000000"
+                }
+              },
+              {
+                "included_traffic": 3298534883328,
+                "location": "ash",
+                "price_hourly": {
+                  "gross": "0.1178000000000000",
+                  "net": "0.1178000000"
+                },
+                "price_monthly": {
+                  "gross": "73.4900000000000000",
+                  "net": "73.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 3298534883328,
+                "location": "hil",
+                "price_hourly": {
+                  "gross": "0.1178000000000000",
+                  "net": "0.1178000000"
+                },
+                "price_monthly": {
+                  "gross": "73.4900000000000000",
+                  "net": "73.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 25,
+            "name": "cpx41",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0609000000000000",
+                  "net": "0.0609000000"
+                },
+                "price_monthly": {
+                  "gross": "37.9900000000000000",
+                  "net": "37.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0609000000000000",
+                  "net": "0.0609000000"
+                },
+                "price_monthly": {
+                  "gross": "37.9900000000000000",
+                  "net": "37.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0609000000000000",
+                  "net": "0.0609000000"
+                },
+                "price_monthly": {
+                  "gross": "37.9900000000000000",
+                  "net": "37.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 4398046511104,
+                "location": "sin",
+                "price_hourly": {
+                  "gross": "0.1050000000000000",
+                  "net": "0.1050000000"
+                },
+                "price_monthly": {
+                  "gross": "65.4900000000000000",
+                  "net": "65.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "8.3000000000000000",
+                  "net": "8.3000000000"
+                }
+              },
+              {
+                "included_traffic": 4398046511104,
+                "location": "ash",
+                "price_hourly": {
+                  "gross": "0.2267000000000000",
+                  "net": "0.2267000000"
+                },
+                "price_monthly": {
+                  "gross": "141.4900000000000000",
+                  "net": "141.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 4398046511104,
+                "location": "hil",
+                "price_hourly": {
+                  "gross": "0.2267000000000000",
+                  "net": "0.2267000000"
+                },
+                "price_monthly": {
+                  "gross": "141.4900000000000000",
+                  "net": "141.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 26,
+            "name": "cpx51",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.1338000000000000",
+                  "net": "0.1338000000"
+                },
+                "price_monthly": {
+                  "gross": "83.4900000000000000",
+                  "net": "83.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.1338000000000000",
+                  "net": "0.1338000000"
+                },
+                "price_monthly": {
+                  "gross": "83.4900000000000000",
+                  "net": "83.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.1338000000000000",
+                  "net": "0.1338000000"
+                },
+                "price_monthly": {
+                  "gross": "83.4900000000000000",
+                  "net": "83.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 5497558138880,
+                "location": "sin",
+                "price_hourly": {
+                  "gross": "0.1891000000000000",
+                  "net": "0.1891000000"
+                },
+                "price_monthly": {
+                  "gross": "117.9900000000000000",
+                  "net": "117.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "8.3000000000000000",
+                  "net": "8.3000000000"
+                }
+              },
+              {
+                "included_traffic": 5497558138880,
+                "location": "ash",
+                "price_hourly": {
+                  "gross": "0.4479000000000000",
+                  "net": "0.4479000000"
+                },
+                "price_monthly": {
+                  "gross": "279.4900000000000000",
+                  "net": "279.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 5497558138880,
+                "location": "hil",
+                "price_hourly": {
+                  "gross": "0.4479000000000000",
+                  "net": "0.4479000000"
+                },
+                "price_monthly": {
+                  "gross": "279.4900000000000000",
+                  "net": "279.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 45,
+            "name": "cax11",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0112000000000000",
+                  "net": "0.0112000000"
+                },
+                "price_monthly": {
+                  "gross": "6.9900000000000000",
+                  "net": "6.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0112000000000000",
+                  "net": "0.0112000000"
+                },
+                "price_monthly": {
+                  "gross": "6.9900000000000000",
+                  "net": "6.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0112000000000000",
+                  "net": "0.0112000000"
+                },
+                "price_monthly": {
+                  "gross": "6.9900000000000000",
+                  "net": "6.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 93,
+            "name": "cax21",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0200000000000000",
+                  "net": "0.0200000000"
+                },
+                "price_monthly": {
+                  "gross": "12.4900000000000000",
+                  "net": "12.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0200000000000000",
+                  "net": "0.0200000000"
+                },
+                "price_monthly": {
+                  "gross": "12.4900000000000000",
+                  "net": "12.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0200000000000000",
+                  "net": "0.0200000000"
+                },
+                "price_monthly": {
+                  "gross": "12.4900000000000000",
+                  "net": "12.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 94,
+            "name": "cax31",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0400000000000000",
+                  "net": "0.0400000000"
+                },
+                "price_monthly": {
+                  "gross": "24.9900000000000000",
+                  "net": "24.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0400000000000000",
+                  "net": "0.0400000000"
+                },
+                "price_monthly": {
+                  "gross": "24.9900000000000000",
+                  "net": "24.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0400000000000000",
+                  "net": "0.0400000000"
+                },
+                "price_monthly": {
+                  "gross": "24.9900000000000000",
+                  "net": "24.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 95,
+            "name": "cax41",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0777000000000000",
+                  "net": "0.0777000000"
+                },
+                "price_monthly": {
+                  "gross": "48.4900000000000000",
+                  "net": "48.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0777000000000000",
+                  "net": "0.0777000000"
+                },
+                "price_monthly": {
+                  "gross": "48.4900000000000000",
+                  "net": "48.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0777000000000000",
+                  "net": "0.0777000000"
+                },
+                "price_monthly": {
+                  "gross": "48.4900000000000000",
+                  "net": "48.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 96,
+            "name": "ccx13",
+            "prices": [
+              {
+                "included_traffic": 1099511627776,
+                "location": "ash",
+                "price_hourly": {
+                  "gross": "0.0817000000000000",
+                  "net": "0.0817000000"
+                },
+                "price_monthly": {
+                  "gross": "50.9900000000000000",
+                  "net": "50.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0809000000000000",
+                  "net": "0.0809000000"
+                },
+                "price_monthly": {
+                  "gross": "50.4900000000000000",
+                  "net": "50.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 1099511627776,
+                "location": "hil",
+                "price_hourly": {
+                  "gross": "0.0817000000000000",
+                  "net": "0.0817000000"
+                },
+                "price_monthly": {
+                  "gross": "50.9900000000000000",
+                  "net": "50.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0809000000000000",
+                  "net": "0.0809000000"
+                },
+                "price_monthly": {
+                  "gross": "50.4900000000000000",
+                  "net": "50.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 1099511627776,
+                "location": "sin",
+                "price_hourly": {
+                  "gross": "0.1017000000000000",
+                  "net": "0.1017000000"
+                },
+                "price_monthly": {
+                  "gross": "63.4900000000000000",
+                  "net": "63.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "8.3000000000000000",
+                  "net": "8.3000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0681000000000000",
+                  "net": "0.0681000000"
+                },
+                "price_monthly": {
+                  "gross": "42.4900000000000000",
+                  "net": "42.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 97,
+            "name": "ccx23",
+            "prices": [
+              {
+                "included_traffic": 2199023255552,
+                "location": "ash",
+                "price_hourly": {
+                  "gross": "0.1650000000000000",
+                  "net": "0.1650000000"
+                },
+                "price_monthly": {
+                  "gross": "102.9900000000000000",
+                  "net": "102.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.1626000000000000",
+                  "net": "0.1626000000"
+                },
+                "price_monthly": {
+                  "gross": "101.4900000000000000",
+                  "net": "101.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 2199023255552,
+                "location": "hil",
+                "price_hourly": {
+                  "gross": "0.1650000000000000",
+                  "net": "0.1650000000"
+                },
+                "price_monthly": {
+                  "gross": "102.9900000000000000",
+                  "net": "102.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.1626000000000000",
+                  "net": "0.1626000000"
+                },
+                "price_monthly": {
+                  "gross": "101.4900000000000000",
+                  "net": "101.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 2199023255552,
+                "location": "sin",
+                "price_hourly": {
+                  "gross": "0.2051000000000000",
+                  "net": "0.2051000000"
+                },
+                "price_monthly": {
+                  "gross": "127.9900000000000000",
+                  "net": "127.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "8.3000000000000000",
+                  "net": "8.3000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.1378000000000000",
+                  "net": "0.1378000000"
+                },
+                "price_monthly": {
+                  "gross": "85.9900000000000000",
+                  "net": "85.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 98,
+            "name": "ccx33",
+            "prices": [
+              {
+                "included_traffic": 3298534883328,
+                "location": "ash",
+                "price_hourly": {
+                  "gross": "0.2660000000000000",
+                  "net": "0.2660000000"
+                },
+                "price_monthly": {
+                  "gross": "165.9900000000000000",
+                  "net": "165.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 32985348833280,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.2612000000000000",
+                  "net": "0.2612000000"
+                },
+                "price_monthly": {
+                  "gross": "162.9900000000000000",
+                  "net": "162.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 3298534883328,
+                "location": "hil",
+                "price_hourly": {
+                  "gross": "0.2660000000000000",
+                  "net": "0.2660000000"
+                },
+                "price_monthly": {
+                  "gross": "165.9900000000000000",
+                  "net": "165.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 32985348833280,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.2612000000000000",
+                  "net": "0.2612000000"
+                },
+                "price_monthly": {
+                  "gross": "162.9900000000000000",
+                  "net": "162.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 3298534883328,
+                "location": "sin",
+                "price_hourly": {
+                  "gross": "0.3301000000000000",
+                  "net": "0.3301000000"
+                },
+                "price_monthly": {
+                  "gross": "205.9900000000000000",
+                  "net": "205.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "8.3000000000000000",
+                  "net": "8.3000000000"
+                }
+              },
+              {
+                "included_traffic": 32985348833280,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.2219000000000000",
+                  "net": "0.2219000000"
+                },
+                "price_monthly": {
+                  "gross": "138.4900000000000000",
+                  "net": "138.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 99,
+            "name": "ccx43",
+            "prices": [
+              {
+                "included_traffic": 4398046511104,
+                "location": "ash",
+                "price_hourly": {
+                  "gross": "0.5280000000000000",
+                  "net": "0.5280000000"
+                },
+                "price_monthly": {
+                  "gross": "329.4900000000000000",
+                  "net": "329.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 43980465111040,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.5216000000000000",
+                  "net": "0.5216000000"
+                },
+                "price_monthly": {
+                  "gross": "325.4900000000000000",
+                  "net": "325.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 4398046511104,
+                "location": "hil",
+                "price_hourly": {
+                  "gross": "0.5280000000000000",
+                  "net": "0.5280000000"
+                },
+                "price_monthly": {
+                  "gross": "329.4900000000000000",
+                  "net": "329.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 43980465111040,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.5216000000000000",
+                  "net": "0.5216000000"
+                },
+                "price_monthly": {
+                  "gross": "325.4900000000000000",
+                  "net": "325.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 4398046511104,
+                "location": "sin",
+                "price_hourly": {
+                  "gross": "0.6442000000000000",
+                  "net": "0.6442000000"
+                },
+                "price_monthly": {
+                  "gross": "401.9900000000000000",
+                  "net": "401.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "8.3000000000000000",
+                  "net": "8.3000000000"
+                }
+              },
+              {
+                "included_traffic": 43980465111040,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.4431000000000000",
+                  "net": "0.4431000000"
+                },
+                "price_monthly": {
+                  "gross": "276.4900000000000000",
+                  "net": "276.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 100,
+            "name": "ccx53",
+            "prices": [
+              {
+                "included_traffic": 6597069766656,
+                "location": "ash",
+                "price_hourly": {
+                  "gross": "1.0184000000000000",
+                  "net": "1.0184000000"
+                },
+                "price_monthly": {
+                  "gross": "635.4900000000000000",
+                  "net": "635.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 54975581388800,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "1.0088000000000000",
+                  "net": "1.0088000000"
+                },
+                "price_monthly": {
+                  "gross": "629.4900000000000000",
+                  "net": "629.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 6597069766656,
+                "location": "hil",
+                "price_hourly": {
+                  "gross": "1.0184000000000000",
+                  "net": "1.0184000000"
+                },
+                "price_monthly": {
+                  "gross": "635.4900000000000000",
+                  "net": "635.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 54975581388800,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "1.0088000000000000",
+                  "net": "1.0088000000"
+                },
+                "price_monthly": {
+                  "gross": "629.4900000000000000",
+                  "net": "629.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 6597069766656,
+                "location": "sin",
+                "price_hourly": {
+                  "gross": "1.2332000000000000",
+                  "net": "1.2332000000"
+                },
+                "price_monthly": {
+                  "gross": "769.4900000000000000",
+                  "net": "769.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "8.3000000000000000",
+                  "net": "8.3000000000"
+                }
+              },
+              {
+                "included_traffic": 54975581388800,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.8574000000000000",
+                  "net": "0.8574000000"
+                },
+                "price_monthly": {
+                  "gross": "534.9900000000000000",
+                  "net": "534.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 101,
+            "name": "ccx63",
+            "prices": [
+              {
+                "included_traffic": 8796093022208,
+                "location": "ash",
+                "price_hourly": {
+                  "gross": "1.6258000000000000",
+                  "net": "1.6258000000"
+                },
+                "price_monthly": {
+                  "gross": "1014.4900000000000000",
+                  "net": "1014.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 65970697666560,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "1.6138000000000000",
+                  "net": "1.6138000000"
+                },
+                "price_monthly": {
+                  "gross": "1006.9900000000000000",
+                  "net": "1006.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 8796093022208,
+                "location": "hil",
+                "price_hourly": {
+                  "gross": "1.6258000000000000",
+                  "net": "1.6258000000"
+                },
+                "price_monthly": {
+                  "gross": "1014.4900000000000000",
+                  "net": "1014.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 65970697666560,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "1.6138000000000000",
+                  "net": "1.6138000000"
+                },
+                "price_monthly": {
+                  "gross": "1006.9900000000000000",
+                  "net": "1006.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 8796093022208,
+                "location": "sin",
+                "price_hourly": {
+                  "gross": "1.9607000000000000",
+                  "net": "1.9607000000"
+                },
+                "price_monthly": {
+                  "gross": "1223.4900000000000000",
+                  "net": "1223.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "8.3000000000000000",
+                  "net": "8.3000000000"
+                }
+              },
+              {
+                "included_traffic": 65970697666560,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "1.3710000000000000",
+                  "net": "1.3710000000"
+                },
+                "price_monthly": {
+                  "gross": "855.4900000000000000",
+                  "net": "855.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 104,
+            "name": "cx22",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0088000000000000",
+                  "net": "0.0088000000"
+                },
+                "price_monthly": {
+                  "gross": "5.4900000000000000",
+                  "net": "5.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0088000000000000",
+                  "net": "0.0088000000"
+                },
+                "price_monthly": {
+                  "gross": "5.4900000000000000",
+                  "net": "5.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0088000000000000",
+                  "net": "0.0088000000"
+                },
+                "price_monthly": {
+                  "gross": "5.4900000000000000",
+                  "net": "5.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 105,
+            "name": "cx32",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0160000000000000",
+                  "net": "0.0160000000"
+                },
+                "price_monthly": {
+                  "gross": "9.9900000000000000",
+                  "net": "9.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0160000000000000",
+                  "net": "0.0160000000"
+                },
+                "price_monthly": {
+                  "gross": "9.9900000000000000",
+                  "net": "9.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0160000000000000",
+                  "net": "0.0160000000"
+                },
+                "price_monthly": {
+                  "gross": "9.9900000000000000",
+                  "net": "9.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 106,
+            "name": "cx42",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0392000000000000",
+                  "net": "0.0392000000"
+                },
+                "price_monthly": {
+                  "gross": "24.4900000000000000",
+                  "net": "24.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0392000000000000",
+                  "net": "0.0392000000"
+                },
+                "price_monthly": {
+                  "gross": "24.4900000000000000",
+                  "net": "24.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0392000000000000",
+                  "net": "0.0392000000"
+                },
+                "price_monthly": {
+                  "gross": "24.4900000000000000",
+                  "net": "24.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 107,
+            "name": "cx52",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0785000000000000",
+                  "net": "0.0785000000"
+                },
+                "price_monthly": {
+                  "gross": "48.9900000000000000",
+                  "net": "48.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0785000000000000",
+                  "net": "0.0785000000"
+                },
+                "price_monthly": {
+                  "gross": "48.9900000000000000",
+                  "net": "48.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0785000000000000",
+                  "net": "0.0785000000"
+                },
+                "price_monthly": {
+                  "gross": "48.9900000000000000",
+                  "net": "48.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 108,
+            "name": "cpx12",
+            "prices": [
+              {
+                "included_traffic": 549755813888,
+                "location": "sin",
+                "price_hourly": {
+                  "gross": "0.0288000000000000",
+                  "net": "0.0288000000"
+                },
+                "price_monthly": {
+                  "gross": "17.9900000000000000",
+                  "net": "17.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "8.3000000000000000",
+                  "net": "8.3000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0216000000000000",
+                  "net": "0.0216000000"
+                },
+                "price_monthly": {
+                  "gross": "13.4900000000000000",
+                  "net": "13.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0216000000000000",
+                  "net": "0.0216000000"
+                },
+                "price_monthly": {
+                  "gross": "13.4900000000000000",
+                  "net": "13.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0176000000000000",
+                  "net": "0.0176000000"
+                },
+                "price_monthly": {
+                  "gross": "10.9900000000000000",
+                  "net": "10.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 109,
+            "name": "cpx22",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0368000000000000",
+                  "net": "0.0368000000"
+                },
+                "price_monthly": {
+                  "gross": "22.9900000000000000",
+                  "net": "22.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0368000000000000",
+                  "net": "0.0368000000"
+                },
+                "price_monthly": {
+                  "gross": "22.9900000000000000",
+                  "net": "22.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 1099511627776,
+                "location": "sin",
+                "price_hourly": {
+                  "gross": "0.0497000000000000",
+                  "net": "0.0497000000"
+                },
+                "price_monthly": {
+                  "gross": "30.9900000000000000",
+                  "net": "30.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "8.3000000000000000",
+                  "net": "8.3000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0312000000000000",
+                  "net": "0.0312000000"
+                },
+                "price_monthly": {
+                  "gross": "19.4900000000000000",
+                  "net": "19.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 110,
+            "name": "cpx32",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0673000000000000",
+                  "net": "0.0673000000"
+                },
+                "price_monthly": {
+                  "gross": "41.9900000000000000",
+                  "net": "41.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0673000000000000",
+                  "net": "0.0673000000"
+                },
+                "price_monthly": {
+                  "gross": "41.9900000000000000",
+                  "net": "41.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 2199023255552,
+                "location": "sin",
+                "price_hourly": {
+                  "gross": "0.0929000000000000",
+                  "net": "0.0929000000"
+                },
+                "price_monthly": {
+                  "gross": "57.9900000000000000",
+                  "net": "57.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "8.3000000000000000",
+                  "net": "8.3000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0569000000000000",
+                  "net": "0.0569000000"
+                },
+                "price_monthly": {
+                  "gross": "35.4900000000000000",
+                  "net": "35.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 111,
+            "name": "cpx42",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.1314000000000000",
+                  "net": "0.1314000000"
+                },
+                "price_monthly": {
+                  "gross": "81.9900000000000000",
+                  "net": "81.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.1314000000000000",
+                  "net": "0.1314000000"
+                },
+                "price_monthly": {
+                  "gross": "81.9900000000000000",
+                  "net": "81.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 3298534883328,
+                "location": "sin",
+                "price_hourly": {
+                  "gross": "0.1763000000000000",
+                  "net": "0.1763000000"
+                },
+                "price_monthly": {
+                  "gross": "109.9900000000000000",
+                  "net": "109.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "8.3000000000000000",
+                  "net": "8.3000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.1114000000000000",
+                  "net": "0.1114000000"
+                },
+                "price_monthly": {
+                  "gross": "69.4900000000000000",
+                  "net": "69.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 112,
+            "name": "cpx52",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.1907000000000000",
+                  "net": "0.1907000000"
+                },
+                "price_monthly": {
+                  "gross": "118.9900000000000000",
+                  "net": "118.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.1907000000000000",
+                  "net": "0.1907000000"
+                },
+                "price_monthly": {
+                  "gross": "118.9900000000000000",
+                  "net": "118.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 4398046511104,
+                "location": "sin",
+                "price_hourly": {
+                  "gross": "0.2540000000000000",
+                  "net": "0.2540000000"
+                },
+                "price_monthly": {
+                  "gross": "158.4900000000000000",
+                  "net": "158.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "8.3000000000000000",
+                  "net": "8.3000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.1618000000000000",
+                  "net": "0.1618000000"
+                },
+                "price_monthly": {
+                  "gross": "100.9900000000000000",
+                  "net": "100.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 113,
+            "name": "cpx62",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.2452000000000000",
+                  "net": "0.2452000000"
+                },
+                "price_monthly": {
+                  "gross": "152.9900000000000000",
+                  "net": "152.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.2452000000000000",
+                  "net": "0.2452000000"
+                },
+                "price_monthly": {
+                  "gross": "152.9900000000000000",
+                  "net": "152.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 5497558138880,
+                "location": "sin",
+                "price_hourly": {
+                  "gross": "0.3253000000000000",
+                  "net": "0.3253000000"
+                },
+                "price_monthly": {
+                  "gross": "202.9900000000000000",
+                  "net": "202.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "8.3000000000000000",
+                  "net": "8.3000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.2083000000000000",
+                  "net": "0.2083000000"
+                },
+                "price_monthly": {
+                  "gross": "129.9900000000000000",
+                  "net": "129.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 114,
+            "name": "cx23",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0104000000000000",
+                  "net": "0.0104000000"
+                },
+                "price_monthly": {
+                  "gross": "6.4900000000000000",
+                  "net": "6.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0104000000000000",
+                  "net": "0.0104000000"
+                },
+                "price_monthly": {
+                  "gross": "6.4900000000000000",
+                  "net": "6.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0104000000000000",
+                  "net": "0.0104000000"
+                },
+                "price_monthly": {
+                  "gross": "6.4900000000000000",
+                  "net": "6.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 115,
+            "name": "cx33",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0160000000000000",
+                  "net": "0.0160000000"
+                },
+                "price_monthly": {
+                  "gross": "9.9900000000000000",
+                  "net": "9.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0160000000000000",
+                  "net": "0.0160000000"
+                },
+                "price_monthly": {
+                  "gross": "9.9900000000000000",
+                  "net": "9.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0160000000000000",
+                  "net": "0.0160000000"
+                },
+                "price_monthly": {
+                  "gross": "9.9900000000000000",
+                  "net": "9.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 116,
+            "name": "cx43",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0296000000000000",
+                  "net": "0.0296000000"
+                },
+                "price_monthly": {
+                  "gross": "18.4900000000000000",
+                  "net": "18.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0296000000000000",
+                  "net": "0.0296000000"
+                },
+                "price_monthly": {
+                  "gross": "18.4900000000000000",
+                  "net": "18.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0296000000000000",
+                  "net": "0.0296000000"
+                },
+                "price_monthly": {
+                  "gross": "18.4900000000000000",
+                  "net": "18.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 117,
+            "name": "cx53",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0561000000000000",
+                  "net": "0.0561000000"
+                },
+                "price_monthly": {
+                  "gross": "34.9900000000000000",
+                  "net": "34.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0561000000000000",
+                  "net": "0.0561000000"
+                },
+                "price_monthly": {
+                  "gross": "34.9900000000000000",
+                  "net": "34.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0561000000000000",
+                  "net": "0.0561000000"
+                },
+                "price_monthly": {
+                  "gross": "34.9900000000000000",
+                  "net": "34.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          },
+          {
+            "id": 118,
+            "name": "cpx02",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0120000000000000",
+                  "net": "0.0120000000"
+                },
+                "price_monthly": {
+                  "gross": "7.4900000000000000",
+                  "net": "7.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0120000000000000",
+                  "net": "0.0120000000"
+                },
+                "price_monthly": {
+                  "gross": "7.4900000000000000",
+                  "net": "7.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 549755813888,
+                "location": "sin",
+                "price_hourly": {
+                  "gross": "0.0144000000000000",
+                  "net": "0.0144000000"
+                },
+                "price_monthly": {
+                  "gross": "8.9900000000000000",
+                  "net": "8.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "8.3000000000000000",
+                  "net": "8.3000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0096000000000000",
+                  "net": "0.0096000000"
+                },
+                "price_monthly": {
+                  "gross": "5.9900000000000000",
+                  "net": "5.9900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ]
+          }
+        ],
+        "vat_rate": "0.000000",
+        "volume": {
+          "price_per_gb_month": {
+            "gross": "0.0767000000000000",
+            "net": "0.0767000000"
+          }
+        }
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.hetzner.cloud/v1/servers?page=1\u0026per_page=50",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "meta": {
+        "pagination": {
+          "last_page": 1,
+          "next_page": null,
+          "page": 1,
+          "per_page": 50,
+          "previous_page": null,
+          "total_entries": 0
+        }
+      },
+      "servers": []
+    }
+  }
+]
