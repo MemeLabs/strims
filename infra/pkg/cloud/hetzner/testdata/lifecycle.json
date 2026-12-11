@@ -1,0 +1,2373 @@
+[
+  {
+    "method": "GET",
+    "url": "https://api.hetzner.cloud/v1/servers?name=cloudtest-lifecycle",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "meta": {
+        "pagination": {
+          "last_page": 1,
+          "next_page": null,
+          "page": 1,
+          "per_page": 25,
+          "previous_page": null,
+          "total_entries": 0
+        }
+      },
+      "servers": []
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.hetzner.cloud/v1/server_types?name=cx23",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "meta": {
+        "pagination": {
+          "last_page": 1,
+          "next_page": null,
+          "page": 1,
+          "per_page": 25,
+          "previous_page": null,
+          "total_entries": 1
+        }
+      },
+      "server_types": [
+        {
+          "architecture": "x86",
+          "category": "cost_optimized",
+          "cores": 2,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CX 23",
+          "disk": 40,
+          "id": 114,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": false
+            }
+          ],
+          "memory": 4,
+          "name": "cx23",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        }
+      ]
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.hetzner.cloud/v1/images?architecture=x86\u0026include_deprecated=true\u0026name=ubuntu-24.04",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "images": [
+        {
+          "architecture": "x86",
+          "bound_to": null,
+          "created": "2024-04-25T13:26:27Z",
+          "created_from": null,
+          "deleted": null,
+          "deprecation": null,
+          "description": "Ubuntu 24.04",
+          "disk_size": 5,
+          "id": 161547269,
+          "image_size": null,
+          "labels": {},
+          "name": "ubuntu-24.04",
+          "os_flavor": "ubuntu",
+          "os_version": "24.04",
+          "protection": {
+            "delete": false
+          },
+          "rapid_deploy": true,
+          "status": "available",
+          "type": "system"
+        }
+      ],
+      "meta": {
+        "pagination": {
+          "last_page": 1,
+          "next_page": null,
+          "page": 1,
+          "per_page": 25,
+          "previous_page": null,
+          "total_entries": 1
+        }
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.hetzner.cloud/v1/ssh_keys?page=1\u0026per_page=50",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "meta": {
+        "pagination": {
+          "last_page": 1,
+          "next_page": null,
+          "page": 1,
+          "per_page": 50,
+          "previous_page": null,
+          "total_entries": 1
+        }
+      },
+      "ssh_keys": [
+        {
+          "created": "2026-12-11T23:28:14Z",
+          "fingerprint": "27:f3:a6:03:1b:be:5a:8e:7e:03:43:fb:a7:e4:90:b7",
+          "id": 133779988,
+          "labels": {
+            "strims.gg/managed": "true"
+          },
+          "name": "strims-d4265a038e95",
+          "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEzrNmV86s4nf/JI9FKpHtL+ZGpxdu/SQUrh+SBmhG3x cloudtest"
+        }
+      ]
+    }
+  },
+  {
+    "method": "POST",
+    "url": "https://api.hetzner.cloud/v1/servers",
+    "request": {
+      "image": 161547269,
+      "labels": {
+        "strims.gg/cloudtest": "create",
+        "strims.gg/managed": "true"
+      },
+      "location": "nbg1",
+      "name": "cloudtest-lifecycle",
+      "public_net": {
+        "enable_ipv4": true,
+        "enable_ipv6": true
+      },
+      "server_type": 114,
+      "ssh_keys": [
+        133779988
+      ],
+      "start_after_create": true,
+      "user_data": "#cloud-config\n"
+    },
+    "status": 201,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "action": {
+        "command": "create_server",
+        "error": null,
+        "finished": null,
+        "id": 673511008172007,
+        "progress": 0,
+        "resources": [
+          {
+            "id": 180178250,
+            "type": "server"
+          },
+          {
+            "id": 161547269,
+            "type": "image"
+          }
+        ],
+        "started": "2026-12-11T23:29:05Z",
+        "status": "running"
+      },
+      "next_actions": [
+        {
+          "command": "start_server",
+          "error": null,
+          "finished": null,
+          "id": 673511008172011,
+          "progress": 0,
+          "resources": [
+            {
+              "id": 180178250,
+              "type": "server"
+            }
+          ],
+          "started": "2026-12-11T23:29:05Z",
+          "status": "running"
+        }
+      ],
+      "root_password": null,
+      "server": {
+        "backup_window": null,
+        "created": "2026-12-11T23:29:05Z",
+        "id": 180178250,
+        "image": {
+          "architecture": "x86",
+          "bound_to": null,
+          "created": "2024-04-25T13:26:27Z",
+          "created_from": null,
+          "deleted": null,
+          "deprecation": null,
+          "description": "Ubuntu 24.04",
+          "disk_size": 5,
+          "id": 161547269,
+          "image_size": null,
+          "labels": {},
+          "name": "ubuntu-24.04",
+          "os_flavor": "ubuntu",
+          "os_version": "24.04",
+          "protection": {
+            "delete": false
+          },
+          "rapid_deploy": true,
+          "status": "available",
+          "type": "system"
+        },
+        "included_traffic": 0,
+        "ingoing_traffic": 0,
+        "iso": null,
+        "labels": {
+          "strims.gg/cloudtest": "create",
+          "strims.gg/managed": "true"
+        },
+        "load_balancers": [],
+        "location": {
+          "city": "Nuremberg",
+          "country": "DE",
+          "description": "Nuremberg DC Park 1",
+          "id": 2,
+          "latitude": 49.452102,
+          "longitude": 11.076665,
+          "name": "nbg1",
+          "network_zone": "eu-central"
+        },
+        "locked": false,
+        "name": "cloudtest-lifecycle",
+        "outgoing_traffic": 0,
+        "placement_group": null,
+        "primary_disk_size": 40,
+        "private_net": [],
+        "protection": {
+          "delete": false,
+          "rebuild": false
+        },
+        "public_net": {
+          "firewalls": [],
+          "floating_ips": [],
+          "ipv4": {
+            "blocked": false,
+            "dns_ptr": "scrubbed",
+            "id": 169104298,
+            "ip": "203.0.113.1"
+          },
+          "ipv6": {
+            "blocked": false,
+            "dns_ptr": [],
+            "id": 169104299,
+            "ip": "2001:db8:0:2::/64"
+          }
+        },
+        "rescue_enabled": false,
+        "server_type": {
+          "architecture": "x86",
+          "category": "cost_optimized",
+          "cores": 2,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CX 23",
+          "disk": 40,
+          "id": 114,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": false
+            }
+          ],
+          "memory": 4,
+          "name": "cx23",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        "status": "initializing",
+        "volumes": []
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.hetzner.cloud/v1/servers?name=cloudtest-lifecycle",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "meta": {
+        "pagination": {
+          "last_page": 1,
+          "next_page": null,
+          "page": 1,
+          "per_page": 25,
+          "previous_page": null,
+          "total_entries": 1
+        }
+      },
+      "servers": [
+        {
+          "backup_window": null,
+          "created": "2026-12-11T23:29:05Z",
+          "id": 180178250,
+          "image": {
+            "architecture": "x86",
+            "bound_to": null,
+            "created": "2024-04-25T13:26:27Z",
+            "created_from": null,
+            "deleted": null,
+            "deprecation": null,
+            "description": "Ubuntu 24.04",
+            "disk_size": 5,
+            "id": 161547269,
+            "image_size": null,
+            "labels": {},
+            "name": "ubuntu-24.04",
+            "os_flavor": "ubuntu",
+            "os_version": "24.04",
+            "protection": {
+              "delete": false
+            },
+            "rapid_deploy": true,
+            "status": "available",
+            "type": "system"
+          },
+          "included_traffic": 0,
+          "ingoing_traffic": 0,
+          "iso": null,
+          "labels": {
+            "strims.gg/cloudtest": "create",
+            "strims.gg/managed": "true"
+          },
+          "load_balancers": [],
+          "location": {
+            "city": "Nuremberg",
+            "country": "DE",
+            "description": "Nuremberg DC Park 1",
+            "id": 2,
+            "latitude": 49.452102,
+            "longitude": 11.076665,
+            "name": "nbg1",
+            "network_zone": "eu-central"
+          },
+          "locked": false,
+          "name": "cloudtest-lifecycle",
+          "outgoing_traffic": 0,
+          "placement_group": null,
+          "primary_disk_size": 40,
+          "private_net": [],
+          "protection": {
+            "delete": false,
+            "rebuild": false
+          },
+          "public_net": {
+            "firewalls": [],
+            "floating_ips": [],
+            "ipv4": {
+              "blocked": false,
+              "dns_ptr": "scrubbed",
+              "id": 169104298,
+              "ip": "203.0.113.1"
+            },
+            "ipv6": {
+              "blocked": false,
+              "dns_ptr": [],
+              "id": 169104299,
+              "ip": "2001:db8:0:2::/64"
+            }
+          },
+          "rescue_enabled": false,
+          "server_type": {
+            "architecture": "x86",
+            "category": "cost_optimized",
+            "cores": 2,
+            "cpu_type": "shared",
+            "deprecation": null,
+            "description": "CX 23",
+            "disk": 40,
+            "id": 114,
+            "locations": [
+              {
+                "available": false,
+                "deprecation": null,
+                "id": 1,
+                "name": "fsn1",
+                "recommended": false
+              },
+              {
+                "available": false,
+                "deprecation": null,
+                "id": 2,
+                "name": "nbg1",
+                "recommended": false
+              },
+              {
+                "available": false,
+                "deprecation": null,
+                "id": 3,
+                "name": "hel1",
+                "recommended": false
+              }
+            ],
+            "memory": 4,
+            "name": "cx23",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0104000000000000",
+                  "net": "0.0104000000"
+                },
+                "price_monthly": {
+                  "gross": "6.4900000000000000",
+                  "net": "6.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0104000000000000",
+                  "net": "0.0104000000"
+                },
+                "price_monthly": {
+                  "gross": "6.4900000000000000",
+                  "net": "6.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0104000000000000",
+                  "net": "0.0104000000"
+                },
+                "price_monthly": {
+                  "gross": "6.4900000000000000",
+                  "net": "6.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ],
+            "storage_type": "local"
+          },
+          "status": "initializing",
+          "volumes": []
+        }
+      ]
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.hetzner.cloud/v1/servers/180178250",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "server": {
+        "backup_window": null,
+        "created": "2026-12-11T23:29:05Z",
+        "id": 180178250,
+        "image": {
+          "architecture": "x86",
+          "bound_to": null,
+          "created": "2024-04-25T13:26:27Z",
+          "created_from": null,
+          "deleted": null,
+          "deprecation": null,
+          "description": "Ubuntu 24.04",
+          "disk_size": 5,
+          "id": 161547269,
+          "image_size": null,
+          "labels": {},
+          "name": "ubuntu-24.04",
+          "os_flavor": "ubuntu",
+          "os_version": "24.04",
+          "protection": {
+            "delete": false
+          },
+          "rapid_deploy": true,
+          "status": "available",
+          "type": "system"
+        },
+        "included_traffic": 0,
+        "ingoing_traffic": 0,
+        "iso": null,
+        "labels": {
+          "strims.gg/cloudtest": "create",
+          "strims.gg/managed": "true"
+        },
+        "load_balancers": [],
+        "location": {
+          "city": "Nuremberg",
+          "country": "DE",
+          "description": "Nuremberg DC Park 1",
+          "id": 2,
+          "latitude": 49.452102,
+          "longitude": 11.076665,
+          "name": "nbg1",
+          "network_zone": "eu-central"
+        },
+        "locked": false,
+        "name": "cloudtest-lifecycle",
+        "outgoing_traffic": 0,
+        "placement_group": null,
+        "primary_disk_size": 40,
+        "private_net": [],
+        "protection": {
+          "delete": false,
+          "rebuild": false
+        },
+        "public_net": {
+          "firewalls": [],
+          "floating_ips": [],
+          "ipv4": {
+            "blocked": false,
+            "dns_ptr": "scrubbed",
+            "id": 169104298,
+            "ip": "203.0.113.1"
+          },
+          "ipv6": {
+            "blocked": false,
+            "dns_ptr": [],
+            "id": 169104299,
+            "ip": "2001:db8:0:2::/64"
+          }
+        },
+        "rescue_enabled": false,
+        "server_type": {
+          "architecture": "x86",
+          "category": "cost_optimized",
+          "cores": 2,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CX 23",
+          "disk": 40,
+          "id": 114,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": false
+            }
+          ],
+          "memory": 4,
+          "name": "cx23",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        "status": "initializing",
+        "volumes": []
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.hetzner.cloud/v1/servers/180178250",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "server": {
+        "backup_window": null,
+        "created": "2026-12-11T23:29:05Z",
+        "id": 180178250,
+        "image": {
+          "architecture": "x86",
+          "bound_to": null,
+          "created": "2024-04-25T13:26:27Z",
+          "created_from": null,
+          "deleted": null,
+          "deprecation": null,
+          "description": "Ubuntu 24.04",
+          "disk_size": 5,
+          "id": 161547269,
+          "image_size": null,
+          "labels": {},
+          "name": "ubuntu-24.04",
+          "os_flavor": "ubuntu",
+          "os_version": "24.04",
+          "protection": {
+            "delete": false
+          },
+          "rapid_deploy": true,
+          "status": "available",
+          "type": "system"
+        },
+        "included_traffic": 0,
+        "ingoing_traffic": 0,
+        "iso": null,
+        "labels": {
+          "strims.gg/cloudtest": "create",
+          "strims.gg/managed": "true"
+        },
+        "load_balancers": [],
+        "location": {
+          "city": "Nuremberg",
+          "country": "DE",
+          "description": "Nuremberg DC Park 1",
+          "id": 2,
+          "latitude": 49.452102,
+          "longitude": 11.076665,
+          "name": "nbg1",
+          "network_zone": "eu-central"
+        },
+        "locked": false,
+        "name": "cloudtest-lifecycle",
+        "outgoing_traffic": 0,
+        "placement_group": null,
+        "primary_disk_size": 40,
+        "private_net": [],
+        "protection": {
+          "delete": false,
+          "rebuild": false
+        },
+        "public_net": {
+          "firewalls": [],
+          "floating_ips": [],
+          "ipv4": {
+            "blocked": false,
+            "dns_ptr": "scrubbed",
+            "id": 169104298,
+            "ip": "203.0.113.1"
+          },
+          "ipv6": {
+            "blocked": false,
+            "dns_ptr": [],
+            "id": 169104299,
+            "ip": "2001:db8:0:2::/64"
+          }
+        },
+        "rescue_enabled": false,
+        "server_type": {
+          "architecture": "x86",
+          "category": "cost_optimized",
+          "cores": 2,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CX 23",
+          "disk": 40,
+          "id": 114,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": false
+            }
+          ],
+          "memory": 4,
+          "name": "cx23",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        "status": "initializing",
+        "volumes": []
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.hetzner.cloud/v1/servers/180178250",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "server": {
+        "backup_window": null,
+        "created": "2026-12-11T23:29:05Z",
+        "id": 180178250,
+        "image": {
+          "architecture": "x86",
+          "bound_to": null,
+          "created": "2024-04-25T13:26:27Z",
+          "created_from": null,
+          "deleted": null,
+          "deprecation": null,
+          "description": "Ubuntu 24.04",
+          "disk_size": 5,
+          "id": 161547269,
+          "image_size": null,
+          "labels": {},
+          "name": "ubuntu-24.04",
+          "os_flavor": "ubuntu",
+          "os_version": "24.04",
+          "protection": {
+            "delete": false
+          },
+          "rapid_deploy": true,
+          "status": "available",
+          "type": "system"
+        },
+        "included_traffic": 21990232555520,
+        "ingoing_traffic": 0,
+        "iso": null,
+        "labels": {
+          "strims.gg/cloudtest": "create",
+          "strims.gg/managed": "true"
+        },
+        "load_balancers": [],
+        "location": {
+          "city": "Nuremberg",
+          "country": "DE",
+          "description": "Nuremberg DC Park 1",
+          "id": 2,
+          "latitude": 49.452102,
+          "longitude": 11.076665,
+          "name": "nbg1",
+          "network_zone": "eu-central"
+        },
+        "locked": false,
+        "name": "cloudtest-lifecycle",
+        "outgoing_traffic": 0,
+        "placement_group": null,
+        "primary_disk_size": 40,
+        "private_net": [],
+        "protection": {
+          "delete": false,
+          "rebuild": false
+        },
+        "public_net": {
+          "firewalls": [],
+          "floating_ips": [],
+          "ipv4": {
+            "blocked": false,
+            "dns_ptr": "scrubbed",
+            "id": 169104298,
+            "ip": "203.0.113.1"
+          },
+          "ipv6": {
+            "blocked": false,
+            "dns_ptr": [],
+            "id": 169104299,
+            "ip": "2001:db8:0:2::/64"
+          }
+        },
+        "rescue_enabled": false,
+        "server_type": {
+          "architecture": "x86",
+          "category": "cost_optimized",
+          "cores": 2,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CX 23",
+          "disk": 40,
+          "id": 114,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": false
+            }
+          ],
+          "memory": 4,
+          "name": "cx23",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        "status": "initializing",
+        "volumes": []
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.hetzner.cloud/v1/servers/180178250",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "server": {
+        "backup_window": null,
+        "created": "2026-12-11T23:29:05Z",
+        "id": 180178250,
+        "image": {
+          "architecture": "x86",
+          "bound_to": null,
+          "created": "2024-04-25T13:26:27Z",
+          "created_from": null,
+          "deleted": null,
+          "deprecation": null,
+          "description": "Ubuntu 24.04",
+          "disk_size": 5,
+          "id": 161547269,
+          "image_size": null,
+          "labels": {},
+          "name": "ubuntu-24.04",
+          "os_flavor": "ubuntu",
+          "os_version": "24.04",
+          "protection": {
+            "delete": false
+          },
+          "rapid_deploy": true,
+          "status": "available",
+          "type": "system"
+        },
+        "included_traffic": 21990232555520,
+        "ingoing_traffic": 0,
+        "iso": null,
+        "labels": {
+          "strims.gg/cloudtest": "create",
+          "strims.gg/managed": "true"
+        },
+        "load_balancers": [],
+        "location": {
+          "city": "Nuremberg",
+          "country": "DE",
+          "description": "Nuremberg DC Park 1",
+          "id": 2,
+          "latitude": 49.452102,
+          "longitude": 11.076665,
+          "name": "nbg1",
+          "network_zone": "eu-central"
+        },
+        "locked": false,
+        "name": "cloudtest-lifecycle",
+        "outgoing_traffic": 0,
+        "placement_group": null,
+        "primary_disk_size": 40,
+        "private_net": [],
+        "protection": {
+          "delete": false,
+          "rebuild": false
+        },
+        "public_net": {
+          "firewalls": [],
+          "floating_ips": [],
+          "ipv4": {
+            "blocked": false,
+            "dns_ptr": "scrubbed",
+            "id": 169104298,
+            "ip": "203.0.113.1"
+          },
+          "ipv6": {
+            "blocked": false,
+            "dns_ptr": [],
+            "id": 169104299,
+            "ip": "2001:db8:0:2::/64"
+          }
+        },
+        "rescue_enabled": false,
+        "server_type": {
+          "architecture": "x86",
+          "category": "cost_optimized",
+          "cores": 2,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CX 23",
+          "disk": 40,
+          "id": 114,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": false
+            }
+          ],
+          "memory": 4,
+          "name": "cx23",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        "status": "starting",
+        "volumes": []
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.hetzner.cloud/v1/servers/180178250",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "server": {
+        "backup_window": null,
+        "created": "2026-12-11T23:29:05Z",
+        "id": 180178250,
+        "image": {
+          "architecture": "x86",
+          "bound_to": null,
+          "created": "2024-04-25T13:26:27Z",
+          "created_from": null,
+          "deleted": null,
+          "deprecation": null,
+          "description": "Ubuntu 24.04",
+          "disk_size": 5,
+          "id": 161547269,
+          "image_size": null,
+          "labels": {},
+          "name": "ubuntu-24.04",
+          "os_flavor": "ubuntu",
+          "os_version": "24.04",
+          "protection": {
+            "delete": false
+          },
+          "rapid_deploy": true,
+          "status": "available",
+          "type": "system"
+        },
+        "included_traffic": 21990232555520,
+        "ingoing_traffic": 0,
+        "iso": null,
+        "labels": {
+          "strims.gg/cloudtest": "create",
+          "strims.gg/managed": "true"
+        },
+        "load_balancers": [],
+        "location": {
+          "city": "Nuremberg",
+          "country": "DE",
+          "description": "Nuremberg DC Park 1",
+          "id": 2,
+          "latitude": 49.452102,
+          "longitude": 11.076665,
+          "name": "nbg1",
+          "network_zone": "eu-central"
+        },
+        "locked": false,
+        "name": "cloudtest-lifecycle",
+        "outgoing_traffic": 0,
+        "placement_group": null,
+        "primary_disk_size": 40,
+        "private_net": [],
+        "protection": {
+          "delete": false,
+          "rebuild": false
+        },
+        "public_net": {
+          "firewalls": [],
+          "floating_ips": [],
+          "ipv4": {
+            "blocked": false,
+            "dns_ptr": "scrubbed",
+            "id": 169104298,
+            "ip": "203.0.113.1"
+          },
+          "ipv6": {
+            "blocked": false,
+            "dns_ptr": [],
+            "id": 169104299,
+            "ip": "2001:db8:0:2::/64"
+          }
+        },
+        "rescue_enabled": false,
+        "server_type": {
+          "architecture": "x86",
+          "category": "cost_optimized",
+          "cores": 2,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CX 23",
+          "disk": 40,
+          "id": 114,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": false
+            }
+          ],
+          "memory": 4,
+          "name": "cx23",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        "status": "running",
+        "volumes": []
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.hetzner.cloud/v1/servers?page=1\u0026per_page=50",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "meta": {
+        "pagination": {
+          "last_page": 1,
+          "next_page": null,
+          "page": 1,
+          "per_page": 50,
+          "previous_page": null,
+          "total_entries": 1
+        }
+      },
+      "servers": [
+        {
+          "backup_window": null,
+          "created": "2026-12-11T23:29:05Z",
+          "id": 180178250,
+          "image": {
+            "architecture": "x86",
+            "bound_to": null,
+            "created": "2024-04-25T13:26:27Z",
+            "created_from": null,
+            "deleted": null,
+            "deprecation": null,
+            "description": "Ubuntu 24.04",
+            "disk_size": 5,
+            "id": 161547269,
+            "image_size": null,
+            "labels": {},
+            "name": "ubuntu-24.04",
+            "os_flavor": "ubuntu",
+            "os_version": "24.04",
+            "protection": {
+              "delete": false
+            },
+            "rapid_deploy": true,
+            "status": "available",
+            "type": "system"
+          },
+          "included_traffic": 21990232555520,
+          "ingoing_traffic": 0,
+          "iso": null,
+          "labels": {
+            "strims.gg/cloudtest": "create",
+            "strims.gg/managed": "true"
+          },
+          "load_balancers": [],
+          "location": {
+            "city": "Nuremberg",
+            "country": "DE",
+            "description": "Nuremberg DC Park 1",
+            "id": 2,
+            "latitude": 49.452102,
+            "longitude": 11.076665,
+            "name": "nbg1",
+            "network_zone": "eu-central"
+          },
+          "locked": false,
+          "name": "cloudtest-lifecycle",
+          "outgoing_traffic": 0,
+          "placement_group": null,
+          "primary_disk_size": 40,
+          "private_net": [],
+          "protection": {
+            "delete": false,
+            "rebuild": false
+          },
+          "public_net": {
+            "firewalls": [],
+            "floating_ips": [],
+            "ipv4": {
+              "blocked": false,
+              "dns_ptr": "scrubbed",
+              "id": 169104298,
+              "ip": "203.0.113.1"
+            },
+            "ipv6": {
+              "blocked": false,
+              "dns_ptr": [],
+              "id": 169104299,
+              "ip": "2001:db8:0:2::/64"
+            }
+          },
+          "rescue_enabled": false,
+          "server_type": {
+            "architecture": "x86",
+            "category": "cost_optimized",
+            "cores": 2,
+            "cpu_type": "shared",
+            "deprecation": null,
+            "description": "CX 23",
+            "disk": 40,
+            "id": 114,
+            "locations": [
+              {
+                "available": false,
+                "deprecation": null,
+                "id": 1,
+                "name": "fsn1",
+                "recommended": false
+              },
+              {
+                "available": false,
+                "deprecation": null,
+                "id": 2,
+                "name": "nbg1",
+                "recommended": false
+              },
+              {
+                "available": false,
+                "deprecation": null,
+                "id": 3,
+                "name": "hel1",
+                "recommended": false
+              }
+            ],
+            "memory": 4,
+            "name": "cx23",
+            "prices": [
+              {
+                "included_traffic": 21990232555520,
+                "location": "fsn1",
+                "price_hourly": {
+                  "gross": "0.0104000000000000",
+                  "net": "0.0104000000"
+                },
+                "price_monthly": {
+                  "gross": "6.4900000000000000",
+                  "net": "6.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "hel1",
+                "price_hourly": {
+                  "gross": "0.0104000000000000",
+                  "net": "0.0104000000"
+                },
+                "price_monthly": {
+                  "gross": "6.4900000000000000",
+                  "net": "6.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              },
+              {
+                "included_traffic": 21990232555520,
+                "location": "nbg1",
+                "price_hourly": {
+                  "gross": "0.0104000000000000",
+                  "net": "0.0104000000"
+                },
+                "price_monthly": {
+                  "gross": "6.4900000000000000",
+                  "net": "6.4900000000"
+                },
+                "price_per_tb_traffic": {
+                  "gross": "1.2000000000000000",
+                  "net": "1.2000000000"
+                }
+              }
+            ],
+            "storage_type": "local"
+          },
+          "status": "running",
+          "volumes": []
+        }
+      ]
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.hetzner.cloud/v1/servers/180178250",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "server": {
+        "backup_window": null,
+        "created": "2026-12-11T23:29:05Z",
+        "id": 180178250,
+        "image": {
+          "architecture": "x86",
+          "bound_to": null,
+          "created": "2024-04-25T13:26:27Z",
+          "created_from": null,
+          "deleted": null,
+          "deprecation": null,
+          "description": "Ubuntu 24.04",
+          "disk_size": 5,
+          "id": 161547269,
+          "image_size": null,
+          "labels": {},
+          "name": "ubuntu-24.04",
+          "os_flavor": "ubuntu",
+          "os_version": "24.04",
+          "protection": {
+            "delete": false
+          },
+          "rapid_deploy": true,
+          "status": "available",
+          "type": "system"
+        },
+        "included_traffic": 21990232555520,
+        "ingoing_traffic": 0,
+        "iso": null,
+        "labels": {
+          "strims.gg/cloudtest": "create",
+          "strims.gg/managed": "true"
+        },
+        "load_balancers": [],
+        "location": {
+          "city": "Nuremberg",
+          "country": "DE",
+          "description": "Nuremberg DC Park 1",
+          "id": 2,
+          "latitude": 49.452102,
+          "longitude": 11.076665,
+          "name": "nbg1",
+          "network_zone": "eu-central"
+        },
+        "locked": false,
+        "name": "cloudtest-lifecycle",
+        "outgoing_traffic": 0,
+        "placement_group": null,
+        "primary_disk_size": 40,
+        "private_net": [],
+        "protection": {
+          "delete": false,
+          "rebuild": false
+        },
+        "public_net": {
+          "firewalls": [],
+          "floating_ips": [],
+          "ipv4": {
+            "blocked": false,
+            "dns_ptr": "scrubbed",
+            "id": 169104298,
+            "ip": "203.0.113.1"
+          },
+          "ipv6": {
+            "blocked": false,
+            "dns_ptr": [],
+            "id": 169104299,
+            "ip": "2001:db8:0:2::/64"
+          }
+        },
+        "rescue_enabled": false,
+        "server_type": {
+          "architecture": "x86",
+          "category": "cost_optimized",
+          "cores": 2,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CX 23",
+          "disk": 40,
+          "id": 114,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": false
+            }
+          ],
+          "memory": 4,
+          "name": "cx23",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        "status": "running",
+        "volumes": []
+      }
+    }
+  },
+  {
+    "method": "PUT",
+    "url": "https://api.hetzner.cloud/v1/servers/180178250",
+    "request": {
+      "labels": {
+        "strims.gg/cloudtest": "lifecycle",
+        "strims.gg/managed": "true"
+      }
+    },
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "server": {
+        "backup_window": null,
+        "created": "2026-12-11T23:29:05Z",
+        "id": 180178250,
+        "image": {
+          "architecture": "x86",
+          "bound_to": null,
+          "created": "2024-04-25T13:26:27Z",
+          "created_from": null,
+          "deleted": null,
+          "deprecation": null,
+          "description": "Ubuntu 24.04",
+          "disk_size": 5,
+          "id": 161547269,
+          "image_size": null,
+          "labels": {},
+          "name": "ubuntu-24.04",
+          "os_flavor": "ubuntu",
+          "os_version": "24.04",
+          "protection": {
+            "delete": false
+          },
+          "rapid_deploy": true,
+          "status": "available",
+          "type": "system"
+        },
+        "included_traffic": 21990232555520,
+        "ingoing_traffic": 0,
+        "iso": null,
+        "labels": {
+          "strims.gg/cloudtest": "lifecycle",
+          "strims.gg/managed": "true"
+        },
+        "load_balancers": [],
+        "location": {
+          "city": "Nuremberg",
+          "country": "DE",
+          "description": "Nuremberg DC Park 1",
+          "id": 2,
+          "latitude": 49.452102,
+          "longitude": 11.076665,
+          "name": "nbg1",
+          "network_zone": "eu-central"
+        },
+        "locked": false,
+        "name": "cloudtest-lifecycle",
+        "outgoing_traffic": 0,
+        "placement_group": null,
+        "primary_disk_size": 40,
+        "private_net": [],
+        "protection": {
+          "delete": false,
+          "rebuild": false
+        },
+        "public_net": {
+          "firewalls": [],
+          "floating_ips": [],
+          "ipv4": {
+            "blocked": false,
+            "dns_ptr": "scrubbed",
+            "id": 169104298,
+            "ip": "203.0.113.1"
+          },
+          "ipv6": {
+            "blocked": false,
+            "dns_ptr": [],
+            "id": 169104299,
+            "ip": "2001:db8:0:2::/64"
+          }
+        },
+        "rescue_enabled": false,
+        "server_type": {
+          "architecture": "x86",
+          "category": "cost_optimized",
+          "cores": 2,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CX 23",
+          "disk": 40,
+          "id": 114,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": false
+            }
+          ],
+          "memory": 4,
+          "name": "cx23",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        "status": "running",
+        "volumes": []
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.hetzner.cloud/v1/servers/180178250",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "server": {
+        "backup_window": null,
+        "created": "2026-12-11T23:29:05Z",
+        "id": 180178250,
+        "image": {
+          "architecture": "x86",
+          "bound_to": null,
+          "created": "2024-04-25T13:26:27Z",
+          "created_from": null,
+          "deleted": null,
+          "deprecation": null,
+          "description": "Ubuntu 24.04",
+          "disk_size": 5,
+          "id": 161547269,
+          "image_size": null,
+          "labels": {},
+          "name": "ubuntu-24.04",
+          "os_flavor": "ubuntu",
+          "os_version": "24.04",
+          "protection": {
+            "delete": false
+          },
+          "rapid_deploy": true,
+          "status": "available",
+          "type": "system"
+        },
+        "included_traffic": 21990232555520,
+        "ingoing_traffic": 0,
+        "iso": null,
+        "labels": {
+          "strims.gg/cloudtest": "lifecycle",
+          "strims.gg/managed": "true"
+        },
+        "load_balancers": [],
+        "location": {
+          "city": "Nuremberg",
+          "country": "DE",
+          "description": "Nuremberg DC Park 1",
+          "id": 2,
+          "latitude": 49.452102,
+          "longitude": 11.076665,
+          "name": "nbg1",
+          "network_zone": "eu-central"
+        },
+        "locked": false,
+        "name": "cloudtest-lifecycle",
+        "outgoing_traffic": 0,
+        "placement_group": null,
+        "primary_disk_size": 40,
+        "private_net": [],
+        "protection": {
+          "delete": false,
+          "rebuild": false
+        },
+        "public_net": {
+          "firewalls": [],
+          "floating_ips": [],
+          "ipv4": {
+            "blocked": false,
+            "dns_ptr": "scrubbed",
+            "id": 169104298,
+            "ip": "203.0.113.1"
+          },
+          "ipv6": {
+            "blocked": false,
+            "dns_ptr": [],
+            "id": 169104299,
+            "ip": "2001:db8:0:2::/64"
+          }
+        },
+        "rescue_enabled": false,
+        "server_type": {
+          "architecture": "x86",
+          "category": "cost_optimized",
+          "cores": 2,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CX 23",
+          "disk": 40,
+          "id": 114,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": false
+            }
+          ],
+          "memory": 4,
+          "name": "cx23",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        "status": "running",
+        "volumes": []
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.hetzner.cloud/v1/servers/180178250",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "server": {
+        "backup_window": null,
+        "created": "2026-12-11T23:29:05Z",
+        "id": 180178250,
+        "image": {
+          "architecture": "x86",
+          "bound_to": null,
+          "created": "2024-04-25T13:26:27Z",
+          "created_from": null,
+          "deleted": null,
+          "deprecation": null,
+          "description": "Ubuntu 24.04",
+          "disk_size": 5,
+          "id": 161547269,
+          "image_size": null,
+          "labels": {},
+          "name": "ubuntu-24.04",
+          "os_flavor": "ubuntu",
+          "os_version": "24.04",
+          "protection": {
+            "delete": false
+          },
+          "rapid_deploy": true,
+          "status": "available",
+          "type": "system"
+        },
+        "included_traffic": 21990232555520,
+        "ingoing_traffic": 0,
+        "iso": null,
+        "labels": {
+          "strims.gg/cloudtest": "lifecycle",
+          "strims.gg/managed": "true"
+        },
+        "load_balancers": [],
+        "location": {
+          "city": "Nuremberg",
+          "country": "DE",
+          "description": "Nuremberg DC Park 1",
+          "id": 2,
+          "latitude": 49.452102,
+          "longitude": 11.076665,
+          "name": "nbg1",
+          "network_zone": "eu-central"
+        },
+        "locked": false,
+        "name": "cloudtest-lifecycle",
+        "outgoing_traffic": 0,
+        "placement_group": null,
+        "primary_disk_size": 40,
+        "private_net": [],
+        "protection": {
+          "delete": false,
+          "rebuild": false
+        },
+        "public_net": {
+          "firewalls": [],
+          "floating_ips": [],
+          "ipv4": {
+            "blocked": false,
+            "dns_ptr": "scrubbed",
+            "id": 169104298,
+            "ip": "203.0.113.1"
+          },
+          "ipv6": {
+            "blocked": false,
+            "dns_ptr": [],
+            "id": 169104299,
+            "ip": "2001:db8:0:2::/64"
+          }
+        },
+        "rescue_enabled": false,
+        "server_type": {
+          "architecture": "x86",
+          "category": "cost_optimized",
+          "cores": 2,
+          "cpu_type": "shared",
+          "deprecation": null,
+          "description": "CX 23",
+          "disk": 40,
+          "id": 114,
+          "locations": [
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 1,
+              "name": "fsn1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 2,
+              "name": "nbg1",
+              "recommended": false
+            },
+            {
+              "available": false,
+              "deprecation": null,
+              "id": 3,
+              "name": "hel1",
+              "recommended": false
+            }
+          ],
+          "memory": 4,
+          "name": "cx23",
+          "prices": [
+            {
+              "included_traffic": 21990232555520,
+              "location": "fsn1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "hel1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            },
+            {
+              "included_traffic": 21990232555520,
+              "location": "nbg1",
+              "price_hourly": {
+                "gross": "0.0104000000000000",
+                "net": "0.0104000000"
+              },
+              "price_monthly": {
+                "gross": "6.4900000000000000",
+                "net": "6.4900000000"
+              },
+              "price_per_tb_traffic": {
+                "gross": "1.2000000000000000",
+                "net": "1.2000000000"
+              }
+            }
+          ],
+          "storage_type": "local"
+        },
+        "status": "running",
+        "volumes": []
+      }
+    }
+  },
+  {
+    "method": "DELETE",
+    "url": "https://api.hetzner.cloud/v1/servers/180178250",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "action": {
+        "command": "delete_server",
+        "error": null,
+        "finished": null,
+        "id": 673511008172206,
+        "progress": 0,
+        "resources": [
+          {
+            "id": 180178250,
+            "type": "server"
+          }
+        ],
+        "started": "2026-12-11T23:29:23Z",
+        "status": "running"
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.hetzner.cloud/v1/servers/180178250",
+    "status": 404,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "error": {
+        "code": "not_found",
+        "details": {},
+        "message": "server not found"
+      }
+    }
+  }
+]

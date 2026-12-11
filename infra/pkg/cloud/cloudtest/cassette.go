@@ -111,8 +111,7 @@ func response(r *http.Request, in Interaction) *http.Response {
 	}
 }
 
-// Recorder passes requests to the network and keeps the exchanges, but
-// not one that repeats the last kept for its method and URL.
+// Recorder passes requests to the network and keeps the exchanges.
 type Recorder struct {
 	mu    sync.Mutex
 	tape  []Interaction
@@ -174,14 +173,6 @@ func (rec *Recorder) RoundTrip(r *http.Request) (*http.Response, error) {
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
 	rec.scrub.Scrub(&in)
-	for i := len(rec.tape) - 1; i >= 0; i-- {
-		if l := rec.tape[i]; l.Method == in.Method && l.URL == in.URL {
-			if l.Status == in.Status && bytes.Equal(l.Response, in.Response) && maps.Equal(l.Header, in.Header) {
-				return res, nil
-			}
-			break
-		}
-	}
 	rec.tape = append(rec.tape, in)
 	return res, nil
 }

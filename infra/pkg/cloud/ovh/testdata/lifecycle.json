@@ -1,0 +1,3118 @@
+[
+  {
+    "method": "POST",
+    "url": "https://us.ovhcloud.com/auth/oauth2/token",
+    "request": "grant_type=client_credentials\u0026scope=all",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "access_token": "scrubbed",
+      "expires_in": 3599,
+      "scope": "all",
+      "token_type": "Bearer"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": [
+      "cloudtestproject"
+    ]
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/instance",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": []
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/flavor?region=US-EAST-VA-1",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": [
+      {
+        "available": true,
+        "disk": 50,
+        "id": "d84e0369-0cb1-4c47-8c6c-40ebed8ac5c4",
+        "name": "b2-7",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "b2-7.consumption",
+          "license": null,
+          "monthly": "b2-7.monthly.postpaid"
+        },
+        "ram": 7,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "52108350-1ef2-437c-921d-bc1071492c8f",
+        "name": "b2-7-flex",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "b2-7.consumption",
+          "license": null,
+          "monthly": "b2-7.monthly.postpaid"
+        },
+        "ram": 7,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 100,
+        "id": "7a4a79b8-0917-4310-90e6-5acdd2f88f95",
+        "name": "b2-15",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "b2-15.consumption",
+          "license": null,
+          "monthly": "b2-15.monthly.postpaid"
+        },
+        "ram": 15,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "dc6f1dc3-fc08-46fb-88ae-9b1c039cd4aa",
+        "name": "b2-15-flex",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "b2-15.consumption",
+          "license": null,
+          "monthly": "b2-15.monthly.postpaid"
+        },
+        "ram": 15,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 200,
+        "id": "0f197347-66f9-4316-af5b-2d9ef8bb7d76",
+        "name": "b2-30",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "b2-30.consumption",
+          "license": null,
+          "monthly": "b2-30.monthly.postpaid"
+        },
+        "ram": 30,
+        "region": "US-EAST-VA-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "1115a6d8-2578-42bb-8be9-e9ffa03d0166",
+        "name": "b2-30-flex",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "b2-30.consumption",
+          "license": null,
+          "monthly": "b2-30.monthly.postpaid"
+        },
+        "ram": 30,
+        "region": "US-EAST-VA-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "11b77b0b-4f30-4f4c-8f52-c71ab8a4ba07",
+        "name": "b2-60",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "b2-60.consumption",
+          "license": null,
+          "monthly": "b2-60.monthly.postpaid"
+        },
+        "ram": 60,
+        "region": "US-EAST-VA-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "698591e8-2831-458f-917a-7617262dc069",
+        "name": "b2-60-flex",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "b2-60.consumption",
+          "license": null,
+          "monthly": "b2-60.monthly.postpaid"
+        },
+        "ram": 60,
+        "region": "US-EAST-VA-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "e8dfb912-1c41-4040-90a1-90d1b1b1a456",
+        "name": "b2-120",
+        "osType": "linux",
+        "outboundBandwidth": 10000,
+        "planCodes": {
+          "hourly": "b2-120.consumption",
+          "license": null,
+          "monthly": "b2-120.monthly.postpaid"
+        },
+        "ram": 120,
+        "region": "US-EAST-VA-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "9d3409b3-cfa5-43f3-9922-c61db14d11fc",
+        "name": "b2-120-flex",
+        "osType": "linux",
+        "outboundBandwidth": 10000,
+        "planCodes": {
+          "hourly": "b2-120.consumption",
+          "license": null,
+          "monthly": "b2-120.monthly.postpaid"
+        },
+        "ram": 120,
+        "region": "US-EAST-VA-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "dc47c3a9-82b9-460f-80b4-475b5a550e9a",
+        "name": "b3-8",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "b3-8.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 8,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "f6836aaa-5857-48e3-8b88-94d276d1b3bd",
+        "name": "b3-8-flex",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "b3-8.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 8,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 100,
+        "id": "1efeacd6-7639-44b3-b0ce-243c827c5ff2",
+        "name": "b3-16",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "b3-16.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 16,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "94f5ac93-60c9-45e2-9a1c-5f46168c2c5f",
+        "name": "b3-16-flex",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "b3-16.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 16,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 200,
+        "id": "7df840d0-cbd1-4fd0-9642-4c0f9ba65a9e",
+        "name": "b3-32",
+        "osType": "linux",
+        "outboundBandwidth": 2000,
+        "planCodes": {
+          "hourly": "b3-32.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 32,
+        "region": "US-EAST-VA-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "83b19616-facb-468e-b35f-94e0c1ddd228",
+        "name": "b3-32-flex",
+        "osType": "linux",
+        "outboundBandwidth": 2000,
+        "planCodes": {
+          "hourly": "b3-32.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 32,
+        "region": "US-EAST-VA-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "6f5e7aef-5e1d-47e4-ad85-8b235cc2bd00",
+        "name": "b3-64",
+        "osType": "linux",
+        "outboundBandwidth": 4000,
+        "planCodes": {
+          "hourly": "b3-64.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 64,
+        "region": "US-EAST-VA-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "d4aac3f0-4d01-4c3d-aedd-b7afe786ce92",
+        "name": "b3-64-flex",
+        "osType": "linux",
+        "outboundBandwidth": 4000,
+        "planCodes": {
+          "hourly": "b3-64.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 64,
+        "region": "US-EAST-VA-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "d293a3ff-4725-4286-8cfc-204fd8e592e9",
+        "name": "b3-128",
+        "osType": "linux",
+        "outboundBandwidth": 8000,
+        "planCodes": {
+          "hourly": "b3-128.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 128,
+        "region": "US-EAST-VA-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "ef38832a-cfa6-4e32-bdba-6d54b4148aed",
+        "name": "b3-128-flex",
+        "osType": "linux",
+        "outboundBandwidth": 8000,
+        "planCodes": {
+          "hourly": "b3-128.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 128,
+        "region": "US-EAST-VA-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "99809a5a-2def-4d72-a2bc-3dff12ba67a0",
+        "name": "b3-256",
+        "osType": "linux",
+        "outboundBandwidth": 16000,
+        "planCodes": {
+          "hourly": "b3-256.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 256,
+        "region": "US-EAST-VA-1",
+        "vcpus": 64
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "189a5fc4-4ad6-4297-96a6-8cd57bd9ba8d",
+        "name": "b3-256-flex",
+        "osType": "linux",
+        "outboundBandwidth": 16000,
+        "planCodes": {
+          "hourly": "b3-256.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 256,
+        "region": "US-EAST-VA-1",
+        "vcpus": 64
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "ef7e540a-d579-4dd1-887a-e93b8b072cd4",
+        "name": "b3-512",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "b3-512.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 512,
+        "region": "US-EAST-VA-1",
+        "vcpus": 128
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "6850f5b1-060b-44e9-af64-50b49af2d6dc",
+        "name": "b3-512-flex",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "b3-512.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 512,
+        "region": "US-EAST-VA-1",
+        "vcpus": 128
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "5dd196cc-9363-471b-bd71-539e3b950380",
+        "name": "b3-640",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "b3-640.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 640,
+        "region": "US-EAST-VA-1",
+        "vcpus": 160
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "765491ae-ab3c-4328-8874-b3ec9354d672",
+        "name": "b3-640-flex",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "b3-640.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 640,
+        "region": "US-EAST-VA-1",
+        "vcpus": 160
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "efd2a417-26f9-4175-9f4a-b69fa0229773",
+        "name": "c2-7",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "c2-7.consumption",
+          "license": null,
+          "monthly": "c2-7.monthly.postpaid"
+        },
+        "ram": 7,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "1d2be6d6-f8a3-4d0c-80cc-3f1cc65e9459",
+        "name": "c2-7-flex",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "c2-7.consumption",
+          "license": null,
+          "monthly": "c2-7.monthly.postpaid"
+        },
+        "ram": 7,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 100,
+        "id": "aa592d8d-ccda-40d8-b0bc-eee0e8db9df4",
+        "name": "c2-15",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "c2-15.consumption",
+          "license": null,
+          "monthly": "c2-15.monthly.postpaid"
+        },
+        "ram": 15,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "49e15e29-3725-4e59-ad91-8391d78ff304",
+        "name": "c2-15-flex",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "c2-15.consumption",
+          "license": null,
+          "monthly": "c2-15.monthly.postpaid"
+        },
+        "ram": 15,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 200,
+        "id": "933769b6-2eb5-429c-bf0c-96aae14c4fb1",
+        "name": "c2-30",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "c2-30.consumption",
+          "license": null,
+          "monthly": "c2-30.monthly.postpaid"
+        },
+        "ram": 30,
+        "region": "US-EAST-VA-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "08957103-31d7-47c7-b759-838e87ccfa2f",
+        "name": "c2-30-flex",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "c2-30.consumption",
+          "license": null,
+          "monthly": "c2-30.monthly.postpaid"
+        },
+        "ram": 30,
+        "region": "US-EAST-VA-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "fc873332-81e7-4892-8180-630b57abcd30",
+        "name": "c2-60",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "c2-60.consumption",
+          "license": null,
+          "monthly": "c2-60.monthly.postpaid"
+        },
+        "ram": 60,
+        "region": "US-EAST-VA-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "eb0b9b8b-970a-4273-aa36-eedef9e7b572",
+        "name": "c2-60-flex",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "c2-60.consumption",
+          "license": null,
+          "monthly": "c2-60.monthly.postpaid"
+        },
+        "ram": 60,
+        "region": "US-EAST-VA-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "a523d08a-c277-4c5a-aa66-74bd2552a47f",
+        "name": "c2-120",
+        "osType": "linux",
+        "outboundBandwidth": 10000,
+        "planCodes": {
+          "hourly": "c2-120.consumption",
+          "license": null,
+          "monthly": "c2-120.monthly.postpaid"
+        },
+        "ram": 120,
+        "region": "US-EAST-VA-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "eb504e60-5ac6-4580-be78-66297612701d",
+        "name": "c2-120-flex",
+        "osType": "linux",
+        "outboundBandwidth": 10000,
+        "planCodes": {
+          "hourly": "c2-120.consumption",
+          "license": null,
+          "monthly": "c2-120.monthly.postpaid"
+        },
+        "ram": 120,
+        "region": "US-EAST-VA-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "7fa41f30-c311-4900-8f11-ed7df65eeb48",
+        "name": "c3-4",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "c3-4.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 4,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "41783443-ec5c-4b21-b42a-c23bce28ac61",
+        "name": "c3-4-flex",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "c3-4.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 4,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 100,
+        "id": "2d056765-ad97-4bed-ab51-e0fae235ff7e",
+        "name": "c3-8",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "c3-8.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 8,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "7f739dec-a308-43fd-aa85-e47a76a76c88",
+        "name": "c3-8-flex",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "c3-8.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 8,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 200,
+        "id": "22f0b5d6-0e81-4ed9-a8c9-c2aed71175af",
+        "name": "c3-16",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "c3-16.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 16,
+        "region": "US-EAST-VA-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "8ff6b490-c370-45a5-b963-52c71ed6a0b1",
+        "name": "c3-16-flex",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "c3-16.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 16,
+        "region": "US-EAST-VA-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "1e369b7a-38d0-4c09-9fca-e86745f6d887",
+        "name": "c3-32",
+        "osType": "linux",
+        "outboundBandwidth": 2000,
+        "planCodes": {
+          "hourly": "c3-32.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 32,
+        "region": "US-EAST-VA-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "f878abd7-d870-407c-a07a-21f2a5812dca",
+        "name": "c3-32-flex",
+        "osType": "linux",
+        "outboundBandwidth": 2000,
+        "planCodes": {
+          "hourly": "c3-32.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 32,
+        "region": "US-EAST-VA-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "050524e0-5627-42bb-b9b1-d33d777c72c7",
+        "name": "c3-64",
+        "osType": "linux",
+        "outboundBandwidth": 4000,
+        "planCodes": {
+          "hourly": "c3-64.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 64,
+        "region": "US-EAST-VA-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "668a3faf-cc8e-4b15-aa43-560edc24a242",
+        "name": "c3-64-flex",
+        "osType": "linux",
+        "outboundBandwidth": 4000,
+        "planCodes": {
+          "hourly": "c3-64.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 64,
+        "region": "US-EAST-VA-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "074f714e-ffc7-4407-b5cd-56e844b00d26",
+        "name": "c3-128",
+        "osType": "linux",
+        "outboundBandwidth": 8000,
+        "planCodes": {
+          "hourly": "c3-128.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 128,
+        "region": "US-EAST-VA-1",
+        "vcpus": 64
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "7bacb2f4-8b74-4e57-aa51-a92d776ad4e7",
+        "name": "c3-128-flex",
+        "osType": "linux",
+        "outboundBandwidth": 8000,
+        "planCodes": {
+          "hourly": "c3-128.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 128,
+        "region": "US-EAST-VA-1",
+        "vcpus": 64
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "07df95ca-3b10-4f21-9f1b-c0e824de8177",
+        "name": "c3-256",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "c3-256.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 256,
+        "region": "US-EAST-VA-1",
+        "vcpus": 128
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "af202dec-01a6-4f8f-9e80-86b855828b70",
+        "name": "c3-256-flex",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "c3-256.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 256,
+        "region": "US-EAST-VA-1",
+        "vcpus": 128
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "7b93436a-ebd6-4c3e-bfd4-4f3b6e1324fd",
+        "name": "c3-320",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "c3-320.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 320,
+        "region": "US-EAST-VA-1",
+        "vcpus": 160
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "8232d942-f81d-4828-91a1-8dceb39fd038",
+        "name": "c3-320-flex",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "c3-320.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 320,
+        "region": "US-EAST-VA-1",
+        "vcpus": 160
+      },
+      {
+        "available": true,
+        "disk": 25,
+        "id": "c4fbe989-4e2f-487c-b9db-9eb29808b826",
+        "name": "d2-2",
+        "osType": "linux",
+        "outboundBandwidth": 100,
+        "planCodes": {
+          "hourly": "d2-2.consumption",
+          "license": null,
+          "monthly": "d2-2.monthly.postpaid"
+        },
+        "ram": 2,
+        "region": "US-EAST-VA-1",
+        "vcpus": 1
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "5051d54d-6341-4860-bf63-c4bddbb7c6f0",
+        "name": "d2-4",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "d2-4.consumption",
+          "license": null,
+          "monthly": "d2-4.monthly.postpaid"
+        },
+        "ram": 4,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "9802d615-a353-4668-b581-7b2bdedbf54c",
+        "name": "d2-8",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "d2-8.consumption",
+          "license": null,
+          "monthly": "d2-8.monthly.postpaid"
+        },
+        "ram": 8,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "bd3dc43f-1734-4500-bd6b-d2101468a577",
+        "name": "r2-15",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "r2-15.consumption",
+          "license": null,
+          "monthly": "r2-15.monthly.postpaid"
+        },
+        "ram": 15,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "eb84c539-87b7-46e6-a7db-0df99189e323",
+        "name": "r2-15-flex",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "r2-15.consumption",
+          "license": null,
+          "monthly": "r2-15.monthly.postpaid"
+        },
+        "ram": 15,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "291b76b6-c0c2-4376-9157-43f2df4492c5",
+        "name": "r2-30",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "r2-30.consumption",
+          "license": null,
+          "monthly": "r2-30.monthly.postpaid"
+        },
+        "ram": 30,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "15006bd8-8c3f-4527-b9a5-ba3b2c57fcfb",
+        "name": "r2-30-flex",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "r2-30.consumption",
+          "license": null,
+          "monthly": "r2-30.monthly.postpaid"
+        },
+        "ram": 30,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 100,
+        "id": "1de446fc-feaf-46f1-a928-fbbcfd26000f",
+        "name": "r2-60",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "r2-60.consumption",
+          "license": null,
+          "monthly": "r2-60.monthly.postpaid"
+        },
+        "ram": 60,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "e035aa73-b550-45a2-8eb6-0ac71856f391",
+        "name": "r2-60-flex",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "r2-60.consumption",
+          "license": null,
+          "monthly": "r2-60.monthly.postpaid"
+        },
+        "ram": 60,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 200,
+        "id": "cc68804a-0c1a-4d40-921f-f60f06a733d7",
+        "name": "r2-120",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "r2-120.consumption",
+          "license": null,
+          "monthly": "r2-120.monthly.postpaid"
+        },
+        "ram": 120,
+        "region": "US-EAST-VA-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "d4523828-8834-4550-b51d-a25cb0925b35",
+        "name": "r2-120-flex",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "r2-120.consumption",
+          "license": null,
+          "monthly": "r2-120.monthly.postpaid"
+        },
+        "ram": 120,
+        "region": "US-EAST-VA-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "847300a5-7a35-44a6-929d-6a68f358f3a6",
+        "name": "r2-240",
+        "osType": "linux",
+        "outboundBandwidth": 10000,
+        "planCodes": {
+          "hourly": "r2-240.consumption",
+          "license": null,
+          "monthly": "r2-240.monthly.postpaid"
+        },
+        "ram": 240,
+        "region": "US-EAST-VA-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "95957dd1-06be-4f42-8b70-84269f9e3db8",
+        "name": "r2-240-flex",
+        "osType": "linux",
+        "outboundBandwidth": 10000,
+        "planCodes": {
+          "hourly": "r2-240.consumption",
+          "license": null,
+          "monthly": "r2-240.monthly.postpaid"
+        },
+        "ram": 240,
+        "region": "US-EAST-VA-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "91d17073-56e4-451b-a7e7-5454fd67db06",
+        "name": "r3-16",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "r3-16.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 16,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "82a1c5bc-12cf-4243-84ad-7be12e897dd3",
+        "name": "r3-16-flex",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "r3-16.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 16,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 100,
+        "id": "2c2fd35e-a39b-4b23-bed0-e80038ec1f30",
+        "name": "r3-32",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "r3-32.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 32,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "ec75f9dd-bd3d-4c8d-8fc9-8aaacfdfef75",
+        "name": "r3-32-flex",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "r3-32.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 32,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 200,
+        "id": "cd1d3a46-4167-451c-b97b-44f36d3c7994",
+        "name": "r3-64",
+        "osType": "linux",
+        "outboundBandwidth": 2000,
+        "planCodes": {
+          "hourly": "r3-64.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 64,
+        "region": "US-EAST-VA-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "0315c9a4-d0d9-4d12-93b6-282e60570da4",
+        "name": "r3-64-flex",
+        "osType": "linux",
+        "outboundBandwidth": 2000,
+        "planCodes": {
+          "hourly": "r3-64.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 64,
+        "region": "US-EAST-VA-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "95cd2ba9-25d2-4e1c-b095-babcb2b3b8bb",
+        "name": "r3-128",
+        "osType": "linux",
+        "outboundBandwidth": 4000,
+        "planCodes": {
+          "hourly": "r3-128.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 128,
+        "region": "US-EAST-VA-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "3c8a580b-fc87-41e7-8509-80b2dee984b2",
+        "name": "r3-128-flex",
+        "osType": "linux",
+        "outboundBandwidth": 4000,
+        "planCodes": {
+          "hourly": "r3-128.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 128,
+        "region": "US-EAST-VA-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "aa9e9d5c-3d37-48fa-9b58-17d8e00b32d3",
+        "name": "r3-256",
+        "osType": "linux",
+        "outboundBandwidth": 8000,
+        "planCodes": {
+          "hourly": "r3-256.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 256,
+        "region": "US-EAST-VA-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "cc7eb3a8-5b46-4fb3-a87c-0635e6221109",
+        "name": "r3-256-flex",
+        "osType": "linux",
+        "outboundBandwidth": 8000,
+        "planCodes": {
+          "hourly": "r3-256.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 256,
+        "region": "US-EAST-VA-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "ec84ddc1-1deb-4882-825d-8cdb39360839",
+        "name": "r3-512",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "r3-512.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 512,
+        "region": "US-EAST-VA-1",
+        "vcpus": 64
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "5eaa77a8-1fb0-43a0-933e-d995fc1ecab1",
+        "name": "r3-512-flex",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "r3-512.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 512,
+        "region": "US-EAST-VA-1",
+        "vcpus": 64
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "d96f83de-d0d0-46dd-80e2-24e182323bd6",
+        "name": "r3-1024",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "r3-1024.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 1024,
+        "region": "US-EAST-VA-1",
+        "vcpus": 128
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "edd8ca0e-4eba-4b0a-8aec-b9f89e7fbd9a",
+        "name": "r3-1024-flex",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "r3-1024.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 1024,
+        "region": "US-EAST-VA-1",
+        "vcpus": 128
+      },
+      {
+        "available": true,
+        "disk": 10,
+        "id": "a64381e7-c4e7-4b01-9fbe-da405c544d2e",
+        "name": "s1-2",
+        "osType": "linux",
+        "outboundBandwidth": 100,
+        "planCodes": {
+          "hourly": "s1-2.consumption",
+          "license": null,
+          "monthly": "s1-2.monthly.postpaid"
+        },
+        "ram": 2,
+        "region": "US-EAST-VA-1",
+        "vcpus": 1
+      },
+      {
+        "available": true,
+        "disk": 20,
+        "id": "41d119b1-a47e-44ed-b406-66c0c7538227",
+        "name": "s1-4",
+        "osType": "linux",
+        "outboundBandwidth": 100,
+        "planCodes": {
+          "hourly": "s1-4.consumption",
+          "license": null,
+          "monthly": "s1-4.monthly.postpaid"
+        },
+        "ram": 4,
+        "region": "US-EAST-VA-1",
+        "vcpus": 1
+      },
+      {
+        "available": true,
+        "disk": 40,
+        "id": "d23f7fd6-a250-4600-bb95-bb4cd12d9a01",
+        "name": "s1-8",
+        "osType": "linux",
+        "outboundBandwidth": 100,
+        "planCodes": {
+          "hourly": "s1-8.consumption",
+          "license": null,
+          "monthly": "s1-8.monthly.postpaid"
+        },
+        "ram": 8,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      }
+    ]
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/image?osType=linux\u0026region=US-EAST-VA-1",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": [
+      {
+        "creationDate": "2026-05-14T16:11:50Z",
+        "flavorType": null,
+        "id": "05446615-c201-4271-8f8c-94c336864a48",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "AlmaLinux 10",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 10,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "almalinux",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T16:41:49Z",
+        "flavorType": null,
+        "id": "7a41d06b-98cf-4067-9345-214e892cc476",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "AlmaLinux 9",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 10,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "almalinux",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T16:24:12Z",
+        "flavorType": null,
+        "id": "9279f99a-e8f6-4b11-a5c9-4cbbed0702e9",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "AlmaLinux 8",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 10,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "almalinux",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T16:17:59Z",
+        "flavorType": null,
+        "id": "cd276e6f-00ce-4a57-90e5-cb0715008c48",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "AlmaLinux 10 - UEFI",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 10,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "almalinux",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T16:52:36Z",
+        "flavorType": null,
+        "id": "7e9da410-c9ac-4f91-bb1c-03ef9887675c",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "AlmaLinux 9 - UEFI",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 10,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "almalinux",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T16:36:52Z",
+        "flavorType": null,
+        "id": "e84688fb-6817-47a7-ae2a-677abc79b82f",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "AlmaLinux 8 - UEFI",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 10,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "almalinux",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T16:47:28Z",
+        "flavorType": null,
+        "id": "778448c9-8cce-4fb8-8a77-befb6708d845",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "AlmaLinux 9 - cPanel",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 10,
+        "status": "active",
+        "tags": [
+          "application",
+          "cpanel"
+        ],
+        "type": "linux",
+        "user": "almalinux",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T16:30:43Z",
+        "flavorType": null,
+        "id": "97b4bb09-4a2b-4ecb-938a-4cb25b10c176",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "AlmaLinux 8 - cPanel",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 10,
+        "status": "active",
+        "tags": [
+          "application",
+          "cpanel"
+        ],
+        "type": "linux",
+        "user": "almalinux",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T16:59:28Z",
+        "flavorType": null,
+        "id": "0ffd87b6-bbff-436d-84ee-fff1c157452c",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "CloudLinux 9",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 8,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "cloudlinux",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T16:55:51Z",
+        "flavorType": null,
+        "id": "be9c15b5-7db4-4d3a-88dc-3c7569050427",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "CloudLinux 8",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 7,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "cloudlinux",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T17:16:46Z",
+        "flavorType": null,
+        "id": "87128301-4ecf-4f30-8b9d-bde2ee942ced",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Debian 13",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 3,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "debian",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T17:05:31Z",
+        "flavorType": null,
+        "id": "33fb8d88-19de-441c-bf99-bd905b1996b4",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Debian 12",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 3,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "debian",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T17:07:14Z",
+        "flavorType": null,
+        "id": "22ef146b-0143-4d9b-9ca0-853e1c859990",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Debian 12 - Docker",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 3,
+        "status": "active",
+        "tags": [
+          "application",
+          "docker"
+        ],
+        "type": "linux",
+        "user": "debian",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T17:12:10Z",
+        "flavorType": null,
+        "id": "0208760f-b502-466c-9afa-4ee0441fa260",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Debian 12 - Plesk",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 9,
+        "status": "active",
+        "tags": [
+          "application",
+          "plesk"
+        ],
+        "type": "linux",
+        "user": "debian",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-11-25T12:55:07Z",
+        "flavorType": null,
+        "id": "58adc9e5-034e-4fa2-8ec3-cc01fd11b9d0",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Debian 13 - UEFI",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 3,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "debian",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T17:14:58Z",
+        "flavorType": null,
+        "id": "9cf3d8b3-c617-45b2-b59e-093e3b036117",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Debian 12 - UEFI",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 3,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "debian",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T17:09:06Z",
+        "flavorType": null,
+        "id": "0488e1ad-89a7-42a3-b3f3-e1431a39ffa4",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Debian 12 - n8n",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 5,
+        "status": "active",
+        "tags": [
+          "application",
+          "n8n"
+        ],
+        "type": "linux",
+        "user": "debian",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T17:31:16Z",
+        "flavorType": null,
+        "id": "dcb69bcc-4e03-43c0-ba7d-1b43205cea69",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Fedora 44",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 5,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "fedora",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T17:26:18Z",
+        "flavorType": null,
+        "id": "80c03a0a-f37f-46b1-bd8a-c077151c029d",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Fedora 43",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 5,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "fedora",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T17:33:39Z",
+        "flavorType": null,
+        "id": "2837f4fc-571f-49c3-9a52-7b66e70a2bb1",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Fedora 44 - UEFI",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 5,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "fedora",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T17:29:21Z",
+        "flavorType": null,
+        "id": "68ebe23e-9b28-4c9e-bc29-e3fb78eba433",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Fedora 43 - UEFI",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 5,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "fedora",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T17:40:30Z",
+        "flavorType": null,
+        "id": "90fa4909-80d7-4476-8376-0b18b2580128",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "FreeBSD-15-ufs - UEFI",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 7,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "freebsd",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T17:44:44Z",
+        "flavorType": null,
+        "id": "198bac1d-578c-4910-aed7-65356f667409",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "FreeBSD-15-zfs - UEFI",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 7,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "freebsd",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T17:37:54Z",
+        "flavorType": null,
+        "id": "66e8e0c1-839f-4978-8b61-fa7d1c32f97d",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "FreeBSD-14.3 - UEFI",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 7,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "freebsd",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-12-03T12:54:35Z",
+        "flavorType": null,
+        "id": "c4d69d32-9e4c-48f5-b2aa-cba7d406d1b1",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "FreeBSD-15.1-ufs - UEFI",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 7,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "freebsd",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-10-22T13:04:31Z",
+        "flavorType": null,
+        "id": "0f921997-1856-456a-82db-285c1028652e",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "FreeBSD-14.5-ufs - UEFI",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 7,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "freebsd",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-12-03T12:45:53Z",
+        "flavorType": null,
+        "id": "efbb910d-c538-431e-b7f5-875ac5d16e4f",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "FreeBSD-15.1-zfs - UEFI",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 9,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "freebsd",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-10-22T12:54:34Z",
+        "flavorType": null,
+        "id": "c1e462c8-19ab-406f-a8a5-893b14481256",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "FreeBSD-14.5-zfs - UEFI",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 9,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "freebsd",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T17:50:12Z",
+        "flavorType": null,
+        "id": "7723a344-7139-40bb-a9cf-62f53670aa3a",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Rocky Linux 10",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 10,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "rocky",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T18:06:07Z",
+        "flavorType": null,
+        "id": "c0bac902-3a90-41d8-bc1c-d3586d1b5599",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Rocky Linux 9",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 10,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "rocky",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T17:59:33Z",
+        "flavorType": null,
+        "id": "474d3486-7374-4b42-8cde-065e59dd8ca6",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Rocky Linux 8",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 10,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "rocky",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T17:55:17Z",
+        "flavorType": null,
+        "id": "5dcfc610-825e-4874-a0f7-194b96daa9cd",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Rocky Linux 10 - UEFI",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 10,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "rocky",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T18:17:13Z",
+        "flavorType": null,
+        "id": "5e12214a-0f9c-40b9-a1cb-115bb23f09be",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Ubuntu 26.04",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 4,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "ubuntu",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T18:12:37Z",
+        "flavorType": null,
+        "id": "40c82cd6-c9d0-466a-a1f8-21d0057a9afd",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Ubuntu 24.04",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 4,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "ubuntu",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T18:09:02Z",
+        "flavorType": null,
+        "id": "40d56e75-0c7d-466a-b93b-48e888d216a3",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Ubuntu 22.04",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 3,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "ubuntu",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T14:41:07Z",
+        "flavorType": null,
+        "id": "74ab2bf1-3824-4f73-b050-c99cfbd563b9",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Ubuntu 26.04 - NVIDIA - v595",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 18,
+        "status": "active",
+        "tags": [
+          "application",
+          "nvidia_ngc"
+        ],
+        "type": "linux",
+        "user": "ubuntu",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T14:31:33Z",
+        "flavorType": null,
+        "id": "0611cbca-aa01-45cb-928a-1490e293694b",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Ubuntu 24.04 - NVIDIA - v580",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 18,
+        "status": "active",
+        "tags": [
+          "application",
+          "nvidia_ngc"
+        ],
+        "type": "linux",
+        "user": "ubuntu",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T18:18:43Z",
+        "flavorType": null,
+        "id": "61d924d7-e814-4820-ab41-f5a358e373ec",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Ubuntu 26.04 - UEFI",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 4,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "ubuntu",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T18:14:54Z",
+        "flavorType": null,
+        "id": "2837725d-5e25-4982-9025-62c86e5c7b6d",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Ubuntu 24.04 - UEFI",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 4,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "ubuntu",
+        "visibility": "public"
+      },
+      {
+        "creationDate": "2026-05-14T18:10:27Z",
+        "flavorType": null,
+        "id": "56ef94ee-17f4-493a-b08b-f9551b8f1ecf",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Ubuntu 22.04 - UEFI",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 3,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "ubuntu",
+        "visibility": "public"
+      }
+    ]
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/sshkey",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": []
+  },
+  {
+    "method": "POST",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/sshkey",
+    "request": {
+      "name": "strims-d4265a038e95",
+      "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEzrNmV86s4nf/JI9FKpHtL+ZGpxdu/SQUrh+SBmhG3x cloudtest"
+    },
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": {
+      "fingerPrint": "27:f3:a6:03:1b:be:5a:8e:7e:03:43:fb:a7:e4:90:b7",
+      "id": "633352796157317a4c5751304d6a59315954417a4f4755354e513d3d",
+      "name": "strims-d4265a038e95",
+      "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEzrNmV86s4nf/JI9FKpHtL+ZGpxdu/SQUrh+SBmhG3x cloudtest",
+      "regions": [
+        "US-EAST-VA-1",
+        "US-WEST-OR-1"
+      ]
+    }
+  },
+  {
+    "method": "POST",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/instance",
+    "request": {
+      "flavorId": "c4fbe989-4e2f-487c-b9db-9eb29808b826",
+      "imageId": "40c82cd6-c9d0-466a-a1f8-21d0057a9afd",
+      "monthlyBilling": false,
+      "name": "managed-cloudtest-lifecycle",
+      "region": "US-EAST-VA-1",
+      "sshKeyId": "633352796157317a4c5751304d6a59315954417a4f4755354e513d3d",
+      "userData": "#cloud-config\n"
+    },
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": {
+      "availabilityZone": null,
+      "created": "2026-12-11T23:29:39Z",
+      "currentMonthOutgoingTraffic": null,
+      "flavor": {
+        "available": true,
+        "capabilities": [
+          {
+            "enabled": true,
+            "name": "resize"
+          },
+          {
+            "enabled": true,
+            "name": "snapshot"
+          },
+          {
+            "enabled": true,
+            "name": "volume"
+          },
+          {
+            "enabled": true,
+            "name": "failoverip"
+          }
+        ],
+        "disk": 25,
+        "id": "c4fbe989-4e2f-487c-b9db-9eb29808b826",
+        "inboundBandwidth": 100,
+        "name": "d2-2",
+        "osType": "linux",
+        "outboundBandwidth": 100,
+        "planCodes": {
+          "hourly": "d2-2.consumption",
+          "license": null,
+          "monthly": "d2-2.monthly.postpaid"
+        },
+        "quota": 9,
+        "ram": 2,
+        "region": "US-EAST-VA-1",
+        "type": "ovh.d2",
+        "vcpus": 1
+      },
+      "flavorId": "c4fbe989-4e2f-487c-b9db-9eb29808b826",
+      "id": "9069465a-8cb9-4b7c-b998-811e7c956e45",
+      "image": {
+        "creationDate": "2026-05-14T18:12:37Z",
+        "flavorType": null,
+        "id": "40c82cd6-c9d0-466a-a1f8-21d0057a9afd",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Ubuntu 24.04",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 4,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "ubuntu",
+        "visibility": "public"
+      },
+      "imageId": "40c82cd6-c9d0-466a-a1f8-21d0057a9afd",
+      "ipAddresses": [],
+      "licensePlanCode": null,
+      "monthlyBilling": null,
+      "name": "managed-cloudtest-lifecycle",
+      "operationIds": [],
+      "planCode": "d2-2.consumption",
+      "region": "US-EAST-VA-1",
+      "rescuePassword": null,
+      "sshKey": {
+        "fingerPrint": "27:f3:a6:03:1b:be:5a:8e:7e:03:43:fb:a7:e4:90:b7",
+        "id": "633352796157317a4c5751304d6a59315954417a4f4755354e513d3d",
+        "name": "strims-d4265a038e95",
+        "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEzrNmV86s4nf/JI9FKpHtL+ZGpxdu/SQUrh+SBmhG3x cloudtest",
+        "regions": [
+          "US-EAST-VA-1"
+        ]
+      },
+      "sshKeyId": "633352796157317a4c5751304d6a59315954417a4f4755354e513d3d",
+      "status": "BUILD"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/instance",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": [
+      {
+        "availabilityZone": null,
+        "created": "2026-12-11T23:29:39Z",
+        "currentMonthOutgoingTraffic": null,
+        "flavorId": "c4fbe989-4e2f-487c-b9db-9eb29808b826",
+        "id": "9069465a-8cb9-4b7c-b998-811e7c956e45",
+        "imageId": "40c82cd6-c9d0-466a-a1f8-21d0057a9afd",
+        "ipAddresses": [],
+        "licensePlanCode": null,
+        "monthlyBilling": null,
+        "name": "managed-cloudtest-lifecycle",
+        "operationIds": [],
+        "planCode": "d2-2.consumption",
+        "region": "US-EAST-VA-1",
+        "sshKeyId": "633352796157317a4c5751304d6a59315954417a4f4755354e513d3d",
+        "status": "BUILD"
+      }
+    ]
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/instance/9069465a-8cb9-4b7c-b998-811e7c956e45",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": {
+      "availabilityZone": null,
+      "created": "2026-12-11T23:29:39Z",
+      "currentMonthOutgoingTraffic": null,
+      "flavor": {
+        "available": true,
+        "capabilities": [
+          {
+            "enabled": true,
+            "name": "resize"
+          },
+          {
+            "enabled": true,
+            "name": "snapshot"
+          },
+          {
+            "enabled": true,
+            "name": "volume"
+          },
+          {
+            "enabled": true,
+            "name": "failoverip"
+          }
+        ],
+        "disk": 25,
+        "id": "c4fbe989-4e2f-487c-b9db-9eb29808b826",
+        "inboundBandwidth": 100,
+        "name": "d2-2",
+        "osType": "linux",
+        "outboundBandwidth": 100,
+        "planCodes": {
+          "hourly": "d2-2.consumption",
+          "license": null,
+          "monthly": "d2-2.monthly.postpaid"
+        },
+        "quota": 9,
+        "ram": 2,
+        "region": "US-EAST-VA-1",
+        "type": "ovh.d2",
+        "vcpus": 1
+      },
+      "flavorId": "c4fbe989-4e2f-487c-b9db-9eb29808b826",
+      "id": "9069465a-8cb9-4b7c-b998-811e7c956e45",
+      "image": {
+        "creationDate": "2026-05-14T18:12:37Z",
+        "flavorType": null,
+        "id": "40c82cd6-c9d0-466a-a1f8-21d0057a9afd",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Ubuntu 24.04",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 4,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "ubuntu",
+        "visibility": "public"
+      },
+      "imageId": "40c82cd6-c9d0-466a-a1f8-21d0057a9afd",
+      "ipAddresses": [],
+      "licensePlanCode": null,
+      "monthlyBilling": null,
+      "name": "managed-cloudtest-lifecycle",
+      "operationIds": [],
+      "planCode": "d2-2.consumption",
+      "region": "US-EAST-VA-1",
+      "rescuePassword": null,
+      "sshKey": {
+        "fingerPrint": "27:f3:a6:03:1b:be:5a:8e:7e:03:43:fb:a7:e4:90:b7",
+        "id": "633352796157317a4c5751304d6a59315954417a4f4755354e513d3d",
+        "name": "strims-d4265a038e95",
+        "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEzrNmV86s4nf/JI9FKpHtL+ZGpxdu/SQUrh+SBmhG3x cloudtest",
+        "regions": [
+          "US-EAST-VA-1"
+        ]
+      },
+      "sshKeyId": "633352796157317a4c5751304d6a59315954417a4f4755354e513d3d",
+      "status": "BUILD"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/instance/9069465a-8cb9-4b7c-b998-811e7c956e45",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": {
+      "availabilityZone": null,
+      "created": "2026-12-11T23:29:39Z",
+      "currentMonthOutgoingTraffic": null,
+      "flavor": {
+        "available": true,
+        "capabilities": [
+          {
+            "enabled": true,
+            "name": "resize"
+          },
+          {
+            "enabled": true,
+            "name": "snapshot"
+          },
+          {
+            "enabled": true,
+            "name": "volume"
+          },
+          {
+            "enabled": true,
+            "name": "failoverip"
+          }
+        ],
+        "disk": 25,
+        "id": "c4fbe989-4e2f-487c-b9db-9eb29808b826",
+        "inboundBandwidth": 100,
+        "name": "d2-2",
+        "osType": "linux",
+        "outboundBandwidth": 100,
+        "planCodes": {
+          "hourly": "d2-2.consumption",
+          "license": null,
+          "monthly": "d2-2.monthly.postpaid"
+        },
+        "quota": 9,
+        "ram": 2,
+        "region": "US-EAST-VA-1",
+        "type": "ovh.d2",
+        "vcpus": 1
+      },
+      "flavorId": "c4fbe989-4e2f-487c-b9db-9eb29808b826",
+      "id": "9069465a-8cb9-4b7c-b998-811e7c956e45",
+      "image": {
+        "creationDate": "2026-05-14T18:12:37Z",
+        "flavorType": null,
+        "id": "40c82cd6-c9d0-466a-a1f8-21d0057a9afd",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Ubuntu 24.04",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 4,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "ubuntu",
+        "visibility": "public"
+      },
+      "imageId": "40c82cd6-c9d0-466a-a1f8-21d0057a9afd",
+      "ipAddresses": [],
+      "licensePlanCode": null,
+      "monthlyBilling": null,
+      "name": "managed-cloudtest-lifecycle",
+      "operationIds": [],
+      "planCode": "d2-2.consumption",
+      "region": "US-EAST-VA-1",
+      "rescuePassword": null,
+      "sshKey": {
+        "fingerPrint": "27:f3:a6:03:1b:be:5a:8e:7e:03:43:fb:a7:e4:90:b7",
+        "id": "633352796157317a4c5751304d6a59315954417a4f4755354e513d3d",
+        "name": "strims-d4265a038e95",
+        "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEzrNmV86s4nf/JI9FKpHtL+ZGpxdu/SQUrh+SBmhG3x cloudtest",
+        "regions": [
+          "US-EAST-VA-1"
+        ]
+      },
+      "sshKeyId": "633352796157317a4c5751304d6a59315954417a4f4755354e513d3d",
+      "status": "BUILD"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/instance/9069465a-8cb9-4b7c-b998-811e7c956e45",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": {
+      "availabilityZone": null,
+      "created": "2026-12-11T23:29:39Z",
+      "currentMonthOutgoingTraffic": null,
+      "flavor": {
+        "available": true,
+        "capabilities": [
+          {
+            "enabled": true,
+            "name": "resize"
+          },
+          {
+            "enabled": true,
+            "name": "snapshot"
+          },
+          {
+            "enabled": true,
+            "name": "volume"
+          },
+          {
+            "enabled": true,
+            "name": "failoverip"
+          }
+        ],
+        "disk": 25,
+        "id": "c4fbe989-4e2f-487c-b9db-9eb29808b826",
+        "inboundBandwidth": 100,
+        "name": "d2-2",
+        "osType": "linux",
+        "outboundBandwidth": 100,
+        "planCodes": {
+          "hourly": "d2-2.consumption",
+          "license": null,
+          "monthly": "d2-2.monthly.postpaid"
+        },
+        "quota": 9,
+        "ram": 2,
+        "region": "US-EAST-VA-1",
+        "type": "ovh.d2",
+        "vcpus": 1
+      },
+      "flavorId": "c4fbe989-4e2f-487c-b9db-9eb29808b826",
+      "id": "9069465a-8cb9-4b7c-b998-811e7c956e45",
+      "image": {
+        "creationDate": "2026-05-14T18:12:37Z",
+        "flavorType": null,
+        "id": "40c82cd6-c9d0-466a-a1f8-21d0057a9afd",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Ubuntu 24.04",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 4,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "ubuntu",
+        "visibility": "public"
+      },
+      "imageId": "40c82cd6-c9d0-466a-a1f8-21d0057a9afd",
+      "ipAddresses": [],
+      "licensePlanCode": null,
+      "monthlyBilling": null,
+      "name": "managed-cloudtest-lifecycle",
+      "operationIds": [],
+      "planCode": "d2-2.consumption",
+      "region": "US-EAST-VA-1",
+      "rescuePassword": null,
+      "sshKey": {
+        "fingerPrint": "27:f3:a6:03:1b:be:5a:8e:7e:03:43:fb:a7:e4:90:b7",
+        "id": "633352796157317a4c5751304d6a59315954417a4f4755354e513d3d",
+        "name": "strims-d4265a038e95",
+        "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEzrNmV86s4nf/JI9FKpHtL+ZGpxdu/SQUrh+SBmhG3x cloudtest",
+        "regions": [
+          "US-EAST-VA-1"
+        ]
+      },
+      "sshKeyId": "633352796157317a4c5751304d6a59315954417a4f4755354e513d3d",
+      "status": "BUILD"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/instance/9069465a-8cb9-4b7c-b998-811e7c956e45",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": {
+      "availabilityZone": null,
+      "created": "2026-12-11T23:29:39Z",
+      "currentMonthOutgoingTraffic": null,
+      "flavor": {
+        "available": true,
+        "capabilities": [
+          {
+            "enabled": true,
+            "name": "resize"
+          },
+          {
+            "enabled": true,
+            "name": "snapshot"
+          },
+          {
+            "enabled": true,
+            "name": "volume"
+          },
+          {
+            "enabled": true,
+            "name": "failoverip"
+          }
+        ],
+        "disk": 25,
+        "id": "c4fbe989-4e2f-487c-b9db-9eb29808b826",
+        "inboundBandwidth": 100,
+        "name": "d2-2",
+        "osType": "linux",
+        "outboundBandwidth": 100,
+        "planCodes": {
+          "hourly": "d2-2.consumption",
+          "license": null,
+          "monthly": "d2-2.monthly.postpaid"
+        },
+        "quota": 9,
+        "ram": 2,
+        "region": "US-EAST-VA-1",
+        "type": "ovh.d2",
+        "vcpus": 1
+      },
+      "flavorId": "c4fbe989-4e2f-487c-b9db-9eb29808b826",
+      "id": "9069465a-8cb9-4b7c-b998-811e7c956e45",
+      "image": {
+        "creationDate": "2026-05-14T18:12:37Z",
+        "flavorType": null,
+        "id": "40c82cd6-c9d0-466a-a1f8-21d0057a9afd",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Ubuntu 24.04",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 4,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "ubuntu",
+        "visibility": "public"
+      },
+      "imageId": "40c82cd6-c9d0-466a-a1f8-21d0057a9afd",
+      "ipAddresses": [
+        {
+          "gatewayIp": "203.0.113.1",
+          "ip": "203.0.113.2",
+          "networkId": "bc63b98d13fbba642b2653711cc9d156ca7b404d2df009f7227172d37b5280a6",
+          "type": "public",
+          "version": 4
+        },
+        {
+          "gatewayIp": "2001:db8:0:3::",
+          "ip": "2001:db8:0:4::",
+          "networkId": "bc63b98d13fbba642b2653711cc9d156ca7b404d2df009f7227172d37b5280a6",
+          "type": "public",
+          "version": 6
+        }
+      ],
+      "licensePlanCode": null,
+      "monthlyBilling": null,
+      "name": "managed-cloudtest-lifecycle",
+      "operationIds": [],
+      "planCode": "d2-2.consumption",
+      "region": "US-EAST-VA-1",
+      "rescuePassword": null,
+      "sshKey": {
+        "fingerPrint": "27:f3:a6:03:1b:be:5a:8e:7e:03:43:fb:a7:e4:90:b7",
+        "id": "633352796157317a4c5751304d6a59315954417a4f4755354e513d3d",
+        "name": "strims-d4265a038e95",
+        "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEzrNmV86s4nf/JI9FKpHtL+ZGpxdu/SQUrh+SBmhG3x cloudtest",
+        "regions": [
+          "US-EAST-VA-1"
+        ]
+      },
+      "sshKeyId": "633352796157317a4c5751304d6a59315954417a4f4755354e513d3d",
+      "status": "BUILD"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/instance/9069465a-8cb9-4b7c-b998-811e7c956e45",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": {
+      "availabilityZone": null,
+      "created": "2026-12-11T23:29:39Z",
+      "currentMonthOutgoingTraffic": null,
+      "flavor": {
+        "available": true,
+        "capabilities": [
+          {
+            "enabled": true,
+            "name": "resize"
+          },
+          {
+            "enabled": true,
+            "name": "snapshot"
+          },
+          {
+            "enabled": true,
+            "name": "volume"
+          },
+          {
+            "enabled": true,
+            "name": "failoverip"
+          }
+        ],
+        "disk": 25,
+        "id": "c4fbe989-4e2f-487c-b9db-9eb29808b826",
+        "inboundBandwidth": 100,
+        "name": "d2-2",
+        "osType": "linux",
+        "outboundBandwidth": 100,
+        "planCodes": {
+          "hourly": "d2-2.consumption",
+          "license": null,
+          "monthly": "d2-2.monthly.postpaid"
+        },
+        "quota": 9,
+        "ram": 2,
+        "region": "US-EAST-VA-1",
+        "type": "ovh.d2",
+        "vcpus": 1
+      },
+      "flavorId": "c4fbe989-4e2f-487c-b9db-9eb29808b826",
+      "id": "9069465a-8cb9-4b7c-b998-811e7c956e45",
+      "image": {
+        "creationDate": "2026-05-14T18:12:37Z",
+        "flavorType": null,
+        "id": "40c82cd6-c9d0-466a-a1f8-21d0057a9afd",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Ubuntu 24.04",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 4,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "ubuntu",
+        "visibility": "public"
+      },
+      "imageId": "40c82cd6-c9d0-466a-a1f8-21d0057a9afd",
+      "ipAddresses": [
+        {
+          "gatewayIp": "203.0.113.1",
+          "ip": "203.0.113.2",
+          "networkId": "bc63b98d13fbba642b2653711cc9d156ca7b404d2df009f7227172d37b5280a6",
+          "type": "public",
+          "version": 4
+        },
+        {
+          "gatewayIp": "2001:db8:0:3::",
+          "ip": "2001:db8:0:4::",
+          "networkId": "bc63b98d13fbba642b2653711cc9d156ca7b404d2df009f7227172d37b5280a6",
+          "type": "public",
+          "version": 6
+        }
+      ],
+      "licensePlanCode": null,
+      "monthlyBilling": null,
+      "name": "managed-cloudtest-lifecycle",
+      "operationIds": [],
+      "planCode": "d2-2.consumption",
+      "region": "US-EAST-VA-1",
+      "rescuePassword": null,
+      "sshKey": {
+        "fingerPrint": "27:f3:a6:03:1b:be:5a:8e:7e:03:43:fb:a7:e4:90:b7",
+        "id": "633352796157317a4c5751304d6a59315954417a4f4755354e513d3d",
+        "name": "strims-d4265a038e95",
+        "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEzrNmV86s4nf/JI9FKpHtL+ZGpxdu/SQUrh+SBmhG3x cloudtest",
+        "regions": [
+          "US-EAST-VA-1"
+        ]
+      },
+      "sshKeyId": "633352796157317a4c5751304d6a59315954417a4f4755354e513d3d",
+      "status": "BUILD"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/instance/9069465a-8cb9-4b7c-b998-811e7c956e45",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": {
+      "availabilityZone": null,
+      "created": "2026-12-11T23:29:39Z",
+      "currentMonthOutgoingTraffic": null,
+      "flavor": {
+        "available": true,
+        "capabilities": [
+          {
+            "enabled": true,
+            "name": "resize"
+          },
+          {
+            "enabled": true,
+            "name": "snapshot"
+          },
+          {
+            "enabled": true,
+            "name": "volume"
+          },
+          {
+            "enabled": true,
+            "name": "failoverip"
+          }
+        ],
+        "disk": 25,
+        "id": "c4fbe989-4e2f-487c-b9db-9eb29808b826",
+        "inboundBandwidth": 100,
+        "name": "d2-2",
+        "osType": "linux",
+        "outboundBandwidth": 100,
+        "planCodes": {
+          "hourly": "d2-2.consumption",
+          "license": null,
+          "monthly": "d2-2.monthly.postpaid"
+        },
+        "quota": 9,
+        "ram": 2,
+        "region": "US-EAST-VA-1",
+        "type": "ovh.d2",
+        "vcpus": 1
+      },
+      "flavorId": "c4fbe989-4e2f-487c-b9db-9eb29808b826",
+      "id": "9069465a-8cb9-4b7c-b998-811e7c956e45",
+      "image": {
+        "creationDate": "2026-05-14T18:12:37Z",
+        "flavorType": null,
+        "id": "40c82cd6-c9d0-466a-a1f8-21d0057a9afd",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Ubuntu 24.04",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 4,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "ubuntu",
+        "visibility": "public"
+      },
+      "imageId": "40c82cd6-c9d0-466a-a1f8-21d0057a9afd",
+      "ipAddresses": [
+        {
+          "gatewayIp": "203.0.113.1",
+          "ip": "203.0.113.2",
+          "networkId": "bc63b98d13fbba642b2653711cc9d156ca7b404d2df009f7227172d37b5280a6",
+          "type": "public",
+          "version": 4
+        },
+        {
+          "gatewayIp": "2001:db8:0:3::",
+          "ip": "2001:db8:0:4::",
+          "networkId": "bc63b98d13fbba642b2653711cc9d156ca7b404d2df009f7227172d37b5280a6",
+          "type": "public",
+          "version": 6
+        }
+      ],
+      "licensePlanCode": null,
+      "monthlyBilling": null,
+      "name": "managed-cloudtest-lifecycle",
+      "operationIds": [],
+      "planCode": "d2-2.consumption",
+      "region": "US-EAST-VA-1",
+      "rescuePassword": null,
+      "sshKey": {
+        "fingerPrint": "27:f3:a6:03:1b:be:5a:8e:7e:03:43:fb:a7:e4:90:b7",
+        "id": "633352796157317a4c5751304d6a59315954417a4f4755354e513d3d",
+        "name": "strims-d4265a038e95",
+        "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEzrNmV86s4nf/JI9FKpHtL+ZGpxdu/SQUrh+SBmhG3x cloudtest",
+        "regions": [
+          "US-EAST-VA-1"
+        ]
+      },
+      "sshKeyId": "633352796157317a4c5751304d6a59315954417a4f4755354e513d3d",
+      "status": "BUILD"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/instance/9069465a-8cb9-4b7c-b998-811e7c956e45",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": {
+      "availabilityZone": null,
+      "created": "2026-12-11T23:29:39Z",
+      "currentMonthOutgoingTraffic": null,
+      "flavor": {
+        "available": true,
+        "capabilities": [
+          {
+            "enabled": true,
+            "name": "resize"
+          },
+          {
+            "enabled": true,
+            "name": "snapshot"
+          },
+          {
+            "enabled": true,
+            "name": "volume"
+          },
+          {
+            "enabled": true,
+            "name": "failoverip"
+          }
+        ],
+        "disk": 25,
+        "id": "c4fbe989-4e2f-487c-b9db-9eb29808b826",
+        "inboundBandwidth": 100,
+        "name": "d2-2",
+        "osType": "linux",
+        "outboundBandwidth": 100,
+        "planCodes": {
+          "hourly": "d2-2.consumption",
+          "license": null,
+          "monthly": "d2-2.monthly.postpaid"
+        },
+        "quota": 9,
+        "ram": 2,
+        "region": "US-EAST-VA-1",
+        "type": "ovh.d2",
+        "vcpus": 1
+      },
+      "flavorId": "c4fbe989-4e2f-487c-b9db-9eb29808b826",
+      "id": "9069465a-8cb9-4b7c-b998-811e7c956e45",
+      "image": {
+        "creationDate": "2026-05-14T18:12:37Z",
+        "flavorType": null,
+        "id": "40c82cd6-c9d0-466a-a1f8-21d0057a9afd",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Ubuntu 24.04",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 4,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "ubuntu",
+        "visibility": "public"
+      },
+      "imageId": "40c82cd6-c9d0-466a-a1f8-21d0057a9afd",
+      "ipAddresses": [
+        {
+          "gatewayIp": "203.0.113.1",
+          "ip": "203.0.113.2",
+          "networkId": "bc63b98d13fbba642b2653711cc9d156ca7b404d2df009f7227172d37b5280a6",
+          "type": "public",
+          "version": 4
+        },
+        {
+          "gatewayIp": "2001:db8:0:3::",
+          "ip": "2001:db8:0:4::",
+          "networkId": "bc63b98d13fbba642b2653711cc9d156ca7b404d2df009f7227172d37b5280a6",
+          "type": "public",
+          "version": 6
+        }
+      ],
+      "licensePlanCode": null,
+      "monthlyBilling": null,
+      "name": "managed-cloudtest-lifecycle",
+      "operationIds": [],
+      "planCode": "d2-2.consumption",
+      "region": "US-EAST-VA-1",
+      "rescuePassword": null,
+      "sshKey": {
+        "fingerPrint": "27:f3:a6:03:1b:be:5a:8e:7e:03:43:fb:a7:e4:90:b7",
+        "id": "633352796157317a4c5751304d6a59315954417a4f4755354e513d3d",
+        "name": "strims-d4265a038e95",
+        "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEzrNmV86s4nf/JI9FKpHtL+ZGpxdu/SQUrh+SBmhG3x cloudtest",
+        "regions": [
+          "US-EAST-VA-1"
+        ]
+      },
+      "sshKeyId": "633352796157317a4c5751304d6a59315954417a4f4755354e513d3d",
+      "status": "ACTIVE"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/instance",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": [
+      {
+        "availabilityZone": null,
+        "created": "2026-12-11T23:29:39Z",
+        "currentMonthOutgoingTraffic": null,
+        "flavorId": "c4fbe989-4e2f-487c-b9db-9eb29808b826",
+        "id": "9069465a-8cb9-4b7c-b998-811e7c956e45",
+        "imageId": "40c82cd6-c9d0-466a-a1f8-21d0057a9afd",
+        "ipAddresses": [
+          {
+            "gatewayIp": "203.0.113.1",
+            "ip": "203.0.113.2",
+            "networkId": "bc63b98d13fbba642b2653711cc9d156ca7b404d2df009f7227172d37b5280a6",
+            "type": "public",
+            "version": 4
+          },
+          {
+            "gatewayIp": "2001:db8:0:3::",
+            "ip": "2001:db8:0:4::",
+            "networkId": "bc63b98d13fbba642b2653711cc9d156ca7b404d2df009f7227172d37b5280a6",
+            "type": "public",
+            "version": 6
+          }
+        ],
+        "licensePlanCode": null,
+        "monthlyBilling": null,
+        "name": "managed-cloudtest-lifecycle",
+        "operationIds": [],
+        "planCode": "d2-2.consumption",
+        "region": "US-EAST-VA-1",
+        "sshKeyId": "633352796157317a4c5751304d6a59315954417a4f4755354e513d3d",
+        "status": "ACTIVE"
+      }
+    ]
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/instance/9069465a-8cb9-4b7c-b998-811e7c956e45",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": {
+      "availabilityZone": null,
+      "created": "2026-12-11T23:29:39Z",
+      "currentMonthOutgoingTraffic": null,
+      "flavor": {
+        "available": true,
+        "capabilities": [
+          {
+            "enabled": true,
+            "name": "resize"
+          },
+          {
+            "enabled": true,
+            "name": "snapshot"
+          },
+          {
+            "enabled": true,
+            "name": "volume"
+          },
+          {
+            "enabled": true,
+            "name": "failoverip"
+          }
+        ],
+        "disk": 25,
+        "id": "c4fbe989-4e2f-487c-b9db-9eb29808b826",
+        "inboundBandwidth": 100,
+        "name": "d2-2",
+        "osType": "linux",
+        "outboundBandwidth": 100,
+        "planCodes": {
+          "hourly": "d2-2.consumption",
+          "license": null,
+          "monthly": "d2-2.monthly.postpaid"
+        },
+        "quota": 9,
+        "ram": 2,
+        "region": "US-EAST-VA-1",
+        "type": "ovh.d2",
+        "vcpus": 1
+      },
+      "flavorId": "c4fbe989-4e2f-487c-b9db-9eb29808b826",
+      "id": "9069465a-8cb9-4b7c-b998-811e7c956e45",
+      "image": {
+        "creationDate": "2026-05-14T18:12:37Z",
+        "flavorType": null,
+        "id": "40c82cd6-c9d0-466a-a1f8-21d0057a9afd",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Ubuntu 24.04",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 4,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "ubuntu",
+        "visibility": "public"
+      },
+      "imageId": "40c82cd6-c9d0-466a-a1f8-21d0057a9afd",
+      "ipAddresses": [
+        {
+          "gatewayIp": "203.0.113.1",
+          "ip": "203.0.113.2",
+          "networkId": "bc63b98d13fbba642b2653711cc9d156ca7b404d2df009f7227172d37b5280a6",
+          "type": "public",
+          "version": 4
+        },
+        {
+          "gatewayIp": "2001:db8:0:3::",
+          "ip": "2001:db8:0:4::",
+          "networkId": "bc63b98d13fbba642b2653711cc9d156ca7b404d2df009f7227172d37b5280a6",
+          "type": "public",
+          "version": 6
+        }
+      ],
+      "licensePlanCode": null,
+      "monthlyBilling": null,
+      "name": "managed-cloudtest-lifecycle",
+      "operationIds": [],
+      "planCode": "d2-2.consumption",
+      "region": "US-EAST-VA-1",
+      "rescuePassword": null,
+      "sshKey": {
+        "fingerPrint": "27:f3:a6:03:1b:be:5a:8e:7e:03:43:fb:a7:e4:90:b7",
+        "id": "633352796157317a4c5751304d6a59315954417a4f4755354e513d3d",
+        "name": "strims-d4265a038e95",
+        "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEzrNmV86s4nf/JI9FKpHtL+ZGpxdu/SQUrh+SBmhG3x cloudtest",
+        "regions": [
+          "US-EAST-VA-1"
+        ]
+      },
+      "sshKeyId": "633352796157317a4c5751304d6a59315954417a4f4755354e513d3d",
+      "status": "ACTIVE"
+    }
+  },
+  {
+    "method": "DELETE",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/instance/9069465a-8cb9-4b7c-b998-811e7c956e45",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": null
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/instance/9069465a-8cb9-4b7c-b998-811e7c956e45",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": {
+      "availabilityZone": null,
+      "created": "2026-12-11T23:29:39Z",
+      "currentMonthOutgoingTraffic": null,
+      "flavor": {
+        "available": true,
+        "capabilities": [
+          {
+            "enabled": true,
+            "name": "resize"
+          },
+          {
+            "enabled": true,
+            "name": "snapshot"
+          },
+          {
+            "enabled": true,
+            "name": "volume"
+          },
+          {
+            "enabled": true,
+            "name": "failoverip"
+          }
+        ],
+        "disk": 25,
+        "id": "c4fbe989-4e2f-487c-b9db-9eb29808b826",
+        "inboundBandwidth": 100,
+        "name": "d2-2",
+        "osType": "linux",
+        "outboundBandwidth": 100,
+        "planCodes": {
+          "hourly": "d2-2.consumption",
+          "license": null,
+          "monthly": "d2-2.monthly.postpaid"
+        },
+        "quota": 9,
+        "ram": 2,
+        "region": "US-EAST-VA-1",
+        "type": "ovh.d2",
+        "vcpus": 1
+      },
+      "flavorId": "c4fbe989-4e2f-487c-b9db-9eb29808b826",
+      "id": "9069465a-8cb9-4b7c-b998-811e7c956e45",
+      "image": {
+        "creationDate": "2026-05-14T18:12:37Z",
+        "flavorType": null,
+        "id": "40c82cd6-c9d0-466a-a1f8-21d0057a9afd",
+        "minDisk": 0,
+        "minRam": 0,
+        "name": "Ubuntu 24.04",
+        "planCode": null,
+        "region": "US-EAST-VA-1",
+        "size": 4,
+        "status": "active",
+        "tags": [],
+        "type": "linux",
+        "user": "ubuntu",
+        "visibility": "public"
+      },
+      "imageId": "40c82cd6-c9d0-466a-a1f8-21d0057a9afd",
+      "ipAddresses": [
+        {
+          "gatewayIp": "203.0.113.1",
+          "ip": "203.0.113.2",
+          "networkId": "bc63b98d13fbba642b2653711cc9d156ca7b404d2df009f7227172d37b5280a6",
+          "type": "public",
+          "version": 4
+        },
+        {
+          "gatewayIp": "2001:db8:0:3::",
+          "ip": "2001:db8:0:4::",
+          "networkId": "bc63b98d13fbba642b2653711cc9d156ca7b404d2df009f7227172d37b5280a6",
+          "type": "public",
+          "version": 6
+        }
+      ],
+      "licensePlanCode": null,
+      "monthlyBilling": null,
+      "name": "managed-cloudtest-lifecycle",
+      "operationIds": [],
+      "planCode": "d2-2.consumption",
+      "region": "US-EAST-VA-1",
+      "rescuePassword": null,
+      "sshKey": {
+        "fingerPrint": "27:f3:a6:03:1b:be:5a:8e:7e:03:43:fb:a7:e4:90:b7",
+        "id": "633352796157317a4c5751304d6a59315954417a4f4755354e513d3d",
+        "name": "strims-d4265a038e95",
+        "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEzrNmV86s4nf/JI9FKpHtL+ZGpxdu/SQUrh+SBmhG3x cloudtest",
+        "regions": [
+          "US-EAST-VA-1"
+        ]
+      },
+      "sshKeyId": "633352796157317a4c5751304d6a59315954417a4f4755354e513d3d",
+      "status": "DELETING"
+    }
+  }
+]
