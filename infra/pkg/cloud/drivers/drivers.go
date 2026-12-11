@@ -6,4 +6,6 @@ package drivers
 
 import (
 	_ "github.com/MemeLabs/strims/infra/pkg/cloud/hetzner"
+	_ "github.com/MemeLabs/strims/infra/pkg/cloud/ovh"
+	_ "github.com/MemeLabs/strims/infra/pkg/cloud/vultr"
 )

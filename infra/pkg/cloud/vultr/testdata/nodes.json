@@ -1,0 +1,398 @@
+[
+  {
+    "method": "GET",
+    "url": "https://api.vultr.com/v2/instances?per_page=500",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "instances": [
+        {
+          "id": "11111111-1111-4111-8111-111111111111",
+          "os": "Ubuntu 24.04 LTS x64",
+          "ram": 1024,
+          "disk": 25,
+          "plan": "vc2-1c-1gb",
+          "main_ip": "203.0.113.1",
+          "internal_ip": "",
+          "vpc_only": false,
+          "vcpu_count": 1,
+          "region": "ewr",
+          "default_password": "scrubbed",
+          "date_created": "2026-11-02T10:20:00+00:00",
+          "status": "active",
+          "allowed_bandwidth": 1,
+          "netmask_v4": "255.255.254.0",
+          "gateway_v4": "203.0.113.254",
+          "power_status": "running",
+          "server_status": "ok",
+          "lock_reason": "",
+          "v6_network": "2001:db8:0:1::",
+          "v6_main_ip": "2001:db8:0:1::1",
+          "v6_network_size": 64,
+          "label": "core",
+          "kvm": "scrubbed",
+          "os_id": 2284,
+          "app_id": 0,
+          "image_id": "",
+          "snapshot_id": "",
+          "firewall_group_id": "",
+          "features": [
+            "ipv6"
+          ],
+          "hostname": "core",
+          "tags": [
+            "role=core"
+          ],
+          "user_scheme": "root",
+          "vpcs": []
+        },
+        {
+          "id": "22222222-2222-4222-8222-222222222222",
+          "os": "Ubuntu 24.04 LTS x64",
+          "ram": 1024,
+          "disk": 25,
+          "plan": "vc2-1c-1gb",
+          "main_ip": "203.0.113.2",
+          "internal_ip": "",
+          "vpc_only": false,
+          "vcpu_count": 1,
+          "region": "sao",
+          "default_password": "scrubbed",
+          "date_created": "2026-11-29T12:10:00+00:00",
+          "status": "active",
+          "allowed_bandwidth": 1,
+          "netmask_v4": "255.255.254.0",
+          "gateway_v4": "203.0.113.254",
+          "power_status": "running",
+          "server_status": "installingbooting",
+          "lock_reason": "",
+          "v6_network": "2001:db8:0:2::",
+          "v6_main_ip": "2001:db8:0:2::1",
+          "v6_network_size": 64,
+          "label": "relay-1",
+          "kvm": "scrubbed",
+          "os_id": 2284,
+          "app_id": 0,
+          "image_id": "",
+          "snapshot_id": "",
+          "firewall_group_id": "",
+          "features": [
+            "ipv6"
+          ],
+          "hostname": "relay-1",
+          "tags": [
+            "role=relay",
+            "strims.gg/managed=true"
+          ],
+          "user_scheme": "root",
+          "vpcs": []
+        }
+      ],
+      "meta": {
+        "total": 2,
+        "links": {
+          "next": "",
+          "prev": ""
+        }
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.vultr.com/v2/plans?type=all&per_page=500",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "plans": [
+        {
+          "bandwidth": 1024,
+          "cpu_vendor": "Intel",
+          "deploy_ondemand": true,
+          "deploy_preemptible": false,
+          "disk": 25,
+          "disk_count": 1,
+          "disk_type": "SSD",
+          "gpu_brand": "none",
+          "hourly_cost": 0.007,
+          "hourly_cost_preemptible": 0.007,
+          "id": "vc2-1c-1gb",
+          "invoice_type": "monthly",
+          "location_cost": {
+            "sao": {
+              "hourly_cost": 0.01,
+              "hourly_cost_preemptible": 0.01,
+              "monthly_cost": 7.5,
+              "monthly_cost_preemptible": 7.5
+            }
+          },
+          "locations": [
+            "ewr",
+            "ord",
+            "dfw",
+            "sea",
+            "lax",
+            "atl",
+            "ams",
+            "lhr",
+            "fra",
+            "sjc",
+            "syd",
+            "yto",
+            "cdg",
+            "nrt",
+            "waw",
+            "mad",
+            "icn",
+            "mia",
+            "sgp",
+            "sto",
+            "mex",
+            "sao",
+            "mel",
+            "bom",
+            "tlv",
+            "blr",
+            "del",
+            "scl",
+            "itm",
+            "man"
+          ],
+          "monthly_cost": 5,
+          "monthly_cost_preemptible": 5,
+          "ram": 1024,
+          "storage_type": "local_storage",
+          "type": "vc2",
+          "vcpu_count": 1,
+          "vcpu_type": "thread"
+        }
+      ],
+      "meta": {
+        "total": 1,
+        "links": {
+          "next": "",
+          "prev": ""
+        }
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.vultr.com/v2/instances/11111111-1111-4111-8111-111111111111",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "instance": {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "os": "Ubuntu 24.04 LTS x64",
+        "ram": 1024,
+        "disk": 25,
+        "plan": "vc2-1c-1gb",
+        "main_ip": "203.0.113.1",
+        "internal_ip": "",
+        "vpc_only": false,
+        "vcpu_count": 1,
+        "region": "ewr",
+        "default_password": "scrubbed",
+        "date_created": "2026-11-02T10:20:00+00:00",
+        "status": "active",
+        "allowed_bandwidth": 1,
+        "netmask_v4": "255.255.254.0",
+        "gateway_v4": "203.0.113.254",
+        "power_status": "running",
+        "server_status": "ok",
+        "lock_reason": "",
+        "v6_network": "2001:db8:0:1::",
+        "v6_main_ip": "2001:db8:0:1::1",
+        "v6_network_size": 64,
+        "label": "core",
+        "kvm": "scrubbed",
+        "os_id": 2284,
+        "app_id": 0,
+        "image_id": "",
+        "snapshot_id": "",
+        "firewall_group_id": "",
+        "features": [
+          "ipv6"
+        ],
+        "hostname": "core",
+        "tags": [
+          "role=core"
+        ],
+        "user_scheme": "root",
+        "vpcs": []
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.vultr.com/v2/instances/22222222-2222-4222-8222-222222222222",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "instance": {
+        "id": "22222222-2222-4222-8222-222222222222",
+        "os": "Ubuntu 24.04 LTS x64",
+        "ram": 1024,
+        "disk": 25,
+        "plan": "vc2-1c-1gb",
+        "main_ip": "203.0.113.2",
+        "internal_ip": "",
+        "vpc_only": false,
+        "vcpu_count": 1,
+        "region": "sao",
+        "default_password": "scrubbed",
+        "date_created": "2026-11-29T12:10:00+00:00",
+        "status": "active",
+        "allowed_bandwidth": 1,
+        "netmask_v4": "255.255.254.0",
+        "gateway_v4": "203.0.113.254",
+        "power_status": "running",
+        "server_status": "installingbooting",
+        "lock_reason": "",
+        "v6_network": "2001:db8:0:2::",
+        "v6_main_ip": "2001:db8:0:2::1",
+        "v6_network_size": 64,
+        "label": "relay-1",
+        "kvm": "scrubbed",
+        "os_id": 2284,
+        "app_id": 0,
+        "image_id": "",
+        "snapshot_id": "",
+        "firewall_group_id": "",
+        "features": [
+          "ipv6"
+        ],
+        "hostname": "relay-1",
+        "tags": [
+          "role=relay",
+          "strims.gg/managed=true"
+        ],
+        "user_scheme": "root",
+        "vpcs": []
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.vultr.com/v2/instances/missing",
+    "status": 404,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "error": "Invalid instance-id.",
+      "status": 404
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.vultr.com/v2/account/bandwidth",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "bandwidth": {
+        "previous_month": {
+          "timestamp_start": "1793491200",
+          "timestamp_end": "1796083200",
+          "gb_in": 10,
+          "gb_out": 3000,
+          "free_bandwidth_credits": 2048,
+          "purchased_bandwidth_credits": 0,
+          "overage": 0,
+          "overage_unit_cost": 0.01,
+          "overage_cost": 0,
+          "total_instance_count": 2,
+          "total_instance_hours": 700,
+          "instance_bandwidth_credits": 1536
+        },
+        "current_month_to_date": {
+          "timestamp_start": "1793491200",
+          "timestamp_end": "1796083200",
+          "gb_in": 10,
+          "gb_out": 3000,
+          "free_bandwidth_credits": 2048,
+          "purchased_bandwidth_credits": 0,
+          "overage": 0,
+          "overage_unit_cost": 0.01,
+          "overage_cost": 0,
+          "total_instance_count": 2,
+          "total_instance_hours": 700,
+          "instance_bandwidth_credits": 1536
+        },
+        "current_month_projected": {
+          "timestamp_start": "1793491200",
+          "timestamp_end": "1796083200",
+          "gb_in": 10,
+          "gb_out": 3000,
+          "free_bandwidth_credits": 2048,
+          "purchased_bandwidth_credits": 0,
+          "overage": 0,
+          "overage_unit_cost": 0.01,
+          "overage_cost": 0,
+          "total_instance_count": 2,
+          "total_instance_hours": 700,
+          "instance_bandwidth_credits": 1536
+        }
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.vultr.com/v2/account",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "account": {
+        "balance": -10,
+        "pending_charges": 1.25
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.vultr.com/v2/instances/11111111-1111-4111-8111-111111111111/bandwidth",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "bandwidth": {
+        "2026-10-31": {
+          "incoming_bytes": 5,
+          "outgoing_bytes": 7
+        },
+        "2026-11-01": {
+          "incoming_bytes": 100,
+          "outgoing_bytes": 2000
+        },
+        "2026-11-28": {
+          "incoming_bytes": 50,
+          "outgoing_bytes": 1000
+        }
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.vultr.com/v2/instances/22222222-2222-4222-8222-222222222222/bandwidth",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "bandwidth": {}
+    }
+  }
+]
