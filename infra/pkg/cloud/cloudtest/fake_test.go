@@ -69,13 +69,20 @@ func TestCassetteRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tape.json")
 	t.Run("record", func(t *testing.T) {
 		rec := Record(t, path, &Scrubber{
-			Keys: []string{"token"},
+			Keys:    []string{"token"},
+			Replace: map[string]string{"s3cr/et": "SECRET", "pr0ject": "PROJECT"},
 			Bodies: map[*regexp.Regexp]func(json.RawMessage) json.RawMessage{
 				regexp.MustCompile(`/account$`): func(json.RawMessage) json.RawMessage { return json.RawMessage(`{"balance":0}`) },
 			},
 		})
 		c := rec.Client()
 		if _, err := c.Post(srv.URL+"/servers", "application/json", strings.NewReader(`{"name":"a"}`)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Post(srv.URL+"/token", "application/x-www-form-urlencoded", strings.NewReader("client_secret=s3cr%2Fet&id=pr0ject")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Get(srv.URL + "/project/pr0ject?x=s3cr/et"); err != nil {
 			t.Fatal(err)
 		}
 		for _, p := range []string{"/account", "/text"} {
@@ -104,6 +111,16 @@ func TestCassetteRoundTrip(t *testing.T) {
 		b, _ = io.ReadAll(res.Body)
 		if string(b) != `{"balance":0}` {
 			t.Errorf("account %s", b)
+		}
+	}
+	res, _ = c.Get(srv.URL + "/project/PROJECT?x=SECRET")
+	b, _ = io.ReadAll(res.Body)
+	if string(b) != "null" && len(b) != 0 {
+		t.Errorf("project %q", b)
+	}
+	for _, r := range p.Requests {
+		if strings.Contains(string(r.Request), "s3cr") || strings.Contains(r.URL, "pr0ject") {
+			t.Errorf("unscrubbed %s %s", r.URL, r.Request)
 		}
 	}
 	res, _ = c.Get(srv.URL + "/text")

@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -214,6 +215,9 @@ type Scrubber struct {
 	// unless the value is one of Keep.
 	Keys []string
 	Keep []string
+	// Replace maps exact strings, such as credentials and account IDs, to
+	// their stand-ins everywhere in an interaction.
+	Replace map[string]string
 	// Bodies rewrite the response of each URL that matches.
 	Bodies map[*regexp.Regexp]func(json.RawMessage) json.RawMessage
 	ips    map[netip.Addr]netip.Addr
@@ -227,6 +231,12 @@ var (
 
 // Scrub rewrites in.
 func (s *Scrubber) Scrub(in *Interaction) {
+	for _, k := range slices.Sorted(maps.Keys(s.Replace)) {
+		v := s.Replace[k]
+		in.URL = strings.ReplaceAll(in.URL, k, v)
+		in.Request = replaceJSON(in.Request, k, v)
+		in.Response = replaceJSON(in.Response, k, v)
+	}
 	in.URL = s.ipText(in.URL)
 	for re, f := range s.Bodies {
 		if re.MatchString(in.URL) && len(in.Response) > 0 {
@@ -235,6 +245,19 @@ func (s *Scrubber) Scrub(in *Interaction) {
 	}
 	in.Request = s.body(in.Request)
 	in.Response = s.body(in.Response)
+}
+
+// replaceJSON replaces old in b's text, in its JSON-escaped form and in its
+// query-escaped form.
+func replaceJSON(b json.RawMessage, old, new string) json.RawMessage {
+	if len(b) == 0 || old == "" {
+		return b
+	}
+	b = bytes.ReplaceAll(b, []byte(old), []byte(new))
+	eo, _ := json.Marshal(old)
+	en, _ := json.Marshal(new)
+	b = bytes.ReplaceAll(b, eo[1:len(eo)-1], en[1:len(en)-1])
+	return bytes.ReplaceAll(b, []byte(url.QueryEscape(old)), []byte(url.QueryEscape(new)))
 }
 
 func (s *Scrubber) body(b json.RawMessage) json.RawMessage {
