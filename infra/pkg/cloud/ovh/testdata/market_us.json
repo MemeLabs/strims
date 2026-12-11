@@ -1,0 +1,6743 @@
+[
+  {
+    "method": "POST",
+    "url": "https://us.ovhcloud.com/auth/oauth2/token",
+    "request": "grant_type=client_credentials\u0026scope=all",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "access_token": "scrubbed",
+      "expires_in": 3599,
+      "scope": "all",
+      "token_type": "Bearer"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": [
+      "cloudtestproject"
+    ]
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/region",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": [
+      "US-EAST-VA",
+      "US-EAST-VA-1",
+      "US-WEST-OR",
+      "US-WEST-OR-1"
+    ]
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/US-EAST-VA",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": {
+      "availabilityZones": [],
+      "continentCode": "US",
+      "countryCode": "us",
+      "datacenterLocation": "US-EAST-VA",
+      "ipCountries": [],
+      "name": "US-EAST-VA",
+      "services": [
+        {
+          "endpoint": "https://s3.us-east-va.io.cloud.ovh.us",
+          "name": "storage-s3-standard",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://storage.us-east-va.cloud.ovh.us/v1/AUTH_cloudtestproject",
+          "name": "storage",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://s3.us-east-va.perf.cloud.ovh.us",
+          "name": "storage-s3-high-perf",
+          "status": "UP"
+        }
+      ],
+      "status": "UP",
+      "type": "region"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/US-WEST-OR-1",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": {
+      "availabilityZones": [],
+      "continentCode": "US",
+      "countryCode": "us",
+      "datacenterLocation": "US-WEST-OR",
+      "ipCountries": [
+        "us"
+      ],
+      "name": "US-WEST-OR-1",
+      "services": [
+        {
+          "endpoint": "https://key-manager.us-west-or.cloud.ovh.us",
+          "name": "key-manager",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://compute.us-west-or-1.cloud.ovh.us/v2.1/cloudtestproject",
+          "name": "instance",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://network.us-west-or-1.cloud.ovh.us/",
+          "name": "network",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://image.us-west-or-1.cloud.ovh.us/",
+          "name": "image",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://volume.us-west-or-1.cloud.ovh.us/v2/cloudtestproject",
+          "name": "volume",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://workflow.us-west-or-1.cloud.ovh.us/v2",
+          "name": "workflow",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://load-balancer.us-west-or-1.cloud.ovh.us",
+          "name": "octavialoadbalancer",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://share.us-west-or-1.caas.ovh.net/v2",
+          "name": "share",
+          "status": "UP"
+        }
+      ],
+      "status": "UP",
+      "type": "region"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/US-WEST-OR",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": {
+      "availabilityZones": [],
+      "continentCode": "US",
+      "countryCode": "us",
+      "datacenterLocation": "US-WEST-OR",
+      "ipCountries": [
+        "us"
+      ],
+      "name": "US-WEST-OR",
+      "services": [
+        {
+          "endpoint": "https://s3.us-west-or.io.cloud.ovh.us",
+          "name": "storage-s3-standard",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://s3.us-west-or.perf.cloud.ovh.us",
+          "name": "storage-s3-high-perf",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://storage.us-west-or.cloud.ovh.us/v1/AUTH_cloudtestproject",
+          "name": "storage",
+          "status": "UP"
+        }
+      ],
+      "status": "UP",
+      "type": "region"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/US-EAST-VA-1",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": {
+      "availabilityZones": [],
+      "continentCode": "US",
+      "countryCode": "us",
+      "datacenterLocation": "US-EAST-VA",
+      "ipCountries": [
+        "us"
+      ],
+      "name": "US-EAST-VA-1",
+      "services": [
+        {
+          "endpoint": "https://key-manager.us-east-va.cloud.ovh.us",
+          "name": "key-manager",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://compute.us-east-va-1.cloud.ovh.us/v2.1/cloudtestproject",
+          "name": "instance",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://volume.us-east-va-1.cloud.ovh.us/v2/cloudtestproject",
+          "name": "volume",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://image.us-east-va-1.cloud.ovh.us/",
+          "name": "image",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://network.us-east-va-1.cloud.ovh.us/",
+          "name": "network",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://load-balancer.us-east-va-1.cloud.ovh.us",
+          "name": "octavialoadbalancer",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://workflow.us-east-va-1.cloud.ovh.us/v2",
+          "name": "workflow",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://share.us-east-va-1.caas.ovh.net/v2",
+          "name": "share",
+          "status": "UP"
+        }
+      ],
+      "status": "UP",
+      "type": "region"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/flavor",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": [
+      {
+        "available": true,
+        "disk": 50,
+        "id": "d84e0369-0cb1-4c47-8c6c-40ebed8ac5c4",
+        "name": "b2-7",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "b2-7.consumption",
+          "license": null,
+          "monthly": "b2-7.monthly.postpaid"
+        },
+        "ram": 7,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "f2ec5ee3-589f-4ac1-a415-5b2a24579ebb",
+        "name": "b2-7",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "b2-7.consumption",
+          "license": null,
+          "monthly": "b2-7.monthly.postpaid"
+        },
+        "ram": 7,
+        "region": "US-WEST-OR-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "52108350-1ef2-437c-921d-bc1071492c8f",
+        "name": "b2-7-flex",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "b2-7.consumption",
+          "license": null,
+          "monthly": "b2-7.monthly.postpaid"
+        },
+        "ram": 7,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "f8e09acd-1e3e-46ed-82e7-2519ca86ae8f",
+        "name": "b2-7-flex",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "b2-7.consumption",
+          "license": null,
+          "monthly": "b2-7.monthly.postpaid"
+        },
+        "ram": 7,
+        "region": "US-WEST-OR-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 100,
+        "id": "1c288201-1c39-4f1d-8531-4643ddd90e98",
+        "name": "b2-15",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "b2-15.consumption",
+          "license": null,
+          "monthly": "b2-15.monthly.postpaid"
+        },
+        "ram": 15,
+        "region": "US-WEST-OR-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 100,
+        "id": "7a4a79b8-0917-4310-90e6-5acdd2f88f95",
+        "name": "b2-15",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "b2-15.consumption",
+          "license": null,
+          "monthly": "b2-15.monthly.postpaid"
+        },
+        "ram": 15,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "574dee8b-571a-4c3e-8c19-c12f6d739f48",
+        "name": "b2-15-flex",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "b2-15.consumption",
+          "license": null,
+          "monthly": "b2-15.monthly.postpaid"
+        },
+        "ram": 15,
+        "region": "US-WEST-OR-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "dc6f1dc3-fc08-46fb-88ae-9b1c039cd4aa",
+        "name": "b2-15-flex",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "b2-15.consumption",
+          "license": null,
+          "monthly": "b2-15.monthly.postpaid"
+        },
+        "ram": 15,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 200,
+        "id": "9636eab9-88d7-4919-be92-9d98a28b4ad2",
+        "name": "b2-30",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "b2-30.consumption",
+          "license": null,
+          "monthly": "b2-30.monthly.postpaid"
+        },
+        "ram": 30,
+        "region": "US-WEST-OR-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 200,
+        "id": "0f197347-66f9-4316-af5b-2d9ef8bb7d76",
+        "name": "b2-30",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "b2-30.consumption",
+          "license": null,
+          "monthly": "b2-30.monthly.postpaid"
+        },
+        "ram": 30,
+        "region": "US-EAST-VA-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "1115a6d8-2578-42bb-8be9-e9ffa03d0166",
+        "name": "b2-30-flex",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "b2-30.consumption",
+          "license": null,
+          "monthly": "b2-30.monthly.postpaid"
+        },
+        "ram": 30,
+        "region": "US-EAST-VA-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "0fb7327a-4410-4e9b-9d42-8685423577d3",
+        "name": "b2-30-flex",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "b2-30.consumption",
+          "license": null,
+          "monthly": "b2-30.monthly.postpaid"
+        },
+        "ram": 30,
+        "region": "US-WEST-OR-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "80e9bd10-7353-409b-9f90-ee69a39f87ac",
+        "name": "b2-60",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "b2-60.consumption",
+          "license": null,
+          "monthly": "b2-60.monthly.postpaid"
+        },
+        "ram": 60,
+        "region": "US-WEST-OR-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "11b77b0b-4f30-4f4c-8f52-c71ab8a4ba07",
+        "name": "b2-60",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "b2-60.consumption",
+          "license": null,
+          "monthly": "b2-60.monthly.postpaid"
+        },
+        "ram": 60,
+        "region": "US-EAST-VA-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "698591e8-2831-458f-917a-7617262dc069",
+        "name": "b2-60-flex",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "b2-60.consumption",
+          "license": null,
+          "monthly": "b2-60.monthly.postpaid"
+        },
+        "ram": 60,
+        "region": "US-EAST-VA-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "bd7936db-2bf6-4046-b05d-7bbd78c1884f",
+        "name": "b2-60-flex",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "b2-60.consumption",
+          "license": null,
+          "monthly": "b2-60.monthly.postpaid"
+        },
+        "ram": 60,
+        "region": "US-WEST-OR-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "8ba3fc3a-04b7-4e63-8692-e45477763904",
+        "name": "b2-120",
+        "osType": "linux",
+        "outboundBandwidth": 10000,
+        "planCodes": {
+          "hourly": "b2-120.consumption",
+          "license": null,
+          "monthly": "b2-120.monthly.postpaid"
+        },
+        "ram": 120,
+        "region": "US-WEST-OR-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "e8dfb912-1c41-4040-90a1-90d1b1b1a456",
+        "name": "b2-120",
+        "osType": "linux",
+        "outboundBandwidth": 10000,
+        "planCodes": {
+          "hourly": "b2-120.consumption",
+          "license": null,
+          "monthly": "b2-120.monthly.postpaid"
+        },
+        "ram": 120,
+        "region": "US-EAST-VA-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "d8d0e358-b554-483b-bf2e-7e3cad37a0c4",
+        "name": "b2-120-flex",
+        "osType": "linux",
+        "outboundBandwidth": 10000,
+        "planCodes": {
+          "hourly": "b2-120.consumption",
+          "license": null,
+          "monthly": "b2-120.monthly.postpaid"
+        },
+        "ram": 120,
+        "region": "US-WEST-OR-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "9d3409b3-cfa5-43f3-9922-c61db14d11fc",
+        "name": "b2-120-flex",
+        "osType": "linux",
+        "outboundBandwidth": 10000,
+        "planCodes": {
+          "hourly": "b2-120.consumption",
+          "license": null,
+          "monthly": "b2-120.monthly.postpaid"
+        },
+        "ram": 120,
+        "region": "US-EAST-VA-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "dc47c3a9-82b9-460f-80b4-475b5a550e9a",
+        "name": "b3-8",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "b3-8.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 8,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "3fe4e010-e0bb-42e0-b169-b860003d2980",
+        "name": "b3-8",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "b3-8.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 8,
+        "region": "US-WEST-OR-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "82db1a53-6317-4d3d-866f-75c668531be9",
+        "name": "b3-8-flex",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "b3-8.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 8,
+        "region": "US-WEST-OR-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "f6836aaa-5857-48e3-8b88-94d276d1b3bd",
+        "name": "b3-8-flex",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "b3-8.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 8,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 100,
+        "id": "49a78ac9-7f45-4b90-b96d-bb2743bb0163",
+        "name": "b3-16",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "b3-16.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 16,
+        "region": "US-WEST-OR-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 100,
+        "id": "1efeacd6-7639-44b3-b0ce-243c827c5ff2",
+        "name": "b3-16",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "b3-16.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 16,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "f9ce13ec-bf80-48ea-b13b-f800f0b5789c",
+        "name": "b3-16-flex",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "b3-16.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 16,
+        "region": "US-WEST-OR-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "94f5ac93-60c9-45e2-9a1c-5f46168c2c5f",
+        "name": "b3-16-flex",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "b3-16.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 16,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 200,
+        "id": "7df840d0-cbd1-4fd0-9642-4c0f9ba65a9e",
+        "name": "b3-32",
+        "osType": "linux",
+        "outboundBandwidth": 2000,
+        "planCodes": {
+          "hourly": "b3-32.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 32,
+        "region": "US-EAST-VA-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 200,
+        "id": "a23b2da6-242e-48f3-bf20-1fb7aef299e5",
+        "name": "b3-32",
+        "osType": "linux",
+        "outboundBandwidth": 2000,
+        "planCodes": {
+          "hourly": "b3-32.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 32,
+        "region": "US-WEST-OR-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "83b19616-facb-468e-b35f-94e0c1ddd228",
+        "name": "b3-32-flex",
+        "osType": "linux",
+        "outboundBandwidth": 2000,
+        "planCodes": {
+          "hourly": "b3-32.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 32,
+        "region": "US-EAST-VA-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "bc3d2fc6-8818-440e-8ac3-07938ce9a111",
+        "name": "b3-32-flex",
+        "osType": "linux",
+        "outboundBandwidth": 2000,
+        "planCodes": {
+          "hourly": "b3-32.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 32,
+        "region": "US-WEST-OR-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "583424a5-9c0e-4e5e-9357-59eb558099d0",
+        "name": "b3-64",
+        "osType": "linux",
+        "outboundBandwidth": 4000,
+        "planCodes": {
+          "hourly": "b3-64.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 64,
+        "region": "US-WEST-OR-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "6f5e7aef-5e1d-47e4-ad85-8b235cc2bd00",
+        "name": "b3-64",
+        "osType": "linux",
+        "outboundBandwidth": 4000,
+        "planCodes": {
+          "hourly": "b3-64.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 64,
+        "region": "US-EAST-VA-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "e2e25b37-7c24-4acf-8b77-b780a937ed91",
+        "name": "b3-64-flex",
+        "osType": "linux",
+        "outboundBandwidth": 4000,
+        "planCodes": {
+          "hourly": "b3-64.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 64,
+        "region": "US-WEST-OR-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "d4aac3f0-4d01-4c3d-aedd-b7afe786ce92",
+        "name": "b3-64-flex",
+        "osType": "linux",
+        "outboundBandwidth": 4000,
+        "planCodes": {
+          "hourly": "b3-64.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 64,
+        "region": "US-EAST-VA-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "980622fd-2189-45e3-8cdf-733cd3796b0c",
+        "name": "b3-128",
+        "osType": "linux",
+        "outboundBandwidth": 8000,
+        "planCodes": {
+          "hourly": "b3-128.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 128,
+        "region": "US-WEST-OR-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "d293a3ff-4725-4286-8cfc-204fd8e592e9",
+        "name": "b3-128",
+        "osType": "linux",
+        "outboundBandwidth": 8000,
+        "planCodes": {
+          "hourly": "b3-128.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 128,
+        "region": "US-EAST-VA-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "958b4074-c1e6-4ea1-9c41-f18a0fdacc46",
+        "name": "b3-128-flex",
+        "osType": "linux",
+        "outboundBandwidth": 8000,
+        "planCodes": {
+          "hourly": "b3-128.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 128,
+        "region": "US-WEST-OR-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "ef38832a-cfa6-4e32-bdba-6d54b4148aed",
+        "name": "b3-128-flex",
+        "osType": "linux",
+        "outboundBandwidth": 8000,
+        "planCodes": {
+          "hourly": "b3-128.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 128,
+        "region": "US-EAST-VA-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "56980538-329c-4bd0-a43e-2b412c881cc9",
+        "name": "b3-256",
+        "osType": "linux",
+        "outboundBandwidth": 16000,
+        "planCodes": {
+          "hourly": "b3-256.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 256,
+        "region": "US-WEST-OR-1",
+        "vcpus": 64
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "99809a5a-2def-4d72-a2bc-3dff12ba67a0",
+        "name": "b3-256",
+        "osType": "linux",
+        "outboundBandwidth": 16000,
+        "planCodes": {
+          "hourly": "b3-256.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 256,
+        "region": "US-EAST-VA-1",
+        "vcpus": 64
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "f45f5ebc-a06c-44f1-acfd-ae70f4e4e59e",
+        "name": "b3-256-flex",
+        "osType": "linux",
+        "outboundBandwidth": 16000,
+        "planCodes": {
+          "hourly": "b3-256.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 256,
+        "region": "US-WEST-OR-1",
+        "vcpus": 64
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "189a5fc4-4ad6-4297-96a6-8cd57bd9ba8d",
+        "name": "b3-256-flex",
+        "osType": "linux",
+        "outboundBandwidth": 16000,
+        "planCodes": {
+          "hourly": "b3-256.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 256,
+        "region": "US-EAST-VA-1",
+        "vcpus": 64
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "ef7e540a-d579-4dd1-887a-e93b8b072cd4",
+        "name": "b3-512",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "b3-512.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 512,
+        "region": "US-EAST-VA-1",
+        "vcpus": 128
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "32e28d66-3486-40fd-a3d0-82199f116174",
+        "name": "b3-512",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "b3-512.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 512,
+        "region": "US-WEST-OR-1",
+        "vcpus": 128
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "6850f5b1-060b-44e9-af64-50b49af2d6dc",
+        "name": "b3-512-flex",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "b3-512.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 512,
+        "region": "US-EAST-VA-1",
+        "vcpus": 128
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "e4885cdf-5cfe-4432-9e9c-0e18e4b6b296",
+        "name": "b3-512-flex",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "b3-512.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 512,
+        "region": "US-WEST-OR-1",
+        "vcpus": 128
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "bc0666c2-eb92-48a3-82be-9244adc359a9",
+        "name": "b3-640",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "b3-640.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 640,
+        "region": "US-WEST-OR-1",
+        "vcpus": 160
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "5dd196cc-9363-471b-bd71-539e3b950380",
+        "name": "b3-640",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "b3-640.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 640,
+        "region": "US-EAST-VA-1",
+        "vcpus": 160
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "9510bbb7-e232-446c-8993-f29d6502b15f",
+        "name": "b3-640-flex",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "b3-640.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 640,
+        "region": "US-WEST-OR-1",
+        "vcpus": 160
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "765491ae-ab3c-4328-8874-b3ec9354d672",
+        "name": "b3-640-flex",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "b3-640.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 640,
+        "region": "US-EAST-VA-1",
+        "vcpus": 160
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "f751d077-9338-4adb-a3e6-efafec0e5907",
+        "name": "c2-7",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "c2-7.consumption",
+          "license": null,
+          "monthly": "c2-7.monthly.postpaid"
+        },
+        "ram": 7,
+        "region": "US-WEST-OR-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "efd2a417-26f9-4175-9f4a-b69fa0229773",
+        "name": "c2-7",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "c2-7.consumption",
+          "license": null,
+          "monthly": "c2-7.monthly.postpaid"
+        },
+        "ram": 7,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "65e13100-58f7-46a5-8896-1e86b05fcfde",
+        "name": "c2-7-flex",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "c2-7.consumption",
+          "license": null,
+          "monthly": "c2-7.monthly.postpaid"
+        },
+        "ram": 7,
+        "region": "US-WEST-OR-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "1d2be6d6-f8a3-4d0c-80cc-3f1cc65e9459",
+        "name": "c2-7-flex",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "c2-7.consumption",
+          "license": null,
+          "monthly": "c2-7.monthly.postpaid"
+        },
+        "ram": 7,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 100,
+        "id": "aa592d8d-ccda-40d8-b0bc-eee0e8db9df4",
+        "name": "c2-15",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "c2-15.consumption",
+          "license": null,
+          "monthly": "c2-15.monthly.postpaid"
+        },
+        "ram": 15,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 100,
+        "id": "9c09b31c-311b-4ee9-8f90-8b3c4ae5d1c2",
+        "name": "c2-15",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "c2-15.consumption",
+          "license": null,
+          "monthly": "c2-15.monthly.postpaid"
+        },
+        "ram": 15,
+        "region": "US-WEST-OR-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "af000c03-ed75-464e-8cbb-661b58577fb7",
+        "name": "c2-15-flex",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "c2-15.consumption",
+          "license": null,
+          "monthly": "c2-15.monthly.postpaid"
+        },
+        "ram": 15,
+        "region": "US-WEST-OR-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "49e15e29-3725-4e59-ad91-8391d78ff304",
+        "name": "c2-15-flex",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "c2-15.consumption",
+          "license": null,
+          "monthly": "c2-15.monthly.postpaid"
+        },
+        "ram": 15,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 200,
+        "id": "933769b6-2eb5-429c-bf0c-96aae14c4fb1",
+        "name": "c2-30",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "c2-30.consumption",
+          "license": null,
+          "monthly": "c2-30.monthly.postpaid"
+        },
+        "ram": 30,
+        "region": "US-EAST-VA-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 200,
+        "id": "c7f51309-39d4-4e81-b192-0561ba8c0bb7",
+        "name": "c2-30",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "c2-30.consumption",
+          "license": null,
+          "monthly": "c2-30.monthly.postpaid"
+        },
+        "ram": 30,
+        "region": "US-WEST-OR-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "08957103-31d7-47c7-b759-838e87ccfa2f",
+        "name": "c2-30-flex",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "c2-30.consumption",
+          "license": null,
+          "monthly": "c2-30.monthly.postpaid"
+        },
+        "ram": 30,
+        "region": "US-EAST-VA-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "d1c15ae0-00b1-43c1-b363-a6d0784a9304",
+        "name": "c2-30-flex",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "c2-30.consumption",
+          "license": null,
+          "monthly": "c2-30.monthly.postpaid"
+        },
+        "ram": 30,
+        "region": "US-WEST-OR-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "2e931ce0-4fb5-4165-ab06-088465ab250b",
+        "name": "c2-60",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "c2-60.consumption",
+          "license": null,
+          "monthly": "c2-60.monthly.postpaid"
+        },
+        "ram": 60,
+        "region": "US-WEST-OR-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "fc873332-81e7-4892-8180-630b57abcd30",
+        "name": "c2-60",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "c2-60.consumption",
+          "license": null,
+          "monthly": "c2-60.monthly.postpaid"
+        },
+        "ram": 60,
+        "region": "US-EAST-VA-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "ff9c0762-3f77-4d45-a479-a88dc7c8b03c",
+        "name": "c2-60-flex",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "c2-60.consumption",
+          "license": null,
+          "monthly": "c2-60.monthly.postpaid"
+        },
+        "ram": 60,
+        "region": "US-WEST-OR-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "eb0b9b8b-970a-4273-aa36-eedef9e7b572",
+        "name": "c2-60-flex",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "c2-60.consumption",
+          "license": null,
+          "monthly": "c2-60.monthly.postpaid"
+        },
+        "ram": 60,
+        "region": "US-EAST-VA-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "a523d08a-c277-4c5a-aa66-74bd2552a47f",
+        "name": "c2-120",
+        "osType": "linux",
+        "outboundBandwidth": 10000,
+        "planCodes": {
+          "hourly": "c2-120.consumption",
+          "license": null,
+          "monthly": "c2-120.monthly.postpaid"
+        },
+        "ram": 120,
+        "region": "US-EAST-VA-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "28e128b2-8258-493d-af87-d439fa67383a",
+        "name": "c2-120",
+        "osType": "linux",
+        "outboundBandwidth": 10000,
+        "planCodes": {
+          "hourly": "c2-120.consumption",
+          "license": null,
+          "monthly": "c2-120.monthly.postpaid"
+        },
+        "ram": 120,
+        "region": "US-WEST-OR-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "f05d2f79-e052-4c06-9210-bcfd618b6c82",
+        "name": "c2-120-flex",
+        "osType": "linux",
+        "outboundBandwidth": 10000,
+        "planCodes": {
+          "hourly": "c2-120.consumption",
+          "license": null,
+          "monthly": "c2-120.monthly.postpaid"
+        },
+        "ram": 120,
+        "region": "US-WEST-OR-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "eb504e60-5ac6-4580-be78-66297612701d",
+        "name": "c2-120-flex",
+        "osType": "linux",
+        "outboundBandwidth": 10000,
+        "planCodes": {
+          "hourly": "c2-120.consumption",
+          "license": null,
+          "monthly": "c2-120.monthly.postpaid"
+        },
+        "ram": 120,
+        "region": "US-EAST-VA-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "7fa41f30-c311-4900-8f11-ed7df65eeb48",
+        "name": "c3-4",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "c3-4.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 4,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "df91faea-738d-496e-b6ae-fc78fa93751e",
+        "name": "c3-4",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "c3-4.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 4,
+        "region": "US-WEST-OR-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "ff9176d6-496d-4d70-9275-9f24fcb519b2",
+        "name": "c3-4-flex",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "c3-4.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 4,
+        "region": "US-WEST-OR-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "41783443-ec5c-4b21-b42a-c23bce28ac61",
+        "name": "c3-4-flex",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "c3-4.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 4,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 100,
+        "id": "2d056765-ad97-4bed-ab51-e0fae235ff7e",
+        "name": "c3-8",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "c3-8.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 8,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 100,
+        "id": "2d695008-75fe-402b-a4f8-1fb9691fdd16",
+        "name": "c3-8",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "c3-8.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 8,
+        "region": "US-WEST-OR-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "fd4a58d0-f08c-4a7c-93ed-a722d3c7047e",
+        "name": "c3-8-flex",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "c3-8.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 8,
+        "region": "US-WEST-OR-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "7f739dec-a308-43fd-aa85-e47a76a76c88",
+        "name": "c3-8-flex",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "c3-8.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 8,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 200,
+        "id": "9e15454e-c73c-4184-8a3f-4d353e1ccc1d",
+        "name": "c3-16",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "c3-16.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 16,
+        "region": "US-WEST-OR-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 200,
+        "id": "22f0b5d6-0e81-4ed9-a8c9-c2aed71175af",
+        "name": "c3-16",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "c3-16.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 16,
+        "region": "US-EAST-VA-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "af7d6561-9ef7-40aa-977a-e29c26d524ee",
+        "name": "c3-16-flex",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "c3-16.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 16,
+        "region": "US-WEST-OR-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "8ff6b490-c370-45a5-b963-52c71ed6a0b1",
+        "name": "c3-16-flex",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "c3-16.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 16,
+        "region": "US-EAST-VA-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "4384e0c4-ff0b-4bdd-9834-c12775d49ed2",
+        "name": "c3-32",
+        "osType": "linux",
+        "outboundBandwidth": 2000,
+        "planCodes": {
+          "hourly": "c3-32.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 32,
+        "region": "US-WEST-OR-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "1e369b7a-38d0-4c09-9fca-e86745f6d887",
+        "name": "c3-32",
+        "osType": "linux",
+        "outboundBandwidth": 2000,
+        "planCodes": {
+          "hourly": "c3-32.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 32,
+        "region": "US-EAST-VA-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "f878abd7-d870-407c-a07a-21f2a5812dca",
+        "name": "c3-32-flex",
+        "osType": "linux",
+        "outboundBandwidth": 2000,
+        "planCodes": {
+          "hourly": "c3-32.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 32,
+        "region": "US-EAST-VA-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "1ee5d041-3bc8-4a3e-8ae5-1f24c111f3e7",
+        "name": "c3-32-flex",
+        "osType": "linux",
+        "outboundBandwidth": 2000,
+        "planCodes": {
+          "hourly": "c3-32.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 32,
+        "region": "US-WEST-OR-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "171867d3-a57d-431b-a1af-d4d90c251657",
+        "name": "c3-64",
+        "osType": "linux",
+        "outboundBandwidth": 4000,
+        "planCodes": {
+          "hourly": "c3-64.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 64,
+        "region": "US-WEST-OR-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "050524e0-5627-42bb-b9b1-d33d777c72c7",
+        "name": "c3-64",
+        "osType": "linux",
+        "outboundBandwidth": 4000,
+        "planCodes": {
+          "hourly": "c3-64.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 64,
+        "region": "US-EAST-VA-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "668a3faf-cc8e-4b15-aa43-560edc24a242",
+        "name": "c3-64-flex",
+        "osType": "linux",
+        "outboundBandwidth": 4000,
+        "planCodes": {
+          "hourly": "c3-64.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 64,
+        "region": "US-EAST-VA-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "3abd88f4-d689-42ea-9c93-8e92b1fa4896",
+        "name": "c3-64-flex",
+        "osType": "linux",
+        "outboundBandwidth": 4000,
+        "planCodes": {
+          "hourly": "c3-64.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 64,
+        "region": "US-WEST-OR-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "98ad2e72-58bf-459c-b2b6-6de0128f5a5e",
+        "name": "c3-128",
+        "osType": "linux",
+        "outboundBandwidth": 8000,
+        "planCodes": {
+          "hourly": "c3-128.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 128,
+        "region": "US-WEST-OR-1",
+        "vcpus": 64
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "074f714e-ffc7-4407-b5cd-56e844b00d26",
+        "name": "c3-128",
+        "osType": "linux",
+        "outboundBandwidth": 8000,
+        "planCodes": {
+          "hourly": "c3-128.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 128,
+        "region": "US-EAST-VA-1",
+        "vcpus": 64
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "7bacb2f4-8b74-4e57-aa51-a92d776ad4e7",
+        "name": "c3-128-flex",
+        "osType": "linux",
+        "outboundBandwidth": 8000,
+        "planCodes": {
+          "hourly": "c3-128.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 128,
+        "region": "US-EAST-VA-1",
+        "vcpus": 64
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "d0d49a23-4738-49fb-b49c-d5486e6362f2",
+        "name": "c3-128-flex",
+        "osType": "linux",
+        "outboundBandwidth": 8000,
+        "planCodes": {
+          "hourly": "c3-128.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 128,
+        "region": "US-WEST-OR-1",
+        "vcpus": 64
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "07df95ca-3b10-4f21-9f1b-c0e824de8177",
+        "name": "c3-256",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "c3-256.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 256,
+        "region": "US-EAST-VA-1",
+        "vcpus": 128
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "0b1e83af-cb3f-4e5c-8c39-dcc4233ede36",
+        "name": "c3-256",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "c3-256.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 256,
+        "region": "US-WEST-OR-1",
+        "vcpus": 128
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "af202dec-01a6-4f8f-9e80-86b855828b70",
+        "name": "c3-256-flex",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "c3-256.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 256,
+        "region": "US-EAST-VA-1",
+        "vcpus": 128
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "77ee68a0-378f-4a4c-a958-32f611189113",
+        "name": "c3-256-flex",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "c3-256.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 256,
+        "region": "US-WEST-OR-1",
+        "vcpus": 128
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "b1571971-9c75-405c-a42c-f89aaf84ca9c",
+        "name": "c3-320",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "c3-320.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 320,
+        "region": "US-WEST-OR-1",
+        "vcpus": 160
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "7b93436a-ebd6-4c3e-bfd4-4f3b6e1324fd",
+        "name": "c3-320",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "c3-320.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 320,
+        "region": "US-EAST-VA-1",
+        "vcpus": 160
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "8232d942-f81d-4828-91a1-8dceb39fd038",
+        "name": "c3-320-flex",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "c3-320.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 320,
+        "region": "US-EAST-VA-1",
+        "vcpus": 160
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "af565f89-e2ae-4b29-9f77-fe5d99d29eee",
+        "name": "c3-320-flex",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "c3-320.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 320,
+        "region": "US-WEST-OR-1",
+        "vcpus": 160
+      },
+      {
+        "available": true,
+        "disk": 25,
+        "id": "c4fbe989-4e2f-487c-b9db-9eb29808b826",
+        "name": "d2-2",
+        "osType": "linux",
+        "outboundBandwidth": 100,
+        "planCodes": {
+          "hourly": "d2-2.consumption",
+          "license": null,
+          "monthly": "d2-2.monthly.postpaid"
+        },
+        "ram": 2,
+        "region": "US-EAST-VA-1",
+        "vcpus": 1
+      },
+      {
+        "available": true,
+        "disk": 25,
+        "id": "b1f00577-c168-4722-aee7-2f4bcc31b226",
+        "name": "d2-2",
+        "osType": "linux",
+        "outboundBandwidth": 100,
+        "planCodes": {
+          "hourly": "d2-2.consumption",
+          "license": null,
+          "monthly": "d2-2.monthly.postpaid"
+        },
+        "ram": 2,
+        "region": "US-WEST-OR-1",
+        "vcpus": 1
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "5051d54d-6341-4860-bf63-c4bddbb7c6f0",
+        "name": "d2-4",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "d2-4.consumption",
+          "license": null,
+          "monthly": "d2-4.monthly.postpaid"
+        },
+        "ram": 4,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "9ad1effc-3248-4557-93b2-1005fee5f93f",
+        "name": "d2-4",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "d2-4.consumption",
+          "license": null,
+          "monthly": "d2-4.monthly.postpaid"
+        },
+        "ram": 4,
+        "region": "US-WEST-OR-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "935f8fd3-701a-4d5d-9581-89b659a74878",
+        "name": "d2-8",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "d2-8.consumption",
+          "license": null,
+          "monthly": "d2-8.monthly.postpaid"
+        },
+        "ram": 8,
+        "region": "US-WEST-OR-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "9802d615-a353-4668-b581-7b2bdedbf54c",
+        "name": "d2-8",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "d2-8.consumption",
+          "license": null,
+          "monthly": "d2-8.monthly.postpaid"
+        },
+        "ram": 8,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "bd3dc43f-1734-4500-bd6b-d2101468a577",
+        "name": "r2-15",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "r2-15.consumption",
+          "license": null,
+          "monthly": "r2-15.monthly.postpaid"
+        },
+        "ram": 15,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "326fea55-8b4d-4f5e-8bde-d90ad4d436a9",
+        "name": "r2-15",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "r2-15.consumption",
+          "license": null,
+          "monthly": "r2-15.monthly.postpaid"
+        },
+        "ram": 15,
+        "region": "US-WEST-OR-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "eb84c539-87b7-46e6-a7db-0df99189e323",
+        "name": "r2-15-flex",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "r2-15.consumption",
+          "license": null,
+          "monthly": "r2-15.monthly.postpaid"
+        },
+        "ram": 15,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "a24afb93-192f-4ccf-b8f5-7009ca4ec957",
+        "name": "r2-15-flex",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "r2-15.consumption",
+          "license": null,
+          "monthly": "r2-15.monthly.postpaid"
+        },
+        "ram": 15,
+        "region": "US-WEST-OR-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "291b76b6-c0c2-4376-9157-43f2df4492c5",
+        "name": "r2-30",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "r2-30.consumption",
+          "license": null,
+          "monthly": "r2-30.monthly.postpaid"
+        },
+        "ram": 30,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "3590936c-f1e0-4cb0-bca1-74db1b763c96",
+        "name": "r2-30",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "r2-30.consumption",
+          "license": null,
+          "monthly": "r2-30.monthly.postpaid"
+        },
+        "ram": 30,
+        "region": "US-WEST-OR-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "15006bd8-8c3f-4527-b9a5-ba3b2c57fcfb",
+        "name": "r2-30-flex",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "r2-30.consumption",
+          "license": null,
+          "monthly": "r2-30.monthly.postpaid"
+        },
+        "ram": 30,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "ad0ebf21-1759-4569-bf0e-9aa9a04246f1",
+        "name": "r2-30-flex",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "r2-30.consumption",
+          "license": null,
+          "monthly": "r2-30.monthly.postpaid"
+        },
+        "ram": 30,
+        "region": "US-WEST-OR-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 100,
+        "id": "ae7a86cd-a111-4752-859a-58ed97b21712",
+        "name": "r2-60",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "r2-60.consumption",
+          "license": null,
+          "monthly": "r2-60.monthly.postpaid"
+        },
+        "ram": 60,
+        "region": "US-WEST-OR-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 100,
+        "id": "1de446fc-feaf-46f1-a928-fbbcfd26000f",
+        "name": "r2-60",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "r2-60.consumption",
+          "license": null,
+          "monthly": "r2-60.monthly.postpaid"
+        },
+        "ram": 60,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "2b725b0d-821d-4f7b-9b95-71e5f0636436",
+        "name": "r2-60-flex",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "r2-60.consumption",
+          "license": null,
+          "monthly": "r2-60.monthly.postpaid"
+        },
+        "ram": 60,
+        "region": "US-WEST-OR-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "e035aa73-b550-45a2-8eb6-0ac71856f391",
+        "name": "r2-60-flex",
+        "osType": "linux",
+        "outboundBandwidth": 250,
+        "planCodes": {
+          "hourly": "r2-60.consumption",
+          "license": null,
+          "monthly": "r2-60.monthly.postpaid"
+        },
+        "ram": 60,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 200,
+        "id": "a8bb4a66-e6ab-4aec-a5ae-80b6ee2d53a0",
+        "name": "r2-120",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "r2-120.consumption",
+          "license": null,
+          "monthly": "r2-120.monthly.postpaid"
+        },
+        "ram": 120,
+        "region": "US-WEST-OR-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 200,
+        "id": "cc68804a-0c1a-4d40-921f-f60f06a733d7",
+        "name": "r2-120",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "r2-120.consumption",
+          "license": null,
+          "monthly": "r2-120.monthly.postpaid"
+        },
+        "ram": 120,
+        "region": "US-EAST-VA-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "d4523828-8834-4550-b51d-a25cb0925b35",
+        "name": "r2-120-flex",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "r2-120.consumption",
+          "license": null,
+          "monthly": "r2-120.monthly.postpaid"
+        },
+        "ram": 120,
+        "region": "US-EAST-VA-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "e23d8e1a-32bc-4ad1-91c3-79dcebd6c833",
+        "name": "r2-120-flex",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "r2-120.consumption",
+          "license": null,
+          "monthly": "r2-120.monthly.postpaid"
+        },
+        "ram": 120,
+        "region": "US-WEST-OR-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "847300a5-7a35-44a6-929d-6a68f358f3a6",
+        "name": "r2-240",
+        "osType": "linux",
+        "outboundBandwidth": 10000,
+        "planCodes": {
+          "hourly": "r2-240.consumption",
+          "license": null,
+          "monthly": "r2-240.monthly.postpaid"
+        },
+        "ram": 240,
+        "region": "US-EAST-VA-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "66153018-42d3-4dd9-adea-d1ea4313cc68",
+        "name": "r2-240",
+        "osType": "linux",
+        "outboundBandwidth": 10000,
+        "planCodes": {
+          "hourly": "r2-240.consumption",
+          "license": null,
+          "monthly": "r2-240.monthly.postpaid"
+        },
+        "ram": 240,
+        "region": "US-WEST-OR-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "95957dd1-06be-4f42-8b70-84269f9e3db8",
+        "name": "r2-240-flex",
+        "osType": "linux",
+        "outboundBandwidth": 10000,
+        "planCodes": {
+          "hourly": "r2-240.consumption",
+          "license": null,
+          "monthly": "r2-240.monthly.postpaid"
+        },
+        "ram": 240,
+        "region": "US-EAST-VA-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "26ba1b69-9e42-409f-8c5b-126831bd92fd",
+        "name": "r2-240-flex",
+        "osType": "linux",
+        "outboundBandwidth": 10000,
+        "planCodes": {
+          "hourly": "r2-240.consumption",
+          "license": null,
+          "monthly": "r2-240.monthly.postpaid"
+        },
+        "ram": 240,
+        "region": "US-WEST-OR-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "91d17073-56e4-451b-a7e7-5454fd67db06",
+        "name": "r3-16",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "r3-16.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 16,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "9e5f13fb-6afd-40d8-8f80-3223bb5e2ca6",
+        "name": "r3-16",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "r3-16.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 16,
+        "region": "US-WEST-OR-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "f3def689-2c6f-4f99-b60c-4904c49ed8b2",
+        "name": "r3-16-flex",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "r3-16.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 16,
+        "region": "US-WEST-OR-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "82a1c5bc-12cf-4243-84ad-7be12e897dd3",
+        "name": "r3-16-flex",
+        "osType": "linux",
+        "outboundBandwidth": 500,
+        "planCodes": {
+          "hourly": "r3-16.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 16,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 100,
+        "id": "2c2fd35e-a39b-4b23-bed0-e80038ec1f30",
+        "name": "r3-32",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "r3-32.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 32,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 100,
+        "id": "deafceff-c38f-44ca-b46b-c77e4b041c7d",
+        "name": "r3-32",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "r3-32.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 32,
+        "region": "US-WEST-OR-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "c14f9cd4-f6ac-467c-a657-299ba3199793",
+        "name": "r3-32-flex",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "r3-32.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 32,
+        "region": "US-WEST-OR-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "ec75f9dd-bd3d-4c8d-8fc9-8aaacfdfef75",
+        "name": "r3-32-flex",
+        "osType": "linux",
+        "outboundBandwidth": 1000,
+        "planCodes": {
+          "hourly": "r3-32.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 32,
+        "region": "US-EAST-VA-1",
+        "vcpus": 4
+      },
+      {
+        "available": true,
+        "disk": 200,
+        "id": "8dc410e3-dab1-4d69-9671-5925dbc7d480",
+        "name": "r3-64",
+        "osType": "linux",
+        "outboundBandwidth": 2000,
+        "planCodes": {
+          "hourly": "r3-64.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 64,
+        "region": "US-WEST-OR-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 200,
+        "id": "cd1d3a46-4167-451c-b97b-44f36d3c7994",
+        "name": "r3-64",
+        "osType": "linux",
+        "outboundBandwidth": 2000,
+        "planCodes": {
+          "hourly": "r3-64.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 64,
+        "region": "US-EAST-VA-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "ce804709-9f3d-4654-a8d6-557ece35c167",
+        "name": "r3-64-flex",
+        "osType": "linux",
+        "outboundBandwidth": 2000,
+        "planCodes": {
+          "hourly": "r3-64.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 64,
+        "region": "US-WEST-OR-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "0315c9a4-d0d9-4d12-93b6-282e60570da4",
+        "name": "r3-64-flex",
+        "osType": "linux",
+        "outboundBandwidth": 2000,
+        "planCodes": {
+          "hourly": "r3-64.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 64,
+        "region": "US-EAST-VA-1",
+        "vcpus": 8
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "6c52c20e-f782-4aff-a5ae-0d5e29f832a2",
+        "name": "r3-128",
+        "osType": "linux",
+        "outboundBandwidth": 4000,
+        "planCodes": {
+          "hourly": "r3-128.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 128,
+        "region": "US-WEST-OR-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "95cd2ba9-25d2-4e1c-b095-babcb2b3b8bb",
+        "name": "r3-128",
+        "osType": "linux",
+        "outboundBandwidth": 4000,
+        "planCodes": {
+          "hourly": "r3-128.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 128,
+        "region": "US-EAST-VA-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "22f5e778-d315-4a99-a47c-bb701c4a67ba",
+        "name": "r3-128-flex",
+        "osType": "linux",
+        "outboundBandwidth": 4000,
+        "planCodes": {
+          "hourly": "r3-128.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 128,
+        "region": "US-WEST-OR-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "3c8a580b-fc87-41e7-8509-80b2dee984b2",
+        "name": "r3-128-flex",
+        "osType": "linux",
+        "outboundBandwidth": 4000,
+        "planCodes": {
+          "hourly": "r3-128.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 128,
+        "region": "US-EAST-VA-1",
+        "vcpus": 16
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "aa9e9d5c-3d37-48fa-9b58-17d8e00b32d3",
+        "name": "r3-256",
+        "osType": "linux",
+        "outboundBandwidth": 8000,
+        "planCodes": {
+          "hourly": "r3-256.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 256,
+        "region": "US-EAST-VA-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "05c05c51-1b27-4f41-9cf6-a7242dd726c2",
+        "name": "r3-256",
+        "osType": "linux",
+        "outboundBandwidth": 8000,
+        "planCodes": {
+          "hourly": "r3-256.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 256,
+        "region": "US-WEST-OR-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "cc7eb3a8-5b46-4fb3-a87c-0635e6221109",
+        "name": "r3-256-flex",
+        "osType": "linux",
+        "outboundBandwidth": 8000,
+        "planCodes": {
+          "hourly": "r3-256.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 256,
+        "region": "US-EAST-VA-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "4334c4d6-4000-4748-9cff-f39c48e53741",
+        "name": "r3-256-flex",
+        "osType": "linux",
+        "outboundBandwidth": 8000,
+        "planCodes": {
+          "hourly": "r3-256.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 256,
+        "region": "US-WEST-OR-1",
+        "vcpus": 32
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "ec84ddc1-1deb-4882-825d-8cdb39360839",
+        "name": "r3-512",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "r3-512.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 512,
+        "region": "US-EAST-VA-1",
+        "vcpus": 64
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "781bdead-693a-4017-87cc-83ba71ef5290",
+        "name": "r3-512",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "r3-512.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 512,
+        "region": "US-WEST-OR-1",
+        "vcpus": 64
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "6892b682-bbb1-4e88-9277-92f765b8e20c",
+        "name": "r3-512-flex",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "r3-512.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 512,
+        "region": "US-WEST-OR-1",
+        "vcpus": 64
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "5eaa77a8-1fb0-43a0-933e-d995fc1ecab1",
+        "name": "r3-512-flex",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "r3-512.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 512,
+        "region": "US-EAST-VA-1",
+        "vcpus": 64
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "d96f83de-d0d0-46dd-80e2-24e182323bd6",
+        "name": "r3-1024",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "r3-1024.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 1024,
+        "region": "US-EAST-VA-1",
+        "vcpus": 128
+      },
+      {
+        "available": true,
+        "disk": 400,
+        "id": "fcff9406-c444-433e-a3cb-7fb681d756a0",
+        "name": "r3-1024",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "r3-1024.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 1024,
+        "region": "US-WEST-OR-1",
+        "vcpus": 128
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "56d43064-db0d-41f8-9389-46ebcb6e64b7",
+        "name": "r3-1024-flex",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "r3-1024.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 1024,
+        "region": "US-WEST-OR-1",
+        "vcpus": 128
+      },
+      {
+        "available": true,
+        "disk": 50,
+        "id": "edd8ca0e-4eba-4b0a-8aec-b9f89e7fbd9a",
+        "name": "r3-1024-flex",
+        "osType": "linux",
+        "outboundBandwidth": 20000,
+        "planCodes": {
+          "hourly": "r3-1024.consumption",
+          "license": null,
+          "monthly": null
+        },
+        "ram": 1024,
+        "region": "US-EAST-VA-1",
+        "vcpus": 128
+      },
+      {
+        "available": true,
+        "disk": 10,
+        "id": "a64381e7-c4e7-4b01-9fbe-da405c544d2e",
+        "name": "s1-2",
+        "osType": "linux",
+        "outboundBandwidth": 100,
+        "planCodes": {
+          "hourly": "s1-2.consumption",
+          "license": null,
+          "monthly": "s1-2.monthly.postpaid"
+        },
+        "ram": 2,
+        "region": "US-EAST-VA-1",
+        "vcpus": 1
+      },
+      {
+        "available": true,
+        "disk": 10,
+        "id": "8c68a150-bb0f-4e82-94e4-040803d82d58",
+        "name": "s1-2",
+        "osType": "linux",
+        "outboundBandwidth": 100,
+        "planCodes": {
+          "hourly": "s1-2.consumption",
+          "license": null,
+          "monthly": "s1-2.monthly.postpaid"
+        },
+        "ram": 2,
+        "region": "US-WEST-OR-1",
+        "vcpus": 1
+      },
+      {
+        "available": true,
+        "disk": 20,
+        "id": "41d119b1-a47e-44ed-b406-66c0c7538227",
+        "name": "s1-4",
+        "osType": "linux",
+        "outboundBandwidth": 100,
+        "planCodes": {
+          "hourly": "s1-4.consumption",
+          "license": null,
+          "monthly": "s1-4.monthly.postpaid"
+        },
+        "ram": 4,
+        "region": "US-EAST-VA-1",
+        "vcpus": 1
+      },
+      {
+        "available": true,
+        "disk": 20,
+        "id": "20282381-bb4d-4b6c-98c8-5f46c8ef2078",
+        "name": "s1-4",
+        "osType": "linux",
+        "outboundBandwidth": 100,
+        "planCodes": {
+          "hourly": "s1-4.consumption",
+          "license": null,
+          "monthly": "s1-4.monthly.postpaid"
+        },
+        "ram": 4,
+        "region": "US-WEST-OR-1",
+        "vcpus": 1
+      },
+      {
+        "available": true,
+        "disk": 40,
+        "id": "d23f7fd6-a250-4600-bb95-bb4cd12d9a01",
+        "name": "s1-8",
+        "osType": "linux",
+        "outboundBandwidth": 100,
+        "planCodes": {
+          "hourly": "s1-8.consumption",
+          "license": null,
+          "monthly": "s1-8.monthly.postpaid"
+        },
+        "ram": 8,
+        "region": "US-EAST-VA-1",
+        "vcpus": 2
+      },
+      {
+        "available": true,
+        "disk": 40,
+        "id": "a3affc5d-9332-4ac7-938a-64f4f37096eb",
+        "name": "s1-8",
+        "osType": "linux",
+        "outboundBandwidth": 100,
+        "planCodes": {
+          "hourly": "s1-8.consumption",
+          "license": null,
+          "monthly": "s1-8.monthly.postpaid"
+        },
+        "ram": 8,
+        "region": "US-WEST-OR-1",
+        "vcpus": 2
+      }
+    ]
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/order/catalog/public/cloud?ovhSubsidiary=US",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": {
+      "addons": [
+        {
+          "planCode": "bandwidth_instance_out.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-bandwidth-instance-out"
+        },
+        {
+          "planCode": "b2-120.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 128000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "d2-4.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 1418000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "d2-8.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 2553000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-c2-30.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 30841000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "c2-7.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 4536000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "s1-4.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 2630000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "d2-2.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 1290000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "b2-60.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 23460000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "b2-30.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 33640000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-t2-45.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 112804000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "b2-15.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 5954000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "b2-120.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 46150000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-c2-120.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 86420000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-c2-7.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 9584000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "c2-7.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 4536000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-c2-120.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 261700000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-c2-15.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 50920000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "r2-240.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 40470000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "r2-120.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 20620000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-c2-60.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 49460000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-r2-60.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 19780000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "c2-60.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 34800000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-b2-15.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 13025000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "s1-2.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 385000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-c2-30.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 101860000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-b2-30.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 20709000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "d2-2.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 708000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "r2-30.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 5245000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "c2-30.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 17783000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "c2-7.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 12620000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-t2-90.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 311638000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "c2-15.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 24490000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-t2-90.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 224768000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "c2-15.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 8789000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "b2-60.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 65200000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "c2-30.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 49370000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "d2-2.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 708000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-c2-120.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 86420000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-c2-7.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 26640000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-r2-240.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 52390000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "r2-120.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 57200000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-r2-120.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 30980000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-c2-30.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 30841000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "s1-8.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 1715000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "r2-60.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 10206000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-l4-180.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 384000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-b2-7.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 8055000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "s1-4.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 923000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "c2-60.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 96600000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-r2-120.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 30980000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "r2-240.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 40470000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "d2-4.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 2560000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-t2-180.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 443049000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "c2-120.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 190900000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-r2-240.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 160800000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-l4-360.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 561400000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-r2-15.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 29600000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-l4-90.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 138700000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-r2-30.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 49690000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "r2-120.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 20620000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-r2-15.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 9457000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "s1-8.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 1715000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-b2-7.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 8055000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "b2-7.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 3119000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "b2-7.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 8790000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-b2-30.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 69640000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-l4-180.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 280400000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-t2-180.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 623276000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-b2-120.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 169100000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "b2-60.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 23460000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "d2-4.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 1418000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "b2-15.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 16630000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "c2-60.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 34800000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "s1-8.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 4830000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-t2-45.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 155819000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "d2-8.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 4610000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "c2-15.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 8789000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-b2-30.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 20709000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-t2-90.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 224768000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "c2-120.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 68820000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-c2-60.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 49460000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-r2-30.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 13599000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "d2-8.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 2553000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "r2-15.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 4536000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "c2-30.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 17783000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-t2-45.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 112804000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "s1-4.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 923000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "r2-30.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 14580000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-l4-90.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 138700000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-r2-15.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 9457000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-b2-7.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 22510000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-r2-60.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 19780000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-t2-180.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 443049000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "r2-60.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 28350000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-l4-180.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 280400000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-b2-60.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 32890000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-c2-60.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 155500000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-c2-7.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 9584000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-b2-120.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 56210000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-c2-15.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 16594000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-r2-60.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 68110000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-r2-120.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 99300000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-l4-90.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 190000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-l4-360.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 561400000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "s1-2.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 1000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-r2-240.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 52390000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "c2-120.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 68820000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-b2-60.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 32890000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-b2-15.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 13025000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-b2-60.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 104200000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-b2-15.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 41350000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-l4-360.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 769000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "s1-2.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 385000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-b2-120.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 56210000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-c2-15.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 16594000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "win-r2-30.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 13599000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "r2-15.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 4536000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "r2-30.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 5245000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "b2-15.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 5954000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "r2-15.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 12620000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "r2-240.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 112300000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "b2-30.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 12049000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "b2-120.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 46150000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "r2-60.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 10206000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "b2-7.monthly.postpaid",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 3119000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "b2-30.monthly",
+          "pricings": [
+            {
+              "capacities": [
+                "installation"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "upgrade"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": 1,
+                "min": 1
+              }
+            },
+            {
+              "capacities": [
+                "renew"
+              ],
+              "price": 12049000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "c3-8.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 10780000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "b3-32.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 24150000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "r3-32.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 15630000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "b3-512.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 386400000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "c3-64.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 86160000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "c3-320.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 430900000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "b3-256.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 193200000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "b3-64.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 48290000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "c3-32.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 43070000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "r3-256.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 125000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "r3-512.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 250000000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "b3-640.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 482900000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "b3-128.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 96700000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "r3-1024.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 499900000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "r3-128.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 62600000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "c3-16.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 21540000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "r3-16.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 7830000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "b3-16.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 12080000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "c3-256.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 344700000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "c3-128.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 172400000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "b3-8.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 6050000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "r3-64.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 31250000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "c3-4.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 5400000,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-instance"
+        },
+        {
+          "planCode": "publicip.ip.hour.consumption.US-EAST-LZ-DAL-A",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 276500,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-publicip-ip"
+        },
+        {
+          "planCode": "publicip.ip.hour.consumption",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 0,
+              "quantity": {
+                "max": null,
+                "min": 1
+              }
+            }
+          ],
+          "product": "publiccloud-publicip-ip"
+        }
+      ],
+      "locale": {
+        "currencyCode": "USD",
+        "subsidiary": "US",
+        "taxRate": 0
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/US-EAST-VA-1",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": {
+      "availabilityZones": [],
+      "continentCode": "US",
+      "countryCode": "us",
+      "datacenterLocation": "US-EAST-VA",
+      "ipCountries": [
+        "us"
+      ],
+      "name": "US-EAST-VA-1",
+      "services": [
+        {
+          "endpoint": "https://compute.us-east-va-1.cloud.ovh.us/v2.1/cloudtestproject",
+          "name": "instance",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://image.us-east-va-1.cloud.ovh.us/",
+          "name": "image",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://workflow.us-east-va-1.cloud.ovh.us/v2",
+          "name": "workflow",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://load-balancer.us-east-va-1.cloud.ovh.us",
+          "name": "octavialoadbalancer",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://key-manager.us-east-va.cloud.ovh.us",
+          "name": "key-manager",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://network.us-east-va-1.cloud.ovh.us/",
+          "name": "network",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://volume.us-east-va-1.cloud.ovh.us/v2/cloudtestproject",
+          "name": "volume",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://share.us-east-va-1.caas.ovh.net/v2",
+          "name": "share",
+          "status": "UP"
+        }
+      ],
+      "status": "UP",
+      "type": "region"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/US-EAST-VA",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": {
+      "availabilityZones": [],
+      "continentCode": "US",
+      "countryCode": "us",
+      "datacenterLocation": "US-EAST-VA",
+      "ipCountries": [],
+      "name": "US-EAST-VA",
+      "services": [
+        {
+          "endpoint": "https://storage.us-east-va.cloud.ovh.us/v1/AUTH_cloudtestproject",
+          "name": "storage",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://s3.us-east-va.io.cloud.ovh.us",
+          "name": "storage-s3-standard",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://s3.us-east-va.perf.cloud.ovh.us",
+          "name": "storage-s3-high-perf",
+          "status": "UP"
+        }
+      ],
+      "status": "UP",
+      "type": "region"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/US-WEST-OR-1",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": {
+      "availabilityZones": [],
+      "continentCode": "US",
+      "countryCode": "us",
+      "datacenterLocation": "US-WEST-OR",
+      "ipCountries": [
+        "us"
+      ],
+      "name": "US-WEST-OR-1",
+      "services": [
+        {
+          "endpoint": "https://key-manager.us-west-or.cloud.ovh.us",
+          "name": "key-manager",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://load-balancer.us-west-or-1.cloud.ovh.us",
+          "name": "octavialoadbalancer",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://compute.us-west-or-1.cloud.ovh.us/v2.1/cloudtestproject",
+          "name": "instance",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://network.us-west-or-1.cloud.ovh.us/",
+          "name": "network",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://image.us-west-or-1.cloud.ovh.us/",
+          "name": "image",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://volume.us-west-or-1.cloud.ovh.us/v2/cloudtestproject",
+          "name": "volume",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://workflow.us-west-or-1.cloud.ovh.us/v2",
+          "name": "workflow",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://share.us-west-or-1.caas.ovh.net/v2",
+          "name": "share",
+          "status": "UP"
+        }
+      ],
+      "status": "UP",
+      "type": "region"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/US-WEST-OR",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": {
+      "availabilityZones": [],
+      "continentCode": "US",
+      "countryCode": "us",
+      "datacenterLocation": "US-WEST-OR",
+      "ipCountries": [
+        "us"
+      ],
+      "name": "US-WEST-OR",
+      "services": [
+        {
+          "endpoint": "https://s3.us-west-or.io.cloud.ovh.us",
+          "name": "storage-s3-standard",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://storage.us-west-or.cloud.ovh.us/v1/AUTH_cloudtestproject",
+          "name": "storage",
+          "status": "UP"
+        },
+        {
+          "endpoint": "https://s3.us-west-or.perf.cloud.ovh.us",
+          "name": "storage-s3-high-perf",
+          "status": "UP"
+        }
+      ],
+      "status": "UP",
+      "type": "region"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/quota",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": [
+      {
+        "instance": {
+          "maxCores": 34,
+          "maxInstances": 10,
+          "maxRam": 430080,
+          "usedCores": 0,
+          "usedInstances": 0,
+          "usedRAM": 0
+        },
+        "keymanager": {
+          "maxSecrets": 200,
+          "usedSecrets": 0
+        },
+        "keypair": {
+          "maxCount": 50
+        },
+        "loadbalancer": {
+          "maxLoadbalancers": 10,
+          "usedLoadbalancers": 0
+        },
+        "network": {
+          "maxFloatingIPs": 15,
+          "maxGateways": 4,
+          "maxNetworks": 20,
+          "maxSubnets": 20,
+          "usedFloatingIPs": 0,
+          "usedGateways": 0,
+          "usedNetworks": 0,
+          "usedSubnets": 0
+        },
+        "region": "US-EAST-VA-1",
+        "share": {
+          "maxShareBackupGigabytes": 0,
+          "maxShareBackups": 0,
+          "maxShareSizePerShare": 0,
+          "maxShareSizeTotal": 20000,
+          "maxShareSnapshots": 100,
+          "maxSharesNumber": 100,
+          "usedShareBackupGigabytes": 0,
+          "usedShareBackups": 0,
+          "usedShareSizeTotal": 0,
+          "usedShareSnapshots": 0,
+          "usedSharesNumber": 0
+        },
+        "volume": {
+          "maxBackupGigabytes": 60000,
+          "maxGigabytes": 20000,
+          "maxVolumeBackupCount": 600,
+          "maxVolumeCount": 100,
+          "usedBackupGigabytes": 0,
+          "usedGigabytes": 0,
+          "volumeBackupCount": 0,
+          "volumeCount": 0
+        }
+      },
+      {
+        "instance": {
+          "maxCores": 6,
+          "maxInstances": 3,
+          "maxRam": 21000,
+          "usedCores": 0,
+          "usedInstances": 0,
+          "usedRAM": 0
+        },
+        "keymanager": {
+          "maxSecrets": 12,
+          "usedSecrets": 0
+        },
+        "keypair": {
+          "maxCount": 15
+        },
+        "loadbalancer": {
+          "maxLoadbalancers": 0,
+          "usedLoadbalancers": 0
+        },
+        "network": {
+          "maxFloatingIPs": 0,
+          "maxGateways": 0,
+          "maxNetworks": 3,
+          "maxSubnets": 3,
+          "usedFloatingIPs": 0,
+          "usedGateways": 0,
+          "usedNetworks": 0,
+          "usedSubnets": 0
+        },
+        "region": "US-WEST-OR-1",
+        "share": {
+          "maxShareBackupGigabytes": 0,
+          "maxShareBackups": 0,
+          "maxShareSizePerShare": 0,
+          "maxShareSizeTotal": 30,
+          "maxShareSnapshots": 6,
+          "maxSharesNumber": 6,
+          "usedShareBackupGigabytes": 0,
+          "usedShareBackups": 0,
+          "usedShareSizeTotal": 0,
+          "usedShareSnapshots": 0,
+          "usedSharesNumber": 0
+        },
+        "volume": {
+          "maxBackupGigabytes": 600,
+          "maxGigabytes": 30,
+          "maxVolumeBackupCount": 6,
+          "maxVolumeCount": 6,
+          "usedBackupGigabytes": 0,
+          "usedGigabytes": 0,
+          "volumeBackupCount": 0,
+          "volumeCount": 0
+        }
+      }
+    ]
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/instance",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": []
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/usage/current",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    "response": {
+      "hourlyUsage": {
+        "instance": [
+          {
+            "deploymentMode": "REGION-1-AZ",
+            "details": [
+              {
+                "instanceId": "45c8d3af-c6f7-4b7c-ac45-97c059212fa0",
+                "quantity": {
+                  "unit": "Hour",
+                  "value": 0.6294444444444444
+                },
+                "resourceId": "45c8d3af-c6f7-4b7c-ac45-97c059212fa0",
+                "totalPrice": 0.016114
+              },
+              {
+                "instanceId": "ac81abcb-2c79-4155-af1d-5d2f940248d8",
+                "quantity": {
+                  "unit": "Hour",
+                  "value": 2.4227777777777777
+                },
+                "resourceId": "ac81abcb-2c79-4155-af1d-5d2f940248d8",
+                "totalPrice": 0.062023
+              }
+            ],
+            "quantity": {
+              "unit": "Hour",
+              "value": 3.0522222222222224
+            },
+            "reference": "d2-4",
+            "region": "US-EAST-VA-1",
+            "totalPrice": 0.078137
+          },
+          {
+            "deploymentMode": "REGION-1-AZ",
+            "details": [
+              {
+                "instanceId": "45c8d3af-c6f7-4b7c-ac45-97c059212fa0",
+                "quantity": {
+                  "unit": "GiBh",
+                  "value": 50
+                },
+                "resourceId": "45c8d3af-c6f7-4b7c-ac45-97c059212fa0",
+                "totalPrice": 0
+              },
+              {
+                "instanceId": "ac81abcb-2c79-4155-af1d-5d2f940248d8",
+                "quantity": {
+                  "unit": "GiBh",
+                  "value": 200
+                },
+                "resourceId": "ac81abcb-2c79-4155-af1d-5d2f940248d8",
+                "totalPrice": 0
+              }
+            ],
+            "quantity": {
+              "unit": "GiBh",
+              "value": 250
+            },
+            "reference": "d2-4.local-disk-gb",
+            "region": "US-EAST-VA-1",
+            "totalPrice": 0
+          }
+        ],
+        "instanceBandwidth": [],
+        "instanceOption": [],
+        "managedKubernetesService": [],
+        "quantum": {
+          "notebook": [],
+          "processingUnit": []
+        },
+        "rancher": [],
+        "snapshot": [],
+        "storage": [
+          {
+            "bucketName": "",
+            "deploymentMode": "REGION-1-AZ",
+            "incomingBandwidth": {
+              "quantity": {
+                "unit": "GiB",
+                "value": 0
+              },
+              "resourceIds": [],
+              "totalPrice": 0
+            },
+            "incomingInternalBandwidth": {
+              "quantity": {
+                "unit": "GiB",
+                "value": 0
+              },
+              "resourceIds": [],
+              "totalPrice": 0
+            },
+            "outgoingBandwidth": {
+              "quantity": {
+                "unit": "GiB",
+                "value": 5.5879354e-9
+              },
+              "resourceIds": [],
+              "totalPrice": 0
+            },
+            "outgoingInternalBandwidth": {
+              "quantity": {
+                "unit": "GiB",
+                "value": 0
+              },
+              "resourceIds": [],
+              "totalPrice": 0
+            },
+            "region": "US-EAST-VA",
+            "retrievalFees": {
+              "quantity": {
+                "unit": "GiB",
+                "value": 0
+              },
+              "resourceIds": [],
+              "totalPrice": {
+                "currencyCode": "USD",
+                "priceInUcents": 0,
+                "text": "0.00 USD",
+                "value": 0
+              }
+            },
+            "stored": {
+              "quantity": {
+                "unit": "GiBh",
+                "value": 0
+              },
+              "resourceIds": [],
+              "totalPrice": 0
+            },
+            "totalPrice": 0,
+            "type": "pcs"
+          },
+          {
+            "bucketName": "",
+            "deploymentMode": "REGION-1-AZ",
+            "incomingBandwidth": {
+              "quantity": {
+                "unit": "GiB",
+                "value": 0
+              },
+              "resourceIds": [],
+              "totalPrice": 0
+            },
+            "incomingInternalBandwidth": {
+              "quantity": {
+                "unit": "GiB",
+                "value": 0
+              },
+              "resourceIds": [],
+              "totalPrice": 0
+            },
+            "outgoingBandwidth": {
+              "quantity": {
+                "unit": "GiB",
+                "value": 5.5879354e-9
+              },
+              "resourceIds": [],
+              "totalPrice": 0
+            },
+            "outgoingInternalBandwidth": {
+              "quantity": {
+                "unit": "GiB",
+                "value": 0
+              },
+              "resourceIds": [],
+              "totalPrice": 0
+            },
+            "region": "US-WEST-OR",
+            "retrievalFees": {
+              "quantity": {
+                "unit": "GiB",
+                "value": 0
+              },
+              "resourceIds": [],
+              "totalPrice": {
+                "currencyCode": "USD",
+                "priceInUcents": 0,
+                "text": "0.00 USD",
+                "value": 0
+              }
+            },
+            "stored": {
+              "quantity": {
+                "unit": "GiBh",
+                "value": 0
+              },
+              "resourceIds": [],
+              "totalPrice": 0
+            },
+            "totalPrice": 0,
+            "type": "pcs"
+          }
+        ],
+        "volume": []
+      },
+      "lastUpdate": "2026-12-11T23:00:28.934Z",
+      "monthlyUsage": {
+        "certification": [],
+        "instance": [],
+        "instanceOption": [],
+        "savingsPlan": []
+      },
+      "period": {
+        "from": "2026-12-01T00:00:00.000Z",
+        "to": "2027-01-01T00:00:00.000Z"
+      },
+      "resourcesUsage": [
+        {
+          "resources": [
+            {
+              "components": [
+                {
+                  "id": "ip.51cd41c0-4725-4911-86bb-7794dd077ff8.3167ab8c-864c-423c-a965-e2eda2a58b52",
+                  "name": "ip",
+                  "quantity": {
+                    "unit": "Hour",
+                    "value": 2.4269444444444446
+                  },
+                  "resourceId": "3167ab8c-864c-423c-a965-e2eda2a58b52",
+                  "totalPrice": 0.007742
+                },
+                {
+                  "id": "ip.95e5f812-6fb1-4c80-8419-eac298ddc8cd.03b74852-0466-4fa2-b0e1-67a608498968",
+                  "name": "ip",
+                  "quantity": {
+                    "unit": "Hour",
+                    "value": 0.6344444444444444
+                  },
+                  "resourceId": "03b74852-0466-4fa2-b0e1-67a608498968",
+                  "totalPrice": 0.002024
+                }
+              ],
+              "deploymentMode": "REGION-1-AZ",
+              "region": "US-EAST-VA-1"
+            }
+          ],
+          "totalPrice": 0.009766,
+          "type": "publicip"
+        }
+      ],
+      "totalPrice": {
+        "currencyCode": "USD",
+        "priceInUcents": 8790300,
+        "text": "0.09 USD",
+        "value": 0.087903
+      }
+    }
+  }
+]

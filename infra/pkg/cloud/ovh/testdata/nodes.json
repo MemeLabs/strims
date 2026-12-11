@@ -1,0 +1,315 @@
+[
+  {
+    "method": "POST",
+    "url": "https://us.ovhcloud.com/auth/oauth2/token",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "access_token": "scrubbed",
+      "expires_in": 3599,
+      "scope": "all",
+      "token_type": "Bearer"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/instance",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": [
+      {
+        "id": "1",
+        "name": "ovh-vin-1",
+        "status": "ACTIVE",
+        "region": "US-EAST-VA-1",
+        "flavorId": "f-b3-8",
+        "imageId": "img",
+        "planCode": "b3-8.consumption",
+        "created": "2026-12-02T10:20:00Z",
+        "monthlyBilling": null,
+        "currentMonthOutgoingTraffic": 1000,
+        "ipAddresses": [
+          {
+            "ip": "203.0.113.1",
+            "type": "public",
+            "version": 4,
+            "networkId": "n1",
+            "gatewayIp": "203.0.113.254"
+          },
+          {
+            "ip": "2001:db8:0:1::1",
+            "type": "public",
+            "version": 6,
+            "networkId": "n1",
+            "gatewayIp": null
+          },
+          {
+            "ip": "10.0.0.5",
+            "type": "private",
+            "version": 4,
+            "networkId": "n2",
+            "gatewayIp": null
+          }
+        ]
+      },
+      {
+        "id": "2",
+        "name": "managed-relay-1",
+        "status": "SHUTOFF",
+        "region": "US-WEST-OR-1",
+        "flavorId": "f-d2-2",
+        "imageId": "img",
+        "planCode": "d2-2.monthly.postpaid",
+        "created": "2026-12-05T08:00:00Z",
+        "monthlyBilling": {
+          "since": "2026-12-05T08:00:00Z",
+          "status": "ok"
+        },
+        "currentMonthOutgoingTraffic": 2000000000,
+        "ipAddresses": [
+          {
+            "ip": "203.0.113.2",
+            "type": "public",
+            "version": 4,
+            "networkId": "n1",
+            "gatewayIp": "203.0.113.254"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/flavor/f-b3-8",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "id": "f-b3-8",
+      "name": "b3-8",
+      "region": "US-EAST-VA-1",
+      "osType": "linux",
+      "vcpus": 2,
+      "ram": 8,
+      "disk": 50,
+      "outboundBandwidth": 500,
+      "available": true,
+      "planCodes": {
+        "hourly": "b3-8.consumption",
+        "monthly": null,
+        "license": null
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/flavor/f-d2-2",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "id": "f-d2-2",
+      "name": "d2-2",
+      "region": "US-WEST-OR-1",
+      "osType": "linux",
+      "vcpus": 1,
+      "ram": 2,
+      "disk": 25,
+      "outboundBandwidth": 100,
+      "available": true,
+      "planCodes": {
+        "hourly": "d2-2.consumption",
+        "monthly": "d2-2.monthly.postpaid",
+        "license": null
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/instance/1",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "id": "1",
+      "name": "ovh-vin-1",
+      "status": "ACTIVE",
+      "region": "US-EAST-VA-1",
+      "flavorId": "f-b3-8",
+      "imageId": "img",
+      "planCode": "b3-8.consumption",
+      "created": "2026-12-02T10:20:00Z",
+      "monthlyBilling": null,
+      "currentMonthOutgoingTraffic": 1000,
+      "ipAddresses": [
+        {
+          "ip": "203.0.113.1",
+          "type": "public",
+          "version": 4,
+          "networkId": "n1",
+          "gatewayIp": "203.0.113.254"
+        },
+        {
+          "ip": "2001:db8:0:1::1",
+          "type": "public",
+          "version": 6,
+          "networkId": "n1",
+          "gatewayIp": null
+        },
+        {
+          "ip": "10.0.0.5",
+          "type": "private",
+          "version": 4,
+          "networkId": "n2",
+          "gatewayIp": null
+        }
+      ]
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/instance/3",
+    "status": 404,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "class": "Client::NotFound",
+      "message": "Instance not found"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/cloud/project/cloudtestproject/usage/current",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "period": {
+        "from": "2026-12-01T00:00:00.000Z",
+        "to": "2027-01-01T00:00:00.000Z"
+      },
+      "lastUpdate": "2026-12-11T11:00:00Z",
+      "hourlyUsage": {
+        "instance": [],
+        "instanceBandwidth": [
+          {
+            "region": "US-EAST-VA-1",
+            "deploymentMode": "REGION-1-AZ",
+            "outgoingBandwidth": {
+              "quantity": {
+                "unit": "GiB",
+                "value": 40
+              },
+              "totalPrice": 0
+            },
+            "incomingBandwidth": {
+              "quantity": {
+                "unit": "GiB",
+                "value": 1
+              },
+              "totalPrice": 0
+            },
+            "totalPrice": 0
+          },
+          {
+            "region": "SGP1",
+            "deploymentMode": "REGION-1-AZ",
+            "outgoingBandwidth": {
+              "quantity": {
+                "unit": "GiB",
+                "value": 1536
+              },
+              "totalPrice": 5.58
+            },
+            "incomingBandwidth": {
+              "quantity": {
+                "unit": "GiB",
+                "value": 3
+              },
+              "totalPrice": 0
+            },
+            "totalPrice": 5.58
+          }
+        ]
+      },
+      "monthlyUsage": {
+        "instance": []
+      },
+      "resourcesUsage": [],
+      "totalPrice": {
+        "currencyCode": "USD",
+        "priceInUcents": 2000000000,
+        "text": "20.00 USD",
+        "value": 20
+      }
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://api.us.ovhcloud.com/1.0/order/catalog/public/cloud?ovhSubsidiary=US",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "locale": {
+        "currencyCode": "USD",
+        "subsidiary": "US",
+        "taxRate": 0
+      },
+      "addons": [
+        {
+          "planCode": "bandwidth_instance_out.consumption",
+          "product": "publiccloud-bandwidth-instance-out",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 0,
+              "quantity": {
+                "min": 1,
+                "max": null
+              }
+            }
+          ]
+        },
+        {
+          "planCode": "bandwidth_instance_out.consumption.SGP1",
+          "product": "publiccloud-bandwidth-instance-out",
+          "pricings": [
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 0,
+              "quantity": {
+                "min": 1,
+                "max": 1024
+              }
+            },
+            {
+              "capacities": [
+                "consumption"
+              ],
+              "price": 1090000,
+              "quantity": {
+                "min": 1025,
+                "max": null
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+]
