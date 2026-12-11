@@ -72,6 +72,11 @@ func TestMarket(t *testing.T) {
 			t.Errorf("cx23 at nbg1 IPv4 = %v", o.IPv4)
 		}
 	}
+	for _, o := range c.Offers {
+		if !o.UnavailableAfter.IsZero() && !o.UnavailableAfter.After(now) {
+			t.Errorf("offer of %s at %s retired %s", o.Plan, o.Location, o.UnavailableAfter)
+		}
+	}
 	if found != 3 {
 		t.Errorf("found %d of fsn1, cx23 and cx23 at nbg1", found)
 	}

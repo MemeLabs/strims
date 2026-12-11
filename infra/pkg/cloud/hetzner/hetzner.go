@@ -115,6 +115,9 @@ func (p *Provider) Catalog(ctx context.Context) (*cloud.Catalog, error) {
 			}
 			o.IPv4 = ipv4[l.Location.Name]
 			if l.Deprecation != nil {
+				if !l.Deprecation.UnavailableAfter.After(c.AsOf) {
+					continue
+				}
 				o.UnavailableAfter = l.Deprecation.UnavailableAfter
 			}
 			c.Offers = append(c.Offers, o)
