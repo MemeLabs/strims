@@ -1,0 +1,5 @@
+# Measured capacity and lead time by vendor and plan.
+hetzner:
+  cx23:
+    egress_mbps: 200
+    egress_kpps: 20
