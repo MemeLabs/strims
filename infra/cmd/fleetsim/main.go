@@ -32,7 +32,7 @@ func main() {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.AddCommand(runCmd(), compareCmd(), traceCmd(), listCmd())
+	root.AddCommand(runCmd(), compareCmd(), traceCmd(), listCmd(), fitCmd())
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "fleetsim:", err)
 		os.Exit(1)

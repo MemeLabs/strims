@@ -177,13 +177,7 @@ func newSim(sc *Scenario, ctrl fleet.Controller, o Options) (*Sim, error) {
 	if o.Oracle {
 		s.oracle = newOracle(s)
 	}
-	s.eta = make([][]float64, len(geo.Cities))
-	for _, a := range geo.Cities {
-		s.eta[a] = make([]float64, len(geo.Cities))
-		for _, b := range geo.Cities {
-			s.eta[a][b] = s.etaOf(a.RTT(b) + 2*viewerLastMile)
-		}
-	}
+	s.etaTable()
 	if o.Out != "" {
 		if s.out, err = newTables(o.Out); err != nil {
 			return nil, err
@@ -194,6 +188,18 @@ func newSim(sc *Scenario, ctrl fleet.Controller, o Options) (*Sim, error) {
 
 // viewerLastMile is a typical viewer's one-way last mile.
 const viewerLastMile = 10 * time.Millisecond
+
+// etaTable sets eta, how well each pair of cities' viewers carry each
+// other's upload.
+func (s *Sim) etaTable() {
+	s.eta = make([][]float64, len(geo.Cities))
+	for _, a := range geo.Cities {
+		s.eta[a] = make([]float64, len(geo.Cities))
+		for _, b := range geo.Cities {
+			s.eta[a][b] = s.etaOf(a.RTT(b) + 2*viewerLastMile)
+		}
+	}
+}
 
 // etaOf is how well a path of round trip rtt carries a peer's upload.
 func (s *Sim) etaOf(rtt time.Duration) float64 {
