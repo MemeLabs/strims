@@ -118,6 +118,8 @@ type SwarmFit struct {
 	RMSE  float64
 	Cells []CellFit
 	Rows  []RowKnee
+	// refits is the resampled runs' fits, in the search's space.
+	refits [][]float64
 }
 
 // Swarm is sw with the fitted knobs.
@@ -347,6 +349,7 @@ func FitSwarm(sw Swarm, points []Point, boots int, seed uint64) (*SwarmFit, erro
 	parallel(boots, func(b int) {
 		fits[b] = nelderMead(func(y []float64) float64 { return m.sse(y, samples[b]) }, x)
 	})
+	f.refits = fits
 	if boots > 1 {
 		ks, ws, es := make([]float64, boots), make([]float64, boots), make([]float64, boots)
 		for b, y := range fits {
@@ -379,6 +382,83 @@ func FitSwarm(sw Swarm, points []Point, boots int, seed uint64) (*SwarmFit, erro
 	}
 	f.Rows = rowKnees(cells, all, pred, samples)
 	return f, nil
+}
+
+// HeldCell is a cell the fit didn't see: its runs' bad share against the
+// fit's prediction, each with its 95 % interval, the runs' from resampling
+// them and the prediction's (Band) from the fit's refits.
+type HeldCell struct {
+	CellFit
+	ObservedCI, Band [2]float64
+}
+
+// Within is whether the runs' interval meets the prediction's.
+func (h HeldCell) Within() bool {
+	return h.ObservedCI[0] <= h.Band[1] && h.Band[0] <= h.ObservedCI[1]
+}
+
+// HeldRMSE is the held cells' error, weighted by minutes, as RMSE is the
+// fitted cells'.
+func HeldRMSE(hs []HeldCell) float64 {
+	var e, mins float64
+	for _, h := range hs {
+		d := h.Observed - h.Predicted
+		e += h.Minutes * d * d
+		mins += h.Minutes
+	}
+	if mins == 0 {
+		return math.NaN()
+	}
+	return math.Sqrt(e / mins)
+}
+
+// Hold predicts the cells of runs the fit didn't see, with sw's other
+// knobs, as many resamples of their runs as the fit had refits.
+func (f *SwarmFit) Hold(sw Swarm, points []Point, seed uint64) ([]HeldCell, error) {
+	cells := cellSet(cellsOf(points))
+	m := &models{sw: sw, cells: cells, cache: map[time.Duration]*model{}}
+	md, err := m.at(f.EtaRTT)
+	if err != nil {
+		return nil, err
+	}
+	fsw := f.Swarm(sw)
+	all := cells.sample(nil)
+	preds := make([][]float64, len(cells))
+	obs := make([][]float64, len(cells))
+	r := rand.New(rand.NewPCG(seed, 0x401d))
+	for _, y := range f.refits {
+		knee, width, eta := params(y)
+		bm, err := m.at(eta)
+		if err != nil {
+			return nil, err
+		}
+		bsw := sw
+		bsw.Stall.Knee, bsw.Stall.Width = knee, width
+		s := cells.sample(r)
+		for i := range cells {
+			preds[i] = append(preds[i], bm.predict(i, &bsw))
+			obs[i] = append(obs[i], s.obs[i])
+		}
+	}
+	hs := make([]HeldCell, len(cells))
+	for i, c := range cells {
+		var mins float64
+		for _, p := range c.runs {
+			mins += p.Minutes
+		}
+		p := md.predict(i, &fsw)
+		hs[i] = HeldCell{
+			CellFit: CellFit{
+				Cell: c.cell, Runs: len(c.runs), Minutes: mins, Observed: all.obs[i],
+				Predicted: p, Slack: md.slack[i], Short: md.short[i],
+			},
+			ObservedCI: [2]float64{all.obs[i], all.obs[i]}, Band: [2]float64{p, p},
+		}
+		if len(f.refits) > 1 {
+			hs[i].ObservedCI, hs[i].Band = interval(obs[i]), interval(preds[i])
+		}
+	}
+	return hs, nil
 }
 
 // rowKnees fits each relay placement's bad share over its relay's capacity

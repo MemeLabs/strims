@@ -14,12 +14,18 @@ import (
 // synthetic is runs of a relay sweep whose bad shares are truth's
 // delivery model's plus noise of sd.
 func synthetic(t *testing.T, truth Swarm, sd float64) []Point {
+	return syntheticAt(t, truth, sd, []float64{120, 160, 200, 240, 280, 340, 420, 520, 650, 800}, 1)
+}
+
+// syntheticAt is synthetic's runs at relay capacities levels, its noise
+// from seed.
+func syntheticAt(t *testing.T, truth Swarm, sd float64, levels []float64, seed uint64) []Point {
 	t.Helper()
 	p := newProbe(truth)
-	r := rand.New(rand.NewPCG(1, 2))
+	r := rand.New(rand.NewPCG(seed, 2))
 	var ps []Point
 	for _, relay := range []string{"new-york", "dallas", "london", "tokyo", "singapore"} {
-		for _, mbps := range []float64{120, 160, 200, 240, 280, 340, 420, 520, 650, 800} {
+		for _, mbps := range levels {
 			c := Cell{Audience: "new-york", Relay: relay, RelayMbps: mbps, ViewerUpMbps: 4, SeedUpMbps: 20, Viewers: 100, BitrateMbps: 4.194304}
 			slack, short, err := p.at(c)
 			if err != nil {
@@ -87,6 +93,57 @@ func TestFitSwarmSeesNoPenalty(t *testing.T) {
 	}
 	if f.EtaRTT < 30*time.Second {
 		t.Errorf("fit eta %v where paths carry as well at any distance", f.EtaRTT)
+	}
+}
+
+func TestHoldPredictsUnseenCells(t *testing.T) {
+	sw := baseSwarm(t)
+	truth := sw
+	truth.Stall.Knee, truth.Stall.Width, truth.EtaRTT = 1.0, 0.05, 300*time.Millisecond
+	f, err := FitSwarm(sw, synthetic(t, truth, 0.03), 40, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	levels := []float64{180, 260, 300, 380, 460}
+	// Cells the curve's tails pin, whose clamped noise no band holds, aside.
+	mid := func(h HeldCell) bool { return h.Predicted > 0.05 && h.Predicted < 0.95 }
+	held, err := f.Hold(sw, syntheticAt(t, truth, 0.03, levels, 3), 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, h := range held {
+		if !mid(h) {
+			continue
+		}
+		n++
+		if !h.Within() {
+			t.Errorf("%s at %g Mbit/s: observed %.3f %v, predicted %.3f %v", h.Relay, h.RelayMbps, h.Observed, h.ObservedCI, h.Predicted, h.Band)
+		}
+	}
+	if n < 4 {
+		t.Fatalf("%d held cells on the curve", n)
+	}
+	if e := HeldRMSE(held); e > 2*f.RMSE {
+		t.Errorf("held rmse %.4f, the fit's %.4f", e, f.RMSE)
+	}
+	shifted := truth
+	shifted.Stall.Knee = 1.15
+	held, err = f.Hold(sw, syntheticAt(t, shifted, 0.03, levels, 3), 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missed := 0
+	for _, h := range held {
+		if mid(h) && !h.Within() {
+			missed++
+		}
+	}
+	if e := HeldRMSE(held); e < 2*f.RMSE {
+		t.Errorf("held rmse %.4f of a knee 0.15 off, the fit's %.4f", e, f.RMSE)
+	}
+	if missed < n/2 {
+		t.Errorf("%d of the cells on the curve outside the bands of a fit to a knee 0.15 below theirs", missed)
 	}
 }
 

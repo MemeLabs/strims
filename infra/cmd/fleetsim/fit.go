@@ -15,7 +15,7 @@ import (
 )
 
 func fitCmd() *cobra.Command {
-	var scenario string
+	var scenario, hold string
 	var boots int
 	var seed uint64
 	c := &cobra.Command{
@@ -30,16 +30,7 @@ func fitCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var r io.Reader = os.Stdin
-			if args[0] != "-" {
-				f, err := os.Open(args[0])
-				if err != nil {
-					return err
-				}
-				defer f.Close()
-				r = f
-			}
-			ps, err := sim.ReadPoints(r)
+			ps, err := readPoints(args[0])
 			if err != nil {
 				return err
 			}
@@ -48,10 +39,23 @@ func fitCmd() *cobra.Command {
 				return err
 			}
 			printFit(os.Stdout, sc, f, len(ps))
+			if hold == "" {
+				return nil
+			}
+			hps, err := readPoints(hold)
+			if err != nil {
+				return err
+			}
+			hs, err := f.Hold(sc.Swarm, hps, seed)
+			if err != nil {
+				return err
+			}
+			printHeld(os.Stdout, hs)
 			return nil
 		},
 	}
 	c.Flags().StringVarP(&scenario, "scenario", "s", "week", "scenario name or YAML file whose swarm knobs hold")
+	c.Flags().StringVar(&hold, "hold", "", "points of runs held out of the fit, to predict")
 	c.Flags().IntVar(&boots, "boots", 200, "refits to resampled runs for the intervals")
 	c.Flags().Uint64Var(&seed, "seed", 1, "the resampling's seed")
 	return c
@@ -83,6 +87,38 @@ func printFit(w io.Writer, sc *sim.Scenario, f *sim.SwarmFit, runs int) {
 	for _, c := range f.Cells {
 		fmt.Fprintf(tw, "%s\t%g\t%s\t%g\t%d\t%.0f\t%.3f\t%.3f\t%.3f\t%v\t\n",
 			c.Audience, c.ViewerUpMbps, c.Relay, c.RelayMbps, c.Runs, c.Minutes, c.Observed, c.Predicted, c.Slack, c.Short)
+	}
+	tw.Flush()
+}
+
+// readPoints reads points from a file, or stdin for -.
+func readPoints(name string) ([]sim.Point, error) {
+	if name == "-" {
+		return sim.ReadPoints(os.Stdin)
+	}
+	f, err := os.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return sim.ReadPoints(f)
+}
+
+func printHeld(w io.Writer, hs []sim.HeldCell) {
+	within := 0
+	for _, h := range hs {
+		if h.Within() {
+			within++
+		}
+	}
+	fmt.Fprintf(w, "\nheld-out cells: bad share, runs' and the fit's, with 95%% intervals; %d of %d within, rmse %.4f:\n",
+		within, len(hs), sim.HeldRMSE(hs))
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
+	fmt.Fprintln(tw, "audience\tviewer up\trelay\trelay Mbit/s\truns\tobserved\tlo\thi\tpredicted\tlo\thi\tslack\tshort\twithin\t")
+	for _, h := range hs {
+		fmt.Fprintf(tw, "%s\t%g\t%s\t%g\t%d\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\t%v\t%v\t\n",
+			h.Audience, h.ViewerUpMbps, h.Relay, h.RelayMbps, h.Runs, h.Observed, h.ObservedCI[0], h.ObservedCI[1],
+			h.Predicted, h.Band[0], h.Band[1], h.Slack, h.Short, h.Within())
 	}
 	tw.Flush()
 }
