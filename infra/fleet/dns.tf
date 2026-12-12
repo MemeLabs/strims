@@ -22,15 +22,32 @@ resource "cloudflare_dns_record" "fleet_wildcard" {
   proxied = false
 }
 
+# The relays' names live in a Route53 zone, for its routing policies, which
+# Cloudflare delegates. Destroying it clears what cert-manager left in it.
+resource "aws_route53_zone" "relay" {
+  name          = local.relay_zone
+  force_destroy = true
+}
+
+# Route53 gives every zone four name servers; for_each can't key on them
+# before the zone exists.
+resource "cloudflare_dns_record" "relay_ns" {
+  count   = 4
+  zone_id = var.zone.id
+  name    = local.relay_zone
+  type    = "NS"
+  content = aws_route53_zone.relay.name_servers[count.index]
+  ttl     = 300
+}
+
 # Relays get A and AAAA, for IPv6 viewers on WebSocket links.
-resource "cloudflare_dns_record" "relay" {
+resource "aws_route53_record" "relay" {
   for_each = merge([for k, r in local.relay_ips : { "${k}/A" = { name = k, type = "A", ip = r.ipv4 }, "${k}/AAAA" = { name = k, type = "AAAA", ip = r.ipv6 } }]...)
-  zone_id  = var.zone.id
+  zone_id  = aws_route53_zone.relay.zone_id
   name     = "${each.value.name}.${local.relay_zone}"
   type     = each.value.type
-  content  = each.value.ip
+  records  = [each.value.ip]
   ttl      = 300
-  proxied  = false
 }
 
 # The dev zone sends and receives no mail.

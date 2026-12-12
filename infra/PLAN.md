@@ -39,15 +39,16 @@ Forward-looking work only. What exists is described by the code.
   the same node watch: the k3s join token rides in user data, so a node
   joined with a leaked one would otherwise be handed the fleet's password.
 - Build a production `reconcile.World`: the accounts in `infra/pkg/cloud`,
-  `SwarmControl` as relays' autoseed rules, and `DNS` as a latency-routed
-  record provider (Route53 or similar), which `infra/pkg` doesn't have yet.
+  `SwarmControl` as relays' autoseed rules, and `DNS` as routed records in
+  the relay zone at Route53 (`infra/fleet/dns.tf`), which `infra/pkg` has no
+  provider for yet.
   Its telemetry lists the accounts' nodes that carry the fleet's label,
   booting ones included, with their names and paid-through times, beside
   the relays' reports: from reports alone milp buys a booting node again at
   each solve, and from every node it would retire the k3s server.
 - Unroute relays that stop serving, through the DNS provider's health
   checks or the reconciler: the sim's name answers only relays that serve
-  (`routedNow`), and the deployed Cloudflare records check nothing.
+  (`routedNow`), and the deployed Route53 records check nothing.
 - Boot a bought node into a relay from its `NodeSpec`: user data that
   joins the fleet's k3s cluster with the fleet's labels, as
   `infra/fleet/cloud-init.yaml.tftpl` does, so the relay DaemonSet and its
@@ -60,7 +61,7 @@ Forward-looking work only. What exists is described by the code.
 - Run a controller in shadow against production telemetry, the reconciler
   `Frozen`, logging the actions it would take, before it acts.
 - Retire the hand-listed relays in `infra/fleet/main.tf` and their
-  Cloudflare records (`dns.tf`) once the controller makes the relays.
+  Route53 records (`dns.tf`) once the controller makes the relays.
 
 ## Market
 

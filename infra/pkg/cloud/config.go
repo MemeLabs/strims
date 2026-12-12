@@ -17,9 +17,11 @@ import (
 // Config is the infra config file.
 type Config struct {
 	// Currency is the base currency FX converts to; empty is USD.
-	Currency  string               `yaml:"currency"`
-	FX        map[string]float64   `yaml:"fx"`
-	Providers map[string]yaml.Node `yaml:"providers"`
+	Currency string               `yaml:"currency"`
+	FX       map[string]float64   `yaml:"fx"`
+	Cloud    map[string]yaml.Node `yaml:"cloud"`
+	// DNS is the DNS accounts, by role; infra/fleet's scripts read them.
+	DNS map[string]yaml.Node `yaml:"dns"`
 }
 
 // Common is the part of a provider entry every driver takes.
@@ -84,20 +86,20 @@ func decodeStrict(b []byte, v any) error {
 	return d.Decode(v)
 }
 
-// Open opens every provider in c, with calibration joined and market data
-// cached.
+// Open opens every cloud provider in c, with calibration joined and market
+// data cached.
 func Open(c *Config) (*Providers, error) {
 	ps := &Providers{FX: FX{Base: c.Currency, Rates: c.FX}}
 	if ps.FX.Base == "" {
 		ps.FX.Base = "USD"
 	}
-	names := make([]string, 0, len(c.Providers))
-	for name := range c.Providers {
+	names := make([]string, 0, len(c.Cloud))
+	for name := range c.Cloud {
 		names = append(names, name)
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		entry := c.Providers[name]
+		entry := c.Cloud[name]
 		var common struct {
 			Driver string `yaml:"driver"`
 		}

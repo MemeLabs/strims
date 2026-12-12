@@ -34,14 +34,14 @@ func LiveEntry(t testing.TB, driver string) (string, *yaml.Node) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	names := make([]string, 0, len(c.Providers))
-	for name := range c.Providers {
+	names := make([]string, 0, len(c.Cloud))
+	for name := range c.Cloud {
 		names = append(names, name)
 	}
 	sort.Strings(names)
 	want := os.Getenv("STRIMS_CLOUD_PROVIDER")
 	for _, name := range names {
-		e := c.Providers[name]
+		e := c.Cloud[name]
 		var common cloud.Common
 		if err := e.Decode(&common); err != nil {
 			t.Fatal(err)

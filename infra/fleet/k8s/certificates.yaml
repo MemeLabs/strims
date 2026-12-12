@@ -1,5 +1,5 @@
-# The relays' wildcard certificate, by Cloudflare DNS-01. RELAY_ZONE is
-# filled in by apply.sh.
+# The relays' wildcard certificate, by DNS-01 in the relay zone at Route53.
+# RELAY_ZONE and RELAY_ZONE_ID are filled in by apply.sh.
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
 metadata:
@@ -11,10 +11,15 @@ spec:
       name: letsencrypt-account
     solvers:
       - dns01:
-          cloudflare:
-            apiTokenSecretRef:
-              name: cloudflare-dns
-              key: api-token
+          route53:
+            region: us-east-1
+            hostedZoneID: ${RELAY_ZONE_ID}
+            accessKeyIDSecretRef:
+              name: route53-dns
+              key: access-key-id
+            secretAccessKeySecretRef:
+              name: route53-dns
+              key: secret-access-key
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate

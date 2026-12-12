@@ -171,12 +171,17 @@ func TestOpen(t *testing.T) {
 	c, err := cloud.LoadConfig(write(`
 currency: EUR
 fx: {USD: 0.9}
-providers:
+cloud:
   b: {driver: cloudtest, api_key: k, quotas: {instances: 3}}
   a: {driver: cloudtest, api_key: k}
+dns:
+  root_zone: {driver: cloudflare, zone: example.com}
 `))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, ok := c.DNS["root_zone"]; !ok || len(c.DNS) != 1 {
+		t.Errorf("DNS = %v", c.DNS)
 	}
 	ps, err := cloud.Open(c)
 	if err != nil {
@@ -199,17 +204,17 @@ providers:
 		t.Errorf("Gather = %v, %v", cats, err)
 	}
 
-	if c, err := cloud.LoadConfig(write("providers:\n  a: {driver: cloudtest, api_kye: k}\n")); err != nil {
+	if c, err := cloud.LoadConfig(write("cloud:\n  a: {driver: cloudtest, api_kye: k}\n")); err != nil {
 		t.Fatal(err)
 	} else if _, err := cloud.Open(c); err == nil {
 		t.Error("Open with a misspelled key without error")
 	}
-	if c, err := cloud.LoadConfig(write("providers:\n  a: {driver: nope}\n")); err != nil {
+	if c, err := cloud.LoadConfig(write("cloud:\n  a: {driver: nope}\n")); err != nil {
 		t.Fatal(err)
 	} else if _, err := cloud.Open(c); err == nil {
 		t.Error("Open with an unknown driver without error")
 	}
-	if _, err := cloud.LoadConfig(write("provders: {}\n")); err == nil {
+	if _, err := cloud.LoadConfig(write("providers: {}\n")); err == nil {
 		t.Error("LoadConfig with a misspelled key without error")
 	}
 }
