@@ -61,6 +61,10 @@ Forward-looking work only. What exists is described by the code.
 - Fit the viewer-upload knobs (UplinkUse, ViewerUpload) to strims-sim:
   beside a relay, viewers on 2 Mbit/s uplinks halve their bad minutes at
   slack 1.46, those on 4 Mbit/s at 1.07 (`relay-fit-viewers.toml`).
+- Fit the relink charge (`Reconnect`: 5 s for each viewer whose supplier
+  leaves, a twelfth of the bad minute a stall makes) to strims-sim: the
+  bad minutes of the viewers a relay supplied when it leaves `wan_relay`
+  mid-stream, abruptly and after handing its viewers off.
 - Fit Shortfall to strims-sim: cells the swarm model counts short (every
   minute bad) have 77-89 % of their minutes bad in `relay-fit`.
 - Convert real viewer counts to the demand trace, once there is data.
@@ -69,8 +73,10 @@ Forward-looking work only. What exists is described by the code.
 
 ## Controllers
 
-- milp: charge each create, so it stops buying and retiring relays through
-  the day.
+- milp: charge each retire the relinks it costs viewers, at the fitted
+  `Reconnect`. In the week scenario it rebuys 42-49 % of the relays it
+  retires in the same hub within 10 minutes, which saves nothing on the
+  bill.
 - milp: price traffic by account pool in the objective, beside the full-load
   price per Mbps it picks offers by.
 - milp: forecast from each region's daily profile, learned from telemetry.
