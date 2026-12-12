@@ -15,6 +15,9 @@ Forward-looking work only. What exists is described by the code.
 - Have relays report what `fleet.Telemetry` carries: state, egress, the
   swarms they seed, and per swarm the viewers bootstrapped through them and
   their upload to it.
+- Add a saturation signal to relays' reports (send queue, drops or CPU)
+  beside their egress, which alone can't tell a swarm needing less from a
+  relay capped below its estimate.
 - Build a production `fleet.Env`: the accounts in `infra/pkg/cloud`,
   `SwarmControl` as relays' autoseed rules, and `DNS` as a latency-routed
   record provider (Route53 or similar), which `infra/pkg` doesn't have yet.
@@ -43,6 +46,10 @@ Forward-looking work only. What exists is described by the code.
 - Score controller arms in the sim lab: a paired scorecard of a fleet
   experiment's arms over `fleet_runs_of` (score, cost, bad share, with
   intervals), in place of `fleetsim compare`'s.
+- Give each node a true relay capacity drawn around its plan's estimate:
+  a bias by account and location and a spread by node, the controllers'
+  estimate (`fleet.Capacity`) unchanged. Today a node's capacity is that
+  estimate exactly, so no controller meets a relay that underdelivers.
 - Refit the swarm model's path efficiency, and fit its added lag, to
   strims-sim runs with relays past 38 ms from their viewers under the flow
   controller (`hack/sim-farm/matrices/relay-fit*.toml`, `fleetsim fit`, a
@@ -73,6 +80,12 @@ Forward-looking work only. What exists is described by the code.
   `Reconnect`. In the week scenario it rebuys 42-49 % of the relays it
   retires in the same hub within 10 minutes, which saves nothing on the
   bill.
+- milp: learn relay capacity from the saturation signal, per relay with a
+  prior per plan and location, and plan on it: the capacity row, buy
+  costs, the offer ranking and `observe`'s saturated test. Today a relay
+  capped below its estimate never reads saturated (90 % of the estimate),
+  so its swarms' relay share falls and milp buys less while their viewers
+  stall.
 - milp: price traffic by account pool in the objective, beside the full-load
   price per Mbps it picks offers by.
 - milp: forecast from each region's daily profile, learned from telemetry.
