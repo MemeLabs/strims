@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/MemeLabs/strims/infra/pkg/fleet"
+	"github.com/MemeLabs/strims/infra/pkg/fleet/controllers/jsonctl"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/controllers/milp"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/controllers/reactive"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/controllers/static"
@@ -23,10 +24,16 @@ var registry = map[string]func() fleet.Controller{
 	"static":   func() fleet.Controller { return static.New() },
 	"reactive": func() fleet.Controller { return reactive.New() },
 	"milp":     func() fleet.Controller { return milp.New() },
+	"jsonctl":  func() fleet.Controller { return jsonctl.New() },
 }
 
 // Names lists the controllers.
 func Names() []string { return slices.Sorted(maps.Keys(registry)) }
+
+// Builtin lists the controllers that run in this process.
+func Builtin() []string {
+	return slices.DeleteFunc(Names(), func(n string) bool { return n == "jsonctl" })
+}
 
 // New returns a fresh controller by name with exported fields set from
 // "Field=value" overrides.

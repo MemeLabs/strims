@@ -57,8 +57,17 @@ type Offering struct {
 	PerMbps float64
 }
 
-// offerings are a catalog's offers with their places, capacities and
-// prices.
+// CatalogOfferings are a catalog's offers with their places, capacities
+// and prices.
+func CatalogOfferings(account string, cat *cloud.Catalog, fx cloud.FX) []*Offering {
+	os := offerings(account, cat, fx)
+	out := make([]*Offering, len(os))
+	for i := range os {
+		out[i] = &os[i]
+	}
+	return out
+}
+
 func offerings(account string, cat *cloud.Catalog, fx cloud.FX) []Offering {
 	plans := map[string]cloud.Plan{}
 	for _, pl := range cat.Plans {
