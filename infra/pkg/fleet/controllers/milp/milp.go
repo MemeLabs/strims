@@ -11,6 +11,7 @@ package milp
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"math"
@@ -89,9 +90,23 @@ func (c *Controller) Interval() time.Duration { return time.Minute }
 
 // track is a swarm's viewer trend and relay share.
 type track struct {
-	n, slope float64
-	at       time.Time
-	share    float64
+	N, Slope float64
+	At       time.Time
+	Share    float64
+}
+
+var _ fleet.Persistent = (*Controller)(nil)
+
+// Save keeps the swarms' tracks: their relay shares are learned.
+func (c *Controller) Save() ([]byte, error) { return json.Marshal(c.tracks) }
+
+func (c *Controller) Load(b []byte) error {
+	t := map[fleet.SwarmID]*track{}
+	if err := json.Unmarshal(b, &t); err != nil {
+		return err
+	}
+	c.tracks = t
+	return nil
 }
 
 // plan is a solve's outcome.
@@ -148,13 +163,13 @@ func (c *Controller) observe(v *fleet.View, now time.Time) {
 		n := float64(s.ViewerCount())
 		t, ok := c.tracks[s.ID]
 		if !ok {
-			c.tracks[s.ID] = &track{n: n, at: now, share: c.RelayShare}
+			c.tracks[s.ID] = &track{N: n, At: now, Share: c.RelayShare}
 			continue
 		}
-		if dt := now.Sub(t.at).Minutes(); dt > 0 {
-			t.slope = 0.5*t.slope + 0.5*(n-t.n)/dt
+		if dt := now.Sub(t.At).Minutes(); dt > 0 {
+			t.Slope = 0.5*t.Slope + 0.5*(n-t.N)/dt
 		}
-		t.n, t.at = n, now
+		t.N, t.At = n, now
 		if eg := s.EgressMbps(); eg > 0 && n > 0 {
 			obs, saturated := 0.0, false
 			for _, e := range s.Egress {
@@ -166,9 +181,9 @@ func (c *Controller) observe(v *fleet.View, now time.Time) {
 			obs /= n * s.BitrateMbps
 			// A saturated relay shows what it could give, not what the
 			// swarm needs.
-			next := 0.8*t.share + 0.2*min(1, obs)
-			if !saturated || next > t.share {
-				t.share = next
+			next := 0.8*t.Share + 0.2*min(1, obs)
+			if !saturated || next > t.Share {
+				t.Share = next
 			}
 		}
 	}
@@ -314,14 +329,14 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 				}
 			}
 		} else if t != nil {
-			n += max(0, t.slope) * c.Lookahead.Minutes()
+			n += max(0, t.Slope) * c.Lookahead.Minutes()
 		}
 		if n < float64(c.MinViewers) && len(on[s.ID]) == 0 {
 			continue
 		}
 		share := c.RelayShare
 		if t != nil {
-			share = t.share
+			share = t.Share
 		}
 		sw := &swarm{rep: s, n: n, w: w, need: n * s.BitrateMbps * (share + c.Headroom), current: map[geo.City]float64{}}
 		if n < float64(c.MinViewers) {

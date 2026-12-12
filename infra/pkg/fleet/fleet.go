@@ -24,6 +24,13 @@ type Controller interface {
 	Step(ctx context.Context, env Env) (*Desired, error)
 }
 
+// Persistent is a controller with state its reports can't rebuild, kept
+// across its restarts.
+type Persistent interface {
+	Save() ([]byte, error)
+	Load([]byte) error
+}
+
 // Env is what a controller reads of the fleet.
 type Env interface {
 	Now() time.Time

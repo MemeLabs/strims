@@ -53,10 +53,10 @@ Forward-looking work only. What exists is described by the code.
   `infra/fleet/cloud-init.yaml.tftpl` does, so the relay DaemonSet and its
   certificate reach it. milp buys with a name, location and plan alone.
 - Run the controller as a service: a command that builds the production
-  `Env` and steps the controller and reconciler, ships the HiGHS binary,
+  `reconcile.World` and steps `reconcile.Loop`, ships the HiGHS binary,
   holds the accounts' credentials and the fleet profile's password, and
-  keeps what a restart can't observe
-  (milp's learned relay shares).
+  stores what a `fleet.Persistent` controller saves (milp's learned relay
+  shares) across its restarts.
 - Run a controller in shadow against production telemetry, the reconciler
   `Frozen`, logging the actions it would take, before it acts.
 - Retire the hand-listed relays in `infra/fleet/main.tf` and their
@@ -93,10 +93,6 @@ Forward-looking work only. What exists is described by the code.
   only sells offers out, which milp buys around: all of Hetzner out across
   the week's second evening peak costs 48 % more and adds no bad minutes (seeds
   1-4).
-- Run the reconciler under the controllers, with actions that take time,
-  fail or are lost, and controllers that restart, so the sim scores what
-  ships. Today the sim's levers act at once and fail only where a relay is
-  gone or full.
 - Refit the swarm model's path efficiency, and fit its added lag, to
   strims-sim runs with relays past 38 ms from their viewers under the flow
   controller (`hack/sim-farm/matrices/relay-fit*.toml`, `fleetsim fit`, a

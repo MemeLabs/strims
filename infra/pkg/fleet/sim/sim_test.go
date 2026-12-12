@@ -42,6 +42,22 @@ func run(t *testing.T, sc *sim.Scenario, c fleet.Controller, o sim.Options) *sim
 	return r
 }
 
+// runNew runs sc under the controller named cn, made anew at each restart.
+func runNew(t *testing.T, sc *sim.Scenario, cn string, o sim.Options) *sim.Result {
+	t.Helper()
+	r, err := sim.Run(context.Background(), sc, func() fleet.Controller {
+		c, err := controllers.New(cn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
 func TestBaselinesDay(t *testing.T) {
 	for _, c := range []fleet.Controller{static.New(), reactive.New()} {
 		r := run(t, scenario(t, "week", 1), c, sim.Options{Seed: 1})
@@ -67,8 +83,7 @@ func TestDeterministic(t *testing.T) {
 				}
 				dirs := [2]string{t.TempDir(), t.TempDir()}
 				for _, d := range dirs {
-					c, _ := controllers.New(cn)
-					run(t, scenario(t, name, 1), c, sim.Options{Seed: 7, Out: d})
+					runNew(t, scenario(t, name, 1), cn, sim.Options{Seed: 7, Out: d})
 				}
 				es, err := os.ReadDir(dirs[0])
 				if err != nil || len(es) == 0 {

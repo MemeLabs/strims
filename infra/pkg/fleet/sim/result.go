@@ -89,6 +89,8 @@ type Result struct {
 	// first one's error.
 	FailedSteps int
 	StepError   string `json:",omitempty"`
+	// Restarts are the controller's restarts.
+	Restarts int
 	// StepWall is the controller's wall time.
 	StepWall time.Duration `json:"-"`
 	// row is the run's row, as fields.go declares it.
@@ -107,6 +109,7 @@ type metrics struct {
 	peak          int
 	stepWall      time.Duration
 	stepErr       error
+	failedSteps   int
 }
 
 // hist is weighted values.
@@ -149,16 +152,19 @@ type action struct {
 	// detail is the kind's argument, a plan at a location for a create.
 	detail string
 	err    error
+	// fault is the scenario's fault the call drew: fail, lost or
+	// ambiguous.
+	fault string
 }
 
 func (s *Sim) record(a action) {
 	if s.m.counts == nil {
 		s.m.counts, s.m.errors = map[string]int{}, map[string]int{}
 	}
-	if a.err != nil {
-		s.m.errors[a.kind]++
-	} else {
+	if a.err == nil && a.fault != "lost" || a.fault == "ambiguous" {
 		s.m.counts[a.kind]++
+	} else {
+		s.m.errors[a.kind]++
 	}
 	if s.out != nil {
 		e := ""
@@ -167,7 +173,7 @@ func (s *Sim) record(a action) {
 		}
 		s.out.actions.write(fleetActionsRow{
 			Seq: s.out.seq, Tick: int64(s.k), TS: s.since(), Kind: a.kind, Account: a.relay.Account, Node: a.relay.Node,
-			Swarm: string(a.swarm), Detail: a.detail, Error: e,
+			Swarm: string(a.swarm), Detail: a.detail, Error: e, Fault: a.fault,
 		})
 		s.out.seq++
 	}
@@ -430,7 +436,8 @@ func (s *Sim) finish() (*Result, error) {
 		LagP50: s.m.lag.quantile(0.5), LagP95: s.m.lag.quantile(0.95),
 		IngressDrops: s.m.ingressDrops, Creates: s.m.counts["create"], CreateErrors: s.m.errors["create"],
 		Deletes: s.m.counts["delete"], Failures: s.m.counts["fail"], Assigns: s.m.counts["assign"], Unassigns: s.m.counts["unassign"],
-		PeakRelays: s.m.peak, RelayHours: s.m.relayHours, StepWall: s.m.stepWall, FailedSteps: s.loop.FailedSteps,
+		PeakRelays: s.m.peak, RelayHours: s.m.relayHours, StepWall: s.m.stepWall, FailedSteps: s.m.failedSteps + s.loop.FailedSteps,
+		Restarts: s.m.counts["restart"],
 	}
 	if s.m.stepErr != nil {
 		r.StepError = s.m.stepErr.Error()
@@ -461,6 +468,7 @@ func (s *Sim) finish() (*Result, error) {
 		IngressDrops: int64(r.IngressDrops), Creates: int64(r.Creates), CreateErrors: int64(r.CreateErrors),
 		Deletes: int64(r.Deletes), Failures: int64(r.Failures), Assigns: int64(r.Assigns), Unassigns: int64(r.Unassigns),
 		PeakRelays: int64(r.PeakRelays), RelayHours: r.RelayHours, Utilization: r.Utilization, FailedSteps: int64(r.FailedSteps),
+		Restarts:   int64(r.Restarts),
 		Unmeasured: unmeasuredRow,
 	}
 	if s.out == nil {
@@ -485,7 +493,7 @@ func (s *Sim) finish() (*Result, error) {
 				return nil, err
 			}
 			relays.write(fleetRelaysRow{
-				Account: a.snap.Name, Node: n.n.ID, Location: n.n.Location, Hub: n.place.Hub.Name(), Plan: n.plan.ID,
+				Account: a.snap.Name, Node: n.n.ID, Name: n.n.Name, Location: n.n.Location, Hub: n.place.Hub.Name(), Plan: n.plan.ID,
 				Term: n.n.Term, CapacityMbps: n.capMbps, Measured: n.measured, CreatedS: n.n.CreatedAt.Sub(s.start).Seconds(),
 				ServingS: n.servingAt.Sub(s.start).Seconds(), FailedS: s.at(n.failedAt), DeletedS: s.at(n.deletedAt),
 				State: string(n.n.State), Cost: cost,

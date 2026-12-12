@@ -29,6 +29,31 @@ type Scenario struct {
 	// currency.
 	Price   float64       `yaml:"price"`
 	Initial []InitialNode `yaml:"initial"`
+	Actions Actions       `yaml:"actions"`
+}
+
+// Actions are how the fleet's levers fail, by kind.
+type Actions struct {
+	Create   Fault `yaml:"create"`
+	Delete   Fault `yaml:"delete"`
+	Assign   Fault `yaml:"assign"`
+	Unassign Fault `yaml:"unassign"`
+	// Route is a route's or an unroute's.
+	Route Fault `yaml:"route"`
+}
+
+// Fault is how a lever's calls go wrong, each call drawn on its own.
+type Fault struct {
+	// Delay is how long an assign, unassign or route takes to land, at the
+	// first tick after it.
+	Delay time.Duration `yaml:"delay"`
+	// Fail is the share of calls that error with no effect.
+	Fail float64 `yaml:"fail"`
+	// Lost is the share of assigns, unassigns and routes that return no
+	// error and have no effect.
+	Lost float64 `yaml:"lost"`
+	// Ambiguous is the share of calls that error after their effect.
+	Ambiguous float64 `yaml:"ambiguous"`
 }
 
 // Market is the vendors' side.
@@ -119,6 +144,9 @@ type Fleet struct {
 	Boot time.Duration `yaml:"boot"`
 	// MaxSwarms is the swarms a relay is assigned at most.
 	MaxSwarms int `yaml:"max_swarms"`
+	// RestartEvery is the mean time between the controller's restarts,
+	// the reconciler's with it; 0 is never.
+	RestartEvery time.Duration `yaml:"restart_every"`
 }
 
 // InitialNode is a relay serving from the run's start.
@@ -167,6 +195,17 @@ func ParseScenario(b []byte) (*Scenario, error) {
 	sc.defaults()
 	if err := sc.Demand.Validate(); err != nil {
 		return nil, err
+	}
+	a := sc.Actions
+	for _, f := range []Fault{a.Create, a.Delete} {
+		if f.Delay != 0 || f.Lost != 0 {
+			return nil, fmt.Errorf("sim: scenario: a create or a delete has no delay or lost share")
+		}
+	}
+	for _, f := range []Fault{a.Create, a.Delete, a.Assign, a.Unassign, a.Route} {
+		if f.Delay < 0 || f.Fail < 0 || f.Lost < 0 || f.Ambiguous < 0 || f.Fail+f.Lost+f.Ambiguous > 1 {
+			return nil, fmt.Errorf("sim: scenario: an action's fault %+v", f)
+		}
 	}
 	return &sc, nil
 }

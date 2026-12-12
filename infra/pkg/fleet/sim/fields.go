@@ -53,15 +53,18 @@ type runRow struct {
 	IngressDrops int64 `json:"ingress_drops"`
 	// The nodes the reconciler created for the controller's buys.
 	Creates int64 `json:"creates"`
-	// The creates the vendors refused (a quota, an offer sold out).
+	// The creates that made no node: the vendors refused them (a quota, an offer sold out) or they
+	// failed under the scenario's action faults.
 	CreateErrors int64 `json:"create_errors"`
 	// The nodes the reconciler deleted.
 	Deletes int64 `json:"deletes"`
 	// The nodes that failed under the scenario's failure rate.
 	Failures int64 `json:"failures"`
-	// The swarms the reconciler assigned to relays.
+	// The swarms the reconciler assigned to relays, the assigns the scenario's action faults lost or
+	// failed aside.
 	Assigns int64 `json:"assigns"`
-	// The swarms the reconciler took off relays.
+	// The swarms the reconciler took off relays, the unassigns the scenario's action faults lost or
+	// failed aside.
 	Unassigns int64 `json:"unassigns"`
 	// The most relays serving at any tick.
 	PeakRelays int64 `json:"peak_relays"`
@@ -75,6 +78,8 @@ type runRow struct {
 	// The controller's steps that failed, after each of which the reconciler went on toward what the
 	// controller last wanted.
 	FailedSteps int64 `json:"failed_steps"`
+	// The controller's restarts, the reconciler's with it, under the scenario's restart rate.
+	Restarts int64 `json:"restarts"`
 }
 
 // fleetTicksRow is a row of the `fleet_ticks` table: a row per tick of the run, from 0 through its last.
@@ -185,7 +190,8 @@ type fleetActionsRow struct {
 	Tick int64
 	// When it was made, from the run's start.
 	TS float64
-	// What it was: create, delete, fail, assign, unassign, route or unroute.
+	// What it was: create, delete, fail, assign, unassign, route, unroute, or restart (the
+	// controller's).
 	Kind string
 	// The account of the node it acted on, or that a create asked.
 	Account string
@@ -197,6 +203,9 @@ type fleetActionsRow struct {
 	Detail string
 	// Why the vendor or the sim refused it; empty where it took effect.
 	Error string
+	// The scenario's action fault the call drew: fail (an error, no effect), lost (no error, no
+	// effect) or ambiguous (an error after its effect); empty for none.
+	Fault string
 }
 
 var fleetActionsSpec = &tableSpec{name: "fleet_actions", zstd: true, columns: []column{
@@ -209,12 +218,13 @@ var fleetActionsSpec = &tableSpec{name: "fleet_actions", zstd: true, columns: []
 	{"swarm", "VARCHAR"},
 	{"detail", "VARCHAR"},
 	{"error", "VARCHAR"},
+	{"fault", "VARCHAR"},
 }}
 
 func (fleetActionsRow) spec() *tableSpec { return fleetActionsSpec }
 
 func (r fleetActionsRow) values() []any {
-	return []any{r.Seq, r.Tick, r.TS, r.Kind, r.Account, r.Node, r.Swarm, r.Detail, r.Error}
+	return []any{r.Seq, r.Tick, r.TS, r.Kind, r.Account, r.Node, r.Swarm, r.Detail, r.Error, r.Fault}
 }
 
 // fleetRelaysRow is a row of the `fleet_relays` table: a row per node an account made in the run, in its state at the run's end.
@@ -223,6 +233,8 @@ type fleetRelaysRow struct {
 	Account string
 	// The node's ID, unique in its account.
 	Node string
+	// The node's name: the controller's buy's, or the scenario's initial node's; empty for none.
+	Name string
 	// The vendor's location the node is in.
 	Location string
 	// The city the node's location is placed at, as the swarm model's geography names it.
@@ -254,6 +266,7 @@ type fleetRelaysRow struct {
 var fleetRelaysSpec = &tableSpec{name: "fleet_relays", zstd: false, columns: []column{
 	{"account", "VARCHAR"},
 	{"node", "VARCHAR"},
+	{"name", "VARCHAR"},
 	{"location", "VARCHAR"},
 	{"hub", "VARCHAR"},
 	{"plan", "VARCHAR"},
@@ -271,7 +284,7 @@ var fleetRelaysSpec = &tableSpec{name: "fleet_relays", zstd: false, columns: []c
 func (fleetRelaysRow) spec() *tableSpec { return fleetRelaysSpec }
 
 func (r fleetRelaysRow) values() []any {
-	return []any{r.Account, r.Node, r.Location, r.Hub, r.Plan, r.Term, r.CapacityMbps, r.Measured, r.CreatedS, r.ServingS, r.FailedS, r.DeletedS, r.State, r.Cost}
+	return []any{r.Account, r.Node, r.Name, r.Location, r.Hub, r.Plan, r.Term, r.CapacityMbps, r.Measured, r.CreatedS, r.ServingS, r.FailedS, r.DeletedS, r.State, r.Cost}
 }
 
 // fleetBillsRow is a row of the `fleet_bills` table: a row per account of the run.

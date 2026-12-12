@@ -5881,7 +5881,7 @@ description = "The nodes the reconciler created for the controller's buys."
 [rows.create_errors]
 sims = ["fleetsim"]
 type = "int"
-description = "The creates the vendors refused (a quota, an offer sold out)."
+description = "The creates that made no node: the vendors refused them (a quota, an offer sold out) or they failed under the scenario's action faults."
 
 [rows.deletes]
 sims = ["fleetsim"]
@@ -5896,12 +5896,12 @@ description = "The nodes that failed under the scenario's failure rate."
 [rows.assigns]
 sims = ["fleetsim"]
 type = "int"
-description = "The swarms the reconciler assigned to relays."
+description = "The swarms the reconciler assigned to relays, the assigns the scenario's action faults lost or failed aside."
 
 [rows.unassigns]
 sims = ["fleetsim"]
 type = "int"
-description = "The swarms the reconciler took off relays."
+description = "The swarms the reconciler took off relays, the unassigns the scenario's action faults lost or failed aside."
 
 [rows.peak_relays]
 sims = ["fleetsim"]
@@ -5929,6 +5929,11 @@ description = "The plans the run's nodes ran without a measured relay capacity, 
 sims = ["fleetsim"]
 type = "int"
 description = "The controller's steps that failed, after each of which the reconciler went on toward what the controller last wanted."
+
+[rows.restarts]
+sims = ["fleetsim"]
+type = "int"
+description = "The controller's restarts, the reconciler's with it, under the scenario's restart rate."
 
 [tables.fleet_ticks]
 sims = ["fleetsim"]
@@ -6105,7 +6110,7 @@ description = "When it was made, from the run's start."
 [columns.fleet_actions.kind]
 sims = ["fleetsim"]
 type = "text"
-description = "What it was: create, delete, fail, assign, unassign, route or unroute."
+description = "What it was: create, delete, fail, assign, unassign, route, unroute, or restart (the controller's)."
 
 [columns.fleet_actions.account]
 sims = ["fleetsim"]
@@ -6136,6 +6141,12 @@ type = "text"
 none = "empty"
 description = "Why the vendor or the sim refused it; empty where it took effect."
 
+[columns.fleet_actions.fault]
+sims = ["fleetsim"]
+type = "text"
+none = "empty"
+description = "The scenario's action fault the call drew: fail (an error, no effect), lost (no error, no effect) or ambiguous (an error after its effect); empty for none."
+
 [tables.fleet_relays]
 sims = ["fleetsim"]
 grain = "node an account made in the run, in its state at the run's end"
@@ -6152,6 +6163,12 @@ description = "The account the node is in."
 sims = ["fleetsim"]
 type = "text"
 description = "The node's ID, unique in its account."
+
+[columns.fleet_relays.name]
+sims = ["fleetsim"]
+type = "text"
+none = "empty"
+description = "The node's name: the controller's buy's, or the scenario's initial node's; empty for none."
 
 [columns.fleet_relays.location]
 sims = ["fleetsim"]

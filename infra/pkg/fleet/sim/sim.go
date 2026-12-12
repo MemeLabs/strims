@@ -9,6 +9,7 @@ package sim
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -59,11 +60,21 @@ type Sim struct {
 	routed    [][]*node
 	telemetry []*fleet.Telemetry
 
-	ctrl     fleet.Controller
+	ctrl fleet.Controller
+	// mk makes the controller anew at a restart.
+	mk       func() fleet.Controller
+	rc       reconcile.Config
 	loop     *reconcile.Loop
 	ctrlRand *rand.Rand
 	every    int
-	oracle   *oracle
+	// restartAt is the controller's next restart; restarts draws them.
+	restartAt time.Time
+	restarts  *rand.Rand
+	// faults are each action kind's fault draws.
+	faults map[string]*rand.Rand
+	// effects are actions' effects not yet landed, in the order made.
+	effects []effect
+	oracle  *oracle
 
 	eta [][]float64
 	m   metrics
@@ -103,16 +114,18 @@ type vkey struct {
 
 func swarmID(id int) fleet.SwarmID { return fleet.SwarmID(fmt.Sprintf("s%d", id)) }
 
-// Run runs the controller mk makes through sc.
+// Run runs the controller mk makes through sc, making it anew at each
+// restart.
 func Run(ctx context.Context, sc *Scenario, mk func() fleet.Controller, o Options) (*Result, error) {
-	s, err := newSim(sc, mk(), o)
+	s, err := newSim(sc, mk, o)
 	if err != nil {
 		return nil, err
 	}
 	return s.run(ctx)
 }
 
-func newSim(sc *Scenario, ctrl fleet.Controller, o Options) (*Sim, error) {
+func newSim(sc *Scenario, mk func() fleet.Controller, o Options) (*Sim, error) {
+	ctrl := mk()
 	tr := o.Trace
 	if tr == nil {
 		var err error
@@ -133,7 +146,7 @@ func newSim(sc *Scenario, ctrl fleet.Controller, o Options) (*Sim, error) {
 	s := &Sim{
 		sc: sc, seed: o.Seed, opts: o, trace: tr, start: tr.Start, tick: tr.Tick, now: tr.Start,
 		snap: snap, byName: map[string]*account{}, streams: make([]*stream, len(tr.Streams)),
-		ctrl: ctrl, ctrlRand: draw.Stream(o.Seed, "controller/"+ctrl.Name()),
+		ctrl: ctrl, mk: mk, ctrlRand: draw.Stream(o.Seed, "controller/"+ctrl.Name()), faults: map[string]*rand.Rand{},
 		every: max(1, int((ctrl.Interval()+tr.Tick-1)/tr.Tick)),
 	}
 	rc := reconcile.Defaults()
@@ -143,7 +156,12 @@ func newSim(sc *Scenario, ctrl fleet.Controller, o Options) (*Sim, error) {
 	if rc.DNSTTL == 0 {
 		rc.DNSTTL = sc.Fleet.DNSTTL
 	}
+	s.rc = rc
 	s.loop = &reconcile.Loop{Controller: ctrl, Reconciler: reconcile.New(rc)}
+	if every := sc.Fleet.RestartEvery; every > 0 {
+		s.restarts = draw.Stream(o.Seed, "restart")
+		s.restartAt = s.start.Add(time.Duration(draw.Exp(s.restarts, float64(every))))
+	}
 	s.providers = &cloud.Providers{FX: snap.FX}
 	names := accountNames(snap, sc.Market.Accounts)
 	if len(names) == 0 {
@@ -225,6 +243,7 @@ func (s *Sim) run(ctx context.Context) (*Result, error) {
 		for _, a := range s.accounts {
 			a.advance()
 		}
+		s.land()
 		s.routed = append(s.routed, s.routedNow())
 		s.rehome()
 		s.applyDemand()
@@ -232,6 +251,9 @@ func (s *Sim) run(ctx context.Context) (*Result, error) {
 		s.serve()
 		s.telemetry = append(s.telemetry, s.report())
 		if s.k < ticks && s.k%s.every == 0 {
+			if s.restarts != nil && !s.now.Before(s.restartAt) {
+				s.restart()
+			}
 			wall := time.Now()
 			err := s.loop.Step(ctx, env)
 			s.m.stepWall += time.Since(wall)
@@ -247,6 +269,95 @@ func (s *Sim) run(ctx context.Context) (*Result, error) {
 		}
 	}
 	return s.finish()
+}
+
+// restart makes the controller and the reconciler anew, the controller
+// with what the old one saved.
+func (s *Sim) restart() {
+	c := s.mk()
+	if p, ok := s.ctrl.(fleet.Persistent); ok {
+		if q, ok := c.(fleet.Persistent); ok {
+			b, err := p.Save()
+			if err == nil {
+				err = q.Load(b)
+			}
+			if err != nil && s.m.stepErr == nil {
+				s.m.stepErr = fmt.Errorf("%s restart at %s: %w", c.Name(), s.now.Format(time.RFC3339), err)
+			}
+		}
+	}
+	s.m.failedSteps += s.loop.FailedSteps
+	s.ctrl = c
+	s.loop = &reconcile.Loop{Controller: c, Reconciler: reconcile.New(s.rc)}
+	s.record(action{kind: "restart"})
+	s.restartAt = s.restartAt.Add(time.Duration(draw.Exp(s.restarts, float64(s.sc.Fleet.RestartEvery))))
+}
+
+// effect is an action's effect, landing at its time.
+type effect struct {
+	at time.Time
+	do func()
+}
+
+// later lands do after d, at once for none.
+func (s *Sim) later(d time.Duration, do func()) {
+	if d <= 0 {
+		do()
+		return
+	}
+	s.effects = append(s.effects, effect{at: s.now.Add(d), do: do})
+}
+
+// land lands the effects due, in the order their actions were made.
+func (s *Sim) land() {
+	keep := s.effects[:0]
+	for _, e := range s.effects {
+		if s.now.Before(e.at) {
+			keep = append(keep, e)
+		} else {
+			e.do()
+		}
+	}
+	clear(s.effects[len(keep):])
+	s.effects = keep
+}
+
+// errTimeout is a call that timed out, with or without its effect.
+var errTimeout = errors.New("sim: the call timed out")
+
+// fault draws a call of kind's fault from f: fail, lost, ambiguous or none.
+func (s *Sim) fault(kind string, f Fault) string {
+	if f.Fail+f.Lost+f.Ambiguous <= 0 {
+		return ""
+	}
+	r := s.faults[kind]
+	if r == nil {
+		r = draw.Stream(s.seed, "actions/"+kind)
+		s.faults[kind] = r
+	}
+	switch u := r.Float64(); {
+	case u < f.Fail:
+		return "fail"
+	case u < f.Fail+f.Lost:
+		return "lost"
+	case u < f.Fail+f.Lost+f.Ambiguous:
+		return "ambiguous"
+	}
+	return ""
+}
+
+// call is an action that passed its checks: recorded with its fault, its
+// effect landing after f's delay unless the fault drops it.
+func (s *Sim) call(a action, f Fault, do func()) error {
+	switch a.fault = s.fault(a.kind, f); a.fault {
+	case "fail", "ambiguous":
+		a.err = errTimeout
+	}
+	s.record(a)
+	if a.fault != "fail" && a.fault != "lost" {
+		s.later(f.Delay, do)
+	}
+	return a.err
 }
 
 // routedNow are the relays the name answers with: routed and serving.
@@ -638,14 +749,20 @@ func (e *env) Assign(_ context.Context, swarm fleet.SwarmID, relay fleet.RelayID
 	case len(n.swarms) >= s.sc.Fleet.MaxSwarms:
 		err = fleet.ErrFull
 	}
-	s.record(action{kind: "assign", relay: relay, swarm: swarm, err: err})
 	if err != nil {
+		s.record(action{kind: "assign", relay: relay, swarm: swarm, err: err})
 		return err
 	}
-	n.swarms[swarm] = true
-	st.assigned[relay] = n
-	st.holdersAt = 0
-	return nil
+	return s.call(action{kind: "assign", relay: relay, swarm: swarm}, s.sc.Actions.Assign, func() {
+		st, n := e.stream(swarm), s.node(relay)
+		if st == nil || n == nil || n.n.State == cloud.StateDeleting || n.n.State == cloud.StateFailed ||
+			!n.swarms[swarm] && len(n.swarms) >= s.sc.Fleet.MaxSwarms {
+			return
+		}
+		n.swarms[swarm] = true
+		st.assigned[relay] = n
+		st.holdersAt = 0
+	})
 }
 
 func (e *env) Unassign(_ context.Context, swarm fleet.SwarmID, relay fleet.RelayID) error {
@@ -654,11 +771,13 @@ func (e *env) Unassign(_ context.Context, swarm fleet.SwarmID, relay fleet.Relay
 	if st == nil || n == nil || !n.swarms[swarm] {
 		return nil
 	}
-	delete(n.swarms, swarm)
-	delete(st.assigned, relay)
-	st.holdersAt = 0
-	s.record(action{kind: "unassign", relay: relay, swarm: swarm})
-	return nil
+	return s.call(action{kind: "unassign", relay: relay, swarm: swarm}, s.sc.Actions.Unassign, func() {
+		if st, n := e.stream(swarm), s.node(relay); st != nil && n != nil {
+			delete(n.swarms, swarm)
+			delete(st.assigned, relay)
+			st.holdersAt = 0
+		}
+	})
 }
 
 func (e *env) SetRouted(_ context.Context, relay fleet.RelayID, routed bool) error {
@@ -668,15 +787,18 @@ func (e *env) SetRouted(_ context.Context, relay fleet.RelayID, routed bool) err
 		e.s.record(action{kind: "route", relay: relay, err: err})
 		return err
 	}
-	if n.routed != routed {
-		n.routed = routed
-		kind := "route"
-		if !routed {
-			kind = "unroute"
-		}
-		e.s.record(action{kind: kind, relay: relay})
+	if n.routed == routed {
+		return nil
 	}
-	return nil
+	kind := "route"
+	if !routed {
+		kind = "unroute"
+	}
+	return e.s.call(action{kind: kind, relay: relay}, e.s.sc.Actions.Route, func() {
+		if n := e.s.node(relay); n != nil && n.n.State != cloud.StateDeleting && n.n.State != cloud.StateFailed {
+			n.routed = routed
+		}
+	})
 }
 
 // oracle is each stream's viewers by city at each live tick.

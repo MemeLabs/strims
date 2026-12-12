@@ -168,9 +168,10 @@ func (a *account) quotas() []cloud.Quota {
 
 func (a *account) Create(_ context.Context, spec cloud.NodeSpec) (_ *cloud.Node, err error) {
 	s := a.s
+	var fault string
 	defer func() {
-		if err != nil && !errors.Is(err, cloud.ErrExists) {
-			s.record(action{kind: "create", relay: fleet.RelayID{Account: a.snap.Name}, detail: spec.Plan + "@" + spec.Location, err: err})
+		if err != nil && !errors.Is(err, cloud.ErrExists) && fault != "ambiguous" {
+			s.record(action{kind: "create", relay: fleet.RelayID{Account: a.snap.Name}, detail: spec.Plan + "@" + spec.Location, err: err, fault: fault})
 		}
 	}()
 	pa := cloud.PlanAt{Plan: spec.Plan, Location: spec.Location}
@@ -201,6 +202,9 @@ func (a *account) Create(_ context.Context, spec cloud.NodeSpec) (_ *cloud.Node,
 		}
 	}
 
+	if fault = s.fault("create", s.sc.Actions.Create); fault == "fail" {
+		return nil, fmt.Errorf("%s: %w", a.snap.Name, errTimeout)
+	}
 	a.next++
 	id := fmt.Sprintf("%s-%d", a.snap.Name, a.next)
 	idx := a.orders[pa]
@@ -210,6 +214,10 @@ func (a *account) Create(_ context.Context, spec cloud.NodeSpec) (_ *cloud.Node,
 	if mtbf := s.sc.Market.MTBF; mtbf > 0 {
 		r := draw.Stream(s.seed, "fail/"+id)
 		n.failAt = n.runningAt.Add(time.Duration(draw.Exp(r, float64(mtbf))))
+	}
+	if fault == "ambiguous" {
+		s.record(action{kind: "create", relay: n.id(), detail: spec.Plan + "@" + spec.Location, err: errTimeout, fault: fault})
+		return nil, fmt.Errorf("%s: %w", a.snap.Name, errTimeout)
 	}
 	s.record(action{kind: "create", relay: n.id(), detail: spec.Plan + "@" + spec.Location})
 	return clone(n), nil
@@ -298,11 +306,20 @@ func (a *account) Delete(_ context.Context, id string) error {
 	if n.n.State == cloud.StateDeleting {
 		return nil
 	}
+	fault := a.s.fault("delete", a.s.sc.Actions.Delete)
+	if fault == "fail" {
+		a.s.record(action{kind: "delete", relay: n.id(), err: errTimeout, fault: fault})
+		return fmt.Errorf("%s: %w", a.snap.Name, errTimeout)
+	}
 	a.s.stopRelay(n)
 	n.n.State = cloud.StateDeleting
 	n.deletedAt = a.s.now
 	n.goneAt = a.s.now.Add(a.s.sc.Market.DeleteTime)
 	a.bill.Stop(id, a.s.now)
+	if fault == "ambiguous" {
+		a.s.record(action{kind: "delete", relay: n.id(), err: errTimeout, fault: fault})
+		return fmt.Errorf("%s: %w", a.snap.Name, errTimeout)
+	}
 	a.s.record(action{kind: "delete", relay: n.id()})
 	return nil
 }
