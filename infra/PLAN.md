@@ -38,7 +38,7 @@ Forward-looking work only. What exists is described by the code.
   them; acts idempotently, each action with its own deadline and backoff
   and a failure kept to its account or object; retires in order (unroute,
   wait out the DNS TTL and drain, delete); and enforces spend and rate
-  limits and a kill switch. jsonctl's replies become a desired state too.
+  limits and a kill switch.
   Today milp acts on the `Env` itself and diffs swarms against its own
   memory: a restart orphans its assignments and reuses its node names,
   which `Create` refuses, and one failed call ends the step.
@@ -149,4 +149,3 @@ Forward-looking work only. What exists is described by the code.
   price per Mbps it picks offers by.
 - milp: forecast from each region's daily profile, learned from telemetry.
 - milp: tune its knobs on seeds held out from the comparisons.
-- Write an example controller in another language over `jsonctl`.

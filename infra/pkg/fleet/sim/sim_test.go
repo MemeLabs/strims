@@ -57,7 +57,7 @@ func TestBaselinesDay(t *testing.T) {
 // the tables must be the same bytes.
 func TestDeterministic(t *testing.T) {
 	for _, name := range sim.Scenarios() {
-		for _, cn := range controllers.Builtin() {
+		for _, cn := range controllers.Names() {
 			t.Run(name+"/"+cn, func(t *testing.T) {
 				t.Parallel()
 				if cn == "milp" {

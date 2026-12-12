@@ -11,7 +11,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"math/rand/v2"
 	"slices"
@@ -207,9 +206,6 @@ func (s *Sim) etaOf(rtt time.Duration) float64 {
 }
 
 func (s *Sim) run(ctx context.Context) (*Result, error) {
-	if c, ok := s.ctrl.(io.Closer); ok {
-		defer c.Close()
-	}
 	ticks := s.trace.Ticks()
 	env := &env{s: s}
 	for s.k = 0; s.k <= ticks; s.k++ {

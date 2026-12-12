@@ -769,7 +769,7 @@ column = "jobs.test"
 
 [dimensions.fleet_controller]
 description = "The relay-fleet controller a fleetsim run ran (infra/pkg/fleet/controllers): its arm is the controller, `-oracle` where it was given the truth, and its `--set` settings."
-values = ["static", "reactive", "milp", "jsonctl"]
+values = ["static", "reactive", "milp"]
 column = "jobs.env['FLEETSIM_CONTROLLER']"
 
 [dimensions.cell]
