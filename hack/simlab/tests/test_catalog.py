@@ -235,7 +235,7 @@ if __name__ == "__main__":
 
 import golden_cli  # noqa: E402
 import simlab  # noqa: E402
-from simlab import (ask, catalog, describe, engine, forecast, query, scoring, semantic, store,  # noqa: E402
+from simlab import (ask, catalog, describe, engine, fleet, forecast, query, scoring, semantic, store,  # noqa: E402
                     store_host, suite, testbed, verdict, views, vocab)
 
 
@@ -3191,7 +3191,7 @@ class Registries(unittest.TestCase):
         self.assertEqual(list(store_host.SAMPLE_TABLES), [t for t, e in tables.items() if e.get("sample")])
         for t, tab in tables.items():
             with self.subTest(table=t):
-                self.assertIn(tab["sims"], ([], ["strims-sim"]), "a table the sim doesn't write")
+                self.assertIn(tab["sims"], ([], ["strims-sim"], ["fleetsim"]), "a table no sim writes")
 
     def test_the_sims_compressed_tables_are_registered(self):
         path = catalog.ROOT / "crates" / "strims-sim" / "src" / "fields.rs"
@@ -3463,6 +3463,30 @@ class Needed(unittest.TestCase):
         with mock.patch.object(catalog, "SCORING", planted):
             self.assertEqual(catalog.scoring_statements({"m"}, {"rows"}),
                              ["CREATE OR REPLACE MACRO m(x) AS x || '; ' || x;"])
+
+
+class Fleet(Fixture):
+    def test_a_fleetsim_invocation_is_an_experiment_of_its_runs(self):
+        import test_fleet
+        out = self.root / "fleet-sim" / "20261212T162325Z"
+        test_fleet.run_dir(out / "week" / "milp" / "1", "fl-1", seed=1)
+        test_fleet.run_dir(out / "week" / "reactive" / "1", "fl-2", arm="reactive", seed=1)
+        fleet.ingest([out])
+        self.index()
+        got = catalog.lake("SELECT exp_id, cell, arm_label, seed, k FROM experiment_jobs "
+                           "WHERE exp_id LIKE 'fleet/%' ORDER BY k;")
+        self.assertEqual([tuple(r.values()) for r in got], [("fleet/20261212T162325Z", "week", "milp", 1, "fl-1"),
+                                                           ("fleet/20261212T162325Z", "week", "reactive", 1, "fl-2")])
+        self.assertEqual({r["sim"] for r in catalog.lake("SELECT sim FROM jobs WHERE k LIKE 'fl-%';")}, {"fleetsim"})
+        # An empty field is NULL: a relay alive at the end, a swarm with no
+        # ingress, a create the vendor refused.
+        self.assertEqual(catalog.lake("SELECT count(*) AS n FROM fleet_relays WHERE deleted_s IS NULL;"), [{"n": 2}])
+        self.assertEqual(catalog.lake("SELECT count(*) AS n FROM fleet_swarm_ticks WHERE ingress IS NULL;"),
+                         [{"n": 2}])
+        self.assertEqual(catalog.lake("SELECT count(*) AS n FROM fleet_actions WHERE node IS NULL AND error IS NOT "
+                                      "NULL;"), [{"n": 2}])
+        rows = catalog.lake("SELECT grain FROM table_catalog WHERE name = 'fleet_relays';")
+        self.assertEqual(rows, [{"grain": "node an account made in the run, in its state at the run's end"}])
 
 
 if __name__ == "__main__":

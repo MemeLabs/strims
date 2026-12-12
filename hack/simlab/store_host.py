@@ -65,11 +65,12 @@ DUCKDB_URL = f"https://github.com/duckdb/duckdb/releases/download/{DUCKDB_VERSIO
 DUCKDB_GZ_SHA256 = "cce2687a38681db644c248198b99ecd86170ff47e324c5f33e50c0042f142839"
 DUCKDB_SHA256 = "61238cfbe9dfeaad4bcfcd8a48f6f7123dae2e9603aaadb1f77a4217aeb8980c"
 
-# The sims' tables, and the store's own.
+# The sims' tables (strims-sim's, then fleetsim's), and the store's own.
 TABLES = ("seconds", "viewer_seconds", "reads", "stalls", "bins", "viewers", "events", "parents", "parent_checks",
           "decisions", "node_bins", "meter_samples", "forecast", "spec_requests", "parks", "arrivals", "asks", "haves",
           "seed_decisions", "seed_sends", "path_probes", "peer_samples", "sockets", "packets", "hosts", "timers",
-          "link_writes", "link_reads", "link_samples", "sctp_events")
+          "link_writes", "link_reads", "link_samples", "sctp_events", "fleet_ticks", "fleet_swarm_ticks",
+          "fleet_actions", "fleet_relays", "fleet_bills")
 # The bulky tables: the farm uploads them under sim-samples/, and a pull
 # fetches them only when asked (`--reads`, or a query that reads them).
 SAMPLE_TABLES = ("reads", "decisions", "forecast", "arrivals", "asks", "haves", "packets", "timers",

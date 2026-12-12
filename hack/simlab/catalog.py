@@ -950,11 +950,11 @@ FIELDS = vocab.NAMES
 # FIELDS is.
 METRICS_DOC = semantic.METRICS
 # A table's knob in each sim: the setting's prefix.
-KNOB_PREFIX = {"strims-sim": "STRIMS_SIM_"}
+KNOB_PREFIX = {"strims-sim": "STRIMS_SIM_", "fleetsim": "FLEETSIM_"}
 
 
 # A sim's name in the docs' prose.
-SIM_TEXT = {"strims-sim": "strims-sim"}
+SIM_TEXT = {"strims-sim": "strims-sim", "fleetsim": "fleetsim"}
 
 
 def field_text(e):
@@ -2059,10 +2059,12 @@ RAN = ran_sql({"seconds"})
 
 # The runs of raw.runs (r) that are their source's experiment's, not a
 # suite farm run's (whose experiments its index names): a suite
-# invocation's (suite/...) and a testbed ingest's or twins' (testbed/...),
-# each its source; and a farm run's testbed runs, each of its flushes'
-# (farm/<run>/<host>/<seq>) the farm run's, farm/<run> (LOCAL_EXP).
-LOCAL_RUNS = "(r.src LIKE 'suite/%' OR r.src LIKE 'testbed/%' OR (r.sim = 'testbed' AND r.src LIKE 'farm/%'))"
+# invocation's (suite/...), a testbed ingest's or twins' (testbed/...) and
+# a fleetsim invocation's (fleet/..., simlab.fleet), each its source; and a
+# farm run's testbed runs, each of its flushes' (farm/<run>/<host>/<seq>)
+# the farm run's, farm/<run> (LOCAL_EXP).
+LOCAL_RUNS = ("(r.src LIKE 'suite/%' OR r.src LIKE 'testbed/%' OR r.src LIKE 'fleet/%' "
+              "OR (r.sim = 'testbed' AND r.src LIKE 'farm/%'))")
 LOCAL_EXP = ("CASE WHEN r.src LIKE 'farm/%' THEN 'farm/' || split_part(r.src, '/', 2) ELSE r.src END")
 
 JOBS_SQL = """
@@ -3097,7 +3099,8 @@ ORDER BY d.tbl, d.name;""")
                     "min(j.ran_at) AS first_seen, max(j.ran_at) AS last_seen "
                     "FROM raw.events e JOIN main.jobs j USING (k, src) GROUP BY ALL")
     if recount and "derived_events" in cols:
-        seen.append(f"SELECT {q(DERIVED_SIM)} AS sim, e.kind, count(*) AS n, min(j.ran_at), max(j.ran_at) "
+        seen.append(f"SELECT {q(DERIVED_SIM)} AS sim, e.kind, count(*) AS n, min(j.ran_at) AS first_seen, "
+                    "max(j.ran_at) AS last_seen "
                     "FROM main.derived_events e JOIN main.jobs j USING (k) GROUP BY ALL")
     seen_sql = " UNION ALL ".join(seen) or ("SELECT NULL::VARCHAR AS sim, NULL::VARCHAR AS kind, 0::BIGINT AS n, "
                                             "NULL::TIMESTAMPTZ AS first_seen, NULL::TIMESTAMPTZ AS last_seen WHERE false")
