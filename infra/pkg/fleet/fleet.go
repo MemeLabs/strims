@@ -7,6 +7,7 @@ package fleet
 
 import (
 	"context"
+	"errors"
 	"math/rand/v2"
 	"time"
 
@@ -19,23 +20,61 @@ type Controller interface {
 	Name() string
 	// Interval is how often Step runs.
 	Interval() time.Duration
-	Step(ctx context.Context, env Env) error
+	// Step returns the fleet the controller wants.
+	Step(ctx context.Context, env Env) (*Desired, error)
 }
 
-// Env is a controller's view of the fleet and its levers.
+// Env is what a controller reads of the fleet.
 type Env interface {
 	Now() time.Time
 	// Accounts are the vendor accounts nodes are bought through.
-	Accounts() *cloud.Providers
+	Accounts() *Accounts
 	Telemetry() *Telemetry
-	Swarms() SwarmControl
-	DNS() DNS
 	// Price is what a bad viewer-minute costs.
 	Price() cloud.Money
 	// Rand is the controller's own random stream.
 	Rand() *rand.Rand
 	// Oracle is nil unless the run gives the controller the truth.
 	Oracle() Oracle
+}
+
+// Account is what a controller reads of a vendor account.
+type Account interface {
+	Name() string
+	cloud.Market
+}
+
+// Accounts are the vendor accounts, sorted by name.
+type Accounts struct {
+	List []Account
+	FX   cloud.FX
+}
+
+// Desired is the fleet a controller wants.
+type Desired struct {
+	// Keep are the relays kept: one the controller was shown and left out
+	// is retired.
+	Keep map[RelayID]bool
+	// Routed are the kept relays the latency-routed name answers with once
+	// they serve.
+	Routed map[RelayID]bool
+	// Swarms are each swarm's relays, its ingress aside; a swarm left out
+	// is on none.
+	Swarms map[SwarmID][]RelayID
+	// Buys are nodes to create: a buy is done once a node has its name, and
+	// dropped once left out.
+	Buys []Buy
+}
+
+// NewDesired is an empty desired fleet.
+func NewDesired() *Desired {
+	return &Desired{Keep: map[RelayID]bool{}, Routed: map[RelayID]bool{}, Swarms: map[SwarmID][]RelayID{}}
+}
+
+// Buy is a node to create through an account.
+type Buy struct {
+	Account string
+	Spec    cloud.NodeSpec
 }
 
 // RelayID names a relay by its account and node ID.
@@ -46,6 +85,9 @@ type RelayID struct {
 
 // SwarmID names a swarm.
 type SwarmID string
+
+// ErrFull is an assignment past a relay's swarm limit.
+var ErrFull = errors.New("fleet: relay carries its most swarms")
 
 // SwarmControl starts and stops swarms on relays.
 type SwarmControl interface {
@@ -67,10 +109,14 @@ type Telemetry struct {
 
 // RelayReport is a relay's report.
 type RelayReport struct {
-	ID       RelayID
+	ID RelayID
+	// Name is the node's name.
+	Name     string
 	Location string
 	Plan     string
 	State    cloud.State
+	// PaidThrough is when the node's current billing increment ends.
+	PaidThrough time.Time
 	// Serving is true once the relay's node runs and its service is up.
 	Serving    bool
 	Routed     bool

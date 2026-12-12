@@ -9,7 +9,6 @@ package sim
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -22,6 +21,7 @@ import (
 	"github.com/MemeLabs/strims/infra/pkg/fleet/demand"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/draw"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/geo"
+	"github.com/MemeLabs/strims/infra/pkg/fleet/reconcile"
 )
 
 // Options are a run's settings beside its scenario.
@@ -33,10 +33,10 @@ type Options struct {
 	Out string
 	// Trace replaces the scenario's generated demand.
 	Trace *demand.Trace
+	// Reconciler is the reconciler's settings; nil is reconcile.Defaults.
+	// A zero DNSTTL is the scenario's.
+	Reconciler *reconcile.Config
 }
-
-// ErrFull is an assignment past a relay's swarm limit.
-var ErrFull = errors.New("sim: relay carries its most swarms")
 
 // Sim is one run.
 type Sim struct {
@@ -60,6 +60,7 @@ type Sim struct {
 	telemetry []*fleet.Telemetry
 
 	ctrl     fleet.Controller
+	loop     *reconcile.Loop
 	ctrlRand *rand.Rand
 	every    int
 	oracle   *oracle
@@ -102,9 +103,9 @@ type vkey struct {
 
 func swarmID(id int) fleet.SwarmID { return fleet.SwarmID(fmt.Sprintf("s%d", id)) }
 
-// Run runs ctrl through sc.
-func Run(ctx context.Context, sc *Scenario, ctrl fleet.Controller, o Options) (*Result, error) {
-	s, err := newSim(sc, ctrl, o)
+// Run runs the controller mk makes through sc.
+func Run(ctx context.Context, sc *Scenario, mk func() fleet.Controller, o Options) (*Result, error) {
+	s, err := newSim(sc, mk(), o)
 	if err != nil {
 		return nil, err
 	}
@@ -135,6 +136,14 @@ func newSim(sc *Scenario, ctrl fleet.Controller, o Options) (*Sim, error) {
 		ctrl: ctrl, ctrlRand: draw.Stream(o.Seed, "controller/"+ctrl.Name()),
 		every: max(1, int((ctrl.Interval()+tr.Tick-1)/tr.Tick)),
 	}
+	rc := reconcile.Defaults()
+	if o.Reconciler != nil {
+		rc = *o.Reconciler
+	}
+	if rc.DNSTTL == 0 {
+		rc.DNSTTL = sc.Fleet.DNSTTL
+	}
+	s.loop = &reconcile.Loop{Controller: ctrl, Reconciler: reconcile.New(rc)}
 	s.providers = &cloud.Providers{FX: snap.FX}
 	names := accountNames(snap, sc.Market.Accounts)
 	if len(names) == 0 {
@@ -224,10 +233,13 @@ func (s *Sim) run(ctx context.Context) (*Result, error) {
 		s.telemetry = append(s.telemetry, s.report())
 		if s.k < ticks && s.k%s.every == 0 {
 			wall := time.Now()
-			err := s.ctrl.Step(ctx, env)
+			err := s.loop.Step(ctx, env)
 			s.m.stepWall += time.Since(wall)
-			if err != nil {
-				return nil, fmt.Errorf("sim: %s at %s: %w", s.ctrl.Name(), s.now.Format(time.RFC3339), err)
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if err != nil && s.m.stepErr == nil {
+				s.m.stepErr = fmt.Errorf("%s at %s: %w", s.ctrl.Name(), s.now.Format(time.RFC3339), err)
 			}
 		}
 		if err := s.writeTick(); err != nil {
@@ -559,9 +571,10 @@ func (s *Sim) report() *fleet.Telemetry {
 	for _, a := range s.accounts {
 		for _, n := range a.live() {
 			r := fleet.RelayReport{
-				ID: n.id(), Location: n.n.Location, Plan: n.n.Plan, State: n.n.State, Serving: n.serving(),
+				ID: n.id(), Name: n.n.Name, Location: n.n.Location, Plan: n.n.Plan, State: n.n.State, Serving: n.serving(),
 				Routed: n.routed, EgressMbps: n.egressMbps, Ingress: ingress[n],
 			}
+			r.PaidThrough, _ = a.bill.PaidThrough(n.n.ID, s.now)
 			for id := range n.swarms {
 				r.Swarms = append(r.Swarms, id)
 			}
@@ -572,10 +585,10 @@ func (s *Sim) report() *fleet.Telemetry {
 	return t
 }
 
-// env is the controller's view of a run.
+// env is the run's fleet as the reconciler sees it.
 type env struct{ s *Sim }
 
-var _ fleet.Env = (*env)(nil)
+var _ reconcile.World = (*env)(nil)
 
 func (e *env) Now() time.Time             { return e.s.now }
 func (e *env) Accounts() *cloud.Providers { return e.s.providers }
@@ -623,7 +636,7 @@ func (e *env) Assign(_ context.Context, swarm fleet.SwarmID, relay fleet.RelayID
 	case n.swarms[swarm]:
 		return nil
 	case len(n.swarms) >= s.sc.Fleet.MaxSwarms:
-		err = ErrFull
+		err = fleet.ErrFull
 	}
 	s.record(action{kind: "assign", relay: relay, swarm: swarm, err: err})
 	if err != nil {

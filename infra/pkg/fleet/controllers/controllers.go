@@ -37,19 +37,21 @@ func New(name string, set ...string) (fleet.Controller, error) {
 	}
 	c := mk()
 	for _, kv := range set {
-		if err := override(c, kv); err != nil {
+		if err := Set(c, kv); err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 	}
 	return c, nil
 }
 
-func override(c fleet.Controller, kv string) error {
+// Set sets an exported field of the struct x points to from "Field=value":
+// a duration, float, int, bool, string or comma list.
+func Set(x any, kv string) error {
 	k, val, ok := strings.Cut(kv, "=")
 	if !ok {
 		return fmt.Errorf("override %q is not Field=value", kv)
 	}
-	v := reflect.ValueOf(c)
+	v := reflect.ValueOf(x)
 	if v.Kind() != reflect.Pointer || v.Elem().Kind() != reflect.Struct {
 		return fmt.Errorf("no fields to set")
 	}
@@ -67,6 +69,10 @@ func override(c fleet.Controller, kv string) error {
 		var x float64
 		x, err = strconv.ParseFloat(val, 64)
 		f.SetFloat(x)
+	case f.Kind() == reflect.Bool:
+		var b bool
+		b, err = strconv.ParseBool(val)
+		f.SetBool(b)
 	case f.Kind() == reflect.Int:
 		var x int64
 		x, err = strconv.ParseInt(val, 10, 64)

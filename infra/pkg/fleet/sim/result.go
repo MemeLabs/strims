@@ -85,6 +85,10 @@ type Result struct {
 	Utilization float64
 	// Unmeasured are the plans run without a measured capacity.
 	Unmeasured []string
+	// FailedSteps are the controller's steps that failed; StepError is the
+	// first one's error.
+	FailedSteps int
+	StepError   string `json:",omitempty"`
 	// StepWall is the controller's wall time.
 	StepWall time.Duration `json:"-"`
 	// row is the run's row, as fields.go declares it.
@@ -102,6 +106,7 @@ type metrics struct {
 	utilHours     float64
 	peak          int
 	stepWall      time.Duration
+	stepErr       error
 }
 
 // hist is weighted values.
@@ -425,7 +430,10 @@ func (s *Sim) finish() (*Result, error) {
 		LagP50: s.m.lag.quantile(0.5), LagP95: s.m.lag.quantile(0.95),
 		IngressDrops: s.m.ingressDrops, Creates: s.m.counts["create"], CreateErrors: s.m.errors["create"],
 		Deletes: s.m.counts["delete"], Failures: s.m.counts["fail"], Assigns: s.m.counts["assign"], Unassigns: s.m.counts["unassign"],
-		PeakRelays: s.m.peak, RelayHours: s.m.relayHours, StepWall: s.m.stepWall,
+		PeakRelays: s.m.peak, RelayHours: s.m.relayHours, StepWall: s.m.stepWall, FailedSteps: s.loop.FailedSteps,
+	}
+	if s.m.stepErr != nil {
+		r.StepError = s.m.stepErr.Error()
 	}
 	r.Score = c.Total().Amount + s.sc.Price*r.BadMinutes
 	if s.m.relayHours > 0 {
@@ -452,7 +460,7 @@ func (s *Sim) finish() (*Result, error) {
 		StartupP50S: r.StartupP50, StartupP95S: r.StartupP95, LagP50S: r.LagP50, LagP95S: r.LagP95,
 		IngressDrops: int64(r.IngressDrops), Creates: int64(r.Creates), CreateErrors: int64(r.CreateErrors),
 		Deletes: int64(r.Deletes), Failures: int64(r.Failures), Assigns: int64(r.Assigns), Unassigns: int64(r.Unassigns),
-		PeakRelays: int64(r.PeakRelays), RelayHours: r.RelayHours, Utilization: r.Utilization,
+		PeakRelays: int64(r.PeakRelays), RelayHours: r.RelayHours, Utilization: r.Utilization, FailedSteps: int64(r.FailedSteps),
 		Unmeasured: unmeasuredRow,
 	}
 	if s.out == nil {

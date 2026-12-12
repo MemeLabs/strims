@@ -5876,17 +5876,17 @@ description = "Times a relay carrying a stream's push stopped serving, the push 
 [rows.creates]
 sims = ["fleetsim"]
 type = "int"
-description = "The nodes the controller created."
+description = "The nodes the reconciler created for the controller's buys."
 
 [rows.create_errors]
 sims = ["fleetsim"]
 type = "int"
-description = "The controller's creates the vendors refused (a quota, an offer sold out)."
+description = "The creates the vendors refused (a quota, an offer sold out)."
 
 [rows.deletes]
 sims = ["fleetsim"]
 type = "int"
-description = "The nodes the controller deleted."
+description = "The nodes the reconciler deleted."
 
 [rows.failures]
 sims = ["fleetsim"]
@@ -5896,12 +5896,12 @@ description = "The nodes that failed under the scenario's failure rate."
 [rows.assigns]
 sims = ["fleetsim"]
 type = "int"
-description = "The swarms the controller assigned to relays."
+description = "The swarms the reconciler assigned to relays."
 
 [rows.unassigns]
 sims = ["fleetsim"]
 type = "int"
-description = "The swarms the controller took off relays."
+description = "The swarms the reconciler took off relays."
 
 [rows.peak_relays]
 sims = ["fleetsim"]
@@ -5924,6 +5924,11 @@ description = "Serving relays' egress over their capacity, weighted by their ser
 sims = ["fleetsim"]
 type = "json"
 description = "The plans the run's nodes ran without a measured relay capacity, as account/plan, sized from their NIC or CPU count."
+
+[rows.failed_steps]
+sims = ["fleetsim"]
+type = "int"
+description = "The controller's steps that failed, after each of which the reconciler went on toward what the controller last wanted."
 
 [tables.fleet_ticks]
 sims = ["fleetsim"]

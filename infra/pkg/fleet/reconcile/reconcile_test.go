@@ -1,0 +1,526 @@
+// Copyright 2026 Strims contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package reconcile_test
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"math/rand/v2"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/MemeLabs/strims/infra/pkg/cloud"
+	"github.com/MemeLabs/strims/infra/pkg/fleet"
+	"github.com/MemeLabs/strims/infra/pkg/fleet/reconcile"
+)
+
+// world is a fleet whose reports are its state as of its last report.
+type world struct {
+	now    time.Time
+	ps     *cloud.Providers
+	relays map[fleet.RelayID]*relay
+	// swarms are the live swarms and their ingress relays.
+	swarms map[fleet.SwarmID]*fleet.RelayID
+	rep    *fleet.Telemetry
+	calls  []string
+	// fail is the error each call key returns, until removed.
+	fail map[string]error
+	full map[fleet.RelayID]bool
+	next int
+}
+
+type relay struct {
+	name, plan, loc string
+	state           cloud.State
+	serving, routed bool
+	swarms          map[fleet.SwarmID]bool
+}
+
+func newWorld(accounts ...string) *world {
+	w := &world{
+		now: time.Date(2027, 1, 4, 0, 0, 0, 0, time.UTC), ps: &cloud.Providers{FX: cloud.FX{Base: "EUR"}},
+		relays: map[fleet.RelayID]*relay{}, swarms: map[fleet.SwarmID]*fleet.RelayID{}, fail: map[string]error{}, full: map[fleet.RelayID]bool{},
+	}
+	for _, a := range accounts {
+		w.ps.List = append(w.ps.List, &account{w: w, name: a})
+	}
+	w.report()
+	return w
+}
+
+// add makes a serving relay.
+func (w *world) add(account, name string, routed bool, swarms ...fleet.SwarmID) fleet.RelayID {
+	w.next++
+	id := fleet.RelayID{Account: account, Node: fmt.Sprintf("n%d", w.next)}
+	r := &relay{name: name, plan: "p", loc: "l", state: cloud.StateRunning, serving: true, routed: routed, swarms: map[fleet.SwarmID]bool{}}
+	for _, s := range swarms {
+		r.swarms[s] = true
+		if _, ok := w.swarms[s]; !ok {
+			w.swarms[s] = nil
+		}
+	}
+	w.relays[id] = r
+	return id
+}
+
+func (w *world) report() {
+	t := &fleet.Telemetry{AsOf: w.now}
+	for _, id := range slices.SortedFunc(maps.Keys(w.relays), compareRelays) {
+		r := w.relays[id]
+		t.Relays = append(t.Relays, fleet.RelayReport{
+			ID: id, Name: r.name, Plan: r.plan, Location: r.loc, State: r.state, Serving: r.serving, Routed: r.routed,
+			Swarms: slices.Sorted(maps.Keys(r.swarms)),
+		})
+	}
+	for _, s := range slices.Sorted(maps.Keys(w.swarms)) {
+		sr := fleet.SwarmReport{ID: s, Ingress: w.swarms[s]}
+		for _, id := range slices.SortedFunc(maps.Keys(w.relays), compareRelays) {
+			if w.relays[id].swarms[s] {
+				sr.Relays = append(sr.Relays, id)
+			}
+		}
+		t.Swarms = append(t.Swarms, sr)
+	}
+	w.rep = t
+}
+
+func compareRelays(a, b fleet.RelayID) int {
+	return cmp.Or(cmp.Compare(a.Account, b.Account), cmp.Compare(a.Node, b.Node))
+}
+
+func (w *world) Now() time.Time              { return w.now }
+func (w *world) Accounts() *cloud.Providers  { return w.ps }
+func (w *world) Telemetry() *fleet.Telemetry { return w.rep }
+func (w *world) Swarms() fleet.SwarmControl  { return w }
+func (w *world) DNS() fleet.DNS              { return w }
+func (w *world) Price() cloud.Money          { return cloud.Money{Amount: 0.01, Currency: "EUR"} }
+func (w *world) Rand() *rand.Rand            { return rand.New(rand.NewPCG(1, 2)) }
+func (w *world) Oracle() fleet.Oracle        { return nil }
+
+func (w *world) call(key string) error {
+	w.calls = append(w.calls, key)
+	return w.fail[key]
+}
+
+func (w *world) Assign(_ context.Context, s fleet.SwarmID, id fleet.RelayID) error {
+	if err := w.call(fmt.Sprintf("assign %s %s", s, id.Node)); err != nil {
+		return err
+	}
+	r := w.relays[id]
+	if r == nil {
+		return cloud.ErrNotFound
+	}
+	if w.full[id] {
+		return fleet.ErrFull
+	}
+	r.swarms[s] = true
+	return nil
+}
+
+func (w *world) Unassign(_ context.Context, s fleet.SwarmID, id fleet.RelayID) error {
+	if err := w.call(fmt.Sprintf("unassign %s %s", s, id.Node)); err != nil {
+		return err
+	}
+	if r := w.relays[id]; r != nil {
+		delete(r.swarms, s)
+	}
+	return nil
+}
+
+func (w *world) SetRouted(_ context.Context, id fleet.RelayID, on bool) error {
+	verb := "route"
+	if !on {
+		verb = "unroute"
+	}
+	if err := w.call(verb + " " + id.Node); err != nil {
+		return err
+	}
+	r := w.relays[id]
+	if r == nil {
+		return cloud.ErrNotFound
+	}
+	r.routed = on
+	return nil
+}
+
+// account sells plan p at locations l and m.
+type account struct {
+	w    *world
+	name string
+}
+
+func (a *account) Name() string             { return a.name }
+func (a *account) Vendor() cloud.Vendor     { return cloud.Hetzner }
+func (a *account) Features() cloud.Features { return cloud.Features{} }
+
+func (a *account) Create(_ context.Context, spec cloud.NodeSpec) (*cloud.Node, error) {
+	for id, r := range a.w.relays {
+		if id.Account == a.name && r.name == spec.Name {
+			a.w.calls = append(a.w.calls, "create "+spec.Name)
+			return &cloud.Node{ID: id.Node, Name: r.name, State: r.state}, cloud.ErrExists
+		}
+	}
+	if err := a.w.call("create " + spec.Name); err != nil {
+		return nil, err
+	}
+	if err := a.w.fail["offer "+spec.Plan+"@"+spec.Location]; err != nil {
+		return nil, err
+	}
+	a.w.next++
+	id := fleet.RelayID{Account: a.name, Node: fmt.Sprintf("n%d", a.w.next)}
+	a.w.relays[id] = &relay{name: spec.Name, plan: spec.Plan, loc: spec.Location, state: cloud.StateProvisioning, swarms: map[fleet.SwarmID]bool{}}
+	return &cloud.Node{Provider: a.name, ID: id.Node, Name: spec.Name, Plan: spec.Plan, Location: spec.Location, State: cloud.StateProvisioning}, nil
+}
+
+func (a *account) Get(context.Context, string) (*cloud.Node, error) { return nil, cloud.ErrUnsupported }
+func (a *account) List(context.Context) ([]*cloud.Node, error)      { return nil, cloud.ErrUnsupported }
+func (a *account) Usage(context.Context) (*cloud.Usage, error)      { return nil, cloud.ErrUnsupported }
+func (a *account) SetLabels(context.Context, string, map[string]string) (*cloud.Node, error) {
+	return nil, cloud.ErrUnsupported
+}
+
+func (a *account) Delete(_ context.Context, node string) error {
+	id := fleet.RelayID{Account: a.name, Node: node}
+	if err := a.w.call("delete " + node); err != nil {
+		return err
+	}
+	r := a.w.relays[id]
+	if r == nil {
+		return cloud.ErrNotFound
+	}
+	r.state, r.serving, r.routed = cloud.StateDeleting, false, false
+	clear(r.swarms)
+	return nil
+}
+
+func (a *account) Catalog(context.Context) (*cloud.Catalog, error) {
+	month := cloud.Money{Amount: 73, Currency: "EUR"}
+	term := cloud.Term{Name: "hourly", Increment: time.Hour, Rate: cloud.Money{Amount: 0.1, Currency: "EUR"}, Cap: &month}
+	return &cloud.Catalog{Offers: []cloud.Offer{{Plan: "p", Location: "l", Terms: []cloud.Term{term}}, {Plan: "p", Location: "m", Terms: []cloud.Term{term}}}}, nil
+}
+
+func (a *account) Availability(context.Context) (*cloud.Availability, error) {
+	return &cloud.Availability{Orderable: []cloud.PlanAt{{Plan: "p", Location: "l"}, {Plan: "p", Location: "m"}}}, nil
+}
+
+// fixed is a controller that wants d, given the step's env to want.
+type fixed struct {
+	want func(env fleet.Env) *fleet.Desired
+	env  fleet.Env
+	err  error
+}
+
+func (c *fixed) Name() string            { return "fixed" }
+func (c *fixed) Interval() time.Duration { return time.Minute }
+func (c *fixed) Step(_ context.Context, env fleet.Env) (*fleet.Desired, error) {
+	c.env = env
+	if c.err != nil {
+		return nil, c.err
+	}
+	return c.want(env), nil
+}
+
+// keepAll keeps every relay shown and routes it, puts each live swarm on
+// on, and buys buys.
+func keepAll(on []fleet.RelayID, buys ...string) func(fleet.Env) *fleet.Desired {
+	return func(env fleet.Env) *fleet.Desired {
+		d := fleet.NewDesired()
+		for _, r := range env.Telemetry().Relays {
+			d.Keep[r.ID], d.Routed[r.ID] = true, true
+		}
+		for _, s := range env.Telemetry().Swarms {
+			d.Swarms[s.ID] = on
+		}
+		for _, b := range buys {
+			d.Buys = append(d.Buys, fleet.Buy{Account: "a", Spec: cloud.NodeSpec{Name: b, Plan: "p", Location: "l"}})
+		}
+		return d
+	}
+}
+
+func config() reconcile.Config {
+	c := reconcile.Defaults()
+	c.DNSTTL, c.Backoff = time.Minute, 2*time.Minute
+	return c
+}
+
+// step steps l and moves w a minute on, reporting at the minute's start.
+func step(t *testing.T, l *reconcile.Loop, w *world) []string {
+	t.Helper()
+	w.calls = nil
+	if err := l.Step(context.Background(), w); err != nil && !errors.Is(err, errStep) {
+		t.Fatal(err)
+	}
+	w.now = w.now.Add(time.Minute)
+	return w.calls
+}
+
+var errStep = errors.New("step failed")
+
+func want(t *testing.T, at string, got []string, w ...string) {
+	t.Helper()
+	if !slices.Equal(got, w) {
+		t.Errorf("%s: calls %q, want %q", at, got, w)
+	}
+}
+
+func TestConvergesOnceAndHolds(t *testing.T) {
+	w := newWorld("a")
+	r1 := w.add("a", "r1", false)
+	w.swarms["s1"] = nil
+	w.report()
+	c := &fixed{want: keepAll([]fleet.RelayID{r1}, "b1")}
+	l := &reconcile.Loop{Controller: c, Reconciler: reconcile.New(config())}
+	want(t, "first", step(t, l, w), "create b1", "route n1", "assign s1 n1")
+	// The reports don't show the actions yet: the controller sees them in
+	// flight, and nothing is made again.
+	want(t, "unreported", step(t, l, w))
+	tel := c.env.Telemetry()
+	if len(tel.Relays) != 2 || tel.Relays[1].Name != "b1" || !tel.Relays[0].Routed || !slices.Equal(tel.Swarms[0].Relays, []fleet.RelayID{r1}) {
+		t.Errorf("in flight: %+v", tel)
+	}
+	w.report()
+	want(t, "reported", step(t, l, w))
+	// A fresh reconciler under a fresh controller makes nothing either.
+	l = &reconcile.Loop{Controller: &fixed{want: keepAll([]fleet.RelayID{r1}, "b1")}, Reconciler: reconcile.New(config())}
+	want(t, "restarted", step(t, l, w))
+}
+
+func TestBuys(t *testing.T) {
+	w := newWorld("a", "b")
+	w.fail["create x"] = errors.New("timeout")
+	w.fail["offer p@m"] = cloud.ErrSoldOut
+	var buys []fleet.Buy
+	c := &fixed{want: func(env fleet.Env) *fleet.Desired {
+		d := keepAll(nil)(env)
+		d.Buys = buys
+		return d
+	}}
+	l := &reconcile.Loop{Controller: c, Reconciler: reconcile.New(config())}
+	buys = []fleet.Buy{
+		{Account: "a", Spec: cloud.NodeSpec{Name: "x", Plan: "p", Location: "l"}},
+		{Account: "b", Spec: cloud.NodeSpec{Name: "y", Plan: "p", Location: "m"}},
+		{Account: "b", Spec: cloud.NodeSpec{Name: "z", Plan: "p", Location: "m"}},
+	}
+	// x fails and backs a off; y is refused, which backs b's offer off and
+	// skips z.
+	want(t, "first", step(t, l, w), "create x", "create y")
+	want(t, "backed off", step(t, l, w))
+	orderable := func() []cloud.PlanAt {
+		av, err := c.env.Accounts().List[1].Availability(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return av.Orderable
+	}
+	if got := orderable(); !slices.Equal(got, []cloud.PlanAt{{Plan: "p", Location: "l"}}) {
+		t.Errorf("b's orderable %v", got)
+	}
+	delete(w.fail, "create x")
+	want(t, "retried", step(t, l, w), "create x")
+	// Its response lost, x's retry finds the name taken: done.
+	w.relays[fleet.RelayID{Account: "a", Node: "lost"}] = &relay{name: "w", state: cloud.StateProvisioning, swarms: map[fleet.SwarmID]bool{}}
+	buys = []fleet.Buy{{Account: "a", Spec: cloud.NodeSpec{Name: "w", Plan: "p", Location: "l"}}}
+	want(t, "taken", step(t, l, w), "create w")
+	want(t, "done", step(t, l, w))
+	// A buy is tried until its deadline.
+	w.fail["create v"] = errors.New("timeout")
+	buys = []fleet.Buy{{Account: "a", Spec: cloud.NodeSpec{Name: "v", Plan: "p", Location: "l"}}}
+	want(t, "v", step(t, l, w), "create v")
+	w.now = w.now.Add(10 * time.Minute)
+	want(t, "v again", step(t, l, w), "create v")
+	w.now = w.now.Add(30 * time.Minute)
+	want(t, "v past its deadline", step(t, l, w))
+	w.now = w.now.Add(4 * time.Hour)
+	if got := orderable(); len(got) != 2 {
+		t.Errorf("b's orderable after its wait %v", got)
+	}
+}
+
+func TestRetiresInOrder(t *testing.T) {
+	w := newWorld("a")
+	r1 := w.add("a", "r1", true, "s1")
+	r2 := w.add("a", "r2", true)
+	w.relays[r2].serving = false
+	w.report()
+	keep := true
+	c := &fixed{want: func(env fleet.Env) *fleet.Desired {
+		d := fleet.NewDesired()
+		if keep {
+			d.Keep[r1], d.Routed[r1], d.Swarms["s1"] = true, true, []fleet.RelayID{r1}
+		}
+		return d
+	}}
+	l := &reconcile.Loop{Controller: c, Reconciler: reconcile.New(config())}
+	// r2 doesn't serve: it goes at once, unrouted first.
+	want(t, "r2", step(t, l, w), "unroute n2", "delete n2")
+	w.report()
+	keep = false
+	want(t, "unroute", step(t, l, w), "unroute n1", "unassign s1 n1")
+	w.report()
+	// Kept again before its delete, r1 stays; dropped again, it waits out the
+	// TTL from the reports' unroute.
+	keep = true
+	want(t, "kept again", step(t, l, w), "route n1", "assign s1 n1")
+	w.report()
+	keep = false
+	want(t, "unroute again", step(t, l, w), "unroute n1", "unassign s1 n1")
+	w.report()
+	want(t, "reported unrouted", step(t, l, w))
+	w.report()
+	want(t, "deleted", step(t, l, w), "delete n1")
+	w.report()
+
+	// A fresh reconciler finding a relay serving unrouted waits the TTL.
+	w = newWorld("a")
+	w.add("a", "r3", false)
+	w.report()
+	l = &reconcile.Loop{Controller: &fixed{want: func(fleet.Env) *fleet.Desired { return fleet.NewDesired() }}, Reconciler: reconcile.New(config())}
+	want(t, "fresh", step(t, l, w))
+	want(t, "fresh, a TTL on", step(t, l, w), "delete n1")
+}
+
+func TestLostActionsAgain(t *testing.T) {
+	w := newWorld("a")
+	r1 := w.add("a", "r1", true)
+	w.swarms["s1"] = nil
+	w.report()
+	c := &fixed{want: keepAll([]fleet.RelayID{r1})}
+	l := &reconcile.Loop{Controller: c, Reconciler: reconcile.New(config())}
+	want(t, "first", step(t, l, w), "assign s1 n1")
+	// The relay loses the swarm before it reports it.
+	delete(w.relays[r1].swarms, "s1")
+	w.report()
+	for i := range 4 {
+		want(t, fmt.Sprint("held ", i), step(t, l, w))
+	}
+	want(t, "past its deadline", step(t, l, w), "assign s1 n1")
+}
+
+func TestFailuresStayWithTheirObject(t *testing.T) {
+	w := newWorld("a", "b")
+	r1 := w.add("a", "r1", true)
+	r2 := w.add("b", "r2", true)
+	w.swarms["s1"], w.swarms["s2"] = nil, nil
+	w.full[r1] = true
+	w.fail["create x"] = errors.New("500")
+	w.report()
+	c := &fixed{want: func(env fleet.Env) *fleet.Desired {
+		d := keepAll(nil)(env)
+		d.Swarms["s1"] = []fleet.RelayID{r1, r2}
+		d.Swarms["s2"] = []fleet.RelayID{r2}
+		d.Buys = []fleet.Buy{
+			{Account: "a", Spec: cloud.NodeSpec{Name: "x", Plan: "p", Location: "l"}},
+			{Account: "a", Spec: cloud.NodeSpec{Name: "y", Plan: "p", Location: "l"}},
+			{Account: "b", Spec: cloud.NodeSpec{Name: "z", Plan: "p", Location: "l"}},
+		}
+		return d
+	}}
+	l := &reconcile.Loop{Controller: c, Reconciler: reconcile.New(config())}
+	// x's failure holds a's other buy, not b's; r1, full, holds no assign
+	// but its own.
+	want(t, "first", step(t, l, w), "create x", "create z", "assign s1 n1", "assign s1 n2", "assign s2 n2")
+	w.report()
+	// A full relay is asked again at the next step.
+	want(t, "next", step(t, l, w), "assign s1 n1")
+}
+
+func TestLimitsAndFrozen(t *testing.T) {
+	w := newWorld("a")
+	w.add("a", "r1", true)
+	w.report()
+	var held []string
+	cfg := config()
+	cfg.MaxCreates, cfg.MaxNodes, cfg.BuyDeadline = 1, 3, 2*time.Hour
+	rc := reconcile.New(cfg)
+	rc.Log = func(a reconcile.Action) {
+		if a.Held != "" && a.Buy != nil {
+			held = append(held, fmt.Sprintf("%s %s %s", a.Kind, a.Buy.Spec.Name, a.Held))
+		}
+	}
+	l := &reconcile.Loop{Controller: &fixed{want: keepAll(nil, "x", "y", "z")}, Reconciler: rc}
+	want(t, "first", step(t, l, w), "create x")
+	if !slices.Equal(held, []string{"create y MaxCreates", "create z MaxCreates"}) {
+		t.Errorf("held %q", held)
+	}
+	w.report()
+	w.now = w.now.Add(time.Hour)
+	held = nil
+	want(t, "an hour on", step(t, l, w), "create y")
+	if !slices.Equal(held, []string{"create z MaxNodes"}) {
+		t.Errorf("held %q", held)
+	}
+
+	w = newWorld("a")
+	r1 := w.add("a", "r1", false)
+	w.swarms["s1"] = nil
+	w.report()
+	var would []string
+	cfg = config()
+	cfg.Frozen = true
+	rc = reconcile.New(cfg)
+	rc.Log = func(a reconcile.Action) {
+		if a.Held == "frozen" {
+			would = append(would, string(a.Kind))
+		}
+	}
+	l = &reconcile.Loop{Controller: &fixed{want: keepAll([]fleet.RelayID{r1}, "x")}, Reconciler: rc}
+	want(t, "frozen", step(t, l, w))
+	if !slices.Equal(would, []string{"create", "route", "assign"}) {
+		t.Errorf("frozen would %q", would)
+	}
+}
+
+func TestMaxHourly(t *testing.T) {
+	w := newWorld("a")
+	w.add("a", "r1", true)
+	w.report()
+	cfg := config()
+	cfg.MaxHourly = 0.25
+	l := &reconcile.Loop{Controller: &fixed{want: keepAll(nil, "x", "y")}, Reconciler: reconcile.New(cfg)}
+	// Each node is 0.1 an hour: r1 and x fit under 0.25, y doesn't.
+	want(t, "first", step(t, l, w), "create x")
+}
+
+func TestFailedStepKeepsTheLastWant(t *testing.T) {
+	w := newWorld("a")
+	r1 := w.add("a", "r1", false)
+	w.swarms["s1"] = nil
+	w.report()
+	c := &fixed{want: keepAll([]fleet.RelayID{r1})}
+	l := &reconcile.Loop{Controller: c, Reconciler: reconcile.New(config())}
+	c.err = errStep
+	want(t, "nothing wanted yet", step(t, l, w))
+	c.err = nil
+	want(t, "wanted", step(t, l, w), "route n1", "assign s1 n1")
+	w.relays[r1].routed = false
+	w.report()
+	c.err = errStep
+	w.now = w.now.Add(10 * time.Minute)
+	if got := step(t, l, w); !slices.Equal(got, []string{"route n1"}) || l.FailedSteps != 2 {
+		t.Errorf("after a failed step: calls %q, %d failed", got, l.FailedSteps)
+	}
+}
+
+func TestOnlyShownRelaysRetire(t *testing.T) {
+	w := newWorld("a")
+	w.add("a", "r1", false)
+	w.report()
+	c := &fixed{want: func(fleet.Env) *fleet.Desired { return fleet.NewDesired() }}
+	l := &reconcile.Loop{Controller: c, Reconciler: reconcile.New(config())}
+	l.Step(context.Background(), w)
+	// A relay that appears after the controller's step isn't retired by it.
+	w.add("a", "r2", false)
+	w.report()
+	c.err = errStep
+	w.now = w.now.Add(time.Hour)
+	if got := step(t, l, w); !slices.Contains(got, "delete n1") || slices.ContainsFunc(got, func(s string) bool { return strings.HasSuffix(s, "n2") }) {
+		t.Errorf("calls %q", got)
+	}
+}

@@ -4,8 +4,8 @@
 package sim_test
 
 import (
-	"context"
-	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,43 +26,45 @@ fleet: {boot: 2m}
 	if err != nil {
 		t.Fatal(err)
 	}
-	var id string
+	dir := t.TempDir()
 	var states []cloud.State
 	var serving []bool
-	var errs []error
-	run(t, sc, &script{do: func(ctx context.Context, env fleet.Env, step int) {
-		h := env.Accounts().Get("hetzner")
-		switch step {
-		case 0:
-			_, err := h.Create(ctx, cloud.NodeSpec{Location: "nbg1", Plan: "cx23"})
-			errs = append(errs, err)
-			n, err := h.Create(ctx, cloud.NodeSpec{Location: "fsn1", Plan: "cx23"})
-			errs = append(errs, err)
-			id = n.ID
-			ovh := env.Accounts().Get("ovh_ca")
-			for range 9 {
-				_, err = ovh.Create(ctx, cloud.NodeSpec{Location: "GRA11", Plan: "b2-7"})
+	run(t, sc, &script{do: func(env fleet.Env, d *fleet.Desired, step int) {
+		if step == 0 {
+			d.Buys = append(d.Buys, fleet.Buy{Account: "hetzner", Spec: cloud.NodeSpec{Name: "a", Location: "nbg1", Plan: "cx23"}},
+				fleet.Buy{Account: "hetzner", Spec: cloud.NodeSpec{Name: "b", Location: "fsn1", Plan: "cx23"}})
+			for i := range 9 {
+				d.Buys = append(d.Buys, fleet.Buy{Account: "ovh_ca", Spec: cloud.NodeSpec{Name: fmt.Sprint("o", i), Location: "GRA11", Plan: "b2-7"}})
 			}
-			errs = append(errs, err)
-		case 30:
-			errs = append(errs, h.Delete(ctx, id))
 		}
-		if n, err := h.Get(ctx, id); err == nil {
-			states = append(states, n.State)
-		} else {
-			states = append(states, "gone")
-		}
+		state, on := cloud.State("gone"), false
 		for _, r := range env.Telemetry().Relays {
-			if r.ID.Node == id {
-				serving = append(serving, r.Serving)
+			if r.Name == "b" {
+				state, on = r.State, r.Serving
+				if step >= 30 {
+					delete(d.Keep, r.ID)
+				}
 			}
 		}
-	}}, sim.Options{Seed: 3, Trace: oneStream(demand.HomeSeed, 20, 4.5, geo.London, 1, 60)})
+		states, serving = append(states, state), append(serving, on)
+	}}, sim.Options{Seed: 3, Out: dir, Trace: oneStream(demand.HomeSeed, 20, 4.5, geo.London, 1, 60)})
 
-	if !errors.Is(errs[0], cloud.ErrSoldOut) || errs[1] != nil || !errors.Is(errs[2], cloud.ErrQuota) || errs[3] != nil {
-		t.Errorf("errors %v", errs)
+	col, actions := readTable(t, dir, "fleet_actions")
+	errs := map[string][]string{}
+	for _, row := range actions {
+		if row[col["kind"]] == "create" {
+			errs[row[col["detail"]]] = append(errs[row[col["detail"]]], row[col["error"]])
+		}
 	}
-	if states[0] != cloud.StateProvisioning || states[29] != cloud.StateRunning || states[30] != cloud.StateDeleting || states[32] != "gone" {
+	quota := errs["b2-7@GRA11"]
+	if len(errs["cx23@nbg1"]) != 1 || !strings.Contains(errs["cx23@nbg1"][0], "sold out") || len(errs["cx23@fsn1"]) != 1 || errs["cx23@fsn1"][0] != "" ||
+		len(quota) == 0 || !strings.Contains(quota[len(quota)-1], "quota") || quota[0] != "" {
+		t.Errorf("creates %v", errs)
+	}
+	// Bought at step 0, b shows from step 1. Left out of Keep at step 30, it
+	// is deleted then, as it never served routed, and gone a delete time
+	// after.
+	if states[0] != "gone" || states[1] != cloud.StateProvisioning || states[29] != cloud.StateRunning || states[31] != cloud.StateDeleting || states[33] != "gone" {
 		t.Errorf("states %v", states)
 	}
 	first := -1
@@ -79,7 +81,7 @@ fleet: {boot: 2m}
 func TestOracle(t *testing.T) {
 	sc := unit(t, "")
 	var seen []int
-	run(t, sc, &script{do: func(_ context.Context, env fleet.Env, step int) {
+	run(t, sc, &script{do: func(env fleet.Env, _ *fleet.Desired, _ int) {
 		if o := env.Oracle(); o != nil {
 			n := 0
 			if v, ok := o.Viewers(env.Now().Add(10 * time.Minute))["s0"]; ok {
@@ -91,7 +93,7 @@ func TestOracle(t *testing.T) {
 	if len(seen) == 0 || seen[0] != 7 || seen[25] != 0 {
 		t.Errorf("oracle saw %v", seen)
 	}
-	run(t, sc, &script{do: func(_ context.Context, env fleet.Env, _ int) {
+	run(t, sc, &script{do: func(env fleet.Env, _ *fleet.Desired, _ int) {
 		if env.Oracle() != nil {
 			t.Error("a scored run has an oracle")
 		}

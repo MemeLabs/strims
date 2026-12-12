@@ -51,17 +51,17 @@ type runRow struct {
 	LagP95S float64 `json:"lag_p95_s"`
 	// Times a relay carrying a stream's push stopped serving, the push reconnecting to another.
 	IngressDrops int64 `json:"ingress_drops"`
-	// The nodes the controller created.
+	// The nodes the reconciler created for the controller's buys.
 	Creates int64 `json:"creates"`
-	// The controller's creates the vendors refused (a quota, an offer sold out).
+	// The creates the vendors refused (a quota, an offer sold out).
 	CreateErrors int64 `json:"create_errors"`
-	// The nodes the controller deleted.
+	// The nodes the reconciler deleted.
 	Deletes int64 `json:"deletes"`
 	// The nodes that failed under the scenario's failure rate.
 	Failures int64 `json:"failures"`
-	// The swarms the controller assigned to relays.
+	// The swarms the reconciler assigned to relays.
 	Assigns int64 `json:"assigns"`
-	// The swarms the controller took off relays.
+	// The swarms the reconciler took off relays.
 	Unassigns int64 `json:"unassigns"`
 	// The most relays serving at any tick.
 	PeakRelays int64 `json:"peak_relays"`
@@ -72,6 +72,9 @@ type runRow struct {
 	// The plans the run's nodes ran without a measured relay capacity, as account/plan, sized from
 	// their NIC or CPU count.
 	Unmeasured any `json:"unmeasured"`
+	// The controller's steps that failed, after each of which the reconciler went on toward what the
+	// controller last wanted.
+	FailedSteps int64 `json:"failed_steps"`
 }
 
 // fleetTicksRow is a row of the `fleet_ticks` table: a row per tick of the run, from 0 through its last.

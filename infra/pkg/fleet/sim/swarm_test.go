@@ -48,20 +48,31 @@ func streamFrom(home geo.City, in demand.Ingress, seedUp, bitrate float64, c geo
 	return tr
 }
 
-// script routes every relay and calls do at each step.
+// script keeps the fleet as it is and calls do at each step to change it.
 type script struct {
-	do func(ctx context.Context, env fleet.Env, step int)
+	do func(env fleet.Env, d *fleet.Desired, step int)
 	n  int
 }
 
 func (s *script) Name() string            { return "script" }
 func (s *script) Interval() time.Duration { return time.Minute }
-func (s *script) Step(ctx context.Context, env fleet.Env) error {
+func (s *script) Step(_ context.Context, env fleet.Env) (*fleet.Desired, error) {
+	d := fleet.NewDesired()
+	t := env.Telemetry()
+	for _, r := range t.Relays {
+		d.Keep[r.ID] = true
+		d.Routed[r.ID] = r.Routed
+	}
+	for _, sw := range t.Swarms {
+		if len(sw.Relays) > 0 {
+			d.Swarms[sw.ID] = sw.Relays
+		}
+	}
 	if s.do != nil {
-		s.do(ctx, env, s.n)
+		s.do(env, d, s.n)
 	}
 	s.n++
-	return nil
+	return d, nil
 }
 
 func near(a, b, tol float64) bool { return math.Abs(a-b) <= tol }
@@ -76,12 +87,12 @@ func TestSeedBelowBitrate(t *testing.T) {
 	}
 }
 
-func assignAll(ctx context.Context, env fleet.Env, _ int) {
+func assignAll(env fleet.Env, d *fleet.Desired, _ int) {
 	t := env.Telemetry()
 	for _, s := range t.Swarms {
 		for _, r := range t.Relays {
 			if r.Serving && len(s.Relays) == 0 {
-				env.Swarms().Assign(ctx, s.ID, r.ID)
+				d.Swarms[s.ID] = append(d.Swarms[s.ID], r.ID)
 			}
 		}
 	}
@@ -107,16 +118,12 @@ func TestNearRelayServesBetter(t *testing.T) {
 func TestUnassignCostsARelink(t *testing.T) {
 	sc := unit(t, "initial: [{account: hetzner, location: fsn1, plan: cx23, routed: true}]\n")
 	keep := run(t, sc, &script{do: assignAll}, sim.Options{Trace: oneStream(demand.HomeSeed, 20, 4.5, geo.London, 40, 60)})
-	drop := run(t, sc, &script{do: func(ctx context.Context, env fleet.Env, step int) {
+	drop := run(t, sc, &script{do: func(env fleet.Env, d *fleet.Desired, step int) {
 		if step < 30 {
-			assignAll(ctx, env, step)
+			assignAll(env, d, step)
 			return
 		}
-		for _, s := range env.Telemetry().Swarms {
-			for _, r := range s.Relays {
-				env.Swarms().Unassign(ctx, s.ID, r)
-			}
-		}
+		clear(d.Swarms)
 	}}, sim.Options{Trace: oneStream(demand.HomeSeed, 20, 4.5, geo.London, 40, 60)})
 	if keep.Bad.Churn != 0 || drop.Bad.Churn <= 0 || drop.Unassigns != 1 {
 		t.Errorf("churn kept %v, dropped %v (%d unassigns)", keep.Bad.Churn, drop.Bad.Churn, drop.Unassigns)

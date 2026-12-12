@@ -35,7 +35,7 @@ func scenario(t *testing.T, name string, days float64) *sim.Scenario {
 }
 
 func run(t *testing.T, sc *sim.Scenario, c fleet.Controller, o sim.Options) *sim.Result {
-	r, err := sim.Run(context.Background(), sc, c, o)
+	r, err := sim.Run(context.Background(), sc, func() fleet.Controller { return c }, o)
 	if err != nil {
 		t.Fatal(err)
 	}

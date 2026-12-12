@@ -24,8 +24,10 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/MemeLabs/strims/infra/pkg/fleet"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/controllers"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/demand"
+	"github.com/MemeLabs/strims/infra/pkg/fleet/reconcile"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/sim"
 	"github.com/spf13/cobra"
 )
@@ -63,7 +65,7 @@ func (f *runFlags) add(c *cobra.Command) {
 	c.Flags().StringVarP(&f.out, "out", "o", "target/fleet-sim", "tables root")
 	c.Flags().IntVarP(&f.jobs, "jobs", "j", runtime.GOMAXPROCS(0), "runs at once")
 	c.Flags().StringVar(&f.trace, "trace", "", "a JSON-lines demand trace to run in place of the scenario's")
-	c.Flags().StringArrayVar(&f.set, "set", nil, "set a controller field, Field=value or controller.Field=value")
+	c.Flags().StringArrayVar(&f.set, "set", nil, "set a controller field, Field=value or controller.Field=value, or a reconciler field, reconciler.Field=value")
 }
 
 func runCmd() *cobra.Command {
@@ -335,6 +337,16 @@ func runAll(f runFlags, names []string) ([]*sim.Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	rc := reconcile.Defaults()
+	var rsets []string
+	for _, kv := range f.set {
+		if who, rest, ok := strings.Cut(kv, "."); ok && who == "reconciler" {
+			if err := controllers.Set(&rc, rest); err != nil {
+				return nil, fmt.Errorf("reconciler: %w", err)
+			}
+			rsets = append(rsets, kv)
+		}
+	}
 	sets := map[string][]string{}
 	for _, n := range names {
 		for _, kv := range f.set {
@@ -398,11 +410,14 @@ func runAll(f runFlags, names []string) ([]*sim.Result, error) {
 				}
 				return
 			}
-			c, _ := controllers.New(j.name, sets[j.name]...)
-			jb := id.job(j.name, f.oracle, sets[j.name], j.seed)
+			mk := func() fleet.Controller {
+				c, _ := controllers.New(j.name, sets[j.name]...)
+				return c
+			}
+			jb := id.job(j.name, f.oracle, append(slices.Clone(sets[j.name]), rsets...), j.seed)
 			dir := filepath.Join(root, jb.Cell, strings.ReplaceAll(jb.Arm, "/", "_"), strconv.FormatUint(j.seed, 10))
 			at := time.Now()
-			rs[k], errs[k] = sim.Run(context.Background(), sc, c, sim.Options{Seed: j.seed, Oracle: f.oracle, Out: dir, Trace: traces[j.i]})
+			rs[k], errs[k] = sim.Run(context.Background(), sc, mk, sim.Options{Seed: j.seed, Oracle: f.oracle, Out: dir, Trace: traces[j.i], Reconciler: &rc})
 			if errs[k] == nil {
 				jb.WallS, jb.At = time.Since(at).Seconds(), at.UTC().Format(time.RFC3339)
 				errs[k] = sim.WriteJob(dir, jb, rs[k])
@@ -416,6 +431,11 @@ func runAll(f runFlags, names []string) ([]*sim.Result, error) {
 	for _, err := range errs {
 		if err != nil {
 			return nil, err
+		}
+	}
+	for k, j := range jobs {
+		if r := rs[k]; r.FailedSteps > 0 {
+			fmt.Fprintf(os.Stderr, "%s seed %d: %d failed steps, the first %s\n", j.name, j.seed, r.FailedSteps, r.StepError)
 		}
 	}
 	fmt.Fprintf(os.Stderr, "%d runs of %s in %s\n", len(jobs), sc.Name, time.Since(start).Round(time.Millisecond))

@@ -10,7 +10,6 @@ package reactive
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -44,7 +43,6 @@ type Controller struct {
 
 	lowSince map[string]time.Time
 	draining map[fleet.RelayID]bool
-	seq      int
 	viewer   fleet.Viewer
 }
 
@@ -59,13 +57,14 @@ func New() *Controller {
 func (c *Controller) Name() string            { return "reactive" }
 func (c *Controller) Interval() time.Duration { return time.Minute }
 
-func (c *Controller) Step(ctx context.Context, env fleet.Env) error {
+func (c *Controller) Step(ctx context.Context, env fleet.Env) (*fleet.Desired, error) {
 	v, err := c.viewer.View(ctx, env)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	now := env.Now()
 	ids := slices.SortedFunc(maps.Keys(v.Relays), compareRelays)
+	d := fleet.NewDesired()
 
 	ingress := map[fleet.RelayID]bool{}
 	for _, s := range v.Telemetry.Swarms {
@@ -86,23 +85,20 @@ func (c *Controller) Step(ctx context.Context, env fleet.Env) error {
 		r := v.Relays[id]
 		switch r.State {
 		case cloud.StateFailed:
-			if err := c.delete(ctx, env, id); err != nil {
-				return err
-			}
+			delete(c.draining, id)
 			continue
 		case cloud.StateDeleting:
 			continue
 		}
+		d.Keep[id] = true
 		if c.draining[id] {
 			continue
 		}
 		capacity[r.Region()] += r.CapacityMbps
 		egress[r.Region()] += r.EgressMbps
 		count[r.Region()]++
-		if r.Serving && !r.Routed {
-			if err := env.DNS().SetRouted(ctx, id, true); err != nil && !errors.Is(err, cloud.ErrNotFound) {
-				return err
-			}
+		if r.Serving {
+			d.Routed[id] = true
 		}
 	}
 
@@ -123,9 +119,7 @@ func (c *Controller) Step(ctx context.Context, env fleet.Env) error {
 				count[region]++
 			}
 		}
-		if err := c.buy(ctx, env, v, region, capacity, count, want[region]); err != nil {
-			return err
-		}
+		c.buy(d, v, now, region, capacity, count, want[region])
 	}
 
 	for _, region := range slices.Sorted(maps.Keys(capacity)) {
@@ -154,24 +148,21 @@ func (c *Controller) Step(ctx context.Context, env fleet.Env) error {
 		if pick != nil {
 			c.draining[pick.ID] = true
 			c.lowSince[region] = time.Time{}
-			if err := env.DNS().SetRouted(ctx, pick.ID, false); err != nil && !errors.Is(err, cloud.ErrNotFound) {
-				return err
-			}
+			delete(d.Routed, pick.ID)
 		}
 	}
 	for _, id := range slices.SortedFunc(maps.Keys(c.draining), compareRelays) {
-		if err := c.retire(ctx, env, v, id, ingress[id]); err != nil {
-			return err
-		}
+		c.retire(d, v, now, id, ingress[id])
 	}
-	return c.assign(ctx, env, v)
+	c.assign(d, v)
+	return d, nil
 }
 
 // buy orders the cheapest offers per Mbps in region until capacity covers
 // want or MaxCreates is reached.
-func (c *Controller) buy(ctx context.Context, env fleet.Env, v *fleet.View, region string, capacity map[string]float64, count map[string]int, want float64) error {
+func (c *Controller) buy(d *fleet.Desired, v *fleet.View, now time.Time, region string, capacity map[string]float64, count map[string]int, want float64) {
 	if capacity[region] >= want {
-		return nil
+		return
 	}
 	var offers []*fleet.Offering
 	for _, o := range v.Offerings {
@@ -185,66 +176,35 @@ func (c *Controller) buy(ctx context.Context, env fleet.Env, v *fleet.View, regi
 		if capacity[region] >= want || created >= c.MaxCreates {
 			break
 		}
-		c.seq++
-		_, err := env.Accounts().Get(o.Account).Create(ctx, cloud.NodeSpec{Name: fmt.Sprintf("reactive-%d", c.seq), Location: o.Offer.Location, Plan: o.Plan.ID})
-		switch {
-		case errors.Is(err, cloud.ErrSoldOut), errors.Is(err, cloud.ErrQuota):
-			continue
-		case err != nil:
-			return err
-		}
+		name := fmt.Sprintf("reactive-%d-%d", now.Unix(), len(d.Buys)+1)
+		d.Buys = append(d.Buys, fleet.Buy{Account: o.Account, Spec: cloud.NodeSpec{Name: name, Location: o.Offer.Location, Plan: o.Plan.ID}})
 		created++
 		capacity[region] += o.CapacityMbps
 		count[region]++
 	}
-	return nil
 }
 
-// retire takes a draining relay's swarms off it and deletes it just before
-// its paid time ends.
-func (c *Controller) retire(ctx context.Context, env fleet.Env, v *fleet.View, id fleet.RelayID, ingress bool) error {
+// retire keeps a draining relay, without its swarms, until just before its
+// paid time ends; an ingress relay stays.
+func (c *Controller) retire(d *fleet.Desired, v *fleet.View, now time.Time, id fleet.RelayID, ingress bool) {
 	r, ok := v.Relays[id]
-	if !ok {
+	if !ok || r.State == cloud.StateDeleting {
 		delete(c.draining, id)
-		return nil
+		return
 	}
-	for _, s := range r.Swarms {
-		if err := env.Swarms().Unassign(ctx, s, id); err != nil {
-			return err
-		}
-	}
-	if ingress {
-		return nil
-	}
-	n, err := env.Accounts().Get(id.Account).Get(ctx, id.Node)
-	if errors.Is(err, cloud.ErrNotFound) {
+	if !ingress && r.PaidThrough.Sub(now) <= 2*c.Interval() {
+		delete(d.Keep, id)
 		delete(c.draining, id)
-		return nil
-	} else if err != nil {
-		return err
 	}
-	if n.PaidThrough.Sub(env.Now()) <= 2*c.Interval() {
-		return c.delete(ctx, env, id)
-	}
-	return nil
-}
-
-func (c *Controller) delete(ctx context.Context, env fleet.Env, id fleet.RelayID) error {
-	delete(c.draining, id)
-	err := env.Accounts().Get(id.Account).Delete(ctx, id.Node)
-	if errors.Is(err, cloud.ErrNotFound) {
-		return nil
-	}
-	return err
 }
 
 // assign puts busy swarms on relays with room near their viewers until the
 // relays' share of the swarm's rate is covered.
-func (c *Controller) assign(ctx context.Context, env fleet.Env, v *fleet.View) error {
+func (c *Controller) assign(d *fleet.Desired, v *fleet.View) {
 	spare := map[fleet.RelayID]float64{}
 	room := map[fleet.RelayID]int{}
 	for id, r := range v.Relays {
-		if r.Serving && !c.draining[id] {
+		if r.Serving && !c.draining[id] && d.Keep[id] {
 			spare[id] = r.CapacityMbps*c.TargetUse - r.EgressMbps
 			room[id] = fleet.MaxSwarms - len(r.Swarms)
 		}
@@ -254,18 +214,21 @@ func (c *Controller) assign(ctx context.Context, env fleet.Env, v *fleet.View) e
 	for _, s := range swarms {
 		n := s.ViewerCount()
 		if n < c.MinViewers/2 {
-			for _, r := range s.Relays {
-				if err := env.Swarms().Unassign(ctx, s.ID, r); err != nil {
-					return err
-				}
+			continue
+		}
+		var relays []fleet.RelayID
+		for _, r := range s.Relays {
+			if !c.draining[r] && d.Keep[r] {
+				relays = append(relays, r)
+			}
+		}
+		if n < c.MinViewers {
+			if len(relays) > 0 {
+				d.Swarms[s.ID] = relays
 			}
 			continue
 		}
-		if n < c.MinViewers {
-			continue
-		}
 		need := float64(n) * s.BitrateMbps * c.RelayShare
-		relays := slices.Clone(s.Relays)
 		have := s.EgressMbps()
 		on := map[fleet.RelayID]bool{}
 		for _, r := range s.Relays {
@@ -294,10 +257,6 @@ func (c *Controller) assign(ctx context.Context, env fleet.Env, v *fleet.View) e
 			if math.IsInf(bestScore, -1) {
 				break
 			}
-			if err := env.Swarms().Assign(ctx, s.ID, best); err != nil {
-				room[best] = 0
-				continue
-			}
 			got := min(spare[best], need-have)
 			have += got
 			spare[best] -= got
@@ -305,8 +264,11 @@ func (c *Controller) assign(ctx context.Context, env fleet.Env, v *fleet.View) e
 			on[best] = true
 			relays = append(relays, best)
 		}
+		if len(relays) > 0 {
+			slices.SortFunc(relays, compareRelays)
+			d.Swarms[s.ID] = relays
+		}
 	}
-	return nil
 }
 
 func compareRelays(a, b fleet.RelayID) int {

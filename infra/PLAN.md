@@ -38,25 +38,13 @@ Forward-looking work only. What exists is described by the code.
   `ExternalIP` (k3s's `node-external-ip`, the VM's public address), from
   the same node watch: the k3s join token rides in user data, so a node
   joined with a leaked one would otherwise be handed the fleet's password.
-- Build a production `fleet.Env`: the accounts in `infra/pkg/cloud`,
+- Build a production `reconcile.World`: the accounts in `infra/pkg/cloud`,
   `SwarmControl` as relays' autoseed rules, and `DNS` as a latency-routed
   record provider (Route53 or similar), which `infra/pkg` doesn't have yet.
   Its telemetry lists the accounts' nodes that carry the fleet's label,
-  booting ones included, beside the relays' reports: from reports alone
-  milp buys a booting node again at each solve, and from every node it
-  would retire the k3s server.
-- Put a reconciler between the controllers and the `Env`. A controller
-  returns a desired state: the relays kept, the relays routed, each
-  swarm's relays, and buys as named nodes (a taken name is a buy done). The
-  reconciler converges to it from what it observes (the labelled nodes,
-  the relays' reports), holding actions in flight until reports confirm
-  them; acts idempotently, each action with its own deadline and backoff
-  and a failure kept to its account or object; retires in order (unroute,
-  wait out the DNS TTL and drain, delete); and enforces spend and rate
-  limits and a kill switch.
-  Today milp acts on the `Env` itself and diffs swarms against its own
-  memory: a restart orphans its assignments and reuses its node names,
-  which `Create` refuses, and one failed call ends the step.
+  booting ones included, with their names and paid-through times, beside
+  the relays' reports: from reports alone milp buys a booting node again at
+  each solve, and from every node it would retire the k3s server.
 - Unroute relays that stop serving, through the DNS provider's health
   checks or the reconciler: the sim's name answers only relays that serve
   (`routedNow`), and the deployed Cloudflare records check nothing.
@@ -70,7 +58,7 @@ Forward-looking work only. What exists is described by the code.
   keeps what a restart can't observe
   (milp's learned relay shares).
 - Run a controller in shadow against production telemetry, the reconciler
-  with its actions off, logging the actions it would take, before it acts.
+  `Frozen`, logging the actions it would take, before it acts.
 - Retire the hand-listed relays in `infra/fleet/main.tf` and their
   Cloudflare records (`dns.tf`) once the controller makes the relays.
 
@@ -150,9 +138,6 @@ Forward-looking work only. What exists is described by the code.
   error from any account's catalog, availability, create or delete ends the
   step (`fleet.Viewer.View`, milp), freezing routing, assignments and buys
   at every vendor.
-- milp: back off an offer, location or account whose creates are refused,
-  so the next solve buys elsewhere. Today it asks again at every solve
-  while the account's availability lists the offer.
 - milp: count a relay's capacity only while it serves or is within its
   lead time and boot: retire a node not serving by its lead time's p95
   plus boot, and plan without relays that stopped reporting. Today the
