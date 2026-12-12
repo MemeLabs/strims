@@ -1,0 +1,67 @@
+# The swarm model's stall curve (infra/pkg/fleet/sim's Swarm.Stall):
+# strims-sim's wan_relay, 100 viewers in New York on 4 Mbit/s uplinks at a
+# 4 Mibit/s stream, their seed there on cable, and a datacenter relay
+# beside them across its uplink; relay-fit-viewers.toml runs it with the
+# viewers on 2 Mbit/s. Relays farther away (Chicago 19 ms, Dallas 38,
+# London 72, Sao Paulo 118, Tokyo 165, Singapore 235) join
+# STRIMS_SIM_RELAY_CITY for the distance penalty (Swarm.EtaRTT) once a
+# relay in demand reads its uplink (crates/PLAN.md): until then a far one,
+# or one beside 2 Mbit/s viewers, carries what its meter reads, not its
+# uplink. Pull them (`simdb.py pull --run
+# RUN --commit SHA`, `simdb.py index`), then write each run's point and
+# fit them, at 1250 ms and at 4250 ms, the cell either matrix or both
+# (`stored_cell IN (...)`):
+#
+#   simdb.py lake --json --param cell=relay-fit --param delay=1250 "
+#     WITH runs AS (SELECT k, src, seed FROM jobs WHERE stored_cell = \$cell AND test = 'wan_relay'),
+#     h AS (SELECT k, src,
+#       any_value(up_bps) FILTER (WHERE role = 'seed') * 8e-6 AS seed_up_mbps,
+#       any_value(up_bps) FILTER (WHERE role = 'other' AND name = 'relay') * 8e-6 AS relay_mbps,
+#       max(up_bps) FILTER (WHERE role = 'viewer') * 8e-6 AS viewer_up_mbps,
+#       count(*) FILTER (WHERE role = 'viewer') AS viewers
+#       FROM hosts SEMI JOIN runs USING (k, src) GROUP BY ALL),
+#     b AS (SELECT * FROM bad_minutes_of((SELECT list({'k': k, 'src': src}) FROM runs), \$delay))
+#     SELECT regexp_extract(w.scenario, ' in ([a-z-]+) relay ', 1) AS audience,
+#       regexp_extract(w.scenario, ' relay ([a-z-]+) ', 1) AS relay,
+#       h.relay_mbps, h.viewer_up_mbps, h.seed_up_mbps, h.viewers::INT AS viewers,
+#       regexp_extract(w.scenario, ' ([0-9]+) Mibit/s', 1)::DOUBLE * 1.048576 AS bitrate_mbps,
+#       r.seed::INT AS seed, b.minutes, b.bad
+#     FROM runs r JOIN rows w USING (k, src) JOIN h USING (k, src) JOIN b USING (k, src)
+#     WHERE b.bad IS NOT NULL ORDER BY ALL" > points-1250.json
+#   go run ./infra/cmd/fleetsim fit points-1250.json
+#
+# (A run's scenario names its audience's and relay's cities and its stream
+# in Mibit/s, 1.048576 Mbit/s each.)
+
+package = "strims-sim"
+target = "scenarios"
+test = "wan_relay"
+slot_mem_gib = 1.25
+
+[arms]
+main = "c0cbbbb01"
+
+[env]
+STRIMS_SIM_JOB = "1"
+STRIMS_SIM_TCP = "1"
+STRIMS_SIM_SERIES = "1"
+STRIMS_SIM_ARRIVALS = "trickle"
+STRIMS_SIM_HOSTILE = "off"
+STRIMS_SIM_STREAM_SECS = "120"
+STRIMS_SIM_VIEWER_UP_MBIT = "4"
+
+[axes]
+STRIMS_SIM_RELAY_CITY = ["new-york"]
+STRIMS_SIM_RELAY_MBIT = ["200", "240", "260", "280", "300", "320", "360", "450"]
+STRIMS_SIM_SEED = ["1", "2", "3", "4", "5", "6", "7", "8"]
+
+[canary]
+STRIMS_SIM_STREAM_SECS = "10"
+
+[report]
+columns = [
+  "delivery:mean,min",
+  "lag_p50_ms:median",
+  "lag_p99_ms:median,max",
+  "seed_data_share:mean",
+]

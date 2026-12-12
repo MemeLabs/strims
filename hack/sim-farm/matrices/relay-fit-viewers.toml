@@ -1,0 +1,36 @@
+# relay-fit.toml with the viewers on 2 Mbit/s uplinks: whether the stall
+# knee holds in the swarm model's slack as the viewers' supply changes.
+# relay-fit.toml's header gives the fit.
+
+package = "strims-sim"
+target = "scenarios"
+test = "wan_relay"
+slot_mem_gib = 1.25
+
+[arms]
+main = "c0cbbbb01"
+
+[env]
+STRIMS_SIM_JOB = "1"
+STRIMS_SIM_TCP = "1"
+STRIMS_SIM_SERIES = "1"
+STRIMS_SIM_ARRIVALS = "trickle"
+STRIMS_SIM_HOSTILE = "off"
+STRIMS_SIM_STREAM_SECS = "120"
+
+[axes]
+STRIMS_SIM_VIEWER_UP_MBIT = ["2"]
+STRIMS_SIM_RELAY_CITY = ["new-york"]
+STRIMS_SIM_RELAY_MBIT = ["300", "340", "380", "420", "460", "500", "600", "800"]
+STRIMS_SIM_SEED = ["1", "2", "3", "4", "5", "6", "7", "8"]
+
+[canary]
+STRIMS_SIM_STREAM_SECS = "10"
+
+[report]
+columns = [
+  "delivery:mean,min",
+  "lag_p50_ms:median",
+  "lag_p99_ms:median,max",
+  "seed_data_share:mean",
+]

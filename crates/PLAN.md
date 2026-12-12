@@ -321,14 +321,18 @@ and dropped are in `TRIED.md`.
      links' latest round trips show a queue as well as on busy time
      (`thin`'s `shedq`); and an idle relay admitting past its reading on
      its interior stream alone (`relay-probe-c`).
-   - Make a relay whose links are all long read its uplink. In strims-sim's
-     `wan_relay` with the relay in Singapore and its 100 viewers in New York
-     (235 ms), on a 400 Mbit/s uplink, its busy time reads 82 % (25 % beside
-     them), so it reads 121 Mbit/s and carries 110 while its viewers miss
-     frames; its links are window-bound in 3 % of samples, as beside them.
-     Busy time counts the uplink busy while any link holds a write past its
-     16 KiB mark, and the long links hold one in 9 % of samples (2 % beside
-     them). infra/PLAN.md's fit of the distance penalty waits on this.
+   - Make a relay that many links ask much of read its uplink. In
+     strims-sim's `wan_relay`, 100 viewers in New York: with the relay in
+     Singapore (235 ms) on a 400 Mbit/s uplink, its busy time reads 82 %
+     (25 % beside them), so it reads 121 Mbit/s and carries 110 while its
+     viewers miss frames, though its links are window-bound in 3 % of
+     samples, as beside them; the ceiling sets in from about 40-70 ms
+     (London's relay carries 160 of 400). Beside them, with the viewers on
+     2 Mbit/s uplinks, it reads busy 66-70 % and carries 190-225 Mbit/s of
+     350-550 while they miss frames. Busy time counts the uplink busy while
+     any link holds a write past its 16 KiB mark, and the long links hold
+     one in 9 % of samples (2 % beside them). infra/PLAN.md's fit waits on
+     this.
    - A relay with few links reads a standing queue once each backs up a
      window, so its drained reading is what those links deliver, not its
      uplink: star-3-10's viewers (20 Mbit/s uplinks) read about 550 KB/s

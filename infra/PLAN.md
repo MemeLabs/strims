@@ -41,8 +41,10 @@ Forward-looking work only. What exists is described by the code.
 ## Simulator
 
 - Fit the swarm model's stall curve, path efficiency and added lag to
-  strims-sim runs with relays at WAN sites; the measurement plan needs the
-  user's approval.
+  strims-sim runs with relays at WAN sites (`hack/sim-farm/matrices/relay-fit*.toml`,
+  `fleetsim fit`), a minute bad where it stalls or misses frames
+  (`bad_minutes_of`), once a relay in demand reads its uplink
+  (crates/PLAN.md).
 - Convert real viewer counts to the demand trace, once there is data.
 - Add a scenario with the accounts' real limits, and one with an event
   announced ahead.
