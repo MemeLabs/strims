@@ -331,8 +331,18 @@ and dropped are in `TRIED.md`.
      2 Mbit/s uplinks, it reads busy 66-70 % and carries 190-225 Mbit/s of
      350-550 while they miss frames. Busy time counts the uplink busy while
      any link holds a write past its 16 KiB mark, and the long links hold
-     one in 9 % of samples (2 % beside them). infra/PLAN.md's fit waits on
-     this.
+     one in 9 % of samples (2 % beside them). Under the flow controller
+     (`STRIMS_SIM_CONTROLLER=flow`) the relay beside them and London's
+     carry what their viewers lack.
+   - Make the flow controller send a far relay's viewers what they lack.
+     In strims-sim's `wan_relay`, 100 viewers in New York on 4 Mbit/s
+     uplinks, a relay in Singapore (235 ms) carries 66 Mbit/s on a
+     550 Mbit/s uplink and 87 on 1100 while its viewers miss frames (Tokyo
+     100 and 106, Sao Paulo 105 and 115): 19-25 KiB a link a round trip.
+     Its links are window-bound in 3 % of samples, with 130 KiB of window,
+     32 KiB unacked and nothing unsent in 96 %, so the relay sends all it is
+     given. infra/PLAN.md's fit of the distance penalty past about 120 ms
+     waits on this.
    - A relay with few links reads a standing queue once each backs up a
      window, so its drained reading is what those links deliver, not its
      uplink: star-3-10's viewers (20 Mbit/s uplinks) read about 550 KB/s

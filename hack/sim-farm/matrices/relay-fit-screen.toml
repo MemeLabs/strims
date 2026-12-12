@@ -1,12 +1,14 @@
 # strims-sim's wan_relay, run with --local: 100 viewers in New York on
-# 4 Mbit/s uplinks, and a datacenter relay beside them or in Singapore,
-# across its uplink, at one seed: where the swarm stops stalling, and how
-# much of the deficit the relay carries at each round trip.
+# 4 Mbit/s uplinks, and a datacenter relay beside them or in London, across
+# its uplink, at one seed, under the flow controller: where the swarm stops
+# stalling, and how much of the deficit the relay carries at each round
+# trip (its meter_samples). A minute's stream keeps each job under 15
+# minutes here.
 
 package = "strims-sim"
 target = "scenarios"
 test = "wan_relay"
-slot_mem_gib = 1.25
+slot_mem_gib = 1.5
 
 [arms]
 main = "c0cbbbb01"
@@ -17,12 +19,13 @@ STRIMS_SIM_TCP = "1"
 STRIMS_SIM_SERIES = "1"
 STRIMS_SIM_ARRIVALS = "trickle"
 STRIMS_SIM_HOSTILE = "off"
-STRIMS_SIM_STREAM_SECS = "120"
+STRIMS_SIM_STREAM_SECS = "60"
 STRIMS_SIM_VIEWER_UP_MBIT = "4"
+STRIMS_SIM_CONTROLLER = "flow"
 
 [axes]
-STRIMS_SIM_RELAY_CITY = ["new-york", "singapore"]
-STRIMS_SIM_RELAY_MBIT = ["50", "100", "150", "200", "250", "300", "400"]
+STRIMS_SIM_RELAY_CITY = ["new-york", "london"]
+STRIMS_SIM_RELAY_MBIT = ["300", "400", "550"]
 STRIMS_SIM_SEED = ["1"]
 
 [canary]
