@@ -682,8 +682,8 @@ func (s *Sim) report() *fleet.Telemetry {
 	for _, a := range s.accounts {
 		for _, n := range a.live() {
 			r := fleet.RelayReport{
-				ID: n.id(), Name: n.n.Name, Location: n.n.Location, Plan: n.n.Plan, State: n.n.State, Serving: n.serving(),
-				Routed: n.routed, EgressMbps: n.egressMbps, Ingress: ingress[n],
+				ID: n.id(), Name: n.n.Name, Location: n.n.Location, Plan: n.n.Plan, State: n.n.State, CreatedAt: n.n.CreatedAt,
+				Serving: n.serving(), Routed: n.routed, EgressMbps: n.egressMbps, Ingress: ingress[n],
 			}
 			r.PaidThrough, _ = a.bill.PaidThrough(n.n.ID, s.now)
 			for id := range n.swarms {

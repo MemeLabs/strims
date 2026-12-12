@@ -371,7 +371,8 @@ func (r *Reconciler) env(w World) *env {
 		if _, ok := idx[id]; !ok {
 			n := r.created[id].n
 			t.Relays = append(t.Relays, fleet.RelayReport{
-				ID: id, Name: n.Name, Location: n.Location, Plan: n.Plan, State: n.State, PaidThrough: n.PaidThrough,
+				ID: id, Name: n.Name, Location: n.Location, Plan: n.Plan, State: n.State, CreatedAt: n.CreatedAt,
+				PaidThrough: n.PaidThrough,
 			})
 		}
 	}

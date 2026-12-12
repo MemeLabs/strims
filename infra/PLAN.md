@@ -122,13 +122,6 @@ Forward-looking work only. What exists is described by the code.
   capped below its estimate never reads saturated (90 % of the estimate),
   so its swarms' relay share falls and milp buys less while their viewers
   stall.
-- milp: count a relay's capacity only while it serves or is within its
-  lead time and boot: retire a node not serving by its lead time's p95
-  plus boot, and plan without relays that stopped reporting. Today the
-  solve counts every provisioning or running relay, so one stuck booting or
-  gone dark covers its hub while its swarms stay short: in the outages
-  scenario milp keeps 34 stuck fsn1 nodes a seed to the week's end and
-  scores 2.9 times its week (seeds 1-4).
 - milp: price traffic by account pool in the objective, beside the full-load
   price per Mbps it picks offers by.
 - milp: forecast from each region's daily profile, learned from telemetry.

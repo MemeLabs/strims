@@ -122,6 +122,8 @@ type RelayReport struct {
 	Location string
 	Plan     string
 	State    cloud.State
+	// CreatedAt is when the node was ordered.
+	CreatedAt time.Time
 	// PaidThrough is when the node's current billing increment ends.
 	PaidThrough time.Time
 	// Serving is true once the relay's node runs and its service is up.

@@ -66,11 +66,23 @@ type Controller struct {
 	// Floor is the regions kept at least one relay, so viewers there can
 	// bootstrap.
 	Floor []string
+	// LeadTime is the lead time's p95 of an offer with none measured, by
+	// plan kind.
+	LeadTime map[cloud.PlanKind]time.Duration
+	// Grace is how long past its lead time's p95 a node may take to serve
+	// before its capacity stops counting: its boot, its report's delay and
+	// the lead time's tail.
+	Grace time.Duration
+	// Avoid is how long an account's location is left out of the buys once
+	// a relay there stopped counting.
+	Avoid time.Duration
 
 	viewer   fleet.Viewer
 	plan     *plan
 	solvedAt time.Time
 	tracks   map[fleet.SwarmID]*track
+	// avoid is when each account's avoided locations may be bought at again.
+	avoid map[string]map[string]time.Time
 	// Solves counts the solves.
 	Solves int
 }
@@ -81,7 +93,9 @@ func New() *Controller {
 		SolveEvery: 5 * time.Minute, Horizon: time.Hour, Lookahead: 10 * time.Minute, Headroom: 0.4, Util: 0.7,
 		MinViewers: 3, RelayShare: 0.6, HubsPerSwarm: 3, MinMbps: 150, MaxBuy: 40, Uncovered: 2, EtaRTT: 180 * time.Millisecond,
 		Reconnect: 5 * time.Second, Gap: 0.02, AbsGap: 0.05, MaxNodes: 2000, Floor: []string{"north-america", "europe", "asia"},
-		viewer: fleet.Viewer{CatalogTTL: 6 * time.Hour}, tracks: map[fleet.SwarmID]*track{},
+		LeadTime: map[cloud.PlanKind]time.Duration{cloud.KindCloud: 5 * time.Minute, cloud.KindMetal: 7 * 24 * time.Hour},
+		Grace:    20 * time.Minute, Avoid: time.Hour,
+		viewer: fleet.Viewer{CatalogTTL: 6 * time.Hour}, tracks: map[fleet.SwarmID]*track{}, avoid: map[string]map[string]time.Time{},
 	}
 }
 
@@ -97,15 +111,28 @@ type track struct {
 
 var _ fleet.Persistent = (*Controller)(nil)
 
-// Save keeps the swarms' tracks: their relay shares are learned.
-func (c *Controller) Save() ([]byte, error) { return json.Marshal(c.tracks) }
+// saved is what a restart keeps.
+type saved struct {
+	// Tracks are the swarms' trends and learned relay shares.
+	Tracks map[fleet.SwarmID]*track `json:"tracks"`
+	// Avoid outlives the relays that set it.
+	Avoid map[string]map[string]time.Time `json:"avoid"`
+}
+
+func (c *Controller) Save() ([]byte, error) { return json.Marshal(saved{c.tracks, c.avoid}) }
 
 func (c *Controller) Load(b []byte) error {
-	t := map[fleet.SwarmID]*track{}
-	if err := json.Unmarshal(b, &t); err != nil {
+	var sv saved
+	if err := json.Unmarshal(b, &sv); err != nil {
 		return err
 	}
-	c.tracks = t
+	if sv.Tracks == nil {
+		sv.Tracks = map[fleet.SwarmID]*track{}
+	}
+	if sv.Avoid == nil {
+		sv.Avoid = map[string]map[string]time.Time{}
+	}
+	c.tracks, c.avoid = sv.Tracks, sv.Avoid
 	return nil
 }
 
@@ -127,6 +154,7 @@ func (c *Controller) Step(ctx context.Context, env fleet.Env) (*fleet.Desired, e
 	}
 	now := env.Now()
 	c.observe(v, now)
+	c.shun(v, now)
 	if c.plan == nil || now.Sub(c.solvedAt) >= c.SolveEvery || c.outgrown(v) {
 		p, err := c.solve(ctx, env, v)
 		if err != nil {
@@ -134,7 +162,7 @@ func (c *Controller) Step(ctx context.Context, env fleet.Env) (*fleet.Desired, e
 		}
 		c.plan, c.solvedAt = p, now
 	}
-	return c.apply(env, v), nil
+	return c.apply(now, v), nil
 }
 
 // assigned are the serving relays each swarm is on, its ingress aside.
@@ -192,6 +220,68 @@ func (c *Controller) observe(v *fleet.View, now time.Time) {
 			delete(c.tracks, id)
 		}
 	}
+}
+
+// counts is whether a relay's capacity counts: it serves, or it may still
+// start, within its lead time's p95 and Grace of its order.
+func (c *Controller) counts(r *fleet.RelayView, now time.Time) bool {
+	if r.State != cloud.StateProvisioning && r.State != cloud.StateRunning {
+		return false
+	}
+	if r.Serving {
+		return true
+	}
+	lead := c.LeadTime[r.Plan.Kind]
+	if r.Offering != nil && r.Offering.Offer.LeadTime.P95 > 0 {
+		lead = r.Offering.Offer.LeadTime.P95
+	}
+	return now.Before(r.CreatedAt.Add(lead + c.Grace))
+}
+
+// stalled is whether a provisioning or running relay stopped counting.
+func (c *Controller) stalled(r *fleet.RelayView, now time.Time) bool {
+	return (r.State == cloud.StateProvisioning || r.State == cloud.StateRunning) && !c.counts(r, now)
+}
+
+// shun avoids the locations of the stalled relays, but where a relay
+// ordered since serves: a lead time's tail stalls one in a working location.
+func (c *Controller) shun(v *fleet.View, now time.Time) {
+	type at struct{ account, location string }
+	served := map[at]time.Time{}
+	for _, r := range v.Relays {
+		if k := (at{r.ID.Account, r.Location}); r.Serving && r.CreatedAt.After(served[k]) {
+			served[k] = r.CreatedAt
+		}
+	}
+	for _, id := range sortedRelays(v.Relays) {
+		r := v.Relays[id]
+		if !c.stalled(r, now) {
+			continue
+		}
+		if t, ok := served[at{id.Account, r.Location}]; ok && !t.Before(r.CreatedAt) {
+			continue
+		}
+		if c.avoid[id.Account] == nil {
+			c.avoid[id.Account] = map[string]time.Time{}
+		}
+		c.avoid[id.Account][r.Location] = now.Add(c.Avoid)
+	}
+	for a, locs := range c.avoid {
+		for l, until := range locs {
+			if !now.Before(until) {
+				delete(locs, l)
+			}
+		}
+		if len(locs) == 0 {
+			delete(c.avoid, a)
+		}
+	}
+}
+
+// avoided is whether an offer's location is avoided.
+func (c *Controller) avoided(o *fleet.Offering, now time.Time) bool {
+	until, ok := c.avoid[o.Account][o.Offer.Location]
+	return ok && now.Before(until)
 }
 
 // outgrown is whether a swarm has half again the viewers its plan was made
@@ -277,15 +367,14 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 		return h
 	}
 	for _, id := range sortedRelays(v.Relays) {
-		r := v.Relays[id]
-		if r.State == cloud.StateProvisioning || r.State == cloud.StateRunning {
+		if r := v.Relays[id]; c.counts(r, now) {
 			h := hubOf(r.Place)
 			h.relays = append(h.relays, r)
 		}
 	}
 	best := map[geo.City][2]*fleet.Offering{}
 	for _, o := range v.Offerings {
-		if o.CapacityMbps < c.MinMbps || math.IsInf(o.PerMbps, 0) {
+		if o.CapacityMbps < c.MinMbps || math.IsInf(o.PerMbps, 0) || c.avoided(o, now) {
 			continue
 		}
 		b := best[o.Place.Hub]
@@ -455,7 +544,9 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 	}
 
 	for _, region := range c.Floor {
-		m.Row(floor[region], highs.GE, 1)
+		if len(floor[region]) > 0 {
+			m.Row(floor[region], highs.GE, 1)
+		}
 	}
 
 	sol, err := highs.Solve(ctx, c.Highs, &m, highs.Options{Gap: c.Gap, AbsGap: c.AbsGap, MaxNodes: c.MaxNodes})
@@ -519,12 +610,11 @@ func (c *Controller) keepCost(r *fleet.RelayView, now time.Time, T float64) floa
 	return r.Offering.PerMbps * r.Offering.CapacityMbps / cloud.Month.Hours() * end.Sub(from).Hours()
 }
 
-// apply keeps the relays the plan keeps, and those it doesn't until their
-// paid time; routes the serving ones it keeps; and puts each swarm on enough
-// relays at each hub of its plan.
-func (c *Controller) apply(env fleet.Env, v *fleet.View) *fleet.Desired {
+// apply keeps the relays the plan keeps, and until their paid time those it
+// doesn't and the stalled ones; routes the serving ones it keeps;
+// and puts each swarm on enough relays at each hub of its plan.
+func (c *Controller) apply(now time.Time, v *fleet.View) *fleet.Desired {
 	p := c.plan
-	now := env.Now()
 	d := fleet.NewDesired()
 	d.Buys = p.buys
 	type budget struct {
@@ -545,12 +635,19 @@ func (c *Controller) apply(env fleet.Env, v *fleet.View) *fleet.Desired {
 			continue
 		}
 		d.Keep[id] = true
+		paid := r.PaidThrough.Sub(now) <= 2*c.Interval()
+		if c.stalled(r, now) {
+			if paid && !ingress[id] {
+				delete(d.Keep, id)
+			}
+			continue
+		}
 		if r.State != cloud.StateRunning {
 			continue
 		}
 		kept, planned := p.keep[id]
 		if planned && !kept && !ingress[id] {
-			if r.PaidThrough.Sub(now) <= 2*c.Interval() {
+			if paid {
 				delete(d.Keep, id)
 			}
 			continue

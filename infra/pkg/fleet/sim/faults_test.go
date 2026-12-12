@@ -104,8 +104,18 @@ func TestOutages(t *testing.T) {
 			rcol, relays := readTable(t, dir, "fleet_relays")
 			for _, row := range relays {
 				id := row[rcol["account"]] + "/" + row[rcol["node"]]
-				if stuck[id] && row[rcol["state"]] == "running" {
+				if !stuck[id] {
+					continue
+				}
+				if row[rcol["state"]] == "running" {
 					t.Errorf("stuck %s ran", id)
+				}
+				// milp retires a node that never starts at its paid hour.
+				if cn == "milp" {
+					created, deleted := num(t, row[rcol["created_s"]]), row[rcol["deleted_s"]]
+					if deleted == "" || num(t, deleted)-created > 2*3600 {
+						t.Errorf("stuck %s, created at %.0f s, deleted at %q", id, created, deleted)
+					}
 				}
 			}
 			if cn == "milp" && len(stuck) == 0 {
@@ -113,4 +123,13 @@ func TestOutages(t *testing.T) {
 			}
 		})
 	}
+}
+
+func num(t *testing.T, s string) float64 {
+	t.Helper()
+	x, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return x
 }

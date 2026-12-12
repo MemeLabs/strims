@@ -175,7 +175,8 @@ func (a *account) Create(_ context.Context, spec cloud.NodeSpec) (*cloud.Node, e
 	a.w.next++
 	id := fleet.RelayID{Account: a.name, Node: fmt.Sprintf("n%d", a.w.next)}
 	a.w.relays[id] = &relay{name: spec.Name, plan: spec.Plan, loc: spec.Location, state: cloud.StateProvisioning, swarms: map[fleet.SwarmID]bool{}}
-	return &cloud.Node{Provider: a.name, ID: id.Node, Name: spec.Name, Plan: spec.Plan, Location: spec.Location, State: cloud.StateProvisioning}, nil
+	return &cloud.Node{Provider: a.name, ID: id.Node, Name: spec.Name, Plan: spec.Plan, Location: spec.Location, State: cloud.StateProvisioning,
+		CreatedAt: a.w.now}, nil
 }
 
 func (a *account) Get(context.Context, string) (*cloud.Node, error) { return nil, cloud.ErrUnsupported }
@@ -275,6 +276,7 @@ func TestConvergesOnceAndHolds(t *testing.T) {
 	r1 := w.add("a", "r1", false)
 	w.swarms["s1"] = nil
 	w.report()
+	t0 := w.now
 	c := &fixed{want: keepAll([]fleet.RelayID{r1}, "b1")}
 	l := &reconcile.Loop{Controller: c, Reconciler: reconcile.New(config())}
 	want(t, "first", step(t, l, w), "create b1", "route n1", "assign s1 n1")
@@ -282,7 +284,8 @@ func TestConvergesOnceAndHolds(t *testing.T) {
 	// flight, and nothing is made again.
 	want(t, "unreported", step(t, l, w))
 	tel := c.env.Telemetry()
-	if len(tel.Relays) != 2 || tel.Relays[1].Name != "b1" || !tel.Relays[0].Routed || !slices.Equal(tel.Swarms[0].Relays, []fleet.RelayID{r1}) {
+	if len(tel.Relays) != 2 || tel.Relays[1].Name != "b1" || !tel.Relays[1].CreatedAt.Equal(t0) || !tel.Relays[0].Routed ||
+		!slices.Equal(tel.Swarms[0].Relays, []fleet.RelayID{r1}) {
 		t.Errorf("in flight: %+v", tel)
 	}
 	w.report()
