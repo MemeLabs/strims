@@ -57,7 +57,7 @@ func TestFitSwarmRecoversItsModel(t *testing.T) {
 	sw := baseSwarm(t)
 	truth := sw
 	truth.Stall.Knee, truth.Stall.Width, truth.EtaRTT = 1.0, 0.05, 300*time.Millisecond
-	f, err := FitSwarm(sw, synthetic(t, truth, 0.03), 40, 7)
+	f, err := FitSwarm(sw, synthetic(t, truth, 0.03), FitOptions{Boots: 40, Seed: 7})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestFitSwarmSeesNoPenalty(t *testing.T) {
 	sw := baseSwarm(t)
 	truth := sw
 	truth.Stall.Knee, truth.Stall.Width, truth.EtaRTT = 1.1, 0.04, maxEta
-	f, err := FitSwarm(sw, synthetic(t, truth, 0.02), 0, 7)
+	f, err := FitSwarm(sw, synthetic(t, truth, 0.02), FitOptions{Seed: 7})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,11 +96,29 @@ func TestFitSwarmSeesNoPenalty(t *testing.T) {
 	}
 }
 
+func TestFitSwarmHoldsEta(t *testing.T) {
+	sw := baseSwarm(t)
+	truth := sw
+	truth.Stall.Knee, truth.Stall.Width, truth.EtaRTT = 1.0, 0.05, 300*time.Millisecond
+	held := sw
+	held.EtaRTT = truth.EtaRTT
+	f, err := FitSwarm(held, synthetic(t, truth, 0.03), FitOptions{Boots: 20, Seed: 7, HoldEta: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.EtaRTT != truth.EtaRTT || f.EtaRTTCI != [2]time.Duration{truth.EtaRTT, truth.EtaRTT} {
+		t.Errorf("held eta %v %v, want %v", f.EtaRTT, f.EtaRTTCI, truth.EtaRTT)
+	}
+	if math.Abs(f.Knee-1) > 0.03 || math.Abs(f.Width-0.05) > 0.015 {
+		t.Errorf("fit knee %.3f width %.4f, truth 1, 0.05", f.Knee, f.Width)
+	}
+}
+
 func TestHoldPredictsUnseenCells(t *testing.T) {
 	sw := baseSwarm(t)
 	truth := sw
 	truth.Stall.Knee, truth.Stall.Width, truth.EtaRTT = 1.0, 0.05, 300*time.Millisecond
-	f, err := FitSwarm(sw, synthetic(t, truth, 0.03), 40, 7)
+	f, err := FitSwarm(sw, synthetic(t, truth, 0.03), FitOptions{Boots: 40, Seed: 7})
 	if err != nil {
 		t.Fatal(err)
 	}

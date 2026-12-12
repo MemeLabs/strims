@@ -18,6 +18,7 @@ func fitCmd() *cobra.Command {
 	var scenario, hold string
 	var boots int
 	var seed uint64
+	var holdEta bool
 	c := &cobra.Command{
 		Use:   "fit POINTS",
 		Short: "Fit the swarm model's stall curve and distance penalty to strims-sim's wan_relay runs",
@@ -34,7 +35,7 @@ func fitCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			f, err := sim.FitSwarm(sc.Swarm, ps, boots, seed)
+			f, err := sim.FitSwarm(sc.Swarm, ps, sim.FitOptions{Boots: boots, Seed: seed, HoldEta: holdEta})
 			if err != nil {
 				return err
 			}
@@ -57,6 +58,7 @@ func fitCmd() *cobra.Command {
 	c.Flags().StringVarP(&scenario, "scenario", "s", "week", "scenario name or YAML file whose swarm knobs hold")
 	c.Flags().StringVar(&hold, "hold", "", "points of runs held out of the fit, to predict")
 	c.Flags().IntVar(&boots, "boots", 200, "refits to resampled runs for the intervals")
+	c.Flags().BoolVar(&holdEta, "hold-eta", false, "keep the scenario's eta_rtt and fit the stall curve alone")
 	c.Flags().Uint64Var(&seed, "seed", 1, "the resampling's seed")
 	return c
 }

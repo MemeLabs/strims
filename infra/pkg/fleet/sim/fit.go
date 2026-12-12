@@ -118,8 +118,23 @@ type SwarmFit struct {
 	RMSE  float64
 	Cells []CellFit
 	Rows  []RowKnee
-	// refits is the resampled runs' fits, in the search's space.
-	refits [][]float64
+	// refits is the resampled runs' fits.
+	refits []knobs
+}
+
+// knobs is a fit's stall curve and distance penalty.
+type knobs struct {
+	knee, width float64
+	eta         time.Duration
+}
+
+// FitOptions are FitSwarm's: Boots refits to runs resampled from Seed for
+// the intervals; HoldEta keeps the swarm's EtaRTT and fits the stall
+// curve alone.
+type FitOptions struct {
+	Boots   int
+	Seed    uint64
+	HoldEta bool
 }
 
 // Swarm is sw with the fitted knobs.
@@ -226,10 +241,11 @@ type model struct {
 
 // models computes the cells' slack at EtaRTT values, caching them.
 type models struct {
-	sw    Swarm
-	cells cellSet
-	mu    sync.Mutex
-	cache map[time.Duration]*model
+	sw      Swarm
+	holdEta bool
+	cells   cellSet
+	mu      sync.Mutex
+	cache   map[time.Duration]*model
 }
 
 func (m *models) at(eta time.Duration) (*model, error) {
@@ -262,7 +278,8 @@ func (md *model) predict(i int, sw *Swarm) float64 {
 	return sw.stallShare(md.slack[i])
 }
 
-// The fit's search space: knee, log width and log EtaRTT in seconds.
+// The fit's search space: knee, log width and, unless held, log EtaRTT
+// in seconds.
 const (
 	minWidth = 1e-4
 	minEta   = time.Millisecond
@@ -270,21 +287,24 @@ const (
 )
 
 // params reads x, EtaRTT to 0.1 %, the steps the cells' slack is cached at.
-func params(x []float64) (knee, width float64, eta time.Duration) {
-	e := math.Exp(math.Round(x[2]*1000)/1000) * float64(time.Second)
-	e = min(max(e, float64(minEta)), float64(maxEta))
-	return x[0], max(math.Exp(x[1]), minWidth), time.Duration(e)
+func (m *models) params(x []float64) knobs {
+	k := knobs{knee: x[0], width: max(math.Exp(x[1]), minWidth), eta: m.sw.EtaRTT}
+	if !m.holdEta {
+		e := math.Exp(math.Round(x[2]*1000)/1000) * float64(time.Second)
+		k.eta = time.Duration(min(max(e, float64(minEta)), float64(maxEta)))
+	}
+	return k
 }
 
 // sse is the minutes-weighted squared error of the cells' bad shares.
 func (m *models) sse(x []float64, s sample) float64 {
-	knee, width, eta := params(x)
-	md, err := m.at(eta)
+	k := m.params(x)
+	md, err := m.at(k.eta)
 	if err != nil {
 		return math.Inf(1)
 	}
 	sw := m.sw
-	sw.Stall.Knee, sw.Stall.Width = knee, width
+	sw.Stall.Knee, sw.Stall.Width = k.knee, k.width
 	var e float64
 	for i := range m.cells {
 		d := s.obs[i] - md.predict(i, &sw)
@@ -293,11 +313,17 @@ func (m *models) sse(x []float64, s sample) float64 {
 	return e
 }
 
-// start is the best of a grid over the three knobs.
+// start is the best of a grid over the knobs.
 func (m *models) start(s sample) ([]float64, error) {
 	best, at := math.Inf(1), []float64(nil)
-	for k := 0; k <= 28; k++ {
-		_, _, eta := params([]float64{0, 0, math.Log(10) * (-2 + 0.25*float64(k))})
+	etas := []time.Duration{m.sw.EtaRTT}
+	if !m.holdEta {
+		etas = etas[:0]
+		for k := 0; k <= 28; k++ {
+			etas = append(etas, m.params([]float64{0, 0, math.Log(10) * (-2 + 0.25*float64(k))}).eta)
+		}
+	}
+	for _, eta := range etas {
 		md, err := m.at(eta)
 		if err != nil {
 			return nil, err
@@ -312,7 +338,10 @@ func (m *models) start(s sample) ([]float64, error) {
 					e += s.w[i] * d * d
 				}
 				if e < best {
-					best, at = e, []float64{knee, math.Log(sw.Stall.Width), math.Log(eta.Seconds())}
+					best, at = e, []float64{knee, math.Log(sw.Stall.Width)}
+					if !m.holdEta {
+						at = append(at, math.Log(eta.Seconds()))
+					}
 				}
 			}
 		}
@@ -322,14 +351,14 @@ func (m *models) start(s sample) ([]float64, error) {
 
 // FitSwarm fits sw's stall curve (Knee and Width) and distance penalty
 // (EtaRTT) to runs, sw's other knobs held, by least squares on each cell's
-// bad share weighted by its minutes; boots refits to resampled runs give
-// the intervals.
-func FitSwarm(sw Swarm, points []Point, boots int, seed uint64) (*SwarmFit, error) {
+// bad share weighted by its minutes.
+func FitSwarm(sw Swarm, points []Point, o FitOptions) (*SwarmFit, error) {
 	cells := cellSet(cellsOf(points))
 	if len(cells) < 3 {
 		return nil, fmt.Errorf("sim: %d cells, at least 3 needed", len(cells))
 	}
-	m := &models{sw: sw, cells: cells, cache: map[time.Duration]*model{}}
+	boots := o.Boots
+	m := &models{sw: sw, holdEta: o.HoldEta, cells: cells, cache: map[time.Duration]*model{}}
 	all := cells.sample(nil)
 	x0, err := m.start(all)
 	if err != nil {
@@ -337,24 +366,23 @@ func FitSwarm(sw Swarm, points []Point, boots int, seed uint64) (*SwarmFit, erro
 	}
 	x := nelderMead(func(x []float64) float64 { return m.sse(x, all) }, x0)
 	f := &SwarmFit{}
-	f.Knee, f.Width, f.EtaRTT = params(x)
+	k := m.params(x)
+	f.Knee, f.Width, f.EtaRTT = k.knee, k.width, k.eta
 	f.RMSE = math.Sqrt(m.sse(x, all))
 
-	r := rand.New(rand.NewPCG(seed, 0x5eed))
+	r := rand.New(rand.NewPCG(o.Seed, 0x5eed))
 	samples := make([]sample, boots)
 	for b := range samples {
 		samples[b] = cells.sample(r)
 	}
-	fits := make([][]float64, boots)
+	f.refits = make([]knobs, boots)
 	parallel(boots, func(b int) {
-		fits[b] = nelderMead(func(y []float64) float64 { return m.sse(y, samples[b]) }, x)
+		f.refits[b] = m.params(nelderMead(func(y []float64) float64 { return m.sse(y, samples[b]) }, x))
 	})
-	f.refits = fits
 	if boots > 1 {
 		ks, ws, es := make([]float64, boots), make([]float64, boots), make([]float64, boots)
-		for b, y := range fits {
-			k, w, e := params(y)
-			ks[b], ws[b], es[b] = k, w, float64(e)
+		for b, k := range f.refits {
+			ks[b], ws[b], es[b] = k.knee, k.width, float64(k.eta)
 		}
 		f.KneeCI, f.WidthCI = interval(ks), interval(ws)
 		ei := interval(es)
@@ -426,14 +454,13 @@ func (f *SwarmFit) Hold(sw Swarm, points []Point, seed uint64) ([]HeldCell, erro
 	preds := make([][]float64, len(cells))
 	obs := make([][]float64, len(cells))
 	r := rand.New(rand.NewPCG(seed, 0x401d))
-	for _, y := range f.refits {
-		knee, width, eta := params(y)
-		bm, err := m.at(eta)
+	for _, k := range f.refits {
+		bm, err := m.at(k.eta)
 		if err != nil {
 			return nil, err
 		}
 		bsw := sw
-		bsw.Stall.Knee, bsw.Stall.Width = knee, width
+		bsw.Stall.Knee, bsw.Stall.Width = k.knee, k.width
 		s := cells.sample(r)
 		for i := range cells {
 			preds[i] = append(preds[i], bm.predict(i, &bsw))
