@@ -687,6 +687,30 @@ description = "The honest viewers' playout stalls of the runs at a playout delay
 macro = "bad_minutes_of"
 description = "The honest viewers' steady minutes of the runs, and those with a playout stall at a playout delay, with frames never read, and with either, a viewer's minute bad at most once, as the fleet sim counts them."
 
+[lake.fleet_runs]
+macro = "fleet_runs_of"
+unit = "currency"
+description = "fleetsim's runs, a row each: cell, arm and seed, score, cost by kind and in all, bad viewer-minutes by cause and in all and their share of the viewer-minutes, creates, refused creates, deletes, failures, peak relays, relay-hours, utilization, p95 lag and startup."
+
+[lake.fleet_relay_lives]
+macro = "fleet_relay_lives_of"
+unit = "s"
+description = "Each relay of fleetsim's runs: hub, location, plan, term and capacity, when it was created, served, failed and was deleted, its life (to its deletion, else the run's end) and its cost."
+
+[lake.fleet_churn]
+macro = "fleet_churn_of"
+description = "How fleetsim's runs' controllers churned their fleets: relays created in all and a day, the most created in a minute and an hour, the share of minutes with a create, deletes, and the deleted relays' lives (p10, p50, p90 h, the share under an hour)."
+
+[lake.fleet_rebuys]
+macro = "fleet_rebuys_of"
+unit = "fraction"
+description = "The relays fleetsim's runs deleted, and the share of them a relay created in the same hub within a given time replaced: a rebuy saves nothing on the bill and costs the viewers a relink."
+
+[lake.fleet_bad]
+macro = "fleet_bad_of"
+unit = "viewer-minutes"
+description = "fleetsim's runs' bad viewer-minutes at each tick, the fleet's, by cause and in all, beside its viewers, relays serving, demand and capacity."
+
 [lake.dynamics_phases]
 macro = "dynamics_phases"
 unit = "ms"
@@ -734,9 +758,19 @@ macro = "coverage_causes_of"
 description = "Why each late chunk was late: every cause of the attribution tree that holds (no seed child, defectors only, not written, written late, delivered late, departed), the first its cause, from the seed log, parents, arrivals and events."
 
 [dimensions.sim]
-description = "The sim a job ran: strims-sim (the real stack)."
-values = ["strims-sim"]
+description = "The sim a job ran: strims-sim (the real stack), or fleetsim (the fleet sim, infra/cmd/fleetsim: relay fleets' controllers over the swarm model)."
+values = ["strims-sim", "fleetsim"]
 column = "jobs.sim"
+
+[dimensions.scenario]
+description = "A fleetsim run's scenario (infra/pkg/fleet/sim/scenarios), its demand, market and swarm model: its cell, with `@<days>d` where the run cut it and `+<trace>` where a trace replaced its demand."
+values = ["week", "event", "month", "failures", "sold-out"]
+column = "jobs.test"
+
+[dimensions.fleet_controller]
+description = "The relay-fleet controller a fleetsim run ran (infra/pkg/fleet/controllers): its arm is the controller, `-oracle` where it was given the truth, and its `--set` settings."
+values = ["static", "reactive", "milp", "jsonctl"]
+column = "jobs.env['FLEETSIM_CONTROLLER']"
 
 [dimensions.cell]
 description = "A suite cell: one named setting of a sim's test and env (suite.TIERS' cells)."

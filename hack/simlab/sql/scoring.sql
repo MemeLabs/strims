@@ -3983,3 +3983,109 @@ CREATE OR REPLACE MACRO sctp_fit_of(a_side, b_side, t_side, at_node := 0, lo_s :
                NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, caveat
         FROM cav)
     ORDER BY split_part(reading, ' ', 1)::INT, reading;
+
+-- ---- fleetsim's runs (infra/cmd/fleetsim; fields.toml's fleetsim names) ----
+
+-- fleetsim's runs `runs` (a list of structs with a run's k and src), a row
+-- each: its cell, arm and seed, its score, its cost by kind and in all (in
+-- the base currency, currency), its bad viewer-minutes by cause and in all
+-- and their share of its viewer-minutes, its fleet's changes (creates,
+-- refused creates, deletes, failures), the most relays serving at once,
+-- their hours and utilization, and its viewers' p95 lag and startup.
+-- needs: rows.score rows.viewer_minutes rows.stranded_minutes
+CREATE OR REPLACE MACRO fleet_runs_of(runs) AS TABLE
+    WITH j_ AS (SELECT DISTINCT k, src FROM (SELECT unnest(runs, recursive := true))),
+    r_ AS (
+        SELECT r.*, j.stored_cell AS cell_, j.stored_arm AS arm_, j.seed AS seed_,
+               r.shortfall_minutes + r.stall_minutes + r.startup_minutes + r.outage_minutes + r.churn_minutes
+                   + r.stranded_minutes AS bad_
+        FROM rows r JOIN jobs j USING (k, src) WHERE (r.k, r.src) IN (SELECT k, src FROM j_))
+    SELECT k, src, cell_ AS cell, arm_ AS arm, seed_ AS seed, score, currency,
+           compute_cost + setup_cost + ipv4_cost + traffic_cost AS cost, compute_cost, setup_cost, ipv4_cost,
+           traffic_cost, price, viewer_minutes, bad_ AS bad_minutes, bad_ / nullif(viewer_minutes, 0) AS bad_share,
+           shortfall_minutes, stall_minutes, startup_minutes, outage_minutes, churn_minutes, stranded_minutes,
+           creates::BIGINT AS creates, create_errors::BIGINT AS create_errors, deletes::BIGINT AS deletes,
+           failures::BIGINT AS failures, peak_relays::BIGINT AS peak_relays, relay_hours, utilization, lag_p95_s,
+           startup_p95_s
+    FROM r_;
+
+-- The relays of fleetsim's runs `runs`, a row each: where (hub, location),
+-- on what (plan, term, capacity_mbps), when it was created, served, failed
+-- and was deleted (s from the run's start, NULL for what didn't happen),
+-- its life (created to deleted, else to the run's last tick, `ended`
+-- whether it was deleted), and its cost in the base currency.
+-- needs: fleet_relays fleet_ticks
+CREATE OR REPLACE MACRO fleet_relay_lives_of(runs) AS TABLE
+    WITH j_ AS (SELECT DISTINCT k, src FROM (SELECT unnest(runs, recursive := true))),
+    end_ AS (SELECT k, src, max(t_s) AS end_s FROM fleet_ticks SEMI JOIN j_ USING (k, src) GROUP BY k, src)
+    SELECT r.k, r.src, r.account, r.node, r.hub, r.location, r.plan, r.term, r.capacity_mbps, r.created_s,
+           r.serving_s, r.failed_s, r.deleted_s, coalesce(r.deleted_s, e.end_s) - r.created_s AS life_s,
+           r.deleted_s IS NOT NULL AS ended, r.state, r.cost
+    FROM fleet_relays r SEMI JOIN j_ USING (k, src) JOIN end_ e USING (k, src);
+
+-- The churn of fleetsim's runs `runs`, a row each: the relays the
+-- controller created (refusals aside) in all and a day, the most it created
+-- in a minute and in an hour, the share of the run's minutes with a create,
+-- the relays it deleted, and the lives of those it deleted (h: p10, p50 and
+-- p90, and the share under an hour).
+-- needs: fleet_actions fleet_relays fleet_ticks
+CREATE OR REPLACE MACRO fleet_churn_of(runs) AS TABLE
+    WITH j_ AS (SELECT DISTINCT k, src FROM (SELECT unnest(runs, recursive := true))),
+    end_ AS (SELECT k, src, max(t_s) AS end_s FROM fleet_ticks SEMI JOIN j_ USING (k, src) GROUP BY k, src),
+    creates_ AS (
+        SELECT k, src, t_s FROM fleet_actions SEMI JOIN j_ USING (k, src) WHERE kind = 'create' AND error IS NULL),
+    by_minute_ AS (SELECT k, src, floor(t_s / 60) AS minute, count(*) AS n FROM creates_ GROUP BY ALL),
+    by_hour_ AS (SELECT k, src, floor(t_s / 3600) AS hour, count(*) AS n FROM creates_ GROUP BY ALL),
+    made_ AS (
+        SELECT k, src, sum(n) AS creates, max(n) AS most_a_minute, count(*) AS minutes_with_creates
+        FROM by_minute_ GROUP BY k, src),
+    hours_ AS (SELECT k, src, max(n) AS most_an_hour FROM by_hour_ GROUP BY k, src),
+    lives_ AS (
+        SELECT k, src, count(*) AS deletes, sketch_quantile(life_s / 3600, 10) AS life_p10_h,
+               sketch_quantile(life_s / 3600, 50) AS life_p50_h, sketch_quantile(life_s / 3600, 90) AS life_p90_h,
+               avg((life_s < 3600)::INT) AS under_an_hour_share
+        FROM fleet_relay_lives_of(runs) WHERE ended GROUP BY k, src)
+    SELECT e.k, e.src, coalesce(m.creates, 0)::BIGINT AS creates,
+           coalesce(m.creates, 0) / nullif(e.end_s / 86400, 0) AS creates_a_day,
+           coalesce(m.most_a_minute, 0)::BIGINT AS most_creates_a_minute,
+           coalesce(h.most_an_hour, 0)::BIGINT AS most_creates_an_hour,
+           coalesce(m.minutes_with_creates, 0) / nullif(e.end_s / 60, 0) AS minutes_with_creates_share,
+           coalesce(l.deletes, 0)::BIGINT AS deletes, l.life_p10_h, l.life_p50_h, l.life_p90_h, l.under_an_hour_share
+    FROM end_ e LEFT JOIN made_ m USING (k, src) LEFT JOIN hours_ h USING (k, src) LEFT JOIN lives_ l USING (k, src);
+
+-- The relays fleetsim's runs `runs` deleted, by run: how many, and how many
+-- of them a relay created in the same hub within `within_s` after its
+-- deletion replaced (a rebuy: the bill saved nothing, the viewers relinked),
+-- and their share.
+-- needs: fleet_relays
+CREATE OR REPLACE MACRO fleet_rebuys_of(runs, within_s) AS TABLE
+    WITH j_ AS (SELECT DISTINCT k, src FROM (SELECT unnest(runs, recursive := true))),
+    r_ AS (SELECT k, src, node, hub, created_s, deleted_s FROM fleet_relays SEMI JOIN j_ USING (k, src)),
+    gone_ AS (
+        SELECT d.k, d.src, d.node,
+               EXISTS (SELECT 1 FROM r_ c WHERE c.k = d.k AND c.src = d.src AND c.hub = d.hub
+                                             AND c.created_s > d.deleted_s AND c.created_s <= d.deleted_s + within_s)
+                   AS rebought
+        FROM r_ d WHERE d.deleted_s IS NOT NULL)
+    SELECT k, src, count(*)::BIGINT AS deletes, count(*) FILTER (WHERE rebought)::BIGINT AS rebought,
+           count(*) FILTER (WHERE rebought) / count(*) AS rebought_share
+    FROM gone_ GROUP BY k, src;
+
+-- The bad viewer-minutes of fleetsim's runs `runs` at each tick, the
+-- fleet's (its swarms' summed), by cause and in all, beside the tick's
+-- viewers, relays serving, demand and capacity.
+-- needs: fleet_swarm_ticks fleet_ticks
+CREATE OR REPLACE MACRO fleet_bad_of(runs) AS TABLE
+    WITH j_ AS (SELECT DISTINCT k, src FROM (SELECT unnest(runs, recursive := true))),
+    s_ AS (
+        SELECT k, src, tick, sum(shortfall_minutes) AS shortfall_minutes, sum(stall_minutes) AS stall_minutes,
+               sum(startup_minutes) AS startup_minutes, sum(outage_minutes) AS outage_minutes,
+               sum(churn_minutes) AS churn_minutes, sum(stranded_minutes) AS stranded_minutes
+        FROM fleet_swarm_ticks SEMI JOIN j_ USING (k, src) GROUP BY k, src, tick)
+    SELECT t.k, t.src, t.tick, t.t_s, t.viewers, t.relays_serving, t.demand_mbps, t.capacity_mbps,
+           coalesce(s.shortfall_minutes, 0) AS shortfall_minutes, coalesce(s.stall_minutes, 0) AS stall_minutes,
+           coalesce(s.startup_minutes, 0) AS startup_minutes, coalesce(s.outage_minutes, 0) AS outage_minutes,
+           coalesce(s.churn_minutes, 0) AS churn_minutes, coalesce(s.stranded_minutes, 0) AS stranded_minutes,
+           coalesce(s.shortfall_minutes + s.stall_minutes + s.startup_minutes + s.outage_minutes + s.churn_minutes
+                    + s.stranded_minutes, 0) AS bad_minutes
+    FROM fleet_ticks t SEMI JOIN j_ USING (k, src) LEFT JOIN s_ s USING (k, src, tick);
