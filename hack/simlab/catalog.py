@@ -3548,7 +3548,7 @@ def scoring_consts(suite=None):
             # reads as a child's departure, and the one link_opens_of and
             # first_checks_of time from.
             "phases": "[" + ", ".join(q(p) for p in a.VOCAB["phases"]) + "]",
-            "tail": q(query.TAIL),
+            "tail": q(query.TAIL), "steady": q(vocab.named("phases", "steady")),
             "kind_depart": q(vocab.named("kinds", "depart")), "kind_crash": q(vocab.named("kinds", "crash")),
             "kind_join": q(vocab.named("kinds", "join")),
             # simlab.sketch's buckets a doubling (sketch_floor's).

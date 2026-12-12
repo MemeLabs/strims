@@ -870,6 +870,41 @@ CREATE OR REPLACE MACRO stall_rate_of(runs, delay_ms) AS TABLE
            coalesce(st.stalled_ms, 0) AS stalled_ms, coalesce(st.durations, []) AS durations
     FROM watched_ w FULL JOIN stalled_ st USING (k, src, phase);
 
+-- The honest viewers' steady minutes in the runs `runs`, a list of
+-- structs with a run's `k` and `src` (other fields left alone), and those
+-- with a playout stall at a delay of `delay_ms`, a viewer's minute
+-- stalled at most once: k, src, minutes, stalled. A viewer's minute is
+-- its seconds there (viewer_seconds) in its @{steady} phase
+-- (viewer_phases_of) that fall in one of the run's minutes (sec // 60),
+-- each a sixtieth; it is stalled where a stall of the sims' `stalls`
+-- tables (t_ms for stall_ms) overlaps those seconds. A unit the viewer
+-- never read is no stall (`stalls`). Dishonest viewers (viewers.hostile)
+-- are left out.
+-- needs: stalls viewer_seconds viewers viewer_phases verdict_seconds
+CREATE OR REPLACE MACRO stalled_minutes_of(runs, delay_ms) AS TABLE
+    WITH j_ AS (SELECT DISTINCT k, src FROM (SELECT unnest(runs, recursive := true))),
+    at_ AS (SELECT delay_ms::BIGINT AS d),
+    honest_ AS (SELECT w.k, w.src, w.viewer FROM viewers w SEMI JOIN j_ USING (k, src) WHERE NOT w.hostile),
+    spans_ AS (SELECT p.k, p.src, p.viewer, p.start, p.stop FROM viewer_phases_of(runs) p
+               SEMI JOIN honest_ USING (k, src, viewer) WHERE p.phase = @{steady}),
+    secs_ AS (
+        SELECT v.k, v.src, v.viewer, v.sec // 60 AS minute, count(*) AS n
+        FROM viewer_seconds v JOIN spans_ p ON p.k = v.k AND p.src = v.src AND p.viewer = v.viewer
+                                           AND v.sec >= p.start AND v.sec < p.stop
+        GROUP BY ALL),
+    overlaps_ AS (
+        SELECT s.k, s.src, s.viewer, greatest(s.t_ms // 1000, p.start) AS lo,
+               least((s.t_ms + greatest(s.stall_ms, 1) - 1) // 1000, p.stop - 1) AS hi
+        FROM stalls s JOIN spans_ p ON p.k = s.k AND p.src = s.src AND p.viewer = s.viewer
+        WHERE s.delay_ms = (SELECT d FROM at_)),
+    stalled_ AS (
+        SELECT DISTINCT k, src, viewer, unnest(range(lo // 60, hi // 60 + 1)) AS minute
+        FROM overlaps_ WHERE lo <= hi),
+    hit_ AS (SELECT x.k, x.src, x.n FROM secs_ x SEMI JOIN stalled_ USING (k, src, viewer, minute))
+    SELECT j_.k, j_.src, coalesce((SELECT sum(n) FROM secs_ x WHERE x.k = j_.k AND x.src = j_.src), 0) / 60 AS minutes,
+           coalesce((SELECT sum(n) FROM hit_ h WHERE h.k = j_.k AND h.src = j_.src), 0) / 60 AS stalled
+    FROM j_;
+
 -- The honest viewers' lag each second of the runs `jobs`, a list of
 -- structs with a job's `k` (its tables its own source's, jobs.src; other
 -- fields left alone, so a side serves): k, src, viewer, sec, lag_ms,
