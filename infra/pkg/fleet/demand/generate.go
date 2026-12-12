@@ -206,8 +206,8 @@ func (g *gen) schedule() {
 		if g.r.Float64() < p.Channels.CloudIngress {
 			ingress = CloudIngress
 		}
-		seedUp := geo.Residential[accessT.Pick(g.r)].Value.UpMbps()
 		bitrate := p.Channels.Bitrates[bitT.Pick(g.r)].Mbps
+		seedUp := g.seedUplink(accessT, bitrate)
 		share := audience(home, p.Channels.HomeShare)
 		var taken [][2]time.Duration
 		n := draw.Poisson(g.r, p.Channels.SessionsPerWeek*p.Days/7)
@@ -258,6 +258,17 @@ func (g *gen) schedule() {
 		g.streams = append(g.streams, s)
 		g.share = append(g.share, shares[i])
 	}
+}
+
+// seedUplink draws a home seed's uplink among the residential accesses
+// with at least twice the bitrate.
+func (g *gen) seedUplink(t draw.Table, bitrate float64) float64 {
+	for range 64 {
+		if up := geo.Residential[t.Pick(g.r)].Value.UpMbps(); up >= 2*bitrate {
+			return up
+		}
+	}
+	return geo.Fiber.UpMbps()
 }
 
 // diurnal is the audience at a local hour over its daily peak.

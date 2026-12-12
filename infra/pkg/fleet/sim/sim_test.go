@@ -1,0 +1,67 @@
+// Copyright 2026 Strims contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package sim_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/MemeLabs/strims/infra/pkg/fleet"
+	"github.com/MemeLabs/strims/infra/pkg/fleet/controllers/static"
+	"github.com/MemeLabs/strims/infra/pkg/fleet/sim"
+)
+
+func scenario(t *testing.T, name string, days float64) *sim.Scenario {
+	sc, err := sim.LoadScenario(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc.Demand.Days = min(sc.Demand.Days, days)
+	return sc
+}
+
+func run(t *testing.T, sc *sim.Scenario, c fleet.Controller, o sim.Options) *sim.Result {
+	r, err := sim.Run(context.Background(), sc, c, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestStaticDay(t *testing.T) {
+	r := run(t, scenario(t, "week", 1), static.New(), sim.Options{Seed: 1})
+	b, _ := json.MarshalIndent(r, "", "  ")
+	t.Logf("%s", b)
+	if r.ViewerMinutes == 0 || r.Cost.Total().Amount <= 0 || r.PeakRelays == 0 {
+		t.Errorf("result %+v", r)
+	}
+}
+
+// TestDeterministic runs every scenario's first day twice per controller:
+// the tables must be the same bytes.
+func TestDeterministic(t *testing.T) {
+	for _, name := range sim.Scenarios() {
+		for _, mk := range []func() fleet.Controller{func() fleet.Controller { return static.New() }} {
+			dirs := [2]string{t.TempDir(), t.TempDir()}
+			for _, d := range dirs {
+				run(t, scenario(t, name, 1), mk(), sim.Options{Seed: 7, Out: d})
+			}
+			es, err := os.ReadDir(dirs[0])
+			if err != nil || len(es) == 0 {
+				t.Fatalf("%s: tables %v %v", name, es, err)
+			}
+			for _, e := range es {
+				a, _ := os.ReadFile(filepath.Join(dirs[0], e.Name()))
+				b, _ := os.ReadFile(filepath.Join(dirs[1], e.Name()))
+				if !bytes.Equal(a, b) {
+					t.Errorf("%s %s: %s differs between runs", name, mk().Name(), e.Name())
+				}
+			}
+		}
+	}
+}
