@@ -4,13 +4,16 @@ Forward-looking work only. What exists is described by the code.
 
 ## Production path
 
-- Let relays accept a shared path, so one latency-routed name can front them
-  all: the WS listener takes only `/<own profile key>`
-  (`crates/strims-node/src/transport.rs`), and invitations pin one relay's
-  key.
-- Put the relays on one network, so a viewer bootstrapped through any relay
-  finds a swarm's holders on the others; today each is an island with its
-  own (`infra/fleet/image/relay.sh`).
+- Run every relay as a device of one fleet profile, so one latency-routed
+  name fronts them all at one `/<profile key>` path and a viewer
+  bootstrapped through any relay finds a swarm's holders on the others.
+  Today each relay makes its own profile and network on first boot and
+  keeps its password beside its store (`infra/fleet/image/relay.sh`). A
+  relay's `strims-svc` boots without a profile, and the controller unlocks
+  it by signing in: with a pairing token from a replica the first time,
+  with the password after a restart. The password stays in the controller
+  and the relay's memory. The reconciler deletes a retired relay's device
+  record.
 - Route cloud pushes to their ingress relay through the same latency name.
 - Have relays report what `fleet.Telemetry` carries: state, egress, the
   swarms they seed, and per swarm the viewers bootstrapped through them and
@@ -19,10 +22,17 @@ Forward-looking work only. What exists is described by the code.
 - Add a saturation signal to relays' reports (send queue, drops or CPU)
   beside their egress, which alone can't tell a swarm needing less from a
   relay capped below its estimate.
-- Give each relay an agent beside `strims-svc` that sends its reports and
-  applies its autoseed rules, over an authenticated channel of its own to
-  the controller. The UI API, which controls the whole node, stays on
-  loopback (`infra/fleet/image/relay.sh`).
+- Serve `strims-svc`'s API on the relay pod's IP, where the controller
+  signs in, sets autoseed rules and reads reports; today it listens on
+  loopback. Take the relay pod off the host network, its public ports as
+  hostPorts, so its IP is on the cluster's WireGuard overlay and a
+  NetworkPolicy admits the controller alone; on the host network the pod
+  IP is the node's public address (`infra/fleet/k8s/relay.yaml`). Measure
+  the veth and NAT this puts on the relay's egress; if they cost, bind the
+  API to the node's `flannel-wg` address instead.
+- Sign in only to relays on nodes the accounts list as bought: the k3s
+  join token rides in user data, so a node joined with a leaked one would
+  otherwise be handed the fleet's password.
 - Build a production `fleet.Env`: the accounts in `infra/pkg/cloud`,
   `SwarmControl` as relays' autoseed rules, and `DNS` as a latency-routed
   record provider (Route53 or similar), which `infra/pkg` doesn't have yet.
@@ -46,13 +56,13 @@ Forward-looking work only. What exists is described by the code.
   checks or the reconciler: the sim's name answers only relays that serve
   (`routedNow`), and the deployed Cloudflare records check nothing.
 - Boot a bought node into a relay from its `NodeSpec`: user data that
-  starts the relay image from a registry it can reach, its TLS certificate
-  (a shared wildcard or ACME per node), its secrets and profile, and the
-  fleet's labels. milp buys with a name, location and plan alone, and
-  today's relays run as k3s workloads (`infra/fleet`).
+  joins the fleet's k3s cluster with the fleet's labels, as
+  `infra/fleet/cloud-init.yaml.tftpl` does, so the relay DaemonSet and its
+  certificate reach it. milp buys with a name, location and plan alone.
 - Run the controller as a service: a command that builds the production
   `Env` and steps the controller and reconciler, ships the HiGHS binary,
-  holds the accounts' credentials, and keeps what a restart can't observe
+  holds the accounts' credentials and the fleet profile's password, and
+  keeps what a restart can't observe
   (milp's learned relay shares).
 - Run a controller in shadow against production telemetry, the reconciler
   with its actions off, logging the actions it would take, before it acts.
