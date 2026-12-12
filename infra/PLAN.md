@@ -14,15 +14,50 @@ Forward-looking work only. What exists is described by the code.
 - Route cloud pushes to their ingress relay through the same latency name.
 - Have relays report what `fleet.Telemetry` carries: state, egress, the
   swarms they seed, and per swarm the viewers bootstrapped through them and
-  their upload to it.
+  their upload to it. The node's metrics (`strims.debug.v1.Debug`) have no
+  count of viewers by the relay they bootstrapped through.
 - Add a saturation signal to relays' reports (send queue, drops or CPU)
   beside their egress, which alone can't tell a swarm needing less from a
   relay capped below its estimate.
+- Give each relay an agent beside `strims-svc` that sends its reports and
+  applies its autoseed rules, over an authenticated channel of its own to
+  the controller. The UI API, which controls the whole node, stays on
+  loopback (`infra/fleet/image/relay.sh`).
 - Build a production `fleet.Env`: the accounts in `infra/pkg/cloud`,
   `SwarmControl` as relays' autoseed rules, and `DNS` as a latency-routed
   record provider (Route53 or similar), which `infra/pkg` doesn't have yet.
-- Run a controller in shadow against production telemetry, logging the
-  actions it would take, before it acts.
+  Its telemetry lists the accounts' nodes that carry the fleet's label,
+  booting ones included, beside the relays' reports: from reports alone
+  milp buys a booting node again at each solve, and from every node it
+  would retire the k3s server.
+- Put a reconciler between the controllers and the `Env`. A controller
+  returns a desired state: the relays kept, the relays routed, each
+  swarm's relays, and buys as named nodes (a taken name is a buy done). The
+  reconciler converges to it from what it observes (the labelled nodes,
+  the relays' reports), holding actions in flight until reports confirm
+  them; acts idempotently, each action with its own deadline and backoff
+  and a failure kept to its account or object; retires in order (unroute,
+  wait out the DNS TTL and drain, delete); and enforces spend and rate
+  limits and a kill switch. jsonctl's replies become a desired state too.
+  Today milp acts on the `Env` itself and diffs swarms against its own
+  memory: a restart orphans its assignments and reuses its node names,
+  which `Create` refuses, and one failed call ends the step.
+- Unroute relays that stop serving, through the DNS provider's health
+  checks or the reconciler: the sim's name answers only relays that serve
+  (`routedNow`), and the deployed Cloudflare records check nothing.
+- Boot a bought node into a relay from its `NodeSpec`: user data that
+  starts the relay image from a registry it can reach, its TLS certificate
+  (a shared wildcard or ACME per node), its secrets and profile, and the
+  fleet's labels. milp buys with a name, location and plan alone, and
+  today's relays run as k3s workloads (`infra/fleet`).
+- Run the controller as a service: a command that builds the production
+  `Env` and steps the controller and reconciler, ships the HiGHS binary,
+  holds the accounts' credentials, and keeps what a restart can't observe
+  (milp's learned relay shares).
+- Run a controller in shadow against production telemetry, the reconciler
+  with its actions off, logging the actions it would take, before it acts.
+- Retire the hand-listed relays in `infra/fleet/main.tf` and their
+  Cloudflare records (`dns.tf`) once the controller makes the relays.
 - Retire the legacy infra CLI (`infra/cmd/cli`, `infra/internal`,
   `infra/pkg/node`) once the controller replaces it, when the user says.
 
@@ -50,6 +85,17 @@ Forward-looking work only. What exists is described by the code.
   a bias by account and location and a spread by node, the controllers'
   estimate (`fleet.Capacity`) unchanged. Today a node's capacity is that
   estimate exactly, so no controller meets a relay that underdelivers.
+- Give the market the failures a real outage brings: account APIs that
+  error or time out for a span, creates that never run, nodes that run but
+  never serve, and blackouts that silence a location's running nodes; and
+  score a controller's failed step rather than end the run. Today an outage
+  only sells offers out, which milp buys around: all of Hetzner out across
+  the week's second evening peak costs 48 % more and adds no bad minutes (seeds
+  1-4).
+- Run the reconciler under the controllers, with actions that take time,
+  fail or are lost, and controllers that restart, so the sim scores what
+  ships. Today the sim's levers act at once and fail only where a relay is
+  gone or full.
 - Refit the swarm model's path efficiency, and fit its added lag, to
   strims-sim runs with relays past 38 ms from their viewers under the flow
   controller (`hack/sim-farm/matrices/relay-fit*.toml`, `fleetsim fit`, a
@@ -86,6 +132,19 @@ Forward-looking work only. What exists is described by the code.
   capped below its estimate never reads saturated (90 % of the estimate),
   so its swarms' relay share falls and milp buys less while their viewers
   stall.
+- Keep stepping through an account's outage: an account whose API fails is
+  down, its offers leave the view and its nodes stay as they are. Today an
+  error from any account's catalog, availability, create or delete ends the
+  step (`fleet.Viewer.View`, milp), freezing routing, assignments and buys
+  at every vendor.
+- milp: back off an offer, location or account whose creates are refused,
+  so the next solve buys elsewhere. Today it asks again at every solve
+  while the account's availability lists the offer.
+- milp: count a relay's capacity only while it serves or is within its
+  lead time and boot: retire a node not serving by its lead time's p95
+  plus boot, and plan without relays that stopped reporting. Today the
+  solve counts every provisioning or running relay, so one stuck booting or
+  gone dark covers its hub while its swarms stay short.
 - milp: price traffic by account pool in the objective, beside the full-load
   price per Mbps it picks offers by.
 - milp: forecast from each region's daily profile, learned from telemetry.
