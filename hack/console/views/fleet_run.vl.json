@@ -1,0 +1,306 @@
+{
+  "hover": {
+    "x": "t_h"
+  },
+  "vconcat": [
+    {
+      "title": "Demand against the serving relays' capacity and the fleet's egress (Mbit/s)",
+      "width": "container",
+      "height": 150,
+      "hover": {
+        "tooltip": [
+          {
+            "field": "t_h",
+            "title": "h",
+            "format": ",.2f"
+          },
+          {
+            "field": "series"
+          },
+          {
+            "field": "value",
+            "format": ",.1f"
+          }
+        ]
+      },
+      "transform": [
+        {
+          "filter": "datum.track === 'load'"
+        }
+      ],
+      "mark": {
+        "type": "line",
+        "interpolate": "step-after",
+        "tooltip": true
+      },
+      "encoding": {
+        "x": {
+          "field": "t_h",
+          "type": "quantitative",
+          "title": null,
+          "scale": {
+            "zero": false
+          }
+        },
+        "y": {
+          "field": "value",
+          "type": "quantitative",
+          "title": "Mbit/s"
+        },
+        "color": {
+          "field": "series",
+          "type": "nominal",
+          "title": null,
+          "scale": {
+            "domain": [
+              "demand",
+              "capacity",
+              "egress"
+            ]
+          }
+        },
+        "tooltip": [
+          {
+            "field": "t_h",
+            "title": "h",
+            "format": ",.2f"
+          },
+          {
+            "field": "series"
+          },
+          {
+            "field": "value",
+            "format": ",.1f"
+          }
+        ]
+      }
+    },
+    {
+      "title": "Relays live, serving and routed",
+      "width": "container",
+      "height": 150,
+      "hover": {
+        "tooltip": [
+          {
+            "field": "t_h",
+            "title": "h",
+            "format": ",.2f"
+          },
+          {
+            "field": "series"
+          },
+          {
+            "field": "value",
+            "format": ",.1f"
+          }
+        ]
+      },
+      "transform": [
+        {
+          "filter": "datum.track === 'relays'"
+        }
+      ],
+      "mark": {
+        "type": "line",
+        "interpolate": "step-after",
+        "tooltip": true
+      },
+      "encoding": {
+        "x": {
+          "field": "t_h",
+          "type": "quantitative",
+          "title": null,
+          "scale": {
+            "zero": false
+          }
+        },
+        "y": {
+          "field": "value",
+          "type": "quantitative",
+          "title": "relays"
+        },
+        "color": {
+          "field": "series",
+          "type": "nominal",
+          "title": null,
+          "scale": {
+            "domain": [
+              "live",
+              "serving",
+              "routed"
+            ]
+          }
+        },
+        "tooltip": [
+          {
+            "field": "t_h",
+            "title": "h",
+            "format": ",.2f"
+          },
+          {
+            "field": "series"
+          },
+          {
+            "field": "value",
+            "format": ",.1f"
+          }
+        ]
+      }
+    },
+    {
+      "title": "Bad viewer-minutes by cause, each bin",
+      "width": "container",
+      "height": 150,
+      "hover": {
+        "tooltip": [
+          {
+            "field": "t_h",
+            "title": "h",
+            "format": ",.2f"
+          },
+          {
+            "field": "series"
+          },
+          {
+            "field": "value",
+            "format": ",.1f"
+          }
+        ]
+      },
+      "transform": [
+        {
+          "filter": "datum.track === 'bad'"
+        }
+      ],
+      "mark": {
+        "type": "area",
+        "interpolate": "step-after",
+        "tooltip": true
+      },
+      "encoding": {
+        "x": {
+          "field": "t_h",
+          "type": "quantitative",
+          "title": null,
+          "scale": {
+            "zero": false
+          }
+        },
+        "y": {
+          "field": "value",
+          "type": "quantitative",
+          "title": "viewer-minutes",
+          "stack": "zero"
+        },
+        "color": {
+          "field": "series",
+          "type": "nominal",
+          "title": null,
+          "scale": {
+            "domain": [
+              "shortfall_minutes",
+              "stall_minutes",
+              "startup_minutes",
+              "outage_minutes",
+              "churn_minutes",
+              "stranded_minutes"
+            ]
+          }
+        },
+        "tooltip": [
+          {
+            "field": "t_h",
+            "title": "h",
+            "format": ",.2f"
+          },
+          {
+            "field": "series"
+          },
+          {
+            "field": "value",
+            "format": ",.1f"
+          }
+        ]
+      }
+    },
+    {
+      "title": "The controller's creates and deletes, each bin",
+      "width": "container",
+      "height": 120,
+      "hover": {
+        "tooltip": [
+          {
+            "field": "t_h",
+            "title": "h",
+            "format": ",.2f"
+          },
+          {
+            "field": "series"
+          },
+          {
+            "field": "value",
+            "format": ",.1f"
+          }
+        ]
+      },
+      "transform": [
+        {
+          "filter": "datum.track === 'actions'"
+        }
+      ],
+      "mark": {
+        "type": "bar",
+        "tooltip": true
+      },
+      "encoding": {
+        "x": {
+          "field": "t_h",
+          "type": "quantitative",
+          "title": null,
+          "scale": {
+            "zero": false
+          }
+        },
+        "y": {
+          "field": "value",
+          "type": "quantitative",
+          "title": "relays"
+        },
+        "color": {
+          "field": "series",
+          "type": "nominal",
+          "title": null,
+          "scale": {
+            "domain": [
+              "creates",
+              "deletes"
+            ]
+          }
+        },
+        "tooltip": [
+          {
+            "field": "t_h",
+            "title": "h",
+            "format": ",.2f"
+          },
+          {
+            "field": "series"
+          },
+          {
+            "field": "value",
+            "format": ",.1f"
+          }
+        ]
+      }
+    }
+  ],
+  "resolve": {
+    "scale": {
+      "x": "shared",
+      "color": "independent"
+    },
+    "legend": {
+      "color": "independent"
+    }
+  }
+}

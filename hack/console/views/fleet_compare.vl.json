@@ -1,0 +1,116 @@
+{
+  "facet": {
+    "row": {
+      "field": "cell",
+      "type": "nominal",
+      "title": null,
+      "header": {
+        "labelFontSize": 12,
+        "labelFontWeight": 600,
+        "labelAngle": 0,
+        "labelAlign": "left"
+      }
+    },
+    "column": {
+      "field": "metric",
+      "type": "nominal",
+      "title": null,
+      "sort": [
+        "score",
+        "cost",
+        "bad share",
+        "creates a day",
+        "rebuy share",
+        "life p50 (h)"
+      ],
+      "header": {
+        "labelFontSize": 12
+      }
+    }
+  },
+  "spec": {
+    "width": 150,
+    "height": {
+      "step": 22
+    },
+    "layer": [
+      {
+        "mark": {
+          "type": "point",
+          "filled": true,
+          "opacity": 0.6,
+          "tooltip": true,
+          "cursor": "pointer"
+        },
+        "encoding": {
+          "y": {
+            "field": "arm",
+            "type": "nominal",
+            "title": null,
+            "axis": {
+              "labelLimit": 220
+            }
+          },
+          "x": {
+            "field": "value",
+            "type": "quantitative",
+            "title": null,
+            "scale": {
+              "zero": false
+            }
+          },
+          "color": {
+            "field": "arm",
+            "type": "nominal",
+            "legend": null
+          },
+          "tooltip": [
+            {
+              "field": "cell"
+            },
+            {
+              "field": "arm"
+            },
+            {
+              "field": "seed"
+            },
+            {
+              "field": "metric"
+            },
+            {
+              "field": "value",
+              "format": ",.4~g"
+            },
+            {
+              "field": "k"
+            }
+          ]
+        }
+      },
+      {
+        "mark": {
+          "type": "tick",
+          "thickness": 2,
+          "size": 16,
+          "color": "#2a2925"
+        },
+        "encoding": {
+          "y": {
+            "field": "arm",
+            "type": "nominal"
+          },
+          "x": {
+            "aggregate": "mean",
+            "field": "value",
+            "type": "quantitative"
+          }
+        }
+      }
+    ]
+  },
+  "resolve": {
+    "scale": {
+      "x": "independent"
+    }
+  }
+}

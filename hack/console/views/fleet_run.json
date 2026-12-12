@@ -1,0 +1,22 @@
+{
+  "title": "Fleet run",
+  "description": "One fleetsim run (an experiment's scenario, controller and seed) as tracks on one time axis in hours, a value per 10 minutes (wider bins past two weeks): the streams' demand against the serving relays' capacity and the fleet's egress (Mbit/s), the relays live, serving and routed, the bad viewer-minutes by cause (fleet_bad_of), and the controller's creates and deletes (fleet_actions).",
+  "params": [
+    {
+      "name": "exp",
+      "kind": "exp"
+    },
+    {
+      "name": "cell",
+      "kind": "cell"
+    },
+    {
+      "name": "arm",
+      "kind": "arm"
+    },
+    {
+      "name": "seed",
+      "kind": "seed"
+    }
+  ]
+}

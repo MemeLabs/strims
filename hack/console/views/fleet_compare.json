@@ -1,0 +1,16 @@
+{
+  "title": "Fleet compare",
+  "description": "A fleetsim experiment's controllers (arms) cell by cell, each seed a point and the arm's mean a tick: score, cost, the share of viewer-minutes bad, creates a day, the share of deletes a create in the same hub replaced within the minutes picked (a rebuy), and the deleted relays' median life (fleet_runs_of, fleet_churn_of, fleet_rebuys_of).",
+  "params": [
+    {
+      "name": "exp",
+      "kind": "exp"
+    },
+    {
+      "name": "t",
+      "kind": "number",
+      "default": 10,
+      "label": "rebuy within (min)"
+    }
+  ]
+}

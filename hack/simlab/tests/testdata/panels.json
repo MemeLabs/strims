@@ -28,6 +28,66 @@
     }
   ],
   "experiments": [],
+  "fleet_compare": [
+    {
+      "id": "0",
+      "path": "0",
+      "time": null,
+      "x2": null,
+      "encoded": [
+        "cell",
+        "metric",
+        "value",
+        "arm"
+      ]
+    }
+  ],
+  "fleet_run": [
+    {
+      "id": "Demand against the serving relays' capacity and the fleet's egress (Mbit/s)",
+      "path": "0",
+      "time": "t_h",
+      "x2": null,
+      "encoded": [
+        "t_h",
+        "value",
+        "series"
+      ]
+    },
+    {
+      "id": "Relays live, serving and routed",
+      "path": "1",
+      "time": "t_h",
+      "x2": null,
+      "encoded": [
+        "t_h",
+        "value",
+        "series"
+      ]
+    },
+    {
+      "id": "Bad viewer-minutes by cause, each bin",
+      "path": "2",
+      "time": "t_h",
+      "x2": null,
+      "encoded": [
+        "t_h",
+        "value",
+        "series"
+      ]
+    },
+    {
+      "id": "The controller's creates and deletes, each bin",
+      "path": "3",
+      "time": "t_h",
+      "x2": null,
+      "encoded": [
+        "t_h",
+        "value",
+        "series"
+      ]
+    }
+  ],
   "meter_error": [
     {
       "id": "The meter's reading ÷ the node's uplink across seeds (1 exact; colour the share of seeds in each 0.05 band)",
