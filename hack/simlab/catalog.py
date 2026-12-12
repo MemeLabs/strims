@@ -322,7 +322,9 @@ t_ms), and to each other ON (k, src, node, peer, peer_incarnation, seq)
 with seed_sends.how = 'push': a cancel's push or none, a check's with
 seed_sends.t_ms = due_ms; a send meets every CANCEL of its chunk; the
 path probes (path_probes) to viewers on node and on peer, the link's
-other end.
+other end. fleetsim's tables: fleet_swarm_ticks to fleet_ticks USING (k,
+src, tick), fleet_actions to fleet_relays USING (k, src, account, node), and
+fleet_relays to fleet_bills USING (k, src, account).
 
   SELECT e.cell, e.arm_label, count(*) AS runs, sum(c.collapsed::INT) AS collapsed
   FROM experiment_jobs e

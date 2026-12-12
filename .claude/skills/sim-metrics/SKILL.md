@@ -15,7 +15,10 @@ line), its tables (CSV beside a schema file each) and its events. Every
 name it records is declared in `crates/strims-wan/fields.toml` (its
 schema is `hack/simlab/spec.py`): `python3 hack/simlab/vocab.py write`
 generates its typed names from it, which it writes through
-(`crates/strims-sim/src/fields.rs`). The ppspp sim
+(`crates/strims-sim/src/fields.rs`). fleetsim (`infra/cmd/fleetsim`, the
+relay-fleet controllers' sim) is the second: its row and `fleet_*`
+tables are declared there too, written through
+`infra/pkg/fleet/sim/fields.go`; it records no events. The ppspp sim
 (`crates/strims-ppspp/tests/sim.rs`) is a correctness harness: it
 records nothing the lab reads.
 `hack/simlab/store_host.py` folds a job's tables into the cache, and the
