@@ -152,12 +152,9 @@ on it is in `CONVENTIONS.md`.
   - invite shortlinks: the UI's `/invite/<code>` page asks
     `InviteLink.GetInvitation` at `/api/invite`, which nothing serves:
     serve it from codes the owner mints, or point the page at the
-    bootstrap API's invitations;
-  - a container image, for infra's leader, seeder and invites
-    deployments.
+    bootstrap API's invitations.
 - Desktop: a desktop app (Tauri, say) with strims-svc as its node.
-- Mobile: the `android/` and `ios/` apps have no node bridge; bind
-  strims-node-core with uniffi.
+- Mobile: apps on a uniffi binding of strims-node-core.
 - strims-node's TLS runs on ring, which compiles C, so each desktop and
   mobile cross build needs a C toolchain for its target.
 

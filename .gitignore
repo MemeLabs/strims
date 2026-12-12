@@ -6,7 +6,6 @@ dist
 *.wasm
 **/infra.yaml
 **/*.sqlite
-.gradle
 **/*key.json
 *.prof
 .env
