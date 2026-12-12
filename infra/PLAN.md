@@ -58,8 +58,6 @@ Forward-looking work only. What exists is described by the code.
   with its actions off, logging the actions it would take, before it acts.
 - Retire the hand-listed relays in `infra/fleet/main.tf` and their
   Cloudflare records (`dns.tf`) once the controller makes the relays.
-- Retire the legacy infra CLI (`infra/cmd/cli`, `infra/internal`,
-  `infra/pkg/node`) once the controller replaces it, when the user says.
 
 ## Market
 

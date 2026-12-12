@@ -66,4 +66,4 @@ jobs:
     - name: Install HiGHS
       run: hack/highs/install.sh
     - name: Test
-      run: go test `go list ./... | grep -v internal/models`
+      run: go test ./...

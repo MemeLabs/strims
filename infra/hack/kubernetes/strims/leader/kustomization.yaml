@@ -1,6 +1,0 @@
-resources:
-- configmap.yaml
-- deployment.yaml
-- podmonitor.yaml
-commonLabels:
-  strims.gg/app: leader

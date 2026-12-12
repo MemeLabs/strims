@@ -3,7 +3,6 @@
 vendor linguist-vendored
 go.sum linguist-generated
 pnpm-lock.yaml linguist-generated
-infra/internal/models/** linguist-generated
 ios/App/App/ProtoBuf/** linguist-generated
 ios/App/App.xcodeproj/** linguist-generated
 ios/App/App/Info.plist linguist-generated

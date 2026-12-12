@@ -144,10 +144,7 @@ on it is in `CONVENTIONS.md`.
     closing its connection releases it;
   - an HTTP health check;
   - a Prometheus `/metrics` endpoint rendering the Debug service's
-    snapshot. infra's `mock-stream-exporter` scrapes `:1971/metrics` for
-    delimited `io.prometheus.client.MetricFamily` messages and reads the
-    gauge `strims_debug_mock_stream_latency_ms{id,swarm_id}`, each mock
-    stream reader's last segment latency;
+    snapshot, each mock stream reader's last segment latency among it;
   - on the HLS listener: keep-alive over HTTP/1.1, Range requests, CORS
     preflight, and a cap per address, the bootstrap API's event streams
     included, so one client's slow, idle or streaming connections can't
