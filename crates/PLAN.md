@@ -341,8 +341,10 @@ and dropped are in `TRIED.md`.
      100 and 106, Sao Paulo 105 and 115): 19-25 KiB a link a round trip.
      Its links are window-bound in 3 % of samples, with 130 KiB of window,
      32 KiB unacked and nothing unsent in 96 %, so the relay sends all it is
-     given. infra/PLAN.md's fit of the distance penalty past about 120 ms
-     waits on this.
+     given. It sets in by 72 ms: over 8 seeds, London's relay carries
+     200-230 Mbit/s on uplinks from 400 to 1200 Mbit/s, Sao Paulo's
+     170-190, and their viewers' bad minutes don't fall. infra/PLAN.md's
+     fit of the distance penalty waits on this.
    - A relay with few links reads a standing queue once each backs up a
      window, so its drained reading is what those links deliver, not its
      uplink: star-3-10's viewers (20 Mbit/s uplinks) read about 550 KB/s
