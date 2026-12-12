@@ -343,8 +343,10 @@ and dropped are in `TRIED.md`.
      32 KiB unacked and nothing unsent in 96 %, so the relay sends all it is
      given. It sets in by 72 ms: over 8 seeds, London's relay carries
      200-230 Mbit/s on uplinks from 400 to 1200 Mbit/s, Sao Paulo's
-     170-190, and their viewers' bad minutes don't fall. infra/PLAN.md's
-     fit of the distance penalty waits on this.
+     170-190, and their viewers' bad minutes don't fall. At 38 ms it bites
+     one seed of 4: Dallas's relay misses seed 4's frames below 340 Mbit/s,
+     with or without its sheds (0.883 delivered at 280 without them).
+     infra/PLAN.md's fit of the distance penalty waits on this.
    - Make the flow controller's relay keep its children when its own
      queue rises, declining new ones instead. In strims-sim's `wan_relay`,
      100 viewers in New York on 4 Mbit/s uplinks beside a 280 Mbit/s
