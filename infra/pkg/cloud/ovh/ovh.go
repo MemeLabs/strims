@@ -60,9 +60,9 @@ type endpoint struct {
 // endpoints are the API endpoints; ovh-ca also serves the USD-billed world
 // subsidiary (WE), and CAD-billed accounts there set subsidiary CA.
 var endpoints = map[string]endpoint{
-	"ovh-us": {"https://api.us.ovhcloud.com/1.0", "https://us.ovhcloud.com/auth/oauth2/token", "US"},
-	"ovh-ca": {"https://ca.api.ovh.com/1.0", "https://ca.ovh.com/auth/oauth2/token", "WE"},
-	"ovh-eu": {"https://eu.api.ovh.com/1.0", "https://www.ovh.com/auth/oauth2/token", "FR"},
+	"ovh-us": {"https://api.us.ovhcloud.com/1.0", "https://auth.us.ovhcloud.com/oauth2/token", "US"},
+	"ovh-ca": {"https://api.ca.ovhcloud.com/1.0", "https://auth.ca.ovhcloud.com/oauth2/token", "WE"},
+	"ovh-eu": {"https://api.eu.ovhcloud.com/1.0", "https://auth.eu.ovhcloud.com/oauth2/token", "FR"},
 }
 
 const (

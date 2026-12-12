@@ -1,7 +1,7 @@
 [
   {
     "method": "POST",
-    "url": "https://us.ovhcloud.com/auth/oauth2/token",
+    "url": "https://auth.us.ovhcloud.com/oauth2/token",
     "request": "grant_type=client_credentials\u0026scope=all",
     "status": 200,
     "header": {

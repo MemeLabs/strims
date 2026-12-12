@@ -20,9 +20,9 @@ if not zone:
     sys.exit(f"no fleet.{env}.zone in ~/.strims/config.yaml")
 
 # The OVH account's one Public Cloud project.
-OVH = {"ovh-us": ("https://us.ovhcloud.com/auth/oauth2/token", "https://api.us.ovhcloud.com/1.0"),
-       "ovh-ca": ("https://ca.ovh.com/auth/oauth2/token", "https://ca.api.ovh.com/1.0"),
-       "ovh-eu": ("https://www.ovh.com/auth/oauth2/token", "https://eu.api.ovh.com/1.0")}
+OVH = {"ovh-us": ("https://auth.us.ovhcloud.com/oauth2/token", "https://api.us.ovhcloud.com/1.0"),
+       "ovh-ca": ("https://auth.ca.ovhcloud.com/oauth2/token", "https://api.ca.ovhcloud.com/1.0"),
+       "ovh-eu": ("https://auth.eu.ovhcloud.com/oauth2/token", "https://api.eu.ovhcloud.com/1.0")}
 def ovh_project(a):
     token_url, api = OVH[a["endpoint"]]
     form = {"grant_type": "client_credentials", "client_id": a["client_id"], "client_secret": a["client_secret"], "scope": "all"}

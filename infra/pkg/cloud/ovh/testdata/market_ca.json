@@ -1,7 +1,7 @@
 [
   {
     "method": "POST",
-    "url": "https://ca.ovh.com/auth/oauth2/token",
+    "url": "https://auth.ca.ovhcloud.com/oauth2/token",
     "request": "grant_type=client_credentials\u0026scope=all",
     "status": 200,
     "header": {
@@ -16,7 +16,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -27,7 +27,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -55,7 +55,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/GRA",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/GRA",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -95,7 +95,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/EU-WEST-PAR",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/EU-WEST-PAR",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -161,7 +161,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/DE1",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/DE1",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -235,7 +235,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/EU-SOUTH-MIL",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/EU-SOUTH-MIL",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -301,7 +301,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/DE",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/DE",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -341,7 +341,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/BHS5",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/BHS5",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -403,7 +403,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/BHS",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/BHS",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -443,7 +443,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/RBX-ARCHIVE",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/RBX-ARCHIVE",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -468,7 +468,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/RBX",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/RBX",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -498,7 +498,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/CA-EAST-TOR",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/CA-EAST-TOR",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -528,7 +528,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/GRA11",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/GRA11",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -602,7 +602,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/RBX-A",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/RBX-A",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -676,7 +676,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/SBG",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/SBG",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -716,7 +716,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/UK",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/UK",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -756,7 +756,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/SBG5",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/SBG5",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -830,7 +830,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/UK1",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/UK1",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -892,7 +892,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/WAW",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/WAW",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -932,7 +932,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/WAW1",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/WAW1",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -994,7 +994,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/flavor",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/flavor",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -11612,7 +11612,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/order/catalog/public/cloud?ovhSubsidiary=WE",
+    "url": "https://api.ca.ovhcloud.com/1.0/order/catalog/public/cloud?ovhSubsidiary=WE",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -15745,7 +15745,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/GRA",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/GRA",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -15785,7 +15785,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/EU-WEST-PAR",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/EU-WEST-PAR",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -15851,7 +15851,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/DE1",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/DE1",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -15925,7 +15925,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/DE",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/DE",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -15965,7 +15965,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/EU-SOUTH-MIL",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/EU-SOUTH-MIL",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -16031,7 +16031,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/RBX-A",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/RBX-A",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -16105,7 +16105,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/BHS",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/BHS",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -16145,7 +16145,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/SBG",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/SBG",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -16185,7 +16185,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/BHS5",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/BHS5",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -16247,7 +16247,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/GRA11",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/GRA11",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -16321,7 +16321,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/SBG5",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/SBG5",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -16395,7 +16395,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/UK",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/UK",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -16435,7 +16435,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/UK1",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/UK1",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -16497,7 +16497,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/WAW",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/WAW",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -16537,7 +16537,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/region/WAW1",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/region/WAW1",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -16599,7 +16599,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/quota",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/quota",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -17104,7 +17104,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/instance",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/instance",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -17113,7 +17113,7 @@
   },
   {
     "method": "GET",
-    "url": "https://ca.api.ovh.com/1.0/cloud/project/cloudtestproject/usage/current",
+    "url": "https://api.ca.ovhcloud.com/1.0/cloud/project/cloudtestproject/usage/current",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
