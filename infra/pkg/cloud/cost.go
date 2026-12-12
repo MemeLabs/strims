@@ -22,15 +22,17 @@ func MonthlyCost(o Offer, t Term, l Load) (Money, error) {
 	if t.Increment <= 0 {
 		return Money{}, fmt.Errorf("cloud: term %q has no increment", t.Name)
 	}
-	cost := t.Rate.Amount * math.Ceil(float64(Month)/float64(t.Increment))
-	if t.Increment > Month {
-		cost = t.Rate.Amount * float64(Month) / float64(t.Increment)
-	}
 	if t.Cap != nil {
 		if err := sameCurrency(t.Rate, *t.Cap); err != nil {
 			return Money{}, err
 		}
-		cost = min(cost, t.Cap.Amount)
+	}
+	cost := termCharge(t, int(math.Ceil(float64(Month)/float64(t.Increment))))
+	if t.Increment > Month {
+		cost = t.Rate.Amount * float64(Month) / float64(t.Increment)
+		if t.Cap != nil {
+			cost = min(cost, t.Cap.Amount)
+		}
 	}
 	if t.Setup.Amount != 0 {
 		if err := sameCurrency(t.Rate, t.Setup); err != nil {
@@ -42,17 +44,14 @@ func MonthlyCost(o Offer, t Term, l Load) (Money, error) {
 		if err := sameCurrency(t.Rate, *o.IPv4); err != nil {
 			return Money{}, err
 		}
-		cost += o.IPv4.Amount
+		cost += ipv4Charge(*o.IPv4, Month)
 	}
-	if o.Traffic.Metered {
-		egress := l.EgressMbps * 1e6 / 8 * Month.Seconds()
-		billable := egress - float64(o.Traffic.Included) - float64(l.Headroom)
-		if billable > 0 {
-			if err := sameCurrency(t.Rate, o.Traffic.OveragePerGB); err != nil {
-				return Money{}, err
-			}
-			cost += billable / 1e9 * o.Traffic.OveragePerGB.Amount
+	egress := l.EgressMbps * 1e6 / 8 * Month.Seconds()
+	if over := overage(o.Traffic, egress, allowance(o.Traffic, Month)+float64(l.Headroom)); over > 0 {
+		if err := sameCurrency(t.Rate, o.Traffic.OveragePerGB); err != nil {
+			return Money{}, err
 		}
+		cost += over
 	}
 	return Money{Amount: cost, Currency: t.Rate.Currency}, nil
 }
