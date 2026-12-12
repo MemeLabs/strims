@@ -1,0 +1,37 @@
+# strims-sim's wan_relay, run with --local: 100 viewers in New York on
+# 4 Mbit/s uplinks, and a datacenter relay beside them or in Singapore,
+# across its uplink, at one seed: where the swarm stops stalling, and how
+# much of the deficit the relay carries at each round trip.
+
+package = "strims-sim"
+target = "scenarios"
+test = "wan_relay"
+slot_mem_gib = 3
+
+[arms]
+main = "17071729e"
+
+[env]
+STRIMS_SIM_JOB = "1"
+STRIMS_SIM_TCP = "1"
+STRIMS_SIM_SERIES = "1"
+STRIMS_SIM_ARRIVALS = "trickle"
+STRIMS_SIM_HOSTILE = "off"
+STRIMS_SIM_STREAM_SECS = "120"
+STRIMS_SIM_VIEWER_UP_MBIT = "4"
+
+[axes]
+STRIMS_SIM_RELAY_CITY = ["new-york", "singapore"]
+STRIMS_SIM_RELAY_MBIT = ["5", "25", "50", "75", "100", "150", "250"]
+STRIMS_SIM_SEED = ["1"]
+
+[canary]
+STRIMS_SIM_STREAM_SECS = "10"
+
+[report]
+columns = [
+  "delivery:mean",
+  "lag_p50_ms:median",
+  "lag_p99_ms:median",
+  "seed_data_share:mean",
+]
