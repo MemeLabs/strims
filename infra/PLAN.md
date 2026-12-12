@@ -28,11 +28,16 @@ Forward-looking work only. What exists is described by the code.
   is the node's public address: hostPorts would put WebRTC's UDP behind
   flannel's `--random-fully` masquerade. The downward API doesn't expose
   the address: `relay.sh` reads it from the interface (iproute2 in the
-  image), waiting for flannel to configure it, and the controller derives
-  it from the node's `spec.podCIDR`.
-- Sign in only to relays on nodes the accounts list as bought: the k3s
-  join token rides in user data, so a node joined with a leaked one would
-  otherwise be handed the fleet's password.
+  image), waiting for flannel to configure it. The controller watches the
+  nodes labelled `strims.gg/role=relay` with client-go, under a
+  ClusterRole that gets, lists and watches nodes, and takes each one's
+  address as the network address of its IPv4 `spec.podCIDRs` entry, which
+  flannel puts on `flannel-wg`.
+- Sign in only to relays whose node matches one the accounts list as
+  bought, by name (the VM's hostname, which the controller chose) and by
+  `ExternalIP` (k3s's `node-external-ip`, the VM's public address), from
+  the same node watch: the k3s join token rides in user data, so a node
+  joined with a leaked one would otherwise be handed the fleet's password.
 - Build a production `fleet.Env`: the accounts in `infra/pkg/cloud`,
   `SwarmControl` as relays' autoseed rules, and `DNS` as a latency-routed
   record provider (Route53 or similar), which `infra/pkg` doesn't have yet.
