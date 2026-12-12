@@ -5758,3 +5758,501 @@ notes.strims-sim = "The model's (`Assoc::in_flight`, which leaves out chunks mar
 sims = ["strims-sim"]
 type = "bool"
 description = "Whether the packet's chunks were read from its length, its contents hidden (an association whose packets only a capture shows, inside DTLS); false where the model or the stack's own log says them."
+
+# --- fleetsim (infra/cmd/fleetsim): the fleet sim's runs ---------------------------
+
+[rows.currency]
+sims = ["fleetsim"]
+type = "text"
+description = "The snapshot's base currency, which the run's costs, its score and its price are in."
+
+[rows.compute_cost]
+sims = ["fleetsim"]
+type = "num"
+unit = "currency"
+description = "What the vendors charged for the run's nodes' compute, their started increments through their commitments and notices, in the base currency."
+
+[rows.setup_cost]
+sims = ["fleetsim"]
+type = "num"
+unit = "currency"
+description = "The setup fees of the run's nodes' terms, in the base currency."
+
+[rows.ipv4_cost]
+sims = ["fleetsim"]
+type = "num"
+unit = "currency"
+description = "What the run's nodes' public IPv4 addresses cost over their lives, in the base currency."
+
+[rows.traffic_cost]
+sims = ["fleetsim"]
+type = "num"
+unit = "currency"
+description = "What the accounts' egress past their allowances cost, in the base currency."
+
+[rows.price]
+sims = ["fleetsim"]
+type = "num"
+unit = "currency"
+description = "What the scenario charges for each bad viewer-minute in the score, in the base currency."
+
+[rows.score]
+sims = ["fleetsim"]
+type = "num"
+unit = "currency"
+description = "The run's score, lower better: its four costs plus `price` times its bad viewer-minutes."
+
+[rows.viewer_minutes]
+sims = ["fleetsim"]
+type = "num"
+unit = "viewer-minutes"
+description = "The minutes the run's viewers watched, stranded viewers' included."
+
+[rows.shortfall_minutes]
+sims = ["fleetsim"]
+type = "num"
+unit = "viewer-minutes"
+description = "Viewer-minutes bad because the swarm model gave a city less than the swarm's shortfall line of the stream, each such minute bad whole."
+
+[rows.stall_minutes]
+sims = ["fleetsim"]
+type = "num"
+unit = "viewer-minutes"
+description = "Viewer-minutes bad from stalls on thin supply: each city's viewer-minutes above the shortfall line times the stall curve's share at the swarm's slack."
+
+[rows.startup_minutes]
+sims = ["fleetsim"]
+type = "num"
+unit = "viewer-minutes"
+description = "Viewer-minutes joining viewers spent before they played, charged at the tick each joined."
+
+[rows.outage_minutes]
+sims = ["fleetsim"]
+type = "num"
+unit = "viewer-minutes"
+description = "Viewer-minutes of streams whose push had no relay to reach, every viewer's minute bad."
+
+[rows.churn_minutes]
+sims = ["fleetsim"]
+type = "num"
+unit = "viewer-minutes"
+description = "Viewer-minutes relinking after a relay that supplied a swarm left it: the relay's share of the swarm's supply times its viewers times the scenario's reconnect time."
+
+[rows.stranded_minutes]
+sims = ["fleetsim"]
+type = "num"
+unit = "viewer-minutes"
+description = "Viewer-minutes of viewers no relay bootstrapped, every one bad."
+
+[rows.startup_p50_s]
+sims = ["fleetsim"]
+type = "num"
+unit = "s"
+description = "The median of joining viewers' startup times, weighted by viewers; 0 with no joins."
+
+[rows.startup_p95_s]
+sims = ["fleetsim"]
+type = "num"
+unit = "s"
+description = "The 95th percentile of joining viewers' startup times, weighted by viewers; 0 with no joins."
+
+[rows.lag_p50_s]
+sims = ["fleetsim"]
+type = "num"
+unit = "s"
+description = "The median of viewers' lag behind the stream over the run's ticks, weighted by viewer-minutes."
+
+[rows.lag_p95_s]
+sims = ["fleetsim"]
+type = "num"
+unit = "s"
+description = "The 95th percentile of viewers' lag behind the stream over the run's ticks, weighted by viewer-minutes."
+
+[rows.ingress_drops]
+sims = ["fleetsim"]
+type = "int"
+description = "Times a relay carrying a stream's push stopped serving, the push reconnecting to another."
+
+[rows.creates]
+sims = ["fleetsim"]
+type = "int"
+description = "The nodes the controller created."
+
+[rows.create_errors]
+sims = ["fleetsim"]
+type = "int"
+description = "The controller's creates the vendors refused (a quota, an offer sold out)."
+
+[rows.deletes]
+sims = ["fleetsim"]
+type = "int"
+description = "The nodes the controller deleted."
+
+[rows.failures]
+sims = ["fleetsim"]
+type = "int"
+description = "The nodes that failed under the scenario's failure rate."
+
+[rows.assigns]
+sims = ["fleetsim"]
+type = "int"
+description = "The swarms the controller assigned to relays."
+
+[rows.unassigns]
+sims = ["fleetsim"]
+type = "int"
+description = "The swarms the controller took off relays."
+
+[rows.peak_relays]
+sims = ["fleetsim"]
+type = "int"
+description = "The most relays serving at any tick."
+
+[rows.relay_hours]
+sims = ["fleetsim"]
+type = "num"
+unit = "h"
+description = "The hours relays served, summed over relays."
+
+[rows.utilization]
+sims = ["fleetsim"]
+type = "num"
+unit = "fraction"
+description = "Serving relays' egress over their capacity, weighted by their serving hours."
+
+[rows.unmeasured]
+sims = ["fleetsim"]
+type = "json"
+description = "The plans the run's nodes ran without a measured relay capacity, as account/plan, sized from their NIC or CPU count."
+
+[tables.fleet_ticks]
+sims = ["fleetsim"]
+grain = "tick of the run, from 0 through its last"
+keys = "k, tick"
+joins = "fleet_swarm_ticks USING (k, src, tick); fleet_actions USING (k, src, tick)"
+description = "The fleet at each tick: its viewers and streams, its relays live, serving and routed, their egress and capacity, the streams' demand, and what the accounts have charged so far."
+
+[columns.fleet_ticks.tick]
+sims = ["fleetsim"]
+type = "int"
+description = "The tick's number, from 0 at the run's start."
+
+[columns.fleet_ticks.t_s]
+sims = ["fleetsim"]
+type = "num"
+unit = "s"
+description = "The tick's time from the run's start."
+
+[columns.fleet_ticks.viewers]
+sims = ["fleetsim"]
+type = "int"
+description = "The live streams' viewers at the tick, stranded viewers included."
+
+[columns.fleet_ticks.streams]
+sims = ["fleetsim"]
+type = "int"
+description = "The streams live at the tick."
+
+[columns.fleet_ticks.relays_live]
+sims = ["fleetsim"]
+type = "int"
+description = "The nodes that exist at the tick, provisioning, running, failed or deleting."
+
+[columns.fleet_ticks.relays_serving]
+sims = ["fleetsim"]
+type = "int"
+description = "The relays running and booted at the tick, able to carry swarms and bootstrap viewers."
+
+[columns.fleet_ticks.relays_routed]
+sims = ["fleetsim"]
+type = "int"
+description = "The relays the DNS name answers with at the tick."
+
+[columns.fleet_ticks.egress_mbps]
+sims = ["fleetsim"]
+type = "num"
+unit = "Mbit/s"
+description = "What the live nodes sent at the tick."
+
+[columns.fleet_ticks.capacity_mbps]
+sims = ["fleetsim"]
+type = "num"
+unit = "Mbit/s"
+description = "The serving relays' egress capacity at the tick."
+
+[columns.fleet_ticks.demand_mbps]
+sims = ["fleetsim"]
+type = "num"
+unit = "Mbit/s"
+description = "The live streams' viewers times their bitrates at the tick."
+
+[columns.fleet_ticks.charged]
+sims = ["fleetsim"]
+type = "num"
+unit = "currency"
+description = "What the accounts have charged from the run's start through the tick, in the base currency: a running total, which a node's billing increment raises when it starts."
+
+[tables.fleet_swarm_ticks]
+sims = ["fleetsim"]
+grain = "live stream at a tick"
+keys = "k, tick, swarm"
+joins = "fleet_ticks USING (k, src, tick)"
+zstd = true
+description = "Each live stream at each tick: its viewers, the relays carrying it, its ingress, the share delivered and its bad viewer-minutes by cause, a viewer's minute bad at most once."
+
+[columns.fleet_swarm_ticks.tick]
+sims = ["fleetsim"]
+type = "int"
+description = "The tick's number, as fleet_ticks numbers it."
+
+[columns.fleet_swarm_ticks.swarm]
+sims = ["fleetsim"]
+type = "text"
+description = "The stream's swarm, as the demand trace names it (s<id>)."
+
+[columns.fleet_swarm_ticks.viewers]
+sims = ["fleetsim"]
+type = "int"
+description = "The stream's viewers a relay bootstrapped, whole viewers."
+
+[columns.fleet_swarm_ticks.stranded]
+sims = ["fleetsim"]
+type = "int"
+description = "The stream's viewers no relay bootstrapped."
+
+[columns.fleet_swarm_ticks.relays]
+sims = ["fleetsim"]
+type = "int"
+description = "The relays the stream is assigned to, its ingress aside."
+
+[columns.fleet_swarm_ticks.ingress]
+sims = ["fleetsim"]
+type = "text"
+none = "empty"
+description = "The node its push reaches; empty while it has none."
+
+[columns.fleet_swarm_ticks.delivered]
+sims = ["fleetsim"]
+type = "num"
+unit = "fraction"
+description = "The share of the stream its viewers got, weighted by viewers: 0 while its push has no relay, and the last tick's while it has no bootstrapped viewers."
+
+[columns.fleet_swarm_ticks.shortfall_minutes]
+sims = ["fleetsim"]
+type = "num"
+unit = "viewer-minutes"
+description = "The tick's viewer-minutes bad because a city got less than the shortfall line of the stream."
+
+[columns.fleet_swarm_ticks.stall_minutes]
+sims = ["fleetsim"]
+type = "num"
+unit = "viewer-minutes"
+description = "The tick's viewer-minutes bad from stalls, the stall curve's share at the swarm's slack."
+
+[columns.fleet_swarm_ticks.startup_minutes]
+sims = ["fleetsim"]
+type = "num"
+unit = "viewer-minutes"
+description = "The startup time of the viewers who joined since the last tick, in viewer-minutes."
+
+[columns.fleet_swarm_ticks.outage_minutes]
+sims = ["fleetsim"]
+type = "num"
+unit = "viewer-minutes"
+description = "The tick's viewer-minutes lost while the stream's push had no relay."
+
+[columns.fleet_swarm_ticks.churn_minutes]
+sims = ["fleetsim"]
+type = "num"
+unit = "viewer-minutes"
+description = "The tick's viewer-minutes relinking from relays that stopped supplying the stream."
+
+[columns.fleet_swarm_ticks.stranded_minutes]
+sims = ["fleetsim"]
+type = "num"
+unit = "viewer-minutes"
+description = "The tick's viewer-minutes of viewers no relay bootstrapped."
+
+[tables.fleet_actions]
+sims = ["fleetsim"]
+grain = "change to the fleet, the controller's or the market's, in the order the run made them"
+keys = "k, seq"
+joins = "fleet_ticks USING (k, src, tick); fleet_relays USING (k, src, account, node)"
+zstd = true
+description = "Each change to the fleet: a node created, deleted or failed, a swarm assigned or unassigned, a relay routed or unrouted, and the error of each the vendor or the sim refused."
+
+[columns.fleet_actions.seq]
+sims = ["fleetsim"]
+type = "int"
+description = "The action's place in the run's order, from 0."
+
+[columns.fleet_actions.tick]
+sims = ["fleetsim"]
+type = "int"
+description = "The tick it was made at, as fleet_ticks numbers it."
+
+[columns.fleet_actions.t_s]
+sims = ["fleetsim"]
+type = "num"
+unit = "s"
+description = "When it was made, from the run's start."
+
+[columns.fleet_actions.kind]
+sims = ["fleetsim"]
+type = "text"
+description = "What it was: create, delete, fail, assign, unassign, route or unroute."
+
+[columns.fleet_actions.account]
+sims = ["fleetsim"]
+type = "text"
+description = "The account of the node it acted on, or that a create asked."
+
+[columns.fleet_actions.node]
+sims = ["fleetsim"]
+type = "text"
+none = "empty"
+description = "The node it acted on; empty for a create the vendor refused."
+
+[columns.fleet_actions.swarm]
+sims = ["fleetsim"]
+type = "text"
+none = "empty"
+description = "The swarm an assign or unassign moved; empty for the other kinds."
+
+[columns.fleet_actions.detail]
+sims = ["fleetsim"]
+type = "text"
+none = "empty"
+description = "A create's plan at its location (plan@location); empty for the other kinds."
+
+[columns.fleet_actions.error]
+sims = ["fleetsim"]
+type = "text"
+none = "empty"
+description = "Why the vendor or the sim refused it; empty where it took effect."
+
+[tables.fleet_relays]
+sims = ["fleetsim"]
+grain = "node an account made in the run, in its state at the run's end"
+keys = "k, account, node"
+joins = "fleet_actions USING (k, src, account, node)"
+description = "Each node the run made, the scenario's initial ones included: where and on what plan and term, its relay capacity, when it was created, served, failed and was deleted, and what it cost."
+
+[columns.fleet_relays.account]
+sims = ["fleetsim"]
+type = "text"
+description = "The account the node is in."
+
+[columns.fleet_relays.node]
+sims = ["fleetsim"]
+type = "text"
+description = "The node's ID, unique in its account."
+
+[columns.fleet_relays.location]
+sims = ["fleetsim"]
+type = "text"
+description = "The vendor's location the node is in."
+
+[columns.fleet_relays.hub]
+sims = ["fleetsim"]
+type = "text"
+description = "The city the node's location is placed at, as the swarm model's geography names it."
+
+[columns.fleet_relays.plan]
+sims = ["fleetsim"]
+type = "text"
+description = "The vendor's plan the node runs on."
+
+[columns.fleet_relays.term]
+sims = ["fleetsim"]
+type = "text"
+description = "The term the node is paid on (hourly, monthly, ...)."
+
+[columns.fleet_relays.capacity_mbps]
+sims = ["fleetsim"]
+type = "num"
+unit = "Mbit/s"
+description = "The relay's egress capacity: the plan's measured one, else its NIC's or CPU count's estimate."
+
+[columns.fleet_relays.measured]
+sims = ["fleetsim"]
+type = "bool"
+description = "Whether the plan's capacity was measured."
+
+[columns.fleet_relays.created_s]
+sims = ["fleetsim"]
+type = "num"
+unit = "s"
+description = "When the node was created, from the run's start; 0 for the scenario's initial nodes."
+
+[columns.fleet_relays.serving_s]
+sims = ["fleetsim"]
+type = "num"
+unit = "s"
+description = "When the relay booted and could serve, from the run's start, as planned at its create: later than any end it met first."
+
+[columns.fleet_relays.failed_s]
+sims = ["fleetsim"]
+type = "num"
+unit = "s"
+none = "empty"
+description = "When the node failed, from the run's start; empty for one that didn't."
+
+[columns.fleet_relays.deleted_s]
+sims = ["fleetsim"]
+type = "num"
+unit = "s"
+none = "empty"
+description = "When the controller deleted the node and its billing stopped, from the run's start; empty for one alive at the run's end."
+
+[columns.fleet_relays.state]
+sims = ["fleetsim"]
+type = "text"
+description = "The node's state at the run's end: provisioning, running, failed or deleting."
+
+[columns.fleet_relays.cost]
+sims = ["fleetsim"]
+type = "num"
+unit = "currency"
+description = "What the node cost through the run's end, traffic aside, in the base currency."
+
+[tables.fleet_bills]
+sims = ["fleetsim"]
+grain = "account of the run"
+keys = "k, account"
+joins = "fleet_relays USING (k, src, account)"
+description = "Each account's bill at the run's end by kind of charge, in the account's own currency."
+
+[columns.fleet_bills.account]
+sims = ["fleetsim"]
+type = "text"
+description = "The account billed."
+
+[columns.fleet_bills.currency]
+sims = ["fleetsim"]
+type = "text"
+description = "The account's currency, which its charges are in."
+
+[columns.fleet_bills.compute]
+sims = ["fleetsim"]
+type = "num"
+unit = "currency"
+description = "The account's compute charges: its nodes' started increments through their commitments and notices."
+
+[columns.fleet_bills.setup]
+sims = ["fleetsim"]
+type = "num"
+unit = "currency"
+description = "The account's nodes' setup fees."
+
+[columns.fleet_bills.ipv4]
+sims = ["fleetsim"]
+type = "num"
+unit = "currency"
+description = "The account's charges for its nodes' public IPv4 addresses."
+
+[columns.fleet_bills.traffic]
+sims = ["fleetsim"]
+type = "num"
+unit = "currency"
+description = "The account's egress charges past its allowances."

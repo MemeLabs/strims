@@ -7,7 +7,10 @@
         "sims": {
           "description": "The sims that write it; [] for a name only a line writes.",
           "items": {
-            "const": "strims-sim",
+            "enum": [
+              "strims-sim",
+              "fleetsim"
+            ],
             "type": "string"
           },
           "title": "Sims",
@@ -44,7 +47,10 @@
           "default": [],
           "description": "The sims whose older runs hold it, which no sim writes now: a retired name, kept so their rows and tables still read.",
           "items": {
-            "const": "strims-sim",
+            "enum": [
+              "strims-sim",
+              "fleetsim"
+            ],
             "type": "string"
           },
           "title": "Retired",
@@ -60,7 +66,10 @@
                 "type": "string"
               },
               "propertyNames": {
-                "const": "strims-sim"
+                "enum": [
+                  "strims-sim",
+                  "fleetsim"
+                ]
               },
               "type": "object"
             },
@@ -231,7 +240,10 @@
           "default": {},
           "description": "By sim, a param's values as the code's arrays (Rust expressions, concatenated): a generated test holds them equal.",
           "propertyNames": {
-            "const": "strims-sim"
+            "enum": [
+              "strims-sim",
+              "fleetsim"
+            ]
           },
           "title": "Code",
           "type": "object"
@@ -246,7 +258,10 @@
           "default": {},
           "description": "By sim, the params whose values the code loops over as the generated module's consts.",
           "propertyNames": {
-            "const": "strims-sim"
+            "enum": [
+              "strims-sim",
+              "fleetsim"
+            ]
           },
           "title": "Consts",
           "type": "object"
@@ -264,7 +279,10 @@
           "default": {},
           "description": "A sim's own doc where it says more, or other.",
           "propertyNames": {
-            "const": "strims-sim"
+            "enum": [
+              "strims-sim",
+              "fleetsim"
+            ]
           },
           "title": "Notes",
           "type": "object"
@@ -283,7 +301,10 @@
       "properties": {
         "sims": {
           "items": {
-            "const": "strims-sim",
+            "enum": [
+              "strims-sim",
+              "fleetsim"
+            ],
             "type": "string"
           },
           "title": "Sims",
@@ -418,7 +439,10 @@
           },
           "default": {},
           "propertyNames": {
-            "const": "strims-sim"
+            "enum": [
+              "strims-sim",
+              "fleetsim"
+            ]
           },
           "title": "Notes",
           "type": "object"

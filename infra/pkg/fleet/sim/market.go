@@ -53,6 +53,10 @@ type node struct {
 	servingAt time.Time
 	failAt    time.Time
 	goneAt    time.Time
+	// failedAt and deletedAt are when the node failed and when it was
+	// deleted, its billing stopping; zero until then.
+	failedAt  time.Time
+	deletedAt time.Time
 
 	routed bool
 	swarms map[fleet.SwarmID]bool
@@ -296,6 +300,7 @@ func (a *account) Delete(_ context.Context, id string) error {
 	}
 	a.s.stopRelay(n)
 	n.n.State = cloud.StateDeleting
+	n.deletedAt = a.s.now
 	n.goneAt = a.s.now.Add(a.s.sc.Market.DeleteTime)
 	a.bill.Stop(id, a.s.now)
 	a.s.record(action{kind: "delete", relay: n.id()})
@@ -336,6 +341,7 @@ func (a *account) advance() {
 		case n.n.State == cloud.StateRunning && !n.failAt.IsZero() && !now.Before(n.failAt):
 			a.s.stopRelay(n)
 			n.n.State = cloud.StateFailed
+			n.failedAt = now
 			a.s.record(action{kind: "fail", relay: n.id()})
 		}
 	}

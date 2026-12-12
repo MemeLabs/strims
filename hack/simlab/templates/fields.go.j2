@@ -1,0 +1,32 @@
+{{ header }}
+package sim
+
+// runRow is a run's row: the fields of job.json's `row`.
+type runRow struct {
+{% for f in rows %}
+{{ f.doc | godoc(1) }}
+	{{ f.go }} {{ f.type }} `json:"{{ f.name }}"`
+{% endfor %}
+}
+{% for t in tables %}
+
+// {{ t.go }} is a row of the `{{ t.table }}` table{% if t.grain %}: a row per {{ t.grain }}{% endif %}.
+type {{ t.go }} struct {
+{% for c in t.columns %}
+{{ c.doc | godoc(1) }}
+	{{ c.go }} {{ c.type }}
+{% endfor %}
+}
+
+var {{ t.spec }} = &tableSpec{name: "{{ t.table }}", zstd: {{ "true" if t.zstd else "false" }}, columns: []column{
+{% for c in t.columns %}
+	{"{{ c.name }}", "{{ c.duck }}"},
+{% endfor %}
+}}
+
+func ({{ t.go }}) spec() *tableSpec { return {{ t.spec }} }
+
+func (r {{ t.go }}) values() []any {
+	return []any{ {% for c in t.columns %}r.{{ c.go }}{{ ", " if not loop.last }}{% endfor %} }
+}
+{% endfor %}

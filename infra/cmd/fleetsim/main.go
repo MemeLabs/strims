@@ -6,12 +6,17 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
+	"io"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -223,14 +228,110 @@ func parseSeeds(s string) ([]uint64, error) {
 	return out, nil
 }
 
+// stamp names this invocation's runs' directory under the tables root.
+var stamp = time.Now().UTC().Format("20060102T150405Z")
+
+// identity is what the runs of an invocation share of their identity: the
+// binary, the build, and the scenario's and trace's labels and hashes.
+type identity struct {
+	binary, commit string
+	dirty          *bool
+	cell           string
+	env            map[string]string
+}
+
+func newIdentity(f runFlags, sc *sim.Scenario) (identity, error) {
+	id := identity{cell: sc.Name, env: map[string]string{"FLEETSIM_SCENARIO": sc.Name}}
+	exe, err := os.Executable()
+	if err != nil {
+		return id, err
+	}
+	if id.binary, err = fileSHA256(exe); err != nil {
+		return id, err
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range bi.Settings {
+			switch s.Key {
+			case "vcs.revision":
+				id.commit = s.Value
+			case "vcs.modified":
+				d := s.Value == "true"
+				id.dirty = &d
+			}
+		}
+	}
+	b, err := json.Marshal(sc)
+	if err != nil {
+		return id, err
+	}
+	id.env["FLEETSIM_SCENARIO_SHA256"] = fmt.Sprintf("%x", sha256.Sum256(b))
+	full, err := scenarioNamed(f.scenario, 0)
+	if err != nil {
+		return id, err
+	}
+	if sc.Demand.Days < full.Demand.Days {
+		days := strconv.FormatFloat(sc.Demand.Days, 'g', -1, 64)
+		id.cell += "@" + days + "d"
+		id.env["FLEETSIM_DAYS"] = days
+	}
+	if f.trace != "" {
+		name := strings.TrimSuffix(filepath.Base(f.trace), filepath.Ext(f.trace))
+		id.cell += "+" + name
+		id.env["FLEETSIM_TRACE"] = name
+		if id.env["FLEETSIM_TRACE_SHA256"], err = fileSHA256(f.trace); err != nil {
+			return id, err
+		}
+	}
+	return id, nil
+}
+
+// job is a run's identity: its arm's settings over the invocation's.
+func (id identity) job(ctrl string, oracle bool, sets []string, seed uint64) sim.Job {
+	env := maps.Clone(id.env)
+	env["FLEETSIM_CONTROLLER"] = ctrl
+	env["FLEETSIM_ORACLE"] = strconv.FormatBool(oracle)
+	sorted := slices.Sorted(slices.Values(sets))
+	for _, kv := range sorted {
+		k, v, _ := strings.Cut(kv, "=")
+		env["FLEETSIM_SET_"+k] = v
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\n%d\n", id.binary, seed)
+	for _, k := range slices.Sorted(maps.Keys(env)) {
+		fmt.Fprintf(h, "%s=%s\n", k, env[k])
+	}
+	return sim.Job{
+		K: fmt.Sprintf("fl-%x", h.Sum(nil)[:10]), Sim: "fleetsim", Test: env["FLEETSIM_SCENARIO"], Cell: id.cell,
+		Arm: strings.Join(append([]string{runName(ctrl, oracle)}, sorted...), ","), Seed: seed, Env: env,
+		Commit: id.commit, Dirty: id.dirty, BinarySHA256: id.binary,
+	}
+}
+
+func fileSHA256(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
+}
+
 // runAll runs each controller on each seed, sharing each seed's trace, and
-// writes each run's tables and the results table.
+// writes each run's tables and job.json under the invocation's directory.
 func runAll(f runFlags, names []string) ([]*sim.Result, error) {
 	seeds, err := parseSeeds(f.seeds)
 	if err != nil {
 		return nil, err
 	}
 	sc, err := scenarioNamed(f.scenario, f.days)
+	if err != nil {
+		return nil, err
+	}
+	id, err := newIdentity(f, sc)
 	if err != nil {
 		return nil, err
 	}
@@ -281,6 +382,7 @@ func runAll(f runFlags, names []string) ([]*sim.Result, error) {
 	sem := make(chan struct{}, max(1, f.jobs))
 	var wg sync.WaitGroup
 	start := time.Now()
+	root := filepath.Join(f.out, stamp)
 	for k, j := range jobs {
 		wg.Go(func() {
 			sem <- struct{}{}
@@ -297,8 +399,14 @@ func runAll(f runFlags, names []string) ([]*sim.Result, error) {
 				return
 			}
 			c, _ := controllers.New(j.name, sets[j.name]...)
-			dir := filepath.Join(f.out, sc.Name, runName(j.name, f.oracle), strconv.FormatUint(j.seed, 10))
+			jb := id.job(j.name, f.oracle, sets[j.name], j.seed)
+			dir := filepath.Join(root, jb.Cell, strings.ReplaceAll(jb.Arm, "/", "_"), strconv.FormatUint(j.seed, 10))
+			at := time.Now()
 			rs[k], errs[k] = sim.Run(context.Background(), sc, c, sim.Options{Seed: j.seed, Oracle: f.oracle, Out: dir, Trace: traces[j.i]})
+			if errs[k] == nil {
+				jb.WallS, jb.At = time.Since(at).Seconds(), at.UTC().Format(time.RFC3339)
+				errs[k] = sim.WriteJob(dir, jb, rs[k])
+			}
 			if errs[k] != nil {
 				errs[k] = fmt.Errorf("%s seed %d: %w", j.name, j.seed, errs[k])
 			}
@@ -311,31 +419,8 @@ func runAll(f runFlags, names []string) ([]*sim.Result, error) {
 		}
 	}
 	fmt.Fprintf(os.Stderr, "%d runs of %s in %s\n", len(jobs), sc.Name, time.Since(start).Round(time.Millisecond))
-	dir := filepath.Join(f.out, sc.Name)
-	if err := sim.WriteResults(dir, appendResults(dir, rs)); err != nil {
-		return nil, err
-	}
-	fmt.Fprintf(os.Stderr, "tables under %s\n", dir)
+	fmt.Fprintf(os.Stderr, "runs under %s; into the sim lab: python3 hack/sim-db/simdb.py fleet %s\n", root, root)
 	return rs, nil
-}
-
-// appendResults merges rs into the results already in dir, rs replacing
-// runs of the same controller, oracle and seed.
-func appendResults(dir string, rs []*sim.Result) []*sim.Result {
-	old, _ := sim.ReadResults(dir)
-	key := func(r *sim.Result) string { return fmt.Sprint(r.Controller, r.Oracle, r.Seed) }
-	have := map[string]bool{}
-	for _, r := range rs {
-		have[key(r)] = true
-	}
-	out := slices.Clone(rs)
-	for _, r := range old {
-		if !have[key(r)] {
-			out = append(out, r)
-		}
-	}
-	slices.SortStableFunc(out, func(a, b *sim.Result) int { return strings.Compare(key(a), key(b)) })
-	return out
 }
 
 func runName(ctrl string, oracle bool) string {

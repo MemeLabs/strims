@@ -351,9 +351,9 @@ class Fields(unittest.TestCase):
         for name, e in entries:
             with self.subTest(name):
                 self.assertTrue(e.get("description"))
-                self.assertLessEqual(set(e["sims"]), set(vocab.SIMS))
+                self.assertLessEqual(set(e["sims"]), set(vocab.FIELD_SIMS))
                 self.assertLessEqual(set(e.get("lines", ())), set(vocab.LINES))
-                self.assertLessEqual(set(e.get("retired", ())), set(vocab.SIMS))
+                self.assertLessEqual(set(e.get("retired", ())), set(vocab.FIELD_SIMS))
                 self.assertTrue(e["sims"] or e.get("lines") or e.get("writers") or e.get("retired"),
                                 "an entry no sim writes names the lines or the lab's writers that do, or the sims "
                                 "whose older runs hold it")

@@ -6,9 +6,14 @@ package sim_test
 import (
 	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
+	"errors"
+	"io"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/MemeLabs/strims/infra/pkg/fleet"
@@ -17,6 +22,7 @@ import (
 	"github.com/MemeLabs/strims/infra/pkg/fleet/controllers/static"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/highs"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/sim"
+	"github.com/klauspost/compress/zstd"
 )
 
 func scenario(t *testing.T, name string, days float64) *sim.Scenario {
@@ -77,5 +83,92 @@ func TestDeterministic(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// readTable reads a run's table, plain or zstd, as its header and rows.
+func readTable(t *testing.T, dir, name string) (map[string]int, [][]string) {
+	t.Helper()
+	var rd io.Reader
+	f, err := os.Open(filepath.Join(dir, name+".csv"))
+	if errors.Is(err, os.ErrNotExist) {
+		f, err = os.Open(filepath.Join(dir, name+".csv.zst"))
+		if err == nil {
+			z, zerr := zstd.NewReader(f)
+			if zerr != nil {
+				t.Fatal(zerr)
+			}
+			defer z.Close()
+			rd = z
+		}
+	} else {
+		rd = f
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	rows, err := csv.NewReader(rd).ReadAll()
+	if err != nil || len(rows) == 0 {
+		t.Fatalf("%s: %v", name, err)
+	}
+	col := map[string]int{}
+	for i, n := range rows[0] {
+		col[n] = i
+	}
+	return col, rows[1:]
+}
+
+// TestTablesKeepCounts holds a run's tables to its row's counts: each
+// relay's end, each action in order, and the bad minutes by cause.
+func TestTablesKeepCounts(t *testing.T) {
+	dir := t.TempDir()
+	r := run(t, scenario(t, "failures", 1), reactive.New(), sim.Options{Seed: 3, Out: dir})
+	if r.Deletes == 0 || r.Failures == 0 {
+		t.Fatalf("no deletes or failures to check: %+v", r)
+	}
+	col, relays := readTable(t, dir, "fleet_relays")
+	var deleted, failed int
+	for _, row := range relays {
+		if row[col["deleted_s"]] != "" {
+			deleted++
+		}
+		if row[col["failed_s"]] != "" {
+			failed++
+		}
+	}
+	if deleted != r.Deletes || failed != r.Failures {
+		t.Errorf("relays deleted %d failed %d, row %d %d", deleted, failed, r.Deletes, r.Failures)
+	}
+	col, actions := readTable(t, dir, "fleet_actions")
+	creates := 0
+	for i, row := range actions {
+		if row[col["seq"]] != strconv.Itoa(i) {
+			t.Fatalf("action %d has seq %s", i, row[col["seq"]])
+		}
+		if row[col["kind"]] == "create" {
+			creates++
+		}
+	}
+	if creates != r.Creates+r.CreateErrors {
+		t.Errorf("%d creates, row %d and %d refused", creates, r.Creates, r.CreateErrors)
+	}
+	col, swarms := readTable(t, dir, "fleet_swarm_ticks")
+	var bad sim.Bad
+	for _, row := range swarms {
+		for _, c := range []struct {
+			name string
+			to   *float64
+		}{{"shortfall_minutes", &bad.Shortfall}, {"stall_minutes", &bad.Stall}, {"startup_minutes", &bad.Startup},
+			{"outage_minutes", &bad.Outage}, {"churn_minutes", &bad.Churn}, {"stranded_minutes", &bad.Stranded}} {
+			x, err := strconv.ParseFloat(row[col[c.name]], 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			*c.to += x
+		}
+	}
+	if math.Abs(bad.Total()-r.BadMinutes) > 1e-6*max(1, r.BadMinutes) || math.Abs(bad.Churn-r.Bad.Churn) > 1e-6*max(1, r.Bad.Churn) {
+		t.Errorf("swarm ticks' bad minutes %+v, row %+v", bad, r.Bad)
 	}
 }

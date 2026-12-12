@@ -267,7 +267,7 @@ func (s *Sim) deliver(f *flow, alloc, spare map[*node]float64) map[*node]float64
 			b = b.scaled(lim / b.Total())
 		}
 		s.m.bad.add(b)
-		s.writeSwarm(f, b.Total())
+		s.writeSwarm(f, b)
 	}()
 
 	s.m.viewerMinutes += (f.nAll + f.stranded) * tickMin

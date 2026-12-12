@@ -9,15 +9,16 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/MemeLabs/strims/infra/pkg/cloud"
 	"github.com/MemeLabs/strims/infra/pkg/fleet"
+	"github.com/klauspost/compress/zstd"
 )
 
 // Bad are bad viewer-minutes by cause.
@@ -86,6 +87,8 @@ type Result struct {
 	Unmeasured []string
 	// StepWall is the controller's wall time.
 	StepWall time.Duration `json:"-"`
+	// row is the run's row, as fields.go declares it.
+	row runRow
 }
 
 type metrics struct {
@@ -157,24 +160,33 @@ func (s *Sim) record(a action) {
 		if a.err != nil {
 			e = a.err.Error()
 		}
-		s.out.actions.row(s.k, s.since(), a.kind, a.relay.Account, a.relay.Node, string(a.swarm), a.detail, e)
+		s.out.actions.write(fleetActionsRow{
+			Seq: s.out.seq, Tick: int64(s.k), TS: s.since(), Kind: a.kind, Account: a.relay.Account, Node: a.relay.Node,
+			Swarm: string(a.swarm), Detail: a.detail, Error: e,
+		})
+		s.out.seq++
 	}
 }
 
 func (s *Sim) since() float64 { return s.now.Sub(s.start).Seconds() }
 
-// tables are a run's CSV tables and their schemas.
-type tables struct {
-	dir                    string
-	ticks, swarms, actions *table
-	lastBad                float64
+// at is t's seconds from the run's start; nil for the zero time.
+func (s *Sim) at(t time.Time) *float64 {
+	if t.IsZero() {
+		return nil
+	}
+	x := t.Sub(s.start).Seconds()
+	return &x
 }
 
-type table struct {
-	name string
-	cols [][2]string
-	f    *os.File
-	w    *bufio.Writer
+// tables are a run's tables, as fields.go declares them.
+type tables struct {
+	dir     string
+	ticks   *table[fleetTicksRow]
+	swarms  *table[fleetSwarmTicksRow]
+	actions *table[fleetActionsRow]
+	// seq numbers the actions.
+	seq int64
 }
 
 func newTables(dir string) (*tables, error) {
@@ -183,80 +195,137 @@ func newTables(dir string) (*tables, error) {
 	}
 	t := &tables{dir: dir}
 	var err error
-	open := func(name string, cols ...string) *table {
-		if err != nil {
-			return nil
-		}
-		var tb *table
-		tb, err = newTable(dir, name, cols...)
-		return tb
+	if t.ticks, err = openTable[fleetTicksRow](dir); err != nil {
+		return nil, err
 	}
-	t.ticks = open("ticks", "tick BIGINT", "t_s DOUBLE", "viewers BIGINT", "streams BIGINT", "relays_live BIGINT",
-		"relays_serving BIGINT", "relays_routed BIGINT", "egress_mbps DOUBLE", "capacity_mbps DOUBLE", "demand_mbps DOUBLE",
-		"bad_minutes DOUBLE", "cost DOUBLE")
-	t.swarms = open("swarm_ticks", "tick BIGINT", "swarm VARCHAR", "viewers BIGINT", "stranded BIGINT", "relays BIGINT",
-		"ingress VARCHAR", "delivered DOUBLE", "bad_minutes DOUBLE")
-	t.actions = open("actions", "tick BIGINT", "t_s DOUBLE", "kind VARCHAR", "account VARCHAR", "node VARCHAR", "swarm VARCHAR",
-		"detail VARCHAR", "error VARCHAR")
+	if t.swarms, err = openTable[fleetSwarmTicksRow](dir); err != nil {
+		return nil, err
+	}
+	t.actions, err = openTable[fleetActionsRow](dir)
 	return t, err
 }
 
-// newTable opens name.csv with cols given as "name TYPE".
-func newTable(dir, name string, cols ...string) (*table, error) {
-	f, err := os.Create(filepath.Join(dir, name+".csv"))
+// column is a table column's name and DuckDB type.
+type column struct{ name, typ string }
+
+// tableSpec is a table's name, its columns and whether it is written
+// zstd-compressed.
+type tableSpec struct {
+	name    string
+	zstd    bool
+	columns []column
+}
+
+// tableRow is a row of a table fields.go declares.
+type tableRow interface {
+	spec() *tableSpec
+	values() []any
+}
+
+// table is a CSV table, `<name>.csv` or `<name>.csv.zst`, with its
+// `<name>.schema.json` of its columns.
+type table[R tableRow] struct {
+	spec *tableSpec
+	f    *os.File
+	z    *zstd.Encoder
+	b    *bufio.Writer
+	w    *csv.Writer
+	rec  []string
+}
+
+func openTable[R tableRow](dir string) (*table[R], error) {
+	var r R
+	sp := r.spec()
+	name := sp.name + ".csv"
+	if sp.zstd {
+		name += ".zst"
+	}
+	f, err := os.Create(filepath.Join(dir, name))
 	if err != nil {
 		return nil, err
 	}
-	t := &table{name: name, f: f, w: bufio.NewWriter(f)}
-	var names []string
-	for _, c := range cols {
-		n, typ, _ := strings.Cut(c, " ")
-		t.cols = append(t.cols, [2]string{n, typ})
-		names = append(names, n)
+	t := &table[R]{spec: sp, f: f}
+	var out io.Writer = f
+	if sp.zstd {
+		if t.z, err = zstd.NewWriter(f, zstd.WithEncoderConcurrency(1)); err != nil {
+			f.Close()
+			return nil, err
+		}
+		out = t.z
 	}
-	fmt.Fprintln(t.w, strings.Join(names, ","))
-	return t, nil
+	t.b = bufio.NewWriterSize(out, 1<<16)
+	t.w = csv.NewWriter(t.b)
+	t.rec = make([]string, len(sp.columns))
+	for i, c := range sp.columns {
+		t.rec[i] = c.name
+	}
+	return t, t.w.Write(t.rec)
 }
 
-func (t *table) row(vals ...any) {
-	for i, v := range vals {
-		if i > 0 {
-			t.w.WriteByte(',')
-		}
-		switch x := v.(type) {
-		case float64:
-			t.w.WriteString(strconv.FormatFloat(x, 'g', 9, 64))
-		case string:
-			t.w.WriteString(strings.Map(func(r rune) rune {
-				if r == ',' || r == '"' || r == '\n' || r == '\r' {
-					return ' '
-				}
-				return r
-			}, x))
-		default:
-			fmt.Fprint(t.w, x)
-		}
+func (t *table[R]) write(r R) {
+	for i, v := range r.values() {
+		t.rec[i] = csvValue(v)
 	}
-	t.w.WriteByte('\n')
+	// A write error sticks in the writer, and close returns it.
+	_ = t.w.Write(t.rec)
 }
 
-func (t *table) close() error {
-	if err := t.w.Flush(); err != nil {
-		return err
+// csvValue is v as a CSV field: none (a nil pointer) empty.
+func csvValue(v any) string {
+	switch x := v.(type) {
+	case int64:
+		return strconv.FormatInt(x, 10)
+	case float64:
+		return strconv.FormatFloat(x, 'g', -1, 64)
+	case string:
+		return x
+	case bool:
+		return strconv.FormatBool(x)
+	case *int64:
+		if x != nil {
+			return strconv.FormatInt(*x, 10)
+		}
+	case *float64:
+		if x != nil {
+			return strconv.FormatFloat(*x, 'g', -1, 64)
+		}
+	case *bool:
+		if x != nil {
+			return strconv.FormatBool(*x)
+		}
+	default:
+		panic(fmt.Sprintf("sim: a column of %T", v))
 	}
-	if err := t.f.Close(); err != nil {
+	return ""
+}
+
+func (t *table[R]) close() error {
+	t.w.Flush()
+	err := t.w.Error()
+	if e := t.b.Flush(); err == nil {
+		err = e
+	}
+	if t.z != nil {
+		if e := t.z.Close(); err == nil {
+			err = e
+		}
+	}
+	if e := t.f.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
 		return err
 	}
 	type col struct {
 		Name string `json:"name"`
 		Type string `json:"type"`
 	}
-	var cs []col
-	for _, c := range t.cols {
-		cs = append(cs, col{c[0], c[1]})
+	cs := make([]col, len(t.spec.columns))
+	for i, c := range t.spec.columns {
+		cs[i] = col{c.name, c.typ}
 	}
 	b, _ := json.Marshal(map[string][]col{"columns": cs})
-	return os.WriteFile(filepath.Join(filepath.Dir(t.f.Name()), t.name+".schema.json"), append(b, '\n'), 0o644)
+	return os.WriteFile(filepath.Join(filepath.Dir(t.f.Name()), t.spec.name+".schema.json"), append(b, '\n'), 0o644)
 }
 
 // cost is the accounts' charges at now in the base currency.
@@ -267,15 +336,11 @@ func (s *Sim) cost() (cloud.Charges, error) {
 		if c.Currency == "" {
 			continue
 		}
-		conv := func(x float64) (float64, error) {
-			m, err := s.snap.FX.Convert(cloud.Money{Amount: x, Currency: c.Currency})
-			return m.Amount, err
-		}
 		for _, p := range []struct {
 			from float64
 			to   *float64
 		}{{c.Compute, &out.Compute}, {c.Setup, &out.Setup}, {c.IPv4, &out.IPv4}, {c.Traffic, &out.Traffic}} {
-			v, err := conv(p.from)
+			v, err := s.base(p.from, c.Currency)
 			if err != nil {
 				return out, err
 			}
@@ -283,6 +348,12 @@ func (s *Sim) cost() (cloud.Charges, error) {
 		}
 	}
 	return out, nil
+}
+
+// base is x in currency cur, in the snapshot's base currency.
+func (s *Sim) base(x float64, cur string) (float64, error) {
+	m, err := s.snap.FX.Convert(cloud.Money{Amount: x, Currency: cur})
+	return m.Amount, err
 }
 
 func (s *Sim) writeTick() error {
@@ -318,13 +389,15 @@ func (s *Sim) writeTick() error {
 	if err != nil {
 		return err
 	}
-	bad := s.m.bad.Total()
-	s.out.ticks.row(s.k, s.since(), viewers, len(streams), live, serving, routed, egress, capacity, demandMbps, bad-s.out.lastBad, c.Total().Amount)
-	s.out.lastBad = bad
+	s.out.ticks.write(fleetTicksRow{
+		Tick: int64(s.k), TS: s.since(), Viewers: int64(viewers), Streams: int64(len(streams)), RelaysLive: int64(live),
+		RelaysServing: int64(serving), RelaysRouted: int64(routed), EgressMbps: egress, CapacityMbps: capacity,
+		DemandMbps: demandMbps, Charged: c.Total().Amount,
+	})
 	return nil
 }
 
-func (s *Sim) writeSwarm(f *flow, bad float64) {
+func (s *Sim) writeSwarm(f *flow, b Bad) {
 	if s.out == nil {
 		return
 	}
@@ -332,7 +405,12 @@ func (s *Sim) writeSwarm(f *flow, bad float64) {
 	if f.st.ingress != nil {
 		ingress = f.st.ingress.n.ID
 	}
-	s.out.swarms.row(s.k, string(f.st.id), int(f.nAll), int(f.stranded), len(f.relays), ingress, f.st.delivered, bad)
+	s.out.swarms.write(fleetSwarmTicksRow{
+		Tick: int64(s.k), Swarm: string(f.st.id), Viewers: int64(f.nAll), Stranded: int64(f.stranded),
+		Relays: int64(len(f.relays)), Ingress: ingress, Delivered: f.st.delivered,
+		ShortfallMinutes: b.Shortfall, StallMinutes: b.Stall, StartupMinutes: b.Startup, OutageMinutes: b.Outage,
+		ChurnMinutes: b.Churn, StrandedMinutes: b.Stranded,
+	})
 }
 
 func (s *Sim) finish() (*Result, error) {
@@ -365,39 +443,56 @@ func (s *Sim) finish() (*Result, error) {
 		r.Unmeasured = append(r.Unmeasured, p)
 	}
 	slices.Sort(r.Unmeasured)
+	unmeasuredRow := append([]string{}, r.Unmeasured...)
+	r.row = runRow{
+		Currency: c.Currency, ComputeCost: c.Compute, SetupCost: c.Setup, Ipv4Cost: c.IPv4, TrafficCost: c.Traffic,
+		Price: s.sc.Price, Score: r.Score, ViewerMinutes: r.ViewerMinutes,
+		ShortfallMinutes: r.Bad.Shortfall, StallMinutes: r.Bad.Stall, StartupMinutes: r.Bad.Startup,
+		OutageMinutes: r.Bad.Outage, ChurnMinutes: r.Bad.Churn, StrandedMinutes: r.Bad.Stranded,
+		StartupP50S: r.StartupP50, StartupP95S: r.StartupP95, LagP50S: r.LagP50, LagP95S: r.LagP95,
+		IngressDrops: int64(r.IngressDrops), Creates: int64(r.Creates), CreateErrors: int64(r.CreateErrors),
+		Deletes: int64(r.Deletes), Failures: int64(r.Failures), Assigns: int64(r.Assigns), Unassigns: int64(r.Unassigns),
+		PeakRelays: int64(r.PeakRelays), RelayHours: r.RelayHours, Utilization: r.Utilization,
+		Unmeasured: unmeasuredRow,
+	}
 	if s.out == nil {
 		return r, nil
 	}
-	relays, err := newTable(s.out.dir, "relays", "account VARCHAR", "node VARCHAR", "location VARCHAR", "hub VARCHAR",
-		"plan VARCHAR", "term VARCHAR", "capacity_mbps DOUBLE", "measured BOOLEAN", "created_s DOUBLE", "serving_s DOUBLE",
-		"state VARCHAR", "cost DOUBLE")
+	relays, err := openTable[fleetRelaysRow](s.out.dir)
 	if err != nil {
 		return nil, err
 	}
-	bill, err := newTable(s.out.dir, "bill", "account VARCHAR", "currency VARCHAR", "compute DOUBLE", "setup DOUBLE",
-		"ipv4 DOUBLE", "traffic DOUBLE")
+	bills, err := openTable[fleetBillsRow](s.out.dir)
 	if err != nil {
 		return nil, err
 	}
 	for _, a := range s.accounts {
 		for _, n := range a.liveAndGone() {
 			nc, _ := a.bill.NodeCharges(n.n.ID, s.now)
-			relays.row(a.snap.Name, n.n.ID, n.n.Location, n.place.Hub.Name(), n.plan.ID, n.n.Term, n.capMbps, n.measured,
-				n.n.CreatedAt.Sub(s.start).Seconds(), n.servingAt.Sub(s.start).Seconds(), string(n.n.State), nc.Total().Amount)
+			cost, err := s.base(nc.Total().Amount, nc.Currency)
+			if nc.Currency == "" {
+				cost, err = 0, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			relays.write(fleetRelaysRow{
+				Account: a.snap.Name, Node: n.n.ID, Location: n.n.Location, Hub: n.place.Hub.Name(), Plan: n.plan.ID,
+				Term: n.n.Term, CapacityMbps: n.capMbps, Measured: n.measured, CreatedS: n.n.CreatedAt.Sub(s.start).Seconds(),
+				ServingS: n.servingAt.Sub(s.start).Seconds(), FailedS: s.at(n.failedAt), DeletedS: s.at(n.deletedAt),
+				State: string(n.n.State), Cost: cost,
+			})
 		}
 		ch := a.bill.Charges(s.now)
-		bill.row(a.snap.Name, ch.Currency, ch.Compute, ch.Setup, ch.IPv4, ch.Traffic)
+		bills.write(fleetBillsRow{Account: a.snap.Name, Currency: ch.Currency, Compute: ch.Compute, Setup: ch.Setup,
+			Ipv4: ch.IPv4, Traffic: ch.Traffic})
 	}
-	for _, t := range []*table{s.out.ticks, s.out.swarms, s.out.actions, relays, bill} {
-		if err := t.close(); err != nil {
+	for _, close := range []func() error{s.out.ticks.close, s.out.swarms.close, s.out.actions.close, relays.close, bills.close} {
+		if err := close(); err != nil {
 			return nil, err
 		}
 	}
-	b, err := json.MarshalIndent(r, "", "  ")
-	if err != nil {
-		return nil, err
-	}
-	return r, os.WriteFile(filepath.Join(s.out.dir, "result.json"), append(b, '\n'), 0o644)
+	return r, nil
 }
 
 // liveAndGone are every node the account made, by ID.
@@ -410,61 +505,33 @@ func (a *account) liveAndGone() []*node {
 	return ns
 }
 
-// WriteResults writes runs' results as one table, results.csv, in dir.
-func WriteResults(dir string, rs []*Result) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	t, err := newTable(dir, "results", "scenario VARCHAR", "controller VARCHAR", "oracle BOOLEAN", "seed BIGINT", "score DOUBLE",
-		"cost DOUBLE", "compute DOUBLE", "setup DOUBLE", "ipv4 DOUBLE", "traffic DOUBLE", "viewer_minutes DOUBLE", "bad_minutes DOUBLE",
-		"shortfall DOUBLE", "stall DOUBLE", "startup DOUBLE", "outage DOUBLE", "churn DOUBLE", "stranded DOUBLE",
-		"startup_p50 DOUBLE", "startup_p95 DOUBLE", "lag_p50 DOUBLE", "lag_p95 DOUBLE", "ingress_drops BIGINT", "creates BIGINT",
-		"create_errors BIGINT", "deletes BIGINT", "failures BIGINT", "assigns BIGINT", "unassigns BIGINT", "peak_relays BIGINT",
-		"relay_hours DOUBLE", "utilization DOUBLE")
-	if err != nil {
-		return err
-	}
-	for _, r := range rs {
-		c, b := r.Cost, r.Bad
-		t.row(r.Scenario, r.Controller, r.Oracle, r.Seed, r.Score, c.Total().Amount, c.Compute, c.Setup, c.IPv4, c.Traffic,
-			r.ViewerMinutes, r.BadMinutes, b.Shortfall, b.Stall, b.Startup, b.Outage, b.Churn, b.Stranded,
-			r.StartupP50, r.StartupP95, r.LagP50, r.LagP95, r.IngressDrops, r.Creates, r.CreateErrors, r.Deletes, r.Failures,
-			r.Assigns, r.Unassigns, r.PeakRelays, r.RelayHours, r.Utilization)
-	}
-	return t.close()
+// Job is a run's identity, as the sim lab's store keeps a job
+// (hack/simlab/store_host.py's fold): its key, what ran and where.
+type Job struct {
+	// K is the run's key: a hash of everything that decides its result.
+	K    string `json:"k"`
+	Sim  string `json:"sim"`
+	Test string `json:"test"`
+	Cell string `json:"cell"`
+	Arm  string `json:"arm"`
+	Seed uint64 `json:"seed"`
+	// Env is the run's settings, FLEETSIM_ names.
+	Env          map[string]string `json:"env"`
+	Commit       string            `json:"commit,omitempty"`
+	Dirty        *bool             `json:"dirty,omitempty"`
+	BinarySHA256 string            `json:"binary_sha256,omitempty"`
+	WallS        float64           `json:"wall_s"`
+	At           string            `json:"at"`
+	Row          runRow            `json:"row"`
 }
 
-// ReadResults reads the results table WriteResults wrote in dir.
-func ReadResults(dir string) ([]*Result, error) {
-	f, err := os.Open(filepath.Join(dir, "results.csv"))
+// WriteJob writes j, its row r's, as job.json in dir, beside the run's
+// tables.
+func WriteJob(dir string, j Job, r *Result) error {
+	j.Row = r.row
+	b, err := json.MarshalIndent(j, "", "  ")
 	if err != nil {
-		return nil, err
+		return err
 	}
-	defer f.Close()
-	rows, err := csv.NewReader(f).ReadAll()
-	if err != nil || len(rows) == 0 {
-		return nil, err
-	}
-	col := map[string]int{}
-	for i, n := range rows[0] {
-		col[n] = i
-	}
-	var out []*Result
-	for _, row := range rows[1:] {
-		fl := func(n string) float64 { x, _ := strconv.ParseFloat(row[col[n]], 64); return x }
-		in := func(n string) int { return int(fl(n)) }
-		seed, _ := strconv.ParseUint(row[col["seed"]], 10, 64)
-		out = append(out, &Result{
-			Scenario: row[col["scenario"]], Controller: row[col["controller"]], Oracle: row[col["oracle"]] == "true", Seed: seed,
-			Score: fl("score"), ViewerMinutes: fl("viewer_minutes"), BadMinutes: fl("bad_minutes"),
-			Cost: cloud.Charges{Compute: fl("compute"), Setup: fl("setup"), IPv4: fl("ipv4"), Traffic: fl("traffic")},
-			Bad: Bad{Shortfall: fl("shortfall"), Stall: fl("stall"), Startup: fl("startup"), Outage: fl("outage"), Churn: fl("churn"),
-				Stranded: fl("stranded")},
-			StartupP50: fl("startup_p50"), StartupP95: fl("startup_p95"), LagP50: fl("lag_p50"), LagP95: fl("lag_p95"),
-			IngressDrops: in("ingress_drops"), Creates: in("creates"), CreateErrors: in("create_errors"), Deletes: in("deletes"),
-			Failures: in("failures"), Assigns: in("assigns"), Unassigns: in("unassigns"), PeakRelays: in("peak_relays"),
-			RelayHours: fl("relay_hours"), Utilization: fl("utilization"),
-		})
-	}
-	return out, nil
+	return os.WriteFile(filepath.Join(dir, "job.json"), append(b, '\n'), 0o644)
 }
