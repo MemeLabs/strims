@@ -3007,6 +3007,7 @@ impl Report {
     /// | `seed_up` | `[s, bytes per second]`: the seed's uplink from the start and at each step, `s` from the stream's start |
     /// | `viewer_up` | the viewers' uplinks, summed |
     /// | `lag`, `frames` | per viewer, the p99 lag in ms of the frames it read in each second (-1 without any) and how many it read; with arrivals or departures, `frames` is -1 in a second it wasn't there in ([`Report::presence`]) |
+    /// | `missed` | per viewer, the frames written in each second it was owed ([`Report::owed`]) and never read; -1 where `frames` is |
     /// | `present` | the honest viewers' transfer samples in the second: the honest viewers there while the stats tick once a second, more with a finer [`Scenario::stats_every`] (each viewer once per tick) |
     /// | `hits`, `misses`, `pruned` | over the viewers, pushes before their deadline, deadlines released to pull, and parents pruned; -1 under another controller than the legacy one, whose counters they are, as `parents`, `copies`, `sent` and `pushed` are |
     /// | `parents` | the viewers' median count of streams with an open parent |
@@ -3049,6 +3050,7 @@ impl Report {
         };
         let mut lags = Vec::new();
         let mut frames = Vec::new();
+        let mut missed = Vec::new();
         for v in &viewers {
             let mut by: Vec<Vec<u32>> = vec![Vec::new(); n];
             for &(seq, lag) in &v.stats.lags {
@@ -3081,6 +3083,21 @@ impl Report {
                 by.iter()
                     .enumerate()
                     .map(|(k, b)| if there(k) { b.len() as i64 } else { -1 })
+                    .collect::<Vec<_>>(),
+            );
+            let owed = self.owed(v);
+            let written = self.written.get(swarm);
+            missed.push(
+                (0..n)
+                    .map(|k| {
+                        if !there(k) {
+                            return -1;
+                        }
+                        let a = start + Duration::from_secs(k as u64);
+                        let w = self.frames_between(swarm, a, a + Duration::from_secs(1));
+                        let w = w.start.max(owed.start)..w.end.min(owed.end);
+                        written.map_or(0, |s| s.missing_from(&v.stats.received, w)) as i64
+                    })
                     .collect::<Vec<_>>(),
             );
         }
@@ -3243,6 +3260,7 @@ impl Report {
             viewer_up,
             lag: lags,
             frames,
+            missed,
             cols,
             hostile,
         })
@@ -3300,6 +3318,7 @@ pub(crate) struct SeriesData {
     pub viewer_up: u64,
     pub lag: Vec<Vec<i64>>,
     pub frames: Vec<Vec<i64>>,
+    pub missed: Vec<Vec<i64>>,
     pub cols: Vec<(cols::Seconds, Vec<i64>)>,
     /// The hostile viewers' places in `lag` and `frames`.
     pub hostile: Vec<i64>,
@@ -4248,6 +4267,41 @@ mod tests {
         // A media swarm's units hold no fixed run of frames.
         r.media = vec![Some(crate::report::MediaLog::default())];
         assert!(r.stripe_lags(0).is_empty());
+    }
+
+    /// `five`'s 16 frames a second over 10 s: viewer 1 reads every frame
+    /// but 6 (in second 0) and 33 and 34 (in second 2), late; viewer 2
+    /// reads none written from 5 s on. Each second's missed frames are
+    /// those written in it that the viewer never read, whenever it read
+    /// the rest, and they sum to what delivery counts missing.
+    #[test]
+    fn missed_frames_count_each_seconds_unread_writes() {
+        let mut r = five(10, |_, _| Some(TransferSample::default()));
+        r.scenario.duration = Duration::from_secs(12);
+        let mut w = crate::stream::SeqSet::default();
+        for q in 0..160 {
+            w.insert(q);
+        }
+        r.written = vec![w];
+        r.viewers = vec![
+            reader(
+                1,
+                0,
+                (0..160)
+                    .filter(|q| ![6, 33, 34].contains(q))
+                    .map(|q| (q, 3000))
+                    .collect(),
+            ),
+            reader(2, 0, (0..80).map(|q| (q, 100)).collect()),
+        ];
+        let s = r.series_data(0).unwrap();
+        assert_eq!(s.missed[0][..10], [1, 0, 2, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(s.missed[1][..10], [0, 0, 0, 0, 0, 16, 16, 16, 16, 16]);
+        for (v, m) in r.viewers.iter().zip(&s.missed) {
+            let owed = r.owed(v);
+            let missing = r.written[0].missing_from(&v.stats.received, owed);
+            assert_eq!(m.iter().filter(|&&x| x > 0).sum::<i64>() as u64, missing);
+        }
     }
 
     /// A seed and viewers in Chicago, New York and London, and a hostile

@@ -2429,6 +2429,12 @@ type = "int"
 description = "The frames the viewer read in the second."
 notes.strims-sim = "A second the viewer wasn't there in has no row."
 
+[columns.viewer_seconds.missed]
+sims = ["strims-sim"]
+type = "int"
+description = "The frames written in the second that the viewer was owed and never read: a playout skips them, so its `stalls` don't show them."
+notes.strims-sim = "Owed as the row's `delivery_honest` owes them (`Report::owed`): from its first frame on, to those written `CAUGHT_UP_MS` before it left; the run's tail after the stream gives the last ones time to arrive."
+
 [tables.reads]
 sims = ["strims-sim"]
 grain = "unit a viewer read: a frame (its duplicates too)"

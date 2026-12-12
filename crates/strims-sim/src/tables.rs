@@ -787,15 +787,18 @@ impl Report {
                     cols::ViewerSeconds::Sec,
                     cols::ViewerSeconds::LagMs,
                     cols::ViewerSeconds::Frames,
+                    cols::ViewerSeconds::Missed,
                 ],
             )?;
-            for (i, (lag, frames)) in s.lag.iter().zip(&s.frames).enumerate() {
-                for (k, (l, f)) in lag.iter().zip(frames).enumerate() {
+            for (i, ((lag, frames), missed)) in
+                s.lag.iter().zip(&s.frames).zip(&s.missed).enumerate()
+            {
+                for (k, ((l, f), m)) in lag.iter().zip(frames).zip(missed).enumerate() {
                     // A second it wasn't there in (see `Report::series_data`).
                     if *f < 0 {
                         continue;
                     }
-                    t.ints(&[i as i64, k as i64, *l, *f]);
+                    t.ints(&[i as i64, k as i64, *l, *f, *m]);
                 }
             }
             t.finish()?;

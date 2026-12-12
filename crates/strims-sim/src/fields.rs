@@ -3515,6 +3515,14 @@ pub(crate) mod cols {
         ///
         /// strims-sim: A second the viewer wasn't there in has no row.
         Frames,
+        /// The frames written in the second that the viewer was owed and never
+        /// read: a playout skips them, so its `stalls` don't show them.
+        ///
+        /// strims-sim: Owed as the row's `delivery_honest` owes them
+        /// (`Report::owed`): from its first frame on, to those written
+        /// `CAUGHT_UP_MS` before it left; the run's tail after the stream gives
+        /// the last ones time to arrive.
+        Missed,
     }
 
     impl ViewerSeconds {
@@ -3525,6 +3533,7 @@ pub(crate) mod cols {
                 ViewerSeconds::Sec => "sec",
                 ViewerSeconds::LagMs => "lag_ms",
                 ViewerSeconds::Frames => "frames",
+                ViewerSeconds::Missed => "missed",
             }
         }
     }
@@ -3545,7 +3554,8 @@ pub(crate) mod cols {
                 ViewerSeconds::Viewer
                 | ViewerSeconds::Sec
                 | ViewerSeconds::LagMs
-                | ViewerSeconds::Frames => Ty::Int,
+                | ViewerSeconds::Frames
+                | ViewerSeconds::Missed => Ty::Int,
             }
         }
     }
