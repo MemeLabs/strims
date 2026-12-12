@@ -184,10 +184,13 @@ def job_dir(d, job):
                                ("pruned", "BIGINT"), ("parents", "BIGINT"), ("capacity", "BIGINT"),
                                ("avail", "BIGINT"), ("busy", "BIGINT"), ("copies", "BIGINT"), ("pushed", "BIGINT")],
                 seconds)
-    vs = [(v, t, s["lag"][v][t], s["frames"][v][t]) for v in range(n) for t in range(SECS)
+    # Frames never read: two a second through a collapse's first 6 s, and
+    # one in viewer 0's 33rd second.
+    missed = lambda v, t: 2 if shape == "collapse" and 18 <= t < 24 else int(v == 0 and t == 33)
+    vs = [(v, t, s["lag"][v][t], s["frames"][v][t], missed(v, t)) for v in range(n) for t in range(SECS)
           if s["frames"][v][t] >= 0]
     write_table(d, "viewer_seconds", [("viewer", "BIGINT"), ("sec", "BIGINT"), ("lag_ms", "BIGINT"),
-                                      ("frames", "BIGINT")], vs)
+                                      ("frames", "BIGINT"), ("missed", "BIGINT")], vs)
     start = -7
     arrive = [start if a < 0 else a for a in s["arrive_ms"]]
     write_table(d, "viewers", [("viewer", "BIGINT"), ("host", "BIGINT"), ("name", "VARCHAR"), ("up", "BIGINT"),

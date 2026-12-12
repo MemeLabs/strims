@@ -872,23 +872,25 @@ CREATE OR REPLACE MACRO stall_rate_of(runs, delay_ms) AS TABLE
 
 -- The honest viewers' steady minutes in the runs `runs`, a list of
 -- structs with a run's `k` and `src` (other fields left alone), and those
--- with a playout stall at a delay of `delay_ms`, a viewer's minute
--- stalled at most once: k, src, minutes, stalled. A viewer's minute is
--- its seconds there (viewer_seconds) in its @{steady} phase
+-- bad at a playout delay of `delay_ms`, a viewer's minute bad at most
+-- once: k, src, minutes, stalled, missed, bad. A viewer's minute is its
+-- seconds there (viewer_seconds) in its @{steady} phase
 -- (viewer_phases_of) that fall in one of the run's minutes (sec // 60),
--- each a sixtieth; it is stalled where a stall of the sims' `stalls`
--- tables (t_ms for stall_ms) overlaps those seconds. A unit the viewer
--- never read is no stall (`stalls`). Dishonest viewers (viewers.hostile)
--- are left out.
--- needs: stalls viewer_seconds viewers viewer_phases verdict_seconds
-CREATE OR REPLACE MACRO stalled_minutes_of(runs, delay_ms) AS TABLE
+-- each a sixtieth. It is stalled where a stall of the sims' `stalls`
+-- tables (t_ms for stall_ms) overlaps those seconds, missed where frames
+-- written in them were never read (viewer_seconds.missed), which a
+-- playout skips without a stall, and bad where either. missed and bad are
+-- NULL for a run whose tables don't count missed frames. Dishonest
+-- viewers (viewers.hostile) are left out.
+-- needs: stalls viewer_seconds viewer_seconds.missed viewers viewer_phases verdict_seconds
+CREATE OR REPLACE MACRO bad_minutes_of(runs, delay_ms) AS TABLE
     WITH j_ AS (SELECT DISTINCT k, src FROM (SELECT unnest(runs, recursive := true))),
     at_ AS (SELECT delay_ms::BIGINT AS d),
     honest_ AS (SELECT w.k, w.src, w.viewer FROM viewers w SEMI JOIN j_ USING (k, src) WHERE NOT w.hostile),
     spans_ AS (SELECT p.k, p.src, p.viewer, p.start, p.stop FROM viewer_phases_of(runs) p
                SEMI JOIN honest_ USING (k, src, viewer) WHERE p.phase = @{steady}),
     secs_ AS (
-        SELECT v.k, v.src, v.viewer, v.sec // 60 AS minute, count(*) AS n
+        SELECT v.k, v.src, v.viewer, v.sec // 60 AS minute, count(*) AS n, sum(v.missed) AS missed
         FROM viewer_seconds v JOIN spans_ p ON p.k = v.k AND p.src = v.src AND p.viewer = v.viewer
                                            AND v.sec >= p.start AND v.sec < p.stop
         GROUP BY ALL),
@@ -900,10 +902,18 @@ CREATE OR REPLACE MACRO stalled_minutes_of(runs, delay_ms) AS TABLE
     stalled_ AS (
         SELECT DISTINCT k, src, viewer, unnest(range(lo // 60, hi // 60 + 1)) AS minute
         FROM overlaps_ WHERE lo <= hi),
-    hit_ AS (SELECT x.k, x.src, x.n FROM secs_ x SEMI JOIN stalled_ USING (k, src, viewer, minute))
-    SELECT j_.k, j_.src, coalesce((SELECT sum(n) FROM secs_ x WHERE x.k = j_.k AND x.src = j_.src), 0) / 60 AS minutes,
-           coalesce((SELECT sum(n) FROM hit_ h WHERE h.k = j_.k AND h.src = j_.src), 0) / 60 AS stalled
-    FROM j_;
+    mins_ AS (
+        SELECT x.k, x.src, x.n, x.missed, s.minute IS NOT NULL AS stalled
+        FROM secs_ x LEFT JOIN stalled_ s USING (k, src, viewer, minute)),
+    runs_ AS (
+        SELECT k, src, sum(n) AS n, sum(n) FILTER (WHERE stalled) AS stalled,
+               sum(n) FILTER (WHERE missed > 0) AS missed, sum(n) FILTER (WHERE stalled OR missed > 0) AS bad
+        FROM mins_ GROUP BY k, src),
+    counted_ AS (SELECT DISTINCT k, src FROM viewer_seconds SEMI JOIN j_ USING (k, src) WHERE missed IS NOT NULL)
+    SELECT j_.k, j_.src, coalesce(r.n, 0) / 60 AS minutes, coalesce(r.stalled, 0) / 60 AS stalled,
+           CASE WHEN c.k IS NOT NULL THEN coalesce(r.missed, 0) / 60 END AS missed,
+           CASE WHEN c.k IS NOT NULL THEN coalesce(r.bad, 0) / 60 END AS bad
+    FROM j_ LEFT JOIN runs_ r USING (k, src) LEFT JOIN counted_ c USING (k, src);
 
 -- The honest viewers' lag each second of the runs `jobs`, a list of
 -- structs with a job's `k` (its tables its own source's, jobs.src; other

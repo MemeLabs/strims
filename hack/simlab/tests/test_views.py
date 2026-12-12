@@ -1366,14 +1366,15 @@ class Phases(unittest.TestCase):
         self.assertEqual(sum(n for (_, _, p), n in stalls[False].items() if p != "tail"), 10)
         self.assertEqual({p for _, _, p in secs[True]}, set(vocab.phases()))
 
-    def test_stalled_minutes_count_a_viewers_steady_minute_once(self):
-        """stalled_minutes_of: each honest viewer's steady seconds there, a
+    def test_bad_minutes_count_a_viewers_steady_minute_once(self):
+        """bad_minutes_of: each honest viewer's steady seconds there, a
         sixtieth of the run's minute they fall in, the minute stalled where
-        a stall at the delay overlaps its steady span in it."""
+        a stall at the delay overlaps its steady span in it, missed where a
+        steady second in it missed frames, and bad where either."""
         runs = "(SELECT list({'k': k, 'src': src}) FROM experiment_jobs WHERE exp_id = 'sf0001')"
         jobs = "(SELECT k, src FROM experiment_jobs WHERE exp_id = 'sf0001')"
-        got = {(r["k"], r["src"]): (r["minutes"], r["stalled"])
-               for r in self.sql(f"SELECT * FROM stalled_minutes_of({runs}, 1250)")}
+        got = {(r["k"], r["src"]): (r["minutes"], r["stalled"], r["missed"], r["bad"])
+               for r in self.sql(f"SELECT * FROM bad_minutes_of({runs}, 1250)")}
         spans = {}
         for r in self.sql(f"SELECT p.k, p.src, p.viewer, p.start, p.stop FROM viewer_phases p "
                           f"SEMI JOIN {jobs} USING (k, src) JOIN viewers w USING (k, src, viewer) "
@@ -1383,29 +1384,35 @@ class Phases(unittest.TestCase):
         def steady(v, sec):
             return any(a <= sec < b for a, b in spans.get(v, []))
 
-        seconds = {}
-        for r in self.sql(f"SELECT k, src, viewer, sec FROM viewer_seconds SEMI JOIN {jobs} USING (k, src)"):
+        seconds, missed = {}, set()
+        for r in self.sql(f"SELECT k, src, viewer, sec, missed FROM viewer_seconds SEMI JOIN {jobs} USING (k, src)"):
             v = (r["k"], r["src"], r["viewer"])
             if steady(v, r["sec"]):
                 m = v + (r["sec"] // 60,)
                 seconds[m] = seconds.get(m, 0) + 1
-        bad = set()
+                if r["missed"] > 0:
+                    missed.add(m)
+        stalled = set()
         for r in self.sql(f"SELECT k, src, viewer, t_ms, stall_ms FROM stalls SEMI JOIN {jobs} USING (k, src) "
                           "WHERE delay_ms = 1250"):
             v = (r["k"], r["src"], r["viewer"])
             for sec in range(r["t_ms"] // 1000, (r["t_ms"] + max(r["stall_ms"], 1) - 1) // 1000 + 1):
                 if steady(v, sec):
-                    bad.add(v + (sec // 60,))
-        want = {run: (0.0, 0.0) for run in got}
+                    stalled.add(v + (sec // 60,))
+        want = {run: [0.0, 0.0, 0.0, 0.0] for run in got}
         for m, n in seconds.items():
-            mins, b = want[m[:2]]
-            want[m[:2]] = (mins + n / 60, b + (n / 60 if m in bad else 0))
+            w = want[m[:2]]
+            for i, hit in enumerate((True, m in stalled, m in missed, m in stalled or m in missed)):
+                w[i] += n / 60 if hit else 0
         self.assertEqual(got.keys(), want.keys())
-        for run, (mins, b) in want.items():
-            self.assertAlmostEqual(got[run][0], mins)
-            self.assertAlmostEqual(got[run][1], b)
-        self.assertGreater(sum(b for _, b in want.values()), 0)
-        self.assertLess(sum(b for _, b in want.values()), sum(m for m, _ in want.values()))
+        for run, w in want.items():
+            for a, b in zip(got[run], w):
+                self.assertAlmostEqual(a, b, msg=f"{run}: {got[run]} {w}")
+        total = [sum(w[i] for w in want.values()) for i in range(4)]
+        self.assertGreater(total[1], 0)
+        self.assertGreater(total[2], 0)
+        self.assertGreater(total[3], max(total[1], total[2]))
+        self.assertLess(total[3], total[0])
 
     def test_playback_startup_reads_the_honest_viewers(self):
         got = {(r["cell"], r["arm"], r["metric"]): r["value"] for r in
