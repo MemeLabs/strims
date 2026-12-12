@@ -51,8 +51,8 @@ use pull::{
 use push::{
     CANDIDATE_FRESHNESS, CandStream, DEADLINE_INITIAL, DEADLINE_MAX, ExpectedChunk, MAX_EXPECTED,
     OPEN_TIMEOUT, PARENT_CHECK_INTERVAL, PUSH_STALE, ParentState, PendingSub, RELEASE_RECHECK,
-    REPORT_INTERVAL, REPORT_LEASE, RelayPush, StreamRate, StreamSub, ZERO_DELIVERY_DEADLINE_CAP,
-    beats_parent, can_switch_from, record_better_streak,
+    REPORT_INTERVAL, REPORT_LEASE, RelayPush, STALL_EVICT, StreamRate, StreamSub,
+    ZERO_DELIVERY_DEADLINE_CAP, beats_parent, can_switch_from, record_better_streak,
 };
 use seed::SeedAllocator;
 use wire::{
@@ -82,6 +82,13 @@ const MAX_PIPE_CAP_BYTES: u64 = 512 * 1024;
 const PIPE_CAP_SECS: f64 = 0.40;
 /// Minimum continuous hold before per-link backpressure pauses push writes.
 const PIPE_BACKPRESSURE_HOLD: Duration = Duration::from_millis(400);
+/// Share past its budget a relay's commitments may run before it sheds: its
+/// stream cost follows a variable bitrate.
+const RELAY_SHED_SLACK: f64 = 0.1;
+/// Full copies of its streams a relay commits to before it keeps its
+/// children through strain: a shed there moves more than its neighbours can
+/// take, while a smaller relay's moves to them or the seed.
+const RELAY_KEEP_COPIES: f64 = 4.0;
 /// Maximum age of a queued push that holds cross-peer pull answers back.
 const FRESH_PUSH_PRIORITY: Duration = Duration::from_millis(400);
 /// Maximum wait on a low-latency joiner's initial read gap before skipping to live.
@@ -919,6 +926,77 @@ impl Controller {
                 cx.transmit(peer);
             }
         }
+    }
+
+    /// Writes `peer`'s queued answers while the gate admits them: with
+    /// `overdue_only`, those that have waited [`FRESH_PUSH_PRIORITY`], whatever
+    /// pushes wait; else any, once no fresh push waits. False once the frame
+    /// is full.
+    fn write_answers(
+        &mut self,
+        frame: &mut Frame<'_, '_>,
+        peer: PeerKey,
+        now: Time,
+        overdue_only: bool,
+    ) -> bool {
+        let tier = self.peers.get(&peer).map_or(PeerTier::Newcomer, |p| p.tier);
+        while let Some(a) = self
+            .peers
+            .get(&peer)
+            .and_then(|ps| ps.answers.front().copied())
+        {
+            let overdue = now - a.queued_at >= FRESH_PUSH_PRIORITY;
+            if (overdue_only && !overdue)
+                || (!overdue_only && self.fresh_push_waiting(now))
+                || !self.budget.admits_answer(now, tier)
+            {
+                return true;
+            }
+            let win_start = frame.cx().swarm(a.swarm).map(|s| s.store().window_start());
+            let write_res = if let Some(ch) = self
+                .swarms
+                .get(&a.swarm)
+                .and_then(|sw| sw.channels.get(&peer))
+            {
+                frame.data(a.swarm, a.chunk, &ch.known, DataClass::Answer)
+            } else {
+                Err(DataError::Unwritable)
+            };
+            match write_res {
+                Ok(written) => {
+                    self.budget.record_written(written.bytes, true);
+                    self.budget.spend_answer(now, tier, written.bytes);
+                    if let Some(ch) = self
+                        .swarms
+                        .get_mut(&a.swarm)
+                        .and_then(|sw| sw.channels.get_mut(&peer))
+                    {
+                        ch.known.set(a.chunk);
+                        if let Some(ws) = win_start {
+                            ch.known.reset_before(ws);
+                        }
+                        ch.queued_answers = ch.queued_answers.saturating_sub(1);
+                    }
+                    if let Some(ps) = self.peers.get_mut(&peer) {
+                        ps.answers.pop_front();
+                    }
+                }
+                Err(DataError::Full) if !frame.is_empty() => return false,
+                Err(_) => {
+                    if let Some(ch) = self
+                        .swarms
+                        .get_mut(&a.swarm)
+                        .and_then(|sw| sw.channels.get_mut(&peer))
+                    {
+                        ch.queued_answers = ch.queued_answers.saturating_sub(1);
+                    }
+                    if let Some(ps) = self.peers.get_mut(&peer) {
+                        ps.answers.pop_front();
+                    }
+                }
+            }
+        }
+        true
     }
 
     /// Computes this swarm's allocated share of the node's push budget (reserving
@@ -1798,10 +1876,16 @@ impl Controller {
         };
 
         let mut total_committed = 0.0f64;
+        let mut copies = 0.0f64;
         let mut unmet = false;
         let mut min_step = f64::INFINITY;
         for sw in self.swarms.values() {
-            total_committed += sw.committed_push_bps();
+            let committed = sw.committed_push_bps();
+            total_committed += committed;
+            let copy_cost = sw.rate.stream_cost_bps(1, sw.chunk_size);
+            if copy_cost > 0.0 {
+                copies += committed / copy_cost;
+            }
             if !sw.unmet_demand_until.is_nil() && now < sw.unmet_demand_until {
                 unmet = true;
             }
@@ -1815,6 +1899,7 @@ impl Controller {
         }
 
         let seeds_any = self.swarms.values().any(|s| s.is_seed);
+        let keeps_children = !seeds_any && copies >= RELAY_KEEP_COPIES;
         let (push_only_wait, combined_wait) = self.push_wait_quantiles(now);
         self.budget.tick(
             now,
@@ -1825,6 +1910,7 @@ impl Controller {
             self.peers.len(),
             cx.utilization_margin(),
             seeds_any,
+            keeps_children,
             push_only_wait,
             combined_wait,
         );
@@ -1917,11 +2003,17 @@ impl Controller {
                 };
                 sw.relay.tick(now);
                 let committed = sw.committed_push_bps();
-                let excess = (committed - swarm_budget).max(0.0);
+                let (line, stall_hold) = if keeps_children {
+                    (swarm_budget * (1.0 + RELAY_SHED_SLACK), STALL_EVICT)
+                } else {
+                    (swarm_budget, Duration::ZERO)
+                };
+                let excess = (committed - line).max(0.0);
                 let closed = sw.relay.shed(
                     now,
                     excess,
                     cost,
+                    stall_hold,
                     |p| peers_ref.get(&p).map_or(PeerTier::Newcomer, |ps| ps.tier),
                     |p| cx.peer_link(p),
                 );
@@ -3519,6 +3611,14 @@ impl SwarmController for Controller {
         // 2. Write live pushes (strict priority over answers, respecting per-link
         //    transport backpressure and dropping stale/already-held pushes).
         let backpressured = self.peers.get(&peer).is_some_and(|p| p.backpressured);
+        // At a relay, an overdue answer goes ahead of this link's pushes: they
+        // are of later chunks, which its reader may not reach without it.
+        if !backpressured
+            && !self.swarms.values().any(|s| s.is_seed)
+            && !self.write_answers(frame, peer, now, true)
+        {
+            return;
+        }
         let mut touched_pushes = false;
         if !backpressured {
             loop {
@@ -3616,61 +3716,8 @@ impl SwarmController for Controller {
 
         // 3. Write pull answers (strictly after all healthy fresh pushes across
         //    peers, respecting per-link backpressure and the closed-loop answer gate).
-        if backpressured {
-            return;
-        }
-        let tier = self.peers.get(&peer).map_or(PeerTier::Newcomer, |p| p.tier);
-        while let Some(a) = self
-            .peers
-            .get(&peer)
-            .and_then(|ps| ps.answers.front().copied())
-        {
-            if self.fresh_push_waiting(now) || !self.budget.admits_answer(now, tier) {
-                return;
-            }
-            let win_start = frame.cx().swarm(a.swarm).map(|s| s.store().window_start());
-            let write_res = if let Some(ch) = self
-                .swarms
-                .get(&a.swarm)
-                .and_then(|sw| sw.channels.get(&peer))
-            {
-                frame.data(a.swarm, a.chunk, &ch.known, DataClass::Answer)
-            } else {
-                Err(DataError::Unwritable)
-            };
-            match write_res {
-                Ok(written) => {
-                    self.budget.record_written(written.bytes, true);
-                    self.budget.spend_answer(now, tier, written.bytes);
-                    if let Some(ch) = self
-                        .swarms
-                        .get_mut(&a.swarm)
-                        .and_then(|sw| sw.channels.get_mut(&peer))
-                    {
-                        ch.known.set(a.chunk);
-                        if let Some(ws) = win_start {
-                            ch.known.reset_before(ws);
-                        }
-                        ch.queued_answers = ch.queued_answers.saturating_sub(1);
-                    }
-                    if let Some(ps) = self.peers.get_mut(&peer) {
-                        ps.answers.pop_front();
-                    }
-                }
-                Err(DataError::Full) if !frame.is_empty() => return,
-                Err(_) => {
-                    if let Some(ch) = self
-                        .swarms
-                        .get_mut(&a.swarm)
-                        .and_then(|sw| sw.channels.get_mut(&peer))
-                    {
-                        ch.queued_answers = ch.queued_answers.saturating_sub(1);
-                    }
-                    if let Some(ps) = self.peers.get_mut(&peer) {
-                        ps.answers.pop_front();
-                    }
-                }
-            }
+        if !backpressured {
+            self.write_answers(frame, peer, now, false);
         }
     }
 

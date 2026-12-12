@@ -13,7 +13,9 @@ use crate::loop_meter::{CongestionLevel, LoopReading, PeerLinkInfo};
 use crate::runner::PeerKey;
 use crate::swarm_controller::flow::budget::{INITIAL_BUDGET_BPS, UplinkBudget};
 use crate::swarm_controller::flow::pull::PullPeer;
-use crate::swarm_controller::flow::push::{CandStream, ParentState, RelayPush};
+use crate::swarm_controller::flow::push::{
+    CandStream, ParentState, RelayPush, STALL_EVICT, StreamRate,
+};
 use crate::swarm_controller::flow::seed::SeedAllocator;
 use crate::swarm_controller::flow::wire::{PeerReputation, PeerTier};
 
@@ -26,37 +28,48 @@ fn make_peers(n: usize) -> Vec<PeerKey> {
     (0..n).map(|_| m.insert(())).collect()
 }
 
-#[test]
-fn budget_probes_up_when_clear_and_cuts_fast_on_congestion() {
-    let mut b = UplinkBudget::default();
-    assert_eq!(b.push_budget_bps(), INITIAL_BUDGET_BPS);
+/// Ticks `b` at `ms` with `committed` bytes/s pushed and demand `unmet`, on
+/// a seed (`seeds`) or a relay.
+fn tick_budget(
+    b: &mut UplinkBudget,
+    ms: i64,
+    r: &LoopReading,
+    committed: f64,
+    unmet: bool,
+    seeds: bool,
+) {
+    b.tick(
+        t(ms),
+        r,
+        committed,
+        unmet,
+        16_000.0,
+        4,
+        1.0,
+        seeds,
+        !seeds,
+        None,
+        None,
+    );
+}
 
-    let clear = LoopReading {
-        capacity_bps: None,
-        ceiling_bps: None,
-        verified_carried_bps: 0.0,
-        recent_carried_bps: 0.0,
+fn clear_reading() -> LoopReading {
+    LoopReading {
         delivered_bps: 120_000.0,
         write_rate_bps: 120_000.0,
         shared_queue: Some(Duration::ZERO),
         congestion: CongestionLevel::Clear,
-        datachannel_share: 0.0,
         active_links: 2,
-        is_told: false,
-        hint_bps: None,
-    };
-    b.tick(
-        t(0),
-        &clear,
-        260_000.0,
-        true,
-        16_000.0,
-        4,
-        1.0,
-        false,
-        None,
-        None,
-    );
+        ..LoopReading::default()
+    }
+}
+
+#[test]
+fn seed_budget_probes_up_when_clear_and_cuts_fast_on_congestion() {
+    let mut b = UplinkBudget::default();
+    assert_eq!(b.push_budget_bps(), INITIAL_BUDGET_BPS);
+    let clear = clear_reading();
+    tick_budget(&mut b, 0, &clear, 260_000.0, true, true);
     let after_probe = b.push_budget_bps();
     assert!(after_probe > INITIAL_BUDGET_BPS);
 
@@ -65,14 +78,68 @@ fn budget_probes_up_when_clear_and_cuts_fast_on_congestion() {
         delivered_bps: 100_000.0,
         ..clear
     };
+    tick_budget(&mut b, 600, &congested, after_probe, true, true);
+    assert!(b.push_budget_bps() < 90_000.0);
+}
+
+#[test]
+fn relay_stops_admitting_on_congestion_and_keeps_its_children() {
+    let mut b = UplinkBudget::default();
+    let clear = clear_reading();
+    tick_budget(&mut b, 0, &clear, 260_000.0, true, false);
+    let after_probe = b.push_budget_bps();
+    assert!(after_probe > 150_000.0);
+
+    // One Congested reading: no admission past what is committed, and every
+    // child kept, though the delivered rate reads far lower.
+    let congested = LoopReading {
+        congestion: CongestionLevel::Congested,
+        delivered_bps: 100_000.0,
+        ..clear
+    };
+    tick_budget(&mut b, 600, &congested, 150_000.0, true, false);
+    assert_eq!(b.push_budget_bps(), 150_000.0);
+}
+
+#[test]
+fn relay_probes_stay_near_its_capacity_reading() {
+    let mut b = UplinkBudget::default();
+    let clear = LoopReading {
+        capacity_bps: Some(1_000_000.0),
+        delivered_bps: 1_000_000.0,
+        write_rate_bps: 1_000_000.0,
+        ..clear_reading()
+    };
+    for i in 0..50 {
+        let committed = b.push_budget_bps();
+        tick_budget(&mut b, i * 200, &clear, committed, true, false);
+    }
+    let budget = b.push_budget_bps();
+    assert!(budget > 1_000_000.0, "{budget}");
+    assert!(budget <= 1_000_000.0 * 1.25 + 16_000.0, "{budget}");
+}
+
+#[test]
+fn small_relay_cuts_fast_on_congestion() {
+    // A relay committed to under RELAY_KEEP_COPIES copies sheds as a seed
+    // does: its children go to its neighbours or the seed.
+    let mut b = UplinkBudget::default();
+    let clear = clear_reading();
+    tick_budget(&mut b, 0, &clear, 260_000.0, true, false);
+    let congested = LoopReading {
+        congestion: CongestionLevel::Congested,
+        delivered_bps: 100_000.0,
+        ..clear
+    };
     b.tick(
         t(600),
         &congested,
-        after_probe,
+        150_000.0,
         true,
         16_000.0,
         4,
         1.0,
+        false,
         false,
         None,
         None,
@@ -96,6 +163,7 @@ fn defectors_are_gated_on_congestion_and_throttled_when_clear() {
         2,
         1.0,
         false,
+        false,
         None,
         None,
     );
@@ -118,6 +186,7 @@ fn defectors_are_gated_on_congestion_and_throttled_when_clear() {
         16_000.0,
         2,
         1.0,
+        false,
         false,
         None,
         None,
@@ -267,14 +336,99 @@ fn relay_sheds_defectors_and_extra_streams_before_interior() {
     );
     // Shed 30 KB/s excess -> redundant subscriber on stream 0 (`peers[1]`) sheds
     // BEFORE the sole subscriber on stream 1 (`peers[2]`), keeping both streams covered.
-    let closed = r.shed(t(200), 30_000.0, 30_000.0, tier_fn, |_| None);
+    let closed = r.shed(t(200), 30_000.0, 30_000.0, Duration::ZERO, tier_fn, |_| {
+        None
+    });
     assert_eq!(closed, vec![(peers[1], 0)]);
     assert_eq!(r.stream_subs(0), 1);
     assert_eq!(r.stream_subs(1), 1);
     // Shed another 30 KB/s -> now all streams have cov == 1, so extra stream 1 sheds before interior 0.
-    let closed2 = r.shed(t(300), 30_000.0, 30_000.0, tier_fn, |_| None);
+    let closed2 = r.shed(t(300), 30_000.0, 30_000.0, Duration::ZERO, tier_fn, |_| {
+        None
+    });
     assert_eq!(closed2, vec![(peers[2], 1)]);
     assert_eq!(r.total_subs(), 1);
+}
+
+#[test]
+fn relay_evicts_a_stalled_child_once_it_stays_stalled() {
+    let peers = make_peers(3);
+    let mut r = RelayPush::default();
+    for (i, &p) in peers.iter().enumerate() {
+        assert!(
+            r.on_request(
+                p,
+                0,
+                Bin(0),
+                t(0),
+                PeerTier::Participant,
+                false,
+                true,
+                i as f64 * 30_000.0,
+                1_000_000.0,
+                30_000.0,
+                |_| PeerTier::Participant,
+            )
+            .0
+        );
+    }
+    let stalled = PeerLinkInfo {
+        stalled: true,
+        ..PeerLinkInfo::default()
+    };
+    let d = peers[2];
+    let tier = move |p| {
+        if p == d {
+            PeerTier::Defector
+        } else {
+            PeerTier::Participant
+        }
+    };
+    // peers[0] stalls on and on, peers[1] for a moment; the defector goes at once.
+    let (a, b) = (peers[0], peers[1]);
+    let link = move |at: i64| move |p: PeerKey| (p == a || (p == b && at < 500)).then_some(stalled);
+    assert_eq!(
+        r.shed(t(100), 0.0, 30_000.0, STALL_EVICT, tier, link(100)),
+        vec![(peers[2], 0)]
+    );
+    for at in (200..2_100).step_by(100) {
+        assert!(
+            r.shed(t(at), 0.0, 30_000.0, STALL_EVICT, tier, link(at))
+                .is_empty(),
+            "at {at}"
+        );
+    }
+    assert_eq!(
+        r.shed(t(2_100), 0.0, 30_000.0, STALL_EVICT, tier, link(2_100)),
+        vec![(peers[0], 0)]
+    );
+    assert_eq!(r.total_subs(), 1);
+}
+
+#[test]
+fn stream_rate_ignores_the_order_chunks_arrive_in() {
+    // 128 chunks of 4 KiB a second, signed every 10 ms; every tenth arrives
+    // half a second late, behind newer ones.
+    let mut r = StreamRate::default();
+    let mut late = Vec::new();
+    let mut peak = 0.0f64;
+    for i in 0..1_000i64 {
+        let signed = t(i * 10);
+        if i % 10 == 3 {
+            late.push((i + 50, signed));
+        } else {
+            r.observe(1, 4096, Some(signed), signed);
+        }
+        while late.first().is_some_and(|&(due, _)| due <= i) {
+            let (_, s) = late.remove(0);
+            r.observe(1, 4096, Some(s), t(i * 10));
+        }
+        if i >= 300 {
+            peak = peak.max(r.swarm_rate_bps());
+        }
+    }
+    let rate = 4096.0 * 100.0;
+    assert!(peak < rate * 1.1, "{peak} against {rate}");
 }
 
 #[test]
@@ -409,7 +563,7 @@ fn seed_allocator_stripes_streams_and_sheds_worst_ranked_first() {
 }
 
 #[test]
-fn budget_cuts_overcommitted_relay_shortfall_but_ignores_latency_step() {
+fn relay_sheds_on_a_held_shortfall_but_not_a_latency_step() {
     let mut b = UplinkBudget::default();
     // Flat latency step (80 ms queue reading) while keeping up (delivered == committed):
     // must NOT cut push budget.
@@ -422,23 +576,14 @@ fn budget_cuts_overcommitted_relay_shortfall_but_ignores_latency_step() {
         ..LoopReading::default()
     };
     for i in 0..8 {
-        b.tick(
-            t(i * 100),
-            &latency_step,
-            200_000.0,
-            false,
-            16_000.0,
-            3,
-            1.0,
-            false,
-            None,
-            None,
-        );
+        tick_budget(&mut b, i * 100, &latency_step, 200_000.0, false, false);
     }
     assert_eq!(b.push_budget_bps(), INITIAL_BUDGET_BPS);
 
-    // Competing upload throttles relay to 50 KB/s while 200 KB/s is committed behind
-    // a 70 ms standing queue: cuts budget down near delivered rate after 5 ticks.
+    // Competing upload throttles the relay to 50 KB/s while 200 KB/s is committed
+    // behind a 70 ms standing queue: it admits nothing more, keeps its children
+    // until the strain has held SHED_HOLD, then sheds 5 % of the committed rate a
+    // second, down to 0.85 of the delivered rate.
     let throttled = LoopReading {
         delivered_bps: 50_000.0,
         write_rate_bps: 50_000.0,
@@ -447,19 +592,20 @@ fn budget_cuts_overcommitted_relay_shortfall_but_ignores_latency_step() {
         active_links: 3,
         ..LoopReading::default()
     };
-    for i in 8..14 {
-        b.tick(
-            t(i * 100),
-            &throttled,
-            200_000.0,
-            false,
-            16_000.0,
-            3,
-            1.0,
-            false,
-            None,
-            None,
-        );
+    for i in 8..42 {
+        tick_budget(&mut b, i * 100, &throttled, 200_000.0, false, false);
+        assert_eq!(b.push_budget_bps(), 200_000.0, "at {i}");
     }
-    assert!(b.push_budget_bps() <= 50_000.0);
+    tick_budget(&mut b, 4_200, &throttled, 200_000.0, false, false);
+    assert_eq!(b.push_budget_bps(), 190_000.0);
+    for i in 43..52 {
+        tick_budget(&mut b, i * 100, &throttled, 200_000.0, false, false);
+    }
+    assert_eq!(b.push_budget_bps(), 190_000.0);
+    tick_budget(&mut b, 5_200, &throttled, 200_000.0, false, false);
+    assert_eq!(b.push_budget_bps(), 180_000.0);
+    for i in 53..500 {
+        tick_budget(&mut b, i * 100, &throttled, 200_000.0, false, false);
+    }
+    assert_eq!(b.push_budget_bps(), 42_500.0);
 }

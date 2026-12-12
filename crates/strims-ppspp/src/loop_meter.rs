@@ -82,8 +82,16 @@ const RISING_EXCESS_DELTA: Duration = Duration::from_millis(15);
 const CEILING_RELAX_AFTER: Duration = Duration::from_secs(3);
 /// Upward relaxation rate of the congestion ceiling per second while `Clear`.
 const CEILING_RELAX_PER_SEC: f64 = 0.10;
-/// Ratio below which a link's delivery window indicates individual bottlenecking.
+/// Multiple of the verified peak past which the ceiling stops relaxing.
+const CEILING_RELAX_MAX: f64 = 1.5;
+/// Excess over its siblings' (their low quantile) at which a backed-up link
+/// is individually slow.
+const SLOW_EXCESS: Duration = Duration::from_millis(60);
+/// Share of the best sibling's delivery window under which a link is slow.
 const SLOW_WINDOW_SHARE: f64 = 0.4;
+/// Largest share of active links isolated as stalled in one tick (at least
+/// one): more trip together on a queue they share.
+const STALL_MINORITY: f64 = 0.1;
 /// Minimum write rate (bytes/s) before rate-deficit corroboration activates.
 const MIN_DEFICIT_WRITE_BPS: f64 = 32_000.0;
 /// Delivery-to-write ratio below which bytes are accumulating in flight.
@@ -350,12 +358,56 @@ impl PeerSlot {
         }
     }
 
-    fn info(&self, now: Time) -> PeerLinkInfo {
-        let unsent_held_for = if !self.unsent_held_since.is_nil() && now > self.unsent_held_since {
+    /// Whether the link was written to within [`ACTIVE_WRITE_AGE`].
+    fn active_write(&self, now: Time) -> bool {
+        !self.last_write_at.is_nil() && now - self.last_write_at <= ACTIVE_WRITE_AGE
+    }
+
+    /// How long `unsent` has held at least a frame.
+    fn unsent_held(&self, now: Time) -> Duration {
+        if !self.unsent_held_since.is_nil() && now > self.unsent_held_since {
             now - self.unsent_held_since
         } else {
             Duration::ZERO
+        }
+    }
+
+    /// Whether the link's probes went silent while it was written to.
+    fn silent(&self, now: Time) -> bool {
+        let echo_age = match self.last_path {
+            Some(r) if now > r.at => now - r.at,
+            Some(_) => Duration::ZERO,
+            None if !self.last_write_at.is_nil() && now > self.last_write_at => {
+                now - self.last_write_at
+            }
+            None => Duration::ZERO,
         };
+        self.active_write(now) && echo_age >= SILENT_ECHO_AGE
+    }
+
+    /// Whether the link backs up on its own: it holds a frame unsent past
+    /// [`STALL_UNSENT_SPAN`], or holds a backlog with a delivery window under
+    /// [`SLOW_WINDOW_SHARE`] of the best other link's at an excess
+    /// [`SLOW_EXCESS`] past `sibling`, its siblings' low quantile.
+    fn backs_up(&self, now: Time, best_win: [f64; 2], sibling: Option<Duration>) -> bool {
+        let backlog = !self.reads_unsent || self.unsent.is_some_and(|u| u >= HELD_FRAME_BYTES);
+        let slow = backlog
+            && self.last_path.is_some_and(|r| {
+                let w = link_window(r);
+                let other = if w >= best_win[0] {
+                    best_win[1]
+                } else {
+                    best_win[0]
+                };
+                other > 0.0
+                    && w < SLOW_WINDOW_SHARE * other
+                    && r.latest_excess() >= sibling.unwrap_or_default() + SLOW_EXCESS
+            });
+        slow || self.unsent_held(now) >= STALL_UNSENT_SPAN
+    }
+
+    fn info(&self, now: Time) -> PeerLinkInfo {
+        let unsent_held_for = self.unsent_held(now);
         let (delivered_bps, rtt, base_rtt, excess, echo_age) = match self.last_path {
             Some(r) => (
                 r.rate.unwrap_or(0) as f64,
@@ -670,19 +722,20 @@ impl LoopMeter {
             }
         }
 
-        // 4. Compute top-2 link delivery windows and identify clean drainers
-        //    to isolate individually slow or dead links.
+        // 4. Isolate individually slow or dead links: a link backs up on its
+        //    own (`backs_up`) while another drains cleanly, and only a
+        //    minority of links does so at once.
         let mut best_win = [0.0f64; 2];
+        let mut sibling_excesses: Vec<Duration> = Vec::new();
         let mut clean_drainers = 0usize;
         for slot in self.peers.values() {
-            let active_write =
-                !slot.last_write_at.is_nil() && now - slot.last_write_at <= ACTIVE_WRITE_AGE;
-            if !active_write {
+            if !slot.active_write(now) {
                 continue;
             }
             if let Some(r) = slot.last_path
                 && r.age(now) <= ACTIVE_ECHO_AGE
             {
+                sibling_excesses.push(r.latest_excess());
                 let w = link_window(r);
                 if w > best_win[0] {
                     best_win = [w, best_win[0]];
@@ -695,6 +748,15 @@ impl LoopMeter {
                 }
             }
         }
+        let siblings = sibling_excesses.len();
+        let sibling_excess = low_quantile(&mut sibling_excesses);
+        let backed_up = self
+            .peers
+            .values()
+            .filter(|s| !s.silent(now) && s.backs_up(now, best_win, sibling_excess))
+            .count();
+        let isolate =
+            clean_drainers > 0 && backed_up <= ((siblings as f64 * STALL_MINORITY) as usize).max(1);
 
         let mut active_non_stalled = 0usize;
         let mut shared_excesses: Vec<Duration> = Vec::new();
@@ -710,41 +772,12 @@ impl LoopMeter {
             if slot.kind == MeterLinkKind::DataChannel {
                 dc_count += 1;
             }
-            let active_write =
-                !slot.last_write_at.is_nil() && now - slot.last_write_at <= ACTIVE_WRITE_AGE;
-            let unsent_held = if !slot.unsent_held_since.is_nil() && now > slot.unsent_held_since {
-                now - slot.unsent_held_since
-            } else {
-                Duration::ZERO
-            };
-            let echo_age = match slot.last_path {
-                Some(r) if now > r.at => now - r.at,
-                Some(_) => Duration::ZERO,
-                None if !slot.last_write_at.is_nil() && now > slot.last_write_at => {
-                    now - slot.last_write_at
-                }
-                None => Duration::ZERO,
-            };
-
-            let unsent_has_backlog =
-                !slot.reads_unsent || slot.unsent.is_some_and(|u| u >= HELD_FRAME_BYTES);
-            let slow_window = unsent_has_backlog
-                && slot.last_path.is_some_and(|r| {
-                    let w = link_window(r);
-                    let other = if w >= best_win[0] {
-                        best_win[1]
-                    } else {
-                        best_win[0]
-                    };
-                    other > 0.0
-                        && w < SLOW_WINDOW_SHARE * other
-                        && r.latest_excess() >= Duration::from_millis(60)
-                });
-            let silent_link = active_write && echo_age >= SILENT_ECHO_AGE;
-            let unsent_stalled = unsent_held >= STALL_UNSENT_SPAN;
-            // Only mark individually stalled if another active link is draining cleanly,
-            // or if the link's probes went completely silent (abrupt departure).
-            slot.stalled = silent_link || ((unsent_stalled || slow_window) && clean_drainers > 0);
+            let active_write = slot.active_write(now);
+            let unsent_held = slot.unsent_held(now);
+            // A link whose probes went silent (an abrupt departure) is
+            // stalled whatever its siblings do.
+            slot.stalled =
+                slot.silent(now) || (isolate && slot.backs_up(now, best_win, sibling_excess));
 
             if let Some(r) = slot.last_path
                 && r.age(now) <= DELIVERED_ECHO_AGE
@@ -937,7 +970,7 @@ impl LoopMeter {
                 self.ceiling = Some(carried_1s);
             } else if clear_for >= CEILING_RELAX_AFTER {
                 let grown = c * (1.0 + CEILING_RELAX_PER_SEC * dt_secs);
-                self.ceiling = Some(grown);
+                self.ceiling = Some(grown.min(c.max(verified_peak * CEILING_RELAX_MAX)));
             }
         }
 
@@ -1020,6 +1053,7 @@ impl LoopMeter {
     }
 }
 
+/// A link's delivery window: its rate times its base RTT.
 fn link_window(r: PathReading) -> f64 {
     r.rate.unwrap_or(0) as f64 * r.base.map_or(0.0, |b| b.as_secs_f64())
 }
@@ -1169,6 +1203,142 @@ mod tests {
         assert!(m.peer_info(peers[0], t(1200)).unwrap().stalled);
         assert!(!m.peer_info(peers[1], t(1200)).unwrap().stalled);
         assert!(!m.peer_info(peers[2], t(1200)).unwrap().stalled);
+    }
+
+    /// Feeds `m` one tick at `step` (100 ms each) in which each link `(peer,
+    /// rtt_ms, base_ms, unsent)` writes 10 KB, delivering 100 KB/s.
+    fn tick_links(m: &mut LoopMeter, step: i64, links: &[(PeerKey, i64, i64, u64)]) {
+        let now = t(step * 100);
+        let mut paths = Vec::new();
+        for &(p, rtt, base, unsent) in links {
+            m.input(
+                now,
+                &MeterInput::Wrote {
+                    peer: p,
+                    bytes: 10_000,
+                },
+            );
+            m.input(
+                now,
+                &MeterInput::LinkWritten {
+                    peer: p,
+                    bytes: 10_000,
+                },
+            );
+            m.input(
+                now,
+                &MeterInput::Unsent {
+                    peer: p,
+                    bytes: Some(unsent),
+                },
+            );
+            paths.push((p, Some(path(now, rtt, base, 100_000, step as u64))));
+        }
+        m.input(now, &empty_tick(paths));
+    }
+
+    #[test]
+    fn links_backed_up_together_share_a_queue_and_none_stalls() {
+        // A relay's own queue spikes: 21 of 100 links, all near (7 ms base),
+        // back up 90-180 ms over base while the far ones drain cleanly.
+        let peers = make_peers(100);
+        let mut m = LoopMeter::new();
+        for &p in &peers {
+            m.input(t(0), &MeterInput::PeerAdded(p));
+        }
+        let links: Vec<(PeerKey, i64, i64, u64)> = peers
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| {
+                if i < 21 {
+                    (p, 7 + 90 + i as i64 * 4, 7, 8_000)
+                } else {
+                    let base = 20 + (i as i64 % 41);
+                    (p, base, base, 0)
+                }
+            })
+            .collect();
+        for step in 1..=12 {
+            tick_links(&mut m, step, &links);
+        }
+        for &p in &peers {
+            assert!(!m.peer_info(p, t(1200)).unwrap().stalled);
+        }
+    }
+
+    #[test]
+    fn a_near_link_in_a_shared_queue_is_not_slow() {
+        // Every link but one clean drainer queues 70 ms behind the same
+        // uplink; the 7 ms link's window is a tenth of the 60 ms links'.
+        let peers = make_peers(10);
+        let mut m = LoopMeter::new();
+        for &p in &peers {
+            m.input(t(0), &MeterInput::PeerAdded(p));
+        }
+        for step in 1..=12 {
+            // Backlogs come and go, so none holds past STALL_UNSENT_SPAN.
+            let unsent = if step % 2 == 0 { 8_000 } else { 0 };
+            let links: Vec<(PeerKey, i64, i64, u64)> = peers
+                .iter()
+                .enumerate()
+                .map(|(i, &p)| match i {
+                    0 => (p, 77, 7, unsent),
+                    9 => (p, 60, 60, 0),
+                    _ => (p, 130, 60, unsent),
+                })
+                .collect();
+            tick_links(&mut m, step, &links);
+        }
+        for &p in &peers {
+            assert!(!m.peer_info(p, t(1200)).unwrap().stalled);
+        }
+    }
+
+    #[test]
+    fn a_silent_link_stalls_whatever_its_siblings_do() {
+        let peers = make_peers(3);
+        let mut m = LoopMeter::new();
+        for &p in &peers {
+            m.input(t(0), &MeterInput::PeerAdded(p));
+        }
+        let old = path(t(100), 30, 30, 100_000, 1);
+        for step in 1..=16 {
+            let now = t(step * 100);
+            let mut paths = Vec::new();
+            for (i, &p) in peers.iter().enumerate() {
+                m.input(
+                    now,
+                    &MeterInput::Wrote {
+                        peer: p,
+                        bytes: 10_000,
+                    },
+                );
+                m.input(
+                    now,
+                    &MeterInput::LinkWritten {
+                        peer: p,
+                        bytes: 10_000,
+                    },
+                );
+                m.input(
+                    now,
+                    &MeterInput::Unsent {
+                        peer: p,
+                        bytes: Some(0),
+                    },
+                );
+                // Peer 0's echoes stop after the first tick.
+                let r = if i == 0 {
+                    old
+                } else {
+                    path(now, 30, 30, 100_000, step as u64)
+                };
+                paths.push((p, Some(r)));
+            }
+            m.input(now, &empty_tick(paths));
+        }
+        assert!(m.peer_info(peers[0], t(1600)).unwrap().stalled);
+        assert!(!m.peer_info(peers[1], t(1600)).unwrap().stalled);
     }
 
     #[test]

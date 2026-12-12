@@ -4,7 +4,7 @@
 //! Child push-tree management, relay Soft Thicket admission/shedding, and
 //! source-clock stream rate estimation (`push.rs`).
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use strims_base::time::{Duration, Time};
 use strims_binmap::Bin;
@@ -15,6 +15,9 @@ use crate::runner::PeerKey;
 use crate::swarm_controller::flow::budget::PUSH_OVERHEAD;
 use crate::swarm_controller::flow::wire::PeerTier;
 
+/// How long a child's link stays stalled before a relay that keeps its
+/// children evicts it.
+pub const STALL_EVICT: Duration = Duration::from_secs(2);
 /// Interval for periodic parent switch evaluation and open timeouts.
 pub const PARENT_CHECK_INTERVAL: Duration = Duration::from_millis(500);
 /// Timeout for an unanswered `STREAM_REQUEST`.
@@ -491,6 +494,8 @@ pub(crate) struct RelayPush {
     pub(crate) interior: Option<Stream>,
     pub(crate) interior_idle_since: Time,
     pub(crate) subs: BTreeMap<(PeerKey, Stream), RelaySub>,
+    /// When each child's link last turned stalled, while it stays so.
+    stalled_since: BTreeMap<PeerKey, Time>,
 }
 
 impl RelayPush {
@@ -498,10 +503,12 @@ impl RelayPush {
         self.interior = None;
         self.interior_idle_since = Time::NIL;
         self.subs.clear();
+        self.stalled_since.clear();
     }
 
     pub(crate) fn remove_peer(&mut self, peer: PeerKey, now: Time) {
         self.subs.retain(|&(p, _), _| p != peer);
+        self.stalled_since.remove(&peer);
         self.check_interior_idle(now);
     }
 
@@ -659,29 +666,47 @@ impl RelayPush {
         (admitted, displaced)
     }
 
-    /// Sheds subscribers in priority order (stalled -> defector -> redundant
-    /// streams with `cov > 1` before sole subscribers `cov == 1`, extra before
-    /// interior, lower reciprocity tier first, newest first) until
-    /// `committed_bps <= budget_bps` or no subscribers remain.
+    /// Sheds subscribers in priority order (defectors, children whose link
+    /// has stayed stalled for `stall_hold`, then redundant streams with
+    /// `cov > 1` before sole subscribers `cov == 1`, extra before interior,
+    /// lower reciprocity tier first, newest first) until `excess_bps` is
+    /// shed or no subscribers remain.
     pub(crate) fn shed(
         &mut self,
         now: Time,
         mut excess_bps: f64,
         stream_cost_bps: f64,
+        stall_hold: Duration,
         peer_tier: impl Fn(PeerKey) -> PeerTier,
         peer_link: impl Fn(PeerKey) -> Option<PeerLinkInfo>,
     ) -> Vec<(PeerKey, Stream)> {
         let mut closed = Vec::new();
-        // Always evict individually stalled or defector children immediately.
+        // Evict defectors at once, and children whose link has stayed stalled
+        // (slow or silent on its own) for `stall_hold`: a flag that clears
+        // sooner was the link's moment, not its failure.
+        let children: BTreeSet<PeerKey> = self.subs.keys().map(|&(p, _)| p).collect();
+        self.stalled_since.retain(|p, _| children.contains(p));
+        let mut evict = BTreeSet::new();
+        for p in children {
+            if peer_tier(p) == PeerTier::Defector {
+                evict.insert(p);
+            } else if peer_link(p).is_some_and(|l| l.stalled) {
+                let since = *self.stalled_since.entry(p).or_insert(now);
+                if now - since >= stall_hold {
+                    evict.insert(p);
+                }
+            } else {
+                self.stalled_since.remove(&p);
+            }
+        }
         let bad: Vec<(PeerKey, Stream)> = self
             .subs
             .keys()
             .copied()
-            .filter(|&(p, _)| {
-                peer_tier(p) == PeerTier::Defector || peer_link(p).is_some_and(|l| l.stalled)
-            })
+            .filter(|(p, _)| evict.contains(p))
             .collect();
         for (p, s) in bad {
+            self.stalled_since.remove(&p);
             self.subs.remove(&(p, s));
             closed.push((p, s));
             excess_bps -= stream_cost_bps;
@@ -759,15 +784,24 @@ impl StreamRate {
             self.first_at = t;
         }
         self.total_bytes = self.total_bytes.saturating_add(bytes);
-        if let Some(last) = self.samples.back_mut()
-            && last.0 == t
-        {
-            last.1 = last.1.saturating_add(bytes);
-        } else {
-            if self.samples.len() >= MAX_RATE_SAMPLES {
-                self.samples.pop_front();
+        // Samples stay in signing order: a chunk that arrives behind newer
+        // ones must not shorten the window's span.
+        match self.samples.binary_search_by(|&(st, _)| st.cmp(&t)) {
+            Ok(i) => {
+                if let Some(s) = self.samples.get_mut(i) {
+                    s.1 = s.1.saturating_add(bytes);
+                }
             }
-            self.samples.push_back((t, bytes));
+            Err(0) if self.samples.len() >= MAX_RATE_SAMPLES => {}
+            Err(i) => {
+                let i = if self.samples.len() >= MAX_RATE_SAMPLES {
+                    self.samples.pop_front();
+                    i - 1
+                } else {
+                    i
+                };
+                self.samples.insert(i, (t, bytes));
+            }
         }
         while let (Some(&(front_t, _)), Some(&(back_t, _))) =
             (self.samples.front(), self.samples.back())

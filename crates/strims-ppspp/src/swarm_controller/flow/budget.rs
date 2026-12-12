@@ -60,6 +60,18 @@ const SHORTFALL_RATIO: f64 = 0.75;
 const SHORTFALL_QUEUE: Duration = Duration::from_millis(40);
 /// Minimum committed push rate (bytes/s) before shortfall shedding applies.
 const MIN_SHORTFALL_COMMITTED_BPS: f64 = 48_000.0;
+/// A relay that keeps its children probes within this multiple of its
+/// capacity reading (plus one stream).
+const RELAY_PROBE_HEADROOM: f64 = 1.25;
+/// Strain a relay holds before its budget steps below what it committed,
+/// shedding children.
+const SHED_HOLD: Duration = Duration::from_secs(3);
+/// Gap between strained ticks that ends a relay's strain.
+const STRAIN_GAP: Duration = Duration::SECOND;
+/// Share of the committed rate a relay's budget steps down a step.
+const SHED_STEP: f64 = 0.05;
+/// Interval between a relay's budget steps.
+const SHED_INTERVAL: Duration = Duration::SECOND;
 /// Sustained ticks (at 100 ms) of multi-target push queue wait before cutting
 /// the push budget directly (catches startup overload and abrupt capacity drops
 /// even when link drop-tail queues cap RTT excess).
@@ -106,6 +118,12 @@ pub(crate) struct UplinkBudget {
     shortfall_ticks: u8,
     /// Consecutive ticks where multi-target push queue wait exceeded threshold.
     push_wait_ticks: u8,
+    /// Start of a relay's current strain (congestion or shortfall).
+    strain_since: Time,
+    /// Last strained tick of a relay.
+    strained_at: Time,
+    /// Last time a relay's budget stepped down under strain.
+    stepped_at: Time,
     /// Last congestion level observed.
     congestion: CongestionLevel,
     /// Last known DataChannel share (`0.0..=1.0`).
@@ -142,6 +160,9 @@ impl Default for UplinkBudget {
             probe_backoff_exp: 0,
             shortfall_ticks: 0,
             push_wait_ticks: 0,
+            strain_since: Time::NIL,
+            strained_at: Time::NIL,
+            stepped_at: Time::NIL,
             congestion: CongestionLevel::Clear,
             dc_share: 0.0,
             is_told: false,
@@ -208,6 +229,7 @@ impl UplinkBudget {
         peer_count: usize,
         margin: f64,
         seeds_any: bool,
+        keeps_children: bool,
         push_only_wait: Option<Duration>,
         answer_queue_wait: Option<Duration>,
     ) {
@@ -304,10 +326,12 @@ impl UplinkBudget {
                 } else {
                     self.push_budget_bps * cut
                 };
-                let stepped = (self.push_budget_bps * cut)
-                    .min(delivered_target)
-                    .clamp(MIN_BUDGET_BPS, MAX_BUDGET_BPS);
-                self.push_budget_bps = stepped;
+                let stepped = if keeps_children {
+                    self.relay_cut(now, committed_push_bps, delivered_target)
+                } else {
+                    (self.push_budget_bps * cut).min(delivered_target)
+                };
+                self.push_budget_bps = stepped.clamp(MIN_BUDGET_BPS, MAX_BUDGET_BPS);
                 self.last_cut_at = now;
                 self.last_probe_at = now;
                 self.shortfall_ticks = 0;
@@ -373,11 +397,20 @@ impl UplinkBudget {
                             };
                             (self.push_budget_bps * factor).max(self.push_budget_bps + 32_000.0)
                         };
-                        let bounded = match ceiling_cap {
+                        let mut bounded = match ceiling_cap {
                             Some(cap) if seeds_any => next.min(cap),
                             Some(cap) => next.min(cap + min_step_bps * 0.5),
                             None => next,
                         };
+                        if keeps_children {
+                            // It sheds only a step at a time, so it admits
+                            // only within its capacity reading's headroom; a
+                            // probe only raises its budget.
+                            if let Some(cap) = reading.capacity_bps {
+                                bounded = bounded.min(cap * RELAY_PROBE_HEADROOM + min_step_bps);
+                            }
+                            bounded = bounded.max(self.push_budget_bps);
+                        }
                         self.push_budget_bps = bounded.clamp(MIN_BUDGET_BPS, MAX_BUDGET_BPS);
                         self.last_probe_at = now;
                         if self.seen_congestion
@@ -407,6 +440,26 @@ impl UplinkBudget {
             seeds_any,
             answer_queue_wait,
         );
+    }
+
+    /// A relay's budget on a strained tick, to cut to `target`: it stops
+    /// admitting past what it committed at once, and once the strain has
+    /// held [`SHED_HOLD`] it steps down [`SHED_STEP`] of the committed rate
+    /// each [`SHED_INTERVAL`], to no less than `target`, shedding children
+    /// a step at a time.
+    fn relay_cut(&mut self, now: Time, committed_bps: f64, target: f64) -> f64 {
+        if self.strained_at.is_nil() || now - self.strained_at > STRAIN_GAP {
+            self.strain_since = now;
+        }
+        self.strained_at = now;
+        let kept = self.push_budget_bps.min(committed_bps.max(target));
+        let step_due = self.stepped_at.is_nil() || now - self.stepped_at >= SHED_INTERVAL;
+        if now - self.strain_since >= SHED_HOLD && step_due {
+            self.stepped_at = now;
+            (kept.min(committed_bps) - committed_bps * SHED_STEP).max(target)
+        } else {
+            kept
+        }
     }
 
     fn update_answer_pace(
