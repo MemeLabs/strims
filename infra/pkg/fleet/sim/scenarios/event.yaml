@@ -1,0 +1,29 @@
+# Six evening hours of the week's channels and a cloud-pushed event in New
+# York that reaches 30k viewers in ten minutes.
+name: event
+price: 0.01
+demand:
+  start: 2027-01-06T20:00:00Z
+  days: 0.25
+  tick: 10s
+  channels:
+    count: 400
+    peak_viewers: {median: 20, sigma: 1.6}
+    sessions_per_week: 4
+    start_hour: {mean: 19, sd: 2}
+    duration_hours: {median: 3, sigma: 0.5}
+    home_share: 0.6
+    cloud_ingress: 0.3
+    bitrates:
+      - {mbps: 2.5, weight: 3}
+      - {mbps: 4.5, weight: 4}
+      - {mbps: 6, weight: 3}
+  viewers:
+    session_minutes: {median: 25, sigma: 1}
+    ramp_minutes: 10
+    browser_share: 0.85
+    diurnal_floor: 0.15
+    peak_hour: 21
+  raids: {probability: 0.3, share: 0.5}
+  events:
+    - {at: 1h, hours: 4, home: new-york, cloud_ingress: true, peak_viewers: 30000, home_share: 0.5, ramp_minutes: 10, bitrate_mbps: 4.5}

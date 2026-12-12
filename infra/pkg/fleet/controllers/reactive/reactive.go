@@ -36,7 +36,7 @@ type Controller struct {
 	MaxCreates int
 	// MinMbps is the least capacity of an offer bought.
 	MinMbps float64
-	// MaxRelays bounds the relays a swarm is put on.
+	// MaxRelays bounds the relays a swarm is put on; 0 is no bound.
 	MaxRelays int
 	// Floor is the regions kept at least one relay, so viewers there can
 	// bootstrap.
@@ -50,7 +50,7 @@ type Controller struct {
 
 // New returns the autoscaler with its defaults.
 func New() *Controller {
-	return &Controller{MinViewers: 10, RelayShare: 0.75, TargetUse: 0.7, LowUse: 0.3, Idle: time.Hour, MaxCreates: 2, MinMbps: 150, MaxRelays: 32,
+	return &Controller{MinViewers: 10, RelayShare: 0.75, TargetUse: 0.7, LowUse: 0.3, Idle: time.Hour, MaxCreates: 2, MinMbps: 150,
 		Floor:    []string{"north-america", "europe", "asia"},
 		viewer:   fleet.Viewer{CatalogTTL: 6 * time.Hour},
 		lowSince: map[string]time.Time{}, draining: map[fleet.RelayID]bool{}}
@@ -280,7 +280,7 @@ func (c *Controller) assign(ctx context.Context, env fleet.Env, v *fleet.View) e
 				byRegion[r.Region()] += float64(vc.N) / float64(n)
 			}
 		}
-		for have < need && len(relays) < c.MaxRelays {
+		for have < need && (c.MaxRelays == 0 || len(relays) < c.MaxRelays) {
 			var best fleet.RelayID
 			bestScore := math.Inf(-1)
 			for _, id := range slices.SortedFunc(maps.Keys(spare), compareRelays) {

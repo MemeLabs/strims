@@ -89,6 +89,9 @@ type stream struct {
 	startup float64
 	// sent is each relay's upload to the stream last tick.
 	sent map[fleet.RelayID]float64
+	// hs caches the holders for tick holdersAt-1; 0 is none.
+	hs        []*node
+	holdersAt int
 }
 
 type vkey struct {
@@ -387,12 +390,13 @@ func (s *Sim) applyDemand() {
 func (st *stream) leave(c geo.City, cl demand.Class, n int) {
 	var ks []vkey
 	total := 0
-	for _, k := range sortedKeys(st.viewers) {
+	for k, v := range st.viewers {
 		if k.city == c && k.class == cl {
 			ks = append(ks, k)
-			total += st.viewers[k]
+			total += v
 		}
 	}
+	slices.SortFunc(ks, compareVkeys)
 	if total == 0 {
 		return
 	}
@@ -438,7 +442,7 @@ func (s *Sim) connectPushes() {
 		if n == nil {
 			continue
 		}
-		st.ingress = n
+		st.ingress, st.holdersAt = n, 0
 	}
 }
 
@@ -448,6 +452,7 @@ func (s *Sim) stopRelay(n *node) {
 	n.routed = false
 	for _, st := range s.liveStreams() {
 		delete(st.assigned, n.id())
+		st.holdersAt = 0
 		if st.ingress == n {
 			st.ingress = nil
 			st.pushAt = s.now.Add(s.sc.Swarm.PushReconnect)
@@ -464,7 +469,7 @@ func (s *Sim) startup(st *stream, c demand.Count, boot *node, stale time.Duratio
 	lm := 2 * c.Class.Access.LastMile()
 	rtt := func(p geo.Place) time.Duration { return vp.RTT(p) + lm }
 	d := 50*time.Millisecond + stale + 3*rtt(boot.place)
-	holders := st.holders()
+	holders := s.holders(st)
 	if slices.Contains(holders, boot) {
 		d += rtt(boot.place)
 	} else {
@@ -491,8 +496,12 @@ func (s *Sim) startup(st *stream, c demand.Count, boot *node, stale time.Duratio
 	st.startup += float64(c.N) * d.Minutes()
 }
 
-// holders are the serving relays carrying st.
-func (st *stream) holders() []*node {
+// holders are the serving relays carrying st, the ingress first. They
+// hold for a tick unless the swarm's relays change.
+func (s *Sim) holders(st *stream) []*node {
+	if st.holdersAt == s.k+1 {
+		return st.hs
+	}
 	var hs []*node
 	if st.ingress != nil && st.ingress.serving() {
 		hs = append(hs, st.ingress)
@@ -502,6 +511,7 @@ func (st *stream) holders() []*node {
 			hs = append(hs, n)
 		}
 	}
+	st.hs, st.holdersAt = hs, s.k+1
 	return hs
 }
 
@@ -615,6 +625,7 @@ func (e *env) Assign(_ context.Context, swarm fleet.SwarmID, relay fleet.RelayID
 	}
 	n.swarms[swarm] = true
 	st.assigned[relay] = n
+	st.holdersAt = 0
 	return nil
 }
 
@@ -626,6 +637,7 @@ func (e *env) Unassign(_ context.Context, swarm fleet.SwarmID, relay fleet.Relay
 	}
 	delete(n.swarms, swarm)
 	delete(st.assigned, relay)
+	st.holdersAt = 0
 	s.record(action{kind: "unassign", relay: relay, swarm: swarm})
 	return nil
 }

@@ -51,22 +51,25 @@ func TestBaselinesDay(t *testing.T) {
 func TestDeterministic(t *testing.T) {
 	for _, name := range sim.Scenarios() {
 		for _, cn := range controllers.Names() {
-			mk := func() fleet.Controller { c, _ := controllers.New(cn); return c }
-			dirs := [2]string{t.TempDir(), t.TempDir()}
-			for _, d := range dirs {
-				run(t, scenario(t, name, 1), mk(), sim.Options{Seed: 7, Out: d})
-			}
-			es, err := os.ReadDir(dirs[0])
-			if err != nil || len(es) == 0 {
-				t.Fatalf("%s: tables %v %v", name, es, err)
-			}
-			for _, e := range es {
-				a, _ := os.ReadFile(filepath.Join(dirs[0], e.Name()))
-				b, _ := os.ReadFile(filepath.Join(dirs[1], e.Name()))
-				if !bytes.Equal(a, b) {
-					t.Errorf("%s %s: %s differs between runs", name, cn, e.Name())
+			t.Run(name+"/"+cn, func(t *testing.T) {
+				t.Parallel()
+				dirs := [2]string{t.TempDir(), t.TempDir()}
+				for _, d := range dirs {
+					c, _ := controllers.New(cn)
+					run(t, scenario(t, name, 1), c, sim.Options{Seed: 7, Out: d})
 				}
-			}
+				es, err := os.ReadDir(dirs[0])
+				if err != nil || len(es) == 0 {
+					t.Fatalf("tables %v %v", es, err)
+				}
+				for _, e := range es {
+					a, _ := os.ReadFile(filepath.Join(dirs[0], e.Name()))
+					b, _ := os.ReadFile(filepath.Join(dirs[1], e.Name()))
+					if !bytes.Equal(a, b) {
+						t.Errorf("%s differs between runs", e.Name())
+					}
+				}
+			})
 		}
 	}
 }

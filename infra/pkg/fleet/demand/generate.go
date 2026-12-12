@@ -197,6 +197,10 @@ func (g *gen) schedule() {
 	accessT := draw.NewTable(aw)
 	horizon := time.Duration(g.ticks) * p.Tick
 
+	// Sessions fall on the UTC days from the one before the start, for
+	// streams already live, to the one the run ends in.
+	first := p.Start.UTC().Truncate(24 * time.Hour).Add(-24 * time.Hour)
+	days := int(math.Ceil(p.Start.Add(horizon).Sub(first).Hours() / 24))
 	var streams []Stream
 	var shares [][]float64
 	for ch := range p.Channels.Count {
@@ -210,14 +214,15 @@ func (g *gen) schedule() {
 		seedUp := g.seedUplink(accessT, bitrate)
 		share := audience(home, p.Channels.HomeShare)
 		var taken [][2]time.Duration
-		n := draw.Poisson(g.r, p.Channels.SessionsPerWeek*p.Days/7)
+		n := draw.Poisson(g.r, p.Channels.SessionsPerWeek*float64(days)/7)
 		for range n {
-			day := time.Duration(math.Floor(g.r.Float64()*p.Days)) * 24 * time.Hour
+			day := first.Add(time.Duration(g.r.IntN(days)) * 24 * time.Hour)
 			hour := p.Channels.StartHour.Mean + p.Channels.StartHour.SD*g.r.NormFloat64()
-			at := day + time.Duration(hour*float64(time.Hour)) - home.UTCOffset()
+			at := day.Add(time.Duration(hour*float64(time.Hour)) - home.UTCOffset()).Sub(p.Start)
 			dur := time.Duration(draw.LogNormal(g.r, p.Channels.DurationHours.Median, p.Channels.DurationHours.Sigma) * float64(time.Hour))
 			end := min(at+dur, horizon)
-			if at < 0 || end <= at || slices.ContainsFunc(taken, func(s [2]time.Duration) bool { return at < s[1] && s[0] < end }) {
+			at = max(at, 0)
+			if end <= at || slices.ContainsFunc(taken, func(s [2]time.Duration) bool { return at < s[1] && s[0] < end }) {
 				continue
 			}
 			taken = append(taken, [2]time.Duration{at, end})

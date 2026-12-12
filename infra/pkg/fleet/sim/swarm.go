@@ -167,7 +167,7 @@ func (s *Sim) flowOf(st *stream) *flow {
 		f.deficit[c] = f.demand[c] - f.p2p[c]
 	}
 	f.down = st.d.Ingress == demand.CloudIngress && (st.ingress == nil || !st.ingress.serving())
-	f.holders = st.holders()
+	f.holders = s.holders(st)
 	for _, h := range f.holders {
 		if h != st.ingress {
 			f.relays = append(f.relays, h)

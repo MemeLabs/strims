@@ -1,0 +1,34 @@
+# The week with Hetzner's European sites sold out through the second
+# evening, offers selling out at random, and capped accounts.
+name: sold-out
+price: 0.01
+market:
+  outages:
+    - {account: hetzner, location: fsn1, from: 36h, to: 48h}
+    - {account: hetzner, location: nbg1, from: 36h, to: 48h}
+    - {account: hetzner, location: hel1, from: 36h, to: 48h}
+  sold_out: {mean_available: 72h, mean_sold_out: 6h}
+  instances: {hetzner: 20, vultr: 15}
+demand:
+  start: 2027-01-04T00:00:00Z
+  days: 7
+  tick: 1m
+  channels:
+    count: 400
+    peak_viewers: {median: 20, sigma: 1.6}
+    sessions_per_week: 4
+    start_hour: {mean: 19, sd: 2}
+    duration_hours: {median: 3, sigma: 0.5}
+    home_share: 0.6
+    cloud_ingress: 0.3
+    bitrates:
+      - {mbps: 2.5, weight: 3}
+      - {mbps: 4.5, weight: 4}
+      - {mbps: 6, weight: 3}
+  viewers:
+    session_minutes: {median: 25, sigma: 1}
+    ramp_minutes: 10
+    browser_share: 0.85
+    diurnal_floor: 0.15
+    peak_hour: 21
+  raids: {probability: 0.3, share: 0.5}
