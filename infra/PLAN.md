@@ -47,6 +47,10 @@ Forward-looking work only. What exists is described by the code.
   flow sends a far relay's viewers what they lack (crates/PLAN.md). Until
   then a relay 72 ms or more away carries a fixed rate whatever its
   uplink, which no EtaRTT fits.
+- Refit the swarm model's stall curve once flow's relay keeps its
+  children when its own queue rises (crates/PLAN.md). Its knee (1.1, a
+  280-290 Mbit/s relay for 100 viewers on 4 Mbit/s beside it) is that
+  shedding's: without it the knee falls to about 220-250 Mbit/s.
 - Fit the viewer-upload knobs (UplinkUse, ViewerUpload) to strims-sim:
   beside a relay, viewers on 2 Mbit/s uplinks halve their bad minutes at
   slack 1.46, those on 4 Mbit/s at 1.07 (`relay-fit-viewers.toml`).

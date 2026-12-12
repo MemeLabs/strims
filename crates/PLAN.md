@@ -345,6 +345,19 @@ and dropped are in `TRIED.md`.
      200-230 Mbit/s on uplinks from 400 to 1200 Mbit/s, Sao Paulo's
      170-190, and their viewers' bad minutes don't fall. infra/PLAN.md's
      fit of the distance penalty waits on this.
+   - Make the flow controller's relay keep its children when its own
+     queue rises, declining new ones instead. In strims-sim's `wan_relay`,
+     100 viewers in New York on 4 Mbit/s uplinks beside a 280 Mbit/s
+     relay that carries 215 Mbit/s (80 % of its uplink), each stall wave
+     (up to 58 viewers in a second) starts at a relay shed. A `Congested`
+     reading cuts a budget that probing had taken to 721 Mbit/s to 0.72 of
+     the delivered rate and sheds 310-365 of its 900 stream subscriptions
+     in one tick. `LoopMeter`'s slow-window rule marks up to 21 honest links
+     stalled in one tick when their round trips rise 90-180 ms over base,
+     shedding about 270. Shedding neither, the relay stalls its viewers
+     0.06-0.35 times a minute at 1250 ms over seeds 1-4, against 0.7-6.4,
+     with lag p99 0.7-1.0 s against 1.2-6.0, as a 340-400 Mbit/s relay
+     does now. infra/PLAN.md's stall curve is fitted to this shedding.
    - A relay with few links reads a standing queue once each backs up a
      window, so its drained reading is what those links deliver, not its
      uplink: star-3-10's viewers (20 Mbit/s uplinks) read about 550 KB/s
