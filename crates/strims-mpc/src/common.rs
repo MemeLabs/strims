@@ -31,8 +31,6 @@ pub(crate) fn bytes_from_bools(b: &[bool]) -> Vec<u8> {
         .collect()
 }
 
-const TRANSPOSE_MASKS: [u8; 3] = [0x55, 0x33, 0x0f];
-
 /// Whether [`transpose_matrix`] handles an `nrows` x `ncols * 8` bit matrix:
 /// the shorter side is a power of two of at least 8 bits and the longer side
 /// is a multiple of it. Every shape the protocols build satisfies this.
@@ -48,19 +46,15 @@ fn transpose_supported(len: usize, nrows: usize, ncols: usize) -> bool {
         && long % short == 0
 }
 
-/// Transposes a row-major bit matrix of `nrows` rows and
-/// `ncols` bytes per row in place, with Eklundh's algorithm. The result has
-/// `ncols * 8` rows of `nrows / 8` bytes. Bits are numbered most
-/// significant first within each byte.
+/// Transposes a row-major bit matrix of `nrows` rows and `ncols` bytes per
+/// row in place. The result has `ncols * 8` rows of `nrows / 8` bytes. Bits
+/// are numbered most significant first within each byte.
 ///
 /// Shapes outside [`transpose_supported`] are [`Error::UnsupportedMatrix`].
 //
-// invariant: once `transpose_supported` holds, `nrows` and `ncols * 8` are
-// multiples of every power of two up to the shorter side, which bounds
-// every index below. `transpose_matches_naive` covers each shape family.
-//
-// TODO: byte-wise Eklundh. A 64-bit-word or 8x8-in-a-`u64` version would be
-// several times faster for the 128xN and 512xN matrices.
+// invariant: `transpose_supported` gives `m.len() == nrows * ncols` and
+// `nrows % 8 == 0`, which bound every index below.
+// `transpose_matches_naive` covers each shape family.
 #[allow(clippy::indexing_slicing)]
 pub(crate) fn transpose_matrix(m: &mut [u8], nrows: usize, ncols: usize) -> Result<(), Error> {
     if m.is_empty() && (nrows == 0 || ncols == 0) {
@@ -70,65 +64,71 @@ pub(crate) fn transpose_matrix(m: &mut [u8], nrows: usize, ncols: usize) -> Resu
         return Err(Error::UnsupportedMatrix { nrows, ncols });
     }
 
-    // Transpose every 8x8 bit tile in place.
-    let mut width = 1;
-    for m0 in TRANSPOSE_MASKS {
-        let m1 = !m0;
-        for r in (0..nrows).step_by(width * 2) {
-            for c in 0..ncols {
-                for j in 0..width {
-                    let mi0 = c + (r + j) * ncols;
-                    let mi1 = c + (r + width + j) * ncols;
-                    let t = m[mi0];
-                    m[mi0] = (m[mi0] & m1) | ((m[mi1] & m1) >> width);
-                    m[mi1] = (m[mi1] & m0) | ((t & m0) << width);
-                }
+    let src = m.to_vec();
+    let out_ncols = nrows / 8;
+    // Blocks of up to 64 rows by 8 bytes, zero padded to 64x64 bits.
+    for c0 in (0..ncols).step_by(8) {
+        let cn = (ncols - c0).min(8);
+        for r0 in (0..nrows).step_by(64) {
+            let rn = (nrows - r0).min(64);
+            let mut a = [0u64; 64];
+            for (k, w) in a[..rn].iter_mut().enumerate() {
+                let i = (r0 + k) * ncols + c0;
+                *w = load_be(&src[i..i + cn]);
             }
-        }
-        width *= 2;
-    }
-
-    // Swap byte blocks until every square tile is transposed.
-    while width < nrows && width < ncols * 8 {
-        for r in (0..nrows).step_by(width * 2) {
-            for c in (width / 8..ncols).step_by(width / 4) {
-                for j in 0..width {
-                    for k in 0..width / 8 {
-                        let mi0 = c + k + (r + j) * ncols;
-                        let mi1 = c + k + (r + width + j) * ncols - width / 8;
-                        m.swap(mi0, mi1);
-                    }
-                }
-            }
-        }
-        width *= 2;
-    }
-
-    if nrows == ncols * 8 {
-        return Ok(());
-    }
-
-    // Lay the transposed square tiles out as the rectangular result.
-    let t = m.to_vec();
-    m.fill(0);
-    if nrows < ncols * 8 {
-        for r in 0..nrows {
-            for c in (0..ncols).step_by(nrows / 8) {
-                let ti = c + r * ncols;
-                let mi = r * nrows / 8 + c * nrows;
-                m[mi..mi + nrows / 8].copy_from_slice(&t[ti..ti + nrows / 8]);
-            }
-        }
-    } else {
-        for i in 0..nrows / (ncols * 8) {
-            for j in 0..ncols * 8 {
-                let ti = i * ncols * ncols * 8 + j * ncols;
-                let mi = i * ncols + j * nrows / 8;
-                m[mi..mi + ncols].copy_from_slice(&t[ti..ti + ncols]);
+            transpose64(&mut a);
+            for (k, w) in a[..cn * 8].iter().enumerate() {
+                let o = (c0 * 8 + k) * out_ncols + r0 / 8;
+                store_be(&mut m[o..o + rn / 8], *w);
             }
         }
     }
     Ok(())
+}
+
+/// Up to 8 bytes as the leading bytes of a big-endian `u64`, zero padded.
+fn load_be(b: &[u8]) -> u64 {
+    match b.first_chunk::<8>() {
+        Some(full) => u64::from_be_bytes(*full),
+        None => {
+            let mut w = [0u8; 8];
+            w.iter_mut().zip(b).for_each(|(d, s)| *d = *s);
+            u64::from_be_bytes(w)
+        }
+    }
+}
+
+/// Stores the leading bytes of big-endian `w`, as many as `b` holds (at most
+/// 8).
+fn store_be(b: &mut [u8], w: u64) {
+    match b.first_chunk_mut::<8>() {
+        Some(full) => *full = w.to_be_bytes(),
+        None => b.iter_mut().zip(w.to_be_bytes()).for_each(|(d, s)| *d = s),
+    }
+}
+
+/// Transposes a 64x64 bit matrix in place: row `i` is `a[i]`, column 0 its
+/// most significant bit.
+fn transpose64(a: &mut [u64; 64]) {
+    swap_quarters::<32>(a, 0x0000_0000_ffff_ffff);
+    swap_quarters::<16>(a, 0x0000_ffff_0000_ffff);
+    swap_quarters::<8>(a, 0x00ff_00ff_00ff_00ff);
+    swap_quarters::<4>(a, 0x0f0f_0f0f_0f0f_0f0f);
+    swap_quarters::<2>(a, 0x3333_3333_3333_3333);
+    swap_quarters::<1>(a, 0x5555_5555_5555_5555);
+}
+
+/// Swaps the upper right and lower left `J`x`J` quarters of every `2J`x`2J`
+/// block on the diagonal; `mask` selects each quarter's columns.
+fn swap_quarters<const J: usize>(a: &mut [u64; 64], mask: u64) {
+    for pair in a.chunks_exact_mut(2 * J) {
+        let (lo, hi) = pair.split_at_mut(J);
+        for (x, y) in lo.iter_mut().zip(hi) {
+            let t = (*x ^ (*y >> J)) & mask;
+            *x ^= t;
+            *y ^= t << J;
+        }
+    }
 }
 
 /// The number of bit columns to allocate for `ncols` values in a matrix with
@@ -267,8 +267,9 @@ mod tests {
         m[row * row_bytes + col / 8] >> (7 - col % 8) & 1 != 0
     }
 
-    /// Eklundh's algorithm agrees with the definition for every shape family
-    /// the protocols use.
+    /// The transpose agrees with the definition for every shape family the
+    /// protocols use, and for the partial 64x64 blocks of shapes with a side
+    /// under 64 bits or a long side off a multiple of 64.
     #[test]
     fn transpose_matches_naive() {
         let shapes = [
@@ -287,6 +288,12 @@ mod tests {
             (64, 64),
             (1024, 64),
             (1536, 64),
+            (8, 3),
+            (16, 6),
+            (24, 1),
+            (32, 12),
+            (64, 1),
+            (96, 4),
         ];
         let mut rng = AesRng::new(&[3; 16]);
         for (nrows, ncols) in shapes {
