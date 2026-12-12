@@ -47,6 +47,7 @@ type runFlags struct {
 	out      string
 	jobs     int
 	trace    string
+	set      []string
 }
 
 func (f *runFlags) add(c *cobra.Command) {
@@ -57,6 +58,7 @@ func (f *runFlags) add(c *cobra.Command) {
 	c.Flags().StringVarP(&f.out, "out", "o", "target/fleet-sim", "tables root")
 	c.Flags().IntVarP(&f.jobs, "jobs", "j", runtime.GOMAXPROCS(0), "runs at once")
 	c.Flags().StringVar(&f.trace, "trace", "", "a JSON-lines demand trace to run in place of the scenario's")
+	c.Flags().StringArrayVar(&f.set, "set", nil, "set a controller field, Field=value or controller.Field=value")
 }
 
 func runCmd() *cobra.Command {
@@ -232,8 +234,18 @@ func runAll(f runFlags, names []string) ([]*sim.Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	sets := map[string][]string{}
 	for _, n := range names {
-		if _, err := controllers.New(n); err != nil {
+		for _, kv := range f.set {
+			if who, rest, ok := strings.Cut(kv, "."); ok && !strings.Contains(who, "=") {
+				if who == n {
+					sets[n] = append(sets[n], rest)
+				}
+			} else {
+				sets[n] = append(sets[n], kv)
+			}
+		}
+		if _, err := controllers.New(n, sets[n]...); err != nil {
 			return nil, err
 		}
 	}
@@ -284,7 +296,7 @@ func runAll(f runFlags, names []string) ([]*sim.Result, error) {
 				}
 				return
 			}
-			c, _ := controllers.New(j.name)
+			c, _ := controllers.New(j.name, sets[j.name]...)
 			dir := filepath.Join(f.out, sc.Name, runName(j.name, f.oracle), strconv.FormatUint(j.seed, 10))
 			rs[k], errs[k] = sim.Run(context.Background(), sc, c, sim.Options{Seed: j.seed, Oracle: f.oracle, Out: dir, Trace: traces[j.i]})
 			if errs[k] != nil {

@@ -28,6 +28,9 @@ type RelayView struct {
 	Plan         cloud.Plan
 	Place        geo.Place
 	CapacityMbps float64
+	// Offering is the relay's offer in its account's catalog; nil if the
+	// catalog no longer lists it.
+	Offering *Offering
 }
 
 // Region is the relay's continent-scale region.
@@ -81,7 +84,11 @@ func (vw *Viewer) View(ctx context.Context, env Env) (*View, error) {
 	for _, r := range v.Telemetry.Relays {
 		pl := vw.plans[r.ID.Account][r.Plan]
 		c, _ := Capacity(pl, DefaultNICDerate, DefaultMbpsPerCPU)
-		v.Relays[r.ID] = &RelayView{RelayReport: r, Plan: pl, Place: vw.places[r.ID.Account][r.Location], CapacityMbps: c}
+		rv := &RelayView{RelayReport: r, Plan: pl, Place: vw.places[r.ID.Account][r.Location], CapacityMbps: c}
+		if i, ok := vw.index[r.ID.Account][cloud.PlanAt{Plan: r.Plan, Location: r.Location}]; ok {
+			rv.Offering = &vw.offerings[r.ID.Account][i]
+		}
+		v.Relays[r.ID] = rv
 	}
 	for _, p := range ps.List {
 		av, err := p.Availability(ctx)
