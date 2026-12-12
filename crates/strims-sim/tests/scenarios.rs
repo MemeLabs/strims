@@ -5969,15 +5969,28 @@ fn wan_cable_seed_scenario(seed: u64) -> Scenario {
     let vs = s.hosts_at("v", &viewer_sites(seed, viewers, &atlantic(), RESIDENTIAL));
     random_hub(&mut s, &mut rng, seed_host, &vs, CABLE_SEED_DEGREE, 0.0);
     random_graph(&mut s, &mut rng, &vs, CABLE_DEGREE, 0.0);
-    let mut swarm = SwarmSpec::live(seed_host, vs, WAN_RATE, secs(5), secs(65))
+    munro_stream(s, munro_swarm(seed_host, vs, mbit))
+}
+
+/// A live stream from 5 s to 65 s of `mbit` 32 KiB munros written every
+/// 250 ms in 4 KiB chunks, each munro signed alone ([`WAN_WINDOW`]'s bytes
+/// of window), in Hybrid.
+fn munro_swarm(seed: HostIx, viewers: Vec<HostIx>, mbit: usize) -> SwarmSpec {
+    let mut swarm = SwarmSpec::live(seed, viewers, WAN_RATE, secs(5), secs(65))
         .with_push_mode(PushMode::Hybrid)
         .with_live_window(WAN_WINDOW);
     // `mbit` munros of 1 KiB frames a write, then signed a munro at a time.
     swarm.frames_per_write = mbit * 32;
     swarm.options.chunks_per_signature = swarm.frames_per_write;
-    let swarm = swarm.with_chunks(4096, 32768).unwrap();
+    swarm.with_chunks(4096, 32768).unwrap()
+}
+
+/// `s` streaming `swarm` in [`STRIPES`] streams from the adaptive seed,
+/// [`uncapped`], to 10 s past the stream, its heap bound 16 MiB a host.
+fn munro_stream(mut s: Scenario, swarm: SwarmSpec) -> Scenario {
+    let hosts = i64::try_from(swarm.viewers.len() + swarm.relays.len()).unwrap_or(i64::MAX);
     s.invariants = Invariants {
-        max_heap: Some(16 * MIB * (viewers as i64 + 1)),
+        max_heap: Some(16 * MIB * (hosts + 1)),
         ..Invariants::for_window(swarm.options.live_window)
     };
     s.swarm(swarm);
@@ -5993,7 +6006,95 @@ fn wan_cable_seed() {
     sweep_n("wan_cable_seed", 1, wan_cable_seed_scenario, sound);
 }
 
-// 10h. The upload meter's corpus.
+// 10h. A relay at a WAN site: an audience in one city, its cable seed
+// there, and a datacenter relay whose city and uplink the knobs set.
+
+/// The viewers of [`wan_relay`] unless `STRIMS_SIM_VIEWERS` says.
+const RELAY_VIEWERS: usize = 100;
+/// Its stream in Mibit/s unless `STRIMS_SIM_MBIT` says.
+const RELAY_STREAM_MBIT: usize = 4;
+
+/// The city knob `name` names ([`City::name`]), else `default`.
+#[allow(clippy::panic)] // a mistyped setting fails its test
+fn city_knob(name: &str, default: City) -> City {
+    knob::<String>(name).map_or(default, |c| {
+        City::ALL
+            .into_iter()
+            .find(|x| x.name() == c)
+            .unwrap_or_else(|| panic!("{name}={c}: no such city"))
+    })
+}
+
+/// `STRIMS_SIM_VIEWERS` residential viewers (default [`RELAY_VIEWERS`]) in
+/// `STRIMS_SIM_AUDIENCE_CITY` (default new-york), the seed there on cable,
+/// and a relay of the swarm in a datacenter in `STRIMS_SIM_RELAY_CITY`
+/// (default the audience's) with an uplink of `STRIMS_SIM_RELAY_MBIT`
+/// Mbit/s (default the datacenter's). Every viewer dials the relay over
+/// WebSocket, as one bootstrapped through it does, and draws
+/// [`CABLE_DEGREE`] links to others; the seed dials the relay and links
+/// [`CABLE_SEED_DEGREE`] viewers. The stream is [`munro_swarm`]'s of
+/// `STRIMS_SIM_MBIT` Mibit/s (default [`RELAY_STREAM_MBIT`]).
+#[allow(clippy::panic)] // a mistyped setting fails its test
+fn wan_relay_scenario(seed: u64) -> Scenario {
+    let viewers = knob("STRIMS_SIM_VIEWERS").unwrap_or(RELAY_VIEWERS);
+    let mbit = knob("STRIMS_SIM_MBIT").unwrap_or(RELAY_STREAM_MBIT);
+    let audience = city_knob("STRIMS_SIM_AUDIENCE_CITY", City::NewYork);
+    let relay_city = city_knob("STRIMS_SIM_RELAY_CITY", audience);
+    let mut relay_site = Site::new(relay_city, Access::Datacenter);
+    if let Some(m) = knob::<f64>("STRIMS_SIM_RELAY_MBIT") {
+        let up = (m * 125_000.0) as u64;
+        if !m.is_finite() || up == 0 {
+            panic!("STRIMS_SIM_RELAY_MBIT={m}: no rate of at least a byte per second");
+        }
+        relay_site = relay_site.with_up(up);
+    }
+    let mut s = Scenario::new(&format!(
+        "wan_relay x{viewers} {mbit} Mibit/s in {} relay {} {} Mbit/s",
+        audience.name(),
+        relay_city.name(),
+        relay_site.profile.up / 125_000,
+    ));
+    let mut rng = det_rng(seed);
+    let seed_host = s.host_at("seed", Site::new(audience, Access::Cable));
+    let relay = s.host_at("relay", relay_site);
+    let vs = s.hosts_at(
+        "v",
+        &viewer_sites(seed, viewers, &[(audience, 1)], RESIDENTIAL),
+    );
+    s.link(seed_host, relay, Transport::Ws);
+    random_hub(&mut s, &mut rng, relay, &vs, vs.len(), 1.0);
+    random_hub(&mut s, &mut rng, seed_host, &vs, CABLE_SEED_DEGREE, 0.0);
+    random_graph(&mut s, &mut rng, &vs, CABLE_DEGREE, 0.0);
+    let mut swarm = munro_swarm(seed_host, vs, mbit);
+    swarm.relays = vec![relay];
+    munro_stream(s, swarm)
+}
+
+/// Sound frames and invariants, and the relay sent data.
+fn check_wan_relay(r: &Report) -> Result<(), String> {
+    sound(r)?;
+    let spec = &r.scenario.swarms[0];
+    let sent: u64 = spec
+        .relays
+        .iter()
+        .filter_map(|&h| r.hosts.get(h))
+        .map(|h| h.runner.swarm(0).data_sent)
+        .sum();
+    if sent == 0 {
+        return Err("the relay sent no data".to_owned());
+    }
+    Ok(())
+}
+
+/// [`wan_relay_scenario`] at one seed: a measurement at the size and
+/// placement the knobs ask for.
+#[test]
+#[ignore = "WAN, a sized audience and a relay; run in release with --include-ignored"]
+fn wan_relay() {
+    sweep_n("wan_relay", 1, wan_relay_scenario, check_wan_relay);
+}
+
+// 10i. The upload meter's corpus.
 
 #[path = "scenarios/meter_corpus.rs"]
 mod meter_corpus;

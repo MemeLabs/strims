@@ -30,9 +30,10 @@
 //!   most that many bytes ([`Scenario::tcp_segment`]) in place of the
 //!   window model's two packets
 //!   ([`WINDOW_SEGMENT`](crate::spec::WINDOW_SEGMENT)).
-//! - `STRIMS_SIM_VIEWER_UP_MBIT=<m>[,<m>...]` gives the hosts that seed no
-//!   swarm these uplinks round, in host order ([`Scenario::viewer_uplinks`]),
-//!   ahead of the buckets and framing the knobs below size from them.
+//! - `STRIMS_SIM_VIEWER_UP_MBIT=<m>[,<m>...]` gives the hosts that view a
+//!   swarm and seed none these uplinks round, in host order
+//!   ([`Scenario::viewer_uplinks`]), ahead of the buckets and framing the
+//!   knobs below size from them.
 //! - `STRIMS_SIM_UP_SCALE=<hosts>@<s>:<factor> ...[;<hosts>@...]` steps
 //!   those hosts' uplinks to `factor` times their sites' rates `s` seconds
 //!   after the first swarm's start ([`Scenario::scale_uplinks`]), and

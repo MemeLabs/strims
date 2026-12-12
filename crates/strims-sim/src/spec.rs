@@ -1234,16 +1234,16 @@ impl Scenario {
         }
     }
 
-    /// Uplinks that differ per host: the hosts that seed no swarm and take
-    /// part in one take `ups` (bytes per second) round, in host order, as
-    /// their sites' uplinks, a rate limit keeping its share of them.
-    /// Refuses a scenario without such a host, and such a host without a
-    /// site, with steps or a capacity schedule (which its uplink sends by,
-    /// whatever its site's rate), or whose bucket's peak isn't over its new
-    /// rate.
+    /// Uplinks that differ per host: the hosts that view a swarm and seed
+    /// none take `ups` (bytes per second) round, in host order, as their
+    /// sites' uplinks, a rate limit keeping its share of them; relays keep
+    /// theirs. Refuses a scenario without such a host, and such a host
+    /// without a site, with steps or a capacity schedule (which its uplink
+    /// sends by, whatever its site's rate), or whose bucket's peak isn't
+    /// over its new rate.
     pub fn viewer_uplinks(&mut self, ups: &[u64]) -> Result<(), String> {
         let hosts: Vec<HostIx> = (0..self.hosts.len())
-            .filter(|&h| self.in_swarms(h) && !HostSet::Seeds.contains(self, h))
+            .filter(|&h| HostSet::Viewers.contains(self, h) && !HostSet::Seeds.contains(self, h))
             .collect();
         if hosts.is_empty() {
             return Err("no host views a swarm and seeds none".to_owned());
@@ -1874,6 +1874,24 @@ mod tests {
             LinkSetup::CHROMIUM
         );
         assert_eq!(timed.apply(LinkSetup::FIREFOX, 0), LinkSetup::FIREFOX);
+    }
+
+    /// The viewers' uplinks leave a relay's site alone.
+    #[test]
+    fn viewer_uplinks_skip_relays() {
+        let mut s = Scenario::new("relay");
+        let seed = s.host_at("seed", Site::new(City::NewYork, Access::Cable));
+        let relay = s.host_at("relay", Site::new(City::London, Access::Datacenter));
+        let v = s.host_at("v", Site::new(City::NewYork, Access::Cable));
+        let mut swarm =
+            SwarmSpec::live(seed, vec![v], 1024, Duration::ZERO, Duration::from_secs(1));
+        swarm.relays = vec![relay];
+        s.swarm(swarm);
+        s.viewer_uplinks(&[12_345]).unwrap();
+        let up = |h: HostIx| s.hosts.get(h).unwrap().site.unwrap().profile.up;
+        assert_eq!(up(v), 12_345);
+        assert_eq!(up(relay), Access::Datacenter.profile().up);
+        assert_eq!(up(seed), Access::Cable.profile().up);
     }
 
     /// A host set's knob: its words, `hosts:` and indices as numbers are
