@@ -22,14 +22,14 @@ Forward-looking work only. What exists is described by the code.
 - Add a saturation signal to relays' reports (send queue, drops or CPU)
   beside their egress, which alone can't tell a swarm needing less from a
   relay capped below its estimate.
-- Serve `strims-svc`'s API on the relay pod's IP, where the controller
-  signs in, sets autoseed rules and reads reports; today it listens on
-  loopback. Take the relay pod off the host network, its public ports as
-  hostPorts, so its IP is on the cluster's WireGuard overlay and a
-  NetworkPolicy admits the controller alone; on the host network the pod
-  IP is the node's public address (`infra/fleet/k8s/relay.yaml`). Measure
-  the veth and NAT this puts on the relay's egress; if they cost, bind the
-  API to the node's `flannel-wg` address instead.
+- Serve `strims-svc`'s API on the node's `flannel-wg` address, where the
+  controller signs in, sets autoseed rules and reads reports; today it
+  listens on loopback. The relay stays on the host network, whose pod IP
+  is the node's public address: hostPorts would put WebRTC's UDP behind
+  flannel's `--random-fully` masquerade. The downward API doesn't expose
+  the address: `relay.sh` reads it from the interface (iproute2 in the
+  image), waiting for flannel to configure it, and the controller derives
+  it from the node's `spec.podCIDR`.
 - Sign in only to relays on nodes the accounts list as bought: the k3s
   join token rides in user data, so a node joined with a leaked one would
   otherwise be handed the fleet's password.
