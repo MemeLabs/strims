@@ -103,7 +103,9 @@ one mode (`--theme`, `--device`).
     read-only: the run outside the box makes them.
   - /run, /tmp and the other dirs that hold the host's sockets are
     empty, so a box's files (a harness script) must sit outside /tmp.
-  - The snap's Chromium runs unwrapped and without its sandbox.
+  - The snap's Chromium runs unwrapped and without its sandbox. Each
+    browser's config home (CHROME_CONFIG_HOME, crashpad's database) is
+    in its profile: Chromium exits at its start without one.
   - The console server's venv and DuckDB extensions (~/.duckdb) are
     readied outside: in the box, with no network and a read-only home,
     it can only use what is there.

@@ -779,9 +779,12 @@ class Browser:
         self.capturing = False
         self.profile = Path(tempfile.mkdtemp(prefix=f"b{i}-", dir=profiles))
         self.log = open(self.profile.parent / f"{self.profile.name}.log", "wb")
+        # Its config home holds crashpad's database, without which Chromium
+        # exits at its start: in the box, ~/.config is read-only.
         self.proc = subprocess.Popen(
             [exe, *CHROMIUM_FLAGS, *flags, f"--user-data-dir={self.profile}",
              f"--window-size={viewport[0]},{viewport[1]}", "about:blank"],
+            env={**os.environ, "CHROME_CONFIG_HOME": str(self.profile / "config")},
             stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log, start_new_session=True)
         with Browser.lock:
             Browser.live.add(self)
@@ -794,7 +797,9 @@ class Browser:
         while not port_file.is_file() or not port_file.read_text().strip():
             if self.proc.poll() is not None or time.monotonic() > deadline:
                 self.close()
-                raise RuntimeError(f"Chromium didn't start (its log: {self.log.name})")
+                # The log goes with the work dir, at the run's end.
+                log = Path(self.log.name).read_text(errors="replace")[-2000:].strip()
+                raise RuntimeError(f"Chromium didn't start: {log}")
             time.sleep(0.1)
         self.port = int(port_file.read_text().split()[0])
         self.initial_viewport = viewport
