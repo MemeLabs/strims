@@ -11,7 +11,7 @@ test = "wan_relay"
 slot_mem_gib = 1.5
 
 [arms]
-main = "c0cbbbb01"
+main = "6ae5400f3"
 
 [env]
 STRIMS_SIM_JOB = "1"
