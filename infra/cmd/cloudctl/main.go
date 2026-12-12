@@ -38,7 +38,7 @@ func main() {
 	root.PersistentFlags().StringVar(&configPath, "config", cloud.ConfigPath(), "config file")
 	root.PersistentFlags().StringVarP(&providerName, "provider", "p", "", "only this provider")
 	root.PersistentFlags().BoolVar(&asJSON, "json", false, "print JSON")
-	root.AddCommand(nodesCmd(), catalogCmd(), availabilityCmd(), usageCmd())
+	root.AddCommand(nodesCmd(), catalogCmd(), availabilityCmd(), usageCmd(), snapshotCmd())
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "cloudctl:", err)
 		os.Exit(1)
