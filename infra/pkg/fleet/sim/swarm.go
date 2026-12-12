@@ -27,6 +27,18 @@ type flow struct {
 	upload   float64
 	down     bool
 	relays   []*node
+	// holders are the ingress relay, if any, then the other relays.
+	holders []*node
+}
+
+// mesh is what each relay forwards to the stream's other relays when phi
+// of the stream reaches them.
+func (f *flow) mesh(phi float64) float64 {
+	H := float64(len(f.relays))
+	if H < 2 {
+		return 0
+	}
+	return f.r * phi * (H - 1) / H
 }
 
 // source is an uploader of a stream's data beyond its viewers.
@@ -58,11 +70,15 @@ func (s *Sim) serve() {
 		if f.down || f.nAll == 0 {
 			continue
 		}
-		if st.ingress != nil {
-			requests[st.ingress] = append(requests[st.ingress], request{i, max(f.r, f.r*float64(len(f.relays))+s.need(f, f.deficit, st.ingress.place))})
-		}
-		for _, h := range f.relays {
-			requests[h] = append(requests[h], request{i, s.need(f, f.deficit, h.place)})
+		H := float64(len(f.relays))
+		for j, need := range s.partition(f) {
+			h := f.holders[j]
+			if h == st.ingress {
+				need = max(f.r, need+f.r*min(1, H))
+			} else {
+				need += f.mesh(1)
+			}
+			requests[h] = append(requests[h], request{i, need})
 		}
 	}
 	alloc := make([]map[*node]float64, len(flows))
@@ -151,12 +167,34 @@ func (s *Sim) flowOf(st *stream) *flow {
 		f.deficit[c] = f.demand[c] - f.p2p[c]
 	}
 	f.down = st.d.Ingress == demand.CloudIngress && (st.ingress == nil || !st.ingress.serving())
-	for _, h := range st.holders() {
+	f.holders = st.holders()
+	for _, h := range f.holders {
 		if h != st.ingress {
 			f.relays = append(f.relays, h)
 		}
 	}
 	return f
+}
+
+// partition is the upload each holder needs for the deficits of the cities
+// it is the nearest holder to.
+func (s *Sim) partition(f *flow) []float64 {
+	parts := make([]float64, len(f.holders))
+	for _, c := range geo.Cities {
+		if f.deficit[c] <= 0 {
+			continue
+		}
+		best, eta := -1, 0.0
+		for j, h := range f.holders {
+			if e := s.etaFrom(h.place, c); e > eta {
+				best, eta = j, e
+			}
+		}
+		if best >= 0 {
+			parts[best] += f.deficit[c] / eta
+		}
+	}
+	return parts
 }
 
 // waterfill splits capacity among needs, max-min fair.
@@ -198,39 +236,46 @@ func (s *Sim) deliver(f *flow, alloc, spare map[*node]float64) map[*node]float64
 	st := f.st
 	tickMin := s.tick.Minutes()
 	sent := map[*node]float64{}
-	bad := s.m.bad.Total()
-	defer func() { s.writeSwarm(f, s.m.bad.Total()-bad) }()
+	var b Bad
+	b.Startup, st.startup = st.startup, 0
+	defer func() {
+		// A viewer's minute is bad at most once.
+		if lim := (f.nAll + f.stranded) * tickMin; b.Total() > lim {
+			b = b.scaled(lim / b.Total())
+		}
+		s.m.bad.add(b)
+		s.writeSwarm(f, b.Total())
+	}()
 
 	s.m.viewerMinutes += (f.nAll + f.stranded) * tickMin
-	s.m.bad.Stranded += f.stranded * tickMin
-	if f.nAll == 0 {
-		st.supplied = map[fleet.RelayID]float64{}
-		return sent
-	}
-	if f.down {
-		s.m.bad.Outage += f.nAll * tickMin
-		st.delivered = 0
-		st.supplied = map[fleet.RelayID]float64{}
+	b.Stranded += f.stranded * tickMin
+	if f.nAll == 0 || f.down {
+		if f.down {
+			b.Outage += f.nAll * tickMin
+			st.delivered = 0
+		}
+		st.supplied, st.sent = nil, nil
 		return sent
 	}
 
 	seed := source{place: geo.At(st.d.Home), avail: st.d.SeedUpMbps * sw.UplinkUse}
 	if st.ingress != nil {
-		seed = source{relay: st.ingress, place: st.ingress.place, avail: alloc[st.ingress]}
+		seed = source{relay: st.ingress, place: st.ingress.place, avail: alloc[st.ingress], spare: spare[st.ingress]}
 	}
+	// The seed sends one copy into the relays, which pass it among
+	// themselves; no one has more of the stream than the seed sent.
 	alpha := min(1, seed.avail/f.r)
-	H := float64(len(f.relays))
 	phi := 1.0
-	if H > 0 {
-		feed := min(seed.avail, f.r*H)
-		phi = feed / (f.r * H)
+	if len(f.relays) > 0 {
+		feed := min(seed.avail, f.r)
+		phi = feed / f.r
 		seed.avail -= feed
 		seed.used += feed
 	}
-	seed.spare = spare[st.ingress]
 	sources := []*source{&seed}
 	for _, h := range f.relays {
-		sources = append(sources, &source{relay: h, place: h.place, avail: alloc[h] * phi, spare: spare[h] * phi})
+		mesh := min(alloc[h], f.mesh(phi))
+		sources = append(sources, &source{relay: h, place: h.place, avail: alloc[h] - mesh, spare: spare[h], used: mesh})
 	}
 	var total float64
 	for _, d := range f.demand {
@@ -260,32 +305,46 @@ func (s *Sim) deliver(f *flow, alloc, spare map[*node]float64) map[*node]float64
 	for _, p := range f.p2p {
 		potential += p
 	}
-	for _, i := range order {
-		src := sources[i]
+	for _, src := range sources {
 		src.gives = make([]float64, len(geo.Cities))
 		potential += (src.avail + src.spare) * meanEta(src)
-		need := s.need(f, deficit, src.place)
-		if need == 0 || src.avail <= 0 {
-			continue
-		}
-		share := min(1, src.avail/need)
-		for _, c := range geo.Cities {
-			if deficit[c] <= 0 {
+	}
+	// Sources fill deficits from their allocations, then from what their
+	// relays have spare.
+	for _, pass := range [2]func(*source) *float64{
+		func(src *source) *float64 { return &src.avail },
+		func(src *source) *float64 { return &src.spare },
+	} {
+		for _, i := range order {
+			src := sources[i]
+			avail := pass(src)
+			need := s.need(f, deficit, src.place)
+			if need == 0 || *avail <= 0 {
 				continue
 			}
-			eff := deficit[c] * share
-			deficit[c] -= eff
-			src.gives[c] = eff
-			src.used += eff / s.etaFrom(src.place, c)
+			share := min(1, *avail/need)
+			for _, c := range geo.Cities {
+				if deficit[c] <= 0 {
+					continue
+				}
+				eff := deficit[c] * share
+				deficit[c] -= eff
+				src.gives[c] += eff
+				used := eff / s.etaFrom(src.place, c)
+				src.used += used
+				*avail -= used
+			}
 		}
 	}
 
 	supplied := map[fleet.RelayID]float64{}
+	st.sent = map[fleet.RelayID]float64{}
 	for _, src := range sources {
 		if src.relay == nil {
 			continue
 		}
 		sent[src.relay] += src.used
+		st.sent[src.relay.id()] += src.used
 		var eff float64
 		for _, g := range src.gives {
 			eff += g
@@ -294,7 +353,7 @@ func (s *Sim) deliver(f *flow, alloc, spare map[*node]float64) map[*node]float64
 	}
 	for _, id := range sortedRelays(st.supplied) {
 		if _, ok := supplied[id]; !ok {
-			s.m.bad.Churn += st.supplied[id] * f.nAll * sw.Reconnect.Minutes()
+			b.Churn += st.supplied[id] * f.nAll * sw.Reconnect.Minutes()
 		}
 	}
 	st.supplied = supplied
@@ -303,7 +362,7 @@ func (s *Sim) deliver(f *flow, alloc, spare map[*node]float64) map[*node]float64
 	stall := 1 / (1 + math.Exp((slack-sw.Stall.Knee)/sw.Stall.Width))
 	var delivered float64
 	fan := max(1, f.upload/(f.nAll*f.r))
-	hops := min(10, max(1, math.Log(1+f.nAll/(1+H))/math.Log(1+fan)))
+	hops := min(10, max(1, math.Log(1+f.nAll/(1+float64(len(f.relays))))/math.Log(1+fan)))
 	for _, c := range geo.Cities {
 		if f.n[c] == 0 {
 			continue
@@ -311,9 +370,9 @@ func (s *Sim) deliver(f *flow, alloc, spare map[*node]float64) map[*node]float64
 		got := min(alpha, (f.demand[c]-deficit[c])/f.demand[c])
 		delivered += got * f.n[c]
 		if got < 1-sw.Shortfall {
-			s.m.bad.Shortfall += f.n[c] * tickMin
+			b.Shortfall += f.n[c] * tickMin
 		} else {
-			s.m.bad.Stall += f.n[c] * tickMin * stall
+			b.Stall += f.n[c] * tickMin * stall
 		}
 		direct := seed.place.RTT(geo.At(c))/2 + sw.Chunk
 		lag := f.p2p[c] * float64(direct+time.Duration(hops*float64(s.vvRTT(f)/2+sw.Chunk)))

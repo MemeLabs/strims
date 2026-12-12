@@ -85,6 +85,10 @@ type stream struct {
 	// delivered is the viewer-weighted share of the stream delivered last
 	// tick.
 	delivered float64
+	// startup is this tick's joiners' minutes before playing.
+	startup float64
+	// sent is each relay's upload to the stream last tick.
+	sent map[fleet.RelayID]float64
 }
 
 type vkey struct {
@@ -484,7 +488,7 @@ func (s *Sim) startup(st *stream, c demand.Count, boot *node, stale time.Duratio
 	d += time.Duration(float64(sw.Buffer) / max(st.delivered, 0.05))
 	d = min(d, 2*time.Minute)
 	s.m.startup.add(d.Seconds(), float64(c.N))
-	s.m.bad.Startup += float64(c.N) * d.Minutes()
+	st.startup += float64(c.N) * d.Minutes()
 }
 
 // holders are the serving relays carrying st.
@@ -530,6 +534,9 @@ func (s *Sim) report() *fleet.Telemetry {
 		}
 		for _, id := range sortedRelays(by) {
 			r.Viewers = append(r.Viewers, fleet.RelayCount{Relay: id, N: by[id]})
+		}
+		for _, id := range sortedRelays(st.sent) {
+			r.Egress = append(r.Egress, fleet.RelayRate{Relay: id, Mbps: st.sent[id]})
 		}
 		t.Swarms = append(t.Swarms, r)
 	}

@@ -92,6 +92,15 @@ type SwarmReport struct {
 	// Viewers are the swarm's viewers by the relay they bootstrapped
 	// through.
 	Viewers []RelayCount
+	// Egress is each relay's upload to the swarm, the ingress relay's
+	// included.
+	Egress []RelayRate
+}
+
+// RelayRate is a rate at a relay.
+type RelayRate struct {
+	Relay RelayID
+	Mbps  float64
 }
 
 // RelayCount is a number of viewers at a relay.

@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/MemeLabs/strims/infra/pkg/fleet"
+	"github.com/MemeLabs/strims/infra/pkg/fleet/controllers"
+	"github.com/MemeLabs/strims/infra/pkg/fleet/controllers/reactive"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/controllers/static"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/sim"
 )
@@ -33,12 +35,14 @@ func run(t *testing.T, sc *sim.Scenario, c fleet.Controller, o sim.Options) *sim
 	return r
 }
 
-func TestStaticDay(t *testing.T) {
-	r := run(t, scenario(t, "week", 1), static.New(), sim.Options{Seed: 1})
-	b, _ := json.MarshalIndent(r, "", "  ")
-	t.Logf("%s", b)
-	if r.ViewerMinutes == 0 || r.Cost.Total().Amount <= 0 || r.PeakRelays == 0 {
-		t.Errorf("result %+v", r)
+func TestBaselinesDay(t *testing.T) {
+	for _, c := range []fleet.Controller{static.New(), reactive.New()} {
+		r := run(t, scenario(t, "week", 1), c, sim.Options{Seed: 1})
+		b, _ := json.Marshal(r)
+		t.Logf("%s", b)
+		if r.ViewerMinutes == 0 || r.Cost.Total().Amount <= 0 || r.PeakRelays == 0 {
+			t.Errorf("result %+v", r)
+		}
 	}
 }
 
@@ -46,7 +50,8 @@ func TestStaticDay(t *testing.T) {
 // the tables must be the same bytes.
 func TestDeterministic(t *testing.T) {
 	for _, name := range sim.Scenarios() {
-		for _, mk := range []func() fleet.Controller{func() fleet.Controller { return static.New() }} {
+		for _, cn := range controllers.Names() {
+			mk := func() fleet.Controller { c, _ := controllers.New(cn); return c }
 			dirs := [2]string{t.TempDir(), t.TempDir()}
 			for _, d := range dirs {
 				run(t, scenario(t, name, 1), mk(), sim.Options{Seed: 7, Out: d})
@@ -59,7 +64,7 @@ func TestDeterministic(t *testing.T) {
 				a, _ := os.ReadFile(filepath.Join(dirs[0], e.Name()))
 				b, _ := os.ReadFile(filepath.Join(dirs[1], e.Name()))
 				if !bytes.Equal(a, b) {
-					t.Errorf("%s %s: %s differs between runs", name, mk().Name(), e.Name())
+					t.Errorf("%s %s: %s differs between runs", name, cn, e.Name())
 				}
 			}
 		}

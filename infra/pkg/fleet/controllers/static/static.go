@@ -44,7 +44,7 @@ func (c *Controller) Step(ctx context.Context, env fleet.Env) error {
 	t := env.Telemetry()
 	for _, r := range t.Relays {
 		if r.Serving && !r.Routed {
-			if err := env.DNS().SetRouted(ctx, r.ID, true); err != nil {
+			if err := env.DNS().SetRouted(ctx, r.ID, true); err != nil && !errors.Is(err, cloud.ErrNotFound) {
 				return err
 			}
 		}
@@ -54,18 +54,18 @@ func (c *Controller) Step(ctx context.Context, env fleet.Env) error {
 
 // build buys a relay in each region at its offer cheapest per Mbps.
 func (c *Controller) build(ctx context.Context, env fleet.Env) error {
-	offers, err := fleet.Offerings(ctx, env.Accounts())
+	v, err := fleet.NewView(ctx, env)
 	if err != nil {
 		return err
 	}
-	fx := env.Accounts().FX
-	best := map[string]fleet.Offering{}
+	offers := v.Offerings
+	best := map[string]*fleet.Offering{}
 	for _, o := range offers {
 		if o.CapacityMbps < c.MinMbps {
 			continue
 		}
 		region := o.Place.Hub.Region()
-		if b, ok := best[region]; !ok || o.MonthlyPerMbps(fx) < b.MonthlyPerMbps(fx) {
+		if b, ok := best[region]; !ok || o.PerMbps < b.PerMbps {
 			best[region] = o
 		}
 	}

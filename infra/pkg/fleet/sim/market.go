@@ -155,23 +155,11 @@ func (a *account) quotas() []cloud.Quota {
 		qs[i].Used = 0
 		for _, n := range a.live() {
 			if qs[i].Location == "" || qs[i].Location == n.n.Location {
-				qs[i].Used += use(qs[i].Resource, n.plan)
+				qs[i].Used += n.plan.Uses(qs[i].Resource)
 			}
 		}
 	}
 	return qs
-}
-
-func use(r cloud.Resource, p cloud.Plan) int64 {
-	switch r {
-	case cloud.ResourceInstances, cloud.ResourceIPv4:
-		return 1
-	case cloud.ResourceCPUs:
-		return int64(p.CPUs)
-	case cloud.ResourceMemoryMiB:
-		return int64(p.MemoryMiB)
-	}
-	return 0
 }
 
 func (a *account) Create(_ context.Context, spec cloud.NodeSpec) (_ *cloud.Node, err error) {
@@ -204,7 +192,7 @@ func (a *account) Create(_ context.Context, spec cloud.NodeSpec) (_ *cloud.Node,
 	}
 	plan := a.plans[spec.Plan]
 	for _, q := range a.quotas() {
-		if (q.Location == "" || q.Location == spec.Location) && q.Used+use(q.Resource, plan) > q.Limit {
+		if (q.Location == "" || q.Location == spec.Location) && q.Used+plan.Uses(q.Resource) > q.Limit {
 			return nil, fmt.Errorf("%s: %s at %q: %w", a.snap.Name, q.Resource, q.Location, cloud.ErrQuota)
 		}
 	}
@@ -321,7 +309,7 @@ func (a *account) Catalog(context.Context) (*cloud.Catalog, error) {
 }
 
 func (a *account) Availability(context.Context) (*cloud.Availability, error) {
-	av := &cloud.Availability{AsOf: a.s.now, Quotas: a.quotas()}
+	av := &cloud.Availability{AsOf: a.s.now, Quotas: a.quotas(), Orderable: make([]cloud.PlanAt, 0, len(a.snap.Catalog.Offers))}
 	for _, o := range a.snap.Catalog.Offers {
 		pa := cloud.PlanAt{Plan: o.Plan, Location: o.Location}
 		if !a.soldOut(pa) {

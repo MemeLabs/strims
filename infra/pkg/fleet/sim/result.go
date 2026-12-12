@@ -6,6 +6,7 @@ package sim
 import (
 	"bufio"
 	"cmp"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -33,6 +34,19 @@ type Bad struct {
 	Churn float64
 	// Stranded is minutes of viewers no relay bootstrapped.
 	Stranded float64
+}
+
+func (b *Bad) add(o Bad) {
+	b.Shortfall += o.Shortfall
+	b.Stall += o.Stall
+	b.Startup += o.Startup
+	b.Outage += o.Outage
+	b.Churn += o.Churn
+	b.Stranded += o.Stranded
+}
+
+func (b Bad) scaled(x float64) Bad {
+	return Bad{b.Shortfall * x, b.Stall * x, b.Startup * x, b.Outage * x, b.Churn * x, b.Stranded * x}
 }
 
 // Total is every cause's minutes.
@@ -394,4 +408,63 @@ func (a *account) liveAndGone() []*node {
 	}
 	slices.SortFunc(ns, func(x, y *node) int { return cmp.Compare(x.n.ID, y.n.ID) })
 	return ns
+}
+
+// WriteResults writes runs' results as one table, results.csv, in dir.
+func WriteResults(dir string, rs []*Result) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	t, err := newTable(dir, "results", "scenario VARCHAR", "controller VARCHAR", "oracle BOOLEAN", "seed BIGINT", "score DOUBLE",
+		"cost DOUBLE", "compute DOUBLE", "setup DOUBLE", "ipv4 DOUBLE", "traffic DOUBLE", "viewer_minutes DOUBLE", "bad_minutes DOUBLE",
+		"shortfall DOUBLE", "stall DOUBLE", "startup DOUBLE", "outage DOUBLE", "churn DOUBLE", "stranded DOUBLE",
+		"startup_p50 DOUBLE", "startup_p95 DOUBLE", "lag_p50 DOUBLE", "lag_p95 DOUBLE", "ingress_drops BIGINT", "creates BIGINT",
+		"create_errors BIGINT", "deletes BIGINT", "failures BIGINT", "assigns BIGINT", "unassigns BIGINT", "peak_relays BIGINT",
+		"relay_hours DOUBLE", "utilization DOUBLE")
+	if err != nil {
+		return err
+	}
+	for _, r := range rs {
+		c, b := r.Cost, r.Bad
+		t.row(r.Scenario, r.Controller, r.Oracle, r.Seed, r.Score, c.Total().Amount, c.Compute, c.Setup, c.IPv4, c.Traffic,
+			r.ViewerMinutes, r.BadMinutes, b.Shortfall, b.Stall, b.Startup, b.Outage, b.Churn, b.Stranded,
+			r.StartupP50, r.StartupP95, r.LagP50, r.LagP95, r.IngressDrops, r.Creates, r.CreateErrors, r.Deletes, r.Failures,
+			r.Assigns, r.Unassigns, r.PeakRelays, r.RelayHours, r.Utilization)
+	}
+	return t.close()
+}
+
+// ReadResults reads the results table WriteResults wrote in dir.
+func ReadResults(dir string) ([]*Result, error) {
+	f, err := os.Open(filepath.Join(dir, "results.csv"))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	rows, err := csv.NewReader(f).ReadAll()
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	col := map[string]int{}
+	for i, n := range rows[0] {
+		col[n] = i
+	}
+	var out []*Result
+	for _, row := range rows[1:] {
+		fl := func(n string) float64 { x, _ := strconv.ParseFloat(row[col[n]], 64); return x }
+		in := func(n string) int { return int(fl(n)) }
+		seed, _ := strconv.ParseUint(row[col["seed"]], 10, 64)
+		out = append(out, &Result{
+			Scenario: row[col["scenario"]], Controller: row[col["controller"]], Oracle: row[col["oracle"]] == "true", Seed: seed,
+			Score: fl("score"), ViewerMinutes: fl("viewer_minutes"), BadMinutes: fl("bad_minutes"),
+			Cost: cloud.Charges{Compute: fl("compute"), Setup: fl("setup"), IPv4: fl("ipv4"), Traffic: fl("traffic")},
+			Bad: Bad{Shortfall: fl("shortfall"), Stall: fl("stall"), Startup: fl("startup"), Outage: fl("outage"), Churn: fl("churn"),
+				Stranded: fl("stranded")},
+			StartupP50: fl("startup_p50"), StartupP95: fl("startup_p95"), LagP50: fl("lag_p50"), LagP95: fl("lag_p95"),
+			IngressDrops: in("ingress_drops"), Creates: in("creates"), CreateErrors: in("create_errors"), Deletes: in("deletes"),
+			Failures: in("failures"), Assigns: in("assigns"), Unassigns: in("unassigns"), PeakRelays: in("peak_relays"),
+			RelayHours: fl("relay_hours"), Utilization: fl("utilization"),
+		})
+	}
+	return out, nil
 }

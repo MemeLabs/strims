@@ -4,7 +4,6 @@
 package fleet
 
 import (
-	"context"
 	"math"
 
 	"github.com/MemeLabs/strims/infra/pkg/cloud"
@@ -53,47 +52,34 @@ type Offering struct {
 	Place        geo.Place
 	CapacityMbps float64
 	Measured     bool
+	// PerMbps is a month on the default term at full load, in the base
+	// currency, over the capacity.
+	PerMbps float64
 }
 
-// Offerings are the accounts' orderable offers.
-func Offerings(ctx context.Context, ps *cloud.Providers) ([]Offering, error) {
-	var out []Offering
-	for _, p := range ps.List {
-		cat, err := p.Catalog(ctx)
-		if err != nil {
-			return nil, err
-		}
-		av, err := p.Availability(ctx)
-		if err != nil {
-			return nil, err
-		}
-		orderable := map[cloud.PlanAt]bool{}
-		for _, pa := range av.Orderable {
-			orderable[pa] = true
-		}
-		plans := map[string]cloud.Plan{}
-		for _, pl := range cat.Plans {
-			plans[pl.ID] = pl
-		}
-		locs := map[string]cloud.Location{}
-		for _, l := range cat.Locations {
-			locs[l.ID] = l
-		}
-		for _, o := range cat.Offers {
-			if !orderable[cloud.PlanAt{Plan: o.Plan, Location: o.Location}] {
-				continue
-			}
-			pl, l := plans[o.Plan], locs[o.Location]
-			c, m := Capacity(pl, DefaultNICDerate, DefaultMbpsPerCPU)
-			out = append(out, Offering{Account: p.Name(), Offer: o, Plan: pl, Location: l, Place: geo.Locate(l.Lat, l.Lng), CapacityMbps: c, Measured: m})
-		}
+// offerings are a catalog's offers with their places, capacities and
+// prices.
+func offerings(account string, cat *cloud.Catalog, fx cloud.FX) []Offering {
+	plans := map[string]cloud.Plan{}
+	for _, pl := range cat.Plans {
+		plans[pl.ID] = pl
 	}
-	return out, nil
+	locs := map[string]cloud.Location{}
+	for _, l := range cat.Locations {
+		locs[l.ID] = l
+	}
+	var out []Offering
+	for _, o := range cat.Offers {
+		pl, l := plans[o.Plan], locs[o.Location]
+		c, m := Capacity(pl, DefaultNICDerate, DefaultMbpsPerCPU)
+		of := Offering{Account: account, Offer: o, Plan: pl, Location: l, Place: geo.Locate(l.Lat, l.Lng), CapacityMbps: c, Measured: m}
+		of.PerMbps = of.monthlyPerMbps(fx)
+		out = append(out, of)
+	}
+	return out
 }
 
-// MonthlyPerMbps is an offering's month on its default term at full load,
-// in the base currency, over its capacity.
-func (o Offering) MonthlyPerMbps(fx cloud.FX) float64 {
+func (o Offering) monthlyPerMbps(fx cloud.FX) float64 {
 	m, err := cloud.MonthlyCost(o.Offer, o.Offer.Terms[0], cloud.Load{EgressMbps: o.CapacityMbps})
 	if err != nil {
 		return math.Inf(1)

@@ -161,6 +161,29 @@ type Quota struct {
 	FromConfig bool
 }
 
+// Uses is what a node of p takes of r.
+func (p Plan) Uses(r Resource) int64 {
+	switch r {
+	case ResourceInstances, ResourceIPv4:
+		return 1
+	case ResourceCPUs:
+		return int64(p.CPUs)
+	case ResourceMemoryMiB:
+		return int64(p.MemoryMiB)
+	}
+	return 0
+}
+
+// Fits reports whether one more node of p at location stays within qs.
+func Fits(qs []Quota, p Plan, location string) bool {
+	for _, q := range qs {
+		if (q.Location == "" || q.Location == location) && q.Used+p.Uses(q.Resource) > q.Limit {
+			return false
+		}
+	}
+	return true
+}
+
 // Usage is an account's billing period so far.
 type Usage struct {
 	AsOf        time.Time
