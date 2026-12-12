@@ -82,7 +82,7 @@ type Controller struct {
 func New() *Controller {
 	return &Controller{
 		SolveEvery: 5 * time.Minute, Horizon: time.Hour, Lookahead: 10 * time.Minute, Headroom: 0.4, Util: 0.7,
-		MinViewers: 3, RelayShare: 0.6, HubsPerSwarm: 3, MinMbps: 150, MaxBuy: 40, Uncovered: 2, EtaRTT: time.Second,
+		MinViewers: 3, RelayShare: 0.6, HubsPerSwarm: 3, MinMbps: 150, MaxBuy: 40, Uncovered: 2, EtaRTT: 180 * time.Millisecond,
 		Reconnect: 5 * time.Second, Gap: 0.02, AbsGap: 0.05, MaxNodes: 2000, Floor: []string{"north-america", "europe", "asia"},
 		viewer: fleet.Viewer{CatalogTTL: 6 * time.Hour}, tracks: map[fleet.SwarmID]*track{},
 		assigned: map[fleet.SwarmID]map[fleet.RelayID]bool{},

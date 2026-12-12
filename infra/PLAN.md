@@ -40,15 +40,18 @@ Forward-looking work only. What exists is described by the code.
 
 ## Simulator
 
-- Fit the swarm model's path efficiency and added lag to strims-sim runs
-  with relays at WAN sites under the flow controller
-  (`hack/sim-farm/matrices/relay-fit*.toml`, `fleetsim fit`, a minute bad
-  where it stalls or misses frames: `bad_minutes_of`), once flow sends a
-  far relay's viewers what they lack (crates/PLAN.md). Relays 2-38 ms
-  from their viewers fit the stall curve at knee 1.07 and width 0.11.
+- Refit the swarm model's path efficiency, and fit its added lag, to
+  strims-sim runs with relays past 38 ms from their viewers under the flow
+  controller (`hack/sim-farm/matrices/relay-fit*.toml`, `fleetsim fit`, a
+  minute bad where it stalls or misses frames: `bad_minutes_of`), once
+  flow sends a far relay's viewers what they lack (crates/PLAN.md). Until
+  then a relay 72 ms or more away carries a fixed rate whatever its
+  uplink, which no EtaRTT fits.
 - Fit the viewer-upload knobs (UplinkUse, ViewerUpload) to strims-sim:
   beside a relay, viewers on 2 Mbit/s uplinks halve their bad minutes at
   slack 1.46, those on 4 Mbit/s at 1.07 (`relay-fit-viewers.toml`).
+- Fit Shortfall to strims-sim: cells the swarm model counts short (every
+  minute bad) have 77-89 % of their minutes bad in `relay-fit`.
 - Convert real viewer counts to the demand trace, once there is data.
 - Add a scenario with the accounts' real limits, and one with an event
   announced ahead.
