@@ -94,9 +94,14 @@ type SoldOut struct {
 	MeanSoldOut   time.Duration `yaml:"mean_sold_out"`
 }
 
-// Outage sells out an account's offers at a location, of a plan or of
-// every plan, for a span from the run's start.
+// Outage is an account's outage at a location, of a plan or of every
+// plan, for a span from the run's start.
 type Outage struct {
+	// Kind is sold_out (the default: its offers can't be ordered), api
+	// (every call to the account errors), stuck (its creates never run),
+	// dark (its created nodes never serve) or blackout (its running nodes
+	// stop serving).
+	Kind     string        `yaml:"kind"`
 	Account  string        `yaml:"account"`
 	Location string        `yaml:"location"`
 	Plan     string        `yaml:"plan"`
@@ -195,6 +200,17 @@ func ParseScenario(b []byte) (*Scenario, error) {
 	sc.defaults()
 	if err := sc.Demand.Validate(); err != nil {
 		return nil, err
+	}
+	for _, o := range sc.Market.Outages {
+		switch o.Kind {
+		case "", "sold_out", "stuck", "dark", "blackout":
+		case "api":
+			if o.Location != "" || o.Plan != "" {
+				return nil, fmt.Errorf("sim: scenario: an api outage of %s at a location or of a plan", o.Account)
+			}
+		default:
+			return nil, fmt.Errorf("sim: scenario: outage kind %q", o.Kind)
+		}
 	}
 	a := sc.Actions
 	for _, f := range []Fault{a.Create, a.Delete} {

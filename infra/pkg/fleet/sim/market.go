@@ -4,6 +4,7 @@
 package sim
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -58,6 +59,10 @@ type node struct {
 	failedAt  time.Time
 	deletedAt time.Time
 
+	// stuck and dark are a node an outage left never running and never
+	// serving.
+	stuck, dark bool
+
 	routed bool
 	swarms map[fleet.SwarmID]bool
 	// egressMbps is the last tick's egress.
@@ -68,7 +73,8 @@ func (n *node) id() fleet.RelayID { return fleet.RelayID{Account: n.a.snap.Name,
 
 // serving is true while the relay can carry swarms and bootstrap viewers.
 func (n *node) serving() bool {
-	return n.n.State == cloud.StateRunning && !n.a.s.now.Before(n.servingAt)
+	return n.n.State == cloud.StateRunning && !n.a.s.now.Before(n.servingAt) && !n.dark &&
+		!n.a.outage("blackout", cloud.PlanAt{Plan: n.n.Plan, Location: n.n.Location})
 }
 
 func (n *node) gone() bool { return !n.goneAt.IsZero() && !n.a.s.now.Before(n.goneAt) }
@@ -106,17 +112,37 @@ func (a *account) capacity(p cloud.Plan) (float64, bool) {
 	return fleet.Capacity(p, a.s.sc.Market.NICDerate, a.s.sc.Market.MbpsPerCPU)
 }
 
+// outage is whether an outage of kind holds pa now.
+func (a *account) outage(kind string, pa cloud.PlanAt) bool {
+	now := a.s.now
+	for _, o := range a.s.sc.Market.Outages {
+		if cmp.Or(o.Kind, "sold_out") == kind && o.Account == a.snap.Name && (o.Location == "" || o.Location == pa.Location) &&
+			(o.Plan == "" || o.Plan == pa.Plan) && !now.Before(a.s.start.Add(o.From)) && now.Before(a.s.start.Add(o.To)) {
+			return true
+		}
+	}
+	return false
+}
+
+// errDown is a call to an account whose API is out.
+var errDown = errors.New("sim: the account's API is down")
+
+// down is the error of every call to the account while its API is out.
+func (a *account) down() error {
+	if a.outage("api", cloud.PlanAt{}) {
+		return fmt.Errorf("%s: %w", a.snap.Name, errDown)
+	}
+	return nil
+}
+
 // soldOut is whether an offer can't be ordered now.
 func (a *account) soldOut(pa cloud.PlanAt) bool {
 	now := a.s.now
 	if o, ok := a.offers[pa]; ok && !o.UnavailableAfter.IsZero() && !now.Before(o.UnavailableAfter) {
 		return true
 	}
-	for _, o := range a.s.sc.Market.Outages {
-		if o.Account == a.snap.Name && (o.Location == "" || o.Location == pa.Location) && (o.Plan == "" || o.Plan == pa.Plan) &&
-			!now.Before(a.s.start.Add(o.From)) && now.Before(a.s.start.Add(o.To)) {
-			return true
-		}
+	if a.outage("sold_out", pa) {
+		return true
 	}
 	so := a.s.sc.Market.SoldOut
 	if so.MeanAvailable <= 0 || so.MeanSoldOut <= 0 {
@@ -174,6 +200,10 @@ func (a *account) Create(_ context.Context, spec cloud.NodeSpec) (_ *cloud.Node,
 			s.record(action{kind: "create", relay: fleet.RelayID{Account: a.snap.Name}, detail: spec.Plan + "@" + spec.Location, err: err, fault: fault})
 		}
 	}()
+	if err := a.down(); err != nil {
+		fault = "outage"
+		return nil, err
+	}
 	pa := cloud.PlanAt{Plan: spec.Plan, Location: spec.Location}
 	o, ok := a.offers[pa]
 	if !ok {
@@ -215,11 +245,18 @@ func (a *account) Create(_ context.Context, spec cloud.NodeSpec) (_ *cloud.Node,
 		r := draw.Stream(s.seed, "fail/"+id)
 		n.failAt = n.runningAt.Add(time.Duration(draw.Exp(r, float64(mtbf))))
 	}
+	outage := ""
+	if n.stuck, n.dark = a.outage("stuck", pa), a.outage("dark", pa); n.stuck || n.dark {
+		outage = "outage"
+	}
+	if n.stuck {
+		n.n.State = cloud.StateProvisioning
+	}
 	if fault == "ambiguous" {
 		s.record(action{kind: "create", relay: n.id(), detail: spec.Plan + "@" + spec.Location, err: errTimeout, fault: fault})
 		return nil, fmt.Errorf("%s: %w", a.snap.Name, errTimeout)
 	}
-	s.record(action{kind: "create", relay: n.id(), detail: spec.Plan + "@" + spec.Location})
+	s.record(action{kind: "create", relay: n.id(), detail: spec.Plan + "@" + spec.Location, fault: outage})
 	return clone(n), nil
 }
 
@@ -274,6 +311,9 @@ func clone(n *node) *cloud.Node {
 }
 
 func (a *account) Get(_ context.Context, id string) (*cloud.Node, error) {
+	if err := a.down(); err != nil {
+		return nil, err
+	}
 	n, ok := a.nodes[id]
 	if !ok || n.gone() {
 		return nil, fmt.Errorf("%s: node %s: %w", a.snap.Name, id, cloud.ErrNotFound)
@@ -282,6 +322,9 @@ func (a *account) Get(_ context.Context, id string) (*cloud.Node, error) {
 }
 
 func (a *account) List(context.Context) ([]*cloud.Node, error) {
+	if err := a.down(); err != nil {
+		return nil, err
+	}
 	var out []*cloud.Node
 	for _, n := range a.live() {
 		out = append(out, clone(n))
@@ -290,6 +333,9 @@ func (a *account) List(context.Context) ([]*cloud.Node, error) {
 }
 
 func (a *account) SetLabels(_ context.Context, id string, labels map[string]string) (*cloud.Node, error) {
+	if err := a.down(); err != nil {
+		return nil, err
+	}
 	n, ok := a.nodes[id]
 	if !ok || n.gone() {
 		return nil, fmt.Errorf("%s: node %s: %w", a.snap.Name, id, cloud.ErrNotFound)
@@ -299,6 +345,10 @@ func (a *account) SetLabels(_ context.Context, id string, labels map[string]stri
 }
 
 func (a *account) Delete(_ context.Context, id string) error {
+	if err := a.down(); err != nil {
+		a.s.record(action{kind: "delete", relay: fleet.RelayID{Account: a.snap.Name, Node: id}, err: err, fault: "outage"})
+		return err
+	}
 	n, ok := a.nodes[id]
 	if !ok || n.gone() {
 		return fmt.Errorf("%s: node %s: %w", a.snap.Name, id, cloud.ErrNotFound)
@@ -325,12 +375,18 @@ func (a *account) Delete(_ context.Context, id string) error {
 }
 
 func (a *account) Catalog(context.Context) (*cloud.Catalog, error) {
+	if err := a.down(); err != nil {
+		return nil, err
+	}
 	c := a.snap.Catalog
 	c.AsOf = a.s.now
 	return &c, nil
 }
 
 func (a *account) Availability(context.Context) (*cloud.Availability, error) {
+	if err := a.down(); err != nil {
+		return nil, err
+	}
 	av := &cloud.Availability{AsOf: a.s.now, Quotas: a.quotas(), Orderable: make([]cloud.PlanAt, 0, len(a.snap.Catalog.Offers))}
 	for _, o := range a.snap.Catalog.Offers {
 		pa := cloud.PlanAt{Plan: o.Plan, Location: o.Location}
@@ -342,6 +398,9 @@ func (a *account) Availability(context.Context) (*cloud.Availability, error) {
 }
 
 func (a *account) Usage(context.Context) (*cloud.Usage, error) {
+	if err := a.down(); err != nil {
+		return nil, err
+	}
 	m := time.Date(a.s.now.Year(), a.s.now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	c := a.bill.Charges(a.s.now)
 	total := c.Total()
@@ -353,7 +412,7 @@ func (a *account) advance() {
 	now := a.s.now
 	for _, n := range a.live() {
 		switch {
-		case n.n.State == cloud.StateProvisioning && !now.Before(n.runningAt):
+		case n.n.State == cloud.StateProvisioning && !n.stuck && !now.Before(n.runningAt):
 			n.n.State = cloud.StateRunning
 		case n.n.State == cloud.StateRunning && !n.failAt.IsZero() && !now.Before(n.failAt):
 			a.s.stopRelay(n)

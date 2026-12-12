@@ -86,13 +86,6 @@ Forward-looking work only. What exists is described by the code.
   a bias by account and location and a spread by node, the controllers'
   estimate (`fleet.Capacity`) unchanged. Today a node's capacity is that
   estimate exactly, so no controller meets a relay that underdelivers.
-- Give the market the failures a real outage brings: account APIs that
-  error or time out for a span, creates that never run, nodes that run but
-  never serve, and blackouts that silence a location's running nodes; and
-  score a controller's failed step rather than end the run. Today an outage
-  only sells offers out, which milp buys around: all of Hetzner out across
-  the week's second evening peak costs 48 % more and adds no bad minutes (seeds
-  1-4).
 - Refit the swarm model's path efficiency, and fit its added lag, to
   strims-sim runs with relays past 38 ms from their viewers under the flow
   controller (`hack/sim-farm/matrices/relay-fit*.toml`, `fleetsim fit`, a
@@ -129,16 +122,13 @@ Forward-looking work only. What exists is described by the code.
   capped below its estimate never reads saturated (90 % of the estimate),
   so its swarms' relay share falls and milp buys less while their viewers
   stall.
-- Keep stepping through an account's outage: an account whose API fails is
-  down, its offers leave the view and its nodes stay as they are. Today an
-  error from any account's catalog, availability, create or delete ends the
-  step (`fleet.Viewer.View`, milp), freezing routing, assignments and buys
-  at every vendor.
 - milp: count a relay's capacity only while it serves or is within its
   lead time and boot: retire a node not serving by its lead time's p95
   plus boot, and plan without relays that stopped reporting. Today the
   solve counts every provisioning or running relay, so one stuck booting or
-  gone dark covers its hub while its swarms stay short.
+  gone dark covers its hub while its swarms stay short: in the outages
+  scenario milp keeps 34 stuck fsn1 nodes a seed to the week's end and
+  scores 2.9 times its week (seeds 1-4).
 - milp: price traffic by account pool in the objective, beside the full-load
   price per Mbps it picks offers by.
 - milp: forecast from each region's daily profile, learned from telemetry.

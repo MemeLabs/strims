@@ -20,6 +20,9 @@ type View struct {
 	Relays    map[RelayID]*RelayView
 	// Offerings are the orderable offers within the accounts' quotas.
 	Offerings []*Offering
+	// Down are the accounts whose catalog or availability failed: their
+	// offers are left out, their relays kept.
+	Down []string
 }
 
 // RelayView is a relay's report and what its catalog says of it.
@@ -36,13 +39,13 @@ type RelayView struct {
 // Region is the relay's continent-scale region.
 func (r *RelayView) Region() string { return r.Place.Hub.Region() }
 
-// Viewer builds views, keeping each account's catalog for CatalogTTL.
+// Viewer builds views, keeping each account's catalog for CatalogTTL, and
+// its last catalog while it fails.
 type Viewer struct {
 	CatalogTTL time.Duration
-	at         time.Time
+	at         map[string]time.Time
 	offerings  map[string][]Offering
 	index      map[string]map[cloud.PlanAt]int
-	total      int
 	plans      map[string]map[string]cloud.Plan
 	places     map[string]map[string]geo.Place
 }
@@ -56,31 +59,41 @@ func NewView(ctx context.Context, env Env) (*View, error) {
 // View is the step's view.
 func (vw *Viewer) View(ctx context.Context, env Env) (*View, error) {
 	ps := env.Accounts()
-	if vw.offerings == nil || env.Now().Sub(vw.at) >= vw.CatalogTTL {
-		vw.at = env.Now()
-		vw.offerings, vw.index, vw.total = map[string][]Offering{}, map[string]map[cloud.PlanAt]int{}, 0
+	if vw.at == nil {
+		vw.at, vw.offerings, vw.index = map[string]time.Time{}, map[string][]Offering{}, map[string]map[cloud.PlanAt]int{}
 		vw.plans, vw.places = map[string]map[string]cloud.Plan{}, map[string]map[string]geo.Place{}
-		for _, p := range ps.List {
+	}
+	down := map[string]bool{}
+	total := 0
+	for _, p := range ps.List {
+		name := p.Name()
+		if at, ok := vw.at[name]; !ok || env.Now().Sub(at) >= vw.CatalogTTL {
 			cat, err := p.Catalog(ctx)
 			if err != nil {
-				return nil, err
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				down[name] = true
+				continue
 			}
-			os := offerings(p.Name(), cat, ps.FX)
-			vw.offerings[p.Name()], vw.total = os, vw.total+len(os)
-			vw.index[p.Name()] = make(map[cloud.PlanAt]int, len(os))
+			vw.at[name] = env.Now()
+			os := offerings(name, cat, ps.FX)
+			vw.offerings[name] = os
+			vw.index[name] = make(map[cloud.PlanAt]int, len(os))
 			for i, o := range os {
-				vw.index[p.Name()][cloud.PlanAt{Plan: o.Offer.Plan, Location: o.Offer.Location}] = i
+				vw.index[name][cloud.PlanAt{Plan: o.Offer.Plan, Location: o.Offer.Location}] = i
 			}
-			vw.plans[p.Name()], vw.places[p.Name()] = map[string]cloud.Plan{}, map[string]geo.Place{}
+			vw.plans[name], vw.places[name] = map[string]cloud.Plan{}, map[string]geo.Place{}
 			for _, pl := range cat.Plans {
-				vw.plans[p.Name()][pl.ID] = pl
+				vw.plans[name][pl.ID] = pl
 			}
 			for _, l := range cat.Locations {
-				vw.places[p.Name()][l.ID] = geo.Locate(l.Lat, l.Lng)
+				vw.places[name][l.ID] = geo.Locate(l.Lat, l.Lng)
 			}
 		}
+		total += len(vw.offerings[name])
 	}
-	v := &View{Telemetry: env.Telemetry(), Relays: map[RelayID]*RelayView{}, Offerings: make([]*Offering, 0, vw.total)}
+	v := &View{Telemetry: env.Telemetry(), Relays: map[RelayID]*RelayView{}, Offerings: make([]*Offering, 0, total)}
 	for _, r := range v.Telemetry.Relays {
 		pl := vw.plans[r.ID.Account][r.Plan]
 		c, _ := Capacity(pl, DefaultNICDerate, DefaultMbpsPerCPU)
@@ -91,9 +104,17 @@ func (vw *Viewer) View(ctx context.Context, env Env) (*View, error) {
 		v.Relays[r.ID] = rv
 	}
 	for _, p := range ps.List {
+		if down[p.Name()] {
+			v.Down = append(v.Down, p.Name())
+			continue
+		}
 		av, err := p.Availability(ctx)
 		if err != nil {
-			return nil, err
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			v.Down = append(v.Down, p.Name())
+			continue
 		}
 		os, idx := vw.offerings[p.Name()], vw.index[p.Name()]
 		orderable := make([]bool, len(os))

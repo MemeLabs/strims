@@ -75,3 +75,42 @@ func names(t *testing.T, dir string) {
 		seen[name] = id
 	}
 }
+
+// TestOutages runs the outages scenario through its API outage and stuck
+// creates under each controller: no step error ends the run, no name is
+// created twice, and stuck nodes never serve.
+func TestOutages(t *testing.T) {
+	for _, cn := range controllers.Names() {
+		t.Run(cn, func(t *testing.T) {
+			t.Parallel()
+			if cn == "milp" {
+				if _, err := highs.Find(); err != nil {
+					t.Skip(err)
+				}
+			}
+			dir := t.TempDir()
+			r := runNew(t, scenario(t, "outages", 3), cn, sim.Options{Seed: 5, Out: dir})
+			if r.StepError != "" || r.FailedSteps != 0 {
+				t.Fatalf("step error %q, %d failed steps", r.StepError, r.FailedSteps)
+			}
+			names(t, dir)
+			col, actions := readTable(t, dir, "fleet_actions")
+			stuck := map[string]bool{}
+			for _, row := range actions {
+				if row[col["kind"]] == "create" && row[col["fault"]] == "outage" && row[col["error"]] == "" {
+					stuck[row[col["account"]]+"/"+row[col["node"]]] = true
+				}
+			}
+			rcol, relays := readTable(t, dir, "fleet_relays")
+			for _, row := range relays {
+				id := row[rcol["account"]] + "/" + row[rcol["node"]]
+				if stuck[id] && row[rcol["state"]] == "running" {
+					t.Errorf("stuck %s ran", id)
+				}
+			}
+			if cn == "milp" && len(stuck) == 0 {
+				t.Error("milp bought nothing in the stuck span")
+			}
+		})
+	}
+}

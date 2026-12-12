@@ -203,8 +203,9 @@ type fleetActionsRow struct {
 	Detail string
 	// Why the vendor or the sim refused it; empty where it took effect.
 	Error string
-	// The scenario's action fault the call drew: fail (an error, no effect), lost (no error, no
-	// effect) or ambiguous (an error after its effect); empty for none.
+	// The scenario's fault the call met: fail (an error, no effect), lost (no error, no effect),
+	// ambiguous (an error after its effect), or outage (the account's API down, or its created node
+	// stuck or dark); empty for none.
 	Fault string
 }
 
@@ -250,7 +251,7 @@ type fleetRelaysRow struct {
 	// When the node was created, from the run's start; 0 for the scenario's initial nodes.
 	CreatedS float64
 	// When the relay booted and could serve, from the run's start, as planned at its create: later
-	// than any end it met first.
+	// than any end it met first, and never reached by a node an outage left stuck or dark.
 	ServingS float64
 	// When the node failed, from the run's start; empty for one that didn't.
 	FailedS *float64
