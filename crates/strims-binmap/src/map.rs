@@ -312,6 +312,17 @@ impl Map {
         self.free_cell(nr);
     }
 
+    /// [`Map::pack_cells`] on the path to `target`, which ends at `r`,
+    /// tracing it again only when `r` is uniform and so may merge.
+    fn pack_at(&mut self, r: Ref, target: Bin) {
+        if r == ROOT_REF || self.has_ref(r) || !self.cell(r).symmetric() {
+            return;
+        }
+        let mut history = TraceHistory::new();
+        self.trace_history(target, &mut history);
+        self.pack_cells(&history);
+    }
+
     /// The deepest cell on the path to `target`, and its bin.
     fn trace(&self, target: Bin) -> (Ref, Bin) {
         let mut r = ROOT_REF;
@@ -398,10 +409,20 @@ impl Map {
 
     /// Empties every base bin before `b`'s first base bin.
     pub fn reset_before(&mut self, b: Bin) {
+        // A bin ending before `lo` holds no filled bin and, ending before
+        // the root does, doesn't contain it: its reset changes nothing.
+        let first = self.find_filled();
+        let lo = if first.is_none() {
+            self.root_bin.base_right()
+        } else {
+            first.base_left()
+        };
         let mut b = b.layer_left();
         while !b.is_none() {
             if b.is_left() {
-                self.reset(b);
+                if b.base_right() >= lo {
+                    self.reset(b);
+                }
                 b = b.parent().layer_left();
             } else {
                 b = b.parent();
@@ -426,8 +447,7 @@ impl Map {
         }
 
         let pre_bin = Bin((target.0 & !(BITMAP_LAYER_BITS + 1)) | BITMAP_LAYER_BITS);
-        let mut history = TraceHistory::new();
-        let (mut r, mut b) = self.trace_history(target, &mut history);
+        let (mut r, mut b) = self.trace(target);
 
         let c = self.cell(r);
         let bm;
@@ -438,7 +458,7 @@ impl Map {
             }
             if b == pre_bin {
                 self.cell_mut(r).left = (c.left & !bin_bitmap) | bitmap;
-                self.pack_cells(&history);
+                self.pack_at(r, target);
                 return;
             }
         } else {
@@ -448,7 +468,7 @@ impl Map {
             }
             if b == pre_bin {
                 self.cell_mut(r).right = (c.right & !bin_bitmap) | bitmap;
-                self.pack_cells(&history);
+                self.pack_at(r, target);
                 return;
             }
         }
@@ -521,8 +541,7 @@ impl Map {
             }
         }
 
-        let mut history = TraceHistory::new();
-        let (mut r, mut b) = self.trace_history(pre_bin, &mut history);
+        let (mut r, mut b) = self.trace(pre_bin);
         let c = self.cell(r);
 
         let mut bm = BITMAP_EMPTY;
@@ -538,7 +557,7 @@ impl Map {
             }
             if b == pre_bin {
                 self.cell_mut(r).left = v;
-                self.pack_cells(&history);
+                self.pack_at(r, pre_bin);
                 return;
             }
         } else {
@@ -553,7 +572,7 @@ impl Map {
             }
             if b == pre_bin {
                 self.cell_mut(r).right = v;
-                self.pack_cells(&history);
+                self.pack_at(r, pre_bin);
                 return;
             }
         }
@@ -882,8 +901,31 @@ impl Map {
             target = target.base_left();
         }
 
-        let mut history = TraceHistory::new();
-        let (mut r, mut b) = self.trace_history(target, &mut history);
+        // The trace to `target`, noting the deepest cell it leaves by the
+        // left whose right half is a cell or has something in it: where a
+        // climb from the trace's end stops.
+        let mut r = ROOT_REF;
+        let mut b = self.root_bin;
+        let mut climb: Option<(Ref, Bin)> = None;
+        while target != b {
+            let c = self.cell(r);
+            if target < b {
+                if !self.is_left_ref(r) {
+                    break;
+                }
+                if self.is_right_ref(r) || want(c.right) != 0 {
+                    climb = Some((r, b));
+                }
+                r = c.left;
+                b = b.left();
+            } else {
+                if !self.is_right_ref(r) {
+                    break;
+                }
+                r = c.right;
+                b = b.right();
+            }
+        }
         let c = self.cell(r);
 
         let mask = bin_bitmap(target).wrapping_sub(1);
@@ -913,36 +955,22 @@ impl Map {
                 return offset_bitmap_bin(next_chunk, want(c.right)).base_left();
             }
 
-            // Climb until an ancestor we reached from the left has a right
-            // half with something in it. `i` is the index of `b`'s cell in
-            // `history`.
-            let mut i = history.len - 1;
-            loop {
-                if b == self.root_bin {
-                    // Everything after the root is empty. Nothing follows an
-                    // ALL root: ALL's sibling is ALL, which starts at bin 0.
-                    if FILLED || self.root_bin.is_all() {
-                        return Bin::NONE;
-                    }
-                    return self.root_bin.sibling().base_left();
+            // Climb to the nearest ancestor we reached from the left whose
+            // right half is a cell or has something in it.
+            let Some((pr, pb)) = climb else {
+                // Everything after the root is empty. Nothing follows an
+                // ALL root: ALL's sibling is ALL, which starts at bin 0.
+                if FILLED || self.root_bin.is_all() {
+                    return Bin::NONE;
                 }
-
-                b = b.parent();
-                // invariant: `b` was not the root, so its cell is not
-                // history[0].
-                i -= 1;
-                let pr = history.get(i);
-                let c = self.cell(pr);
-                if !self.is_right_ref(pr) {
-                    if want(c.right) != 0 {
-                        return offset_bitmap_bin(b.right(), want(c.right)).base_left();
-                    }
-                } else if c.right != r && b > target {
-                    b = b.right();
-                    r = c.right;
-                    break;
-                }
+                return self.root_bin.sibling().base_left();
+            };
+            let c = self.cell(pr);
+            if !self.is_right_ref(pr) {
+                return offset_bitmap_bin(pb.right(), want(c.right)).base_left();
             }
+            b = pb.right();
+            r = c.right;
         }
 
         // Descend to the leftmost half with something in it.

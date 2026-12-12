@@ -355,6 +355,83 @@ impl PullPeer {
     }
 }
 
+/// The union of a swarm's askable peers' `have` maps, kept as they change:
+/// how many of the maps hold each base chunk.
+#[derive(Debug, Default)]
+pub(crate) struct HaveUnion {
+    map: Map,
+    holders: BTreeMap<Bin, u32>,
+}
+
+impl HaveUnion {
+    pub(crate) fn map(&self) -> &Map {
+        &self.map
+    }
+
+    /// Counts one more holder of base chunk `c`.
+    fn hold(&mut self, c: Bin) {
+        let n = self.holders.entry(c).or_insert(0);
+        *n += 1;
+        if *n == 1 {
+            self.map.set(c);
+        }
+    }
+
+    /// Counts one holder fewer of base chunk `c`.
+    fn release(&mut self, c: Bin) {
+        if let Some(n) = self.holders.get_mut(&c) {
+            *n -= 1;
+            if *n == 0 {
+                self.holders.remove(&c);
+                self.map.reset(c);
+            }
+        }
+    }
+
+    /// Counts one more holder of each base chunk of `b` that `have` lacks.
+    pub(crate) fn add_new(&mut self, have: &Map, b: Bin) {
+        let (mut c, r) = b.base();
+        while c <= r {
+            if !have.filled_at(c) {
+                self.hold(c);
+            }
+            c += 2;
+        }
+    }
+
+    /// Counts `have`'s base chunks as held by one more peer.
+    pub(crate) fn add_map(&mut self, have: &Map) {
+        for b in have.iterate_filled() {
+            let (mut c, r) = b.base();
+            while c <= r {
+                self.hold(c);
+                c += 2;
+            }
+        }
+    }
+
+    /// Counts `have`'s base chunks before `until`'s first as held by one
+    /// peer fewer.
+    pub(crate) fn remove_before(&mut self, have: &Map, until: Bin) {
+        let until = until.base_left();
+        for b in have.iterate_filled() {
+            let (mut c, r) = b.base();
+            while c <= r {
+                if c >= until {
+                    return;
+                }
+                self.release(c);
+                c += 2;
+            }
+        }
+    }
+
+    /// Counts `have`'s base chunks as held by one peer fewer.
+    pub(crate) fn remove_map(&mut self, have: &Map) {
+        self.remove_before(have, Bin::NONE);
+    }
+}
+
 /// Returns the first base chunk in `[from, until]` that `have` holds and
 /// none of `held`, `asked`, or `expected` covers.
 pub(crate) fn first_missing(
