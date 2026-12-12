@@ -63,5 +63,7 @@ jobs:
     - uses: actions/setup-go@v5
       with:
         go-version-file: go.mod
+    - name: Install HiGHS
+      run: hack/highs/install.sh
     - name: Test
       run: go test `go list ./... | grep -v internal/models`

@@ -15,6 +15,7 @@ import (
 	"github.com/MemeLabs/strims/infra/pkg/fleet/controllers"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/controllers/reactive"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/controllers/static"
+	"github.com/MemeLabs/strims/infra/pkg/fleet/highs"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/sim"
 )
 
@@ -53,6 +54,11 @@ func TestDeterministic(t *testing.T) {
 		for _, cn := range controllers.Builtin() {
 			t.Run(name+"/"+cn, func(t *testing.T) {
 				t.Parallel()
+				if cn == "milp" {
+					if _, err := highs.Find(); err != nil {
+						t.Skip(err)
+					}
+				}
 				dirs := [2]string{t.TempDir(), t.TempDir()}
 				for _, d := range dirs {
 					c, _ := controllers.New(cn)
