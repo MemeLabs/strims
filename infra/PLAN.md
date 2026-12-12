@@ -40,6 +40,13 @@ Forward-looking work only. What exists is described by the code.
 
 ## Simulator
 
+- Put fleetsim's runs in the sim lab: write their tables (actions, relays,
+  bill, ticks, swarm ticks, results; now CSV beside a schema file each
+  under target/fleet-sim) as parquet chunks into its cache, declare their
+  columns in `crates/strims-wan/fields.toml`, and the controllers' metrics
+  and dimensions in `metrics.toml` (creates, retires rebought in the same
+  hub, relay lifetimes, bad minutes by kind, cost), so `simdb.py lake`,
+  scorecards and the console read controller runs in place of scripts.
 - Refit the swarm model's path efficiency, and fit its added lag, to
   strims-sim runs with relays past 38 ms from their viewers under the flow
   controller (`hack/sim-farm/matrices/relay-fit*.toml`, `fleetsim fit`, a
