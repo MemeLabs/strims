@@ -17,7 +17,11 @@ Forward-looking work only. What exists is described by the code.
 - Route cloud pushes to their ingress relay through the same latency name.
 - Have relays report what `fleet.Telemetry` carries: state, egress, the
   swarms they seed and their upload to each, and each swarm's demand as
-  their peer index shows it. A viewer opening a swarm publishes a record
+  their peer index shows it. A swarm's upload is a byte total the ppspp
+  runner keeps per swarm under either controller, reported beside the
+  swarm in the node's metrics (`SwarmInfo`), from which the controller
+  takes rates: per-channel stats are finer than it needs, and a channel's
+  go when it closes. A viewer opening a swarm publishes a record
   for it to its links and searches the index for holders: a relay reports
   per swarm the exact set of hosts whose records it holds, each as the
   first 4 bytes of its host id's SHA-256, and the searches for it that
