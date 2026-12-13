@@ -16,12 +16,30 @@ Forward-looking work only. What exists is described by the code.
   record.
 - Route cloud pushes to their ingress relay through the same latency name.
 - Have relays report what `fleet.Telemetry` carries: state, egress, the
-  swarms they seed, and per swarm the viewers bootstrapped through them and
-  their upload to it. The node's metrics (`strims.debug.v1.Debug`) have no
-  count of viewers by the relay they bootstrapped through.
+  swarms they seed and their upload to each, and each swarm's demand as
+  their peer index shows it. A viewer opening a swarm publishes a record
+  for it to its links and searches the index for holders: a relay reports
+  the hosts whose records for a swarm it holds and the searches for it
+  that reach it, and the controller counts each viewer once across
+  relays. That aggregate demand drives placement, in place of the relay a
+  viewer bootstrapped through (`SwarmReport.Viewers` today): a viewer
+  finds an autoseeding relay near it through peer exchange, whichever
+  relay it bootstrapped through.
+- Let `strims.debug.v1.Debug`'s `ReadMetrics` and `WatchMetrics` take a
+  field mask and answer only the parts of the snapshot it names: a
+  relay's snapshot holds every link and every peer's channels, which grow
+  with its viewers, where the controller reads its driver totals, its
+  swarms, their channels' rates and its peer index's demand. The
+  controller and the devtools read one definition of each value.
+- Add the stream rate each swarm's controller measures (legacy's and
+  flow's) to the node's metrics, for `SwarmReport.BitrateMbps`: a
+  listing's rendition bitrate is nominal, 0 when unknown, and absent for
+  a stream of one rendition.
 - Add a saturation signal to relays' reports (send queue, drops or CPU)
   beside their egress, which alone can't tell a swarm needing less from a
-  relay capped below its estimate.
+  relay capped below its estimate. The uplink meter's readings aren't
+  one: its capacity reads low on an underused link, and the seed budget
+  spends 70 % of it (`ALLOC_UTILIZATION`).
 - Serve `strims-svc`'s API on the node's `flannel-wg` address, where the
   controller signs in, sets autoseed rules and reads reports; today it
   listens on loopback. The relay stays on the host network, whose pod IP
