@@ -95,16 +95,21 @@ options:
   --profile-password-file <path>
                             the file holding the profile's password; a
                             trailing newline isn't part of it
-  --bootstrap-network <key> serve the bootstrap API under /api/v1/ on the
-                            HLS listener for this network, its key in
-                            unpadded URL-safe base64, one whose CA the
-                            --profile holds; repeatable. Needs --hls-listen
-                            and --bootstrap-ws-url
-  --bootstrap-ws-url <url>  the ws:// or wss:// URL the --ws-listen
-                            listener is reached at, which the bootstrap
-                            API's invitations dial with the profile's key
+  --device <name>           the name the profile's record of this device
+                            carries, set as the profile's node starts
+  --bootstrap-ws-url <url>  serve the bootstrap API under /api/v1/ on the
+                            --hls-listen listener for the profile whose node
+                            runs (--profile, or the first API sign-in); 503
+                            until one runs. The ws:// or wss:// URL the
+                            --ws-listen listener is reached at, which its
+                            invitations dial with the profile's key
                             appended; browsers dial only wss://: --ws-tls,
                             or a TLS proxy
+  --bootstrap-network <key> serve the bootstrap API for this network alone,
+                            its key in unpadded URL-safe base64, one the
+                            profile owns (a device of it holds the
+                            network's CA); repeatable. Without it, the API
+                            serves every network the profile owns
   --help                    print this
 
 Players accept a certificate that chains to a root their device trusts
@@ -184,6 +189,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, S
     let mut tls_ca = Vec::new();
     let mut profile = None;
     let mut password_file = None;
+    let mut device = None;
     let mut bootstrap_networks = Vec::new();
     let mut bootstrap_ws_url = None;
     while let Some(arg) = args.next() {
@@ -271,6 +277,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, S
             "--ppspp-capture-max" => capture_max = Some(positive::<u64>(&flag, &value()?)?),
             "--profile" => profile = Some(value()?),
             "--profile-password-file" => password_file = Some(PathBuf::from(value()?)),
+            "--device" => device = Some(value()?),
             "--bootstrap-network" => {
                 let v = value()?;
                 match BASE64URL_NOPAD.decode(v.as_bytes()) {
@@ -321,19 +328,17 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, S
         (None, None) => None,
         _ => return Err("--profile and --profile-password-file go together".to_owned()),
     };
-    config.bootstrap = match (bootstrap_networks.is_empty(), bootstrap_ws_url) {
-        (true, None) => None,
-        (true, Some(_)) => return Err("--bootstrap-ws-url needs --bootstrap-network".to_owned()),
-        (false, None) => return Err("--bootstrap-network needs --bootstrap-ws-url".to_owned()),
-        (false, Some(ws_url)) => {
-            if config.hls_listen.is_none() || config.profile.is_none() {
-                return Err("--bootstrap-network needs --hls-listen and --profile".to_owned());
-            }
-            Some(BootstrapConfig {
-                networks: bootstrap_networks,
-                ws_url,
-            })
+    config.device = device;
+    config.bootstrap = match bootstrap_ws_url {
+        None if bootstrap_networks.is_empty() => None,
+        None => return Err("--bootstrap-network needs --bootstrap-ws-url".to_owned()),
+        Some(_) if config.hls_listen.is_none() => {
+            return Err("--bootstrap-ws-url needs --hls-listen".to_owned());
         }
+        Some(ws_url) => Some(BootstrapConfig {
+            networks: bootstrap_networks,
+            ws_url,
+        }),
     };
     if ws_tls && config.app.ws_listen.is_none() {
         return Err("--ws-tls needs --ws-listen".to_owned());
@@ -653,12 +658,14 @@ mod tests {
             "--profile",
             "owner",
             &pw,
+            "--device=relay 1",
             "--bootstrap-network",
             &net,
             &format!("--bootstrap-network={other}"),
             "--bootstrap-ws-url=wss://node.example/",
         ])
         .unwrap();
+        assert_eq!(c.device.as_deref(), Some("relay 1"));
         let login = c.profile.unwrap();
         assert_eq!(
             (login.name.as_str(), login.password.as_str()),
@@ -691,14 +698,23 @@ mod tests {
             &["--hls-listen=:0", "--profile=owner", &pw, &with_net],
             "--bootstrap-ws-url",
         );
-        bad(&[ws], "needs --bootstrap-network");
+        bad(&[ws], "--bootstrap-ws-url needs --hls-listen");
         bad(
             &["--profile=owner", &pw, &with_net, ws],
-            "--hls-listen and --profile",
+            "--bootstrap-ws-url needs --hls-listen",
         );
-        bad(
-            &["--hls-listen=:0", &with_net, ws],
-            "--hls-listen and --profile",
+
+        // Without a profile or a network named, it serves the profile
+        // signed in later, and every network it owns.
+        let c = run(&["--db-memory", "--hls-listen=:0", ws]).unwrap();
+        assert!(c.profile.is_none());
+        assert_eq!(c.device, None);
+        assert_eq!(
+            c.bootstrap,
+            Some(BootstrapConfig {
+                networks: vec![],
+                ws_url: "wss://n".into(),
+            })
         );
         bad(&["--bootstrap-ws-url=https://n"], "ws(s)://");
         bad(&["--bootstrap-network=AAAA"], "base64");

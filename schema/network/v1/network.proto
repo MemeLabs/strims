@@ -80,6 +80,9 @@ message Network {
   string alias = 4;
   ServerConfig server_config = 5;
   errors.ErrorCode certificate_renewal_error = 6;
+  // The profile owns the network: a device of the profile holds its
+  // server config.
+  bool owned = 8;
 }
 
 message Peer {

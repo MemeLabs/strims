@@ -35,7 +35,7 @@ use strims_proto::auth::v1::{
     AuthFrontendClient, SignInRequest, SignUpRequest, linked_profile,
     register_auth_frontend_service, sign_in_request,
 };
-use strims_proto::network::v1::Network;
+use strims_proto::network::v1::{Network, ServerConfig};
 use strims_proto::notification::v1::event::Body;
 use strims_proto::notification::v1::notification::Status;
 use strims_proto::notification::v1::{DismissRequest, NotificationFrontendClient, WatchRequest};
@@ -93,19 +93,17 @@ impl SessionFactory<MemoryKv> for TestFactory {
 
 type TestManager = Manager<MemoryKv, TestFactory, TokioTimer>;
 
-fn manager(kv: &MemoryKv, timer: &TokioTimer, seed: u64) -> Rc<TestManager> {
+fn new_manager(kv: &MemoryKv, timer: &TokioTimer, seed: u64) -> TestManager {
     let factory = TestFactory {
         timer: timer.clone(),
         starts: Rc::default(),
         hold: Rc::default(),
     };
-    Rc::new(Manager::new(
-        kv.clone(),
-        factory,
-        timer.clone(),
-        "test-os",
-        det_rng(seed),
-    ))
+    Manager::new(kv.clone(), factory, timer.clone(), "test-os", det_rng(seed))
+}
+
+fn manager(kv: &MemoryKv, timer: &TokioTimer, seed: u64) -> Rc<TestManager> {
+    Rc::new(new_manager(kv, timer, seed))
 }
 
 // --- pipes ------------------------------------------------------------------
@@ -427,13 +425,14 @@ fn passwords_and_session_tokens_sign_in() {
 }
 
 #[test]
-fn a_pairing_token_makes_a_new_device() {
+fn a_pairing_token_makes_a_new_device_owning_the_profiles_networks() {
     run_local(async {
         let timer = TokioTimer {
             base: Instant::now(),
         };
         let (kv_a, kv_b) = (MemoryKv::new(), MemoryKv::new());
-        let (a, b) = (manager(&kv_a, &timer, 3), manager(&kv_b, &timer, 4));
+        let a = manager(&kv_a, &timer, 3);
+        let b = Rc::new(new_manager(&kv_b, &timer, 4).with_device("relay"));
         let client_a = frontend(&a, None);
         let res = AuthFrontendClient::new(client_a.clone())
             .sign_up(&sign_up("carol", true))
@@ -467,6 +466,7 @@ fn a_pairing_token_makes_a_new_device() {
                     .encode_to_vec(),
                     ..Default::default()
                 }),
+                server_config: Some(ServerConfig::default()),
                 ..Default::default()
             },
         )
@@ -479,7 +479,13 @@ fn a_pairing_token_makes_a_new_device() {
             .unwrap()
             .token
             .unwrap();
-        assert!(token.networks.iter().all(|n| n.server_config.is_none()));
+        assert_eq!(token.networks.len(), 1);
+        assert!(
+            token
+                .networks
+                .iter()
+                .all(|n| n.server_config.is_none() && n.owned)
+        );
         let new_device = token.profile.as_ref().unwrap().device_id;
 
         let client_b = frontend(&b, None);
@@ -496,8 +502,14 @@ fn a_pairing_token_makes_a_new_device() {
             .list_devices(&ListDevicesRequest {})
             .await
             .unwrap();
-        assert_eq!(devices.current_device.unwrap().id, new_device);
+        let current = devices.current_device.unwrap();
+        assert_eq!((current.id, current.device.as_str()), (new_device, "relay"));
         assert_eq!(devices.devices.len(), 1);
+        let [(session, _)] = b.sessions().try_into().ok().unwrap();
+        let mut tx = session.store.read().await.unwrap();
+        let networks = Networks::get_all(&mut tx).await.unwrap();
+        assert!(!networks.is_empty() && networks.iter().all(|n| n.owned));
+        drop(tx);
 
         let mut wrong = req.clone();
         if let Some(sign_in_request::Credentials::Password(p)) = &mut wrong.credentials {

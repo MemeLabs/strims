@@ -571,8 +571,11 @@ type Network struct {
 	Alias                   string                   `protobuf:"bytes,4,opt,name=alias,proto3" json:"alias,omitempty"`
 	ServerConfig            *ServerConfig            `protobuf:"bytes,5,opt,name=server_config,json=serverConfig,proto3" json:"server_config,omitempty"`
 	CertificateRenewalError errors.ErrorCode         `protobuf:"varint,6,opt,name=certificate_renewal_error,json=certificateRenewalError,proto3,enum=strims.network.v1.errors.ErrorCode" json:"certificate_renewal_error,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// The profile owns the network: a device of the profile holds its
+	// server config.
+	Owned         bool `protobuf:"varint,8,opt,name=owned,proto3" json:"owned,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Network) Reset() {
@@ -645,6 +648,13 @@ func (x *Network) GetCertificateRenewalError() errors.ErrorCode {
 		return x.CertificateRenewalError
 	}
 	return errors.ErrorCode(0)
+}
+
+func (x *Network) GetOwned() bool {
+	if x != nil {
+		return x.Owned
+	}
+	return false
 }
 
 type Peer struct {
@@ -2498,14 +2508,15 @@ const file_network_v1_network_proto_rawDesc = "" +
 	"\x12root_cert_ttl_secs\x18\x04 \x01(\x04R\x0frootCertTtlSecs\x12+\n" +
 	"\x12peer_cert_ttl_secs\x18\x05 \x01(\x04R\x0fpeerCertTtlSecs\x12G\n" +
 	"\tdirectory\x18\x06 \x01(\v2).strims.network.v1.directory.ServerConfigR\tdirectory\x12&\n" +
-	"\x04icon\x18\a \x01(\v2\x12.strims.type.ImageR\x04icon\"\xca\x02\n" +
+	"\x04icon\x18\a \x01(\v2\x12.strims.type.ImageR\x04icon\"\xe0\x02\n" +
 	"\aNetwork\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x126\n" +
 	"\aversion\x18\a \x01(\v2\x1c.strims.dao.v1.VersionVectorR\aversion\x12:\n" +
 	"\vcertificate\x18\x02 \x01(\v2\x18.strims.type.CertificateR\vcertificate\x12\x14\n" +
 	"\x05alias\x18\x04 \x01(\tR\x05alias\x12D\n" +
 	"\rserver_config\x18\x05 \x01(\v2\x1f.strims.network.v1.ServerConfigR\fserverConfig\x12_\n" +
-	"\x19certificate_renewal_error\x18\x06 \x01(\x0e2#.strims.network.v1.errors.ErrorCodeR\x17certificateRenewalError\"\xb6\x02\n" +
+	"\x19certificate_renewal_error\x18\x06 \x01(\x0e2#.strims.network.v1.errors.ErrorCodeR\x17certificateRenewalError\x12\x14\n" +
+	"\x05owned\x18\b \x01(\bR\x05owned\"\xb6\x02\n" +
 	"\x04Peer\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x1d\n" +
 	"\n" +

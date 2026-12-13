@@ -84,6 +84,8 @@ pub struct Manager<K: Kv + Clone, F: SessionFactory<K>, T: Timer> {
     factory: F,
     timer: T,
     os: String,
+    /// The name this device's record carries; `None` leaves the record's.
+    device: Option<String>,
     rng: RefCell<DetRng>,
     sessions: RefCell<BTreeMap<u64, Slot<K, F::Runtime>>>,
 }
@@ -98,9 +100,17 @@ impl<K: Kv + Clone, F: SessionFactory<K>, T: Timer> Manager<K, F, T> {
             factory,
             timer,
             os: os.to_owned(),
+            device: None,
             rng: RefCell::new(rng),
             sessions: RefCell::new(BTreeMap::new()),
         }
+    }
+
+    /// The manager, naming this device `name` in its device record at each
+    /// session start.
+    pub fn with_device(mut self, name: &str) -> Self {
+        self.device = Some(name.to_owned());
+        self
     }
 
     /// The kv store holding the profiles.
@@ -126,6 +136,19 @@ impl<K: Kv + Clone, F: SessionFactory<K>, T: Timer> Manager<K, F, T> {
     /// Draws a child rng.
     pub fn fork_rng(&self) -> DetRng {
         fork(&mut self.rng.borrow_mut())
+    }
+
+    /// The sessions that have started, by profile id.
+    #[allow(clippy::type_complexity)]
+    pub fn sessions(&self) -> Vec<(Rc<Session<K>>, Rc<F::Runtime>)> {
+        self.sessions
+            .borrow()
+            .values()
+            .filter_map(|slot| match slot {
+                Slot::Ready(s, r) => Some((s.clone(), r.clone())),
+                Slot::Starting(_) => None,
+            })
+            .collect()
     }
 
     /// The running session of profile `pk`, started if needed. Callers for
@@ -178,10 +201,13 @@ impl<K: Kv + Clone, F: SessionFactory<K>, T: Timer> Manager<K, F, T> {
         let now: Time = self.timer.now();
         let device = store.replica_id();
         let mut tx = store.write(now).await?;
-        let os = self.os.clone();
+        let (os, name) = (self.os.clone(), self.device.clone());
         Devices::transform(&mut tx, device, |d| {
             d.id = device;
             d.os = os;
+            if let Some(name) = name {
+                d.device = name;
+            }
             d.last_login = now.unix();
             Ok(())
         })

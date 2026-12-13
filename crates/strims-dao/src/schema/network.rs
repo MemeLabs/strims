@@ -9,14 +9,16 @@
 //!
 //! A network's CA lives on the device that holds its server config, so
 //! its records (certificate logs, network peers, alias reservations) don't
-//! replicate. Inserting a network with a server config on this device
-//! creates the CA's records for its owner and makes the owner the admin of
-//! the network's directory ([`super::directory`]). Deleting a network
-//! deletes its CA and directory records, the chat servers, video channels
-//! and autoseed rules on it ([`super::chat`], [`super::video`],
-//! [`super::autoseed`]), its key in the video ingress config and in the
-//! debug config ([`super::debug`]), and the notifications about it
-//! ([`super::notification`]).
+//! replicate. Whether the profile owns a network does ([`is_owned`]): a
+//! record with a server config is marked owned when written here, and a
+//! record once owned stays owned. Inserting a network with a server config
+//! on this device creates the CA's records for its owner and makes the
+//! owner the admin of the network's directory ([`super::directory`]).
+//! Deleting a network deletes its CA and directory records, the chat
+//! servers, video channels and autoseed rules on it ([`super::chat`],
+//! [`super::video`], [`super::autoseed`]), its key in the video ingress
+//! config and in the debug config ([`super::debug`]), and the
+//! notifications about it ([`super::notification`]).
 
 use futures_util::future::LocalBoxFuture;
 use prost::Message;
@@ -47,6 +49,12 @@ use crate::table::{
 /// and keep their own when they apply a change.
 pub struct Networks;
 
+/// Whether the profile owns `n`: one of its devices holds the network's
+/// server config.
+pub fn is_owned(n: &Network) -> bool {
+    n.owned || n.server_config.is_some()
+}
+
 impl Networks {
     /// Networks by their root certificate's key.
     pub const BY_KEY: Index<Network> = Index::unique(Namespace(4002), network_key);
@@ -73,6 +81,7 @@ impl Table for Networks {
         merge: |mut next, local| {
             upgrade_version(&mut next, local);
             next.server_config = local.server_config.clone();
+            next.owned |= local.owned;
             next
         },
         resolve: resolve_network,
@@ -106,17 +115,18 @@ impl Table for Networks {
     /// deleting another's record for a network would delete its CA.
     const ON_APPLY_CONFLICT: ApplyConflict = ApplyConflict::KeepLocal;
 
-    /// A network with a server config written here for the first time
-    /// gets its CA's records for the owner: a log of each certificate in
-    /// the owner's chain, the owner as the network's first peer, and the
-    /// owner's alias. The owner becomes its directory's admin and
-    /// moderator.
+    /// A network with a server config, or that was owned, is owned. One
+    /// with a server config written here for the first time gets its CA's
+    /// records for the owner: a log of each certificate in the owner's
+    /// chain, the owner as the network's first peer, and the owner's
+    /// alias. The owner becomes its directory's admin and moderator.
     fn on_change<'a, K: Kv>(
         tx: &'a mut WriteTx<K>,
         m: &'a mut Network,
         p: Option<&'a Network>,
     ) -> LocalBoxFuture<'a, Result<(), Error>> {
         Box::pin(async move {
+            m.owned |= m.server_config.is_some() || p.is_some_and(|p| p.owned);
             if p.is_some() || m.server_config.is_none() || tx.applying() {
                 return Ok(());
             }
@@ -216,7 +226,8 @@ fn not_after(n: &Network) -> u64 {
 }
 
 /// Folds `p` into `m`: the alias and renewal error written last, the
-/// certificate that expires last, `p`'s server config, and both versions.
+/// certificate that expires last, `p`'s server config, the ownership of
+/// either, and both versions.
 fn fold_network(m: &mut Network, p: &Network) {
     if updated_at(m) < updated_at(p) {
         m.alias = p.alias.clone();
@@ -226,11 +237,13 @@ fn fold_network(m: &mut Network, p: &Network) {
         m.certificate = p.certificate.clone();
     }
     m.server_config = p.server_config.clone();
+    m.owned |= p.owned;
     upgrade_version(m, p);
 }
 
 /// Resolves concurrent writes to a network: the later record, with the
-/// certificate that expires last of the two and the local server config.
+/// certificate that expires last of the two, the local server config, and
+/// the ownership of either.
 fn resolve_network(next: Network, local: &Network) -> Network {
     let cert_key = |n: &Network| {
         (
@@ -244,9 +257,11 @@ fn resolve_network(next: Network, local: &Network) -> Network {
         next.certificate.clone()
     };
     let server_config = local.server_config.clone();
+    let owned = next.owned || local.owned;
     let mut n = resolve_last_written(next, local);
     n.certificate = certificate;
     n.server_config = server_config;
+    n.owned = owned;
     n
 }
 
@@ -531,6 +546,7 @@ mod tests {
             alias: alias.into(),
             server_config: server.then(ServerConfig::default),
             certificate_renewal_error: 0,
+            owned: false,
         }
     }
 
@@ -562,6 +578,26 @@ mod tests {
         let merged = (rep.merge)(net("new", 2, 1, false), &net("old", 1, 1, true));
         assert_eq!(merged.alias, "new");
         assert!(merged.server_config.is_some());
+    }
+
+    #[test]
+    fn a_network_once_owned_stays_owned() {
+        let rep = Networks::REPLICATION.unwrap();
+        let owned = Network {
+            owned: true,
+            ..net("a", 1, 1, false)
+        };
+        let later = net("b", 2, 1, false);
+        assert!((rep.extract)(owned.clone()).owned);
+        assert!((rep.merge)(later.clone(), &owned).owned);
+        assert!(resolve_network(later.clone(), &owned).owned);
+        assert!(resolve_network(owned.clone(), &later).owned);
+        let mut m = later.clone();
+        fold_network(&mut m, &owned);
+        assert!(m.owned);
+        assert!(is_owned(&owned));
+        assert!(is_owned(&net("c", 1, 1, true)));
+        assert!(!is_owned(&later));
     }
 
     #[test]

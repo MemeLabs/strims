@@ -22,9 +22,9 @@
 //! Event streams take at most half the listener's connections: past them
 //! a stream answers 503, and other requests are still answered.
 //!
-//! A service whose bootstrap network the profile doesn't own (one it
-//! joined, or none it has), whose profile isn't in the store or can't sign
-//! in, or whose API has no profile doesn't start.
+//! A service whose bootstrap network the headless profile doesn't own (one
+//! it joined, or none it has), whose profile isn't in the store or can't
+//! sign in, or whose API has no HLS listener doesn't start.
 //!
 //! Each step prints how long it took.
 
@@ -803,11 +803,11 @@ fn a_bootstrap_api_the_profile_cant_serve_fails_the_start() {
                 SvcError::SignIn(..)
             ));
         }
-        let no_profile = Config {
-            profile: None,
+        let no_listener = Config {
+            hls_listen: None,
             ..config(OWNER, PASSWORD, vec![net.clone()])
         };
-        assert!(matches!(err(no_profile).await, SvcError::BootstrapConfig));
+        assert!(matches!(err(no_listener).await, SvcError::BootstrapConfig));
         let svc = Svc::start(config(OWNER, PASSWORD, vec![net]))
             .await
             .unwrap();

@@ -5,9 +5,10 @@
 //!
 //! A [`Session`] is a signed-in profile on this device: its open store and
 //! its profile record. The [`Manager`] opens at most one session per
-//! profile, records this device's sign-in on the profile's device record,
-//! and has the driver start the session's runtime (its node, replication
-//! and services) through a [`SessionFactory`].
+//! profile, records this device's sign-in, and its name if it has one, on
+//! the profile's device record, and has the driver start the session's
+//! runtime (its node, replication and services) through a
+//! [`SessionFactory`].
 //!
 //! A frontend connection starts with only [`AuthService`] bound. Signing
 //! in or up starts or joins the profile's session and binds the session's

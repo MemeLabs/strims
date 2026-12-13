@@ -17,12 +17,14 @@ use strims_base::rng::det_rng;
 use strims_base::time::{Duration, Time};
 use strims_kv::MemoryKv;
 use strims_proto::chat::v1::{UiConfigHighlight, WhisperThread};
+use strims_proto::network::v1::{Network, ServerConfig};
 use strims_proto::profile::v1 as profile;
 use strims_proto::replication::v1::Event;
 
 use super::*;
 use crate::events::Recv;
 use crate::schema::chat::{ChatUiConfigHighlights, WhisperThreads};
+use crate::schema::network::Networks;
 use crate::schema::profile::Profile;
 use crate::seal::StorageKey;
 use prost::Message as _;
@@ -221,6 +223,57 @@ fn concurrent_edits_converge() {
             .last_message_time,
         9
     );
+}
+
+async fn rename_network(
+    mut tx: WriteTx<MemoryKv>,
+    id: u64,
+    alias: &str,
+    owned: bool,
+) -> Result<WriteTx<MemoryKv>, Error> {
+    let p = Networks::get(&mut tx, id).await?.ok_or(Error::NotFound)?;
+    let n = Network {
+        alias: alias.into(),
+        owned,
+        ..p
+    };
+    Networks::upsert(&mut tx, n).await?;
+    Ok(tx)
+}
+
+#[test]
+fn replicas_receive_a_networks_ownership_and_keep_it() {
+    let a = replica(1);
+    let b = replica(2);
+    a.write(T0, |mut tx| async move {
+        let n = Network {
+            id: 10,
+            server_config: Some(ServerConfig::default()),
+            ..Default::default()
+        };
+        Networks::insert(&mut tx, n).await?;
+        Ok(tx)
+    });
+    a.bootstrap_to(&b, T0);
+    let network = |r: &Replica| {
+        block(async {
+            let mut tx = r.store.read().await.unwrap();
+            Networks::get(&mut tx, 10).await.unwrap().unwrap()
+        })
+    };
+    let at_b = network(&b);
+    assert!(at_b.owned && at_b.server_config.is_none());
+
+    // A write that drops the ownership, concurrent with the CA holder's.
+    let later = T0 + Duration::SECOND;
+    b.write(later, |tx| rename_network(tx, 10, "b", false));
+    a.write(later, |tx| rename_network(tx, 10, "a", false));
+    a.sync_to(&b, later);
+    b.sync_to(&a, later);
+    assert_eq!(a.records(), b.records());
+    let (at_a, at_b) = (network(&a), network(&b));
+    assert!(at_a.owned && at_a.server_config.is_some());
+    assert!(at_b.owned && at_b.server_config.is_none());
 }
 
 #[test]

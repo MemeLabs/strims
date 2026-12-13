@@ -12,7 +12,8 @@
 //! API address at its API path. A connection starts with only the auth
 //! service bound; signing in or up starts the profile's node and binds its
 //! frontends on the connection. A process runs one profile's node at a
-//! time.
+//! time. Each start records the sign-in on the profile's record of this
+//! device, named [`Config::device`] when it is set.
 //!
 //! # Connections
 //!
@@ -125,8 +126,9 @@
 //! # Bootstrap API
 //!
 //! With [`Config::bootstrap`], the HLS listener also answers the bootstrap
-//! API under `/api/v1/` for the headless profile, so a browser opens a
-//! stream of a network it isn't a member of yet in one step:
+//! API under `/api/v1/` for the profile whose node runs, the headless one
+//! or the first a UI signs in, so a browser opens a stream of a network it
+//! isn't a member of yet in one step:
 //!
 //! - `GET /api/v1/directory/events`: a stream of the networks' media
 //!   listings, uvarint-delimited `FrontendWatchListingsResponse`s as the
@@ -138,9 +140,12 @@
 //! - `GET /api/v1/invitation/<network>`: a new `Invitation` to the network,
 //!   whose bootstrap client dials [`BootstrapConfig::ws_url`].
 //!
-//! A network in a path is its key in unpadded URL-safe base64. Each
-//! network it names must be one whose CA the profile holds, or the service
-//! doesn't start. Without the config, the API's paths answer 503.
+//! A network in a path is its key in unpadded URL-safe base64. The API
+//! serves the networks the config names, or every network the profile
+//! owns when it names none: a network one of the profile's devices holds
+//! the CA of. A headless profile must own each network named, or the
+//! service doesn't start. Until a profile's node runs, and without the
+//! config, the API's paths answer 503.
 //!
 //! # Threads
 //!
@@ -164,7 +169,7 @@ use std::time::Duration as StdDuration;
 use rand_core::SeedableRng;
 use strims_base::rng::DetRng;
 use strims_dao::Table;
-use strims_dao::schema::network::{Networks, network_key};
+use strims_dao::schema::network::{Networks, is_owned, network_key};
 use strims_kv_redb::RedbKv;
 use strims_node::app::{AppConfig, AppRuntime, NodeFactory, NodeTimer, PsiMode, StartError};
 use strims_node::{NodeInfo, SystemClock, TokioNet};
@@ -217,9 +222,12 @@ pub struct Config {
     /// ([headless](crate#headless-profile)); `None` starts a node only
     /// when a UI signs in.
     pub profile: Option<ProfileLogin>,
+    /// The name the profile's record of this device carries, written at
+    /// each session start; `None` leaves the record's.
+    pub device: Option<String>,
     /// The [bootstrap API](crate#bootstrap-api), on the HLS listener for
-    /// the headless profile: it needs [`hls_listen`](Config::hls_listen)
-    /// and [`profile`](Config::profile).
+    /// the profile whose node runs: it needs
+    /// [`hls_listen`](Config::hls_listen).
     pub bootstrap: Option<BootstrapConfig>,
 }
 
@@ -241,13 +249,13 @@ impl std::fmt::Debug for ProfileLogin {
 /// What the [bootstrap API](crate#bootstrap-api) serves.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BootstrapConfig {
-    /// The keys of the networks it serves, each one whose CA the headless
-    /// profile holds.
+    /// The keys of the networks it serves, each one the running profile
+    /// owns; empty serves every network the running profile owns.
     pub networks: Vec<Vec<u8>>,
     /// The `ws://` or `wss://` URL the node's WebSocket listener is
     /// reached at, without the profile key; a browser dials only `wss://`.
-    /// Its invitations' bootstrap client dials it and the profile's key in
-    /// hex.
+    /// Its invitations' bootstrap client dials it and the running
+    /// profile's key in hex.
     pub ws_url: String,
 }
 
@@ -302,6 +310,7 @@ impl Default for Config {
             hls_listen: None,
             tls: None,
             profile: None,
+            device: None,
             bootstrap: None,
         }
     }
@@ -328,9 +337,9 @@ pub enum SvcError {
     Profile(StartError),
     #[error("reading the profile's networks: {0}")]
     Networks(strims_dao::Error),
-    #[error("the bootstrap API needs an HLS listener and a headless profile")]
+    #[error("the bootstrap API needs an HLS listener")]
     BootstrapConfig,
-    #[error("the bootstrap API's network {0} isn't one whose CA the profile holds")]
+    #[error("the bootstrap API's network {0} isn't one the profile owns")]
     NotOwner(String),
 }
 
@@ -373,7 +382,7 @@ impl Svc {
     }
 
     async fn try_start(config: Config) -> Result<Svc, SvcError> {
-        if config.bootstrap.is_some() && (config.hls_listen.is_none() || config.profile.is_none()) {
+        if config.bootstrap.is_some() && config.hls_listen.is_none() {
             return Err(SvcError::BootstrapConfig);
         }
         let (tls, cert) = match &config.tls {
@@ -455,30 +464,31 @@ impl Svc {
         // Profile keys and sealing nonces come from this rng.
         let mut seed = [0u8; 32];
         getrandom::fill(&mut seed)?;
-        let manager = Rc::new(Manager::new(
+        let mut manager = Manager::new(
             kv,
             NodeFactory::new(TokioNet, SystemClock, app),
             NodeTimer(SystemClock),
             std::env::consts::OS,
             DetRng::from_seed(seed),
-        ));
+        );
+        if let Some(name) = &config.device {
+            manager = manager.with_device(name);
+        }
+        let manager = Rc::new(manager);
         let headless = match &config.profile {
             Some(login) => Some(headless(&manager, login).await?),
             None => None,
         };
-        let bootstrap = match (&config.bootstrap, &headless) {
-            (Some(b), Some((session, runtime))) => {
-                check_owned(session, &b.networks).await?;
-                let key = session.profile.key.as_ref().map_or(&[][..], |k| &k.public);
-                Some(Rc::new(bootstrap::Bootstrap::new(
-                    runtime.clone(),
-                    key,
-                    b,
-                    hls_limits.max_connections,
-                )))
-            }
-            _ => None,
-        };
+        if let (Some(b), Some((session, _))) = (&config.bootstrap, &headless) {
+            check_owned(session, &b.networks).await?;
+        }
+        let bootstrap = config.bootstrap.as_ref().map(|b| {
+            Rc::new(bootstrap::Bootstrap::new(
+                &manager,
+                b,
+                hls_limits.max_connections,
+            ))
+        });
         let listener = TcpListener::bind(&config.api_listen).await?;
         let api_addr = listener.local_addr()?;
         let api_tls = tls
@@ -588,7 +598,7 @@ async fn headless(
     Ok(running)
 }
 
-/// Checks that `session`'s profile holds the CA of each network in `keys`.
+/// Checks that `session`'s profile owns each network in `keys`.
 async fn check_owned(session: &Session<RedbKv>, keys: &[Vec<u8>]) -> Result<(), SvcError> {
     let mut tx = session.store.read().await.map_err(SvcError::Networks)?;
     let networks = Networks::get_all(&mut tx)
@@ -597,7 +607,7 @@ async fn check_owned(session: &Session<RedbKv>, keys: &[Vec<u8>]) -> Result<(), 
     for key in keys {
         let owned = networks
             .iter()
-            .any(|n| n.server_config.is_some() && network_key(n) == *key);
+            .any(|n| is_owned(n) && network_key(n) == *key);
         if !owned {
             return Err(SvcError::NotOwner(
                 data_encoding::BASE64URL_NOPAD.encode(key),

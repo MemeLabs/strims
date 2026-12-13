@@ -280,16 +280,16 @@ fn stores_open_only_at_the_current_version() {
 
     block(async {
         let mut tx = store.write(T0).await.unwrap();
-        StoreVersions::set(&mut tx, StoreVersion { version: 7 })
+        StoreVersions::set(&mut tx, StoreVersion { version: 8 })
             .await
             .unwrap();
         tx.commit().await.unwrap();
     });
     assert!(matches!(
         block(ProfileStore::open(kv.clone(), 1, key(), det_rng(1))),
-        Err(Error::UnsupportedStoreVersion { have: 7 })
+        Err(Error::UnsupportedStoreVersion { have: 8 })
     ));
-    assert_eq!(STORE_VERSION, 8);
+    assert_eq!(STORE_VERSION, 9);
 }
 
 #[test]

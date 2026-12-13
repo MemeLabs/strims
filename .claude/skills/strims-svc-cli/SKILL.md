@@ -50,22 +50,31 @@ walks through creating a network, a channel and an ingress.
 `--profile NAME --profile-password-file FILE` on the service signs in at
 start and runs that profile's node without a UI. The profile must exist,
 and a failed sign-in fails the start. A UI that signs in later joins the
-same session.
+same session. `--device NAME` names this device in the profile's record
+of it (`Device.device`), set as the profile's node starts.
 
-`--bootstrap-network KEY` (repeatable, the key in unpadded URL-safe
-base64) with `--hls-listen` and `--bootstrap-ws-url` serves the bootstrap
-API on the HLS listener (crates/strims-svc/src/bootstrap.rs). The watch
+`--bootstrap-ws-url URL` with `--hls-listen` serves the bootstrap API on
+the HLS listener (crates/strims-svc/src/bootstrap.rs) for the profile
+whose node runs: the `--profile` one, or one signed in later over the API
+(AuthFrontend.SignIn, with a pairing token the first time), so a service
+started without a profile serves the API once a controller signs it in.
+Until a profile runs, its paths answer 503. `--bootstrap-network KEY`
+(repeatable, the key in unpadded URL-safe base64) limits it to those
+networks; without it, it serves every network the profile owns. The watch
 page (src/watch, `watch.html` at /watch) reads it to list a network's
 streams and join from a vended invitation. The README's "one-click watch
-page" section runs it end to end. crates/strims-svc/tests/bootstrap.rs
-and crates/strims-wasm/tests/ui_watch.rs test it.
+page" section runs it end to end. crates/strims-svc/tests/bootstrap.rs,
+crates/strims-svc/tests/fleet.rs and crates/strims-wasm/tests/ui_watch.rs
+test it.
 
 The code holds these rules. Changes must keep them:
 
-- **Owner-only projection.** The API serves only networks whose CA the
-  running profile holds. A start naming another network fails
-  (`SvcError::NotOwner`), and a network whose CA the profile no longer
-  holds answers 404 (`Bootstrap::owned`).
+- **Owner-only projection.** The API serves only networks the running
+  profile owns: a device of the CA holder's profile owns them too
+  (`strims_dao::schema::network::is_owned`, `Network.owned`, which
+  replicates to the profile's devices and pairing tokens). A headless
+  start naming another network fails (`SvcError::NotOwner`), and a
+  network the profile doesn't own answers 404 (`Bootstrap::owned`).
 - **Vended invitations are the owner's own.** No vending identity issues
   them. The CA exempts the owner's invitations from the invite quota
   (crates/strims-network/src/ca.rs, `the_owners_invitations_spend_no_quota`),
@@ -73,8 +82,9 @@ The code holds these rules. Changes must keep them:
   Don't add a quota check or a separate identity for the owner.
 - **One prefix.** Every route is under `/api/v1/` (`bootstrap::PREFIX`):
   `directory/events`, `directory/thumbnails/...` and `invitation/<network>`.
-  Without the bootstrap config these paths answer 503. New routes go
-  under the same prefix, and src/watch/api.ts names them for the page.
+  Without the bootstrap config, or a profile running, these paths answer
+  503. New routes go under the same prefix, and src/watch/api.ts names
+  them for the page.
 - Event streams are capped at half the listener's connections. Only
   raster thumbnails are served, with nosniff and a sandboxing CSP,
   because the API may share an origin with the UI's stored keys.

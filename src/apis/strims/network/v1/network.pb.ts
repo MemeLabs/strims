@@ -475,6 +475,11 @@ export type INetwork = {
   alias?: string;
   serverConfig?: IServerConfig;
   certificateRenewalError?: strims_network_v1_errors_ErrorCode;
+  /**
+   * The profile owns the network: a device of the profile holds its
+   * server config.
+   */
+  owned?: boolean;
 }
 
 export class Network {
@@ -484,6 +489,11 @@ export class Network {
   alias: string;
   serverConfig: ServerConfig | undefined;
   certificateRenewalError: strims_network_v1_errors_ErrorCode;
+  /**
+   * The profile owns the network: a device of the profile holds its
+   * server config.
+   */
+  owned: boolean;
 
   constructor(v?: INetwork) {
     this.id = v?.id || BigInt(0);
@@ -492,6 +502,7 @@ export class Network {
     this.alias = v?.alias || "";
     this.serverConfig = v?.serverConfig && new ServerConfig(v.serverConfig);
     this.certificateRenewalError = v?.certificateRenewalError || 0;
+    this.owned = v?.owned || false;
   }
 
   static encode(m: Network, w?: Writer): Writer {
@@ -502,6 +513,7 @@ export class Network {
     if (m.alias.length) w.uint32(34).string(m.alias);
     if (m.serverConfig) ServerConfig.encode(m.serverConfig, w.uint32(42).fork()).ldelim();
     if (m.certificateRenewalError) w.uint32(48).uint32(m.certificateRenewalError);
+    if (m.owned) w.uint32(64).bool(m.owned);
     return w;
   }
 
@@ -530,6 +542,9 @@ export class Network {
         break;
         case 6:
         m.certificateRenewalError = r.uint32();
+        break;
+        case 8:
+        m.owned = r.bool();
         break;
         default:
         r.skipType(tag & 7, tag >>> 3);

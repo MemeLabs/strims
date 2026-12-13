@@ -3,10 +3,15 @@
 
 //! The bootstrap API: what a browser needs to open a stream of a network
 //! it isn't a member of yet, in one step, served on the HLS listener under
-//! [`PREFIX`] for the networks [`BootstrapConfig::networks`] names. Each
-//! must be one whose CA the running profile holds (its owner), since its
-//! invitations then admit any number of newcomers
+//! [`PREFIX`] for the networks [`BootstrapConfig::networks`] names, or for
+//! every network the running profile owns when it names none. Each must be
+//! one the running profile owns ([`is_owned`]: one of its devices holds the
+//! network's CA), since its invitations then admit any number of newcomers
 //! ([`ca`](strims_network::ca)).
+//!
+//! The running profile is the one whose node the service runs: the
+//! headless profile, or the first a UI signs in. Until one runs, every
+//! path answers 503.
 //!
 //! - `GET /api/v1/directory/events` streams the networks' media listings,
 //!   as [`DirectoryFrontend`]'s `WatchListings` has them: a `Change` per
@@ -33,9 +38,9 @@
 //!   work is one image's hash.
 //! - `GET /api/v1/invitation/<network>` answers a new invitation to the
 //!   network, an encoded `Invitation` (`application/protobuf`), whose one
-//!   bootstrap client dials [`BootstrapConfig::ws_url`] and the profile's
-//!   key in hex. 404 for a network the API doesn't serve; 503 while the
-//!   node doesn't run it yet.
+//!   bootstrap client dials [`BootstrapConfig::ws_url`] and the running
+//!   profile's key in hex. 404 for a network the API doesn't serve; 503
+//!   while the node doesn't run it yet.
 //!
 //! A network in a path is its key in unpadded URL-safe base64. Other
 //! paths under the prefix answer 404. Every answer allows any origin
@@ -52,7 +57,7 @@
 
 use std::cell::Cell;
 use std::pin::Pin;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::task::{Context as TaskContext, Poll};
 use std::time::Duration as StdDuration;
 
@@ -61,8 +66,10 @@ use data_encoding::{BASE64URL_NOPAD, HEXLOWER, HEXLOWER_PERMISSIVE};
 use futures_util::future::LocalBoxFuture;
 use futures_util::{FutureExt, Stream, stream};
 use prost::Message;
+use strims_dao::schema::network::{is_owned, network_key};
 use strims_directory::DirectoryFrontend;
 use strims_directory::snippet::digest;
+use strims_kv_redb::RedbKv;
 use strims_proto::network::v1::Network;
 use strims_proto::network::v1::bootstrap::bootstrap_client::ClientOptions;
 use strims_proto::network::v1::bootstrap::{BootstrapClient, BootstrapClientWebSocketOptions};
@@ -74,11 +81,12 @@ use strims_proto::network::v1::directory::{
 };
 use strims_proto::service::{Context, ServerStream};
 use strims_proto::types::ImageType;
+use strims_session::Session;
 use strims_video::hls::HlsResponse;
 use tokio::time::{Instant, Sleep, sleep};
 
 use crate::http::{Answer, ApiRoutes, BodyStream};
-use crate::{BootstrapConfig, SvcRuntime};
+use crate::{BootstrapConfig, SvcManager, SvcRuntime};
 
 /// The paths the bootstrap API answers start with this.
 pub(crate) const PREFIX: &str = "/api/v1/";
@@ -108,13 +116,16 @@ pub(crate) fn routes(path: &str) -> bool {
     path.starts_with(PREFIX)
 }
 
-/// The bootstrap API of a running profile.
+/// The bootstrap API of the profile whose node runs.
 pub(crate) struct Bootstrap {
-    runtime: Rc<SvcRuntime>,
-    /// The keys of the networks it serves. Bound: the config's.
+    /// Weak: the service holds its manager.
+    manager: Weak<SvcManager>,
+    /// The keys of the networks it serves; empty for every network the
+    /// running profile owns. Bound: the config's.
     networks: Vec<Vec<u8>>,
-    /// The URL its invitations' bootstrap client dials.
-    client_url: String,
+    /// The URL its invitations' bootstrap client dials, before the running
+    /// profile's key.
+    ws_url: String,
     /// The event streams open. Bound: `max_streams`.
     streams: Rc<Cell<usize>>,
     /// The most event streams open at once: [`max_streams`].
@@ -128,33 +139,42 @@ pub(crate) fn max_streams(connections: usize) -> usize {
 }
 
 impl Bootstrap {
-    /// The API of the profile whose public key is `profile_key`, running
-    /// as `runtime`, under `config`, on a listener that serves at most
-    /// `connections` at once.
+    /// The API of the profile whose node `manager` runs, under `config`, on
+    /// a listener that serves at most `connections` at once.
     pub(crate) fn new(
-        runtime: Rc<SvcRuntime>,
-        profile_key: &[u8],
+        manager: &Rc<SvcManager>,
         config: &BootstrapConfig,
         connections: usize,
     ) -> Bootstrap {
         Bootstrap {
-            runtime,
+            manager: Rc::downgrade(manager),
             networks: config.networks.clone(),
-            client_url: client_url(&config.ws_url, profile_key),
+            ws_url: config.ws_url.clone(),
             streams: Rc::new(Cell::new(0)),
             max_streams: max_streams(connections),
         }
     }
 
-    /// The record of network `key` if the API serves it: `Err(404)` for
-    /// one it doesn't, or whose CA the profile no longer holds; `Err(503)`
-    /// while the node doesn't run it.
-    fn owned(&self, key: &[u8]) -> Result<Network, u16> {
-        if !self.networks.iter().any(|k| k == key) {
+    /// The running profile's session and node.
+    fn running(&self) -> Option<(Rc<Session<RedbKv>>, Rc<SvcRuntime>)> {
+        // The service runs one profile's node at a time.
+        self.manager.upgrade()?.sessions().into_iter().next()
+    }
+
+    /// Whether the config lets the API serve network `key`.
+    fn serves(&self, key: &[u8]) -> bool {
+        self.networks.is_empty() || self.networks.iter().any(|k| k == key)
+    }
+
+    /// The record of network `key` if the API serves it from `runtime`:
+    /// `Err(404)` for one it doesn't, or that the profile doesn't own;
+    /// `Err(503)` while the node doesn't run it.
+    fn owned(&self, runtime: &SvcRuntime, key: &[u8]) -> Result<Network, u16> {
+        if !self.serves(key) {
             return Err(404);
         }
-        let info = self.runtime.network().network(key).ok_or(503u16)?;
-        if info.network.server_config.is_none() {
+        let info = runtime.network().network(key).ok_or(503u16)?;
+        if !is_owned(&info.network) {
             return Err(404);
         }
         Ok(info.network)
@@ -165,19 +185,43 @@ impl Bootstrap {
         let Some(route) = path.strip_prefix(PREFIX) else {
             return Answer::error(404);
         };
+        let Some((session, runtime)) = self.running() else {
+            return Answer {
+                body,
+                ..Answer::error(503)
+            };
+        };
         let answer = if route == EVENTS {
-            self.events(body).await
+            self.events(&runtime, body).await
         } else if let Some(rest) = route.strip_prefix(THUMBNAILS) {
-            self.thumbnail(rest)
+            self.thumbnail(&runtime, rest)
         } else if let Some(rest) = route.strip_prefix(INVITATION) {
-            self.invitation(rest)
+            self.invitation(&session, &runtime, rest)
         } else {
             Answer::error(404)
         };
         Answer { body, ..answer }
     }
 
-    async fn events(&self, body: bool) -> Answer {
+    /// The keys of the networks an event stream from `runtime` carries.
+    fn served(&self, runtime: &SvcRuntime) -> Vec<Vec<u8>> {
+        if self.networks.is_empty() {
+            return runtime
+                .network()
+                .networks()
+                .into_iter()
+                .filter(|i| is_owned(&i.network))
+                .map(|i| network_key(&i.network))
+                .collect();
+        }
+        self.networks
+            .iter()
+            .filter(|k| self.owned(runtime, k).is_ok())
+            .cloned()
+            .collect()
+    }
+
+    async fn events(&self, runtime: &SvcRuntime, body: bool) -> Answer {
         if self.streams.get() >= self.max_streams {
             return Answer::error(503);
         }
@@ -188,16 +232,11 @@ impl Bootstrap {
                 ..Answer::whole(head, false)
             };
         }
-        let keys: Vec<Vec<u8>> = self
-            .networks
-            .iter()
-            .filter(|k| self.owned(k).is_ok())
-            .cloned()
-            .collect();
+        let keys = self.served(runtime);
         let listings = if keys.is_empty() {
             None
         } else {
-            let frontend = DirectoryFrontend::new(self.runtime.directory().clone());
+            let frontend = DirectoryFrontend::new(runtime.directory().clone());
             let req = FrontendWatchListingsRequest {
                 content_types: vec![ListingContentType::Media as i32],
                 network_keys: keys,
@@ -223,14 +262,14 @@ impl Bootstrap {
         }
     }
 
-    fn thumbnail(&self, rest: &str) -> Answer {
+    fn thumbnail(&self, runtime: &SvcRuntime, rest: &str) -> Answer {
         let Some((key, id, want)) = thumbnail_path(rest) else {
             return Answer::error(404);
         };
-        if let Err(status) = self.owned(&key) {
+        if let Err(status) = self.owned(runtime, &key) {
             return Answer::error(status);
         }
-        let directory = self.runtime.directory();
+        let directory = runtime.directory();
         let Some(network) = directory
             .networks()
             .into_iter()
@@ -251,24 +290,25 @@ impl Bootstrap {
         }
     }
 
-    fn invitation(&self, rest: &str) -> Answer {
+    fn invitation(&self, session: &Session<RedbKv>, runtime: &SvcRuntime, rest: &str) -> Answer {
         let Ok(key) = BASE64URL_NOPAD.decode(rest.as_bytes()) else {
             return Answer::error(404);
         };
-        let network = match self.owned(&key) {
+        let network = match self.owned(runtime, &key) {
             Ok(n) => n,
             Err(status) => return Answer::error(status),
         };
+        let profile_key = session.profile.key.as_ref().map_or(&[][..], |k| &k.public);
         let client = BootstrapClient {
             client_options: Some(ClientOptions::WebsocketOptions(
                 BootstrapClientWebSocketOptions {
-                    url: self.client_url.clone(),
+                    url: client_url(&self.ws_url, profile_key),
                     insecure_skip_verify_tls: false,
                 },
             )),
             ..Default::default()
         };
-        match self.runtime.network().invitation(&network, vec![client]) {
+        match runtime.network().invitation(&network, vec![client]) {
             Ok(invitation) => Answer::whole(
                 ok(
                     INVITATION_TYPE,
