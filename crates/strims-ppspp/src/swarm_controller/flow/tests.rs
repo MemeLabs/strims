@@ -5,10 +5,13 @@
 
 #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
 
+use std::collections::BTreeMap;
+
 use slotmap::SlotMap;
 use strims_base::time::{Duration, Time};
 use strims_binmap::Bin;
 
+use crate::codec::{Announce, AnnounceEntry, Delays};
 use crate::loop_meter::{CongestionLevel, LoopReading, PeerLinkInfo};
 use crate::runner::PeerKey;
 use crate::swarm_controller::flow::budget::{INITIAL_BUDGET_BPS, UplinkBudget};
@@ -560,6 +563,75 @@ fn seed_allocator_stripes_streams_and_sheds_worst_ranked_first() {
     assert_eq!(a.close.len(), 16);
     assert_eq!(seed.total_slots(), 16);
     assert!(seed.peer_stream_count(peers[0]) + seed.peer_stream_count(peers[1]) >= 8);
+}
+
+/// Reports to `seed` from each of `reporters` that the holder it knows as
+/// `id` served them `stream` well.
+fn vouch(
+    seed: &mut SeedAllocator,
+    reporters: &[PeerKey],
+    id: &[u8],
+    stream: u16,
+    ids: &BTreeMap<Vec<u8>, PeerKey>,
+    now: Time,
+) {
+    let entry = [AnnounceEntry {
+        stream,
+        hits: 10,
+        late: 0,
+        misses: 0,
+        oldest_miss: None,
+        hit_delays: Delays::default(),
+        repairs: Delays::default(),
+        parent: id,
+    }];
+    let report = Announce::new(&entry).unwrap();
+    for &r in reporters {
+        seed.on_announce(r, &report, now, PeerTier::Participant, ids);
+    }
+}
+
+#[test]
+fn seed_keeps_the_streams_of_a_holder_most_reporters_vouch_for() {
+    // h holds all 16 streams and v a second copy of one. All five
+    // reporters vouch for h and two for v: v is proven, h a hub.
+    let peers = make_peers(7);
+    let (h, v, reporters) = (peers[0], peers[1], &peers[2..]);
+    let ids: BTreeMap<Vec<u8>, PeerKey> =
+        [(b"h".to_vec(), h), (b"v".to_vec(), v)].into_iter().collect();
+    let mut seed = SeedAllocator::new(16);
+    for &p in &peers {
+        seed.add_peer(p);
+    }
+    for s in 0..16u16 {
+        assert!(seed.on_request(h, s, Bin(0), t(0), PeerTier::Participant, None, 32).0);
+    }
+    assert!(seed.on_request(v, 0, Bin(0), t(0), PeerTier::Participant, None, 32).0);
+    vouch(&mut seed, reporters, b"h", 1, &ids, t(100));
+    vouch(&mut seed, &reporters[..2], b"v", 0, &ids, t(100));
+    let reconcile = |seed: &mut SeedAllocator, ms, slots| {
+        seed.reconcile(
+            t(ms),
+            slots,
+            16_000.0,
+            CongestionLevel::Clear,
+            None,
+            |_| PeerTier::Participant,
+            |_| None,
+            |_| true,
+        )
+    };
+    assert!(reconcile(&mut seed, 200, 32).close.is_empty());
+
+    // At budget, v takes none of h's streams, though h holds more than
+    // its share.
+    let (ok, displaced) =
+        seed.on_request(v, 5, Bin(0), t(300), PeerTier::Participant, None, 17);
+    assert!(!ok && displaced.is_none());
+
+    // A shed to one copy closes v's second copy, not h's.
+    assert_eq!(reconcile(&mut seed, 400, 16).close, vec![(v, 0)]);
+    assert_eq!(seed.peer_stream_count(h), 16);
 }
 
 #[test]

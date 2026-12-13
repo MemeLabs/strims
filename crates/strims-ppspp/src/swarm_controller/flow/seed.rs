@@ -38,6 +38,9 @@ const REPORT_ASK_INTERVAL: Duration = Duration::from_secs(2);
 const REPORT_BUCKET: Duration = Duration::from_secs(6);
 /// Minimum distinct reporters required before barring a holder via reports.
 const REPORT_QUORUM: usize = 2;
+/// Share of the latest reporters whose served votes make a holder a hub,
+/// whose streams other holders' requests and sheds leave alone.
+const HUB_SHARE: f64 = 0.5;
 /// Minimum expected pushes reported by a reporter to count as a positive serving vote.
 const MIN_REPORTED_SERVED: u64 = 8;
 /// Minimum expected pushes reported by a reporter to count as a partial-failure vote.
@@ -174,6 +177,10 @@ impl SeedPeer {
         self.sample_chunk = None;
     }
 
+    fn is_hub(&self, hub_votes: usize) -> bool {
+        self.served_votes >= hub_votes && self.served_votes > self.failed_votes
+    }
+
     fn effective_cap(&self, stream_count: usize) -> usize {
         self.link_cap
             .map_or(stream_count, |c| c.clamp(1, stream_count))
@@ -211,6 +218,8 @@ pub(crate) struct SeedAllocator {
     /// Subscribers per stream.
     stream_subs: Vec<BTreeSet<PeerKey>>,
     last_reconcile: Time,
+    /// Served votes that make a holder a hub ([`HUB_SHARE`]).
+    hub_votes: usize,
 }
 
 impl SeedAllocator {
@@ -221,6 +230,7 @@ impl SeedAllocator {
             peers: BTreeMap::new(),
             stream_subs: vec![BTreeSet::new(); sc],
             last_reconcile: Time::NIL,
+            hub_votes: usize::MAX,
         }
     }
 
@@ -395,8 +405,9 @@ impl SeedAllocator {
 
         // Rule 3: At budget — rebalance from an overloaded holder (> pack_cap)
         // only when `peer` is at least as proven as the holder (never letting
-        // an unproven/freerider peer steal from a proven relayer, and never
-        // letting a DataChannel browser displace a TCP holder).
+        // an unproven/freerider peer steal from a proven relayer, a non-hub
+        // from a hub, and never letting a DataChannel browser displace a TCP
+        // holder).
         let pack_cap = if self.peers.len() >= LARGE_SWARM_PEERS {
             PACK_STREAMS_LARGE
         } else {
@@ -406,6 +417,8 @@ impl SeedAllocator {
             (0, 1, u8::from(peer_is_dc), i64::MAX / 2),
             SeedPeer::rank_key,
         );
+        let hub_votes = self.hub_votes;
+        let my_hub = self.peers.get(&peer).is_some_and(|sp| sp.is_hub(hub_votes));
         let overloaded = (peer_streams < pack_cap)
             .then(|| {
                 self.stream_subs.get(idx).and_then(|subs| {
@@ -415,6 +428,7 @@ impl SeedAllocator {
                             let sp = self.peers.get(&p)?;
                             let rk = sp.rank_key();
                             (sp.streams.len() > pack_cap
+                                && (my_hub || !sp.is_hub(hub_votes))
                                 && sp.streams.len() > peer_streams + 1
                                 && my_rank.0 <= rk.0
                                 && my_rank.1 <= rk.1
@@ -437,6 +451,9 @@ impl SeedAllocator {
                 .copied()
                 .filter_map(|p| self.peers.get(&p).map(|sp| (p, sp.rank_key())))
                 .max_by_key(|&(_, rk)| rk)
+        });
+        let worst = worst.filter(|&(p, _)| {
+            my_hub || self.peers.get(&p).is_none_or(|sp| !sp.is_hub(hub_votes))
         });
         if let Some((worst_peer, worst_rank)) = worst {
             let tenured = self.peers.get(&worst_peer).is_some_and(|sp| {
@@ -623,6 +640,7 @@ impl SeedAllocator {
 
         // 1. Aggregate reporter votes across current + previous rolling buckets.
         let mut votes: BTreeMap<PeerKey, (usize, usize)> = BTreeMap::new();
+        let mut reporters = 0usize;
         for sp in self.peers.values() {
             if sp.report_bucket_start.is_nil() {
                 continue;
@@ -640,6 +658,7 @@ impl SeedAllocator {
                     e.misses = e.misses.saturating_add(tally.misses);
                 }
             }
+            reporters += usize::from(!combined.is_empty());
             for (subject, tally) in combined {
                 let tot = tally.total();
                 let share = tally.hit_share();
@@ -652,6 +671,8 @@ impl SeedAllocator {
                 }
             }
         }
+
+        self.hub_votes = REPORT_QUORUM.max((reporters as f64 * HUB_SHARE).ceil() as usize);
 
         // 2. Inspect each peer's health, silence, dead-link eviction, and per-link cap.
         let keys: Vec<PeerKey> = self.peers.keys().copied().collect();
@@ -786,8 +807,10 @@ impl SeedAllocator {
         }
 
         // 3. Enforce node slot budget (always keeping at least 1 subscriber per
-        //    stream, shedding from the most-loaded holders first to preserve striping).
+        //    stream, shedding hubs last, and otherwise from the most-loaded
+        //    holders first to preserve striping).
         let budget = slot_budget.max(self.stream_count);
+        let hub_votes = self.hub_votes;
         while self.total_slots() > budget {
             let peers = &self.peers;
             let candidate = self
@@ -800,6 +823,7 @@ impl SeedAllocator {
                         let sp = peers.get(&p)?;
                         Some((
                             subs.len(),
+                            !sp.is_hub(hub_votes),
                             sp.streams.len(),
                             sp.rank_key(),
                             p,
@@ -807,8 +831,8 @@ impl SeedAllocator {
                         ))
                     })
                 })
-                .max_by_key(|&(cov, load, rk, _, _)| (cov, load, rk));
-            let Some((_, _, _, peer, stream)) = candidate else {
+                .max_by_key(|&(cov, not_hub, load, rk, _, _)| (cov, not_hub, load, rk));
+            let Some((_, _, _, _, peer, stream)) = candidate else {
                 break;
             };
             self.note_stream_cancel(peer, stream);
