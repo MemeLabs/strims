@@ -7,12 +7,17 @@
 // answer record per relay whose location is nearest that anchor: a query
 // gets up to eight of the nearest anchor's relays. No record is
 // health-checked; the controller unroutes relays that stop serving.
+//
+// The controller owns every record at and under the name. DNS keeps a
+// snapshot of them, from one listing and the changes it has made since, and
+// diffs each update against it.
 package route53
 
 import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"net/netip"
 	"slices"
@@ -53,6 +58,9 @@ type DNS struct {
 	accounts *cloud.Providers
 	o        Options
 	mu       sync.Mutex
+	// snapshot is the name's records as the last listing and the changes
+	// since left them; nil until listed, and after an update fails twice.
+	snapshot map[setKey]types.ResourceRecordSet
 }
 
 var _ fleet.DNS = (*DNS)(nil)
@@ -87,15 +95,57 @@ func Open(entry *yaml.Node, opts ...func(*route53.Options)) (*route53.Client, er
 	return route53.New(route53.Options{Region: "us-east-1", Credentials: creds}, opts...), nil
 }
 
-// SetRouted adds or removes the relay's records. Removing works whether or
-// not its node still exists, and a relay without records is a no-op.
+// SetRouted routes or unroutes one relay: an Update of it alone.
 func (d *DNS) SetRouted(ctx context.Context, relay fleet.RelayID, routed bool) error {
+	failed, err := d.Update(ctx, map[fleet.RelayID]bool{relay: routed})
+	if ferr := failed[relay]; ferr != nil {
+		return ferr
+	}
+	return err
+}
+
+// Update routes each relay routed maps to true and unroutes each it maps to
+// false. A routed relay's records go to its anchor's group, and any it has
+// elsewhere go; unrouting works whether or not the relay's node still exists,
+// and a relay without records is a no-op. Failed are the relays it couldn't
+// look up, left as they were. An update Route53 rejects is rebuilt from a
+// fresh listing and sent again; err is a second rejection, after which the
+// next update lists first.
+func (d *DNS) Update(ctx context.Context, routed map[fleet.RelayID]bool) (failed map[fleet.RelayID]error, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if routed {
-		return d.route(ctx, relay)
+	gone := map[fleet.RelayID]bool{}
+	var put []types.ResourceRecordSet
+	for _, id := range sortedRelays(routed) {
+		if routed[id] {
+			rs, err := d.records(ctx, id)
+			if err != nil {
+				if failed == nil {
+					failed = map[fleet.RelayID]error{}
+				}
+				failed[id] = err
+				continue
+			}
+			put = append(put, rs...)
+		}
+		gone[id] = true
 	}
-	return d.unroute(ctx, relay)
+	for try := 0; ; try++ {
+		if err := d.load(ctx); err != nil {
+			return failed, err
+		}
+		reqs, err := d.plan(gone, put)
+		if err != nil {
+			return failed, err
+		}
+		if err = d.send(ctx, reqs); err == nil {
+			return failed, nil
+		}
+		d.snapshot = nil
+		if try == 1 || ctx.Err() != nil {
+			return failed, err
+		}
+	}
 }
 
 // Routed are the relays with a record in place: in the group of the anchor
@@ -104,18 +154,17 @@ func (d *DNS) SetRouted(ctx context.Context, relay fleet.RelayID, routed bool) e
 func (d *DNS) Routed(ctx context.Context) (routed, astray []fleet.RelayID, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	sets, err := d.list(ctx)
-	if err != nil {
+	if err := d.load(ctx); err != nil {
 		return nil, nil, err
 	}
 	aliased := map[key]bool{}
-	for _, s := range sets {
+	for _, s := range d.snapshot {
 		if d.isAlias(s) {
 			aliased[key{norm(aws.ToString(s.AliasTarget.DNSName)), s.Type}] = true
 		}
 	}
 	in, out := map[fleet.RelayID]bool{}, map[fleet.RelayID]bool{}
-	for _, s := range sets {
+	for _, s := range d.snapshot {
 		r, ok := d.memberOf(s)
 		switch {
 		case !ok:
@@ -139,101 +188,225 @@ func sortedRelays(m map[fleet.RelayID]bool) []fleet.RelayID {
 	return ids
 }
 
-func (d *DNS) route(ctx context.Context, relay fleet.RelayID) error {
+// records are the relay's records in its anchor's group: an A and an AAAA
+// record for the first address of each family it has.
+func (d *DNS) records(ctx context.Context, relay fleet.RelayID) ([]types.ResourceRecordSet, error) {
 	p := d.accounts.Get(relay.Account)
 	if p == nil {
-		return fmt.Errorf("route53: no account %q: %w", relay.Account, cloud.ErrNotFound)
+		return nil, fmt.Errorf("route53: no account %q: %w", relay.Account, cloud.ErrNotFound)
 	}
 	n, err := p.Get(ctx, relay.Node)
 	if err != nil {
-		return fmt.Errorf("route53: %s/%s: %w", relay.Account, relay.Node, err)
+		return nil, fmt.Errorf("route53: %s/%s: %w", relay.Account, relay.Node, err)
 	}
 	cat, err := p.Catalog(ctx)
 	if err != nil {
-		return fmt.Errorf("route53: %s catalog: %w", relay.Account, err)
+		return nil, fmt.Errorf("route53: %s catalog: %w", relay.Account, err)
 	}
 	i := slices.IndexFunc(cat.Locations, func(l cloud.Location) bool { return l.ID == n.Location })
 	if i < 0 {
-		return fmt.Errorf("route53: %s/%s: no location %q: %w", relay.Account, relay.Node, n.Location, cloud.ErrNotFound)
+		return nil, fmt.Errorf("route53: %s/%s: no location %q: %w", relay.Account, relay.Node, n.Location, cloud.ErrNotFound)
 	}
 	lat, lng := cat.Locations[i].Lat, cat.Locations[i].Lng
 	g, at := anchorGroup(lat, lng), groupAt(lat, lng)
-	var put []types.ResourceRecordSet
+	var rs []types.ResourceRecordSet
 	for _, f := range []struct {
 		t   types.RRType
 		ips []netip.Addr
 	}{{types.RRTypeA, n.IPv4}, {types.RRTypeAaaa, n.IPv6}} {
 		if len(f.ips) > 0 {
-			put = append(put, d.member(g, at, relay, f.t, f.ips[0]))
+			rs = append(rs, d.member(g, at, relay, f.t, f.ips[0]))
 		}
 	}
-	if len(put) == 0 {
-		return fmt.Errorf("route53: %s/%s has no address", relay.Account, relay.Node)
+	if len(rs) == 0 {
+		return nil, fmt.Errorf("route53: %s/%s has no address", relay.Account, relay.Node)
 	}
-	sets, err := d.list(ctx)
-	if err != nil {
-		return err
-	}
-	var changes []types.Change
-	for _, s := range put {
-		changes = append(changes, change(types.ChangeActionUpsert, s))
-	}
-	for _, s := range put {
-		changes = append(changes, change(types.ChangeActionUpsert, d.alias(g, s.Type)))
-	}
-	// Its records anywhere else go: an older anchor table's, or an address
-	// type it no longer has.
-	changes = append(changes, d.drop(sets, func(s types.ResourceRecordSet, r record) bool {
-		return r.relay == relay && !slices.ContainsFunc(put, func(p types.ResourceRecordSet) bool { return sameSet(p, s) })
-	}, put)...)
-	return d.change(ctx, changes)
+	return rs, nil
 }
 
-func (d *DNS) unroute(ctx context.Context, relay fleet.RelayID) error {
-	sets, err := d.list(ctx)
-	if err != nil {
-		return err
-	}
-	changes := d.drop(sets, func(_ types.ResourceRecordSet, r record) bool { return r.relay == relay }, nil)
-	if len(changes) == 0 {
+// load lists the name's records into the snapshot, unless it holds them.
+func (d *DNS) load(ctx context.Context) error {
+	if d.snapshot != nil {
 		return nil
 	}
-	return d.change(ctx, changes)
+	sets, err := d.list(ctx)
+	if err != nil {
+		return err
+	}
+	d.snapshot = map[setKey]types.ResourceRecordSet{}
+	for _, s := range sets {
+		if _, ok := d.memberOf(s); ok || d.isAlias(s) {
+			d.snapshot[setKeyOf(s)] = s
+		}
+	}
+	return nil
 }
 
-// drop deletes the records of sets that gone picks, and the aliases of the
-// groups they leave with no record of the alias's type, given the records
-// kept beside them. An alias goes before the last of its records, in the
-// same batch.
-func (d *DNS) drop(sets []types.ResourceRecordSet, gone func(types.ResourceRecordSet, record) bool, kept []types.ResourceRecordSet) []types.Change {
-	left := map[key]int{}
-	for _, s := range kept {
-		left[keyOf(s)]++
+// Route53's limits on one request: its records, counting an alias as one
+// and an upsert's twice, and the characters of their values, an upsert's
+// twice.
+const (
+	maxElements = 1000
+	maxChars    = 32000
+)
+
+// plan is the changes that take the snapshot to its target: its records but
+// gone relays', with put, and an alias for each group and type with records.
+// They come as requests within Route53's limits: first the groups that lose
+// their alias, then those that keep it, then those that gain one, each new
+// alias after its group's first record, so the name never holds more aliases
+// than the snapshot or the target does.
+func (d *DNS) plan(gone map[fleet.RelayID]bool, put []types.ResourceRecordSet) ([][]types.Change, error) {
+	target := map[setKey]types.ResourceRecordSet{}
+	for k, s := range d.snapshot {
+		if r, ok := d.memberOf(s); ok && !gone[r.relay] {
+			target[k] = s
+		}
 	}
-	var dels []types.ResourceRecordSet
-	for _, s := range sets {
-		if r, ok := d.memberOf(s); ok {
-			if gone(s, r) {
-				dels = append(dels, s)
-			} else {
-				left[keyOf(s)]++
+	for _, s := range put {
+		target[setKeyOf(s)] = s
+	}
+	aliases := map[types.RRType]int{}
+	for _, k := range sortedKeys(target) {
+		g, ok := parseLabel(d.labelOf(target[k]))
+		if !ok {
+			continue
+		}
+		if a := d.alias(g, k.t); !hasKey(target, setKeyOf(a)) {
+			target[setKeyOf(a)] = a
+			aliases[k.t]++
+		}
+	}
+	for _, t := range []types.RRType{types.RRTypeA, types.RRTypeAaaa} {
+		if aliases[t] > geo.MaxAnchors {
+			return nil, fmt.Errorf("route53: the update leaves %d %s aliases, more than Route53's %d", aliases[t], t, geo.MaxAnchors)
+		}
+	}
+
+	type groupKey struct {
+		label string
+		t     types.RRType
+	}
+	type groupChanges struct {
+		was, is   *types.ResourceRecordSet
+		ups, dels []types.Change
+	}
+	groups := map[groupKey]*groupChanges{}
+	all := maps.Clone(d.snapshot)
+	maps.Copy(all, target)
+	for _, k := range sortedKeys(all) {
+		was, inWas := d.snapshot[k]
+		is, inIs := target[k]
+		gk := groupKey{d.labelOf(all[k]), k.t}
+		g := groups[gk]
+		if g == nil {
+			g = &groupChanges{}
+			groups[gk] = g
+		}
+		switch {
+		case d.isAlias(all[k]):
+			if inWas {
+				g.was = &was
+			}
+			if inIs {
+				g.is = &is
+			}
+		case !inIs:
+			g.dels = append(g.dels, change(types.ChangeActionDelete, was))
+		case !inWas || !same(was, is):
+			g.ups = append(g.ups, change(types.ChangeActionUpsert, is))
+		}
+	}
+	var losing, keeping, gaining []types.Change
+	for _, gk := range slices.SortedFunc(maps.Keys(groups), func(a, b groupKey) int {
+		return cmp.Or(cmp.Compare(a.label, b.label), cmp.Compare(a.t, b.t))
+	}) {
+		g := groups[gk]
+		switch {
+		case g.was != nil && g.is == nil:
+			losing = append(losing, change(types.ChangeActionDelete, *g.was))
+			losing = append(losing, g.dels...)
+		case g.was == nil && g.is != nil:
+			n := min(1, len(g.ups))
+			gaining = append(gaining, g.ups[:n]...)
+			gaining = append(gaining, change(types.ChangeActionUpsert, *g.is))
+			gaining = append(gaining, g.ups[n:]...)
+			gaining = append(gaining, g.dels...)
+		default:
+			keeping = append(keeping, g.ups...)
+			keeping = append(keeping, g.dels...)
+			if g.is != nil && !same(*g.was, *g.is) {
+				keeping = append(keeping, change(types.ChangeActionUpsert, *g.is))
 			}
 		}
 	}
-	emptied := map[key]bool{}
-	for _, s := range dels {
-		emptied[keyOf(s)] = left[keyOf(s)] == 0
+	var reqs [][]types.Change
+	var req []types.Change
+	elements, chars := 0, 0
+	for _, c := range slices.Concat(losing, keeping, gaining) {
+		e, n := cost(c)
+		if len(req) > 0 && (elements+e > maxElements || chars+n > maxChars) {
+			reqs = append(reqs, d.ordered(req))
+			req, elements, chars = nil, 0, 0
+		}
+		req = append(req, c)
+		elements += e
+		chars += n
 	}
-	var changes []types.Change
-	for _, s := range sets {
-		if d.isAlias(s) && emptied[key{norm(aws.ToString(s.AliasTarget.DNSName)), s.Type}] {
-			changes = append(changes, change(types.ChangeActionDelete, s))
+	if len(req) > 0 {
+		reqs = append(reqs, d.ordered(req))
+	}
+	return reqs, nil
+}
+
+// ordered is a request's changes in the order that keeps the aliases fewest
+// and every group's records there while its alias is: alias deletes, record
+// upserts, record deletes, alias upserts.
+func (d *DNS) ordered(cs []types.Change) []types.Change {
+	rank := func(c types.Change) int {
+		up := c.Action != types.ChangeActionDelete
+		switch alias := d.isAlias(*c.ResourceRecordSet); {
+		case alias && !up:
+			return 0
+		case up && !alias:
+			return 1
+		case !up:
+			return 2
+		}
+		return 3
+	}
+	slices.SortStableFunc(cs, func(a, b types.Change) int { return cmp.Compare(rank(a), rank(b)) })
+	return cs
+}
+
+// cost is a change's count toward Route53's limits.
+func cost(c types.Change) (elements, chars int) {
+	s := c.ResourceRecordSet
+	elements = max(1, len(s.ResourceRecords))
+	for _, r := range s.ResourceRecords {
+		chars += len(aws.ToString(r.Value))
+	}
+	if c.Action == types.ChangeActionUpsert {
+		elements, chars = 2*elements, 2*chars
+	}
+	return elements, chars
+}
+
+// send sends reqs in order, each into the snapshot once Route53 takes it.
+func (d *DNS) send(ctx context.Context, reqs [][]types.Change) error {
+	for _, cs := range reqs {
+		if err := d.change(ctx, cs); err != nil {
+			return err
+		}
+		for _, c := range cs {
+			if k := setKeyOf(*c.ResourceRecordSet); c.Action == types.ChangeActionDelete {
+				delete(d.snapshot, k)
+			} else {
+				d.snapshot[k] = *c.ResourceRecordSet
+			}
 		}
 	}
-	for _, s := range dels {
-		changes = append(changes, change(types.ChangeActionDelete, s))
-	}
-	return changes
+	return nil
 }
 
 func (d *DNS) change(ctx context.Context, cs []types.Change) error {
@@ -395,8 +568,81 @@ type key struct {
 
 func keyOf(s types.ResourceRecordSet) key { return key{norm(aws.ToString(s.Name)), s.Type} }
 
-func sameSet(a, b types.ResourceRecordSet) bool {
-	return keyOf(a) == keyOf(b) && aws.ToString(a.SetIdentifier) == aws.ToString(b.SetIdentifier)
+func sameSet(a, b types.ResourceRecordSet) bool { return setKeyOf(a) == setKeyOf(b) }
+
+// setKey is a record set's identity in its zone.
+type setKey struct {
+	name string
+	t    types.RRType
+	id   string
+}
+
+func setKeyOf(s types.ResourceRecordSet) setKey {
+	return setKey{norm(aws.ToString(s.Name)), s.Type, aws.ToString(s.SetIdentifier)}
+}
+
+func sortedKeys(m map[setKey]types.ResourceRecordSet) []setKey {
+	return slices.SortedFunc(maps.Keys(m), func(a, b setKey) int {
+		return cmp.Or(cmp.Compare(a.name, b.name), cmp.Compare(a.t, b.t), cmp.Compare(a.id, b.id))
+	})
+}
+
+func hasKey(m map[setKey]types.ResourceRecordSet, k setKey) bool {
+	_, ok := m[k]
+	return ok
+}
+
+// labelOf is the label of the group a record is in, or an alias points to.
+func (d *DNS) labelOf(s types.ResourceRecordSet) string {
+	if d.isAlias(s) {
+		return aws.ToString(s.SetIdentifier)
+	}
+	return strings.TrimSuffix(norm(aws.ToString(s.Name)), "."+d.o.Name)
+}
+
+// same tells whether two versions of a record set say the same, however
+// Route53 writes them.
+func same(a, b types.ResourceRecordSet) bool {
+	if !sameSet(a, b) || aws.ToInt64(a.TTL) != aws.ToInt64(b.TTL) || aws.ToBool(a.MultiValueAnswer) != aws.ToBool(b.MultiValueAnswer) ||
+		!slices.Equal(values(a), values(b)) || (a.AliasTarget == nil) != (b.AliasTarget == nil) {
+		return false
+	}
+	if a.AliasTarget != nil {
+		zone := func(t *types.AliasTarget) string {
+			return strings.TrimPrefix(aws.ToString(t.HostedZoneId), "/hostedzone/")
+		}
+		if norm(aws.ToString(a.AliasTarget.DNSName)) != norm(aws.ToString(b.AliasTarget.DNSName)) || zone(a.AliasTarget) != zone(b.AliasTarget) {
+			return false
+		}
+	}
+	return coordinates(a) == coordinates(b)
+}
+
+// values are a record set's values, addresses written one way, sorted.
+func values(s types.ResourceRecordSet) []string {
+	var vs []string
+	for _, r := range s.ResourceRecords {
+		v := aws.ToString(r.Value)
+		if a, err := netip.ParseAddr(v); err == nil {
+			v = a.String()
+		}
+		vs = append(vs, v)
+	}
+	slices.Sort(vs)
+	return vs
+}
+
+// coordinates are a geoproximity record's, in hundredths of a degree.
+func coordinates(s types.ResourceRecordSet) [3]int {
+	if s.GeoProximityLocation == nil || s.GeoProximityLocation.Coordinates == nil {
+		return [3]int{}
+	}
+	centi := func(p *string) int {
+		v, _ := strconv.ParseFloat(aws.ToString(p), 64)
+		return int(math.Round(v * 100))
+	}
+	c := s.GeoProximityLocation.Coordinates
+	return [3]int{1, centi(c.Latitude), centi(c.Longitude)}
 }
 
 func change(a types.ChangeAction, s types.ResourceRecordSet) types.Change {

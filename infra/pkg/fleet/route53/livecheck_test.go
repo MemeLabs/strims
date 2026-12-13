@@ -49,11 +49,17 @@ func liveKept() []netip.Addr {
 	return as
 }
 
-// liveCheck makes a zone of its own, routes relays 1 and 2 at Frankfurt and
-// 3 at Newark, puts 4's records at Newark's anchor as an older anchor table
-// would have, and moves them to Sydney's by routing 4; it asks Route53 what
-// each of liveClients gets, unroutes Sydney's and then the rest, and deletes
-// the zone. It waits pause between asks while Route53 syncs.
+// liveCheck makes a zone of its own and checks DNS against Route53, waiting
+// pause between asks while Route53 syncs:
+//   - routes relays 1 and 2 at Frankfurt and 3 at Newark in one update;
+//   - puts 4's records at Newark's anchor as an older anchor table would
+//     have, which a restarted DNS finds astray, and moves them to Sydney's;
+//   - asks Route53 what each of liveClients gets;
+//   - finds, from a fresh listing, nothing to change;
+//   - replaces 3, Newark's only relay, with 5 in one update;
+//   - unroutes 1 after deleting its A record behind DNS's back, which
+//     Route53 rejects until DNS lists afresh;
+//   - unroutes the rest in one update, and deletes the zone.
 func liveCheck(t *testing.T, c *route53.Client, pause time.Duration) {
 	ctx := t.Context()
 	z, err := c.CreateHostedZone(ctx, &route53.CreateHostedZoneInput{
@@ -69,17 +75,27 @@ func liveCheck(t *testing.T, c *route53.Client, pause time.Duration) {
 	f := cloudtest.NewFake("live")
 	f.Cat.Locations = append(f.Cat.Locations, cloud.Location{ID: "syd", Country: "AU", City: "Sydney", Lat: -33.87, Lng: 151.21, Zone: "au"})
 	var ids []fleet.RelayID
-	for i, loc := range []string{"fra", "fra", "ewr", "syd"} {
+	for i, loc := range []string{"fra", "fra", "ewr", "syd", "ewr"} {
 		n := f.AddUnmanaged(cloud.Node{
 			Location: loc, State: cloud.StateRunning,
 			IPv4: []netip.Addr{netip.MustParseAddr(v4(i + 1))}, IPv6: []netip.Addr{netip.MustParseAddr(v6(i + 1))},
 		})
 		ids = append(ids, fleet.RelayID{Account: "live", Node: n.ID})
 	}
-	d := New(c, &cloud.Providers{List: []cloud.Provider{f}}, Options{ZoneID: zone, Name: "edge." + liveZone})
-	for _, id := range ids[:3] {
-		if err := d.SetRouted(ctx, id, true); err != nil {
-			t.Fatal(err)
+	api := &counted{API: c}
+	open := func() *DNS {
+		return New(api, &cloud.Providers{List: []cloud.Provider{f}}, Options{ZoneID: zone, Name: "edge." + liveZone})
+	}
+	update := func(d *DNS, routed map[fleet.RelayID]bool) {
+		t.Helper()
+		if failed, err := d.Update(ctx, routed); err != nil || failed != nil {
+			t.Fatalf("Update(%v): %v, %v", routed, failed, err)
+		}
+	}
+	routedAre := func(d *DNS, routed, astray []fleet.RelayID) {
+		t.Helper()
+		if got, gotAstray, err := d.Routed(ctx); err != nil || !slices.Equal(got, routed) || !slices.Equal(gotAstray, astray) {
+			t.Fatalf("routed %v, astray %v, %v; want %v, %v", got, gotAstray, err, routed, astray)
 		}
 	}
 	want := func(ns []int, addr func(int) string) func([]string) bool {
@@ -90,6 +106,9 @@ func liveCheck(t *testing.T, c *route53.Client, pause time.Duration) {
 		slices.Sort(w)
 		return func(got []string) bool { return slices.Equal(got, w) }
 	}
+
+	d := open()
+	update(d, map[fleet.RelayID]bool{ids[0]: true, ids[1]: true, ids[2]: true})
 	ewr, syd := anchorGroup(40.74, -74.17), groupAt(-33.87, 151.21)
 	if err := d.change(ctx, []types.Change{
 		change(types.ChangeActionUpsert, d.member(ewr, syd, ids[3], types.RRTypeA, netip.MustParseAddr(v4(4)))),
@@ -98,37 +117,73 @@ func liveCheck(t *testing.T, c *route53.Client, pause time.Duration) {
 		t.Fatal(err)
 	}
 	ask(t, c, zone, types.RRTypeA, liveClients[1].ip, pause, want([]int{3, 4}, v4))
-	if got, astray, err := d.Routed(ctx); err != nil || !slices.Equal(got, ids[:3]) || !slices.Equal(astray, ids[3:]) {
-		t.Fatalf("routed %v, astray %v, %v; want %v, %v", got, astray, err, ids[:3], ids[3:])
-	}
-	if err := d.SetRouted(ctx, ids[3], true); err != nil {
-		t.Fatal(err)
-	}
+	d = open()
+	routedAre(d, ids[:3], ids[3:4])
+	update(d, map[fleet.RelayID]bool{ids[3]: true})
 	for _, cl := range liveClients {
 		ask(t, c, zone, types.RRTypeA, cl.ip, pause, want(cl.want, v4))
 	}
 	ask(t, c, zone, types.RRTypeAaaa, liveClients[0].ip, pause, want(liveClients[0].want, v6))
-	if got, astray, err := d.Routed(ctx); err != nil || !slices.Equal(got, ids) || astray != nil {
-		t.Fatalf("routed %v, astray %v, %v; want %v", got, astray, err, ids)
+	routedAre(d, ids[:4], nil)
+
+	sent := api.changes
+	update(open(), map[fleet.RelayID]bool{ids[0]: true, ids[1]: true, ids[2]: true, ids[3]: true})
+	if api.changes != sent {
+		t.Errorf("%d changes routing routed relays from a fresh listing, want none", api.changes-sent)
 	}
 
-	if err := d.SetRouted(ctx, ids[3], false); err != nil {
-		t.Fatal(err)
-	}
-	ask(t, c, zone, types.RRTypeA, liveClients[2].ip, pause, func(got []string) bool {
-		return len(got) > 0 && !slices.Contains(got, v4(4))
-	})
-	for _, id := range ids[:3] {
-		if err := d.SetRouted(ctx, id, false); err != nil {
-			t.Fatal(err)
+	update(d, map[fleet.RelayID]bool{ids[2]: false, ids[4]: true})
+	ask(t, c, zone, types.RRTypeA, liveClients[1].ip, pause, want([]int{5}, v4))
+	routedAre(d, []fleet.RelayID{ids[0], ids[1], ids[3], ids[4]}, nil)
+
+	var a1 types.ResourceRecordSet
+	for _, s := range zoneSets(t, c, zone) {
+		if r, ok := d.memberOf(s); ok && r.relay == ids[0] && s.Type == types.RRTypeA {
+			a1 = s
 		}
 	}
-	if got, astray, err := d.Routed(ctx); err != nil || got != nil || astray != nil {
-		t.Fatalf("routed %v, astray %v, %v after unrouting all", got, astray, err)
+	if _, err := c.ChangeResourceRecordSets(ctx, &route53.ChangeResourceRecordSetsInput{
+		HostedZoneId: aws.String(zone), ChangeBatch: &types.ChangeBatch{Changes: []types.Change{change(types.ChangeActionDelete, a1)}},
+	}); err != nil {
+		t.Fatal(err)
 	}
+	lists, sent := api.lists, api.changes
+	update(d, map[fleet.RelayID]bool{ids[0]: false})
+	if api.lists != lists+1 || api.changes != sent+2 || api.rejected == nil {
+		t.Errorf("unrouting with a stale snapshot: %d listings, %d changes, rejected %v; want 1, 2, a rejection", api.lists-lists, api.changes-sent, api.rejected)
+	}
+	t.Logf("Route53 rejected the stale update: %v", api.rejected)
+	ask(t, c, zone, types.RRTypeA, liveClients[0].ip, pause, want([]int{2}, v4))
+
+	update(d, map[fleet.RelayID]bool{ids[1]: false, ids[3]: false, ids[4]: false})
+	routedAre(d, nil, nil)
 	if sets := zoneSets(t, c, zone); len(sets) != 2 {
 		t.Errorf("%d sets left, want the zone's NS and SOA", len(sets))
 	}
+}
+
+// counted is an API that counts its listings and changes, and keeps the
+// last error a change got.
+type counted struct {
+	API
+	lists, changes int
+	rejected       error
+}
+
+func (c *counted) ChangeResourceRecordSets(ctx context.Context, in *route53.ChangeResourceRecordSetsInput, opts ...func(*route53.Options)) (*route53.ChangeResourceRecordSetsOutput, error) {
+	c.changes++
+	out, err := c.API.ChangeResourceRecordSets(ctx, in, opts...)
+	if err != nil {
+		c.rejected = err
+	}
+	return out, err
+}
+
+func (c *counted) ListResourceRecordSets(ctx context.Context, in *route53.ListResourceRecordSetsInput, opts ...func(*route53.Options)) (*route53.ListResourceRecordSetsOutput, error) {
+	if in.StartRecordIdentifier == nil && in.StartRecordType == "" {
+		c.lists++
+	}
+	return c.API.ListResourceRecordSets(ctx, in, opts...)
 }
 
 // ask asks Route53 for the name's t records as a client at ip until ok

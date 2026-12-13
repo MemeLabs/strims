@@ -77,7 +77,8 @@ func (w *world) routed(t *testing.T) (routed, astray []fleet.RelayID) {
 }
 
 // plant puts relay id's A record, address n, in group g with g's alias, its
-// location at point at: where an older anchor table would have put it.
+// location at point at: where an older anchor table would have put it. The
+// name's DNS restarts, as a controller deployed with a newer table would.
 func (w *world) plant(t *testing.T, id fleet.RelayID, g, at group, n int) {
 	t.Helper()
 	if err := w.dns.change(t.Context(), []types.Change{
@@ -86,7 +87,12 @@ func (w *world) plant(t *testing.T, id fleet.RelayID, g, at group, n int) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	w.restart()
 }
+
+// restart replaces the name's DNS with a new one, which lists the name
+// afresh.
+func (w *world) restart() { w.dns = New(w.api, w.dns.accounts, w.dns.o) }
 
 func (w *world) aliasAt(g group) bool {
 	return slices.ContainsFunc(w.api.sets, func(s types.ResourceRecordSet) bool {
@@ -298,6 +304,141 @@ func TestRouteMovesARelay(t *testing.T) {
 	}
 }
 
+func TestOneListing(t *testing.T) {
+	w := newWorld(t)
+	f, e := w.relay(w.a, "fra", true), w.relay(w.a, "ewr", true)
+	w.set(t, f, true)
+	w.set(t, e, true)
+	w.set(t, f, false)
+	w.routed(t)
+	if w.api.lists != 1 {
+		t.Errorf("%d listings, want 1", w.api.lists)
+	}
+}
+
+// TestStaleSnapshotRefreshes sends an update the snapshot made stale, which
+// Route53 rejects, and sends it again rebuilt from a fresh listing.
+func TestStaleSnapshotRefreshes(t *testing.T) {
+	w := newWorld(t)
+	f := w.relay(w.a, "fra", true)
+	w.set(t, f, true)
+	w.api.sets = slices.DeleteFunc(w.api.sets, func(s types.ResourceRecordSet) bool {
+		return s.AliasTarget == nil && s.Type == types.RRTypeA
+	})
+	n := w.api.changes
+	w.set(t, f, false)
+	if w.api.lists != 2 || w.api.changes != n+1 || len(w.api.sets) != 0 {
+		t.Errorf("%d listings, %d changes, %d sets; want 2, 1 and none", w.api.lists, w.api.changes-n, len(w.api.sets))
+	}
+}
+
+// TestFailingTwiceReturns returns an update's second failure, after which
+// the next update lists first.
+func TestFailingTwiceReturns(t *testing.T) {
+	w := newWorld(t)
+	f, e := w.relay(w.a, "fra", false), w.relay(w.a, "ewr", false)
+	w.set(t, f, true)
+	w.api.failNext = 2
+	if err := w.dns.SetRouted(t.Context(), e, true); !errors.Is(err, errFailed) {
+		t.Fatalf("SetRouted: %v, want the fake's failure", err)
+	}
+	if w.api.lists != 2 {
+		t.Errorf("%d listings after failing twice, want 2", w.api.lists)
+	}
+	w.set(t, e, true)
+	if w.api.lists != 3 {
+		t.Errorf("%d listings, want 3: the update after a failed one lists", w.api.lists)
+	}
+	if got, astray := w.routed(t); !slices.Equal(got, []fleet.RelayID{f, e}) || astray != nil {
+		t.Errorf("routed %v, astray %v", got, astray)
+	}
+}
+
+// atSea is the i'th of a row of groups in the South Atlantic, where no anchor
+// is.
+func atSea(i int) group { return group{lat: -4000 - i, lng: -2000} }
+
+// TestAnchorQuota refuses an update that would leave more aliases than
+// Route53 keeps, and takes one that frees an alias as it adds one.
+func TestAnchorQuota(t *testing.T) {
+	w := newWorld(t)
+	var planted []fleet.RelayID
+	for i := range maxGeoproximity {
+		id := w.relay(w.b, "fra", false)
+		w.plant(t, id, atSea(i), atSea(i), i+1)
+		planted = append(planted, id)
+	}
+	f := w.relay(w.a, "fra", false)
+	n, sent := w.api.changes, w.api.requests
+	if err := w.dns.SetRouted(t.Context(), f, true); err == nil || w.api.requests != sent {
+		t.Fatalf("routing a 31st anchor: %v after %d requests, want an error before any", err, w.api.requests-sent)
+	}
+	if failed, err := w.dns.Update(t.Context(), map[fleet.RelayID]bool{planted[0]: false, f: true}); err != nil || failed != nil {
+		t.Fatalf("Update: %v, %v", failed, err)
+	}
+	if w.api.changes != n+1 || w.aliasAt(atSea(0)) || !w.aliasAt(anchorGroup(50.11, 8.68)) {
+		t.Errorf("%d changes, sea alias %v, Frankfurt's %v; want 1, false, true", w.api.changes-n, w.aliasAt(atSea(0)), w.aliasAt(anchorGroup(50.11, 8.68)))
+	}
+}
+
+// TestLargeMoveSplits moves 400 relays off 20 planted groups onto 20 anchors:
+// more than one request holds, and more aliases than Route53 keeps if the new
+// ones came first.
+func TestLargeMoveSplits(t *testing.T) {
+	w := newWorld(t)
+	var anchors []group
+	for lat := -50.0; lat <= 70 && len(anchors) < 20; lat += 5 {
+		for lng := -180.0; lng < 180 && len(anchors) < 20; lng += 5 {
+			if g := anchorGroup(lat, lng); !slices.Contains(anchors, g) {
+				anchors = append(anchors, g)
+			}
+		}
+	}
+	routed := map[fleet.RelayID]bool{}
+	for i, g := range anchors {
+		lat, lng := g.degrees()
+		loc := fmt.Sprint("x", i)
+		w.a.Cat.Locations = append(w.a.Cat.Locations, cloud.Location{ID: loc, Country: "XX", City: loc, Lat: lat, Lng: lng, Zone: "x"})
+		var cs []types.Change
+		for j := range 20 {
+			ip := netip.AddrFrom4([4]byte{10, 0, byte(i), byte(j)})
+			id := fleet.RelayID{Account: "a", Node: w.a.AddUnmanaged(cloud.Node{Location: loc, State: cloud.StateRunning, IPv4: []netip.Addr{ip}}).ID}
+			cs = append(cs, change(types.ChangeActionUpsert, w.dns.member(atSea(i), atSea(i), id, types.RRTypeA, ip)))
+			routed[id] = true
+		}
+		cs = append(cs, change(types.ChangeActionUpsert, w.dns.alias(atSea(i), types.RRTypeA)))
+		if err := w.dns.change(t.Context(), cs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.restart()
+	n := w.api.changes
+	if failed, err := w.dns.Update(t.Context(), routed); err != nil || failed != nil {
+		t.Fatalf("Update: %v, %v", failed, err)
+	}
+	if w.api.changes != n+2 {
+		t.Errorf("%d requests, want 2", w.api.changes-n)
+	}
+	if got, astray := w.routed(t); len(got) != 400 || astray != nil {
+		t.Errorf("%d routed, astray %v", len(got), astray)
+	}
+	for i, g := range anchors {
+		if w.aliasAt(atSea(i)) || !w.aliasAt(g) {
+			t.Errorf("group %d: sea alias %v, anchor's %v", i, w.aliasAt(atSea(i)), w.aliasAt(g))
+		}
+	}
+}
+
+// TestOrphanAliasGoes deletes an alias whose group has no records.
+func TestOrphanAliasGoes(t *testing.T) {
+	w := newWorld(t)
+	w.api.sets = append(w.api.sets, canon(w.dns.alias(atSea(0), types.RRTypeA)))
+	w.set(t, w.relay(w.a, "fra", false), true)
+	if w.aliasAt(atSea(0)) || len(w.api.sets) != 2 {
+		t.Errorf("%d sets, orphan %v; want Frankfurt's record and alias", len(w.api.sets), w.aliasAt(atSea(0)))
+	}
+}
+
 func TestListStopsAtTheName(t *testing.T) {
 	w := newWorld(t)
 	other := func(n string) types.ResourceRecordSet {
@@ -333,6 +474,21 @@ func TestFakeRefuses(t *testing.T) {
 		{"three decimals", []types.Change{geoAt("x", "50.111", "8.68")}},
 		{"an alias to nothing", []types.Change{change(types.ChangeActionCreate, (&DNS{o: Options{ZoneID: "Z1", Name: name}}).alias(groupAt(1, 1), types.RRTypeA))}},
 		{"an atomic batch", []types.Change{geoAt("x", "50.11", "8.68"), change(types.ChangeActionDelete, types.ResourceRecordSet{Name: aws.String("no." + name), Type: types.RRTypeA})}},
+		{"31 at a name", func() (cs []types.Change) {
+			for i := range maxGeoproximity + 1 {
+				cs = append(cs, geoAt(fmt.Sprint(i), centi(-4000-i), "-20.00"))
+			}
+			return cs
+		}()},
+		{"1,001 elements", func() (cs []types.Change) {
+			for i := range 501 {
+				cs = append(cs, change(types.ChangeActionUpsert, types.ResourceRecordSet{
+					Name: aws.String(name), Type: types.RRTypeA, SetIdentifier: aws.String(fmt.Sprint(i)), TTL: aws.Int64(60),
+					MultiValueAnswer: aws.Bool(true), ResourceRecords: []types.ResourceRecord{{Value: aws.String(v4(i % 250))}},
+				}))
+			}
+			return cs
+		}()},
 	} {
 		_, err := api.ChangeResourceRecordSets(t.Context(), &route53.ChangeResourceRecordSetsInput{HostedZoneId: aws.String("Z1"), ChangeBatch: &types.ChangeBatch{Changes: c.cs}})
 		var ib *types.InvalidChangeBatch

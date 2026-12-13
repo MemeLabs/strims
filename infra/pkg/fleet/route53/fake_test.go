@@ -6,6 +6,7 @@ package route53
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"reflect"
@@ -26,10 +27,20 @@ import (
 type fakeAPI struct {
 	zone string
 	// page is the most sets a list returns.
-	page    int
-	sets    []types.ResourceRecordSet
-	changes int
+	page int
+	sets []types.ResourceRecordSet
+	// changes are the changes it took; requests, those it was sent.
+	changes, requests int
+	lists             int
+	// failNext is how many changes fail next, whatever they are.
+	failNext int
 }
+
+// maxGeoproximity is the most geoproximity records Route53 keeps of a name
+// and type.
+const maxGeoproximity = 30
+
+var errFailed = errors.New("fake: the change failed")
 
 func newFakeAPI(zone string) *fakeAPI { return &fakeAPI{zone: zone, page: 3} }
 
@@ -40,6 +51,28 @@ func invalid(format string, a ...any) error {
 func (f *fakeAPI) ChangeResourceRecordSets(_ context.Context, in *route53.ChangeResourceRecordSetsInput, _ ...func(*route53.Options)) (*route53.ChangeResourceRecordSetsOutput, error) {
 	if aws.ToString(in.HostedZoneId) != f.zone {
 		return nil, &types.NoSuchHostedZone{}
+	}
+	f.requests++
+	if f.failNext > 0 {
+		f.failNext--
+		return nil, errFailed
+	}
+	elements, chars := 0, 0
+	for _, c := range in.ChangeBatch.Changes {
+		e, n := len(c.ResourceRecordSet.ResourceRecords), 0
+		if c.ResourceRecordSet.AliasTarget != nil {
+			e = 1
+		}
+		for _, r := range c.ResourceRecordSet.ResourceRecords {
+			n += len(aws.ToString(r.Value))
+		}
+		if c.Action == types.ChangeActionUpsert {
+			e, n = 2*e, 2*n
+		}
+		elements, chars = elements+e, chars+n
+	}
+	if elements > 1000 || chars > 32000 {
+		return nil, invalid("%d elements and %d characters, more than 1,000 or 32,000", elements, chars)
 	}
 	sets := slices.Clone(f.sets)
 	for _, c := range in.ChangeBatch.Changes {
@@ -111,6 +144,9 @@ func (f *fakeAPI) valid(sets []types.ResourceRecordSet) error {
 		if p == simple && len(ss) > 1 {
 			return invalid("%s %s: two sets without identifiers", k.name, k.t)
 		}
+		if p == geoproximity && len(ss) > maxGeoproximity {
+			return invalid("%s %s: %d geoproximity records, more than %d", k.name, k.t, len(ss), maxGeoproximity)
+		}
 		where := map[[2]string]bool{}
 		for _, s := range ss {
 			if policyOf(s) != p {
@@ -156,6 +192,9 @@ func (f *fakeAPI) valid(sets []types.ResourceRecordSet) error {
 func (f *fakeAPI) ListResourceRecordSets(_ context.Context, in *route53.ListResourceRecordSetsInput, _ ...func(*route53.Options)) (*route53.ListResourceRecordSetsOutput, error) {
 	if aws.ToString(in.HostedZoneId) != f.zone {
 		return nil, &types.NoSuchHostedZone{}
+	}
+	if in.StartRecordIdentifier == nil && in.StartRecordType == "" {
+		f.lists++
 	}
 	sets := slices.Clone(f.sets)
 	slices.SortFunc(sets, compareSets)
