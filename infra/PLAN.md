@@ -48,9 +48,6 @@ Forward-looking work only. What exists is described by the code.
   booting ones included, with their names and paid-through times, beside
   the relays' reports: from reports alone milp buys a booting node again at
   each solve, and from every node it would retire the k3s server.
-- Unroute relays that stop serving, through the DNS provider's health
-  checks or the reconciler: the sim's name answers only relays that serve
-  (`routedNow`), and the deployed Route53 records check nothing.
 - Boot a bought node into a relay from its `NodeSpec`: user data that
   joins the fleet's k3s cluster with the fleet's labels, as
   `infra/fleet/cloud-init.yaml.tftpl` does, so the relay DaemonSet and its

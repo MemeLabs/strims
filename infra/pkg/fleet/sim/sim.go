@@ -59,8 +59,8 @@ type Sim struct {
 	// records are the DNS name's records, by relay: a node's outlives it
 	// until it is unrouted.
 	records map[fleet.RelayID]*node
-	// routed are the relays the DNS name answered with at each tick.
-	routed    [][]*node
+	// names are the DNS name's records at each tick, by location.
+	names     [][]location
 	telemetry []*fleet.Telemetry
 
 	ctrl fleet.Controller
@@ -249,7 +249,7 @@ func (s *Sim) run(ctx context.Context) (*Result, error) {
 			a.advance()
 		}
 		s.land()
-		s.routed = append(s.routed, s.routedNow())
+		s.names = append(s.names, s.locationsNow())
 		s.rehome()
 		s.applyDemand()
 		s.connectPushes()
@@ -365,43 +365,104 @@ func (s *Sim) call(a action, f Fault, do func()) error {
 	return a.err
 }
 
-// routedNow are the relays the name answers with: routed and serving.
-func (s *Sim) routedNow() []*node {
-	var ns []*node
+// maxAnswer is the most records Route53 answers a multivalue name with.
+const maxAnswer = 8
+
+// location is the name's records at a location: the relays at one point,
+// at the two decimals Route53's geoproximity records take.
+type location struct {
+	lat, lng float64
+	nodes    []*node
+}
+
+// locationsNow are the name's records by location, every one: none is
+// health-checked, and a gone node's stays until it is unrouted.
+func (s *Sim) locationsNow() []location {
+	at := map[[2]int]int{}
+	var ls []location
 	for _, id := range sortedRelays(s.records) {
-		if n := s.records[id]; n.serving() {
-			ns = append(ns, n)
+		n := s.records[id]
+		loc := n.a.locations[n.n.Location]
+		k := [2]int{int(math.Round(loc.Lat * 100)), int(math.Round(loc.Lng * 100))}
+		i, ok := at[k]
+		if !ok {
+			i = len(ls)
+			at[k] = i
+			ls = append(ls, location{lat: float64(k[0]) / 100, lng: float64(k[1]) / 100})
 		}
+		ls[i].nodes = append(ls[i].nodes, n)
 	}
-	return ns
+	return ls
 }
 
-// nearest is the relay of ns with the least RTT from p.
-func nearest(p geo.Place, ns []*node) *node {
-	var best *node
-	var bestRTT time.Duration
+// answer is what the name answered a viewer in c with at tick k: the
+// records of the location nearest c, up to maxAnswer of them, which past
+// maxAnswer rotate by city and TTL period.
+func (s *Sim) answer(k int, c geo.City) []*node {
+	lat, lng := c.Coords()
+	var ns []*node
+	best := math.Inf(1)
+	for _, l := range s.names[k] {
+		if d := geo.GreatCircleKm(lat, lng, l.lat, l.lng); d < best {
+			ns, best = l.nodes, d
+		}
+	}
+	if len(ns) <= maxAnswer {
+		return ns
+	}
+	off := (int(c) + k/s.ttlTicks()) % len(ns)
+	out := make([]*node, maxAnswer)
+	for i := range out {
+		out[i] = ns[(off+i)%len(ns)]
+	}
+	return out
+}
+
+func (s *Sim) ttlTicks() int { return max(1, int((s.sc.Fleet.DNSTTL+s.tick-1)/s.tick)) }
+
+// serving are ns that serve, in order, and how many don't.
+func serving(ns []*node) ([]*node, int) {
+	var live []*node
 	for _, n := range ns {
-		if r := p.RTT(n.place); best == nil || r < bestRTT {
-			best, bestRTT = n, r
+		if n.serving() {
+			live = append(live, n)
 		}
 	}
-	return best
+	return live, len(ns) - len(live)
 }
 
-// resolve is the relay a viewer in c bootstraps through and the time a
-// stale answer cost it; nil if no relay answers.
-func (s *Sim) resolve(c geo.City) (*node, time.Duration) {
-	stale := s.k - int((s.sc.Fleet.DNSTTL+s.tick-1)/s.tick)
-	cached := s.routed[max(0, stale)]
-	n := nearest(geo.At(c), cached)
-	if n != nil && n.serving() {
-		return n, 0
+// dials is what dead addresses cost a client that tries an answer's
+// addresses in a random order until one connects: the dial timeout for
+// each dead one tried, dead/(live+1) of them on average.
+func (s *Sim) dials(dead, live int) time.Duration {
+	return time.Duration(float64(s.sc.Swarm.DialTimeout) * float64(dead) / float64(live+1))
+}
+
+// resolve is the relays a viewer in c may bootstrap through, the live
+// addresses of its answer in order, and what its dead addresses cost it.
+// The answer is the one cached the TTL ago; with no live address there,
+// the client tries each and resolves anew. None live is stranded.
+func (s *Sim) resolve(c geo.City) ([]*node, time.Duration) {
+	live, dead := serving(s.answer(max(0, s.k-s.ttlTicks()), c))
+	if len(live) > 0 {
+		return live, s.dials(dead, len(live))
 	}
-	cur := nearest(geo.At(c), s.routed[s.k])
-	if n == nil {
-		return cur, 0
+	cost := time.Duration(dead) * s.sc.Swarm.DialTimeout
+	live, dead = serving(s.answer(s.k, c))
+	return live, cost + s.dials(dead, len(live))
+}
+
+// spread splits n evenly over m, the remainder to m's members from off
+// on.
+func spread(n, m, off int) []int {
+	out := make([]int, m)
+	for i := range out {
+		out[i] = n / m
 	}
-	return cur, s.sc.Swarm.DialTimeout
+	for i := range n % m {
+		out[(off+i)%m]++
+	}
+	return out
 }
 
 func (s *Sim) node(id fleet.RelayID) *node {
@@ -427,7 +488,7 @@ func (s *Sim) liveStreams() []*stream {
 }
 
 // rehome moves viewers whose bootstrap relay stopped serving, and viewers
-// without one, to the relay the name answers with now.
+// without one, to the live relays the name answers with now.
 func (s *Sim) rehome() {
 	for _, st := range s.liveStreams() {
 		for _, k := range sortedKeys(st.viewers) {
@@ -436,21 +497,28 @@ func (s *Sim) rehome() {
 					continue
 				}
 			}
-			n := nearest(geo.At(k.city), s.routed[s.k])
-			if n == nil {
+			live, _ := serving(s.answer(s.k, k.city))
+			if len(live) == 0 {
 				if k.boot != (fleet.RelayID{}) {
-					st.move(k, fleet.RelayID{})
+					st.move(k, st.viewers[k], fleet.RelayID{})
 				}
 				continue
 			}
-			st.move(k, n.id())
+			n := st.viewers[k]
+			for i, m := range spread(n, len(live), st.d.ID+s.k) {
+				if m > 0 {
+					st.move(k, m, live[i].id())
+				}
+			}
 		}
 	}
 }
 
-func (st *stream) move(k vkey, to fleet.RelayID) {
-	n := st.viewers[k]
-	delete(st.viewers, k)
+// move moves n of k's viewers to the bootstrap relay to.
+func (st *stream) move(k vkey, n int, to fleet.RelayID) {
+	if st.viewers[k] -= n; st.viewers[k] <= 0 {
+		delete(st.viewers, k)
+	}
 	k.boot = to
 	st.viewers[k] += n
 }
@@ -499,13 +567,19 @@ func (s *Sim) applyDemand() {
 		if st == nil {
 			continue
 		}
-		boot, stale := s.resolve(c.City)
+		boots, dial := s.resolve(c.City)
 		k := vkey{city: c.City, class: c.Class}
-		if boot != nil {
-			k.boot = boot.id()
-			s.startup(st, c, boot, stale)
+		if len(boots) == 0 {
+			st.viewers[k] += c.N
+			continue
 		}
-		st.viewers[k] += c.N
+		for i, n := range spread(c.N, len(boots), st.d.ID+s.k) {
+			if n > 0 {
+				k.boot = boots[i].id()
+				s.startup(st, demand.Count{Cohort: c.Cohort, N: n}, boots[i], dial)
+				st.viewers[k] += n
+			}
+		}
 	}
 	for i, st := range s.streams {
 		if st != nil && st.d.End <= s.k {
@@ -563,18 +637,18 @@ func (st *stream) leave(c geo.City, cl demand.Class, n int) {
 	}
 }
 
-// connectPushes connects cloud pushes without an ingress to the relay the
-// name answers the streamer's city with.
+// connectPushes connects cloud pushes without an ingress to the first live
+// relay the name answers the streamer's city with.
 func (s *Sim) connectPushes() {
 	for _, st := range s.liveStreams() {
 		if st.d.Ingress != demand.CloudIngress || st.ingress != nil || s.now.Before(st.pushAt) {
 			continue
 		}
-		n, _ := s.resolve(st.d.Home)
-		if n == nil {
+		live, _ := s.resolve(st.d.Home)
+		if len(live) == 0 {
 			continue
 		}
-		st.ingress, st.holdersAt = n, 0
+		st.ingress, st.holdersAt = live[0], 0
 	}
 }
 
@@ -594,12 +668,12 @@ func (s *Sim) stopRelay(n *node) {
 }
 
 // startup records how long a cohort of joiners took to play.
-func (s *Sim) startup(st *stream, c demand.Count, boot *node, stale time.Duration) {
+func (s *Sim) startup(st *stream, c demand.Count, boot *node, dial time.Duration) {
 	sw := s.sc.Swarm
 	vp := geo.At(c.City)
 	lm := 2 * c.Class.Access.LastMile()
 	rtt := func(p geo.Place) time.Duration { return vp.RTT(p) + lm }
-	d := 50*time.Millisecond + stale + 3*rtt(boot.place)
+	d := 50*time.Millisecond + dial + 3*rtt(boot.place)
 	holders := s.holders(st)
 	if slices.Contains(holders, boot) {
 		d += rtt(boot.place)
