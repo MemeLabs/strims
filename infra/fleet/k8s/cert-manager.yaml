@@ -1,0 +1,20 @@
+# cert-manager, which k3s's helm-controller installs from the pinned chart.
+# Its namespace comes first so apply.sh can put route53-dns there.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cert-manager
+---
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: cert-manager
+  namespace: kube-system
+spec:
+  repo: https://charts.jetstack.io
+  chart: cert-manager
+  version: v1.21.3
+  targetNamespace: cert-manager
+  valuesContent: |-
+    crds:
+      enabled: true
