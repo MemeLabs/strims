@@ -40,7 +40,6 @@ use std::future::Future;
 
 use futures_util::future::LocalBoxFuture;
 use prost::Message;
-use strims_base::time::Time;
 use strims_kv::Kv;
 use strims_proto::chat::v1 as chat;
 use strims_proto::dao::v1::VersionVector;
@@ -518,7 +517,7 @@ pub(crate) async fn write_row<T: Table, K: Kv>(
     }
 
     if let (Some(replica), Some(rep)) = (tx.replica_id(), T::REPLICATION) {
-        let version = next_version(&rep, &mut m, p.as_ref(), replica, tx.now());
+        let version = next_version(&rep, &mut m, p.as_ref(), replica, tx);
         tx.replicate(Event {
             namespace: T::NS.0,
             id,
@@ -535,28 +534,32 @@ pub(crate) async fn write_row<T: Table, K: Kv>(
     Ok(m)
 }
 
-/// Versions a local write of `m` over `p` by `replica`: the write follows
-/// both records' versions. Resolves to the new version.
-fn next_version<R>(
+/// Versions a local write of `m` over `p` by `replica` in `tx`: the write
+/// follows both records' versions. Resolves to the new version.
+fn next_version<R, K: Kv>(
     rep: &Replication<R>,
     m: &mut R,
     p: Option<&R>,
     replica: u64,
-    now: Time,
+    tx: &WriteTx<K>,
 ) -> VersionVector {
     let pv = p.and_then(rep.version).cloned();
     let v = (rep.version_mut)(m).get_or_insert_with(VersionVector::default);
     if let Some(pv) = &pv {
         vv::upgrade(v, pv);
     }
-    vv::increment(v, replica, now);
+    if tx.keeps_times() {
+        vv::count(v, replica, tx.now());
+    } else {
+        vv::increment(v, replica, tx.now());
+    }
     v.clone()
 }
 
 /// Logs the deletion of `p` by `replica`.
 fn log_delete<T: Table, K: Kv>(tx: &mut WriteTx<K>, p: &mut T::Record, replica: u64) {
     if let Some(rep) = T::REPLICATION {
-        let version = next_version(&rep, p, None, replica, tx.now());
+        let version = next_version(&rep, p, None, replica, tx);
         tx.replicate(Event {
             namespace: T::NS.0,
             id: T::id(p),
@@ -655,7 +658,7 @@ pub(crate) async fn write_singleton<S: Singleton, K: Kv>(
     p: Option<&S::Record>,
 ) -> Result<S::Record, Error> {
     if let (Some(replica), Some(rep)) = (tx.replica_id(), S::REPLICATION) {
-        let version = next_version(&rep, &mut m, p, replica, tx.now());
+        let version = next_version(&rep, &mut m, p, replica, tx);
         tx.replicate(Event {
             namespace: S::NS.0,
             id: 0,

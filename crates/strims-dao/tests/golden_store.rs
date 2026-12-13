@@ -1188,8 +1188,8 @@ fn records_read_back() {
 }
 
 /// The version 8 recording opens upgraded: its networks whose server config
-/// it holds are owned, a change its device logs, and its other records read
-/// back as recorded.
+/// it holds are owned, a change its device logs at the record's time, and
+/// its other records read back as recorded.
 #[test]
 fn the_version_8_store_opens_upgraded() {
     let text =
@@ -1217,6 +1217,7 @@ fn the_version_8_store_opens_upgraded() {
                         after.value[&device],
                         before.value.get(&device).unwrap_or(&0) + 1
                     );
+                    assert_eq!(after.updated_at, before.updated_at);
                 } else {
                     assert_eq!(now.version, was.version);
                 }

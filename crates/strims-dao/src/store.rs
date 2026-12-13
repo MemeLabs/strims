@@ -143,7 +143,8 @@ impl<K: Kv> ProfileStore<K> {
     }
 
     /// Upgrades the store from format version `from`, writing as the
-    /// profile's device if it has one.
+    /// profile's device if it has one. The writes keep their records'
+    /// times, so a concurrent edit from another device wins over them.
     async fn upgrade(&self, from: u32, now: Time) -> Result<(), Error> {
         let mut tx = self.read().await?;
         let device = Profile::get(&mut tx).await?.map_or(0, |p| p.device_id);
@@ -151,6 +152,7 @@ impl<K: Kv> ProfileStore<K> {
         let mut tx = self
             .begin_write(now, (device != 0).then_some(device))
             .await?;
+        tx.keep_times = true;
         for version in from..STORE_VERSION {
             migrate::step(&mut tx, version).await?;
         }
@@ -224,6 +226,7 @@ impl<K: Kv> ProfileStore<K> {
             replication: Vec::new(),
             applying: None,
             reserved: None,
+            keep_times: false,
         })
     }
 
@@ -327,6 +330,7 @@ pub struct WriteTx<K: Kv> {
     replication: Vec<Event>,
     applying: Option<u64>,
     reserved: Option<(u64, u64)>,
+    keep_times: bool,
 }
 
 impl<K: Kv> private::Sealed for WriteTx<K> {}
@@ -363,6 +367,12 @@ impl<K: Kv> WriteTx<K> {
 
     pub(crate) fn set_applying(&mut self, replica: u64) {
         self.applying = Some(replica);
+    }
+
+    /// Whether the transaction's writes keep their records' times
+    /// ([`crate::vv::count`]).
+    pub(crate) fn keeps_times(&self) -> bool {
+        self.keep_times
     }
 
     /// The transaction's rng.

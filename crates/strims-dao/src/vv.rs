@@ -28,9 +28,23 @@ pub fn seed(replica: u64, now: Time) -> VersionVector {
 /// always timed after every write it follows. Picking the latest of
 /// concurrent writes by time then agrees with causality.
 pub fn increment(v: &mut VersionVector, replica: u64, now: Time) {
+    bump(v, replica);
+    v.updated_at = v.updated_at.saturating_add(1).max(now.unix_millis());
+}
+
+/// Records a write by `replica` that keeps the version's time, so it
+/// orders against concurrent writes as the write it follows does. A
+/// version with no time yet takes `now`.
+pub fn count(v: &mut VersionVector, replica: u64, now: Time) {
+    bump(v, replica);
+    if v.updated_at == 0 {
+        v.updated_at = now.unix_millis();
+    }
+}
+
+fn bump(v: &mut VersionVector, replica: u64) {
     let n = v.value.entry(replica).or_insert(0);
     *n = n.saturating_add(1);
-    v.updated_at = v.updated_at.saturating_add(1).max(now.unix_millis());
 }
 
 /// Raises `d` to at least `v` at every replica, and to `v`'s time if later.

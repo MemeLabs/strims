@@ -298,7 +298,8 @@ fn stores_open_at_the_versions_this_build_reads() {
 }
 
 /// A store at version 8 opens upgraded: the networks whose server config
-/// it holds become owned, a change its device logs.
+/// it holds become owned, a change its device logs. The change keeps the
+/// record's time, so a concurrent edit from another device wins over it.
 #[test]
 fn a_version_8_store_opens_upgraded() {
     let kv = MemoryKv::new();
@@ -327,21 +328,41 @@ fn a_version_8_store_opens_upgraded() {
 
     let t1 = T0 + Duration::from_secs(60);
     let opened = block(ProfileStore::open(kv.clone(), 1, key(), det_rng(2), t1)).unwrap();
-    block(async {
+    let upgraded = block(async {
         let mut tx = opened.read().await.unwrap();
         let version = StoreVersions::get(&mut tx).await.unwrap().unwrap();
         assert_eq!(version.version, STORE_VERSION);
         let upgraded = Networks::get(&mut tx, 10).await.unwrap().unwrap();
         assert!(upgraded.owned && upgraded.server_config.is_some());
-        let (before, after) = (held.version.unwrap(), upgraded.version.unwrap());
+        let (before, after) = (
+            held.version.as_ref().unwrap(),
+            upgraded.version.as_ref().unwrap(),
+        );
         assert_eq!(after.value[&77], before.value[&77] + 1);
-        assert_eq!(after.updated_at, t1.unix_millis());
+        assert_eq!(after.updated_at, before.updated_at);
         assert_eq!(Networks::get(&mut tx, 11).await.unwrap().unwrap(), joined);
         let all = EventLogs::get_all(&mut tx).await.unwrap();
         assert_eq!(all.len(), logs + 1);
         let last = all.iter().max_by_key(|l| l.id).unwrap();
         assert_eq!(last.checkpoint.as_ref().unwrap().id, 77);
+        upgraded
     });
+    // Another device renamed the network before it heard of the upgrade.
+    let mut renamed = held;
+    renamed.alias = "renamed".into();
+    crate::vv::increment(
+        renamed.version.as_mut().unwrap(),
+        88,
+        T0 + Duration::from_secs(1),
+    );
+    let resolve = Networks::REPLICATION.unwrap().resolve;
+    for n in [
+        resolve(renamed.clone(), &upgraded),
+        resolve(upgraded.clone(), &renamed),
+    ] {
+        assert_eq!(n.alias, "renamed");
+        assert!(n.owned);
+    }
     // An upgraded store opens as it is.
     block(ProfileStore::open(kv.clone(), 1, key(), det_rng(3), t1)).unwrap();
 }
