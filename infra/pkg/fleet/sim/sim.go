@@ -353,16 +353,25 @@ func (s *Sim) fault(kind string, f Fault) string {
 
 // call is an action that passed its checks: recorded with its fault, its
 // effect landing after f's delay unless the fault drops it.
-func (s *Sim) call(a action, f Fault, do func()) error {
-	switch a.fault = s.fault(a.kind, f); a.fault {
-	case "fail", "ambiguous":
-		a.err = errTimeout
+func (s *Sim) call(a action, f Fault, do func()) error { return s.callAll(a.kind, []action{a}, f, do) }
+
+// callAll is one call of kind making the actions as, which passed their
+// checks: each recorded with the call's fault, their effect landing together
+// after f's delay unless the fault drops it.
+func (s *Sim) callAll(kind string, as []action, f Fault, do func()) error {
+	fault := s.fault(kind, f)
+	var err error
+	if fault == "fail" || fault == "ambiguous" {
+		err = errTimeout
 	}
-	s.record(a)
-	if a.fault != "fail" && a.fault != "lost" {
+	for _, a := range as {
+		a.fault, a.err = fault, err
+		s.record(a)
+	}
+	if fault != "fail" && fault != "lost" {
 		s.later(f.Delay, do)
 	}
-	return a.err
+	return err
 }
 
 // maxAnswer is the most records Route53 answers a multivalue name with.
@@ -871,26 +880,43 @@ func (e *env) Unassign(_ context.Context, swarm fleet.SwarmID, relay fleet.Relay
 	})
 }
 
-func (e *env) SetRouted(_ context.Context, relay fleet.RelayID, routed bool) error {
+// SetRouted is one update of the name. Relays already as asked drop out,
+// and a gone node's route fails alone; the rest is one call, its records
+// landing together.
+func (e *env) SetRouted(_ context.Context, routed map[fleet.RelayID]bool) (map[fleet.RelayID]error, error) {
 	s := e.s
-	if !routed {
-		if s.records[relay] == nil {
-			return nil
+	var failed map[fleet.RelayID]error
+	var as []action
+	for _, id := range sortedRelays(routed) {
+		if !routed[id] {
+			if s.records[id] != nil {
+				as = append(as, action{kind: "unroute", relay: id})
+			}
+			continue
 		}
-		return s.call(action{kind: "unroute", relay: relay}, s.sc.Actions.Route, func() { delete(s.records, relay) })
+		if n := s.node(id); n == nil || n.n.State == cloud.StateDeleting || n.n.State == cloud.StateFailed {
+			err := fmt.Errorf("sim: no relay %v: %w", id, cloud.ErrNotFound)
+			s.record(action{kind: "route", relay: id, err: err})
+			if failed == nil {
+				failed = map[fleet.RelayID]error{}
+			}
+			failed[id] = err
+			continue
+		}
+		if s.records[id] == nil {
+			as = append(as, action{kind: "route", relay: id})
+		}
 	}
-	n := s.node(relay)
-	if n == nil || n.n.State == cloud.StateDeleting || n.n.State == cloud.StateFailed {
-		err := fmt.Errorf("sim: no relay %v: %w", relay, cloud.ErrNotFound)
-		s.record(action{kind: "route", relay: relay, err: err})
-		return err
+	if len(as) == 0 {
+		return failed, nil
 	}
-	if s.records[relay] != nil {
-		return nil
-	}
-	return s.call(action{kind: "route", relay: relay}, s.sc.Actions.Route, func() {
-		if n := s.node(relay); n != nil && n.n.State != cloud.StateDeleting && n.n.State != cloud.StateFailed {
-			s.records[relay] = n
+	return failed, s.callAll("route", as, s.sc.Actions.Route, func() {
+		for _, a := range as {
+			if a.kind == "unroute" {
+				delete(s.records, a.relay)
+			} else if n := s.node(a.relay); n != nil && n.n.State != cloud.StateDeleting && n.n.State != cloud.StateFailed {
+				s.records[a.relay] = n
+			}
 		}
 	})
 }

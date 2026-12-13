@@ -467,17 +467,44 @@ func (r *Reconciler) apply(ctx context.Context, w World, d *fleet.Desired, shown
 	}
 	ids := slices.SortedFunc(maps.Keys(shown), compareRelays)
 
+	// The pass's DNS changes go as one update: retiring relays and strays
+	// unrouted, kept relays routed or unrouted as the controller wants. A
+	// stray it wants routed moves in the same update.
+	dns := map[fleet.RelayID]bool{}
+	for _, id := range ids {
+		if !d.Keep[id] && rep[id] != nil && routed(id) {
+			dns[id] = false
+		}
+	}
+	// Strays go whatever the controller wants.
+	for _, id := range raw.Strays {
+		if f := r.routes[id]; f == nil || f.want {
+			dns[id] = false
+		}
+	}
 	for _, id := range ids {
 		rr := rep[id]
-		if d.Keep[id] || rr == nil {
+		if !d.Keep[id] || rr == nil || rr.State == cloud.StateDeleting || r.deletes[id] != nil {
 			continue
 		}
-		if routed(id) {
-			if err := r.route(ctx, w, id, false); err != nil {
-				return err
-			}
+		cur := routed(id)
+		if on, ok := dns[id]; ok && !on {
+			cur = false
 		}
-		if rr.State == cloud.StateDeleting || r.deletes[id] != nil {
+		switch want := d.Routed[id]; {
+		case want && !cur && rr.Serving:
+			dns[id] = true
+		case !want && cur:
+			dns[id] = false
+		}
+	}
+	if err := r.setRouted(ctx, w, dns); err != nil {
+		return err
+	}
+
+	for _, id := range ids {
+		rr := rep[id]
+		if d.Keep[id] || rr == nil || rr.State == cloud.StateDeleting || r.deletes[id] != nil {
 			continue
 		}
 		// A serving relay goes once the reports show it unrouted for the
@@ -495,36 +522,8 @@ func (r *Reconciler) apply(ctx context.Context, w World, d *fleet.Desired, shown
 		}
 	}
 
-	// Strays go whatever the controller wants.
-	for _, id := range slices.SortedFunc(slices.Values(raw.Strays), compareRelays) {
-		if f := r.routes[id]; f != nil && !f.want {
-			continue
-		}
-		if err := r.route(ctx, w, id, false); err != nil {
-			return err
-		}
-	}
-
 	if err := r.buy(ctx, w, d, raw); err != nil {
 		return err
-	}
-
-	for _, id := range ids {
-		rr := rep[id]
-		if !d.Keep[id] || rr == nil || rr.State == cloud.StateDeleting || r.deletes[id] != nil {
-			continue
-		}
-		want := d.Routed[id]
-		switch cur := routed(id); {
-		case want && !cur && rr.Serving:
-			if err := r.route(ctx, w, id, true); err != nil {
-				return err
-			}
-		case !want && cur:
-			if err := r.route(ctx, w, id, false); err != nil {
-				return err
-			}
-		}
 	}
 
 	ingress := map[fleet.SwarmID]fleet.RelayID{}
@@ -584,32 +583,68 @@ func within(ts []time.Time, now time.Time) []time.Time {
 	return ts[i:]
 }
 
-func (r *Reconciler) route(ctx context.Context, w World, id fleet.RelayID, on bool) error {
+// dnsKey backs off the DNS after a failed update.
+const dnsKey = "dns"
+
+// setRouted sends the pass's DNS changes, m, as one update, but for relays
+// backing off. Each relay is logged as a route or an unroute; a relay's own
+// failure backs it off, and a failed update the DNS. It fails only when ctx
+// ends.
+func (r *Reconciler) setRouted(ctx context.Context, w World, m map[fleet.RelayID]bool) error {
 	now := w.Now()
-	a := Action{At: now, Kind: Route, Relay: id}
-	if !on {
-		a.Kind = Unroute
-	}
-	if r.waiting(relayKey(id), now) {
+	if r.waiting(dnsKey, now) {
 		return nil
+	}
+	send := map[fleet.RelayID]bool{}
+	for id, on := range m {
+		if !r.waiting(relayKey(id), now) {
+			send[id] = on
+		}
+	}
+	if len(send) == 0 {
+		return nil
+	}
+	ids := slices.SortedFunc(maps.Keys(send), compareRelays)
+	action := func(id fleet.RelayID) Action {
+		a := Action{At: now, Kind: Route, Relay: id}
+		if !send[id] {
+			a.Kind = Unroute
+		}
+		return a
 	}
 	if r.Frozen {
-		a.Held = "frozen"
-		r.log(a)
+		for _, id := range ids {
+			a := action(id)
+			a.Held = "frozen"
+			r.log(a)
+		}
 		return nil
 	}
-	err := w.DNS().SetRouted(ctx, id, on)
-	a.Err = err
-	r.log(a)
+	failed, err := w.DNS().SetRouted(ctx, send)
+	for _, id := range ids {
+		a := action(id)
+		if a.Err = failed[id]; a.Err == nil {
+			a.Err = err
+		}
+		r.log(a)
+	}
 	switch {
-	case err == nil:
-		r.ok(relayKey(id))
-		r.routes[id] = &flight{want: on, at: now}
-	case ctx.Err() != nil:
+	case err != nil && ctx.Err() != nil:
 		return ctx.Err()
-	case errors.Is(err, cloud.ErrNotFound):
-	default:
-		r.fail(relayKey(id), now, r.Backoff, r.MaxBackoff)
+	case err != nil:
+		r.fail(dnsKey, now, r.Backoff, r.MaxBackoff)
+		return nil
+	}
+	r.ok(dnsKey)
+	for _, id := range ids {
+		switch ferr := failed[id]; {
+		case ferr == nil:
+			r.ok(relayKey(id))
+			r.routes[id] = &flight{want: send[id], at: now}
+		case errors.Is(ferr, cloud.ErrNotFound):
+		default:
+			r.fail(relayKey(id), now, r.Backoff, r.MaxBackoff)
+		}
 	}
 	return nil
 }

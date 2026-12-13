@@ -88,8 +88,8 @@ func liveCheck(t *testing.T, c *route53.Client, pause time.Duration) {
 	}
 	update := func(d *DNS, routed map[fleet.RelayID]bool) {
 		t.Helper()
-		if failed, err := d.Update(ctx, routed); err != nil || failed != nil {
-			t.Fatalf("Update(%v): %v, %v", routed, failed, err)
+		if failed, err := d.SetRouted(ctx, routed); err != nil || failed != nil {
+			t.Fatalf("SetRouted(%v): %v, %v", routed, failed, err)
 		}
 	}
 	routedAre := func(d *DNS, routed, astray []fleet.RelayID) {

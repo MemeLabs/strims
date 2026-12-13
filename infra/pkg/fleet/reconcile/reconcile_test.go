@@ -147,25 +147,41 @@ func (w *world) Unassign(_ context.Context, s fleet.SwarmID, id fleet.RelayID) e
 	return nil
 }
 
-func (w *world) SetRouted(_ context.Context, id fleet.RelayID, on bool) error {
-	verb := "route"
-	if !on {
-		verb = "unroute"
+// SetRouted logs each relay's call; any of them failing or lost fails or
+// loses the whole update.
+func (w *world) SetRouted(_ context.Context, routed map[fleet.RelayID]bool) (map[fleet.RelayID]error, error) {
+	ids := slices.SortedFunc(maps.Keys(routed), compareRelays)
+	var err error
+	lost := false
+	for _, id := range ids {
+		verb := "route"
+		if !routed[id] {
+			verb = "unroute"
+		}
+		key := verb + " " + id.Node
+		if e := w.call(key); e != nil && err == nil {
+			err = e
+		}
+		lost = lost || w.lost[key]
 	}
-	key := verb + " " + id.Node
-	if err := w.call(key); err != nil || w.lost[key] {
-		return err
+	if err != nil || lost {
+		return nil, err
 	}
-	if !on && w.strays[id] {
+	var failed map[fleet.RelayID]error
+	for _, id := range ids {
+		stray := w.strays[id]
 		delete(w.strays, id)
-		return nil
+		switch r := w.relays[id]; {
+		case r != nil:
+			r.routed = routed[id]
+		case routed[id] || !stray:
+			if failed == nil {
+				failed = map[fleet.RelayID]error{}
+			}
+			failed[id] = cloud.ErrNotFound
+		}
 	}
-	r := w.relays[id]
-	if r == nil {
-		return cloud.ErrNotFound
-	}
-	r.routed = on
-	return nil
+	return failed, nil
 }
 
 // account sells plan p at locations l and m.
@@ -298,7 +314,7 @@ func TestConvergesOnceAndHolds(t *testing.T) {
 	t0 := w.now
 	c := &fixed{want: keepAll([]fleet.RelayID{r1}, "b1")}
 	l := &reconcile.Loop{Controller: c, Reconciler: reconcile.New(config())}
-	want(t, "first", step(t, l, w), "create b1", "route n1", "assign s1 n1")
+	want(t, "first", step(t, l, w), "route n1", "create b1", "assign s1 n1")
 	// The reports don't show the actions yet: the controller sees them in
 	// flight, and nothing is made again.
 	want(t, "unreported", step(t, l, w))
@@ -494,7 +510,7 @@ func TestLimitsAndFrozen(t *testing.T) {
 	}
 	l = &reconcile.Loop{Controller: &fixed{want: keepAll([]fleet.RelayID{r1}, "x")}, Reconciler: rc}
 	want(t, "frozen", step(t, l, w))
-	if !slices.Equal(would, []string{"create", "route", "assign"}) {
+	if !slices.Equal(would, []string{"route", "create", "assign"}) {
 		t.Errorf("frozen would %q", would)
 	}
 }
@@ -547,6 +563,9 @@ func TestOnlyShownRelaysRetire(t *testing.T) {
 	}
 }
 
+// TestUnroutesStrays unroutes relays whose nodes the accounts no longer
+// list: an unroute lost holds until its deadline, and a failed update backs
+// the DNS off.
 func TestUnroutesStrays(t *testing.T) {
 	w := newWorld("a")
 	r1, r2 := w.add("a", "r1", true), w.add("a", "r2", true)
@@ -554,24 +573,55 @@ func TestUnroutesStrays(t *testing.T) {
 	l := &reconcile.Loop{Controller: &fixed{want: keepAll(nil)}, Reconciler: reconcile.New(config())}
 	want(t, "settled", step(t, l, w))
 	w.vanish(r1)
-	w.vanish(r2)
 	w.lost["unroute n1"] = true
+	w.report()
+	want(t, "stray", step(t, l, w), "unroute n1")
+	delete(w.lost, "unroute n1")
+	for i := 1; i < 5; i++ {
+		want(t, fmt.Sprint("held ", i), step(t, l, w))
+	}
+	want(t, "deadline", step(t, l, w), "unroute n1")
+	w.vanish(r2)
 	w.fail["unroute n2"] = errors.New("timeout")
 	w.report()
-	want(t, "strays", step(t, l, w), "unroute n1", "unroute n2")
-	delete(w.lost, "unroute n1")
+	want(t, "failed", step(t, l, w), "unroute n2")
 	delete(w.fail, "unroute n2")
-	// n1's unroute, lost, holds until its deadline; n2's backs off.
 	want(t, "backing off", step(t, l, w))
 	want(t, "backed off", step(t, l, w), "unroute n2")
-	w.report()
-	want(t, "held 3", step(t, l, w))
-	want(t, "held 4", step(t, l, w))
-	want(t, "deadline", step(t, l, w), "unroute n1")
 	w.report()
 	want(t, "gone", step(t, l, w))
 	if len(w.strays) != 0 {
 		t.Errorf("strays left: %v", w.strays)
+	}
+}
+
+// TestFailedUpdateBacksOffTheDNS holds every DNS change for the backoff
+// after a failed update, a relay's that wasn't in it too, while deletes and
+// assigns go on.
+func TestFailedUpdateBacksOffTheDNS(t *testing.T) {
+	w := newWorld("a")
+	r1, r2, r3, r4 := w.add("a", "r1", false), w.add("a", "r2", false), w.add("a", "r3", false), w.add("a", "r4", false)
+	w.relays[r3].serving, w.relays[r4].serving = false, false
+	w.swarms["s1"] = nil
+	w.report()
+	desired := func(env fleet.Env) *fleet.Desired {
+		d := keepAll([]fleet.RelayID{r1})(env)
+		delete(d.Keep, r3)
+		delete(d.Routed, r3)
+		return d
+	}
+	l := &reconcile.Loop{Controller: &fixed{want: desired}, Reconciler: reconcile.New(config())}
+	w.fail["route n2"] = errors.New("timeout")
+	want(t, "failed", step(t, l, w), "route n1", "route n2", "delete n3", "assign s1 n1")
+	delete(w.fail, "route n2")
+	w.relays[r4].serving = true
+	w.report()
+	want(t, "backing off", step(t, l, w))
+	want(t, "backed off", step(t, l, w), "route n1", "route n2", "route n4")
+	w.report()
+	want(t, "settled", step(t, l, w))
+	if !w.relays[r1].routed || !w.relays[r2].routed || !w.relays[r4].routed {
+		t.Errorf("routed: %v %v %v", w.relays[r1].routed, w.relays[r2].routed, w.relays[r4].routed)
 	}
 }
 
@@ -592,7 +642,7 @@ func (w *world) astray(id fleet.RelayID) {
 }
 
 // TestRoutesAnAstrayRelayAgain unroutes listed relays whose records are out
-// of place, and routes again in the same step the one the controller wants.
+// of place, and moves the one the controller wants routed, in one update.
 func TestRoutesAnAstrayRelayAgain(t *testing.T) {
 	w := newWorld("a")
 	r1, r2 := w.add("a", "r1", true), w.add("a", "r2", false)
@@ -607,7 +657,7 @@ func TestRoutesAnAstrayRelayAgain(t *testing.T) {
 	w.astray(r1)
 	w.astray(r2)
 	w.report()
-	want(t, "astray", step(t, l, w), "unroute n1", "unroute n2", "route n1")
+	want(t, "astray", step(t, l, w), "route n1", "unroute n2")
 	w.report()
 	want(t, "moved", step(t, l, w))
 	if len(w.strays) != 0 || !w.relays[r1].routed || w.relays[r2].routed {

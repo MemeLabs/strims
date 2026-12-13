@@ -95,23 +95,14 @@ func Open(entry *yaml.Node, opts ...func(*route53.Options)) (*route53.Client, er
 	return route53.New(route53.Options{Region: "us-east-1", Credentials: creds}, opts...), nil
 }
 
-// SetRouted routes or unroutes one relay: an Update of it alone.
-func (d *DNS) SetRouted(ctx context.Context, relay fleet.RelayID, routed bool) error {
-	failed, err := d.Update(ctx, map[fleet.RelayID]bool{relay: routed})
-	if ferr := failed[relay]; ferr != nil {
-		return ferr
-	}
-	return err
-}
-
-// Update routes each relay routed maps to true and unroutes each it maps to
-// false. A routed relay's records go to its anchor's group, and any it has
+// SetRouted routes each relay routed maps to true and unroutes each it maps
+// to false. A routed relay's records go to its anchor's group, and any it has
 // elsewhere go; unrouting works whether or not the relay's node still exists,
 // and a relay without records is a no-op. Failed are the relays it couldn't
 // look up, left as they were. An update Route53 rejects is rebuilt from a
 // fresh listing and sent again; err is a second rejection, after which the
 // next update lists first.
-func (d *DNS) Update(ctx context.Context, routed map[fleet.RelayID]bool) (failed map[fleet.RelayID]error, err error) {
+func (d *DNS) SetRouted(ctx context.Context, routed map[fleet.RelayID]bool) (failed map[fleet.RelayID]error, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	gone := map[fleet.RelayID]bool{}

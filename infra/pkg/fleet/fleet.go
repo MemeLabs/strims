@@ -102,9 +102,13 @@ type SwarmControl interface {
 	Unassign(ctx context.Context, swarm SwarmID, relay RelayID) error
 }
 
-// DNS sets which relays the latency-routed name answers with.
+// DNS sets which relays the relays' name answers with.
 type DNS interface {
-	SetRouted(ctx context.Context, relay RelayID, routed bool) error
+	// SetRouted routes the relays routed maps to true and unroutes those it
+	// maps to false, in one update. Failed are the relays it left as they
+	// were, with why; err is an update that failed, after which any of the
+	// rest may or may not have changed.
+	SetRouted(ctx context.Context, routed map[RelayID]bool) (failed map[RelayID]error, err error)
 }
 
 // Telemetry is what the relays last reported.

@@ -58,9 +58,18 @@ func (w *world) relay(f *cloudtest.Fake, loc string, v6 bool) fleet.RelayID {
 
 func (w *world) set(t *testing.T, id fleet.RelayID, on bool) {
 	t.Helper()
-	if err := w.dns.SetRouted(t.Context(), id, on); err != nil {
+	if err := w.setErr(t, id, on); err != nil {
 		t.Fatalf("SetRouted(%v, %v): %v", id, on, err)
 	}
+}
+
+// setErr routes or unroutes id alone: its own failure, or the update's.
+func (w *world) setErr(t *testing.T, id fleet.RelayID, on bool) error {
+	failed, err := w.dns.SetRouted(t.Context(), map[fleet.RelayID]bool{id: on})
+	if failed[id] != nil {
+		return failed[id]
+	}
+	return err
 }
 
 func (w *world) answer(t types.RRType, at [2]float64) []string {
@@ -208,7 +217,7 @@ func TestUnroutingAGoneNode(t *testing.T) {
 	if err := w.a.Delete(t.Context(), n.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.dns.SetRouted(t.Context(), id, true); !errors.Is(err, cloud.ErrNotFound) {
+	if err := w.setErr(t, id, true); !errors.Is(err, cloud.ErrNotFound) {
 		t.Errorf("routing a gone node: %v, want ErrNotFound", err)
 	}
 	w.set(t, id, false)
@@ -339,7 +348,7 @@ func TestFailingTwiceReturns(t *testing.T) {
 	f, e := w.relay(w.a, "fra", false), w.relay(w.a, "ewr", false)
 	w.set(t, f, true)
 	w.api.failNext = 2
-	if err := w.dns.SetRouted(t.Context(), e, true); !errors.Is(err, errFailed) {
+	if err := w.setErr(t, e, true); !errors.Is(err, errFailed) {
 		t.Fatalf("SetRouted: %v, want the fake's failure", err)
 	}
 	if w.api.lists != 2 {
@@ -370,11 +379,11 @@ func TestAnchorQuota(t *testing.T) {
 	}
 	f := w.relay(w.a, "fra", false)
 	n, sent := w.api.changes, w.api.requests
-	if err := w.dns.SetRouted(t.Context(), f, true); err == nil || w.api.requests != sent {
+	if err := w.setErr(t, f, true); err == nil || w.api.requests != sent {
 		t.Fatalf("routing a 31st anchor: %v after %d requests, want an error before any", err, w.api.requests-sent)
 	}
-	if failed, err := w.dns.Update(t.Context(), map[fleet.RelayID]bool{planted[0]: false, f: true}); err != nil || failed != nil {
-		t.Fatalf("Update: %v, %v", failed, err)
+	if failed, err := w.dns.SetRouted(t.Context(), map[fleet.RelayID]bool{planted[0]: false, f: true}); err != nil || failed != nil {
+		t.Fatalf("SetRouted: %v, %v", failed, err)
 	}
 	if w.api.changes != n+1 || w.aliasAt(atSea(0)) || !w.aliasAt(anchorGroup(50.11, 8.68)) {
 		t.Errorf("%d changes, sea alias %v, Frankfurt's %v; want 1, false, true", w.api.changes-n, w.aliasAt(atSea(0)), w.aliasAt(anchorGroup(50.11, 8.68)))
@@ -413,8 +422,8 @@ func TestLargeMoveSplits(t *testing.T) {
 	}
 	w.restart()
 	n := w.api.changes
-	if failed, err := w.dns.Update(t.Context(), routed); err != nil || failed != nil {
-		t.Fatalf("Update: %v, %v", failed, err)
+	if failed, err := w.dns.SetRouted(t.Context(), routed); err != nil || failed != nil {
+		t.Fatalf("SetRouted: %v, %v", failed, err)
 	}
 	if w.api.changes != n+2 {
 		t.Errorf("%d requests, want 2", w.api.changes-n)
