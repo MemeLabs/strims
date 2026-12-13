@@ -1,6 +1,8 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
+//go:generate go run ./anchorgen
+
 package geo
 
 import "math"
@@ -11,6 +13,9 @@ type Anchor struct{ Lat, Lng float64 }
 
 // MaxAnchors is Route53's quota of geoproximity records per name and type.
 const MaxAnchors = 30
+
+// MaxAnchorKm is the farthest a location may be from its anchor.
+const MaxAnchorKm = 300
 
 // AnchorOf is the anchor nearest a point.
 func AnchorOf(lat, lng float64) Anchor {
