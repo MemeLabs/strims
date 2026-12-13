@@ -6,7 +6,7 @@
 
   config.py tofu-env             export lines for tofu.sh
   config.py zone                 the root zone's name
-  config.py cert-manager-secret  cert-manager's Route53 key, as a Secret
+  config.py cert-manager-secret  the relay zone's Route53 key, as cert-manager's Secret
 """
 import json
 import os
@@ -72,7 +72,7 @@ def tofu_env(c):
 
 
 def cert_manager_secret(c):
-    a = entry(c, "dns", "cert_manager", "route53", "key", "secret")
+    a = entry(c, "dns", "relay_zone", "route53", "key", "secret")
     print(json.dumps({
         "apiVersion": "v1",
         "kind": "Secret",
