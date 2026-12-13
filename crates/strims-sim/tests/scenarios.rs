@@ -26,9 +26,9 @@ use strims_sim::stream::Join;
 use strims_sim::tables::UP_COUNTERS;
 use strims_sim::topology::{random_graph, random_hub, random_mesh};
 use strims_sim::{
-    Arrivals, Binding, ClockSkew, Competing, Fault, HostClass, HostIx, Invariants, NetworkSpec,
-    ParentLoss, PeerMessages, Report, Scenario, SctpProfile, SendBuffer, SwarmSpec, Transport,
-    UploadIdeal, VpnProbes, knob, stream_minutes, sweep, sweep_at, sweep_from, sweep_n,
+    Arrivals, Binding, ClockSkew, Competing, Departure, Fault, HostClass, HostIx, Invariants,
+    NetworkSpec, ParentLoss, PeerMessages, Report, Scenario, SctpProfile, SendBuffer, SwarmSpec,
+    Transport, UploadIdeal, VpnProbes, knob, stream_minutes, sweep, sweep_at, sweep_from, sweep_n,
 };
 use strims_vpn::Routing;
 use strims_wan::live::{Encoder, Sign};
@@ -6027,16 +6027,29 @@ fn city_knob(name: &str, default: City) -> City {
 
 /// `STRIMS_SIM_VIEWERS` residential viewers (default [`RELAY_VIEWERS`]) in
 /// `STRIMS_SIM_AUDIENCE_CITY` (default new-york), the seed there on cable,
-/// and a relay of the swarm in a datacenter in `STRIMS_SIM_RELAY_CITY`
-/// (default the audience's) with an uplink of `STRIMS_SIM_RELAY_MBIT`
-/// Mbit/s (default the datacenter's). Every viewer dials the relay over
-/// WebSocket, as one bootstrapped through it does, and draws
-/// [`CABLE_DEGREE`] links to others; the seed dials the relay and links
-/// [`CABLE_SEED_DEGREE`] viewers. The stream is [`munro_swarm`]'s of
-/// `STRIMS_SIM_MBIT` Mibit/s (default [`RELAY_STREAM_MBIT`]).
+/// and `STRIMS_SIM_RELAYS` relays of the swarm (default 1) in datacenters
+/// in `STRIMS_SIM_RELAY_CITY` (default the audience's), each with an uplink
+/// of `STRIMS_SIM_RELAY_MBIT` Mbit/s (default the datacenter's). Every
+/// viewer dials each relay over WebSocket, as one bootstrapped through it
+/// does, and draws [`CABLE_DEGREE`] links to others; the seed dials each
+/// relay and links [`CABLE_SEED_DEGREE`] viewers. The stream is
+/// [`munro_swarm`]'s of `STRIMS_SIM_MBIT` Mibit/s (default
+/// [`RELAY_STREAM_MBIT`]). With `STRIMS_SIM_RELAY_LEAVE` (`abrupt` or
+/// `graceful`), the first relay leaves so at `STRIMS_SIM_RELAY_LEAVE_SECS`
+/// (default 60).
 #[allow(clippy::panic)] // a mistyped setting fails its test
 fn wan_relay_scenario(seed: u64) -> Scenario {
     let viewers = knob("STRIMS_SIM_VIEWERS").unwrap_or(RELAY_VIEWERS);
+    let relays = knob("STRIMS_SIM_RELAYS").unwrap_or(1usize);
+    if relays == 0 {
+        panic!("STRIMS_SIM_RELAYS=0: wan_relay has a relay at least");
+    }
+    let leave = knob::<String>("STRIMS_SIM_RELAY_LEAVE").map(|l| match l.as_str() {
+        "abrupt" => Departure::Abrupt,
+        "graceful" => Departure::Graceful,
+        _ => panic!("STRIMS_SIM_RELAY_LEAVE={l}: abrupt or graceful"),
+    });
+    let leave_at = knob::<u64>("STRIMS_SIM_RELAY_LEAVE_SECS").unwrap_or(60);
     let mbit = knob("STRIMS_SIM_MBIT").unwrap_or(RELAY_STREAM_MBIT);
     let audience = city_knob("STRIMS_SIM_AUDIENCE_CITY", City::NewYork);
     let relay_city = city_knob("STRIMS_SIM_RELAY_CITY", audience);
@@ -6048,12 +6061,19 @@ fn wan_relay_scenario(seed: u64) -> Scenario {
         }
         relay_site = relay_site.with_up(up);
     }
-    let mut s = Scenario::new(&format!(
+    let mut name = format!(
         "wan_relay x{viewers} {mbit} Mibit/s in {} relay {} {} Mbit/s",
         audience.name(),
         relay_city.name(),
         relay_site.profile.up / 125_000,
-    ));
+    );
+    if relays > 1 {
+        name += &format!(" x{relays}");
+    }
+    if let Some(how) = leave {
+        name += &format!(" leaves {how:?} at {leave_at} s");
+    }
+    let mut s = Scenario::new(&name);
     let mut rng = det_rng(seed);
     let seed_host = s.host_at("seed", Site::new(audience, Access::Cable));
     let relay = s.host_at("relay", relay_site);
@@ -6065,9 +6085,20 @@ fn wan_relay_scenario(seed: u64) -> Scenario {
     random_hub(&mut s, &mut rng, relay, &vs, vs.len(), 1.0);
     random_hub(&mut s, &mut rng, seed_host, &vs, CABLE_SEED_DEGREE, 0.0);
     random_graph(&mut s, &mut rng, &vs, CABLE_DEGREE, 0.0);
+    let mut all = vec![relay];
+    for i in 1..relays {
+        let r = s.host_at(&format!("relay{i}"), relay_site);
+        s.link(seed_host, r, Transport::Ws);
+        random_hub(&mut s, &mut rng, r, &vs, vs.len(), 1.0);
+        all.push(r);
+    }
     let mut swarm = munro_swarm(seed_host, vs, mbit);
-    swarm.relays = vec![relay];
-    munro_stream(s, swarm)
+    swarm.relays = all;
+    let mut s = munro_stream(s, swarm);
+    if let Some(how) = leave {
+        s.at(secs(leave_at), Fault::Depart(relay, how));
+    }
+    s
 }
 
 /// Sound frames and invariants, and the relay sent data.
