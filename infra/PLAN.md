@@ -16,22 +16,28 @@ Forward-looking work only. What exists is described by the code.
   record.
 - Route cloud pushes to their ingress relay through the same latency name.
 - Have relays report what `fleet.Telemetry` carries: state, egress, the
-  swarms they seed and their upload to each, and each swarm's demand as
-  their peer index shows it. A swarm's upload is a byte total the ppspp
-  runner keeps per swarm under either controller, reported beside the
-  swarm in the node's metrics (`SwarmInfo`), from which the controller
-  takes rates: per-channel stats are finer than it needs, and a channel's
-  go when it closes. A viewer opening a swarm publishes a record for it
-  to its links, its bootstrap relay's among them: a relay reports per
-  swarm, by the record's hash, the exact set of hosts whose records it
-  holds, each as the first 4 bytes of its host id's SHA-256, and the
-  controller counts each viewer once by the sets' union across relays.
-  The store's bound (`peer_index_max_records`, 5,120 records per network)
-  holds a relay's sets to 20 KiB; raise it on relays that undercount.
-  That aggregate demand drives placement, in place of the relay a viewer
-  bootstrapped through (`SwarmReport.Viewers` today): a viewer finds an
-  autoseeding relay near it through peer exchange, whichever relay it
-  bootstrapped through.
+  swarms they seed and their upload to each, and each swarm's viewers by
+  where they are. A swarm's upload is a byte total the ppspp runner keeps
+  per swarm under either controller, reported beside the swarm in the
+  node's metrics (`SwarmInfo`), from which the controller takes rates:
+  per-channel stats are finer than it needs, and a channel's go when it
+  closes. A viewer opening a swarm publishes a record for it to its links,
+  its bootstrap relay's among them. Give each vnic link its transport's
+  remote address (the TCP or WebSocket peer, WebRTC's selected remote
+  candidate), which links lack today: a relay keeps with each record it
+  stores the address of the link it came over, truncated to its /24 (IPv4)
+  or /48 (IPv6), and reports per swarm, by the record's hash, each holder
+  as the first 4 bytes of its host id's SHA-256 with that prefix. The
+  controller counts each viewer once by its hash across relays and places
+  it at a GeoIP city database's coordinates for its prefix (DB-IP's
+  IP-to-City Lite, CC BY): the controller alone holds the database, and
+  keeps places, never prefixes. `SwarmReport.Viewers` becomes viewers by
+  place, which the sim fills from its viewers' cities, and the controllers
+  weight hubs and regions by it: the relay a viewer bootstrapped through,
+  which they weight by today, places it only when a relay stood near it as
+  it joined. The store's bound (`peer_index_max_records`, 5,120 records
+  per network) holds a relay's report under 80 KiB; raise it on relays
+  that undercount.
 - Add the stream rate each swarm's controller measures (legacy's and
   flow's) to the node's metrics, for `SwarmReport.BitrateMbps`: a
   listing's rendition bitrate is nominal, 0 when unknown, and absent for
