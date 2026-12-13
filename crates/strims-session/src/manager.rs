@@ -196,9 +196,9 @@ impl<K: Kv + Clone, F: SessionFactory<K>, T: Timer> Manager<K, F, T> {
 
     async fn start(&self, pk: &ProfileKey) -> Result<(Rc<Session<K>>, Rc<F::Runtime>), F::Error> {
         let rng = self.fork_rng();
-        let store = ProfileStore::open(self.kv.clone(), pk.id, pk.storage_key(), rng).await?;
-        let store = ReplicatedStore::new(store).await?;
         let now: Time = self.timer.now();
+        let store = ProfileStore::open(self.kv.clone(), pk.id, pk.storage_key(), rng, now).await?;
+        let store = ReplicatedStore::new(store).await?;
         let device = store.replica_id();
         let mut tx = store.write(now).await?;
         let (os, name) = (self.os.clone(), self.device.clone());

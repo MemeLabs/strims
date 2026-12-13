@@ -57,7 +57,10 @@ build them. Put them first on PATH:
   with its node, and no old reader exists. Drop a field from such a
   message without `reserved`, and renumber its fields from 1. First check
   that no peer reads the message. A change to a stored record's encoding
-  or meaning bumps `STORE_VERSION` (crates/strims-dao/src/store.rs).
+  or meaning bumps `STORE_VERSION` (crates/strims-dao/src/store.rs) with
+  a `strims_dao::migrate` step that upgrades a store from the version
+  before; the bump keeps the last recording as `golden/store-v<N>.hex`,
+  which a test opens upgraded.
 - Golden vectors (a crate's `golden/`) pin the wire and store formats. A
   deliberate change rewrites them in the same commit:
   `STRIMS_GOLDEN=update cargo test -p <crate> --test <test>`.

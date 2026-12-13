@@ -110,7 +110,7 @@ async fn manager(config: AppConfig, stored: Option<VnicRecord>) -> (TestManager,
         .await
         .unwrap();
     if let Some(stored) = stored {
-        let store = ProfileStore::open(kv.clone(), alice.id, alice.storage_key(), det_rng(3))
+        let store = ProfileStore::open(kv.clone(), alice.id, alice.storage_key(), det_rng(3), now)
             .await
             .unwrap();
         let mut tx = store.write(now).await.unwrap();

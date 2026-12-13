@@ -13,6 +13,7 @@ pub mod export;
 pub mod ids;
 pub mod key;
 pub mod lease;
+pub mod migrate;
 pub mod replication;
 pub mod schema;
 pub mod seal;

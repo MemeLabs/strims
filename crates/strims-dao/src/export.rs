@@ -23,7 +23,8 @@ use strims_proto::auth::v1::ServerUserThing;
 use crate::auth::{PROFILES, SESSIONS, get_user, open_user};
 use crate::error::Error;
 use crate::key::profile_table;
-use crate::store::{ProfileStore, STORE_VERSION};
+use crate::migrate;
+use crate::store::ProfileStore;
 
 /// [`ProfileExport::format`]: what the file is.
 pub const EXPORT_FORMAT: &str = "strims.profile-export.v1";
@@ -34,7 +35,7 @@ pub struct ProfileExport {
     /// [`EXPORT_FORMAT`].
     #[prost(string, tag = "1")]
     pub format: String,
-    /// The [`STORE_VERSION`] the store's entries are at.
+    /// The store format version the store's entries are at.
     #[prost(uint32, tag = "2")]
     pub store_version: u32,
     /// The profile's id, which names its store's table.
@@ -75,9 +76,10 @@ pub struct ExportEntry {
 }
 
 /// The encoded [`ProfileExport`] of the profile `name` signs in to with
-/// `password`. Fails with [`Error::Credentials`] as
-/// [`sign_in`](crate::auth::sign_in) does, and with
-/// [`Error::UnsupportedStoreVersion`] for a store this build doesn't read.
+/// `password`, at its store's format version. Fails with
+/// [`Error::Credentials`] as [`sign_in`](crate::auth::sign_in) does, and
+/// with [`Error::UnsupportedStoreVersion`] for a store this build doesn't
+/// read.
 ///
 /// `rng` is the store's sealing rng ([`ProfileStore::open`]), which an
 /// export, reading alone, never draws from.
@@ -89,8 +91,8 @@ pub async fn export_profile<K: Kv + Clone>(
 ) -> Result<Vec<u8>, Error> {
     let user = get_user(kv, name).await?.ok_or(Error::Credentials)?;
     let pk = open_user(&user, password)?;
-    // the store must open at this build's version
-    ProfileStore::open(kv.clone(), pk.id, pk.storage_key(), rng).await?;
+    let (_, store_version) =
+        ProfileStore::open_as_is(kv.clone(), pk.id, pk.storage_key(), rng).await?;
     let mut tx = kv.begin_read(&profile_table(pk.id)).await?;
     let entries: Vec<_> = tx
         .scan("", None, usize::MAX)
@@ -100,7 +102,7 @@ pub async fn export_profile<K: Kv + Clone>(
         .collect();
     Ok(ProfileExport {
         format: EXPORT_FORMAT.to_owned(),
-        store_version: STORE_VERSION,
+        store_version,
         profile_id: pk.id,
         user: Some(user),
         entry_count: entries.len() as u64,
@@ -114,7 +116,7 @@ pub async fn export_profile<K: Kv + Clone>(
 /// name it was exported with, which it returns. Fails with
 /// [`Error::NameTaken`] if the name has a record, [`Error::StoreExists`] if
 /// the profile has a store, [`Error::UnsupportedStoreVersion`] for an
-/// export at another store version, and [`Error::Invalid`] for a file cut
+/// export at a store version this build doesn't read, and [`Error::Invalid`] for a file cut
 /// short or changed; a failed import leaves no store.
 pub async fn import_profile<K: Kv>(kv: &K, file: &[u8]) -> Result<String, Error> {
     let export = ProfileExport::decode(file)?;
@@ -126,7 +128,7 @@ pub async fn import_profile<K: Kv>(kv: &K, file: &[u8]) -> Result<String, Error>
     {
         return Err(Error::Invalid("profile export: cut short or changed"));
     }
-    if export.store_version != STORE_VERSION {
+    if !migrate::readable(export.store_version) {
         return Err(Error::UnsupportedStoreVersion {
             have: export.store_version,
         });
@@ -171,12 +173,16 @@ mod tests {
     use strims_base::rng::det_rng;
     use strims_base::time::Time;
     use strims_kv::MemoryKv;
-    use strims_proto::network::v1::Network;
+    use strims_proto::dao::v1::StoreVersion;
+    use strims_proto::network::v1::{Network, ServerConfig};
 
     use super::*;
     use crate::auth::{list_users, remove_profile, sign_in, sign_up};
+    use crate::migrate::OLDEST_STORE_VERSION;
     use crate::schema::network::Networks;
-    use crate::table::Table;
+    use crate::schema::system::StoreVersions;
+    use crate::store::STORE_VERSION;
+    use crate::table::{Singleton, Table};
 
     const T0: Time = Time::from_unix_millis(1_700_000_000_000);
 
@@ -197,16 +203,20 @@ mod tests {
         block(tx.commit()).unwrap();
     }
 
-    fn networks(kv: &MemoryKv, name: &str) -> Vec<String> {
+    fn open(kv: &MemoryKv, name: &str) -> ProfileStore<MemoryKv> {
         let pk = block(sign_in(kv, name, "pw")).unwrap();
-        let store = block(ProfileStore::open(
+        block(ProfileStore::open(
             kv.clone(),
             pk.id,
             pk.storage_key(),
             det_rng(2),
+            T0,
         ))
-        .unwrap();
-        let mut tx = block(store.read()).unwrap();
+        .unwrap()
+    }
+
+    fn networks(kv: &MemoryKv, name: &str) -> Vec<String> {
+        let mut tx = block(open(kv, name).read()).unwrap();
         let all = block(Networks::get_all(&mut tx)).unwrap();
         all.into_iter().map(|n| n.alias).collect()
     }
@@ -238,6 +248,36 @@ mod tests {
     }
 
     #[test]
+    fn an_older_store_exports_as_is_and_opens_upgraded() {
+        let kv = MemoryKv::new();
+        alice(&kv);
+        // As version 8 left it: a network whose server config the store
+        // holds, not marked owned.
+        let store = open(&kv, "alice");
+        let mut tx = block(store.write(T0)).unwrap();
+        let mut n = block(Networks::get(&mut tx, 7)).unwrap().unwrap();
+        n.server_config = Some(ServerConfig::default());
+        block(tx.put_record(&Networks::NS.record_key(7), &n)).unwrap();
+        block(StoreVersions::set(&mut tx, StoreVersion { version: 8 })).unwrap();
+        block(tx.commit()).unwrap();
+
+        let file = block(export_profile(&kv, "alice", "pw", det_rng(4))).unwrap();
+        assert_eq!(
+            ProfileExport::decode(file.as_slice())
+                .unwrap()
+                .store_version,
+            8
+        );
+        let other = MemoryKv::new();
+        block(import_profile(&other, &file)).unwrap();
+        let store = open(&other, "alice");
+        let mut tx = block(store.read()).unwrap();
+        let version = block(StoreVersions::get(&mut tx)).unwrap().unwrap();
+        assert_eq!(version.version, STORE_VERSION);
+        assert!(block(Networks::get(&mut tx, 7)).unwrap().unwrap().owned);
+    }
+
+    #[test]
     fn imports_refuse_a_taken_name_a_held_store_and_other_versions() {
         let kv = MemoryKv::new();
         alice(&kv);
@@ -256,12 +296,14 @@ mod tests {
         ));
 
         let other = MemoryKv::new();
-        let mut old = ProfileExport::decode(file.as_slice()).unwrap();
-        old.store_version = STORE_VERSION - 1;
-        assert!(matches!(
-            block(import_profile(&other, &old.encode_to_vec())),
-            Err(Error::UnsupportedStoreVersion { have }) if have == STORE_VERSION - 1
-        ));
+        for version in [OLDEST_STORE_VERSION - 1, STORE_VERSION + 1] {
+            let mut unread = ProfileExport::decode(file.as_slice()).unwrap();
+            unread.store_version = version;
+            assert!(matches!(
+                block(import_profile(&other, &unread.encode_to_vec())),
+                Err(Error::UnsupportedStoreVersion { have }) if have == version
+            ));
+        }
         let mut foreign = ProfileExport::decode(file.as_slice()).unwrap();
         foreign.format = "something else".into();
         assert!(matches!(

@@ -15,6 +15,9 @@
 //! `delta` a replica at `delta_remote` lacks. Fields are hex, `=` when
 //! empty. A plain run checks that the recorder reproduces the file byte for
 //! byte; `STRIMS_GOLDEN=update` records it again (see `strims-golden`).
+//!
+//! `golden/store-v8.hex` is the scenario as store version 8 recorded it,
+//! kept as it was: it opens upgraded ([`strims_dao::migrate`]).
 
 // Tests panic on failure by design.
 #![allow(
@@ -68,6 +71,7 @@ use strims_dao::schema::video::{
 };
 use strims_dao::schema::vnic::VnicConfig;
 use strims_dao::seal::StorageKey;
+use strims_dao::store::STORE_VERSION;
 use strims_dao::{
     ProfileStore, ReadTx, ReplicatedStore, Singleton, Table, WriteTx, lease, ref_key,
 };
@@ -97,6 +101,7 @@ use strims_proto::video::v1::{HlsEgressConfig, VideoChannel, VideoIngressConfig}
 use strims_proto::vnic::v1 as vnic;
 
 const PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/golden/store.hex");
+const V8_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/golden/store-v8.hex");
 
 fn block<T>(f: impl Future<Output = T>) -> T {
     f.now_or_never()
@@ -963,6 +968,10 @@ fn u64_of(b: &[u8]) -> u64 {
 }
 
 fn load() -> Golden {
+    parse(store_text())
+}
+
+fn parse(text: &str) -> Golden {
     let mut g = Golden {
         now: Time::EPOCH,
         name: String::new(),
@@ -983,7 +992,7 @@ fn load() -> Golden {
         stream_keys: vec![],
         swarm_caches: vec![],
     };
-    for line in store_text().lines().filter(|l| !l.trim().is_empty()) {
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
         let mut parts = line.split(' ');
         let name = parts.next().unwrap();
         let v: Vec<Vec<u8>> = parts
@@ -1042,6 +1051,7 @@ fn open(g: &Golden) -> (MemoryKv, ProfileStore<MemoryKv>) {
         g.profile.id,
         g.profile.storage_key(),
         det_rng(1),
+        g.now,
     ))
     .unwrap();
     (kv, store)
@@ -1175,6 +1185,51 @@ fn records_read_back() {
     let notifications = block(Notifications::get_all(&mut tx)).unwrap();
     assert_eq!(notifications.len(), 1);
     assert!(notifications[0].subject.is_some());
+}
+
+/// The version 8 recording opens upgraded: its networks whose server config
+/// it holds are owned, a change its device logs, and its other records read
+/// back as recorded.
+#[test]
+fn the_version_8_store_opens_upgraded() {
+    let text =
+        std::fs::read_to_string(V8_PATH).unwrap_or_else(|e| panic!("reading {V8_PATH}: {e}"));
+    let g = parse(&text);
+    let (_, store) = open(&g);
+    let mut tx = block(store.read()).unwrap();
+    let version = block(StoreVersions::get(&mut tx)).unwrap().unwrap();
+    assert_eq!(version.version, STORE_VERSION);
+    let device = block(Profile::get(&mut tx)).unwrap().unwrap().device_id;
+    let mut owned = 0;
+    for (ns, id, bytes) in &g.records {
+        let got = read(&mut tx, *ns, *id).unwrap_or_else(|| panic!("missing {ns}/{id}"));
+        match Namespace(*ns) {
+            Networks::NS => {
+                let was = <Networks as Table>::Record::decode(bytes.as_slice()).unwrap();
+                let mut now = <Networks as Table>::Record::decode(got.as_slice()).unwrap();
+                assert!(!was.owned, "{id} was owned");
+                assert_eq!(now.owned, was.server_config.is_some(), "{id}");
+                if now.owned {
+                    owned += 1;
+                    let (before, after) =
+                        (was.version.clone().unwrap(), now.version.clone().unwrap());
+                    assert_eq!(
+                        after.value[&device],
+                        before.value.get(&device).unwrap_or(&0) + 1
+                    );
+                } else {
+                    assert_eq!(now.version, was.version);
+                }
+                now.owned = false;
+                now.version = was.version.clone();
+                assert_eq!(now, was, "{id}");
+            }
+            // The upgrade's log takes an id and the device's checkpoint.
+            ProfileIds::NS | Checkpoints::NS => {}
+            _ => assert_eq!(got, canonical(*ns, bytes), "{ns}/{id}"),
+        }
+    }
+    assert_eq!(owned, 1);
 }
 
 /// The keys of `T`'s rows and index entries. A record whose unique key

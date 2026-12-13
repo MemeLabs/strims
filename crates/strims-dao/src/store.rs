@@ -30,12 +30,15 @@ use crate::error::Error;
 use crate::events::{EventBus, StoreEvent};
 use crate::ids;
 use crate::key::{Namespace, index_entry_key, index_prefix, profile_table};
+use crate::migrate;
 use crate::schema::profile::{Profile, ProfileIds};
 use crate::schema::system::{Checkpoints, EventLogs, StoreVersions};
 use crate::seal::StorageKey;
 use crate::table::{Singleton, Table};
 
-/// The store format this build reads and writes.
+/// The store format this build writes. It reads older ones back to
+/// [`OLDEST_STORE_VERSION`](crate::migrate::OLDEST_STORE_VERSION),
+/// upgrading them as it opens them.
 pub const STORE_VERSION: u32 = 9;
 
 /// Ids a store reserves from its ranges at a time.
@@ -100,20 +103,65 @@ impl<K: Kv> ProfileStore<K> {
         Ok(store)
     }
 
-    /// Opens the store of profile `id`, which must be at the current
-    /// format version.
+    /// Opens the store of profile `id`, upgrading one at an older format
+    /// version ([`migrate`]) with writes stamped `now`. Fails with
+    /// [`Error::UnsupportedStoreVersion`] for a version this build doesn't
+    /// read.
     ///
     /// `rng` draws the nonces values are sealed under, so outside
     /// simulations it must be seeded from OS entropy.
-    pub async fn open(kv: K, id: u64, key: StorageKey, rng: DetRng) -> Result<Self, Error> {
+    pub async fn open(
+        kv: K,
+        id: u64,
+        key: StorageKey,
+        rng: DetRng,
+        now: Time,
+    ) -> Result<Self, Error> {
+        let (store, have) = ProfileStore::open_as_is(kv, id, key, rng).await?;
+        if have < STORE_VERSION {
+            store.upgrade(have, now).await?;
+        }
+        Ok(store)
+    }
+
+    /// Opens the store of profile `id` at the format version it is at,
+    /// which it returns, if this build reads it.
+    pub(crate) async fn open_as_is(
+        kv: K,
+        id: u64,
+        key: StorageKey,
+        rng: DetRng,
+    ) -> Result<(Self, u32), Error> {
         let store = ProfileStore::new(kv, id, key, rng);
         let mut tx = store.read().await?;
         let have = StoreVersions::get(&mut tx).await?.map_or(0, |v| v.version);
         drop(tx);
-        if have != STORE_VERSION {
+        if !migrate::readable(have) {
             return Err(Error::UnsupportedStoreVersion { have });
         }
-        Ok(store)
+        Ok((store, have))
+    }
+
+    /// Upgrades the store from format version `from`, writing as the
+    /// profile's device if it has one.
+    async fn upgrade(&self, from: u32, now: Time) -> Result<(), Error> {
+        let mut tx = self.read().await?;
+        let device = Profile::get(&mut tx).await?.map_or(0, |p| p.device_id);
+        drop(tx);
+        let mut tx = self
+            .begin_write(now, (device != 0).then_some(device))
+            .await?;
+        for version in from..STORE_VERSION {
+            migrate::step(&mut tx, version).await?;
+        }
+        StoreVersions::set(
+            &mut tx,
+            StoreVersion {
+                version: STORE_VERSION,
+            },
+        )
+        .await?;
+        tx.commit().await
     }
 
     fn new(kv: K, id: u64, key: StorageKey, rng: DetRng) -> Self {

@@ -43,6 +43,7 @@ use strims_proto::vnic::v1::Config as VnicConfigRecord;
 
 use crate::events::{Record, Recv, StoreEvent, Subscription};
 use crate::key::{Namespace, profile_table};
+use crate::migrate::OLDEST_STORE_VERSION;
 use crate::schema::autoseed::{AutoseedConfig, AutoseedRules, new_rule};
 use crate::schema::chat::{
     ChatEmotes, ChatModifiers, ChatProfiles, ChatServerIcons, ChatServers, ChatTags,
@@ -264,11 +265,21 @@ fn replicated(kv: &MemoryKv) -> ReplicatedStore<MemoryKv> {
     })
 }
 
+fn set_version(store: &ProfileStore<MemoryKv>, version: u32) {
+    block(async {
+        let mut tx = store.write(T0).await.unwrap();
+        StoreVersions::set(&mut tx, StoreVersion { version })
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    });
+}
+
 #[test]
-fn stores_open_only_at_the_current_version() {
+fn stores_open_at_the_versions_this_build_reads() {
     let kv = MemoryKv::new();
     assert!(matches!(
-        block(ProfileStore::open(kv.clone(), 1, key(), det_rng(1))),
+        block(ProfileStore::open(kv.clone(), 1, key(), det_rng(1), T0)),
         Err(Error::Kv(strims_kv::Error::NoTable))
     ));
     let store = new_store(&kv);
@@ -276,20 +287,63 @@ fn stores_open_only_at_the_current_version() {
         block(ProfileStore::create(kv.clone(), 1, key(), det_rng(1), T0)),
         Err(Error::StoreExists)
     ));
-    block(ProfileStore::open(kv.clone(), 1, key(), det_rng(2))).unwrap();
+    block(ProfileStore::open(kv.clone(), 1, key(), det_rng(2), T0)).unwrap();
+    for version in [0, OLDEST_STORE_VERSION - 1, STORE_VERSION + 1] {
+        set_version(&store, version);
+        assert!(matches!(
+            block(ProfileStore::open(kv.clone(), 1, key(), det_rng(1), T0)),
+            Err(Error::UnsupportedStoreVersion { have }) if have == version
+        ));
+    }
+}
 
-    block(async {
+/// A store at version 8 opens upgraded: the networks whose server config
+/// it holds become owned, a change its device logs.
+#[test]
+fn a_version_8_store_opens_upgraded() {
+    let kv = MemoryKv::new();
+    let store = replicated(&kv);
+    let mut held = owned_network(10, 1);
+    held.server_config = None;
+    let mut joined = owned_network(11, 2);
+    joined.server_config = None;
+    let (held, joined, logs) = block(async {
         let mut tx = store.write(T0).await.unwrap();
-        StoreVersions::set(&mut tx, StoreVersion { version: 8 })
+        let mut held = Networks::insert(&mut tx, held).await.unwrap();
+        let joined = Networks::insert(&mut tx, joined).await.unwrap();
+        tx.commit().await.unwrap();
+        // As version 8 left it: the server config, unmarked.
+        let mut tx = store.store().write(T0).await.unwrap();
+        held.server_config = owned_network(10, 1).server_config;
+        tx.put_record(&Networks::NS.record_key(10), &held)
             .await
             .unwrap();
         tx.commit().await.unwrap();
+        let mut tx = store.read().await.unwrap();
+        let logs = EventLogs::get_all(&mut tx).await.unwrap().len();
+        (held, joined, logs)
     });
-    assert!(matches!(
-        block(ProfileStore::open(kv.clone(), 1, key(), det_rng(1))),
-        Err(Error::UnsupportedStoreVersion { have: 8 })
-    ));
-    assert_eq!(STORE_VERSION, 9);
+    set_version(store.store(), 8);
+
+    let t1 = T0 + Duration::from_secs(60);
+    let opened = block(ProfileStore::open(kv.clone(), 1, key(), det_rng(2), t1)).unwrap();
+    block(async {
+        let mut tx = opened.read().await.unwrap();
+        let version = StoreVersions::get(&mut tx).await.unwrap().unwrap();
+        assert_eq!(version.version, STORE_VERSION);
+        let upgraded = Networks::get(&mut tx, 10).await.unwrap().unwrap();
+        assert!(upgraded.owned && upgraded.server_config.is_some());
+        let (before, after) = (held.version.unwrap(), upgraded.version.unwrap());
+        assert_eq!(after.value[&77], before.value[&77] + 1);
+        assert_eq!(after.updated_at, t1.unix_millis());
+        assert_eq!(Networks::get(&mut tx, 11).await.unwrap().unwrap(), joined);
+        let all = EventLogs::get_all(&mut tx).await.unwrap();
+        assert_eq!(all.len(), logs + 1);
+        let last = all.iter().max_by_key(|l| l.id).unwrap();
+        assert_eq!(last.checkpoint.as_ref().unwrap().id, 77);
+    });
+    // An upgraded store opens as it is.
+    block(ProfileStore::open(kv.clone(), 1, key(), det_rng(3), t1)).unwrap();
 }
 
 #[test]
@@ -316,6 +370,7 @@ fn values_are_sealed_with_the_store_key() {
         1,
         StorageKey::from_bytes([8; 32]),
         det_rng(1),
+        T0,
     ));
     assert!(matches!(other, Err(Error::Seal(_))));
 }

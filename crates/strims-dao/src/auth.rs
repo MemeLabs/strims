@@ -449,6 +449,7 @@ mod tests {
             pk.id,
             pk.storage_key(),
             det_rng(2),
+            T0,
         ))
         .unwrap();
         block(async {
