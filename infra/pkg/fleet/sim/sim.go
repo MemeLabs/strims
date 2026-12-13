@@ -637,11 +637,18 @@ func (st *stream) leave(c geo.City, cl demand.Class, n int) {
 	}
 }
 
-// connectPushes connects cloud pushes without an ingress to the first live
-// relay the name answers the streamer's city with.
+// connectPushes drops cloud pushes whose ingress stopped serving, and
+// connects those without one to the first live relay the name answers the
+// streamer's city with.
 func (s *Sim) connectPushes() {
 	for _, st := range s.liveStreams() {
-		if st.d.Ingress != demand.CloudIngress || st.ingress != nil || s.now.Before(st.pushAt) {
+		if st.d.Ingress != demand.CloudIngress {
+			continue
+		}
+		if st.ingress != nil && !st.ingress.serving() {
+			s.dropPush(st)
+		}
+		if st.ingress != nil || s.now.Before(st.pushAt) {
 			continue
 		}
 		live, _ := s.resolve(st.d.Home)
@@ -659,12 +666,17 @@ func (s *Sim) stopRelay(n *node) {
 		delete(st.assigned, n.id())
 		st.holdersAt = 0
 		if st.ingress == n {
-			st.ingress = nil
-			st.pushAt = s.now.Add(s.sc.Swarm.PushReconnect)
-			s.m.ingressDrops++
+			s.dropPush(st)
 		}
 	}
 	clear(n.swarms)
+}
+
+// dropPush drops st's push, which reconnects after the streamer's wait.
+func (s *Sim) dropPush(st *stream) {
+	st.ingress, st.holdersAt = nil, 0
+	st.pushAt = s.now.Add(s.sc.Swarm.PushReconnect)
+	s.m.ingressDrops++
 }
 
 // startup records how long a cohort of joiners took to play.

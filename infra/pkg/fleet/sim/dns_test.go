@@ -238,3 +238,33 @@ func TestBlackoutStrandsUntilUnrouted(t *testing.T) {
 		t.Errorf("viewers by relay %v", got)
 	}
 }
+
+// TestBlackedOutPushReconnects moves a push off its relay when the relay
+// goes dark, to the next location once the controller unroutes the dark
+// one.
+func TestBlackedOutPushReconnects(t *testing.T) {
+	sc := dnsUnit(t, "{kind: blackout, account: hetzner, location: nbg1, from: 10m, to: 2h}",
+		`{account: hetzner, location: nbg1, plan: cx23, routed: true}, {account: hetzner, location: fsn1, plan: cx23, routed: true}`)
+	tr := oneStream(demand.CloudIngress, 0, 4.5, geo.London, 5, 60)
+	var ingress []string
+	c := &script{do: func(env fleet.Env, d *fleet.Desired, _ int) {
+		loc := map[fleet.RelayID]string{}
+		for _, r := range env.Telemetry().Relays {
+			loc[r.ID] = r.Location
+			d.Routed[r.ID] = r.Serving
+		}
+		for _, sw := range env.Telemetry().Swarms {
+			if sw.Ingress != nil {
+				ingress = append(ingress, loc[*sw.Ingress])
+			}
+		}
+	}}
+	r := run(t, sc, c, sim.Options{Trace: tr})
+	// Its viewers, stranded too until the unroute, count once.
+	if lost := r.Bad.Outage + r.Bad.Stranded; r.IngressDrops != 1 || lost <= 0 || lost > 5*5 {
+		t.Errorf("%d ingress drops, %v outage and %v stranded minutes", r.IngressDrops, r.Bad.Outage, r.Bad.Stranded)
+	}
+	if len(ingress) == 0 || ingress[0] != "nbg1" || ingress[len(ingress)-1] != "fsn1" {
+		t.Errorf("ingress by step %v", ingress)
+	}
+}
