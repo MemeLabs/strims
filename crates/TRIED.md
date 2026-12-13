@@ -157,6 +157,17 @@ its ample and WAN cells' ×1.2–4.6, the peers tier's (both sims)
 ×1.20–1.22. Spilling (`scheduler_seed`) spreads only a single copy whose
 holder's link reads behind.
 
+**A flow seed's whole copies held through its budget's dips.** (against
+f867c1f35; strims-sim's `wan_relay` at 250 and 280 Mbit/s, seeds 1-32) A
+seed whose budget hovers near two copies drops the second on one dip, 16
+closes at once, and its holders' pulls follow. Adding a copy only after 5 s
+of budget for it: Dallas 250 stalls 2.21 -> 1.92 a minute [-1.87, +1.29],
+collapses 5 -> 2 of 32 (p 0.43); Dallas 280 0.86 -> 0.50 [-1.00, +0.28].
+Closing at most 4 slots a second: 3.31 and 1.38, within noise. On 8 seeds,
+keeping the copy 3 s through a dip unless Severe, and capping answers at the
+budget left for 3 s after the drop, each moved the collapses between seeds
+(Dallas 250 means 0.97 -> 1.59 and 2.97).
+
 ## Upload meter
 
 Relay readings other than the bound in `UploadInfo::relay_capacity`,
@@ -508,6 +519,19 @@ the meter bench (720 runs, seeds 601-604) the runs at one copy to the end fell
 from 27 to 9 and 16, for a median lag p99 of 1.95 -> 2.38 s and 2.02 s and late
 units of 14.7 -> 16.8 % and 15.0 %.
 
+**A flow relay's keep rules at every node that forwards.** (against
+6ae5400f3; strims-sim) Probes bound at 1.25 times the capacity reading,
+admission frozen on congestion and a stepped shed, for every node that
+forwards rather than one committed to 4 copies or more: best in
+`wan_relay`'s cells, but thin-15-10-trickle's stalls tripled (0.32 -> 0.91
+a minute), its viewers being relays to the budget too. Without the probe
+bound, big relays did worse.
+
+**A stalled link judged by its siblings' excess alone.** (against
+6ae5400f3; strims-sim's robust tier) `LoopMeter`'s slow rule as a link's
+latest excess 60 ms past its siblings' low quantile, its window not
+compared: wan-residential-seed-adaptive's lag p99 x1.30.
+
 ## Request control
 
 **A BBR-like request controller.** (`BbrLike`, retired in 3c40ec37) It
@@ -643,6 +667,16 @@ starved-seed cell's lag p50 went ×7; as exploration alone the ppspp sim's
 capped seed went p99 ×2.5 and collapsed 9–10 of 12 against 2, and no other
 collapse count or seed answer share moved. Routing by expected delivery
 (`route.rs`) landed without hedges.
+
+**Overdue answers ahead of every peer's pushes.** (against 6ae5400f3;
+strims-sim's robust tier) An answer waiting 400 ms let ahead of the pushes
+of every link, and at the seed, not only of its own link's at a relay:
+seed-starved's stalls 65 -> 105 a minute.
+
+**Asking for a reader's next chunk first.** (against 6ae5400f3; strims-sim's
+robust tier) A joiner's blocking chunk asked ahead of its pull window:
+wan-residential-seed-event's lag p99 x1.10, and defectors gained in
+jitter-15-10. The harness's burst test passes without it.
 
 ## Sim model
 
