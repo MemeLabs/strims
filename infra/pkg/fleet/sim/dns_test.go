@@ -149,6 +149,16 @@ func TestNearestLocationAnswers(t *testing.T) {
 	}
 }
 
+// TestAnAnchorAnswersItsLocations splits London's viewers over the relays
+// at Falkenstein and Nuremberg, one anchor's locations.
+func TestAnAnchorAnswersItsLocations(t *testing.T) {
+	sc := dnsUnit(t, "", `{account: hetzner, location: fsn1, plan: cx23, routed: true}, {account: hetzner, location: nbg1, plan: cx23, routed: true}`)
+	at, _ := viewers(t, sc, joinsAt(41, 10, 0), nil)
+	if got := at[len(at)-1]; got["fsn1/cx23"]+got["nbg1/cx23"] != 41 || min(got["fsn1/cx23"], got["nbg1/cx23"]) != 20 {
+		t.Errorf("viewers by relay %v", got)
+	}
+}
+
 // TestEightOfNine answers eight of a location's nine relays, the eight
 // rotating each TTL.
 func TestEightOfNine(t *testing.T) {
@@ -244,7 +254,7 @@ func TestBlackoutStrandsUntilUnrouted(t *testing.T) {
 // one.
 func TestBlackedOutPushReconnects(t *testing.T) {
 	sc := dnsUnit(t, "{kind: blackout, account: hetzner, location: nbg1, from: 10m, to: 2h}",
-		`{account: hetzner, location: nbg1, plan: cx23, routed: true}, {account: hetzner, location: fsn1, plan: cx23, routed: true}`)
+		`{account: hetzner, location: nbg1, plan: cx23, routed: true}, {account: hetzner, location: hel1, plan: cx23, routed: true}`)
 	tr := oneStream(demand.CloudIngress, 0, 4.5, geo.London, 5, 60)
 	var ingress []string
 	c := &script{do: func(env fleet.Env, d *fleet.Desired, _ int) {
@@ -264,7 +274,7 @@ func TestBlackedOutPushReconnects(t *testing.T) {
 	if lost := r.Bad.Outage + r.Bad.Stranded; r.IngressDrops != 1 || lost <= 0 || lost > 5*5 {
 		t.Errorf("%d ingress drops, %v outage and %v stranded minutes", r.IngressDrops, r.Bad.Outage, r.Bad.Stranded)
 	}
-	if len(ingress) == 0 || ingress[0] != "nbg1" || ingress[len(ingress)-1] != "fsn1" {
+	if len(ingress) == 0 || ingress[0] != "nbg1" || ingress[len(ingress)-1] != "hel1" {
 		t.Errorf("ingress by step %v", ingress)
 	}
 }

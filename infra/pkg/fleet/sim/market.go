@@ -45,6 +45,8 @@ type node struct {
 	offer cloud.Offer
 	plan  cloud.Plan
 	place geo.Place
+	// anchor is the point the DNS name answers with the node's record from.
+	anchor geo.Anchor
 	// capMbps is the relay's egress capacity; measured is false when the
 	// plan's isn't.
 	capMbps  float64
@@ -265,7 +267,8 @@ func (a *account) add(id string, spec cloud.NodeSpec, o cloud.Offer, plan cloud.
 	loc := a.locations[o.Location]
 	capMbps, measured := a.capacity(plan)
 	n := &node{
-		a: a, offer: o, plan: plan, place: geo.Locate(loc.Lat, loc.Lng), capMbps: capMbps, measured: measured,
+		a: a, offer: o, plan: plan, place: geo.Locate(loc.Lat, loc.Lng), anchor: geo.AnchorOf(loc.Lat, loc.Lng),
+		capMbps: capMbps, measured: measured,
 		runningAt: runningAt, servingAt: runningAt.Add(s.sc.Fleet.Boot), swarms: map[fleet.SwarmID]bool{},
 		n: cloud.Node{
 			Provider: a.snap.Name, ID: id, Name: spec.Name, Location: o.Location, Plan: plan.ID, State: cloud.StateProvisioning,

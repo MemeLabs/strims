@@ -368,27 +368,25 @@ func (s *Sim) call(a action, f Fault, do func()) error {
 // maxAnswer is the most records Route53 answers a multivalue name with.
 const maxAnswer = 8
 
-// location is the name's records at a location: the relays at one point,
-// at the two decimals Route53's geoproximity records take.
+// location is the name's records at an anchor: the relays whose locations
+// are nearest it.
 type location struct {
 	lat, lng float64
 	nodes    []*node
 }
 
-// locationsNow are the name's records by location, every one: none is
+// locationsNow are the name's records by anchor, every one: none is
 // health-checked, and a gone node's stays until it is unrouted.
 func (s *Sim) locationsNow() []location {
-	at := map[[2]int]int{}
+	at := map[geo.Anchor]int{}
 	var ls []location
 	for _, id := range sortedRelays(s.records) {
 		n := s.records[id]
-		loc := n.a.locations[n.n.Location]
-		k := [2]int{int(math.Round(loc.Lat * 100)), int(math.Round(loc.Lng * 100))}
-		i, ok := at[k]
+		i, ok := at[n.anchor]
 		if !ok {
 			i = len(ls)
-			at[k] = i
-			ls = append(ls, location{lat: float64(k[0]) / 100, lng: float64(k[1]) / 100})
+			at[n.anchor] = i
+			ls = append(ls, location{lat: n.anchor.Lat, lng: n.anchor.Lng})
 		}
 		ls[i].nodes = append(ls[i].nodes, n)
 	}
@@ -396,7 +394,7 @@ func (s *Sim) locationsNow() []location {
 }
 
 // answer is what the name answered a viewer in c with at tick k: the
-// records of the location nearest c, up to maxAnswer of them, which past
+// records of the anchor nearest c, up to maxAnswer of them, which past
 // maxAnswer rotate by city and TTL period.
 func (s *Sim) answer(k int, c geo.City) []*node {
 	lat, lng := c.Coords()
