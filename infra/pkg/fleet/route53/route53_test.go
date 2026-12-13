@@ -1,0 +1,289 @@
+// Copyright 2026 Strims contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package route53
+
+import (
+	"errors"
+	"fmt"
+	"net/netip"
+	"slices"
+	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/route53"
+	"github.com/aws/aws-sdk-go-v2/service/route53/types"
+
+	"github.com/MemeLabs/strims/infra/pkg/cloud"
+	"github.com/MemeLabs/strims/infra/pkg/cloud/cloudtest"
+	"github.com/MemeLabs/strims/infra/pkg/fleet"
+)
+
+const name = "edge.relay.example.com"
+
+// Clients' places.
+var (
+	frankfurt = [2]float64{50.11, 8.68}
+	newYork   = [2]float64{40.71, -74.01}
+	sydney    = [2]float64{-33.87, 151.21}
+)
+
+// world is two fake accounts, both with a location at Frankfurt's
+// coordinates, and a name over them.
+type world struct {
+	api  *fakeAPI
+	a, b *cloudtest.Fake
+	dns  *DNS
+	n    int
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	w := &world{api: newFakeAPI("Z1"), a: cloudtest.NewFake("a"), b: cloudtest.NewFake("b")}
+	w.a.Cat.Locations = append(w.a.Cat.Locations, cloud.Location{ID: "syd", Country: "AU", City: "Sydney", Lat: -33.87, Lng: 151.21, Zone: "au"})
+	w.dns = New(w.api, &cloud.Providers{List: []cloud.Provider{w.a, w.b}}, Options{ZoneID: "Z1", Name: name})
+	return w
+}
+
+// relay adds a node at location loc of account f, with an IPv4 address and,
+// if v6, an IPv6 one.
+func (w *world) relay(f *cloudtest.Fake, loc string, v6 bool) fleet.RelayID {
+	w.n++
+	n := cloud.Node{Location: loc, State: cloud.StateRunning, IPv4: []netip.Addr{netip.AddrFrom4([4]byte{203, 0, 113, byte(w.n)})}}
+	if v6 {
+		n.IPv6 = []netip.Addr{netip.AddrFrom16([16]byte{0x20, 0x01, 0x0d, 0xb8, 15: byte(w.n)})}
+	}
+	return fleet.RelayID{Account: f.Name(), Node: f.AddUnmanaged(n).ID}
+}
+
+func (w *world) set(t *testing.T, id fleet.RelayID, on bool) {
+	t.Helper()
+	if err := w.dns.SetRouted(t.Context(), id, on); err != nil {
+		t.Fatalf("SetRouted(%v, %v): %v", id, on, err)
+	}
+}
+
+func (w *world) answer(t types.RRType, at [2]float64) []string {
+	return w.api.answer(name, t, at[0], at[1])
+}
+
+func (w *world) routed(t *testing.T) []fleet.RelayID {
+	t.Helper()
+	ids, err := w.dns.Routed(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ids
+}
+
+func v4(n int) string { return fmt.Sprintf("203.0.113.%d", n) }
+func v6(n int) string { return fmt.Sprintf("2001:db8::%x", n) }
+
+func TestNearestLocationAnswers(t *testing.T) {
+	w := newWorld(t)
+	f1, f2, e := w.relay(w.a, "fra", true), w.relay(w.a, "fra", true), w.relay(w.a, "ewr", true)
+	for _, id := range []fleet.RelayID{f1, f2, e} {
+		w.set(t, id, true)
+	}
+	if got, want := w.answer(types.RRTypeA, frankfurt), []string{v4(1), v4(2)}; !slices.Equal(got, want) {
+		t.Errorf("Frankfurt A %v, want %v", got, want)
+	}
+	if got, want := w.answer(types.RRTypeAaaa, frankfurt), []string{v6(1), v6(2)}; !slices.Equal(got, want) {
+		t.Errorf("Frankfurt AAAA %v, want %v", got, want)
+	}
+	if got, want := w.answer(types.RRTypeA, newYork), []string{v4(3)}; !slices.Equal(got, want) {
+		t.Errorf("New York A %v, want %v", got, want)
+	}
+	if got, want := w.routed(t), []fleet.RelayID{f1, f2, e}; !slices.Equal(got, want) {
+		t.Errorf("routed %v, want %v", got, want)
+	}
+}
+
+func TestEightOfNine(t *testing.T) {
+	w := newWorld(t)
+	for range 9 {
+		w.set(t, w.relay(w.a, "fra", false), true)
+	}
+	if got := w.answer(types.RRTypeA, frankfurt); len(got) != 8 {
+		t.Errorf("answer %v, want 8", got)
+	}
+	if got := w.routed(t); len(got) != 9 {
+		t.Errorf("routed %v, want 9", got)
+	}
+}
+
+func TestUnroutingALocationsLastRelay(t *testing.T) {
+	w := newWorld(t)
+	f, e := w.relay(w.a, "fra", true), w.relay(w.a, "ewr", true)
+	w.set(t, f, true)
+	w.set(t, e, true)
+	w.set(t, e, false)
+	if got, want := w.answer(types.RRTypeA, newYork), []string{v4(1)}; !slices.Equal(got, want) {
+		t.Errorf("New York after its relay left: %v, want %v", got, want)
+	}
+	for _, s := range w.api.sets {
+		if s.AliasTarget != nil && *s.SetIdentifier == groupAt(40.74, -74.17).label() {
+			t.Errorf("Newark's alias stayed: %v", *s.Name)
+		}
+	}
+	w.set(t, f, false)
+	if len(w.api.sets) != 0 {
+		t.Errorf("records left: %d", len(w.api.sets))
+	}
+	if got := w.answer(types.RRTypeA, frankfurt); got != nil {
+		t.Errorf("answer %v with nothing routed", got)
+	}
+}
+
+func TestIdempotent(t *testing.T) {
+	w := newWorld(t)
+	f := w.relay(w.a, "fra", true)
+	w.set(t, f, false)
+	w.set(t, f, true)
+	w.set(t, f, true)
+	if len(w.api.sets) != 4 {
+		t.Errorf("%d sets after routing twice, want 4", len(w.api.sets))
+	}
+	w.set(t, f, false)
+	n := w.api.changes
+	w.set(t, f, false)
+	if w.api.changes != n {
+		t.Errorf("unrouting an unrouted relay changed the zone")
+	}
+}
+
+func TestUnroutingAGoneNode(t *testing.T) {
+	w := newWorld(t)
+	n, err := w.a.Create(t.Context(), cloud.NodeSpec{Name: "r", Location: "fra", Plan: "small"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := fleet.RelayID{Account: "a", Node: n.ID}
+	w.set(t, id, true)
+	if err := w.a.Delete(t.Context(), n.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.dns.SetRouted(t.Context(), id, true); !errors.Is(err, cloud.ErrNotFound) {
+		t.Errorf("routing a gone node: %v, want ErrNotFound", err)
+	}
+	w.set(t, id, false)
+	if len(w.api.sets) != 0 {
+		t.Errorf("records left: %d", len(w.api.sets))
+	}
+}
+
+func TestAccountsShareCoordinates(t *testing.T) {
+	w := newWorld(t)
+	w.set(t, w.relay(w.a, "fra", false), true)
+	w.set(t, w.relay(w.b, "fra", false), true)
+	if got, want := w.answer(types.RRTypeA, frankfurt), []string{v4(1), v4(2)}; !slices.Equal(got, want) {
+		t.Errorf("Frankfurt %v, want %v", got, want)
+	}
+	aliases := 0
+	for _, s := range w.api.sets {
+		if s.AliasTarget != nil {
+			aliases++
+		}
+	}
+	if aliases != 1 {
+		t.Errorf("%d aliases, want 1", aliases)
+	}
+}
+
+func TestAAAAAliasFollowsAAAARecords(t *testing.T) {
+	w := newWorld(t)
+	only4, both := w.relay(w.a, "fra", false), w.relay(w.a, "fra", true)
+	w.set(t, only4, true)
+	if got := w.answer(types.RRTypeAaaa, frankfurt); got != nil {
+		t.Errorf("AAAA %v from IPv4 relays", got)
+	}
+	w.set(t, both, true)
+	if got, want := w.answer(types.RRTypeAaaa, frankfurt), []string{v6(2)}; !slices.Equal(got, want) {
+		t.Errorf("AAAA %v, want %v", got, want)
+	}
+	w.set(t, both, false)
+	if got := w.answer(types.RRTypeAaaa, frankfurt); got != nil {
+		t.Errorf("AAAA %v after the IPv6 relay left", got)
+	}
+	if got, want := w.answer(types.RRTypeA, frankfurt), []string{v4(1)}; !slices.Equal(got, want) {
+		t.Errorf("A %v, want %v", got, want)
+	}
+}
+
+func TestRoutedNeedsTheAlias(t *testing.T) {
+	w := newWorld(t)
+	f := w.relay(w.a, "fra", false)
+	w.set(t, f, true)
+	w.api.sets = slices.DeleteFunc(w.api.sets, func(s types.ResourceRecordSet) bool { return s.AliasTarget != nil })
+	if got := w.routed(t); len(got) != 0 {
+		t.Errorf("routed %v with no alias", got)
+	}
+	w.set(t, f, true)
+	if got := w.routed(t); !slices.Equal(got, []fleet.RelayID{f}) {
+		t.Errorf("routed %v after routing again", got)
+	}
+}
+
+func TestListStopsAtTheName(t *testing.T) {
+	w := newWorld(t)
+	other := func(n string) types.ResourceRecordSet {
+		return canon(types.ResourceRecordSet{Name: aws.String(n), Type: types.RRTypeA, TTL: aws.Int64(60), ResourceRecords: []types.ResourceRecord{{Value: aws.String("203.0.113.200")}}})
+	}
+	w.api.sets = append(w.api.sets, other("hz-fsn-1.relay.example.com"), other("zz.relay.example.com"), other("edge-x.relay.example.com"))
+	f := w.relay(w.a, "fra", true)
+	w.set(t, f, true)
+	w.set(t, w.relay(w.a, "syd", true), true)
+	if got := w.routed(t); len(got) != 2 {
+		t.Errorf("routed %v", got)
+	}
+	w.set(t, f, false)
+	if len(w.api.sets) != 3+4 {
+		t.Errorf("%d sets, want the other names' 3 and Sydney's 4", len(w.api.sets))
+	}
+}
+
+func TestFakeRefuses(t *testing.T) {
+	api := newFakeAPI("Z1")
+	geoAt := func(id, lat, lng string) types.Change {
+		return change(types.ChangeActionCreate, types.ResourceRecordSet{
+			Name: aws.String(name), Type: types.RRTypeA, SetIdentifier: aws.String(id), TTL: aws.Int64(60),
+			ResourceRecords:      []types.ResourceRecord{{Value: aws.String("203.0.113.1")}},
+			GeoProximityLocation: &types.GeoProximityLocation{Coordinates: &types.Coordinates{Latitude: aws.String(lat), Longitude: aws.String(lng)}},
+		})
+	}
+	for _, c := range []struct {
+		what string
+		cs   []types.Change
+	}{
+		{"two at one location", []types.Change{geoAt("x", "50.11", "8.68"), geoAt("y", "50.11", "8.68")}},
+		{"three decimals", []types.Change{geoAt("x", "50.111", "8.68")}},
+		{"an alias to nothing", []types.Change{change(types.ChangeActionCreate, (&DNS{o: Options{ZoneID: "Z1", Name: name}}).alias(groupAt(1, 1), types.RRTypeA))}},
+		{"an atomic batch", []types.Change{geoAt("x", "50.11", "8.68"), change(types.ChangeActionDelete, types.ResourceRecordSet{Name: aws.String("no." + name), Type: types.RRTypeA})}},
+	} {
+		_, err := api.ChangeResourceRecordSets(t.Context(), &route53.ChangeResourceRecordSetsInput{HostedZoneId: aws.String("Z1"), ChangeBatch: &types.ChangeBatch{Changes: c.cs}})
+		var ib *types.InvalidChangeBatch
+		if !errors.As(err, &ib) {
+			t.Errorf("%s: %v, want InvalidChangeBatch", c.what, err)
+		}
+		if len(api.sets) != 0 {
+			t.Errorf("%s: %d sets kept", c.what, len(api.sets))
+		}
+	}
+}
+
+func TestGroupLabels(t *testing.T) {
+	for _, c := range []struct {
+		lat, lng      float64
+		label, la, lo string
+	}{
+		{50.11, 8.68, "n5011-e868", "50.11", "8.68"},
+		{-33.87, 151.21, "s3387-e15121", "-33.87", "151.21"},
+		{40.7449, -74.1717, "n4074-w7417", "40.74", "-74.17"},
+		{0.004, -0.05, "n0-w5", "0.00", "-0.05"},
+	} {
+		g := groupAt(c.lat, c.lng)
+		if g.label() != c.label || centi(g.lat) != c.la || centi(g.lng) != c.lo {
+			t.Errorf("%v,%v: %s %s %s, want %s %s %s", c.lat, c.lng, g.label(), centi(g.lat), centi(g.lng), c.label, c.la, c.lo)
+		}
+	}
+}

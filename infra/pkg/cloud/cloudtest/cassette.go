@@ -211,7 +211,10 @@ type Scrubber struct {
 	Replace map[string]string
 	// Bodies rewrite the response of each URL that matches.
 	Bodies map[*regexp.Regexp]func(json.RawMessage) json.RawMessage
-	ips    map[netip.Addr]netip.Addr
+	// Kept are public addresses left as they are, such as the well-known
+	// resolvers a test asks from.
+	Kept []netip.Addr
+	ips  map[netip.Addr]netip.Addr
 }
 
 var (
@@ -306,7 +309,7 @@ func (s *Scrubber) ipText(t string) string {
 
 func (s *Scrubber) ip(t string) string {
 	a, err := netip.ParseAddr(t)
-	if err != nil || !public(a) {
+	if err != nil || !public(a) || slices.Contains(s.Kept, a) {
 		return t
 	}
 	if s.ips == nil {

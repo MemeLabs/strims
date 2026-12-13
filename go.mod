@@ -6,6 +6,8 @@ go 1.27.4
 
 require (
 	github.com/MemeLabs/protobuf v0.4.0
+	github.com/aws/aws-sdk-go-v2 v1.49.1
+	github.com/aws/aws-sdk-go-v2/service/route53 v1.74.0
 	github.com/hetznercloud/hcloud-go/v2 v2.54.0
 	github.com/klauspost/compress v1.20.1
 	github.com/spf13/cobra v1.10.2
@@ -17,6 +19,9 @@ require (
 )
 
 require (
+	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.16 // indirect
+	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.16 // indirect
+	github.com/aws/smithy-go v1.29.0 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/fatih/color v1.18.0 // indirect
