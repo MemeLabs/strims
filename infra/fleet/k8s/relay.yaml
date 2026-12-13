@@ -1,4 +1,5 @@
-# The relay: one headless strims-svc per relay node, on the host network.
+# The relay: one strims-svc per relay node, on the host network, ready once
+# the fleet's controller has signed it in and its node takes links.
 # IMAGE and RELAY_ZONE are filled in by apply.sh.
 apiVersion: apps/v1
 kind: DaemonSet
@@ -47,14 +48,6 @@ spec:
             - { name: data, mountPath: /var/lib/strims }
             # Not subPath: a renewed certificate reaches the running relay.
             - { name: tls, mountPath: /tls, readOnly: true }
-        # A test pattern until real publishers come.
-        - name: ingest
-          image: ${IMAGE}
-          command: [/usr/local/bin/ingest.sh]
-          resources:
-            requests: { cpu: 500m, memory: 128Mi }
-          volumeMounts:
-            - { name: data, mountPath: /var/lib/strims, readOnly: true }
       volumes:
         - name: data
           hostPath: { path: /var/lib/strims, type: DirectoryOrCreate }

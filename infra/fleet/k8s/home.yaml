@@ -1,0 +1,54 @@
+# The home: a strims-svc of the fleet's profile on the core, which holds the
+# fleet network's CA and pairs new relays. The fleet's controller signs it
+# in over its API at home.strims:8083. IMAGE is filled in by apply.sh.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: home
+  namespace: strims
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: home }
+  # One service at a time holds the store.
+  strategy: { type: Recreate }
+  template:
+    metadata:
+      labels: { app: home }
+    spec:
+      nodeSelector:
+        strims.gg/role: core
+      terminationGracePeriodSeconds: 10
+      containers:
+        - name: home
+          image: ${IMAGE}
+          command:
+            - strims-svc
+            - --db
+            - /var/lib/strims-home/strims.redb
+            - --api-listen
+            - 0.0.0.0:8083
+            - --device
+            - home
+          ports:
+            - { name: api, containerPort: 8083 }
+          readinessProbe:
+            tcpSocket: { port: 8083 }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/strims-home }
+      volumes:
+        - name: data
+          hostPath: { path: /var/lib/strims-home, type: DirectoryOrCreate }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: home
+  namespace: strims
+spec:
+  selector: { app: home }
+  ports:
+    - { name: api, port: 8083, targetPort: api }

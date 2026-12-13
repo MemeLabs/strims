@@ -4,17 +4,12 @@ Forward-looking work only. What exists is described by the code.
 
 ## Production path
 
-- Run every relay as a device of one fleet profile, so one latency-routed
-  name fronts them all at one `/<profile key>` path and a viewer
-  bootstrapped through any relay finds a swarm's holders on the others.
-  Today each relay makes its own profile and network on first boot and
-  keeps its password beside its store (`infra/fleet/image/relay.sh`). A
-  relay's `strims-svc` boots without a profile, and the controller unlocks
-  it by signing in: with a pairing token from a replica the first time,
-  with the password after a restart. The password stays in the controller
-  and the relay's memory. The reconciler deletes a retired relay's device
-  record.
-- Route cloud pushes to their ingress relay through the same latency name.
+- Prune deleted devices from replication: a store keeps every replica's
+  checkpoint, a deleted device's too, and refuses more than 1,024
+  replicas (`MAX_REPLICAS`), so a fleet profile whose relays come and go
+  stops replicating once that many have paired.
+- Route cloud pushes to their ingress relay through the relays'
+  latency-routed name (`edge.<zone>`).
 - Have relays report what `fleet.Telemetry` carries: state, egress, the
   swarms they seed and their upload to each, and each swarm's viewers by
   where they are. A swarm's upload is a byte total the ppspp runner keeps
@@ -52,39 +47,22 @@ Forward-looking work only. What exists is described by the code.
   relay capped below its estimate. The uplink meter's readings aren't
   one: its capacity reads low on an underused link, and the seed budget
   spends 70 % of it (`ALLOC_UTILIZATION`).
-- Serve `strims-svc`'s API on the node's `flannel-wg` address, where the
-  controller signs in, sets autoseed rules and reads reports; today it
-  listens on loopback. The relay stays on the host network, whose pod IP
-  is the node's public address: hostPorts would put WebRTC's UDP behind
-  flannel's `--random-fully` masquerade. The downward API doesn't expose
-  the address: `relay.sh` reads it from the interface (iproute2 in the
-  image), waiting for flannel to configure it. The controller watches the
-  nodes labelled `strims.gg/role=relay` with client-go, under a
-  ClusterRole that gets, lists and watches nodes, and takes each one's
-  address as the network address of its IPv4 `spec.podCIDRs` entry, which
-  flannel puts on `flannel-wg`.
-- Sign in only to relays whose node matches one the accounts list as
-  bought, by name (the VM's hostname, which the controller chose) and by
-  `ExternalIP` (k3s's `node-external-ip`, the VM's public address), from
-  the same node watch: the k3s join token rides in user data, so a node
-  joined with a leaked one would otherwise be handed the fleet's password.
-- Implement `production.Relays` over the relays' `strims-svc` APIs:
-  `Report` from their reports, and `SwarmControl` as their autoseed rules.
-- Boot a bought node into a relay from its `NodeSpec`: user data that
-  joins the fleet's k3s cluster with the fleet's labels, as
-  `infra/fleet/cloud-init.yaml.tftpl` does, so the relay DaemonSet and its
-  certificate reach it. milp buys with a name, location and plan alone.
-- Run the controller as a service: a command that builds
-  `production.World` from the infra config's accounts and `dns.relay_zone`
-  key and tofu's `relay_zone_id`, refreshes it before each
-  `reconcile.Loop` step, ships the HiGHS binary,
-  holds the accounts' credentials and the fleet profile's password, and
+- Fill `production.Svc`'s reports from the relays' metrics (egress,
+  swarms, ingress, as above), and make its `Assign` and `Unassign` set the
+  relays' autoseed rules.
+- Run the controller as a service: a Deployment on the core whose command
+  builds `production.World` from the infra config's accounts and
+  `dns.relay_zone` key, tofu's `relay_zone_id`, and `Options.Boot` from
+  tofu's `relay_user_data` and the operator's SSH key, over a
+  `production.Svc` of the cluster it runs in (`kube.Open("")`) and the home
+  at `ws://home.strims:8083/api`. Its ServiceAccount's ClusterRole lists
+  and deletes nodes and lists pods in `strims`. It refreshes the World
+  before each `reconcile.Loop` step, ships the HiGHS binary, holds the
+  accounts' credentials and the fleet profile's password in a Secret, and
   stores what a `fleet.Persistent` controller saves (milp's learned relay
   shares) across its restarts.
 - Run a controller in shadow against production telemetry, the reconciler
   `Frozen`, logging the actions it would take, before it acts.
-- Retire the hand-listed relays in `infra/fleet/main.tf` and their
-  Route53 records (`dns.tf`) once the controller makes the relays.
 
 ## Market
 

@@ -15,6 +15,6 @@ python3 "$here/config.py" cert-manager-secret | kubectl apply -f -
 # (its startupapicheck hook).
 kubectl -n kube-system wait --for=create --timeout=2m job/helm-install-cert-manager
 kubectl -n kube-system wait --for=condition=complete --timeout=10m job/helm-install-cert-manager
-for f in certificates.yaml relay.yaml; do
+for f in certificates.yaml relay.yaml home.yaml; do
   envsubst '${RELAY_ZONE} ${RELAY_ZONE_ID} ${IMAGE}' < "$f" | kubectl apply -f -
 done

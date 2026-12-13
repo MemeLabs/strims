@@ -2,8 +2,22 @@ output "core" {
   value = { name = local.core.name, ipv4 = module.core.ipv4, ipv6 = module.core.ipv6, api = "https://${local.server_name}:6443" }
 }
 
-output "relays" {
-  value = { for k, r in local.relay_ips : k => { ipv4 = r.ipv4, ipv6 = r.ipv6, name = "${k}.${local.relay_zone}" } }
+# The user data the fleet controller's buys boot from (production.Boot):
+# @NODE_NAME@ is the node's name at its vendor, which becomes its cluster
+# node's.
+output "relay_user_data" {
+  sensitive = true
+  value = templatefile("${path.module}/cloud-init.yaml.tftpl", {
+    role        = "agent"
+    server_name = module.core.ipv4
+    node_name   = "@NODE_NAME@"
+    token       = random_password.k3s_token.result
+    k3s_version = var.k3s_version
+    registry    = local.registry
+    tcp_ports   = local.relay_ports
+    node_labels = ["strims.gg/role=relay"]
+    node_taints = ["strims.gg/role=relay:NoSchedule"]
+  })
 }
 
 output "relay_zone_id" {

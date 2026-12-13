@@ -60,6 +60,9 @@ write_files:
 %{ else ~}
       server: "https://${server_name}:6443"
 %{ endif ~}
+%{ if node_name != "" ~}
+      node-name: "${node_name}"
+%{ endif ~}
       node-ip: "@IP4@,@IP6@"
       node-external-ip: "@IP4@,@IP6@"
       node-label:
