@@ -1,7 +1,8 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-package route53
+// Package route53test is a fake Route53 hosted zone.
+package route53test
 
 import (
 	"cmp"
@@ -22,40 +23,50 @@ import (
 	"github.com/MemeLabs/strims/infra/pkg/fleet/geo"
 )
 
-// fakeAPI is a hosted zone that holds Route53's documented rules for the
-// records DNS writes, and answers queries as Route53 routes them.
-type fakeAPI struct {
+// Fake is a hosted zone that holds Route53's documented rules for the
+// records the relays' DNS writes, and answers queries as Route53 routes them.
+type Fake struct {
 	zone string
-	// page is the most sets a list returns.
-	page int
-	sets []types.ResourceRecordSet
-	// changes are the changes it took; requests, those it was sent.
-	changes, requests int
-	lists             int
-	// failNext is how many changes fail next, whatever they are.
-	failNext int
+	// Page is the most sets a list returns.
+	Page int
+	Sets []types.ResourceRecordSet
+	// Changes are the changes it took; Requests, those it was sent.
+	Changes, Requests int
+	// Lists are the listings it began.
+	Lists int
+	// FailNext is how many changes fail next, whatever they are.
+	FailNext int
 }
 
-// maxGeoproximity is the most geoproximity records Route53 keeps of a name
+// MaxGeoproximity is the most geoproximity records Route53 keeps of a name
 // and type.
-const maxGeoproximity = 30
+const MaxGeoproximity = 30
 
-var errFailed = errors.New("fake: the change failed")
+// ErrFailed is a change FailNext failed.
+var ErrFailed = errors.New("fake: the change failed")
 
-func newFakeAPI(zone string) *fakeAPI { return &fakeAPI{zone: zone, page: 3} }
+// NewFake is the hosted zone with ID zone, empty.
+func NewFake(zone string) *Fake { return &Fake{zone: zone, Page: 3} }
+
+// Add puts sets in the zone as Route53 keeps them, without its checks.
+func (f *Fake) Add(sets ...types.ResourceRecordSet) {
+	for _, s := range sets {
+		f.Sets = append(f.Sets, canon(s))
+	}
+}
 
 func invalid(format string, a ...any) error {
 	return &types.InvalidChangeBatch{Messages: []string{fmt.Sprintf(format, a...)}}
 }
 
-func (f *fakeAPI) ChangeResourceRecordSets(_ context.Context, in *route53.ChangeResourceRecordSetsInput, _ ...func(*route53.Options)) (*route53.ChangeResourceRecordSetsOutput, error) {
+func (f *Fake) ChangeResourceRecordSets(_ context.Context, in *route53.ChangeResourceRecordSetsInput, _ ...func(*route53.Options)) (*route53.ChangeResourceRecordSetsOutput, error) {
 	if aws.ToString(in.HostedZoneId) != f.zone {
 		return nil, &types.NoSuchHostedZone{}
 	}
-	f.requests++
-	if f.failNext > 0 {
-		f.failNext--
-		return nil, errFailed
+	f.Requests++
+	if f.FailNext > 0 {
+		f.FailNext--
+		return nil, ErrFailed
 	}
 	elements, chars := 0, 0
 	for _, c := range in.ChangeBatch.Changes {
@@ -74,10 +85,10 @@ func (f *fakeAPI) ChangeResourceRecordSets(_ context.Context, in *route53.Change
 	if elements > 1000 || chars > 32000 {
 		return nil, invalid("%d elements and %d characters, more than 1,000 or 32,000", elements, chars)
 	}
-	sets := slices.Clone(f.sets)
+	sets := slices.Clone(f.Sets)
 	for _, c := range in.ChangeBatch.Changes {
 		s := canon(*c.ResourceRecordSet)
-		i := slices.IndexFunc(sets, func(o types.ResourceRecordSet) bool { return sameSet(o, s) })
+		i := slices.IndexFunc(sets, func(o types.ResourceRecordSet) bool { return setKeyOf(o) == setKeyOf(s) })
 		switch c.Action {
 		case types.ChangeActionCreate:
 			if i >= 0 {
@@ -100,10 +111,10 @@ func (f *fakeAPI) ChangeResourceRecordSets(_ context.Context, in *route53.Change
 	if err := f.valid(sets); err != nil {
 		return nil, err
 	}
-	f.sets = sets
-	f.changes++
+	f.Sets = sets
+	f.Changes++
 	return &route53.ChangeResourceRecordSetsOutput{ChangeInfo: &types.ChangeInfo{
-		Id: aws.String(fmt.Sprint("/change/C", f.changes)), Status: types.ChangeStatusPending,
+		Id: aws.String(fmt.Sprint("/change/C", f.Changes)), Status: types.ChangeStatusPending,
 	}}, nil
 }
 
@@ -134,7 +145,7 @@ var (
 )
 
 // valid holds the zone's sets to Route53's rules.
-func (f *fakeAPI) valid(sets []types.ResourceRecordSet) error {
+func (f *Fake) valid(sets []types.ResourceRecordSet) error {
 	byKey := map[key][]types.ResourceRecordSet{}
 	for _, s := range sets {
 		byKey[keyOf(s)] = append(byKey[keyOf(s)], s)
@@ -144,8 +155,8 @@ func (f *fakeAPI) valid(sets []types.ResourceRecordSet) error {
 		if p == simple && len(ss) > 1 {
 			return invalid("%s %s: two sets without identifiers", k.name, k.t)
 		}
-		if p == geoproximity && len(ss) > maxGeoproximity {
-			return invalid("%s %s: %d geoproximity records, more than %d", k.name, k.t, len(ss), maxGeoproximity)
+		if p == geoproximity && len(ss) > MaxGeoproximity {
+			return invalid("%s %s: %d geoproximity records, more than %d", k.name, k.t, len(ss), MaxGeoproximity)
 		}
 		where := map[[2]string]bool{}
 		for _, s := range ss {
@@ -189,19 +200,19 @@ func (f *fakeAPI) valid(sets []types.ResourceRecordSet) error {
 	return nil
 }
 
-func (f *fakeAPI) ListResourceRecordSets(_ context.Context, in *route53.ListResourceRecordSetsInput, _ ...func(*route53.Options)) (*route53.ListResourceRecordSetsOutput, error) {
+func (f *Fake) ListResourceRecordSets(_ context.Context, in *route53.ListResourceRecordSetsInput, _ ...func(*route53.Options)) (*route53.ListResourceRecordSetsOutput, error) {
 	if aws.ToString(in.HostedZoneId) != f.zone {
 		return nil, &types.NoSuchHostedZone{}
 	}
 	if in.StartRecordIdentifier == nil && in.StartRecordType == "" {
-		f.lists++
+		f.Lists++
 	}
-	sets := slices.Clone(f.sets)
+	sets := slices.Clone(f.Sets)
 	slices.SortFunc(sets, compareSets)
 	start := canon(types.ResourceRecordSet{Name: in.StartRecordName, Type: in.StartRecordType, SetIdentifier: in.StartRecordIdentifier})
 	i, _ := slices.BinarySearchFunc(sets, start, compareSets)
-	out := &route53.ListResourceRecordSetsOutput{ResourceRecordSets: sets[i:min(len(sets), i+f.page)]}
-	if j := i + f.page; j < len(sets) {
+	out := &route53.ListResourceRecordSetsOutput{ResourceRecordSets: sets[i:min(len(sets), i+f.Page)]}
+	if j := i + f.Page; j < len(sets) {
 		out.IsTruncated = true
 		out.NextRecordName, out.NextRecordType, out.NextRecordIdentifier = sets[j].Name, sets[j].Type, sets[j].SetIdentifier
 	}
@@ -219,12 +230,12 @@ func compareSets(a, b types.ResourceRecordSet) int {
 	return cmp.Or(slices.Compare(rev(a), rev(b)), cmp.Compare(a.Type, b.Type), cmp.Compare(aws.ToString(a.SetIdentifier), aws.ToString(b.SetIdentifier)))
 }
 
-// answer is what Route53 answers a query for name and t from a client at
+// Answer is what Route53 answers a query for name and t from a client at
 // lat, lng: the nearest geoproximity record, through its alias, then up to
 // eight multivalue answer records.
-func (f *fakeAPI) answer(name string, t types.RRType, lat, lng float64) []string {
+func (f *Fake) Answer(name string, t types.RRType, lat, lng float64) []string {
 	var ss []types.ResourceRecordSet
-	for _, s := range f.sets {
+	for _, s := range f.Sets {
 		if keyOf(s) == (key{norm(name), t}) {
 			ss = append(ss, s)
 		}
@@ -247,7 +258,7 @@ func (f *fakeAPI) answer(name string, t types.RRType, lat, lng float64) []string
 	var vs []string
 	for _, s := range ss {
 		if s.AliasTarget != nil {
-			vs = append(vs, f.answer(*s.AliasTarget.DNSName, t, lat, lng)...)
+			vs = append(vs, f.Answer(*s.AliasTarget.DNSName, t, lat, lng)...)
 			continue
 		}
 		for _, r := range s.ResourceRecords {
@@ -274,3 +285,22 @@ func canon(s types.ResourceRecordSet) types.ResourceRecordSet {
 	}
 	return s
 }
+
+type key struct {
+	name string
+	t    types.RRType
+}
+
+func keyOf(s types.ResourceRecordSet) key { return key{norm(aws.ToString(s.Name)), s.Type} }
+
+type setKey struct {
+	name string
+	t    types.RRType
+	id   string
+}
+
+func setKeyOf(s types.ResourceRecordSet) setKey {
+	return setKey{norm(aws.ToString(s.Name)), s.Type, aws.ToString(s.SetIdentifier)}
+}
+
+func norm(name string) string { return strings.ToLower(strings.TrimSuffix(name, ".")) }

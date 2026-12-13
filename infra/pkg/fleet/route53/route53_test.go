@@ -17,6 +17,7 @@ import (
 	"github.com/MemeLabs/strims/infra/pkg/cloud"
 	"github.com/MemeLabs/strims/infra/pkg/cloud/cloudtest"
 	"github.com/MemeLabs/strims/infra/pkg/fleet"
+	"github.com/MemeLabs/strims/infra/pkg/fleet/route53/route53test"
 )
 
 const name = "edge.relay.example.com"
@@ -31,7 +32,7 @@ var (
 // world is two fake accounts, both with a location at Frankfurt's
 // coordinates, and a name over them.
 type world struct {
-	api  *fakeAPI
+	api  *route53test.Fake
 	a, b *cloudtest.Fake
 	dns  *DNS
 	n    int
@@ -39,7 +40,7 @@ type world struct {
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	w := &world{api: newFakeAPI("Z1"), a: cloudtest.NewFake("a"), b: cloudtest.NewFake("b")}
+	w := &world{api: route53test.NewFake("Z1"), a: cloudtest.NewFake("a"), b: cloudtest.NewFake("b")}
 	w.a.Cat.Locations = append(w.a.Cat.Locations, cloud.Location{ID: "syd", Country: "AU", City: "Sydney", Lat: -33.87, Lng: 151.21, Zone: "au"})
 	w.dns = New(w.api, &cloud.Providers{List: []cloud.Provider{w.a, w.b}}, Options{ZoneID: "Z1", Name: name})
 	return w
@@ -73,7 +74,7 @@ func (w *world) setErr(t *testing.T, id fleet.RelayID, on bool) error {
 }
 
 func (w *world) answer(t types.RRType, at [2]float64) []string {
-	return w.api.answer(name, t, at[0], at[1])
+	return w.api.Answer(name, t, at[0], at[1])
 }
 
 func (w *world) routed(t *testing.T) (routed, astray []fleet.RelayID) {
@@ -104,7 +105,7 @@ func (w *world) plant(t *testing.T, id fleet.RelayID, g, at group, n int) {
 func (w *world) restart() { w.dns = New(w.api, w.dns.accounts, w.dns.o) }
 
 func (w *world) aliasAt(g group) bool {
-	return slices.ContainsFunc(w.api.sets, func(s types.ResourceRecordSet) bool {
+	return slices.ContainsFunc(w.api.Sets, func(s types.ResourceRecordSet) bool {
 		return s.AliasTarget != nil && *s.SetIdentifier == g.label()
 	})
 }
@@ -148,8 +149,8 @@ func TestNearbyLocationsShareAnAnchor(t *testing.T) {
 	if got, astray := w.routed(t); len(got) != 2 || astray != nil {
 		t.Errorf("routed %v, astray %v", got, astray)
 	}
-	if len(w.api.sets) != 3 {
-		t.Errorf("%d sets, want two records and one alias", len(w.api.sets))
+	if len(w.api.Sets) != 3 {
+		t.Errorf("%d sets, want two records and one alias", len(w.api.Sets))
 	}
 }
 
@@ -175,14 +176,14 @@ func TestUnroutingALocationsLastRelay(t *testing.T) {
 	if got, want := w.answer(types.RRTypeA, newYork), []string{v4(1)}; !slices.Equal(got, want) {
 		t.Errorf("New York after its relay left: %v, want %v", got, want)
 	}
-	for _, s := range w.api.sets {
+	for _, s := range w.api.Sets {
 		if s.AliasTarget != nil && *s.SetIdentifier == newark.label() {
 			t.Errorf("Newark's alias stayed: %v", *s.Name)
 		}
 	}
 	w.set(t, f, false)
-	if len(w.api.sets) != 0 {
-		t.Errorf("records left: %d", len(w.api.sets))
+	if len(w.api.Sets) != 0 {
+		t.Errorf("records left: %d", len(w.api.Sets))
 	}
 	if got := w.answer(types.RRTypeA, frankfurt); got != nil {
 		t.Errorf("answer %v with nothing routed", got)
@@ -195,13 +196,13 @@ func TestIdempotent(t *testing.T) {
 	w.set(t, f, false)
 	w.set(t, f, true)
 	w.set(t, f, true)
-	if len(w.api.sets) != 4 {
-		t.Errorf("%d sets after routing twice, want 4", len(w.api.sets))
+	if len(w.api.Sets) != 4 {
+		t.Errorf("%d sets after routing twice, want 4", len(w.api.Sets))
 	}
 	w.set(t, f, false)
-	n := w.api.changes
+	n := w.api.Changes
 	w.set(t, f, false)
-	if w.api.changes != n {
+	if w.api.Changes != n {
 		t.Errorf("unrouting an unrouted relay changed the zone")
 	}
 }
@@ -221,8 +222,8 @@ func TestUnroutingAGoneNode(t *testing.T) {
 		t.Errorf("routing a gone node: %v, want ErrNotFound", err)
 	}
 	w.set(t, id, false)
-	if len(w.api.sets) != 0 {
-		t.Errorf("records left: %d", len(w.api.sets))
+	if len(w.api.Sets) != 0 {
+		t.Errorf("records left: %d", len(w.api.Sets))
 	}
 }
 
@@ -234,7 +235,7 @@ func TestAccountsShareCoordinates(t *testing.T) {
 		t.Errorf("Frankfurt %v, want %v", got, want)
 	}
 	aliases := 0
-	for _, s := range w.api.sets {
+	for _, s := range w.api.Sets {
 		if s.AliasTarget != nil {
 			aliases++
 		}
@@ -270,15 +271,15 @@ func TestRoutedTellsAstray(t *testing.T) {
 	w := newWorld(t)
 	f, s := w.relay(w.a, "fra", false), w.relay(w.a, "syd", false)
 	w.set(t, f, true)
-	w.api.sets = slices.DeleteFunc(w.api.sets, func(s types.ResourceRecordSet) bool { return s.AliasTarget != nil })
+	w.api.Sets = slices.DeleteFunc(w.api.Sets, func(s types.ResourceRecordSet) bool { return s.AliasTarget != nil })
 	w.plant(t, s, newark, atSyd, 2)
 	if got, astray := w.routed(t); got != nil || !slices.Equal(astray, []fleet.RelayID{f, s}) {
 		t.Errorf("routed %v, astray %v", got, astray)
 	}
 	w.set(t, f, false)
 	w.set(t, s, false)
-	if len(w.api.sets) != 0 {
-		t.Errorf("records left: %d", len(w.api.sets))
+	if len(w.api.Sets) != 0 {
+		t.Errorf("records left: %d", len(w.api.Sets))
 	}
 	w.set(t, f, true)
 	if got, astray := w.routed(t); !slices.Equal(got, []fleet.RelayID{f}) || astray != nil {
@@ -296,8 +297,8 @@ func TestRouteMovesARelay(t *testing.T) {
 		t.Errorf("routed %v, astray %v", got, astray)
 	}
 	w.set(t, s, true)
-	if w.aliasAt(newark) || len(w.api.sets) != 2 {
-		t.Errorf("%d sets, Newark's alias %v; want Sydney's record and alias", len(w.api.sets), w.aliasAt(newark))
+	if w.aliasAt(newark) || len(w.api.Sets) != 2 {
+		t.Errorf("%d sets, Newark's alias %v; want Sydney's record and alias", len(w.api.Sets), w.aliasAt(newark))
 	}
 	w.plant(t, s, newark, atSyd, 2)
 	w.set(t, e, true)
@@ -320,8 +321,8 @@ func TestOneListing(t *testing.T) {
 	w.set(t, e, true)
 	w.set(t, f, false)
 	w.routed(t)
-	if w.api.lists != 1 {
-		t.Errorf("%d listings, want 1", w.api.lists)
+	if w.api.Lists != 1 {
+		t.Errorf("%d listings, want 1", w.api.Lists)
 	}
 }
 
@@ -331,13 +332,13 @@ func TestStaleSnapshotRefreshes(t *testing.T) {
 	w := newWorld(t)
 	f := w.relay(w.a, "fra", true)
 	w.set(t, f, true)
-	w.api.sets = slices.DeleteFunc(w.api.sets, func(s types.ResourceRecordSet) bool {
+	w.api.Sets = slices.DeleteFunc(w.api.Sets, func(s types.ResourceRecordSet) bool {
 		return s.AliasTarget == nil && s.Type == types.RRTypeA
 	})
-	n := w.api.changes
+	n := w.api.Changes
 	w.set(t, f, false)
-	if w.api.lists != 2 || w.api.changes != n+1 || len(w.api.sets) != 0 {
-		t.Errorf("%d listings, %d changes, %d sets; want 2, 1 and none", w.api.lists, w.api.changes-n, len(w.api.sets))
+	if w.api.Lists != 2 || w.api.Changes != n+1 || len(w.api.Sets) != 0 {
+		t.Errorf("%d listings, %d changes, %d sets; want 2, 1 and none", w.api.Lists, w.api.Changes-n, len(w.api.Sets))
 	}
 }
 
@@ -347,16 +348,16 @@ func TestFailingTwiceReturns(t *testing.T) {
 	w := newWorld(t)
 	f, e := w.relay(w.a, "fra", false), w.relay(w.a, "ewr", false)
 	w.set(t, f, true)
-	w.api.failNext = 2
-	if err := w.setErr(t, e, true); !errors.Is(err, errFailed) {
+	w.api.FailNext = 2
+	if err := w.setErr(t, e, true); !errors.Is(err, route53test.ErrFailed) {
 		t.Fatalf("SetRouted: %v, want the fake's failure", err)
 	}
-	if w.api.lists != 2 {
-		t.Errorf("%d listings after failing twice, want 2", w.api.lists)
+	if w.api.Lists != 2 {
+		t.Errorf("%d listings after failing twice, want 2", w.api.Lists)
 	}
 	w.set(t, e, true)
-	if w.api.lists != 3 {
-		t.Errorf("%d listings, want 3: the update after a failed one lists", w.api.lists)
+	if w.api.Lists != 3 {
+		t.Errorf("%d listings, want 3: the update after a failed one lists", w.api.Lists)
 	}
 	if got, astray := w.routed(t); !slices.Equal(got, []fleet.RelayID{f, e}) || astray != nil {
 		t.Errorf("routed %v, astray %v", got, astray)
@@ -372,21 +373,21 @@ func atSea(i int) group { return group{lat: -4000 - i, lng: -2000} }
 func TestAnchorQuota(t *testing.T) {
 	w := newWorld(t)
 	var planted []fleet.RelayID
-	for i := range maxGeoproximity {
+	for i := range route53test.MaxGeoproximity {
 		id := w.relay(w.b, "fra", false)
 		w.plant(t, id, atSea(i), atSea(i), i+1)
 		planted = append(planted, id)
 	}
 	f := w.relay(w.a, "fra", false)
-	n, sent := w.api.changes, w.api.requests
-	if err := w.setErr(t, f, true); err == nil || w.api.requests != sent {
-		t.Fatalf("routing a 31st anchor: %v after %d requests, want an error before any", err, w.api.requests-sent)
+	n, sent := w.api.Changes, w.api.Requests
+	if err := w.setErr(t, f, true); err == nil || w.api.Requests != sent {
+		t.Fatalf("routing a 31st anchor: %v after %d requests, want an error before any", err, w.api.Requests-sent)
 	}
 	if failed, err := w.dns.SetRouted(t.Context(), map[fleet.RelayID]bool{planted[0]: false, f: true}); err != nil || failed != nil {
 		t.Fatalf("SetRouted: %v, %v", failed, err)
 	}
-	if w.api.changes != n+1 || w.aliasAt(atSea(0)) || !w.aliasAt(anchorGroup(50.11, 8.68)) {
-		t.Errorf("%d changes, sea alias %v, Frankfurt's %v; want 1, false, true", w.api.changes-n, w.aliasAt(atSea(0)), w.aliasAt(anchorGroup(50.11, 8.68)))
+	if w.api.Changes != n+1 || w.aliasAt(atSea(0)) || !w.aliasAt(anchorGroup(50.11, 8.68)) {
+		t.Errorf("%d changes, sea alias %v, Frankfurt's %v; want 1, false, true", w.api.Changes-n, w.aliasAt(atSea(0)), w.aliasAt(anchorGroup(50.11, 8.68)))
 	}
 }
 
@@ -421,12 +422,12 @@ func TestLargeMoveSplits(t *testing.T) {
 		}
 	}
 	w.restart()
-	n := w.api.changes
+	n := w.api.Changes
 	if failed, err := w.dns.SetRouted(t.Context(), routed); err != nil || failed != nil {
 		t.Fatalf("SetRouted: %v, %v", failed, err)
 	}
-	if w.api.changes != n+2 {
-		t.Errorf("%d requests, want 2", w.api.changes-n)
+	if w.api.Changes != n+2 {
+		t.Errorf("%d requests, want 2", w.api.Changes-n)
 	}
 	if got, astray := w.routed(t); len(got) != 400 || astray != nil {
 		t.Errorf("%d routed, astray %v", len(got), astray)
@@ -441,19 +442,19 @@ func TestLargeMoveSplits(t *testing.T) {
 // TestOrphanAliasGoes deletes an alias whose group has no records.
 func TestOrphanAliasGoes(t *testing.T) {
 	w := newWorld(t)
-	w.api.sets = append(w.api.sets, canon(w.dns.alias(atSea(0), types.RRTypeA)))
+	w.api.Add(w.dns.alias(atSea(0), types.RRTypeA))
 	w.set(t, w.relay(w.a, "fra", false), true)
-	if w.aliasAt(atSea(0)) || len(w.api.sets) != 2 {
-		t.Errorf("%d sets, orphan %v; want Frankfurt's record and alias", len(w.api.sets), w.aliasAt(atSea(0)))
+	if w.aliasAt(atSea(0)) || len(w.api.Sets) != 2 {
+		t.Errorf("%d sets, orphan %v; want Frankfurt's record and alias", len(w.api.Sets), w.aliasAt(atSea(0)))
 	}
 }
 
 func TestListStopsAtTheName(t *testing.T) {
 	w := newWorld(t)
 	other := func(n string) types.ResourceRecordSet {
-		return canon(types.ResourceRecordSet{Name: aws.String(n), Type: types.RRTypeA, TTL: aws.Int64(60), ResourceRecords: []types.ResourceRecord{{Value: aws.String("203.0.113.200")}}})
+		return types.ResourceRecordSet{Name: aws.String(n), Type: types.RRTypeA, TTL: aws.Int64(60), ResourceRecords: []types.ResourceRecord{{Value: aws.String("203.0.113.200")}}}
 	}
-	w.api.sets = append(w.api.sets, other("hz-fsn-1.relay.example.com"), other("zz.relay.example.com"), other("edge-x.relay.example.com"))
+	w.api.Add(other("hz-fsn-1.relay.example.com"), other("zz.relay.example.com"), other("edge-x.relay.example.com"))
 	f := w.relay(w.a, "fra", true)
 	w.set(t, f, true)
 	w.set(t, w.relay(w.a, "syd", true), true)
@@ -461,13 +462,13 @@ func TestListStopsAtTheName(t *testing.T) {
 		t.Errorf("routed %v", got)
 	}
 	w.set(t, f, false)
-	if len(w.api.sets) != 3+4 {
-		t.Errorf("%d sets, want the other names' 3 and Sydney's 4", len(w.api.sets))
+	if len(w.api.Sets) != 3+4 {
+		t.Errorf("%d sets, want the other names' 3 and Sydney's 4", len(w.api.Sets))
 	}
 }
 
 func TestFakeRefuses(t *testing.T) {
-	api := newFakeAPI("Z1")
+	api := route53test.NewFake("Z1")
 	geoAt := func(id, lat, lng string) types.Change {
 		return change(types.ChangeActionCreate, types.ResourceRecordSet{
 			Name: aws.String(name), Type: types.RRTypeA, SetIdentifier: aws.String(id), TTL: aws.Int64(60),
@@ -484,7 +485,7 @@ func TestFakeRefuses(t *testing.T) {
 		{"an alias to nothing", []types.Change{change(types.ChangeActionCreate, (&DNS{o: Options{ZoneID: "Z1", Name: name}}).alias(groupAt(1, 1), types.RRTypeA))}},
 		{"an atomic batch", []types.Change{geoAt("x", "50.11", "8.68"), change(types.ChangeActionDelete, types.ResourceRecordSet{Name: aws.String("no." + name), Type: types.RRTypeA})}},
 		{"31 at a name", func() (cs []types.Change) {
-			for i := range maxGeoproximity + 1 {
+			for i := range route53test.MaxGeoproximity + 1 {
 				cs = append(cs, geoAt(fmt.Sprint(i), centi(-4000-i), "-20.00"))
 			}
 			return cs
@@ -504,8 +505,8 @@ func TestFakeRefuses(t *testing.T) {
 		if !errors.As(err, &ib) {
 			t.Errorf("%s: %v, want InvalidChangeBatch", c.what, err)
 		}
-		if len(api.sets) != 0 {
-			t.Errorf("%s: %d sets kept", c.what, len(api.sets))
+		if len(api.Sets) != 0 {
+			t.Errorf("%s: %d sets kept", c.what, len(api.Sets))
 		}
 	}
 }
