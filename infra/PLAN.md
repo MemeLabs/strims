@@ -41,9 +41,9 @@ Forward-looking work only. What exists is described by the code.
 - Build a production `reconcile.World`: the accounts in `infra/pkg/cloud`,
   `SwarmControl` as relays' autoseed rules, and `DNS` as
   `infra/pkg/fleet/route53` opened with the `dns.relay_zone` key. Its
-  `Routed` gives the reports' `Routed`, and the relays it lists whose
-  nodes no account lists are the telemetry's `Strays`; an account whose
-  list failed contributes none.
+  `Routed` gives the reports' `Routed`; the telemetry's `Strays` are the
+  relays it gives as astray and those it gives whose nodes no account
+  lists, and an account whose list failed contributes none.
   Its telemetry lists the accounts' nodes that carry the fleet's label,
   booting ones included, with their names and paid-through times, beside
   the relays' reports: from reports alone milp buys a booting node again at

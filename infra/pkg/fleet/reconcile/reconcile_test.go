@@ -583,3 +583,34 @@ func TestUnroutesARelayBeingDeleted(t *testing.T) {
 	l := &reconcile.Loop{Controller: &fixed{want: func(fleet.Env) *fleet.Desired { return fleet.NewDesired() }}, Reconciler: reconcile.New(config())}
 	want(t, "deleting", step(t, l, w), "unroute n1")
 }
+
+// astray moves a listed relay's record out of place: a stray, reported
+// unrouted.
+func (w *world) astray(id fleet.RelayID) {
+	w.relays[id].routed = false
+	w.strays[id] = true
+}
+
+// TestRoutesAnAstrayRelayAgain unroutes listed relays whose records are out
+// of place, and routes again in the same step the one the controller wants.
+func TestRoutesAnAstrayRelayAgain(t *testing.T) {
+	w := newWorld("a")
+	r1, r2 := w.add("a", "r1", true), w.add("a", "r2", false)
+	w.report()
+	desired := func(env fleet.Env) *fleet.Desired {
+		d := keepAll(nil)(env)
+		d.Routed[r2] = false
+		return d
+	}
+	l := &reconcile.Loop{Controller: &fixed{want: desired}, Reconciler: reconcile.New(config())}
+	want(t, "settled", step(t, l, w))
+	w.astray(r1)
+	w.astray(r2)
+	w.report()
+	want(t, "astray", step(t, l, w), "unroute n1", "unroute n2", "route n1")
+	w.report()
+	want(t, "moved", step(t, l, w))
+	if len(w.strays) != 0 || !w.relays[r1].routed || w.relays[r2].routed {
+		t.Errorf("strays %v, r1 routed %v, r2 routed %v", w.strays, w.relays[r1].routed, w.relays[r2].routed)
+	}
+}

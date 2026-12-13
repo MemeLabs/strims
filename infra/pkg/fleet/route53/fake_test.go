@@ -235,7 +235,3 @@ func canon(s types.ResourceRecordSet) types.ResourceRecordSet {
 	}
 	return s
 }
-
-func sameSet(a, b types.ResourceRecordSet) bool {
-	return keyOf(a) == keyOf(b) && aws.ToString(a.SetIdentifier) == aws.ToString(b.SetIdentifier)
-}

@@ -49,10 +49,11 @@ func liveKept() []netip.Addr {
 	return as
 }
 
-// liveCheck makes a zone of its own, routes relays 1 and 2 at Frankfurt, 3
-// at Newark and 4 at Sydney, and asks Route53 what each of liveClients
-// gets; it unroutes Sydney's and then the rest, and deletes the zone. It
-// waits pause between asks while Route53 syncs.
+// liveCheck makes a zone of its own, routes relays 1 and 2 at Frankfurt and
+// 3 at Newark, puts 4's records at Newark's anchor as an older anchor table
+// would have, and moves them to Sydney's by routing 4; it asks Route53 what
+// each of liveClients gets, unroutes Sydney's and then the rest, and deletes
+// the zone. It waits pause between asks while Route53 syncs.
 func liveCheck(t *testing.T, c *route53.Client, pause time.Duration) {
 	ctx := t.Context()
 	z, err := c.CreateHostedZone(ctx, &route53.CreateHostedZoneInput{
@@ -76,7 +77,7 @@ func liveCheck(t *testing.T, c *route53.Client, pause time.Duration) {
 		ids = append(ids, fleet.RelayID{Account: "live", Node: n.ID})
 	}
 	d := New(c, &cloud.Providers{List: []cloud.Provider{f}}, Options{ZoneID: zone, Name: "edge." + liveZone})
-	for _, id := range ids {
+	for _, id := range ids[:3] {
 		if err := d.SetRouted(ctx, id, true); err != nil {
 			t.Fatal(err)
 		}
@@ -89,12 +90,26 @@ func liveCheck(t *testing.T, c *route53.Client, pause time.Duration) {
 		slices.Sort(w)
 		return func(got []string) bool { return slices.Equal(got, w) }
 	}
+	ewr, syd := anchorGroup(40.74, -74.17), groupAt(-33.87, 151.21)
+	if err := d.change(ctx, []types.Change{
+		change(types.ChangeActionUpsert, d.member(ewr, syd, ids[3], types.RRTypeA, netip.MustParseAddr(v4(4)))),
+		change(types.ChangeActionUpsert, d.member(ewr, syd, ids[3], types.RRTypeAaaa, netip.MustParseAddr(v6(4)))),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ask(t, c, zone, types.RRTypeA, liveClients[1].ip, pause, want([]int{3, 4}, v4))
+	if got, astray, err := d.Routed(ctx); err != nil || !slices.Equal(got, ids[:3]) || !slices.Equal(astray, ids[3:]) {
+		t.Fatalf("routed %v, astray %v, %v; want %v, %v", got, astray, err, ids[:3], ids[3:])
+	}
+	if err := d.SetRouted(ctx, ids[3], true); err != nil {
+		t.Fatal(err)
+	}
 	for _, cl := range liveClients {
 		ask(t, c, zone, types.RRTypeA, cl.ip, pause, want(cl.want, v4))
 	}
 	ask(t, c, zone, types.RRTypeAaaa, liveClients[0].ip, pause, want(liveClients[0].want, v6))
-	if got, err := d.Routed(ctx); err != nil || !slices.Equal(got, ids) {
-		t.Fatalf("routed %v, %v; want %v", got, err, ids)
+	if got, astray, err := d.Routed(ctx); err != nil || !slices.Equal(got, ids) || astray != nil {
+		t.Fatalf("routed %v, astray %v, %v; want %v", got, astray, err, ids)
 	}
 
 	if err := d.SetRouted(ctx, ids[3], false); err != nil {
@@ -108,8 +123,8 @@ func liveCheck(t *testing.T, c *route53.Client, pause time.Duration) {
 			t.Fatal(err)
 		}
 	}
-	if got, err := d.Routed(ctx); err != nil || len(got) != 0 {
-		t.Fatalf("routed %v, %v after unrouting all", got, err)
+	if got, astray, err := d.Routed(ctx); err != nil || got != nil || astray != nil {
+		t.Fatalf("routed %v, astray %v, %v after unrouting all", got, astray, err)
 	}
 	if sets := zoneSets(t, c, zone); len(sets) != 2 {
 		t.Errorf("%d sets left, want the zone's NS and SOA", len(sets))

@@ -67,14 +67,37 @@ func (w *world) answer(t types.RRType, at [2]float64) []string {
 	return w.api.answer(name, t, at[0], at[1])
 }
 
-func (w *world) routed(t *testing.T) []fleet.RelayID {
+func (w *world) routed(t *testing.T) (routed, astray []fleet.RelayID) {
 	t.Helper()
-	ids, err := w.dns.Routed(t.Context())
+	routed, astray, err := w.dns.Routed(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return ids
+	return routed, astray
 }
+
+// plant puts relay id's A record, address n, in group g with g's alias, its
+// location at point at: where an older anchor table would have put it.
+func (w *world) plant(t *testing.T, id fleet.RelayID, g, at group, n int) {
+	t.Helper()
+	if err := w.dns.change(t.Context(), []types.Change{
+		change(types.ChangeActionUpsert, w.dns.member(g, at, id, types.RRTypeA, netip.MustParseAddr(v4(n)))),
+		change(types.ChangeActionUpsert, w.dns.alias(g, types.RRTypeA)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (w *world) aliasAt(g group) bool {
+	return slices.ContainsFunc(w.api.sets, func(s types.ResourceRecordSet) bool {
+		return s.AliasTarget != nil && *s.SetIdentifier == g.label()
+	})
+}
+
+var (
+	newark = anchorGroup(40.74, -74.17)
+	atSyd  = groupAt(-33.87, 151.21)
+)
 
 func v4(n int) string { return fmt.Sprintf("203.0.113.%d", n) }
 func v6(n int) string { return fmt.Sprintf("2001:db8::%x", n) }
@@ -94,8 +117,24 @@ func TestNearestLocationAnswers(t *testing.T) {
 	if got, want := w.answer(types.RRTypeA, newYork), []string{v4(3)}; !slices.Equal(got, want) {
 		t.Errorf("New York A %v, want %v", got, want)
 	}
-	if got, want := w.routed(t), []fleet.RelayID{f1, f2, e}; !slices.Equal(got, want) {
-		t.Errorf("routed %v, want %v", got, want)
+	if got, astray := w.routed(t); !slices.Equal(got, []fleet.RelayID{f1, f2, e}) || astray != nil {
+		t.Errorf("routed %v, astray %v", got, astray)
+	}
+}
+
+func TestNearbyLocationsShareAnAnchor(t *testing.T) {
+	w := newWorld(t)
+	w.a.Cat.Locations = append(w.a.Cat.Locations, cloud.Location{ID: "nue", Country: "DE", City: "Nuremberg", Lat: 49.45, Lng: 11.08, Zone: "eu"})
+	w.set(t, w.relay(w.a, "fra", false), true)
+	w.set(t, w.relay(w.a, "nue", false), true)
+	if got, want := w.answer(types.RRTypeA, frankfurt), []string{v4(1), v4(2)}; !slices.Equal(got, want) {
+		t.Errorf("Frankfurt %v, want %v", got, want)
+	}
+	if got, astray := w.routed(t); len(got) != 2 || astray != nil {
+		t.Errorf("routed %v, astray %v", got, astray)
+	}
+	if len(w.api.sets) != 3 {
+		t.Errorf("%d sets, want two records and one alias", len(w.api.sets))
 	}
 }
 
@@ -107,7 +146,7 @@ func TestEightOfNine(t *testing.T) {
 	if got := w.answer(types.RRTypeA, frankfurt); len(got) != 8 {
 		t.Errorf("answer %v, want 8", got)
 	}
-	if got := w.routed(t); len(got) != 9 {
+	if got, _ := w.routed(t); len(got) != 9 {
 		t.Errorf("routed %v, want 9", got)
 	}
 }
@@ -122,7 +161,7 @@ func TestUnroutingALocationsLastRelay(t *testing.T) {
 		t.Errorf("New York after its relay left: %v, want %v", got, want)
 	}
 	for _, s := range w.api.sets {
-		if s.AliasTarget != nil && *s.SetIdentifier == groupAt(40.74, -74.17).label() {
+		if s.AliasTarget != nil && *s.SetIdentifier == newark.label() {
 			t.Errorf("Newark's alias stayed: %v", *s.Name)
 		}
 	}
@@ -210,17 +249,52 @@ func TestAAAAAliasFollowsAAAARecords(t *testing.T) {
 	}
 }
 
-func TestRoutedNeedsTheAlias(t *testing.T) {
+// TestRoutedTellsAstray tells records in a group with no alias, or in
+// another anchor's group, astray.
+func TestRoutedTellsAstray(t *testing.T) {
 	w := newWorld(t)
-	f := w.relay(w.a, "fra", false)
+	f, s := w.relay(w.a, "fra", false), w.relay(w.a, "syd", false)
 	w.set(t, f, true)
 	w.api.sets = slices.DeleteFunc(w.api.sets, func(s types.ResourceRecordSet) bool { return s.AliasTarget != nil })
-	if got := w.routed(t); len(got) != 0 {
-		t.Errorf("routed %v with no alias", got)
+	w.plant(t, s, newark, atSyd, 2)
+	if got, astray := w.routed(t); got != nil || !slices.Equal(astray, []fleet.RelayID{f, s}) {
+		t.Errorf("routed %v, astray %v", got, astray)
+	}
+	w.set(t, f, false)
+	w.set(t, s, false)
+	if len(w.api.sets) != 0 {
+		t.Errorf("records left: %d", len(w.api.sets))
 	}
 	w.set(t, f, true)
-	if got := w.routed(t); !slices.Equal(got, []fleet.RelayID{f}) {
-		t.Errorf("routed %v after routing again", got)
+	if got, astray := w.routed(t); !slices.Equal(got, []fleet.RelayID{f}) || astray != nil {
+		t.Errorf("routed %v, astray %v after routing again", got, astray)
+	}
+}
+
+// TestRouteMovesARelay moves a relay's records from where an older anchor
+// table put them to its anchor's group.
+func TestRouteMovesARelay(t *testing.T) {
+	w := newWorld(t)
+	e, s := w.relay(w.a, "ewr", false), w.relay(w.a, "syd", false)
+	w.plant(t, s, newark, atSyd, 2)
+	if got, astray := w.routed(t); got != nil || !slices.Equal(astray, []fleet.RelayID{s}) {
+		t.Errorf("routed %v, astray %v", got, astray)
+	}
+	w.set(t, s, true)
+	if w.aliasAt(newark) || len(w.api.sets) != 2 {
+		t.Errorf("%d sets, Newark's alias %v; want Sydney's record and alias", len(w.api.sets), w.aliasAt(newark))
+	}
+	w.plant(t, s, newark, atSyd, 2)
+	w.set(t, e, true)
+	w.set(t, s, true)
+	if got, want := w.answer(types.RRTypeA, newYork), []string{v4(1)}; !slices.Equal(got, want) {
+		t.Errorf("New York %v, want %v", got, want)
+	}
+	if got, want := w.answer(types.RRTypeA, sydney), []string{v4(2)}; !slices.Equal(got, want) {
+		t.Errorf("Sydney %v, want %v", got, want)
+	}
+	if got, astray := w.routed(t); !slices.Equal(got, []fleet.RelayID{e, s}) || astray != nil {
+		t.Errorf("routed %v, astray %v", got, astray)
 	}
 }
 
@@ -233,7 +307,7 @@ func TestListStopsAtTheName(t *testing.T) {
 	f := w.relay(w.a, "fra", true)
 	w.set(t, f, true)
 	w.set(t, w.relay(w.a, "syd", true), true)
-	if got := w.routed(t); len(got) != 2 {
+	if got, _ := w.routed(t); len(got) != 2 {
 		t.Errorf("routed %v", got)
 	}
 	w.set(t, f, false)
@@ -284,6 +358,14 @@ func TestGroupLabels(t *testing.T) {
 		g := groupAt(c.lat, c.lng)
 		if g.label() != c.label || centi(g.lat) != c.la || centi(g.lng) != c.lo {
 			t.Errorf("%v,%v: %s %s %s, want %s %s %s", c.lat, c.lng, g.label(), centi(g.lat), centi(g.lng), c.label, c.la, c.lo)
+		}
+		if p, ok := parseLabel(c.label); !ok || p != g {
+			t.Errorf("parseLabel(%s) = %v, %v; want %v", c.label, p, ok, g)
+		}
+	}
+	for _, bad := range []string{"", "n5011", "x5011-e868", "n5011-q868", "n-e868", "n5011-e", "n-5011-e868", "n50.11-e868"} {
+		if g, ok := parseLabel(bad); ok {
+			t.Errorf("parseLabel(%q) = %v", bad, g)
 		}
 	}
 }

@@ -112,8 +112,9 @@ type Telemetry struct {
 	AsOf   time.Time
 	Relays []RelayReport
 	Swarms []SwarmReport
-	// Strays are relays the DNS name has records for whose nodes the
-	// accounts don't list.
+	// Strays are relays the DNS name has records for that it should drop,
+	// whatever the controller wants: those whose nodes the accounts don't
+	// list, and those whose records are out of place.
 	Strays []RelayID
 }
 

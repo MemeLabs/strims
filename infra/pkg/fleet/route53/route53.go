@@ -1,12 +1,12 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Package route53 is the relays' name at Route53. Route53 refuses two
-// geoproximity records at one location, so the name holds one per location,
-// each an alias of a name under it that holds a multivalue answer record per
-// relay there: a query gets up to eight of the nearest location's relays. No
-// record is health-checked; the controller unroutes relays that stop
-// serving.
+// Package route53 is the relays' name at Route53. Route53 takes at most 30
+// geoproximity records per name and type, so the name holds one per anchor
+// (geo.Anchors), each an alias of a name under it that holds a multivalue
+// answer record per relay whose location is nearest that anchor: a query
+// gets up to eight of the nearest anchor's relays. No record is
+// health-checked; the controller unroutes relays that stop serving.
 package route53
 
 import (
@@ -16,6 +16,7 @@ import (
 	"math"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +28,7 @@ import (
 
 	"github.com/MemeLabs/strims/infra/pkg/cloud"
 	"github.com/MemeLabs/strims/infra/pkg/fleet"
+	"github.com/MemeLabs/strims/infra/pkg/fleet/geo"
 )
 
 // API is the part of the Route53 client DNS calls.
@@ -96,14 +98,15 @@ func (d *DNS) SetRouted(ctx context.Context, relay fleet.RelayID, routed bool) e
 	return d.unroute(ctx, relay)
 }
 
-// Routed are the relays the name reaches: those with a record in a group
-// that the name's alias of the record's type points to.
-func (d *DNS) Routed(ctx context.Context) ([]fleet.RelayID, error) {
+// Routed are the relays with a record in place: in the group of the anchor
+// nearest their location, which the name's alias of the record's type points
+// to. Astray are the relays with a record anywhere else.
+func (d *DNS) Routed(ctx context.Context) (routed, astray []fleet.RelayID, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	sets, err := d.list(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	aliased := map[key]bool{}
 	for _, s := range sets {
@@ -111,16 +114,29 @@ func (d *DNS) Routed(ctx context.Context) ([]fleet.RelayID, error) {
 			aliased[key{norm(aws.ToString(s.AliasTarget.DNSName)), s.Type}] = true
 		}
 	}
-	var ids []fleet.RelayID
+	in, out := map[fleet.RelayID]bool{}, map[fleet.RelayID]bool{}
 	for _, s := range sets {
-		if id, ok := d.memberOf(s); ok && aliased[keyOf(s)] && !slices.Contains(ids, id) {
-			ids = append(ids, id)
+		r, ok := d.memberOf(s)
+		switch {
+		case !ok:
+		case aliased[keyOf(s)] && norm(aws.ToString(s.Name)) == anchorGroup(r.at.degrees()).name(d.o.Name):
+			in[r.relay] = true
+		default:
+			out[r.relay] = true
 		}
+	}
+	return sortedRelays(in), sortedRelays(out), nil
+}
+
+func sortedRelays(m map[fleet.RelayID]bool) []fleet.RelayID {
+	var ids []fleet.RelayID
+	for id := range m {
+		ids = append(ids, id)
 	}
 	slices.SortFunc(ids, func(a, b fleet.RelayID) int {
 		return cmp.Or(cmp.Compare(a.Account, b.Account), cmp.Compare(a.Node, b.Node))
 	})
-	return ids, nil
+	return ids
 }
 
 func (d *DNS) route(ctx context.Context, relay fleet.RelayID) error {
@@ -140,22 +156,37 @@ func (d *DNS) route(ctx context.Context, relay fleet.RelayID) error {
 	if i < 0 {
 		return fmt.Errorf("route53: %s/%s: no location %q: %w", relay.Account, relay.Node, n.Location, cloud.ErrNotFound)
 	}
-	g := groupAt(cat.Locations[i].Lat, cat.Locations[i].Lng)
-	var members, aliases []types.Change
+	lat, lng := cat.Locations[i].Lat, cat.Locations[i].Lng
+	g, at := anchorGroup(lat, lng), groupAt(lat, lng)
+	var put []types.ResourceRecordSet
 	for _, f := range []struct {
 		t   types.RRType
 		ips []netip.Addr
 	}{{types.RRTypeA, n.IPv4}, {types.RRTypeAaaa, n.IPv6}} {
-		if len(f.ips) == 0 {
-			continue
+		if len(f.ips) > 0 {
+			put = append(put, d.member(g, at, relay, f.t, f.ips[0]))
 		}
-		members = append(members, change(types.ChangeActionUpsert, d.member(g, relay, f.t, f.ips[0])))
-		aliases = append(aliases, change(types.ChangeActionUpsert, d.alias(g, f.t)))
 	}
-	if len(members) == 0 {
+	if len(put) == 0 {
 		return fmt.Errorf("route53: %s/%s has no address", relay.Account, relay.Node)
 	}
-	return d.change(ctx, append(members, aliases...))
+	sets, err := d.list(ctx)
+	if err != nil {
+		return err
+	}
+	var changes []types.Change
+	for _, s := range put {
+		changes = append(changes, change(types.ChangeActionUpsert, s))
+	}
+	for _, s := range put {
+		changes = append(changes, change(types.ChangeActionUpsert, d.alias(g, s.Type)))
+	}
+	// Its records anywhere else go: an older anchor table's, or an address
+	// type it no longer has.
+	changes = append(changes, d.drop(sets, func(s types.ResourceRecordSet, r record) bool {
+		return r.relay == relay && !slices.ContainsFunc(put, func(p types.ResourceRecordSet) bool { return sameSet(p, s) })
+	}, put)...)
+	return d.change(ctx, changes)
 }
 
 func (d *DNS) unroute(ctx context.Context, relay fleet.RelayID) error {
@@ -163,31 +194,46 @@ func (d *DNS) unroute(ctx context.Context, relay fleet.RelayID) error {
 	if err != nil {
 		return err
 	}
+	changes := d.drop(sets, func(_ types.ResourceRecordSet, r record) bool { return r.relay == relay }, nil)
+	if len(changes) == 0 {
+		return nil
+	}
+	return d.change(ctx, changes)
+}
+
+// drop deletes the records of sets that gone picks, and the aliases of the
+// groups they leave with no record of the alias's type, given the records
+// kept beside them. An alias goes before the last of its records, in the
+// same batch.
+func (d *DNS) drop(sets []types.ResourceRecordSet, gone func(types.ResourceRecordSet, record) bool, kept []types.ResourceRecordSet) []types.Change {
 	left := map[key]int{}
-	var gone []types.ResourceRecordSet
+	for _, s := range kept {
+		left[keyOf(s)]++
+	}
+	var dels []types.ResourceRecordSet
 	for _, s := range sets {
-		if id, ok := d.memberOf(s); ok {
-			if id == relay {
-				gone = append(gone, s)
+		if r, ok := d.memberOf(s); ok {
+			if gone(s, r) {
+				dels = append(dels, s)
 			} else {
 				left[keyOf(s)]++
 			}
 		}
 	}
-	if len(gone) == 0 {
-		return nil
+	emptied := map[key]bool{}
+	for _, s := range dels {
+		emptied[keyOf(s)] = left[keyOf(s)] == 0
 	}
-	// An alias goes before the last of its records, in the same batch.
 	var changes []types.Change
 	for _, s := range sets {
-		if d.isAlias(s) && left[key{norm(aws.ToString(s.AliasTarget.DNSName)), s.Type}] == 0 {
+		if d.isAlias(s) && emptied[key{norm(aws.ToString(s.AliasTarget.DNSName)), s.Type}] {
 			changes = append(changes, change(types.ChangeActionDelete, s))
 		}
 	}
-	for _, s := range gone {
+	for _, s := range dels {
 		changes = append(changes, change(types.ChangeActionDelete, s))
 	}
-	return d.change(ctx, changes)
+	return changes
 }
 
 func (d *DNS) change(ctx context.Context, cs []types.Change) error {
@@ -228,9 +274,10 @@ func (d *DNS) list(ctx context.Context) ([]types.ResourceRecordSet, error) {
 	}
 }
 
-func (d *DNS) member(g group, relay fleet.RelayID, t types.RRType, ip netip.Addr) types.ResourceRecordSet {
+// member is the relay's record in group g, its location at point at.
+func (d *DNS) member(g, at group, relay fleet.RelayID, t types.RRType, ip netip.Addr) types.ResourceRecordSet {
 	return types.ResourceRecordSet{
-		Name: aws.String(g.name(d.o.Name)), Type: t, SetIdentifier: aws.String(relay.Account + "/" + relay.Node),
+		Name: aws.String(g.name(d.o.Name)), Type: t, SetIdentifier: aws.String(relay.Account + "/" + relay.Node + "/" + at.label()),
 		MultiValueAnswer: aws.Bool(true), TTL: aws.Int64(int64(d.o.TTL / time.Second)),
 		ResourceRecords: []types.ResourceRecord{{Value: aws.String(ip.String())}},
 	}
@@ -246,25 +293,77 @@ func (d *DNS) alias(g group, t types.RRType) types.ResourceRecordSet {
 	}
 }
 
-// memberOf is the relay of a group's record.
-func (d *DNS) memberOf(s types.ResourceRecordSet) (fleet.RelayID, bool) {
+// record is what a group's record says: its relay, and the point of the
+// relay's location.
+type record struct {
+	relay fleet.RelayID
+	at    group
+}
+
+// memberOf reads a group's record.
+func (d *DNS) memberOf(s types.ResourceRecordSet) (record, bool) {
 	if !aws.ToBool(s.MultiValueAnswer) || !strings.HasSuffix(norm(aws.ToString(s.Name)), "."+d.o.Name) {
-		return fleet.RelayID{}, false
+		return record{}, false
 	}
-	a, n, ok := strings.Cut(aws.ToString(s.SetIdentifier), "/")
-	return fleet.RelayID{Account: a, Node: n}, ok
+	a, rest, ok := strings.Cut(aws.ToString(s.SetIdentifier), "/")
+	i := strings.LastIndex(rest, "/")
+	if !ok || i < 0 {
+		return record{}, false
+	}
+	at, ok := parseLabel(rest[i+1:])
+	return record{relay: fleet.RelayID{Account: a, Node: rest[:i]}, at: at}, ok
 }
 
 func (d *DNS) isAlias(s types.ResourceRecordSet) bool {
 	return s.AliasTarget != nil && norm(aws.ToString(s.Name)) == d.o.Name
 }
 
-// group is the relays whose locations Route53 places at one point: their
-// coordinates in hundredths of a degree, the precision it takes.
+// group is a point as Route53 places it: its coordinates in hundredths of a
+// degree, the precision it takes.
 type group struct{ lat, lng int }
 
 func groupAt(lat, lng float64) group {
 	return group{int(math.Round(lat * 100)), int(math.Round(lng * 100))}
+}
+
+// anchorGroup is the group relays at a point answer from: the anchor's
+// nearest it.
+func anchorGroup(lat, lng float64) group {
+	a := geo.AnchorOf(lat, lng)
+	return groupAt(a.Lat, a.Lng)
+}
+
+func (g group) degrees() (lat, lng float64) { return float64(g.lat) / 100, float64(g.lng) / 100 }
+
+// parseLabel is the group a label names.
+func parseLabel(s string) (group, bool) {
+	ns, ew, ok := strings.Cut(s, "-")
+	if !ok || len(ns) < 2 || len(ew) < 2 {
+		return group{}, false
+	}
+	lat, err := strconv.Atoi(ns[1:])
+	if err != nil || lat < 0 {
+		return group{}, false
+	}
+	lng, err := strconv.Atoi(ew[1:])
+	if err != nil || lng < 0 {
+		return group{}, false
+	}
+	switch ns[0] {
+	case 'n':
+	case 's':
+		lat = -lat
+	default:
+		return group{}, false
+	}
+	switch ew[0] {
+	case 'e':
+	case 'w':
+		lng = -lng
+	default:
+		return group{}, false
+	}
+	return group{lat, lng}, true
 }
 
 func (g group) label() string {
@@ -295,6 +394,10 @@ type key struct {
 }
 
 func keyOf(s types.ResourceRecordSet) key { return key{norm(aws.ToString(s.Name)), s.Type} }
+
+func sameSet(a, b types.ResourceRecordSet) bool {
+	return keyOf(a) == keyOf(b) && aws.ToString(a.SetIdentifier) == aws.ToString(b.SetIdentifier)
+}
 
 func change(a types.ChangeAction, s types.ResourceRecordSet) types.Change {
 	return types.Change{Action: a, ResourceRecordSet: &s}
