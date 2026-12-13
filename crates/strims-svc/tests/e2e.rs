@@ -100,7 +100,7 @@ impl Profile {
 
     async fn debug_metrics(&self) -> Option<metrics::DebugMetrics> {
         let res = metrics::MetricsFrontendClient::new(self.client())
-            .read_metrics(&metrics::ReadMetricsRequest {})
+            .read_metrics(&metrics::ReadMetricsRequest::default())
             .await
             .ok()?;
         res.metrics?.debug

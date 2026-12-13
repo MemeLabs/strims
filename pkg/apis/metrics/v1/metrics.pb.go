@@ -177,7 +177,12 @@ func (RequestControllerKind) EnumDescriptor() ([]byte, []int) {
 }
 
 type ReadMetricsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The snapshot's fields to answer, each a path of field names joined by
+	// dots ("node.driver", "node.runner.peers.channels.metrics"). A path
+	// through a repeated field names the field in each element. None answers
+	// every field; a path that names no field refuses the call.
+	Fields        []string `protobuf:"bytes,1,rep,name=fields,proto3" json:"fields,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -210,6 +215,13 @@ func (x *ReadMetricsRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use ReadMetricsRequest.ProtoReflect.Descriptor instead.
 func (*ReadMetricsRequest) Descriptor() ([]byte, []int) {
 	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{0}
+}
+
+func (x *ReadMetricsRequest) GetFields() []string {
+	if x != nil {
+		return x.Fields
+	}
+	return nil
 }
 
 type ReadMetricsResponse struct {
@@ -259,7 +271,9 @@ func (x *ReadMetricsResponse) GetMetrics() *Metrics {
 type WatchMetricsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// 0 or less means 1 s. The service clamps it to its bounds.
-	IntervalMs    int32 `protobuf:"varint,1,opt,name=interval_ms,json=intervalMs,proto3" json:"interval_ms,omitempty"`
+	IntervalMs int32 `protobuf:"varint,1,opt,name=interval_ms,json=intervalMs,proto3" json:"interval_ms,omitempty"`
+	// As ReadMetricsRequest's.
+	Fields        []string `protobuf:"bytes,2,rep,name=fields,proto3" json:"fields,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -299,6 +313,13 @@ func (x *WatchMetricsRequest) GetIntervalMs() int32 {
 		return x.IntervalMs
 	}
 	return 0
+}
+
+func (x *WatchMetricsRequest) GetFields() []string {
+	if x != nil {
+		return x.Fields
+	}
+	return nil
 }
 
 type WatchMetricsResponse struct {
@@ -5414,13 +5435,15 @@ var File_metrics_v1_metrics_proto protoreflect.FileDescriptor
 
 const file_metrics_v1_metrics_proto_rawDesc = "" +
 	"\n" +
-	"\x18metrics/v1/metrics.proto\x12\x11strims.metrics.v1\x1a\x14debug/v1/debug.proto\x1a\x1egoogle/protobuf/wrappers.proto\"\x14\n" +
-	"\x12ReadMetricsRequest\"K\n" +
+	"\x18metrics/v1/metrics.proto\x12\x11strims.metrics.v1\x1a\x14debug/v1/debug.proto\x1a\x1egoogle/protobuf/wrappers.proto\",\n" +
+	"\x12ReadMetricsRequest\x12\x16\n" +
+	"\x06fields\x18\x01 \x03(\tR\x06fields\"K\n" +
 	"\x13ReadMetricsResponse\x124\n" +
-	"\ametrics\x18\x01 \x01(\v2\x1a.strims.metrics.v1.MetricsR\ametrics\"6\n" +
+	"\ametrics\x18\x01 \x01(\v2\x1a.strims.metrics.v1.MetricsR\ametrics\"N\n" +
 	"\x13WatchMetricsRequest\x12\x1f\n" +
 	"\vinterval_ms\x18\x01 \x01(\x05R\n" +
-	"intervalMs\"L\n" +
+	"intervalMs\x12\x16\n" +
+	"\x06fields\x18\x02 \x03(\tR\x06fields\"L\n" +
 	"\x14WatchMetricsResponse\x124\n" +
 	"\ametrics\x18\x01 \x01(\v2\x1a.strims.metrics.v1.MetricsR\ametrics\"\xfc\x04\n" +
 	"\aMetrics\x12\x12\n" +

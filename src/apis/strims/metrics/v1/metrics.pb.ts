@@ -17,22 +17,53 @@ import {
   type IUInt64Value as google_protobuf_IUInt64Value,
 } from "../../../google/protobuf/wrappers.pb";
 
-export type IReadMetricsRequest = object;
+export type IReadMetricsRequest = {
+  /**
+   * The snapshot's fields to answer, each a path of field names joined by
+   * dots ("node.driver", "node.runner.peers.channels.metrics"). A path
+   * through a repeated field names the field in each element. None answers
+   * every field; a path that names no field refuses the call.
+   */
+  fields?: string[];
+}
 
 export class ReadMetricsRequest {
+  /**
+   * The snapshot's fields to answer, each a path of field names joined by
+   * dots ("node.driver", "node.runner.peers.channels.metrics"). A path
+   * through a repeated field names the field in each element. None answers
+   * every field; a path that names no field refuses the call.
+   */
+  fields: string[];
 
   constructor(v?: IReadMetricsRequest) {
-    void v; // an empty message has no fields to set
+    this.fields = v?.fields ? v.fields : [];
   }
 
   static encode(m: ReadMetricsRequest, w?: Writer): Writer {
     if (!w) w = new Writer();
+    for (const v of m.fields) w.uint32(10).string(v);
     return w;
   }
 
   static decode(r: Reader | Uint8Array, length?: number): ReadMetricsRequest {
-    if (r instanceof Reader && length) r.skip(length);
-    return new ReadMetricsRequest();
+    r = r instanceof Reader ? r : new Reader(r);
+    const parentEnd = r.enter(length);
+    const end = r.end;
+    const m = new ReadMetricsRequest();
+    while (r.pos < end) {
+      const tag = r.uint32();
+      switch (tag >> 3) {
+        case 1:
+        m.fields.push(r.string())
+        break;
+        default:
+        r.skipType(tag & 7, tag >>> 3);
+        break;
+      }
+    }
+    r.leave(parentEnd);
+    return m;
   }
 }
 
@@ -77,19 +108,25 @@ export class ReadMetricsResponse {
 export type IWatchMetricsRequest = {
   /** 0 or less means 1 s. The service clamps it to its bounds. */
   intervalMs?: number;
+  /** As ReadMetricsRequest's. */
+  fields?: string[];
 }
 
 export class WatchMetricsRequest {
   /** 0 or less means 1 s. The service clamps it to its bounds. */
   intervalMs: number;
+  /** As ReadMetricsRequest's. */
+  fields: string[];
 
   constructor(v?: IWatchMetricsRequest) {
     this.intervalMs = v?.intervalMs || 0;
+    this.fields = v?.fields ? v.fields : [];
   }
 
   static encode(m: WatchMetricsRequest, w?: Writer): Writer {
     if (!w) w = new Writer();
     if (m.intervalMs) w.uint32(8).int32(m.intervalMs);
+    for (const v of m.fields) w.uint32(18).string(v);
     return w;
   }
 
@@ -103,6 +140,9 @@ export class WatchMetricsRequest {
       switch (tag >> 3) {
         case 1:
         m.intervalMs = r.int32();
+        break;
+        case 2:
+        m.fields.push(r.string())
         break;
         default:
         r.skipType(tag & 7, tag >>> 3);

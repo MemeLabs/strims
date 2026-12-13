@@ -300,7 +300,10 @@ fn node_links_take_wss_with_the_operator_certificate() {
         let alice_id = info.host_id.to_bytes().to_vec();
         let metrics = MetricsFrontendClient::new(bob_ui.client.clone());
         eventually("bob's wss:// link to alice", STEP, || async {
-            let m = metrics.read_metrics(&ReadMetricsRequest {}).await.ok()?;
+            let m = metrics
+                .read_metrics(&ReadMetricsRequest::default())
+                .await
+                .ok()?;
             let links = m.metrics?.node?.links;
             links
                 .iter()

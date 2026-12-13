@@ -239,7 +239,7 @@ impl Profile {
     /// The node's metrics snapshot.
     async fn metrics(&self) -> Option<metrics::Metrics> {
         metrics::MetricsFrontendClient::new(self.client.clone())
-            .read_metrics(&metrics::ReadMetricsRequest {})
+            .read_metrics(&metrics::ReadMetricsRequest::default())
             .await
             .ok()?
             .metrics

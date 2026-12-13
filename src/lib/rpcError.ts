@@ -7,6 +7,7 @@ import { ErrorCode as AuthErrorCode } from "../apis/strims/auth/v1/errors/errors
 import { ErrorCode as ChatErrorCode } from "../apis/strims/chat/v1/errors/errors.pb";
 import { ErrorCode as DaoErrorCode } from "../apis/strims/dao/v1/errors/errors.pb";
 import { ErrorCode as DebugErrorCode } from "../apis/strims/debug/v1/errors/errors.pb";
+import { ErrorCode as MetricsErrorCode } from "../apis/strims/metrics/v1/errors/errors.pb";
 import { ErrorCode as DirectoryErrorCode } from "../apis/strims/network/v1/directory/errors/errors.pb";
 import { ErrorCode as NetworkErrorCode } from "../apis/strims/network/v1/errors/errors.pb";
 import { ErrorCode as NodeErrorCode } from "../apis/strims/node/errors/errors.pb";
@@ -29,6 +30,7 @@ export const errorCodeEnums: readonly Record<number, string>[] = [
   TransferErrorCode,
   ReplicationErrorCode,
   DebugErrorCode,
+  MetricsErrorCode,
 ];
 
 // The code of `e`, a call's rejection: its rpc.Error's code, or 0 (no

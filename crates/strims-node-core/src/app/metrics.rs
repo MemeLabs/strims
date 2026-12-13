@@ -6,10 +6,13 @@
 //!
 //! - `ReadMetrics` answers a snapshot ([`ProfileMetrics`]): one node query,
 //!   the controls' counters and the platform's heap counters, with `time`
-//!   set to when it was taken.
-//! - `WatchMetrics` sends a snapshot at once, then one every interval: the
-//!   request's, or [`MetricsConfig::default_watch_interval`] for 0 or less,
-//!   clamped to [`MetricsConfig::min_watch_interval`] and
+//!   set to when it was taken. It holds the fields the request's paths
+//!   name ([`FieldMask`]), and runs the node query only when one names
+//!   `node`. A path that names no field refuses the call with
+//!   `UNKNOWN_FIELD`.
+//! - `WatchMetrics` sends such a snapshot at once, then one every
+//!   interval: the request's, or [`MetricsConfig::default_watch_interval`]
+//!   for 0 or less, clamped to [`MetricsConfig::min_watch_interval`] and
 //!   [`MetricsConfig::max_watch_interval`]. A snapshot that fails ends the
 //!   stream with its error. The call's end stops it.
 //!
@@ -33,6 +36,8 @@ use strims_ppspp::{
     PushStats, SwarmSchedulerStats, TransferMetricsSnapshot,
 };
 use strims_proto::ErrorCoded;
+use strims_proto::mask::{FieldMask, Masked};
+use strims_proto::metrics::v1::errors::ErrorCode;
 use strims_proto::metrics::v1::{
     self, MetricsFrontendService, ReadMetricsRequest, ReadMetricsResponse, WatchMetricsRequest,
     WatchMetricsResponse, register_metrics_frontend_service,
@@ -87,13 +92,17 @@ pub(crate) struct ProfileMetrics<K: Kv, T: Timer, V: VideoHost> {
 }
 
 impl<K: Kv, T: Timer, V: VideoHost> ProfileMetrics<K, T, V> {
-    /// A snapshot now. Fails when the node has stopped.
-    async fn snapshot(&self) -> Result<v1::Metrics, RpcError> {
-        let n = self.node.metrics().await.map_err(|e| e.to_rpc())?;
-        Ok(v1::Metrics {
+    /// A snapshot now of the fields `mask` names. Fails when the node has
+    /// stopped and `mask` names it.
+    async fn snapshot(&self, mask: &FieldMask) -> Result<v1::Metrics, RpcError> {
+        let n = match mask.field("node") {
+            Some(_) => Some(self.node.metrics().await.map_err(|e| e.to_rpc())?),
+            None => None,
+        };
+        let mut m = v1::Metrics {
             time: self.timer.now().unix_nanos(),
             memory: self.memory.map(|read| memory(read())),
-            node: Some(node(n)),
+            node: n.map(node),
             network: Some(network(self.network.metrics())),
             transfer: Some(transfer(self.transfers.metrics())),
             replication: Some(replication(self.replication.metrics())),
@@ -110,8 +119,18 @@ impl<K: Kv, T: Timer, V: VideoHost> ProfileMetrics<K, T, V> {
             whispers: Some(whispers(self.whispers.metrics())),
             video: Some(video(self.video.metrics())),
             debug: Some(strims_debug::frontend::metrics(&self.debug)),
-        })
+        };
+        m.retain(mask);
+        Ok(m)
     }
+}
+
+/// The mask of a request's `fields`, refused where a path names no field
+/// of the snapshot.
+fn snapshot_mask(fields: &[String]) -> Result<FieldMask, RpcError> {
+    FieldMask::parse(fields)
+        .and_then(|mask| v1::Metrics::check(&mask).map(|()| mask))
+        .map_err(|e| RpcError::new(ErrorCode::UnknownField, e.to_string()))
 }
 
 /// Serves the UI's metrics calls on a profile's snapshots; see the
@@ -141,10 +160,11 @@ impl<K: Kv, T: Timer, V: VideoHost> MetricsFrontendService for MetricsFrontend<K
     async fn read_metrics(
         &self,
         _: &Context,
-        _: ReadMetricsRequest,
+        req: ReadMetricsRequest,
     ) -> Result<ReadMetricsResponse, RpcError> {
+        let mask = snapshot_mask(&req.fields)?;
         Ok(ReadMetricsResponse {
-            metrics: Some(self.metrics.snapshot().await?),
+            metrics: Some(self.metrics.snapshot(&mask).await?),
         })
     }
 
@@ -153,11 +173,12 @@ impl<K: Kv, T: Timer, V: VideoHost> MetricsFrontendService for MetricsFrontend<K
         _: &Context,
         req: WatchMetricsRequest,
     ) -> Result<ServerStream<WatchMetricsResponse>, RpcError> {
+        let mask = Rc::new(snapshot_mask(&req.fields)?);
         let metrics = self.metrics.clone();
         let interval = watch_interval(&self.config, req.interval_ms);
         Ok(watch(self.metrics.timer.clone(), interval, move || {
-            let metrics = metrics.clone();
-            async move { metrics.snapshot().await }
+            let (metrics, mask) = (metrics.clone(), mask.clone());
+            async move { metrics.snapshot(&mask).await }
         }))
     }
 }

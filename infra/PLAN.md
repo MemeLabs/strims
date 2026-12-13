@@ -28,13 +28,6 @@ Forward-looking work only. What exists is described by the code.
   the relay a viewer bootstrapped through (`SwarmReport.Viewers` today):
   a viewer finds an autoseeding relay near it through peer exchange,
   whichever relay it bootstrapped through.
-- Let `strims.metrics.v1.MetricsFrontend`'s `ReadMetrics` and
-  `WatchMetrics` take a field mask and answer only the parts of the
-  snapshot it names: a relay's snapshot holds every link and every peer's
-  channels, which grow with its viewers, where the controller reads its
-  driver totals, its swarms, their channels' rates and its peer index's
-  demand. The controller and the devtools read one definition of each
-  value.
 - Add the stream rate each swarm's controller measures (legacy's and
   flow's) to the node's metrics, for `SwarmReport.BitrateMbps`: a
   listing's rendition bitrate is nominal, 0 when unknown, and absent for

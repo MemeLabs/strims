@@ -15,6 +15,8 @@
 //! 5. Writes the parsed `FileDescriptorSet`, source info and imports
 //!    included, to `descriptors.bin`, which the `descriptors` feature
 //!    embeds.
+//! 6. Generates field masks for the messages of masked answers
+//!    (`build/mask.rs`).
 
 use std::cell::RefCell;
 use std::error::Error;
@@ -26,6 +28,7 @@ use prost::Message as _;
 
 mod errors;
 mod ident;
+mod mask;
 mod rpc;
 mod tree;
 
@@ -66,6 +69,7 @@ fn main() -> Result<(), BoxError> {
         )));
     }
     fs::write(out_dir.join("descriptors.bin"), fds.encode_to_vec())?;
+    mask::generate(&fds, &out_dir)?;
     config.compile_fds(fds.clone())?;
     let rpc_errors = rpc_errors.take();
     if !rpc_errors.is_empty() {

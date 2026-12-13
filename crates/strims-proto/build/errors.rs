@@ -31,6 +31,7 @@ const RANGES: &[(&str, RangeInclusive<i32>)] = &[
     ("strims.transfer.v1.errors", 8000..=8999),
     ("strims.replication.v1.errors", 9000..=9999),
     ("strims.debug.v1.errors", 10000..=10999),
+    ("strims.metrics.v1.errors", 11000..=11999),
 ];
 
 /// The enum every error-code package declares.

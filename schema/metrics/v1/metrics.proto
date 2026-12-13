@@ -12,7 +12,13 @@ option swift_prefix = "SMT";
 import "debug/v1/debug.proto";
 import "google/protobuf/wrappers.proto";
 
-message ReadMetricsRequest {}
+message ReadMetricsRequest {
+  // The snapshot's fields to answer, each a path of field names joined by
+  // dots ("node.driver", "node.runner.peers.channels.metrics"). A path
+  // through a repeated field names the field in each element. None answers
+  // every field; a path that names no field refuses the call.
+  repeated string fields = 1;
+}
 
 message ReadMetricsResponse {
   Metrics metrics = 1;
@@ -21,6 +27,8 @@ message ReadMetricsResponse {
 message WatchMetricsRequest {
   // 0 or less means 1 s. The service clamps it to its bounds.
   int32 interval_ms = 1;
+  // As ReadMetricsRequest's.
+  repeated string fields = 2;
 }
 
 message WatchMetricsResponse {

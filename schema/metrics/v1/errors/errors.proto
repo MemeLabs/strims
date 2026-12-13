@@ -1,0 +1,19 @@
+// Copyright 2026 Strims contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+syntax = "proto3";
+
+package strims.metrics.v1.errors;
+
+option go_package = "github.com/MemeLabs/strims/pkg/apis/metrics/v1/errors;metricsv1errors";
+option java_package = "gg.strims.metrics.v1.errors";
+option swift_prefix = "SMTE";
+
+// The metrics service's error codes, 11000-11999.
+enum ErrorCode {
+  // No code: the message alone says what failed.
+  UNDEFINED = 0;
+
+  // A path of a request's fields names no field of the snapshot.
+  UNKNOWN_FIELD = 11000;
+}

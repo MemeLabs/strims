@@ -35,6 +35,7 @@
 //! every package also has interfaces for its RPC services; see `service`.
 
 mod error;
+pub mod mask;
 #[cfg(feature = "services")]
 pub mod service;
 
