@@ -45,8 +45,9 @@ use strims_video::hls::HlsRoutes;
 use tokio::time::Sleep;
 
 pub use strims_node_core::app::{
-    AppPlatform, FRONTEND_SERVICES, IndexHosts, MemoryMetrics, NodeHost, PeerHandler,
-    ProfileRuntime, ProfileSlot, ServicesConfig, Spawn, StartError, TaskHandle, bind_profile,
+    AppPlatform, FRONTEND_SERVICES, IndexHosts, MemoryMetrics, MetricsConfig, NodeHost,
+    PeerHandler, ProfileRuntime, ProfileSlot, ServicesConfig, Spawn, StartError, TaskHandle,
+    bind_profile,
 };
 
 use crate::codec::{FfmpegConfig, NodeVideoHost};
@@ -153,7 +154,7 @@ pub struct AppConfig {
     pub psi: PsiMode,
     /// Reads the process's heap counters, which the binary's allocator
     /// keeps ([`AppPlatform::memory`]); `None` leaves the heap out of the
-    /// Debug service's snapshots.
+    /// metrics service's snapshots.
     pub memory: Option<fn() -> MemoryMetrics>,
     pub network: strims_network::Config,
     pub bootstrap: strims_network::bootstrap::Config,
@@ -164,6 +165,7 @@ pub struct AppConfig {
     pub whispers: WhisperConfig,
     pub video: strims_video::Config,
     pub debug: strims_debug::Config,
+    pub metrics: MetricsConfig,
     /// Captures the node's ppspp traffic into files; `None` captures
     /// nothing.
     pub ppspp_capture: Option<crate::capture::CaptureConfig>,
@@ -186,6 +188,7 @@ impl AppConfig {
             whispers: self.whispers.clone(),
             video: self.video.clone(),
             debug: self.debug.clone(),
+            metrics: self.metrics.clone(),
         }
     }
 }

@@ -31,8 +31,9 @@
 //!   profile's vnic config, within [`AppPlatform::ceilings`], and follows
 //!   the config's changes.
 //! - [`bind_profile`] serves the session's frontends on a frontend
-//!   connection's router. The Debug service's snapshots report the node's
-//!   metrics, the controls' counters and the platform's heap counters.
+//!   connection's router. The metrics service's snapshots report the
+//!   node's metrics, the controls' counters and the platform's heap
+//!   counters.
 //!
 //! The platform supplies what differs between drivers: entropy, the node's
 //! config and its spawn, the vnic ceilings, the services' configs, the
@@ -68,6 +69,7 @@ mod platform;
 mod profile;
 
 pub use host::{IndexHosts, NodeHost};
+pub use metrics::MetricsConfig;
 pub use peers::{PeerHandler, PeerServices};
 pub use platform::{AppPlatform, MemoryMetrics, ServicesConfig, Spawn, StartError, TaskHandle};
 pub use profile::{FRONTEND_SERVICES, ProfileRuntime, ProfileSlot, bind_profile};

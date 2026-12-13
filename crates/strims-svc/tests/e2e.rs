@@ -33,6 +33,7 @@ use strims_proto::chat::v1::{
     Room, server_event,
 };
 use strims_proto::debug::v1 as debug;
+use strims_proto::metrics::v1 as metrics;
 use strims_proto::network::v1::bootstrap::{
     BootstrapClientWebSocketOptions, BootstrapFrontendClient, Config as BootstrapConfig,
     CreateBootstrapClientRequest, ListBootstrapPeersRequest, PublishNetworkToBootstrapPeerRequest,
@@ -97,10 +98,9 @@ impl Profile {
         debug::DebugClient::new(self.client())
     }
 
-    async fn debug_metrics(&self) -> Option<debug::DebugMetrics> {
-        let res = self
-            .debug()
-            .read_metrics(&debug::ReadMetricsRequest {})
+    async fn debug_metrics(&self) -> Option<metrics::DebugMetrics> {
+        let res = metrics::MetricsFrontendClient::new(self.client())
+            .read_metrics(&metrics::ReadMetricsRequest {})
             .await
             .ok()?;
         res.metrics?.debug

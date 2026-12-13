@@ -10,8 +10,8 @@
 //!   `crypto.getRandomValues`, timed by [`WasmClock`].
 //! - Its PSI sessions compute in the PSI worker ([`WorkerPsi`]) when the
 //!   window started one, and inline otherwise.
-//! - The Debug service's snapshots count the worker's heap and its linear
-//!   memory ([`crate::memory`]).
+//! - The metrics service's snapshots count the worker's heap and its
+//!   linear memory ([`crate::memory`]).
 //! - The node hosts no RTMP ingress ([`NoVideoHost`]), and its HLS routes
 //!   aren't served. The directory makes its HTTPS requests with the
 //!   browser's `fetch` ([`BrowserFetch`]). The vnic config takes no

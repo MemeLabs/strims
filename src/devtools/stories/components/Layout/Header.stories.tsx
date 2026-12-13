@@ -10,7 +10,7 @@ import { Route } from "react-router";
 import Header from "../../../../components/Layout/Header";
 import DirectoryService from "../../../mocks/directory/service";
 import { DesktopOnly, MockApi, StaticPlayer, Story, StoryRouter } from "../../../storybook";
-import { DebugService } from "../Debugger/metrics";
+import { MetricsService } from "../Debugger/metrics";
 import { usePortletPlacement } from "../Debugger/portlet";
 import { LayoutState } from "./shell";
 
@@ -54,7 +54,10 @@ const HeaderView: React.FC<HeaderStoryProps> = ({ search, showChat, query, debug
   useSearch(ref, query);
   return (
     <MockApi
-      services={() => ({ directory: new DirectoryService(), debug: new DebugService("history") })}
+      services={() => ({
+        directory: new DirectoryService(),
+        metrics: new MetricsService("history"),
+      })}
     >
       <StaticPlayer>
         <LayoutState showChat={showChat} />

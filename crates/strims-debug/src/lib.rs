@@ -84,10 +84,9 @@
 //! # Frontend
 //!
 //! [`bind_frontend`] serves the UI's `strims.debug.v1.Debug` service on
-//! the control: the device's debug config, the mock streams, and metrics
-//! snapshots. A snapshot is what the driver's [`MetricsSource`] reports,
-//! with the time it was taken and the control's [`Metrics`], mock streams
-//! and readers; see [`frontend`].
+//! the control: the device's debug config and the mock streams; see
+//! [`frontend`]. [`frontend::metrics`] is the control's part of the node's
+//! metrics: its [`Metrics`], mock streams and readers.
 //!
 //! # Bounds
 //!
@@ -105,7 +104,7 @@ use strims_directory::KeeperConfig;
 
 pub use control::{DebugControl, MockStreamInfo, ReaderInfo};
 pub use error::DebugError;
-pub use frontend::{DebugFrontend, MetricsSource, NoMetrics, bind_frontend};
+pub use frontend::{DebugFrontend, bind_frontend};
 pub use producer::{mock_stream_options, padding_len};
 
 /// The service type of a mock stream's listing.
@@ -141,12 +140,6 @@ pub struct Config {
     pub default_segment_interval: Duration,
     /// The longest timeout a mock stream takes.
     pub max_timeout: Duration,
-    /// The shortest and longest interval between a metrics watch's
-    /// snapshots.
-    pub min_watch_interval: Duration,
-    pub max_watch_interval: Duration,
-    /// The interval of a watch that names none.
-    pub default_watch_interval: Duration,
     /// How the mock streams' listing keepers pace their calls.
     pub keeper: KeeperConfig,
 }
@@ -161,9 +154,6 @@ impl Default for Config {
             max_segment_interval: Duration::from_secs(10),
             default_segment_interval: Duration::SECOND,
             max_timeout: Duration::HOUR * 24,
-            min_watch_interval: Duration::from_millis(250),
-            max_watch_interval: Duration::MINUTE,
-            default_watch_interval: Duration::SECOND,
             keeper: KeeperConfig::default(),
         }
     }

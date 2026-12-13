@@ -5,7 +5,7 @@ import React, { useEffect } from "react";
 
 import Debugger from "../../../../components/Debugger";
 import { MockApi, Story } from "../../../storybook";
-import { DebugService, MetricsMode } from "./metrics";
+import { MetricsMode, MetricsService } from "./metrics";
 import { PortletPlacement, usePortletPlacement } from "./portlet";
 import { useFakePeerConnections } from "./rtc";
 
@@ -45,7 +45,7 @@ const Placed: React.FC<DebuggerStoryProps> = ({ tab, ...placement }) => {
 
 // The debugger's window opens at the page's top left, as in the app.
 const DebuggerStory: React.FC<DebuggerStoryProps> = ({ mode = "history", ...props }) => (
-  <MockApi services={() => ({ debug: new DebugService(mode) })}>
+  <MockApi services={() => ({ metrics: new MetricsService(mode) })}>
     <Debugger isOpen onClose={() => undefined} />
     <Placed {...props} />
   </MockApi>

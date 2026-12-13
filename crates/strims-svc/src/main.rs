@@ -6,7 +6,7 @@
 //! certificate, until interrupted. See
 //! [`args::USAGE`]. Its subcommands call that API and manage a store's
 //! profiles from the command line ([`cli::USAGE`]). Its allocator counts
-//! the heap for the Debug service's snapshots ([`memory`]).
+//! the heap for the metrics service's snapshots ([`memory`]).
 
 mod args;
 mod memory;

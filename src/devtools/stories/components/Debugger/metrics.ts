@@ -3,9 +3,12 @@
 
 import { PassThrough } from "stream";
 
-import { WatchMetricsResponse } from "../../../../apis/strims/debug/v1/debug.pb";
-import { UnimplementedDebugService } from "../../../../apis/strims/debug/v1/debug_rpc.pb";
-import { LinkKind, Metrics } from "../../../../apis/strims/debug/v1/metrics.pb";
+import {
+  LinkKind,
+  Metrics,
+  WatchMetricsResponse,
+} from "../../../../apis/strims/metrics/v1/metrics.pb";
+import { UnimplementedMetricsFrontendService } from "../../../../apis/strims/metrics/v1/metrics_rpc.pb";
 import { fixtures } from "../../../storybook";
 
 // The Debugger stories' metrics: a node's snapshots a second apart, every
@@ -168,12 +171,12 @@ export const metricsHistory = ({ count = 240, noMemory = false }: MetricsOptions
 
 export type MetricsMode = "history" | "waiting" | "error";
 
-// debug.watchMetrics: the history at once, then nothing more ("history");
+// metrics.watchMetrics: the history at once, then nothing more ("history");
 // a stream that stays open and empty ("waiting"); or a refused call
 // ("error"). The history is a minute's by default: the mock client's pipe
 // passes a message a timer tick, so a longer one would still be arriving
 // when the story settles.
-export class DebugService extends UnimplementedDebugService {
+export class MetricsService extends UnimplementedMetricsFrontendService {
   private streams: PassThrough[] = [];
 
   constructor(

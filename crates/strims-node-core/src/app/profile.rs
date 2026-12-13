@@ -22,7 +22,7 @@ use strims_transfer::TransferControl;
 use strims_video::{VideoControl, VideoHost};
 
 use super::host::node_limits;
-use super::metrics::ProfileMetrics;
+use super::metrics::{self, MetricsConfig, ProfileMetrics};
 use super::{AppPlatform, MemoryMetrics, NodeHost, PeerServices, Spawn, StartError, TaskHandle};
 use crate::{Node, NodeInfo};
 
@@ -273,6 +273,7 @@ async fn start_profile<K: Kv, P: AppPlatform>(
         video,
         debug,
         memory: platform.memory(),
+        metrics: c.metrics,
         tasks,
         spawn: spawner,
     })
@@ -298,6 +299,7 @@ pub const FRONTEND_SERVICES: &[&str] = &[
     "strims.video.v1.Capture",
     "strims.autoseed.v1.AutoseedFrontend",
     "strims.debug.v1.Debug",
+    "strims.metrics.v1.MetricsFrontend",
 ];
 
 /// Serves `session`'s frontends on a frontend connection's `router`: the
@@ -313,9 +315,9 @@ pub fn bind_profile<K: Kv, T: Timer, V: VideoHost, S: Spawn>(
     strims_directory::bind_frontend(router, &runtime.directory);
     strims_chat::bind_frontend(router, &runtime.chat, &runtime.whispers);
     strims_video::bind_frontend(router, &runtime.video);
-    strims_debug::bind_frontend(
+    strims_debug::bind_frontend(router, &runtime.debug);
+    metrics::bind_frontend(
         router,
-        &runtime.debug,
         ProfileMetrics {
             node: runtime.node.clone(),
             network: runtime.network.clone(),
@@ -325,8 +327,11 @@ pub fn bind_profile<K: Kv, T: Timer, V: VideoHost, S: Spawn>(
             chat: runtime.chat.clone(),
             whispers: runtime.whispers.clone(),
             video: runtime.video.clone(),
+            debug: runtime.debug.clone(),
             memory: runtime.memory,
+            timer: runtime.timer.clone(),
         },
+        runtime.metrics.clone(),
     );
 }
 
@@ -347,6 +352,7 @@ pub struct ProfileRuntime<K: Kv, T: Timer, V: VideoHost, S: Spawn> {
     debug: DebugControl<K, NodeHost, T>,
     /// The platform's heap counters ([`AppPlatform::memory`]).
     memory: Option<fn() -> MemoryMetrics>,
+    metrics: MetricsConfig,
     tasks: Vec<TaskHandle>,
     spawn: S,
 }

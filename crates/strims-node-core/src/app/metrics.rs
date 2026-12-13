@@ -1,17 +1,30 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The node's and the controls' counters as the Debug service's snapshot
-//! (`strims.debug.v1.Metrics`).
+//! The node's and the controls' counters as `strims.metrics.v1`'s snapshot
+//! (`Metrics`), and the UI's `strims.metrics.v1.MetricsFrontend` calls.
 //!
-//! [`ProfileMetrics`] is the profile's [`MetricsSource`]: one node query,
-//! the controls' counters and the platform's heap counters per snapshot.
+//! - `ReadMetrics` answers a snapshot ([`ProfileMetrics`]): one node query,
+//!   the controls' counters and the platform's heap counters, with `time`
+//!   set to when it was taken.
+//! - `WatchMetrics` sends a snapshot at once, then one every interval: the
+//!   request's, or [`MetricsConfig::default_watch_interval`] for 0 or less,
+//!   clamped to [`MetricsConfig::min_watch_interval`] and
+//!   [`MetricsConfig::max_watch_interval`]. A snapshot that fails ends the
+//!   stream with its error. The call's end stops it.
+//!
 //! Each function below takes a struct apart field by field, so a counter
 //! the snapshot lacks fails the build. Durations become nanoseconds, bins
 //! their `u64`, and swarm, peer and network keys their slotmap bits.
 
+use std::future::Future;
+use std::rc::Rc;
+
+use futures_util::StreamExt;
+use futures_util::stream::unfold;
+use strims_base::time::{Duration, Time};
 use strims_chat::{ChatControl, WhisperControl};
-use strims_debug::MetricsSource;
+use strims_debug::DebugControl;
 use strims_directory::DirectoryControl;
 use strims_kv::Kv;
 use strims_network::NetworkControl;
@@ -20,10 +33,13 @@ use strims_ppspp::{
     PushStats, SwarmSchedulerStats, TransferMetricsSnapshot,
 };
 use strims_proto::ErrorCoded;
-use strims_proto::debug::v1;
-use strims_proto::service::Error as RpcError;
+use strims_proto::metrics::v1::{
+    self, MetricsFrontendService, ReadMetricsRequest, ReadMetricsResponse, WatchMetricsRequest,
+    WatchMetricsResponse, register_metrics_frontend_service,
+};
+use strims_proto::service::{Context, Error as RpcError, ServerStream};
 use strims_replication::ReplicationControl;
-use strims_rpc::Timer;
+use strims_rpc::{Router, Timer};
 use strims_transfer::TransferControl;
 use strims_video::{VideoControl, VideoHost};
 use strims_vnic::{HostMetrics, LinkKind, LinkMetrics};
@@ -34,8 +50,28 @@ use crate::{
     RunnerPeerInfo, StoreInfo, SwarmInfo, WriterInfo,
 };
 
-/// A running profile's node, controls and heap counters, as the Debug
-/// service's snapshots report them.
+/// How the metrics frontend paces its watches.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MetricsConfig {
+    /// The shortest and longest interval between a watch's snapshots.
+    pub min_watch_interval: Duration,
+    pub max_watch_interval: Duration,
+    /// The interval of a watch that names none.
+    pub default_watch_interval: Duration,
+}
+
+impl Default for MetricsConfig {
+    fn default() -> MetricsConfig {
+        MetricsConfig {
+            min_watch_interval: Duration::from_millis(250),
+            max_watch_interval: Duration::MINUTE,
+            default_watch_interval: Duration::SECOND,
+        }
+    }
+}
+
+/// A running profile's node, controls and heap counters, as the metrics
+/// frontend's snapshots report them.
 pub(crate) struct ProfileMetrics<K: Kv, T: Timer, V: VideoHost> {
     pub(crate) node: Node,
     pub(crate) network: NetworkControl<K, NodeHost, T>,
@@ -45,14 +81,17 @@ pub(crate) struct ProfileMetrics<K: Kv, T: Timer, V: VideoHost> {
     pub(crate) chat: ChatControl<K, NodeHost, T>,
     pub(crate) whispers: WhisperControl<K, NodeHost, T>,
     pub(crate) video: VideoControl<K, NodeHost, V, T>,
+    pub(crate) debug: DebugControl<K, NodeHost, T>,
     pub(crate) memory: Option<fn() -> MemoryMetrics>,
+    pub(crate) timer: T,
 }
 
-impl<K: Kv, T: Timer, V: VideoHost> MetricsSource for ProfileMetrics<K, T, V> {
-    /// Fails when the node has stopped.
-    async fn metrics(&self) -> Result<v1::Metrics, RpcError> {
+impl<K: Kv, T: Timer, V: VideoHost> ProfileMetrics<K, T, V> {
+    /// A snapshot now. Fails when the node has stopped.
+    async fn snapshot(&self) -> Result<v1::Metrics, RpcError> {
         let n = self.node.metrics().await.map_err(|e| e.to_rpc())?;
         Ok(v1::Metrics {
+            time: self.timer.now().unix_nanos(),
             memory: self.memory.map(|read| memory(read())),
             node: Some(node(n)),
             network: Some(network(self.network.metrics())),
@@ -70,9 +109,101 @@ impl<K: Kv, T: Timer, V: VideoHost> MetricsSource for ProfileMetrics<K, T, V> {
             chat: Some(chat(self.chat.metrics())),
             whispers: Some(whispers(self.whispers.metrics())),
             video: Some(video(self.video.metrics())),
-            ..v1::Metrics::default()
+            debug: Some(strims_debug::frontend::metrics(&self.debug)),
         })
     }
+}
+
+/// Serves the UI's metrics calls on a profile's snapshots; see the
+/// [module docs](self).
+struct MetricsFrontend<K: Kv, T: Timer, V: VideoHost> {
+    metrics: Rc<ProfileMetrics<K, T, V>>,
+    config: MetricsConfig,
+}
+
+/// Serves the metrics frontend of `metrics` on `router`.
+pub(crate) fn bind_frontend<K: Kv, T: Timer, V: VideoHost>(
+    router: &Router,
+    metrics: ProfileMetrics<K, T, V>,
+    config: MetricsConfig,
+) {
+    let mut router = router.clone();
+    register_metrics_frontend_service(
+        &mut router,
+        Rc::new(MetricsFrontend {
+            metrics: Rc::new(metrics),
+            config,
+        }),
+    );
+}
+
+impl<K: Kv, T: Timer, V: VideoHost> MetricsFrontendService for MetricsFrontend<K, T, V> {
+    async fn read_metrics(
+        &self,
+        _: &Context,
+        _: ReadMetricsRequest,
+    ) -> Result<ReadMetricsResponse, RpcError> {
+        Ok(ReadMetricsResponse {
+            metrics: Some(self.metrics.snapshot().await?),
+        })
+    }
+
+    async fn watch_metrics(
+        &self,
+        _: &Context,
+        req: WatchMetricsRequest,
+    ) -> Result<ServerStream<WatchMetricsResponse>, RpcError> {
+        let metrics = self.metrics.clone();
+        let interval = watch_interval(&self.config, req.interval_ms);
+        Ok(watch(self.metrics.timer.clone(), interval, move || {
+            let metrics = metrics.clone();
+            async move { metrics.snapshot().await }
+        }))
+    }
+}
+
+/// The interval between a watch's snapshots for a request of
+/// `interval_ms`; see the [module docs](self).
+fn watch_interval(c: &MetricsConfig, interval_ms: i32) -> Duration {
+    if interval_ms <= 0 {
+        return c.default_watch_interval;
+    }
+    Duration::from_millis(i64::from(interval_ms)).clamp(c.min_watch_interval, c.max_watch_interval)
+}
+
+/// A watch's state between snapshots: when the next is due.
+struct Watch<T, F> {
+    timer: T,
+    snapshot: F,
+    next: Option<Time>,
+}
+
+/// The snapshots `snapshot` takes, one at once and then one every
+/// `interval` by `timer`, until one fails, which ends the stream with its
+/// error.
+fn watch<T, F, S>(timer: T, interval: Duration, snapshot: F) -> ServerStream<WatchMetricsResponse>
+where
+    T: Timer,
+    F: FnMut() -> S + 'static,
+    S: Future<Output = Result<v1::Metrics, RpcError>> + 'static,
+{
+    let w = Watch {
+        timer,
+        snapshot,
+        next: None,
+    };
+    unfold(Some(w), move |w| async move {
+        let mut w = w?;
+        if let Some(at) = w.next {
+            w.timer.sleep_until(at).await;
+        }
+        w.next = Some(w.timer.now() + interval);
+        match (w.snapshot)().await {
+            Ok(m) => Some((Ok(WatchMetricsResponse { metrics: Some(m) }), Some(w))),
+            Err(e) => Some((Err(e), None)),
+        }
+    })
+    .boxed_local()
 }
 
 fn count(n: usize) -> u64 {
@@ -1215,10 +1346,17 @@ fn ingress(m: strims_video::IngressMetrics) -> v1::IngressMetrics {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::indexing_slicing
+    )]
 
+    use std::cell::Cell;
+
+    use futures_util::FutureExt;
     use slotmap::KeyData;
-    use strims_base::time::Duration;
     use strims_binmap::Bin;
     use strims_kademlia::ID;
     use strims_ppspp::{ChannelTotals, PeerKey, SwarmId, SwarmKey};
@@ -1398,5 +1536,94 @@ mod tests {
 
         assert_eq!(n.networks[0].network, 0x1_0000_0001);
         assert_eq!(n.networks[0].topology, 2);
+    }
+
+    /// A clock whose sleeps end at once, moving it to their deadline.
+    #[derive(Clone)]
+    struct Stepping(Rc<Cell<Time>>);
+
+    impl Timer for Stepping {
+        type Sleep = std::future::Ready<()>;
+
+        fn now(&self) -> Time {
+            self.0.get()
+        }
+
+        fn sleep_until(&self, deadline: Time) -> Self::Sleep {
+            self.0.set(self.0.get().max(deadline));
+            std::future::ready(())
+        }
+    }
+
+    #[test]
+    fn watch_intervals_are_clamped() {
+        let c = MetricsConfig::default();
+        let ms = |n: i64| Duration::from_millis(n);
+        assert_eq!(watch_interval(&c, 0), ms(1000));
+        assert_eq!(watch_interval(&c, -5), ms(1000));
+        assert_eq!(watch_interval(&c, 1), ms(250));
+        assert_eq!(watch_interval(&c, 500), ms(500));
+        assert_eq!(watch_interval(&c, i32::MAX), ms(60_000));
+    }
+
+    /// A watch sends a snapshot at once, then one every clamped interval,
+    /// and ends with the first snapshot that fails.
+    #[test]
+    fn a_watch_snapshots_every_interval_until_one_fails() {
+        let timer = Stepping(Rc::new(Cell::new(Time::from_unix_nanos(1_000_000_000))));
+        let calls = Rc::new(Cell::new(0_u64));
+        // Snapshots stamped with the clock, failing from the `fail_at`th.
+        let snapshots = |fail_at: u64| {
+            let (timer, calls) = (timer.clone(), calls.clone());
+            move || {
+                let n = calls.get() + 1;
+                calls.set(n);
+                std::future::ready(if n >= fail_at {
+                    Err(RpcError::new(0, "snapshot failed"))
+                } else {
+                    Ok(v1::Metrics {
+                        time: timer.now().unix_nanos(),
+                        ..v1::Metrics::default()
+                    })
+                })
+            }
+        };
+        let next = |s: &mut ServerStream<WatchMetricsResponse>| {
+            s.next()
+                .now_or_never()
+                .expect("a stepping watch is always ready")
+        };
+
+        let c = MetricsConfig::default();
+        let ms = |n: i64| Duration::from_millis(n).as_nanos();
+        for (interval_ms, gap) in [
+            (1, ms(250)),
+            (0, ms(1000)),
+            (-3, ms(1000)),
+            (700, ms(700)),
+            (i32::MAX, ms(60_000)),
+        ] {
+            let start = timer.now().unix_nanos();
+            let interval = watch_interval(&c, interval_ms);
+            let mut s = watch(timer.clone(), interval, snapshots(u64::MAX));
+            let times: Vec<i64> = (0..3)
+                .map(|_| next(&mut s).unwrap().unwrap().metrics.unwrap().time)
+                .collect();
+            assert_eq!(
+                times,
+                [start, start + gap, start + 2 * gap],
+                "{interval_ms}"
+            );
+        }
+
+        calls.set(0);
+        let mut s = watch(timer.clone(), Duration::from_millis(250), snapshots(3));
+        assert!(next(&mut s).unwrap().is_ok());
+        assert!(next(&mut s).unwrap().is_ok());
+        match next(&mut s) {
+            Some(Err(e)) => assert_eq!(e.message, "snapshot failed"),
+            r => panic!("not the snapshot's error: {r:?}"),
+        }
+        assert!(next(&mut s).is_none());
     }
 }

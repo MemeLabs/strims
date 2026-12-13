@@ -4,7 +4,7 @@
 //! Mock streams on fake nodes (see `strims_testworld`), through the UI's
 //! RPC connection: a node lists and writes its mock streams, others read
 //! them as their debug config says, and both take them down as streams,
-//! configs and networks change; and the metrics snapshots.
+//! configs and networks change; and the control's metrics.
 
 #![allow(
     clippy::unwrap_used,
@@ -13,27 +13,22 @@
     clippy::indexing_slicing
 )]
 
-use std::cell::Cell;
 use std::fmt::Debug;
-use std::future::Future;
-use std::rc::Rc;
 
-use futures_util::StreamExt;
 use strims_base::time::Duration;
 use strims_dao::Table;
 use strims_dao::schema::network::Networks;
 use strims_debug::{
-    Config, DebugControl, MOCK_STREAM_SERVICE, MetricsSource, NoMetrics, ReaderInfo, bind_frontend,
+    Config, DebugControl, MOCK_STREAM_SERVICE, ReaderInfo, bind_frontend, frontend,
 };
 use strims_kv::MemoryKv;
 use strims_ppspp::{SwarmId, Uri};
 use strims_proto::debug::v1::{
-    Config as DebugConfig, DebugClient, GetConfigRequest, ListMockStreamsRequest, MemoryMetrics,
-    Metrics, MockStream, ReadMetricsRequest, SetConfigRequest, StartMockStreamRequest,
-    StopMockStreamRequest, WatchMetricsRequest,
+    Config as DebugConfig, DebugClient, GetConfigRequest, ListMockStreamsRequest, MockStream,
+    SetConfigRequest, StartMockStreamRequest, StopMockStreamRequest,
 };
 use strims_proto::network::v1::directory::listing::Content;
-use strims_proto::service::{CallError, Error as RpcError};
+use strims_proto::service::CallError;
 use strims_rpc::{Client, Router, Timer};
 use strims_testworld::*;
 use strims_transfer::TransferId;
@@ -56,15 +51,11 @@ fn start(n: &Node, config: Config) -> Control {
     debug
 }
 
-/// A UI's client of `debug`'s frontend, with snapshots of `metrics`.
-fn connect_ui_with<M: MetricsSource>(debug: &Control, metrics: M) -> DebugClient<Client> {
-    let router = Router::new();
-    bind_frontend(&router, debug, metrics);
-    DebugClient::new(frontend_client(router))
-}
-
+/// A UI's client of `debug`'s frontend.
 fn connect_ui(debug: &Control) -> DebugClient<Client> {
-    connect_ui_with(debug, NoMetrics)
+    let router = Router::new();
+    bind_frontend(&router, debug);
+    DebugClient::new(frontend_client(router))
 }
 
 /// The message of a call's remote error.
@@ -261,8 +252,7 @@ fn a_listed_mock_stream_is_read_with_its_latency() {
         assert_eq!(s.network_key, p.key);
         assert!(s.segments > 0 && s.bytes_written >= s.segments * 8000);
 
-        let m = p.b.ui.read_metrics(&ReadMetricsRequest {}).await.unwrap();
-        let debug = m.metrics.unwrap().debug.unwrap();
+        let debug = frontend::metrics(&p.b.debug);
         assert_eq!(debug.readers_started, 1);
         assert!(debug.segments_read > 0);
         assert_eq!(debug.readers.len(), 1);
@@ -273,8 +263,7 @@ fn a_listed_mock_stream_is_read_with_its_latency() {
             read.latency
                 .is_some_and(|l| (0..1_000_000_000).contains(&l))
         );
-        let wrote = p.a.ui.read_metrics(&ReadMetricsRequest {}).await.unwrap();
-        let wrote = wrote.metrics.unwrap().debug.unwrap();
+        let wrote = frontend::metrics(&p.a.debug);
         assert_eq!(wrote.mock_streams_started, 1);
         assert!(wrote.segments_written > 0);
         assert_eq!(wrote.mock_streams.len(), 1);
@@ -605,93 +594,5 @@ fn set_config_refuses_unknown_networks() {
         let req = SetConfigRequest { config: None };
         p.b.ui.set_config(&req).await.unwrap();
         assert_eq!(p.b.get_config().await, DebugConfig::default());
-    });
-}
-
-/// A source whose snapshots count up in `live_bytes`, or that fails from
-/// its `fail_at`th call.
-struct Counting {
-    calls: Rc<Cell<u64>>,
-    fail_at: u64,
-}
-
-impl MetricsSource for Counting {
-    fn metrics(&self) -> impl Future<Output = Result<Metrics, RpcError>> {
-        let n = self.calls.get() + 1;
-        self.calls.set(n);
-        let r = if n >= self.fail_at {
-            Err(RpcError::new(0, "source failed"))
-        } else {
-            Ok(Metrics {
-                memory: Some(MemoryMetrics {
-                    live_bytes: n,
-                    ..Default::default()
-                }),
-                ..Default::default()
-            })
-        };
-        std::future::ready(r)
-    }
-}
-
-/// A snapshot holds the source's metrics, the time and the debug
-/// control's; a watch sends one at once, then one every clamped interval,
-/// and ends with the source's error.
-#[test]
-fn watch_metrics_clamps_its_interval() {
-    run(async {
-        let world = World::default();
-        let n = Debugged::new(node_in(&world, 1).await, Config::default());
-        let calls = Rc::new(Cell::new(0));
-        let ui = connect_ui_with(
-            &n.debug,
-            Counting {
-                calls: calls.clone(),
-                fail_at: u64::MAX,
-            },
-        );
-        let now = n.node.timer.now();
-        let m = ui.read_metrics(&ReadMetricsRequest {}).await.unwrap();
-        let m = m.metrics.unwrap();
-        assert_eq!(m.time, now.unix_nanos());
-        assert_eq!(m.memory.unwrap().live_bytes, 1);
-        assert!(m.debug.is_some());
-
-        let ms = |n: i64| Duration::from_millis(n).as_nanos();
-        for (interval_ms, gap) in [(1, ms(250)), (0, ms(1000)), (-3, ms(1000)), (700, ms(700))]
-            .into_iter()
-            .chain([(i32::MAX, ms(60_000))])
-        {
-            let start = n.node.timer.now().unix_nanos();
-            let req = WatchMetricsRequest { interval_ms };
-            let mut s = ui.watch_metrics(&req).await.unwrap();
-            let mut times = Vec::new();
-            for _ in 0..3 {
-                let r = s.next().await.unwrap().unwrap();
-                times.push(r.metrics.unwrap().time);
-            }
-            assert_eq!(times[0], start, "{interval_ms}");
-            assert_eq!(times[1] - times[0], gap, "{interval_ms}");
-            assert_eq!(times[2] - times[1], gap, "{interval_ms}");
-        }
-
-        let failing = connect_ui_with(
-            &n.debug,
-            Counting {
-                calls: Rc::new(Cell::new(0)),
-                fail_at: 3,
-            },
-        );
-        let req = WatchMetricsRequest { interval_ms: 250 };
-        let mut s = failing.watch_metrics(&req).await.unwrap();
-        for live in [1, 2] {
-            let r = s.next().await.unwrap().unwrap();
-            assert_eq!(r.metrics.unwrap().memory.unwrap().live_bytes, live);
-        }
-        match s.next().await {
-            Some(Err(CallError::Remote(e))) => assert_eq!(e.message, "source failed"),
-            r => panic!("not the source's error: {r:?}"),
-        }
-        assert!(s.next().await.is_none());
     });
 }

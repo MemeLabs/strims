@@ -12,6 +12,7 @@ package debugv1
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	wrapperspb "google.golang.org/protobuf/types/known/wrapperspb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -24,175 +25,6 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-type ReadMetricsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ReadMetricsRequest) Reset() {
-	*x = ReadMetricsRequest{}
-	mi := &file_debug_v1_debug_proto_msgTypes[0]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ReadMetricsRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ReadMetricsRequest) ProtoMessage() {}
-
-func (x *ReadMetricsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_debug_v1_debug_proto_msgTypes[0]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ReadMetricsRequest.ProtoReflect.Descriptor instead.
-func (*ReadMetricsRequest) Descriptor() ([]byte, []int) {
-	return file_debug_v1_debug_proto_rawDescGZIP(), []int{0}
-}
-
-type ReadMetricsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Metrics       *Metrics               `protobuf:"bytes,1,opt,name=metrics,proto3" json:"metrics,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ReadMetricsResponse) Reset() {
-	*x = ReadMetricsResponse{}
-	mi := &file_debug_v1_debug_proto_msgTypes[1]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ReadMetricsResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ReadMetricsResponse) ProtoMessage() {}
-
-func (x *ReadMetricsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_debug_v1_debug_proto_msgTypes[1]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ReadMetricsResponse.ProtoReflect.Descriptor instead.
-func (*ReadMetricsResponse) Descriptor() ([]byte, []int) {
-	return file_debug_v1_debug_proto_rawDescGZIP(), []int{1}
-}
-
-func (x *ReadMetricsResponse) GetMetrics() *Metrics {
-	if x != nil {
-		return x.Metrics
-	}
-	return nil
-}
-
-type WatchMetricsRequest struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// 0 or less means 1 s. The service clamps it to its bounds.
-	IntervalMs    int32 `protobuf:"varint,1,opt,name=interval_ms,json=intervalMs,proto3" json:"interval_ms,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *WatchMetricsRequest) Reset() {
-	*x = WatchMetricsRequest{}
-	mi := &file_debug_v1_debug_proto_msgTypes[2]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *WatchMetricsRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*WatchMetricsRequest) ProtoMessage() {}
-
-func (x *WatchMetricsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_debug_v1_debug_proto_msgTypes[2]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use WatchMetricsRequest.ProtoReflect.Descriptor instead.
-func (*WatchMetricsRequest) Descriptor() ([]byte, []int) {
-	return file_debug_v1_debug_proto_rawDescGZIP(), []int{2}
-}
-
-func (x *WatchMetricsRequest) GetIntervalMs() int32 {
-	if x != nil {
-		return x.IntervalMs
-	}
-	return 0
-}
-
-type WatchMetricsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Metrics       *Metrics               `protobuf:"bytes,1,opt,name=metrics,proto3" json:"metrics,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *WatchMetricsResponse) Reset() {
-	*x = WatchMetricsResponse{}
-	mi := &file_debug_v1_debug_proto_msgTypes[3]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *WatchMetricsResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*WatchMetricsResponse) ProtoMessage() {}
-
-func (x *WatchMetricsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_debug_v1_debug_proto_msgTypes[3]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use WatchMetricsResponse.ProtoReflect.Descriptor instead.
-func (*WatchMetricsResponse) Descriptor() ([]byte, []int) {
-	return file_debug_v1_debug_proto_rawDescGZIP(), []int{3}
-}
-
-func (x *WatchMetricsResponse) GetMetrics() *Metrics {
-	if x != nil {
-		return x.Metrics
-	}
-	return nil
-}
-
 type GetConfigRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -201,7 +33,7 @@ type GetConfigRequest struct {
 
 func (x *GetConfigRequest) Reset() {
 	*x = GetConfigRequest{}
-	mi := &file_debug_v1_debug_proto_msgTypes[4]
+	mi := &file_debug_v1_debug_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -213,7 +45,7 @@ func (x *GetConfigRequest) String() string {
 func (*GetConfigRequest) ProtoMessage() {}
 
 func (x *GetConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_debug_v1_debug_proto_msgTypes[4]
+	mi := &file_debug_v1_debug_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -226,7 +58,7 @@ func (x *GetConfigRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetConfigRequest.ProtoReflect.Descriptor instead.
 func (*GetConfigRequest) Descriptor() ([]byte, []int) {
-	return file_debug_v1_debug_proto_rawDescGZIP(), []int{4}
+	return file_debug_v1_debug_proto_rawDescGZIP(), []int{0}
 }
 
 type GetConfigResponse struct {
@@ -238,7 +70,7 @@ type GetConfigResponse struct {
 
 func (x *GetConfigResponse) Reset() {
 	*x = GetConfigResponse{}
-	mi := &file_debug_v1_debug_proto_msgTypes[5]
+	mi := &file_debug_v1_debug_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -250,7 +82,7 @@ func (x *GetConfigResponse) String() string {
 func (*GetConfigResponse) ProtoMessage() {}
 
 func (x *GetConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_debug_v1_debug_proto_msgTypes[5]
+	mi := &file_debug_v1_debug_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -263,7 +95,7 @@ func (x *GetConfigResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetConfigResponse.ProtoReflect.Descriptor instead.
 func (*GetConfigResponse) Descriptor() ([]byte, []int) {
-	return file_debug_v1_debug_proto_rawDescGZIP(), []int{5}
+	return file_debug_v1_debug_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *GetConfigResponse) GetConfig() *Config {
@@ -282,7 +114,7 @@ type SetConfigRequest struct {
 
 func (x *SetConfigRequest) Reset() {
 	*x = SetConfigRequest{}
-	mi := &file_debug_v1_debug_proto_msgTypes[6]
+	mi := &file_debug_v1_debug_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -294,7 +126,7 @@ func (x *SetConfigRequest) String() string {
 func (*SetConfigRequest) ProtoMessage() {}
 
 func (x *SetConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_debug_v1_debug_proto_msgTypes[6]
+	mi := &file_debug_v1_debug_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -307,7 +139,7 @@ func (x *SetConfigRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetConfigRequest.ProtoReflect.Descriptor instead.
 func (*SetConfigRequest) Descriptor() ([]byte, []int) {
-	return file_debug_v1_debug_proto_rawDescGZIP(), []int{6}
+	return file_debug_v1_debug_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *SetConfigRequest) GetConfig() *Config {
@@ -326,7 +158,7 @@ type SetConfigResponse struct {
 
 func (x *SetConfigResponse) Reset() {
 	*x = SetConfigResponse{}
-	mi := &file_debug_v1_debug_proto_msgTypes[7]
+	mi := &file_debug_v1_debug_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -338,7 +170,7 @@ func (x *SetConfigResponse) String() string {
 func (*SetConfigResponse) ProtoMessage() {}
 
 func (x *SetConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_debug_v1_debug_proto_msgTypes[7]
+	mi := &file_debug_v1_debug_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -351,7 +183,7 @@ func (x *SetConfigResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetConfigResponse.ProtoReflect.Descriptor instead.
 func (*SetConfigResponse) Descriptor() ([]byte, []int) {
-	return file_debug_v1_debug_proto_rawDescGZIP(), []int{7}
+	return file_debug_v1_debug_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *SetConfigResponse) GetConfig() *Config {
@@ -371,7 +203,7 @@ type Config struct {
 
 func (x *Config) Reset() {
 	*x = Config{}
-	mi := &file_debug_v1_debug_proto_msgTypes[8]
+	mi := &file_debug_v1_debug_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -383,7 +215,7 @@ func (x *Config) String() string {
 func (*Config) ProtoMessage() {}
 
 func (x *Config) ProtoReflect() protoreflect.Message {
-	mi := &file_debug_v1_debug_proto_msgTypes[8]
+	mi := &file_debug_v1_debug_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -396,7 +228,7 @@ func (x *Config) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Config.ProtoReflect.Descriptor instead.
 func (*Config) Descriptor() ([]byte, []int) {
-	return file_debug_v1_debug_proto_rawDescGZIP(), []int{8}
+	return file_debug_v1_debug_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Config) GetEnableMockStreams() bool {
@@ -428,7 +260,7 @@ type MockStreamSegment struct {
 
 func (x *MockStreamSegment) Reset() {
 	*x = MockStreamSegment{}
-	mi := &file_debug_v1_debug_proto_msgTypes[9]
+	mi := &file_debug_v1_debug_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -440,7 +272,7 @@ func (x *MockStreamSegment) String() string {
 func (*MockStreamSegment) ProtoMessage() {}
 
 func (x *MockStreamSegment) ProtoReflect() protoreflect.Message {
-	mi := &file_debug_v1_debug_proto_msgTypes[9]
+	mi := &file_debug_v1_debug_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -453,7 +285,7 @@ func (x *MockStreamSegment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MockStreamSegment.ProtoReflect.Descriptor instead.
 func (*MockStreamSegment) Descriptor() ([]byte, []int) {
-	return file_debug_v1_debug_proto_rawDescGZIP(), []int{9}
+	return file_debug_v1_debug_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *MockStreamSegment) GetId() uint64 {
@@ -477,6 +309,125 @@ func (x *MockStreamSegment) GetPadding() []byte {
 	return nil
 }
 
+// A mock stream this node writes.
+type MockStream struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	Id                uint64                 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	NetworkKey        []byte                 `protobuf:"bytes,2,opt,name=network_key,json=networkKey,proto3" json:"network_key,omitempty"`
+	SwarmUri          string                 `protobuf:"bytes,3,opt,name=swarm_uri,json=swarmUri,proto3" json:"swarm_uri,omitempty"`
+	BitrateKbps       uint32                 `protobuf:"varint,4,opt,name=bitrate_kbps,json=bitrateKbps,proto3" json:"bitrate_kbps,omitempty"`
+	SegmentIntervalMs uint32                 `protobuf:"varint,5,opt,name=segment_interval_ms,json=segmentIntervalMs,proto3" json:"segment_interval_ms,omitempty"`
+	// 0 runs the stream until it's stopped.
+	TimeoutMs    uint32 `protobuf:"varint,6,opt,name=timeout_ms,json=timeoutMs,proto3" json:"timeout_ms,omitempty"`
+	StartedAt    int64  `protobuf:"varint,7,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
+	Segments     uint64 `protobuf:"varint,8,opt,name=segments,proto3" json:"segments,omitempty"`
+	BytesWritten uint64 `protobuf:"varint,9,opt,name=bytes_written,json=bytesWritten,proto3" json:"bytes_written,omitempty"`
+	// Unset until the stream's listing is published.
+	ListingId     *wrapperspb.UInt64Value `protobuf:"bytes,10,opt,name=listing_id,json=listingId,proto3" json:"listing_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MockStream) Reset() {
+	*x = MockStream{}
+	mi := &file_debug_v1_debug_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MockStream) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MockStream) ProtoMessage() {}
+
+func (x *MockStream) ProtoReflect() protoreflect.Message {
+	mi := &file_debug_v1_debug_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MockStream.ProtoReflect.Descriptor instead.
+func (*MockStream) Descriptor() ([]byte, []int) {
+	return file_debug_v1_debug_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *MockStream) GetId() uint64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *MockStream) GetNetworkKey() []byte {
+	if x != nil {
+		return x.NetworkKey
+	}
+	return nil
+}
+
+func (x *MockStream) GetSwarmUri() string {
+	if x != nil {
+		return x.SwarmUri
+	}
+	return ""
+}
+
+func (x *MockStream) GetBitrateKbps() uint32 {
+	if x != nil {
+		return x.BitrateKbps
+	}
+	return 0
+}
+
+func (x *MockStream) GetSegmentIntervalMs() uint32 {
+	if x != nil {
+		return x.SegmentIntervalMs
+	}
+	return 0
+}
+
+func (x *MockStream) GetTimeoutMs() uint32 {
+	if x != nil {
+		return x.TimeoutMs
+	}
+	return 0
+}
+
+func (x *MockStream) GetStartedAt() int64 {
+	if x != nil {
+		return x.StartedAt
+	}
+	return 0
+}
+
+func (x *MockStream) GetSegments() uint64 {
+	if x != nil {
+		return x.Segments
+	}
+	return 0
+}
+
+func (x *MockStream) GetBytesWritten() uint64 {
+	if x != nil {
+		return x.BytesWritten
+	}
+	return 0
+}
+
+func (x *MockStream) GetListingId() *wrapperspb.UInt64Value {
+	if x != nil {
+		return x.ListingId
+	}
+	return nil
+}
+
 type StartMockStreamRequest struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	BitrateKbps uint32                 `protobuf:"varint,1,opt,name=bitrate_kbps,json=bitrateKbps,proto3" json:"bitrate_kbps,omitempty"`
@@ -491,7 +442,7 @@ type StartMockStreamRequest struct {
 
 func (x *StartMockStreamRequest) Reset() {
 	*x = StartMockStreamRequest{}
-	mi := &file_debug_v1_debug_proto_msgTypes[10]
+	mi := &file_debug_v1_debug_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -503,7 +454,7 @@ func (x *StartMockStreamRequest) String() string {
 func (*StartMockStreamRequest) ProtoMessage() {}
 
 func (x *StartMockStreamRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_debug_v1_debug_proto_msgTypes[10]
+	mi := &file_debug_v1_debug_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -516,7 +467,7 @@ func (x *StartMockStreamRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartMockStreamRequest.ProtoReflect.Descriptor instead.
 func (*StartMockStreamRequest) Descriptor() ([]byte, []int) {
-	return file_debug_v1_debug_proto_rawDescGZIP(), []int{10}
+	return file_debug_v1_debug_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *StartMockStreamRequest) GetBitrateKbps() uint32 {
@@ -556,7 +507,7 @@ type StartMockStreamResponse struct {
 
 func (x *StartMockStreamResponse) Reset() {
 	*x = StartMockStreamResponse{}
-	mi := &file_debug_v1_debug_proto_msgTypes[11]
+	mi := &file_debug_v1_debug_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -568,7 +519,7 @@ func (x *StartMockStreamResponse) String() string {
 func (*StartMockStreamResponse) ProtoMessage() {}
 
 func (x *StartMockStreamResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_debug_v1_debug_proto_msgTypes[11]
+	mi := &file_debug_v1_debug_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -581,7 +532,7 @@ func (x *StartMockStreamResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartMockStreamResponse.ProtoReflect.Descriptor instead.
 func (*StartMockStreamResponse) Descriptor() ([]byte, []int) {
-	return file_debug_v1_debug_proto_rawDescGZIP(), []int{11}
+	return file_debug_v1_debug_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *StartMockStreamResponse) GetId() uint64 {
@@ -601,7 +552,7 @@ type StopMockStreamRequest struct {
 
 func (x *StopMockStreamRequest) Reset() {
 	*x = StopMockStreamRequest{}
-	mi := &file_debug_v1_debug_proto_msgTypes[12]
+	mi := &file_debug_v1_debug_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -613,7 +564,7 @@ func (x *StopMockStreamRequest) String() string {
 func (*StopMockStreamRequest) ProtoMessage() {}
 
 func (x *StopMockStreamRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_debug_v1_debug_proto_msgTypes[12]
+	mi := &file_debug_v1_debug_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -626,7 +577,7 @@ func (x *StopMockStreamRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopMockStreamRequest.ProtoReflect.Descriptor instead.
 func (*StopMockStreamRequest) Descriptor() ([]byte, []int) {
-	return file_debug_v1_debug_proto_rawDescGZIP(), []int{12}
+	return file_debug_v1_debug_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *StopMockStreamRequest) GetId() uint64 {
@@ -644,7 +595,7 @@ type StopMockStreamResponse struct {
 
 func (x *StopMockStreamResponse) Reset() {
 	*x = StopMockStreamResponse{}
-	mi := &file_debug_v1_debug_proto_msgTypes[13]
+	mi := &file_debug_v1_debug_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -656,7 +607,7 @@ func (x *StopMockStreamResponse) String() string {
 func (*StopMockStreamResponse) ProtoMessage() {}
 
 func (x *StopMockStreamResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_debug_v1_debug_proto_msgTypes[13]
+	mi := &file_debug_v1_debug_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -669,7 +620,7 @@ func (x *StopMockStreamResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopMockStreamResponse.ProtoReflect.Descriptor instead.
 func (*StopMockStreamResponse) Descriptor() ([]byte, []int) {
-	return file_debug_v1_debug_proto_rawDescGZIP(), []int{13}
+	return file_debug_v1_debug_proto_rawDescGZIP(), []int{10}
 }
 
 type ListMockStreamsRequest struct {
@@ -680,7 +631,7 @@ type ListMockStreamsRequest struct {
 
 func (x *ListMockStreamsRequest) Reset() {
 	*x = ListMockStreamsRequest{}
-	mi := &file_debug_v1_debug_proto_msgTypes[14]
+	mi := &file_debug_v1_debug_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -692,7 +643,7 @@ func (x *ListMockStreamsRequest) String() string {
 func (*ListMockStreamsRequest) ProtoMessage() {}
 
 func (x *ListMockStreamsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_debug_v1_debug_proto_msgTypes[14]
+	mi := &file_debug_v1_debug_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -705,7 +656,7 @@ func (x *ListMockStreamsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMockStreamsRequest.ProtoReflect.Descriptor instead.
 func (*ListMockStreamsRequest) Descriptor() ([]byte, []int) {
-	return file_debug_v1_debug_proto_rawDescGZIP(), []int{14}
+	return file_debug_v1_debug_proto_rawDescGZIP(), []int{11}
 }
 
 type ListMockStreamsResponse struct {
@@ -718,7 +669,7 @@ type ListMockStreamsResponse struct {
 
 func (x *ListMockStreamsResponse) Reset() {
 	*x = ListMockStreamsResponse{}
-	mi := &file_debug_v1_debug_proto_msgTypes[15]
+	mi := &file_debug_v1_debug_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -730,7 +681,7 @@ func (x *ListMockStreamsResponse) String() string {
 func (*ListMockStreamsResponse) ProtoMessage() {}
 
 func (x *ListMockStreamsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_debug_v1_debug_proto_msgTypes[15]
+	mi := &file_debug_v1_debug_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -743,7 +694,7 @@ func (x *ListMockStreamsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMockStreamsResponse.ProtoReflect.Descriptor instead.
 func (*ListMockStreamsResponse) Descriptor() ([]byte, []int) {
-	return file_debug_v1_debug_proto_rawDescGZIP(), []int{15}
+	return file_debug_v1_debug_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ListMockStreamsResponse) GetMockStreams() []*MockStream {
@@ -757,15 +708,7 @@ var File_debug_v1_debug_proto protoreflect.FileDescriptor
 
 const file_debug_v1_debug_proto_rawDesc = "" +
 	"\n" +
-	"\x14debug/v1/debug.proto\x12\x0fstrims.debug.v1\x1a\x16debug/v1/metrics.proto\"\x14\n" +
-	"\x12ReadMetricsRequest\"I\n" +
-	"\x13ReadMetricsResponse\x122\n" +
-	"\ametrics\x18\x01 \x01(\v2\x18.strims.debug.v1.MetricsR\ametrics\"6\n" +
-	"\x13WatchMetricsRequest\x12\x1f\n" +
-	"\vinterval_ms\x18\x01 \x01(\x05R\n" +
-	"intervalMs\"J\n" +
-	"\x14WatchMetricsResponse\x122\n" +
-	"\ametrics\x18\x01 \x01(\v2\x18.strims.debug.v1.MetricsR\ametrics\"\x12\n" +
+	"\x14debug/v1/debug.proto\x12\x0fstrims.debug.v1\x1a\x1egoogle/protobuf/wrappers.proto\"\x12\n" +
 	"\x10GetConfigRequest\"D\n" +
 	"\x11GetConfigResponse\x12/\n" +
 	"\x06config\x18\x01 \x01(\v2\x17.strims.debug.v1.ConfigR\x06config\"C\n" +
@@ -779,7 +722,24 @@ const file_debug_v1_debug_proto_rawDesc = "" +
 	"\x11MockStreamSegment\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x1c\n" +
 	"\ttimestamp\x18\x02 \x01(\x03R\ttimestamp\x12\x18\n" +
-	"\apadding\x18\x03 \x01(\fR\apadding\"\xab\x01\n" +
+	"\apadding\x18\x03 \x01(\fR\apadding\"\xe9\x02\n" +
+	"\n" +
+	"MockStream\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x04R\x02id\x12\x1f\n" +
+	"\vnetwork_key\x18\x02 \x01(\fR\n" +
+	"networkKey\x12\x1b\n" +
+	"\tswarm_uri\x18\x03 \x01(\tR\bswarmUri\x12!\n" +
+	"\fbitrate_kbps\x18\x04 \x01(\rR\vbitrateKbps\x12.\n" +
+	"\x13segment_interval_ms\x18\x05 \x01(\rR\x11segmentIntervalMs\x12\x1d\n" +
+	"\n" +
+	"timeout_ms\x18\x06 \x01(\rR\ttimeoutMs\x12\x1d\n" +
+	"\n" +
+	"started_at\x18\a \x01(\x03R\tstartedAt\x12\x1a\n" +
+	"\bsegments\x18\b \x01(\x04R\bsegments\x12#\n" +
+	"\rbytes_written\x18\t \x01(\x04R\fbytesWritten\x12;\n" +
+	"\n" +
+	"listing_id\x18\n" +
+	" \x01(\v2\x1c.google.protobuf.UInt64ValueR\tlistingId\"\xab\x01\n" +
 	"\x16StartMockStreamRequest\x12!\n" +
 	"\fbitrate_kbps\x18\x01 \x01(\rR\vbitrateKbps\x12.\n" +
 	"\x13segment_interval_ms\x18\x02 \x01(\rR\x11segmentIntervalMs\x12\x1d\n" +
@@ -794,10 +754,8 @@ const file_debug_v1_debug_proto_rawDesc = "" +
 	"\x16StopMockStreamResponse\"\x18\n" +
 	"\x16ListMockStreamsRequest\"Y\n" +
 	"\x17ListMockStreamsResponse\x12>\n" +
-	"\fmock_streams\x18\x01 \x03(\v2\x1b.strims.debug.v1.MockStreamR\vmockStreams2\x97\x05\n" +
-	"\x05Debug\x12X\n" +
-	"\vReadMetrics\x12#.strims.debug.v1.ReadMetricsRequest\x1a$.strims.debug.v1.ReadMetricsResponse\x12]\n" +
-	"\fWatchMetrics\x12$.strims.debug.v1.WatchMetricsRequest\x1a%.strims.debug.v1.WatchMetricsResponse0\x01\x12R\n" +
+	"\fmock_streams\x18\x01 \x03(\v2\x1b.strims.debug.v1.MockStreamR\vmockStreams2\xde\x03\n" +
+	"\x05Debug\x12R\n" +
 	"\tGetConfig\x12!.strims.debug.v1.GetConfigRequest\x1a\".strims.debug.v1.GetConfigResponse\x12R\n" +
 	"\tSetConfig\x12!.strims.debug.v1.SetConfigRequest\x1a\".strims.debug.v1.SetConfigResponse\x12d\n" +
 	"\x0fStartMockStream\x12'.strims.debug.v1.StartMockStreamRequest\x1a(.strims.debug.v1.StartMockStreamResponse\x12a\n" +
@@ -817,53 +775,44 @@ func file_debug_v1_debug_proto_rawDescGZIP() []byte {
 	return file_debug_v1_debug_proto_rawDescData
 }
 
-var file_debug_v1_debug_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_debug_v1_debug_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_debug_v1_debug_proto_goTypes = []any{
-	(*ReadMetricsRequest)(nil),      // 0: strims.debug.v1.ReadMetricsRequest
-	(*ReadMetricsResponse)(nil),     // 1: strims.debug.v1.ReadMetricsResponse
-	(*WatchMetricsRequest)(nil),     // 2: strims.debug.v1.WatchMetricsRequest
-	(*WatchMetricsResponse)(nil),    // 3: strims.debug.v1.WatchMetricsResponse
-	(*GetConfigRequest)(nil),        // 4: strims.debug.v1.GetConfigRequest
-	(*GetConfigResponse)(nil),       // 5: strims.debug.v1.GetConfigResponse
-	(*SetConfigRequest)(nil),        // 6: strims.debug.v1.SetConfigRequest
-	(*SetConfigResponse)(nil),       // 7: strims.debug.v1.SetConfigResponse
-	(*Config)(nil),                  // 8: strims.debug.v1.Config
-	(*MockStreamSegment)(nil),       // 9: strims.debug.v1.MockStreamSegment
-	(*StartMockStreamRequest)(nil),  // 10: strims.debug.v1.StartMockStreamRequest
-	(*StartMockStreamResponse)(nil), // 11: strims.debug.v1.StartMockStreamResponse
-	(*StopMockStreamRequest)(nil),   // 12: strims.debug.v1.StopMockStreamRequest
-	(*StopMockStreamResponse)(nil),  // 13: strims.debug.v1.StopMockStreamResponse
-	(*ListMockStreamsRequest)(nil),  // 14: strims.debug.v1.ListMockStreamsRequest
-	(*ListMockStreamsResponse)(nil), // 15: strims.debug.v1.ListMockStreamsResponse
-	(*Metrics)(nil),                 // 16: strims.debug.v1.Metrics
-	(*MockStream)(nil),              // 17: strims.debug.v1.MockStream
+	(*GetConfigRequest)(nil),        // 0: strims.debug.v1.GetConfigRequest
+	(*GetConfigResponse)(nil),       // 1: strims.debug.v1.GetConfigResponse
+	(*SetConfigRequest)(nil),        // 2: strims.debug.v1.SetConfigRequest
+	(*SetConfigResponse)(nil),       // 3: strims.debug.v1.SetConfigResponse
+	(*Config)(nil),                  // 4: strims.debug.v1.Config
+	(*MockStreamSegment)(nil),       // 5: strims.debug.v1.MockStreamSegment
+	(*MockStream)(nil),              // 6: strims.debug.v1.MockStream
+	(*StartMockStreamRequest)(nil),  // 7: strims.debug.v1.StartMockStreamRequest
+	(*StartMockStreamResponse)(nil), // 8: strims.debug.v1.StartMockStreamResponse
+	(*StopMockStreamRequest)(nil),   // 9: strims.debug.v1.StopMockStreamRequest
+	(*StopMockStreamResponse)(nil),  // 10: strims.debug.v1.StopMockStreamResponse
+	(*ListMockStreamsRequest)(nil),  // 11: strims.debug.v1.ListMockStreamsRequest
+	(*ListMockStreamsResponse)(nil), // 12: strims.debug.v1.ListMockStreamsResponse
+	(*wrapperspb.UInt64Value)(nil),  // 13: google.protobuf.UInt64Value
 }
 var file_debug_v1_debug_proto_depIdxs = []int32{
-	16, // 0: strims.debug.v1.ReadMetricsResponse.metrics:type_name -> strims.debug.v1.Metrics
-	16, // 1: strims.debug.v1.WatchMetricsResponse.metrics:type_name -> strims.debug.v1.Metrics
-	8,  // 2: strims.debug.v1.GetConfigResponse.config:type_name -> strims.debug.v1.Config
-	8,  // 3: strims.debug.v1.SetConfigRequest.config:type_name -> strims.debug.v1.Config
-	8,  // 4: strims.debug.v1.SetConfigResponse.config:type_name -> strims.debug.v1.Config
-	17, // 5: strims.debug.v1.ListMockStreamsResponse.mock_streams:type_name -> strims.debug.v1.MockStream
-	0,  // 6: strims.debug.v1.Debug.ReadMetrics:input_type -> strims.debug.v1.ReadMetricsRequest
-	2,  // 7: strims.debug.v1.Debug.WatchMetrics:input_type -> strims.debug.v1.WatchMetricsRequest
-	4,  // 8: strims.debug.v1.Debug.GetConfig:input_type -> strims.debug.v1.GetConfigRequest
-	6,  // 9: strims.debug.v1.Debug.SetConfig:input_type -> strims.debug.v1.SetConfigRequest
-	10, // 10: strims.debug.v1.Debug.StartMockStream:input_type -> strims.debug.v1.StartMockStreamRequest
-	12, // 11: strims.debug.v1.Debug.StopMockStream:input_type -> strims.debug.v1.StopMockStreamRequest
-	14, // 12: strims.debug.v1.Debug.ListMockStreams:input_type -> strims.debug.v1.ListMockStreamsRequest
-	1,  // 13: strims.debug.v1.Debug.ReadMetrics:output_type -> strims.debug.v1.ReadMetricsResponse
-	3,  // 14: strims.debug.v1.Debug.WatchMetrics:output_type -> strims.debug.v1.WatchMetricsResponse
-	5,  // 15: strims.debug.v1.Debug.GetConfig:output_type -> strims.debug.v1.GetConfigResponse
-	7,  // 16: strims.debug.v1.Debug.SetConfig:output_type -> strims.debug.v1.SetConfigResponse
-	11, // 17: strims.debug.v1.Debug.StartMockStream:output_type -> strims.debug.v1.StartMockStreamResponse
-	13, // 18: strims.debug.v1.Debug.StopMockStream:output_type -> strims.debug.v1.StopMockStreamResponse
-	15, // 19: strims.debug.v1.Debug.ListMockStreams:output_type -> strims.debug.v1.ListMockStreamsResponse
-	13, // [13:20] is the sub-list for method output_type
-	6,  // [6:13] is the sub-list for method input_type
-	6,  // [6:6] is the sub-list for extension type_name
-	6,  // [6:6] is the sub-list for extension extendee
-	0,  // [0:6] is the sub-list for field type_name
+	4,  // 0: strims.debug.v1.GetConfigResponse.config:type_name -> strims.debug.v1.Config
+	4,  // 1: strims.debug.v1.SetConfigRequest.config:type_name -> strims.debug.v1.Config
+	4,  // 2: strims.debug.v1.SetConfigResponse.config:type_name -> strims.debug.v1.Config
+	13, // 3: strims.debug.v1.MockStream.listing_id:type_name -> google.protobuf.UInt64Value
+	6,  // 4: strims.debug.v1.ListMockStreamsResponse.mock_streams:type_name -> strims.debug.v1.MockStream
+	0,  // 5: strims.debug.v1.Debug.GetConfig:input_type -> strims.debug.v1.GetConfigRequest
+	2,  // 6: strims.debug.v1.Debug.SetConfig:input_type -> strims.debug.v1.SetConfigRequest
+	7,  // 7: strims.debug.v1.Debug.StartMockStream:input_type -> strims.debug.v1.StartMockStreamRequest
+	9,  // 8: strims.debug.v1.Debug.StopMockStream:input_type -> strims.debug.v1.StopMockStreamRequest
+	11, // 9: strims.debug.v1.Debug.ListMockStreams:input_type -> strims.debug.v1.ListMockStreamsRequest
+	1,  // 10: strims.debug.v1.Debug.GetConfig:output_type -> strims.debug.v1.GetConfigResponse
+	3,  // 11: strims.debug.v1.Debug.SetConfig:output_type -> strims.debug.v1.SetConfigResponse
+	8,  // 12: strims.debug.v1.Debug.StartMockStream:output_type -> strims.debug.v1.StartMockStreamResponse
+	10, // 13: strims.debug.v1.Debug.StopMockStream:output_type -> strims.debug.v1.StopMockStreamResponse
+	12, // 14: strims.debug.v1.Debug.ListMockStreams:output_type -> strims.debug.v1.ListMockStreamsResponse
+	10, // [10:15] is the sub-list for method output_type
+	5,  // [5:10] is the sub-list for method input_type
+	5,  // [5:5] is the sub-list for extension type_name
+	5,  // [5:5] is the sub-list for extension extendee
+	0,  // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_debug_v1_debug_proto_init() }
@@ -871,14 +820,13 @@ func file_debug_v1_debug_proto_init() {
 	if File_debug_v1_debug_proto != nil {
 		return
 	}
-	file_debug_v1_metrics_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_debug_v1_debug_proto_rawDesc), len(file_debug_v1_debug_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   16,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

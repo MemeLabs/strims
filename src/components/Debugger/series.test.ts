@@ -10,7 +10,7 @@ import {
   ISwarmInfo,
   LinkKind,
   Metrics,
-} from "../../apis/strims/debug/v1/metrics.pb";
+} from "../../apis/strims/metrics/v1/metrics.pb";
 import {
   gauge,
   jsonReplacer,

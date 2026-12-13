@@ -1,9 +1,9 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The worker's allocator, which counts the heap for the Debug service's
-//! snapshots ([`metrics`]), and the module's linear memory, which only
-//! grows.
+//! The worker's allocator, which counts the heap for the metrics
+//! service's snapshots ([`metrics`]), and the module's linear memory,
+//! which only grows.
 
 use std::alloc::System;
 

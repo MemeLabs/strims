@@ -11,6 +11,7 @@ import { ChatFrontendClient, ChatServerFrontendClient } from "./strims/chat/v1/c
 import { DebugClient } from "./strims/debug/v1/debug_rpc.pb";
 import { DevToolsClient as DevToolsServiceClient } from "./strims/devtools/v1/devtools_rpc.pb";
 import { CapConnClient } from "./strims/devtools/v1/ppspp/capconn_rpc.pb";
+import { MetricsFrontendClient } from "./strims/metrics/v1/metrics_rpc.pb";
 import { BootstrapFrontendClient } from "./strims/network/v1/bootstrap/bootstrap_rpc.pb";
 import { DirectoryFrontendClient } from "./strims/network/v1/directory/directory_rpc.pb";
 import { InviteLinkClient } from "./strims/network/v1/invite/invite_rpc.pb";
@@ -37,6 +38,7 @@ export class FrontendClient {
   public chatServer: ChatServerFrontendClient;
   public debug: DebugClient;
   public directory: DirectoryFrontendClient;
+  public metrics: MetricsFrontendClient;
   public network: NetworkFrontendClient;
   public notification: NotificationFrontendClient;
   public profile: ProfileFrontendClient;
@@ -57,6 +59,7 @@ export class FrontendClient {
     this.chatServer = new ChatServerFrontendClient(host);
     this.debug = new DebugClient(host);
     this.directory = new DirectoryFrontendClient(host);
+    this.metrics = new MetricsFrontendClient(host);
     this.network = new NetworkFrontendClient(host);
     this.notification = new NotificationFrontendClient(host);
     this.profile = new ProfileFrontendClient(host);

@@ -75,6 +75,7 @@ pub struct ServicesConfig {
     pub whispers: WhisperConfig,
     pub video: strims_video::Config,
     pub debug: strims_debug::Config,
+    pub metrics: super::MetricsConfig,
 }
 
 /// The process's heap, as a driver's allocator counts it from the process's
@@ -153,7 +154,7 @@ pub trait AppPlatform: 'static {
     }
 
     /// Reads the process's heap counters, taken once per start for the
-    /// Debug service's snapshots. The default counts nothing, and the
+    /// metrics service's snapshots. The default counts nothing, and the
     /// snapshots leave the heap out.
     fn memory(&self) -> Option<fn() -> MemoryMetrics> {
         None

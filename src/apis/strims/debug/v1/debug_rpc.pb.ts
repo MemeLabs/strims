@@ -4,15 +4,8 @@
 import type { default as strims_rpc_Host, UnaryCallOptions as strims_rpc_UnaryCallOptions } from "@memelabs/protobuf/lib/rpc/host";
 import type strims_rpc_Service from "@memelabs/protobuf/lib/rpc/service";
 import type { Call as strims_rpc_Call } from "@memelabs/protobuf/lib/apis/strims/rpc/rpc.pb";
-import type { Readable as GenericReadable } from "@memelabs/protobuf/lib/rpc/stream";
 
 import {
-  type IReadMetricsRequest as strims_debug_v1_IReadMetricsRequest,
-  ReadMetricsRequest as strims_debug_v1_ReadMetricsRequest,
-  ReadMetricsResponse as strims_debug_v1_ReadMetricsResponse,
-  type IWatchMetricsRequest as strims_debug_v1_IWatchMetricsRequest,
-  WatchMetricsRequest as strims_debug_v1_WatchMetricsRequest,
-  WatchMetricsResponse as strims_debug_v1_WatchMetricsResponse,
   type IGetConfigRequest as strims_debug_v1_IGetConfigRequest,
   GetConfigRequest as strims_debug_v1_GetConfigRequest,
   GetConfigResponse as strims_debug_v1_GetConfigResponse,
@@ -31,8 +24,6 @@ import {
 } from "./debug.pb";
 
 export interface DebugService {
-  readMetrics(req: strims_debug_v1_ReadMetricsRequest, call: strims_rpc_Call): Promise<strims_debug_v1_ReadMetricsResponse> | strims_debug_v1_ReadMetricsResponse;
-  watchMetrics(req: strims_debug_v1_WatchMetricsRequest, call: strims_rpc_Call): GenericReadable<strims_debug_v1_WatchMetricsResponse>;
   getConfig(req: strims_debug_v1_GetConfigRequest, call: strims_rpc_Call): Promise<strims_debug_v1_GetConfigResponse> | strims_debug_v1_GetConfigResponse;
   setConfig(req: strims_debug_v1_SetConfigRequest, call: strims_rpc_Call): Promise<strims_debug_v1_SetConfigResponse> | strims_debug_v1_SetConfigResponse;
   startMockStream(req: strims_debug_v1_StartMockStreamRequest, call: strims_rpc_Call): Promise<strims_debug_v1_StartMockStreamResponse> | strims_debug_v1_StartMockStreamResponse;
@@ -41,10 +32,6 @@ export interface DebugService {
 }
 
 export class UnimplementedDebugService implements DebugService {
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  readMetrics(req: strims_debug_v1_ReadMetricsRequest, call: strims_rpc_Call): Promise<strims_debug_v1_ReadMetricsResponse> | strims_debug_v1_ReadMetricsResponse { throw new Error("not implemented"); }
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  watchMetrics(req: strims_debug_v1_WatchMetricsRequest, call: strims_rpc_Call): GenericReadable<strims_debug_v1_WatchMetricsResponse> { throw new Error("not implemented"); }
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   getConfig(req: strims_debug_v1_GetConfigRequest, call: strims_rpc_Call): Promise<strims_debug_v1_GetConfigResponse> | strims_debug_v1_GetConfigResponse { throw new Error("not implemented"); }
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -58,8 +45,6 @@ export class UnimplementedDebugService implements DebugService {
 }
 
 export const registerDebugService = (host: strims_rpc_Service, service: DebugService): void => {
-  host.registerMethod<strims_debug_v1_ReadMetricsRequest, strims_debug_v1_ReadMetricsResponse>("strims.debug.v1.Debug.ReadMetrics", (req, call) => service.readMetrics(req, call), strims_debug_v1_ReadMetricsRequest);
-  host.registerMethod<strims_debug_v1_WatchMetricsRequest, strims_debug_v1_WatchMetricsResponse>("strims.debug.v1.Debug.WatchMetrics", (req, call) => service.watchMetrics(req, call), strims_debug_v1_WatchMetricsRequest);
   host.registerMethod<strims_debug_v1_GetConfigRequest, strims_debug_v1_GetConfigResponse>("strims.debug.v1.Debug.GetConfig", (req, call) => service.getConfig(req, call), strims_debug_v1_GetConfigRequest);
   host.registerMethod<strims_debug_v1_SetConfigRequest, strims_debug_v1_SetConfigResponse>("strims.debug.v1.Debug.SetConfig", (req, call) => service.setConfig(req, call), strims_debug_v1_SetConfigRequest);
   host.registerMethod<strims_debug_v1_StartMockStreamRequest, strims_debug_v1_StartMockStreamResponse>("strims.debug.v1.Debug.StartMockStream", (req, call) => service.startMockStream(req, call), strims_debug_v1_StartMockStreamRequest);
@@ -69,14 +54,6 @@ export const registerDebugService = (host: strims_rpc_Service, service: DebugSer
 
 export class DebugClient {
   constructor(private readonly host: strims_rpc_Host) {}
-
-  public readMetrics(req?: strims_debug_v1_IReadMetricsRequest, opts?: strims_rpc_UnaryCallOptions): Promise<strims_debug_v1_ReadMetricsResponse> {
-    return this.host.expectOne(this.host.call("strims.debug.v1.Debug.ReadMetrics", new strims_debug_v1_ReadMetricsRequest(req)), strims_debug_v1_ReadMetricsResponse, opts);
-  }
-
-  public watchMetrics(req?: strims_debug_v1_IWatchMetricsRequest): GenericReadable<strims_debug_v1_WatchMetricsResponse> {
-    return this.host.expectMany(this.host.call("strims.debug.v1.Debug.WatchMetrics", new strims_debug_v1_WatchMetricsRequest(req)), strims_debug_v1_WatchMetricsResponse);
-  }
 
   public getConfig(req?: strims_debug_v1_IGetConfigRequest, opts?: strims_rpc_UnaryCallOptions): Promise<strims_debug_v1_GetConfigResponse> {
     return this.host.expectOne(this.host.call("strims.debug.v1.Debug.GetConfig", new strims_debug_v1_GetConfigRequest(req)), strims_debug_v1_GetConfigResponse, opts);

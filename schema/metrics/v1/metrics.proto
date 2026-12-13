@@ -3,13 +3,36 @@
 
 syntax = "proto3";
 
-package strims.debug.v1;
+package strims.metrics.v1;
 
-option go_package = "github.com/MemeLabs/strims/pkg/apis/debug/v1;debugv1";
-option java_package = "gg.strims.debug.v1";
-option swift_prefix = "SDG";
+option go_package = "github.com/MemeLabs/strims/pkg/apis/metrics/v1;metricsv1";
+option java_package = "gg.strims.metrics.v1";
+option swift_prefix = "SMT";
 
+import "debug/v1/debug.proto";
 import "google/protobuf/wrappers.proto";
+
+message ReadMetricsRequest {}
+
+message ReadMetricsResponse {
+  Metrics metrics = 1;
+}
+
+message WatchMetricsRequest {
+  // 0 or less means 1 s. The service clamps it to its bounds.
+  int32 interval_ms = 1;
+}
+
+message WatchMetricsResponse {
+  Metrics metrics = 1;
+}
+
+// A running profile's metrics.
+service MetricsFrontend {
+  rpc ReadMetrics(ReadMetricsRequest) returns (ReadMetricsResponse);
+  // A snapshot at once, then one every interval.
+  rpc WatchMetrics(WatchMetricsRequest) returns (stream WatchMetricsResponse);
+}
 
 // A snapshot of a running profile's counters. Each message mirrors the
 // node's struct of the same name, field for field. Durations are
@@ -608,25 +631,9 @@ message DebugMetrics {
   uint64 store_errors = 10;
   uint64 store_lags = 11;
   // In id order.
-  repeated MockStream mock_streams = 12;
+  repeated strims.debug.v1.MockStream mock_streams = 12;
   // In network key, then listing id order.
   repeated MockStreamReader readers = 13;
-}
-
-// A mock stream this node writes.
-message MockStream {
-  uint64 id = 1;
-  bytes network_key = 2;
-  string swarm_uri = 3;
-  uint32 bitrate_kbps = 4;
-  uint32 segment_interval_ms = 5;
-  // 0 runs the stream until it's stopped.
-  uint32 timeout_ms = 6;
-  int64 started_at = 7;
-  uint64 segments = 8;
-  uint64 bytes_written = 9;
-  // Unset until the stream's listing is published.
-  google.protobuf.UInt64Value listing_id = 10;
 }
 
 // A mock stream this node reads.

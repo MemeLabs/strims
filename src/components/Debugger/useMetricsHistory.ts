@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from "react";
 
-import { Metrics } from "../../apis/strims/debug/v1/metrics.pb";
+import { Metrics } from "../../apis/strims/metrics/v1/metrics.pb";
 import { useClient } from "../../contexts/FrontendApi";
 
 export const HISTORY_LENGTH = 240;
@@ -23,7 +23,7 @@ const useMetricsHistory = (): MetricsHistory => {
   const [history, setHistory] = useState<MetricsHistory>({ snapshots: [] });
 
   useEffect(() => {
-    const events = client.debug.watchMetrics({ intervalMs: SAMPLE_INTERVAL_MS });
+    const events = client.metrics.watchMetrics({ intervalMs: SAMPLE_INTERVAL_MS });
     events.on("data", ({ metrics }) => {
       if (metrics) {
         setHistory(({ snapshots }) => ({

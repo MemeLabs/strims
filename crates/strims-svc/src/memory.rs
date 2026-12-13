@@ -1,8 +1,8 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The process's allocator, which counts the heap for the Debug service's
-//! snapshots ([`metrics`]). The counters are atomics updated on every
+//! The process's allocator, which counts the heap for the metrics
+//! service's snapshots ([`metrics`]). The counters are atomics updated on every
 //! allocation and never block.
 
 use std::alloc::System;

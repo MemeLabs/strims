@@ -9,22 +9,7 @@ option go_package = "github.com/MemeLabs/strims/pkg/apis/debug/v1;debugv1";
 option java_package = "gg.strims.debug.v1";
 option swift_prefix = "SDG";
 
-import "debug/v1/metrics.proto";
-
-message ReadMetricsRequest {}
-
-message ReadMetricsResponse {
-  Metrics metrics = 1;
-}
-
-message WatchMetricsRequest {
-  // 0 or less means 1 s. The service clamps it to its bounds.
-  int32 interval_ms = 1;
-}
-
-message WatchMetricsResponse {
-  Metrics metrics = 1;
-}
+import "google/protobuf/wrappers.proto";
 
 message GetConfigRequest {}
 message GetConfigResponse {
@@ -51,6 +36,22 @@ message MockStreamSegment {
   int64 timestamp = 2;
   // Zeros that bring the stream to its bitrate.
   bytes padding = 3;
+}
+
+// A mock stream this node writes.
+message MockStream {
+  uint64 id = 1;
+  bytes network_key = 2;
+  string swarm_uri = 3;
+  uint32 bitrate_kbps = 4;
+  uint32 segment_interval_ms = 5;
+  // 0 runs the stream until it's stopped.
+  uint32 timeout_ms = 6;
+  int64 started_at = 7;
+  uint64 segments = 8;
+  uint64 bytes_written = 9;
+  // Unset until the stream's listing is published.
+  google.protobuf.UInt64Value listing_id = 10;
 }
 
 message StartMockStreamRequest {
@@ -81,8 +82,6 @@ message ListMockStreamsResponse {
 }
 
 service Debug {
-  rpc ReadMetrics(ReadMetricsRequest) returns (ReadMetricsResponse);
-  rpc WatchMetrics(WatchMetricsRequest) returns (stream WatchMetricsResponse);
   rpc GetConfig(GetConfigRequest) returns (GetConfigResponse);
   rpc SetConfig(SetConfigRequest) returns (SetConfigResponse);
   rpc StartMockStream(StartMockStreamRequest) returns (StartMockStreamResponse);

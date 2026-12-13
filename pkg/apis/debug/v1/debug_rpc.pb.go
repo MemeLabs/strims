@@ -11,8 +11,6 @@ import (
 
 // RegisterDebugService ...
 func RegisterDebugService(host rpc.ServiceRegistry, service DebugService) {
-	host.RegisterMethod("strims.debug.v1.Debug.ReadMetrics", service.ReadMetrics)
-	host.RegisterMethod("strims.debug.v1.Debug.WatchMetrics", service.WatchMetrics)
 	host.RegisterMethod("strims.debug.v1.Debug.GetConfig", service.GetConfig)
 	host.RegisterMethod("strims.debug.v1.Debug.SetConfig", service.SetConfig)
 	host.RegisterMethod("strims.debug.v1.Debug.StartMockStream", service.StartMockStream)
@@ -22,14 +20,6 @@ func RegisterDebugService(host rpc.ServiceRegistry, service DebugService) {
 
 // DebugService ...
 type DebugService interface {
-	ReadMetrics(
-		ctx context.Context,
-		req *ReadMetricsRequest,
-	) (*ReadMetricsResponse, error)
-	WatchMetrics(
-		ctx context.Context,
-		req *WatchMetricsRequest,
-	) (<-chan *WatchMetricsResponse, error)
 	GetConfig(
 		ctx context.Context,
 		req *GetConfigRequest,
@@ -54,20 +44,6 @@ type DebugService interface {
 
 // UnimplementedDebugService ...
 type UnimplementedDebugService struct{}
-
-func (s *UnimplementedDebugService) ReadMetrics(
-	ctx context.Context,
-	req *ReadMetricsRequest,
-) (*ReadMetricsResponse, error) {
-	return nil, rpc.ErrNotImplemented
-}
-
-func (s *UnimplementedDebugService) WatchMetrics(
-	ctx context.Context,
-	req *WatchMetricsRequest,
-) (<-chan *WatchMetricsResponse, error) {
-	return nil, rpc.ErrNotImplemented
-}
 
 func (s *UnimplementedDebugService) GetConfig(
 	ctx context.Context,
@@ -114,24 +90,6 @@ type DebugClient struct {
 // NewDebugClient ...
 func NewDebugClient(client rpc.Caller) *DebugClient {
 	return &DebugClient{client}
-}
-
-// ReadMetrics ...
-func (c *DebugClient) ReadMetrics(
-	ctx context.Context,
-	req *ReadMetricsRequest,
-	res *ReadMetricsResponse,
-) error {
-	return c.client.CallUnary(ctx, "strims.debug.v1.Debug.ReadMetrics", req, res)
-}
-
-// WatchMetrics ...
-func (c *DebugClient) WatchMetrics(
-	ctx context.Context,
-	req *WatchMetricsRequest,
-	res chan *WatchMetricsResponse,
-) error {
-	return c.client.CallStreaming(ctx, "strims.debug.v1.Debug.WatchMetrics", req, res)
 }
 
 // GetConfig ...

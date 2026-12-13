@@ -8,7 +8,6 @@ import ServiceRegistry from "@memelabs/protobuf/lib/rpc/service";
 import React, { ReactNode, createContext, useContext, useEffect, useState } from "react";
 
 import { FrontendClient } from "../../apis/client";
-import { answeredRejection } from "./host/recorder";
 import {
   AuthFrontendService,
   registerAuthFrontendService,
@@ -24,6 +23,10 @@ import {
   registerChatServerFrontendService,
 } from "../../apis/strims/chat/v1/chat_rpc.pb";
 import { DebugService, registerDebugService } from "../../apis/strims/debug/v1/debug_rpc.pb";
+import {
+  MetricsFrontendService,
+  registerMetricsFrontendService,
+} from "../../apis/strims/metrics/v1/metrics_rpc.pb";
 import {
   BootstrapFrontendService,
   registerBootstrapFrontendService,
@@ -68,6 +71,7 @@ import {
 } from "../../apis/strims/vnic/v1/vnic_rpc.pb";
 import { Provider as ApiProvider } from "../../contexts/FrontendApi";
 import { AsyncPassThrough } from "../../lib/stream";
+import { answeredRejection } from "./host/recorder";
 
 /** The services a FrontendClient's fields call, by field name. */
 export interface ServiceTypes {
@@ -78,6 +82,7 @@ export interface ServiceTypes {
   chatServer: ChatServerFrontendService;
   debug: DebugService;
   directory: DirectoryFrontendService;
+  metrics: MetricsFrontendService;
   network: NetworkFrontendService;
   notification: NotificationFrontendService;
   profile: ProfileFrontendService;
@@ -107,6 +112,7 @@ const registrars: { [K in keyof ServiceTypes]: Registrar<ServiceTypes[K]> } = {
   chatServer: registerChatServerFrontendService,
   debug: registerDebugService,
   directory: registerDirectoryFrontendService,
+  metrics: registerMetricsFrontendService,
   network: registerNetworkFrontendService,
   notification: registerNotificationFrontendService,
   profile: registerProfileFrontendService,

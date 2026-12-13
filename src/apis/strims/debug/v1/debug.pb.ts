@@ -5,146 +5,9 @@ import Reader from "@memelabs/protobuf/lib/pb/reader";
 import Writer from "@memelabs/protobuf/lib/pb/writer";
 
 import {
-  Metrics as strims_debug_v1_Metrics,
-  type IMetrics as strims_debug_v1_IMetrics,
-  MockStream as strims_debug_v1_MockStream,
-  type IMockStream as strims_debug_v1_IMockStream,
-} from "./metrics.pb";
-
-export type IReadMetricsRequest = object;
-
-export class ReadMetricsRequest {
-
-  constructor(v?: IReadMetricsRequest) {
-    void v; // an empty message has no fields to set
-  }
-
-  static encode(m: ReadMetricsRequest, w?: Writer): Writer {
-    if (!w) w = new Writer();
-    return w;
-  }
-
-  static decode(r: Reader | Uint8Array, length?: number): ReadMetricsRequest {
-    if (r instanceof Reader && length) r.skip(length);
-    return new ReadMetricsRequest();
-  }
-}
-
-export type IReadMetricsResponse = {
-  metrics?: strims_debug_v1_IMetrics;
-}
-
-export class ReadMetricsResponse {
-  metrics: strims_debug_v1_Metrics | undefined;
-
-  constructor(v?: IReadMetricsResponse) {
-    this.metrics = v?.metrics && new strims_debug_v1_Metrics(v.metrics);
-  }
-
-  static encode(m: ReadMetricsResponse, w?: Writer): Writer {
-    if (!w) w = new Writer();
-    if (m.metrics) strims_debug_v1_Metrics.encode(m.metrics, w.uint32(10).fork()).ldelim();
-    return w;
-  }
-
-  static decode(r: Reader | Uint8Array, length?: number): ReadMetricsResponse {
-    r = r instanceof Reader ? r : new Reader(r);
-    const parentEnd = r.enter(length);
-    const end = r.end;
-    const m = new ReadMetricsResponse();
-    while (r.pos < end) {
-      const tag = r.uint32();
-      switch (tag >> 3) {
-        case 1:
-        m.metrics = strims_debug_v1_Metrics.decode(r, r.uint32());
-        break;
-        default:
-        r.skipType(tag & 7, tag >>> 3);
-        break;
-      }
-    }
-    r.leave(parentEnd);
-    return m;
-  }
-}
-
-export type IWatchMetricsRequest = {
-  /** 0 or less means 1 s. The service clamps it to its bounds. */
-  intervalMs?: number;
-}
-
-export class WatchMetricsRequest {
-  /** 0 or less means 1 s. The service clamps it to its bounds. */
-  intervalMs: number;
-
-  constructor(v?: IWatchMetricsRequest) {
-    this.intervalMs = v?.intervalMs || 0;
-  }
-
-  static encode(m: WatchMetricsRequest, w?: Writer): Writer {
-    if (!w) w = new Writer();
-    if (m.intervalMs) w.uint32(8).int32(m.intervalMs);
-    return w;
-  }
-
-  static decode(r: Reader | Uint8Array, length?: number): WatchMetricsRequest {
-    r = r instanceof Reader ? r : new Reader(r);
-    const parentEnd = r.enter(length);
-    const end = r.end;
-    const m = new WatchMetricsRequest();
-    while (r.pos < end) {
-      const tag = r.uint32();
-      switch (tag >> 3) {
-        case 1:
-        m.intervalMs = r.int32();
-        break;
-        default:
-        r.skipType(tag & 7, tag >>> 3);
-        break;
-      }
-    }
-    r.leave(parentEnd);
-    return m;
-  }
-}
-
-export type IWatchMetricsResponse = {
-  metrics?: strims_debug_v1_IMetrics;
-}
-
-export class WatchMetricsResponse {
-  metrics: strims_debug_v1_Metrics | undefined;
-
-  constructor(v?: IWatchMetricsResponse) {
-    this.metrics = v?.metrics && new strims_debug_v1_Metrics(v.metrics);
-  }
-
-  static encode(m: WatchMetricsResponse, w?: Writer): Writer {
-    if (!w) w = new Writer();
-    if (m.metrics) strims_debug_v1_Metrics.encode(m.metrics, w.uint32(10).fork()).ldelim();
-    return w;
-  }
-
-  static decode(r: Reader | Uint8Array, length?: number): WatchMetricsResponse {
-    r = r instanceof Reader ? r : new Reader(r);
-    const parentEnd = r.enter(length);
-    const end = r.end;
-    const m = new WatchMetricsResponse();
-    while (r.pos < end) {
-      const tag = r.uint32();
-      switch (tag >> 3) {
-        case 1:
-        m.metrics = strims_debug_v1_Metrics.decode(r, r.uint32());
-        break;
-        default:
-        r.skipType(tag & 7, tag >>> 3);
-        break;
-      }
-    }
-    r.leave(parentEnd);
-    return m;
-  }
-}
+  UInt64Value as google_protobuf_UInt64Value,
+  type IUInt64Value as google_protobuf_IUInt64Value,
+} from "../../../google/protobuf/wrappers.pb";
 
 export type IGetConfigRequest = object;
 
@@ -384,6 +247,113 @@ export class MockStreamSegment {
   }
 }
 
+/** A mock stream this node writes. */
+export type IMockStream = {
+  id?: bigint;
+  networkKey?: Uint8Array;
+  swarmUri?: string;
+  bitrateKbps?: number;
+  segmentIntervalMs?: number;
+  /** 0 runs the stream until it's stopped. */
+  timeoutMs?: number;
+  startedAt?: bigint;
+  segments?: bigint;
+  bytesWritten?: bigint;
+  /** Unset until the stream's listing is published. */
+  listingId?: google_protobuf_IUInt64Value;
+}
+
+/** A mock stream this node writes. */
+export class MockStream {
+  id: bigint;
+  networkKey: Uint8Array;
+  swarmUri: string;
+  bitrateKbps: number;
+  segmentIntervalMs: number;
+  /** 0 runs the stream until it's stopped. */
+  timeoutMs: number;
+  startedAt: bigint;
+  segments: bigint;
+  bytesWritten: bigint;
+  /** Unset until the stream's listing is published. */
+  listingId: google_protobuf_UInt64Value | undefined;
+
+  constructor(v?: IMockStream) {
+    this.id = v?.id || BigInt(0);
+    this.networkKey = v?.networkKey || new Uint8Array();
+    this.swarmUri = v?.swarmUri || "";
+    this.bitrateKbps = v?.bitrateKbps || 0;
+    this.segmentIntervalMs = v?.segmentIntervalMs || 0;
+    this.timeoutMs = v?.timeoutMs || 0;
+    this.startedAt = v?.startedAt || BigInt(0);
+    this.segments = v?.segments || BigInt(0);
+    this.bytesWritten = v?.bytesWritten || BigInt(0);
+    this.listingId = v?.listingId && new google_protobuf_UInt64Value(v.listingId);
+  }
+
+  static encode(m: MockStream, w?: Writer): Writer {
+    if (!w) w = new Writer();
+    if (m.id) w.uint32(8).uint64(m.id);
+    if (m.networkKey.length) w.uint32(18).bytes(m.networkKey);
+    if (m.swarmUri.length) w.uint32(26).string(m.swarmUri);
+    if (m.bitrateKbps) w.uint32(32).uint32(m.bitrateKbps);
+    if (m.segmentIntervalMs) w.uint32(40).uint32(m.segmentIntervalMs);
+    if (m.timeoutMs) w.uint32(48).uint32(m.timeoutMs);
+    if (m.startedAt) w.uint32(56).int64(m.startedAt);
+    if (m.segments) w.uint32(64).uint64(m.segments);
+    if (m.bytesWritten) w.uint32(72).uint64(m.bytesWritten);
+    if (m.listingId) google_protobuf_UInt64Value.encode(m.listingId, w.uint32(82).fork()).ldelim();
+    return w;
+  }
+
+  static decode(r: Reader | Uint8Array, length?: number): MockStream {
+    r = r instanceof Reader ? r : new Reader(r);
+    const parentEnd = r.enter(length);
+    const end = r.end;
+    const m = new MockStream();
+    while (r.pos < end) {
+      const tag = r.uint32();
+      switch (tag >> 3) {
+        case 1:
+        m.id = r.uint64();
+        break;
+        case 2:
+        m.networkKey = r.bytes();
+        break;
+        case 3:
+        m.swarmUri = r.string();
+        break;
+        case 4:
+        m.bitrateKbps = r.uint32();
+        break;
+        case 5:
+        m.segmentIntervalMs = r.uint32();
+        break;
+        case 6:
+        m.timeoutMs = r.uint32();
+        break;
+        case 7:
+        m.startedAt = r.int64();
+        break;
+        case 8:
+        m.segments = r.uint64();
+        break;
+        case 9:
+        m.bytesWritten = r.uint64();
+        break;
+        case 10:
+        m.listingId = google_protobuf_UInt64Value.decode(r, r.uint32());
+        break;
+        default:
+        r.skipType(tag & 7, tag >>> 3);
+        break;
+      }
+    }
+    r.leave(parentEnd);
+    return m;
+  }
+}
+
 export type IStartMockStreamRequest = {
   bitrateKbps?: number;
   /** 0 means 1 s. */
@@ -565,20 +535,20 @@ export class ListMockStreamsRequest {
 
 export type IListMockStreamsResponse = {
   /** In id order. */
-  mockStreams?: strims_debug_v1_IMockStream[];
+  mockStreams?: IMockStream[];
 }
 
 export class ListMockStreamsResponse {
   /** In id order. */
-  mockStreams: strims_debug_v1_MockStream[];
+  mockStreams: MockStream[];
 
   constructor(v?: IListMockStreamsResponse) {
-    this.mockStreams = v?.mockStreams ? v.mockStreams.map(v => new strims_debug_v1_MockStream(v)) : [];
+    this.mockStreams = v?.mockStreams ? v.mockStreams.map(v => new MockStream(v)) : [];
   }
 
   static encode(m: ListMockStreamsResponse, w?: Writer): Writer {
     if (!w) w = new Writer();
-    for (const v of m.mockStreams) strims_debug_v1_MockStream.encode(v, w.uint32(10).fork()).ldelim();
+    for (const v of m.mockStreams) MockStream.encode(v, w.uint32(10).fork()).ldelim();
     return w;
   }
 
@@ -591,7 +561,7 @@ export class ListMockStreamsResponse {
       const tag = r.uint32();
       switch (tag >> 3) {
         case 1:
-        m.mockStreams.push(strims_debug_v1_MockStream.decode(r, r.uint32()));
+        m.mockStreams.push(MockStream.decode(r, r.uint32()));
         break;
         default:
         r.skipType(tag & 7, tag >>> 3);

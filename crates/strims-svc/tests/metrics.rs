@@ -1,8 +1,8 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! A service's Debug frontend over its API: metrics snapshots of the
-//! profile's node, its controls and the platform's heap.
+//! A service's metrics frontend over its API: snapshots of the profile's
+//! node, its controls and the platform's heap.
 
 #![allow(
     clippy::unwrap_used,
@@ -17,7 +17,7 @@ use std::time::Duration as StdDuration;
 
 use futures_util::StreamExt;
 use strims_node::app::MemoryMetrics;
-use strims_proto::debug::v1::{DebugClient, ReadMetricsRequest, WatchMetricsRequest};
+use strims_proto::metrics::v1::{MetricsFrontendClient, ReadMetricsRequest, WatchMetricsRequest};
 use strims_rpc::Client;
 use support::video::Profile;
 use support::*;
@@ -36,8 +36,8 @@ fn heap() -> MemoryMetrics {
     HEAP
 }
 
-fn debug(client: Client) -> DebugClient<Client> {
-    DebugClient::new(client)
+fn metrics(client: Client) -> MetricsFrontendClient<Client> {
+    MetricsFrontendClient::new(client)
 }
 
 #[test]
@@ -47,7 +47,7 @@ fn the_snapshot_reports_the_node_and_the_platforms_memory() {
         config.app.memory = Some(heap);
         let alice = Profile::sign_up(config).await;
 
-        let m = debug(alice.client())
+        let m = metrics(alice.client())
             .read_metrics(&ReadMetricsRequest {})
             .await
             .unwrap()
@@ -79,7 +79,7 @@ fn the_snapshot_reports_the_node_and_the_platforms_memory() {
 fn a_service_without_heap_counters_leaves_the_heap_out() {
     run(async {
         let alice = Profile::sign_up(local_config()).await;
-        let m = debug(alice.client())
+        let m = metrics(alice.client())
             .read_metrics(&ReadMetricsRequest {})
             .await
             .unwrap()
@@ -95,7 +95,7 @@ fn a_service_without_heap_counters_leaves_the_heap_out() {
 fn watch_metrics_answers_snapshots_over_the_api() {
     run(async {
         let alice = Profile::sign_up(local_config()).await;
-        let mut watch = debug(alice.client())
+        let mut watch = metrics(alice.client())
             .watch_metrics(&WatchMetricsRequest { interval_ms: 250 })
             .await
             .unwrap();

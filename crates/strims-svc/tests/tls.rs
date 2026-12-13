@@ -20,7 +20,7 @@ use std::time::Duration as StdDuration;
 
 use strims_ppspp::{SwarmId, Uri};
 use strims_proto::auth::v1::{AuthFrontendClient, SignUpRequest};
-use strims_proto::debug::v1::{DebugClient, LinkKind, ReadMetricsRequest};
+use strims_proto::metrics::v1::{LinkKind, MetricsFrontendClient, ReadMetricsRequest};
 use strims_proto::network::v1::bootstrap::{
     BootstrapClientWebSocketOptions, BootstrapFrontendClient, CreateBootstrapClientRequest,
     create_bootstrap_client_request,
@@ -298,9 +298,9 @@ fn node_links_take_wss_with_the_operator_certificate() {
             .await
             .unwrap();
         let alice_id = info.host_id.to_bytes().to_vec();
-        let debug = DebugClient::new(bob_ui.client.clone());
+        let metrics = MetricsFrontendClient::new(bob_ui.client.clone());
         eventually("bob's wss:// link to alice", STEP, || async {
-            let m = debug.read_metrics(&ReadMetricsRequest {}).await.ok()?;
+            let m = metrics.read_metrics(&ReadMetricsRequest {}).await.ok()?;
             let links = m.metrics?.node?.links;
             links
                 .iter()

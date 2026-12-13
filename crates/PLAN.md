@@ -143,7 +143,7 @@ on it is in `CONVENTIONS.md`.
   - WebSocket pings on API connections, so a UI that goes without
     closing its connection releases it;
   - an HTTP health check;
-  - a Prometheus `/metrics` endpoint rendering the Debug service's
+  - a Prometheus `/metrics` endpoint rendering the metrics service's
     snapshot, each mock stream reader's last segment latency among it;
   - on the HLS listener: keep-alive over HTTP/1.1, Range requests, CORS
     preflight, and a cap per address, the bootstrap API's event streams

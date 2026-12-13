@@ -6,6 +6,7 @@ import (
 	autoseedv1 "github.com/MemeLabs/strims/pkg/apis/autoseed/v1"
 	chatv1 "github.com/MemeLabs/strims/pkg/apis/chat/v1"
 	debugv1 "github.com/MemeLabs/strims/pkg/apis/debug/v1"
+	metricsv1 "github.com/MemeLabs/strims/pkg/apis/metrics/v1"
 	networkv1 "github.com/MemeLabs/strims/pkg/apis/network/v1"
 	networkv1bootstrap "github.com/MemeLabs/strims/pkg/apis/network/v1/bootstrap"
 	networkv1directory "github.com/MemeLabs/strims/pkg/apis/network/v1/directory"
@@ -24,6 +25,7 @@ type FrontendClient struct {
 	ChatServer   *chatv1.ChatServerFrontendClient
 	Debug        *debugv1.DebugClient
 	Directory    *networkv1directory.DirectoryFrontendClient
+	Metrics      *metricsv1.MetricsFrontendClient
 	Network      *networkv1.NetworkFrontendClient
 	Notification *notificationv1.NotificationFrontendClient
 	Profile      *profilev1.ProfileFrontendClient
@@ -47,6 +49,7 @@ func NewFrontendClient(c *rpc.Client) *FrontendClient {
 		ChatServer:   chatv1.NewChatServerFrontendClient(c),
 		Debug:        debugv1.NewDebugClient(c),
 		Directory:    networkv1directory.NewDirectoryFrontendClient(c),
+		Metrics:      metricsv1.NewMetricsFrontendClient(c),
 		Network:      networkv1.NewNetworkFrontendClient(c),
 		Notification: notificationv1.NewNotificationFrontendClient(c),
 		Profile:      profilev1.NewProfileFrontendClient(c),

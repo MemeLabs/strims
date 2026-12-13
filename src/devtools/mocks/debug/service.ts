@@ -8,7 +8,6 @@ import {
   DebugService as DebugServiceInterface,
   UnimplementedDebugService,
 } from "../../../apis/strims/debug/v1/debug_rpc.pb";
-import { IMockStream, MockStream } from "../../../apis/strims/debug/v1/metrics.pb";
 import { bytes, fixtureTime } from "../../storybook/fixtures/ids";
 import { networkKey } from "../../storybook/fixtures/networks";
 
@@ -16,7 +15,7 @@ const NS_PER_S = BigInt(1000000000);
 
 // Mock stream `i`, from 1, on fixture network ((i - 1) % 5) + 1, started
 // i * 7 minutes after the fixtures' epoch; the odd ones are listed.
-export const mockStream = (i: number, opts: IMockStream = {}): MockStream => {
+export const mockStream = (i: number, opts: debugv1.IMockStream = {}): debugv1.MockStream => {
   const {
     bitrateKbps = [6000, 3000, 12000, 800][(i - 1) % 4],
     segmentIntervalMs = [1000, 500, 2000, 1000][(i - 1) % 4],
@@ -25,7 +24,7 @@ export const mockStream = (i: number, opts: IMockStream = {}): MockStream => {
     ...rest
   } = opts;
   const segments = BigInt(120 * i + 7);
-  return new MockStream({
+  return new debugv1.MockStream({
     id: BigInt(i),
     networkKey: key,
     swarmUri: `magnet:?xt=urn:ppspp:${Base64.fromUint8Array(bytes(`mock-swarm:${i}`, 20), true)}`,
@@ -44,7 +43,7 @@ export interface DebugServiceOptions {
   /** The stored config; default mock streams enabled, in fixture network 1. */
   config?: debugv1.IConfig;
   /** The running mock streams; default none. */
-  mockStreams?: MockStream[];
+  mockStreams?: debugv1.MockStream[];
 }
 
 // One node's debug settings and the mock streams it writes. The streams
@@ -54,7 +53,7 @@ export default class DebugService
   implements DebugServiceInterface
 {
   config: debugv1.Config;
-  mockStreams: MockStream[];
+  mockStreams: debugv1.MockStream[];
   nextId: number;
 
   constructor({ config, mockStreams = [] }: DebugServiceOptions = {}) {
