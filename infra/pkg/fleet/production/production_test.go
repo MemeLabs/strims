@@ -99,8 +99,8 @@ type fixture struct {
 	now    time.Time
 	w      *World
 	// outsiders are a's nodes that aren't the fleet's: the k3s server, a
-	// node with the prefix the cloud package didn't make, and one it made
-	// without the prefix.
+	// node with the prefix the cloud package didn't make, one it made
+	// without the prefix, and another env's relay.
 	outsiders []string
 }
 
@@ -112,14 +112,18 @@ func setup(t *testing.T) *fixture {
 	}
 	f.fa = &failing{Provider: f.a}
 	k3s := f.a.AddUnmanaged(cloud.Node{Name: "ovh-vin-1", Location: "ewr", Plan: "small", State: cloud.StateRunning})
-	tofu := f.a.AddUnmanaged(cloud.Node{Name: "f1-tofu", Location: "fra", Plan: "small", State: cloud.StateRunning})
+	tofu := f.a.AddUnmanaged(cloud.Node{Name: "relay-dev-tofu", Location: "fra", Plan: "small", State: cloud.StateRunning})
 	ct, err := f.a.Create(context.Background(), cloud.NodeSpec{Name: "cloudtest-lifecycle", Location: "fra", Plan: "small"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.outsiders = []string{k3s.ID, tofu.ID, ct.ID}
+	prod, err := f.a.Create(context.Background(), cloud.NodeSpec{Name: "relay-prod-n1", Location: "fra", Plan: "small"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.outsiders = []string{k3s.ID, tofu.ID, ct.ID, prod.ID}
 	f.w, err = New(&cloud.Providers{List: []cloud.Provider{f.fa, f.b}}, f.api, f.relays, Options{
-		Fleet: "f1", ZoneID: "Z1", Zone: zone, Price: cloud.Money{Amount: 0.01, Currency: "USD"},
+		Env: "dev", ZoneID: "Z1", Zone: zone, Price: cloud.Money{Amount: 0.01, Currency: "USD"},
 		Now: func() time.Time { return f.now }, Rand: rand.New(rand.NewPCG(1, 2)),
 		Boot: Boot{UserData: "node-name: @NODE_NAME@\n", SSHKeys: []string{"ssh-ed25519 AAAA op"}, Labels: map[string]string{"strims-role": "relay"}},
 	})
@@ -181,8 +185,8 @@ func TestScopedAccounts(t *testing.T) {
 	if err != nil || n.Name != "n1" {
 		t.Fatalf("Create = %+v, %v; want n1", n, err)
 	}
-	if v, err := f.a.Get(ctx, n.ID); err != nil || v.Name != "f1-n1" {
-		t.Errorf("the vendor's node = %+v, %v; want f1-n1", v, err)
+	if v, err := f.a.Get(ctx, n.ID); err != nil || v.Name != "relay-dev-n1" {
+		t.Errorf("the vendor's node = %+v, %v; want relay-dev-n1", v, err)
 	}
 	if again, err := p.Create(ctx, cloud.NodeSpec{Name: "n1", Location: "fra", Plan: "small"}); !errors.Is(err, cloud.ErrExists) || again == nil || again.Name != "n1" {
 		t.Errorf("Create again = %+v, %v; want n1 with ErrExists", again, err)
@@ -215,14 +219,15 @@ func TestBuysBoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := f.fa.specs[len(f.fa.specs)-1]
-	if string(got.UserData) != "node-name: f1-n1\n" || !slices.Equal(got.SSHKeys, []string{"ssh-ed25519 AAAA op", "k2"}) ||
+	if string(got.UserData) != "node-name: n1\n" || !slices.Equal(got.SSHKeys, []string{"ssh-ed25519 AAAA op", "k2"}) ||
 		!maps.Equal(got.Labels, map[string]string{"x": "y", "strims-role": "other"}) {
 		t.Errorf("the vendor's spec %+v", got)
 	}
 	if spec.Labels["strims-role"] != "other" || len(spec.SSHKeys) != 1 {
 		t.Errorf("the caller's spec changed: %+v", spec)
 	}
-	for _, name := range []string{"N1", "n_1", "n1-", strings.Repeat("n", 61)} {
+	// The last's vendor name is too long for a DNS label.
+	for _, name := range []string{"N1", "n_1", "n1-", "n5011-e868", strings.Repeat("n", 54)} {
 		if _, err := f.w.Accounts().Get("a").Create(context.Background(), cloud.NodeSpec{Name: name, Location: "fra", Plan: "small"}); err == nil {
 			t.Errorf("bought %q", name)
 		}
@@ -230,9 +235,9 @@ func TestBuysBoot(t *testing.T) {
 }
 
 func TestNewRefuses(t *testing.T) {
-	for _, fl := range []string{"", "F1", "1f", "f-1", "f1-"} {
-		if _, err := New(&cloud.Providers{}, route53test.NewFake("Z1"), &relays{}, Options{Fleet: fl, ZoneID: "Z1", Zone: zone}); err == nil {
-			t.Errorf("fleet %q taken", fl)
+	for _, env := range []string{"", "Dev", "1d", "d-1", "dev-"} {
+		if _, err := New(&cloud.Providers{}, route53test.NewFake("Z1"), &relays{}, Options{Env: env, ZoneID: "Z1", Zone: zone}); err == nil {
+			t.Errorf("env %q taken", env)
 		}
 	}
 }
@@ -262,7 +267,7 @@ func TestTelemetryListsNodes(t *testing.T) {
 		ns, _ := p.List(ctx)
 		i := slices.IndexFunc(ns, func(n *cloud.Node) bool { return n.ID == r.ID.Node })
 		n := ns[i]
-		if r.Name != strings.TrimPrefix(n.Name, "f1-") || r.Location != n.Location || r.Plan != n.Plan || r.State != n.State ||
+		if r.Name != strings.TrimPrefix(n.Name, "relay-dev-") || r.Location != n.Location || r.Plan != n.Plan || r.State != n.State ||
 			!r.CreatedAt.Equal(n.CreatedAt) || !r.PaidThrough.Equal(n.PaidThrough) || r.Routed {
 			t.Errorf("report %+v of node %+v", r, n)
 		}
@@ -337,14 +342,14 @@ func TestStrays(t *testing.T) {
 		c := s
 		c.SetIdentifier = aws.String("zz/" + strings.SplitN(id, "/", 2)[1])
 		f.api.Add(c)
-		f.api.Sets[i].Name = aws.String("astray.edge." + zone + ".")
+		f.api.Sets[i].Name = aws.String("astray." + zone + ".")
 		moved++
 	}
 	if moved != 2 {
 		t.Fatalf("%d of n3's records moved, want its A and AAAA", moved)
 	}
 	// A fresh World lists the planted records.
-	f.w, _ = New(&cloud.Providers{List: []cloud.Provider{f.fa, f.b}}, f.api, f.relays, Options{Fleet: "f1", ZoneID: "Z1", Zone: zone, Now: func() time.Time { return f.now }})
+	f.w, _ = New(&cloud.Providers{List: []cloud.Provider{f.fa, f.b}}, f.api, f.relays, Options{Env: "dev", ZoneID: "Z1", Zone: zone, Now: func() time.Time { return f.now }})
 	tel = f.refresh(t)
 	foreigner := fleet.RelayID{Account: "zz", Node: r3.Node}
 	if got, want := tel.Strays, []fleet.RelayID{r3, foreigner}; !slices.Equal(got, want) {
@@ -365,7 +370,7 @@ func TestReportsGetTheListing(t *testing.T) {
 		t.Fatalf("report of %+v, complete %v", f.relays.nodes, f.relays.complete)
 	}
 	n, _ := f.a.Get(ctx, r1.Node)
-	if got := f.relays.nodes[0]; got.ID != r1 || got.Name != "f1-n1" || !slices.Equal(got.IPs, slices.Concat(n.IPv4, n.IPv6)) {
+	if got := f.relays.nodes[0]; got.ID != r1 || got.Name != "n1" || !slices.Equal(got.IPs, slices.Concat(n.IPv4, n.IPv6)) {
 		t.Errorf("n1 reported as %+v", got)
 	}
 	f.fa.fail = true
@@ -381,15 +386,15 @@ func TestNamesLocksAndLeftovers(t *testing.T) {
 	r1 := f.create(t, "a", "n1", "fra")
 	r2 := f.create(t, "b", "n2", "ewr")
 	f.relays.reports[r1] = fleet.RelayReport{ID: r1, Locked: true}
-	gone := types.ResourceRecordSet{Name: aws.String("f1-gone." + zone), Type: types.RRTypeA, TTL: aws.Int64(300), ResourceRecords: []types.ResourceRecord{{Value: aws.String("192.0.2.1")}}}
+	gone := types.ResourceRecordSet{Name: aws.String("gone." + zone), Type: types.RRTypeA, TTL: aws.Int64(300), ResourceRecords: []types.ResourceRecord{{Value: aws.String("192.0.2.1")}}}
 	f.api.Add(gone)
-	f.relays.leftovers = []fleet.Leftover{{Name: "f1-gone", Devices: []uint64{7}}, {Name: "f1-old", Node: true}}
+	f.relays.leftovers = []fleet.Leftover{{Name: "gone", Devices: []uint64{7}}, {Name: "old", Node: true}}
 
 	tel := f.refresh(t)
 	if r := tel.Relays[0]; r.ID != r1 || !r.Locked || r.Named {
 		t.Errorf("n1 %+v, want locked and unnamed", r)
 	}
-	want := []fleet.Leftover{{Name: "f1-gone", Devices: []uint64{7}, Records: true}, {Name: "f1-old", Node: true}}
+	want := []fleet.Leftover{{Name: "gone", Devices: []uint64{7}, Records: true}, {Name: "old", Node: true}}
 	if !reflect.DeepEqual(tel.Leftovers, want) {
 		t.Errorf("leftovers %+v, want %+v", tel.Leftovers, want)
 	}
@@ -409,10 +414,10 @@ func TestNamesLocksAndLeftovers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := f.w.Forget(ctx, fleet.Leftover{Name: "edge", Records: true}); err == nil {
-		t.Error("forgot a name outside the fleet")
+	if err := f.w.Forget(ctx, fleet.Leftover{Name: "n5011-e868", Records: true}); err == nil {
+		t.Error("forgot a group's name")
 	}
-	if want := []string{"unlock f1-n1", "forget f1-gone", "forget f1-old"}; !slices.Equal(f.relays.calls, want) {
+	if want := []string{"unlock n1", "forget gone", "forget old"}; !slices.Equal(f.relays.calls, want) {
 		t.Errorf("calls %q, want %q", f.relays.calls, want)
 	}
 	tel = f.refresh(t)
@@ -425,8 +430,8 @@ func TestNamesLocksAndLeftovers(t *testing.T) {
 		t.Errorf("leftovers %+v after forgetting", tel.Leftovers)
 	}
 	n, _ := f.a.Get(ctx, r1.Node)
-	if got := f.api.Answer("f1-n1."+zone, types.RRTypeA, 0, 0); !slices.Equal(got, []string{n.IPv4[0].String()}) {
-		t.Errorf("f1-n1 answers %v", got)
+	if got := f.api.Answer("n1."+zone, types.RRTypeA, 0, 0); !slices.Equal(got, []string{n.IPv4[0].String()}) {
+		t.Errorf("n1 answers %v", got)
 	}
 
 	// A name planted while a's listing fails is no leftover until a lists.
@@ -437,8 +442,8 @@ func TestNamesLocksAndLeftovers(t *testing.T) {
 		t.Errorf("leftovers %+v from an incomplete listing", tel.Leftovers)
 	}
 	f.fa.fail = false
-	if tel := f.refresh(t); len(tel.Leftovers) != 1 || tel.Leftovers[0].Name != "f1-gone" {
-		t.Errorf("leftovers %+v, want f1-gone's records", tel.Leftovers)
+	if tel := f.refresh(t); len(tel.Leftovers) != 1 || tel.Leftovers[0].Name != "gone" {
+		t.Errorf("leftovers %+v, want gone's records", tel.Leftovers)
 	}
 }
 
@@ -470,7 +475,7 @@ func TestLoopOverTheWorld(t *testing.T) {
 		t.Fatal(err)
 	}
 	// And its device and cluster node.
-	f.relays.leftovers = []fleet.Leftover{{Name: "f1-old", Devices: []uint64{3}, Node: true}}
+	f.relays.leftovers = []fleet.Leftover{{Name: "old", Devices: []uint64{3}, Node: true}}
 	cfg := reconcile.Defaults()
 	cfg.DNSTTL = time.Minute
 	l := &reconcile.Loop{Controller: keeper{}, Reconciler: reconcile.New(cfg)}
@@ -489,10 +494,10 @@ func TestLoopOverTheWorld(t *testing.T) {
 	if len(ns) != 1 || ns[0].Name != "buy-1" {
 		t.Fatalf("the fleet's nodes in a: %v, want buy-1", ns)
 	}
-	if v, _ := f.a.Get(ctx, ns[0].ID); v.Name != "f1-buy-1" {
-		t.Errorf("the vendor's name %q, want f1-buy-1", v.Name)
+	if v, _ := f.a.Get(ctx, ns[0].ID); v.Name != "relay-dev-buy-1" {
+		t.Errorf("the vendor's name %q, want relay-dev-buy-1", v.Name)
 	}
-	if got := f.api.Answer("edge."+zone, types.RRTypeA, 40.71, -74.01); got != nil {
+	if got := f.api.Answer(zone, types.RRTypeA, 40.71, -74.01); got != nil {
 		t.Errorf("the stray answers %v", got)
 	}
 	id := fleet.RelayID{Account: "a", Node: ns[0].ID}
@@ -501,16 +506,16 @@ func TestLoopOverTheWorld(t *testing.T) {
 	f.a.Get(ctx, id.Node)
 	f.relays.reports[id] = fleet.RelayReport{ID: id, Locked: true}
 	step()
-	if want := []string{"forget f1-old", "unlock f1-buy-1"}; !slices.Equal(f.relays.calls, want) {
+	if want := []string{"forget old", "unlock buy-1"}; !slices.Equal(f.relays.calls, want) {
 		t.Errorf("calls %q, want %q", f.relays.calls, want)
 	}
 	f.relays.reports[id] = fleet.RelayReport{ID: id, Serving: true}
 	step()
 	n, _ := f.a.Get(ctx, id.Node)
-	if got, want := f.api.Answer("edge."+zone, types.RRTypeA, 50.11, 8.68), []string{n.IPv4[0].String()}; !slices.Equal(got, want) {
+	if got, want := f.api.Answer(zone, types.RRTypeA, 50.11, 8.68), []string{n.IPv4[0].String()}; !slices.Equal(got, want) {
 		t.Errorf("Frankfurt's answer %v, want %v", got, want)
 	}
-	if got, want := f.api.Answer("f1-buy-1."+zone, types.RRTypeA, 0, 0), []string{n.IPv4[0].String()}; !slices.Equal(got, want) {
+	if got, want := f.api.Answer("buy-1."+zone, types.RRTypeA, 0, 0), []string{n.IPv4[0].String()}; !slices.Equal(got, want) {
 		t.Errorf("buy-1's own name answers %v, want %v", got, want)
 	}
 	step()

@@ -12,11 +12,13 @@ import (
 	"strings"
 
 	"github.com/MemeLabs/strims/infra/pkg/cloud"
+	"github.com/MemeLabs/strims/infra/pkg/fleet/route53"
 )
 
 // scoped is an account as the fleet holds it: its nodes are those the cloud
-// package made with the fleet's prefix on their names, and the others don't
-// exist. Names reach the fleet without the prefix. Its buys boot from boot.
+// package made with the fleet's prefix, "relay-<env>-", on their names, and
+// the others don't exist. Names reach the fleet without the prefix. Its buys
+// boot from boot.
 type scoped struct {
 	cloud.Provider
 	prefix string
@@ -45,17 +47,20 @@ func (s *scoped) ours(n *cloud.Node) (*cloud.Node, bool) {
 	return &c, true
 }
 
-// nodeName is a name a node can have: its cluster node's and its own DNS
-// label.
-var nodeName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+var label = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// relayName is whether n can name a relay: its cluster node and its own DNS
+// label, not one of a routing group's.
+func relayName(n string) bool { return label.MatchString(n) && !route53.Group(n) }
 
 func (s *scoped) Create(ctx context.Context, spec cloud.NodeSpec) (*cloud.Node, error) {
-	spec.Name = s.prefix + spec.Name
-	if !nodeName.MatchString(spec.Name) {
-		return nil, fmt.Errorf("production: %q isn't a DNS label", spec.Name)
+	name := spec.Name
+	spec.Name = s.prefix + name
+	if !relayName(name) || !label.MatchString(spec.Name) {
+		return nil, fmt.Errorf("production: %q can't name a relay", name)
 	}
 	if spec.UserData == nil && s.boot.UserData != "" {
-		spec.UserData = []byte(strings.ReplaceAll(s.boot.UserData, "@NODE_NAME@", spec.Name))
+		spec.UserData = []byte(strings.ReplaceAll(s.boot.UserData, "@NODE_NAME@", name))
 	}
 	spec.SSHKeys = slices.Concat(s.boot.SSHKeys, spec.SSHKeys)
 	if len(s.boot.Labels) > 0 {

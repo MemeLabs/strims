@@ -36,10 +36,10 @@ type Cluster interface {
 
 // SvcOptions say how to reach the relays and sign them in.
 type SvcOptions struct {
-	// Fleet is Options.Fleet. The fleet's profile and its network have its
-	// name, and its relays' devices the names of their nodes.
-	Fleet string
-	// Zone is Options.Zone. Bootstrap clients dial wss://edge.<Zone>.
+	// Profile names the fleet's profile and its network.
+	Profile string
+	// Zone is Options.Zone. A relay's device has its host name, its Name
+	// under Zone, and bootstrap clients dial the zone's own name.
 	Zone string
 	// Password is the fleet profile's.
 	Password string
@@ -77,10 +77,8 @@ var _ Relays = (*Svc)(nil)
 // NewSvc is the relays of cluster that o describes.
 func NewSvc(cluster Cluster, o SvcOptions) (*Svc, error) {
 	switch {
-	case !fleetName.MatchString(o.Fleet):
-		return nil, fmt.Errorf("production: fleet %q isn't lower-case letters and digits, a letter first", o.Fleet)
-	case o.Zone == "" || o.Password == "" || o.Home == "":
-		return nil, errors.New("production: the relays need a zone, a password and a home")
+	case o.Profile == "" || o.Zone == "" || o.Password == "" || o.Home == "":
+		return nil, errors.New("production: the relays need a profile, a zone, a password and a home")
 	}
 	if o.Port == 0 {
 		o.Port = 8083
@@ -94,13 +92,17 @@ func NewSvc(cluster Cluster, o SvcOptions) (*Svc, error) {
 	return &Svc{cluster: cluster, o: o, admitted: map[string]kube.Node{}, devices: map[string]uint64{}}, nil
 }
 
-func (s *Svc) prefix() string { return s.o.Fleet + "-" }
+// relayOf is the name of the relay whose device is named device.
+func (s *Svc) relayOf(device string) (string, bool) {
+	name, ok := strings.CutSuffix(device, "."+s.o.Zone)
+	return name, ok && relayName(name)
+}
 
 // Report reads the admitted relays: one whose pod is ready serves, and one
-// whose pod isn't but whose API answers is locked. Leftovers are cluster
-// nodes of the fleet's names that no listed node has, or that have none of
-// its addresses, and devices of names no listed node has, or not a live
-// relay's own.
+// whose pod isn't but whose API answers is locked. Leftovers are relays'
+// cluster nodes that no listed node has, or that have none of its
+// addresses, and relays' devices of names no listed node has, or not a
+// live relay's own.
 func (s *Svc) Report(ctx context.Context, nodes []Node, complete bool) (*Reading, error) {
 	knodes, err := s.cluster.Nodes(ctx)
 	if err != nil {
@@ -126,7 +128,7 @@ func (s *Svc) Report(ctx context.Context, nodes []Node, complete bool) (*Reading
 	}
 	s.admitted = map[string]kube.Node{}
 	for _, k := range knodes {
-		if !strings.HasPrefix(k.Name, s.prefix()) {
+		if !relayName(k.Name) {
 			continue
 		}
 		n, ok := listed[k.Name]
@@ -157,13 +159,14 @@ func (s *Svc) Report(ctx context.Context, nodes []Node, complete bool) (*Reading
 		var devices []*profilev1.Device
 		devices, herr = s.homeDevices(ctx)
 		for _, d := range devices {
-			if !strings.HasPrefix(d.Device, s.prefix()) {
+			name, ok := s.relayOf(d.Device)
+			if !ok {
 				continue
 			}
-			_, live := listed[d.Device]
-			own, known := s.devices[d.Device]
+			_, live := listed[name]
+			own, known := s.devices[name]
 			if !live || known && d.Id != own {
-				l := leftover(d.Device)
+				l := leftover(name)
 				l.Devices = append(l.Devices, d.Id)
 			}
 		}
@@ -192,7 +195,7 @@ func (s *Svc) answers(ctx context.Context, k kube.Node) bool {
 
 func (s *Svc) signIn() *authv1.SignInRequest {
 	return &authv1.SignInRequest{Credentials: &authv1.SignInRequest_Password_{
-		Password: &authv1.SignInRequest_Password{Name: s.o.Fleet, Password: s.o.Password},
+		Password: &authv1.SignInRequest_Password{Name: s.o.Profile, Password: s.o.Password},
 	}}
 }
 
@@ -238,8 +241,8 @@ func (s *Svc) Unlock(ctx context.Context, node Node) error {
 
 // Forget deletes l's devices at the home and its cluster node.
 func (s *Svc) Forget(ctx context.Context, l fleet.Leftover) error {
-	if !strings.HasPrefix(l.Name, s.prefix()) {
-		return fmt.Errorf("production: %s isn't a name of the fleet's", l.Name)
+	if !relayName(l.Name) {
+		return fmt.Errorf("production: %q isn't a relay's name", l.Name)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -282,7 +285,7 @@ func (s *Svc) atHome(ctx context.Context, f func(*apis.FrontendClient) error) er
 		err = home.Auth.SignIn(ctx, s.signIn(), in)
 		if svcapi.Is(err, daov1errors.ErrorCode_INVALID_CREDENTIALS) {
 			up := &authv1.SignUpResponse{}
-			err = home.Auth.SignUp(ctx, &authv1.SignUpRequest{Name: s.o.Fleet, Password: s.o.Password}, up)
+			err = home.Auth.SignUp(ctx, &authv1.SignUpRequest{Name: s.o.Profile, Password: s.o.Password}, up)
 			in.Profile = up.Profile
 		}
 		if err != nil {
@@ -340,12 +343,12 @@ func (s *Svc) network(ctx context.Context, home *apis.FrontendClient) (uint64, e
 		return 0, fmt.Errorf("listing networks: %w", err)
 	}
 	for _, n := range list.Networks {
-		if n.GetServerConfig().GetName() == s.o.Fleet {
+		if n.GetServerConfig().GetName() == s.o.Profile {
 			return n.Id, nil
 		}
 	}
 	created := &networkv1.CreateServerResponse{}
-	if err := home.Network.CreateServer(ctx, &networkv1.CreateServerRequest{Name: s.o.Fleet}, created); err != nil {
+	if err := home.Network.CreateServer(ctx, &networkv1.CreateServerRequest{Name: s.o.Profile}, created); err != nil {
 		return 0, fmt.Errorf("creating the network: %w", err)
 	}
 	return created.GetNetwork().GetId(), nil
@@ -357,7 +360,7 @@ func (s *Svc) bootstrap(ctx context.Context, home *apis.FrontendClient) error {
 	if len(key) == 0 {
 		return errors.New("the profile has no key")
 	}
-	url := "wss://edge." + s.o.Zone + "/" + hex.EncodeToString(key)
+	url := "wss://" + s.o.Zone + "/" + hex.EncodeToString(key)
 	list := &networkv1bootstrap.ListBootstrapClientsResponse{}
 	if err := home.Bootstrap.ListClients(ctx, &networkv1bootstrap.ListBootstrapClientsRequest{}, list); err != nil {
 		return fmt.Errorf("listing bootstrap clients: %w", err)

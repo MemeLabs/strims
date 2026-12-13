@@ -19,8 +19,9 @@ import (
 )
 
 // Names are the relays' own names, one label under the zone: an A and an
-// AAAA record for each, at the first address of each family. Names owns
-// every simple A and AAAA record whose label starts with its prefix.
+// AAAA record for each, at the first address of each family. The zone is
+// the controller's: Names owns every simple A and AAAA record one label
+// under it, and DNS the routing records beside them.
 type Names struct {
 	api API
 	o   NamesOptions
@@ -31,8 +32,6 @@ type Names struct {
 type NamesOptions struct {
 	// ZoneID is the hosted zone and Zone its name.
 	ZoneID, Zone string
-	// Prefix begins every label Names owns.
-	Prefix string
 	// TTL is the records'; 0 is five minutes.
 	TTL time.Duration
 }
@@ -40,7 +39,6 @@ type NamesOptions struct {
 // NewNames is the names o describes.
 func NewNames(api API, o NamesOptions) *Names {
 	o.Zone = norm(o.Zone)
-	o.Prefix = strings.ToLower(o.Prefix)
 	if o.TTL <= 0 {
 		o.TTL = 5 * time.Minute
 	}
@@ -89,8 +87,8 @@ func (n *Names) Set(ctx context.Context, put map[string][]netip.Addr, drop []str
 	var cs []types.Change
 	want := map[setKey]bool{}
 	for _, label := range slices.Sorted(maps.Keys(put)) {
-		if !strings.HasPrefix(strings.ToLower(label), n.o.Prefix) {
-			return fmt.Errorf("route53: %s isn't a name of %s*", label, n.o.Prefix)
+		if label == "" || strings.Contains(label, ".") || Group(label) {
+			return fmt.Errorf("route53: %q isn't a relay's label", label)
 		}
 		for _, a := range Firsts(put[label]) {
 			t := types.RRTypeAaaa
@@ -157,29 +155,16 @@ func (n *Names) labelOf(s types.ResourceRecordSet) string {
 
 // list is the names' record sets.
 func (n *Names) list(ctx context.Context) ([]types.ResourceRecordSet, error) {
-	start := n.o.Zone
-	if p := strings.TrimRight(n.o.Prefix, "-"); p != "" {
-		start = p + "." + start
-	}
-	in := &route53.ListResourceRecordSetsInput{HostedZoneId: aws.String(n.o.ZoneID), StartRecordName: aws.String(start)}
+	in := &route53.ListResourceRecordSetsInput{HostedZoneId: aws.String(n.o.ZoneID), StartRecordName: aws.String(n.o.Zone)}
 	var sets []types.ResourceRecordSet
 	for {
 		res, err := n.api.ListResourceRecordSets(ctx, in)
 		if err != nil {
 			return nil, fmt.Errorf("route53: list: %w", err)
 		}
-		// Route53 lists names with their labels reversed, so the labels
-		// beginning with the prefix, and the names under them, are
-		// contiguous, after the name start and any under it.
 		for _, s := range res.ResourceRecordSets {
-			rest, ok := strings.CutSuffix(norm(aws.ToString(s.Name)), "."+n.o.Zone)
-			top := rest[strings.LastIndex(rest, ".")+1:]
-			switch {
-			case !ok || !strings.HasPrefix(top, n.o.Prefix) && top < n.o.Prefix:
-				continue
-			case !strings.HasPrefix(top, n.o.Prefix):
-				return sets, nil
-			case rest == top && s.SetIdentifier == nil && s.AliasTarget == nil && (s.Type == types.RRTypeA || s.Type == types.RRTypeAaaa):
+			label, ok := strings.CutSuffix(norm(aws.ToString(s.Name)), "."+n.o.Zone)
+			if ok && !strings.Contains(label, ".") && s.SetIdentifier == nil && s.AliasTarget == nil && (s.Type == types.RRTypeA || s.Type == types.RRTypeAaaa) {
 				sets = append(sets, s)
 			}
 		}

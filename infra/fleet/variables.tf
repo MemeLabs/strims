@@ -1,11 +1,15 @@
 variable "env" {
   description = "dev or prod"
   type        = string
+  validation {
+    condition     = contains(["dev", "prod"], var.env)
+    error_message = "env is dev or prod."
+  }
 }
 
 variable "zone" {
-  description = "The Cloudflare zone the fleet's names live under."
-  type        = object({ id = string, name = string })
+  description = "The Cloudflare zone the fleet's names live under. no_mail gives it records that refuse mail: set by the one env whose config owns them."
+  type        = object({ id = string, name = string, no_mail = optional(bool, false) })
 }
 
 variable "ovh_us" {

@@ -525,13 +525,59 @@ func TestGroupLabels(t *testing.T) {
 		if g.label() != c.label || centi(g.lat) != c.la || centi(g.lng) != c.lo {
 			t.Errorf("%v,%v: %s %s %s, want %s %s %s", c.lat, c.lng, g.label(), centi(g.lat), centi(g.lng), c.label, c.la, c.lo)
 		}
-		if p, ok := parseLabel(c.label); !ok || p != g {
+		if p, ok := parseLabel(c.label); !ok || p != g || !Group(c.label) {
 			t.Errorf("parseLabel(%s) = %v, %v; want %v", c.label, p, ok, g)
 		}
 	}
-	for _, bad := range []string{"", "n5011", "x5011-e868", "n5011-q868", "n-e868", "n5011-e", "n-5011-e868", "n50.11-e868"} {
-		if g, ok := parseLabel(bad); ok {
+	for _, bad := range []string{"", "n5011", "x5011-e868", "n5011-q868", "n-e868", "n5011-e", "n-5011-e868", "n50.11-e868", "static-europe"} {
+		if g, ok := parseLabel(bad); ok || Group(bad) {
 			t.Errorf("parseLabel(%q) = %v", bad, g)
 		}
+	}
+}
+
+// TestApexBesideNames routes relays at a zone's apex while Names names them
+// in the same zone: neither reads or changes the other's records.
+func TestApexBesideNames(t *testing.T) {
+	const zone = "relay.example.com"
+	w := newWorld(t)
+	w.dns = New(w.api, w.dns.accounts, Options{ZoneID: "Z1", Name: zone})
+	names := NewNames(w.api, NamesOptions{ZoneID: "Z1", Zone: zone})
+	w.api.Add(types.ResourceRecordSet{Name: aws.String(zone), Type: types.RRTypeNs, TTL: aws.Int64(300), ResourceRecords: []types.ResourceRecord{{Value: aws.String("ns-1.example.net.")}}})
+	fra, syd := w.relay(w.a, "fra", true), w.relay(w.a, "syd", false)
+	ctx := t.Context()
+	label := func(n int) map[string][]netip.Addr {
+		return map[string][]netip.Addr{fmt.Sprintf("r%d", n): {netip.MustParseAddr(v4(n))}}
+	}
+	if err := names.Set(ctx, label(1), nil); err != nil {
+		t.Fatal(err)
+	}
+	w.set(t, fra, true)
+	if err := names.Set(ctx, label(2), nil); err != nil {
+		t.Fatal(err)
+	}
+	w.set(t, syd, true)
+	if routed, astray := w.routed(t); len(routed) != 2 || len(astray) != 0 {
+		t.Errorf("routed %v, astray %v", routed, astray)
+	}
+	if got := w.api.Answer(zone, types.RRTypeA, frankfurt[0], frankfurt[1]); !slices.Equal(got, []string{v4(1)}) {
+		t.Errorf("Frankfurt is answered %v", got)
+	}
+	if got, err := names.Read(ctx); err != nil || len(got) != 2 {
+		t.Errorf("names %v, %v", got, err)
+	}
+	w.set(t, fra, false)
+	if err := names.Set(ctx, nil, []string{"r2"}); err != nil {
+		t.Fatal(err)
+	}
+	if routed, _ := w.routed(t); !slices.Equal(routed, []fleet.RelayID{syd}) {
+		t.Errorf("routed %v", routed)
+	}
+	if got, err := names.Read(ctx); err != nil || len(got) != 1 || len(got["r1"]) != 1 {
+		t.Errorf("names %v, %v", got, err)
+	}
+	w.restart()
+	if routed, _ := w.routed(t); !slices.Equal(routed, []fleet.RelayID{syd}) {
+		t.Errorf("relisted, routed %v", routed)
 	}
 }

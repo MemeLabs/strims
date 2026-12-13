@@ -5,7 +5,6 @@
 ~/.strims/infra.yaml) for the fleet's scripts.
 
   config.py tofu-env             export lines for tofu.sh
-  config.py zone                 the root zone's name
   config.py cert-manager-secret  the relay zone's Route53 key, as cert-manager's Secret
 """
 import json
@@ -65,7 +64,7 @@ def tofu_env(c):
         "AWS_ACCESS_KEY_ID": relay["key"],
         "AWS_SECRET_ACCESS_KEY": relay["secret"],
         "TF_VAR_ovh_us": json.dumps({**{k: ovh_us[k] for k in ("endpoint", "client_id", "client_secret")}, "project_id": ovh_project(ovh_us)}),
-        "TF_VAR_zone": json.dumps({"id": root["zone_id"], "name": root["zone"]}),
+        "TF_VAR_zone": json.dumps({"id": root["zone_id"], "name": root["zone"], "no_mail": bool(root.get("no_mail"))}),
     }
     for k, v in out.items():
         print(f"export {k}={shlex.quote(v)}")
@@ -85,7 +84,6 @@ def cert_manager_secret(c):
 def main():
     cmds = {
         "tofu-env": tofu_env,
-        "zone": lambda c: print(root_zone(c)["zone"]),
         "cert-manager-secret": cert_manager_secret,
     }
     if len(sys.argv) != 2 or sys.argv[1] not in cmds:

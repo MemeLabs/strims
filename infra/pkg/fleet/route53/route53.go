@@ -8,7 +8,9 @@
 // gets up to eight of the nearest anchor's relays. No record is
 // health-checked; the controller unroutes relays that stop serving.
 //
-// The controller owns every record at and under the name. DNS keeps a
+// The name may be its zone's apex, the groups' names then beside the relays'
+// own (Names). The controller owns every record at and under the name; DNS
+// reads and writes only the aliases at it and the groups' records. DNS keeps a
 // snapshot of them, from one listing and the changes it has made since, and
 // diffs each update against it.
 package route53
@@ -500,6 +502,12 @@ func anchorGroup(lat, lng float64) group {
 func (g group) degrees() (lat, lng float64) { return float64(g.lat) / 100, float64(g.lng) / 100 }
 
 // parseLabel is the group a label names.
+// Group is whether label is a group's, which no relay's name may be.
+func Group(label string) bool {
+	_, ok := parseLabel(label)
+	return ok
+}
+
 func parseLabel(s string) (group, bool) {
 	ns, ew, ok := strings.Cut(s, "-")
 	if !ok || len(ns) < 2 || len(ew) < 2 {

@@ -12,6 +12,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -25,6 +26,14 @@ const (
 	// PodSelector selects the relay pods.
 	PodSelector = "app=relay"
 )
+
+var relays = func() labels.Selector {
+	s, err := labels.Parse(RelaySelector)
+	if err != nil {
+		panic(err)
+	}
+	return s
+}()
 
 // Node is a relay's cluster node.
 type Node struct {
@@ -117,9 +126,20 @@ func podReady(p *corev1.Pod) bool {
 	return false
 }
 
-// DeleteNode deletes the node named name; one already gone is deleted.
+// DeleteNode deletes the relay node named name; one already gone is
+// deleted, and one that isn't a relay's is refused.
 func (c *Cluster) DeleteNode(ctx context.Context, name string) error {
-	err := c.client.CoreV1().Nodes().Delete(ctx, name, metav1.DeleteOptions{})
+	nodes := c.client.CoreV1().Nodes()
+	n, err := nodes.Get(ctx, name, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+		return nil
+	case err != nil:
+		return fmt.Errorf("kube: node %s: %w", name, err)
+	case !relays.Matches(labels.Set(n.Labels)):
+		return fmt.Errorf("kube: node %s isn't a relay's", name)
+	}
+	err = nodes.Delete(ctx, name, metav1.DeleteOptions{Preconditions: metav1.NewUIDPreconditions(string(n.UID))})
 	if err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("kube: deleting node %s: %w", name, err)
 	}

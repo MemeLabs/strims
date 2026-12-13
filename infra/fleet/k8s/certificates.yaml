@@ -1,5 +1,6 @@
-# The relays' wildcard certificate, by DNS-01 in the relay zone at Route53,
-# with the relay zone's key (config.py cert-manager-secret).
+# The relays' certificate, for the relay zone's name and every relay's, by
+# DNS-01 in the relay zone at Route53 with the relay zone's key (config.py
+# cert-manager-secret).
 # RELAY_ZONE and RELAY_ZONE_ID are filled in by apply.sh.
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
@@ -33,6 +34,7 @@ spec:
     kind: ClusterIssuer
     name: letsencrypt
   dnsNames:
+    - "${RELAY_ZONE}"
     - "*.${RELAY_ZONE}"
   privateKey:
     algorithm: ECDSA

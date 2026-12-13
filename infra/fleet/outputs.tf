@@ -3,8 +3,7 @@ output "core" {
 }
 
 # The user data the fleet controller's buys boot from (production.Boot):
-# @NODE_NAME@ is the node's name at its vendor, which becomes its cluster
-# node's.
+# @NODE_NAME@ is the relay's name, its cluster node's.
 output "relay_user_data" {
   sensitive = true
   value = templatefile("${path.module}/cloud-init.yaml.tftpl", {
@@ -18,6 +17,10 @@ output "relay_user_data" {
     node_labels = ["strims.gg/role=relay"]
     node_taints = ["strims.gg/role=relay:NoSchedule"]
   })
+}
+
+output "relay_zone" {
+  value = aws_route53_zone.relay.name
 }
 
 output "relay_zone_id" {

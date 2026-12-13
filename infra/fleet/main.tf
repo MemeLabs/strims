@@ -3,11 +3,13 @@ locals {
   # controller's buys, booted from relay_user_data (outputs.tf).
   core = { name = "ovh-vin-1", region = "US-EAST-VA-1", machine_type = "d2-4" }
 
-  # The core's names live under fleet., where a wildcard answers until
-  # they exist (dns.tf).
-  fleet_zone  = "fleet.${var.zone.name}"
+  # Prod's names are the root zone's, every other env's under <env>. The
+  # core's live under fleet., where a wildcard answers until they exist
+  # (dns.tf).
+  base        = var.env == "prod" ? var.zone.name : "${var.env}.${var.zone.name}"
+  fleet_zone  = "fleet.${local.base}"
   server_name = "k3s.${local.fleet_zone}"
-  relay_zone  = "relay.${var.zone.name}"
+  relay_zone  = "relay.${local.base}"
   # The in-cluster registry's fixed ClusterIP (k8s/registry.yaml); containerd
   # reaches it over the pod network.
   registry = "10.43.200.200:5000"

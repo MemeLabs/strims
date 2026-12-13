@@ -16,7 +16,6 @@ import (
 	"net/netip"
 	"regexp"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/MemeLabs/strims/infra/pkg/cloud"
@@ -41,7 +40,8 @@ type Relays interface {
 // Node is one of the fleet's nodes as an account lists it.
 type Node struct {
 	ID fleet.RelayID
-	// Name is its name at its vendor, the fleet's prefix included.
+	// Name is its name: its cluster node's, and its own DNS label in the
+	// zone. At its vendor it is "relay-<Env>-" and Name.
 	Name string
 	IPs  []netip.Addr
 }
@@ -60,11 +60,13 @@ type Reading struct {
 
 // Options are the fleet's settings.
 type Options struct {
-	// Fleet names the fleet: lower-case letters and digits, a letter
-	// first. Its nodes' names at the vendors begin "<Fleet>-".
-	Fleet string
-	// ZoneID is the relay zone's hosted zone and Zone its name; the relays'
-	// name is edge.<Zone>.
+	// Env names the fleet's environment, as tofu does: lower-case letters
+	// and digits, a letter first. Its nodes' names at the vendors begin
+	// "relay-" Env "-", so envs can share an account.
+	Env string
+	// ZoneID is the relay zone's hosted zone and Zone its name. Zone's own
+	// name routes viewers to their nearest relays, and each relay's own
+	// name is its Name under it.
 	ZoneID, Zone string
 	// Price is what a bad viewer-minute costs.
 	Price cloud.Money
@@ -79,7 +81,7 @@ type Options struct {
 // Boot is what the fleet's nodes boot from, added to each buy's spec.
 type Boot struct {
 	// UserData is their user data, each @NODE_NAME@ in it replaced by the
-	// node's name at its vendor.
+	// node's Name.
 	UserData string
 	SSHKeys  []string
 	Labels   map[string]string
@@ -110,15 +112,14 @@ var (
 	_ fleet.Lifecycle = (*World)(nil)
 )
 
-var fleetName = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
+var envName = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
 
 // New is the fleet o names, bought through accounts, its names at Route53
-// through api, and relays. Each relay's own name is its node's name at its
-// vendor under the zone.
+// through api, and relays.
 func New(accounts *cloud.Providers, api route53.API, relays Relays, o Options) (*World, error) {
 	switch {
-	case !fleetName.MatchString(o.Fleet):
-		return nil, fmt.Errorf("production: fleet %q isn't lower-case letters and digits, a letter first", o.Fleet)
+	case !envName.MatchString(o.Env):
+		return nil, fmt.Errorf("production: env %q isn't lower-case letters and digits, a letter first", o.Env)
 	case o.ZoneID == "" || o.Zone == "":
 		return nil, errors.New("production: no relay zone")
 	case relays == nil:
@@ -130,11 +131,11 @@ func New(accounts *cloud.Providers, api route53.API, relays Relays, o Options) (
 	if o.Rand == nil {
 		o.Rand = rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))
 	}
-	s := scope(accounts, o.Fleet+"-", o.Boot)
+	s := scope(accounts, "relay-"+o.Env+"-", o.Boot)
 	return &World{
 		o: o, accounts: s, relays: relays, t: &fleet.Telemetry{}, nodes: map[string][]*cloud.Node{},
-		dns:   route53.New(api, s, route53.Options{ZoneID: o.ZoneID, Name: "edge." + o.Zone}),
-		names: route53.NewNames(api, route53.NamesOptions{ZoneID: o.ZoneID, Zone: o.Zone, Prefix: o.Fleet + "-"}),
+		dns:   route53.New(api, s, route53.Options{ZoneID: o.ZoneID, Name: o.Zone}),
+		names: route53.NewNames(api, route53.NamesOptions{ZoneID: o.ZoneID, Zone: o.Zone}),
 	}, nil
 }
 
@@ -214,7 +215,7 @@ func (w *World) Refresh(ctx context.Context) error {
 			if o := own[id]; o != nil {
 				r.Serving, r.Locked, r.EgressMbps, r.Swarms, r.Ingress = o.Serving, o.Locked, o.EgressMbps, o.Swarms, o.Ingress
 			}
-			if as, ok := w.labels[w.o.Fleet+"-"+n.Name]; ok {
+			if as, ok := w.labels[n.Name]; ok {
 				r.Named = slices.Equal(as, route53.Firsts(slices.Concat(n.IPv4, n.IPv6)))
 			}
 			t.Relays = append(t.Relays, r)
@@ -265,7 +266,7 @@ func merge(leftovers []fleet.Leftover) []fleet.Leftover {
 func (w *World) node(account string, n *cloud.Node) Node {
 	return Node{
 		ID:   fleet.RelayID{Account: account, Node: n.ID},
-		Name: w.o.Fleet + "-" + n.Name,
+		Name: n.Name,
 		IPs:  slices.Concat(n.IPv4, n.IPv6),
 	}
 }
@@ -291,8 +292,8 @@ func (w *World) Unlock(ctx context.Context, relay fleet.RelayID) error {
 	return w.relays.Unlock(ctx, n)
 }
 
-// SetNamed gives each relay its own name: its node's name at its vendor
-// under the zone, at its first address of each family.
+// SetNamed gives each relay its own name: its Name under the zone, at its
+// first address of each family.
 func (w *World) SetNamed(ctx context.Context, relays []fleet.RelayID) (failed map[fleet.RelayID]error, err error) {
 	put := map[string][]netip.Addr{}
 	for _, id := range relays {
@@ -317,8 +318,8 @@ func (w *World) SetNamed(ctx context.Context, relays []fleet.RelayID) (failed ma
 
 // Forget deletes what l names.
 func (w *World) Forget(ctx context.Context, l fleet.Leftover) error {
-	if !strings.HasPrefix(l.Name, w.o.Fleet+"-") {
-		return fmt.Errorf("production: %s isn't a name of the fleet's", l.Name)
+	if !relayName(l.Name) {
+		return fmt.Errorf("production: %q isn't a relay's name", l.Name)
 	}
 	var errs []error
 	if len(l.Devices) > 0 || l.Node {
@@ -333,7 +334,7 @@ func (w *World) Forget(ctx context.Context, l fleet.Leftover) error {
 func (w *World) Now() time.Time { return w.o.Now() }
 
 // Accounts are the accounts as the fleet holds them: only its own nodes
-// exist, named without the fleet's prefix.
+// exist, named without their prefix at the vendor.
 func (w *World) Accounts() *cloud.Providers { return w.accounts }
 
 // Telemetry is the last Refresh's.

@@ -218,7 +218,7 @@ func newSvcFixture(t *testing.T) *svcFixture {
 	f.home = f.store(t, "home", homeURL)
 	var err error
 	f.svc, err = NewSvc(f.cluster, SvcOptions{
-		Fleet: "f1", Zone: zone, Password: "pw", Home: homeURL,
+		Profile: "fleet", Zone: zone, Password: "pw", Home: homeURL,
 		Dial: func(ctx context.Context, url string) (*apis.FrontendClient, error) {
 			f.dialed = append(f.dialed, url)
 			if to, ok := f.urls[url]; ok {
@@ -247,7 +247,7 @@ func (f *svcFixture) store(t *testing.T, device, url string) *store {
 // empty store, in the cluster at ip.
 func (f *svcFixture) relay(t *testing.T, name, ip, api string, ready bool) *store {
 	a := netip.MustParseAddr(api)
-	s := f.store(t, name, "ws://"+api+":8083/api")
+	s := f.store(t, name+"."+zone, "ws://"+api+":8083/api")
 	f.nodes = append(f.nodes, Node{ID: fleet.RelayID{Account: "a", Node: name}, Name: name, IPs: []netip.Addr{netip.MustParseAddr(ip)}})
 	f.cluster.nodes = append(f.cluster.nodes, kube.Node{Name: name, ExternalIPs: []netip.Addr{netip.MustParseAddr(ip)}, API: a, Ready: ready})
 	return s
@@ -264,14 +264,14 @@ func (f *svcFixture) report(t *testing.T, complete bool) *Reading {
 
 func TestSvcAdmitsOnlyListedNodes(t *testing.T) {
 	f := newSvcFixture(t)
-	f.relay(t, "f1-a", "203.0.113.1", "10.42.1.0", false)
-	f.relay(t, "f1-c", "203.0.113.3", "10.42.3.0", true)
-	f.nodes = append(f.nodes, Node{ID: fleet.RelayID{Account: "a", Node: "f1-b"}, Name: "f1-b", IPs: []netip.Addr{netip.MustParseAddr("203.0.113.2")}})
+	f.relay(t, "a", "203.0.113.1", "10.42.1.0", false)
+	f.relay(t, "c", "203.0.113.3", "10.42.3.0", true)
+	f.nodes = append(f.nodes, Node{ID: fleet.RelayID{Account: "a", Node: "b"}, Name: "b", IPs: []netip.Addr{netip.MustParseAddr("203.0.113.2")}})
 	f.cluster.nodes = append(f.cluster.nodes,
-		// An impostor of f1-b, a gone relay's node and an outsider.
-		kube.Node{Name: "f1-b", ExternalIPs: []netip.Addr{netip.MustParseAddr("198.51.100.9")}, API: netip.MustParseAddr("10.42.2.0")},
-		kube.Node{Name: "f1-gone", ExternalIPs: []netip.Addr{netip.MustParseAddr("203.0.113.7")}, API: netip.MustParseAddr("10.42.4.0")},
-		kube.Node{Name: "hz-fsn-1", ExternalIPs: []netip.Addr{netip.MustParseAddr("203.0.113.8")}, API: netip.MustParseAddr("10.42.9.0")},
+		// An impostor of b, a gone relay's node and one no relay can be.
+		kube.Node{Name: "b", ExternalIPs: []netip.Addr{netip.MustParseAddr("198.51.100.9")}, API: netip.MustParseAddr("10.42.2.0")},
+		kube.Node{Name: "gone", ExternalIPs: []netip.Addr{netip.MustParseAddr("203.0.113.7")}, API: netip.MustParseAddr("10.42.4.0")},
+		kube.Node{Name: "n5011-e868", ExternalIPs: []netip.Addr{netip.MustParseAddr("203.0.113.8")}, API: netip.MustParseAddr("10.42.9.0")},
 	)
 	r := f.report(t, false)
 	want := []fleet.RelayReport{{ID: f.nodes[0].ID, Locked: true}, {ID: f.nodes[1].ID, Serving: true}}
@@ -285,7 +285,7 @@ func TestSvcAdmitsOnlyListedNodes(t *testing.T) {
 		t.Errorf("unlocking the impostor: %v", err)
 	}
 	r = f.report(t, true)
-	wantLeft := []fleet.Leftover{{Name: "f1-b", Node: true}, {Name: "f1-gone", Node: true}}
+	wantLeft := []fleet.Leftover{{Name: "b", Node: true}, {Name: "gone", Node: true}}
 	if !reflect.DeepEqual(r.Leftovers, wantLeft) {
 		t.Errorf("leftovers %+v, want %+v", r.Leftovers, wantLeft)
 	}
@@ -299,10 +299,10 @@ func TestSvcAdmitsOnlyListedNodes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := f.svc.Forget(context.Background(), fleet.Leftover{Name: "hz-fsn-1", Node: true}); err == nil {
-		t.Error("forgot an outsider")
+	if err := f.svc.Forget(context.Background(), fleet.Leftover{Name: "n5011-e868", Node: true}); err == nil {
+		t.Error("forgot a node no relay can be")
 	}
-	if want := []string{"f1-b", "f1-gone"}; !slices.Equal(f.cluster.deleted, want) {
+	if want := []string{"b", "gone"}; !slices.Equal(f.cluster.deleted, want) {
 		t.Errorf("deleted %q, want %q", f.cluster.deleted, want)
 	}
 }
@@ -310,16 +310,16 @@ func TestSvcAdmitsOnlyListedNodes(t *testing.T) {
 func TestSvcPairsThenSignsIn(t *testing.T) {
 	f := newSvcFixture(t)
 	ctx := context.Background()
-	a := f.relay(t, "f1-a", "203.0.113.1", "10.42.1.0", false)
+	a := f.relay(t, "a", "203.0.113.1", "10.42.1.0", false)
 	f.report(t, false)
 	if err := f.svc.Unlock(ctx, f.nodes[0]); err != nil {
 		t.Fatal(err)
 	}
 	h := f.home
-	if h.profile.GetName() != "f1" || len(h.networks) != 1 || h.networks[0].ServerConfig.Name != "f1" || h.tokens != 1 || a.pairs != 1 {
+	if h.profile.GetName() != "fleet" || len(h.networks) != 1 || h.networks[0].ServerConfig.Name != "fleet" || h.tokens != 1 || a.pairs != 1 {
 		t.Fatalf("home %q with networks %v and %d tokens, %d pairings", h.profile.GetName(), h.networks, h.tokens, a.pairs)
 	}
-	if len(h.clients) != 1 || h.clients[0].GetWebsocketOptions().GetUrl() != "wss://edge."+zone+"/abcd" {
+	if len(h.clients) != 1 || h.clients[0].GetWebsocketOptions().GetUrl() != "wss://"+zone+"/abcd" {
 		t.Errorf("bootstrap clients %v", h.clients)
 	}
 	if err := f.svc.Unlock(ctx, f.nodes[0]); err != nil {
@@ -328,6 +328,10 @@ func TestSvcPairsThenSignsIn(t *testing.T) {
 	if h.tokens != 1 || a.signIns != 1 {
 		t.Errorf("a second unlock minted %d tokens and signed in %d times", h.tokens, a.signIns)
 	}
+	// An operator signs in from a laptop, and a device names a relay under
+	// another zone: neither is a relay's.
+	h.devices[100] = &profilev1.Device{Id: 100, Device: "laptop"}
+	h.devices[101] = &profilev1.Device{Id: 101, Device: "a.relay.example.org"}
 	if r := f.report(t, true); len(r.Leftovers) != 0 {
 		t.Errorf("leftovers %+v", r.Leftovers)
 	}
@@ -342,7 +346,7 @@ func TestSvcPairsThenSignsIn(t *testing.T) {
 		t.Errorf("re-pairing: %d tokens, networks %v, clients %v", h.tokens, h.networks, h.clients)
 	}
 	r := f.report(t, true)
-	if want := []fleet.Leftover{{Name: "f1-a", Devices: []uint64{first}}}; !reflect.DeepEqual(r.Leftovers, want) {
+	if want := []fleet.Leftover{{Name: "a", Devices: []uint64{first}}}; !reflect.DeepEqual(r.Leftovers, want) {
 		t.Fatalf("leftovers %+v, want %+v", r.Leftovers, want)
 	}
 	if err := f.svc.Forget(ctx, r.Leftovers[0]); err != nil {
@@ -361,24 +365,24 @@ func TestSvcPairsThenSignsIn(t *testing.T) {
 		t.Errorf("incomplete reading %+v", r)
 	}
 	r = f.report(t, true)
-	if want := []fleet.Leftover{{Name: "f1-a", Devices: []uint64{a.self}, Node: true}}; !reflect.DeepEqual(r.Leftovers, want) {
+	if want := []fleet.Leftover{{Name: "a", Devices: []uint64{a.self}, Node: true}}; !reflect.DeepEqual(r.Leftovers, want) {
 		t.Fatalf("leftovers %+v, want %+v", r.Leftovers, want)
 	}
 	if err := f.svc.Forget(ctx, r.Leftovers[0]); err != nil {
 		t.Fatal(err)
 	}
-	if len(h.devices) != 1 || h.devices[h.self] == nil || !slices.Equal(f.cluster.deleted, []string{"f1-a"}) {
-		t.Errorf("devices %v, deleted nodes %v; want the home's alone and f1-a deleted", h.devices, f.cluster.deleted)
+	if len(h.devices) != 3 || h.devices[h.self] == nil || h.devices[100] == nil || !slices.Equal(f.cluster.deleted, []string{"a"}) {
+		t.Errorf("devices %v, deleted nodes %v; want the home's and the others kept and a deleted", h.devices, f.cluster.deleted)
 	}
 }
 
 func TestSvcHomeDown(t *testing.T) {
 	f := newSvcFixture(t)
-	f.relay(t, "f1-a", "203.0.113.1", "10.42.1.0", false)
-	f.cluster.nodes = append(f.cluster.nodes, kube.Node{Name: "f1-gone"})
+	f.relay(t, "a", "203.0.113.1", "10.42.1.0", false)
+	f.cluster.nodes = append(f.cluster.nodes, kube.Node{Name: "gone"})
 	delete(f.urls, homeURL)
 	r, err := f.svc.Report(context.Background(), f.nodes, true)
-	if err == nil || r == nil || len(r.Relays) != 1 || !reflect.DeepEqual(r.Leftovers, []fleet.Leftover{{Name: "f1-gone", Node: true}}) {
+	if err == nil || r == nil || len(r.Relays) != 1 || !reflect.DeepEqual(r.Leftovers, []fleet.Leftover{{Name: "gone", Node: true}}) {
 		t.Errorf("Report = %+v, %v; want the relays and the cluster's leftovers with an error", r, err)
 	}
 	if err := f.svc.Unlock(context.Background(), f.nodes[0]); err == nil {

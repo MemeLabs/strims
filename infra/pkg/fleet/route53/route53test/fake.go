@@ -178,6 +178,9 @@ func (f *Fake) valid(sets []types.ResourceRecordSet) error {
 					return invalid("%s %s: no TTL or values", k.name, k.t)
 				}
 				for _, r := range s.ResourceRecords {
+					if s.Type != types.RRTypeA && s.Type != types.RRTypeAaaa {
+						break
+					}
 					a, err := netip.ParseAddr(aws.ToString(r.Value))
 					if err != nil || a.Is4() != (s.Type == types.RRTypeA) {
 						return invalid("%s %s: value %q", k.name, k.t, aws.ToString(r.Value))

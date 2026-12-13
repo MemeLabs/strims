@@ -8,8 +8,8 @@ Forward-looking work only. What exists is described by the code.
   checkpoint, a deleted device's too, and refuses more than 1,024
   replicas (`MAX_REPLICAS`), so a fleet profile whose relays come and go
   stops replicating once that many have paired.
-- Route cloud pushes to their ingress relay through the relays'
-  latency-routed name (`edge.<zone>`).
+- Route cloud pushes to their ingress relay through the relay zone's own
+  name, which routes by latency.
 - Have relays report what `fleet.Telemetry` carries: state, egress, the
   swarms they seed and their upload to each, and each swarm's viewers by
   where they are. A swarm's upload is a byte total the ppspp runner keeps
@@ -52,11 +52,11 @@ Forward-looking work only. What exists is described by the code.
   relays' autoseed rules.
 - Run the controller as a service: a Deployment on the core whose command
   builds `production.World` from the infra config's accounts and
-  `dns.relay_zone` key, tofu's `relay_zone_id`, and `Options.Boot` from
-  tofu's `relay_user_data` and the operator's SSH key, over a
-  `production.Svc` of the cluster it runs in (`kube.Open("")`) and the home
-  at `ws://home.strims:8083/api`. Its ServiceAccount's ClusterRole lists
-  and deletes nodes and lists pods in `strims`. It refreshes the World
+  `dns.relay_zone` key, tofu's env, `relay_zone` and `relay_zone_id`, and
+  `Options.Boot` from tofu's `relay_user_data` and the operator's SSH key,
+  over a `production.Svc` of the cluster it runs in (`kube.Open("")`) and
+  the home at `ws://home.strims:8083/api`. Its ServiceAccount's ClusterRole
+  gets, lists and deletes nodes and lists pods in `strims`. It refreshes the World
   before each `reconcile.Loop` step, ships the HiGHS binary, holds the
   accounts' credentials and the fleet profile's password in a Secret, and
   stores what a `fleet.Persistent` controller saves (milp's learned relay

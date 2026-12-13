@@ -41,9 +41,9 @@ resource "cloudflare_dns_record" "relay_ns" {
   ttl     = 300
 }
 
-# The dev zone sends and receives no mail.
+# The root zone sends and receives no mail.
 resource "cloudflare_dns_record" "no_mail" {
-  for_each = var.env == "dev" ? {
+  for_each = var.zone.no_mail ? {
     spf   = { name = var.zone.name, type = "TXT", content = "\"v=spf1 -all\"", priority = null }
     dmarc = { name = "_dmarc.${var.zone.name}", type = "TXT", content = "\"v=DMARC1; p=reject\"", priority = null }
     mx    = { name = var.zone.name, type = "MX", content = ".", priority = 0 }

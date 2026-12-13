@@ -76,7 +76,7 @@ func signedIn(t *testing.T, ctx context.Context, url string) *apis.FrontendClien
 		t.Fatal(err)
 	}
 	t.Cleanup(c.Close)
-	req := &authv1.SignInRequest{Credentials: &authv1.SignInRequest_Password_{Password: &authv1.SignInRequest_Password{Name: "f1", Password: "pw"}}}
+	req := &authv1.SignInRequest{Credentials: &authv1.SignInRequest_Password_{Password: &authv1.SignInRequest_Password{Name: "fleet", Password: "pw"}}}
 	if err := c.Auth.SignIn(ctx, req, &authv1.SignInResponse{}); err != nil {
 		t.Fatal(err)
 	}
@@ -104,20 +104,20 @@ func TestSvcIntegration(t *testing.T) {
 	homePort, relayPort := freePort(t), freePort(t)
 	svcProcess(t, bin, filepath.Join(dir, "home.redb"), homePort, "--device", "home")
 	relay := func() func() {
-		return svcProcess(t, bin, filepath.Join(dir, "relay.redb"), relayPort, "--device", "f1-a", "--hls-listen", "127.0.0.1:0", "--bootstrap-ws-url", "wss://edge."+zone)
+		return svcProcess(t, bin, filepath.Join(dir, "relay.redb"), relayPort, "--device", "a."+zone, "--hls-listen", "127.0.0.1:0", "--bootstrap-ws-url", "wss://"+zone)
 	}
 	stop := relay()
 
 	ip := netip.MustParseAddr("203.0.113.1")
-	c := &cluster{nodes: []kube.Node{{Name: "f1-a", ExternalIPs: []netip.Addr{ip}, API: netip.MustParseAddr("127.0.0.1")}}}
+	c := &cluster{nodes: []kube.Node{{Name: "a", ExternalIPs: []netip.Addr{ip}, API: netip.MustParseAddr("127.0.0.1")}}}
 	homeURL := fmt.Sprintf("ws://127.0.0.1:%d/api", homePort)
-	s, err := NewSvc(c, SvcOptions{Fleet: "f1", Zone: zone, Password: "pw", Home: homeURL, Port: relayPort})
+	s, err := NewSvc(c, SvcOptions{Profile: "fleet", Zone: zone, Password: "pw", Home: homeURL, Port: relayPort})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	nodes := []Node{{ID: fleet.RelayID{Account: "a", Node: "1"}, Name: "f1-a", IPs: []netip.Addr{ip}}}
+	nodes := []Node{{ID: fleet.RelayID{Account: "a", Node: "1"}, Name: "a", IPs: []netip.Addr{ip}}}
 	unlock := func() {
 		t.Helper()
 		r, err := s.Report(ctx, nodes, true)
@@ -138,20 +138,20 @@ func TestSvcIntegration(t *testing.T) {
 	if err := home.Network.List(ctx, &networkv1.ListNetworksRequest{}, networks); err != nil {
 		t.Fatal(err)
 	}
-	if len(networks.Networks) != 1 || networks.Networks[0].GetServerConfig().GetName() != "f1" {
-		t.Errorf("the home's networks %v, want f1 with its CA", networks.Networks)
+	if len(networks.Networks) != 1 || networks.Networks[0].GetServerConfig().GetName() != "fleet" {
+		t.Errorf("the home's networks %v, want fleet's with its CA", networks.Networks)
 	}
 	clients := &networkv1bootstrap.ListBootstrapClientsResponse{}
 	if err := home.Bootstrap.ListClients(ctx, &networkv1bootstrap.ListBootstrapClientsRequest{}, clients); err != nil {
 		t.Fatal(err)
 	}
 	if len(clients.BootstrapClients) != 1 {
-		t.Errorf("the home's bootstrap clients %v, want edge's", clients.BootstrapClients)
+		t.Errorf("the home's bootstrap clients %v, want the zone's", clients.BootstrapClients)
 	}
 	relayURL := fmt.Sprintf("ws://127.0.0.1:%d/api", relayPort)
 	first := currentDevice(t, ctx, signedIn(t, ctx, relayURL))
-	if first.GetDevice() != "f1-a" {
-		t.Errorf("the relay's device %v, want f1-a", first)
+	if first.GetDevice() != "a."+zone {
+		t.Errorf("the relay's device %v, want a.%s", first, zone)
 	}
 
 	stop()
@@ -160,10 +160,10 @@ func TestSvcIntegration(t *testing.T) {
 	if d := currentDevice(t, ctx, signedIn(t, ctx, relayURL)); d.GetId() != first.GetId() {
 		t.Errorf("after a restart the relay's device %v, want %v", d, first)
 	}
-	if err := s.Forget(ctx, fleet.Leftover{Name: "f1-a", Devices: []uint64{first.GetId()}, Node: true}); err != nil {
+	if err := s.Forget(ctx, fleet.Leftover{Name: "a", Devices: []uint64{first.GetId()}, Node: true}); err != nil {
 		t.Fatal(err)
 	}
 	if len(c.nodes) != 0 {
-		t.Errorf("cluster nodes %v after forgetting f1-a", c.nodes)
+		t.Errorf("cluster nodes %v after forgetting a", c.nodes)
 	}
 }
