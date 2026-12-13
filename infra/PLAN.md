@@ -38,22 +38,16 @@ Forward-looking work only. What exists is described by the code.
   `ExternalIP` (k3s's `node-external-ip`, the VM's public address), from
   the same node watch: the k3s join token rides in user data, so a node
   joined with a leaked one would otherwise be handed the fleet's password.
-- Build a production `reconcile.World`: the accounts in `infra/pkg/cloud`,
-  `SwarmControl` as relays' autoseed rules, and `DNS` as
-  `infra/pkg/fleet/route53` opened with the `dns.relay_zone` key. Its
-  `Routed` gives the reports' `Routed`; the telemetry's `Strays` are the
-  relays it gives as astray and those it gives whose nodes no account
-  lists, and an account whose list failed contributes none.
-  Its telemetry lists the accounts' nodes that carry the fleet's label,
-  booting ones included, with their names and paid-through times, beside
-  the relays' reports: from reports alone milp buys a booting node again at
-  each solve, and from every node it would retire the k3s server.
+- Implement `production.Relays` over the relays' `strims-svc` APIs:
+  `Report` from their reports, and `SwarmControl` as their autoseed rules.
 - Boot a bought node into a relay from its `NodeSpec`: user data that
   joins the fleet's k3s cluster with the fleet's labels, as
   `infra/fleet/cloud-init.yaml.tftpl` does, so the relay DaemonSet and its
   certificate reach it. milp buys with a name, location and plan alone.
-- Run the controller as a service: a command that builds the production
-  `reconcile.World` and steps `reconcile.Loop`, ships the HiGHS binary,
+- Run the controller as a service: a command that builds
+  `production.World` from the infra config's accounts and `dns.relay_zone`
+  key and tofu's `relay_zone_id`, refreshes it before each
+  `reconcile.Loop` step, ships the HiGHS binary,
   holds the accounts' credentials and the fleet profile's password, and
   stores what a `fleet.Persistent` controller saves (milp's learned relay
   shares) across its restarts.
