@@ -19,12 +19,15 @@ Forward-looking work only. What exists is described by the code.
   swarms they seed and their upload to each, and each swarm's demand as
   their peer index shows it. A viewer opening a swarm publishes a record
   for it to its links and searches the index for holders: a relay reports
-  the hosts whose records for a swarm it holds and the searches for it
-  that reach it, and the controller counts each viewer once across
-  relays. That aggregate demand drives placement, in place of the relay a
-  viewer bootstrapped through (`SwarmReport.Viewers` today): a viewer
-  finds an autoseeding relay near it through peer exchange, whichever
-  relay it bootstrapped through.
+  per swarm the exact set of hosts whose records it holds, each as the
+  first 4 bytes of its host id's SHA-256, and the searches for it that
+  reach it, and the controller counts each viewer once by the sets'
+  union across relays. The store's bound (`peer_index_max_records`, 5,120
+  records per network) holds a relay's sets to 20 KiB; raise it on relays
+  that undercount. That aggregate demand drives placement, in place of
+  the relay a viewer bootstrapped through (`SwarmReport.Viewers` today):
+  a viewer finds an autoseeding relay near it through peer exchange,
+  whichever relay it bootstrapped through.
 - Let `strims.debug.v1.Debug`'s `ReadMetrics` and `WatchMetrics` take a
   field mask and answer only the parts of the snapshot it names: a
   relay's snapshot holds every link and every peer's channels, which grow
