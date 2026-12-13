@@ -56,6 +56,9 @@ type Sim struct {
 	providers *cloud.Providers
 
 	streams []*stream
+	// records are the DNS name's records, by relay: a node's outlives it
+	// until it is unrouted.
+	records map[fleet.RelayID]*node
 	// routed are the relays the DNS name answered with at each tick.
 	routed    [][]*node
 	telemetry []*fleet.Telemetry
@@ -145,7 +148,7 @@ func newSim(sc *Scenario, mk func() fleet.Controller, o Options) (*Sim, error) {
 	}
 	s := &Sim{
 		sc: sc, seed: o.Seed, opts: o, trace: tr, start: tr.Start, tick: tr.Tick, now: tr.Start,
-		snap: snap, byName: map[string]*account{}, streams: make([]*stream, len(tr.Streams)),
+		snap: snap, byName: map[string]*account{}, streams: make([]*stream, len(tr.Streams)), records: map[fleet.RelayID]*node{},
 		ctrl: ctrl, mk: mk, ctrlRand: draw.Stream(o.Seed, "controller/"+ctrl.Name()), faults: map[string]*rand.Rand{},
 		every: max(1, int((ctrl.Interval()+tr.Tick-1)/tr.Tick)),
 	}
@@ -198,7 +201,9 @@ func newSim(sc *Scenario, mk func() fleet.Controller, o Options) (*Sim, error) {
 		a.next++
 		n := a.add(fmt.Sprintf("%s-%d", a.snap.Name, a.next), cloud.NodeSpec{Name: fmt.Sprintf("initial-%d", i)}, o, a.plans[in.Plan], term, s.start, s.start)
 		n.servingAt = s.start
-		n.routed = in.Routed
+		if in.Routed {
+			s.records[n.id()] = n
+		}
 	}
 	if o.Oracle {
 		s.oracle = newOracle(s)
@@ -363,11 +368,9 @@ func (s *Sim) call(a action, f Fault, do func()) error {
 // routedNow are the relays the name answers with: routed and serving.
 func (s *Sim) routedNow() []*node {
 	var ns []*node
-	for _, a := range s.accounts {
-		for _, n := range a.live() {
-			if n.routed && n.serving() {
-				ns = append(ns, n)
-			}
+	for _, id := range sortedRelays(s.records) {
+		if n := s.records[id]; n.serving() {
+			ns = append(ns, n)
 		}
 	}
 	return ns
@@ -575,10 +578,9 @@ func (s *Sim) connectPushes() {
 	}
 }
 
-// stopRelay takes a relay that stops serving out of its routing, swarms
-// and pushes.
+// stopRelay takes a relay that stops serving out of its swarms and pushes;
+// its DNS records stay until it is unrouted.
 func (s *Sim) stopRelay(n *node) {
-	n.routed = false
 	for _, st := range s.liveStreams() {
 		delete(st.assigned, n.id())
 		st.holdersAt = 0
@@ -683,7 +685,7 @@ func (s *Sim) report() *fleet.Telemetry {
 		for _, n := range a.live() {
 			r := fleet.RelayReport{
 				ID: n.id(), Name: n.n.Name, Location: n.n.Location, Plan: n.n.Plan, State: n.n.State, CreatedAt: n.n.CreatedAt,
-				Serving: n.serving(), Routed: n.routed, EgressMbps: n.egressMbps, Ingress: ingress[n],
+				Serving: n.serving(), Routed: s.records[n.id()] != nil, EgressMbps: n.egressMbps, Ingress: ingress[n],
 			}
 			r.PaidThrough, _ = a.bill.PaidThrough(n.n.ID, s.now)
 			for id := range n.swarms {
@@ -691,6 +693,11 @@ func (s *Sim) report() *fleet.Telemetry {
 			}
 			slices.Sort(r.Swarms)
 			t.Relays = append(t.Relays, r)
+		}
+	}
+	for _, id := range sortedRelays(s.records) {
+		if s.records[id].gone() {
+			t.Strays = append(t.Strays, id)
 		}
 	}
 	return t
@@ -781,22 +788,25 @@ func (e *env) Unassign(_ context.Context, swarm fleet.SwarmID, relay fleet.Relay
 }
 
 func (e *env) SetRouted(_ context.Context, relay fleet.RelayID, routed bool) error {
-	n := e.s.node(relay)
+	s := e.s
+	if !routed {
+		if s.records[relay] == nil {
+			return nil
+		}
+		return s.call(action{kind: "unroute", relay: relay}, s.sc.Actions.Route, func() { delete(s.records, relay) })
+	}
+	n := s.node(relay)
 	if n == nil || n.n.State == cloud.StateDeleting || n.n.State == cloud.StateFailed {
 		err := fmt.Errorf("sim: no relay %v: %w", relay, cloud.ErrNotFound)
-		e.s.record(action{kind: "route", relay: relay, err: err})
+		s.record(action{kind: "route", relay: relay, err: err})
 		return err
 	}
-	if n.routed == routed {
+	if s.records[relay] != nil {
 		return nil
 	}
-	kind := "route"
-	if !routed {
-		kind = "unroute"
-	}
-	return e.s.call(action{kind: kind, relay: relay}, e.s.sc.Actions.Route, func() {
-		if n := e.s.node(relay); n != nil && n.n.State != cloud.StateDeleting && n.n.State != cloud.StateFailed {
-			n.routed = routed
+	return s.call(action{kind: "route", relay: relay}, s.sc.Actions.Route, func() {
+		if n := s.node(relay); n != nil && n.n.State != cloud.StateDeleting && n.n.State != cloud.StateFailed {
+			s.records[relay] = n
 		}
 	})
 }

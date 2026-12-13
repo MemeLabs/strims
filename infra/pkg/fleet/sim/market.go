@@ -63,7 +63,6 @@ type node struct {
 	// serving.
 	stuck, dark bool
 
-	routed bool
 	swarms map[fleet.SwarmID]bool
 	// egressMbps is the last tick's egress.
 	egressMbps float64

@@ -316,8 +316,14 @@ func (r *Reconciler) confirm(now time.Time, raw *fleet.Telemetry) {
 			delete(r.created, id)
 		}
 	}
+	stray := map[fleet.RelayID]bool{}
+	for _, id := range raw.Strays {
+		stray[id] = true
+	}
 	for id, f := range r.routes {
-		if rr := rep[id]; rr == nil || rr.Routed == f.want || late(f.at) {
+		rr := rep[id]
+		// A stray's unroute holds while the reports list the stray.
+		if late(f.at) || rr == nil && !(stray[id] && !f.want) || rr != nil && rr.Routed == f.want {
 			delete(r.routes, id)
 		}
 	}
@@ -363,6 +369,11 @@ func (r *Reconciler) env(w World) *env {
 	now, raw := w.Now(), w.Telemetry()
 	r.confirm(now, raw)
 	t := &fleet.Telemetry{AsOf: raw.AsOf, Relays: slices.Clone(raw.Relays), Swarms: slices.Clone(raw.Swarms)}
+	for _, id := range raw.Strays {
+		if f := r.routes[id]; f == nil || f.want {
+			t.Strays = append(t.Strays, id)
+		}
+	}
 	idx := map[fleet.RelayID]int{}
 	for i := range t.Relays {
 		idx[t.Relays[i].ID] = i
@@ -458,13 +469,16 @@ func (r *Reconciler) apply(ctx context.Context, w World, d *fleet.Desired, shown
 
 	for _, id := range ids {
 		rr := rep[id]
-		if d.Keep[id] || rr == nil || rr.State == cloud.StateDeleting || r.deletes[id] != nil {
+		if d.Keep[id] || rr == nil {
 			continue
 		}
 		if routed(id) {
 			if err := r.route(ctx, w, id, false); err != nil {
 				return err
 			}
+		}
+		if rr.State == cloud.StateDeleting || r.deletes[id] != nil {
+			continue
 		}
 		// A serving relay goes once the reports show it unrouted for the
 		// TTL.
@@ -477,6 +491,16 @@ func (r *Reconciler) apply(ctx context.Context, w World, d *fleet.Desired, shown
 			}
 		}
 		if err := r.delete(ctx, w, id); err != nil {
+			return err
+		}
+	}
+
+	// Strays go whatever the controller wants.
+	for _, id := range slices.SortedFunc(slices.Values(raw.Strays), compareRelays) {
+		if f := r.routes[id]; f != nil && !f.want {
+			continue
+		}
+		if err := r.route(ctx, w, id, false); err != nil {
 			return err
 		}
 	}

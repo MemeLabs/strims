@@ -31,8 +31,12 @@ type world struct {
 	calls  []string
 	// fail is the error each call key returns, until removed.
 	fail map[string]error
-	full map[fleet.RelayID]bool
-	next int
+	// lost are call keys that return nil and do nothing, until removed.
+	lost map[string]bool
+	// strays are records of relays gone.
+	strays map[fleet.RelayID]bool
+	full   map[fleet.RelayID]bool
+	next   int
 }
 
 type relay struct {
@@ -46,6 +50,7 @@ func newWorld(accounts ...string) *world {
 	w := &world{
 		now: time.Date(2027, 1, 4, 0, 0, 0, 0, time.UTC), ps: &cloud.Providers{FX: cloud.FX{Base: "EUR"}},
 		relays: map[fleet.RelayID]*relay{}, swarms: map[fleet.SwarmID]*fleet.RelayID{}, fail: map[string]error{}, full: map[fleet.RelayID]bool{},
+		lost: map[string]bool{}, strays: map[fleet.RelayID]bool{},
 	}
 	for _, a := range accounts {
 		w.ps.List = append(w.ps.List, &account{w: w, name: a})
@@ -87,7 +92,16 @@ func (w *world) report() {
 		}
 		t.Swarms = append(t.Swarms, sr)
 	}
+	t.Strays = slices.SortedFunc(maps.Keys(w.strays), compareRelays)
 	w.rep = t
+}
+
+// vanish takes a relay's node away and leaves its record if it had one.
+func (w *world) vanish(id fleet.RelayID) {
+	if w.relays[id].routed {
+		w.strays[id] = true
+	}
+	delete(w.relays, id)
 }
 
 func compareRelays(a, b fleet.RelayID) int {
@@ -138,8 +152,13 @@ func (w *world) SetRouted(_ context.Context, id fleet.RelayID, on bool) error {
 	if !on {
 		verb = "unroute"
 	}
-	if err := w.call(verb + " " + id.Node); err != nil {
+	key := verb + " " + id.Node
+	if err := w.call(key); err != nil || w.lost[key] {
 		return err
+	}
+	if !on && w.strays[id] {
+		delete(w.strays, id)
+		return nil
 	}
 	r := w.relays[id]
 	if r == nil {
@@ -526,4 +545,41 @@ func TestOnlyShownRelaysRetire(t *testing.T) {
 	if got := step(t, l, w); !slices.Contains(got, "delete n1") || slices.ContainsFunc(got, func(s string) bool { return strings.HasSuffix(s, "n2") }) {
 		t.Errorf("calls %q", got)
 	}
+}
+
+func TestUnroutesStrays(t *testing.T) {
+	w := newWorld("a")
+	r1, r2 := w.add("a", "r1", true), w.add("a", "r2", true)
+	w.report()
+	l := &reconcile.Loop{Controller: &fixed{want: keepAll(nil)}, Reconciler: reconcile.New(config())}
+	want(t, "settled", step(t, l, w))
+	w.vanish(r1)
+	w.vanish(r2)
+	w.lost["unroute n1"] = true
+	w.fail["unroute n2"] = errors.New("timeout")
+	w.report()
+	want(t, "strays", step(t, l, w), "unroute n1", "unroute n2")
+	delete(w.lost, "unroute n1")
+	delete(w.fail, "unroute n2")
+	// n1's unroute, lost, holds until its deadline; n2's backs off.
+	want(t, "backing off", step(t, l, w))
+	want(t, "backed off", step(t, l, w), "unroute n2")
+	w.report()
+	want(t, "held 3", step(t, l, w))
+	want(t, "held 4", step(t, l, w))
+	want(t, "deadline", step(t, l, w), "unroute n1")
+	w.report()
+	want(t, "gone", step(t, l, w))
+	if len(w.strays) != 0 {
+		t.Errorf("strays left: %v", w.strays)
+	}
+}
+
+func TestUnroutesARelayBeingDeleted(t *testing.T) {
+	w := newWorld("a")
+	r1 := w.add("a", "r1", true)
+	w.relays[r1].state = cloud.StateDeleting
+	w.report()
+	l := &reconcile.Loop{Controller: &fixed{want: func(fleet.Env) *fleet.Desired { return fleet.NewDesired() }}, Reconciler: reconcile.New(config())}
+	want(t, "deleting", step(t, l, w), "unroute n1")
 }

@@ -5940,7 +5940,7 @@ sims = ["fleetsim"]
 grain = "tick of the run, from 0 through its last"
 keys = "k, tick"
 joins = "fleet_swarm_ticks USING (k, src, tick); fleet_actions USING (k, src, tick)"
-description = "The fleet at each tick: its viewers and streams, its relays live, serving and routed, their egress and capacity, the streams' demand, and what the accounts have charged so far."
+description = "The fleet at each tick: its viewers and streams, its relays live, serving, routed and stray, their egress and capacity, the streams' demand, and what the accounts have charged so far."
 
 [columns.fleet_ticks.tick]
 sims = ["fleetsim"]
@@ -5976,7 +5976,12 @@ description = "The relays running and booted at the tick, able to carry swarms a
 [columns.fleet_ticks.relays_routed]
 sims = ["fleetsim"]
 type = "int"
-description = "The relays the DNS name answers with at the tick."
+description = "The live nodes the DNS name has records for at the tick."
+
+[columns.fleet_ticks.relays_stray]
+sims = ["fleetsim"]
+type = "int"
+description = "The nodes gone at the tick that the DNS name still has records for: strays, which the reconciler unroutes."
 
 [columns.fleet_ticks.egress_mbps]
 sims = ["fleetsim"]

@@ -96,8 +96,11 @@ type fleetTicksRow struct {
 	RelaysLive int64
 	// The relays running and booted at the tick, able to carry swarms and bootstrap viewers.
 	RelaysServing int64
-	// The relays the DNS name answers with at the tick.
+	// The live nodes the DNS name has records for at the tick.
 	RelaysRouted int64
+	// The nodes gone at the tick that the DNS name still has records for: strays, which the
+	// reconciler unroutes.
+	RelaysStray int64
 	// What the live nodes sent at the tick.
 	EgressMbps float64
 	// The serving relays' egress capacity at the tick.
@@ -117,6 +120,7 @@ var fleetTicksSpec = &tableSpec{name: "fleet_ticks", zstd: false, columns: []col
 	{"relays_live", "BIGINT"},
 	{"relays_serving", "BIGINT"},
 	{"relays_routed", "BIGINT"},
+	{"relays_stray", "BIGINT"},
 	{"egress_mbps", "DOUBLE"},
 	{"capacity_mbps", "DOUBLE"},
 	{"demand_mbps", "DOUBLE"},
@@ -126,7 +130,7 @@ var fleetTicksSpec = &tableSpec{name: "fleet_ticks", zstd: false, columns: []col
 func (fleetTicksRow) spec() *tableSpec { return fleetTicksSpec }
 
 func (r fleetTicksRow) values() []any {
-	return []any{r.Tick, r.TS, r.Viewers, r.Streams, r.RelaysLive, r.RelaysServing, r.RelaysRouted, r.EgressMbps, r.CapacityMbps, r.DemandMbps, r.Charged}
+	return []any{r.Tick, r.TS, r.Viewers, r.Streams, r.RelaysLive, r.RelaysServing, r.RelaysRouted, r.RelaysStray, r.EgressMbps, r.CapacityMbps, r.DemandMbps, r.Charged}
 }
 
 // fleetSwarmTicksRow is a row of the `fleet_swarm_ticks` table: a row per live stream at a tick.

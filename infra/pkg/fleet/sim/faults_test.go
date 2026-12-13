@@ -15,7 +15,9 @@ import (
 
 // TestFaults runs two days of the faults scenario, restarting every few
 // hours, under each controller: no step error ends the run, no name is
-// created twice, and no node is deleted within the DNS TTL of its unroute.
+// created twice, no node is deleted within the DNS TTL of its unroute, and
+// no record outlives its node by an hour, which would take its unroute
+// failing six times running.
 func TestFaults(t *testing.T) {
 	for _, cn := range controllers.Names() {
 		t.Run(cn, func(t *testing.T) {
@@ -33,6 +35,9 @@ func TestFaults(t *testing.T) {
 				t.Fatalf("step error %q, %d restarts, %d creates", r.StepError, r.Restarts, r.Creates)
 			}
 			names(t, dir)
+			if r.MaxStray > time.Hour {
+				t.Errorf("a record outlived its node by %v", r.MaxStray)
+			}
 			col, actions := readTable(t, dir, "fleet_actions")
 			faults := map[string]int{}
 			unrouted := map[string]float64{}

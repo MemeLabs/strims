@@ -91,6 +91,8 @@ type Result struct {
 	StepError   string `json:",omitempty"`
 	// Restarts are the controller's restarts.
 	Restarts int
+	// MaxStray is the longest a DNS record outlived its node.
+	MaxStray time.Duration
 	// StepWall is the controller's wall time.
 	StepWall time.Duration `json:"-"`
 	// row is the run's row, as fields.go declares it.
@@ -110,6 +112,7 @@ type metrics struct {
 	stepWall      time.Duration
 	stepErr       error
 	failedSteps   int
+	maxStray      time.Duration
 }
 
 // hist is weighted values.
@@ -368,7 +371,7 @@ func (s *Sim) base(x float64, cur string) (float64, error) {
 }
 
 func (s *Sim) writeTick() error {
-	var live, serving, routed int
+	var live, serving, routed, stray int
 	var egress, capacity float64
 	for _, a := range s.accounts {
 		for _, n := range a.live() {
@@ -377,10 +380,15 @@ func (s *Sim) writeTick() error {
 				serving++
 				capacity += n.capMbps
 			}
-			if n.routed {
-				routed++
-			}
 			egress += n.egressMbps
+		}
+	}
+	for _, n := range s.records {
+		if n.gone() {
+			stray++
+			s.m.maxStray = max(s.m.maxStray, s.now.Sub(n.goneAt))
+		} else {
+			routed++
 		}
 	}
 	s.m.peak = max(s.m.peak, serving)
@@ -402,7 +410,7 @@ func (s *Sim) writeTick() error {
 	}
 	s.out.ticks.write(fleetTicksRow{
 		Tick: int64(s.k), TS: s.since(), Viewers: int64(viewers), Streams: int64(len(streams)), RelaysLive: int64(live),
-		RelaysServing: int64(serving), RelaysRouted: int64(routed), EgressMbps: egress, CapacityMbps: capacity,
+		RelaysServing: int64(serving), RelaysRouted: int64(routed), RelaysStray: int64(stray), EgressMbps: egress, CapacityMbps: capacity,
 		DemandMbps: demandMbps, Charged: c.Total().Amount,
 	})
 	return nil
@@ -437,7 +445,7 @@ func (s *Sim) finish() (*Result, error) {
 		IngressDrops: s.m.ingressDrops, Creates: s.m.counts["create"], CreateErrors: s.m.errors["create"],
 		Deletes: s.m.counts["delete"], Failures: s.m.counts["fail"], Assigns: s.m.counts["assign"], Unassigns: s.m.counts["unassign"],
 		PeakRelays: s.m.peak, RelayHours: s.m.relayHours, StepWall: s.m.stepWall, FailedSteps: s.m.failedSteps + s.loop.FailedSteps,
-		Restarts: s.m.counts["restart"],
+		Restarts: s.m.counts["restart"], MaxStray: s.m.maxStray,
 	}
 	if s.m.stepErr != nil {
 		r.StepError = s.m.stepErr.Error()

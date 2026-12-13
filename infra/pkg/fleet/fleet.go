@@ -112,6 +112,9 @@ type Telemetry struct {
 	AsOf   time.Time
 	Relays []RelayReport
 	Swarms []SwarmReport
+	// Strays are relays the DNS name has records for whose nodes the
+	// accounts don't list.
+	Strays []RelayID
 }
 
 // RelayReport is a relay's report.
@@ -127,7 +130,8 @@ type RelayReport struct {
 	// PaidThrough is when the node's current billing increment ends.
 	PaidThrough time.Time
 	// Serving is true once the relay's node runs and its service is up.
-	Serving    bool
+	Serving bool
+	// Routed is whether the DNS name has records for it.
 	Routed     bool
 	EgressMbps float64
 	// Swarms are the swarms assigned to it.
