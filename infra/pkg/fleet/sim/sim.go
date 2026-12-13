@@ -778,7 +778,7 @@ func (s *Sim) report() *fleet.Telemetry {
 		for _, n := range a.live() {
 			r := fleet.RelayReport{
 				ID: n.id(), Name: n.n.Name, Location: n.n.Location, Plan: n.n.Plan, State: n.n.State, CreatedAt: n.n.CreatedAt,
-				Serving: n.serving(), Routed: s.records[n.id()] != nil, EgressMbps: n.egressMbps, Ingress: ingress[n],
+				Serving: n.serving(), Routed: s.records[n.id()] != nil, Named: true, EgressMbps: n.egressMbps, Ingress: ingress[n],
 			}
 			r.PaidThrough, _ = a.bill.PaidThrough(n.n.ID, s.now)
 			for id := range n.swarms {
@@ -806,6 +806,10 @@ func (e *env) Accounts() *cloud.Providers { return e.s.providers }
 func (e *env) Rand() *rand.Rand           { return e.s.ctrlRand }
 func (e *env) Swarms() fleet.SwarmControl { return e }
 func (e *env) DNS() fleet.DNS             { return e }
+
+// Lifecycle is the relays' life beside their nodes, which the run leaves
+// out: a relay is named and unlocked once it serves, and leaves nothing.
+func (e *env) Lifecycle() fleet.Lifecycle { return lifecycle{} }
 
 func (e *env) Price() cloud.Money {
 	return cloud.Money{Amount: e.s.sc.Price, Currency: e.s.snap.FX.Base}
@@ -973,3 +977,12 @@ func (o *oracle) Home(swarm fleet.SwarmID) (geo.City, bool) {
 	}
 	return 0, false
 }
+
+// lifecycle is a fleet.Lifecycle with nothing to do.
+type lifecycle struct{}
+
+func (lifecycle) Unlock(context.Context, fleet.RelayID) error { return nil }
+func (lifecycle) SetNamed(context.Context, []fleet.RelayID) (map[fleet.RelayID]error, error) {
+	return nil, nil
+}
+func (lifecycle) Forget(context.Context, fleet.Leftover) error { return nil }

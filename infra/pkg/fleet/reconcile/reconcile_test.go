@@ -36,13 +36,16 @@ type world struct {
 	// strays are records of relays gone.
 	strays map[fleet.RelayID]bool
 	full   map[fleet.RelayID]bool
-	next   int
+	// leftovers are by name.
+	leftovers map[string]fleet.Leftover
+	next      int
 }
 
 type relay struct {
 	name, plan, loc string
 	state           cloud.State
 	serving, routed bool
+	locked, named   bool
 	swarms          map[fleet.SwarmID]bool
 }
 
@@ -50,7 +53,7 @@ func newWorld(accounts ...string) *world {
 	w := &world{
 		now: time.Date(2027, 1, 4, 0, 0, 0, 0, time.UTC), ps: &cloud.Providers{FX: cloud.FX{Base: "EUR"}},
 		relays: map[fleet.RelayID]*relay{}, swarms: map[fleet.SwarmID]*fleet.RelayID{}, fail: map[string]error{}, full: map[fleet.RelayID]bool{},
-		lost: map[string]bool{}, strays: map[fleet.RelayID]bool{},
+		lost: map[string]bool{}, strays: map[fleet.RelayID]bool{}, leftovers: map[string]fleet.Leftover{},
 	}
 	for _, a := range accounts {
 		w.ps.List = append(w.ps.List, &account{w: w, name: a})
@@ -59,11 +62,11 @@ func newWorld(accounts ...string) *world {
 	return w
 }
 
-// add makes a serving relay.
+// add makes a serving, named relay.
 func (w *world) add(account, name string, routed bool, swarms ...fleet.SwarmID) fleet.RelayID {
 	w.next++
 	id := fleet.RelayID{Account: account, Node: fmt.Sprintf("n%d", w.next)}
-	r := &relay{name: name, plan: "p", loc: "l", state: cloud.StateRunning, serving: true, routed: routed, swarms: map[fleet.SwarmID]bool{}}
+	r := &relay{name: name, plan: "p", loc: "l", state: cloud.StateRunning, serving: true, routed: routed, named: true, swarms: map[fleet.SwarmID]bool{}}
 	for _, s := range swarms {
 		r.swarms[s] = true
 		if _, ok := w.swarms[s]; !ok {
@@ -80,7 +83,7 @@ func (w *world) report() {
 		r := w.relays[id]
 		t.Relays = append(t.Relays, fleet.RelayReport{
 			ID: id, Name: r.name, Plan: r.plan, Location: r.loc, State: r.state, Serving: r.serving, Routed: r.routed,
-			Swarms: slices.Sorted(maps.Keys(r.swarms)),
+			Locked: r.locked, Named: r.named, Swarms: slices.Sorted(maps.Keys(r.swarms)),
 		})
 	}
 	for _, s := range slices.Sorted(maps.Keys(w.swarms)) {
@@ -93,6 +96,9 @@ func (w *world) report() {
 		t.Swarms = append(t.Swarms, sr)
 	}
 	t.Strays = slices.SortedFunc(maps.Keys(w.strays), compareRelays)
+	for _, name := range slices.Sorted(maps.Keys(w.leftovers)) {
+		t.Leftovers = append(t.Leftovers, w.leftovers[name])
+	}
 	w.rep = t
 }
 
@@ -113,6 +119,7 @@ func (w *world) Accounts() *cloud.Providers  { return w.ps }
 func (w *world) Telemetry() *fleet.Telemetry { return w.rep }
 func (w *world) Swarms() fleet.SwarmControl  { return w }
 func (w *world) DNS() fleet.DNS              { return w }
+func (w *world) Lifecycle() fleet.Lifecycle  { return w }
 func (w *world) Price() cloud.Money          { return cloud.Money{Amount: 0.01, Currency: "EUR"} }
 func (w *world) Rand() *rand.Rand            { return rand.New(rand.NewPCG(1, 2)) }
 func (w *world) Oracle() fleet.Oracle        { return nil }
@@ -182,6 +189,52 @@ func (w *world) SetRouted(_ context.Context, routed map[fleet.RelayID]bool) (map
 		}
 	}
 	return failed, nil
+}
+
+func (w *world) Unlock(_ context.Context, id fleet.RelayID) error {
+	key := "unlock " + id.Node
+	if err := w.call(key); err != nil || w.lost[key] {
+		return err
+	}
+	r := w.relays[id]
+	if r == nil {
+		return cloud.ErrNotFound
+	}
+	r.locked = false
+	return nil
+}
+
+// SetNamed is one call; failing or lost, it fails or loses the whole
+// update.
+func (w *world) SetNamed(_ context.Context, ids []fleet.RelayID) (map[fleet.RelayID]error, error) {
+	key := "name"
+	for _, id := range ids {
+		key += " " + id.Node
+	}
+	if err := w.call(key); err != nil || w.lost[key] {
+		return nil, err
+	}
+	var failed map[fleet.RelayID]error
+	for _, id := range ids {
+		if r := w.relays[id]; r != nil {
+			r.named = true
+		} else {
+			if failed == nil {
+				failed = map[fleet.RelayID]error{}
+			}
+			failed[id] = cloud.ErrNotFound
+		}
+	}
+	return failed, nil
+}
+
+func (w *world) Forget(_ context.Context, l fleet.Leftover) error {
+	key := "forget " + l.Name
+	if err := w.call(key); err != nil || w.lost[key] {
+		return err
+	}
+	delete(w.leftovers, l.Name)
+	return nil
 }
 
 // account sells plan p at locations l and m.
@@ -497,6 +550,8 @@ func TestLimitsAndFrozen(t *testing.T) {
 
 	w = newWorld("a")
 	r1 := w.add("a", "r1", false)
+	w.relays[r1].locked, w.relays[r1].named = true, false
+	w.leftovers["x"] = fleet.Leftover{Name: "x", Node: true}
 	w.swarms["s1"] = nil
 	w.report()
 	var would []string
@@ -510,7 +565,7 @@ func TestLimitsAndFrozen(t *testing.T) {
 	}
 	l = &reconcile.Loop{Controller: &fixed{want: keepAll([]fleet.RelayID{r1}, "x")}, Reconciler: rc}
 	want(t, "frozen", step(t, l, w))
-	if !slices.Equal(would, []string{"route", "create", "assign"}) {
+	if !slices.Equal(would, []string{"route", "name", "unlock", "forget", "create", "assign"}) {
 		t.Errorf("frozen would %q", would)
 	}
 }
@@ -663,4 +718,93 @@ func TestRoutesAnAstrayRelayAgain(t *testing.T) {
 	if len(w.strays) != 0 || !w.relays[r1].routed || w.relays[r2].routed {
 		t.Errorf("strays %v, r1 routed %v, r2 routed %v", w.strays, w.relays[r1].routed, w.relays[r2].routed)
 	}
+}
+
+// TestUnlocksKeptRelays unlocks the running relays the controller keeps
+// that report locked, again after a restart locks one, and backs a failed
+// unlock off.
+func TestUnlocksKeptRelays(t *testing.T) {
+	w := newWorld("a")
+	r1, r2, r3 := w.add("a", "r1", false), w.add("a", "r2", false), w.add("a", "r3", false)
+	for _, id := range []fleet.RelayID{r1, r2, r3} {
+		w.relays[id].locked, w.relays[id].serving = true, false
+	}
+	w.relays[r3].state = cloud.StateProvisioning
+	w.report()
+	keep := func(fleet.Env) *fleet.Desired {
+		d := fleet.NewDesired()
+		d.Keep[r1], d.Keep[r3] = true, true
+		return d
+	}
+	l := &reconcile.Loop{Controller: &fixed{want: keep}, Reconciler: reconcile.New(config())}
+	// r2 isn't kept, so it goes; r3 doesn't run yet.
+	want(t, "first", step(t, l, w), "delete n2", "unlock n1")
+	want(t, "in flight", step(t, l, w))
+	w.report()
+	want(t, "unlocked", step(t, l, w))
+	w.relays[r1].locked = true
+	w.fail["unlock n1"] = errors.New("timeout")
+	w.report()
+	want(t, "restarted", step(t, l, w), "unlock n1")
+	delete(w.fail, "unlock n1")
+	want(t, "backing off", step(t, l, w))
+	want(t, "backed off", step(t, l, w), "unlock n1")
+	w.relays[r3].state = cloud.StateRunning
+	w.report()
+	want(t, "r3 runs", step(t, l, w), "unlock n3")
+}
+
+// TestNamesRunningRelays names every running relay without its own name in
+// one update, whatever the controller wants, and backs the names off after
+// a failed update.
+func TestNamesRunningRelays(t *testing.T) {
+	w := newWorld("a")
+	r1, r2, r3 := w.add("a", "r1", false), w.add("a", "r2", false), w.add("a", "r3", false)
+	w.relays[r1].named, w.relays[r2].named = false, false
+	w.relays[r3].named, w.relays[r3].state, w.relays[r3].serving = false, cloud.StateProvisioning, false
+	w.report()
+	l := &reconcile.Loop{Controller: &fixed{want: keepAll(nil)}, Reconciler: reconcile.New(config())}
+	want(t, "first", step(t, l, w), "route n1", "route n2", "name n1 n2")
+	want(t, "in flight", step(t, l, w))
+	w.report()
+	want(t, "named", step(t, l, w))
+	w.relays[r3].state = cloud.StateRunning
+	w.fail["name n3"] = errors.New("timeout")
+	w.report()
+	want(t, "failed", step(t, l, w), "name n3")
+	delete(w.fail, "name n3")
+	want(t, "backing off", step(t, l, w))
+	want(t, "backed off", step(t, l, w), "name n3")
+	w.report()
+	want(t, "settled", step(t, l, w))
+}
+
+// TestForgetsLeftovers forgets each leftover whatever the controller
+// wants, holds a lost forget until its deadline, and hides those in flight
+// from the controller.
+func TestForgetsLeftovers(t *testing.T) {
+	w := newWorld("a")
+	w.add("a", "r1", true)
+	w.leftovers["x"] = fleet.Leftover{Name: "x", Devices: []uint64{7}}
+	w.leftovers["y"] = fleet.Leftover{Name: "y", Node: true, Records: true}
+	w.lost["forget y"] = true
+	w.report()
+	c := &fixed{want: keepAll(nil)}
+	l := &reconcile.Loop{Controller: c, Reconciler: reconcile.New(config())}
+	want(t, "first", step(t, l, w), "forget x", "forget y")
+	if got := c.env.Telemetry().Leftovers; len(got) != 2 {
+		t.Errorf("first: the controller saw %v", got)
+	}
+	w.report()
+	want(t, "y held", step(t, l, w))
+	if got := c.env.Telemetry().Leftovers; len(got) != 0 {
+		t.Errorf("held: the controller saw %v", got)
+	}
+	delete(w.lost, "forget y")
+	for i := 2; i < 5; i++ {
+		want(t, fmt.Sprint("y held ", i), step(t, l, w))
+	}
+	want(t, "deadline", step(t, l, w), "forget y")
+	w.report()
+	want(t, "gone", step(t, l, w))
 }

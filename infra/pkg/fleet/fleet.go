@@ -111,6 +111,20 @@ type DNS interface {
 	SetRouted(ctx context.Context, routed map[RelayID]bool) (failed map[RelayID]error, err error)
 }
 
+// Lifecycle is a relay's life beside its node: its sign-in to the fleet's
+// profile, its own name, and what it leaves behind.
+type Lifecycle interface {
+	// Unlock signs a locked relay in to the fleet's profile.
+	Unlock(ctx context.Context, relay RelayID) error
+	// SetNamed gives relays their own names' records, in one update.
+	// Failed are the relays it left as they were, with why; err is an
+	// update that failed, after which any of the rest may or may not have
+	// changed.
+	SetNamed(ctx context.Context, relays []RelayID) (failed map[RelayID]error, err error)
+	// Forget deletes what l names.
+	Forget(ctx context.Context, l Leftover) error
+}
+
 // Telemetry is what the relays last reported.
 type Telemetry struct {
 	AsOf   time.Time
@@ -120,6 +134,21 @@ type Telemetry struct {
 	// whatever the controller wants: those whose nodes the accounts don't
 	// list, and those whose records are out of place.
 	Strays []RelayID
+	// Leftovers are what relays left that no relay the accounts list uses,
+	// forgotten whatever the controller wants.
+	Leftovers []Leftover
+}
+
+// Leftover is what relays named Name left that no live relay uses.
+type Leftover struct {
+	// Name is the relays' node name.
+	Name string
+	// Devices are their device records in the fleet's profile.
+	Devices []uint64
+	// Node is whether a cluster node is registered under the name.
+	Node bool
+	// Records is whether the name has records.
+	Records bool
 }
 
 // RelayReport is a relay's report.
@@ -137,7 +166,11 @@ type RelayReport struct {
 	// Serving is true once the relay's node runs and its service is up.
 	Serving bool
 	// Routed is whether the DNS name has records for it.
-	Routed     bool
+	Routed bool
+	// Locked is true while the relay's service answers but runs no profile.
+	Locked bool
+	// Named is whether the relay's own name has records at its addresses.
+	Named      bool
 	EgressMbps float64
 	// Swarms are the swarms assigned to it.
 	Swarms []SwarmID

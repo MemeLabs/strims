@@ -1,0 +1,387 @@
+// Copyright 2026 Strims contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package production
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"net/netip"
+	"reflect"
+	"slices"
+	"sync"
+	"testing"
+
+	"github.com/MemeLabs/protobuf/pkg/rpc"
+
+	"github.com/MemeLabs/strims/infra/pkg/cloud"
+	"github.com/MemeLabs/strims/infra/pkg/fleet"
+	"github.com/MemeLabs/strims/infra/pkg/fleet/kube"
+	"github.com/MemeLabs/strims/infra/pkg/svcapi"
+	"github.com/MemeLabs/strims/infra/pkg/svcapi/svcapitest"
+	"github.com/MemeLabs/strims/pkg/apis"
+	authv1 "github.com/MemeLabs/strims/pkg/apis/auth/v1"
+	authv1errors "github.com/MemeLabs/strims/pkg/apis/auth/v1/errors"
+	daov1errors "github.com/MemeLabs/strims/pkg/apis/dao/v1/errors"
+	networkv1 "github.com/MemeLabs/strims/pkg/apis/network/v1"
+	networkv1bootstrap "github.com/MemeLabs/strims/pkg/apis/network/v1/bootstrap"
+	profilev1 "github.com/MemeLabs/strims/pkg/apis/profile/v1"
+	replicationv1 "github.com/MemeLabs/strims/pkg/apis/replication/v1"
+	"github.com/MemeLabs/strims/pkg/apis/type/key"
+)
+
+// store is a strims-svc's store as Svc uses it. Its profile's devices are
+// its home's, which stand for every store's replicated copy.
+type store struct {
+	mu       *sync.Mutex
+	ids      *uint64
+	device   string
+	home     *store
+	profile  *profilev1.Profile
+	password string
+	self     uint64
+	devices  map[uint64]*profilev1.Device
+	networks []*networkv1.Network
+	clients  []*networkv1bootstrap.BootstrapClient
+	// tokens, pairs and signIns count the store's.
+	tokens, pairs, signIns int
+}
+
+func (s *store) next() uint64 { *s.ids++; return *s.ids }
+
+func refused[T ~int32](code T) error { return rpc.WrapError(errors.New("refused"), code) }
+
+type fakeAuth struct {
+	authv1.UnimplementedAuthFrontendService
+	*store
+}
+
+func (s *fakeAuth) SignIn(_ context.Context, req *authv1.SignInRequest) (*authv1.SignInResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := req.GetPassword()
+	if t := p.GetPairingToken(); t != nil {
+		switch {
+		case s.profile != nil:
+			return nil, refused(daov1errors.ErrorCode_NAME_TAKEN)
+		case t.GetAuth().GetName() != p.Name || p.Password != s.home.password:
+			return nil, refused(daov1errors.ErrorCode_INVALID_CREDENTIALS)
+		}
+		s.profile, s.password, s.self = t.Profile, p.Password, s.next()
+		s.home.devices[s.self] = &profilev1.Device{Id: s.self, Device: s.device}
+		s.pairs++
+		return &authv1.SignInResponse{Profile: s.profile}, nil
+	}
+	if s.profile == nil || p.Name != s.profile.Name || p.Password != s.password {
+		return nil, refused(daov1errors.ErrorCode_INVALID_CREDENTIALS)
+	}
+	s.signIns++
+	return &authv1.SignInResponse{Profile: s.profile}, nil
+}
+
+func (s *fakeAuth) SignUp(_ context.Context, req *authv1.SignUpRequest) (*authv1.SignUpResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.profile != nil {
+		return nil, refused(daov1errors.ErrorCode_NAME_TAKEN)
+	}
+	s.profile = &profilev1.Profile{Name: req.Name, Key: &key.Key{Public: []byte{0xab, 0xcd}}}
+	s.password, s.self = req.Password, s.next()
+	s.devices[s.self] = &profilev1.Device{Id: s.self, Device: s.device}
+	return &authv1.SignUpResponse{Profile: s.profile}, nil
+}
+
+type fakeProfile struct {
+	profilev1.UnimplementedProfileFrontendService
+	*store
+}
+
+func (s *fakeProfile) ListDevices(context.Context, *profilev1.ListDevicesRequest) (*profilev1.ListDevicesResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all := s.home.devices
+	res := &profilev1.ListDevicesResponse{CurrentDevice: all[s.self]}
+	for _, id := range slices.Sorted(maps.Keys(all)) {
+		res.Devices = append(res.Devices, all[id])
+	}
+	return res, nil
+}
+
+func (s *fakeProfile) DeleteDevice(_ context.Context, req *profilev1.DeleteDeviceRequest) (*profilev1.DeleteDeviceResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case req.Id == s.self:
+		return nil, refused(authv1errors.ErrorCode_CANNOT_DELETE_CURRENT_DEVICE)
+	case s.home.devices[req.Id] == nil:
+		return nil, refused(daov1errors.ErrorCode_RECORD_NOT_FOUND)
+	}
+	delete(s.home.devices, req.Id)
+	return &profilev1.DeleteDeviceResponse{}, nil
+}
+
+type fakeNetwork struct {
+	networkv1.UnimplementedNetworkFrontendService
+	*store
+}
+
+func (s *fakeNetwork) List(context.Context, *networkv1.ListNetworksRequest) (*networkv1.ListNetworksResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return &networkv1.ListNetworksResponse{Networks: s.networks}, nil
+}
+
+func (s *fakeNetwork) CreateServer(_ context.Context, req *networkv1.CreateServerRequest) (*networkv1.CreateServerResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := &networkv1.Network{Id: s.next(), ServerConfig: &networkv1.ServerConfig{Name: req.Name}}
+	s.networks = append(s.networks, n)
+	return &networkv1.CreateServerResponse{Network: n}, nil
+}
+
+type fakeBootstrap struct {
+	networkv1bootstrap.UnimplementedBootstrapFrontendService
+	*store
+}
+
+func (s *fakeBootstrap) ListClients(context.Context, *networkv1bootstrap.ListBootstrapClientsRequest) (*networkv1bootstrap.ListBootstrapClientsResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return &networkv1bootstrap.ListBootstrapClientsResponse{BootstrapClients: s.clients}, nil
+}
+
+func (s *fakeBootstrap) CreateClient(_ context.Context, req *networkv1bootstrap.CreateBootstrapClientRequest) (*networkv1bootstrap.CreateBootstrapClientResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := &networkv1bootstrap.BootstrapClient{Id: s.next(), ClientOptions: &networkv1bootstrap.BootstrapClient_WebsocketOptions{WebsocketOptions: req.GetWebsocketOptions()}}
+	s.clients = append(s.clients, c)
+	return &networkv1bootstrap.CreateBootstrapClientResponse{BootstrapClient: c}, nil
+}
+
+type fakeReplication struct {
+	replicationv1.UnimplementedReplicationFrontendService
+	*store
+}
+
+func (s *fakeReplication) CreatePairingToken(_ context.Context, req *replicationv1.CreatePairingTokenRequest) (*replicationv1.CreatePairingTokenResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := slices.IndexFunc(s.networks, func(n *networkv1.Network) bool { return n.Id == req.NetworkId })
+	if s.profile == nil || i < 0 {
+		return nil, refused(daov1errors.ErrorCode_INVALID)
+	}
+	s.tokens++
+	return &replicationv1.CreatePairingTokenResponse{Token: &authv1.PairingToken{
+		Auth: &authv1.ServerUserThing{Name: s.profile.Name}, Profile: s.profile,
+		Networks: []*networkv1.Network{{Id: s.networks[i].Id}}, Bootstraps: s.clients,
+	}}, nil
+}
+
+func (s *store) register(r rpc.ServiceRegistry) {
+	authv1.RegisterAuthFrontendService(r, &fakeAuth{store: s})
+	profilev1.RegisterProfileFrontendService(r, &fakeProfile{store: s})
+	networkv1.RegisterNetworkFrontendService(r, &fakeNetwork{store: s})
+	networkv1bootstrap.RegisterBootstrapFrontendService(r, &fakeBootstrap{store: s})
+	replicationv1.RegisterReplicationFrontendService(r, &fakeReplication{store: s})
+}
+
+type cluster struct {
+	nodes   []kube.Node
+	deleted []string
+}
+
+func (c *cluster) Nodes(context.Context) ([]kube.Node, error) { return slices.Clone(c.nodes), nil }
+
+func (c *cluster) DeleteNode(_ context.Context, name string) error {
+	c.deleted = append(c.deleted, name)
+	c.nodes = slices.DeleteFunc(c.nodes, func(n kube.Node) bool { return n.Name == name })
+	return nil
+}
+
+const homeURL = "ws://home.strims:8083/api"
+
+type svcFixture struct {
+	mu      sync.Mutex
+	ids     uint64
+	home    *store
+	stores  map[string]*store
+	urls    map[string]string
+	dialed  []string
+	cluster *cluster
+	svc     *Svc
+	nodes   []Node
+}
+
+func newSvcFixture(t *testing.T) *svcFixture {
+	f := &svcFixture{stores: map[string]*store{}, urls: map[string]string{}, cluster: &cluster{}}
+	f.home = f.store(t, "home", homeURL)
+	var err error
+	f.svc, err = NewSvc(f.cluster, SvcOptions{
+		Fleet: "f1", Zone: zone, Password: "pw", Home: homeURL,
+		Dial: func(ctx context.Context, url string) (*apis.FrontendClient, error) {
+			f.dialed = append(f.dialed, url)
+			if to, ok := f.urls[url]; ok {
+				return svcapi.Dial(ctx, to)
+			}
+			return nil, errors.New("unreachable")
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func (f *svcFixture) store(t *testing.T, device, url string) *store {
+	s := &store{mu: &f.mu, ids: &f.ids, device: device, home: f.home, devices: map[uint64]*profilev1.Device{}}
+	if s.home == nil {
+		s.home = s
+	}
+	f.stores[device] = s
+	f.urls[url] = svcapitest.Serve(t, s.register)
+	return s
+}
+
+// relay is a listed node with a relay whose API answers at api, with an
+// empty store, in the cluster at ip.
+func (f *svcFixture) relay(t *testing.T, name, ip, api string, ready bool) *store {
+	a := netip.MustParseAddr(api)
+	s := f.store(t, name, "ws://"+api+":8083/api")
+	f.nodes = append(f.nodes, Node{ID: fleet.RelayID{Account: "a", Node: name}, Name: name, IPs: []netip.Addr{netip.MustParseAddr(ip)}})
+	f.cluster.nodes = append(f.cluster.nodes, kube.Node{Name: name, ExternalIPs: []netip.Addr{netip.MustParseAddr(ip)}, API: a, Ready: ready})
+	return s
+}
+
+func (f *svcFixture) report(t *testing.T, complete bool) *Reading {
+	t.Helper()
+	r, err := f.svc.Report(context.Background(), f.nodes, complete)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestSvcAdmitsOnlyListedNodes(t *testing.T) {
+	f := newSvcFixture(t)
+	f.relay(t, "f1-a", "203.0.113.1", "10.42.1.0", false)
+	f.relay(t, "f1-c", "203.0.113.3", "10.42.3.0", true)
+	f.nodes = append(f.nodes, Node{ID: fleet.RelayID{Account: "a", Node: "f1-b"}, Name: "f1-b", IPs: []netip.Addr{netip.MustParseAddr("203.0.113.2")}})
+	f.cluster.nodes = append(f.cluster.nodes,
+		// An impostor of f1-b, a gone relay's node and an outsider.
+		kube.Node{Name: "f1-b", ExternalIPs: []netip.Addr{netip.MustParseAddr("198.51.100.9")}, API: netip.MustParseAddr("10.42.2.0")},
+		kube.Node{Name: "f1-gone", ExternalIPs: []netip.Addr{netip.MustParseAddr("203.0.113.7")}, API: netip.MustParseAddr("10.42.4.0")},
+		kube.Node{Name: "hz-fsn-1", ExternalIPs: []netip.Addr{netip.MustParseAddr("203.0.113.8")}, API: netip.MustParseAddr("10.42.9.0")},
+	)
+	r := f.report(t, false)
+	want := []fleet.RelayReport{{ID: f.nodes[0].ID, Locked: true}, {ID: f.nodes[1].ID, Serving: true}}
+	if !reflect.DeepEqual(r.Relays, want) || len(r.Leftovers) != 0 {
+		t.Errorf("reading %+v, want %+v and no leftovers", r, want)
+	}
+	if want := []string{"ws://10.42.1.0:8083/api"}; !slices.Equal(f.dialed, want) {
+		t.Errorf("dialed %q, want %q", f.dialed, want)
+	}
+	if err := f.svc.Unlock(context.Background(), f.nodes[2]); !errors.Is(err, cloud.ErrNotFound) {
+		t.Errorf("unlocking the impostor: %v", err)
+	}
+	r = f.report(t, true)
+	wantLeft := []fleet.Leftover{{Name: "f1-b", Node: true}, {Name: "f1-gone", Node: true}}
+	if !reflect.DeepEqual(r.Leftovers, wantLeft) {
+		t.Errorf("leftovers %+v, want %+v", r.Leftovers, wantLeft)
+	}
+	for _, url := range f.dialed {
+		if url != homeURL && url != "ws://10.42.1.0:8083/api" {
+			t.Errorf("dialed %s", url)
+		}
+	}
+	for _, l := range r.Leftovers {
+		if err := f.svc.Forget(context.Background(), l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.svc.Forget(context.Background(), fleet.Leftover{Name: "hz-fsn-1", Node: true}); err == nil {
+		t.Error("forgot an outsider")
+	}
+	if want := []string{"f1-b", "f1-gone"}; !slices.Equal(f.cluster.deleted, want) {
+		t.Errorf("deleted %q, want %q", f.cluster.deleted, want)
+	}
+}
+
+func TestSvcPairsThenSignsIn(t *testing.T) {
+	f := newSvcFixture(t)
+	ctx := context.Background()
+	a := f.relay(t, "f1-a", "203.0.113.1", "10.42.1.0", false)
+	f.report(t, false)
+	if err := f.svc.Unlock(ctx, f.nodes[0]); err != nil {
+		t.Fatal(err)
+	}
+	h := f.home
+	if h.profile.GetName() != "f1" || len(h.networks) != 1 || h.networks[0].ServerConfig.Name != "f1" || h.tokens != 1 || a.pairs != 1 {
+		t.Fatalf("home %q with networks %v and %d tokens, %d pairings", h.profile.GetName(), h.networks, h.tokens, a.pairs)
+	}
+	if len(h.clients) != 1 || h.clients[0].GetWebsocketOptions().GetUrl() != "wss://edge."+zone+"/abcd" {
+		t.Errorf("bootstrap clients %v", h.clients)
+	}
+	if err := f.svc.Unlock(ctx, f.nodes[0]); err != nil {
+		t.Fatal(err)
+	}
+	if h.tokens != 1 || a.signIns != 1 {
+		t.Errorf("a second unlock minted %d tokens and signed in %d times", h.tokens, a.signIns)
+	}
+	if r := f.report(t, true); len(r.Leftovers) != 0 {
+		t.Errorf("leftovers %+v", r.Leftovers)
+	}
+
+	// a's store is lost: it pairs again, and its first device is left.
+	first := a.self
+	a.profile = nil
+	if err := f.svc.Unlock(ctx, f.nodes[0]); err != nil {
+		t.Fatal(err)
+	}
+	if h.tokens != 2 || len(h.networks) != 1 || len(h.clients) != 1 {
+		t.Errorf("re-pairing: %d tokens, networks %v, clients %v", h.tokens, h.networks, h.clients)
+	}
+	r := f.report(t, true)
+	if want := []fleet.Leftover{{Name: "f1-a", Devices: []uint64{first}}}; !reflect.DeepEqual(r.Leftovers, want) {
+		t.Fatalf("leftovers %+v, want %+v", r.Leftovers, want)
+	}
+	if err := f.svc.Forget(ctx, r.Leftovers[0]); err != nil {
+		t.Fatal(err)
+	}
+	if h.devices[first] != nil || h.devices[a.self] == nil || len(f.cluster.deleted) != 0 {
+		t.Errorf("devices %v, deleted nodes %v; want a's second alone kept", h.devices, f.cluster.deleted)
+	}
+	if err := f.svc.Forget(ctx, r.Leftovers[0]); err != nil {
+		t.Errorf("forgetting again: %v", err)
+	}
+
+	// a's node goes.
+	f.nodes = nil
+	if r := f.report(t, false); len(r.Leftovers) != 0 || len(r.Relays) != 0 {
+		t.Errorf("incomplete reading %+v", r)
+	}
+	r = f.report(t, true)
+	if want := []fleet.Leftover{{Name: "f1-a", Devices: []uint64{a.self}, Node: true}}; !reflect.DeepEqual(r.Leftovers, want) {
+		t.Fatalf("leftovers %+v, want %+v", r.Leftovers, want)
+	}
+	if err := f.svc.Forget(ctx, r.Leftovers[0]); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.devices) != 1 || h.devices[h.self] == nil || !slices.Equal(f.cluster.deleted, []string{"f1-a"}) {
+		t.Errorf("devices %v, deleted nodes %v; want the home's alone and f1-a deleted", h.devices, f.cluster.deleted)
+	}
+}
+
+func TestSvcHomeDown(t *testing.T) {
+	f := newSvcFixture(t)
+	f.relay(t, "f1-a", "203.0.113.1", "10.42.1.0", false)
+	f.cluster.nodes = append(f.cluster.nodes, kube.Node{Name: "f1-gone"})
+	delete(f.urls, homeURL)
+	r, err := f.svc.Report(context.Background(), f.nodes, true)
+	if err == nil || r == nil || len(r.Relays) != 1 || !reflect.DeepEqual(r.Leftovers, []fleet.Leftover{{Name: "f1-gone", Node: true}}) {
+		t.Errorf("Report = %+v, %v; want the relays and the cluster's leftovers with an error", r, err)
+	}
+	if err := f.svc.Unlock(context.Background(), f.nodes[0]); err == nil {
+		t.Error("paired without a home")
+	}
+}

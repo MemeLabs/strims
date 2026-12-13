@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Package reconcile converges the fleet to what its controller wants: it
-// buys, retires, routes and assigns through the fleet's levers, and holds
-// each action until the relays' reports confirm it.
+// buys, retires, routes and assigns through the fleet's levers, unlocks and
+// names relays and forgets what gone ones left, and holds each action until
+// the relays' reports confirm it.
 package reconcile
 
 import (
@@ -27,6 +28,7 @@ type World interface {
 	Telemetry() *fleet.Telemetry
 	Swarms() fleet.SwarmControl
 	DNS() fleet.DNS
+	Lifecycle() fleet.Lifecycle
 	// Price, Rand and Oracle are the controller's, as fleet.Env gives them.
 	Price() cloud.Money
 	Rand() *rand.Rand
@@ -84,6 +86,9 @@ const (
 	Unassign Kind = "unassign"
 	Route    Kind = "route"
 	Unroute  Kind = "unroute"
+	Unlock   Kind = "unlock"
+	Name     Kind = "name"
+	Forget   Kind = "forget"
 )
 
 // Action is a change the reconciler made or held.
@@ -94,6 +99,8 @@ type Action struct {
 	Swarm fleet.SwarmID
 	// Buy is a create's.
 	Buy *fleet.Buy
+	// Leftover is a forget's.
+	Leftover *fleet.Leftover
 	// Held is why the action wasn't made: "frozen" or the limit's name.
 	Held string
 	Err  error
@@ -111,6 +118,10 @@ type Reconciler struct {
 	routes  map[fleet.RelayID]*flight
 	pairs   map[pair]*flight
 	deletes map[fleet.RelayID]*flight
+	unlocks map[fleet.RelayID]*flight
+	names   map[fleet.RelayID]*flight
+	// forgets are by the leftover's name.
+	forgets map[string]*flight
 	// unrouted are when the reports first showed relays serving unrouted
 	// after routed, or at the reconciler's first step, unrouted.
 	unrouted map[fleet.RelayID]time.Time
@@ -129,8 +140,9 @@ func New(c Config) *Reconciler {
 	return &Reconciler{
 		Config: c, buys: map[string]*buy{}, created: map[fleet.RelayID]*made{}, routes: map[fleet.RelayID]*flight{},
 		pairs: map[pair]*flight{}, deletes: map[fleet.RelayID]*flight{}, unrouted: map[fleet.RelayID]time.Time{},
-		routed: map[fleet.RelayID]bool{},
-		waits:  map[string]*wait{}, accounts: map[cloud.Provider]*account{},
+		routed: map[fleet.RelayID]bool{}, unlocks: map[fleet.RelayID]*flight{}, names: map[fleet.RelayID]*flight{},
+		forgets: map[string]*flight{},
+		waits:   map[string]*wait{}, accounts: map[cloud.Provider]*account{},
 	}
 }
 
@@ -153,8 +165,9 @@ type made struct {
 	at time.Time
 }
 
-// flight is an action made and not yet confirmed: an assign, a route or a
-// delete when want, an unassign or an unroute when not.
+// flight is an action made and not yet confirmed: an assign, a route, a
+// delete, an unlock, a name or a forget when want, an unassign or an
+// unroute when not.
 type flight struct {
 	want bool
 	at   time.Time
@@ -261,9 +274,12 @@ func (a *account) Availability(ctx context.Context) (*cloud.Availability, error)
 func offerKey(account, plan, location string) string {
 	return "o/" + account + "/" + plan + "@" + location
 }
-func accountKey(account string) string { return "a/" + account }
-func relayKey(id fleet.RelayID) string { return "r/" + id.Account + "/" + id.Node }
-func buyKey(name string) string        { return "b/" + name }
+func accountKey(account string) string  { return "a/" + account }
+func relayKey(id fleet.RelayID) string  { return "r/" + id.Account + "/" + id.Node }
+func buyKey(name string) string         { return "b/" + name }
+func unlockKey(id fleet.RelayID) string { return "u/" + id.Account + "/" + id.Node }
+func nameKey(id fleet.RelayID) string   { return "n/" + id.Account + "/" + id.Node }
+func leftoverKey(name string) string    { return "l/" + name }
 func pairKey(p pair) string {
 	return "s/" + string(p.swarm) + "/" + p.relay.Account + "/" + p.relay.Node
 }
@@ -338,6 +354,25 @@ func (r *Reconciler) confirm(now time.Time, raw *fleet.Telemetry) {
 			delete(r.deletes, id)
 		}
 	}
+	for id, f := range r.unlocks {
+		if rr := rep[id]; rr == nil || !rr.Locked || late(f.at) {
+			delete(r.unlocks, id)
+		}
+	}
+	for id, f := range r.names {
+		if rr := rep[id]; rr == nil || rr.Named || late(f.at) {
+			delete(r.names, id)
+		}
+	}
+	left := map[string]bool{}
+	for _, l := range raw.Leftovers {
+		left[l.Name] = true
+	}
+	for name, f := range r.forgets {
+		if !left[name] || late(f.at) {
+			delete(r.forgets, name)
+		}
+	}
 	for id := range r.unrouted {
 		if rep[id] == nil {
 			delete(r.unrouted, id)
@@ -372,6 +407,11 @@ func (r *Reconciler) env(w World) *env {
 	for _, id := range raw.Strays {
 		if f := r.routes[id]; f == nil || f.want {
 			t.Strays = append(t.Strays, id)
+		}
+	}
+	for _, l := range raw.Leftovers {
+		if r.forgets[l.Name] == nil {
+			t.Leftovers = append(t.Leftovers, l)
 		}
 	}
 	idx := map[fleet.RelayID]int{}
@@ -520,6 +560,10 @@ func (r *Reconciler) apply(ctx context.Context, w World, d *fleet.Desired, shown
 		if err := r.delete(ctx, w, id); err != nil {
 			return err
 		}
+	}
+
+	if err := r.lifecycle(ctx, w, d, raw); err != nil {
+		return err
 	}
 
 	if err := r.buy(ctx, w, d, raw); err != nil {

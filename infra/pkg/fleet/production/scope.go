@@ -6,6 +6,9 @@ package production
 import (
 	"context"
 	"fmt"
+	"maps"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/MemeLabs/strims/infra/pkg/cloud"
@@ -13,16 +16,17 @@ import (
 
 // scoped is an account as the fleet holds it: its nodes are those the cloud
 // package made with the fleet's prefix on their names, and the others don't
-// exist. Names reach the fleet without the prefix.
+// exist. Names reach the fleet without the prefix. Its buys boot from boot.
 type scoped struct {
 	cloud.Provider
 	prefix string
+	boot   Boot
 }
 
-func scope(ps *cloud.Providers, prefix string) *cloud.Providers {
+func scope(ps *cloud.Providers, prefix string, boot Boot) *cloud.Providers {
 	out := &cloud.Providers{FX: ps.FX}
 	for _, p := range ps.List {
-		out.List = append(out.List, &scoped{Provider: p, prefix: prefix})
+		out.List = append(out.List, &scoped{Provider: p, prefix: prefix, boot: boot})
 	}
 	return out
 }
@@ -41,8 +45,24 @@ func (s *scoped) ours(n *cloud.Node) (*cloud.Node, bool) {
 	return &c, true
 }
 
+// nodeName is a name a node can have: its cluster node's and its own DNS
+// label.
+var nodeName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
 func (s *scoped) Create(ctx context.Context, spec cloud.NodeSpec) (*cloud.Node, error) {
 	spec.Name = s.prefix + spec.Name
+	if !nodeName.MatchString(spec.Name) {
+		return nil, fmt.Errorf("production: %q isn't a DNS label", spec.Name)
+	}
+	if spec.UserData == nil && s.boot.UserData != "" {
+		spec.UserData = []byte(strings.ReplaceAll(s.boot.UserData, "@NODE_NAME@", spec.Name))
+	}
+	spec.SSHKeys = slices.Concat(s.boot.SSHKeys, spec.SSHKeys)
+	if len(s.boot.Labels) > 0 {
+		labels := maps.Clone(s.boot.Labels)
+		maps.Copy(labels, spec.Labels)
+		spec.Labels = labels
+	}
 	n, err := s.Provider.Create(ctx, spec)
 	if n == nil {
 		return nil, err
