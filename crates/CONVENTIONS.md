@@ -160,7 +160,9 @@ Stored records (`strims-dao`) and the UI's frontend API are same-version
 and keep no unknown fields. Replication refuses a peer at another
 `STORE_VERSION`, so a change to a stored record's encoding or meaning bumps
 it, with a step in `strims_dao::migrate` that upgrades a store from the
-version before as it opens. The UI is built with its node.
+version before as it opens. In the browser, the newer version's open
+first shuts every older version's page out of the store (`IdbKv`). The UI
+is built with its node.
 
 A change under `schema/` regenerates the UI's `src/apis` and infra's
 `pkg/apis` with `hack/protogen.sh` in the same commit.

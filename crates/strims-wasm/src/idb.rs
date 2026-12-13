@@ -17,21 +17,24 @@ use std::task::{Context, Poll, Waker};
 use strims_kv::Error;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
-use web_sys::{Event, IdbDatabase, IdbFactory, IdbOpenDbRequest, IdbRequest, IdbTransaction};
+use web_sys::{
+    Event, IdbDatabase, IdbFactory, IdbOpenDbRequest, IdbRequest, IdbTransaction,
+    IdbVersionChangeEvent,
+};
 
 use crate::js;
 
-/// The version of every table's database.
-pub(crate) const VERSION: u32 = 1;
 /// The object store that holds a table's entries.
 pub(crate) const STORE: &str = "data";
 
 /// Maps a thrown or reported IndexedDB error. A transaction that has
 /// committed or aborted refuses requests with `TransactionInactiveError`
-/// or `InvalidStateError`.
+/// or `InvalidStateError`, and an open below the database's version fails
+/// with `VersionError`.
 pub(crate) fn error(e: &JsValue) -> Error {
     match js::error_name(e).as_deref() {
         Some("TransactionInactiveError" | "InvalidStateError") => Error::Inactive,
+        Some("VersionError") => Error::Outdated,
         _ => Error::Backend(js::describe(e)),
     }
 }
@@ -229,24 +232,32 @@ impl Drop for Completion {
     }
 }
 
-/// Opens `name` at [`VERSION`].
+/// Opens `name` at `version`.
 ///
 /// A new database gets the store when `create` is set. Otherwise its
 /// creation is aborted, which leaves no database behind, and the open
 /// fails with [`Error::NoTable`]; so does an existing database without the
-/// store. Resolves to the connection and whether the database is new.
+/// store. An existing database at a lower version is raised to `version`
+/// as it is, and one at a higher version fails the open with
+/// [`Error::Outdated`]. Resolves to the connection and whether the
+/// database is new.
 ///
 /// The open runs to completion even if the future is dropped: the
 /// request's handler owns its state until the request ends, aborts the
 /// creation of a database nobody awaits, and closes its connection.
-pub(crate) fn open(factory: &IdbFactory, name: &str, create: bool) -> Result<Open, Error> {
+pub(crate) fn open(
+    factory: &IdbFactory,
+    name: &str,
+    version: u32,
+    create: bool,
+) -> Result<Open, Error> {
     let req = factory
-        .open_with_u32(name, VERSION)
+        .open_with_u32(name, version)
         .map_err(|e| error(&e))?;
     let op = Rc::new(OpenOp {
         req,
         create,
-        upgraded: Cell::new(false),
+        new: Cell::new(false),
         abandoned: Cell::new(false),
         slot: Slot::new(),
         handler: RefCell::new(None),
@@ -272,7 +283,8 @@ pub(crate) struct Open {
 struct OpenOp {
     req: IdbOpenDbRequest,
     create: bool,
-    upgraded: Cell<bool>,
+    /// The open is creating the database.
+    new: Cell<bool>,
     /// The [`Open`] was dropped before the request ended.
     abandoned: Cell<bool>,
     slot: Slot<(IdbDatabase, bool)>,
@@ -284,15 +296,22 @@ type EventHandler = Closure<dyn FnMut(Event)>;
 impl OpenOp {
     fn handle(&self, event: &Event) {
         match event.type_().as_str() {
-            "upgradeneeded" => self.upgrade(),
+            "upgradeneeded" => self.upgrade(event),
             "success" => self.succeed(),
             _ => self.fail(),
         }
     }
 
-    /// Runs only for a new database: every existing one is at [`VERSION`].
-    fn upgrade(&self) {
-        self.upgraded.set(true);
+    /// Creates a new database's store. An existing database, at a lower
+    /// version, keeps its store as it is.
+    fn upgrade(&self, event: &Event) {
+        let old = event
+            .dyn_ref::<IdbVersionChangeEvent>()
+            .map_or(0.0, IdbVersionChangeEvent::old_version);
+        if old > 0.0 {
+            return;
+        }
+        self.new.set(true);
         let created = self.create
             && !self.abandoned.get()
             && self.req.result().ok().is_some_and(|db| {
@@ -310,7 +329,7 @@ impl OpenOp {
             Ok(db) => {
                 let db: IdbDatabase = db.unchecked_into();
                 if db.object_store_names().contains(STORE) {
-                    Ok((db, self.upgraded.get()))
+                    Ok((db, self.new.get()))
                 } else {
                     db.close();
                     Err(Error::NoTable)
@@ -322,7 +341,7 @@ impl OpenOp {
     }
 
     fn fail(&self) {
-        let out = if self.upgraded.get() && !self.create {
+        let out = if self.new.get() && !self.create {
             Err(Error::NoTable)
         } else {
             Err(request_error(&self.req))

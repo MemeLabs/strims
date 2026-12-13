@@ -67,7 +67,9 @@ export type WorkerSignal =
   | { type: "describe"; conn: number; sdpType: "offer" | "answer" }
   | { type: "remote"; conn: number; description: string }
   | { type: "close"; conn: number }
-  | { type: "fatal"; message: string };
+  | { type: "fatal"; message: string }
+  // A newer version of the program, in another page, has taken the store.
+  | { type: "outdated" };
 
 /** Messages the window sends on the signal port. */
 export type WindowSignal =
@@ -385,6 +387,11 @@ export interface WasmNode {
   feeds: FeedHost;
   /** Terminates the workers and closes the node's peer connections. */
   close(): void;
+  /**
+   * Resolves once a newer version of the program, in another page, has
+   * taken the node's store. The node has closed by then.
+   */
+  outdated: Promise<void>;
 }
 
 // Every worker runs svc.worker.ts. It is constructed in one place, so webpack
@@ -502,11 +509,23 @@ export const startWasmNode = (options: WasmNodeOptions, hooks: WasmNodeHooks = {
     bus.shut();
   };
 
+  let markOutdated: () => void;
+  const outdated = new Promise<void>((resolve) => {
+    markOutdated = resolve;
+  });
+
   signal.port1.onmessage = ({ data }: MessageEvent<WorkerSignal>) => {
     if (data.type === "fatal") {
       // eslint-disable-next-line no-console
       console.error("strims-wasm:", data.message);
       close();
+      return;
+    }
+    if (data.type === "outdated") {
+      // eslint-disable-next-line no-console
+      console.warn("strims-wasm: a newer version in another page took the store");
+      close();
+      markOutdated();
       return;
     }
     peers.handle(data);
@@ -538,5 +557,5 @@ export const startWasmNode = (options: WasmNodeOptions, hooks: WasmNodeHooks = {
     ports
   );
 
-  return { bus, feeds, close };
+  return { bus, feeds, close, outdated };
 };

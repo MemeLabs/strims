@@ -29,6 +29,10 @@ class WorkerConn {
     return this.node.feeds;
   }
 
+  get outdated() {
+    return this.node.outdated;
+  }
+
   close() {
     this.node.close();
   }

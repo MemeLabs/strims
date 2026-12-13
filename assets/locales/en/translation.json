@@ -177,5 +177,11 @@
     "notOffered": "This stream isn't open to visitors.",
     "retry": "Retry",
     "back": "Back"
+  },
+
+  // a page that a newer version in another tab stopped
+  "outdated": {
+    "message": "Strims was updated in another tab, so this one has stopped.",
+    "reload": "Reload"
   }
 }

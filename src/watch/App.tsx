@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import React, { Suspense } from "react";
+import { useTranslation } from "react-i18next";
 import { BrowserRouter, Route, Routes } from "react-router";
 
-import { APIDialer, Provider as SessionProvider } from "../contexts/Session";
+import { APIDialer, Provider as SessionProvider, useSession } from "../contexts/Session";
 import PlayerPage from "./Player";
 import Status from "./Status";
 import Tiles from "./Tiles";
@@ -15,6 +16,18 @@ import { useAnonymousSession } from "./session";
 // the tiles starts without waiting on it.
 const WatchRoutes: React.FC = () => {
   const session = useAnonymousSession();
+  const [{ outdated }] = useSession();
+  const { t } = useTranslation();
+  if (outdated) {
+    // A newer version of the program, in another tab, stopped the node.
+    const reload = () => window.location.reload();
+    return (
+      <Status
+        message={t("outdated.message")}
+        action={{ label: t("outdated.reload"), onClick: reload }}
+      />
+    );
+  }
   return (
     <Routes>
       <Route index element={<Tiles />} />

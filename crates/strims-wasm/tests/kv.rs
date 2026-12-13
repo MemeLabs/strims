@@ -16,6 +16,7 @@
 )]
 
 use std::cell::Cell;
+use std::rc::Rc;
 
 use js_sys::{Array, Function, Promise, Reflect};
 use strims_base::time::Duration;
@@ -62,7 +63,7 @@ async fn database_names() -> Vec<String> {
 
 /// Deletes every database whose name starts with `prefix`.
 async fn clean_up(prefix: &str) {
-    let kv = IdbKv::new("");
+    let kv = IdbKv::new("", 1);
     for name in database_names().await {
         if name.starts_with(prefix) {
             kv.delete_table(&name).await.unwrap();
@@ -92,7 +93,7 @@ async fn conformance() {
     let n = Cell::new(0);
     strims_kv::conformance::run(|| {
         n.set(n.get() + 1);
-        IdbKv::new(&format!("{prefix}{}/", n.get()))
+        IdbKv::new(&format!("{prefix}{}/", n.get()), 1)
     })
     .await;
     clean_up(&prefix).await;
@@ -101,7 +102,7 @@ async fn conformance() {
 #[wasm_bindgen_test]
 async fn a_transaction_that_awaits_a_timer_goes_inactive() {
     let prefix = unique("timer");
-    let kv = IdbKv::new(&prefix);
+    let kv = IdbKv::new(&prefix, 1);
     kv.create_table("t").await.unwrap();
 
     let mut tx = kv.begin_write("t").await.unwrap();
@@ -128,7 +129,7 @@ async fn a_transaction_that_awaits_a_timer_goes_inactive() {
 #[wasm_bindgen_test]
 async fn a_transaction_spans_many_awaited_operations() {
     let prefix = unique("many");
-    let kv = IdbKv::new(&prefix);
+    let kv = IdbKv::new(&prefix, 1);
     kv.create_table("t").await.unwrap();
 
     let mut tx = kv.begin_write("t").await.unwrap();
@@ -158,7 +159,7 @@ async fn a_transaction_spans_many_awaited_operations() {
 #[wasm_bindgen_test]
 async fn dropping_a_write_transaction_discards_it() {
     let prefix = unique("drop");
-    let kv = IdbKv::new(&prefix);
+    let kv = IdbKv::new(&prefix, 1);
     kv.create_table("t").await.unwrap();
     write(&kv, "t", &[("kept", b"1")]).await;
 
@@ -175,7 +176,7 @@ async fn dropping_a_write_transaction_discards_it() {
 #[wasm_bindgen_test]
 async fn reading_a_missing_table_creates_no_database() {
     let prefix = unique("missing");
-    let kv = IdbKv::new(&prefix);
+    let kv = IdbKv::new(&prefix, 1);
     assert!(matches!(kv.begin_read("t").await, Err(Error::NoTable)));
     assert!(matches!(kv.begin_write("t").await, Err(Error::NoTable)));
     let names = database_names().await;
@@ -194,8 +195,9 @@ async fn reading_a_missing_table_creates_no_database() {
 #[wasm_bindgen_test]
 async fn deleting_a_table_closes_its_cached_connection() {
     let prefix = unique("delete");
-    let kv = IdbKv::new(&prefix);
-    let other = IdbKv::new(&prefix);
+    let kv = IdbKv::new(&prefix, 1);
+    let other = IdbKv::new(&prefix, 1);
+    let outdated = counter(&[&kv, &other]);
     kv.create_table("t").await.unwrap();
     write(&kv, "t", &[("k", b"v")]).await;
     // Both stores now hold a connection to the table's database.
@@ -215,13 +217,67 @@ async fn deleting_a_table_closes_its_cached_connection() {
     assert_eq!(get(&kv, "t", "k").await, None);
     other.delete_table("t").await.unwrap();
     assert!(matches!(kv.begin_write("t").await, Err(Error::NoTable)));
+    // A deletion outdates no store.
+    assert_eq!(outdated.get(), 0);
+    clean_up(&prefix).await;
+}
+
+/// Counts the stores whose [`IdbKv::on_outdated`] hook has run.
+fn counter(stores: &[&IdbKv]) -> Rc<Cell<u32>> {
+    let n = Rc::new(Cell::new(0));
+    for kv in stores {
+        let n = n.clone();
+        kv.on_outdated(move || n.set(n.get() + 1));
+    }
+    n
+}
+
+#[wasm_bindgen_test]
+async fn a_newer_version_outdates_older_stores() {
+    let prefix = unique("outdated");
+    let old = IdbKv::new(&prefix, 1);
+    let outdated = counter(&[&old]);
+    assert!(old.create_table("t").await.unwrap());
+    write(&old, "t", &[("k", b"v")]).await;
+
+    // The newer store's open closes the older one's connection, and raises
+    // the table's version with its data as it was.
+    let new = IdbKv::new(&prefix, 2);
+    assert!(!new.create_table("t").await.unwrap());
+    assert_eq!(get(&new, "t", "k").await.as_deref(), Some(&b"v"[..]));
+    assert_eq!(outdated.get(), 1);
+    assert!(matches!(old.begin_write("t").await, Err(Error::Outdated)));
+    assert!(matches!(old.begin_read("t").await, Err(Error::Outdated)));
+    assert!(matches!(old.create_table("u").await, Err(Error::Outdated)));
+    assert!(matches!(old.delete_table("t").await, Err(Error::Outdated)));
+
+    // An older store with no connection open finds out at its first open,
+    // and a hook set afterwards runs at once.
+    let late = IdbKv::new(&prefix, 1);
+    let late_outdated = counter(&[&late]);
+    assert!(matches!(late.begin_read("t").await, Err(Error::Outdated)));
+    assert_eq!(late_outdated.get(), 1);
+    late.on_outdated({
+        let n = late_outdated.clone();
+        move || n.set(n.get() + 1)
+    });
+    assert_eq!(late_outdated.get(), 2);
+
+    // Stores at the same version share the table.
+    let peer = IdbKv::new(&prefix, 2);
+    let peers_outdated = counter(&[&new, &peer]);
+    write(&peer, "t", &[("k2", b"v2")]).await;
+    assert_eq!(get(&new, "t", "k2").await.as_deref(), Some(&b"v2"[..]));
+    assert_eq!(get(&new, "t", "k").await.as_deref(), Some(&b"v"[..]));
+    assert_eq!(peers_outdated.get(), 0);
+    assert_eq!(outdated.get(), 1);
     clean_up(&prefix).await;
 }
 
 #[wasm_bindgen_test]
 async fn a_transaction_begun_inside_another_does_not_wait_on_it() {
     let prefix = unique("nested");
-    let kv = IdbKv::new(&prefix);
+    let kv = IdbKv::new(&prefix, 1);
     kv.create_table("t").await.unwrap();
     kv.create_table("u").await.unwrap();
 

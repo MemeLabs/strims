@@ -84,7 +84,7 @@ async fn database_names() -> Vec<String> {
 
 /// Deletes every database whose name starts with `prefix`.
 async fn clean_up(prefix: &str) {
-    let kv = IdbKv::new("");
+    let kv = IdbKv::new("", 1);
     for name in database_names().await {
         if name.starts_with(prefix) {
             kv.delete_table(&name).await.unwrap();
@@ -119,7 +119,7 @@ fn manager(prefix: &str) -> Rc<WasmManager> {
     };
     let signal = MessageChannel::new().unwrap().port1();
     Rc::new(WasmManager::new(
-        IdbKv::new(prefix),
+        IdbKv::new(prefix, 1),
         WasmFactory::new(&options, signal, None, None),
         WasmClock,
         DEVICE_OS,

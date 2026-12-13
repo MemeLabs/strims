@@ -177,5 +177,9 @@
     "notOffered": "Dieser Stream ist nicht für Besucher geöffnet.",
     "retry": "Erneut versuchen",
     "back": "Zurück"
+  },
+  "outdated": {
+    "message": "Strims wurde in einem anderen Tab aktualisiert, deshalb ist dieser angehalten.",
+    "reload": "Neu laden"
   }
 }

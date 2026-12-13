@@ -13,7 +13,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{
     IdbCursorWithValue, IdbDatabase, IdbFactory, IdbKeyRange, IdbObjectStore, IdbRequest,
-    IdbTransaction, IdbTransactionMode,
+    IdbTransaction, IdbTransactionMode, IdbVersionChangeEvent,
 };
 
 use crate::idb::{self, Completion, Request, STORE};
@@ -24,9 +24,10 @@ use crate::js;
 /// # Layout
 ///
 /// Each table is a database named by the store's prefix and the table
-/// name, at version 1, with one object store, `data`, of string keys and
-/// `Uint8Array` values. Stores already in this layout open as they are.
-/// Production stores have an empty prefix; tests give each store its own.
+/// name, at the store's version, with one object store, `data`, of string
+/// keys and `Uint8Array` values. A table at a lower version opens raised to
+/// the store's, as it is. Production stores have an empty prefix and the
+/// program's store version; tests give each store its own prefix.
 ///
 /// IndexedDB orders string keys by their UTF-16 code units, which is byte
 /// order for the ASCII keys that scans use.
@@ -62,21 +63,56 @@ use crate::js;
 /// when another connection asks to delete or upgrade its database
 /// (`versionchange`), and [`Kv::delete_table`] closes it before deleting
 /// the database. The next use opens a new one.
+///
+/// An upgrade comes from a store at a higher version: a newer version of
+/// the program, in another page or worker. Its open waits until every
+/// connection at a lower version has closed. The store is then outdated:
+/// it runs [`IdbKv::on_outdated`]'s hook, and every later operation fails
+/// with [`Error::Outdated`], as does an open of a table a newer version
+/// has upgraded.
 #[derive(Clone)]
 pub struct IdbKv(Rc<Inner>);
 
 struct Inner {
     prefix: String,
+    version: u32,
     factory: Result<IdbFactory, String>,
     /// Open connections by table: at most one per table in use.
     conns: RefCell<BTreeMap<String, Rc<Conn>>>,
+    fence: Rc<Fence>,
+}
+
+/// Whether a newer version of the program has opened one of the store's
+/// tables, and the hook that hears of it.
+#[derive(Default)]
+struct Fence {
+    outdated: Cell<bool>,
+    hook: RefCell<Option<Box<dyn FnOnce()>>>,
+}
+
+impl Fence {
+    fn trip(&self) {
+        if !self.outdated.replace(true) {
+            let hook = self.hook.take();
+            if let Some(hook) = hook {
+                hook();
+            }
+        }
+    }
+
+    fn check(&self) -> Result<(), Error> {
+        if self.outdated.get() {
+            return Err(Error::Outdated);
+        }
+        Ok(())
+    }
 }
 
 impl IdbKv {
-    /// The store whose database names start with `prefix`. Where the
-    /// global has no IndexedDB, every operation fails with
+    /// The store whose database names start with `prefix`, at `version`.
+    /// Where the global has no IndexedDB, every operation fails with
     /// [`Error::Backend`].
-    pub fn new(prefix: &str) -> IdbKv {
+    pub fn new(prefix: &str, version: u32) -> IdbKv {
         let factory = match js::scope().indexed_db() {
             Ok(Some(factory)) => Ok(factory),
             Ok(None) => Err("IndexedDB is unavailable".to_owned()),
@@ -84,19 +120,34 @@ impl IdbKv {
         };
         IdbKv(Rc::new(Inner {
             prefix: prefix.to_owned(),
+            version,
             factory,
             conns: RefCell::default(),
+            fence: Rc::default(),
         }))
+    }
+
+    /// Runs `f` once the store is outdated, now if it already is. It
+    /// replaces any earlier hook.
+    pub fn on_outdated(&self, f: impl FnOnce() + 'static) {
+        let fence = &self.0.fence;
+        if fence.outdated.get() {
+            f();
+        } else {
+            let old = fence.hook.replace(Some(Box::new(f)));
+            drop(old);
+        }
     }
 
     async fn begin(&self, table: &str, mode: IdbTransactionMode) -> Result<IdbTransaction, Error> {
         let inner = &self.0;
+        inner.fence.check()?;
         let mut reopened = false;
         loop {
             let conn = match inner.cached(table) {
                 Some(conn) => conn,
                 None => {
-                    let (db, _) = idb::open(inner.factory()?, &inner.name(table), false)?.await?;
+                    let (db, _) = inner.open(table, false).await?;
                     reopened = true;
                     inner.insert(table, db)
                 }
@@ -131,6 +182,15 @@ impl Inner {
         format!("{}{table}", self.prefix)
     }
 
+    /// Opens the table's database at the store's version.
+    async fn open(&self, table: &str, create: bool) -> Result<(IdbDatabase, bool), Error> {
+        let out = idb::open(self.factory()?, &self.name(table), self.version, create)?.await;
+        if let Err(Error::Outdated) = out {
+            self.fence.trip();
+        }
+        out
+    }
+
     /// The table's open connection, dropping one that has closed.
     fn cached(&self, table: &str) -> Option<Rc<Conn>> {
         let mut conns = self.conns.borrow_mut();
@@ -151,7 +211,7 @@ impl Inner {
             db.close();
             return conn;
         }
-        let conn = Conn::new(db);
+        let conn = Conn::new(db, self.version, self.fence.clone());
         let old = self
             .conns
             .borrow_mut()
@@ -186,18 +246,24 @@ impl Inner {
 struct Conn {
     db: IdbDatabase,
     closed: Rc<Cell<bool>>,
-    _on_versionchange: Closure<dyn FnMut()>,
+    _on_versionchange: Closure<dyn FnMut(IdbVersionChangeEvent)>,
     _on_close: Closure<dyn FnMut()>,
 }
 
 impl Conn {
-    fn new(db: IdbDatabase) -> Rc<Conn> {
+    /// Caches `db`, opened at `version`. An upgrade past `version` trips
+    /// `fence`.
+    fn new(db: IdbDatabase, version: u32, fence: Rc<Fence>) -> Rc<Conn> {
         let closed = Rc::new(Cell::new(false));
         let on_versionchange = {
             let (db, closed) = (db.clone(), closed.clone());
-            Closure::<dyn FnMut()>::new(move || {
+            Closure::<dyn FnMut(IdbVersionChangeEvent)>::new(move |e: IdbVersionChangeEvent| {
                 closed.set(true);
                 db.close();
+                // A deletion has no new version.
+                if e.new_version().is_some_and(|v| v > f64::from(version)) {
+                    fence.trip();
+                }
             })
         };
         // The browser closed the connection, e.g. because storage was
@@ -236,16 +302,18 @@ impl Kv for IdbKv {
 
     async fn create_table(&self, table: &str) -> Result<bool, Error> {
         let inner = &self.0;
+        inner.fence.check()?;
         if inner.cached(table).is_some() {
             return Ok(false);
         }
-        let (db, created) = idb::open(inner.factory()?, &inner.name(table), true)?.await?;
+        let (db, created) = inner.open(table, true).await?;
         inner.insert(table, db);
         Ok(created)
     }
 
     async fn delete_table(&self, table: &str) -> Result<(), Error> {
         let inner = &self.0;
+        inner.fence.check()?;
         inner.evict(table);
         // Blocked by our own connection only if another task opened one
         // since: close it, and the deletion goes ahead.

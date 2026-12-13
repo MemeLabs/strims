@@ -23,6 +23,7 @@ use std::rc::Rc;
 use js_sys::{Object, Reflect};
 use rand_core::SeedableRng;
 use strims_base::rng::DetRng;
+use strims_dao::store::STORE_VERSION;
 use strims_session::Manager;
 use wasm_bindgen::prelude::*;
 use web_sys::MessagePort;
@@ -95,10 +96,12 @@ pub fn start(
         tracing::warn!("ignoring an option: {line}");
     }
     set_fatal_hook(&signal);
+    let kv = IdbKv::new("", STORE_VERSION);
+    set_outdated_hook(&kv, &signal);
     let seed = crate::entropy::seed()
         .map_err(|e| js_sys::Error::new(&format!("drawing a seed from entropy: {e}")))?;
     let manager = Rc::new(WasmManager::new(
-        IdbKv::new(""),
+        kv,
         WasmFactory::new(&parsed, signal, psi, feeds),
         WasmClock,
         DEVICE_OS,
@@ -120,6 +123,17 @@ fn set_fatal_hook(signal: &MessagePort) {
         let msg = Object::new();
         let _ = Reflect::set(&msg, &"type".into(), &"fatal".into());
         let _ = Reflect::set(&msg, &"message".into(), &message.into());
+        let _ = signal.post_message(&msg);
+    });
+}
+
+/// Makes the store post `{type: "outdated"}` on `signal` once a newer
+/// version of the program has opened it.
+fn set_outdated_hook(kv: &IdbKv, signal: &MessagePort) {
+    let signal = signal.clone();
+    kv.on_outdated(move || {
+        let msg = Object::new();
+        let _ = Reflect::set(&msg, &"type".into(), &"outdated".into());
         let _ = signal.post_message(&msg);
     });
 }

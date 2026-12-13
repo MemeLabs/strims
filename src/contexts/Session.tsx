@@ -29,6 +29,11 @@ export interface Conn {
   close(): void;
   /** Feeds players straight from the node's swarm, on a node in the page. */
   readonly feeds?: FeedOpener;
+  /**
+   * Resolves once a newer version of the program, in another page, has
+   * taken the store of the node in the page, which has stopped.
+   */
+  readonly outdated?: Promise<void>;
 }
 
 export interface APIDialer {
@@ -45,6 +50,8 @@ export interface State {
   conn?: Conn;
   client?: FrontendClient;
   error?: Error;
+  /** A newer version of the program, in another page, stopped the node (`Conn.outdated`). */
+  outdated?: boolean;
 }
 
 export interface Ops {
@@ -118,6 +125,15 @@ export const Provider: React.FC<ProviderProps> = ({ apiDialer, children }) => {
   const [db] = useState(() => new LinkedProfilesDB());
 
   useEffect(() => () => state.conn?.close(), [state.conn]);
+  useEffect(() => {
+    let current = true;
+    void state.conn?.outdated?.then(() => {
+      if (current) setState((prev) => ({ ...prev, outdated: true }));
+    });
+    return () => {
+      current = false;
+    };
+  }, [state.conn]);
   useEffect(() => void createClient(), []);
 
   // TODO: init state from... default? current? profile

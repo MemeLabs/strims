@@ -133,7 +133,7 @@ impl Profile {
             ..Options::default()
         };
         let manager = Rc::new(WasmManager::new(
-            IdbKv::new(&prefix),
+            IdbKv::new(&prefix, 1),
             WasmFactory::new(
                 &options,
                 MessageChannel::new().unwrap().port1(),
@@ -282,7 +282,7 @@ impl Profile {
         } = self;
         drop(manager);
         sleep(Duration::from_millis(100)).await;
-        let kv = IdbKv::new("");
+        let kv = IdbKv::new("", 1);
         for name in database_names().await {
             if name.starts_with(&prefix) {
                 kv.delete_table(&name).await.unwrap();

@@ -53,6 +53,10 @@ pub enum Error {
     /// awaited something other than the transaction.
     #[error("transaction is no longer active")]
     Inactive,
+    /// A newer version of the program opened the table, so this store may
+    /// no longer use it.
+    #[error("a newer version of the program opened the table")]
+    Outdated,
     /// The backend failed.
     #[error("storage backend: {0}")]
     Backend(String),

@@ -10,6 +10,8 @@ import { Ops, SessionContext, State } from "../../contexts/Session";
 
 export interface SessionProviderProps {
   children: ReactNode;
+  /** A newer version of the program, in another page, stopped the node. */
+  outdated?: boolean;
 }
 
 const state: State = {
@@ -24,10 +26,13 @@ const createProfile = (serverAddress: string, req: ISignUpRequest) => Promise.re
 const signIn = (serverAddress: string, req: ISignInRequest) => Promise.resolve(true);
 const loadLinkedProfiles = () => Promise.resolve([]);
 
-export const SessionProvider: React.FC<SessionProviderProps> = ({ children }) => {
+export const SessionProvider: React.FC<SessionProviderProps> = ({ children, outdated }) => {
   const value = useMemo<[State, Ops]>(
-    () => [state, { createProfile, signIn, loadLinkedProfiles }],
-    []
+    () => [
+      { ...state, outdated },
+      { createProfile, signIn, loadLinkedProfiles },
+    ],
+    [outdated]
   );
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 };
