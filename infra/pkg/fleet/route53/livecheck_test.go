@@ -25,8 +25,8 @@ import (
 // replays.
 const liveCassette = "testdata/live.json"
 
-// liveZone is the live check's own zone, never delegated: AWS reserves
-// example.com.
+// liveZone is the live check's own zone, never delegated (AWS reserves
+// example.com); the relays' name is its apex, as in a fleet's.
 const liveZone = "relay.strims-fleet-check.net"
 
 // liveClients are well-known resolvers the live check asks as, and the
@@ -84,7 +84,7 @@ func liveCheck(t *testing.T, c *route53.Client, pause time.Duration) {
 	}
 	api := &counted{API: c}
 	open := func() *DNS {
-		return New(api, &cloud.Providers{List: []cloud.Provider{f}}, Options{ZoneID: zone, Name: "edge." + liveZone})
+		return New(api, &cloud.Providers{List: []cloud.Provider{f}}, Options{ZoneID: zone, Name: liveZone})
 	}
 	update := func(d *DNS, routed map[fleet.RelayID]bool) {
 		t.Helper()
@@ -193,7 +193,7 @@ func ask(t *testing.T, c *route53.Client, zone string, rt types.RRType, ip netip
 	var got []string
 	for range 40 {
 		res, err := c.TestDNSAnswer(t.Context(), &route53.TestDNSAnswerInput{
-			HostedZoneId: aws.String(zone), RecordName: aws.String("edge." + liveZone), RecordType: rt,
+			HostedZoneId: aws.String(zone), RecordName: aws.String(liveZone), RecordType: rt,
 			ResolverIP: aws.String(ip.String()), EDNS0ClientSubnetIP: aws.String(ip.String()), EDNS0ClientSubnetMask: aws.String("24"),
 		})
 		if err != nil {
