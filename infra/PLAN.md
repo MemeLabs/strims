@@ -88,44 +88,36 @@ Forward-looking work only. What exists is described by the code.
   a bias by account and location and a spread by node, the controllers'
   estimate (`fleet.Capacity`) unchanged. Today a node's capacity is that
   estimate exactly, so no controller meets a relay that underdelivers.
-- Refit the swarm model's path efficiency, and fit its added lag, to
-  strims-sim runs with relays past 38 ms from their viewers under the flow
-  controller (`hack/sim-farm/matrices/relay-fit*.toml`, `fleetsim fit`, a
-  minute bad where it stalls or misses frames: `bad_minutes_of`), once
-  flow sends a far relay's viewers what they lack (crates/PLAN.md). Until
-  then a relay 72 ms or more away carries a fixed rate whatever its
-  uplink, which no EtaRTT fits.
-- Refit the swarm model's stall curve to flow's relay as it is now. Its
-  viewers' bad minutes at 1250 ms hold at 0.07-0.10 from 250 to 340 Mbit/s
-  in New York (0.67, 0.57 and 0.18 before its relay kept its children), so
-  the knee (1.1, a 280-290 Mbit/s relay for 100 viewers on 4 Mbit/s beside
-  it) lies below `relay-fit`'s lowest uplink, 250 Mbit/s: extend its
-  uplinks down to where bad minutes rise, and refit.
-- Fit the viewer-upload knobs (UplinkUse, ViewerUpload) to strims-sim:
-  beside a relay, viewers on 2 Mbit/s uplinks halve their bad minutes at
-  slack 1.46, those on 4 Mbit/s at 1.07 (`relay-fit-viewers.toml`).
-- Fit the relink charge (`Reconnect`: 5 s for each viewer whose supplier
-  leaves, a twelfth of the bad minute a stall makes) to strims-sim: the
-  bad minutes of the viewers a relay supplied when it leaves `wan_relay`
-  mid-stream, abruptly and after handing its viewers off.
-- Fit Shortfall to strims-sim: cells the swarm model counts short (every
-  minute bad) have 77-89 % of their minutes bad in `relay-fit`.
+- Refit the swarm model's path efficiency past 72 ms, and fit its added
+  lag, to strims-sim's `wan_relay` under the flow controller
+  (`hack/sim-farm/matrices/relay-fit*.toml`, `fleetsim fit`), once flow
+  sends a far relay's viewers what they lack (crates/PLAN.md). Until then
+  a relay 118 ms or more from its viewers carries a fixed rate whatever
+  its uplink, which no EtaRTT fits, and the fit stops at Dallas (38 ms).
+  London's relay (72 ms) carries what its viewers lack, but its cells all
+  lie past their knee, where 3-18 % of their minutes are bad against
+  near relays' 1-4 %: the stall curve needs a distance term for them.
+- Fit ViewerUpload's caps (in bitrates) to strims-sim: `relay-fit`'s
+  viewers upload under a bitrate each, so only viewers on uplinks several
+  bitrates wide beside a starved relay would show them.
 - Convert real viewer counts to the demand trace, once there is data.
 - Add a scenario with the accounts' real limits, and one with an event
   announced ahead.
 
 ## Controllers
 
-- milp: charge each retire the relinks it costs viewers, at the fitted
-  `Reconnect`. In the week scenario it rebuys 42-49 % of the relays it
-  retires in the same hub within 10 minutes, which saves nothing on the
-  bill.
+- milp: charge each unassign and retire the relinks it costs viewers, at
+  `Reconnect` a supplied viewer. Relinks are 98k of its 477k bad
+  viewer-minutes in the week scenario (seeds 1-4), and it rebuys 33-45 %
+  of the relays it retires in the same hub within 10 minutes, which saves
+  nothing on the bill.
 - milp: learn relay capacity from the saturation signal, per relay with a
   prior per plan and location, and plan on it: the capacity row, buy
   costs, the offer ranking and `observe`'s saturated test. Today a relay
   capped below its estimate never reads saturated (90 % of the estimate),
   so its swarms' relay share falls and milp buys less while their viewers
-  stall.
+  stall. A saturated relay uploads 0.92 of its uplink (strims-sim's flow,
+  `RelayUse`), so the test has 2 % to spare.
 - milp: price traffic by account pool in the objective, beside the full-load
   price per Mbps it picks offers by.
 - milp: forecast from each region's daily profile, learned from telemetry.

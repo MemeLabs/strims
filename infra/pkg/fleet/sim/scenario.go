@@ -116,21 +116,33 @@ type Swarm struct {
 		Browser float64 `yaml:"browser"`
 		Native  float64 `yaml:"native"`
 	} `yaml:"viewer_upload"`
-	// UplinkUse is the share of an uplink a node uploads at most.
+	// UplinkUse is the share of its uplink a viewer or seed at home
+	// uploads at most.
 	UplinkUse float64 `yaml:"uplink_use"`
+	// RelayUse is the share of its capacity a relay uploads at most.
+	RelayUse float64 `yaml:"relay_use"`
 	// EtaRTT is the round trip at which a path carries half as well.
 	EtaRTT time.Duration `yaml:"eta_rtt"`
 	// Stall is the share of minutes stalled at a supply over demand:
-	// a logistic falling through 1/2 at Knee with Width.
+	// logistics falling through 1/2 at Knee with Width, for all minutes
+	// but Tail.Share, and at Tail.Knee with Tail.Width for those.
 	Stall struct {
 		Knee  float64 `yaml:"knee"`
 		Width float64 `yaml:"width"`
+		Tail  struct {
+			Share float64 `yaml:"share"`
+			Knee  float64 `yaml:"knee"`
+			Width float64 `yaml:"width"`
+		} `yaml:"tail"`
 	} `yaml:"stall"`
 	// Shortfall is the share of the stream a viewer may miss before its
 	// minutes are bad.
 	Shortfall float64 `yaml:"shortfall"`
-	// Reconnect is a viewer's relink after its supplier leaves.
-	Reconnect time.Duration `yaml:"reconnect"`
+	// Reconnect is the bad time a viewer's relink costs after its supplier
+	// leaves the swarm, closing its links; ReconnectAbrupt after its
+	// supplier fails or is deleted.
+	Reconnect       time.Duration `yaml:"reconnect"`
+	ReconnectAbrupt time.Duration `yaml:"reconnect_abrupt"`
 	// PushReconnect is a streamer's re-push after its ingress goes.
 	PushReconnect time.Duration `yaml:"push_reconnect"`
 	// Buffer is what a player holds before it plays.
@@ -251,12 +263,17 @@ func (sc *Scenario) defaults() {
 	s := &sc.Swarm
 	or(&s.ViewerUpload.Browser, 0.5)
 	or(&s.ViewerUpload.Native, 1.5)
-	or(&s.UplinkUse, 0.5)
-	or(&s.EtaRTT, 180*time.Millisecond)
-	or(&s.Stall.Knee, 1.1)
-	or(&s.Stall.Width, 0.11)
-	or(&s.Shortfall, 0.02)
-	or(&s.Reconnect, 5*time.Second)
+	or(&s.UplinkUse, 0.72)
+	or(&s.RelayUse, 0.92)
+	or(&s.EtaRTT, 120*time.Millisecond)
+	or(&s.Stall.Knee, 0.96)
+	or(&s.Stall.Width, 0.035)
+	or(&s.Stall.Tail.Share, 0.11)
+	or(&s.Stall.Tail.Knee, 1.31)
+	or(&s.Stall.Tail.Width, 0.13)
+	or(&s.Shortfall, 0.095)
+	or(&s.Reconnect, 61*time.Second)
+	or(&s.ReconnectAbrupt, 100*time.Second)
 	or(&s.PushReconnect, 20*time.Second)
 	or(&s.Buffer, time.Second)
 	or(&s.SearchSettle, 2*time.Second)

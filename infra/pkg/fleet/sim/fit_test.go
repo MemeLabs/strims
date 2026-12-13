@@ -27,12 +27,12 @@ func syntheticAt(t *testing.T, truth Swarm, sd float64, levels []float64, seed u
 	for _, relay := range []string{"new-york", "dallas", "london", "tokyo", "singapore"} {
 		for _, mbps := range levels {
 			c := Cell{Audience: "new-york", Relay: relay, RelayMbps: mbps, ViewerUpMbps: 4, SeedUpMbps: 20, Viewers: 100, BitrateMbps: 4.194304}
-			slack, short, err := p.at(c)
+			slack, got, err := p.at(c)
 			if err != nil {
 				t.Fatal(err)
 			}
 			share := 1.0
-			if !short {
+			if !truth.short(got) {
 				share = truth.stallShare(slack)
 			}
 			for seed := 1; seed <= 8; seed++ {
@@ -44,20 +44,26 @@ func syntheticAt(t *testing.T, truth Swarm, sd float64, levels []float64, seed u
 	return ps
 }
 
+// baseSwarm is the week scenario's swarm knobs with the supply terms
+// and shortfall the synthetic sweeps' levels were chosen for, and a
+// stall curve without a tail.
 func baseSwarm(t *testing.T) Swarm {
 	t.Helper()
 	sc, err := LoadScenario("week")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return sc.Swarm
+	sw := sc.Swarm
+	sw.UplinkUse, sw.RelayUse, sw.Shortfall = 0.5, 1, 0.02
+	sw.Stall.Tail.Share = 0
+	return sw
 }
 
 func TestFitSwarmRecoversItsModel(t *testing.T) {
 	sw := baseSwarm(t)
 	truth := sw
 	truth.Stall.Knee, truth.Stall.Width, truth.EtaRTT = 1.0, 0.05, 300*time.Millisecond
-	f, err := FitSwarm(sw, synthetic(t, truth, 0.03), FitOptions{Boots: 40, Seed: 7})
+	f, err := FitSwarm(sw, synthetic(t, truth, 0.03), FitOptions{Boots: 40, Seed: 7, HoldShortfall: true, HoldTail: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +93,7 @@ func TestFitSwarmSeesNoPenalty(t *testing.T) {
 	sw := baseSwarm(t)
 	truth := sw
 	truth.Stall.Knee, truth.Stall.Width, truth.EtaRTT = 1.1, 0.04, maxEta
-	f, err := FitSwarm(sw, synthetic(t, truth, 0.02), FitOptions{Seed: 7})
+	f, err := FitSwarm(sw, synthetic(t, truth, 0.02), FitOptions{Seed: 7, HoldTail: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +108,7 @@ func TestFitSwarmHoldsEta(t *testing.T) {
 	truth.Stall.Knee, truth.Stall.Width, truth.EtaRTT = 1.0, 0.05, 300*time.Millisecond
 	held := sw
 	held.EtaRTT = truth.EtaRTT
-	f, err := FitSwarm(held, synthetic(t, truth, 0.03), FitOptions{Boots: 20, Seed: 7, HoldEta: true})
+	f, err := FitSwarm(held, synthetic(t, truth, 0.03), FitOptions{Boots: 20, Seed: 7, HoldEta: true, HoldTail: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,11 +120,69 @@ func TestFitSwarmHoldsEta(t *testing.T) {
 	}
 }
 
+func TestFitSwarmRecoversShortfall(t *testing.T) {
+	sw := baseSwarm(t)
+	truth := sw
+	truth.Stall.Knee, truth.Stall.Width, truth.EtaRTT, truth.Shortfall = 0.9, 0.05, 300*time.Millisecond, 0.1
+	levels := []float64{40, 60, 80, 100, 120, 160, 200, 240, 280, 340, 420, 520, 650, 800}
+	f, err := FitSwarm(sw, syntheticAt(t, truth, 0.02, levels, 1), FitOptions{Boots: 20, Seed: 7, HoldTail: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	short := 0
+	for _, c := range f.Cells {
+		if c.Short != truth.short(c.Got) {
+			t.Errorf("%s at %g Mbit/s gets %.4f: short %v, truth's %v", c.Relay, c.RelayMbps, c.Got, c.Short, !c.Short)
+		}
+		if c.Short {
+			short++
+		}
+	}
+	if short == 0 || short == len(f.Cells) {
+		t.Errorf("%d of %d cells short", short, len(f.Cells))
+	}
+	if math.Abs(f.Shortfall-0.1) > 0.01 {
+		t.Errorf("fit shortfall %.4f %v, truth 0.1", f.Shortfall, f.ShortfallCI)
+	}
+	held, err := FitSwarm(sw, syntheticAt(t, truth, 0.02, levels, 1), FitOptions{Seed: 7, HoldShortfall: true, HoldTail: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held.Shortfall != sw.Shortfall {
+		t.Errorf("held shortfall %v, want %v", held.Shortfall, sw.Shortfall)
+	}
+}
+
+func TestFitSwarmRecoversTail(t *testing.T) {
+	sw := baseSwarm(t)
+	truth := sw
+	truth.Stall.Knee, truth.Stall.Width, truth.EtaRTT = 1.0, 0.05, 300*time.Millisecond
+	truth.Stall.Tail.Share, truth.Stall.Tail.Knee, truth.Stall.Tail.Width = 0.15, 1.5, 0.15
+	levels := []float64{120, 160, 200, 240, 280, 340, 420, 520, 650, 800, 1000, 1300}
+	f, err := FitSwarm(sw, syntheticAt(t, truth, 0.01, levels, 1), FitOptions{Boots: 20, Seed: 7, HoldShortfall: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(f.Knee-1) > 0.03 || math.Abs(f.Tail.Share-0.15) > 0.04 || math.Abs(f.Tail.Knee-1.5) > 0.15 {
+		t.Errorf("fit knee %.3f tail %+v, truth 1 and {0.15 1.5 0.15}", f.Knee, f.Tail)
+	}
+	held, err := FitSwarm(sw, syntheticAt(t, truth, 0.01, levels, 1), FitOptions{Seed: 7, HoldShortfall: true, HoldTail: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held.Tail != (Tail{sw.Stall.Tail.Share, sw.Stall.Tail.Knee, sw.Stall.Tail.Width}) {
+		t.Errorf("held tail %+v, want the swarm's", held.Tail)
+	}
+	if held.RMSE < 2*f.RMSE {
+		t.Errorf("rmse %.4f with the tail fitted, %.4f with another held", f.RMSE, held.RMSE)
+	}
+}
+
 func TestHoldPredictsUnseenCells(t *testing.T) {
 	sw := baseSwarm(t)
 	truth := sw
 	truth.Stall.Knee, truth.Stall.Width, truth.EtaRTT = 1.0, 0.05, 300*time.Millisecond
-	f, err := FitSwarm(sw, synthetic(t, truth, 0.03), FitOptions{Boots: 40, Seed: 7})
+	f, err := FitSwarm(sw, synthetic(t, truth, 0.03), FitOptions{Boots: 40, Seed: 7, HoldShortfall: true, HoldTail: true})
 	if err != nil {
 		t.Fatal(err)
 	}

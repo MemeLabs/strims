@@ -91,7 +91,7 @@ type Controller struct {
 func New() *Controller {
 	return &Controller{
 		SolveEvery: 5 * time.Minute, Horizon: time.Hour, Lookahead: 10 * time.Minute, Headroom: 0.4, Util: 0.7,
-		MinViewers: 3, RelayShare: 0.6, HubsPerSwarm: 3, MinMbps: 150, MaxBuy: 40, Uncovered: 2, EtaRTT: 180 * time.Millisecond,
+		MinViewers: 3, RelayShare: 0.6, HubsPerSwarm: 3, MinMbps: 150, MaxBuy: 40, Uncovered: 2, EtaRTT: 120 * time.Millisecond,
 		Reconnect: 5 * time.Second, Gap: 0.02, AbsGap: 0.05, MaxNodes: 2000, Floor: []string{"north-america", "europe", "asia"},
 		LeadTime: map[cloud.PlanKind]time.Duration{cloud.KindCloud: 5 * time.Minute, cloud.KindMetal: 7 * 24 * time.Hour},
 		Grace:    20 * time.Minute, Avoid: time.Hour,

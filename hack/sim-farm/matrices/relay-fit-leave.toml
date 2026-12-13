@@ -1,0 +1,45 @@
+# The swarm model's relink charge (infra/pkg/fleet/sim's Swarm.Reconnect):
+# strims-sim's wan_relay as relay-fit.toml runs it, with two relays beside
+# the viewers on 400 Mbit/s uplinks each, the first leaving at 60 s,
+# abruptly or gracefully, against both staying. A seed's charge is its
+# leave's bad viewer-minutes at 1250 ms past its stay's, over its viewers'
+# minutes the leaving relay supplied (relay-fit.toml's header gives the
+# shares' query).
+
+package = "strims-sim"
+target = "scenarios"
+test = "wan_relay"
+slot_mem_gib = 1.5
+
+[arms]
+stay = "7fb8668b2"
+abrupt = { ref = "7fb8668b2", env = { STRIMS_SIM_RELAY_LEAVE = "abrupt" } }
+graceful = { ref = "7fb8668b2", env = { STRIMS_SIM_RELAY_LEAVE = "graceful" } }
+
+[env]
+STRIMS_SIM_JOB = "1"
+STRIMS_SIM_TCP = "1"
+STRIMS_SIM_SERIES = "1"
+STRIMS_SIM_ARRIVALS = "trickle"
+STRIMS_SIM_HOSTILE = "off"
+STRIMS_SIM_STREAM_SECS = "120"
+STRIMS_SIM_CONTROLLER = "flow"
+STRIMS_SIM_VIEWER_UP_MBIT = "4"
+STRIMS_SIM_RELAY_CITY = "new-york"
+STRIMS_SIM_RELAY_MBIT = "400"
+STRIMS_SIM_RELAYS = "2"
+STRIMS_SIM_RELAY_LEAVE_SECS = "60"
+
+[axes]
+STRIMS_SIM_SEED = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"]
+
+[canary]
+STRIMS_SIM_STREAM_SECS = "10"
+
+[report]
+columns = [
+  "delivery:mean,min",
+  "lag_p50_ms:median",
+  "lag_p99_ms:median,max",
+  "stalls_per_min_1250_honest:mean",
+]

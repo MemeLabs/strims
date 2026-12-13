@@ -74,18 +74,18 @@ func newProbe(sw Swarm) *probe {
 	return &probe{s}
 }
 
-// at is a cell's slack and whether its viewers fall short of the stream.
-func (p *probe) at(c Cell) (slack float64, short bool, err error) {
+// at is a cell's slack and the share of the stream its viewers get.
+func (p *probe) at(c Cell) (slack, got float64, err error) {
 	aud, ok := geo.CityNamed(c.Audience)
 	if !ok {
-		return 0, false, fmt.Errorf("sim: no city %q", c.Audience)
+		return 0, 0, fmt.Errorf("sim: no city %q", c.Audience)
 	}
 	rel, ok := geo.CityNamed(c.Relay)
 	if !ok {
-		return 0, false, fmt.Errorf("sim: no city %q", c.Relay)
+		return 0, 0, fmt.Errorf("sim: no city %q", c.Relay)
 	}
 	if c.Viewers < 1 || c.BitrateMbps <= 0 || c.RelayMbps <= 0 {
-		return 0, false, fmt.Errorf("sim: cell %+v has no viewers, stream or relay", c)
+		return 0, 0, fmt.Errorf("sim: cell %+v has no viewers, stream or relay", c)
 	}
 	s, sw := p.s, &p.s.sc.Swarm
 	a := &account{s: s, snap: cloud.Account{Name: "fit"}}
@@ -103,17 +103,19 @@ func (p *probe) at(c Cell) (slack float64, short bool, err error) {
 	s.peers(f, up)
 	alloc, spares := s.allocate([]*flow{f})
 	sp := s.source(f, alloc[0], spares[0])
-	return sp.slack, sw.short(sp.got(f, aud)), nil
+	return sp.slack, sp.got(f, aud), nil
 }
 
-// SwarmFit is a swarm model's stall curve and distance penalty fitted to
-// runs, each with its 95 % interval from refits to the runs resampled
-// within their cells.
+// SwarmFit is a swarm model's stall curve, distance penalty and shortfall
+// fitted to runs, each with its 95 % interval from refits to the runs
+// resampled within their cells.
 type SwarmFit struct {
-	Knee, Width     float64
-	EtaRTT          time.Duration
-	KneeCI, WidthCI [2]float64
-	EtaRTTCI        [2]time.Duration
+	Knee, Width, Shortfall       float64
+	Tail                         Tail
+	EtaRTT                       time.Duration
+	KneeCI, WidthCI, ShortfallCI [2]float64
+	TailCI                       [2]Tail
+	EtaRTTCI                     [2]time.Duration
 	// RMSE is the error of the cells' bad shares, weighted by minutes.
 	RMSE  float64
 	Cells []CellFit
@@ -122,24 +124,38 @@ type SwarmFit struct {
 	refits []knobs
 }
 
-// knobs is a fit's stall curve and distance penalty.
+// Tail is the stall curve's tail: the share of minutes that stall at a
+// knee and width of their own.
+type Tail struct {
+	Share, Knee, Width float64
+}
+
+// knobs is a fit's stall curve, distance penalty and shortfall.
 type knobs struct {
-	knee, width float64
-	eta         time.Duration
+	knee, width, shortfall float64
+	tail                   Tail
+	eta                    time.Duration
 }
 
 // FitOptions are FitSwarm's: Boots refits to runs resampled from Seed for
-// the intervals; HoldEta keeps the swarm's EtaRTT and fits the stall
-// curve alone.
+// the intervals; HoldEta keeps the swarm's EtaRTT, HoldShortfall its
+// Shortfall and HoldTail its stall curve's tail.
 type FitOptions struct {
-	Boots   int
-	Seed    uint64
-	HoldEta bool
+	Boots         int
+	Seed          uint64
+	HoldEta       bool
+	HoldShortfall bool
+	HoldTail      bool
 }
 
 // Swarm is sw with the fitted knobs.
 func (f *SwarmFit) Swarm(sw Swarm) Swarm {
-	sw.Stall.Knee, sw.Stall.Width, sw.EtaRTT = f.Knee, f.Width, f.EtaRTT
+	return knobs{knee: f.Knee, width: f.Width, shortfall: f.Shortfall, tail: f.Tail, eta: f.EtaRTT}.swarm(sw)
+}
+
+func (k knobs) swarm(sw Swarm) Swarm {
+	sw.Stall.Knee, sw.Stall.Width, sw.EtaRTT, sw.Shortfall = k.knee, k.width, k.eta, k.shortfall
+	sw.Stall.Tail.Share, sw.Stall.Tail.Knee, sw.Stall.Tail.Width = k.tail.Share, k.tail.Knee, k.tail.Width
 	return sw
 }
 
@@ -149,7 +165,7 @@ type CellFit struct {
 	Runs                int
 	Minutes             float64
 	Observed, Predicted float64
-	Slack               float64
+	Slack, Got          float64
 	Short               bool
 }
 
@@ -233,10 +249,10 @@ func (cs cellSet) sample(r *rand.Rand) sample {
 
 type cellSet []*cellRuns
 
-// model is a cell's slack and shortfall at a distance penalty.
+// model is the cells' slack and share of the stream got at a distance
+// penalty.
 type model struct {
-	slack []float64
-	short []bool
+	slack, got []float64
 }
 
 // models computes the cells' slack at EtaRTT values, caching them.
@@ -258,10 +274,10 @@ func (m *models) at(eta time.Duration) (*model, error) {
 	sw := m.sw
 	sw.EtaRTT = eta
 	p := newProbe(sw)
-	md = &model{slack: make([]float64, len(m.cells)), short: make([]bool, len(m.cells))}
+	md = &model{slack: make([]float64, len(m.cells)), got: make([]float64, len(m.cells))}
 	for i, c := range m.cells {
 		var err error
-		if md.slack[i], md.short[i], err = p.at(c.cell); err != nil {
+		if md.slack[i], md.got[i], err = p.at(c.cell); err != nil {
 			return nil, err
 		}
 	}
@@ -271,40 +287,83 @@ func (m *models) at(eta time.Duration) (*model, error) {
 	return md, nil
 }
 
+// gap is the shortfall midway between the cells' shares of the stream on
+// either side of 1-sf, the one that sorts them as sf does with the most
+// margin; sf where no cell lies on one side.
+func (md *model) gap(sf float64) float64 {
+	lo, hi := math.Inf(-1), math.Inf(1)
+	for _, g := range md.got {
+		if g < 1-sf {
+			lo = max(lo, g)
+		} else {
+			hi = min(hi, g)
+		}
+	}
+	if math.IsInf(lo, 0) || math.IsInf(hi, 0) {
+		return sf
+	}
+	return 1 - (lo+hi)/2
+}
+
 func (md *model) predict(i int, sw *Swarm) float64 {
-	if md.short[i] {
+	if sw.short(md.got[i]) {
 		return 1
 	}
 	return sw.stallShare(md.slack[i])
 }
 
-// The fit's search space: knee, log width and, unless held, log EtaRTT
-// in seconds.
+// The fit's search space: knee, log width, unless held log EtaRTT in
+// seconds, then unless held the tail: its share as twice the logistic of
+// a value, its knee as the knee plus an exponential, and its log width;
+// Shortfall, unless held, from shortfalls.
 const (
 	minWidth = 1e-4
 	minEta   = time.Millisecond
 	maxEta   = 1e5 * time.Second
 )
 
-// params reads x, EtaRTT to 0.1 %, the steps the cells' slack is cached at.
-func (m *models) params(x []float64) knobs {
-	k := knobs{knee: x[0], width: max(math.Exp(x[1]), minWidth), eta: m.sw.EtaRTT}
+var shortfalls = []float64{0, 0.01, 0.02, 0.03, 0.05, 0.07, 0.1, 0.15, 0.2, 0.3, 0.5}
+
+// params reads x at shortfall, EtaRTT to 0.1 %, the steps the cells' slack
+// is cached at.
+func (m *models) params(x []float64, shortfall float64) knobs {
+	k := knobs{knee: x[0], width: max(math.Exp(x[1]), minWidth), shortfall: shortfall, eta: m.sw.EtaRTT}
+	i := 2
 	if !m.holdEta {
 		e := math.Exp(math.Round(x[2]*1000)/1000) * float64(time.Second)
 		k.eta = time.Duration(min(max(e, float64(minEta)), float64(maxEta)))
+		i = 3
+	}
+	t := m.sw.Stall.Tail
+	k.tail = Tail{Share: t.Share, Knee: t.Knee, Width: t.Width}
+	if len(x) > i {
+		k.tail = Tail{Share: 0.5 / (1 + math.Exp(-x[i])), Knee: k.knee + math.Exp(x[i+1]), Width: max(math.Exp(x[i+2]), minWidth)}
 	}
 	return k
 }
 
+// withTails is x with each of the tails the fit starts from.
+func withTails(x []float64) [][]float64 {
+	var xs [][]float64
+	for _, share := range []float64{0.05, 0.15} {
+		for _, off := range []float64{0.2, 0.5} {
+			for _, w := range []float64{0.1, 0.25} {
+				y := append(slices.Clone(x), math.Log(share/(0.5-share)), math.Log(off), math.Log(w))
+				xs = append(xs, y)
+			}
+		}
+	}
+	return xs
+}
+
 // sse is the minutes-weighted squared error of the cells' bad shares.
-func (m *models) sse(x []float64, s sample) float64 {
-	k := m.params(x)
+func (m *models) sse(x []float64, shortfall float64, s sample) float64 {
+	k := m.params(x, shortfall)
 	md, err := m.at(k.eta)
 	if err != nil {
 		return math.Inf(1)
 	}
-	sw := m.sw
-	sw.Stall.Knee, sw.Stall.Width = k.knee, k.width
+	sw := k.swarm(m.sw)
 	var e float64
 	for i := range m.cells {
 		d := s.obs[i] - md.predict(i, &sw)
@@ -313,14 +372,14 @@ func (m *models) sse(x []float64, s sample) float64 {
 	return e
 }
 
-// start is the best of a grid over the knobs.
-func (m *models) start(s sample) ([]float64, error) {
+// start is the best of a grid over the knobs at shortfall.
+func (m *models) start(s sample, shortfall float64) ([]float64, error) {
 	best, at := math.Inf(1), []float64(nil)
 	etas := []time.Duration{m.sw.EtaRTT}
 	if !m.holdEta {
 		etas = etas[:0]
 		for k := 0; k <= 28; k++ {
-			etas = append(etas, m.params([]float64{0, 0, math.Log(10) * (-2 + 0.25*float64(k))}).eta)
+			etas = append(etas, m.params([]float64{0, 0, math.Log(10) * (-2 + 0.25*float64(k))}, shortfall).eta)
 		}
 	}
 	for _, eta := range etas {
@@ -329,6 +388,7 @@ func (m *models) start(s sample) ([]float64, error) {
 			return nil, err
 		}
 		sw := m.sw
+		sw.Shortfall = shortfall
 		for knee := 0.2; knee <= 3; knee += 0.01 {
 			for j := 0; j <= 30; j++ {
 				sw.Stall.Knee, sw.Stall.Width = knee, math.Pow(10, -3+0.1*float64(j))
@@ -349,26 +409,68 @@ func (m *models) start(s sample) ([]float64, error) {
 	return at, nil
 }
 
-// FitSwarm fits sw's stall curve (Knee and Width) and distance penalty
-// (EtaRTT) to runs, sw's other knobs held, by least squares on each cell's
-// bad share weighted by its minutes.
+// settle is x's knobs at shortfall sf, moved to the middle of its gap
+// unless held.
+func (m *models) settle(x []float64, sf float64, hold bool) (knobs, error) {
+	k := m.params(x, sf)
+	if hold {
+		return k, nil
+	}
+	md, err := m.at(k.eta)
+	if err != nil {
+		return k, err
+	}
+	k.shortfall = md.gap(sf)
+	return k, nil
+}
+
+// FitSwarm fits sw's stall curve (Knee and Width), distance penalty
+// (EtaRTT) and Shortfall to runs, sw's other knobs held, by least squares
+// on each cell's bad share weighted by its minutes.
 func FitSwarm(sw Swarm, points []Point, o FitOptions) (*SwarmFit, error) {
 	cells := cellSet(cellsOf(points))
 	if len(cells) < 3 {
 		return nil, fmt.Errorf("sim: %d cells, at least 3 needed", len(cells))
 	}
 	boots := o.Boots
-	m := &models{sw: sw, holdEta: o.HoldEta, cells: cells, cache: map[time.Duration]*model{}}
+	msw := sw
+	if !o.HoldTail {
+		// The grid's curve has no tail; the fit adds one.
+		msw.Stall.Tail.Share = 0
+	}
+	m := &models{sw: msw, holdEta: o.HoldEta, cells: cells, cache: map[time.Duration]*model{}}
 	all := cells.sample(nil)
-	x0, err := m.start(all)
+	grid := shortfalls
+	if o.HoldShortfall {
+		grid = []float64{sw.Shortfall}
+	}
+	// xs is the best knee, width and EtaRTT at each of grid's shortfalls.
+	xs := make([][]float64, len(grid))
+	best, at := math.Inf(1), 0
+	for j, sf := range grid {
+		x0, err := m.start(all, sf)
+		if err != nil {
+			return nil, err
+		}
+		f := func(x []float64) float64 { return m.sse(x, sf, all) }
+		xs[j] = nelderMead(f, x0)
+		if !o.HoldTail {
+			e := math.Inf(1)
+			for _, y0 := range withTails(xs[j]) {
+				if y := nelderMead(f, y0); f(y) < e {
+					e, xs[j] = f(y), y
+				}
+			}
+		}
+		if e := m.sse(xs[j], sf, all); e < best {
+			best, at = e, j
+		}
+	}
+	k, err := m.settle(xs[at], grid[at], o.HoldShortfall)
 	if err != nil {
 		return nil, err
 	}
-	x := nelderMead(func(x []float64) float64 { return m.sse(x, all) }, x0)
-	f := &SwarmFit{}
-	k := m.params(x)
-	f.Knee, f.Width, f.EtaRTT = k.knee, k.width, k.eta
-	f.RMSE = math.Sqrt(m.sse(x, all))
+	f := &SwarmFit{Knee: k.knee, Width: k.width, Shortfall: k.shortfall, Tail: k.tail, EtaRTT: k.eta, RMSE: math.Sqrt(best)}
 
 	r := rand.New(rand.NewPCG(o.Seed, 0x5eed))
 	samples := make([]sample, boots)
@@ -377,14 +479,27 @@ func FitSwarm(sw Swarm, points []Point, o FitOptions) (*SwarmFit, error) {
 	}
 	f.refits = make([]knobs, boots)
 	parallel(boots, func(b int) {
-		f.refits[b] = m.params(nelderMead(func(y []float64) float64 { return m.sse(y, samples[b]) }, x))
+		e, at := math.Inf(1), 0
+		ys := make([][]float64, len(grid))
+		for j, sf := range grid {
+			ys[j] = nelderMead(func(y []float64) float64 { return m.sse(y, sf, samples[b]) }, xs[j])
+			if ey := m.sse(ys[j], sf, samples[b]); ey < e {
+				e, at = ey, j
+			}
+		}
+		// A cell's slack is cached, so settle errs only where the fit did.
+		f.refits[b], _ = m.settle(ys[at], grid[at], o.HoldShortfall)
 	})
 	if boots > 1 {
-		ks, ws, es := make([]float64, boots), make([]float64, boots), make([]float64, boots)
+		ks, ws, ss, es := make([]float64, boots), make([]float64, boots), make([]float64, boots), make([]float64, boots)
+		ts, tk, tw := make([]float64, boots), make([]float64, boots), make([]float64, boots)
 		for b, k := range f.refits {
-			ks[b], ws[b], es[b] = k.knee, k.width, float64(k.eta)
+			ks[b], ws[b], ss[b], es[b] = k.knee, k.width, k.shortfall, float64(k.eta)
+			ts[b], tk[b], tw[b] = k.tail.Share, k.tail.Knee, k.tail.Width
 		}
-		f.KneeCI, f.WidthCI = interval(ks), interval(ws)
+		f.KneeCI, f.WidthCI, f.ShortfallCI = interval(ks), interval(ws), interval(ss)
+		is, ik, iw := interval(ts), interval(tk), interval(tw)
+		f.TailCI = [2]Tail{{is[0], ik[0], iw[0]}, {is[1], ik[1], iw[1]}}
 		ei := interval(es)
 		f.EtaRTTCI = [2]time.Duration{time.Duration(ei[0]), time.Duration(ei[1])}
 	}
@@ -401,7 +516,7 @@ func FitSwarm(sw Swarm, points []Point, o FitOptions) (*SwarmFit, error) {
 		}
 		f.Cells = append(f.Cells, CellFit{
 			Cell: c.cell, Runs: len(c.runs), Minutes: mins, Observed: all.obs[i],
-			Predicted: md.predict(i, &fsw), Slack: md.slack[i], Short: md.short[i],
+			Predicted: md.predict(i, &fsw), Slack: md.slack[i], Got: md.got[i], Short: fsw.short(md.got[i]),
 		})
 	}
 	pred := sample{obs: make([]float64, len(cells)), w: all.w}
@@ -459,8 +574,7 @@ func (f *SwarmFit) Hold(sw Swarm, points []Point, seed uint64) ([]HeldCell, erro
 		if err != nil {
 			return nil, err
 		}
-		bsw := sw
-		bsw.Stall.Knee, bsw.Stall.Width = k.knee, k.width
+		bsw := k.swarm(sw)
 		s := cells.sample(r)
 		for i := range cells {
 			preds[i] = append(preds[i], bm.predict(i, &bsw))
@@ -477,7 +591,7 @@ func (f *SwarmFit) Hold(sw Swarm, points []Point, seed uint64) ([]HeldCell, erro
 		hs[i] = HeldCell{
 			CellFit: CellFit{
 				Cell: c.cell, Runs: len(c.runs), Minutes: mins, Observed: all.obs[i],
-				Predicted: p, Slack: md.slack[i], Short: md.short[i],
+				Predicted: p, Slack: md.slack[i], Got: md.got[i], Short: fsw.short(md.got[i]),
 			},
 			ObservedCI: [2]float64{all.obs[i], all.obs[i]}, Band: [2]float64{p, p},
 		}

@@ -5,7 +5,10 @@ package sim_test
 
 import (
 	"context"
+	"fmt"
 	"math"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -115,6 +118,17 @@ func TestNearRelayServesBetter(t *testing.T) {
 	}
 }
 
+func TestRelayUploadsItsUseAtMost(t *testing.T) {
+	for _, use := range []float64{0.6, 0.9} {
+		sc := unit(t, fmt.Sprintf("swarm: {relay_use: %g}\ninitial: [{account: hetzner, location: fsn1, plan: cx23, routed: true}]\n", use))
+		// Far more viewers on cable than the relay carries.
+		r := run(t, sc, &script{do: assignAll}, sim.Options{Trace: oneStream(demand.HomeSeed, 20, 4.5, geo.London, 2000, 60)})
+		if r.Utilization > use+1e-9 || r.Utilization < 0.9*use {
+			t.Errorf("relay_use %g: utilization %.3f", use, r.Utilization)
+		}
+	}
+}
+
 func TestUnassignCostsARelink(t *testing.T) {
 	sc := unit(t, "initial: [{account: hetzner, location: fsn1, plan: cx23, routed: true}]\n")
 	keep := run(t, sc, &script{do: assignAll}, sim.Options{Trace: oneStream(demand.HomeSeed, 20, 4.5, geo.London, 40, 60)})
@@ -127,6 +141,32 @@ func TestUnassignCostsARelink(t *testing.T) {
 	}}, sim.Options{Trace: oneStream(demand.HomeSeed, 20, 4.5, geo.London, 40, 60)})
 	if keep.Bad.Churn != 0 || drop.Bad.Churn <= 0 || drop.Unassigns != 1 {
 		t.Errorf("churn kept %v, dropped %v (%d unassigns)", keep.Bad.Churn, drop.Bad.Churn, drop.Unassigns)
+	}
+	// With a second relay to relink to, losing one costs its viewers the
+	// abrupt relink, and unassigning it the graceful one.
+	two := "initial: [{account: hetzner, location: fsn1, plan: cx23, routed: true}, {account: hetzner, location: nbg1, plan: cx23, routed: true}]\n"
+	left := run(t, unit(t, two), &script{do: func(env fleet.Env, d *fleet.Desired, step int) {
+		assignAll(env, d, step)
+		if step < 30 {
+			return
+		}
+		for _, r := range env.Telemetry().Relays {
+			if r.Location == "fsn1" {
+				for id, rs := range d.Swarms {
+					d.Swarms[id] = slices.DeleteFunc(slices.Clone(rs), func(x fleet.RelayID) bool { return x == r.ID })
+				}
+			}
+		}
+	}}, sim.Options{Trace: oneStream(demand.HomeSeed, 20, 4.5, geo.London, 400, 60)})
+	dark, err := sim.ParseScenario([]byte(strings.Replace(base, "market: {accounts: [hetzner]}",
+		"market: {accounts: [hetzner], outages: [{kind: blackout, account: hetzner, location: fsn1, from: 30m, to: 2h}]}", 1) + two))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lost := run(t, dark, &script{do: assignAll}, sim.Options{Trace: oneStream(demand.HomeSeed, 20, 4.5, geo.London, 400, 60)})
+	want := sc.Swarm.ReconnectAbrupt.Seconds() / sc.Swarm.Reconnect.Seconds()
+	if got := lost.Bad.Churn / left.Bad.Churn; left.Bad.Churn <= 0 || !near(got, want, 0.05*want) {
+		t.Errorf("churn lost %.2f, left %.2f: %.3f, want %.3f", lost.Bad.Churn, left.Bad.Churn, got, want)
 	}
 }
 

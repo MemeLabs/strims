@@ -1,0 +1,36 @@
+# relay-fit-viewers.toml at uplinks between its levels, on fresh seeds,
+# held out of the fit as relay-fit-confirm.toml's are.
+
+package = "strims-sim"
+target = "scenarios"
+test = "wan_relay"
+slot_mem_gib = 1.5
+
+[arms]
+main = "83037d161"
+
+[env]
+STRIMS_SIM_JOB = "1"
+STRIMS_SIM_TCP = "1"
+STRIMS_SIM_SERIES = "1"
+STRIMS_SIM_ARRIVALS = "trickle"
+STRIMS_SIM_HOSTILE = "off"
+STRIMS_SIM_STREAM_SECS = "120"
+STRIMS_SIM_CONTROLLER = "flow"
+
+[axes]
+STRIMS_SIM_VIEWER_UP_MBIT = ["2"]
+STRIMS_SIM_RELAY_CITY = ["new-york"]
+STRIMS_SIM_RELAY_MBIT = ["375", "550"]
+STRIMS_SIM_SEED = ["3033", "3034", "3035", "3036", "3037", "3038", "3039", "3040"]
+
+[canary]
+STRIMS_SIM_STREAM_SECS = "10"
+
+[report]
+columns = [
+  "delivery:mean,min",
+  "lag_p50_ms:median",
+  "lag_p99_ms:median,max",
+  "seed_data_share:mean",
+]

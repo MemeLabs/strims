@@ -18,11 +18,11 @@ func fitCmd() *cobra.Command {
 	var scenario, hold string
 	var boots int
 	var seed uint64
-	var holdEta bool
+	var holdEta, holdShortfall, holdTail bool
 	c := &cobra.Command{
 		Use:   "fit POINTS",
-		Short: "Fit the swarm model's stall curve and distance penalty to strims-sim's wan_relay runs",
-		Long: "Fit the swarm model's stall curve and distance penalty to strims-sim's wan_relay runs.\n" +
+		Short: "Fit the swarm model's stall curve, distance penalty and shortfall to strims-sim's wan_relay runs",
+		Long: "Fit the swarm model's stall curve, distance penalty and shortfall to strims-sim's wan_relay runs.\n" +
 			"POINTS is a JSON array or JSON lines of runs (sim.Point), - for stdin; the scenario's\n" +
 			"other swarm knobs hold.",
 		Args: cobra.ExactArgs(1),
@@ -35,7 +35,7 @@ func fitCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			f, err := sim.FitSwarm(sc.Swarm, ps, sim.FitOptions{Boots: boots, Seed: seed, HoldEta: holdEta})
+			f, err := sim.FitSwarm(sc.Swarm, ps, sim.FitOptions{Boots: boots, Seed: seed, HoldEta: holdEta, HoldShortfall: holdShortfall, HoldTail: holdTail})
 			if err != nil {
 				return err
 			}
@@ -58,18 +58,24 @@ func fitCmd() *cobra.Command {
 	c.Flags().StringVarP(&scenario, "scenario", "s", "week", "scenario name or YAML file whose swarm knobs hold")
 	c.Flags().StringVar(&hold, "hold", "", "points of runs held out of the fit, to predict")
 	c.Flags().IntVar(&boots, "boots", 200, "refits to resampled runs for the intervals")
-	c.Flags().BoolVar(&holdEta, "hold-eta", false, "keep the scenario's eta_rtt and fit the stall curve alone")
+	c.Flags().BoolVar(&holdEta, "hold-eta", false, "keep the scenario's eta_rtt")
+	c.Flags().BoolVar(&holdShortfall, "hold-shortfall", false, "keep the scenario's shortfall")
+	c.Flags().BoolVar(&holdTail, "hold-tail", false, "keep the scenario's stall tail")
 	c.Flags().Uint64Var(&seed, "seed", 1, "the resampling's seed")
 	return c
 }
 
 func printFit(w io.Writer, sc *sim.Scenario, f *sim.SwarmFit, runs int) {
 	sw := sc.Swarm
-	fmt.Fprintf(w, "%d runs in %d cells; %s's knobs: knee %.3f width %.4f eta_rtt %v\n",
-		runs, len(f.Cells), sc.Name, sw.Stall.Knee, sw.Stall.Width, sw.EtaRTT)
-	fmt.Fprintf(w, "fit: knee %.3f [%.3f, %.3f]  width %.4f [%.4f, %.4f]  eta_rtt %v [%v, %v]  rmse %.4f\n",
+	fmt.Fprintf(w, "%d runs in %d cells; %s's knobs: knee %.3f width %.4f eta_rtt %v shortfall %.3f; held: uplink_use %.3f relay_use %.3f\n",
+		runs, len(f.Cells), sc.Name, sw.Stall.Knee, sw.Stall.Width, sw.EtaRTT, sw.Shortfall, sw.UplinkUse, sw.RelayUse)
+	fmt.Fprintf(w, "fit: knee %.3f [%.3f, %.3f]  width %.4f [%.4f, %.4f]  eta_rtt %v [%v, %v]  shortfall %.3f [%.3f, %.3f]  rmse %.4f\n",
 		f.Knee, f.KneeCI[0], f.KneeCI[1], f.Width, f.WidthCI[0], f.WidthCI[1],
-		f.EtaRTT.Round(time.Millisecond), f.EtaRTTCI[0].Round(time.Millisecond), f.EtaRTTCI[1].Round(time.Millisecond), f.RMSE)
+		f.EtaRTT.Round(time.Millisecond), f.EtaRTTCI[0].Round(time.Millisecond), f.EtaRTTCI[1].Round(time.Millisecond),
+		f.Shortfall, f.ShortfallCI[0], f.ShortfallCI[1], f.RMSE)
+	fmt.Fprintf(w, "     tail: share %.3f [%.3f, %.3f]  knee %.3f [%.3f, %.3f]  width %.4f [%.4f, %.4f]\n",
+		f.Tail.Share, f.TailCI[0].Share, f.TailCI[1].Share, f.Tail.Knee, f.TailCI[0].Knee, f.TailCI[1].Knee,
+		f.Tail.Width, f.TailCI[0].Width, f.TailCI[1].Width)
 	if f.EtaRTT >= 1000*time.Second {
 		fmt.Fprintln(w, "eta_rtt is at its search's bound: no distance penalty shows")
 	}
@@ -85,10 +91,10 @@ func printFit(w io.Writer, sc *sim.Scenario, f *sim.SwarmFit, runs int) {
 
 	fmt.Fprintln(w, "\ncells: bad share of the viewers' steady minutes, runs' and the fit's:")
 	tw = tabwriter.NewWriter(w, 0, 0, 2, ' ', tabwriter.AlignRight)
-	fmt.Fprintln(tw, "audience\tviewer up\trelay\trelay Mbit/s\truns\tminutes\tobserved\tpredicted\tslack\tshort\t")
+	fmt.Fprintln(tw, "audience\tviewer up\trelay\trelay Mbit/s\truns\tminutes\tobserved\tpredicted\tslack\tgot\tshort\t")
 	for _, c := range f.Cells {
-		fmt.Fprintf(tw, "%s\t%g\t%s\t%g\t%d\t%.0f\t%.3f\t%.3f\t%.3f\t%v\t\n",
-			c.Audience, c.ViewerUpMbps, c.Relay, c.RelayMbps, c.Runs, c.Minutes, c.Observed, c.Predicted, c.Slack, c.Short)
+		fmt.Fprintf(tw, "%s\t%g\t%s\t%g\t%d\t%.0f\t%.3f\t%.3f\t%.3f\t%.3f\t%v\t\n",
+			c.Audience, c.ViewerUpMbps, c.Relay, c.RelayMbps, c.Runs, c.Minutes, c.Observed, c.Predicted, c.Slack, c.Got, c.Short)
 	}
 	tw.Flush()
 }

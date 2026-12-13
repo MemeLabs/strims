@@ -1,12 +1,13 @@
-# The swarm model's stall curve and distance penalty (infra/pkg/fleet/sim's
-# Swarm.Stall and Swarm.EtaRTT): strims-sim's wan_relay under the flow
-# controller, 100 viewers in New York on 4 Mbit/s uplinks at a 4 Mibit/s
-# stream, their seed there on cable, and a datacenter relay by its city
-# (round trip from New York: 2, 19 and 38 ms) and its uplink;
-# relay-fit-long.toml runs relays in London (72 ms) and Sao Paulo (118 ms)
-# on bigger uplinks, and relay-fit-viewers.toml the relay beside viewers on
-# 2 Mbit/s. Tokyo and Singapore wait on flow sending a far relay's viewers
-# what they lack (crates/PLAN.md). Pull them (`simdb.py pull --run RUN
+# The swarm model's stall curve, shortfall and distance penalty
+# (infra/pkg/fleet/sim's Swarm.Stall, Swarm.Shortfall and Swarm.EtaRTT):
+# strims-sim's wan_relay under the flow controller, 100 viewers in New York
+# on 4 Mbit/s uplinks at a 4 Mibit/s stream, their seed there on cable, and
+# a datacenter relay by its city (round trip from New York: 2, 19 and
+# 38 ms) and its uplink;
+# relay-fit-long.toml runs relays in London (72 ms), Sao Paulo (118 ms) and
+# Singapore (235 ms) on bigger uplinks, relay-fit-viewers.toml the relay
+# beside viewers on 2 Mbit/s, and the two -confirm.toml cells between
+# theirs on fresh seeds, held out. Pull them (`simdb.py pull --run RUN
 # --commit SHA`, `simdb.py index`), then write each run's point and fit
 # them, at 1250 ms and at 4250 ms, the cell a matrix's or several
 # (`stored_cell IN (...)`):
@@ -27,7 +28,21 @@
 #       r.seed::INT AS seed, b.minutes, b.bad
 #     FROM runs r JOIN rows w USING (k, src) JOIN h USING (k, src) JOIN b USING (k, src)
 #     WHERE b.bad IS NOT NULL ORDER BY ALL" > points-1250.json
-#   go run ./infra/cmd/fleetsim fit points-1250.json
+#   go run ./infra/cmd/fleetsim fit points-1250.json --hold held-1250.json
+#
+# The swarm model's supply terms (UplinkUse, RelayUse) are what each run's
+# nodes upload from 20 s on, as shares of their uplinks, where its viewers
+# stall:
+#
+#   simdb.py lake --json --param cell=relay-fit "
+#     WITH runs AS (SELECT k, src FROM jobs WHERE stored_cell = \$cell AND test = 'wan_relay'),
+#     m AS (SELECT k, src, node, (max(bytes_written) - min(bytes_written)) / nullif(max(t_ms) - min(t_ms), 0) * 1000 AS bps
+#       FROM meter_samples SEMI JOIN runs USING (k, src) WHERE t_ms >= 20000 GROUP BY ALL)
+#     SELECT k, src, any_value(h.up_bps) FILTER (WHERE h.name = 'relay') * 8e-6 AS relay_up_mbps,
+#       avg(m.bps / h.up_bps) FILTER (WHERE h.role = 'viewer') AS viewer_share,
+#       any_value(m.bps / h.up_bps) FILTER (WHERE h.name = 'relay') AS relay_share,
+#       any_value(m.bps / h.up_bps) FILTER (WHERE h.role = 'seed') AS seed_share
+#     FROM hosts h SEMI JOIN runs USING (k, src) LEFT JOIN m USING (k, src, node) GROUP BY ALL"
 #
 # (A run's scenario names its audience's and relay's cities and its stream
 # in Mibit/s, 1.048576 Mbit/s each.)
@@ -38,7 +53,7 @@ test = "wan_relay"
 slot_mem_gib = 1.5
 
 [arms]
-main = "6ae5400f3"
+main = "83037d161"
 
 [env]
 STRIMS_SIM_JOB = "1"
@@ -52,7 +67,7 @@ STRIMS_SIM_VIEWER_UP_MBIT = "4"
 
 [axes]
 STRIMS_SIM_RELAY_CITY = ["new-york", "chicago", "dallas"]
-STRIMS_SIM_RELAY_MBIT = ["250", "280", "310", "340", "370", "400", "450", "550"]
+STRIMS_SIM_RELAY_MBIT = ["80", "110", "140", "170", "200", "220", "250", "280", "340", "400", "550"]
 STRIMS_SIM_SEED = ["1", "2", "3", "4", "5", "6", "7", "8"]
 
 [canary]

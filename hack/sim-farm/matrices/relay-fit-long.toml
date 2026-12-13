@@ -1,5 +1,5 @@
-# relay-fit.toml with the relay in London (72 ms from its viewers) or Sao
-# Paulo (118 ms), on uplinks around their knees: the distance penalty.
+# relay-fit.toml with the relay in London (72 ms from its viewers), Sao
+# Paulo (118 ms) or Singapore (235 ms): the distance penalty.
 # relay-fit.toml's header gives the fit.
 
 package = "strims-sim"
@@ -8,7 +8,7 @@ test = "wan_relay"
 slot_mem_gib = 1.5
 
 [arms]
-main = "6ae5400f3"
+main = "83037d161"
 
 [env]
 STRIMS_SIM_JOB = "1"
@@ -21,7 +21,7 @@ STRIMS_SIM_CONTROLLER = "flow"
 STRIMS_SIM_VIEWER_UP_MBIT = "4"
 
 [axes]
-STRIMS_SIM_RELAY_CITY = ["london", "sao-paulo"]
+STRIMS_SIM_RELAY_CITY = ["london", "sao-paulo", "singapore"]
 STRIMS_SIM_RELAY_MBIT = ["400", "475", "550", "650", "750", "850", "1000", "1200"]
 STRIMS_SIM_SEED = ["1", "2", "3", "4", "5", "6", "7", "8"]
 

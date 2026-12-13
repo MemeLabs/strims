@@ -9,7 +9,7 @@ test = "wan_relay"
 slot_mem_gib = 1.5
 
 [arms]
-main = "6ae5400f3"
+main = "83037d161"
 
 [env]
 STRIMS_SIM_JOB = "1"
@@ -23,7 +23,7 @@ STRIMS_SIM_VIEWER_UP_MBIT = "4"
 
 [axes]
 STRIMS_SIM_RELAY_CITY = ["new-york", "chicago", "dallas"]
-STRIMS_SIM_RELAY_MBIT = ["265", "325", "385", "500"]
+STRIMS_SIM_RELAY_MBIT = ["125", "185", "235", "310"]
 STRIMS_SIM_SEED = ["3033", "3034", "3035", "3036", "3037", "3038", "3039", "3040"]
 
 [canary]

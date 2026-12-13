@@ -84,9 +84,9 @@ func (s *Sim) serve() {
 	}
 }
 
-// allocate splits each relay's capacity among the flows on it, max-min
-// fair: what each flow gets of each relay, and its share of what the relay
-// has left.
+// allocate splits what each relay uploads at most among the flows on it,
+// max-min fair: what each flow gets of each relay, and its share of what
+// the relay has left.
 func (s *Sim) allocate(flows []*flow) (alloc, spares []map[*node]float64) {
 	type request struct {
 		flow int
@@ -126,8 +126,9 @@ func (s *Sim) allocate(flows []*flow) (alloc, spares []map[*node]float64) {
 		for j, r := range rs {
 			needs[j] = r.need
 		}
-		got := waterfill(n.capMbps, needs)
-		spare := n.capMbps
+		up := n.capMbps * s.sc.Swarm.RelayUse
+		got := waterfill(up, needs)
+		spare := up
 		for _, g := range got {
 			spare -= g
 		}
@@ -299,7 +300,11 @@ func (s *Sim) deliver(f *flow, alloc, spare map[*node]float64) map[*node]float64
 	}
 	for _, id := range sortedRelays(st.supplied) {
 		if _, ok := supplied[id]; !ok {
-			b.Churn += st.supplied[id] * f.nAll * sw.Reconnect.Minutes()
+			re := sw.Reconnect
+			if n := s.node(id); n == nil || !n.serving() {
+				re = sw.ReconnectAbrupt
+			}
+			b.Churn += st.supplied[id] * f.nAll * re.Minutes()
 		}
 	}
 	st.supplied = supplied
@@ -449,7 +454,16 @@ func (s *Sim) source(f *flow, alloc, spare map[*node]float64) sourcing {
 // stallShare is the share of minutes stalled at a slack, the supply a
 // stream could have had over its demand.
 func (sw *Swarm) stallShare(slack float64) float64 {
-	return 1 / (1 + math.Exp((slack-sw.Stall.Knee)/sw.Stall.Width))
+	s := logistic(slack, sw.Stall.Knee, sw.Stall.Width)
+	if t := sw.Stall.Tail; t.Share > 0 {
+		s = (1-t.Share)*s + t.Share*logistic(slack, t.Knee, t.Width)
+	}
+	return s
+}
+
+// logistic falls through 1/2 at x = knee with width.
+func logistic(x, knee, width float64) float64 {
+	return 1 / (1 + math.Exp((x-knee)/width))
 }
 
 // short is whether a viewer receiving got of the stream misses too much of

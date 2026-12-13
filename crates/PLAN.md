@@ -330,17 +330,16 @@ and dropped are in `TRIED.md`.
      carry what their viewers lack.
    - Make the flow controller send a far relay's viewers what they lack.
      In strims-sim's `wan_relay`, 100 viewers in New York on 4 Mbit/s
-     uplinks, a relay in Singapore (235 ms) carries 66 Mbit/s on a
-     550 Mbit/s uplink and 87 on 1100 while its viewers miss frames (Tokyo
-     100 and 106, Sao Paulo 105 and 115): 19-25 KiB a link a round trip.
-     Its links are window-bound in 3 % of samples, with 130 KiB of window,
-     32 KiB unacked and nothing unsent in 96 %, so the relay sends all it is
-     given. It sets in by 72 ms: over 8 seeds, London's relay carries
-     200-230 Mbit/s on uplinks from 400 to 1200 Mbit/s, Sao Paulo's
-     170-190, and their viewers' bad minutes don't fall. At 38 ms it bites
-     one seed of 4: Dallas's relay misses seed 4's frames below 340 Mbit/s,
-     with or without its sheds (0.883 delivered at 280 without them).
-     infra/PLAN.md's fit of the distance penalty waits on this.
+     uplinks, a relay in Sao Paulo (118 ms) carries 185-198 Mbit/s on
+     uplinks from 400 to 1200 Mbit/s while 41-63 % of its viewers' minutes
+     are bad at 1250 ms and they upload half their uplink, short of the
+     0.72 they reach beside a starved near relay. One in Singapore (235 ms)
+     carries about 140 Mbit/s and delivers 0.79-0.90. London's (72 ms)
+     carries what its viewers lack (`relay-fit-long.toml`, 8 seeds). At
+     6ae5400f3 Singapore's links were window-bound in 3 % of samples, with
+     130 KiB of window, 32 KiB unacked and nothing unsent in 96 %, so the
+     relay sent all it was given. infra/PLAN.md's fit of the distance
+     penalty past 72 ms waits on this.
    - Make flow's stream rate hold steady on a steady stream. `StreamRate`
      counts the newest signing time's chunks as they arrive, so a relay
      whose streams arrive apart reads `wan_relay`'s constant 4 Mibit/s
