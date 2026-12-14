@@ -43,6 +43,8 @@ const (
 	ErrorCode_CANNOT_DELETE_CURRENT_DEVICE ErrorCode = 7004
 	// A request lacks its config.
 	ErrorCode_CONFIG_MISSING ErrorCode = 7005
+	// A sign-in that only joins finds its profile's session not running.
+	ErrorCode_NOT_RUNNING ErrorCode = 7006
 )
 
 // Enum value maps for ErrorCode.
@@ -55,6 +57,7 @@ var (
 		7003: "NAME_REQUIRED",
 		7004: "CANNOT_DELETE_CURRENT_DEVICE",
 		7005: "CONFIG_MISSING",
+		7006: "NOT_RUNNING",
 	}
 	ErrorCode_value = map[string]int32{
 		"UNDEFINED":                    0,
@@ -64,6 +67,7 @@ var (
 		"NAME_REQUIRED":                7003,
 		"CANNOT_DELETE_CURRENT_DEVICE": 7004,
 		"CONFIG_MISSING":               7005,
+		"NOT_RUNNING":                  7006,
 	}
 )
 
@@ -98,7 +102,7 @@ var File_auth_v1_errors_errors_proto protoreflect.FileDescriptor
 
 const file_auth_v1_errors_errors_proto_rawDesc = "" +
 	"\n" +
-	"\x1bauth/v1/errors/errors.proto\x12\x15strims.auth.v1.errors*\xb4\x01\n" +
+	"\x1bauth/v1/errors/errors.proto\x12\x15strims.auth.v1.errors*\xc6\x01\n" +
 	"\tErrorCode\x12\r\n" +
 	"\tUNDEFINED\x10\x00\x12\x16\n" +
 	"\x11CONNECTION_CLOSED\x10\xd86\x12\x1a\n" +
@@ -106,7 +110,8 @@ const file_auth_v1_errors_errors_proto_rawDesc = "" +
 	"\x13MISSING_CREDENTIALS\x10\xda6\x12\x12\n" +
 	"\rNAME_REQUIRED\x10\xdb6\x12!\n" +
 	"\x1cCANNOT_DELETE_CURRENT_DEVICE\x10\xdc6\x12\x13\n" +
-	"\x0eCONFIG_MISSING\x10\xdd6Bb\n" +
+	"\x0eCONFIG_MISSING\x10\xdd6\x12\x10\n" +
+	"\vNOT_RUNNING\x10\xde6Bb\n" +
 	"\x18gg.strims.auth.v1.errorsZ?github.com/MemeLabs/strims/pkg/apis/auth/v1/errors;authv1errors\xba\x02\x04SAUEb\x06proto3"
 
 var (

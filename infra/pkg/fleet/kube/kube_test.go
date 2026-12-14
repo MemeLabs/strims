@@ -25,18 +25,6 @@ func node(name string, labels map[string]string, cidrs []string, addrs ...corev1
 	}
 }
 
-func pod(name, node string, ready bool) *corev1.Pod {
-	status := corev1.ConditionFalse
-	if ready {
-		status = corev1.ConditionTrue
-	}
-	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: kube.Namespace, Labels: map[string]string{"app": "relay"}},
-		Spec:       corev1.PodSpec{NodeName: node},
-		Status:     corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: status}}},
-	}
-}
-
 func TestNodes(t *testing.T) {
 	relay := map[string]string{"strims.gg/role": "relay"}
 	client := fake.NewClientset(
@@ -47,8 +35,6 @@ func TestNodes(t *testing.T) {
 			corev1.NodeAddress{Type: corev1.NodeHostName, Address: "a"}),
 		node("b", relay, nil),
 		node("core", map[string]string{"strims.gg/role": "core"}, []string{"10.42.0.0/24"}),
-		pod("relay-1", "a", true),
-		pod("relay-2", "b", false),
 	)
 	c := kube.New(client)
 	ctx := context.Background()
@@ -60,11 +46,11 @@ func TestNodes(t *testing.T) {
 		t.Fatalf("nodes %+v", got)
 	}
 	a, b := got[0], got[1]
-	if a.Name != "a" || !a.Ready || a.API != netip.MustParseAddr("10.42.3.0") ||
+	if a.Name != "a" || a.API != netip.MustParseAddr("10.42.3.0") ||
 		!slices.Equal(a.ExternalIPs, []netip.Addr{netip.MustParseAddr("203.0.113.5"), netip.MustParseAddr("2001:db8::5")}) {
 		t.Errorf("a %+v", a)
 	}
-	if b.Name != "b" || b.Ready || b.API.IsValid() || len(b.ExternalIPs) != 0 {
+	if b.Name != "b" || b.API.IsValid() || len(b.ExternalIPs) != 0 {
 		t.Errorf("b %+v", b)
 	}
 	if err := c.DeleteNode(ctx, "core"); err == nil {

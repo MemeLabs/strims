@@ -480,6 +480,7 @@ fn the_bootstrap_api_serves_an_owned_networks_streams_and_invitations() {
                         password: PASSWORD.into(),
                         ..Default::default()
                     })),
+                    ..Default::default()
                 })
                 .await
                 .unwrap();

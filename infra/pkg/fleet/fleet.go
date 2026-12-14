@@ -163,11 +163,13 @@ type RelayReport struct {
 	CreatedAt time.Time
 	// PaidThrough is when the node's current billing increment ends.
 	PaidThrough time.Time
-	// Serving is true once the relay's node runs and its service is up.
+	// Serving is true while the controller reads and controls the relay
+	// through its API.
 	Serving bool
 	// Routed is whether the DNS name has records for it.
 	Routed bool
-	// Locked is true while the relay's service answers but runs no profile.
+	// Locked is true while the relay's API answers but runs no session of
+	// the profile for the controller to join.
 	Locked bool
 	// Named is whether the relay's own name has records at its addresses.
 	Named      bool

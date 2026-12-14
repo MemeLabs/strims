@@ -30,6 +30,7 @@ import (
 	"github.com/MemeLabs/strims/infra/pkg/svcapi"
 	"github.com/MemeLabs/strims/pkg/apis"
 	authv1 "github.com/MemeLabs/strims/pkg/apis/auth/v1"
+	authv1errors "github.com/MemeLabs/strims/pkg/apis/auth/v1/errors"
 	autoseedv1 "github.com/MemeLabs/strims/pkg/apis/autoseed/v1"
 	daov1errors "github.com/MemeLabs/strims/pkg/apis/dao/v1/errors"
 	metricsv1 "github.com/MemeLabs/strims/pkg/apis/metrics/v1"
@@ -62,7 +63,7 @@ type SvcOptions struct {
 	Home string
 	// Port is the relays' API port; 0 is 8083.
 	Port int
-	// Timeout bounds a check that a relay's API answers; 0 is 5 seconds.
+	// Timeout bounds each use of a relay's API; 0 is 5 seconds.
 	Timeout time.Duration
 	// Dial dials an API; nil is svcapi.Dial.
 	Dial func(ctx context.Context, url string) (*apis.FrontendClient, error)
@@ -155,13 +156,14 @@ func (s *Svc) relayOf(device string) (string, bool) {
 	return name, ok && relayName(name)
 }
 
-// Report reads the admitted relays: one whose pod is ready and whose
-// metrics and autoseed read serves, and one whose pod isn't but whose API
-// answers is locked. The relays' metrics give the swarms the home lists
-// (Swarms), with rates since their last read; a relay's swarms are those
-// its fleet rules name while its autoseed is enabled, and its ingress
-// those it runs with a publisher. A relay not read keeps its last read's
-// swarms, at no rate, and with none ever read Swarms is empty.
+// Report reads the admitted relays through their APIs, never starting a
+// relay's session: one that joins the profile's running session and whose
+// metrics and autoseed read serves, and one whose API answers but runs no
+// session to join is locked. The relays' metrics give the swarms the home
+// lists (Swarms), with rates since their last read; a relay's swarms are
+// those its fleet rules name while its autoseed is enabled, and its
+// ingress those it runs with a publisher. A relay not read keeps its last
+// read's swarms, at no rate, and with none ever read Swarms is empty.
 // Leftovers are relays' cluster nodes that no listed node has, or that
 // have none of its addresses, and relays' devices of names no listed node
 // has, or not a live relay's own.
@@ -210,16 +212,13 @@ func (s *Svc) Report(ctx context.Context, nodes []Node, complete bool) (*Reading
 	var wg sync.WaitGroup
 	for i, name := range names {
 		k := s.admitted[name]
-		reports[i] = fleet.RelayReport{ID: listed[name].ID, Serving: k.Ready}
-		switch {
-		case !k.API.IsValid():
-		case k.Ready:
-			c := s.relays[name]
-			delete(s.relays, name)
-			wg.Go(func() { reads[i] = s.readRelay(ctx, k, c) })
-		default:
-			wg.Go(func() { reports[i].Locked = s.answers(ctx, k) })
+		reports[i] = fleet.RelayReport{ID: listed[name].ID}
+		if !k.API.IsValid() {
+			continue
 		}
+		c := s.relays[name]
+		delete(s.relays, name)
+		wg.Go(func() { reads[i] = s.readRelay(ctx, k, c) })
 	}
 	wg.Wait()
 	for name, c := range s.relays {
@@ -234,13 +233,17 @@ func (s *Svc) Report(ctx context.Context, nodes []Node, complete bool) (*Reading
 	for i, rd := range reads {
 		switch {
 		case rd == nil:
-		case rd.err != nil:
-			reads[i] = nil
-			reports[i].Serving = false
-			s.o.Log.Warn("a serving relay's metrics fail", "relay", names[i], "err", rd.err)
-		default:
+			continue
+		case rd.err == nil:
+			reports[i].Serving = true
 			s.relays[names[i]] = rd.client
+			continue
+		case errors.Is(rd.err, errLocked):
+			reports[i].Locked = true
+		case !errors.Is(rd.err, errUnanswered):
+			s.o.Log.Warn("a relay's API fails", "relay", names[i], "err", rd.err)
 		}
+		reads[i] = nil
 	}
 	var lerr error
 	if slices.ContainsFunc(reads, func(rd *relayRead) bool { return rd != nil }) || len(s.counters) > 0 {
@@ -290,9 +293,20 @@ type relayRead struct {
 	err     error
 }
 
-// readRelay reads k's metrics and autoseed through c, or a client it signs
-// in if c is nil or another address's. A client that fails is closed.
+// readRelay reads k's metrics and autoseed through c, or a client it joins
+// if c is nil or another address's, and through a new one if c's
+// connection closed, as a restarted relay's does. A client that fails is
+// closed.
 func (s *Svc) readRelay(ctx context.Context, k kube.Node, c *relayClient) *relayRead {
+	rd := s.read(ctx, k, c)
+	if c != nil && svcapi.Closed(rd.err) {
+		rd = s.read(ctx, k, nil)
+	}
+	return rd
+}
+
+// read is one try of readRelay, within s.o.Timeout.
+func (s *Svc) read(ctx context.Context, k kube.Node, c *relayClient) *relayRead {
 	ctx, cancel := context.WithTimeout(ctx, s.o.Timeout)
 	defer cancel()
 	c, err := s.signedIn(ctx, k, c)
@@ -316,8 +330,17 @@ func (s *Svc) readRelay(ctx context.Context, k kube.Node, c *relayClient) *relay
 	return &relayRead{client: c, m: res.Metrics, rules: rules.Rules, seeding: config.GetConfig().GetEnable()}
 }
 
+var (
+	// errLocked is a relay whose API answers but runs no session of the
+	// profile to join.
+	errLocked = errors.New("its API runs no session of the profile")
+	// errUnanswered is a relay whose API doesn't answer.
+	errUnanswered = errors.New("its API doesn't answer")
+)
+
 // signedIn is c, or if c is nil or another address's, a new client of k's
-// API signed in to the profile. A client it replaces is closed.
+// API joined to the profile's running session. A client it replaces is
+// closed.
 func (s *Svc) signedIn(ctx context.Context, k kube.Node, c *relayClient) (*relayClient, error) {
 	if c != nil && c.api == k.API {
 		return c, nil
@@ -327,9 +350,14 @@ func (s *Svc) signedIn(ctx context.Context, k kube.Node, c *relayClient) (*relay
 	}
 	fc, err := s.o.Dial(ctx, s.url(k.API))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errUnanswered, err)
 	}
-	if err := fc.Auth.SignIn(ctx, s.signIn(), &authv1.SignInResponse{}); err != nil {
+	err = fc.Auth.SignIn(ctx, s.signIn(true), &authv1.SignInResponse{})
+	switch {
+	case svcapi.Is(err, authv1errors.ErrorCode_NOT_RUNNING), svcapi.Is(err, daov1errors.ErrorCode_INVALID_CREDENTIALS):
+		fc.Close()
+		return nil, errLocked
+	case err != nil:
 		fc.Close()
 		return nil, fmt.Errorf("signing in: %w", err)
 	}
@@ -552,28 +580,18 @@ func (s *Svc) url(api netip.Addr) string {
 	return fmt.Sprintf("ws://%s/api", netip.AddrPortFrom(api, uint16(s.o.Port)))
 }
 
-// answers is whether k's API answers.
-func (s *Svc) answers(ctx context.Context, k kube.Node) bool {
-	ctx, cancel := context.WithTimeout(ctx, s.o.Timeout)
-	defer cancel()
-	c, err := s.o.Dial(ctx, s.url(k.API))
-	if err != nil {
-		return false
-	}
-	c.Close()
-	return true
-}
-
-func (s *Svc) signIn() *authv1.SignInRequest {
-	return &authv1.SignInRequest{Credentials: &authv1.SignInRequest_Password_{
+// signIn signs in to the profile, with join only joining its running
+// session.
+func (s *Svc) signIn(join bool) *authv1.SignInRequest {
+	return &authv1.SignInRequest{Join: join, Credentials: &authv1.SignInRequest_Password_{
 		Password: &authv1.SignInRequest_Password{Name: s.o.Profile, Password: s.o.Password},
 	}}
 }
 
-// Unlock signs node's relay in to the fleet's profile, which pairs it if
-// its store lacks the profile. A pairing token carries the profile's key:
-// each goes to one relay, over the cluster's network, and never into an
-// error or a log.
+// Unlock signs node's relay in to the fleet's profile, which starts its
+// session, and pairs it first if its store lacks the profile. A pairing
+// token carries the profile's key: each goes to one relay, over the
+// cluster's network, and never into an error or a log.
 func (s *Svc) Unlock(ctx context.Context, node Node) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -587,7 +605,7 @@ func (s *Svc) Unlock(ctx context.Context, node Node) error {
 		return fmt.Errorf("live: %s: %w", node.Name, err)
 	}
 	defer relay.Close()
-	req := s.signIn()
+	req := s.signIn(false)
 	err = relay.Auth.SignIn(ctx, req, &authv1.SignInResponse{})
 	if svcapi.Is(err, daov1errors.ErrorCode_INVALID_CREDENTIALS) {
 		var token *authv1.PairingToken
@@ -777,7 +795,7 @@ func (s *Svc) atHome(ctx context.Context, f func(*apis.FrontendClient) error) er
 			return fmt.Errorf("live: the home: %w", err)
 		}
 		in := &authv1.SignInResponse{}
-		err = home.Auth.SignIn(ctx, s.signIn(), in)
+		err = home.Auth.SignIn(ctx, s.signIn(false), in)
 		if svcapi.Is(err, daov1errors.ErrorCode_INVALID_CREDENTIALS) {
 			up := &authv1.SignUpResponse{}
 			err = home.Auth.SignUp(ctx, &authv1.SignUpRequest{Name: s.o.Profile, Password: s.o.Password}, up)

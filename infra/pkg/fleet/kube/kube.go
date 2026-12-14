@@ -18,14 +18,8 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 )
 
-const (
-	// RelaySelector selects the relays' nodes.
-	RelaySelector = "strims.gg/role=relay"
-	// Namespace holds the relay pods.
-	Namespace = "strims"
-	// PodSelector selects the relay pods.
-	PodSelector = "app=relay"
-)
+// RelaySelector selects the relays' nodes.
+const RelaySelector = "strims.gg/role=relay"
 
 var relays = func() labels.Selector {
 	s, err := labels.Parse(RelaySelector)
@@ -44,8 +38,6 @@ type Node struct {
 	// of the node's IPv4 pod CIDR, which flannel gives its flannel-wg
 	// interface. Invalid while the node has none.
 	API netip.Addr
-	// Ready is whether the relay pod on the node is ready.
-	Ready bool
 }
 
 // Cluster is the fleet's cluster.
@@ -84,19 +76,9 @@ func (c *Cluster) Nodes(ctx context.Context) ([]Node, error) {
 	if err != nil {
 		return nil, fmt.Errorf("kube: listing nodes: %w", err)
 	}
-	pods, err := c.client.CoreV1().Pods(Namespace).List(ctx, metav1.ListOptions{LabelSelector: PodSelector})
-	if err != nil {
-		return nil, fmt.Errorf("kube: listing relay pods: %w", err)
-	}
-	ready := map[string]bool{}
-	for _, p := range pods.Items {
-		if p.DeletionTimestamp == nil && podReady(&p) {
-			ready[p.Spec.NodeName] = true
-		}
-	}
 	out := make([]Node, 0, len(nodes.Items))
 	for _, n := range nodes.Items {
-		node := Node{Name: n.Name, Ready: ready[n.Name]}
+		node := Node{Name: n.Name}
 		for _, a := range n.Status.Addresses {
 			if ip, err := netip.ParseAddr(a.Address); a.Type == corev1.NodeExternalIP && err == nil {
 				node.ExternalIPs = append(node.ExternalIPs, ip)
@@ -115,15 +97,6 @@ func (c *Cluster) Nodes(ctx context.Context) ([]Node, error) {
 		out = append(out, node)
 	}
 	return out, nil
-}
-
-func podReady(p *corev1.Pod) bool {
-	for _, c := range p.Status.Conditions {
-		if c.Type == corev1.PodReady {
-			return c.Status == corev1.ConditionTrue
-		}
-	}
-	return false
 }
 
 // DeleteNode deletes the relay node named name; one already gone is

@@ -97,7 +97,8 @@ func currentDevice(t *testing.T, ctx context.Context, c *apis.FrontendClient) *p
 
 // TestSvcIntegration unlocks a relay of the strims-svc that STRIMS_SVC
 // names: by pairing from a home it signs up, then by password after the
-// relay restarts. Between, it assigns the relay a swarm and unassigns it.
+// relay restarts, which Report finds locked with its session not started.
+// Between, it assigns the relay a swarm and unassigns it.
 func TestSvcIntegration(t *testing.T) {
 	bin := os.Getenv("STRIMS_SVC")
 	if bin == "" {
@@ -137,7 +138,6 @@ func TestSvcIntegration(t *testing.T) {
 
 	unlock()
 	// Serving, the relay's metrics answer every field Report reads.
-	c.nodes[0].Ready = true
 	r, err := s.Report(ctx, nodes, false)
 	if err != nil {
 		t.Fatal(err)
@@ -145,7 +145,6 @@ func TestSvcIntegration(t *testing.T) {
 	if want := []fleet.RelayReport{{ID: nodes[0].ID, Serving: true}}; !reflect.DeepEqual(r.Relays, want) || len(r.Swarms) != 0 {
 		t.Errorf("serving: relays %+v, swarms %+v", r.Relays, r.Swarms)
 	}
-	c.nodes[0].Ready = false
 	home := signedIn(t, ctx, homeURL)
 	networks := &networkv1.ListNetworksResponse{}
 	if err := home.Network.List(ctx, &networkv1.ListNetworksRequest{}, networks); err != nil {
@@ -200,6 +199,9 @@ func TestSvcIntegration(t *testing.T) {
 	stop()
 	relay()
 	unlock()
+	if r, err := s.Report(ctx, nodes, false); err != nil || !r.Relays[0].Serving {
+		t.Errorf("unlocked after the restart: %+v, %v", r, err)
+	}
 	if d := currentDevice(t, ctx, signedIn(t, ctx, relayURL)); d.GetId() != first.GetId() {
 		t.Errorf("after a restart the relay's device %v, want %v", d, first)
 	}

@@ -780,6 +780,7 @@ async fn scenario(browser: &mut Browser) {
                     profile_id: bob_key.profile_id,
                     profile_key: bob_key.profile_key.clone(),
                 })),
+                ..Default::default()
             };
             let profile = AuthFrontendClient::new(client.clone())
                 .sign_in(&sign_in)

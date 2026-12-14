@@ -151,15 +151,25 @@ impl<K: Kv + Clone, F: SessionFactory<K>, T: Timer> Manager<K, F, T> {
             .collect()
     }
 
-    /// The running session of profile `pk`, started if needed. Callers for
-    /// one profile share one start. Fails with [`Error::Credentials`] if
-    /// the profile's session runs under another key.
-    pub async fn get_or_create(
+    /// The running session of profile `pk`, after any start in progress;
+    /// `None` while none runs. Fails with [`Error::Credentials`] if the
+    /// profile's session runs under another key.
+    #[allow(clippy::type_complexity)]
+    pub async fn get(
         &self,
         pk: &ProfileKey,
-    ) -> Result<(Rc<Session<K>>, Rc<F::Runtime>), F::Error> {
-        // A waiter woken by a failed start finds the slot empty and starts
-        // the session itself.
+    ) -> Result<Option<(Rc<Session<K>>, Rc<F::Runtime>)>, F::Error> {
+        self.running(pk, false).await
+    }
+
+    /// [`Manager::get`], which with `create` marks the slot of a profile
+    /// whose session doesn't run starting, for the caller to start it.
+    #[allow(clippy::type_complexity)]
+    async fn running(
+        &self,
+        pk: &ProfileKey,
+        create: bool,
+    ) -> Result<Option<(Rc<Session<K>>, Rc<F::Runtime>)>, F::Error> {
         let running = poll_fn(|cx| {
             let mut sessions = self.sessions.borrow_mut();
             match sessions.get_mut(&pk.id) {
@@ -169,17 +179,31 @@ impl<K: Kv + Clone, F: SessionFactory<K>, T: Timer> Manager<K, F, T> {
                     Poll::Pending
                 }
                 None => {
-                    sessions.insert(pk.id, Slot::Starting(Vec::new()));
+                    if create {
+                        sessions.insert(pk.id, Slot::Starting(Vec::new()));
+                    }
                     Poll::Ready(None)
                 }
             }
         })
         .await;
-        if let Some((session, runtime)) = running {
-            if session.key != *pk {
-                return Err(Error::Credentials.into());
-            }
-            return Ok((session, runtime));
+        match running {
+            Some((session, _)) if session.key != *pk => Err(Error::Credentials.into()),
+            running => Ok(running),
+        }
+    }
+
+    /// The running session of profile `pk`, started if needed. Callers for
+    /// one profile share one start. Fails with [`Error::Credentials`] if
+    /// the profile's session runs under another key.
+    pub async fn get_or_create(
+        &self,
+        pk: &ProfileKey,
+    ) -> Result<(Rc<Session<K>>, Rc<F::Runtime>), F::Error> {
+        // A waiter woken by a failed start finds the slot empty and starts
+        // the session itself.
+        if let Some(running) = self.running(pk, true).await? {
+            return Ok(running);
         }
 
         let mut starting = Starting {

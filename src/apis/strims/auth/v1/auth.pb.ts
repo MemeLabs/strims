@@ -739,18 +739,24 @@ export class PairingToken {
 }
 
 export type ISignInRequest = {
+  /** Join only joins the profile's running session, never starting one. */
+  join?: boolean;
   credentials?: SignInRequest_ICredentials
 }
 
 export class SignInRequest {
+  /** Join only joins the profile's running session, never starting one. */
+  join: boolean;
   credentials: SignInRequest_TCredentials;
 
   constructor(v?: ISignInRequest) {
+    this.join = v?.join || false;
     this.credentials = v?.credentials ? new SignInRequest_Credentials(v.credentials) : new SignInRequest_Credentials();
   }
 
   static encode(m: SignInRequest, w?: Writer): Writer {
     if (!w) w = new Writer();
+    if (m.join) w.uint32(8).bool(m.join);
     switch (m.credentials.case) {
       case SignInRequest_CredentialsCase.PASSWORD:
       SignInRequest_Password.encode(m.credentials.password, w.uint32(8010).fork()).ldelim();
@@ -773,6 +779,9 @@ export class SignInRequest {
     while (r.pos < end) {
       const tag = r.uint32();
       switch (tag >> 3) {
+        case 1:
+        m.join = r.bool();
+        break;
         case 1001:
         m.credentials = new SignInRequest_Credentials({ password: SignInRequest_Password.decode(r, r.uint32()) });
         break;

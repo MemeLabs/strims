@@ -31,10 +31,12 @@ use strims_dao::schema::notification::{dispatch, network_subject, new_notificati
 use strims_dao::seal::StorageKey;
 use strims_dao::{Error, Table};
 use strims_kv::MemoryKv;
+use strims_proto::auth::v1::errors::ErrorCode as AuthErrorCode;
 use strims_proto::auth::v1::{
     AuthFrontendClient, SignInRequest, SignUpRequest, linked_profile,
     register_auth_frontend_service, sign_in_request,
 };
+use strims_proto::dao::v1::errors::ErrorCode as DaoErrorCode;
 use strims_proto::network::v1::{Network, ServerConfig};
 use strims_proto::notification::v1::event::Body;
 use strims_proto::notification::v1::notification::Status;
@@ -235,6 +237,7 @@ fn password(name: &str, pw: &str, persist_login: bool) -> SignInRequest {
                 ..Default::default()
             },
         )),
+        ..Default::default()
     }
 }
 
@@ -308,6 +311,7 @@ fn signing_up_binds_the_profiles_services() {
                 profile_id: key.profile_id,
                 profile_key: key.profile_key.clone(),
             })),
+            ..Default::default()
         };
         assert_eq!(
             other.sign_in(&req).await.unwrap().profile.unwrap().name,
@@ -400,6 +404,7 @@ fn passwords_and_session_tokens_sign_in() {
                     eol: token.eol,
                 },
             )),
+            ..Default::default()
         };
         let fresh = AuthFrontendClient::new(frontend(&m, Some(session_key.clone())));
         assert_eq!(
@@ -420,6 +425,71 @@ fn passwords_and_session_tokens_sign_in() {
         assert!(
             fresh.sign_in(&by_token).await.is_err(),
             "expired tokens are refused"
+        );
+    });
+}
+
+/// The code of a call's remote error.
+fn refused_code<T: std::fmt::Debug>(r: Result<T, CallError>) -> i32 {
+    match r {
+        Err(CallError::Remote(e)) => e.code,
+        r => panic!("not refused: {r:?}"),
+    }
+}
+
+#[test]
+fn a_joining_sign_in_binds_a_running_session_and_starts_none() {
+    run_local(async {
+        let timer = TokioTimer {
+            base: Instant::now(),
+        };
+        let kv = MemoryKv::new();
+        AuthFrontendClient::new(frontend(&manager(&kv, &timer, 3), None))
+            .sign_up(&sign_up("bob", false))
+            .await
+            .unwrap();
+
+        // The process restarts, its store holding bob.
+        let m = manager(&kv, &timer, 4);
+        let join = |pw: &str| SignInRequest {
+            join: true,
+            ..password("bob", pw, false)
+        };
+        let client = frontend(&m, None);
+        let auth = AuthFrontendClient::new(client.clone());
+        let profile = ProfileFrontendClient::new(client);
+        assert_eq!(
+            refused_code(auth.sign_in(&join("wrong")).await),
+            DaoErrorCode::InvalidCredentials as i32
+        );
+        assert_eq!(
+            refused_code(auth.sign_in(&join("pw")).await),
+            AuthErrorCode::NotRunning as i32
+        );
+        assert_eq!(m.factory().starts.get(), 0);
+        assert!(m.sessions().is_empty());
+        assert!(profile.get(&GetProfileRequest {}).await.is_err());
+
+        AuthFrontendClient::new(frontend(&m, None))
+            .sign_in(&password("bob", "pw", false))
+            .await
+            .unwrap();
+        let joined = auth.sign_in(&join("pw")).await.unwrap();
+        assert_eq!(joined.profile.unwrap().name, "bob");
+        assert_eq!(
+            profile
+                .get(&GetProfileRequest {})
+                .await
+                .unwrap()
+                .profile
+                .unwrap()
+                .name,
+            "bob"
+        );
+        assert_eq!(
+            m.factory().starts.get(),
+            1,
+            "one start, by the plain sign-in"
         );
     });
 }

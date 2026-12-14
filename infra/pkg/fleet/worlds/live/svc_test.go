@@ -66,8 +66,11 @@ type store struct {
 	rules    []*autoseedv1.Rule
 	maxRules int
 	seeding  bool
-	// tokens, pairs and signIns count the store's.
-	tokens, pairs, signIns int
+	// running is whether the profile's session runs, which a plain sign-in
+	// or a pairing starts.
+	running bool
+	// tokens, pairs, signIns and joins count the store's.
+	tokens, pairs, signIns, joins int
 }
 
 func (s *store) next() uint64 { *s.ids++; return *s.ids }
@@ -90,15 +93,22 @@ func (s *fakeAuth) SignIn(_ context.Context, req *authv1.SignInRequest) (*authv1
 		case t.GetAuth().GetName() != p.Name || p.Password != s.home.password:
 			return nil, refused(daov1errors.ErrorCode_INVALID_CREDENTIALS)
 		}
-		s.profile, s.password, s.self = t.Profile, p.Password, s.next()
+		s.profile, s.password, s.self, s.running = t.Profile, p.Password, s.next(), true
 		s.home.devices[s.self] = &profilev1.Device{Id: s.self, Device: s.device}
 		s.pairs++
 		return &authv1.SignInResponse{Profile: s.profile}, nil
 	}
-	if s.profile == nil || p.Name != s.profile.Name || p.Password != s.password {
+	switch {
+	case s.profile == nil || p.Name != s.profile.Name || p.Password != s.password:
 		return nil, refused(daov1errors.ErrorCode_INVALID_CREDENTIALS)
+	case req.Join && !s.running:
+		return nil, refused(authv1errors.ErrorCode_NOT_RUNNING)
+	case req.Join:
+		s.joins++
+	default:
+		s.running = true
+		s.signIns++
 	}
-	s.signIns++
 	return &authv1.SignInResponse{Profile: s.profile}, nil
 }
 
@@ -109,7 +119,7 @@ func (s *fakeAuth) SignUp(_ context.Context, req *authv1.SignUpRequest) (*authv1
 		return nil, refused(daov1errors.ErrorCode_NAME_TAKEN)
 	}
 	s.profile = &profilev1.Profile{Name: req.Name, Key: &key.Key{Public: []byte{0xab, 0xcd}}}
-	s.password, s.self = req.Password, s.next()
+	s.password, s.self, s.running = req.Password, s.next(), true
 	s.devices[s.self] = &profilev1.Device{Id: s.self, Device: s.device}
 	return &authv1.SignUpResponse{Profile: s.profile}, nil
 }
@@ -157,7 +167,11 @@ func (s *fakeNetwork) List(context.Context, *networkv1.ListNetworksRequest) (*ne
 func (s *fakeNetwork) CreateServer(_ context.Context, req *networkv1.CreateServerRequest) (*networkv1.CreateServerResponse, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	n := &networkv1.Network{Id: s.next(), ServerConfig: &networkv1.ServerConfig{Name: req.Name}}
+	root, err := proto.Marshal(&certificate.CertificateBody{Key: []byte{0xee, byte(len(s.networks))}})
+	if err != nil {
+		return nil, err
+	}
+	n := &networkv1.Network{Id: s.next(), ServerConfig: &networkv1.ServerConfig{Name: req.Name}, Certificate: &certificate.Certificate{Body: root}}
 	s.networks = append(s.networks, n)
 	return &networkv1.CreateServerResponse{Network: n}, nil
 }
@@ -375,17 +389,23 @@ func (f *svcFixture) store(t *testing.T, device, url string) *store {
 
 // relay is a listed node with a relay whose API answers at api, with an
 // empty store, in the cluster at ip.
-func (f *svcFixture) relay(t *testing.T, name, ip, api string, ready bool) *store {
+func (f *svcFixture) relay(t *testing.T, name, ip, api string) *store {
 	a := netip.MustParseAddr(api)
 	s := f.store(t, name+"."+zone, "ws://"+api+":8083/api")
 	f.nodes = append(f.nodes, Node{ID: fleet.RelayID{Account: "a", Node: name}, Name: name, IPs: []netip.Addr{netip.MustParseAddr(ip)}})
-	f.cluster.nodes = append(f.cluster.nodes, kube.Node{Name: name, ExternalIPs: []netip.Addr{netip.MustParseAddr(ip)}, API: a, Ready: ready})
+	f.cluster.nodes = append(f.cluster.nodes, kube.Node{Name: name, ExternalIPs: []netip.Addr{netip.MustParseAddr(ip)}, API: a})
 	return s
 }
 
-// paired gives s the fleet's profile.
+// paired gives s the fleet's profile, its session not running.
 func (f *svcFixture) paired(s *store) {
 	s.profile, s.password = &profilev1.Profile{Name: "fleet"}, "pw"
+}
+
+// started gives s the fleet's profile and runs its session.
+func (f *svcFixture) started(s *store) {
+	f.paired(s)
+	s.running = true
 }
 
 func (f *svcFixture) report(t *testing.T, complete bool) *Reading {
@@ -399,8 +419,11 @@ func (f *svcFixture) report(t *testing.T, complete bool) *Reading {
 
 func TestSvcAdmitsOnlyListedNodes(t *testing.T) {
 	f := newSvcFixture(t, nil)
-	f.relay(t, "a", "203.0.113.1", "10.42.1.0", false)
-	f.paired(f.relay(t, "c", "203.0.113.3", "10.42.3.0", true))
+	// a's store lacks the profile, d's session doesn't run, and c's does.
+	f.relay(t, "a", "203.0.113.1", "10.42.1.0")
+	f.started(f.relay(t, "c", "203.0.113.3", "10.42.3.0"))
+	d := f.relay(t, "d", "203.0.113.4", "10.42.5.0")
+	f.paired(d)
 	f.nodes = append(f.nodes, Node{ID: fleet.RelayID{Account: "a", Node: "b"}, Name: "b", IPs: []netip.Addr{netip.MustParseAddr("203.0.113.2")}})
 	f.cluster.nodes = append(f.cluster.nodes,
 		// An impostor of b, a gone relay's node and one no relay can be.
@@ -409,15 +432,18 @@ func TestSvcAdmitsOnlyListedNodes(t *testing.T) {
 		kube.Node{Name: "n5011-e868", ExternalIPs: []netip.Addr{netip.MustParseAddr("203.0.113.8")}, API: netip.MustParseAddr("10.42.9.0")},
 	)
 	r := f.report(t, false)
-	want := []fleet.RelayReport{{ID: f.nodes[0].ID, Locked: true}, {ID: f.nodes[1].ID, Serving: true}}
+	want := []fleet.RelayReport{{ID: f.nodes[0].ID, Locked: true}, {ID: f.nodes[1].ID, Serving: true}, {ID: f.nodes[2].ID, Locked: true}}
 	if !reflect.DeepEqual(r.Relays, want) || len(r.Leftovers) != 0 {
 		t.Errorf("reading %+v, want %+v and no leftovers", r, want)
 	}
+	if d.running || d.signIns != 0 {
+		t.Errorf("Report started d's session: running %v after %d sign-ins", d.running, d.signIns)
+	}
 	slices.Sort(f.dialed)
-	if want := []string{"ws://10.42.1.0:8083/api", "ws://10.42.3.0:8083/api", homeURL}; !slices.Equal(f.dialed, want) {
+	if want := []string{"ws://10.42.1.0:8083/api", "ws://10.42.3.0:8083/api", "ws://10.42.5.0:8083/api", homeURL}; !slices.Equal(f.dialed, want) {
 		t.Errorf("dialed %q, want %q", f.dialed, want)
 	}
-	if err := f.svc.Unlock(context.Background(), f.nodes[2]); !errors.Is(err, cloud.ErrNotFound) {
+	if err := f.svc.Unlock(context.Background(), f.nodes[3]); !errors.Is(err, cloud.ErrNotFound) {
 		t.Errorf("unlocking the impostor: %v", err)
 	}
 	r = f.report(t, true)
@@ -426,7 +452,7 @@ func TestSvcAdmitsOnlyListedNodes(t *testing.T) {
 		t.Errorf("leftovers %+v, want %+v", r.Leftovers, wantLeft)
 	}
 	for _, url := range f.dialed {
-		if url != homeURL && url != "ws://10.42.1.0:8083/api" && url != "ws://10.42.3.0:8083/api" {
+		if url != homeURL && url != "ws://10.42.1.0:8083/api" && url != "ws://10.42.3.0:8083/api" && url != "ws://10.42.5.0:8083/api" {
 			t.Errorf("dialed %s", url)
 		}
 	}
@@ -446,7 +472,7 @@ func TestSvcAdmitsOnlyListedNodes(t *testing.T) {
 func TestSvcPairsThenSignsIn(t *testing.T) {
 	f := newSvcFixture(t, nil)
 	ctx := context.Background()
-	a := f.relay(t, "a", "203.0.113.1", "10.42.1.0", false)
+	a := f.relay(t, "a", "203.0.113.1", "10.42.1.0")
 	f.report(t, false)
 	if err := f.svc.Unlock(ctx, f.nodes[0]); err != nil {
 		t.Fatal(err)
@@ -474,7 +500,7 @@ func TestSvcPairsThenSignsIn(t *testing.T) {
 
 	// a's store is lost: it pairs again, and its first device is left.
 	first := a.self
-	a.profile = nil
+	a.profile, a.running = nil, false
 	if err := f.svc.Unlock(ctx, f.nodes[0]); err != nil {
 		t.Fatal(err)
 	}
@@ -512,9 +538,33 @@ func TestSvcPairsThenSignsIn(t *testing.T) {
 	}
 }
 
+// TestSvcRestartedRelay finds a relay whose connection closed, as its
+// restart closes it, locked in the same Report, and starts nothing.
+func TestSvcRestartedRelay(t *testing.T) {
+	f := newSvcFixture(t, nil)
+	r1 := f.relay(t, "r1", "203.0.113.1", "10.42.1.0")
+	f.started(r1)
+	r1.metrics = &metricsv1.Metrics{}
+	if r := f.report(t, false); !r.Relays[0].Serving {
+		t.Fatalf("relays %+v", r.Relays)
+	}
+	f.mu.Lock()
+	r1.running = false
+	signIns := r1.signIns
+	f.mu.Unlock()
+	f.svc.relays["r1"].c.Close()
+	r := f.report(t, false)
+	if want := []fleet.RelayReport{{ID: f.nodes[0].ID, Locked: true}}; !reflect.DeepEqual(r.Relays, want) {
+		t.Errorf("relays %+v, want %+v", r.Relays, want)
+	}
+	if r1.running || r1.signIns != signIns {
+		t.Errorf("Report started r1's session: running %v after %d sign-ins", r1.running, r1.signIns)
+	}
+}
+
 func TestSvcHomeDown(t *testing.T) {
 	f := newSvcFixture(t, nil)
-	f.relay(t, "a", "203.0.113.1", "10.42.1.0", false)
+	f.relay(t, "a", "203.0.113.1", "10.42.1.0")
 	f.cluster.nodes = append(f.cluster.nodes, kube.Node{Name: "gone"})
 	delete(f.urls, homeURL)
 	r, err := f.svc.Report(context.Background(), f.nodes, true)
@@ -570,10 +620,10 @@ func TestSvcReadsSwarms(t *testing.T) {
 		{Network: &networkv1directory.Network{Key: netKey}, Listings: []*networkv1directory.NetworkListingsItem{media(ida, ida, idc), media(idb), {Listing: &networkv1directory.Listing{}}}},
 		{Network: &networkv1directory.Network{Key: []byte{0xdd}}, Listings: []*networkv1directory.NetworkListingsItem{media("AAAA")}},
 	}
-	r1 := f.relay(t, "r1", "203.0.113.1", "10.42.1.0", true)
-	r2 := f.relay(t, "r2", "203.0.113.2", "10.42.2.0", true)
-	f.paired(r1)
-	f.paired(r2)
+	r1 := f.relay(t, "r1", "203.0.113.1", "10.42.1.0")
+	r2 := f.relay(t, "r2", "203.0.113.2", "10.42.2.0")
+	f.started(r1)
+	f.started(r2)
 	holder := func(host byte, prefix []byte) *metricsv1.IndexHolder {
 		return &metricsv1.IndexHolder{Host: []byte{host, 0, 0, 0}, Prefix: prefix}
 	}
@@ -624,17 +674,17 @@ func TestSvcReadsSwarms(t *testing.T) {
 		t.Errorf("relays %+v, want %+v", r.Relays, wantRelays)
 	}
 	f.mu.Lock()
-	signIns := r1.signIns
+	joins := r1.joins
 	f.mu.Unlock()
 
 	// Ten seconds on, r1 sent 12.5 MB, 6.25 MB of them to a; r2 restarted.
-	// r3's pod is ready, but its API doesn't answer: it doesn't serve.
+	// r3's API doesn't answer: it neither serves nor is locked.
 	f.mu.Lock()
 	r1.metrics = metrics(110*sec, 1000+12_500_000, []*metricsv1.SwarmInfo{{Id: a, UploadBytes: 1000 + 6_250_000, Publishers: 1}, {Id: c, UploadBytes: 100}})
 	r2.metrics = metrics(5*sec, 10, []*metricsv1.SwarmInfo{{Id: a, UploadBytes: 10}})
 	f.mu.Unlock()
 	f.nodes = append(f.nodes, Node{ID: fleet.RelayID{Account: "a", Node: "r3"}, Name: "r3", IPs: []netip.Addr{netip.MustParseAddr("203.0.113.3")}})
-	f.cluster.nodes = append(f.cluster.nodes, kube.Node{Name: "r3", ExternalIPs: []netip.Addr{netip.MustParseAddr("203.0.113.3")}, API: netip.MustParseAddr("10.42.3.0"), Ready: true})
+	f.cluster.nodes = append(f.cluster.nodes, kube.Node{Name: "r3", ExternalIPs: []netip.Addr{netip.MustParseAddr("203.0.113.3")}, API: netip.MustParseAddr("10.42.3.0")})
 	if r, err = f.svc.Report(ctx, f.nodes, false); err != nil {
 		t.Fatal(err)
 	}
@@ -645,8 +695,8 @@ func TestSvcReadsSwarms(t *testing.T) {
 		t.Errorf("a's egress %+v", e)
 	}
 	f.mu.Lock()
-	if r1.signIns != signIns {
-		t.Errorf("%d sign-ins after %d", r1.signIns, signIns)
+	if r1.joins != joins {
+		t.Errorf("%d joins after %d", r1.joins, joins)
 	}
 
 	// r1's metrics fail and the home's listing does: r1 keeps its swarms
@@ -670,9 +720,12 @@ func near(a, b float64) bool { return a > b-1e-9 && a < b+1e-9 }
 
 func TestSvcAssigns(t *testing.T) {
 	f := newSvcFixture(t, nil)
-	r1 := f.relay(t, "r1", "203.0.113.1", "10.42.1.0", true)
-	f.paired(r1)
+	r1 := f.relay(t, "r1", "203.0.113.1", "10.42.1.0")
+	f.started(r1)
 	r1.metrics = &metricsv1.Metrics{}
+	// r2's session doesn't run.
+	r2 := f.relay(t, "r2", "203.0.113.2", "10.42.2.0")
+	f.paired(r2)
 	ctx := context.Background()
 	id1 := f.nodes[0].ID
 	swarm := func(i int) ([]byte, fleet.SwarmID) {
@@ -709,6 +762,9 @@ func TestSvcAssigns(t *testing.T) {
 	f.mu.Unlock()
 	if err := f.svc.Assign(ctx, s0, fleet.RelayID{Account: "a", Node: "x"}); !errors.Is(err, cloud.ErrNotFound) {
 		t.Errorf("assigning to an unknown relay: %v", err)
+	}
+	if err := f.svc.Assign(ctx, s0, f.nodes[1].ID); !errors.Is(err, errLocked) || r2.running {
+		t.Errorf("assigning to r2: %v, running %v", err, r2.running)
 	}
 	for range 2 {
 		if err := f.svc.Assign(ctx, s0, id1); err != nil {

@@ -27,4 +27,6 @@ enum ErrorCode {
   CANNOT_DELETE_CURRENT_DEVICE = 7004;
   // A request lacks its config.
   CONFIG_MISSING = 7005;
+  // A sign-in that only joins finds its profile's session not running.
+  NOT_RUNNING = 7006;
 }

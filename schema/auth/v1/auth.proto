@@ -110,6 +110,9 @@ message SignInRequest {
     bytes profile_key = 2;
   }
 
+  // Join only joins the profile's running session, never starting one.
+  bool join = 1;
+
   oneof credentials {
     Password password = 1001;
     Token token = 1002;

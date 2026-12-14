@@ -92,6 +92,7 @@ impl Connection {
                     password: login.password.clone(),
                     ..Default::default()
                 })),
+                ..Default::default()
             })
             .await
             .map(drop)

@@ -1,5 +1,5 @@
 # The relay: one strims-svc per relay node, on the host network, ready once
-# the fleet's controller has signed it in and its node takes links.
+# its public server listens; the fleet's controller judges it by its API.
 # IMAGE and RELAY_ZONE are filled in by apply.sh.
 apiVersion: apps/v1
 kind: DaemonSet

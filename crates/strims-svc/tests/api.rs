@@ -83,6 +83,7 @@ fn session_cookies_persist_logins() {
                     eol: token.eol,
                 },
             )),
+            ..Default::default()
         };
 
         // The browser sends the cookie back, and keeps the same key.

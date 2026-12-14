@@ -27,28 +27,6 @@ roleRef:
 subjects:
   - { kind: ServiceAccount, name: fleetd, namespace: strims }
 ---
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: fleetd
-  namespace: strims
-rules:
-  - apiGroups: [""]
-    resources: [pods]
-    verbs: [list]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: fleetd
-  namespace: strims
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: fleetd
-subjects:
-  - { kind: ServiceAccount, name: fleetd, namespace: strims }
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:

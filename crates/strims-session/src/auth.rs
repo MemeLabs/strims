@@ -69,13 +69,29 @@ impl<K: Kv + Clone, F: SessionFactory<K>, T: Timer> AuthService<K, F, T> {
         }))
     }
 
-    /// Starts or joins `pk`'s session and binds its services here.
+    /// Starts or joins `pk`'s session, or with `join` only joins it, and
+    /// binds its services here; with `persist`, the sign-in is persisted.
     async fn bind(
         &self,
         pk: &ProfileKey,
-        credentials: Option<linked_profile::Credentials>,
+        join: bool,
+        persist: bool,
     ) -> Result<(LinkedProfile, strims_proto::profile::v1::Profile), RpcError> {
-        let (session, runtime) = self.manager.get_or_create(pk).await.map_err(rpc_error)?;
+        let (session, runtime) = match join {
+            false => self.manager.get_or_create(pk).await.map_err(rpc_error)?,
+            true => self
+                .manager
+                .get(pk)
+                .await
+                .map_err(rpc_error)?
+                .ok_or_else(|| {
+                    refuse(ErrorCode::NotRunning, "the profile's session isn't running")
+                })?,
+        };
+        let credentials = match persist {
+            true => Some(self.credentials(pk).await.map_err(rpc_error)?),
+            false => None,
+        };
         let router = self
             .router
             .upgrade()
@@ -135,11 +151,7 @@ impl<K: Kv + Clone, F: SessionFactory<K>, T: Timer> AuthFrontendService for Auth
             }
             None => return Err(refuse(ErrorCode::MissingCredentials, "missing credentials")),
         };
-        let credentials = match persist {
-            true => Some(self.credentials(&pk).await.map_err(rpc_error)?),
-            false => None,
-        };
-        let (linked, profile) = self.bind(&pk, credentials).await?;
+        let (linked, profile) = self.bind(&pk, req.join, persist).await?;
         Ok(SignInResponse {
             linked_profile: Some(linked),
             profile: Some(profile),
@@ -162,11 +174,7 @@ impl<K: Kv + Clone, F: SessionFactory<K>, T: Timer> AuthFrontendService for Auth
         )
         .await
         .map_err(rpc_error)?;
-        let credentials = match req.persist_login {
-            true => Some(self.credentials(&pk).await.map_err(rpc_error)?),
-            false => None,
-        };
-        let (linked, profile) = self.bind(&pk, credentials).await?;
+        let (linked, profile) = self.bind(&pk, false, req.persist_login).await?;
         Ok(SignUpResponse {
             linked_profile: Some(linked),
             profile: Some(profile),

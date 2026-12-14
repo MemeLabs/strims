@@ -304,6 +304,7 @@ async fn a_sign_in_with_the_profile_key_opens_the_profile_in_a_new_manager() {
             profile_id: key.profile_id,
             profile_key: key.profile_key,
         })),
+        ..Default::default()
     };
     let again = ui.auth().sign_in(&sign_in).await.unwrap().profile.unwrap();
     assert_eq!(

@@ -637,6 +637,7 @@ async fn one_click_on_a_watch_tile_joins_the_network_and_plays_the_stream() {
                         password: PASSWORD.into(),
                         ..Default::default()
                     })),
+                    ..Default::default()
                 })
                 .await
                 .unwrap();

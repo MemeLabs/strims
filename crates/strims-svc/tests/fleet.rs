@@ -112,6 +112,7 @@ async fn sign_in(client: &Client, name: &str, pairing_token: Option<PairingToken
                 pairing_token,
                 ..Default::default()
             })),
+            ..Default::default()
         })
         .await
         .unwrap()

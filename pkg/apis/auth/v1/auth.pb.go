@@ -453,6 +453,8 @@ func (x *PairingToken) GetProfileId() *v1.ProfileID {
 
 type SignInRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
+	// Join only joins the profile's running session, never starting one.
+	Join bool `protobuf:"varint,1,opt,name=join,proto3" json:"join,omitempty"`
 	// Types that are valid to be assigned to Credentials:
 	//
 	//	*SignInRequest_Password_
@@ -491,6 +493,13 @@ func (x *SignInRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use SignInRequest.ProtoReflect.Descriptor instead.
 func (*SignInRequest) Descriptor() ([]byte, []int) {
 	return file_auth_v1_auth_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *SignInRequest) GetJoin() bool {
+	if x != nil {
+		return x.Join
+	}
+	return false
 }
 
 func (x *SignInRequest) GetCredentials() isSignInRequest_Credentials {
@@ -1347,8 +1356,9 @@ const file_auth_v1_auth_proto_rawDesc = "" +
 	"bootstraps\x123\n" +
 	"\adevices\x18\x05 \x03(\v2\x19.strims.profile.v1.DeviceR\adevices\x12;\n" +
 	"\n" +
-	"profile_id\x18\x06 \x01(\v2\x1c.strims.profile.v1.ProfileIDR\tprofileId\"\xe5\x04\n" +
-	"\rSignInRequest\x12E\n" +
+	"profile_id\x18\x06 \x01(\v2\x1c.strims.profile.v1.ProfileIDR\tprofileId\"\xf9\x04\n" +
+	"\rSignInRequest\x12\x12\n" +
+	"\x04join\x18\x01 \x01(\bR\x04join\x12E\n" +
 	"\bpassword\x18\xe9\a \x01(\v2&.strims.auth.v1.SignInRequest.PasswordH\x00R\bpassword\x12<\n" +
 	"\x05token\x18\xea\a \x01(\v2#.strims.auth.v1.SignInRequest.TokenH\x00R\x05token\x126\n" +
 	"\x03key\x18\xeb\a \x01(\v2!.strims.auth.v1.SignInRequest.KeyH\x00R\x03key\x1a\xf0\x01\n" +
