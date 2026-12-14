@@ -36,7 +36,8 @@ type Features struct {
 // Nodes is CRUD over an account's nodes.
 type Nodes interface {
 	// Create returns once the vendor has accepted the node. A node already
-	// named spec.Name is returned with ErrExists.
+	// named spec.Name is returned with ErrExists, booted from spec first if
+	// it is Unbooted.
 	Create(ctx context.Context, spec NodeSpec) (*Node, error)
 	Get(ctx context.Context, id string) (*Node, error)
 	// List returns every node in the account, managed or not.

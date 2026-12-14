@@ -46,6 +46,9 @@ type Node struct {
 	Term string
 	// PaidThrough is when the node's current billing increment ends.
 	PaidThrough time.Time
+	// Unbooted is set on a delivered node that waits for its spec: Create
+	// with its name boots it.
+	Unbooted bool
 }
 
 // NodeSpec is what Create builds.
