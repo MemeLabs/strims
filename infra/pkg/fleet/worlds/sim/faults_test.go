@@ -10,7 +10,7 @@ import (
 
 	"github.com/MemeLabs/strims/infra/pkg/fleet/controllers"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/highs"
-	"github.com/MemeLabs/strims/infra/pkg/fleet/sim"
+	"github.com/MemeLabs/strims/infra/pkg/fleet/worlds/sim"
 )
 
 // TestFaults runs two days of the faults scenario, restarting every few

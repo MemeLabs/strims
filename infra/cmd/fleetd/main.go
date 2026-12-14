@@ -1,7 +1,7 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Command fleetd runs a fleet controller over the production fleet: each
+// Command fleetd runs a fleet controller over the real fleet: each
 // interval it refreshes the fleet and steps the controller, and the
 // reconciler moves the fleet to what the controller wants. It places
 // viewers with DB-IP's IP to City Lite database (IP Geolocation by DB-IP,
@@ -29,9 +29,9 @@ import (
 	"github.com/MemeLabs/strims/infra/pkg/fleet/controllers"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/geoip"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/kube"
-	"github.com/MemeLabs/strims/infra/pkg/fleet/production"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/reconcile"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/route53"
+	"github.com/MemeLabs/strims/infra/pkg/fleet/worlds/live"
 )
 
 // Config is fleetd's config file. infra/fleet's apply.sh writes it from
@@ -166,7 +166,7 @@ func run(path string, log *slog.Logger) error {
 }
 
 // open is the daemon c describes, placing viewers with places.
-func open(c *Config, mk func() (fleet.Controller, error), places production.Places, log *slog.Logger) (*daemon, error) {
+func open(c *Config, mk func() (fleet.Controller, error), places live.Places, log *slog.Logger) (*daemon, error) {
 	accounts, err := cloud.Open(&c.Accounts)
 	if err != nil {
 		return nil, err
@@ -183,16 +183,16 @@ func open(c *Config, mk func() (fleet.Controller, error), places production.Plac
 	if err != nil {
 		return nil, err
 	}
-	svc, err := production.NewSvc(cluster, production.SvcOptions{
+	svc, err := live.NewSvc(cluster, live.SvcOptions{
 		Profile: c.Profile, Zone: c.Zone, Password: c.Password, Home: c.Home, Places: places, Log: log,
 	})
 	if err != nil {
 		return nil, err
 	}
-	w, err := production.New(accounts, api, svc, production.Options{
+	w, err := live.New(accounts, api, svc, live.Options{
 		Env: c.Env, ZoneID: c.ZoneID, Zone: c.Zone,
 		Price: cloud.Money{Amount: c.Price, Currency: accounts.FX.Base},
-		Boot:  production.Boot{UserData: c.Boot.UserData, SSHKeys: c.Boot.SSHKeys, Labels: c.Boot.Labels},
+		Boot:  live.Boot{UserData: c.Boot.UserData, SSHKeys: c.Boot.SSHKeys, Labels: c.Boot.Labels},
 	})
 	if err != nil {
 		return nil, err

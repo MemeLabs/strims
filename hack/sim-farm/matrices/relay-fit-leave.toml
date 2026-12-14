@@ -1,4 +1,4 @@
-# The swarm model's relink charge (infra/pkg/fleet/sim's Swarm.Reconnect):
+# The swarm model's relink charge (infra/pkg/fleet/worlds/sim's Swarm.Reconnect):
 # strims-sim's wan_relay as relay-fit.toml runs it, with two relays beside
 # the viewers on 400 Mbit/s uplinks each, the first leaving at 60 s,
 # abruptly or gracefully, against both staying. A seed's charge is its

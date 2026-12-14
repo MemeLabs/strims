@@ -34,7 +34,7 @@ from simlab import fleet, store_host  # noqa: E402
 
 def tables(d):
     """A fleetsim run's tables, some of each one's columns, written in `d`
-    as infra/pkg/fleet/sim writes them."""
+    as infra/pkg/fleet/worlds/sim writes them."""
     golden_cli.write_table(d, "fleet_ticks", [("tick", "BIGINT"), ("t_s", "DOUBLE"), ("relays_serving", "BIGINT"),
                                               ("charged", "DOUBLE")], [(0, 0.0, 2, 0.0), (1, 60.0, 3, 0.25)])
     golden_cli.write_table(d, "fleet_swarm_ticks", [("tick", "BIGINT"), ("swarm", "VARCHAR"), ("ingress", "VARCHAR"),

@@ -74,7 +74,7 @@ type Config struct {
 	Offline time.Duration
 }
 
-// Defaults are the settings a production fleet starts from; DNSTTL is the
+// Defaults are the settings fleetd and the sim start from; DNSTTL is the
 // record's own.
 func Defaults() Config {
 	return Config{

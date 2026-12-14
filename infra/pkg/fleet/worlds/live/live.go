@@ -1,10 +1,10 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Package production is the fleet the reconciler runs in production: the
-// nodes the vendor accounts hold under the fleet's name, the relays' names at
-// Route53, and the relays themselves.
-package production
+// Package live is the real fleet, the reconciler's world beside the sim's:
+// the nodes the vendor accounts hold under the fleet's name, the relays'
+// names at Route53, and the relays themselves.
+package live
 
 import (
 	"cmp"
@@ -87,7 +87,7 @@ type Boot struct {
 	Labels   map[string]string
 }
 
-// World is the production fleet. Refresh reads it; the rest is what the
+// World is the real fleet. Refresh reads it; the rest is what the
 // reconciler asks of it.
 type World struct {
 	o        Options
@@ -119,11 +119,11 @@ var envName = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
 func New(accounts *cloud.Providers, api route53.API, relays Relays, o Options) (*World, error) {
 	switch {
 	case !envName.MatchString(o.Env):
-		return nil, fmt.Errorf("production: env %q isn't lower-case letters and digits, a letter first", o.Env)
+		return nil, fmt.Errorf("live: env %q isn't lower-case letters and digits, a letter first", o.Env)
 	case o.ZoneID == "" || o.Zone == "":
-		return nil, errors.New("production: no relay zone")
+		return nil, errors.New("live: no relay zone")
 	case relays == nil:
-		return nil, errors.New("production: no relays")
+		return nil, errors.New("live: no relays")
 	}
 	if o.Now == nil {
 		o.Now = time.Now
@@ -176,7 +176,7 @@ func (w *World) Refresh(ctx context.Context) error {
 	var leftovers []fleet.Leftover
 	reading, rerr := w.relays.Report(ctx, listing, complete)
 	if rerr != nil {
-		errs = append(errs, fmt.Errorf("production: the relays' reports: %w", rerr))
+		errs = append(errs, fmt.Errorf("live: the relays' reports: %w", rerr))
 	}
 	if reading != nil {
 		w.reports, w.swarms, leftovers = reading.Relays, reading.Swarms, reading.Leftovers
@@ -280,7 +280,7 @@ func (w *World) listed(relay fleet.RelayID) (Node, error) {
 			}
 		}
 	}
-	return Node{}, fmt.Errorf("production: %s/%s isn't listed: %w", relay.Account, relay.Node, cloud.ErrNotFound)
+	return Node{}, fmt.Errorf("live: %s/%s isn't listed: %w", relay.Account, relay.Node, cloud.ErrNotFound)
 }
 
 // Unlock signs relay in.
@@ -299,7 +299,7 @@ func (w *World) SetNamed(ctx context.Context, relays []fleet.RelayID) (failed ma
 	for _, id := range relays {
 		n, err := w.listed(id)
 		if err == nil && len(n.IPs) == 0 {
-			err = fmt.Errorf("production: %s/%s has no address", id.Account, id.Node)
+			err = fmt.Errorf("live: %s/%s has no address", id.Account, id.Node)
 		}
 		if err != nil {
 			if failed == nil {
@@ -319,7 +319,7 @@ func (w *World) SetNamed(ctx context.Context, relays []fleet.RelayID) (failed ma
 // Forget deletes what l names.
 func (w *World) Forget(ctx context.Context, l fleet.Leftover) error {
 	if !relayName(l.Name) {
-		return fmt.Errorf("production: %q isn't a relay's name", l.Name)
+		return fmt.Errorf("live: %q isn't a relay's name", l.Name)
 	}
 	var errs []error
 	if len(l.Devices) > 0 || l.Node {

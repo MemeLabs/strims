@@ -1,7 +1,7 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-package production
+package live
 
 import (
 	"context"
@@ -57,7 +57,7 @@ func (s *scoped) Create(ctx context.Context, spec cloud.NodeSpec) (*cloud.Node, 
 	name := spec.Name
 	spec.Name = s.prefix + name
 	if !relayName(name) || !label.MatchString(spec.Name) {
-		return nil, fmt.Errorf("production: %q can't name a relay", name)
+		return nil, fmt.Errorf("live: %q can't name a relay", name)
 	}
 	if spec.UserData == nil && s.boot.UserData != "" {
 		spec.UserData = []byte(strings.ReplaceAll(s.boot.UserData, "@NODE_NAME@", name))
@@ -75,7 +75,7 @@ func (s *scoped) Create(ctx context.Context, spec cloud.NodeSpec) (*cloud.Node, 
 	// A name an outsider holds is no buy of the fleet's done.
 	c, ok := s.ours(n)
 	if !ok {
-		return nil, fmt.Errorf("production: %s has a node named %s that isn't the fleet's", s.Name(), n.Name)
+		return nil, fmt.Errorf("live: %s has a node named %s that isn't the fleet's", s.Name(), n.Name)
 	}
 	return c, err
 }
@@ -87,7 +87,7 @@ func (s *scoped) Get(ctx context.Context, id string) (*cloud.Node, error) {
 	}
 	c, ok := s.ours(n)
 	if !ok {
-		return nil, fmt.Errorf("production: %s node %s isn't the fleet's: %w", s.Name(), id, cloud.ErrNotFound)
+		return nil, fmt.Errorf("live: %s node %s isn't the fleet's: %w", s.Name(), id, cloud.ErrNotFound)
 	}
 	return c, nil
 }

@@ -28,7 +28,7 @@ import (
 	"github.com/MemeLabs/strims/infra/pkg/fleet/controllers"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/demand"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/reconcile"
-	"github.com/MemeLabs/strims/infra/pkg/fleet/sim"
+	"github.com/MemeLabs/strims/infra/pkg/fleet/worlds/sim"
 	"github.com/spf13/cobra"
 )
 

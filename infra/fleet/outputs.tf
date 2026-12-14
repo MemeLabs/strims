@@ -2,7 +2,7 @@ output "core" {
   value = { name = local.core.name, ipv4 = module.core.ipv4, ipv6 = module.core.ipv6, api = "https://${local.server_name}:6443" }
 }
 
-# The user data the fleet controller's buys boot from (production.Boot):
+# The user data the fleet controller's buys boot from (live.Boot):
 # @NODE_NAME@ is the relay's name, its cluster node's.
 output "relay_user_data" {
   sensitive = true

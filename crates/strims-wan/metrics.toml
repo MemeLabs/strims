@@ -763,7 +763,7 @@ values = ["strims-sim", "fleetsim"]
 column = "jobs.sim"
 
 [dimensions.scenario]
-description = "A fleetsim run's scenario (infra/pkg/fleet/sim/scenarios), its demand, market and swarm model: its cell, with `@<days>d` where the run cut it and `+<trace>` where a trace replaced its demand."
+description = "A fleetsim run's scenario (infra/pkg/fleet/worlds/sim/scenarios), its demand, market and swarm model: its cell, with `@<days>d` where the run cut it and `+<trace>` where a trace replaced its demand."
 values = ["week", "event", "month", "failures", "sold-out"]
 column = "jobs.test"
 

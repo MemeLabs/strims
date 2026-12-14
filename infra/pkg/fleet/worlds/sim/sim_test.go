@@ -21,7 +21,7 @@ import (
 	"github.com/MemeLabs/strims/infra/pkg/fleet/controllers/reactive"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/controllers/static"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/highs"
-	"github.com/MemeLabs/strims/infra/pkg/fleet/sim"
+	"github.com/MemeLabs/strims/infra/pkg/fleet/worlds/sim"
 	"github.com/klauspost/compress/zstd"
 )
 

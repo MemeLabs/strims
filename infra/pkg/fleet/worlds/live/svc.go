@@ -1,7 +1,7 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-package production
+package live
 
 import (
 	"bytes"
@@ -122,7 +122,7 @@ var _ Relays = (*Svc)(nil)
 func NewSvc(cluster Cluster, o SvcOptions) (*Svc, error) {
 	switch {
 	case o.Profile == "" || o.Zone == "" || o.Password == "" || o.Home == "":
-		return nil, errors.New("production: the relays need a profile, a zone, a password and a home")
+		return nil, errors.New("live: the relays need a profile, a zone, a password and a home")
 	}
 	if o.Port == 0 {
 		o.Port = 8083
@@ -529,12 +529,12 @@ func (s *Svc) Unlock(ctx context.Context, node Node) error {
 	defer s.mu.Unlock()
 	k, ok := s.admitted[node.Name]
 	if !ok || !k.API.IsValid() {
-		return fmt.Errorf("production: no relay of %s is admitted: %w", node.Name, cloud.ErrNotFound)
+		return fmt.Errorf("live: no relay of %s is admitted: %w", node.Name, cloud.ErrNotFound)
 	}
 	delete(s.devices, node.Name)
 	relay, err := s.o.Dial(ctx, s.url(k.API))
 	if err != nil {
-		return fmt.Errorf("production: %s: %w", node.Name, err)
+		return fmt.Errorf("live: %s: %w", node.Name, err)
 	}
 	defer relay.Close()
 	req := s.signIn()
@@ -548,11 +548,11 @@ func (s *Svc) Unlock(ctx context.Context, node Node) error {
 		err = relay.Auth.SignIn(ctx, req, &authv1.SignInResponse{})
 	}
 	if err != nil {
-		return fmt.Errorf("production: signing %s in: %w", node.Name, err)
+		return fmt.Errorf("live: signing %s in: %w", node.Name, err)
 	}
 	devices := &profilev1.ListDevicesResponse{}
 	if err := relay.Profile.ListDevices(ctx, &profilev1.ListDevicesRequest{}, devices); err != nil {
-		return fmt.Errorf("production: %s's device: %w", node.Name, err)
+		return fmt.Errorf("live: %s's device: %w", node.Name, err)
 	}
 	if id := devices.GetCurrentDevice().GetId(); id != 0 {
 		s.devices[node.Name] = id
@@ -563,7 +563,7 @@ func (s *Svc) Unlock(ctx context.Context, node Node) error {
 // Forget deletes l's devices at the home and its cluster node.
 func (s *Svc) Forget(ctx context.Context, l fleet.Leftover) error {
 	if !relayName(l.Name) {
-		return fmt.Errorf("production: %q isn't a relay's name", l.Name)
+		return fmt.Errorf("live: %q isn't a relay's name", l.Name)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -600,7 +600,7 @@ func (s *Svc) atHome(ctx context.Context, f func(*apis.FrontendClient) error) er
 	if s.home == nil {
 		home, err := s.o.Dial(ctx, s.o.Home)
 		if err != nil {
-			return fmt.Errorf("production: the home: %w", err)
+			return fmt.Errorf("live: the home: %w", err)
 		}
 		in := &authv1.SignInResponse{}
 		err = home.Auth.SignIn(ctx, s.signIn(), in)
@@ -611,14 +611,14 @@ func (s *Svc) atHome(ctx context.Context, f func(*apis.FrontendClient) error) er
 		}
 		if err != nil {
 			home.Close()
-			return fmt.Errorf("production: signing in at the home: %w", err)
+			return fmt.Errorf("live: signing in at the home: %w", err)
 		}
 		s.home, s.profile = home, in.Profile
 	}
 	if err := f(s.home); err != nil {
 		s.home.Close()
 		s.home, s.profile = nil, nil
-		return fmt.Errorf("production: the home: %w", err)
+		return fmt.Errorf("live: the home: %w", err)
 	}
 	return nil
 }

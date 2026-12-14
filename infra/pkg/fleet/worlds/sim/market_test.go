@@ -13,7 +13,7 @@ import (
 	"github.com/MemeLabs/strims/infra/pkg/fleet"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/demand"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/geo"
-	"github.com/MemeLabs/strims/infra/pkg/fleet/sim"
+	"github.com/MemeLabs/strims/infra/pkg/fleet/worlds/sim"
 )
 
 func TestMarket(t *testing.T) {

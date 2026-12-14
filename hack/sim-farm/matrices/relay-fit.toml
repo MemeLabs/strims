@@ -1,5 +1,5 @@
 # The swarm model's stall curve, shortfall and distance penalty
-# (infra/pkg/fleet/sim's Swarm.Stall, Swarm.Shortfall and Swarm.EtaRTT):
+# (infra/pkg/fleet/worlds/sim's Swarm.Stall, Swarm.Shortfall and Swarm.EtaRTT):
 # strims-sim's wan_relay under the flow controller, 100 viewers in New York
 # on 4 Mbit/s uplinks at a 4 Mibit/s stream, their seed there on cable, and
 # a datacenter relay by its city (round trip from New York: 2, 19 and

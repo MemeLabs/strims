@@ -10,7 +10,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/MemeLabs/strims/infra/pkg/fleet/sim"
+	"github.com/MemeLabs/strims/infra/pkg/fleet/worlds/sim"
 	"github.com/spf13/cobra"
 )
 
