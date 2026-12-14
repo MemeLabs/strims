@@ -55,7 +55,7 @@ module "core" {
     token       = random_password.k3s_token.result
     k3s_version = var.k3s_version
     registry    = local.registry
-    tcp_ports   = [6443]
+    tcp_ports   = [22, 6443] # SSH for kubeconfig.sh; relays take none
     node_labels = [
       "strims.gg/role=core",
       "strims.gg/provider=ovh",

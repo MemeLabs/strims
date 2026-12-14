@@ -17,7 +17,6 @@ write_files:
           ct state invalid drop
           meta l4proto { icmp, ipv6-icmp } accept
           iifname { "cni0", "flannel-wg", "flannel-wg-v6" } accept
-          tcp dport 22 accept
           udp dport { 51820, 51821 } accept
 %{ if length(tcp_ports) > 0 ~}
           tcp dport { ${join(", ", tcp_ports)} } accept

@@ -17,11 +17,6 @@ variable "ovh_us" {
   sensitive = true
 }
 
-variable "operator_cidrs" {
-  description = "Addresses allowed to SSH to nodes and reach the k3s API."
-  type        = list(string)
-}
-
 variable "ssh_public_key" {
   type = string
 }

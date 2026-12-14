@@ -58,10 +58,8 @@ def root_zone(c):
 def tofu_env(c):
     root = root_zone(c)
     relay = entry(c, "dns", "relay_zone", "route53", "key", "secret")
-    hetzner = entry(c, "cloud", "hetzner", "hetzner", "api_token")
     ovh_us = entry(c, "cloud", "ovh_us", "ovh", "endpoint", "client_id", "client_secret")
     out = {
-        "HCLOUD_TOKEN": hetzner["api_token"],
         "CLOUDFLARE_API_TOKEN": root["api_token"],
         "AWS_ACCESS_KEY_ID": relay["key"],
         "AWS_SECRET_ACCESS_KEY": relay["secret"],

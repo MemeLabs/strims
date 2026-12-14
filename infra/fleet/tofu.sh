@@ -15,11 +15,6 @@ vars=$(python3 "$here/config.py" tofu-env)
 unset AWS_PROFILE AWS_SESSION_TOKEN
 eval "$vars"
 
-if [ -z "${STRIMS_OPERATOR_CIDRS:-}" ]; then
-  ip=$(curl -sf https://1.1.1.1/cdn-cgi/trace | sed -n 's/^ip=//p')
-  STRIMS_OPERATOR_CIDRS="$ip/32"
-fi
-export TF_VAR_operator_cidrs=$(printf '%s\n' $STRIMS_OPERATOR_CIDRS | jq -Rnc '[inputs]')
 export TF_VAR_env=$env
 export TF_VAR_ssh_public_key=$(cat "$key.pub")
 export TF_ENCRYPTION=$(cat <<HCL
