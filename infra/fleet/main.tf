@@ -26,6 +26,12 @@ resource "random_password" "k3s_token" {
   special = false
 }
 
+# The fleet profile's password, at the home and on every relay.
+resource "random_password" "fleet_profile" {
+  length  = 32
+  special = false
+}
+
 resource "ovh_cloud_project_ssh_key" "operator" {
   provider     = ovh.us
   service_name = local.ovh_us_project

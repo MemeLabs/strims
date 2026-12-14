@@ -1,0 +1,86 @@
+# The fleet's controller (infra/cmd/fleetd) on the core, which alone holds
+# its keys. Its config is the Secret fleetd that apply.sh makes;
+# FLEETD_IMAGE and FLEETD_CONFIG_HASH are filled in by apply.sh.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: fleetd
+  namespace: strims
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: strims-fleetd
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: strims-fleetd
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: strims-fleetd
+subjects:
+  - { kind: ServiceAccount, name: fleetd, namespace: strims }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fleetd
+  namespace: strims
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fleetd
+  namespace: strims
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: fleetd
+subjects:
+  - { kind: ServiceAccount, name: fleetd, namespace: strims }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fleetd
+  namespace: strims
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: fleetd }
+  # Never two controllers at once.
+  strategy: { type: Recreate }
+  template:
+    metadata:
+      labels: { app: fleetd }
+      annotations:
+        checksum/config: "${FLEETD_CONFIG_HASH}"
+    spec:
+      serviceAccountName: fleetd
+      nodeSelector:
+        strims.gg/role: core
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: fleetd
+          image: ${FLEETD_IMAGE}
+          args: [--config, /etc/fleetd/config.yaml]
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+          volumeMounts:
+            - { name: config, mountPath: /etc/fleetd, readOnly: true }
+            - { name: state, mountPath: /var/lib/strims-fleetd }
+      volumes:
+        - name: config
+          secret: { secretName: fleetd }
+        - name: state
+          hostPath: { path: /var/lib/strims-fleetd, type: DirectoryOrCreate }

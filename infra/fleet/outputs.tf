@@ -26,3 +26,18 @@ output "relay_zone" {
 output "relay_zone_id" {
   value = aws_route53_zone.relay.zone_id
 }
+
+# What fleetd's config takes (config.py fleetd-config): the fleet's profile,
+# whose network has its name, and the key its buys boot with.
+output "fleet_profile" {
+  value = var.env == "prod" ? "strims" : "strims-${var.env}"
+}
+
+output "fleet_password" {
+  sensitive = true
+  value     = random_password.fleet_profile.result
+}
+
+output "operator_ssh_key" {
+  value = var.ssh_public_key
+}
