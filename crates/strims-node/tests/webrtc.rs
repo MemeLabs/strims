@@ -33,6 +33,7 @@ use strims_node::{
     NodeError, NodeEvent, NodeEvents, SwarmId, SwarmOptions, SystemClock, TokioNet, WebRtcConfig,
     WriterOptions,
 };
+use strims_ppspp::SwarmControllerKind;
 
 const VPN_PORT: u16 = 10_000;
 const APP_PORT: u16 = 20_000;
@@ -297,15 +298,23 @@ async fn webrtc_link_through_peer_exchange() {
 }
 
 /// A WebRTC link stops writing at `max_buffered_amount`, so a fast
-/// publisher's data waits in QoS, and the stream still arrives whole.
+/// publisher's data waits in QoS, and the stream still arrives whole. The
+/// swarm runs the legacy controller, whose sends outrun the link; flow's
+/// pacing keeps under the cap.
 #[tokio::test]
 async fn webrtc_links_cap_the_buffered_amount() {
     const CAP: usize = 32 * 1024;
     const LEN: usize = 2 * 1024 * 1024;
-    let mut a =
-        TestNode::spawn_with(1, Role::Browser, |c| c.webrtc.max_buffered_amount = CAP).await;
+    let mut a = TestNode::spawn_with(1, Role::Browser, |c| {
+        c.webrtc.max_buffered_amount = CAP;
+        c.swarm_controller = SwarmControllerKind::LEGACY;
+    })
+    .await;
     let b = TestNode::spawn(2, Role::Relay).await;
-    let mut c = TestNode::spawn(3, Role::Browser).await;
+    let mut c = TestNode::spawn_with(3, Role::Browser, |c| {
+        c.swarm_controller = SwarmControllerKind::LEGACY;
+    })
+    .await;
     let (a_id, b_id, c_id) = (a.node.host_id(), b.node.host_id(), c.node.host_id());
     assert_eq!(a.node.dial(b.node.tcp_uri().unwrap()).await.unwrap(), b_id);
     assert_eq!(c.node.dial(b.node.ws_uri().unwrap()).await.unwrap(), b_id);

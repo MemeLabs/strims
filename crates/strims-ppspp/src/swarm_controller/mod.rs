@@ -376,6 +376,10 @@ impl SwarmControllerKind {
     /// The legacy controller ([`Legacy`]), the default.
     pub const LEGACY: SwarmControllerKind = SwarmControllerKind(registry::LEGACY);
 
+    /// The closed-loop controller (`flow`), every real node's
+    /// (`NodeConfig::new`).
+    pub const FLOW: SwarmControllerKind = SwarmControllerKind(registry::FLOW);
+
     /// The kind of the registered controller `name`, if there is one.
     pub fn from_name(name: &str) -> Option<SwarmControllerKind> {
         registry::name(name).map(SwarmControllerKind)
@@ -448,6 +452,11 @@ mod tests {
         use super::{SwarmControllerKind, registry};
         assert_eq!(SwarmControllerKind::default(), SwarmControllerKind::LEGACY);
         assert_eq!(SwarmControllerKind::LEGACY.name(), "legacy");
+        assert_eq!(SwarmControllerKind::FLOW.name(), "flow");
+        assert_eq!(
+            SwarmControllerKind::from_name("flow"),
+            Some(SwarmControllerKind::FLOW)
+        );
         let mut seen = 0;
         for name in registry::names() {
             let kind: SwarmControllerKind = name.parse().unwrap();

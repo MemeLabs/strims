@@ -36,6 +36,7 @@ use strims_node::{
     NetworkOptions, Node, NodeConfig, NodeEvent, NodeEvents, Prefix, StoreInfo, SwarmId, SwarmKey,
     SwarmOptions, SystemClock, TokioNet, WriterOptions, peer_index_record_hash,
 };
+use strims_ppspp::SwarmControllerKind;
 
 const VPN_PORT: u16 = 10_000;
 const APP_PORT: u16 = 20_000;
@@ -124,10 +125,11 @@ fn swarm_options() -> SwarmOptions {
     }
 }
 
-async fn scenario(kind: Kind) {
-    let mut a = TestNode::spawn(1, kind).await;
-    let mut b = TestNode::spawn(2, kind).await;
-    let mut c = TestNode::spawn(3, kind).await;
+async fn scenario(kind: Kind, controller: SwarmControllerKind) {
+    let spawn = |i| TestNode::spawn_with(i, kind, move |c| c.swarm_controller = controller);
+    let mut a = spawn(1).await;
+    let mut b = spawn(2).await;
+    let mut c = spawn(3).await;
     let (a_id, b_id, c_id) = (a.node.host_id(), b.node.host_id(), c.node.host_id());
 
     // Networks first, so peers are bound as they connect.
@@ -342,12 +344,15 @@ async fn scenario(kind: Kind) {
 
     // The runner metrics describe the swarm the seed publishes: its store
     // is ready, it has one swarm with a channel to each of the two peers,
-    // and each channel's scheduler has an open congestion window.
+    // and under the legacy controller, the one that keeps scheduler stats,
+    // each channel's scheduler has an open congestion window.
+    assert_eq!(ma.runner.controller, controller);
+    let legacy = controller == SwarmControllerKind::LEGACY;
     assert_eq!(ma.runner.swarms.len(), 1);
     let swarm = &ma.runner.swarms[0];
     assert!(swarm.store.ready);
     assert_eq!(swarm.channels, 2);
-    assert!(swarm.scheduler.is_some());
+    assert_eq!(swarm.scheduler.is_some(), legacy);
     assert_eq!(ma.runner.peers.len(), 2);
     for peer in &ma.runner.peers {
         let ch = peer
@@ -355,8 +360,10 @@ async fn scenario(kind: Kind) {
             .iter()
             .find(|c| c.swarm == sa)
             .expect("a channel for the seed's swarm");
-        let stats = ch.scheduler.expect("channel scheduler stats");
-        assert!(stats.cwnd > 0, "cwnd {}", stats.cwnd);
+        if legacy {
+            let stats = ch.scheduler.expect("channel scheduler stats");
+            assert!(stats.cwnd > 0, "cwnd {}", stats.cwnd);
+        }
         // The seed only sends data on the swarm; its out counters moved.
         assert!(ch.metrics.write.count > 0);
         assert!(peer.qos_weight.is_some());
@@ -373,7 +380,7 @@ async fn scenario(kind: Kind) {
         .expect("a viewer channel that read data");
     assert!(vch.stats.unwrap().inbound.data > 0);
     eprintln!(
-        "{kind:?}: {} bytes delivered to 2 peers in {elapsed:.2}s; seed sent {sent} bytes",
+        "{kind:?} {controller}: {} bytes delivered to 2 peers in {elapsed:.2}s; seed sent {sent} bytes",
         STREAM_LEN
     );
 
@@ -384,12 +391,17 @@ async fn scenario(kind: Kind) {
 
 #[tokio::test]
 async fn three_nodes_over_tcp() {
-    scenario(Kind::Tcp).await;
+    scenario(Kind::Tcp, SwarmControllerKind::FLOW).await;
 }
 
 #[tokio::test]
 async fn three_nodes_over_websocket() {
-    scenario(Kind::Ws).await;
+    scenario(Kind::Ws, SwarmControllerKind::FLOW).await;
+}
+
+#[tokio::test]
+async fn three_nodes_over_tcp_under_legacy() {
+    scenario(Kind::Tcp, SwarmControllerKind::LEGACY).await;
 }
 
 /// A relay (b) lists the records its links hold by hash, each holder as

@@ -92,7 +92,7 @@ pub struct NodeConfig {
     pub upload_meter: UploadMeterKind,
     /// The ppspp swarm controller the node's runner holds
     /// (`Runner::with_controller`): one per node, deciding everything its
-    /// swarms send. The legacy one by default, and on every real node.
+    /// swarms send. The flow one by default, and on every real node.
     pub swarm_controller: SwarmControllerKind,
     /// Scales ppspp's utilization targets, push admission's, shedding's and
     /// an adaptive seed's budget's, together (`Runner::set_utilization_margin`),
@@ -461,7 +461,7 @@ impl NodeConfig {
             upload_capacity: None,
             push_read: false,
             upload_meter: UploadMeterKind::Main,
-            swarm_controller: SwarmControllerKind::LEGACY,
+            swarm_controller: SwarmControllerKind::FLOW,
             utilization_margin: 1.0,
             max_peers: 0,
             tcp: TcpOptions::default(),

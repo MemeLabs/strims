@@ -8,6 +8,9 @@ use super::Control;
 /// The default controller's name.
 pub(crate) const LEGACY: &str = "legacy";
 
+/// The closed-loop controller's name, every real node's.
+pub(crate) const FLOW: &str = "flow";
+
 /// A new controller of one runner.
 type Make = fn() -> Control;
 
@@ -17,7 +20,7 @@ const CONTROLLERS: &[(&str, Make)] = &[
     ("pull", || {
         Control::Other(Box::new(super::pull::Controller::new()))
     }),
-    ("flow", || {
+    (FLOW, || {
         Control::Other(Box::new(super::flow::Controller::new()))
     }),
 ];

@@ -358,7 +358,7 @@ async fn run() -> Result<(), String> {
     let topo = Topology::parse(&text)?;
     let start_ms = a.start_ms.unwrap_or_else(|| now_ms() + 2000);
     if a.relay_only {
-        return relay(&topo, start_ms + (a.secs + 5) * 1000).await;
+        return relay(&topo, a.controller, start_ms + (a.secs + 5) * 1000).await;
     }
     let me = topo
         .node(a.index)
@@ -506,10 +506,15 @@ async fn run() -> Result<(), String> {
     ran
 }
 
-/// The relay, until `end_ms`.
-async fn relay(topo: &Topology, end_ms: u64) -> Result<(), String> {
+/// The relay, under `controller`, until `end_ms`.
+async fn relay(
+    topo: &Topology,
+    controller: SwarmControllerKind,
+    end_ms: u64,
+) -> Result<(), String> {
     let r = topo.relay.ok_or("no relay in the topology")?;
     let mut config = NodeConfig::new(relay_key(), 0xee);
+    config.swarm_controller = controller;
     config.label = "testbed-relay".to_owned();
     config.tcp_listen = Some(r.tcp.to_string());
     config.ws_listen = Some(r.ws.to_string());

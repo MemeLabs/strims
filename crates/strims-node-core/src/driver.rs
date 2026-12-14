@@ -1413,6 +1413,14 @@ mod tests {
         browser_with(NodeConfig::new(key_from_seed(&[i; 32]), u64::from(i)))
     }
 
+    /// [`browser`]'s config under the legacy swarm controller, for what only
+    /// it has: push streams, the upload meters and its decisions.
+    fn legacy_config(i: u8) -> NodeConfig {
+        let mut config = NodeConfig::new(key_from_seed(&[i; 32]), u64::from(i));
+        config.swarm_controller = strims_ppspp::SwarmControllerKind::LEGACY;
+        config
+    }
+
     /// [`browser`] with `config`, whose driver reads what its links hold.
     fn browser_with(config: NodeConfig) -> Side {
         browser_of(config, true, FakeIo::default())
@@ -1619,8 +1627,8 @@ mod tests {
         let mtu = LinkConfig::webrtc().mtu;
         let driver = BufferConfig::default().write_buffers;
         for in_process in [false, true] {
-            let mut a = browser(1);
-            let mut b = browser(2);
+            let mut a = browser_with(legacy_config(1));
+            let mut b = browser_with(legacy_config(2));
             let (publisher, _reader, now) = pushing(&mut a, &mut b, in_process, 1);
             let data = vec![0x5a; 256 * 1024];
             a.task
@@ -1649,7 +1657,7 @@ mod tests {
     fn a_push_read_tells_of_the_driver_s_stamps() {
         for datagrams in [false, true] {
             let config = |i: u8| {
-                let mut c = NodeConfig::new(key_from_seed(&[i; 32]), u64::from(i));
+                let mut c = legacy_config(i);
                 c.push_read = true;
                 c
             };
@@ -1955,13 +1963,13 @@ mod tests {
     }
 
     /// A node's runner holds the swarm controller its config names, the
-    /// legacy one by default.
+    /// flow one by default.
     #[test]
     fn a_node_runs_the_controller_its_config_names() {
         use strims_ppspp::SwarmControllerKind;
         assert_eq!(
             browser(1).task.state.runner.controller(),
-            SwarmControllerKind::LEGACY
+            SwarmControllerKind::FLOW
         );
         for name in strims_ppspp::swarm_controller::registry::names() {
             let kind: SwarmControllerKind = name.parse().unwrap();
@@ -1989,7 +1997,7 @@ mod tests {
         ] {
             let case = format!("{kind:?} {reads} {mute}");
             let side = |i: u8| {
-                let mut config = NodeConfig::new(key_from_seed(&[i; 32]), u64::from(i));
+                let mut config = legacy_config(i);
                 config.upload_meter = kind;
                 let io = FakeIo {
                     mute,
@@ -2160,7 +2168,7 @@ mod tests {
         use strims_ppspp::meter_log::{MeterInput, MeterLinkKind};
         let run = |log: bool| {
             let (tx, entries) = std::sync::mpsc::channel();
-            let mut config = NodeConfig::new(key_from_seed(&[1; 32]), 1);
+            let mut config = legacy_config(1);
             config.upload_meter = strims_ppspp::UploadMeterKind::Uplink;
             config.meter_log = log.then(|| {
                 crate::config::MeterSink(Arc::new(move |e| {
@@ -2173,7 +2181,7 @@ mod tests {
                 ..FakeIo::default()
             };
             let mut a = browser_of(config, true, io);
-            let mut b = browser(2);
+            let mut b = browser_with(legacy_config(2));
             let x = ExchangeId::from(KeyData::from_ffi(1));
             let ca = exchange(&mut a, x, SdpType::Answer);
             let cb = exchange(&mut b, x, SdpType::Offer);
@@ -2363,7 +2371,7 @@ mod tests {
         let log = crate::config::DecisionSink(Arc::new(move |e| {
             let _ = tx.send(e);
         }));
-        let mut config = NodeConfig::new(key_from_seed(&[1; 32]), 1);
+        let mut config = legacy_config(1);
         config.decision_log = Some(log);
         config.ppspp_capture = Some(crate::config::PpsppCapture {
             open: Arc::new(|_, _| Ok(Box::new(std::io::sink()))),
