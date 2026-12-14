@@ -79,7 +79,7 @@ type Config struct {
 func Defaults() Config {
 	return Config{
 		Deadline: 5 * time.Minute, BuyDeadline: 30 * time.Minute, Backoff: time.Minute, MaxBackoff: 30 * time.Minute,
-		Refused: 10 * time.Minute, MaxRefused: 4 * time.Hour, Offline: 30 * time.Minute,
+		Refused: 10 * time.Minute, MaxRefused: 4 * time.Hour, Offline: 10 * time.Minute,
 	}
 }
 

@@ -818,8 +818,8 @@ func TestOfflineRelaysGo(t *testing.T) {
 	r1, r2, r3 := w.add("a", "r1", true), w.add("a", "r2", false), w.add("a", "r3", true)
 	w.relays[r2].serving = false
 	w.report()
-	t0 := w.now
-	l := &reconcile.Loop{Controller: &fixed{want: keepAll(nil)}, Reconciler: reconcile.New(config())}
+	t0, c := w.now, config()
+	l := &reconcile.Loop{Controller: &fixed{want: keepAll(nil)}, Reconciler: reconcile.New(c)}
 	want(t, "first", step(t, l, w))
 	w.relays[r1].serving, w.relays[r3].serving = false, false
 	w.report()
@@ -828,7 +828,7 @@ func TestOfflineRelaysGo(t *testing.T) {
 	w.report()
 	want(t, "r3 back", step(t, l, w), "route n3")
 	w.report()
-	w.now = t0.Add(29 * time.Minute)
+	w.now = t0.Add(c.Offline - time.Minute)
 	want(t, "within Offline", step(t, l, w))
 	want(t, "past Offline", step(t, l, w), "delete n1", "delete n2")
 
@@ -838,9 +838,9 @@ func TestOfflineRelaysGo(t *testing.T) {
 	w.relays[w.add("a", "r4", false)].serving = false
 	w.report()
 	t0 = w.now
-	l = &reconcile.Loop{Controller: &fixed{want: keepAll(nil)}, Reconciler: reconcile.New(config())}
+	l = &reconcile.Loop{Controller: &fixed{want: keepAll(nil)}, Reconciler: reconcile.New(c)}
 	want(t, "fresh", step(t, l, w))
-	w.now = t0.Add(29 * time.Minute)
+	w.now = t0.Add(c.Offline - time.Minute)
 	want(t, "fresh, within Offline", step(t, l, w))
 	want(t, "fresh, past Offline", step(t, l, w), "delete n1")
 }
