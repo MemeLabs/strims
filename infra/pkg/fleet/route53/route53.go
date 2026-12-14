@@ -44,13 +44,16 @@ type API interface {
 	ListResourceRecordSets(context.Context, *route53.ListResourceRecordSetsInput, ...func(*route53.Options)) (*route53.ListResourceRecordSetsOutput, error)
 }
 
+// DefaultTTL is the relays' records' TTL when Options gives none.
+const DefaultTTL = time.Minute
+
 // Options say where the name is.
 type Options struct {
 	// ZoneID is the hosted zone that holds Name.
 	ZoneID string
 	// Name is the relays' name; it and every name under it are DNS's.
 	Name string
-	// TTL is the relays' records'; 0 is a minute.
+	// TTL is the relays' records'; 0 is DefaultTTL.
 	TTL time.Duration
 }
 
@@ -72,7 +75,7 @@ var _ fleet.DNS = (*DNS)(nil)
 func New(api API, accounts *cloud.Providers, o Options) *DNS {
 	o.Name = norm(o.Name)
 	if o.TTL <= 0 {
-		o.TTL = time.Minute
+		o.TTL = DefaultTTL
 	}
 	return &DNS{api: api, accounts: accounts, o: o}
 }

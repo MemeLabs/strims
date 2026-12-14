@@ -22,6 +22,9 @@ type Config struct {
 	Cloud    map[string]yaml.Node `yaml:"cloud"`
 	// DNS is the DNS accounts, by role; infra/fleet's scripts read them.
 	DNS map[string]yaml.Node `yaml:"dns"`
+	// Fleet is the fleet controller's settings by env, which infra/fleet's
+	// scripts put in its config (infra/cmd/fleetd).
+	Fleet map[string]yaml.Node `yaml:"fleet"`
 }
 
 // Common is the part of a provider entry every driver takes.
