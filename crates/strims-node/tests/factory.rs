@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The node session factory on real localhost sockets: a signed-in
-//! profile's node starts with its listeners, a second profile is refused
-//! while it runs, binding a session serves every frontend, and the node
-//! runs under the profile's vnic config within the factory's ceilings.
+//! profile's node starts with its listeners and WebRTC sockets, a second
+//! profile is refused while it runs, binding a session serves every
+//! frontend, and the node runs under the profile's vnic config within the
+//! factory's ceilings.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -20,7 +21,7 @@ use strims_kv::MemoryKv;
 use strims_node::app::{
     AppConfig, FRONTEND_SERVICES, NodeFactory, NodeTimer, StartError, WsListen,
 };
-use strims_node::{Clock, Node, SystemClock, TokioNet};
+use strims_node::{Clock, Node, SystemClock, TokioNet, WebRtcConfig};
 use strims_proto::vnic::v1::Config as VnicRecord;
 use strims_qos::DEFAULT_RATE_LIMIT;
 use strims_rpc::Router;
@@ -46,6 +47,7 @@ fn one_profile_runs_per_process_with_every_frontend_bound() {
         let config = AppConfig {
             tcp_listen: Some("127.0.0.1:0".into()),
             ws_listen: Some(WsListen::Bind("127.0.0.1:0".into())),
+            webrtc: WebRtcConfig::local(["127.0.0.1:0".to_owned()]),
             allow_insecure_ws: true,
             ..AppConfig::default()
         };
@@ -62,6 +64,10 @@ fn one_profile_runs_per_process_with_every_frontend_bound() {
         let info = manager.factory().running().unwrap();
         let ws_uri = info.ws_uri.unwrap();
         assert!(ws_uri.starts_with("ws://127.0.0.1:"), "{ws_uri}");
+        let [udp] = info.webrtc_addrs[..] else {
+            panic!("one webrtc socket: {:?}", info.webrtc_addrs);
+        };
+        assert!(udp.ip().is_loopback() && udp.port() != 0, "{udp}");
         assert_eq!(runtime.node().ws_uri(), Some(ws_uri.as_str()));
         let (_, again) = manager.get_or_create(&alice).await.unwrap();
         assert!(Rc::ptr_eq(&runtime, &again));

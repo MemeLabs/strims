@@ -56,7 +56,7 @@ use crate::fetch::{NetFetch, tls_client_config_with};
 use crate::ingress::{LinkIngress, Served};
 use crate::link_tls::LinkTls;
 use crate::psi::ThreadPsi;
-use crate::{Clock, Net, Node, NodeConfig, NodeError, NodeEvents, NodeInfo};
+use crate::{Clock, Net, Node, NodeConfig, NodeError, NodeEvents, NodeInfo, WebRtcConfig};
 
 /// The core's [`strims_node_core::app::PeerServices`], spawning on
 /// [`TokioSpawn`].
@@ -135,6 +135,8 @@ pub struct AppConfig {
     pub ws_public_hostname: String,
     /// The port WebSocket link URIs advertise; 0 for the listener's.
     pub ws_public_port: u16,
+    /// The node's WebRTC interface; off by default.
+    pub webrtc: WebRtcConfig,
     /// Whether the node dials `ws://` links, which aren't encrypted by TLS.
     pub allow_insecure_ws: bool,
     /// Roots the node's `wss://` dials and HTTPS requests trust besides
@@ -281,6 +283,7 @@ impl<N: Net, C: Clock> AppPlatform for NativePlatform<N, C> {
         config.public_ip = c.public_ip;
         config.ws_public_hostname.clone_from(&c.ws_public_hostname);
         config.ws_public_port = c.ws_public_port;
+        config.webrtc.clone_from(&c.webrtc);
         config.allow_insecure_ws = c.allow_insecure_ws;
         config.node_platform = format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH);
         config.node_version = env!("CARGO_PKG_VERSION").to_owned();

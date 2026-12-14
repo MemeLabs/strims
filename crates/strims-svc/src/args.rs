@@ -4,16 +4,16 @@
 //! The command line.
 
 use std::collections::BTreeSet;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
 use data_encoding::BASE64URL_NOPAD;
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
 use strims_base::time::Duration;
-use strims_node::CaptureConfig;
-use strims_node::app::PsiMode;
+use strims_node::app::{AppConfig, PsiMode};
 use strims_node::codec::FfmpegConfig;
+use strims_node::{CaptureConfig, WebRtcEndpointConfig};
 use strims_svc::{
     BootstrapConfig, Config, DEFAULT_API_LISTEN, Db, ProfileLogin, ServerConfig, Service,
     TlsConfig, cli,
@@ -58,6 +58,12 @@ options:
                             the links' server's address the certificate
                             names, else the certificate's first name
   --ws-public-port <port>   the port WebSocket link URIs advertise
+  --webrtc-listen <ip:port> take WebRTC links, on a UDP socket at this
+                            address; repeatable. An unspecified address
+                            advertises --public-ip, of its family
+  --ice-server <url>        a stun: URL the node's WebRTC learns its public
+                            address from, in place of the built-in ones;
+                            repeatable; none for host candidates only
   --allow-insecure-ws       dial ws:// links, which TLS doesn't protect
   --tls-ca <path>           a PEM file of roots the node's wss:// dials and
                             HTTPS requests trust besides the public ones;
@@ -210,6 +216,8 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, S
     let mut device = None;
     let mut bootstrap_networks = Vec::new();
     let mut bootstrap_ws_url = None;
+    let mut webrtc_listen = Vec::new();
+    let mut ice_servers = Vec::new();
     while let Some(arg) = args.next() {
         let (flag, inline) = match arg.split_once('=') {
             Some((f, v)) => (f.to_owned(), Some(v.to_owned())),
@@ -245,6 +253,8 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, S
             "--public-ip" => app.public_ip = Some(number::<IpAddr>(&flag, &value()?)?),
             "--public-hostname" => app.ws_public_hostname = value()?,
             "--ws-public-port" => app.ws_public_port = number(&flag, &value()?)?,
+            "--webrtc-listen" => webrtc_listen.push(number::<SocketAddr>(&flag, &value()?)?),
+            "--ice-server" => ice_servers.push(value()?),
             "--allow-insecure-ws" => app.allow_insecure_ws = true,
             "--max-peers" => app.max_peers = Some(positive(&flag, &value()?)?),
             "--max-upload" => app.max_upload = Some(positive(&flag, &value()?)?),
@@ -324,6 +334,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, S
         }
     }
     config.db = db.ok_or("pass --db <path> or --db-memory")?;
+    webrtc(&mut config.app, &webrtc_listen, ice_servers)?;
     match (capture_dir, capture_max) {
         (Some(dir), max) => {
             config.app.ppspp_capture = Some(CaptureConfig {
@@ -413,6 +424,56 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, S
         config.app.tls_roots.extend(roots);
     }
     Ok(Command::Run(Box::new(config)))
+}
+
+/// Turns on WebRTC on `listen`, whose unspecified addresses advertise
+/// `--public-ip`, with `--ice-server`'s URLs.
+fn webrtc(
+    app: &mut AppConfig,
+    listen: &[SocketAddr],
+    ice_servers: Vec<String>,
+) -> Result<(), String> {
+    for addr in listen {
+        let advertised = app
+            .public_ip
+            .is_some_and(|ip| ip.is_ipv4() == addr.is_ipv4());
+        if addr.ip().is_unspecified() && !advertised {
+            return Err(format!(
+                "--webrtc-listen {addr} is unspecified: give a concrete ip, or --public-ip of its family"
+            ));
+        }
+    }
+    if listen.is_empty() {
+        if !ice_servers.is_empty() {
+            return Err("--ice-server needs --webrtc-listen".to_owned());
+        }
+        return Ok(());
+    }
+    app.webrtc.enabled = true;
+    app.webrtc.listen = listen.iter().map(ToString::to_string).collect();
+    if ice_servers.is_empty() {
+        return Ok(());
+    }
+    if ice_servers.iter().any(|u| u == "none") {
+        if ice_servers.len() > 1 {
+            return Err("--ice-server none goes alone".to_owned());
+        }
+        app.webrtc.endpoint.ice_servers = Some(Vec::new());
+        return Ok(());
+    }
+    for url in &ice_servers {
+        let one = WebRtcEndpointConfig {
+            ice_servers: Some(vec![url.clone()]),
+            ..WebRtcEndpointConfig::default()
+        };
+        if one.stun_servers().is_empty() {
+            return Err(format!(
+                "--ice-server takes a stun:<host>[:<port>] URL or none: {url}"
+            ));
+        }
+    }
+    app.webrtc.endpoint.ice_servers = Some(ice_servers);
+    Ok(())
 }
 
 /// A `--server` value: `<name>=<host:port>[,cert=<path>,key=<path>]`.
@@ -557,6 +618,10 @@ mod tests {
             "--public-hostname=node.example",
             "--ws-public-port",
             "443",
+            "--webrtc-listen",
+            "0.0.0.0:9002",
+            "--webrtc-listen=[2001:db8::1]:9002",
+            "--ice-server=stun:stun.example:3478",
             "--allow-insecure-ws",
             "--max-peers=4",
             "--max-upload",
@@ -605,6 +670,12 @@ mod tests {
         assert_eq!(c.app.public_ip, Some("10.0.0.1".parse().unwrap()));
         assert_eq!(c.app.ws_public_hostname, "node.example");
         assert_eq!(c.app.ws_public_port, 443);
+        assert!(c.app.webrtc.enabled);
+        assert_eq!(c.app.webrtc.listen, ["0.0.0.0:9002", "[2001:db8::1]:9002"]);
+        assert_eq!(
+            c.app.webrtc.endpoint.ice_servers,
+            Some(vec!["stun:stun.example:3478".to_owned()])
+        );
         assert!(c.app.allow_insecure_ws);
         assert_eq!(c.app.max_peers, Some(4));
         assert_eq!(c.app.max_upload, Some(1_000_000));
@@ -640,6 +711,8 @@ mod tests {
         );
         assert_eq!(c.api_path, "/api");
         assert_eq!(c.app.tcp_listen, None);
+        assert!(!c.app.webrtc.enabled);
+        assert_eq!(c.app.webrtc.endpoint.ice_servers, None);
         assert!(!c.app.allow_insecure_ws);
         assert_eq!(c.app.max_peers, None);
         assert_eq!(c.app.max_upload, None);
@@ -668,6 +741,61 @@ mod tests {
         let tls = c.servers.first().and_then(|s| s.tls.as_ref()).unwrap();
         assert_eq!(tls.reload_interval, strims_svc::DEFAULT_TLS_RELOAD_INTERVAL);
         assert!(c.app.tls_roots.is_empty());
+    }
+
+    #[test]
+    fn webrtc_flags_need_reachable_addresses_and_stun_urls() {
+        let c = run(&["--db-memory", "--webrtc-listen=127.0.0.1:0"]).unwrap();
+        assert!(c.app.webrtc.enabled);
+        assert_eq!(c.app.webrtc.listen, ["127.0.0.1:0"]);
+        assert_eq!(c.app.webrtc.endpoint.ice_servers, None);
+        let none = run(&[
+            "--db-memory",
+            "--webrtc-listen=127.0.0.1:0",
+            "--ice-server=none",
+        ])
+        .unwrap();
+        assert_eq!(none.app.webrtc.endpoint.ice_servers, Some(vec![]));
+        let v6 = run(&[
+            "--db-memory",
+            "--webrtc-listen=[::]:0",
+            "--public-ip=2001:db8::1",
+        ])
+        .unwrap();
+        assert_eq!(v6.app.webrtc.listen, ["[::]:0"]);
+
+        for (bad, needle) in [
+            (&["--webrtc-listen=localhost:0"][..], "--webrtc-listen"),
+            (&["--webrtc-listen=0.0.0.0:0"], "unspecified"),
+            (
+                &["--webrtc-listen=[::]:0", "--public-ip=10.0.0.1"],
+                "unspecified",
+            ),
+            (&["--ice-server=stun:a"], "needs --webrtc-listen"),
+            (
+                &["--webrtc-listen=127.0.0.1:0", "--ice-server=turn:a:3478"],
+                "stun:",
+            ),
+            (
+                &["--webrtc-listen=127.0.0.1:0", "--ice-server=stun:"],
+                "stun:",
+            ),
+            (
+                &[
+                    "--webrtc-listen=127.0.0.1:0",
+                    "--ice-server=none",
+                    "--ice-server=stun:a",
+                ],
+                "alone",
+            ),
+        ] {
+            let args: Vec<&str> = ["--db-memory"]
+                .into_iter()
+                .chain(bad.iter().copied())
+                .collect();
+            let err = run(&args).err().unwrap();
+            assert!(err.contains(needle), "{bad:?}: {err}");
+        }
     }
 
     #[test]
