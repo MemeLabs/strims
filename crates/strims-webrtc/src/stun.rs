@@ -171,7 +171,8 @@ pub fn parse_stun_url(url: &str) -> Result<StunServer, IceUrlError> {
         };
         (h, port)
     } else {
-        match rest.rsplit_once(':') {
+        // An IPv6 host is bracketed, so a bare one ends at the first ':'.
+        match rest.split_once(':') {
             Some((h, p)) => (h, Some(p)),
             None => (rest, None),
         }
@@ -290,7 +291,14 @@ mod tests {
             parse_stun_url("turn:example.org?transport=udp"),
             Err(IceUrlError::Unsupported(_))
         ));
-        for bad in ["stun:", "stun://x", "http:x", "stun:x:y", "stun:[::1"] {
+        for bad in [
+            "stun:",
+            "stun://x",
+            "http:x",
+            "stun:x:y",
+            "stun:[::1",
+            "stun:2001:db8::1",
+        ] {
             assert!(
                 matches!(parse_stun_url(bad), Err(IceUrlError::Malformed(_))),
                 "{bad}"

@@ -78,7 +78,10 @@ pub(crate) async fn bind_webrtc<N: Net>(
     let mut sockets = Vec::new();
     let mut tasks = Vec::new();
     for (socket, a) in w.listen.iter().enumerate() {
-        let sock = net.udp_bind(a.clone()).await?;
+        let sock = net
+            .udp_bind(a.clone())
+            .await
+            .map_err(|e| NodeError::Io(format!("binding the webrtc socket on {a}: {e}")))?;
         let addr = net.udp_local_addr(&sock)?;
         // str0m matches a datagram's destination against the host
         // candidates, which must be addresses peers can reach.
