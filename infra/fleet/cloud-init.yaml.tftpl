@@ -91,6 +91,9 @@ write_files:
       chmod 600 /etc/rancher/k3s/config.yaml
       curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION="${k3s_version}" INSTALL_K3S_EXEC="${role}" sh -
 runcmd:
+  # Our table is the only firewall: some vendors' images enable ufw, whose
+  # chain drops what ours accepts.
+  - [sh, -c, "! command -v ufw >/dev/null || ufw disable"]
   - [systemctl, daemon-reload]
   - [systemctl, enable, --now, strims-host-fw.service]
   - [/usr/local/sbin/strims-join]
