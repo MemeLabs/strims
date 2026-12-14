@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/MemeLabs/protobuf/pkg/rpc"
@@ -80,6 +81,8 @@ func refused[T ~int32](code T) error { return rpc.WrapError(errors.New("refused"
 type fakeAuth struct {
 	authv1.UnimplementedAuthFrontendService
 	*store
+	// in opens the connection's other services.
+	in *atomic.Bool
 }
 
 func (s *fakeAuth) SignIn(_ context.Context, req *authv1.SignInRequest) (*authv1.SignInResponse, error) {
@@ -96,6 +99,7 @@ func (s *fakeAuth) SignIn(_ context.Context, req *authv1.SignInRequest) (*authv1
 		s.profile, s.password, s.self, s.running = t.Profile, p.Password, s.next(), true
 		s.home.devices[s.self] = &profilev1.Device{Id: s.self, Device: s.device}
 		s.pairs++
+		s.in.Store(true)
 		return &authv1.SignInResponse{Profile: s.profile}, nil
 	}
 	switch {
@@ -109,6 +113,7 @@ func (s *fakeAuth) SignIn(_ context.Context, req *authv1.SignInRequest) (*authv1
 		s.running = true
 		s.signIns++
 	}
+	s.in.Store(true)
 	return &authv1.SignInResponse{Profile: s.profile}, nil
 }
 
@@ -121,6 +126,7 @@ func (s *fakeAuth) SignUp(_ context.Context, req *authv1.SignUpRequest) (*authv1
 	s.profile = &profilev1.Profile{Name: req.Name, Key: &key.Key{Public: []byte{0xab, 0xcd}}}
 	s.password, s.self, s.running = req.Password, s.next(), true
 	s.devices[s.self] = &profilev1.Device{Id: s.self, Device: s.device}
+	s.in.Store(true)
 	return &authv1.SignUpResponse{Profile: s.profile}, nil
 }
 
@@ -315,15 +321,42 @@ func (s *fakeAutoseed) DeleteRule(_ context.Context, req *autoseedv1.DeleteRuleR
 	return &autoseedv1.DeleteRuleResponse{}, nil
 }
 
+// register serves s's API on a connection, which like strims-svc's serves
+// only auth until a sign-in on it succeeds.
 func (s *store) register(r rpc.ServiceRegistry) {
-	authv1.RegisterAuthFrontendService(r, &fakeAuth{store: s})
-	profilev1.RegisterProfileFrontendService(r, &fakeProfile{store: s})
-	networkv1.RegisterNetworkFrontendService(r, &fakeNetwork{store: s})
-	networkv1bootstrap.RegisterBootstrapFrontendService(r, &fakeBootstrap{store: s})
-	replicationv1.RegisterReplicationFrontendService(r, &fakeReplication{store: s})
-	metricsv1.RegisterMetricsFrontendService(r, &fakeMetrics{store: s})
-	networkv1directory.RegisterDirectoryFrontendService(r, &fakeDirectory{store: s})
-	autoseedv1.RegisterAutoseedFrontendService(r, &fakeAutoseed{store: s})
+	in := new(atomic.Bool)
+	authv1.RegisterAuthFrontendService(r, &fakeAuth{store: s, in: in})
+	g := gated{r, in}
+	profilev1.RegisterProfileFrontendService(g, &fakeProfile{store: s})
+	networkv1.RegisterNetworkFrontendService(g, &fakeNetwork{store: s})
+	networkv1bootstrap.RegisterBootstrapFrontendService(g, &fakeBootstrap{store: s})
+	replicationv1.RegisterReplicationFrontendService(g, &fakeReplication{store: s})
+	metricsv1.RegisterMetricsFrontendService(g, &fakeMetrics{store: s})
+	networkv1directory.RegisterDirectoryFrontendService(g, &fakeDirectory{store: s})
+	autoseedv1.RegisterAutoseedFrontendService(g, &fakeAutoseed{store: s})
+}
+
+// gated registers methods that refuse calls until in is set.
+type gated struct {
+	rpc.ServiceRegistry
+	in *atomic.Bool
+}
+
+func (g gated) RegisterMethod(name string, method any) {
+	fn := reflect.ValueOf(method)
+	t := fn.Type()
+	g.ServiceRegistry.RegisterMethod(name, reflect.MakeFunc(t, func(args []reflect.Value) []reflect.Value {
+		if g.in.Load() {
+			return fn.Call(args)
+		}
+		out := make([]reflect.Value, t.NumOut())
+		for i := range out {
+			out[i] = reflect.Zero(t.Out(i))
+		}
+		err := fmt.Errorf("%s: not signed in", name)
+		out[len(out)-1] = reflect.ValueOf(&err).Elem()
+		return out
+	}).Interface())
 }
 
 type cluster struct {
@@ -588,7 +621,8 @@ func (p places) Place(prefix []byte) (geo.Place, bool) {
 // from the relays' metrics: their ingress and relays, their viewers each
 // once at its place or unplaced, and rates from a relay's last read, none
 // across a reset. A relay whose metrics fail doesn't serve and keeps its
-// last swarms, and a failed listing keeps the last.
+// last swarms, a locked one keeps them but not its ingress, and a failed
+// listing keeps the last.
 func TestSvcReadsSwarms(t *testing.T) {
 	london, tokyo := []byte{203, 0, 113}, []byte{0x20, 0x01, 0x0d, 0xb8, 0, 1}
 	f := newSvcFixture(t, places{string(london): geo.At(geo.London), string(tokyo): geo.At(geo.Tokyo)})
@@ -677,7 +711,8 @@ func TestSvcReadsSwarms(t *testing.T) {
 	joins := r1.joins
 	f.mu.Unlock()
 
-	// Ten seconds on, r1 sent 12.5 MB, 6.25 MB of them to a; r2 restarted.
+	// Ten seconds on, r1 sent 12.5 MB, 6.25 MB of them to a; r2's counters
+	// went back.
 	// r3's API doesn't answer: it neither serves nor is locked.
 	f.mu.Lock()
 	r1.metrics = metrics(110*sec, 1000+12_500_000, []*metricsv1.SwarmInfo{{Id: a, UploadBytes: 1000 + 6_250_000, Publishers: 1}, {Id: c, UploadBytes: 100}})
@@ -713,6 +748,17 @@ func TestSvcReadsSwarms(t *testing.T) {
 	}
 	if len(r.Swarms) != 3 || r.Swarms[0].Ingress == nil || *r.Swarms[0].Ingress != id1 || r.Swarms[0].Egress != nil {
 		t.Errorf("swarms %+v", r.Swarms)
+	}
+
+	// r1 comes back without its session, as after a restart: locked, it
+	// keeps its swarms but seeds no push.
+	f.mu.Lock()
+	f.paired(r1)
+	r1.running = false
+	f.mu.Unlock()
+	r, _ = f.svc.Report(ctx, f.nodes[:2], false)
+	if !r.Relays[0].Locked || !slices.Equal(r.Relays[0].Swarms, []fleet.SwarmID{idc}) || r.Relays[0].Ingress != nil || r.Swarms[0].Ingress != nil {
+		t.Errorf("locked r1 %+v, swarms %+v", r.Relays[0], r.Swarms)
 	}
 }
 

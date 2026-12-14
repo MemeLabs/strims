@@ -118,10 +118,13 @@ impl<K: Kv + Clone, F: SessionFactory<K>, T: Timer> AuthFrontendService for Auth
                             refuse(ErrorCode::InvalidPairingToken, "invalid pairing token")
                         })?;
                         let pk = auth::open_user(user, &p.password).map_err(rpc_error)?;
-                        let mut rng = self.manager.fork_rng();
-                        auth::import_pairing_token(kv, token, &pk, &mut rng, now)
-                            .await
-                            .map_err(rpc_error)?;
+                        // A join writes nothing: the pairing waits for a sign-in.
+                        if !req.join {
+                            let mut rng = self.manager.fork_rng();
+                            auth::import_pairing_token(kv, token, &pk, &mut rng, now)
+                                .await
+                                .map_err(rpc_error)?;
+                        }
                         pk
                     }
                     None => auth::sign_in(kv, &p.name, &p.password)

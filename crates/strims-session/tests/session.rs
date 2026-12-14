@@ -563,6 +563,21 @@ fn a_pairing_token_makes_a_new_device_owning_the_profiles_networks() {
         if let Some(sign_in_request::Credentials::Password(p)) = &mut req.credentials {
             p.pairing_token = Some(token.clone());
         }
+        // A join imports nothing, so the pairing below still finds b's
+        // store without the profile.
+        let join = SignInRequest {
+            join: true,
+            ..req.clone()
+        };
+        assert_eq!(
+            refused_code(
+                AuthFrontendClient::new(client_b.clone())
+                    .sign_in(&join)
+                    .await
+            ),
+            AuthErrorCode::NotRunning as i32
+        );
+        assert_eq!(b.factory().starts.get(), 0);
         let res = AuthFrontendClient::new(client_b.clone())
             .sign_in(&req)
             .await
@@ -656,5 +671,48 @@ fn a_cancelled_start_lets_waiters_start_again() {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         m.factory().hold.set(false);
         assert_eq!(waiter.await.unwrap().unwrap(), 1);
+    });
+}
+
+#[test]
+fn a_join_waits_out_a_start_in_progress() {
+    run_local(async {
+        let timer = TokioTimer {
+            base: Instant::now(),
+        };
+        let kv = MemoryKv::new();
+        let m = manager(&kv, &timer, 8);
+        let mut rng = det_rng(9);
+        let (pk, _) = strims_dao::auth::sign_up(&kv, "fay", "pw", "os", &mut rng, timer.now())
+            .await
+            .unwrap();
+        let start = || {
+            let (m, pk) = (m.clone(), pk.clone());
+            spawn_local(async move { m.get_or_create(&pk).await.map(|(_, r)| *r) })
+        };
+        let join = || {
+            let (m, pk) = (m.clone(), pk.clone());
+            spawn_local(async move { m.get(&pk).await.map(|s| s.map(|(_, r)| *r)) })
+        };
+
+        // A cancelled start leaves the joiner none.
+        m.factory().hold.set(true);
+        let cancelled = start();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let joiner = join();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        cancelled.abort();
+        assert_eq!(joiner.await.unwrap().unwrap(), None);
+        assert!(m.sessions().is_empty());
+
+        // A start that finishes gives the joiner its session.
+        let started = start();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let joiner = join();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        m.factory().hold.set(false);
+        assert_eq!(started.await.unwrap().unwrap(), 1);
+        assert_eq!(joiner.await.unwrap().unwrap(), Some(1));
+        assert_eq!(m.factory().starts.get(), 1);
     });
 }

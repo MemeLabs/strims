@@ -63,13 +63,15 @@ type SvcOptions struct {
 	Home string
 	// Port is the relays' API port; 0 is 8083.
 	Port int
-	// Timeout bounds each use of a relay's API; 0 is 5 seconds.
+	// Timeout bounds each try of a read or an assignment through a relay's
+	// API; 0 is 5 seconds.
 	Timeout time.Duration
 	// Dial dials an API; nil is svcapi.Dial.
 	Dial func(ctx context.Context, url string) (*apis.FrontendClient, error)
 	// Places places the swarms' viewers; nil places none.
 	Places Places
-	// Log gets the relays whose metrics fail; nil discards them.
+	// Log gets the relays whose API fails other than by not answering or
+	// being locked; nil discards them.
 	Log *slog.Logger
 }
 
@@ -163,7 +165,8 @@ func (s *Svc) relayOf(device string) (string, bool) {
 // lists (Swarms), with rates since their last read; a relay's swarms are
 // those its fleet rules name while its autoseed is enabled, and its
 // ingress those it runs with a publisher. A relay not read keeps its last
-// read's swarms, at no rate, and with none ever read Swarms is empty.
+// read's swarms, at no rate, and its ingress unless it is locked; with none
+// ever read Swarms is empty.
 // Leftovers are relays' cluster nodes that no listed node has, or that
 // have none of its addresses, and relays' devices of names no listed node
 // has, or not a live relay's own.
@@ -240,6 +243,11 @@ func (s *Svc) Report(ctx context.Context, nodes []Node, complete bool) (*Reading
 			continue
 		case errors.Is(rd.err, errLocked):
 			reports[i].Locked = true
+			// Its rules outlive its session, but not its uploads.
+			if c, ok := s.counters[names[i]]; ok {
+				c.uploads, c.ingress = nil, nil
+				s.counters[names[i]] = c
+			}
 		case !errors.Is(rd.err, errUnanswered):
 			s.o.Log.Warn("a relay's API fails", "relay", names[i], "err", rd.err)
 		}
