@@ -114,27 +114,31 @@ func joinsAt(n, end int, ticks ...int) *demand.Trace {
 }
 
 // viewers runs sc and gives, at each step, the viewers each relay
-// bootstrapped by its location and plan, as the reports showed them.
+// bootstrapped by its location and plan.
 func viewers(t *testing.T, sc *sim.Scenario, tr *demand.Trace, routed func(fleet.RelayReport) bool) ([]map[string]int, *sim.Result) {
 	t.Helper()
-	var at []map[string]int
+	name := map[fleet.RelayID]string{}
 	c := &script{do: func(env fleet.Env, d *fleet.Desired, _ int) {
-		name := map[fleet.RelayID]string{}
 		for _, r := range env.Telemetry().Relays {
 			name[r.ID] = r.Location + "/" + r.Plan
 			if routed != nil {
 				d.Routed[r.ID] = routed(r)
 			}
 		}
+	}}
+	booted, r, err := sim.RunBooted(sc, c, sim.Options{Trace: tr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var at []map[string]int
+	for _, b := range booted {
 		by := map[string]int{}
-		for _, sw := range env.Telemetry().Swarms {
-			for _, v := range sw.Viewers {
-				by[name[v.Relay]] += v.N
-			}
+		for id, n := range b {
+			by[name[id]] += n
 		}
 		at = append(at, by)
-	}}
-	return at, run(t, sc, c, sim.Options{Trace: tr})
+	}
+	return at, r
 }
 
 // TestNearestLocationAnswers splits London's viewers over Falkenstein's
@@ -167,17 +171,10 @@ func TestEightOfNine(t *testing.T) {
 		initial = append(initial, "{account: hetzner, location: fsn1, plan: cx23, routed: true}")
 	}
 	sc := dnsUnit(t, "", strings.Join(initial, ", "))
-	var seen []map[fleet.RelayID]int
-	c := &script{do: func(env fleet.Env, _ *fleet.Desired, _ int) {
-		by := map[fleet.RelayID]int{}
-		for _, sw := range env.Telemetry().Swarms {
-			for _, v := range sw.Viewers {
-				by[v.Relay] = v.N
-			}
-		}
-		seen = append(seen, by)
-	}}
-	run(t, sc, c, sim.Options{Trace: joinsAt(80, 10, 0, 2)})
+	seen, _, err := sim.RunBooted(sc, &script{do: func(fleet.Env, *fleet.Desired, int) {}}, sim.Options{Trace: joinsAt(80, 10, 0, 2)})
+	if err != nil {
+		t.Fatal(err)
+	}
 	first := seen[1]
 	if len(first) != 8 {
 		t.Fatalf("the first joins' relays %v", first)

@@ -75,7 +75,7 @@ func TestApplyRetiresWhatDoesNotCount(t *testing.T) {
 	fresh.CreatedAt, fresh.PaidThrough = t0.Add(55*time.Minute), t0.Add(115*time.Minute)
 	v := view(ok, stuck, dark, in, fresh)
 	v.Telemetry.Swarms = []fleet.SwarmReport{{ID: "s", BitrateMbps: 5, Ingress: &in.ID, Relays: []fleet.RelayID{dark.ID},
-		Viewers: []fleet.RelayCount{{Relay: ok.ID, N: 10}}}}
+		Viewers: []fleet.PlaceCount{{Place: ok.Place, N: 10}}}}
 	c.plan = &plan{
 		flows: map[fleet.SwarmID]map[geo.City]float64{"s": {0: 20}}, keep: map[fleet.RelayID]bool{ok.ID: true},
 		viewers: map[fleet.SwarmID]float64{"s": 10},

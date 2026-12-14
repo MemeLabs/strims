@@ -74,10 +74,8 @@ func (c *Controller) Step(ctx context.Context, env fleet.Env) (*fleet.Desired, e
 	}
 	want := map[string]float64{}
 	for _, s := range v.Telemetry.Swarms {
-		for _, vc := range s.Viewers {
-			if r := v.Relays[vc.Relay]; r != nil {
-				want[r.Region()] += float64(vc.N) * s.BitrateMbps * c.RelayShare / c.TargetUse
-			}
+		for _, pc := range s.Viewers {
+			want[pc.Place.Hub.Region()] += float64(pc.N) * s.BitrateMbps * c.RelayShare / c.TargetUse
 		}
 	}
 	capacity, egress, count := map[string]float64{}, map[string]float64{}, map[string]int{}
@@ -238,10 +236,8 @@ func (c *Controller) assign(d *fleet.Desired, v *fleet.View) {
 			on[*s.Ingress] = true
 		}
 		byRegion := map[string]float64{}
-		for _, vc := range s.Viewers {
-			if r := v.Relays[vc.Relay]; r != nil {
-				byRegion[r.Region()] += float64(vc.N) / float64(n)
-			}
+		for _, pc := range s.Viewers {
+			byRegion[pc.Place.Hub.Region()] += float64(pc.N) / float64(n)
 		}
 		for have < need && (c.MaxRelays == 0 || len(relays) < c.MaxRelays) {
 			var best fleet.RelayID

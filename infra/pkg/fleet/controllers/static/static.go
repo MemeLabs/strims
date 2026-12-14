@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // Package static is a fixed fleet: a relay per region at its cheapest
-// offer, each busy swarm on the relay most of its viewers bootstrap
-// through.
+// offer, each busy swarm on the relay nearest most of its viewers.
 package static
 
 import (
@@ -15,6 +14,7 @@ import (
 
 	"github.com/MemeLabs/strims/infra/pkg/cloud"
 	"github.com/MemeLabs/strims/infra/pkg/fleet"
+	"github.com/MemeLabs/strims/infra/pkg/fleet/geo"
 )
 
 // Controller is the static fleet.
@@ -24,6 +24,7 @@ type Controller struct {
 	MinViewers int
 	// MinMbps is the least capacity of an offer bought.
 	MinMbps float64
+	viewer  fleet.Viewer
 	built   bool
 	buys    []fleet.Buy
 	// seen are the names of the nodes the controller has seen.
@@ -31,21 +32,24 @@ type Controller struct {
 }
 
 // New returns the static fleet with its defaults.
-func New() *Controller { return &Controller{MinViewers: 10, MinMbps: 150, seen: map[string]bool{}} }
+func New() *Controller {
+	return &Controller{MinViewers: 10, MinMbps: 150, viewer: fleet.Viewer{CatalogTTL: 6 * time.Hour}, seen: map[string]bool{}}
+}
 
 func (c *Controller) Name() string            { return "static" }
 func (c *Controller) Interval() time.Duration { return time.Minute }
 
 func (c *Controller) Step(ctx context.Context, env fleet.Env) (*fleet.Desired, error) {
+	v, err := c.viewer.View(ctx, env)
+	if err != nil {
+		return nil, err
+	}
 	if !c.built {
-		if err := c.build(ctx, env); err != nil {
-			return nil, err
-		}
+		c.build(v)
 		c.built = true
 	}
-	t := env.Telemetry()
 	d := fleet.NewDesired()
-	for _, r := range t.Relays {
+	for _, r := range v.Telemetry.Relays {
 		c.seen[r.Name] = true
 		d.Keep[r.ID] = true
 		if r.Serving {
@@ -57,16 +61,12 @@ func (c *Controller) Step(ctx context.Context, env fleet.Env) (*fleet.Desired, e
 			d.Buys = append(d.Buys, b)
 		}
 	}
-	Assign(t, c.MinViewers, d)
+	Assign(v, c.MinViewers, d)
 	return d, nil
 }
 
 // build plans a relay in each region at its offer cheapest per Mbps.
-func (c *Controller) build(ctx context.Context, env fleet.Env) error {
-	v, err := fleet.NewView(ctx, env)
-	if err != nil {
-		return err
-	}
+func (c *Controller) build(v *fleet.View) {
 	best := map[string]*fleet.Offering{}
 	for _, o := range v.Offerings {
 		if o.CapacityMbps < c.MinMbps {
@@ -81,27 +81,22 @@ func (c *Controller) build(ctx context.Context, env fleet.Env) error {
 		o := best[region]
 		c.buys = append(c.buys, fleet.Buy{Account: o.Account, Spec: cloud.NodeSpec{Name: "static-" + region, Location: o.Offer.Location, Plan: o.Plan.ID}})
 	}
-	return nil
 }
 
-// Assign puts each swarm of at least min viewers on the serving relay most
-// of its viewers bootstrap through, or the next with room, keeps the
-// relays of the swarms it doesn't move, and takes swarms below min/2 off
-// their relays.
-func Assign(t *fleet.Telemetry, min int, d *fleet.Desired) {
+// Assign puts each swarm of at least min viewers on the serving relay with
+// room nearest the hub of most of its viewers, keeps the relays of the
+// swarms it doesn't move, and takes swarms below min/2 off their relays.
+func Assign(v *fleet.View, min int, d *fleet.Desired) {
 	room := map[fleet.RelayID]int{}
-	serving := map[fleet.RelayID]bool{}
-	for _, r := range t.Relays {
+	var serving []fleet.RelayID
+	for _, r := range v.Telemetry.Relays {
 		if r.Serving {
-			serving[r.ID] = true
+			serving = append(serving, r.ID)
 			room[r.ID] = fleet.MaxSwarms - len(r.Swarms)
 		}
 	}
-	for _, s := range t.Swarms {
-		total := 0
-		for _, v := range s.Viewers {
-			total += v.N
-		}
+	for _, s := range v.Telemetry.Swarms {
+		total := s.ViewerCount()
 		if total < min/2 {
 			for _, r := range s.Relays {
 				room[r]++
@@ -114,15 +109,29 @@ func Assign(t *fleet.Telemetry, min int, d *fleet.Desired) {
 			}
 			continue
 		}
-		vs := slices.Clone(s.Viewers)
-		slices.SortStableFunc(vs, func(a, b fleet.RelayCount) int { return cmp.Compare(b.N, a.N) })
-		for _, v := range vs {
-			if !serving[v.Relay] || room[v.Relay] <= 0 || (s.Ingress != nil && *s.Ingress == v.Relay) {
+		hubs := map[geo.City]int{}
+		for _, pc := range s.Viewers {
+			hubs[pc.Place.Hub] += pc.N
+		}
+		if len(hubs) == 0 {
+			continue
+		}
+		hub := geo.At(slices.MaxFunc(slices.Sorted(maps.Keys(hubs)), func(a, b geo.City) int {
+			return cmp.Or(cmp.Compare(hubs[a], hubs[b]), cmp.Compare(b, a))
+		}))
+		var best *fleet.RelayView
+		for _, id := range serving {
+			r := v.Relays[id]
+			if room[id] <= 0 || (s.Ingress != nil && *s.Ingress == id) {
 				continue
 			}
-			d.Swarms[s.ID] = []fleet.RelayID{v.Relay}
-			room[v.Relay]--
-			break
+			if best == nil || r.Place.RTT(hub) < best.Place.RTT(hub) {
+				best = r
+			}
+		}
+		if best != nil {
+			d.Swarms[s.ID] = []fleet.RelayID{best.ID}
+			room[best.ID]--
 		}
 	}
 }

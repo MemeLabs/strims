@@ -202,7 +202,7 @@ func (c *Controller) observe(v *fleet.View, now time.Time) {
 			obs, saturated := 0.0, false
 			for _, e := range s.Egress {
 				if r := v.Relays[e.Relay]; r != nil {
-					obs += e.Mbps * c.eta(r.Place, viewerWeights(v, s))
+					obs += e.Mbps * c.eta(r.Place, viewerWeights(s))
 					saturated = saturated || r.EgressMbps >= 0.9*r.CapacityMbps
 				}
 			}
@@ -310,14 +310,11 @@ func (c *Controller) eta(p geo.Place, w map[geo.City]float64) float64 {
 	return e / total
 }
 
-// viewerWeights are a swarm's viewers by the hub of the relay they
-// bootstrapped through, which the latency name picked near them.
-func viewerWeights(v *fleet.View, s *fleet.SwarmReport) map[geo.City]float64 {
+// viewerWeights are a swarm's viewers by their hub.
+func viewerWeights(s *fleet.SwarmReport) map[geo.City]float64 {
 	w := map[geo.City]float64{}
-	for _, rc := range s.Viewers {
-		if r := v.Relays[rc.Relay]; r != nil {
-			w[r.Place.Hub] += float64(rc.N)
-		}
+	for _, pc := range s.Viewers {
+		w[pc.Place.Hub] += float64(pc.N)
 	}
 	return w
 }
@@ -406,7 +403,7 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 		s := &v.Telemetry.Swarms[i]
 		t := c.tracks[s.ID]
 		n := float64(s.ViewerCount())
-		w := viewerWeights(v, s)
+		w := viewerWeights(s)
 		if oracle != nil {
 			if by, ok := oracle[s.ID]; ok {
 				n, w = 0, map[geo.City]float64{}

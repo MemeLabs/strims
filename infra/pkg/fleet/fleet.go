@@ -186,9 +186,8 @@ type SwarmReport struct {
 	// or while a push has no relay.
 	Ingress *RelayID
 	Relays  []RelayID
-	// Viewers are the swarm's viewers by the relay they bootstrapped
-	// through.
-	Viewers []RelayCount
+	// Viewers are the swarm's viewers by where they are.
+	Viewers []PlaceCount
 	// Egress is each relay's upload to the swarm, the ingress relay's
 	// included.
 	Egress []RelayRate
@@ -200,9 +199,9 @@ type RelayRate struct {
 	Mbps  float64
 }
 
-// RelayCount is a number of viewers at a relay.
-type RelayCount struct {
-	Relay RelayID
+// PlaceCount is a number of viewers at a place.
+type PlaceCount struct {
+	Place geo.Place
 	N     int
 }
 

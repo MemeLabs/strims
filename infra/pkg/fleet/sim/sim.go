@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"slices"
@@ -760,14 +761,15 @@ func (s *Sim) report() *fleet.Telemetry {
 			ingress[st.ingress] = append(ingress[st.ingress], st.id)
 		}
 		r.Relays = sortedRelays(st.assigned)
-		by := map[fleet.RelayID]int{}
+		// A viewer no relay bootstrapped published its record to none.
+		by := map[geo.City]int{}
 		for k, n := range st.viewers {
 			if k.boot != (fleet.RelayID{}) {
-				by[k.boot] += n
+				by[k.city] += n
 			}
 		}
-		for _, id := range sortedRelays(by) {
-			r.Viewers = append(r.Viewers, fleet.RelayCount{Relay: id, N: by[id]})
+		for _, c := range slices.Sorted(maps.Keys(by)) {
+			r.Viewers = append(r.Viewers, fleet.PlaceCount{Place: geo.At(c), N: by[c]})
 		}
 		for _, id := range sortedRelays(st.sent) {
 			r.Egress = append(r.Egress, fleet.RelayRate{Relay: id, Mbps: st.sent[id]})
