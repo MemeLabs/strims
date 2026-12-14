@@ -3,7 +3,9 @@
 
 // Command fleetd runs a fleet controller over the production fleet: each
 // interval it refreshes the fleet and steps the controller, and the
-// reconciler moves the fleet to what the controller wants.
+// reconciler moves the fleet to what the controller wants. It places
+// viewers with DB-IP's IP to City Lite database (IP Geolocation by DB-IP,
+// https://db-ip.com), kept in its state directory and refreshed daily.
 package main
 
 import (
@@ -25,6 +27,7 @@ import (
 	_ "github.com/MemeLabs/strims/infra/pkg/cloud/drivers"
 	"github.com/MemeLabs/strims/infra/pkg/fleet"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/controllers"
+	"github.com/MemeLabs/strims/infra/pkg/fleet/geoip"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/kube"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/production"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/reconcile"
@@ -58,7 +61,8 @@ type Config struct {
 	Home string `yaml:"home"`
 	// Kubeconfig names the cluster; empty is the one fleetd runs in.
 	Kubeconfig string `yaml:"kubeconfig"`
-	// State is the directory the controller's saved state is kept in.
+	// State is the directory the controller's saved state is kept in, and
+	// the GeoIP database in its geoip directory.
 	State string `yaml:"state"`
 	// Accounts are the vendor accounts and dns.relay_zone's key.
 	Accounts cloud.Config `yaml:"accounts"`
@@ -110,28 +114,52 @@ func main() {
 	}
 }
 
+// geoipRefresh is how often fleetd looks for a new month's GeoIP
+// database.
+const geoipRefresh = 24 * time.Hour
+
 func run(path string, log *slog.Logger) error {
 	c, err := LoadConfig(path)
 	if err != nil {
 		return err
 	}
-	d, err := open(c, log)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	mk := func() (fleet.Controller, error) { return controllers.New(c.Controller, c.Set...) }
+	if _, err := mk(); err != nil {
+		return err
+	}
+	places, err := geoip.Open(ctx, geoip.Options{Dir: filepath.Join(c.State, "geoip")})
 	if err != nil {
 		return err
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
-	defer stop()
+	defer places.Close()
+	log.Info("geoip", "month", places.Month())
+	d, err := open(c, mk, places, log)
+	if err != nil {
+		return err
+	}
 	log.Info("started", "env", c.Env, "zone", c.Zone, "controller", c.Controller, "frozen", c.Frozen)
+	go func() {
+		t := time.NewTicker(geoipRefresh)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+			if err := places.Refresh(ctx); err != nil {
+				log.Warn("geoip", "month", places.Month(), "err", err)
+			}
+		}
+	}()
 	d.run(ctx)
 	return nil
 }
 
-// open is the daemon c describes.
-func open(c *Config, log *slog.Logger) (*daemon, error) {
-	mk := func() (fleet.Controller, error) { return controllers.New(c.Controller, c.Set...) }
-	if _, err := mk(); err != nil {
-		return nil, err
-	}
+// open is the daemon c describes, placing viewers with places.
+func open(c *Config, mk func() (fleet.Controller, error), places production.Places, log *slog.Logger) (*daemon, error) {
 	accounts, err := cloud.Open(&c.Accounts)
 	if err != nil {
 		return nil, err
@@ -148,7 +176,7 @@ func open(c *Config, log *slog.Logger) (*daemon, error) {
 	if err != nil {
 		return nil, err
 	}
-	svc, err := production.NewSvc(cluster, production.SvcOptions{Profile: c.Profile, Zone: c.Zone, Password: c.Password, Home: c.Home})
+	svc, err := production.NewSvc(cluster, production.SvcOptions{Profile: c.Profile, Zone: c.Zone, Password: c.Password, Home: c.Home, Places: places})
 	if err != nil {
 		return nil, err
 	}

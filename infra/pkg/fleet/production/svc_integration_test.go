@@ -133,6 +133,16 @@ func TestSvcIntegration(t *testing.T) {
 	}
 
 	unlock()
+	// Serving, the relay's metrics answer every field Report reads.
+	c.nodes[0].Ready = true
+	r, err := s.Report(ctx, nodes, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []fleet.RelayReport{{ID: nodes[0].ID, Serving: true}}; !reflect.DeepEqual(r.Relays, want) || len(r.Swarms) != 0 {
+		t.Errorf("serving: relays %+v, swarms %+v", r.Relays, r.Swarms)
+	}
+	c.nodes[0].Ready = false
 	home := signedIn(t, ctx, homeURL)
 	networks := &networkv1.ListNetworksResponse{}
 	if err := home.Network.List(ctx, &networkv1.ListNetworksRequest{}, networks); err != nil {

@@ -4,19 +4,24 @@
 package production
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"maps"
 	"net/netip"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/MemeLabs/protobuf/pkg/rpc"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/MemeLabs/strims/infra/pkg/cloud"
 	"github.com/MemeLabs/strims/infra/pkg/fleet"
+	"github.com/MemeLabs/strims/infra/pkg/fleet/geo"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/kube"
 	"github.com/MemeLabs/strims/infra/pkg/svcapi"
 	"github.com/MemeLabs/strims/infra/pkg/svcapi/svcapitest"
@@ -24,10 +29,13 @@ import (
 	authv1 "github.com/MemeLabs/strims/pkg/apis/auth/v1"
 	authv1errors "github.com/MemeLabs/strims/pkg/apis/auth/v1/errors"
 	daov1errors "github.com/MemeLabs/strims/pkg/apis/dao/v1/errors"
+	metricsv1 "github.com/MemeLabs/strims/pkg/apis/metrics/v1"
 	networkv1 "github.com/MemeLabs/strims/pkg/apis/network/v1"
 	networkv1bootstrap "github.com/MemeLabs/strims/pkg/apis/network/v1/bootstrap"
+	networkv1directory "github.com/MemeLabs/strims/pkg/apis/network/v1/directory"
 	profilev1 "github.com/MemeLabs/strims/pkg/apis/profile/v1"
 	replicationv1 "github.com/MemeLabs/strims/pkg/apis/replication/v1"
+	"github.com/MemeLabs/strims/pkg/apis/type/certificate"
 	"github.com/MemeLabs/strims/pkg/apis/type/key"
 )
 
@@ -44,6 +52,9 @@ type store struct {
 	devices  map[uint64]*profilev1.Device
 	networks []*networkv1.Network
 	clients  []*networkv1bootstrap.BootstrapClient
+	// metrics are the node's, listings its directory's.
+	metrics  *metricsv1.Metrics
+	listings []*networkv1directory.NetworkListings
 	// tokens, pairs and signIns count the store's.
 	tokens, pairs, signIns int
 }
@@ -178,12 +189,45 @@ func (s *fakeReplication) CreatePairingToken(_ context.Context, req *replication
 	}}, nil
 }
 
+type fakeMetrics struct {
+	metricsv1.UnimplementedMetricsFrontendService
+	*store
+}
+
+func (s *fakeMetrics) ReadMetrics(context.Context, *metricsv1.ReadMetricsRequest) (*metricsv1.ReadMetricsResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.profile == nil {
+		return nil, refused(daov1errors.ErrorCode_INVALID)
+	}
+	return &metricsv1.ReadMetricsResponse{Metrics: proto.CloneOf(s.metrics)}, nil
+}
+
+type fakeDirectory struct {
+	networkv1directory.UnimplementedDirectoryFrontendService
+	*store
+}
+
+func (s *fakeDirectory) GetListings(_ context.Context, req *networkv1directory.FrontendGetListingsRequest) (*networkv1directory.FrontendGetListingsResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res := &networkv1directory.FrontendGetListingsResponse{}
+	for _, l := range s.listings {
+		if slices.ContainsFunc(req.NetworkKeys, func(k []byte) bool { return bytes.Equal(k, l.Network.Key) }) {
+			res.Listings = append(res.Listings, l)
+		}
+	}
+	return res, nil
+}
+
 func (s *store) register(r rpc.ServiceRegistry) {
 	authv1.RegisterAuthFrontendService(r, &fakeAuth{store: s})
 	profilev1.RegisterProfileFrontendService(r, &fakeProfile{store: s})
 	networkv1.RegisterNetworkFrontendService(r, &fakeNetwork{store: s})
 	networkv1bootstrap.RegisterBootstrapFrontendService(r, &fakeBootstrap{store: s})
 	replicationv1.RegisterReplicationFrontendService(r, &fakeReplication{store: s})
+	metricsv1.RegisterMetricsFrontendService(r, &fakeMetrics{store: s})
+	networkv1directory.RegisterDirectoryFrontendService(r, &fakeDirectory{store: s})
 }
 
 type cluster struct {
@@ -207,21 +251,25 @@ type svcFixture struct {
 	home    *store
 	stores  map[string]*store
 	urls    map[string]string
+	dmu     sync.Mutex
 	dialed  []string
 	cluster *cluster
 	svc     *Svc
 	nodes   []Node
 }
 
-func newSvcFixture(t *testing.T) *svcFixture {
+func newSvcFixture(t *testing.T, places Places) *svcFixture {
 	f := &svcFixture{stores: map[string]*store{}, urls: map[string]string{}, cluster: &cluster{}}
 	f.home = f.store(t, "home", homeURL)
 	var err error
 	f.svc, err = NewSvc(f.cluster, SvcOptions{
-		Profile: "fleet", Zone: zone, Password: "pw", Home: homeURL,
+		Profile: "fleet", Zone: zone, Password: "pw", Home: homeURL, Places: places,
 		Dial: func(ctx context.Context, url string) (*apis.FrontendClient, error) {
+			f.dmu.Lock()
 			f.dialed = append(f.dialed, url)
-			if to, ok := f.urls[url]; ok {
+			to, ok := f.urls[url]
+			f.dmu.Unlock()
+			if ok {
 				return svcapi.Dial(ctx, to)
 			}
 			return nil, errors.New("unreachable")
@@ -253,6 +301,11 @@ func (f *svcFixture) relay(t *testing.T, name, ip, api string, ready bool) *stor
 	return s
 }
 
+// paired gives s the fleet's profile.
+func (f *svcFixture) paired(s *store) {
+	s.profile, s.password = &profilev1.Profile{Name: "fleet"}, "pw"
+}
+
 func (f *svcFixture) report(t *testing.T, complete bool) *Reading {
 	t.Helper()
 	r, err := f.svc.Report(context.Background(), f.nodes, complete)
@@ -263,9 +316,9 @@ func (f *svcFixture) report(t *testing.T, complete bool) *Reading {
 }
 
 func TestSvcAdmitsOnlyListedNodes(t *testing.T) {
-	f := newSvcFixture(t)
+	f := newSvcFixture(t, nil)
 	f.relay(t, "a", "203.0.113.1", "10.42.1.0", false)
-	f.relay(t, "c", "203.0.113.3", "10.42.3.0", true)
+	f.paired(f.relay(t, "c", "203.0.113.3", "10.42.3.0", true))
 	f.nodes = append(f.nodes, Node{ID: fleet.RelayID{Account: "a", Node: "b"}, Name: "b", IPs: []netip.Addr{netip.MustParseAddr("203.0.113.2")}})
 	f.cluster.nodes = append(f.cluster.nodes,
 		// An impostor of b, a gone relay's node and one no relay can be.
@@ -278,7 +331,8 @@ func TestSvcAdmitsOnlyListedNodes(t *testing.T) {
 	if !reflect.DeepEqual(r.Relays, want) || len(r.Leftovers) != 0 {
 		t.Errorf("reading %+v, want %+v and no leftovers", r, want)
 	}
-	if want := []string{"ws://10.42.1.0:8083/api"}; !slices.Equal(f.dialed, want) {
+	slices.Sort(f.dialed)
+	if want := []string{"ws://10.42.1.0:8083/api", "ws://10.42.3.0:8083/api", homeURL}; !slices.Equal(f.dialed, want) {
 		t.Errorf("dialed %q, want %q", f.dialed, want)
 	}
 	if err := f.svc.Unlock(context.Background(), f.nodes[2]); !errors.Is(err, cloud.ErrNotFound) {
@@ -290,7 +344,7 @@ func TestSvcAdmitsOnlyListedNodes(t *testing.T) {
 		t.Errorf("leftovers %+v, want %+v", r.Leftovers, wantLeft)
 	}
 	for _, url := range f.dialed {
-		if url != homeURL && url != "ws://10.42.1.0:8083/api" {
+		if url != homeURL && url != "ws://10.42.1.0:8083/api" && url != "ws://10.42.3.0:8083/api" {
 			t.Errorf("dialed %s", url)
 		}
 	}
@@ -308,7 +362,7 @@ func TestSvcAdmitsOnlyListedNodes(t *testing.T) {
 }
 
 func TestSvcPairsThenSignsIn(t *testing.T) {
-	f := newSvcFixture(t)
+	f := newSvcFixture(t, nil)
 	ctx := context.Background()
 	a := f.relay(t, "a", "203.0.113.1", "10.42.1.0", false)
 	f.report(t, false)
@@ -377,7 +431,7 @@ func TestSvcPairsThenSignsIn(t *testing.T) {
 }
 
 func TestSvcHomeDown(t *testing.T) {
-	f := newSvcFixture(t)
+	f := newSvcFixture(t, nil)
 	f.relay(t, "a", "203.0.113.1", "10.42.1.0", false)
 	f.cluster.nodes = append(f.cluster.nodes, kube.Node{Name: "gone"})
 	delete(f.urls, homeURL)
@@ -389,3 +443,110 @@ func TestSvcHomeDown(t *testing.T) {
 		t.Error("paired without a home")
 	}
 }
+
+// places are the test's networks' places.
+type places map[string]geo.Place
+
+func (p places) Place(prefix []byte) (geo.Place, bool) {
+	pl, ok := p[string(prefix)]
+	return pl, ok
+}
+
+// TestSvcReadsSwarms reads the home's listed swarms from the relays'
+// metrics: their ingress and relays, their viewers each once at its place,
+// and rates from a relay's last read, none across a reset.
+func TestSvcReadsSwarms(t *testing.T) {
+	london, tokyo := []byte{203, 0, 113}, []byte{0x20, 0x01, 0x0d, 0xb8, 0, 1}
+	f := newSvcFixture(t, places{string(london): geo.At(geo.London), string(tokyo): geo.At(geo.Tokyo)})
+	netKey := []byte{0xee, 1}
+	root, err := proto.Marshal(&certificate.CertificateBody{Key: netKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.home.networks = []*networkv1.Network{
+		{Id: 7, ServerConfig: &networkv1.ServerConfig{Name: "fleet"}, Certificate: &certificate.Certificate{Body: []byte("leaf"), Parent: &certificate.Certificate{Body: root}}},
+	}
+	a, b, dir := []byte("swarm-a"), []byte("swarm-b"), []byte("directory")
+	ida, idb := fleet.SwarmID(swarmIDs.EncodeToString(a)), fleet.SwarmID(swarmIDs.EncodeToString(b))
+	media := func(id fleet.SwarmID) *networkv1directory.NetworkListingsItem {
+		return &networkv1directory.NetworkListingsItem{Listing: &networkv1directory.Listing{Content: &networkv1directory.Listing_Media_{
+			Media: &networkv1directory.Listing_Media{SwarmUri: "magnet:?xt=urn:ppspp:" + string(id) + "&x.cs=1024"},
+		}}}
+	}
+	f.home.listings = []*networkv1directory.NetworkListings{
+		{Network: &networkv1directory.Network{Key: netKey}, Listings: []*networkv1directory.NetworkListingsItem{media(ida), media(idb), {Listing: &networkv1directory.Listing{}}}},
+		{Network: &networkv1directory.Network{Key: []byte{0xdd}}, Listings: []*networkv1directory.NetworkListingsItem{media("AAAA")}},
+	}
+	r1 := f.relay(t, "r1", "203.0.113.1", "10.42.1.0", true)
+	r2 := f.relay(t, "r2", "203.0.113.2", "10.42.2.0", true)
+	f.paired(r1)
+	f.paired(r2)
+	holder := func(host byte, prefix []byte) *metricsv1.IndexHolder {
+		return &metricsv1.IndexHolder{Host: []byte{host, 0, 0, 0}, Prefix: prefix}
+	}
+	held := func(id []byte, hs ...*metricsv1.IndexHolder) *metricsv1.IndexHolders {
+		h := sha256.Sum256(id)
+		return &metricsv1.IndexHolders{Hash: h[:], Holders: hs}
+	}
+	metrics := func(at int64, written uint64, swarms []*metricsv1.SwarmInfo, index ...*metricsv1.IndexHolders) *metricsv1.Metrics {
+		return &metricsv1.Metrics{Time: at, Node: &metricsv1.NodeMetrics{
+			Driver: &metricsv1.DriverMetrics{BytesWritten: written}, Runner: &metricsv1.RunnerMetrics{Swarms: swarms},
+			Networks: []*metricsv1.NetworkInfo{{Index: index}},
+		}}
+	}
+	const sec = int64(1e9)
+	r1.metrics = metrics(100*sec, 1000,
+		[]*metricsv1.SwarmInfo{{Id: a, UploadBytes: 1000, Publishers: 1}, {Id: dir, UploadBytes: 9000}},
+		held(a, holder(1, london), holder(2, []byte{198, 51, 100}), holder(3, nil)), held(b, holder(4, tokyo)), held(dir, holder(5, london)))
+	r2.metrics = metrics(100*sec, 5000,
+		[]*metricsv1.SwarmInfo{{Id: a, UploadBytes: 500}},
+		held(a, holder(1, london), holder(6, london)))
+	ctx := context.Background()
+	r, err := f.svc.Report(ctx, f.nodes, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id1, id2 := f.nodes[0].ID, f.nodes[1].ID
+	want := []fleet.SwarmReport{
+		{ID: ida, Ingress: &id1, Relays: []fleet.RelayID{id2}, Viewers: []fleet.PlaceCount{{Place: geo.At(geo.London), N: 2}}},
+		{ID: idb, Viewers: []fleet.PlaceCount{{Place: geo.At(geo.Tokyo), N: 1}}},
+	}
+	slices.SortFunc(want, func(x, y fleet.SwarmReport) int { return strings.Compare(string(x.ID), string(y.ID)) })
+	if !reflect.DeepEqual(r.Swarms, want) {
+		t.Errorf("swarms %+v, want %+v", r.Swarms, want)
+	}
+	wantRelays := []fleet.RelayReport{{ID: id1, Serving: true, Ingress: []fleet.SwarmID{ida}}, {ID: id2, Serving: true, Swarms: []fleet.SwarmID{ida}}}
+	if !reflect.DeepEqual(r.Relays, wantRelays) {
+		t.Errorf("relays %+v, want %+v", r.Relays, wantRelays)
+	}
+
+	// Ten seconds on, r1 sent 12.5 MB, 6.25 MB of them to a; r2 restarted.
+	// r3 serves, but its API doesn't answer.
+	f.mu.Lock()
+	r1.metrics = metrics(110*sec, 1000+12_500_000, []*metricsv1.SwarmInfo{{Id: a, UploadBytes: 1000 + 6_250_000, Publishers: 1}})
+	r2.metrics = metrics(5*sec, 10, []*metricsv1.SwarmInfo{{Id: a, UploadBytes: 10}})
+	f.mu.Unlock()
+	f.nodes = append(f.nodes, Node{ID: fleet.RelayID{Account: "a", Node: "r3"}, Name: "r3", IPs: []netip.Addr{netip.MustParseAddr("203.0.113.3")}})
+	f.cluster.nodes = append(f.cluster.nodes, kube.Node{Name: "r3", ExternalIPs: []netip.Addr{netip.MustParseAddr("203.0.113.3")}, API: netip.MustParseAddr("10.42.3.0"), Ready: true})
+	r, err = f.svc.Report(ctx, f.nodes, false)
+	if err == nil || !strings.Contains(err.Error(), "r3") || r == nil {
+		t.Fatalf("Report = %+v, %v; want r3's error beside the reading", r, err)
+	}
+	if got := r.Relays[0].EgressMbps; !near(got, 10) || r.Relays[1].EgressMbps != 0 || r.Relays[2].Serving != true || r.Relays[2].Swarms != nil {
+		t.Errorf("relays %+v", r.Relays)
+	}
+	if e := r.Swarms[slices.IndexFunc(r.Swarms, func(s fleet.SwarmReport) bool { return s.ID == ida })].Egress; len(e) != 1 || e[0].Relay != id1 || !near(e[0].Mbps, 5) {
+		t.Errorf("a's egress %+v", e)
+	}
+	f.mu.Lock()
+	signIns := r1.signIns
+	f.mu.Unlock()
+	_, err = f.svc.Report(ctx, f.nodes[:2], false)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err != nil || r1.signIns != signIns {
+		t.Errorf("a third read: %v, %d sign-ins after %d", err, r1.signIns, signIns)
+	}
+}
+
+func near(a, b float64) bool { return a > b-1e-9 && a < b+1e-9 }

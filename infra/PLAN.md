@@ -10,34 +10,6 @@ Forward-looking work only. What exists is described by the code.
   stops replicating once that many have paired.
 - Route cloud pushes to their ingress relay through the relay zone's own
   name, which routes by latency.
-- Have relays report what `fleet.Telemetry` carries: state, egress, the
-  swarms they seed and their upload to each, and each swarm's viewers by
-  where they are. A swarm's upload is a byte total the ppspp runner keeps
-  per swarm under either controller, reported beside the swarm in the
-  node's metrics (`SwarmInfo`), from which the controller takes rates:
-  per-channel stats are finer than it needs, and a channel's go when it
-  closes. A viewer opening a swarm publishes a record for it to its links,
-  its bootstrap relay's among them. Give each vnic link its transport's
-  remote address (the TCP or WebSocket peer, WebRTC's selected remote
-  candidate), which links lack today: a relay keeps with each record it
-  stores the address of the link it came over, truncated to its /24 (IPv4)
-  or /48 (IPv6), and reports per swarm, by the record's hash, each holder
-  as the first 4 bytes of its host id's SHA-256 with that prefix. It
-  leaves out records from peers whose certificate on the network its own
-  profile issued, its fellow relays: every relay seeding a swarm publishes
-  a record for it and the relays link to each other, so counted as viewers
-  they would keep a swarm whose viewers left from ever reading empty, and
-  add each relay's own location to its swarms' viewers, pulling placement
-  towards where relays already are. The controller counts each viewer once
-  by its hash across relays and places it at a GeoIP city database's
-  coordinates for its prefix (DB-IP's IP-to-City Lite, CC BY): the
-  controller alone holds the database, and keeps places, never prefixes.
-  `SwarmReport.Viewers` becomes viewers by place, which the sim fills from
-  its viewers' cities, and the controllers weight hubs and regions by it:
-  the relay a viewer bootstrapped through, which they weight by today,
-  places it only when a relay stood near it as it joined. The store's
-  bound (`peer_index_max_records`, 5,120 records per network) holds a
-  relay's report under 80 KiB; raise it on relays that undercount.
 - Add the stream rate each swarm's controller measures (legacy's and
   flow's) to the node's metrics, for `SwarmReport.BitrateMbps`: a
   listing's rendition bitrate is nominal, 0 when unknown, and absent for
@@ -47,9 +19,8 @@ Forward-looking work only. What exists is described by the code.
   relay capped below its estimate. The uplink meter's readings aren't
   one: its capacity reads low on an underused link, and the seed budget
   spends 70 % of it (`ALLOC_UTILIZATION`).
-- Fill `production.Svc`'s reports from the relays' metrics (egress,
-  swarms, ingress, as above), and make its `Assign` and `Unassign` set the
-  relays' autoseed rules.
+- Make `production.Svc`'s `Assign` and `Unassign` set the relays'
+  autoseed rules.
 - Run fleetd unfrozen (`frozen: false` in the infra config's `fleet.<env>`)
   once its log of the actions it would take over production telemetry looks
   right.
