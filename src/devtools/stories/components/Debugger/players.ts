@@ -1,11 +1,12 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { useEffect } from "react";
+import { useLayoutEffect } from "react";
 
 import type { PlayerSample } from "../../../../components/Debugger/players";
 import { LowLatencyStats } from "../../../../lib/media/lowlatency/player";
 import { Renderer } from "../../../../lib/media/lowlatency/protocol";
+import { PlayerKind } from "../../../../lib/media/players";
 import { SinkMode } from "../../../../lib/media/protocol";
 import { RegisteredPlayer } from "../../../../lib/media/registry";
 import { PlayerStats } from "../../../../lib/media/units";
@@ -34,7 +35,7 @@ export const baselineStats = (i: number): PlayerStats => {
   const currentTime = 40 + i;
   const ahead = wave(i, 0.7, 0.2, 13);
   return {
-    kind: "units",
+    kind: PlayerKind.Units,
     mode: SinkMode.Worker,
     codecs: { video: "avc1.640028", audio: "mp4a.40.2" },
     width: 1920,
@@ -70,7 +71,7 @@ export const baselineStats = (i: number): PlayerStats => {
 
 // A 2.5 Mbit/s 720p stream at a low lag, played on a canvas.
 export const lowLatencyStats = (i: number): LowLatencyStats => ({
-  kind: "lowlatency",
+  kind: PlayerKind.LowLatency,
   renderer: Renderer.Canvas,
   clock: "audio",
   silent: false,
@@ -158,9 +159,10 @@ interface Registry {
 }
 
 // Puts a baseline and a low-latency player on the page while mounted,
-// putting back what was there.
+// putting back what was there; a layout effect, so the debugger's first
+// sample has them.
 export const useFakePlayers = (): void =>
-  useEffect(() => {
+  useLayoutEffect(() => {
     const w = window as Registry;
     const prev = w.__strims_players__;
     w.__strims_players__ = [fakePlayer(baselineStats, 200), fakePlayer(lowLatencyStats, 90)];

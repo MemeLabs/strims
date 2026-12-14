@@ -1,6 +1,7 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { PlayerKind } from "../../lib/media/players";
 import type { AnyPlayerStats } from "../../lib/media/registry";
 import { Samples, Series, Timeline, keyedGauges, keyedRates } from "./series";
 
@@ -25,11 +26,13 @@ export const playerTimeDomain = (history: PlayerSample[], seconds: number): [num
 
 // The player's id, kind, and its sink or renderer.
 export const playerLabel = (id: number, s: AnyPlayerStats): string =>
-  s.kind === "units" ? `${id} baseline ${s.mode}` : `${id} lowlatency ${s.renderer ?? "none"}`;
+  s.kind === PlayerKind.Units
+    ? `${id} baseline ${s.mode ?? "no MediaSource"}`
+    : `${id} lowlatency ${s.renderer ?? "none"}`;
 
 // Seconds buffered past the baseline's playback position, in its range.
 export const bufferedAhead = (s: AnyPlayerStats): number | null => {
-  if (s.kind !== "units") {
+  if (s.kind !== PlayerKind.Units) {
     return null;
   }
   const range = s.buffered.find(([start, end]) => start <= s.currentTime && s.currentTime < end);
@@ -37,7 +40,7 @@ export const bufferedAhead = (s: AnyPlayerStats): number | null => {
 };
 
 export const playbackRate = (s: AnyPlayerStats): number =>
-  s.kind === "units" ? s.playbackRate : s.rate;
+  s.kind === PlayerKind.Units ? s.playbackRate : s.rate;
 
 type Value = (s: AnyPlayerStats) => number | null | undefined;
 
@@ -68,7 +71,8 @@ export const playerRates = (history: PlayerSample[], value: Value): Series[] =>
   keyedRates(playerTimeline(history), perPlayer(history, value));
 
 // Player `id`'s counter's rate per second over its latest samples up to
-// `seconds` apart; null without two.
+// `seconds` apart, since the counter last fell (a restarted worker counts
+// from 0); null without two.
 export const recentRate = (
   history: PlayerSample[],
   id: number,
@@ -86,11 +90,12 @@ export const recentRate = (
     const at = { time: history[i].time, v: value(player.stats) };
     if (!last) {
       last = at;
-    } else if (last.time - at.time <= seconds * 1000) {
-      first = at;
-    } else {
+      continue;
+    }
+    if (last.time - at.time > seconds * 1000 || at.v > (first ?? last).v) {
       break;
     }
+    first = at;
   }
   if (!last || !first || last.time === first.time) {
     return null;

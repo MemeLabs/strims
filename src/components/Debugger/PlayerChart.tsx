@@ -4,6 +4,7 @@
 import clsx from "clsx";
 import React from "react";
 
+import { PlayerKind } from "../../lib/media/players";
 import type { AnyPlayerStats } from "../../lib/media/registry";
 import { SeriesGraph, formatValue, useGraphSize } from "./ActivityChart";
 import { Branch, CopyJson } from "./Snapshot";
@@ -34,23 +35,25 @@ const summary = (id: number, s: AnyPlayerStats, history: PlayerSample[]): [strin
   const rows: [string, string][] = [
     [
       "player",
-      s.kind === "units"
-        ? `baseline, MediaSource in the ${s.mode}`
+      s.kind === PlayerKind.Units
+        ? s.mode
+          ? `baseline, MediaSource in the ${s.mode}`
+          : "baseline, no MediaSource"
         : `lowlatency, ${s.renderer ?? "no"} renderer, ${s.clock} clock${s.silent ? ", silent" : ""}`,
     ],
     ["codecs", [s.codecs.video, s.codecs.audio].filter(Boolean).join(", ") || NONE],
     ["resolution", s.width && s.height ? `${s.width}×${s.height}` : NONE],
     ["playout delay", `${sec(s.lag)}, target ${sec(s.target)}, jitter ${sec(s.jitter)}`],
     ["publish lag", ms(s.publishLag)],
-    s.kind === "units"
+    s.kind === PlayerKind.Units
       ? ["buffer", `${sec(bufferedAhead(s))} ahead`]
       : ["audio queued", ms(s.audioQueued)],
     ["bitrate", bitrate === null ? NONE : `${formatValue(bitrate)}b/s`],
     ["stalls", `${s.stalls}, ${s.stallTime.toFixed(1)} s`],
-    s.kind === "units"
+    s.kind === PlayerKind.Units
       ? ["seeks", `${s.seeks}, ${s.stallSeeks} ending stalls, ${s.holeJumps} over holes`]
       : ["skips", `${s.skips}`],
-    s.kind === "units"
+    s.kind === PlayerKind.Units
       ? ["frames", `${s.droppedFrames ?? NONE} dropped of ${s.totalFrames ?? NONE}`]
       : [
           "frames",
@@ -65,7 +68,7 @@ const summary = (id: number, s: AnyPlayerStats, history: PlayerSample[]): [strin
     ["restarts", `${s.restarts}`],
     ["joined", s.joined ? `in ${sec(s.joinTime)}` : "no"],
   ];
-  if (s.kind === "lowlatency") {
+  if (s.kind === PlayerKind.LowLatency) {
     rows.push(
       ["decode", `${ms(s.decodeMs)} p50, ${s.decoderErrors} errors`],
       ["a/v offset", quantiles(s.avOffset)],
@@ -119,7 +122,7 @@ interface PlayerChartProps {
 
 // The page's players: each one's internals now, newest first, and their
 // history.
-export const PlayerChart: React.FC<PlayerChartProps> = ({ history }) => {
+const Players: React.FC<PlayerChartProps> = ({ history }) => {
   const size = useGraphSize(60);
   if (!history.some(({ players }) => players.length)) {
     return <div className="debugger__status">no players on the page</div>;
@@ -182,3 +185,6 @@ export const PlayerChart: React.FC<PlayerChartProps> = ({ history }) => {
     </div>
   );
 };
+
+// Renders again only for a new sample, not the debugger's metrics.
+export const PlayerChart = React.memo(Players);

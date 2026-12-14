@@ -4,6 +4,7 @@
 import assert from "assert";
 
 import { Feed, parseBatch } from "../feed";
+import { registeredPlayers } from "../registry";
 import { cueTrack } from "../textTracks";
 import { FakeCue, FakeTextTrack, FakeTextVideo } from "../textTracks.test";
 import { WINDOW_BYTES } from "../units";
@@ -108,6 +109,22 @@ describe("LowLatencyPlayer", () => {
 
   after(() => {
     delete globals.window;
+  });
+
+  it("is registered until destroyed, and not at all when its constructor throws", () => {
+    const { p } = player();
+    assert.ok(registeredPlayers().includes(p));
+    p.destroy();
+    assert.ok(!registeredPlayers().includes(p));
+    const before = registeredPlayers().length;
+    assert.throws(
+      () =>
+        new LowLatencyPlayer(new FakeVideo() as unknown as HTMLVideoElement, {}, () => {
+          throw new Error("no workers");
+        }),
+      /no workers/
+    );
+    assert.strictEqual(registeredPlayers().length, before);
   });
 
   it("opens a feed for its worker and hands the worker the feed's other port as it opens", async () => {

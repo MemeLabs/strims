@@ -4,6 +4,7 @@
 import assert from "assert";
 
 import type { LowLatencyStats } from "../../lib/media/lowlatency/player";
+import { PlayerKind } from "../../lib/media/players";
 import type { AnyPlayerStats } from "../../lib/media/registry";
 import type { PlayerStats } from "../../lib/media/units";
 import {
@@ -20,7 +21,7 @@ const T0 = 1700000000000;
 
 const units = (s: Partial<PlayerStats> = {}): AnyPlayerStats =>
   ({
-    kind: "units",
+    kind: PlayerKind.Units,
     mode: "worker",
     buffered: [],
     currentTime: 0,
@@ -32,7 +33,7 @@ const units = (s: Partial<PlayerStats> = {}): AnyPlayerStats =>
 
 const lowLatency = (s: Partial<LowLatencyStats> = {}): AnyPlayerStats =>
   ({
-    kind: "lowlatency",
+    kind: PlayerKind.LowLatency,
     renderer: "canvas",
     rate: 1,
     bytes: 0,
@@ -51,6 +52,7 @@ describe("debugger player series", () => {
     assert.strictEqual(playerLabel(1, units()), "1 baseline worker");
     assert.strictEqual(playerLabel(2, lowLatency()), "2 lowlatency canvas");
     assert.strictEqual(playerLabel(3, lowLatency({ renderer: null })), "3 lowlatency none");
+    assert.strictEqual(playerLabel(4, units({ mode: null })), "4 baseline no MediaSource");
   });
 
   it("reads the baseline's buffer ahead in the range it plays, and none for lowlatency", () => {
@@ -117,6 +119,23 @@ describe("debugger player series", () => {
     );
     assert.strictEqual(
       recentRate(history, 2, (s) => s.bytes),
+      null
+    );
+  });
+
+  it("rates a counter only since it last fell, as a restarted worker's does", () => {
+    const history = [
+      at(0, [1, units({ bytes: 4000 })]),
+      at(1, [1, units({ bytes: 5000 })]),
+      at(2, [1, units({ bytes: 1000 })]),
+      at(3, [1, units({ bytes: 3000 })]),
+    ];
+    assert.strictEqual(
+      recentRate(history, 1, (s) => s.bytes),
+      2000
+    );
+    assert.strictEqual(
+      recentRate(history.slice(0, 3), 1, (s) => s.bytes),
       null
     );
   });

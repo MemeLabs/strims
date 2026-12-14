@@ -4,6 +4,7 @@
 import { WIRELESS_CHANGED, airPlayCapable, attachSources, playsWireless } from "./airplay";
 import { BatchWriter, Credit, DataMessage, Feed, MAX_BATCH_BYTES } from "./feed";
 import { LiveEdge, LiveStats } from "./live";
+import { PlayerKind } from "./players";
 import { Codecs, CoreOutput, SinkMode, UnitInfo, WindowMessage, WorkerMessage } from "./protocol";
 import { timeRanges } from "./ranges";
 import { registerPlayer, unregisterPlayer } from "./registry";
@@ -58,8 +59,9 @@ export interface PlayerHandlers {
 }
 
 export interface PlayerStats extends LiveStats {
-  kind: "units";
-  mode: SinkMode;
+  kind: PlayerKind.Units;
+  /** Where the MediaSource lives: null where the browser has none. */
+  mode: SinkMode | null;
   codecs: Codecs;
   /** The video's picture size, in pixels: 0 before its first. */
   width: number;
@@ -148,7 +150,7 @@ const defaultWorker = () =>
  * up, as after a restart.
  */
 export class UnitsPlayer {
-  private readonly mode: SinkMode;
+  private readonly mode: SinkMode | null;
   /** The AirPlay source the video names, if it names one. */
   private readonly airPlay: string | null;
   /** The video plays on an AirPlay receiver: the player stopped. */
@@ -217,13 +219,14 @@ export class UnitsPlayer {
     video.addEventListener("playing", this.onPlaying);
     video.addEventListener("seeked", this.onPlaying);
     video.addEventListener("ended", this.onEnded);
-    registerPlayer(this);
     if (this.mode === null) {
       this.fail("this browser has no MediaSource");
-      return;
+    } else {
+      this.start();
+      this.timer = setInterval(this.tick, TICK_MS);
     }
-    this.start();
-    this.timer = setInterval(this.tick, TICK_MS);
+    // Last, so a constructor that throws leaves no player registered.
+    if (!this.destroyed) registerPlayer(this);
   }
 
   // Takes an Egress Data message, when the player has no feed.
@@ -290,7 +293,7 @@ export class UnitsPlayer {
     return {
       ...this.live.stats(),
       ...this.counts,
-      kind: "units",
+      kind: PlayerKind.Units,
       mode: this.mode,
       codecs: this.codecs,
       width: this.video.videoWidth,

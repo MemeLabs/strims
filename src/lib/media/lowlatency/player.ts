@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { Feed, WindowBatches } from "../feed";
+import { PlayerKind } from "../players";
 import { registerPlayer, unregisterPlayer } from "../registry";
 import { CueTracks } from "../textTracks";
 import { WINDOW_BATCHES, WINDOW_BYTES } from "../units";
@@ -55,7 +56,7 @@ export interface LowLatencyHandlers {
 }
 
 export interface LowLatencyStats extends CoreStats {
-  kind: "lowlatency";
+  kind: PlayerKind.LowLatency;
   renderer: Renderer | null;
   restarts: number;
   /** Data messages, and their bytes: pushed, or fed and taken by the worker. */
@@ -179,8 +180,9 @@ export class LowLatencyPlayer {
     this.cues = new CueTracks(video);
     video.addEventListener("pause", this.onPause);
     video.addEventListener("play", this.onPlay);
-    registerPlayer(this);
     this.start();
+    // Last, so a constructor that throws leaves no player registered.
+    if (!this.destroyed) registerPlayer(this);
   }
 
   // Takes an Egress Data message, when the player has no feed.
@@ -260,7 +262,7 @@ export class LowLatencyPlayer {
       ...core,
       // The clock's publish lag, carried on to now.
       publishLag: this.publishLag() ?? core.publishLag,
-      kind: "lowlatency",
+      kind: PlayerKind.LowLatency,
       renderer: this.renderer,
       ...this.counts,
       presentDelay: { p50: pct(this.presentDelays, 0.5), p95: pct(this.presentDelays, 0.95) },

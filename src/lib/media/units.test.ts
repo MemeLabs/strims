@@ -6,6 +6,7 @@ import assert from "assert";
 import { WIRELESS_CHANGED } from "./airplay";
 import { Feed, parseBatch } from "./feed";
 import { SinkMode, TrackInfo, WindowMessage, WorkerMessage } from "./protocol";
+import { registeredPlayers } from "./registry";
 import { cueTrack } from "./textTracks";
 import { FakeCue, FakeTextTrack, FakeTextVideo } from "./textTracks.test";
 import { TICK_MS, UnitsPlayer, WINDOW_BYTES } from "./units";
@@ -175,6 +176,22 @@ describe("UnitsPlayer", () => {
     );
     for (const o of f.opened) o.port.close();
     for (const w of workers) (w.posted[0].message as { feed: MessagePort }).feed.close();
+  });
+
+  it("is registered until destroyed, and not at all when its constructor throws", () => {
+    const { p } = player();
+    assert.ok(registeredPlayers().includes(p));
+    p.destroy();
+    assert.ok(!registeredPlayers().includes(p));
+    const before = registeredPlayers().length;
+    assert.throws(
+      () =>
+        new UnitsPlayer(new FakeVideo() as unknown as HTMLVideoElement, {}, () => {
+          throw new Error("no workers");
+        }),
+      /no workers/
+    );
+    assert.strictEqual(registeredPlayers().length, before);
   });
 
   it("reports the codecs of the stream's latest init, and the video's picture size", () => {

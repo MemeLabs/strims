@@ -27,7 +27,7 @@ interface DebuggerContentProps {
 // watched, and the players sampled, only then.
 const DebuggerContent: React.FC<DebuggerContentProps> = ({ selectedTab, onSelectTab }) => {
   const { snapshots, error } = useMetricsHistory();
-  const players = usePlayerHistory();
+  const players = usePlayerHistory(selectedTab === "player");
 
   const content = (() => {
     if (selectedTab === "rtc") {
