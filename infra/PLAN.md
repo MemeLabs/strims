@@ -33,6 +33,12 @@ Forward-looking work only. What exists is described by the code.
   default lead times.
 - Metal: write a Hetzner Robot driver, and let the controllers choose
   monthly-term offers.
+- ovh-vps: record its lifecycle cassette, buying one vps-2027-model1 at
+  US-EAST-VA with the user's go-ahead, once the OAuth2 client may call
+  `/order/cart` and `/me/order`; check there that the cloud-init seed its
+  postInstallScript writes brings the relay's `#cloud-config` up.
+- ovh-vps: order the upfront6 and upfront12 terms, which Create refuses
+  until cancelling one at its engagement's end is verified.
 
 ## Simulator
 
@@ -58,6 +64,9 @@ Forward-looking work only. What exists is described by the code.
 - Convert real viewer counts to the demand trace, once there is data.
 - Add a scenario with the accounts' real limits, and one with an event
   announced ahead.
+- Bill OVH VPSes as OVH does, renewing on the 1st of the month, and keep a
+  deleted monthly node running, Deleting, until its PaidThrough, as
+  ovh-vps does.
 
 ## Controllers
 
@@ -77,3 +86,7 @@ Forward-looking work only. What exists is described by the code.
   price per Mbps it picks offers by.
 - milp: forecast from each region's daily profile, learned from telemetry.
 - milp: tune its knobs on seeds held out from the comparisons.
+- milp: plan over a horizon long enough to price monthly terms and choose
+  each buy's term; `Viewer.MaxCommitment` follows the horizon.
+- milp: cancel a monthly node `Notice` ahead of its `PaidThrough` unless the
+  plan keeps it, and serve from a cancelled node until it ends.
