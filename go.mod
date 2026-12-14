@@ -1,6 +1,6 @@
 module github.com/MemeLabs/strims
 
-go 1.27.4
+go 1.27.5
 
 // replace github.com/MemeLabs/protobuf => ./vendor_modules/protobuf
 
