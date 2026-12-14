@@ -41,6 +41,8 @@ futures-util = { workspace = true, features = ["sink", "std"] }
 tokio = { workspace = true, features = ["rt", "macros", "time", "net", "io-util", "sync", "signal"] }
 tokio-tungstenite.workspace = true
 getrandom = "0.4"
+# the open-file limit the servers' connections are bounded by
+rustix = { version = "1.1", features = ["process"] }
 # the binary's allocator counts the heap
 cap.workspace = true
 stats_alloc.workspace = true

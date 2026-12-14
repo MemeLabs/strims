@@ -10,18 +10,18 @@
 //! from its accept to finish its TLS handshake and send a request head of
 //! at most
 //! [`HlsSettings::max_request_head_bytes`](strims_video::HlsSettings::max_request_head_bytes).
-//! At most
-//! [`HlsSettings::max_connections`](strims_video::HlsSettings::max_connections)
-//! of a server's connections are that far; the server closes the others
-//! as they come. The head's path then picks the service, among those the
+//! The servers' connections share one [`Fair`] table: a connection it
+//! refuses closes at its accept, and one it pushes out closes at once. A
+//! connection is pending there until its head is read or its handshake
+//! picks HTTP/2; a link leaves it once the node has it. The head's path
+//! then picks the service, among those the
 //! server serves: the API path the API, `/<hex profile key>` the running
 //! node's links, the bootstrap API's prefix the bootstrap API, any other
 //! path HLS; a path none of them takes answers 404. Over TLS, a server
 //! serving HLS or the bootstrap API offers HTTP/2, which carries those
 //! alone: WebSocket upgrades take HTTP/1.1.
 
-use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::rc::Rc;
@@ -33,43 +33,19 @@ use http::header::{CONNECTION, SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_VERSION, UPGRADE
 use strims_node::{AcceptedWs, LinkIngress, TokioNet};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::task::{AbortHandle, spawn_local};
+use tokio::task::spawn_local;
 use tokio::time::{Instant, timeout_at};
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 
 use crate::Service;
 use crate::api::{self, Api};
+use crate::fair::{Fair, Ticket};
 use crate::http::{Answer, Head, Http, Limits, Routes, read_head, reply};
 use crate::http2;
 use crate::tls::{self, Tls};
 
 /// A short pause after a failed accept, so a listener error doesn't spin.
 const ACCEPT_BACKOFF: StdDuration = StdDuration::from_millis(50);
-
-/// A place among at most so many, given back when dropped.
-pub(crate) struct Slot<'a>(&'a Cell<usize>);
-
-impl<'a> Slot<'a> {
-    /// A place in `count`, if it holds fewer than `max`.
-    pub(crate) fn take(count: &'a Cell<usize>, max: usize) -> Option<Slot<'a>> {
-        if count.get() >= max {
-            return None;
-        }
-        count.set(count.get() + 1);
-        Some(Slot(count))
-    }
-
-    /// The place in `count` its caller took.
-    fn taken(count: &'a Cell<usize>) -> Slot<'a> {
-        Slot(count)
-    }
-}
-
-impl Drop for Slot<'_> {
-    fn drop(&mut self) {
-        self.0.set(self.0.get().saturating_sub(1));
-    }
-}
 
 /// What a server serves, each `Some` when it serves it.
 pub(crate) struct Served {
@@ -86,59 +62,48 @@ pub(crate) struct Server {
     tls: Option<Rc<Tls>>,
     head_timeout: StdDuration,
     max_head_bytes: usize,
-    /// The most connections short of their routes.
-    max_pending: usize,
-    pending: Cell<usize>,
-    /// Every connection being served.
-    connections: RefCell<BTreeMap<u64, AbortHandle>>,
-    next_id: Cell<u64>,
+    /// The connections being served, shared with the other servers.
+    connections: Rc<Fair>,
 }
 
 impl Server {
-    /// A server of `served`, over `tls` if given, its connections bounded
-    /// by `limits`.
-    pub(crate) fn new(served: Served, tls: Option<Rc<Tls>>, limits: &Limits) -> Server {
+    /// A server of `served`, over `tls` if given, under `limits`, its
+    /// connections held in `connections`.
+    pub(crate) fn new(
+        served: Served,
+        tls: Option<Rc<Tls>>,
+        limits: &Limits,
+        connections: Rc<Fair>,
+    ) -> Server {
         Server {
             served,
             tls,
             head_timeout: limits.head_timeout,
             max_head_bytes: limits.max_head_bytes,
-            max_pending: limits.max_connections,
-            pending: Cell::new(0),
-            connections: RefCell::new(BTreeMap::new()),
-            next_id: Cell::new(0),
-        }
-    }
-
-    /// Stops serving every connection.
-    pub(crate) fn close(&self) {
-        let connections = std::mem::take(&mut *self.connections.borrow_mut());
-        for c in connections.values() {
-            c.abort();
+            connections,
         }
     }
 
     /// Whether no connection is being served.
     #[cfg(test)]
     pub(crate) fn connections_empty(&self) -> bool {
-        self.connections.borrow().is_empty()
+        self.connections.len() == 0
     }
 
     /// The connections being served.
     #[cfg(test)]
     pub(crate) fn connections(&self) -> usize {
-        self.connections.borrow().len()
+        self.connections.len()
     }
 
     /// Serves `stream` from TLS's handshake on, if the server has TLS.
-    async fn serve(&self, stream: TcpStream, addr: SocketAddr) {
-        let pending = Slot::taken(&self.pending);
+    async fn serve(&self, stream: TcpStream, addr: SocketAddr, ticket: &Ticket) {
         if let Err(e) = stream.set_nodelay(true) {
             tracing::debug!(%addr, error = %e, "setting TCP_NODELAY failed");
         }
         let deadline = Instant::now() + self.head_timeout;
         let Some(tls) = &self.tls else {
-            self.serve_http1(stream, addr, deadline, pending).await;
+            self.serve_http1(stream, addr, deadline, ticket).await;
             return;
         };
         let acceptor = if self.served.http.is_some() {
@@ -148,12 +113,12 @@ impl Server {
         };
         match timeout_at(deadline, acceptor.accept(stream)).await {
             Ok(Ok(stream)) if stream.get_ref().1.alpn_protocol() == Some(tls::H2) => {
-                drop(pending);
+                ticket.routed();
                 if let Some(http) = &self.served.http {
                     http2::serve(http, stream, addr, deadline, self.served.routes).await;
                 }
             }
-            Ok(Ok(stream)) => self.serve_http1(stream, addr, deadline, pending).await,
+            Ok(Ok(stream)) => self.serve_http1(stream, addr, deadline, ticket).await,
             Ok(Err(e)) => tracing::debug!(%addr, error = %e, "a TLS handshake failed"),
             Err(_) => tracing::debug!(%addr, "a TLS handshake timed out"),
         }
@@ -166,12 +131,12 @@ impl Server {
         mut stream: S,
         addr: SocketAddr,
         deadline: Instant,
-        pending: Slot<'_>,
+        ticket: &Ticket,
     ) {
         let Some(head) = read_head(&mut stream, addr, deadline, self.max_head_bytes).await else {
             return;
         };
-        drop(pending);
+        ticket.routed();
         let (method, path, headers, rest) = match head {
             Head::Error(answer) => {
                 reply(stream, &answer, addr).await;
@@ -221,44 +186,24 @@ impl Accepted for tokio_rustls::server::TlsStream<TcpStream> {
     }
 }
 
-/// Removes a connection from its server's set when its task ends.
-struct Connection {
-    server: Rc<Server>,
-    id: u64,
-}
-
-impl Drop for Connection {
-    fn drop(&mut self) {
-        self.server.connections.borrow_mut().remove(&self.id);
-    }
-}
-
-/// Accepts `server`'s connections until aborted.
+/// Accepts `server`'s connections until aborted. Each is served until it
+/// ends or its entry in the server's [`Fair`] table goes.
 pub(crate) async fn accept(listener: TcpListener, server: Rc<Server>) {
     loop {
         match listener.accept().await {
             Ok((stream, addr)) => {
-                if server.pending.get() >= server.max_pending {
-                    tracing::debug!(%addr, "refusing a connection beyond the limit");
+                let Some((ticket, evicted)) = server.connections.admit(addr.ip(), true) else {
                     continue;
-                }
-                // Given back by the connection's task (`Slot::taken`).
-                server.pending.set(server.pending.get() + 1);
-                let id = server.next_id.get() + 1;
-                server.next_id.set(id);
-                let connection = Connection {
-                    server: server.clone(),
-                    id,
                 };
-                let task = spawn_local(async move {
-                    let server = connection.server.clone();
-                    server.serve(stream, addr).await;
-                    drop(connection);
+                let server = server.clone();
+                spawn_local(async move {
+                    tokio::select! {
+                        biased;
+                        () = evicted => tracing::debug!(%addr, "a connection was closed to make room"),
+                        () = server.serve(stream, addr, &ticket) => {}
+                    }
+                    drop(ticket);
                 });
-                server
-                    .connections
-                    .borrow_mut()
-                    .insert(id, task.abort_handle());
             }
             Err(e) => {
                 tracing::debug!(error = %e, "accepting a connection failed");
@@ -289,18 +234,19 @@ impl Upgrade<'_> {
                 .flat_map(|v| v.split(','))
                 .any(|t| t.trim().eq_ignore_ascii_case(token))
         };
-        let version = self.headers.get(SEC_WEBSOCKET_VERSION);
-        let key = self.headers.get(SEC_WEBSOCKET_KEY);
         // A client sends nothing more until the upgrade is answered.
-        let (true, true, true, Some(key), 0) = (
+        let (true, true, Some(version), Some(key), 0) = (
             self.method == "GET",
             has_token(UPGRADE, "websocket") && has_token(CONNECTION, "upgrade"),
-            version.is_some_and(|v| v == "13"),
-            key,
+            self.headers.get(SEC_WEBSOCKET_VERSION),
+            self.headers.get(SEC_WEBSOCKET_KEY),
             self.rest,
         ) else {
             return Err(Answer::error(400));
         };
+        if version != "13" {
+            return Err(Answer::error(426));
+        }
         let mut head = format!(
             "HTTP/1.1 101 Switching Protocols\r\n\
              Upgrade: websocket\r\n\
@@ -398,12 +344,22 @@ pub(crate) mod testing {
     use tokio::task::spawn_local;
 
     use super::{Served, Server, accept};
+    use crate::fair::Fair;
     use crate::http::{Http, Routes};
     use crate::tls::Tls;
 
     /// A server of `http`'s HLS and bootstrap routes on localhost, over
-    /// `tls` if given.
+    /// `tls` if given, holding as many connections as come.
     pub(crate) async fn serving(http: Rc<Http>, tls: Option<Rc<Tls>>) -> (Rc<Server>, SocketAddr) {
+        serving_in(http, tls, Fair::new(usize::MAX, usize::MAX)).await
+    }
+
+    /// [`serving`], its connections held in `connections`.
+    pub(crate) async fn serving_in(
+        http: Rc<Http>,
+        tls: Option<Rc<Tls>>,
+        connections: Rc<Fair>,
+    ) -> (Rc<Server>, SocketAddr) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let limits = http.limits;
@@ -416,7 +372,7 @@ pub(crate) mod testing {
                 bootstrap: true,
             },
         };
-        let server = Rc::new(Server::new(served, tls, &limits));
+        let server = Rc::new(Server::new(served, tls, &limits, connections));
         spawn_local(accept(listener, server.clone()));
         (server, addr)
     }
@@ -483,7 +439,12 @@ mod tests {
         }
         let mut old = ok.clone();
         old.insert(SEC_WEBSOCKET_VERSION, HeaderValue::from_static("8"));
-        assert_eq!(refused("GET", &old, 0), Some(400));
+        assert_eq!(refused("GET", &old, 0), Some(426));
+        assert!(
+            Answer::error(426)
+                .head()
+                .contains("Sec-WebSocket-Version: 13\r\n")
+        );
     }
 
     #[test]

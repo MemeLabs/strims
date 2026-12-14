@@ -513,7 +513,8 @@ module.exports = (env, argv) => {
                 // The browser's response closing ends the upstream request
                 // (httpxy, http-proxy-middleware's proxy, does so too; this
                 // doesn't depend on it): a closed event stream would hold its
-                // upstream connection, and one of the API's stream slots.
+                // upstream connection, and its place among the service's held
+                // requests.
                 on: {
                   proxyReq: (proxyReq, req, res) => {
                     res.on("close", () => {
@@ -528,7 +529,7 @@ module.exports = (env, argv) => {
                 context: "/console",
                 target: "http://localhost:8086",
                 changeOrigin: true,
-                // As /api/v1's: a fetch's streamed output ends with the browser's response.
+                // As strims-svc's: a fetch's streamed output ends with the browser's response.
                 on: {
                   proxyReq: (proxyReq, req, res) => {
                     res.on("close", () => {

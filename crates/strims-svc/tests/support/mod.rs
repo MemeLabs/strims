@@ -7,6 +7,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code)]
 
 use std::future::{Future, ready};
+use std::net::SocketAddr;
 use std::time::Duration as StdDuration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -16,6 +17,7 @@ use strims_proto::types::Certificate;
 use strims_rpc::{Client, Config as RpcConfig, connect};
 use strims_svc::{Config, Db, ServerConfig, Service, Svc};
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::{TcpSocket, TcpStream};
 use tokio::task::{LocalSet, spawn_local};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -53,6 +55,14 @@ pub fn local_config() -> Config {
 pub fn serving(mut config: Config, services: impl IntoIterator<Item = Service>) -> Config {
     config.servers[0].services.extend(services);
     config
+}
+
+/// A connection to `addr` from 127.0.0.`last`: each `last` another
+/// source to the servers' bounds.
+pub async fn connect_from(last: u8, addr: SocketAddr) -> TcpStream {
+    let s = TcpSocket::new_v4().unwrap();
+    s.bind(SocketAddr::from(([127, 0, 0, last], 0))).unwrap();
+    s.connect(addr).await.unwrap()
 }
 
 /// A service of [`local_config`].

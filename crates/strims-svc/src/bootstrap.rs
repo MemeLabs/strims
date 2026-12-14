@@ -3,7 +3,7 @@
 
 //! The bootstrap API: what a browser needs to open a stream of a network
 //! it isn't a member of yet, in one step, served under [`PREFIX`] on the
-//! server serving it (with HLS's connection bound) for the networks [`BootstrapConfig::networks`] names, or for
+//! server serving it for the networks [`BootstrapConfig::networks`] names, or for
 //! every network the running profile owns when it names none. Each must be
 //! one the running profile owns ([`is_owned`]: one of its devices holds the
 //! network's CA), since its invitations then admit any number of newcomers
@@ -25,11 +25,9 @@
 //!   stream live. While the profile holds none of the networks, the stream
 //!   carries pings alone and ends after [`IDLE_STREAM`], so the client's
 //!   next one names those that started since. The client reconnects
-//!   whenever a stream ends, and starts its view over. At most
-//!   [`Bootstrap::max_streams`] are open at once, half the connections HLS
-//!   and the bootstrap API share: over HTTP/1.1 each holds one, so the
-//!   other routes keep the rest, and a stream past the bound answers 503
-//!   rather than finding the bound reached.
+//!   whenever a stream ends, and starts its view over. A stream holds an
+//!   entry among the servers' held requests ([`Fair`]): one it refuses
+//!   answers 503, and one it pushes out ends.
 //! - `GET /api/v1/directory/thumbnails/<network>/<listing id>/<digest>`
 //!   answers the raster image of the listing's snippet whose SHA-256
 //!   ([`digest`] of its encoded `ListingSnippetImage`) the path names, in
@@ -55,7 +53,7 @@
 //! with `nosniff` on every answer of its routes and HLS's, a browser takes each as
 //! its type says, and [`POLICY`] sandboxes an answer opened as a page.
 
-use std::cell::Cell;
+use std::net::IpAddr;
 use std::pin::Pin;
 use std::rc::{Rc, Weak};
 use std::task::{Context as TaskContext, Poll};
@@ -85,6 +83,7 @@ use strims_session::Session;
 use strims_video::hls::HlsResponse;
 use tokio::time::{Instant, Sleep, sleep};
 
+use crate::fair::{Evicted, Fair, Ticket};
 use crate::http::{Answer, ApiRoutes, BodyStream};
 use crate::{BootstrapConfig, SvcManager, SvcRuntime};
 
@@ -126,32 +125,23 @@ pub(crate) struct Bootstrap {
     /// The URL its invitations' bootstrap client dials, before the running
     /// profile's key.
     ws_url: String,
-    /// The event streams open. Bound: `max_streams`.
-    streams: Rc<Cell<usize>>,
-    /// The most event streams open at once: [`max_streams`].
-    max_streams: usize,
-}
-
-/// The most event streams open at once on a listener that serves at most
-/// `connections`: half of them, and one at least.
-pub(crate) fn max_streams(connections: usize) -> usize {
-    (connections / 2).max(1)
+    /// The requests held open, its event streams among them.
+    held: Rc<Fair>,
 }
 
 impl Bootstrap {
-    /// The API of the profile whose node `manager` runs, under `config`, on
-    /// a listener that serves at most `connections` at once.
+    /// The API of the profile whose node `manager` runs, under `config`,
+    /// its event streams held in `held`.
     pub(crate) fn new(
         manager: &Rc<SvcManager>,
         config: &BootstrapConfig,
-        connections: usize,
+        held: Rc<Fair>,
     ) -> Bootstrap {
         Bootstrap {
             manager: Rc::downgrade(manager),
             networks: config.networks.clone(),
             ws_url: config.ws_url.clone(),
-            streams: Rc::new(Cell::new(0)),
-            max_streams: max_streams(connections),
+            held,
         }
     }
 
@@ -180,7 +170,7 @@ impl Bootstrap {
         Ok(info.network)
     }
 
-    async fn answer(&self, path: &str, body: bool) -> Answer {
+    async fn answer(&self, path: &str, body: bool, source: IpAddr) -> Answer {
         let path = path.split_once('?').map_or(path, |(p, _)| p);
         let Some(route) = path.strip_prefix(PREFIX) else {
             return Answer::error(404);
@@ -192,7 +182,7 @@ impl Bootstrap {
             };
         };
         let answer = if route == EVENTS {
-            self.events(&runtime, body).await
+            self.events(&runtime, body, source).await
         } else if let Some(rest) = route.strip_prefix(THUMBNAILS) {
             self.thumbnail(&runtime, rest)
         } else if let Some(rest) = route.strip_prefix(INVITATION) {
@@ -221,10 +211,7 @@ impl Bootstrap {
             .collect()
     }
 
-    async fn events(&self, runtime: &SvcRuntime, body: bool) -> Answer {
-        if self.streams.get() >= self.max_streams {
-            return Answer::error(503);
-        }
+    async fn events(&self, runtime: &SvcRuntime, body: bool, source: IpAddr) -> Answer {
         let head = ok(EVENTS_TYPE, NO_STORE, Rc::from(&[][..]));
         if !body {
             return Answer {
@@ -232,6 +219,9 @@ impl Bootstrap {
                 ..Answer::whole(head, false)
             };
         }
+        let Some((held, evicted)) = self.held.admit(source, false) else {
+            return Answer::error(503);
+        };
         let keys = self.served(runtime);
         let listings = if keys.is_empty() {
             None
@@ -254,7 +244,8 @@ impl Bootstrap {
             end: listings.is_none().then(|| Box::pin(sleep(IDLE_STREAM))),
             listings,
             ping: Box::pin(sleep(PING_INTERVAL)),
-            _open: Open::new(&self.streams),
+            evicted,
+            _held: held,
         };
         Answer {
             stream: Some(Box::pin(events) as BodyStream),
@@ -326,8 +317,13 @@ impl Bootstrap {
 }
 
 impl ApiRoutes for Bootstrap {
-    fn request<'a>(&'a self, path: &'a str, body: bool) -> LocalBoxFuture<'a, Answer> {
-        self.answer(path, body).boxed_local()
+    fn request<'a>(
+        &'a self,
+        path: &'a str,
+        body: bool,
+        source: IpAddr,
+    ) -> LocalBoxFuture<'a, Answer> {
+        self.answer(path, body, source).boxed_local()
     }
 }
 
@@ -350,22 +346,6 @@ fn client_url(ws_url: &str, profile_key: &[u8]) -> String {
     )
 }
 
-/// Counts an event stream among those open while it lasts.
-struct Open(Rc<Cell<usize>>);
-
-impl Open {
-    fn new(count: &Rc<Cell<usize>>) -> Open {
-        count.set(count.get().saturating_add(1));
-        Open(count.clone())
-    }
-}
-
-impl Drop for Open {
-    fn drop(&mut self) {
-        self.0.set(self.0.get().saturating_sub(1));
-    }
-}
-
 /// An event stream's body: the watch's responses, delimited, and pings.
 struct Events {
     /// `None` while the profile holds none of the networks.
@@ -374,7 +354,9 @@ struct Events {
     ping: Pin<Box<Sleep>>,
     /// When a stream without listings ends.
     end: Option<Pin<Box<Sleep>>>,
-    _open: Open,
+    /// Ends the stream when its entry is pushed out.
+    evicted: Evicted,
+    _held: Ticket,
 }
 
 impl Stream for Events {
@@ -382,6 +364,9 @@ impl Stream for Events {
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Option<Bytes>> {
         let this = &mut *self;
+        if Pin::new(&mut this.evicted).poll(cx).is_ready() {
+            return Poll::Ready(None);
+        }
         if let Some(listings) = &mut this.listings {
             match listings.as_mut().poll_next(cx) {
                 Poll::Ready(Some(Ok(res))) => {
@@ -666,14 +651,6 @@ mod tests {
             link_images(&mut snippet, "net", 1);
             assert!(snippet.thumbnail.is_some(), "{ty:?}");
         }
-    }
-
-    #[test]
-    fn event_streams_take_half_the_listeners_connections() {
-        assert_eq!(max_streams(32), 16);
-        assert_eq!(max_streams(5), 2);
-        assert_eq!(max_streams(1), 1);
-        assert_eq!(max_streams(0), 1);
     }
 
     #[test]

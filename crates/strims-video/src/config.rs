@@ -440,8 +440,6 @@ pub struct HlsSettings {
     /// send it.
     pub max_request_head_bytes: usize,
     pub request_head_timeout: Duration,
-    /// HTTP connections open at once.
-    pub max_connections: usize,
 }
 
 impl HlsSettings {
@@ -476,7 +474,6 @@ impl Default for HlsSettings {
             max_path_bytes: 256,
             max_request_head_bytes: 8 * 1024,
             request_head_timeout: Duration::from_secs(10),
-            max_connections: 32,
         }
     }
 }

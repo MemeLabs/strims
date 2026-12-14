@@ -4,7 +4,7 @@
 //! A service's servers: one server serving the API, the node's links, HLS
 //! and the bootstrap API on one port, plain and over TLS, and a relay's
 //! split, its API on a server of its own that the public one doesn't
-//! answer for.
+//! answer for; and their connections shared fairly by source.
 
 #![allow(
     clippy::unwrap_used,
@@ -26,8 +26,10 @@ use strims_proto::network::v1::bootstrap::{
 };
 use strims_svc::{BootstrapConfig, Config, ServerConfig, Service, Svc, TlsConfig};
 use support::tls::{TestCert, connect_wss, dir, request_h2};
-use support::video::{STEP, request};
+use support::video::{STEP, request, request_from};
 use support::*;
+use tokio::io::AsyncReadExt;
+use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite;
 
 /// A port the OS had free.
@@ -217,5 +219,50 @@ fn a_relays_public_server_doesnt_answer_for_its_api() {
         let viewer = link_to(local_config(), &uri, &relay).await;
         viewer.stop().await;
         relay.stop().await;
+    });
+}
+
+/// Whether the server closes or resets `s` within [`STEP`].
+async fn closes(s: &mut TcpStream) -> bool {
+    let mut rest = Vec::new();
+    tokio::time::timeout(STEP, s.read_to_end(&mut rest))
+        .await
+        .is_ok()
+}
+
+/// Whether `s` stays open, the server sending nothing, for 200 ms.
+async fn stays_open(s: &mut TcpStream) -> bool {
+    let mut byte = [0u8; 1];
+    let wait = std::time::Duration::from_millis(200);
+    tokio::time::timeout(wait, s.read(&mut byte)).await.is_err()
+}
+
+#[test]
+fn a_slow_source_cant_keep_others_out() {
+    run(async {
+        let svc = Svc::start(Config {
+            max_connections: Some(8),
+            max_connections_per_source: 4,
+            ..serving(local_config(), [Service::Hls])
+        })
+        .await
+        .unwrap();
+        let addr = svc.addr(Service::Hls).unwrap();
+        // Two sources hold every place with connections that send nothing.
+        let mut slow = Vec::new();
+        for last in [2, 2, 2, 2, 3, 3, 3, 3] {
+            slow.push(connect_from(last, addr).await);
+        }
+        // Another source's request is answered, and the busiest source's
+        // oldest slow connection (of the lowest source, at a tie) closes.
+        assert_eq!(request_from(4, addr, "GET", "/hls/x").await.status, 400);
+        assert!(closes(&mut slow[0]).await);
+        assert!(stays_open(&mut slow[4]).await);
+        // A source at its own bound pushes out its own oldest.
+        assert_eq!(request_from(3, addr, "GET", "/hls/x").await.status, 400);
+        assert!(closes(&mut slow[4]).await);
+        assert!(stays_open(&mut slow[1]).await);
+        assert!(stays_open(&mut slow[5]).await);
+        svc.stop().await;
     });
 }

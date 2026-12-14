@@ -55,6 +55,15 @@ Dev puts all four on one server; a relay (infra/fleet/image/relay.sh)
 keeps `api` on a private one, since whoever reaches the API can sign up
 and run the node.
 
+The servers' connections, and the requests they hold open (low-latency
+HLS requests waiting on their stream, bootstrap event streams), are shared
+fairly by source, an IPv4 address or IPv6 /64
+(crates/strims-svc/src/fair.rs): `--max-connections N` of each in all, by
+default half the open-file limit or a quarter of memory at 1 MiB each,
+and `--max-connections-per-source N` (default 64) from one source. A
+newcomer past them pushes out a busier source's, slow connections first.
+Behind the webpack dev proxy every browser is one source, localhost.
+
 ## Headless profile and bootstrap API
 
 `--profile NAME --profile-password-file FILE` on the service signs in at

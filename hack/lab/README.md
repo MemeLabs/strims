@@ -34,8 +34,9 @@ strims-svc --db ./strims.redb --api-path /manage \
   --serve api,links=lab
 ```
 
-Adding `hls,bootstrap` to `--serve` puts HLS (HTTP/2) and the watch page's
-bootstrap API on the same port. Signing in logs the node's bootstrap URL,
+Adding `hls,bootstrap` to `--serve`, with `--bootstrap-ws-url
+wss://LAN_IP:8083`, puts HLS (HTTP/2) and the watch page's bootstrap API on
+the same port. Signing in logs the node's bootstrap URL,
 `node started ... ws_uri="wss://LAN_IP:8083/<profile key>"`. Native nodes bootstrapping to
 it pass `--tls-ca hack/lab/tls/ca.crt`.
 

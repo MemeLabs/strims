@@ -125,7 +125,16 @@ impl Reply {
 /// Sends a request of `path` to `addr` and reads the answer until the
 /// server closes the connection.
 pub async fn request(addr: SocketAddr, method: &str, path: &str) -> Reply {
-    let mut s = TcpStream::connect(addr).await.unwrap();
+    request_on(TcpStream::connect(addr).await.unwrap(), addr, method, path).await
+}
+
+/// [`request`] from 127.0.0.`last` ([`connect_from`](super::connect_from)).
+pub async fn request_from(last: u8, addr: SocketAddr, method: &str, path: &str) -> Reply {
+    request_on(super::connect_from(last, addr).await, addr, method, path).await
+}
+
+/// [`request`] on `s`, a connection to `addr`.
+async fn request_on(mut s: TcpStream, addr: SocketAddr, method: &str, path: &str) -> Reply {
     let req = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nAccept: */*\r\n\r\n");
     s.write_all(req.as_bytes()).await.unwrap();
     let mut raw = Vec::new();

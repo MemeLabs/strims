@@ -31,8 +31,21 @@
 //! padded URL-safe base64, and sets it on the response; a missing or
 //! malformed one is replaced by a new random key. The key seals the
 //! session tokens of sign-ins that persist, so a browser that keeps the
-//! cookie can sign in with its token again. At most
-//! [`Config::max_connections`] connections are served at once.
+//! cookie can sign in with its token again.
+//!
+//! # Bounds
+//!
+//! No client keeps the others out: the servers' connections, and the
+//! requests they hold open (low-latency HLS requests waiting on their
+//! stream, the bootstrap API's event streams), are shared fairly among
+//! clients by source, an IPv4 address or an IPv6 /64, at most
+//! [`Config::max_connections`] of each in all and
+//! [`Config::max_connections_per_source`] from one source. A newcomer
+//! past them pushes out a busier source's ([`fair`] has the rule), so a
+//! client holding many slow connections holds them against its own
+//! newcomers alone. The bound in all is by default what the process's
+//! resources allow: the lesser of half its open-file limit and a quarter
+//! of its memory at an HTTP/2 connection's worst case.
 //!
 //! # HLS
 //!
@@ -164,6 +177,7 @@
 mod api;
 mod bootstrap;
 pub mod cli;
+mod fair;
 mod http;
 mod http2;
 mod server;
@@ -188,6 +202,8 @@ use strims_session::{Manager, Session};
 use tokio::net::TcpListener;
 use tokio::task::{AbortHandle, spawn_local};
 
+pub use crate::fair::DEFAULT_PER_SOURCE;
+use crate::fair::Fair;
 use crate::server::{Served, Server};
 pub use crate::tls::TlsError;
 use crate::tls::{Certificate, Tls};
@@ -223,8 +239,12 @@ pub struct Config {
     /// video config, and fills an empty
     /// [`HlsSettings::base_url`](strims_video::HlsSettings::base_url).
     pub app: AppConfig,
-    /// The most UI connections served at once.
-    pub max_connections: usize,
+    /// The most connections the servers hold at once, and requests held
+    /// open ([Bounds](crate#bounds)); `None` for what the process's open
+    /// files and memory allow.
+    pub max_connections: Option<usize>,
+    /// The most of either from one source.
+    pub max_connections_per_source: usize,
     /// The profile whose node runs from the start
     /// ([headless](crate#headless-profile)); `None` starts a node only
     /// when a UI signs in.
@@ -373,7 +393,8 @@ impl Default for Config {
                 psi: PsiMode::Thread,
                 ..AppConfig::default()
             },
-            max_connections: 64,
+            max_connections: None,
+            max_connections_per_source: DEFAULT_PER_SOURCE,
             profile: None,
             device: None,
             bootstrap: None,
@@ -388,6 +409,8 @@ pub enum SvcError {
     ServedTwice(Service),
     #[error("the server on {0} serves nothing")]
     ServesNothing(String),
+    #[error("the connection bounds must be at least 1")]
+    ConnectionBound,
     #[error("the bootstrap API's config and a server serving it go together")]
     BootstrapConfig,
     #[error("the node's WebSocket links are a server's (Service::Links), not app.ws_listen")]
@@ -419,6 +442,8 @@ pub enum SvcError {
 pub struct Svc {
     manager: Rc<SvcManager>,
     servers: Vec<Running>,
+    /// Every server's connections.
+    connections: Rc<Fair>,
     /// The start of HLS playlist URLs; empty for none.
     hls_base_url: String,
     /// Check the certificates' files for renewals.
@@ -429,7 +454,6 @@ pub struct Svc {
 
 /// A server, serving.
 struct Running {
-    server: Rc<Server>,
     addr: SocketAddr,
     services: BTreeSet<Service>,
     accept: AbortHandle,
@@ -569,7 +593,19 @@ impl Svc {
             tracing::info!(program = %ffmpeg.program.display(), version, "transcoding with ffmpeg");
         }
         let limits = http::Limits::new(&app.video.hls);
-        let hls_base_url = app.video.hls.base_url.clone();
+        let hls_base_url = if hls_at.is_some() {
+            app.video.hls.base_url.clone()
+        } else {
+            String::new()
+        };
+        let max_connections = config.max_connections.unwrap_or_else(fair::resource_budget);
+        tracing::info!(
+            max_connections,
+            per_source = config.max_connections_per_source,
+            "connection bounds"
+        );
+        let connections = Fair::new(max_connections, config.max_connections_per_source);
+        let held = Fair::new(max_connections, config.max_connections_per_source);
 
         let kv = match &config.db {
             Db::File(path) => RedbKv::open(path)?,
@@ -597,24 +633,20 @@ impl Svc {
             check_owned(session, &b.networks).await?;
         }
 
-        let api = serving(Service::Api).map(|_| {
-            Rc::new(api::Api::new(
-                manager.clone(),
-                config.api_path.clone(),
-                config.max_connections,
-            ))
-        });
+        let api = serving(Service::Api)
+            .map(|_| Rc::new(api::Api::new(manager.clone(), config.api_path.clone())));
         let http = (hls_at.is_some() || serving(Service::Bootstrap).is_some()).then(|| {
             let mut http = http::Http::new(
                 manager.factory().hls_routes().clone(),
                 manager.timer().clone(),
                 limits,
+                held.clone(),
             );
             if let Some(b) = &config.bootstrap {
                 http = http.with_bootstrap(Rc::new(bootstrap::Bootstrap::new(
                     &manager,
                     b,
-                    limits.max_connections,
+                    held.clone(),
                 )));
             }
             Rc::new(http)
@@ -634,10 +666,9 @@ impl Svc {
                 routes: server::routes(&server.services),
             };
             let tls = cert.and_then(|c| loaded.get(c)).map(|l| l.tls.clone());
-            let s = Rc::new(Server::new(served, tls, &limits));
-            let accept = spawn_local(server::accept(listener, s.clone())).abort_handle();
+            let s = Rc::new(Server::new(served, tls, &limits, connections.clone()));
+            let accept = spawn_local(server::accept(listener, s)).abort_handle();
             servers.push(Running {
-                server: s,
                 addr,
                 services: server.services,
                 accept,
@@ -651,6 +682,7 @@ impl Svc {
         Ok(Svc {
             manager,
             servers,
+            connections,
             hls_base_url,
             watch,
             headless,
@@ -693,8 +725,8 @@ impl Drop for Svc {
     fn drop(&mut self) {
         for r in &self.servers {
             r.accept.abort();
-            r.server.close();
         }
+        self.connections.close();
         for watch in &self.watch {
             watch.abort();
         }
@@ -724,6 +756,9 @@ fn check(config: &Config) -> Result<(), SvcError> {
     }
     if config.app.ws_listen.is_some() {
         return Err(SvcError::WsListen);
+    }
+    if config.max_connections == Some(0) || config.max_connections_per_source == 0 {
+        return Err(SvcError::ConnectionBound);
     }
     Ok(())
 }

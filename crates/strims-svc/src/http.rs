@@ -27,9 +27,9 @@
 //! ([`hls`](strims_video::hls#blocking)) wait for their stream within the
 //! routes' bounds, for at most their timeout, after which they answer
 //! 503. A request stops waiting when its client goes: an HTTP/1.1
-//! connection's closing, or an HTTP/2 stream's reset. At most half of
-//! [`HlsSettings::max_connections`] HTTP/1.1 requests wait at once; past
-//! them, one that would wait answers 503.
+//! connection's closing, or an HTTP/2 stream's reset. A waiting request
+//! holds an entry in the servers' [`Fair`] table of held requests: one it
+//! refuses answers 503 at once, and one it pushes out answers 503 then.
 //!
 //! HTTP/1.1 answers one request per connection:
 //!
@@ -46,13 +46,11 @@
 //!   a socket with input unread resets the connection, which can drop the
 //!   response before the client reads it.
 //!
-//! At most [`HlsSettings::max_connections`] connections are answered at
-//! once; past them, an HTTP/1.1 request answers 503 and an HTTP/2
-//! connection closes.
+//! The connections themselves are bounded by the servers'
+//! ([`server`](crate::server)).
 
-use std::cell::Cell;
 use std::fmt::Write as _;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::rc::Rc;
 use std::time::Duration as StdDuration;
 
@@ -69,7 +67,7 @@ use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::SvcTimer;
 use crate::bootstrap;
-use crate::server::Slot;
+use crate::fair::Fair;
 
 /// How long a response may take to send.
 const RESPONSE_TIMEOUT: StdDuration = StdDuration::from_secs(60);
@@ -92,7 +90,6 @@ pub(crate) struct Limits {
     pub(crate) max_path_bytes: usize,
     pub(crate) max_head_bytes: usize,
     pub(crate) head_timeout: StdDuration,
-    pub(crate) max_connections: usize,
     /// [`RESPONSE_TIMEOUT`].
     pub(crate) response_timeout: StdDuration,
     /// [`IDLE_TIMEOUT`].
@@ -105,7 +102,6 @@ impl Limits {
             max_path_bytes: s.max_path_bytes,
             max_head_bytes: s.max_request_head_bytes,
             head_timeout: s.request_head_timeout.to_std().unwrap_or_default(),
-            max_connections: s.max_connections,
             response_timeout: RESPONSE_TIMEOUT,
             idle_timeout: IDLE_TIMEOUT,
         }
@@ -124,11 +120,8 @@ pub(crate) struct Http {
     routes: HlsRoutes,
     timer: SvcTimer,
     pub(crate) limits: Limits,
-    /// The connections being answered. Bound: `limits.max_connections`.
-    open: Cell<usize>,
-    /// HTTP/1.1 requests waiting on their stream. Bound: half of
-    /// `limits.max_connections`.
-    waiting: Cell<usize>,
+    /// The requests held open, shared with the bootstrap API's.
+    held: Rc<Fair>,
     /// What answers under [`bootstrap::PREFIX`]; without it, those paths
     /// answer 503.
     bootstrap: Option<Rc<dyn ApiRoutes>>,
@@ -137,8 +130,13 @@ pub(crate) struct Http {
 /// Routes the server answers beside HLS, under [`bootstrap::PREFIX`].
 pub(crate) trait ApiRoutes {
     /// The answer to a `GET` of `path`, its query included, or a `HEAD`
-    /// when `body` is false.
-    fn request<'a>(&'a self, path: &'a str, body: bool) -> LocalBoxFuture<'a, Answer>;
+    /// when `body` is false, from a client at `source`.
+    fn request<'a>(
+        &'a self,
+        path: &'a str,
+        body: bool,
+        source: IpAddr,
+    ) -> LocalBoxFuture<'a, Answer>;
 }
 
 /// A request head, or the answer to a head that isn't one.
@@ -200,6 +198,7 @@ impl Answer {
             404 => b"not found\n",
             405 => b"method not allowed\n",
             414 => b"path too long\n",
+            426 => b"upgrade required\n",
             431 => b"request head too large\n",
             500 => b"internal error\n",
             503 => b"service unavailable\n",
@@ -223,7 +222,7 @@ impl Answer {
     }
 
     /// The status line and headers.
-    fn head(&self) -> String {
+    pub(crate) fn head(&self) -> String {
         self.head_with(self.has_length())
     }
 
@@ -258,6 +257,9 @@ impl Answer {
         if r.status == 405 {
             head.push_str("Allow: GET, HEAD\r\n");
         }
+        if r.status == 426 {
+            head.push_str("Sec-WebSocket-Version: 13\r\n");
+        }
         head.push_str("Connection: close\r\n\r\n");
         head
     }
@@ -272,6 +274,7 @@ fn reason(status: u16) -> &'static str {
         404 => "Not Found",
         405 => "Method Not Allowed",
         414 => "URI Too Long",
+        426 => "Upgrade Required",
         431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",
         503 => "Service Unavailable",
@@ -280,13 +283,14 @@ fn reason(status: u16) -> &'static str {
 }
 
 impl Http {
-    pub(crate) fn new(routes: HlsRoutes, timer: SvcTimer, limits: Limits) -> Http {
+    /// The routes of `routes` under `limits`, their waiting requests held
+    /// in `held`.
+    pub(crate) fn new(routes: HlsRoutes, timer: SvcTimer, limits: Limits, held: Rc<Fair>) -> Http {
         Http {
             routes,
             timer,
             limits,
-            open: Cell::new(0),
-            waiting: Cell::new(0),
+            held,
             bootstrap: None,
         }
     }
@@ -299,20 +303,15 @@ impl Http {
         }
     }
 
-    /// A place among the connections being answered, if one is free.
-    pub(crate) fn enter(&self) -> Option<Slot<'_>> {
-        Slot::take(&self.open, self.limits.max_connections)
-    }
-
     /// The answer to a request of `method` and `path`, its query included,
-    /// on a server answering `served`, once it has one: a request that
-    /// blocks waits for its stream, up to its timeout. Over HTTP/1.1
-    /// (`http1`), one past the waiting bound answers 503 at once.
+    /// from a client at `source`, on a server answering `served`, once it
+    /// has one: a request that blocks waits for its stream, up to its
+    /// timeout, while it holds its entry among the held requests.
     pub(crate) async fn route(
         &self,
         method: &str,
         path: &str,
-        http1: bool,
+        source: IpAddr,
         served: Routes,
     ) -> Answer {
         let body = match method {
@@ -329,7 +328,7 @@ impl Http {
         }
         if bootstrap {
             let answer = match &self.bootstrap {
-                Some(b) => b.request(path, body).await,
+                Some(b) => b.request(path, body, source).await,
                 None => Answer {
                     body,
                     ..Answer::error(503)
@@ -343,27 +342,24 @@ impl Http {
         let response = match self.routes.request(self.timer.now(), path) {
             HlsAnswer::Ready(response) => response,
             HlsAnswer::Blocked(block) => {
-                let _waiting = if http1 {
-                    let Some(slot) = Slot::take(&self.waiting, self.limits.max_connections / 2)
-                    else {
-                        return Answer::whole(HlsResponse::unavailable(), body);
-                    };
-                    Some(slot)
-                } else {
-                    None
+                let Some((_held, evicted)) = self.held.admit(source, false) else {
+                    return Answer::whole(HlsResponse::unavailable(), body);
                 };
                 let wait = block.timeout().to_std().unwrap_or_default();
-                timeout(wait, block)
-                    .await
-                    .unwrap_or_else(|_| HlsResponse::unavailable())
+                tokio::select! {
+                    biased;
+                    () = evicted => HlsResponse::unavailable(),
+                    answer = timeout(wait, block) => {
+                        answer.unwrap_or_else(|_| HlsResponse::unavailable())
+                    }
+                }
             }
         };
         Answer::whole(response, body)
     }
 
     /// Answers the request of `method` and `path` on `stream`, on a
-    /// server answering `served`, and ends the connection; 503 when the
-    /// connections being answered are at their bound. A client that
+    /// server answering `served`, and ends the connection. A client that
     /// closes the connection while its request waits gets no answer.
     pub(crate) async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
         &self,
@@ -373,13 +369,9 @@ impl Http {
         addr: SocketAddr,
         served: Routes,
     ) {
-        let Some(_open) = self.enter() else {
-            reply(stream, &Answer::error(503), addr).await;
-            return;
-        };
         let mut answer = tokio::select! {
             biased;
-            answer = self.route(method, path, true, served) => {
+            answer = self.route(method, path, addr.ip(), served) => {
                 tracing::trace!(%addr, %path, status = answer.response.status, "HTTP request");
                 answer
             }
@@ -554,6 +546,8 @@ pub(crate) mod testing {
 
     use bytes::Bytes;
     use futures_util::FutureExt;
+    use std::net::IpAddr;
+
     use futures_util::future::LocalBoxFuture;
     use strims_video::hls::HlsResponse;
     use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
@@ -588,7 +582,7 @@ pub(crate) mod testing {
     }
 
     impl ApiRoutes for Streaming {
-        fn request<'a>(&'a self, _: &'a str, body: bool) -> LocalBoxFuture<'a, Answer> {
+        fn request<'a>(&'a self, _: &'a str, body: bool, _: IpAddr) -> LocalBoxFuture<'a, Answer> {
             let rx = self.rx.borrow_mut().take();
             let dropped = Dropped(self.dropped.clone());
             let body_stream = futures_util::stream::unfold((rx, dropped), |(mut rx, d)| async {
@@ -645,10 +639,12 @@ mod tests {
     use tokio::net::TcpStream;
     use tokio::task::spawn_local;
 
+    use std::net::Ipv4Addr;
+
     use super::*;
     use crate::TlsConfig;
     use crate::server::Server;
-    use crate::server::testing::serving as serving_http;
+    use crate::server::testing::{serving as serving_http, serving_in};
     use crate::tls::Tls;
     use crate::tls::testing::{self, client, connect, dir, self_signed, write};
 
@@ -684,8 +680,16 @@ mod tests {
         Limits::new(&HlsSettings::default())
     }
 
+    /// The address requests come from in tests that don't connect.
+    const LOCAL: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
     fn http(routes: &HlsRoutes, limits: Limits) -> Http {
-        Http::new(routes.clone(), NodeTimer(SystemClock), limits)
+        http_held(routes, limits, Fair::new(usize::MAX, usize::MAX))
+    }
+
+    /// [`http`], its waiting requests held in `held`.
+    fn http_held(routes: &HlsRoutes, limits: Limits, held: Rc<Fair>) -> Http {
+        Http::new(routes.clone(), NodeTimer(SystemClock), limits, held)
     }
 
     fn get(path: &str) -> Vec<u8> {
@@ -703,7 +707,7 @@ mod tests {
         match parse_head(head)? {
             Head::Error(answer) => Some(answer),
             Head::Request { method, path, .. } => {
-                h.route(&method, &path, true, served).now_or_never()
+                h.route(&method, &path, LOCAL, served).now_or_never()
             }
         }
     }
@@ -797,7 +801,19 @@ mod tests {
     /// Sends `req` and reads until the server closes or resets the
     /// connection.
     async fn exchange(addr: SocketAddr, req: &[u8]) -> Vec<u8> {
-        let mut s = TcpStream::connect(addr).await.unwrap();
+        exchange_on(TcpStream::connect(addr).await.unwrap(), req).await
+    }
+
+    /// A connection to `addr` from 127.0.0.`last`, another source than
+    /// another `last`'s.
+    async fn connect_from(last: u8, addr: SocketAddr) -> TcpStream {
+        let s = tokio::net::TcpSocket::new_v4().unwrap();
+        s.bind(SocketAddr::from(([127, 0, 0, last], 0))).unwrap();
+        s.connect(addr).await.unwrap()
+    }
+
+    /// [`exchange`] on `s`.
+    async fn exchange_on(mut s: TcpStream, req: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         if s.write_all(req).await.is_ok() {
             let read = timeout(StdDuration::from_secs(10), s.read_to_end(&mut out)).await;
@@ -965,35 +981,58 @@ mod tests {
     }
 
     #[test]
-    fn at_most_half_the_connections_wait() {
+    fn waiting_requests_are_shared_by_source() {
         run(async {
             let (f, dir, first) = ll_fixture();
-            let limits = Limits {
-                max_connections: 4,
-                ..limits()
-            };
-            let (_h, addr) = serving(&f.routes, limits).await;
+            let held = Fair::new(3, 2);
+            let h = Rc::new(http_held(&f.routes, limits(), held));
+            let (_h, addr) = serving_http(h, None).await;
             let reload = get(&format!("{dir}index.m3u8?_HLS_msn={first}&_HLS_part=1"));
-            let mut waiting = Vec::new();
-            for _ in 0..2 {
-                let mut s = TcpStream::connect(addr).await.unwrap();
-                s.write_all(&reload).await.unwrap();
-                waiting.push(s);
-            }
-            while f.routes.blocked(&[1; 32], &[2; 32]) < 2 {
-                tokio::time::sleep(StdDuration::from_millis(5)).await;
-            }
-            let out = exchange(addr, &reload).await;
+            let blocked = |n| {
+                let routes = &f.routes;
+                async move {
+                    while routes.blocked(&[1; 32], &[2; 32]) != n {
+                        tokio::time::sleep(StdDuration::from_millis(5)).await;
+                    }
+                }
+            };
+            let wait = |last| {
+                let reload = reload.clone();
+                async move {
+                    let mut s = connect_from(last, addr).await;
+                    s.write_all(&reload).await.unwrap();
+                    s
+                }
+            };
+            let mut a = vec![wait(2).await, wait(2).await];
+            blocked(2).await;
+            // A source at its bound: one more that would wait answers 503.
+            let out = exchange_on(connect_from(2, addr).await, &reload).await;
             assert!(
                 out.starts_with(b"HTTP/1.1 503 "),
                 "{}",
                 String::from_utf8_lossy(&out)
             );
             // A request that doesn't wait is answered.
-            let out = exchange(addr, &get(&format!("{dir}index.m3u8"))).await;
+            let playlist = get(&format!("{dir}index.m3u8"));
+            let out = exchange_on(connect_from(2, addr).await, &playlist).await;
             assert!(out.starts_with(b"HTTP/1.1 200 OK\r\n"));
+            let b = wait(3).await;
+            blocked(3).await;
+            // At the bound in all, another source's newcomer ends the
+            // busiest source's newest wait.
+            let c = wait(4).await;
+            let mut newest = a.pop().unwrap();
+            let mut out = Vec::new();
+            newest.read_to_end(&mut out).await.unwrap();
+            assert!(
+                out.starts_with(b"HTTP/1.1 503 "),
+                "{}",
+                String::from_utf8_lossy(&out)
+            );
+            blocked(3).await;
             f.stream.push_part(&part(1, b"p1"));
-            for mut s in waiting {
+            for mut s in a.into_iter().chain([b, c]) {
                 let mut out = Vec::new();
                 s.read_to_end(&mut out).await.unwrap();
                 assert!(out.starts_with(b"HTTP/1.1 200 OK\r\n"));
@@ -1207,29 +1246,26 @@ mod tests {
     }
 
     #[test]
-    fn connections_past_the_limit_are_closed() {
+    fn a_source_at_its_bound_pushes_out_its_own_slow_connection() {
         run(async {
             let f = fixture();
-            let limits = Limits {
-                max_connections: 1,
-                ..limits()
-            };
-            let (h, addr) = serving(&f.routes, limits).await;
-            let mut first = TcpStream::connect(addr).await.unwrap();
-            first.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
+            let h = Rc::new(http(&f.routes, limits()));
+            let (h, addr) = serving_in(h, None, Fair::new(usize::MAX, 1)).await;
+            let mut slow = TcpStream::connect(addr).await.unwrap();
+            slow.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
             while h.connections() == 0 {
                 tokio::time::sleep(StdDuration::from_millis(5)).await;
             }
             let out = exchange(addr, &get(f.stream.path())).await;
-            assert!(out.is_empty(), "{}", String::from_utf8_lossy(&out));
-
-            first.write_all(b"\r\n").await.unwrap();
-            let mut out = Vec::new();
-            first.read_to_end(&mut out).await.unwrap();
-            assert!(out.starts_with(b"HTTP/1.1 404 Not Found\r\n"));
-            drop(first);
-            let out = exchange(addr, &get(f.stream.path())).await;
-            assert!(out.starts_with(b"HTTP/1.1 200 OK\r\n"));
+            assert!(
+                out.starts_with(b"HTTP/1.1 200 OK\r\n"),
+                "{}",
+                String::from_utf8_lossy(&out)
+            );
+            let mut rest = Vec::new();
+            let closed = timeout(StdDuration::from_secs(5), slow.read_to_end(&mut rest)).await;
+            assert!(closed.is_ok(), "the slow connection stayed open");
+            assert!(rest.is_empty());
         });
     }
 }

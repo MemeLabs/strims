@@ -47,8 +47,7 @@ pub(crate) const SEND_BUFFER: usize = 64 * 1024;
 
 /// Serves HTTP/2 on `io` for a server answering `served`, until the
 /// connection closes, fails or idles out; its preface is due by
-/// `deadline`. It closes at once when the connections being answered are
-/// at their bound.
+/// `deadline`.
 pub(crate) async fn serve<S>(
     http: &Http,
     io: S,
@@ -58,10 +57,6 @@ pub(crate) async fn serve<S>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let Some(_open) = http.enter() else {
-        tracing::debug!(%addr, "refusing an HTTP/2 connection beyond the limit");
-        return;
-    };
     let limits = &http.limits;
     let handshake = h2::server::Builder::new()
         .max_concurrent_streams(MAX_STREAMS)
@@ -124,7 +119,7 @@ async fn answer(
     drop(req);
     let answer = tokio::select! {
         biased;
-        answer = http.route(&method, &path, false, served) => answer,
+        answer = http.route(&method, &path, addr.ip(), served) => answer,
         _ = poll_fn(|cx| respond.poll_reset(cx)) => {
             tracing::debug!(%addr, "an HLS HTTP/2 request was reset while it waited");
             return;
@@ -344,7 +339,8 @@ mod tests {
         let (cert, key) = write(&dir, &cert, &key);
         let (tls, _) = Tls::load(&TlsConfig::new(cert, key)).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
-        let mut h = Http::new(f.routes.clone(), NodeTimer(SystemClock), limits);
+        let held = crate::fair::Fair::new(usize::MAX, usize::MAX);
+        let mut h = Http::new(f.routes.clone(), NodeTimer(SystemClock), limits, held);
         if let Some(api) = api {
             h = h.with_bootstrap(api);
         }

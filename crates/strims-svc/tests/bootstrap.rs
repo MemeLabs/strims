@@ -657,26 +657,28 @@ fn the_bootstrap_api_serves_an_owned_networks_streams_and_invitations() {
     });
 }
 
-/// Opens an event stream over plain HTTP/1.1: its head, and the
-/// connection carrying its body.
-async fn open_events(addr: std::net::SocketAddr) -> (String, tokio::net::TcpStream) {
-    let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
-    s.write_all(b"GET /api/v1/directory/events HTTP/1.1\r\nHost: x\r\n\r\n")
-        .await
-        .unwrap();
+/// Opens an event stream over plain HTTP/1.1 from 127.0.0.`last`: its
+/// head, empty when the server closes or resets the connection first, and
+/// the connection carrying its body.
+async fn open_events(last: u8, addr: std::net::SocketAddr) -> (String, tokio::net::TcpStream) {
+    let mut s = connect_from(last, addr).await;
+    let req = b"GET /api/v1/directory/events HTTP/1.1\r\nHost: x\r\n\r\n";
+    if s.write_all(req).await.is_err() {
+        return (String::new(), s);
+    }
     let mut raw = Vec::new();
     let mut byte = [0u8; 1];
     while !raw.ends_with(b"\r\n\r\n") {
-        if s.read(&mut byte).await.unwrap() == 0 {
-            break;
+        match s.read(&mut byte).await {
+            Ok(0) | Err(_) => break,
+            Ok(_) => raw.push(byte[0]),
         }
-        raw.push(byte[0]);
     }
     (String::from_utf8(raw).unwrap(), s)
 }
 
 #[test]
-fn event_streams_leave_the_listener_room_for_other_requests() {
+fn event_streams_are_shared_by_source() {
     run(async {
         let (dir, db) = db_file("bootstrap-cap");
         let svc = Svc::start(Config {
@@ -690,8 +692,6 @@ fn event_streams_leave_the_listener_room_for_other_requests() {
         let net = network_key(network.certificate.as_ref().unwrap());
         svc.stop().await;
 
-        let mut app = local_config().app;
-        app.video.hls.max_connections = 4;
         let svc = Svc::start(Config {
             db: Db::File(db.clone()),
             profile: Some(ProfileLogin {
@@ -702,7 +702,8 @@ fn event_streams_leave_the_listener_room_for_other_requests() {
                 networks: vec![net.clone()],
                 ws_url: "wss://node.example".into(),
             }),
-            app,
+            max_connections: Some(3),
+            max_connections_per_source: 2,
             ..serving(local_config(), [Service::Hls, Service::Bootstrap])
         })
         .await
@@ -710,23 +711,29 @@ fn event_streams_leave_the_listener_room_for_other_requests() {
         let addr = svc.addr(Service::Hls).unwrap();
         let mut open = Vec::new();
         for _ in 0..2 {
-            let (head, s) = open_events(addr).await;
+            let (head, s) = open_events(2, addr).await;
             assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
             open.push(s);
         }
-        let past = request(addr, "GET", "/api/v1/directory/events").await;
-        assert_eq!(past.status, 503);
+        // A source holding its share: its next connection closes unanswered.
+        let (head, _) = open_events(2, addr).await;
+        assert_eq!(head, "");
         let invitation = format!("/api/v1/invitation/{}", BASE64URL_NOPAD.encode(&net));
-        assert_eq!(request(addr, "GET", &invitation).await.status, 200);
-        assert_eq!(request(addr, "GET", "/hls/x").await.status, 400);
+        assert_eq!(request_from(3, addr, "GET", &invitation).await.status, 200);
+        assert_eq!(request_from(3, addr, "GET", "/hls/x").await.status, 400);
+        let (head, _other) = open_events(3, addr).await;
+        assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
 
-        // A stream whose client goes makes room for another.
-        open.pop();
-        eventually("a stream in the freed place", STEP, || async {
-            let (head, s) = open_events(addr).await;
-            head.starts_with("HTTP/1.1 200 OK\r\n").then_some(s)
-        })
-        .await;
+        // At the bound in all, another source's request pushes out the
+        // busiest source's newest stream.
+        assert_eq!(request_from(4, addr, "GET", &invitation).await.status, 200);
+        let mut newest = open.pop().unwrap();
+        let mut rest = Vec::new();
+        let ended = tokio::time::timeout(STEP, newest.read_to_end(&mut rest)).await;
+        assert!(ended.is_ok(), "the busiest source's newest stream goes on");
+        // Its freed place takes another of its streams.
+        let (head, _again) = open_events(2, addr).await;
+        assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
         svc.stop().await;
         let _ = std::fs::remove_dir_all(&dir);
     });

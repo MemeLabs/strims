@@ -5,7 +5,6 @@
 //! that serves the API, each served as a frontend RPC connection with its
 //! own router.
 
-use std::cell::Cell;
 use std::future::ready;
 use std::net::SocketAddr;
 use std::rc::Rc;
@@ -26,7 +25,7 @@ use tokio_tungstenite::tungstenite::{self, Message};
 
 use crate::SvcManager;
 use crate::http::{Answer, reply};
-use crate::server::{Slot, Upgrade, write_upgrade};
+use crate::server::{Upgrade, write_upgrade};
 
 const SESSION_COOKIE: &str = "session_key";
 /// How long the browser keeps the session cookie: 30 days.
@@ -46,19 +45,11 @@ pub(crate) enum WsError {
 pub(crate) struct Api {
     manager: Rc<SvcManager>,
     path: String,
-    max_connections: usize,
-    /// The connections being served. Bound: `max_connections`.
-    open: Cell<usize>,
 }
 
 impl Api {
-    pub(crate) fn new(manager: Rc<SvcManager>, path: String, max_connections: usize) -> Api {
-        Api {
-            manager,
-            path,
-            max_connections,
-            open: Cell::new(0),
-        }
+    pub(crate) fn new(manager: Rc<SvcManager>, path: String) -> Api {
+        Api { manager, path }
     }
 
     /// The path the API upgrades connections at.
@@ -98,8 +89,7 @@ fn session_cookie(key: &[u8; 32]) -> String {
 }
 
 /// Answers `upgrade` on `stream` by `deadline` and serves the frontend on
-/// the connection until it ends; 503 when the connections being served
-/// are at their bound.
+/// the connection until it ends.
 pub(crate) async fn serve<S>(
     api: &Api,
     mut stream: S,
@@ -109,11 +99,6 @@ pub(crate) async fn serve<S>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let Some(_open) = Slot::take(&api.open, api.max_connections) else {
-        tracing::debug!(%addr, "refusing a UI connection beyond the limit");
-        reply(stream, &Answer::error(503), addr).await;
-        return;
-    };
     let session_key = match cookie_key(upgrade.headers) {
         Some(key) => key,
         None => {

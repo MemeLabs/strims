@@ -2492,6 +2492,7 @@ dependencies = [
  "prost-types",
  "rand_core 0.10.1",
  "rcgen",
+ "rustix",
  "rustls",
  "rustls-webpki",
  "serde_json",

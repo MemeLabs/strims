@@ -49,6 +49,7 @@ fn main() -> ExitCode {
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
         .init();
+    raise_open_files();
     let rt = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -95,6 +96,23 @@ fn main() -> ExitCode {
         svc.stop().await;
         ExitCode::SUCCESS
     }))
+}
+
+/// Raises the open-file limit to its hard limit, as Go's runtime does: the
+/// servers hold at most half of it in connections.
+fn raise_open_files() {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    let limit = getrlimit(Resource::Nofile);
+    if limit.current == limit.maximum {
+        return;
+    }
+    let raised = Rlimit {
+        current: limit.maximum,
+        maximum: limit.maximum,
+    };
+    if let Err(e) = setrlimit(Resource::Nofile, raised) {
+        tracing::debug!(error = %e, "raising the open-file limit failed");
+    }
 }
 
 /// Whether the first argument names a subcommand.
