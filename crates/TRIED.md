@@ -168,6 +168,22 @@ keeping the copy 3 s through a dip unless Severe, and capping answers at the
 budget left for 3 s after the drop, each moved the collapses between seeds
 (Dallas 250 means 0.97 -> 1.59 and 2.97).
 
+**A flow seed probing across whole-copy gaps.** (against 6228ebb81 and
+95441328a; strims-sim's robust tier under flow, seeds 2001-2032, and
+`wan_relay`, seeds 1-32) Six seconds after a cut, raising the seed's ceiling
+cap to its committed copies plus one caused a limit cycle on bound seeds:
+stars, meshes and halvings oscillated ×1.4–5.2 and steady lag p99 rose
+×1.1–2.1 (star-3-5 lag p99 ×1.79, mesh6-31-10 ×1.70), seed overhead up
+0.5–1.9 % of uplink, while open-uplink WAN audiences gained
+(wan-global-audience lag p50 ×0.68, wan-mobile-viewers ×0.58). Restricting
+the whole-copy bridge to uncongested seeds with <5 ms shared queue (`×1.15`
+every 5 s, capped at committed + 1.02 copies; against 95441328a) kept the WAN
+gains (wan-global-audience p50 ×0.69, p99 ×0.86; wan-mobile-viewers p50
+×0.62, p99 ×0.83) and halved regressions (31 better, 66 worse), but still
+pushed bound seeds one copy too far (mesh6-31-10 p99 ×1.72, star-3-5 ×1.39 /
+steady ×2.04, star-31-20 steady ×1.52 / osc ×3.67, New York 185 Mbit/s
+`wan_relay` bad minutes at 4250 ms 0.111 -> 0.193).
+
 ## Upload meter
 
 Relay readings other than the bound in `UploadInfo::relay_capacity`,
@@ -526,6 +542,19 @@ forwards rather than one committed to 4 copies or more: best in
 `wan_relay`'s cells, but thin-15-10-trickle's stalls tripled (0.32 -> 0.91
 a minute), its viewers being relays to the budget too. Without the probe
 bound, big relays did worse.
+
+**A flow relay's keep latch, slackless shedding and overdue answers.**
+(against 6228ebb81 and 95441328a; strims-sim's `wan_relay`, seeds 1-32, and
+robust tier, seeds 2001-2032) Keeping children from 4 copies until below 3,
+dropping the 10 % shed slack once `SHED_HOLD` elapsed, and letting a pure
+relay's answers wake and preempt fresh pushes globally after 400 ms hurt
+`wan_relay` at the knee: Dallas 235 Mbit/s bad minutes at 4250 ms 0.09 ->
+0.26 [+0.02, +0.32], New York 185 at 1250 ms 0.41 -> 0.51; robust tier near
+neutral (star-31-5 collapses 1 -> 6 of 32, p 0.10). Tested alone on top of
+95441328a + `CEILING_RELAX_MAX = 2.0`, the 4 -> 3 copy hysteresis latch alone
+had no effect on `wan_relay` (identical to base) and regressed star-31-5
+(steady lag p99 ×1.30 [1.03, 1.64], oscillation ×1.53 [1.02, 2.29], excess
+lag area ×1.16) by holding overloaded small relays down to 3 copies.
 
 **A stalled link judged by its siblings' excess alone.** (against
 6ae5400f3; strims-sim's robust tier) `LoopMeter`'s slow rule as a link's
