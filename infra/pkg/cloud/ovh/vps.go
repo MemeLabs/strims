@@ -73,19 +73,31 @@ var vpsTerms = map[string]string{"default": monthly, upfront6: upfront6, upfront
 // aside: they have no Anti-DDoS.
 var vpsPlan = regexp.MustCompile(`^vps-20\d\d-model\d+(-eu|-ca)?$`)
 
-// datacenters are the VPS datacenters sold, by the catalog's name. SGP, SYD
-// and YNM are left out: they throttle a VPS to 10 Mbps past a monthly quota.
-var datacenters = map[string]struct{ site, country string }{
-	"BHS":          {"BHS", "CA"},
-	"DE":           {"DE", "DE"},
-	"EU-SOUTH-MIL": {"MIL", "IT"},
-	"EU-WEST-RBX":  {"RBX", "FR"},
-	"GRA":          {"GRA", "FR"},
-	"SBG":          {"SBG", "FR"},
-	"UK":           {"UK", "GB"},
-	"WAW":          {"WAW", "PL"},
-	"US-EAST-VA":   {"US-EAST-VA", "US"},
-	"US-WEST-OR":   {"US-WEST-OR", "US"},
+// datacenters are the VPS datacenters sold, by the catalog's name, with
+// the code the stock rules give them. SGP, SYD and YNM are left out: they
+// throttle a VPS to 10 Mbps past a monthly quota.
+var datacenters = map[string]struct{ site, country, code string }{
+	"BHS":          {"BHS", "CA", "ca-east-bhs"},
+	"DE":           {"DE", "DE", "eu-west-lim"},
+	"EU-SOUTH-MIL": {"MIL", "IT", "eu-south-mil"},
+	"EU-WEST-RBX":  {"RBX", "FR", "eu-west-rbx"},
+	"GRA":          {"GRA", "FR", "eu-west-gra"},
+	"SBG":          {"SBG", "FR", "eu-west-sbg"},
+	"UK":           {"UK", "GB", "eu-west-eri"},
+	"WAW":          {"WAW", "PL", "eu-central-waw"},
+	"US-EAST-VA":   {"US-EAST-VA", "US", "us-east-vin"},
+	"US-WEST-OR":   {"US-WEST-OR", "US", "us-west-hil"},
+}
+
+// datacenterOf is the catalog's name of a datacenter code; the code itself
+// if unknown.
+func datacenterOf(code string) string {
+	for name, d := range datacenters {
+		if d.code == code {
+			return name
+		}
+	}
+	return code
 }
 
 // VPS is an OVHcloud account's VPSes. A managed VPS's ID is its name: carts
@@ -402,13 +414,15 @@ type stockRules struct {
 	Models []struct {
 		PlanCode    string `json:"planCode"`
 		Datacenters []struct {
-			Datacenter  string `json:"datacenter"`
-			LinuxStatus string `json:"linuxStatus"`
+			Datacenter    string `json:"datacenter"`
+			LinuxStatus   string `json:"linuxStatus"`
+			RemoteStorage bool   `json:"remoteStorage"`
 		} `json:"datacenters"`
 	} `json:"models"`
 }
 
-// stock is the offers with Linux stock.
+// stock is the offers with Linux stock on local storage, which they're
+// ordered with.
 func (v *VPS) stock(ctx context.Context, m *market) (map[cloud.PlanAt]bool, error) {
 	codes := make([]string, 0, len(m.catalog.Plans))
 	for _, p := range m.catalog.Plans {
@@ -423,7 +437,7 @@ func (v *VPS) stock(ctx context.Context, m *market) (map[cloud.PlanAt]bool, erro
 		}
 		for _, md := range r.Models {
 			for _, d := range md.Datacenters {
-				if d.LinuxStatus == "available" {
+				if d.LinuxStatus == "available" && !d.RemoteStorage {
 					out[cloud.PlanAt{Plan: md.PlanCode, Location: d.Datacenter}] = true
 				}
 			}
@@ -991,7 +1005,7 @@ func (v *VPS) vpsNode(s *vpsState, o *ordering) *cloud.Node {
 		Provider: v.name,
 		ID:       s.sn,
 		Name:     cmp.Or(s.res.DisplayName, s.sn),
-		Location: s.datacenter,
+		Location: datacenterOf(s.datacenter),
 		Plan:     s.res.Model.Name,
 		State:    vpsStateOf(s.res.State),
 		Labels:   map[string]string{},

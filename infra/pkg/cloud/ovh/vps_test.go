@@ -68,6 +68,85 @@ func TestVPSMarket(t *testing.T) {
 	}
 }
 
+// vpsRecorded is when the VPS market cassettes were recorded.
+var vpsRecorded = time.Date(2026, 12, 14, 23, 50, 0, 0, time.UTC)
+
+func replayVPS(t *testing.T, endpoint, cassette string) (*VPS, *cloudtest.Player) {
+	pl := cloudtest.Replay(t, cassette)
+	v, err := NewVPS("vps", VPSConfig{Endpoint: endpoint, ClientID: replayConfig.ClientID, ClientSecret: replayConfig.ClientSecret}, pl.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.now = func() time.Time { return vpsRecorded }
+	return v, pl
+}
+
+func TestVPSMarketUS(t *testing.T) {
+	ctx := context.Background()
+	v, pl := replayVPS(t, "ovh-us", "testdata/vps_market_us.json")
+	c, err := v.Catalog(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Plans) != 30 || len(c.Locations) != 10 || len(c.Offers) != 100 {
+		t.Errorf("%d plans, %d locations, %d offers", len(c.Plans), len(c.Locations), len(c.Offers))
+	}
+	for _, l := range c.Locations {
+		if l.ID == "SGP" || l.ID == "SYD" || l.ID == "YNM" {
+			t.Errorf("location %s sold", l.ID)
+		}
+	}
+	i := slices.IndexFunc(c.Offers, func(o cloud.Offer) bool { return o.Plan == "vps-2027-model2" && o.Location == "US-EAST-VA" })
+	if i < 0 {
+		t.Fatal("no vps-2027-model2 at US-EAST-VA")
+	}
+	var rates []float64
+	for _, tm := range c.Offers[i].Terms {
+		rates = append(rates, tm.Rate.Amount)
+	}
+	if want := []float64{10, 57, 102}; len(rates) != 3 || !near(usd(rates[0]), usd(want[0])) || !near(usd(rates[1]), usd(want[1])) || !near(usd(rates[2]), usd(want[2])) {
+		t.Errorf("vps-2027-model2 rates = %v, want %v", rates, want)
+	}
+	p := c.Plans[slices.IndexFunc(c.Plans, func(p cloud.Plan) bool { return p.ID == "vps-2027-model2" })]
+	if p.CPUs != 4 || p.MemoryMiB != 8192 || p.DiskGB != 75 || p.NICMbps != 1000 {
+		t.Errorf("vps-2027-model2 = %+v", p)
+	}
+	if o := v.market.options["vps-2027-model2"][monthly]; len(o) != 3 {
+		t.Errorf("vps-2027-model2's options = %v", o)
+	}
+
+	a, err := v.Availability(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []cloud.PlanAt{{Plan: "vps-2027-model1", Location: "US-EAST-VA"}, {Plan: "vps-2027-model2", Location: "US-EAST-VA"}}
+	if !slices.Equal(a.Orderable, want) {
+		t.Errorf("orderable = %v, want %v", a.Orderable, want)
+	}
+	for _, r := range pl.Requests {
+		if r.Method != "GET" {
+			t.Errorf("sent %s %s", r.Method, r.URL)
+		}
+	}
+}
+
+// TestVPSMarketCA: WE's Linux stock was all in APAC, which isn't sold.
+func TestVPSMarketCA(t *testing.T) {
+	ctx := context.Background()
+	v, _ := replayVPS(t, "ovh-ca", "testdata/vps_market_ca.json")
+	c, err := v.Catalog(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Plans) != 10 || len(c.Locations) != 8 || c.Offers[0].Terms[0].Rate.Currency != "USD" {
+		t.Errorf("%d plans, %d locations, offer %+v", len(c.Plans), len(c.Locations), c.Offers[0])
+	}
+	a, err := v.Availability(ctx)
+	if err != nil || len(a.Orderable) != 0 {
+		t.Errorf("Availability = %+v, %v", a, err)
+	}
+}
+
 // running drives n's order until it runs.
 func running(t *testing.T, v *VPS, id string) *cloud.Node {
 	t.Helper()
@@ -286,7 +365,7 @@ func TestVPSUnmanaged(t *testing.T) {
 	if err != nil || len(ns) != 1 {
 		t.Fatalf("List = %+v, %v", ns, err)
 	}
-	if n := ns[0]; n.ID != "vps-1.vps.ovh.us" || n.Name != n.ID || n.Managed || n.State != cloud.StateRunning || n.Location != "us-east-vin" {
+	if n := ns[0]; n.ID != "vps-1.vps.ovh.us" || n.Name != n.ID || n.Managed || n.State != cloud.StateRunning || n.Location != "US-EAST-VA" {
 		t.Errorf("node = %+v", n)
 	}
 	if err := v.Delete(ctx, ns[0].ID); !errors.Is(err, cloud.ErrUnmanaged) {

@@ -143,8 +143,9 @@ func (f *fakeVPSAPI) mux() *http.ServeMux {
 	})
 	h("GET /1.0/vps/order/rule/datacenter/aggregated", func(w http.ResponseWriter, r *http.Request) {
 		type dc struct {
-			Datacenter  string `json:"datacenter"`
-			LinuxStatus string `json:"linuxStatus"`
+			Datacenter    string `json:"datacenter"`
+			LinuxStatus   string `json:"linuxStatus"`
+			RemoteStorage bool   `json:"remoteStorage"`
 		}
 		type model struct {
 			PlanCode    string `json:"planCode"`
@@ -157,7 +158,8 @@ func (f *fakeVPSAPI) mux() *http.ServeMux {
 			md := model{PlanCode: code}
 			for _, k := range slices.SortedFunc(maps.Keys(f.stock), func(a, b [2]string) int { return strings.Compare(a[1], b[1]) }) {
 				if k[0] == code {
-					md.Datacenters = append(md.Datacenters, dc{k[1], f.stock[k]})
+					// Remote storage, never ordered, is always in stock.
+					md.Datacenters = append(md.Datacenters, dc{k[1], f.stock[k], false}, dc{k[1], "available", true})
 				}
 			}
 			out.Models = append(out.Models, md)
