@@ -5,9 +5,11 @@ package live
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"maps"
 	"net/netip"
 	"reflect"
@@ -28,6 +30,7 @@ import (
 	"github.com/MemeLabs/strims/pkg/apis"
 	authv1 "github.com/MemeLabs/strims/pkg/apis/auth/v1"
 	authv1errors "github.com/MemeLabs/strims/pkg/apis/auth/v1/errors"
+	autoseedv1 "github.com/MemeLabs/strims/pkg/apis/autoseed/v1"
 	daov1errors "github.com/MemeLabs/strims/pkg/apis/dao/v1/errors"
 	metricsv1 "github.com/MemeLabs/strims/pkg/apis/metrics/v1"
 	networkv1 "github.com/MemeLabs/strims/pkg/apis/network/v1"
@@ -37,6 +40,7 @@ import (
 	replicationv1 "github.com/MemeLabs/strims/pkg/apis/replication/v1"
 	"github.com/MemeLabs/strims/pkg/apis/type/certificate"
 	"github.com/MemeLabs/strims/pkg/apis/type/key"
+	videov1errors "github.com/MemeLabs/strims/pkg/apis/video/v1/errors"
 )
 
 // store is a strims-svc's store as Svc uses it. Its profile's devices are
@@ -57,6 +61,11 @@ type store struct {
 	metrics  *metricsv1.Metrics
 	listings []*networkv1directory.NetworkListings
 	listFail bool
+	// rules are its autoseed rules, at most maxRules (0 is 64), which seed
+	// while seeding.
+	rules    []*autoseedv1.Rule
+	maxRules int
+	seeding  bool
 	// tokens, pairs and signIns count the store's.
 	tokens, pairs, signIns int
 }
@@ -225,6 +234,73 @@ func (s *fakeDirectory) GetListings(_ context.Context, req *networkv1directory.F
 	return res, nil
 }
 
+type fakeAutoseed struct {
+	autoseedv1.UnimplementedAutoseedFrontendService
+	*store
+}
+
+func (s *fakeAutoseed) signedIn() error {
+	if s.profile == nil {
+		return refused(daov1errors.ErrorCode_INVALID)
+	}
+	return nil
+}
+
+func (s *fakeAutoseed) GetConfig(context.Context, *autoseedv1.GetConfigRequest) (*autoseedv1.GetConfigResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return &autoseedv1.GetConfigResponse{Config: &autoseedv1.Config{Enable: s.seeding}}, s.signedIn()
+}
+
+func (s *fakeAutoseed) SetConfig(_ context.Context, req *autoseedv1.SetConfigRequest) (*autoseedv1.SetConfigResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.signedIn(); err != nil {
+		return nil, err
+	}
+	s.seeding = req.GetConfig().GetEnable()
+	return &autoseedv1.SetConfigResponse{Config: req.Config}, nil
+}
+
+func (s *fakeAutoseed) ListRules(context.Context, *autoseedv1.ListRulesRequest) (*autoseedv1.ListRulesResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res := &autoseedv1.ListRulesResponse{}
+	for _, r := range s.rules {
+		res.Rules = append(res.Rules, proto.CloneOf(r))
+	}
+	return res, s.signedIn()
+}
+
+func (s *fakeAutoseed) CreateRule(_ context.Context, req *autoseedv1.CreateRuleRequest) (*autoseedv1.CreateRuleResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.signedIn(); err != nil {
+		return nil, err
+	}
+	if len(s.rules) >= cmp.Or(s.maxRules, 64) {
+		return nil, refused(videov1errors.ErrorCode_TOO_MANY_AUTOSEED_RULES)
+	}
+	r := proto.CloneOf(req.Rule)
+	r.Id = s.next()
+	s.rules = append(s.rules, r)
+	return &autoseedv1.CreateRuleResponse{Rule: r}, nil
+}
+
+func (s *fakeAutoseed) DeleteRule(_ context.Context, req *autoseedv1.DeleteRuleRequest) (*autoseedv1.DeleteRuleResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.signedIn(); err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(s.rules, func(r *autoseedv1.Rule) bool { return r.Id == req.Id })
+	if i < 0 {
+		return nil, refused(videov1errors.ErrorCode_AUTOSEED_RULE_NOT_FOUND)
+	}
+	s.rules = slices.Delete(s.rules, i, i+1)
+	return &autoseedv1.DeleteRuleResponse{}, nil
+}
+
 func (s *store) register(r rpc.ServiceRegistry) {
 	authv1.RegisterAuthFrontendService(r, &fakeAuth{store: s})
 	profilev1.RegisterProfileFrontendService(r, &fakeProfile{store: s})
@@ -233,6 +309,7 @@ func (s *store) register(r rpc.ServiceRegistry) {
 	replicationv1.RegisterReplicationFrontendService(r, &fakeReplication{store: s})
 	metricsv1.RegisterMetricsFrontendService(r, &fakeMetrics{store: s})
 	networkv1directory.RegisterDirectoryFrontendService(r, &fakeDirectory{store: s})
+	autoseedv1.RegisterAutoseedFrontendService(r, &fakeAutoseed{store: s})
 }
 
 type cluster struct {
@@ -515,8 +592,15 @@ func TestSvcReadsSwarms(t *testing.T) {
 		[]*metricsv1.SwarmInfo{{Id: a, UploadBytes: 1000, Publishers: 1}, {Id: c, UploadBytes: 100}, {Id: dir, UploadBytes: 9000}},
 		held(a, holder(1, london), holder(2, []byte{198, 51, 100}), holder(3, nil)), held(b, holder(4, tokyo)), held(dir, holder(5, london)))
 	r2.metrics = metrics(100*sec, 5000,
-		[]*metricsv1.SwarmInfo{{Id: a, UploadBytes: 500}},
+		[]*metricsv1.SwarmInfo{{Id: a, UploadBytes: 500}, {Id: b, UploadBytes: 7}},
 		held(a, holder(1, london), holder(6, london)), held(c, holder(7, tokyo)))
+	// The relays' swarms are their fleet rules' while they seed: r2 runs b
+	// without one, and r1's rules for b are another network's and salted.
+	r1.rules = []*autoseedv1.Rule{
+		{Id: 1, NetworkKey: netKey, SwarmId: c}, {Id: 2, NetworkKey: []byte{0xdd}, SwarmId: b}, {Id: 3, NetworkKey: netKey, SwarmId: b, Salt: []byte{1}},
+	}
+	r2.rules = []*autoseedv1.Rule{{Id: 4, NetworkKey: netKey, SwarmId: a}}
+	r1.seeding, r2.seeding = true, true
 	ctx := context.Background()
 	r, err := f.svc.Report(ctx, f.nodes, false)
 	if err != nil {
@@ -583,3 +667,110 @@ func TestSvcReadsSwarms(t *testing.T) {
 }
 
 func near(a, b float64) bool { return a > b-1e-9 && a < b+1e-9 }
+
+func TestSvcAssigns(t *testing.T) {
+	f := newSvcFixture(t, nil)
+	r1 := f.relay(t, "r1", "203.0.113.1", "10.42.1.0", true)
+	f.paired(r1)
+	r1.metrics = &metricsv1.Metrics{}
+	ctx := context.Background()
+	id1 := f.nodes[0].ID
+	swarm := func(i int) ([]byte, fleet.SwarmID) {
+		b := fmt.Appendf(nil, "swarm-%d", i)
+		return b, fleet.SwarmID(swarmIDs.EncodeToString(b))
+	}
+	b0, s0 := swarm(0)
+	if err := f.svc.Assign(ctx, s0, id1); !errors.Is(err, cloud.ErrNotFound) {
+		t.Errorf("assigning before a report: %v", err)
+	}
+	// The home holds no network yet: Assign finds its key.
+	f.report(t, false)
+	netKey := []byte{0xee, 1}
+	root, err := proto.Marshal(&certificate.CertificateBody{Key: netKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.home.networks = []*networkv1.Network{{Id: 7, ServerConfig: &networkv1.ServerConfig{Name: "fleet"}, Certificate: &certificate.Certificate{Body: root}}}
+	var items []*networkv1directory.NetworkListingsItem
+	for i := range fleet.MaxSwarms + 1 {
+		_, id := swarm(i)
+		items = append(items, &networkv1directory.NetworkListingsItem{Listing: &networkv1directory.Listing{Content: &networkv1directory.Listing_Media_{
+			Media: &networkv1directory.Listing_Media{SwarmUri: "magnet:?xt=urn:ppspp:" + string(id)},
+		}}})
+	}
+	f.home.listings = []*networkv1directory.NetworkListings{{Network: &networkv1directory.Network{Key: netKey}, Listings: items}}
+	// Another network's rule and a salted one stay; one of a swarm no
+	// listing names goes.
+	r1.rules = []*autoseedv1.Rule{
+		{Id: 100, NetworkKey: []byte{0xdd}, SwarmId: b0}, {Id: 101, NetworkKey: netKey, SwarmId: b0, Salt: []byte{1}},
+		{Id: 102, NetworkKey: netKey, SwarmId: []byte("gone")},
+	}
+	f.mu.Unlock()
+	if err := f.svc.Assign(ctx, s0, fleet.RelayID{Account: "a", Node: "x"}); !errors.Is(err, cloud.ErrNotFound) {
+		t.Errorf("assigning to an unknown relay: %v", err)
+	}
+	for range 2 {
+		if err := f.svc.Assign(ctx, s0, id1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.report(t, false)
+	f.mu.Lock()
+	ids := func() []uint64 {
+		var out []uint64
+		for _, r := range r1.rules {
+			out = append(out, r.Id)
+		}
+		return out
+	}
+	if got := ids(); len(got) != 3 || got[0] != 100 || got[1] != 101 {
+		t.Errorf("rules %v", r1.rules)
+	} else if r := r1.rules[2]; !bytes.Equal(r.NetworkKey, netKey) || !bytes.Equal(r.SwarmId, b0) || len(r.Salt) != 0 || r.Label != "fleetd" || !r1.seeding {
+		t.Errorf("rule %v, seeding %v", r, r1.seeding)
+	}
+	f.mu.Unlock()
+	relaysOf := func(r *Reading, id fleet.SwarmID) []fleet.RelayID {
+		return r.Swarms[slices.IndexFunc(r.Swarms, func(s fleet.SwarmReport) bool { return s.ID == id })].Relays
+	}
+	r := f.report(t, false)
+	if !slices.Equal(r.Relays[0].Swarms, []fleet.SwarmID{s0}) || !slices.Equal(relaysOf(r, s0), []fleet.RelayID{id1}) {
+		t.Errorf("relays %+v, swarms %+v", r.Relays, r.Swarms)
+	}
+
+	// Autoseed disabled, the rules seed nothing.
+	f.mu.Lock()
+	r1.seeding = false
+	f.mu.Unlock()
+	if r := f.report(t, false); r.Relays[0].Swarms != nil || relaysOf(r, s0) != nil {
+		t.Errorf("disabled: relays %+v, swarms %+v", r.Relays, r.Swarms)
+	}
+
+	// fleet.MaxSwarms rules of listed swarms fill the relay.
+	for i := 1; i < fleet.MaxSwarms; i++ {
+		_, id := swarm(i)
+		if err := f.svc.Assign(ctx, id, id1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, id := swarm(fleet.MaxSwarms); !errors.Is(f.svc.Assign(ctx, id, id1), fleet.ErrFull) {
+		t.Error("assigning past fleet.MaxSwarms")
+	}
+	if err := f.svc.Unassign(ctx, s0, id1); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.Unassign(ctx, s0, id1); err != nil {
+		t.Fatal(err)
+	}
+	r = f.report(t, false)
+	if got := r.Relays[0].Swarms; len(got) != fleet.MaxSwarms-1 || slices.Contains(got, s0) {
+		t.Errorf("swarms %v after unassigning %s", got, s0)
+	}
+	// The relay's own cap fills it too.
+	f.mu.Lock()
+	r1.maxRules = len(r1.rules)
+	f.mu.Unlock()
+	if !errors.Is(f.svc.Assign(ctx, s0, id1), fleet.ErrFull) {
+		t.Error("assigning past the relay's rules")
+	}
+}

@@ -19,8 +19,6 @@ Forward-looking work only. What exists is described by the code.
   relay capped below its estimate. The uplink meter's readings aren't
   one: its capacity reads low on an underused link, and the seed budget
   spends 70 % of it (`ALLOC_UTILIZATION`).
-- Make `live.Svc`'s `Assign` and `Unassign` set the relays'
-  autoseed rules.
 - Run fleetd unfrozen (`frozen: false` in the infra config's `fleet.<env>`)
   once its log of the actions it would take over production telemetry looks
   right.

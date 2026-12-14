@@ -4,6 +4,7 @@
 package live
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net"
@@ -20,6 +21,7 @@ import (
 	"github.com/MemeLabs/strims/infra/pkg/svcapi"
 	"github.com/MemeLabs/strims/pkg/apis"
 	authv1 "github.com/MemeLabs/strims/pkg/apis/auth/v1"
+	autoseedv1 "github.com/MemeLabs/strims/pkg/apis/autoseed/v1"
 	networkv1 "github.com/MemeLabs/strims/pkg/apis/network/v1"
 	networkv1bootstrap "github.com/MemeLabs/strims/pkg/apis/network/v1/bootstrap"
 	profilev1 "github.com/MemeLabs/strims/pkg/apis/profile/v1"
@@ -94,7 +96,7 @@ func currentDevice(t *testing.T, ctx context.Context, c *apis.FrontendClient) *p
 
 // TestSvcIntegration unlocks a relay of the strims-svc that STRIMS_SVC
 // names: by pairing from a home it signs up, then by password after the
-// relay restarts.
+// relay restarts. Between, it assigns the relay a swarm and unassigns it.
 func TestSvcIntegration(t *testing.T) {
 	bin := os.Getenv("STRIMS_SVC")
 	if bin == "" {
@@ -159,7 +161,37 @@ func TestSvcIntegration(t *testing.T) {
 		t.Errorf("the home's bootstrap clients %v, want the zone's", clients.BootstrapClients)
 	}
 	relayURL := fmt.Sprintf("ws://127.0.0.1:%d/api", relayPort)
-	first := currentDevice(t, ctx, signedIn(t, ctx, relayURL))
+	relayAPI := signedIn(t, ctx, relayURL)
+
+	// Assigned a swarm, the relay seeds it by a rule on the fleet's network.
+	key, err := rootKey(networks.Networks[0].GetCertificate())
+	if err != nil {
+		t.Fatal(err)
+	}
+	swarm := bytes.Repeat([]byte{7}, 32)
+	id := fleet.SwarmID(swarmIDs.EncodeToString(swarm))
+	if err := s.Assign(ctx, id, nodes[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	rules := &autoseedv1.ListRulesResponse{}
+	if err := relayAPI.Autoseed.ListRules(ctx, &autoseedv1.ListRulesRequest{}, rules); err != nil {
+		t.Fatal(err)
+	}
+	if len(rules.Rules) != 1 || !fleetRule(rules.Rules[0], key) || !bytes.Equal(rules.Rules[0].SwarmId, swarm) {
+		t.Errorf("the relay's rules %v", rules.Rules)
+	}
+	config := &autoseedv1.GetConfigResponse{}
+	if err := relayAPI.Autoseed.GetConfig(ctx, &autoseedv1.GetConfigRequest{}, config); err != nil || !config.GetConfig().GetEnable() {
+		t.Errorf("the relay's autoseed %v, %v", config.GetConfig(), err)
+	}
+	if err := s.Unassign(ctx, id, nodes[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := relayAPI.Autoseed.ListRules(ctx, &autoseedv1.ListRulesRequest{}, rules); err != nil || len(rules.Rules) != 0 {
+		t.Errorf("after unassigning, the relay's rules %v, %v", rules.Rules, err)
+	}
+
+	first := currentDevice(t, ctx, relayAPI)
 	if first.GetDevice() != "a."+zone {
 		t.Errorf("the relay's device %v, want a.%s", first, zone)
 	}

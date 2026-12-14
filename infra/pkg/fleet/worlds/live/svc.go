@@ -30,6 +30,7 @@ import (
 	"github.com/MemeLabs/strims/infra/pkg/svcapi"
 	"github.com/MemeLabs/strims/pkg/apis"
 	authv1 "github.com/MemeLabs/strims/pkg/apis/auth/v1"
+	autoseedv1 "github.com/MemeLabs/strims/pkg/apis/autoseed/v1"
 	daov1errors "github.com/MemeLabs/strims/pkg/apis/dao/v1/errors"
 	metricsv1 "github.com/MemeLabs/strims/pkg/apis/metrics/v1"
 	networkv1 "github.com/MemeLabs/strims/pkg/apis/network/v1"
@@ -38,6 +39,7 @@ import (
 	profilev1 "github.com/MemeLabs/strims/pkg/apis/profile/v1"
 	replicationv1 "github.com/MemeLabs/strims/pkg/apis/replication/v1"
 	"github.com/MemeLabs/strims/pkg/apis/type/certificate"
+	videov1errors "github.com/MemeLabs/strims/pkg/apis/video/v1/errors"
 )
 
 // Cluster is the fleet's cluster.
@@ -85,9 +87,10 @@ type Svc struct {
 	cluster Cluster
 	o       SvcOptions
 	mu      sync.Mutex
-	// admitted are the admitted relays' cluster nodes by name, as the last
-	// Report found them.
+	// admitted are the admitted relays' cluster nodes by name, and names
+	// their names by id, as the last Report found them.
 	admitted map[string]kube.Node
+	names    map[fleet.RelayID]string
 	// devices are each relay's device, as its last unlock found it.
 	devices map[string]uint64
 	// home is a client of the home signed in to profile.
@@ -98,8 +101,10 @@ type Svc struct {
 	relays map[string]*relayClient
 	// counters are each admitted relay's last read, by name.
 	counters map[string]counters
-	// listed are the swarms the home last listed.
+	// listed are the swarms the home last listed, and key the fleet
+	// network's key.
 	listed map[fleet.SwarmID][]byte
+	key    []byte
 }
 
 type relayClient struct {
@@ -108,12 +113,14 @@ type relayClient struct {
 }
 
 // counters are a relay's byte counters at a time, its links' and each
-// listed swarm's upload, and the listed swarms it seeds from a push.
+// listed swarm's upload, the listed swarms it seeds from a push, and those
+// assigned to it.
 type counters struct {
-	at      int64
-	written uint64
-	uploads map[fleet.SwarmID]uint64
-	ingress map[fleet.SwarmID]bool
+	at       int64
+	written  uint64
+	uploads  map[fleet.SwarmID]uint64
+	ingress  map[fleet.SwarmID]bool
+	assigned map[fleet.SwarmID]bool
 }
 
 var _ Relays = (*Svc)(nil)
@@ -137,7 +144,7 @@ func NewSvc(cluster Cluster, o SvcOptions) (*Svc, error) {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
 	return &Svc{
-		cluster: cluster, o: o, admitted: map[string]kube.Node{}, devices: map[string]uint64{},
+		cluster: cluster, o: o, admitted: map[string]kube.Node{}, names: map[fleet.RelayID]string{}, devices: map[string]uint64{},
 		relays: map[string]*relayClient{}, counters: map[string]counters{},
 	}, nil
 }
@@ -149,10 +156,12 @@ func (s *Svc) relayOf(device string) (string, bool) {
 }
 
 // Report reads the admitted relays: one whose pod is ready and whose
-// metrics read serves, and one whose pod isn't but whose API answers is
-// locked. The relays' metrics give the swarms the home lists (Swarms),
-// with rates since their last read; a relay not read keeps its last
-// read's swarms, at no rate, and with none ever read Swarms is empty.
+// metrics and autoseed read serves, and one whose pod isn't but whose API
+// answers is locked. The relays' metrics give the swarms the home lists
+// (Swarms), with rates since their last read; a relay's swarms are those
+// its fleet rules name while its autoseed is enabled, and its ingress
+// those it runs with a publisher. A relay not read keeps its last read's
+// swarms, at no rate, and with none ever read Swarms is empty.
 // Leftovers are relays' cluster nodes that no listed node has, or that
 // have none of its addresses, and relays' devices of names no listed node
 // has, or not a live relay's own.
@@ -179,7 +188,7 @@ func (s *Svc) Report(ctx context.Context, nodes []Node, complete bool) (*Reading
 		}
 		return left[name]
 	}
-	s.admitted = map[string]kube.Node{}
+	s.admitted, s.names = map[string]kube.Node{}, map[fleet.RelayID]string{}
 	for _, k := range knodes {
 		if !relayName(k.Name) {
 			continue
@@ -188,6 +197,7 @@ func (s *Svc) Report(ctx context.Context, nodes []Node, complete bool) (*Reading
 		switch {
 		case ok && slices.ContainsFunc(k.ExternalIPs, func(a netip.Addr) bool { return slices.Contains(n.IPs, a) }):
 			s.admitted[k.Name] = k
+			s.names[n.ID] = k.Name
 		case complete && (!ok || len(n.IPs) > 0):
 			leftover(k.Name).Node = true
 		}
@@ -274,35 +284,56 @@ var metricsFields = []string{
 type relayRead struct {
 	client *relayClient
 	m      *metricsv1.Metrics
-	err    error
+	// rules are the relay's autoseed rules, which seed while seeding.
+	rules   []*autoseedv1.Rule
+	seeding bool
+	err     error
 }
 
-// readRelay reads k's metrics through c, or a client it signs in if c is
-// nil or another address's. A client that fails is closed.
+// readRelay reads k's metrics and autoseed through c, or a client it signs
+// in if c is nil or another address's. A client that fails is closed.
 func (s *Svc) readRelay(ctx context.Context, k kube.Node, c *relayClient) *relayRead {
 	ctx, cancel := context.WithTimeout(ctx, s.o.Timeout)
 	defer cancel()
-	if c != nil && c.api != k.API {
-		c.c.Close()
-		c = nil
-	}
-	if c == nil {
-		fc, err := s.o.Dial(ctx, s.url(k.API))
-		if err != nil {
-			return &relayRead{err: err}
-		}
-		if err := fc.Auth.SignIn(ctx, s.signIn(), &authv1.SignInResponse{}); err != nil {
-			fc.Close()
-			return &relayRead{err: fmt.Errorf("signing in: %w", err)}
-		}
-		c = &relayClient{api: k.API, c: fc}
+	c, err := s.signedIn(ctx, k, c)
+	if err != nil {
+		return &relayRead{err: err}
 	}
 	res := &metricsv1.ReadMetricsResponse{}
-	if err := c.c.Metrics.ReadMetrics(ctx, &metricsv1.ReadMetricsRequest{Fields: metricsFields}, res); err != nil {
+	rules := &autoseedv1.ListRulesResponse{}
+	config := &autoseedv1.GetConfigResponse{}
+	err = c.c.Metrics.ReadMetrics(ctx, &metricsv1.ReadMetricsRequest{Fields: metricsFields}, res)
+	if err == nil {
+		err = c.c.Autoseed.ListRules(ctx, &autoseedv1.ListRulesRequest{}, rules)
+	}
+	if err == nil {
+		err = c.c.Autoseed.GetConfig(ctx, &autoseedv1.GetConfigRequest{}, config)
+	}
+	if err != nil {
 		c.c.Close()
 		return &relayRead{err: err}
 	}
-	return &relayRead{client: c, m: res.Metrics}
+	return &relayRead{client: c, m: res.Metrics, rules: rules.Rules, seeding: config.GetConfig().GetEnable()}
+}
+
+// signedIn is c, or if c is nil or another address's, a new client of k's
+// API signed in to the profile. A client it replaces is closed.
+func (s *Svc) signedIn(ctx context.Context, k kube.Node, c *relayClient) (*relayClient, error) {
+	if c != nil && c.api == k.API {
+		return c, nil
+	}
+	if c != nil {
+		c.c.Close()
+	}
+	fc, err := s.o.Dial(ctx, s.url(k.API))
+	if err != nil {
+		return nil, err
+	}
+	if err := fc.Auth.SignIn(ctx, s.signIn(), &authv1.SignInResponse{}); err != nil {
+		fc.Close()
+		return nil, fmt.Errorf("signing in: %w", err)
+	}
+	return &relayClient{api: k.API, c: fc}, nil
 }
 
 // swarmIDs is the encoding of swarm ids in swarm URIs and fleet.SwarmID.
@@ -313,16 +344,8 @@ var swarmIDs = base32.StdEncoding.WithPadding(base32.NoPadding)
 func (s *Svc) listedSwarms(ctx context.Context) (map[fleet.SwarmID][]byte, error) {
 	ids := map[fleet.SwarmID][]byte{}
 	err := s.atHome(ctx, func(home *apis.FrontendClient) error {
-		list := &networkv1.ListNetworksResponse{}
-		if err := home.Network.List(ctx, &networkv1.ListNetworksRequest{}, list); err != nil {
-			return fmt.Errorf("listing networks: %w", err)
-		}
-		i := slices.IndexFunc(list.Networks, func(n *networkv1.Network) bool { return n.GetServerConfig().GetName() == s.o.Profile })
-		if i < 0 {
-			return nil
-		}
-		key, err := rootKey(list.Networks[i].Certificate)
-		if err != nil {
+		key, err := s.networkKey(ctx, home)
+		if key == nil {
 			return err
 		}
 		res := &networkv1directory.FrontendGetListingsResponse{}
@@ -352,6 +375,25 @@ func (s *Svc) listedSwarms(ctx context.Context) (map[fleet.SwarmID][]byte, error
 		return nil
 	})
 	return ids, err
+}
+
+// networkKey is the key of the fleet's network, which it keeps in s.key:
+// nil while the home holds none.
+func (s *Svc) networkKey(ctx context.Context, home *apis.FrontendClient) ([]byte, error) {
+	list := &networkv1.ListNetworksResponse{}
+	if err := home.Network.List(ctx, &networkv1.ListNetworksRequest{}, list); err != nil {
+		return nil, fmt.Errorf("listing networks: %w", err)
+	}
+	i := slices.IndexFunc(list.Networks, func(n *networkv1.Network) bool { return n.GetServerConfig().GetName() == s.o.Profile })
+	if i < 0 {
+		return nil, nil
+	}
+	key, err := rootKey(list.Networks[i].Certificate)
+	if err != nil {
+		return nil, err
+	}
+	s.key = key
+	return key, nil
 }
 
 // rootKey is the key of c's root, the network's.
@@ -409,7 +451,7 @@ func (s *Svc) swarms(names []string, reads []*relayRead, reports []fleet.RelayRe
 			m := rd.m
 			now = counters{
 				at: m.GetTime(), written: m.GetNode().GetDriver().GetBytesWritten(),
-				uploads: map[fleet.SwarmID]uint64{}, ingress: map[fleet.SwarmID]bool{},
+				uploads: map[fleet.SwarmID]uint64{}, ingress: map[fleet.SwarmID]bool{}, assigned: map[fleet.SwarmID]bool{},
 			}
 			for _, sw := range m.GetNode().GetRunner().GetSwarms() {
 				id := fleet.SwarmID(swarmIDs.EncodeToString(sw.Id))
@@ -419,6 +461,11 @@ func (s *Svc) swarms(names []string, reads []*relayRead, reports []fleet.RelayRe
 				now.uploads[id] += sw.UploadBytes
 				now.ingress[id] = now.ingress[id] || sw.Publishers > 0
 			}
+			for _, rule := range rd.rules {
+				if id := fleet.SwarmID(swarmIDs.EncodeToString(rule.SwarmId)); rd.seeding && fleetRule(rule, s.key) && out[id] != nil {
+					now.assigned[id] = true
+				}
+			}
 			if had {
 				r.EgressMbps, _ = rate(last.at, now.at, last.written, now.written)
 			}
@@ -426,6 +473,12 @@ func (s *Svc) swarms(names []string, reads []*relayRead, reports []fleet.RelayRe
 			addHolders(holders, m)
 		} else if !had {
 			continue
+		}
+		for _, id := range slices.Sorted(maps.Keys(now.assigned)) {
+			if sr := out[id]; sr != nil {
+				r.Swarms = append(r.Swarms, id)
+				sr.Relays = append(sr.Relays, r.ID)
+			}
 		}
 		for _, id := range slices.Sorted(maps.Keys(now.uploads)) {
 			sr := out[id]
@@ -438,9 +491,6 @@ func (s *Svc) swarms(names []string, reads []*relayRead, reports []fleet.RelayRe
 					id := r.ID
 					sr.Ingress = &id
 				}
-			} else {
-				r.Swarms = append(r.Swarms, id)
-				sr.Relays = append(sr.Relays, r.ID)
 			}
 			if prev, ok := last.uploads[id]; rd != nil && had && ok {
 				if mbps, ok := rate(last.at, now.at, prev, now.uploads[id]); ok {
@@ -585,12 +635,136 @@ func (s *Svc) Forget(ctx context.Context, l fleet.Leftover) error {
 	return errors.Join(errs...)
 }
 
-// Assign and Unassign wait on the relays' autoseed rules.
-func (s *Svc) Assign(context.Context, fleet.SwarmID, fleet.RelayID) error {
-	return errors.ErrUnsupported
+// fleetRule is whether r is a rule of the fleet's, on its network of key
+// with the empty salt: one that seeds the video swarm it names.
+func fleetRule(r *autoseedv1.Rule, key []byte) bool {
+	return len(key) > 0 && bytes.Equal(r.NetworkKey, key) && len(r.Salt) == 0
 }
-func (s *Svc) Unassign(context.Context, fleet.SwarmID, fleet.RelayID) error {
-	return errors.ErrUnsupported
+
+// ruleLabel labels the rules Assign creates.
+const ruleLabel = "fleetd"
+
+// Assign has relay seed swarm by a fleet rule naming it, and enables its
+// autoseed. Rules of swarms the home no longer lists go first. A relay
+// with fleet.MaxSwarms rules of listed swarms is full.
+func (s *Svc) Assign(ctx context.Context, swarm fleet.SwarmID, relay fleet.RelayID) error {
+	id, err := swarmIDs.DecodeString(string(swarm))
+	if err != nil || len(id) == 0 {
+		return fmt.Errorf("live: swarm %q: %v", swarm, err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.atRelay(ctx, relay, func(ctx context.Context, c *apis.FrontendClient, key []byte, rules []*autoseedv1.Rule) error {
+		has, listed := false, 0
+		for _, r := range rules {
+			switch {
+			case !fleetRule(r, key):
+			case bytes.Equal(r.SwarmId, id):
+				has = true
+			case s.listed != nil && s.listed[fleet.SwarmID(swarmIDs.EncodeToString(r.SwarmId))] == nil:
+				if err := deleteRule(ctx, c, r.Id); err != nil {
+					return err
+				}
+			default:
+				listed++
+			}
+		}
+		if !has {
+			if listed >= fleet.MaxSwarms {
+				return fleet.ErrFull
+			}
+			req := &autoseedv1.CreateRuleRequest{Rule: &autoseedv1.Rule{NetworkKey: key, SwarmId: id, Label: ruleLabel}}
+			err := c.Autoseed.CreateRule(ctx, req, &autoseedv1.CreateRuleResponse{})
+			if svcapi.Is(err, videov1errors.ErrorCode_TOO_MANY_AUTOSEED_RULES) {
+				return fleet.ErrFull
+			} else if err != nil {
+				return fmt.Errorf("creating a rule: %w", err)
+			}
+		}
+		config := &autoseedv1.GetConfigResponse{}
+		if err := c.Autoseed.GetConfig(ctx, &autoseedv1.GetConfigRequest{}, config); err != nil {
+			return fmt.Errorf("autoseed's config: %w", err)
+		}
+		if config.GetConfig().GetEnable() {
+			return nil
+		}
+		req := &autoseedv1.SetConfigRequest{Config: &autoseedv1.Config{Enable: true}}
+		if err := c.Autoseed.SetConfig(ctx, req, &autoseedv1.SetConfigResponse{}); err != nil {
+			return fmt.Errorf("enabling autoseed: %w", err)
+		}
+		return nil
+	})
+}
+
+// Unassign deletes relay's fleet rules naming swarm.
+func (s *Svc) Unassign(ctx context.Context, swarm fleet.SwarmID, relay fleet.RelayID) error {
+	id, err := swarmIDs.DecodeString(string(swarm))
+	if err != nil || len(id) == 0 {
+		return fmt.Errorf("live: swarm %q: %v", swarm, err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.atRelay(ctx, relay, func(ctx context.Context, c *apis.FrontendClient, key []byte, rules []*autoseedv1.Rule) error {
+		for _, r := range rules {
+			if fleetRule(r, key) && bytes.Equal(r.SwarmId, id) {
+				if err := deleteRule(ctx, c, r.Id); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
+func deleteRule(ctx context.Context, c *apis.FrontendClient, id uint64) error {
+	err := c.Autoseed.DeleteRule(ctx, &autoseedv1.DeleteRuleRequest{Id: id}, &autoseedv1.DeleteRuleResponse{})
+	if err != nil && !svcapi.Is(err, videov1errors.ErrorCode_AUTOSEED_RULE_NOT_FOUND) {
+		return fmt.Errorf("deleting rule %d: %w", id, err)
+	}
+	return nil
+}
+
+// atRelay calls f with a client of relay signed in to the profile, the
+// fleet network's key and the relay's autoseed rules, within s.o.Timeout.
+// It keeps the client unless f fails.
+func (s *Svc) atRelay(ctx context.Context, relay fleet.RelayID, f func(context.Context, *apis.FrontendClient, []byte, []*autoseedv1.Rule) error) error {
+	name, ok := s.names[relay]
+	k, admitted := s.admitted[name]
+	if !ok || !admitted || !k.API.IsValid() {
+		return fmt.Errorf("live: no relay %s/%s is admitted: %w", relay.Account, relay.Node, cloud.ErrNotFound)
+	}
+	key := s.key
+	if key == nil {
+		err := s.atHome(ctx, func(home *apis.FrontendClient) (err error) {
+			key, err = s.networkKey(ctx, home)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		if key == nil {
+			return errors.New("live: the home holds no fleet network")
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, s.o.Timeout)
+	defer cancel()
+	c := s.relays[name]
+	delete(s.relays, name)
+	c, err := s.signedIn(ctx, k, c)
+	if err != nil {
+		return fmt.Errorf("live: %s: %w", name, err)
+	}
+	rules := &autoseedv1.ListRulesResponse{}
+	err = c.c.Autoseed.ListRules(ctx, &autoseedv1.ListRulesRequest{}, rules)
+	if err == nil {
+		err = f(ctx, c.c, key, rules.Rules)
+	}
+	if err != nil && !errors.Is(err, fleet.ErrFull) {
+		c.c.Close()
+		return fmt.Errorf("live: %s: %w", name, err)
+	}
+	s.relays[name] = c
+	return err
 }
 
 // atHome calls f with a client of the home signed in to the fleet's
