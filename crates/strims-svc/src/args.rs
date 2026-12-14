@@ -69,12 +69,11 @@ options:
   --label <name>            the node's host certificate subject
   --psi <inline|thread>     where PSI sessions compute: on the node's
                             thread, or on their own (default thread)
-  --max-connections <n>     the most connections the servers hold at once,
-                            and requests they hold open, shared fairly by
-                            source (an IPv4 address or IPv6 /64); a
-                            newcomer past it pushes out a busier source's
-                            (default: half the open-file limit, or a
-                            quarter of memory at 1 MiB each if less)
+  --max-connections <n>     the most connections a server holds at once,
+                            and requests the servers hold open, shared
+                            fairly by source (an IPv4 address or IPv6 /48);
+                            a newcomer past it pushes out the busiest
+                            source's (default 1024)
   --max-connections-per-source <n>
                             the most of either from one source (default 64)
   --hls-public-url <url>    the http(s):// URL playlist URLs start with when
@@ -257,7 +256,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, S
                     v => return Err(format!("--psi must be inline or thread: {v}")),
                 }
             }
-            "--max-connections" => config.max_connections = Some(positive(&flag, &value()?)?),
+            "--max-connections" => config.max_connections = positive(&flag, &value()?)?,
             "--max-connections-per-source" => {
                 config.max_connections_per_source = positive(&flag, &value()?)?;
             }
@@ -611,7 +610,7 @@ mod tests {
         assert_eq!(c.app.max_upload, Some(1_000_000));
         assert_eq!(c.app.label, "a");
         assert_eq!(c.app.psi, PsiMode::Inline);
-        assert_eq!(c.max_connections, Some(8));
+        assert_eq!(c.max_connections, 8);
         assert_eq!(c.max_connections_per_source, 2);
         assert_eq!(c.app.video.hls.base_url, "https://media.example");
         assert_eq!(c.app.video.hls.part_target, Duration::from_millis(500));
@@ -649,7 +648,7 @@ mod tests {
         assert_eq!(c.app.video.hls.part_target, Duration::from_secs(1));
         assert_eq!(c.app.video.hls.part_hold_back, Duration::from_secs(6));
         assert_eq!(c.app.ppspp_capture, None);
-        assert_eq!(c.max_connections, None);
+        assert_eq!(c.max_connections, strims_svc::DEFAULT_MAX_CONNECTIONS);
         assert_eq!(c.max_connections_per_source, strims_svc::DEFAULT_PER_SOURCE);
         let off = run(&["--db-memory", "--hls-part-target", "0"]).unwrap();
         assert_eq!(off.app.video.hls.part_target, Duration::ZERO);

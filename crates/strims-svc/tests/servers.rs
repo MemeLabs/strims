@@ -25,7 +25,7 @@ use strims_proto::network::v1::bootstrap::{
     create_bootstrap_client_request,
 };
 use strims_svc::{BootstrapConfig, Config, ServerConfig, Service, Svc, TlsConfig};
-use support::tls::{TestCert, connect_wss, dir, request_h2};
+use support::tls::{TestCert, connect_wss, dir, get_on, h2_from, request_h2};
 use support::video::{STEP, request, request_from};
 use support::*;
 use tokio::io::AsyncReadExt;
@@ -241,7 +241,7 @@ async fn stays_open(s: &mut TcpStream) -> bool {
 fn a_slow_source_cant_keep_others_out() {
     run(async {
         let svc = Svc::start(Config {
-            max_connections: Some(8),
+            max_connections: 8,
             max_connections_per_source: 4,
             ..serving(local_config(), [Service::Hls])
         })
@@ -254,15 +254,74 @@ fn a_slow_source_cant_keep_others_out() {
             slow.push(connect_from(last, addr).await);
         }
         // Another source's request is answered, and the busiest source's
-        // oldest slow connection (of the lowest source, at a tie) closes.
+        // oldest slow connection closes: of two as busy, the one that
+        // connected last.
         assert_eq!(request_from(4, addr, "GET", "/hls/x").await.status, 400);
-        assert!(closes(&mut slow[0]).await);
-        assert!(stays_open(&mut slow[4]).await);
-        // A source at its own bound pushes out its own oldest.
-        assert_eq!(request_from(3, addr, "GET", "/hls/x").await.status, 400);
         assert!(closes(&mut slow[4]).await);
+        assert!(stays_open(&mut slow[0]).await);
+        // A source at its own bound pushes out its own oldest.
+        assert_eq!(request_from(2, addr, "GET", "/hls/x").await.status, 400);
+        assert!(closes(&mut slow[0]).await);
         assert!(stays_open(&mut slow[1]).await);
         assert!(stays_open(&mut slow[5]).await);
         svc.stop().await;
+    });
+}
+
+#[test]
+fn a_full_public_server_leaves_room_on_the_control_server() {
+    run(async {
+        let dir = dir("servers-isolated");
+        let cert = TestCert::new(&["localhost"]);
+        let (cert_path, key_path) = cert.write(&dir, 0);
+        let relay = Svc::start(Config {
+            servers: vec![
+                ServerConfig::new("127.0.0.1:0", [Service::Api]),
+                ServerConfig {
+                    tls: Some(TlsConfig::new(&cert_path, &key_path)),
+                    ..ServerConfig::new("127.0.0.1:0", [Service::Hls])
+                },
+            ],
+            max_connections: 2,
+            max_connections_per_source: 2,
+            ..local_config()
+        })
+        .await
+        .unwrap();
+        // The UI's source holds the public server's every place with
+        // connections that have made requests.
+        let public = relay.addr(Service::Hls).unwrap();
+        let h2 = cert.client(&[b"h2"]);
+        let mut held = Vec::new();
+        for _ in 0..2 {
+            let send = h2_from(&h2, 1, public).await;
+            assert_eq!(get_on(&send, "/hls/x").await.0, 400);
+            held.push(send);
+        }
+        // The control server's places are its own.
+        sign_up(&connect_ui(&relay).await, "relay").await;
+        for send in &held {
+            assert_eq!(get_on(send, "/hls/x").await.0, 400);
+        }
+        relay.stop().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}
+
+#[test]
+fn stopping_closes_the_connections_held() {
+    run(async {
+        let svc = Svc::start(serving(local_config(), [Service::Hls]))
+            .await
+            .unwrap();
+        let addr = svc.addr(Service::Hls).unwrap();
+        let mut slow = connect_from(2, addr).await;
+        assert!(stays_open(&mut slow).await);
+        svc.stop().await;
+        // Well before its head is due.
+        let mut rest = Vec::new();
+        let wait = std::time::Duration::from_secs(2);
+        let closed = tokio::time::timeout(wait, slow.read_to_end(&mut rest)).await;
+        assert!(closed.is_ok(), "a held connection outlives the service");
     });
 }

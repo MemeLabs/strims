@@ -1,24 +1,24 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Fair admission: the connections the servers hold, and the requests
-//! they hold open, are shared among clients by source, so no client keeps
-//! the others out.
+//! Fair admission: the connections a server holds, and the requests the
+//! servers hold open, are shared among clients by source, so no client
+//! keeps the others out.
 //!
-//! A source is a client's IPv4 address, or its IPv6 address's /64. A
-//! [`Fair`] table holds at most its bound in all, and at most its
-//! per-source bound from one source. A connection is pending until its
-//! request head is read, or its TLS handshake picks HTTP/2. A newcomer:
+//! A source is a client's IPv4 address, or its IPv6 address's /48, a
+//! site's prefix: like the clients behind a carrier's IPv4 NAT, those in
+//! one /48 share its bound. A [`Fair`] table holds at most its bound in
+//! all, and at most its per-source bound from one source. A connection's
+//! entry is pending until it makes a request. A newcomer:
 //!
 //! - from a source at its bound pushes out that source's oldest pending
 //!   entry, or is refused when it holds none;
-//! - past the table's bound pushes out an entry of a source holding more
-//!   than its own does: the oldest pending entry of the busiest of those
-//!   that hold one, else the newest of the busiest. It is refused when no
-//!   source holds more. Ties go to the lowest source.
+//! - past the table's bound pushes out an entry of the busiest source, if
+//!   that holds at least two more than the newcomer's: its oldest pending
+//!   entry, else its newest. Of equally busy sources, the one with the
+//!   newest entry pays. Otherwise the newcomer is refused.
 
 use std::cell::RefCell;
-use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::net::IpAddr;
@@ -28,20 +28,14 @@ use std::task::{Context, Poll};
 
 use tokio::sync::oneshot;
 
-use crate::http2;
-
-/// The most bytes a connection holds at worst: an HTTP/2 connection's
-/// queued answers, and its buffers besides.
-const CONNECTION_BYTES: u64 = http2::MAX_STREAMS as u64 * http2::SEND_BUFFER as u64 + 64 * 1024;
-
-/// The bound when neither the open-file limit nor the memory is known.
-const FALLBACK: u64 = 1024;
+/// The most connections a server holds by default.
+pub const DEFAULT_MAX_CONNECTIONS: usize = 1024;
 
 /// The per-source bound by default: room for the players behind a
 /// carrier's NAT.
 pub const DEFAULT_PER_SOURCE: usize = 64;
 
-/// A client's source: its IPv4 address, or its IPv6 address's /64.
+/// A client's source: its IPv4 address, or its IPv6 address's /48.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Source {
     V4(u32),
@@ -54,7 +48,7 @@ impl Source {
     pub(crate) fn of(ip: IpAddr) -> Source {
         match ip.to_canonical() {
             IpAddr::V4(a) => Source::V4(u32::from(a)),
-            IpAddr::V6(a) => Source::V6((u128::from(a) >> 64) as u64),
+            IpAddr::V6(a) => Source::V6((u128::from(a) >> 80) as u64),
         }
     }
 }
@@ -90,7 +84,8 @@ struct Table {
 }
 
 impl Table {
-    /// What makes room for a newcomer from `source`.
+    /// What makes room for a newcomer from `source`. The scan over the
+    /// sources is bounded by the table's.
     fn choose(&self, source: Source) -> Choice {
         let own = self.sources.get(&source);
         let held = own.map_or(0, |h| h.all.len());
@@ -103,14 +98,12 @@ impl Table {
         if self.entries.len() < self.max {
             return Choice::Admit;
         }
-        let rank = |(s, h): &(&Source, &Held)| (h.all.len(), Reverse(**s));
-        let busier = || self.sources.iter().filter(|(_, h)| h.all.len() > held);
-        let pending = busier()
-            .filter(|(_, h)| !h.pending.is_empty())
-            .max_by_key(rank)
-            .and_then(|(_, h)| h.pending.first());
-        let newest = || busier().max_by_key(rank).and_then(|(_, h)| h.all.last());
-        match pending.or_else(newest) {
+        let busiest = self
+            .sources
+            .values()
+            .max_by_key(|h| (h.all.len(), h.all.last().copied()))
+            .filter(|h| h.all.len() >= held.saturating_add(2));
+        match busiest.and_then(|h| h.pending.first().or_else(|| h.all.last())) {
             Some(&id) => Choice::Evict(id),
             None => Choice::Refuse,
         }
@@ -244,49 +237,6 @@ impl Future for Evicted {
     }
 }
 
-/// The most connections the servers hold under an open-file limit of
-/// `files` and a memory limit of `memory` bytes, each `None` when
-/// unknown: half the files, the other half left to the node and the
-/// store, and a quarter of the memory at [`CONNECTION_BYTES`] each.
-pub(crate) fn budget(files: Option<u64>, memory: Option<u64>) -> usize {
-    let by_files = files.map(|f| f / 2);
-    let by_memory = memory.map(|m| m / 4 / CONNECTION_BYTES);
-    let n = match (by_files, by_memory) {
-        (Some(f), Some(m)) => f.min(m),
-        (Some(n), None) | (None, Some(n)) => n,
-        (None, None) => FALLBACK,
-    };
-    usize::try_from(n).unwrap_or(usize::MAX).max(1)
-}
-
-/// [`budget`] under this process's open-file limit and memory.
-pub(crate) fn resource_budget() -> usize {
-    let files = rustix::process::getrlimit(rustix::process::Resource::Nofile).current;
-    budget(files, memory_limit())
-}
-
-/// The process's cgroup's memory limit, else the machine's memory.
-fn memory_limit() -> Option<u64> {
-    let cgroup = std::fs::read_to_string("/proc/self/cgroup").ok();
-    let limit = cgroup.as_deref().and_then(cgroup_path).and_then(|path| {
-        let max = std::fs::read_to_string(format!("/sys/fs/cgroup{path}/memory.max")).ok()?;
-        max.trim().parse().ok()
-    });
-    limit.or_else(|| mem_total(&std::fs::read_to_string("/proc/meminfo").ok()?))
-}
-
-/// The cgroup v2 path in `/proc/self/cgroup`'s text.
-fn cgroup_path(cgroup: &str) -> Option<&str> {
-    cgroup.lines().find_map(|l| l.strip_prefix("0::"))
-}
-
-/// The bytes of `MemTotal` in `/proc/meminfo`'s text.
-fn mem_total(meminfo: &str) -> Option<u64> {
-    let line = meminfo.lines().find_map(|l| l.strip_prefix("MemTotal:"))?;
-    let kib: u64 = line.trim().strip_suffix("kB")?.trim().parse().ok()?;
-    kib.checked_mul(1024)
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -299,6 +249,10 @@ mod tests {
 
     fn v4(last: u8) -> IpAddr {
         IpAddr::V4(Ipv4Addr::new(10, 0, 0, last))
+    }
+
+    fn v6(addr: &str) -> IpAddr {
+        IpAddr::V6(addr.parse::<Ipv6Addr>().unwrap())
     }
 
     /// Admits `n` entries from `ip`, pending if `pending`.
@@ -340,40 +294,53 @@ mod tests {
     }
 
     #[test]
-    fn past_the_bound_the_busiest_sources_oldest_pending_entry_goes_first() {
-        let f = Fair::new(6, 4);
+    fn past_the_bound_the_busiest_source_pays_though_others_are_pending() {
+        let f = Fair::new(5, 4);
+        // A client holding established connections, and another
+        // mid-handshake.
         let mut busiest = hold(&f, v4(1), false, 3);
         let mut pending = hold(&f, v4(2), true, 2);
-        let mut newcomer = hold(&f, v4(3), false, 1);
-        // .1 is busier, but holds nothing pending.
-        assert!(f.admit(v4(4), true).is_some());
-        assert!(evicted(&mut busiest).is_empty());
-        assert_eq!(evicted(&mut pending), [0]);
-        assert!(evicted(&mut newcomer).is_empty());
-    }
-
-    #[test]
-    fn past_the_bound_with_none_pending_the_busiest_sources_newest_entry_goes() {
-        let f = Fair::new(5, 4);
-        let mut busiest = hold(&f, v4(1), false, 3);
-        let mut other = hold(&f, v4(2), false, 2);
-        assert!(f.admit(v4(3), false).is_some());
+        let _newcomer = f.admit(v4(3), true).unwrap();
         assert_eq!(evicted(&mut busiest), [2]);
-        assert!(evicted(&mut other).is_empty());
+        assert!(evicted(&mut pending).is_empty());
     }
 
     #[test]
-    fn past_the_bound_a_newcomer_from_a_source_none_outholds_is_refused() {
+    fn the_busiest_source_loses_its_oldest_pending_entry_first() {
         let f = Fair::new(4, 4);
-        let mut a = hold(&f, v4(1), true, 2);
-        let mut b = hold(&f, v4(2), true, 2);
+        let mut busiest = hold(&f, v4(1), true, 3);
+        busiest.first().unwrap().0.routed();
+        let _other = f.admit(v4(2), false).unwrap();
+        let _newcomer = f.admit(v4(3), true).unwrap();
+        assert_eq!(evicted(&mut busiest), [1]);
+    }
+
+    #[test]
+    fn a_source_holding_one_more_than_the_newcomers_keeps_its_entries() {
+        let f = Fair::new(3, 3);
+        let mut a = hold(&f, v4(1), false, 2);
+        let mut b = hold(&f, v4(2), false, 1);
+        // One of A's for B's newcomer would only swap their shares.
         assert!(f.admit(v4(2), true).is_none());
         assert!(f.admit(v4(1), true).is_none());
         assert!(evicted(&mut a).is_empty() && evicted(&mut b).is_empty());
-        // A source holding fewer pushes out the lowest source's.
-        assert!(f.admit(v4(3), true).is_some());
-        assert_eq!(evicted(&mut a), [0]);
-        assert!(evicted(&mut b).is_empty());
+        // A source holding none takes one of A's.
+        let _newcomer = f.admit(v4(3), true).unwrap();
+        assert_eq!(evicted(&mut a), [1]);
+    }
+
+    #[test]
+    fn of_equally_busy_sources_the_one_with_the_newest_entry_pays() {
+        let f = Fair::new(4, 4);
+        let mut first = hold(&f, v4(1), false, 2);
+        let mut later = hold(&f, v6("2001:db8::1"), false, 2);
+        let _newcomer = f.admit(v4(3), true).unwrap();
+        assert!(evicted(&mut first).is_empty());
+        assert_eq!(evicted(&mut later), [1]);
+        // Now the IPv4 source is the busiest, with the newest entry among
+        // those holding two.
+        let _another = f.admit(v4(4), true).unwrap();
+        assert_eq!(evicted(&mut first), [1]);
     }
 
     #[test]
@@ -402,37 +369,14 @@ mod tests {
     }
 
     #[test]
-    fn sources_are_ipv4_addresses_and_ipv6_64s() {
+    fn sources_are_ipv4_addresses_and_ipv6_48s() {
         let mapped = IpAddr::V6(Ipv4Addr::new(10, 0, 0, 1).to_ipv6_mapped());
         assert_eq!(Source::of(mapped), Source::of(v4(1)));
         assert_ne!(Source::of(v4(1)), Source::of(v4(2)));
-        let a: Ipv6Addr = "2001:db8:1:2::1".parse().unwrap();
-        let b: Ipv6Addr = "2001:db8:1:2:ffff::9".parse().unwrap();
-        let c: Ipv6Addr = "2001:db8:1:3::1".parse().unwrap();
-        assert_eq!(Source::of(a.into()), Source::of(b.into()));
-        assert_ne!(Source::of(a.into()), Source::of(c.into()));
-    }
-
-    #[test]
-    fn the_budget_takes_half_the_files_and_a_quarter_of_the_memory() {
-        let gib = 1 << 30;
-        assert_eq!(budget(Some(1024), None), 512);
-        // 4 GiB: 1 GiB at 1.0625 MiB a connection.
-        assert_eq!(budget(Some(1 << 20), Some(4 * gib)), 963);
-        assert_eq!(budget(Some(1024), Some(64 * gib)), 512);
-        assert_eq!(budget(None, None), 1024);
-        assert_eq!(budget(Some(1), Some(0)), 1);
-    }
-
-    #[test]
-    fn memory_limits_parse_from_procfs() {
-        assert_eq!(
-            cgroup_path("0::/kubepods/pod1/c1\n"),
-            Some("/kubepods/pod1/c1")
-        );
-        assert_eq!(cgroup_path("1:name=systemd:/\n"), None);
-        let meminfo = "MemTotal:       61432104 kB\nMemFree:  1 kB\n";
-        assert_eq!(mem_total(meminfo), Some(61_432_104 * 1024));
-        assert_eq!(mem_total("MemFree: 1 kB\n"), None);
+        let a = v6("2001:db8:1:2::1");
+        let b = v6("2001:db8:1:ffff:ffff::9");
+        let c = v6("2001:db8:2::1");
+        assert_eq!(Source::of(a), Source::of(b));
+        assert_ne!(Source::of(a), Source::of(c));
     }
 }

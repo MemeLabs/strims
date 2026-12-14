@@ -23,7 +23,10 @@
 //! - A request that waits for its stream stops when the client resets its
 //!   stream.
 //! - A connection with no request open for the idle timeout is sent a
-//!   GOAWAY, and closes.
+//!   GOAWAY, and closes; one still open an idle timeout later, its client
+//!   not having answered the GOAWAY's PING, is dropped.
+//! - A connection's entry in its server's table
+//!   ([`Fair`](crate::fair::Fair)) is pending until its first request.
 
 use std::future::poll_fn;
 use std::net::SocketAddr;
@@ -38,6 +41,7 @@ use http::{Request, Response, StatusCode};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 
+use crate::fair::Ticket;
 use crate::http::{Answer, BodyStream, Http, Routes};
 
 /// The most requests a connection has open at once.
@@ -47,13 +51,14 @@ pub(crate) const SEND_BUFFER: usize = 64 * 1024;
 
 /// Serves HTTP/2 on `io` for a server answering `served`, until the
 /// connection closes, fails or idles out; its preface is due by
-/// `deadline`.
+/// `deadline`, and its first request routes `ticket`.
 pub(crate) async fn serve<S>(
     http: &Http,
     io: S,
     addr: SocketAddr,
     deadline: Instant,
     served: Routes,
+    ticket: &Ticket,
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -82,7 +87,10 @@ pub(crate) async fn serve<S>(
         tokio::select! {
             biased;
             accepted = conn.accept() => match accepted {
-                Some(Ok((req, respond))) => answers.push(answer(http, req, respond, addr, served)),
+                Some(Ok((req, respond))) => {
+                    ticket.routed();
+                    answers.push(answer(http, req, respond, addr, served));
+                }
                 Some(Err(e)) => {
                     tracing::debug!(%addr, error = %e, "an HLS HTTP/2 connection failed");
                     return;
@@ -94,8 +102,13 @@ pub(crate) async fn serve<S>(
                     idle_from = Instant::now();
                 }
             }
-            () = idle, if answers.is_empty() && !closing => {
+            () = idle, if answers.is_empty() => {
+                if closing {
+                    tracing::debug!(%addr, "an HLS HTTP/2 connection outlived its GOAWAY");
+                    return;
+                }
                 closing = true;
+                idle_from = Instant::now();
                 conn.graceful_shutdown();
             }
         }
@@ -276,10 +289,11 @@ mod tests {
 
     use super::*;
     use crate::TlsConfig;
+    use crate::fair::Fair;
     use crate::http::testing::Streaming;
     use crate::http::{ApiRoutes, Limits};
     use crate::server::Server;
-    use crate::server::testing::serving as serving_http;
+    use crate::server::testing::serving_in as serving_http_in;
     use crate::tls::Tls;
     use crate::tls::testing::{client, connect, dir, self_signed, write};
 
@@ -334,17 +348,30 @@ mod tests {
         alpn: &[&[u8]],
         api: Option<Rc<dyn ApiRoutes>>,
     ) -> (Rc<Server>, SocketAddr, TlsConnector) {
+        let connections = Fair::new(usize::MAX, usize::MAX);
+        serving_in(f, limits, name, alpn, api, connections).await
+    }
+
+    /// [`serving_api`], its connections held in `connections`.
+    async fn serving_in(
+        f: &Fixture,
+        limits: Limits,
+        name: &str,
+        alpn: &[&[u8]],
+        api: Option<Rc<dyn ApiRoutes>>,
+        connections: Rc<Fair>,
+    ) -> (Rc<Server>, SocketAddr, TlsConnector) {
         let dir = dir(name);
         let (cert, key, root) = self_signed(&["localhost"]);
         let (cert, key) = write(&dir, &cert, &key);
         let (tls, _) = Tls::load(&TlsConfig::new(cert, key)).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
-        let held = crate::fair::Fair::new(usize::MAX, usize::MAX);
+        let held = Fair::new(usize::MAX, usize::MAX);
         let mut h = Http::new(f.routes.clone(), NodeTimer(SystemClock), limits, held);
         if let Some(api) = api {
             h = h.with_bootstrap(api);
         }
-        let (server, addr) = serving_http(Rc::new(h), Some(Rc::new(tls))).await;
+        let (server, addr) = serving_http_in(Rc::new(h), Some(Rc::new(tls)), connections).await;
         (server, addr, client(&root, alpn))
     }
 
@@ -470,7 +497,20 @@ mod tests {
         addr: SocketAddr,
         c: &TlsConnector,
     ) -> (SendRequest<Bytes>, JoinHandle<Result<(), h2::Error>>) {
-        let tls = connect(c, addr, "localhost").await.unwrap();
+        h2_client_from(1, addr, c).await
+    }
+
+    /// [`h2_client`] from 127.0.0.`last`.
+    async fn h2_client_from(
+        last: u8,
+        addr: SocketAddr,
+        c: &TlsConnector,
+    ) -> (SendRequest<Bytes>, JoinHandle<Result<(), h2::Error>>) {
+        let tcp = tokio::net::TcpSocket::new_v4().unwrap();
+        tcp.bind(SocketAddr::from(([127, 0, 0, last], 0))).unwrap();
+        let tcp = tcp.connect(addr).await.unwrap();
+        let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+        let tls = c.connect(name, tcp).await.unwrap();
         assert_eq!(tls.get_ref().1.alpn_protocol(), Some(&b"h2"[..]));
         let (client, conn) = h2::client::handshake(tls).await.unwrap();
         (client, spawn_local(conn))
@@ -673,6 +713,53 @@ mod tests {
             assert_eq!(fetch(&client, "GET", f.stream.path()).await.0, 200);
             let closed = tokio::time::timeout(StdDuration::from_secs(5), conn).await;
             assert!(closed.is_ok(), "an idle connection stays open");
+            while !h.connections_empty() {
+                tokio::time::sleep(StdDuration::from_millis(5)).await;
+            }
+        });
+    }
+
+    #[test]
+    fn an_http2_connection_is_pending_until_its_first_request() {
+        run(async {
+            let f = fixture();
+            let connections = Fair::new(usize::MAX, 2);
+            let (_h, addr, c) =
+                serving_in(&f, limits(), "pending", &[b"h2"], None, connections).await;
+            let (used, _) = h2_client_from(2, addr, &c).await;
+            assert_eq!(fetch(&used, "GET", f.stream.path()).await.0, 200);
+            let (_silent, silent) = h2_client_from(2, addr, &c).await;
+            // The source's newcomer pushes out the connection with no
+            // request.
+            let (newcomer, _) = h2_client_from(2, addr, &c).await;
+            let closed = tokio::time::timeout(StdDuration::from_secs(5), silent).await;
+            assert!(closed.is_ok(), "the connection with no request stays");
+            assert_eq!(fetch(&newcomer, "GET", f.stream.path()).await.0, 200);
+            assert_eq!(fetch(&used, "GET", f.stream.path()).await.0, 200);
+        });
+    }
+
+    #[test]
+    fn a_connection_that_ignores_its_goaway_is_dropped() {
+        run(async {
+            let f = fixture();
+            let limits = Limits {
+                idle_timeout: StdDuration::from_millis(200),
+                ..limits()
+            };
+            let (h, addr, c) = serving(&f, limits, "ignored-goaway", &[b"h2"]).await;
+            let mut tls = connect(&c, addr, "localhost").await.unwrap();
+            // The preface and empty SETTINGS; then the client only reads,
+            // never answering the GOAWAY's PING.
+            let preface = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\0\0\0\x04\0\0\0\0\0";
+            tls.write_all(preface).await.unwrap();
+            let mut rest = Vec::new();
+            let wait = StdDuration::from_secs(5);
+            let closed = tokio::time::timeout(wait, tls.read_to_end(&mut rest)).await;
+            assert!(
+                closed.is_ok(),
+                "a connection ignoring its GOAWAY stays open"
+            );
             while !h.connections_empty() {
                 tokio::time::sleep(StdDuration::from_millis(5)).await;
             }

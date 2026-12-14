@@ -3,7 +3,10 @@
 
 //! The UI's connections: WebSocket upgrades at the API path of the server
 //! that serves the API, each served as a frontend RPC connection with its
-//! own router.
+//! own router. A connection buffers a frontend message of up to 10 MiB, so
+//! the API holds at most [`MAX_CONNECTIONS`] in a [`Fair`] table of its
+//! own, beside its server's: one it refuses answers 503, and one it pushes
+//! out ends.
 
 use std::future::ready;
 use std::net::SocketAddr;
@@ -24,6 +27,7 @@ use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{self, Message};
 
 use crate::SvcManager;
+use crate::fair::Fair;
 use crate::http::{Answer, reply};
 use crate::server::{Upgrade, write_upgrade};
 
@@ -41,15 +45,26 @@ pub(crate) enum WsError {
     Text,
 }
 
+/// The most UI connections served at once.
+pub(crate) const MAX_CONNECTIONS: usize = 64;
+
 /// The API's shared state.
 pub(crate) struct Api {
     manager: Rc<SvcManager>,
     path: String,
+    /// The connections being served. Bound: [`MAX_CONNECTIONS`].
+    connections: Rc<Fair>,
 }
 
 impl Api {
-    pub(crate) fn new(manager: Rc<SvcManager>, path: String) -> Api {
-        Api { manager, path }
+    /// The API of `manager`'s profiles at `path`, at most `per_source` of
+    /// its connections from one source.
+    pub(crate) fn new(manager: Rc<SvcManager>, path: String, per_source: usize) -> Api {
+        Api {
+            manager,
+            path,
+            connections: Fair::new(MAX_CONNECTIONS, per_source),
+        }
     }
 
     /// The path the API upgrades connections at.
@@ -89,7 +104,8 @@ fn session_cookie(key: &[u8; 32]) -> String {
 }
 
 /// Answers `upgrade` on `stream` by `deadline` and serves the frontend on
-/// the connection until it ends.
+/// the connection until it ends, or its place among the API's connections
+/// goes; 503 when the API's table refuses it.
 pub(crate) async fn serve<S>(
     api: &Api,
     mut stream: S,
@@ -99,6 +115,10 @@ pub(crate) async fn serve<S>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    let Some((_place, evicted)) = api.connections.admit(addr.ip(), false) else {
+        reply(stream, &Answer::error(503), addr).await;
+        return;
+    };
     let session_key = match cookie_key(upgrade.headers) {
         Some(key) => key,
         None => {
@@ -146,8 +166,11 @@ pub(crate) async fn serve<S>(
         Box::pin(writer),
         Some(router),
     );
-    let res = conn.await;
-    tracing::debug!(%addr, ?res, "frontend disconnected");
+    tokio::select! {
+        biased;
+        () = evicted => tracing::debug!(%addr, "a UI connection was closed to make room"),
+        res = conn => tracing::debug!(%addr, ?res, "frontend disconnected"),
+    }
 }
 
 #[cfg(test)]

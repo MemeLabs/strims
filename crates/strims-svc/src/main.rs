@@ -98,16 +98,18 @@ fn main() -> ExitCode {
     }))
 }
 
-/// Raises the open-file limit to its hard limit, as Go's runtime does: the
-/// servers hold at most half of it in connections.
+/// Raises the open-file limit to its hard limit, as Go's runtime does, so
+/// a server's connections fit under a default soft limit of 1024; to
+/// 10240 for an unlimited one (macOS's), which setrlimit refuses.
 fn raise_open_files() {
     use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
     let limit = getrlimit(Resource::Nofile);
-    if limit.current == limit.maximum {
+    let want = limit.maximum.unwrap_or(10240);
+    if limit.current.is_some_and(|c| c >= want) {
         return;
     }
     let raised = Rlimit {
-        current: limit.maximum,
+        current: Some(want),
         maximum: limit.maximum,
     };
     if let Err(e) = setrlimit(Resource::Nofile, raised) {

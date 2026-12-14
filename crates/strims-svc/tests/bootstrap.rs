@@ -77,7 +77,7 @@ use strims_svc::{
 use strims_video::synth::script::{Script, ScriptConfig};
 use strims_video::{ingress_options, units};
 use support::rtmp::Publish;
-use support::tls::{TestCert, connect, dir};
+use support::tls::{TestCert, connect, dir, get_on, h2_from};
 use support::video::*;
 use support::*;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -657,24 +657,20 @@ fn the_bootstrap_api_serves_an_owned_networks_streams_and_invitations() {
     });
 }
 
-/// Opens an event stream over plain HTTP/1.1 from 127.0.0.`last`: its
-/// head, empty when the server closes or resets the connection first, and
-/// the connection carrying its body.
-async fn open_events(last: u8, addr: std::net::SocketAddr) -> (String, tokio::net::TcpStream) {
-    let mut s = connect_from(last, addr).await;
-    let req = b"GET /api/v1/directory/events HTTP/1.1\r\nHost: x\r\n\r\n";
-    if s.write_all(req).await.is_err() {
-        return (String::new(), s);
-    }
-    let mut raw = Vec::new();
-    let mut byte = [0u8; 1];
-    while !raw.ends_with(b"\r\n\r\n") {
-        match s.read(&mut byte).await {
-            Ok(0) | Err(_) => break,
-            Ok(_) => raw.push(byte[0]),
+/// An event stream's request on `send`: its status, and its body.
+async fn events_on(send: &h2::client::SendRequest<Bytes>) -> (u16, h2::RecvStream) {
+    get_on(send, "/api/v1/directory/events").await
+}
+
+/// Whether `body` ends, or is reset, within `within`, its data taken as it
+/// comes.
+async fn ends_within(body: &mut h2::RecvStream, within: StdDuration) -> bool {
+    let read = async {
+        while let Some(Ok(chunk)) = body.data().await {
+            let _ = body.flow_control().release_capacity(chunk.len());
         }
-    }
-    (String::from_utf8(raw).unwrap(), s)
+    };
+    tokio::time::timeout(within, read).await.is_ok()
 }
 
 #[test]
@@ -692,7 +688,16 @@ fn event_streams_are_shared_by_source() {
         let net = network_key(network.certificate.as_ref().unwrap());
         svc.stop().await;
 
+        let cert = TestCert::new(&["localhost"]);
+        let (cert_path, key_path) = cert.write(&dir, 0);
         let svc = Svc::start(Config {
+            servers: vec![
+                ServerConfig::new("127.0.0.1:0", [Service::Api, Service::Links]),
+                ServerConfig {
+                    tls: Some(TlsConfig::new(cert_path, key_path)),
+                    ..ServerConfig::new("127.0.0.1:0", [Service::Hls, Service::Bootstrap])
+                },
+            ],
             db: Db::File(db.clone()),
             profile: Some(ProfileLogin {
                 name: OWNER.into(),
@@ -702,38 +707,41 @@ fn event_streams_are_shared_by_source() {
                 networks: vec![net.clone()],
                 ws_url: "wss://node.example".into(),
             }),
-            max_connections: Some(3),
+            max_connections: 3,
             max_connections_per_source: 2,
-            ..serving(local_config(), [Service::Hls, Service::Bootstrap])
+            ..local_config()
         })
         .await
         .unwrap();
         let addr = svc.addr(Service::Hls).unwrap();
-        let mut open = Vec::new();
-        for _ in 0..2 {
-            let (head, s) = open_events(2, addr).await;
-            assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
-            open.push(s);
-        }
-        // A source holding its share: its next connection closes unanswered.
-        let (head, _) = open_events(2, addr).await;
-        assert_eq!(head, "");
-        let invitation = format!("/api/v1/invitation/{}", BASE64URL_NOPAD.encode(&net));
-        assert_eq!(request_from(3, addr, "GET", &invitation).await.status, 200);
-        assert_eq!(request_from(3, addr, "GET", "/hls/x").await.status, 400);
-        let (head, _other) = open_events(3, addr).await;
-        assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
+        // One connection carries a source's streams: the held requests'
+        // bounds hold them, not the connections'.
+        let h2 = cert.client(&[b"h2"]);
+        let a = h2_from(&h2, 2, addr).await;
+        let (status, mut oldest) = events_on(&a).await;
+        assert_eq!(status, 200);
+        let (status, mut newest) = events_on(&a).await;
+        assert_eq!(status, 200);
+        assert_eq!(
+            events_on(&a).await.0,
+            503,
+            "a stream past its source's bound"
+        );
+        let b = h2_from(&h2, 3, addr).await;
+        let (status, mut other) = events_on(&b).await;
+        assert_eq!(status, 200);
 
-        // At the bound in all, another source's request pushes out the
-        // busiest source's newest stream.
-        assert_eq!(request_from(4, addr, "GET", &invitation).await.status, 200);
-        let mut newest = open.pop().unwrap();
-        let mut rest = Vec::new();
-        let ended = tokio::time::timeout(STEP, newest.read_to_end(&mut rest)).await;
-        assert!(ended.is_ok(), "the busiest source's newest stream goes on");
-        // Its freed place takes another of its streams.
-        let (head, _again) = open_events(2, addr).await;
-        assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
+        // At the bound in all, another source's stream ends the busiest
+        // source's newest.
+        let c = h2_from(&h2, 4, addr).await;
+        assert_eq!(events_on(&c).await.0, 200);
+        assert!(
+            ends_within(&mut newest, STEP).await,
+            "the busiest source's newest stream goes on"
+        );
+        let wait = StdDuration::from_millis(300);
+        assert!(!ends_within(&mut oldest, wait).await);
+        assert!(!ends_within(&mut other, wait).await);
         svc.stop().await;
         let _ = std::fs::remove_dir_all(&dir);
     });

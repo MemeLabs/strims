@@ -94,6 +94,39 @@ pub async fn connect(
         .await
 }
 
+/// An HTTP/2 connection to `addr` as `localhost`, from 127.0.0.`last`
+/// ([`connect_from`](super::connect_from)).
+pub async fn h2_from(
+    client: &TlsConnector,
+    last: u8,
+    addr: SocketAddr,
+) -> h2::client::SendRequest<bytes::Bytes> {
+    let tcp = super::connect_from(last, addr).await;
+    let tls = client
+        .connect(ServerName::try_from("localhost").unwrap(), tcp)
+        .await
+        .unwrap();
+    assert_eq!(tls.get_ref().1.alpn_protocol(), Some(&b"h2"[..]));
+    let (send, conn) = h2::client::handshake(tls).await.unwrap();
+    tokio::task::spawn_local(conn);
+    send
+}
+
+/// A GET of `path` on `send`: the answer's status, and its body as it
+/// comes.
+pub async fn get_on(
+    send: &h2::client::SendRequest<bytes::Bytes>,
+    path: &str,
+) -> (u16, h2::RecvStream) {
+    let req = http::Request::get(format!("https://localhost{path}"))
+        .body(())
+        .unwrap();
+    let mut send = send.clone().ready().await.unwrap();
+    let (response, _) = send.send_request(req, true).unwrap();
+    let (head, body) = response.await.unwrap().into_parts();
+    (head.status.as_u16(), body)
+}
+
 /// Sends an HTTP/1.1 request of `path` over TLS to `addr`, as `name`, and
 /// reads the answer until the server ends the connection.
 pub async fn request(

@@ -10,10 +10,12 @@
 //! from its accept to finish its TLS handshake and send a request head of
 //! at most
 //! [`HlsSettings::max_request_head_bytes`](strims_video::HlsSettings::max_request_head_bytes).
-//! The servers' connections share one [`Fair`] table: a connection it
+//! Each server holds its connections in a [`Fair`] table of its own, so
+//! one server's clients never push out another's: a connection the table
 //! refuses closes at its accept, and one it pushes out closes at once. A
-//! connection is pending there until its head is read or its handshake
-//! picks HTTP/2; a link leaves it once the node has it. The head's path
+//! connection is pending there until its request head is read, or its
+//! first HTTP/2 request comes; a link leaves it once the node has it. The
+//! head's path
 //! then picks the service, among those the
 //! server serves: the API path the API, `/<hex profile key>` the running
 //! node's links, the bootstrap API's prefix the bootstrap API, any other
@@ -62,7 +64,7 @@ pub(crate) struct Server {
     tls: Option<Rc<Tls>>,
     head_timeout: StdDuration,
     max_head_bytes: usize,
-    /// The connections being served, shared with the other servers.
+    /// The connections being served.
     connections: Rc<Fair>,
 }
 
@@ -113,9 +115,8 @@ impl Server {
         };
         match timeout_at(deadline, acceptor.accept(stream)).await {
             Ok(Ok(stream)) if stream.get_ref().1.alpn_protocol() == Some(tls::H2) => {
-                ticket.routed();
                 if let Some(http) = &self.served.http {
-                    http2::serve(http, stream, addr, deadline, self.served.routes).await;
+                    http2::serve(http, stream, addr, deadline, self.served.routes, ticket).await;
                 }
             }
             Ok(Ok(stream)) => self.serve_http1(stream, addr, deadline, ticket).await,
