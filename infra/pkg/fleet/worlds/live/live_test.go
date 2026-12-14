@@ -6,6 +6,7 @@ package live
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"math/rand/v2"
 	"reflect"
@@ -72,23 +73,44 @@ func (r *relays) Unassign(context.Context, fleet.SwarmID, fleet.RelayID) error {
 var errList = errors.New("listing failed")
 
 // failing is an account whose listing fails while fail. It keeps the specs
-// of its creates.
+// of its creates. Its nodes named in unbooted are Unbooted until a create
+// of their name.
 type failing struct {
 	cloud.Provider
-	fail  bool
-	specs []cloud.NodeSpec
+	fail     bool
+	specs    []cloud.NodeSpec
+	unbooted map[string]bool
 }
 
 func (f *failing) Create(ctx context.Context, spec cloud.NodeSpec) (*cloud.Node, error) {
 	f.specs = append(f.specs, spec)
+	delete(f.unbooted, spec.Name)
 	return f.Provider.Create(ctx, spec)
+}
+
+func (f *failing) mark(n *cloud.Node) *cloud.Node {
+	if n == nil || !f.unbooted[n.Name] {
+		return n
+	}
+	c := *n
+	c.Unbooted = true
+	return &c
+}
+
+func (f *failing) Get(ctx context.Context, id string) (*cloud.Node, error) {
+	n, err := f.Provider.Get(ctx, id)
+	return f.mark(n), err
 }
 
 func (f *failing) List(ctx context.Context) ([]*cloud.Node, error) {
 	if f.fail {
 		return nil, errList
 	}
-	return f.Provider.List(ctx)
+	ns, err := f.Provider.List(ctx)
+	for i, n := range ns {
+		ns[i] = f.mark(n)
+	}
+	return ns, err
 }
 
 type fixture struct {
@@ -231,6 +253,43 @@ func TestBuysBoot(t *testing.T) {
 		if _, err := f.w.Accounts().Get("a").Create(context.Background(), cloud.NodeSpec{Name: name, Location: "fra", Plan: "small"}); err == nil {
 			t.Errorf("bought %q", name)
 		}
+	}
+}
+
+func TestUnbootedBoots(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	p := f.w.Accounts().Get("a")
+	n, err := p.Create(ctx, cloud.NodeSpec{Name: "n1", Location: "fra", Plan: "small", Term: "hourly"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, look := range []func() (*cloud.Node, error){
+		func() (*cloud.Node, error) { return p.Get(ctx, n.ID) },
+		func() (*cloud.Node, error) {
+			ns, err := p.List(ctx)
+			if len(ns) != 1 {
+				return nil, fmt.Errorf("List = %v", ns)
+			}
+			return ns[0], err
+		},
+	} {
+		f.fa.unbooted = map[string]bool{"relay-dev-n1": true}
+		f.fa.specs = nil
+		got, err := look()
+		if err != nil || got.ID != n.ID || got.Name != "n1" || got.Unbooted {
+			t.Errorf("look = %+v, %v; want n1 booted", got, err)
+		}
+		if len(f.fa.specs) != 1 || f.fa.specs[0].Name != "relay-dev-n1" || string(f.fa.specs[0].UserData) != "node-name: n1\n" ||
+			f.fa.specs[0].Location != "fra" || f.fa.specs[0].Plan != "small" || f.fa.specs[0].Term != "hourly" {
+			t.Errorf("boot specs = %+v", f.fa.specs)
+		}
+	}
+	// An outsider waiting for its spec is left alone.
+	f.fa.unbooted = map[string]bool{"relay-prod-n1": true}
+	f.fa.specs = nil
+	if _, err := p.List(ctx); err != nil || len(f.fa.specs) != 0 {
+		t.Errorf("List = %v, specs %+v", err, f.fa.specs)
 	}
 }
 

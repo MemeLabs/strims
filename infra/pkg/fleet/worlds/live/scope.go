@@ -5,6 +5,7 @@ package live
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -18,7 +19,7 @@ import (
 // scoped is an account as the fleet holds it: its nodes are those the cloud
 // package made with the fleet's prefix, "relay-<env>-", on their names, and
 // the others don't exist. Names reach the fleet without the prefix. Its buys
-// boot from boot.
+// boot from boot, and so do its nodes found Unbooted.
 type scoped struct {
 	cloud.Provider
 	prefix string
@@ -89,7 +90,7 @@ func (s *scoped) Get(ctx context.Context, id string) (*cloud.Node, error) {
 	if !ok {
 		return nil, fmt.Errorf("live: %s node %s isn't the fleet's: %w", s.Name(), id, cloud.ErrNotFound)
 	}
-	return c, nil
+	return s.booted(ctx, c), nil
 }
 
 func (s *scoped) List(ctx context.Context) ([]*cloud.Node, error) {
@@ -100,10 +101,23 @@ func (s *scoped) List(ctx context.Context) ([]*cloud.Node, error) {
 	var out []*cloud.Node
 	for _, n := range ns {
 		if c, ok := s.ours(n); ok {
-			out = append(out, c)
+			out = append(out, s.booted(ctx, c))
 		}
 	}
 	return out, nil
+}
+
+// booted is n booted from its spec if it waits for one; n as it was if the
+// boot fails, for the next look to retry.
+func (s *scoped) booted(ctx context.Context, n *cloud.Node) *cloud.Node {
+	if !n.Unbooted {
+		return n
+	}
+	b, err := s.Create(ctx, cloud.NodeSpec{Name: n.Name, Location: n.Location, Plan: n.Plan, Term: n.Term})
+	if errors.Is(err, cloud.ErrExists) && b != nil && b.ID == n.ID {
+		return b
+	}
+	return n
 }
 
 func (s *scoped) SetLabels(ctx context.Context, id string, labels map[string]string) (*cloud.Node, error) {
