@@ -153,8 +153,8 @@ pub use config::{
 };
 pub use error::{NodeError, ReadError};
 pub use event::{
-    ChannelInfo, DriverMetrics, LinkInfo, NetworkInfo, NodeEvent, NodeMetrics, PeerInfo,
-    RunnerMetrics, RunnerPeerInfo, StoreInfo, SwarmInfo, WriterInfo,
+    ChannelInfo, DriverMetrics, IndexHolder, IndexHolders, LinkInfo, NetworkInfo, NodeEvent,
+    NodeMetrics, PeerInfo, RunnerMetrics, RunnerPeerInfo, StoreInfo, SwarmInfo, WriterInfo,
 };
 pub use link_tls::LinkTls;
 pub use model_rtc::{
@@ -180,6 +180,6 @@ pub use strims_ppspp::{DeliveryMode, SwarmId, SwarmKey, SwarmOptions, WriterOpti
 pub use strims_vnic::{LinkKind, TcpOptions};
 pub use strims_vpn::{
     Delivery, ExchangeOutcome, HashTableGetOptions, HashTablePublisherId, HostAddr, NetworkId,
-    PeerIndexHost, PeerIndexPublisherId,
+    PeerIndexHost, PeerIndexPublisherId, Prefix, peer_index_record_hash,
 };
 pub use strims_webrtc::{EndpointConfig as WebRtcEndpointConfig, seed_str0m_thread_rng};

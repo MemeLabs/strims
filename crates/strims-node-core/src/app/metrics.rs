@@ -51,8 +51,8 @@ use strims_vnic::{HostMetrics, LinkKind, LinkMetrics};
 
 use super::{MemoryMetrics, NodeHost};
 use crate::{
-    ChannelInfo, DriverMetrics, LinkInfo, NetworkInfo, Node, NodeMetrics, RunnerMetrics,
-    RunnerPeerInfo, StoreInfo, SwarmInfo, WriterInfo,
+    ChannelInfo, DriverMetrics, IndexHolder, IndexHolders, LinkInfo, NetworkInfo, Node,
+    NodeMetrics, RunnerMetrics, RunnerPeerInfo, StoreInfo, SwarmInfo, WriterInfo,
 };
 
 /// How the metrics frontend paces its watches.
@@ -543,6 +543,7 @@ fn swarm(s: SwarmInfo) -> v1::SwarmInfo {
         readers,
         readers_waiting,
         publishers,
+        upload_bytes,
     } = s;
     v1::SwarmInfo {
         swarm: key(swarm),
@@ -555,6 +556,7 @@ fn swarm(s: SwarmInfo) -> v1::SwarmInfo {
         readers: count(readers),
         readers_waiting: count(readers_waiting),
         publishers: count(publishers),
+        upload_bytes,
     }
 }
 
@@ -930,6 +932,7 @@ fn network_info(n: NetworkInfo) -> v1::NetworkInfo {
         routed_links,
         queued,
         topology,
+        index,
     } = n;
     v1::NetworkInfo {
         network: key(network),
@@ -937,6 +940,21 @@ fn network_info(n: NetworkInfo) -> v1::NetworkInfo {
         routed_links: count(routed_links),
         queued: count(queued),
         topology: count(topology),
+        index: index.into_iter().map(index_holders).collect(),
+    }
+}
+
+fn index_holders(h: IndexHolders) -> v1::IndexHolders {
+    let IndexHolders { hash, holders } = h;
+    v1::IndexHolders {
+        hash: hash.to_vec(),
+        holders: holders
+            .into_iter()
+            .map(|IndexHolder { host, prefix }| v1::IndexHolder {
+                host: host.to_vec(),
+                prefix: prefix.map(|p| p.as_bytes().to_vec()).unwrap_or_default(),
+            })
+            .collect(),
     }
 }
 
@@ -1461,6 +1479,7 @@ mod tests {
                     readers: 1,
                     readers_waiting: 0,
                     publishers: 0,
+                    upload_bytes: 4096,
                 }],
                 peers: vec![RunnerPeerInfo {
                     host_id,
@@ -1501,6 +1520,19 @@ mod tests {
                 routed_links: 1,
                 queued: 0,
                 topology: 2,
+                index: vec![IndexHolders {
+                    hash: [7; 32],
+                    holders: vec![
+                        IndexHolder {
+                            host: [1, 2, 3, 4],
+                            prefix: Some(strims_vpn::Prefix::V4([203, 0, 113])),
+                        },
+                        IndexHolder {
+                            host: [5, 6, 7, 8],
+                            prefix: None,
+                        },
+                    ],
+                }],
             }],
             ..NodeMetrics::default()
         };
@@ -1515,6 +1547,7 @@ mod tests {
         let runner = n.runner.unwrap();
         let swarm = &runner.swarms[0];
         assert_eq!(swarm.swarm, 0x1_0000_0003);
+        assert_eq!(swarm.upload_bytes, 4096);
         assert_eq!(
             (swarm.id.as_slice(), swarm.label.as_str()),
             (&[1, 2, 3][..], "mock")
@@ -1557,6 +1590,22 @@ mod tests {
 
         assert_eq!(n.networks[0].network, 0x1_0000_0001);
         assert_eq!(n.networks[0].topology, 2);
+        assert_eq!(
+            n.networks[0].index,
+            vec![v1::IndexHolders {
+                hash: vec![7; 32],
+                holders: vec![
+                    v1::IndexHolder {
+                        host: vec![1, 2, 3, 4],
+                        prefix: vec![203, 0, 113],
+                    },
+                    v1::IndexHolder {
+                        host: vec![5, 6, 7, 8],
+                        prefix: Vec::new(),
+                    },
+                ],
+            }]
+        );
     }
 
     /// A clock whose sleeps end at once, moving it to their deadline.

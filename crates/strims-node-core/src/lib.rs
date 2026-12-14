@@ -132,11 +132,11 @@ pub use driver::{
 pub use error::{NodeError, ReadError};
 pub use event::{
     ChannelInfo, DecisionInfo, DecisionLogEntry, DriverMetrics, ForecastInfo, HaveInfo, HeldInfo,
-    LegacyBin, LinkEvent, LinkInfo, LinkRecord, LinkState, LogInfo, MeterLogEntry, NetworkInfo,
-    NodeBin, NodeEvent, NodeMetrics, ParentInfo, ParentLogEntry, PathProbeInfo, PeerInfo,
-    RequestInfo, RunnerMetrics, RunnerPeerInfo, SampleSource, SeedAllocationInfo,
-    SeedNeighbourInfo, StoreInfo, SwarmBin, SwarmInfo, TimerRecord, TimerSource, WriteWait,
-    WriterInfo,
+    IndexHolder, IndexHolders, LegacyBin, LinkEvent, LinkInfo, LinkRecord, LinkState, LogInfo,
+    MeterLogEntry, NetworkInfo, NodeBin, NodeEvent, NodeMetrics, ParentInfo, ParentLogEntry,
+    PathProbeInfo, PeerInfo, RequestInfo, RunnerMetrics, RunnerPeerInfo, SampleSource,
+    SeedAllocationInfo, SeedNeighbourInfo, StoreInfo, SwarmBin, SwarmInfo, TimerRecord,
+    TimerSource, WriteWait, WriterInfo,
 };
 pub use handle::{
     HashTableGet, Node, NodeEvents, NodeInfo, PeerIndexSearch, SpawnNode, SwarmReader, SwarmWriter,

@@ -60,7 +60,7 @@ use strims_vnic::{PeerKey, WriterId};
 use crate::buf::BufId;
 use crate::host::Routing;
 use crate::message::{MAX_MESSAGE_HOPS, MAX_MESSAGE_REPLICAS};
-use crate::peer_index::PeerIndexStore;
+use crate::peer_index::{PeerIndexStore, Prefix};
 use crate::topology::Topology;
 
 /// Entries per routing-table bucket.
@@ -99,6 +99,8 @@ pub(crate) enum Handler<H> {
 #[derive(Debug)]
 pub(crate) struct Link {
     pub(crate) host_id: ID,
+    /// Where the link's transport comes from (`Host::link_remote`).
+    pub(crate) prefix: Option<Prefix>,
     /// The port whose vnic handler feeds this network.
     pub(crate) src_port: u16,
     pub(crate) writer: WriterId,
@@ -664,6 +666,7 @@ mod tests {
     fn link(host_id: ID, writer: WriterId) -> Link {
         Link {
             host_id,
+            prefix: None,
             src_port: 1,
             writer,
             max_body: 1000,

@@ -2275,6 +2275,7 @@ version = "0.1.0"
 dependencies = [
  "futures-util",
  "rand_core 0.10.1",
+ "sha2",
  "slotmap",
  "strims-base",
  "strims-binmap",

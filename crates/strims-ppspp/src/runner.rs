@@ -154,6 +154,8 @@ pub(crate) struct RunnerSwarm {
     /// The upload meter's readings as the swarm last took them
     /// ([`Runner::uplink_readings`]).
     uplink: UploadInfo,
+    /// [`Runner::swarm_upload`].
+    pub(crate) upload: u64,
 }
 
 #[derive(Debug, Default)]
@@ -1049,6 +1051,7 @@ impl Runner {
             channels: IndexMap::default(),
             pushes: false,
             uplink: UploadInfo::default(),
+            upload: 0,
         });
         let now = self.last_now;
         call!(&mut self.core, &mut self.control, now, |c, cx| c
@@ -1626,6 +1629,13 @@ impl Runner {
     /// in all.
     pub fn peer_useful(&self, peer: PeerKey) -> Option<u64> {
         self.core.peers.get(peer).map(|p| p.useful.count())
+    }
+
+    /// The bytes of data written to the swarm's peers since it was added:
+    /// DATA and INTEGRITY messages and their share of frame headers, as
+    /// the upload meter takes them, under any controller.
+    pub fn swarm_upload(&self, swarm: SwarmKey) -> Option<u64> {
+        self.core.swarms.get(swarm).map(|rs| rs.upload)
     }
 
     /// The upload meter's readings as `swarm` last took them, while the

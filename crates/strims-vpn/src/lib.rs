@@ -153,7 +153,7 @@ pub use message::{
     MessageView,
 };
 pub use peer_exchange::ExchangeOutcome;
-pub use peer_index::{PeerIndexHost, peer_index_record_hash};
+pub use peer_index::{PeerIndexHolder, PeerIndexHost, Prefix, peer_index_record_hash};
 pub use strims_vnic::LinkDescription;
 
 /// The vnic host vpn composes with.

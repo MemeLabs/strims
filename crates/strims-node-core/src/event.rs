@@ -14,7 +14,7 @@ use strims_ppspp::{
     SwarmSchedulerStats, TapKind, UplinkReadings,
 };
 use strims_vnic::{HostMetrics, LinkKind, LinkMetrics, LinkPath};
-use strims_vpn::{Delivery, ExchangeOutcome, NetworkId};
+use strims_vpn::{Delivery, ExchangeOutcome, NetworkId, Prefix};
 
 /// Notifications from the node task.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -778,6 +778,9 @@ pub struct SwarmInfo {
     pub readers_waiting: usize,
     /// Open [`crate::SwarmWriter`]s (0 or 1).
     pub publishers: usize,
+    /// Bytes of data written to the swarm's peers since it was added
+    /// (ppspp `Runner::swarm_upload`), under any controller.
+    pub upload_bytes: u64,
 }
 
 /// A hybrid seed's view of a swarm (ppspp `SeedAllocationStats`): its
@@ -893,7 +896,7 @@ pub struct ChannelInfo {
 impl Eq for ChannelInfo {}
 
 /// One joined vpn network.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NetworkInfo {
     pub network: NetworkId,
     /// Peers bound to the network, and those in its routing table (a link
@@ -904,4 +907,25 @@ pub struct NetworkInfo {
     pub queued: usize,
     /// Hosts in the learned link graph (`Routing::Learned`).
     pub topology: usize,
+    /// The peer index's records whose publishers are the network's links
+    /// (vpn `Host::peer_index_holders`), by hash, less those of this
+    /// profile's own devices.
+    pub index: Vec<IndexHolders>,
+}
+
+/// The holders of one peer index hash, by host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndexHolders {
+    pub hash: [u8; 32],
+    pub holders: Vec<IndexHolder>,
+}
+
+/// A record's publisher, no more of it than a fleet's controller counts and
+/// places viewers by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct IndexHolder {
+    /// The first 4 bytes of the SHA-256 of its host id.
+    pub host: [u8; 4],
+    /// The prefix of the link its record came over.
+    pub prefix: Option<Prefix>,
 }

@@ -292,6 +292,31 @@ fn channel_bytes_add_up_to_the_frames() {
     channel_bytes(LEGACY);
 }
 
+/// A swarm's upload counts the data its channels wrote, within the frames
+/// sent, and keeps it once the channel closes.
+fn swarm_upload(kind: SwarmControllerKind) {
+    let mut p = Pair::under(kind, options());
+    for _ in 0..10 {
+        p.write(1);
+        for _ in 0..5 {
+            p.tick(50);
+        }
+    }
+    let data = p.seed.runner.peer_metrics(p.seed.peer, p.now).unwrap();
+    let upload = p.seed.runner.swarm_upload(p.seed.swarm).unwrap();
+    let sent: usize = p.frames.iter().map(Vec::len).sum();
+    assert!(data.metrics.write.count >= 8 * MUNRO as u64);
+    assert!(upload > data.metrics.write.count && upload <= sent as u64);
+    assert_eq!(p.leech.runner.swarm_upload(p.leech.swarm), Some(0));
+    p.seed.runner.stop_swarm(p.seed.peer, p.seed.swarm);
+    assert_eq!(p.seed.runner.swarm_upload(p.seed.swarm), Some(upload));
+}
+
+#[test]
+fn a_swarms_upload_outlives_its_channels() {
+    swarm_upload(LEGACY);
+}
+
 /// After a writer reset the stream restarts at bin 0 under a new epoch.
 /// The leech must forget the seed's old newest HAVE, or it would ask for
 /// nothing until the new stream passed the old position.
@@ -4933,6 +4958,11 @@ mod pull {
     }
 
     #[test]
+    fn a_swarms_upload_outlives_its_channels() {
+        swarm_upload(controller());
+    }
+
+    #[test]
     fn writer_reset_restarts_the_stream() {
         writer_reset(controller());
     }
@@ -5006,6 +5036,11 @@ mod flow {
     #[test]
     fn channel_bytes_add_up_to_the_frames() {
         channel_bytes(controller());
+    }
+
+    #[test]
+    fn a_swarms_upload_outlives_its_channels() {
+        swarm_upload(controller());
     }
 
     #[test]

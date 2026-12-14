@@ -28,12 +28,13 @@ use std::time::Duration as StdDuration;
 
 use futures_util::{SinkExt, StreamExt};
 
+use sha2::Digest;
 use strims_base::rng::det_rng;
 use strims_crypto::key_from_seed;
 use strims_node::{
-    DeliveryMode, ExchangeOutcome, HashTableGetOptions, HostId, NetworkOptions, Node, NodeConfig,
-    NodeEvent, NodeEvents, StoreInfo, SwarmId, SwarmKey, SwarmOptions, SystemClock, TokioNet,
-    WriterOptions,
+    DeliveryMode, ExchangeOutcome, HashTableGetOptions, HostId, IndexHolder, IndexHolders,
+    NetworkOptions, Node, NodeConfig, NodeEvent, NodeEvents, Prefix, StoreInfo, SwarmId, SwarmKey,
+    SwarmOptions, SystemClock, TokioNet, WriterOptions, peer_index_record_hash,
 };
 
 const VPN_PORT: u16 = 10_000;
@@ -389,6 +390,78 @@ async fn three_nodes_over_tcp() {
 #[tokio::test]
 async fn three_nodes_over_websocket() {
     scenario(Kind::Ws).await;
+}
+
+/// A relay (b) lists the records its links hold by hash, each holder as
+/// its host's hash with the /24 of its link (here loopback's), and leaves
+/// out its own profile's devices (c, b's profile on another host).
+async fn index_holders(kind: Kind) {
+    let a = TestNode::spawn(1, kind).await;
+    let mut b = TestNode::spawn(2, kind).await;
+    let c = TestNode::spawn_with(3, kind, |c| c.profile_key = key_from_seed(&[2; 32])).await;
+    let (a_id, c_id) = (a.node.host_id(), c.node.host_id());
+    let network_key = key_from_seed(&[0xee; 32]).public;
+    let mut nets = Vec::new();
+    for n in [&a, &b, &c] {
+        let options = NetworkOptions {
+            auto_bind_port: Some(VPN_PORT),
+        };
+        nets.push(n.node.add_network(&network_key, options).await.unwrap());
+    }
+    a.node.dial(&b.uri(kind)).await.unwrap();
+    c.node.dial(&b.uri(kind)).await.unwrap();
+    let added = |peer: HostId| move |e: &NodeEvent| matches!(e, NodeEvent::PeerAdded(p) if p.host_id == peer);
+    b.wait("b: peer a", added(a_id)).await;
+    b.wait("b: peer c", added(c_id)).await;
+    for (n, net) in [(&a, nets[0]), (&c, nets[2])] {
+        n.node
+            .peer_index_publish(net, b"swarm".to_vec(), Vec::new(), 0)
+            .await
+            .unwrap();
+    }
+
+    // b holds c's record: it names c to a's search.
+    tokio::time::timeout(STEP, async {
+        loop {
+            let mut search = a
+                .node
+                .peer_index_search(nets[0], b"swarm".to_vec(), Vec::new())
+                .await
+                .unwrap();
+            while let Some(h) = search.next().await {
+                if h.host_id == c_id {
+                    return;
+                }
+            }
+        }
+    })
+    .await
+    .expect("b names c");
+
+    let host = <[u8; 4]>::try_from(&sha2::Sha256::digest(a_id.to_bytes())[..4]).unwrap();
+    let want = vec![IndexHolders {
+        hash: peer_index_record_hash(b"swarm", b""),
+        holders: vec![IndexHolder {
+            host,
+            prefix: Some(Prefix::V4([127, 0, 0])),
+        }],
+    }];
+    let m = b.node.metrics().await.unwrap();
+    assert_eq!(m.networks.len(), 1);
+    assert_eq!(m.networks[0].index, want);
+    for n in [a, b, c] {
+        n.node.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn index_holders_over_tcp() {
+    index_holders(Kind::Tcp).await;
+}
+
+#[tokio::test]
+async fn index_holders_over_websocket() {
+    index_holders(Kind::Ws).await;
 }
 
 #[tokio::test]

@@ -16,9 +16,13 @@
 //!   [`Event::PeerIndexHost`] until the search times out.
 //! - **Store** (`PeerIndexStore`): per network, records live 30 minutes
 //!   after they were last received. A record must be signed by the host it
-//!   names; a newer one replaces it, and an older unpublish is ignored.
+//!   names; a newer one replaces it, and an older unpublish is ignored. A
+//!   record that came over its publisher's own link keeps the link's
+//!   [`Prefix`], and [`Host::peer_index_holders`] lists the records whose
+//!   publishers are still linked.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
 
 use sha2::{Digest, Sha256};
 use slotmap::SlotMap;
@@ -68,6 +72,48 @@ pub struct PeerIndexHost {
     pub port: u16,
 }
 
+/// An address truncated to its /24 (IPv4) or /48 (IPv6), an IPv4-mapped
+/// IPv6 address as IPv4: where a link comes from, no finer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Prefix {
+    V4([u8; 3]),
+    V6([u8; 6]),
+}
+
+impl Prefix {
+    pub fn of(ip: IpAddr) -> Prefix {
+        match ip.to_canonical() {
+            IpAddr::V4(a) => {
+                let [a, b, c, _] = a.octets();
+                Prefix::V4([a, b, c])
+            }
+            IpAddr::V6(a) => {
+                let [a, b, c, d, e, f, ..] = a.octets();
+                Prefix::V6([a, b, c, d, e, f])
+            }
+        }
+    }
+
+    /// The prefix's 3 or 6 bytes.
+    pub fn as_bytes(&self) -> &[u8] {
+        match self {
+            Prefix::V4(b) => b,
+            Prefix::V6(b) => b,
+        }
+    }
+}
+
+/// A stored record whose publisher is one of the network's links
+/// ([`Host::peer_index_holders`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PeerIndexHolder {
+    pub hash: [u8; 32],
+    pub host_id: ID,
+    /// The prefix of the link the record came over, when that link was its
+    /// publisher's own and its transport showed an address.
+    pub prefix: Option<Prefix>,
+}
+
 /// `(hash, host id)`.
 type ItemKey = ([u8; 32], [u8; 32]);
 
@@ -77,6 +123,8 @@ struct Item {
     host_id: ID,
     /// When the record was last received.
     time: Time,
+    /// [`PeerIndexHolder::prefix`], as the record last arrived.
+    prefix: Option<Prefix>,
 }
 
 /// Stored records, one store per network.
@@ -129,12 +177,20 @@ impl PeerIndexStore {
         }
     }
 
-    /// Stores a record and refreshes its time. A record at least as new as
-    /// the stored one replaces it.
-    fn upsert(&mut self, key: ItemKey, r: Verified<RecordBody>, host_id: ID, now: Time) {
+    /// Stores a record and refreshes its time and prefix. A record at
+    /// least as new as the stored one replaces it.
+    fn upsert(
+        &mut self,
+        key: ItemKey,
+        r: Verified<RecordBody>,
+        host_id: ID,
+        prefix: Option<Prefix>,
+        now: Time,
+    ) {
         if let Some(item) = self.items.get_mut(&key) {
             self.by_time.remove(&(item.time, key));
             item.time = now;
+            item.prefix = prefix;
             if r.timestamp >= item.record.timestamp {
                 item.record = r;
             }
@@ -145,6 +201,7 @@ impl PeerIndexStore {
                     record: r,
                     host_id,
                     time: now,
+                    prefix,
                 },
             );
         }
@@ -199,6 +256,20 @@ impl PeerIndexStore {
 
     pub(crate) fn len(&self) -> usize {
         self.items.len()
+    }
+
+    /// Every record whose publisher `linked` accepts, by hash, then host
+    /// id.
+    fn holders(&self, linked: impl Fn(&ID) -> bool) -> Vec<PeerIndexHolder> {
+        self.items
+            .iter()
+            .filter(|(_, item)| linked(&item.host_id))
+            .map(|(&(hash, _), item)| PeerIndexHolder {
+                hash,
+                host_id: item.host_id,
+                prefix: item.prefix,
+            })
+            .collect()
     }
 
     pub(crate) fn poll_timeout(&self) -> Option<Time> {
@@ -431,6 +502,15 @@ impl<H: Copy> Host<H> {
         self.networks.get(net).map_or(0, |n| n.peer_index.len())
     }
 
+    /// The network's records whose publishers are still its links, as
+    /// search answers name them, by hash, then host id. A record outlives
+    /// its link, and a host that went away sends no unpublish.
+    pub fn peer_index_holders(&self, net: NetworkId) -> Vec<PeerIndexHolder> {
+        self.networks.get(net).map_or_else(Vec::new, |n| {
+            n.peer_index.holders(|id| n.link_to(id).is_some())
+        })
+    }
+
     /// Port 11.
     pub(crate) fn peer_index_handle(
         &mut self,
@@ -449,7 +529,13 @@ impl<H: Copy> Host<H> {
                     return Err(Error::HostIdMismatch);
                 }
                 let n = self.networks.get_mut(net).ok_or(Error::NetworkNotFound)?;
-                n.peer_index.upsert(key, r, msg.src, now);
+                // Only the publisher's own link says where it is.
+                let prefix = msg
+                    .link
+                    .and_then(|k| n.links.get(&k))
+                    .filter(|l| l.host_id == msg.src)
+                    .and_then(|l| l.prefix);
+                n.peer_index.upsert(key, r, msg.src, prefix, now);
                 Ok(())
             }
             Some(Body::Unpublish(p)) => {
@@ -647,7 +733,100 @@ mod tests {
 
     fn upsert(s: &mut PeerIndexStore, r: Record, id: ID, t: Time) {
         let (key, r) = validate(r, false).unwrap();
-        s.upsert(key, r, id, t);
+        s.upsert(key, r, id, None, t);
+    }
+
+    #[test]
+    fn prefixes_keep_a_24_or_a_48() {
+        let v4 = Prefix::of("203.0.113.9".parse().unwrap());
+        assert_eq!(v4.as_bytes(), [203, 0, 113]);
+        assert_eq!(Prefix::of("::ffff:203.0.113.200".parse().unwrap()), v4);
+        let v6 = Prefix::of("2001:db8:1234:5678::1".parse().unwrap());
+        assert_eq!(v6.as_bytes(), [0x20, 0x01, 0x0d, 0xb8, 0x12, 0x34]);
+    }
+
+    /// A publish keeps the prefix of the link it came over only when that
+    /// link is its publisher's, and holders are the records of publishers
+    /// still linked.
+    #[test]
+    fn records_keep_their_publishers_link_prefix() {
+        use slotmap::SlotMap;
+        use strims_vnic::WriterId;
+
+        use crate::network::Link;
+
+        let mut vnic = crate::VnicHost::<u16>::new(
+            key_from_seed(&[1; 32]),
+            strims_vnic::HostConfig::default(),
+            strims_base::rng::det_rng(1),
+        )
+        .unwrap();
+        let mut host = Host::<u16>::new(
+            &mut vnic,
+            crate::Config::default(),
+            strims_base::rng::det_rng(2),
+        )
+        .unwrap();
+        let net = host.add_network(&mut vnic, b"net").unwrap();
+        let mut keys: SlotMap<PeerKey, ()> = SlotMap::with_key();
+        let mut writers: SlotMap<WriterId, ()> = SlotMap::with_key();
+        let hash = [9u8; 32];
+        let (ra, a) = record(3, &hash, 0, now().unix());
+        let (rb, b) = record(4, &hash, 0, now().unix());
+        let (pa, pb) = (
+            Prefix::of("203.0.113.9".parse().unwrap()),
+            Prefix::of("2001:db8::1".parse().unwrap()),
+        );
+        let (la, lb) = (keys.insert(()), keys.insert(()));
+        for (k, id, prefix) in [(la, a, pa), (lb, b, pb)] {
+            let link = Link {
+                host_id: id,
+                prefix: Some(prefix),
+                src_port: 1,
+                writer: writers.insert(()),
+                max_body: 1000,
+                queue: std::collections::VecDeque::new(),
+                queued_bytes: 0,
+                routed: false,
+                dropped_at: Time::NIL,
+            };
+            host.networks.get_mut(net).unwrap().insert_link(k, link);
+        }
+        // a's record over a's link; b's record forwarded over a's link.
+        for (r, src) in [(ra, a), (rb, b)] {
+            let body = prost::Message::encode_to_vec(&PeerIndexMessage {
+                body: Some(Body::Publish(Publish { record: Some(r) })),
+            });
+            let msg = Inbound {
+                header: crate::MessageHeader::default(),
+                src,
+                hops: 2,
+                lead: 1,
+                verified: None,
+                link: Some(la),
+                body: &body,
+            };
+            host.peer_index_handle(now(), net, &msg).unwrap();
+        }
+        let mut want = vec![
+            PeerIndexHolder {
+                hash,
+                host_id: a,
+                prefix: Some(pa),
+            },
+            PeerIndexHolder {
+                hash,
+                host_id: b,
+                prefix: None,
+            },
+        ];
+        want.sort_by_key(|h| h.host_id.to_bytes());
+        assert_eq!(host.peer_index_holders(net), want);
+        // Once a's link is gone its record stays but isn't a holder.
+        host.networks.get_mut(net).unwrap().remove_link(la);
+        assert_eq!(host.peer_index_len(net), 2);
+        want.retain(|h| h.host_id == b);
+        assert_eq!(host.peer_index_holders(net), want);
     }
 
     /// 20 holders of one hash: five records, nearest to the requester

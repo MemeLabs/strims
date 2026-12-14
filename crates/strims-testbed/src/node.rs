@@ -1150,6 +1150,7 @@ mod tests {
             readers: 1,
             readers_waiting: 0,
             publishers: 1,
+            upload_bytes: 0,
         }
     }
 

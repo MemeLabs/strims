@@ -32,6 +32,7 @@ use std::io;
 use std::task::Poll;
 
 use rand_core::SeedableRng;
+use sha2::{Digest, Sha256};
 use slotmap::{SecondaryMap, SlotMap};
 use strims_base::rng::{DetRng, det_rng, fork};
 use strims_base::time::{Duration, Stamp, Time};
@@ -66,10 +67,10 @@ use crate::driver::{IdleOk, Interfaces, LinkProbe, TaskGuard, link_id};
 use crate::error::{NodeError, ReadError};
 use crate::event::{
     ChannelInfo, DecisionInfo, DecisionLogEntry, DriverMetrics, ForecastInfo, HaveInfo, HeldInfo,
-    LegacyBin, LinkEvent, LinkInfo, LinkState, LogInfo, MeterLogEntry, NetworkInfo, NodeBin,
-    NodeEvent, NodeMetrics, ParentInfo, ParentLogEntry, PathProbeInfo, PeerInfo, RequestInfo,
-    RunnerMetrics, RunnerPeerInfo, SeedAllocationInfo, SeedNeighbourInfo, StoreInfo, SwarmBin,
-    SwarmInfo, WriterInfo,
+    IndexHolder, IndexHolders, LegacyBin, LinkEvent, LinkInfo, LinkState, LogInfo, MeterLogEntry,
+    NetworkInfo, NodeBin, NodeEvent, NodeMetrics, ParentInfo, ParentLogEntry, PathProbeInfo,
+    PeerInfo, RequestInfo, RunnerMetrics, RunnerPeerInfo, SeedAllocationInfo, SeedNeighbourInfo,
+    StoreInfo, SwarmBin, SwarmInfo, WriterInfo,
 };
 
 /// Bin edges [`NodeConfig::stats_bins`] keeps between snapshots; past it the
@@ -1904,6 +1905,7 @@ impl State {
             readers: readers.clone().count(),
             readers_waiting: readers.filter(|r| r.pending.is_some()).count(),
             publishers: self.publishers.values().filter(|p| p.swarm == key).count(),
+            upload_bytes: self.runner.swarm_upload(key).unwrap_or(0),
         })
     }
 
@@ -2343,9 +2345,44 @@ impl State {
                     routed_links,
                     queued,
                     topology: self.vpn.topology_len(net),
+                    index: self.index_holders(net),
                 }
             })
             .collect()
+    }
+
+    /// [`NetworkInfo::index`]: a profile's own devices (a fleet's fellow
+    /// relays) publish records for what they seed, and aren't its viewers.
+    fn index_holders(&self, net: NetworkId) -> Vec<IndexHolders> {
+        let own = &self.vnic.profile_key().public;
+        let mut index: Vec<IndexHolders> = Vec::new();
+        for h in self.vpn.peer_index_holders(net) {
+            let ours = self
+                .vnic
+                .get_peer(&h.host_id)
+                .and_then(|k| self.vnic.peer(k))
+                .is_some_and(|p| p.certificate().key == *own);
+            if ours {
+                continue;
+            }
+            let digest: [u8; 32] = Sha256::digest(h.host_id.to_bytes()).into();
+            let [a, b, c, d, ..] = digest;
+            let holder = IndexHolder {
+                host: [a, b, c, d],
+                prefix: h.prefix,
+            };
+            match index.last_mut() {
+                Some(e) if e.hash == h.hash => e.holders.push(holder),
+                _ => index.push(IndexHolders {
+                    hash: h.hash,
+                    holders: vec![holder],
+                }),
+            }
+        }
+        for e in &mut index {
+            e.holders.sort_unstable();
+        }
+        index
     }
 
     // --- networks -----------------------------------------------------------

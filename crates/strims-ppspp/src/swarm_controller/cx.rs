@@ -512,6 +512,7 @@ impl<'c, 'a> Frame<'c, 'a> {
             p.write.add(data, now);
         }
         let bytes = self.header.saturating_add(n as u64);
+        rs.upload = rs.upload.saturating_add(bytes);
         let taken = MeterInput::Taken {
             peer,
             class: match class {

@@ -23,7 +23,7 @@ use strims_vnic::ports;
 use strims_vpn::message::{MessageHeader, encode_message, encode_relay};
 use strims_vpn::{
     Config, Error, Event, ExchangeOutcome, HashTableGetOptions, M_BROADCAST, M_COMPRESS, M_ENCRYPT,
-    MessageView, Routing, VerifyMode,
+    MessageView, PeerIndexHolder, Prefix, Routing, VerifyMode, peer_index_record_hash,
 };
 
 const LAT: Duration = Duration::from_millis(5);
@@ -804,6 +804,15 @@ fn peer_index_publish_search() {
     // One hop: node 1 has it, node 2 doesn't.
     assert_eq!(w.nodes[1].vpn.peer_index_len(w.nodes[1].net), 1);
     assert_eq!(w.nodes[2].vpn.peer_index_len(w.nodes[2].net), 0);
+    // Held with the /24 of node 0's link.
+    assert_eq!(
+        w.nodes[1].vpn.peer_index_holders(w.nodes[1].net),
+        [PeerIndexHolder {
+            hash: peer_index_record_hash(b"swarm", b"salt"),
+            host_id: w.id(0),
+            prefix: Some(Prefix::of(common::addr(0).ip())),
+        }]
+    );
 
     let (net2, now) = (w.nodes[2].net, w.now);
     w.nodes[2]

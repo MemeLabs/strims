@@ -45,6 +45,12 @@ pub const APP_PORT: u16 = 20000;
 pub const MTU: usize = 16 * 1024;
 pub const SIM_INTERFACE: &str = "sim";
 
+/// Node `i`'s address, its links' remote at the other end.
+pub fn addr(i: usize) -> std::net::SocketAddr {
+    let [hi, lo] = u16::try_from(i).unwrap_or(u16::MAX).to_be_bytes();
+    std::net::SocketAddr::from(([10, hi, lo, 1], 4000))
+}
+
 pub fn start() -> Time {
     Time::from_unix_millis(1_700_000_000_000)
 }
@@ -168,17 +174,13 @@ impl World {
         self.ids.get(id).copied()
     }
 
-    /// Links nodes `a` and `b`; the handshake runs as the world runs.
+    /// Links nodes `a` and `b`, each link's remote the other's [`addr`];
+    /// the handshake runs as the world runs.
     pub fn link(&mut self, a: usize, b: usize, latency: Duration) -> usize {
         let now = self.now;
-        let la = self.nodes[a]
-            .vnic
-            .add_link(now, LinkConfig::new(LinkKind::Other, MTU))
-            .unwrap();
-        let lb = self.nodes[b]
-            .vnic
-            .add_link(now, LinkConfig::new(LinkKind::Other, MTU))
-            .unwrap();
+        let config = |to: usize| LinkConfig::new(LinkKind::Other, MTU).with_remote(Some(addr(to)));
+        let la = self.nodes[a].vnic.add_link(now, config(b)).unwrap();
+        let lb = self.nodes[b].vnic.add_link(now, config(a)).unwrap();
         self.wires.push(Wire {
             ends: [(a, la), (b, lb)],
             latency,

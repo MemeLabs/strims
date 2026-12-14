@@ -270,6 +270,7 @@ mod tests {
                 readers: 1,
                 readers_waiting: 0,
                 publishers: 0,
+                upload_bytes: 0,
             }],
             peers: vec![RunnerPeerInfo {
                 host_id: HostId([2, 0, 0, 0]),

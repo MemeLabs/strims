@@ -1653,8 +1653,12 @@ type SwarmInfo struct {
 	Readers        uint64               `protobuf:"varint,8,opt,name=readers,proto3" json:"readers,omitempty"`
 	ReadersWaiting uint64               `protobuf:"varint,9,opt,name=readers_waiting,json=readersWaiting,proto3" json:"readers_waiting,omitempty"`
 	Publishers     uint64               `protobuf:"varint,10,opt,name=publishers,proto3" json:"publishers,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Bytes of data written to the swarm's peers since it was added, under
+	// any controller: DATA and INTEGRITY messages and their share of frame
+	// headers.
+	UploadBytes   uint64 `protobuf:"varint,11,opt,name=upload_bytes,json=uploadBytes,proto3" json:"upload_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SwarmInfo) Reset() {
@@ -1753,6 +1757,13 @@ func (x *SwarmInfo) GetReadersWaiting() uint64 {
 func (x *SwarmInfo) GetPublishers() uint64 {
 	if x != nil {
 		return x.Publishers
+	}
+	return 0
+}
+
+func (x *SwarmInfo) GetUploadBytes() uint64 {
+	if x != nil {
+		return x.UploadBytes
 	}
 	return 0
 }
@@ -3249,12 +3260,15 @@ func (x *ChannelMetrics) GetPushReadBytes() uint64 {
 }
 
 type NetworkInfo struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Network       uint64                 `protobuf:"varint,1,opt,name=network,proto3" json:"network,omitempty"`
-	Links         uint64                 `protobuf:"varint,2,opt,name=links,proto3" json:"links,omitempty"`
-	RoutedLinks   uint64                 `protobuf:"varint,3,opt,name=routed_links,json=routedLinks,proto3" json:"routed_links,omitempty"`
-	Queued        uint64                 `protobuf:"varint,4,opt,name=queued,proto3" json:"queued,omitempty"`
-	Topology      uint64                 `protobuf:"varint,5,opt,name=topology,proto3" json:"topology,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Network     uint64                 `protobuf:"varint,1,opt,name=network,proto3" json:"network,omitempty"`
+	Links       uint64                 `protobuf:"varint,2,opt,name=links,proto3" json:"links,omitempty"`
+	RoutedLinks uint64                 `protobuf:"varint,3,opt,name=routed_links,json=routedLinks,proto3" json:"routed_links,omitempty"`
+	Queued      uint64                 `protobuf:"varint,4,opt,name=queued,proto3" json:"queued,omitempty"`
+	Topology    uint64                 `protobuf:"varint,5,opt,name=topology,proto3" json:"topology,omitempty"`
+	// The peer index's records whose publishers are the network's links, by
+	// hash, less those of this profile's own devices.
+	Index         []*IndexHolders `protobuf:"bytes,6,rep,name=index,proto3" json:"index,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3324,6 +3338,121 @@ func (x *NetworkInfo) GetTopology() uint64 {
 	return 0
 }
 
+func (x *NetworkInfo) GetIndex() []*IndexHolders {
+	if x != nil {
+		return x.Index
+	}
+	return nil
+}
+
+// The holders of one peer index hash, by host.
+type IndexHolders struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Hash          []byte                 `protobuf:"bytes,1,opt,name=hash,proto3" json:"hash,omitempty"`
+	Holders       []*IndexHolder         `protobuf:"bytes,2,rep,name=holders,proto3" json:"holders,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *IndexHolders) Reset() {
+	*x = IndexHolders{}
+	mi := &file_metrics_v1_metrics_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *IndexHolders) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*IndexHolders) ProtoMessage() {}
+
+func (x *IndexHolders) ProtoReflect() protoreflect.Message {
+	mi := &file_metrics_v1_metrics_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use IndexHolders.ProtoReflect.Descriptor instead.
+func (*IndexHolders) Descriptor() ([]byte, []int) {
+	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *IndexHolders) GetHash() []byte {
+	if x != nil {
+		return x.Hash
+	}
+	return nil
+}
+
+func (x *IndexHolders) GetHolders() []*IndexHolder {
+	if x != nil {
+		return x.Holders
+	}
+	return nil
+}
+
+// A record's publisher: the first 4 bytes of the SHA-256 of its host id,
+// and the /24 (IPv4, 3 bytes) or /48 (IPv6, 6 bytes) of the link its record
+// came over, empty when unknown.
+type IndexHolder struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Host          []byte                 `protobuf:"bytes,1,opt,name=host,proto3" json:"host,omitempty"`
+	Prefix        []byte                 `protobuf:"bytes,2,opt,name=prefix,proto3" json:"prefix,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *IndexHolder) Reset() {
+	*x = IndexHolder{}
+	mi := &file_metrics_v1_metrics_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *IndexHolder) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*IndexHolder) ProtoMessage() {}
+
+func (x *IndexHolder) ProtoReflect() protoreflect.Message {
+	mi := &file_metrics_v1_metrics_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use IndexHolder.ProtoReflect.Descriptor instead.
+func (*IndexHolder) Descriptor() ([]byte, []int) {
+	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *IndexHolder) GetHost() []byte {
+	if x != nil {
+		return x.Host
+	}
+	return nil
+}
+
+func (x *IndexHolder) GetPrefix() []byte {
+	if x != nil {
+		return x.Prefix
+	}
+	return nil
+}
+
 type NetworkMetrics struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	Runs               uint64                 `protobuf:"varint,1,opt,name=runs,proto3" json:"runs,omitempty"`
@@ -3344,7 +3473,7 @@ type NetworkMetrics struct {
 
 func (x *NetworkMetrics) Reset() {
 	*x = NetworkMetrics{}
-	mi := &file_metrics_v1_metrics_proto_msgTypes[29]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3356,7 +3485,7 @@ func (x *NetworkMetrics) String() string {
 func (*NetworkMetrics) ProtoMessage() {}
 
 func (x *NetworkMetrics) ProtoReflect() protoreflect.Message {
-	mi := &file_metrics_v1_metrics_proto_msgTypes[29]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3369,7 +3498,7 @@ func (x *NetworkMetrics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetworkMetrics.ProtoReflect.Descriptor instead.
 func (*NetworkMetrics) Descriptor() ([]byte, []int) {
-	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{29}
+	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *NetworkMetrics) GetRuns() uint64 {
@@ -3479,7 +3608,7 @@ type TransferMetrics struct {
 
 func (x *TransferMetrics) Reset() {
 	*x = TransferMetrics{}
-	mi := &file_metrics_v1_metrics_proto_msgTypes[30]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3491,7 +3620,7 @@ func (x *TransferMetrics) String() string {
 func (*TransferMetrics) ProtoMessage() {}
 
 func (x *TransferMetrics) ProtoReflect() protoreflect.Message {
-	mi := &file_metrics_v1_metrics_proto_msgTypes[30]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3504,7 +3633,7 @@ func (x *TransferMetrics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TransferMetrics.ProtoReflect.Descriptor instead.
 func (*TransferMetrics) Descriptor() ([]byte, []int) {
-	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{30}
+	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *TransferMetrics) GetAnnouncesSent() uint64 {
@@ -3638,7 +3767,7 @@ type ReplicationMetrics struct {
 
 func (x *ReplicationMetrics) Reset() {
 	*x = ReplicationMetrics{}
-	mi := &file_metrics_v1_metrics_proto_msgTypes[31]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3650,7 +3779,7 @@ func (x *ReplicationMetrics) String() string {
 func (*ReplicationMetrics) ProtoMessage() {}
 
 func (x *ReplicationMetrics) ProtoReflect() protoreflect.Message {
-	mi := &file_metrics_v1_metrics_proto_msgTypes[31]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3663,7 +3792,7 @@ func (x *ReplicationMetrics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReplicationMetrics.ProtoReflect.Descriptor instead.
 func (*ReplicationMetrics) Descriptor() ([]byte, []int) {
-	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{31}
+	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *ReplicationMetrics) GetLeases() uint64 {
@@ -3802,7 +3931,7 @@ type DirectoryNetworkMetrics struct {
 
 func (x *DirectoryNetworkMetrics) Reset() {
 	*x = DirectoryNetworkMetrics{}
-	mi := &file_metrics_v1_metrics_proto_msgTypes[32]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3814,7 +3943,7 @@ func (x *DirectoryNetworkMetrics) String() string {
 func (*DirectoryNetworkMetrics) ProtoMessage() {}
 
 func (x *DirectoryNetworkMetrics) ProtoReflect() protoreflect.Message {
-	mi := &file_metrics_v1_metrics_proto_msgTypes[32]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3827,7 +3956,7 @@ func (x *DirectoryNetworkMetrics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DirectoryNetworkMetrics.ProtoReflect.Descriptor instead.
 func (*DirectoryNetworkMetrics) Descriptor() ([]byte, []int) {
-	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{32}
+	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *DirectoryNetworkMetrics) GetNetworkKey() []byte {
@@ -3866,7 +3995,7 @@ type DirectoryMetrics struct {
 
 func (x *DirectoryMetrics) Reset() {
 	*x = DirectoryMetrics{}
-	mi := &file_metrics_v1_metrics_proto_msgTypes[33]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3878,7 +4007,7 @@ func (x *DirectoryMetrics) String() string {
 func (*DirectoryMetrics) ProtoMessage() {}
 
 func (x *DirectoryMetrics) ProtoReflect() protoreflect.Message {
-	mi := &file_metrics_v1_metrics_proto_msgTypes[33]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3891,7 +4020,7 @@ func (x *DirectoryMetrics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DirectoryMetrics.ProtoReflect.Descriptor instead.
 func (*DirectoryMetrics) Descriptor() ([]byte, []int) {
-	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{33}
+	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *DirectoryMetrics) GetServer() *DirectoryServerMetrics {
@@ -4022,7 +4151,7 @@ type DirectoryServerMetrics struct {
 
 func (x *DirectoryServerMetrics) Reset() {
 	*x = DirectoryServerMetrics{}
-	mi := &file_metrics_v1_metrics_proto_msgTypes[34]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4034,7 +4163,7 @@ func (x *DirectoryServerMetrics) String() string {
 func (*DirectoryServerMetrics) ProtoMessage() {}
 
 func (x *DirectoryServerMetrics) ProtoReflect() protoreflect.Message {
-	mi := &file_metrics_v1_metrics_proto_msgTypes[34]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4047,7 +4176,7 @@ func (x *DirectoryServerMetrics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DirectoryServerMetrics.ProtoReflect.Descriptor instead.
 func (*DirectoryServerMetrics) Descriptor() ([]byte, []int) {
-	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{34}
+	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *DirectoryServerMetrics) GetBroadcasts() uint64 {
@@ -4275,7 +4404,7 @@ type DirectoryViewMetrics struct {
 
 func (x *DirectoryViewMetrics) Reset() {
 	*x = DirectoryViewMetrics{}
-	mi := &file_metrics_v1_metrics_proto_msgTypes[35]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4287,7 +4416,7 @@ func (x *DirectoryViewMetrics) String() string {
 func (*DirectoryViewMetrics) ProtoMessage() {}
 
 func (x *DirectoryViewMetrics) ProtoReflect() protoreflect.Message {
-	mi := &file_metrics_v1_metrics_proto_msgTypes[35]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4300,7 +4429,7 @@ func (x *DirectoryViewMetrics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DirectoryViewMetrics.ProtoReflect.Descriptor instead.
 func (*DirectoryViewMetrics) Descriptor() ([]byte, []int) {
-	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{35}
+	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *DirectoryViewMetrics) GetRecords() uint64 {
@@ -4427,7 +4556,7 @@ type ChatMetrics struct {
 
 func (x *ChatMetrics) Reset() {
 	*x = ChatMetrics{}
-	mi := &file_metrics_v1_metrics_proto_msgTypes[36]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4439,7 +4568,7 @@ func (x *ChatMetrics) String() string {
 func (*ChatMetrics) ProtoMessage() {}
 
 func (x *ChatMetrics) ProtoReflect() protoreflect.Message {
-	mi := &file_metrics_v1_metrics_proto_msgTypes[36]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4452,7 +4581,7 @@ func (x *ChatMetrics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatMetrics.ProtoReflect.Descriptor instead.
 func (*ChatMetrics) Descriptor() ([]byte, []int) {
-	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{36}
+	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *ChatMetrics) GetServes() uint64 {
@@ -4603,7 +4732,7 @@ type WhisperMetrics struct {
 
 func (x *WhisperMetrics) Reset() {
 	*x = WhisperMetrics{}
-	mi := &file_metrics_v1_metrics_proto_msgTypes[37]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4615,7 +4744,7 @@ func (x *WhisperMetrics) String() string {
 func (*WhisperMetrics) ProtoMessage() {}
 
 func (x *WhisperMetrics) ProtoReflect() protoreflect.Message {
-	mi := &file_metrics_v1_metrics_proto_msgTypes[37]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4628,7 +4757,7 @@ func (x *WhisperMetrics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WhisperMetrics.ProtoReflect.Descriptor instead.
 func (*WhisperMetrics) Descriptor() ([]byte, []int) {
-	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{37}
+	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *WhisperMetrics) GetReceived() uint64 {
@@ -4749,7 +4878,7 @@ type VideoMetrics struct {
 
 func (x *VideoMetrics) Reset() {
 	*x = VideoMetrics{}
-	mi := &file_metrics_v1_metrics_proto_msgTypes[38]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4761,7 +4890,7 @@ func (x *VideoMetrics) String() string {
 func (*VideoMetrics) ProtoMessage() {}
 
 func (x *VideoMetrics) ProtoReflect() protoreflect.Message {
-	mi := &file_metrics_v1_metrics_proto_msgTypes[38]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4774,7 +4903,7 @@ func (x *VideoMetrics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VideoMetrics.ProtoReflect.Descriptor instead.
 func (*VideoMetrics) Descriptor() ([]byte, []int) {
-	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{38}
+	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *VideoMetrics) GetStoreLags() uint64 {
@@ -4878,7 +5007,7 @@ type TranscodeMetrics struct {
 
 func (x *TranscodeMetrics) Reset() {
 	*x = TranscodeMetrics{}
-	mi := &file_metrics_v1_metrics_proto_msgTypes[39]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4890,7 +5019,7 @@ func (x *TranscodeMetrics) String() string {
 func (*TranscodeMetrics) ProtoMessage() {}
 
 func (x *TranscodeMetrics) ProtoReflect() protoreflect.Message {
-	mi := &file_metrics_v1_metrics_proto_msgTypes[39]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4903,7 +5032,7 @@ func (x *TranscodeMetrics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TranscodeMetrics.ProtoReflect.Descriptor instead.
 func (*TranscodeMetrics) Descriptor() ([]byte, []int) {
-	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{39}
+	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *TranscodeMetrics) GetStarts() uint64 {
@@ -5000,7 +5129,7 @@ type IngressMetrics struct {
 
 func (x *IngressMetrics) Reset() {
 	*x = IngressMetrics{}
-	mi := &file_metrics_v1_metrics_proto_msgTypes[40]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5012,7 +5141,7 @@ func (x *IngressMetrics) String() string {
 func (*IngressMetrics) ProtoMessage() {}
 
 func (x *IngressMetrics) ProtoReflect() protoreflect.Message {
-	mi := &file_metrics_v1_metrics_proto_msgTypes[40]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5025,7 +5154,7 @@ func (x *IngressMetrics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IngressMetrics.ProtoReflect.Descriptor instead.
 func (*IngressMetrics) Descriptor() ([]byte, []int) {
-	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{40}
+	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *IngressMetrics) GetListens() uint64 {
@@ -5192,7 +5321,7 @@ type DebugMetrics struct {
 
 func (x *DebugMetrics) Reset() {
 	*x = DebugMetrics{}
-	mi := &file_metrics_v1_metrics_proto_msgTypes[41]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5204,7 +5333,7 @@ func (x *DebugMetrics) String() string {
 func (*DebugMetrics) ProtoMessage() {}
 
 func (x *DebugMetrics) ProtoReflect() protoreflect.Message {
-	mi := &file_metrics_v1_metrics_proto_msgTypes[41]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5217,7 +5346,7 @@ func (x *DebugMetrics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DebugMetrics.ProtoReflect.Descriptor instead.
 func (*DebugMetrics) Descriptor() ([]byte, []int) {
-	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{41}
+	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *DebugMetrics) GetMockStreamsStarted() uint64 {
@@ -5333,7 +5462,7 @@ type MockStreamReader struct {
 
 func (x *MockStreamReader) Reset() {
 	*x = MockStreamReader{}
-	mi := &file_metrics_v1_metrics_proto_msgTypes[42]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5345,7 +5474,7 @@ func (x *MockStreamReader) String() string {
 func (*MockStreamReader) ProtoMessage() {}
 
 func (x *MockStreamReader) ProtoReflect() protoreflect.Message {
-	mi := &file_metrics_v1_metrics_proto_msgTypes[42]
+	mi := &file_metrics_v1_metrics_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5358,7 +5487,7 @@ func (x *MockStreamReader) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MockStreamReader.ProtoReflect.Descriptor instead.
 func (*MockStreamReader) Descriptor() ([]byte, []int) {
-	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{42}
+	return file_metrics_v1_metrics_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *MockStreamReader) GetNetworkKey() []byte {
@@ -5586,7 +5715,7 @@ const file_metrics_v1_metrics_proto_rawDesc = "" +
 	"\x06totals\x18\x03 \x01(\v2 .strims.metrics.v1.ChannelTotalsR\x06totals\"\x8b\x01\n" +
 	"\rChannelTotals\x12;\n" +
 	"\ainbound\x18\x01 \x01(\v2!.strims.metrics.v1.ChannelMetricsR\ainbound\x12=\n" +
-	"\boutbound\x18\x02 \x01(\v2!.strims.metrics.v1.ChannelMetricsR\boutbound\"\xf2\x02\n" +
+	"\boutbound\x18\x02 \x01(\v2!.strims.metrics.v1.ChannelMetricsR\boutbound\"\x95\x03\n" +
 	"\tSwarmInfo\x12\x14\n" +
 	"\x05swarm\x18\x01 \x01(\x04R\x05swarm\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\fR\x02id\x12\x14\n" +
@@ -5600,7 +5729,8 @@ const file_metrics_v1_metrics_proto_rawDesc = "" +
 	"\n" +
 	"publishers\x18\n" +
 	" \x01(\x04R\n" +
-	"publishers\"\x84\x01\n" +
+	"publishers\x12!\n" +
+	"\fupload_bytes\x18\v \x01(\x04R\vuploadBytes\"\x84\x01\n" +
 	"\tStoreInfo\x12\x14\n" +
 	"\x05ready\x18\x01 \x01(\bR\x05ready\x12\x12\n" +
 	"\x04tail\x18\x02 \x01(\x04R\x04tail\x12\x12\n" +
@@ -5768,13 +5898,20 @@ const file_metrics_v1_metrics_proto_rawDesc = "" +
 	"staleBytes\x12\x1b\n" +
 	"\tnew_bytes\x18( \x01(\x04R\bnewBytes\x12\x1b\n" +
 	"\tpush_read\x18) \x01(\x04R\bpushRead\x12&\n" +
-	"\x0fpush_read_bytes\x18* \x01(\x04R\rpushReadBytes\"\x94\x01\n" +
+	"\x0fpush_read_bytes\x18* \x01(\x04R\rpushReadBytes\"\xcb\x01\n" +
 	"\vNetworkInfo\x12\x18\n" +
 	"\anetwork\x18\x01 \x01(\x04R\anetwork\x12\x14\n" +
 	"\x05links\x18\x02 \x01(\x04R\x05links\x12!\n" +
 	"\frouted_links\x18\x03 \x01(\x04R\vroutedLinks\x12\x16\n" +
 	"\x06queued\x18\x04 \x01(\x04R\x06queued\x12\x1a\n" +
-	"\btopology\x18\x05 \x01(\x04R\btopology\"\xc3\x03\n" +
+	"\btopology\x18\x05 \x01(\x04R\btopology\x125\n" +
+	"\x05index\x18\x06 \x03(\v2\x1f.strims.metrics.v1.IndexHoldersR\x05index\"\\\n" +
+	"\fIndexHolders\x12\x12\n" +
+	"\x04hash\x18\x01 \x01(\fR\x04hash\x128\n" +
+	"\aholders\x18\x02 \x03(\v2\x1e.strims.metrics.v1.IndexHolderR\aholders\"9\n" +
+	"\vIndexHolder\x12\x12\n" +
+	"\x04host\x18\x01 \x01(\fR\x04host\x12\x16\n" +
+	"\x06prefix\x18\x02 \x01(\fR\x06prefix\"\xc3\x03\n" +
 	"\x0eNetworkMetrics\x12\x12\n" +
 	"\x04runs\x18\x01 \x01(\x04R\x04runs\x12%\n" +
 	"\x0eruns_completed\x18\x02 \x01(\x04R\rrunsCompleted\x12\x1f\n" +
@@ -6067,7 +6204,7 @@ func file_metrics_v1_metrics_proto_rawDescGZIP() []byte {
 }
 
 var file_metrics_v1_metrics_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_metrics_v1_metrics_proto_msgTypes = make([]protoimpl.MessageInfo, 43)
+var file_metrics_v1_metrics_proto_msgTypes = make([]protoimpl.MessageInfo, 45)
 var file_metrics_v1_metrics_proto_goTypes = []any{
 	(LinkKind)(0),                   // 0: strims.metrics.v1.LinkKind
 	(PushMode)(0),                   // 1: strims.metrics.v1.PushMode
@@ -6101,38 +6238,40 @@ var file_metrics_v1_metrics_proto_goTypes = []any{
 	(*ChannelSchedulerStats)(nil),   // 29: strims.metrics.v1.ChannelSchedulerStats
 	(*ChannelMetrics)(nil),          // 30: strims.metrics.v1.ChannelMetrics
 	(*NetworkInfo)(nil),             // 31: strims.metrics.v1.NetworkInfo
-	(*NetworkMetrics)(nil),          // 32: strims.metrics.v1.NetworkMetrics
-	(*TransferMetrics)(nil),         // 33: strims.metrics.v1.TransferMetrics
-	(*ReplicationMetrics)(nil),      // 34: strims.metrics.v1.ReplicationMetrics
-	(*DirectoryNetworkMetrics)(nil), // 35: strims.metrics.v1.DirectoryNetworkMetrics
-	(*DirectoryMetrics)(nil),        // 36: strims.metrics.v1.DirectoryMetrics
-	(*DirectoryServerMetrics)(nil),  // 37: strims.metrics.v1.DirectoryServerMetrics
-	(*DirectoryViewMetrics)(nil),    // 38: strims.metrics.v1.DirectoryViewMetrics
-	(*ChatMetrics)(nil),             // 39: strims.metrics.v1.ChatMetrics
-	(*WhisperMetrics)(nil),          // 40: strims.metrics.v1.WhisperMetrics
-	(*VideoMetrics)(nil),            // 41: strims.metrics.v1.VideoMetrics
-	(*TranscodeMetrics)(nil),        // 42: strims.metrics.v1.TranscodeMetrics
-	(*IngressMetrics)(nil),          // 43: strims.metrics.v1.IngressMetrics
-	(*DebugMetrics)(nil),            // 44: strims.metrics.v1.DebugMetrics
-	(*MockStreamReader)(nil),        // 45: strims.metrics.v1.MockStreamReader
-	(*wrapperspb.UInt64Value)(nil),  // 46: google.protobuf.UInt64Value
-	(*wrapperspb.Int64Value)(nil),   // 47: google.protobuf.Int64Value
-	(*wrapperspb.UInt32Value)(nil),  // 48: google.protobuf.UInt32Value
-	(*v1.MockStream)(nil),           // 49: strims.debug.v1.MockStream
+	(*IndexHolders)(nil),            // 32: strims.metrics.v1.IndexHolders
+	(*IndexHolder)(nil),             // 33: strims.metrics.v1.IndexHolder
+	(*NetworkMetrics)(nil),          // 34: strims.metrics.v1.NetworkMetrics
+	(*TransferMetrics)(nil),         // 35: strims.metrics.v1.TransferMetrics
+	(*ReplicationMetrics)(nil),      // 36: strims.metrics.v1.ReplicationMetrics
+	(*DirectoryNetworkMetrics)(nil), // 37: strims.metrics.v1.DirectoryNetworkMetrics
+	(*DirectoryMetrics)(nil),        // 38: strims.metrics.v1.DirectoryMetrics
+	(*DirectoryServerMetrics)(nil),  // 39: strims.metrics.v1.DirectoryServerMetrics
+	(*DirectoryViewMetrics)(nil),    // 40: strims.metrics.v1.DirectoryViewMetrics
+	(*ChatMetrics)(nil),             // 41: strims.metrics.v1.ChatMetrics
+	(*WhisperMetrics)(nil),          // 42: strims.metrics.v1.WhisperMetrics
+	(*VideoMetrics)(nil),            // 43: strims.metrics.v1.VideoMetrics
+	(*TranscodeMetrics)(nil),        // 44: strims.metrics.v1.TranscodeMetrics
+	(*IngressMetrics)(nil),          // 45: strims.metrics.v1.IngressMetrics
+	(*DebugMetrics)(nil),            // 46: strims.metrics.v1.DebugMetrics
+	(*MockStreamReader)(nil),        // 47: strims.metrics.v1.MockStreamReader
+	(*wrapperspb.UInt64Value)(nil),  // 48: google.protobuf.UInt64Value
+	(*wrapperspb.Int64Value)(nil),   // 49: google.protobuf.Int64Value
+	(*wrapperspb.UInt32Value)(nil),  // 50: google.protobuf.UInt32Value
+	(*v1.MockStream)(nil),           // 51: strims.debug.v1.MockStream
 }
 var file_metrics_v1_metrics_proto_depIdxs = []int32{
 	7,  // 0: strims.metrics.v1.ReadMetricsResponse.metrics:type_name -> strims.metrics.v1.Metrics
 	7,  // 1: strims.metrics.v1.WatchMetricsResponse.metrics:type_name -> strims.metrics.v1.Metrics
 	8,  // 2: strims.metrics.v1.Metrics.memory:type_name -> strims.metrics.v1.MemoryMetrics
 	9,  // 3: strims.metrics.v1.Metrics.node:type_name -> strims.metrics.v1.NodeMetrics
-	32, // 4: strims.metrics.v1.Metrics.network:type_name -> strims.metrics.v1.NetworkMetrics
-	33, // 5: strims.metrics.v1.Metrics.transfer:type_name -> strims.metrics.v1.TransferMetrics
-	34, // 6: strims.metrics.v1.Metrics.replication:type_name -> strims.metrics.v1.ReplicationMetrics
-	35, // 7: strims.metrics.v1.Metrics.directory:type_name -> strims.metrics.v1.DirectoryNetworkMetrics
-	39, // 8: strims.metrics.v1.Metrics.chat:type_name -> strims.metrics.v1.ChatMetrics
-	40, // 9: strims.metrics.v1.Metrics.whispers:type_name -> strims.metrics.v1.WhisperMetrics
-	41, // 10: strims.metrics.v1.Metrics.video:type_name -> strims.metrics.v1.VideoMetrics
-	44, // 11: strims.metrics.v1.Metrics.debug:type_name -> strims.metrics.v1.DebugMetrics
+	34, // 4: strims.metrics.v1.Metrics.network:type_name -> strims.metrics.v1.NetworkMetrics
+	35, // 5: strims.metrics.v1.Metrics.transfer:type_name -> strims.metrics.v1.TransferMetrics
+	36, // 6: strims.metrics.v1.Metrics.replication:type_name -> strims.metrics.v1.ReplicationMetrics
+	37, // 7: strims.metrics.v1.Metrics.directory:type_name -> strims.metrics.v1.DirectoryNetworkMetrics
+	41, // 8: strims.metrics.v1.Metrics.chat:type_name -> strims.metrics.v1.ChatMetrics
+	42, // 9: strims.metrics.v1.Metrics.whispers:type_name -> strims.metrics.v1.WhisperMetrics
+	43, // 10: strims.metrics.v1.Metrics.video:type_name -> strims.metrics.v1.VideoMetrics
+	46, // 11: strims.metrics.v1.Metrics.debug:type_name -> strims.metrics.v1.DebugMetrics
 	10, // 12: strims.metrics.v1.NodeMetrics.host:type_name -> strims.metrics.v1.HostMetrics
 	11, // 13: strims.metrics.v1.NodeMetrics.vpn:type_name -> strims.metrics.v1.VpnMetrics
 	12, // 14: strims.metrics.v1.NodeMetrics.driver:type_name -> strims.metrics.v1.DriverMetrics
@@ -6149,13 +6288,13 @@ var file_metrics_v1_metrics_proto_depIdxs = []int32{
 	18, // 25: strims.metrics.v1.SwarmInfo.store:type_name -> strims.metrics.v1.StoreInfo
 	19, // 26: strims.metrics.v1.SwarmInfo.scheduler:type_name -> strims.metrics.v1.SwarmSchedulerStats
 	21, // 27: strims.metrics.v1.SwarmInfo.push:type_name -> strims.metrics.v1.PushStats
-	46, // 28: strims.metrics.v1.PushParent.peer:type_name -> google.protobuf.UInt64Value
-	47, // 29: strims.metrics.v1.PushParent.lag:type_name -> google.protobuf.Int64Value
-	47, // 30: strims.metrics.v1.PushParent.deadline:type_name -> google.protobuf.Int64Value
+	48, // 28: strims.metrics.v1.PushParent.peer:type_name -> google.protobuf.UInt64Value
+	49, // 29: strims.metrics.v1.PushParent.lag:type_name -> google.protobuf.Int64Value
+	49, // 30: strims.metrics.v1.PushParent.deadline:type_name -> google.protobuf.Int64Value
 	1,  // 31: strims.metrics.v1.PushStats.mode:type_name -> strims.metrics.v1.PushMode
 	20, // 32: strims.metrics.v1.PushStats.parents:type_name -> strims.metrics.v1.PushParent
-	48, // 33: strims.metrics.v1.PushStats.interior:type_name -> google.protobuf.UInt32Value
-	46, // 34: strims.metrics.v1.RunnerPeerInfo.qos_weight:type_name -> google.protobuf.UInt64Value
+	50, // 33: strims.metrics.v1.PushStats.interior:type_name -> google.protobuf.UInt32Value
+	48, // 34: strims.metrics.v1.RunnerPeerInfo.qos_weight:type_name -> google.protobuf.UInt64Value
 	23, // 35: strims.metrics.v1.RunnerPeerInfo.queues:type_name -> strims.metrics.v1.PeerStats
 	25, // 36: strims.metrics.v1.RunnerPeerInfo.metrics:type_name -> strims.metrics.v1.MetricsSnapshot
 	26, // 37: strims.metrics.v1.RunnerPeerInfo.writer:type_name -> strims.metrics.v1.WriterInfo
@@ -6168,25 +6307,27 @@ var file_metrics_v1_metrics_proto_depIdxs = []int32{
 	30, // 44: strims.metrics.v1.ChannelStats.inbound:type_name -> strims.metrics.v1.ChannelMetrics
 	30, // 45: strims.metrics.v1.ChannelStats.outbound:type_name -> strims.metrics.v1.ChannelMetrics
 	2,  // 46: strims.metrics.v1.ChannelSchedulerStats.controller:type_name -> strims.metrics.v1.RequestControllerKind
-	36, // 47: strims.metrics.v1.DirectoryNetworkMetrics.metrics:type_name -> strims.metrics.v1.DirectoryMetrics
-	37, // 48: strims.metrics.v1.DirectoryMetrics.server:type_name -> strims.metrics.v1.DirectoryServerMetrics
-	38, // 49: strims.metrics.v1.DirectoryMetrics.view:type_name -> strims.metrics.v1.DirectoryViewMetrics
-	43, // 50: strims.metrics.v1.VideoMetrics.ingress:type_name -> strims.metrics.v1.IngressMetrics
-	42, // 51: strims.metrics.v1.VideoMetrics.transcode:type_name -> strims.metrics.v1.TranscodeMetrics
-	49, // 52: strims.metrics.v1.DebugMetrics.mock_streams:type_name -> strims.debug.v1.MockStream
-	45, // 53: strims.metrics.v1.DebugMetrics.readers:type_name -> strims.metrics.v1.MockStreamReader
-	46, // 54: strims.metrics.v1.MockStreamReader.id:type_name -> google.protobuf.UInt64Value
-	47, // 55: strims.metrics.v1.MockStreamReader.latency:type_name -> google.protobuf.Int64Value
-	47, // 56: strims.metrics.v1.MockStreamReader.last_segment_at:type_name -> google.protobuf.Int64Value
-	3,  // 57: strims.metrics.v1.MetricsFrontend.ReadMetrics:input_type -> strims.metrics.v1.ReadMetricsRequest
-	5,  // 58: strims.metrics.v1.MetricsFrontend.WatchMetrics:input_type -> strims.metrics.v1.WatchMetricsRequest
-	4,  // 59: strims.metrics.v1.MetricsFrontend.ReadMetrics:output_type -> strims.metrics.v1.ReadMetricsResponse
-	6,  // 60: strims.metrics.v1.MetricsFrontend.WatchMetrics:output_type -> strims.metrics.v1.WatchMetricsResponse
-	59, // [59:61] is the sub-list for method output_type
-	57, // [57:59] is the sub-list for method input_type
-	57, // [57:57] is the sub-list for extension type_name
-	57, // [57:57] is the sub-list for extension extendee
-	0,  // [0:57] is the sub-list for field type_name
+	32, // 47: strims.metrics.v1.NetworkInfo.index:type_name -> strims.metrics.v1.IndexHolders
+	33, // 48: strims.metrics.v1.IndexHolders.holders:type_name -> strims.metrics.v1.IndexHolder
+	38, // 49: strims.metrics.v1.DirectoryNetworkMetrics.metrics:type_name -> strims.metrics.v1.DirectoryMetrics
+	39, // 50: strims.metrics.v1.DirectoryMetrics.server:type_name -> strims.metrics.v1.DirectoryServerMetrics
+	40, // 51: strims.metrics.v1.DirectoryMetrics.view:type_name -> strims.metrics.v1.DirectoryViewMetrics
+	45, // 52: strims.metrics.v1.VideoMetrics.ingress:type_name -> strims.metrics.v1.IngressMetrics
+	44, // 53: strims.metrics.v1.VideoMetrics.transcode:type_name -> strims.metrics.v1.TranscodeMetrics
+	51, // 54: strims.metrics.v1.DebugMetrics.mock_streams:type_name -> strims.debug.v1.MockStream
+	47, // 55: strims.metrics.v1.DebugMetrics.readers:type_name -> strims.metrics.v1.MockStreamReader
+	48, // 56: strims.metrics.v1.MockStreamReader.id:type_name -> google.protobuf.UInt64Value
+	49, // 57: strims.metrics.v1.MockStreamReader.latency:type_name -> google.protobuf.Int64Value
+	49, // 58: strims.metrics.v1.MockStreamReader.last_segment_at:type_name -> google.protobuf.Int64Value
+	3,  // 59: strims.metrics.v1.MetricsFrontend.ReadMetrics:input_type -> strims.metrics.v1.ReadMetricsRequest
+	5,  // 60: strims.metrics.v1.MetricsFrontend.WatchMetrics:input_type -> strims.metrics.v1.WatchMetricsRequest
+	4,  // 61: strims.metrics.v1.MetricsFrontend.ReadMetrics:output_type -> strims.metrics.v1.ReadMetricsResponse
+	6,  // 62: strims.metrics.v1.MetricsFrontend.WatchMetrics:output_type -> strims.metrics.v1.WatchMetricsResponse
+	61, // [61:63] is the sub-list for method output_type
+	59, // [59:61] is the sub-list for method input_type
+	59, // [59:59] is the sub-list for extension type_name
+	59, // [59:59] is the sub-list for extension extendee
+	0,  // [0:59] is the sub-list for field type_name
 }
 
 func init() { file_metrics_v1_metrics_proto_init() }
@@ -6200,7 +6341,7 @@ func file_metrics_v1_metrics_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_metrics_v1_metrics_proto_rawDesc), len(file_metrics_v1_metrics_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   43,
+			NumMessages:   45,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

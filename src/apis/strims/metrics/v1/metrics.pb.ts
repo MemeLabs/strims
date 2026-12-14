@@ -1329,6 +1329,12 @@ export type ISwarmInfo = {
   readers?: bigint;
   readersWaiting?: bigint;
   publishers?: bigint;
+  /**
+   * Bytes of data written to the swarm's peers since it was added, under
+   * any controller: DATA and INTEGRITY messages and their share of frame
+   * headers.
+   */
+  uploadBytes?: bigint;
 }
 
 export class SwarmInfo {
@@ -1343,6 +1349,12 @@ export class SwarmInfo {
   readers: bigint;
   readersWaiting: bigint;
   publishers: bigint;
+  /**
+   * Bytes of data written to the swarm's peers since it was added, under
+   * any controller: DATA and INTEGRITY messages and their share of frame
+   * headers.
+   */
+  uploadBytes: bigint;
 
   constructor(v?: ISwarmInfo) {
     this.swarm = v?.swarm || BigInt(0);
@@ -1355,6 +1367,7 @@ export class SwarmInfo {
     this.readers = v?.readers || BigInt(0);
     this.readersWaiting = v?.readersWaiting || BigInt(0);
     this.publishers = v?.publishers || BigInt(0);
+    this.uploadBytes = v?.uploadBytes || BigInt(0);
   }
 
   static encode(m: SwarmInfo, w?: Writer): Writer {
@@ -1369,6 +1382,7 @@ export class SwarmInfo {
     if (m.readers) w.uint32(64).uint64(m.readers);
     if (m.readersWaiting) w.uint32(72).uint64(m.readersWaiting);
     if (m.publishers) w.uint32(80).uint64(m.publishers);
+    if (m.uploadBytes) w.uint32(88).uint64(m.uploadBytes);
     return w;
   }
 
@@ -1409,6 +1423,9 @@ export class SwarmInfo {
         break;
         case 10:
         m.publishers = r.uint64();
+        break;
+        case 11:
+        m.uploadBytes = r.uint64();
         break;
         default:
         r.skipType(tag & 7, tag >>> 3);
@@ -2740,6 +2757,11 @@ export type INetworkInfo = {
   routedLinks?: bigint;
   queued?: bigint;
   topology?: bigint;
+  /**
+   * The peer index's records whose publishers are the network's links, by
+   * hash, less those of this profile's own devices.
+   */
+  index?: IIndexHolders[];
 }
 
 export class NetworkInfo {
@@ -2748,6 +2770,11 @@ export class NetworkInfo {
   routedLinks: bigint;
   queued: bigint;
   topology: bigint;
+  /**
+   * The peer index's records whose publishers are the network's links, by
+   * hash, less those of this profile's own devices.
+   */
+  index: IndexHolders[];
 
   constructor(v?: INetworkInfo) {
     this.network = v?.network || BigInt(0);
@@ -2755,6 +2782,7 @@ export class NetworkInfo {
     this.routedLinks = v?.routedLinks || BigInt(0);
     this.queued = v?.queued || BigInt(0);
     this.topology = v?.topology || BigInt(0);
+    this.index = v?.index ? v.index.map(v => new IndexHolders(v)) : [];
   }
 
   static encode(m: NetworkInfo, w?: Writer): Writer {
@@ -2764,6 +2792,7 @@ export class NetworkInfo {
     if (m.routedLinks) w.uint32(24).uint64(m.routedLinks);
     if (m.queued) w.uint32(32).uint64(m.queued);
     if (m.topology) w.uint32(40).uint64(m.topology);
+    for (const v of m.index) IndexHolders.encode(v, w.uint32(50).fork()).ldelim();
     return w;
   }
 
@@ -2789,6 +2818,111 @@ export class NetworkInfo {
         break;
         case 5:
         m.topology = r.uint64();
+        break;
+        case 6:
+        m.index.push(IndexHolders.decode(r, r.uint32()));
+        break;
+        default:
+        r.skipType(tag & 7, tag >>> 3);
+        break;
+      }
+    }
+    r.leave(parentEnd);
+    return m;
+  }
+}
+
+/** The holders of one peer index hash, by host. */
+export type IIndexHolders = {
+  hash?: Uint8Array;
+  holders?: IIndexHolder[];
+}
+
+/** The holders of one peer index hash, by host. */
+export class IndexHolders {
+  hash: Uint8Array;
+  holders: IndexHolder[];
+
+  constructor(v?: IIndexHolders) {
+    this.hash = v?.hash || new Uint8Array();
+    this.holders = v?.holders ? v.holders.map(v => new IndexHolder(v)) : [];
+  }
+
+  static encode(m: IndexHolders, w?: Writer): Writer {
+    if (!w) w = new Writer();
+    if (m.hash.length) w.uint32(10).bytes(m.hash);
+    for (const v of m.holders) IndexHolder.encode(v, w.uint32(18).fork()).ldelim();
+    return w;
+  }
+
+  static decode(r: Reader | Uint8Array, length?: number): IndexHolders {
+    r = r instanceof Reader ? r : new Reader(r);
+    const parentEnd = r.enter(length);
+    const end = r.end;
+    const m = new IndexHolders();
+    while (r.pos < end) {
+      const tag = r.uint32();
+      switch (tag >> 3) {
+        case 1:
+        m.hash = r.bytes();
+        break;
+        case 2:
+        m.holders.push(IndexHolder.decode(r, r.uint32()));
+        break;
+        default:
+        r.skipType(tag & 7, tag >>> 3);
+        break;
+      }
+    }
+    r.leave(parentEnd);
+    return m;
+  }
+}
+
+/**
+ * A record's publisher: the first 4 bytes of the SHA-256 of its host id,
+ * and the /24 (IPv4, 3 bytes) or /48 (IPv6, 6 bytes) of the link its record
+ * came over, empty when unknown.
+ */
+export type IIndexHolder = {
+  host?: Uint8Array;
+  prefix?: Uint8Array;
+}
+
+/**
+ * A record's publisher: the first 4 bytes of the SHA-256 of its host id,
+ * and the /24 (IPv4, 3 bytes) or /48 (IPv6, 6 bytes) of the link its record
+ * came over, empty when unknown.
+ */
+export class IndexHolder {
+  host: Uint8Array;
+  prefix: Uint8Array;
+
+  constructor(v?: IIndexHolder) {
+    this.host = v?.host || new Uint8Array();
+    this.prefix = v?.prefix || new Uint8Array();
+  }
+
+  static encode(m: IndexHolder, w?: Writer): Writer {
+    if (!w) w = new Writer();
+    if (m.host.length) w.uint32(10).bytes(m.host);
+    if (m.prefix.length) w.uint32(18).bytes(m.prefix);
+    return w;
+  }
+
+  static decode(r: Reader | Uint8Array, length?: number): IndexHolder {
+    r = r instanceof Reader ? r : new Reader(r);
+    const parentEnd = r.enter(length);
+    const end = r.end;
+    const m = new IndexHolder();
+    while (r.pos < end) {
+      const tag = r.uint32();
+      switch (tag >> 3) {
+        case 1:
+        m.host = r.bytes();
+        break;
+        case 2:
+        m.prefix = r.bytes();
         break;
         default:
         r.skipType(tag & 7, tag >>> 3);

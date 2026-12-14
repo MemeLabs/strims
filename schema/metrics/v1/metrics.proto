@@ -214,6 +214,10 @@ message SwarmInfo {
   uint64 readers = 8;
   uint64 readers_waiting = 9;
   uint64 publishers = 10;
+  // Bytes of data written to the swarm's peers since it was added, under
+  // any controller: DATA and INTEGRITY messages and their share of frame
+  // headers.
+  uint64 upload_bytes = 11;
 }
 
 message StoreInfo {
@@ -407,6 +411,23 @@ message NetworkInfo {
   uint64 routed_links = 3;
   uint64 queued = 4;
   uint64 topology = 5;
+  // The peer index's records whose publishers are the network's links, by
+  // hash, less those of this profile's own devices.
+  repeated IndexHolders index = 6;
+}
+
+// The holders of one peer index hash, by host.
+message IndexHolders {
+  bytes hash = 1;
+  repeated IndexHolder holders = 2;
+}
+
+// A record's publisher: the first 4 bytes of the SHA-256 of its host id,
+// and the /24 (IPv4, 3 bytes) or /48 (IPv6, 6 bytes) of the link its record
+// came over, empty when unknown.
+message IndexHolder {
+  bytes host = 1;
+  bytes prefix = 2;
 }
 
 message NetworkMetrics {

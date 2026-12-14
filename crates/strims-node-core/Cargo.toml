@@ -32,6 +32,8 @@ strims-video.workspace = true
 strims-debug.workspace = true
 strims-session.workspace = true
 thiserror.workspace = true
+# The index holders' host hashes (`IndexHolder::host`).
+sha2.workspace = true
 tracing.workspace = true
 slotmap.workspace = true
 rand_core.workspace = true

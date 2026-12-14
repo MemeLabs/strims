@@ -45,7 +45,7 @@ use crate::message_filter::{CIPHER_OVERHEAD, MessageCipher, NONCE_LEN};
 use crate::message_id_lru::MessageIdLru;
 use crate::network::{Backlog, Handler, Link, Network, NextHopMap};
 use crate::peer_exchange::{ExchangeOutcome, PeerExchangeService};
-use crate::peer_index::{PeerIndexHost, PeerIndexService, PeerIndexStore};
+use crate::peer_index::{PeerIndexHost, PeerIndexService, PeerIndexStore, Prefix};
 use crate::topology::Topology;
 use crate::{
     Error, ExchangeId, HashTableGetId, LinkDescription, NetworkId, PeerIndexSearchId, VnicHost,
@@ -357,6 +357,8 @@ pub(crate) struct Inbound<'a> {
     /// to limit their reach.
     pub(crate) lead: usize,
     pub(crate) verified: Option<bool>,
+    /// The link it arrived over; `None` for this host's own.
+    pub(crate) link: Option<PeerKey>,
     /// Plaintext.
     pub(crate) body: &'a [u8],
 }
@@ -545,6 +547,7 @@ impl<H: Copy> Host<H> {
         tag: T,
     ) -> Result<(), Error> {
         let host_id = vnic.peer(peer).ok_or(Error::UnknownPeer)?.host_id();
+        let prefix = vnic.link_remote(peer).map(|a| Prefix::of(a.ip()));
         let network = self.networks.get_mut(net).ok_or(Error::NetworkNotFound)?;
         if let Some(&old) = network.by_host.get(&host_id) {
             if old == peer {
@@ -581,6 +584,7 @@ impl<H: Copy> Host<H> {
             peer,
             Link {
                 host_id,
+                prefix,
                 src_port,
                 writer,
                 max_body,
@@ -806,6 +810,7 @@ impl<H: Copy> Host<H> {
                 hops: 0,
                 lead: 0,
                 verified: (self.config.verify != VerifyMode::Off).then_some(true),
+                link: None,
                 body,
             };
             self.call_handler(now, net, &inbound, None)?;
@@ -1189,7 +1194,7 @@ impl<H: Copy> Host<H> {
         };
         let h = u8::try_from(hops).unwrap_or(u8::MAX);
         match self.recent.insert_hops(now, (store_id, id), h) {
-            None => self.handle_message(now, net, &msg, verified),
+            None => self.handle_message(now, net, peer, &msg, verified),
             // A unicast copy that took fewer hops than every earlier one
             // can still get further: relay it, but don't deliver it again.
             // At most MAX_MESSAGE_HOPS times per message. (Not broadcasts:
@@ -1231,6 +1236,7 @@ impl<H: Copy> Host<H> {
         &mut self,
         now: Time,
         net: NetworkId,
+        link: PeerKey,
         msg: &MessageView<'_>,
         verified: Option<bool>,
     ) -> Result<(), Error> {
@@ -1246,6 +1252,7 @@ impl<H: Copy> Host<H> {
             hops,
             lead,
             verified,
+            link: Some(link),
             body: msg.body,
         };
         let encrypted = h.flags & M_ENCRYPT != 0;

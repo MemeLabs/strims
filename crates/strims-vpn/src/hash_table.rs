@@ -740,6 +740,7 @@ mod tests {
             hops: 2,
             lead: 1,
             verified: None,
+            link: None,
             body: &body,
         };
         host.hash_table_handle(now(), net, &msg).unwrap();
