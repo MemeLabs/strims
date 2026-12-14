@@ -150,6 +150,7 @@ type plan struct {
 }
 
 func (c *Controller) Step(ctx context.Context, env fleet.Env) (*fleet.Desired, error) {
+	c.viewer.MaxCommitment = max(c.Horizon, time.Hour)
 	v, err := c.viewer.View(ctx, env)
 	if err != nil {
 		return nil, err

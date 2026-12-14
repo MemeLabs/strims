@@ -43,11 +43,14 @@ func (r *RelayView) Region() string { return r.Place.Hub.Region() }
 // its last catalog while it fails.
 type Viewer struct {
 	CatalogTTL time.Duration
-	at         map[string]time.Time
-	offerings  map[string][]Offering
-	index      map[string]map[cloud.PlanAt]int
-	plans      map[string]map[string]cloud.Plan
-	places     map[string]map[string]geo.Place
+	// MaxCommitment leaves out the offers whose default term commits
+	// longer; 0 leaves none out.
+	MaxCommitment time.Duration
+	at            map[string]time.Time
+	offerings     map[string][]Offering
+	index         map[string]map[cloud.PlanAt]int
+	plans         map[string]map[string]cloud.Plan
+	places        map[string]map[string]geo.Place
 }
 
 // NewView reads the accounts' catalogs and availability beside the
@@ -124,7 +127,8 @@ func (vw *Viewer) View(ctx context.Context, env Env) (*View, error) {
 			}
 		}
 		for i := range os {
-			if orderable[i] && cloud.Fits(av.Quotas, os[i].Plan, os[i].Offer.Location) {
+			committed := vw.MaxCommitment > 0 && os[i].Offer.Terms[0].Commitment > vw.MaxCommitment
+			if orderable[i] && !committed && cloud.Fits(av.Quotas, os[i].Plan, os[i].Offer.Location) {
 				v.Offerings = append(v.Offerings, &os[i])
 			}
 		}

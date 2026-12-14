@@ -33,7 +33,7 @@ type Controller struct {
 
 // New returns the static fleet with its defaults.
 func New() *Controller {
-	return &Controller{MinViewers: 10, MinMbps: 150, viewer: fleet.Viewer{CatalogTTL: 6 * time.Hour}, seen: map[string]bool{}}
+	return &Controller{MinViewers: 10, MinMbps: 150, viewer: fleet.Viewer{CatalogTTL: 6 * time.Hour, MaxCommitment: time.Hour}, seen: map[string]bool{}}
 }
 
 func (c *Controller) Name() string            { return "static" }

@@ -104,3 +104,42 @@ func TestViewStepsThroughADownAccount(t *testing.T) {
 		t.Errorf("b's relay %+v", r)
 	}
 }
+
+// committed is an account whose default term commits for a month.
+type committed struct{ account }
+
+func (a *committed) Catalog(ctx context.Context) (*cloud.Catalog, error) {
+	c, err := a.account.Catalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c.Offers[0].Terms[0] = cloud.Term{Name: "monthly", Increment: cloud.Month, Commitment: cloud.Month, Rate: cloud.Money{Amount: 5, Currency: "EUR"}}
+	return c, nil
+}
+
+// TestViewBoundsCommitment: a commitment past MaxCommitment leaves the
+// view's offers.
+func TestViewBoundsCommitment(t *testing.T) {
+	var ok error
+	e := &env{
+		now: time.Date(2027, 1, 4, 0, 0, 0, 0, time.UTC),
+		as:  &fleet.Accounts{List: []fleet.Account{&account{"a", &ok}, &committed{account{"m", &ok}}}, FX: cloud.FX{Base: "EUR"}},
+		tel: &fleet.Telemetry{},
+	}
+	for _, tc := range []struct {
+		max  time.Duration
+		want []string
+	}{{0, []string{"a", "m"}}, {time.Hour, []string{"a"}}, {cloud.Month, []string{"a", "m"}}} {
+		v, err := (&fleet.Viewer{MaxCommitment: tc.max}).View(context.Background(), e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, o := range v.Offerings {
+			got = append(got, o.Account)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("MaxCommitment %s: offers of %v, want %v", tc.max, got, tc.want)
+		}
+	}
+}
