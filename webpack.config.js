@@ -500,15 +500,16 @@ module.exports = (env, argv) => {
             host: "0.0.0.0",
             proxy: [
               {
-                context: "/manage",
-                target: "ws://localhost:8083",
+                // A local strims-svc's one server (README.md's headless
+                // service): its API at /manage, its bootstrap API, and its
+                // node's links, which a node in the page dials as
+                // wss://<LAN IP>:8080/<hex key>.
+                context: (pathname) =>
+                  pathname === "/manage" ||
+                  pathname.startsWith("/api/v1/") ||
+                  /^\/[0-9a-f]{64}$/.test(pathname),
+                target: "http://localhost:8083",
                 ws: true,
-              },
-              {
-                // A local native node's bootstrap API, on its HLS listener
-                // (--hls-listen 127.0.0.1:8084).
-                context: "/api/v1",
-                target: "http://localhost:8084",
                 // The browser's response closing ends the upstream request
                 // (httpxy, http-proxy-middleware's proxy, does so too; this
                 // doesn't depend on it): a closed event stream would hold its
@@ -535,13 +536,6 @@ module.exports = (env, argv) => {
                     });
                   },
                 },
-              },
-              {
-                // A local native node's WS listener, which a node in the page
-                // dials as wss://<LAN IP>:8080/<hex key>.
-                context: (pathname) => /^\/[0-9a-f]{64}$/.test(pathname),
-                target: "ws://localhost:8082",
-                ws: true,
               },
             ],
           },

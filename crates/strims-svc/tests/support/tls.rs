@@ -11,7 +11,7 @@ use std::sync::Arc;
 use data_encoding::BASE64;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
-use strims_svc::Svc;
+use strims_svc::{Service, Svc};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
@@ -181,7 +181,7 @@ pub async fn connect_wss(
     client: &TlsConnector,
     name: &str,
 ) -> Result<Ui, tungstenite::Error> {
-    let addr = svc.api_addr();
+    let addr = svc.addr(Service::Api).expect("an API server");
     let stream = connect(client, addr, name).await?;
     let url = format!("wss://{name}:{}/api", addr.port());
     let (ws, resp) =

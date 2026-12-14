@@ -23,15 +23,16 @@ https://docs.vmware.com/en/VMware-Adapter-for-SAP-Landscape-Management/2.1.0/Ins
 ios:
 https://www.theictguy.co.uk/adding-trusted-root-certificates-to-ios14/
 
-strims-svc serves HLS over https with the same pair, for test devices that
-trust `development-ca.crt`:
+strims-svc serves over https with the same pair, for test devices that
+trust `development-ca.crt`: here HLS and the node's links, which advertise
+`wss://<IP.1>:8443/<key>`:
 
 ```
-strims-svc ... --hls-listen 0.0.0.0:8443 --public-ip <IP.1> \
-  --tls-cert hack/tls/development.crt --tls-key hack/tls/development.key
+strims-svc ... --public-ip <IP.1> \
+  --server tls=0.0.0.0:8443,cert=hack/tls/development.crt,key=hack/tls/development.key \
+  --serve hls,links=tls
 ```
 
-`--api-tls` serves the API over wss:// with it too, and `--ws-tls` the
-node's `--ws-listen` links, which advertise `wss://<IP.1>:<port>/<key>`.
+`--serve api=tls` puts the API on it too, over wss://.
 Native nodes dialing them trust the CA with `--tls-ca
 hack/tls/development-ca.crt`.

@@ -75,13 +75,14 @@ deployment tooling, which is written in Go.
    profile's node at a time. `--help` lists its options.
 
    ```sh
-   $ cargo run --release -p strims-svc -- --db ./strims.redb \
-       --api-path /manage --ws-listen 127.0.0.1:8082 --allow-insecure-ws
+   $ cargo run --release -p strims-svc -- --db ./strims.redb --api-path /manage \
+       --server dev=127.0.0.1:8083 --serve api,links=dev --allow-insecure-ws
    ```
 
-   The webpack dev server proxies `wss://<dev machine IP>:8080/manage` to the
-   service's API on port 8083, and `wss://<dev machine IP>:8080/<hex key>` to
-   its node's WebSocket listener on port 8082.
+   `--server` defines an HTTP server and `--serve` puts services on it: here
+   the API and its node's WebSocket links share one. The webpack dev server
+   proxies `wss://<dev machine IP>:8080/manage` and
+   `wss://<dev machine IP>:8080/<hex key>` to it.
 
 1. In the web ui click `new login`, toggle the `advanced` options, enter
    `wss://<dev machine IP>:8080/manage` and sign up. The profile's node runs in
@@ -197,7 +198,7 @@ the token where the new device's store is.
 The watch page lists a network's streams and plays one in a click, without a
 profile set up first: the page's node makes a profile of its own and joins the
 network from an invitation the headless service vends. The service serves this
-for networks its profile owns, over the bootstrap API on its HLS listener
+for networks its profile owns, over the bootstrap API
 (`/api/v1/directory/events`, `/api/v1/directory/thumbnails/...`,
 `/api/v1/invitation/<network key>`).
 
@@ -209,28 +210,29 @@ for networks its profile owns, over the bootstrap API on its HLS listener
 
    ```sh
    $ printf %s '<password>' > ./owner.password
-   $ cargo run --release -p strims-svc -- --db ./strims.redb \
-       --api-path /manage --ws-listen 127.0.0.1:8082 --allow-insecure-ws \
-       --hls-listen 127.0.0.1:8084 \
+   $ cargo run --release -p strims-svc -- --db ./strims.redb --api-path /manage \
+       --server dev=127.0.0.1:8083 --serve api,links,hls,bootstrap=dev \
+       --allow-insecure-ws \
        --profile <name> --profile-password-file ./owner.password \
        --bootstrap-network <network key> \
        --bootstrap-ws-url wss://<dev machine IP>:8080
    ```
 
    The webpack dev server proxies `https://<dev machine IP>:8080/api/v1` to
-   the HLS listener on port 8084. The invitations' bootstrap client dials
+   the same server. The invitations' bootstrap client dials
    `--bootstrap-ws-url` and the profile's key, the URL the dev server proxies
-   to the node's WebSocket listener: a browser dials only `wss://`.
+   to the node's links: a browser dials only `wss://`.
 
 1. Open `https://<dev machine IP>:8080/watch` and click a stream.
 
-Outside the dev server, give the HLS listener a certificate (`--tls-cert`,
-`--tls-key`) so browsers reach the API over HTTP/2, and serve `--ws-listen`
-over TLS with it too (`--ws-tls`) for a `wss://` `--bootstrap-ws-url`. The page (`watch.html`
-in `dist/web`, served for `/watch` and every path under it) asks the API on
-its own origin; one served from another origin is built with
-`WATCH_API_URL=https://<the HLS listener's host:port> pnpm exec webpack --mode
-production`. Every invitation the API
+Outside the dev server, serve the links, HLS and the bootstrap API on one
+server with a certificate (`--server public=[::]:443,cert=<path>,key=<path>
+--serve links,hls,bootstrap=public`), for a `wss://` `--bootstrap-ws-url`,
+and keep the API on a server only its operator reaches: whoever reaches it
+can sign up and run the node. The page (`watch.html` in `dist/web`, served
+for `/watch` and every path under it) asks the API on its own origin; one
+served from another origin is built with `WATCH_API_URL=https://<the public
+server's host:port> pnpm exec webpack --mode production`. Every invitation the API
 vends is the owner's, and the owner's invitations admit any number of
 newcomers until they expire.
 

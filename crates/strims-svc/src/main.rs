@@ -13,7 +13,7 @@ mod memory;
 
 use std::process::ExitCode;
 
-use strims_svc::{Svc, cli};
+use strims_svc::{Service, Svc, cli};
 use tokio::task::LocalSet;
 use tracing_subscriber::EnvFilter;
 
@@ -61,10 +61,7 @@ fn main() -> ExitCode {
     };
     rt.block_on(LocalSet::new().run_until(async {
         let path = config.api_path.clone();
-        let (hls_tls, api_tls) = config
-            .tls
-            .as_ref()
-            .map_or((false, false), |t| (true, t.api));
+        let servers = config.servers.clone();
         let svc = match Svc::start(config).await {
             Ok(svc) => svc,
             Err(e) => {
@@ -72,16 +69,23 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        tracing::info!(address = %svc.api_addr(), %path, tls = api_tls, "serving the UI");
-        if let Some(address) = svc.hls_addr() {
-            match svc.hls_base_url() {
-                "" => tracing::warn!(
-                    %address,
-                    tls = hls_tls,
-                    "serving HLS; playlist URLs need the HLS config's public address"
-                ),
-                base_url => tracing::info!(%address, base_url, tls = hls_tls, "serving HLS"),
-            }
+        for server in &servers {
+            let services: Vec<&str> = server.services.iter().map(|s| s.name()).collect();
+            let address = server.services.first().and_then(|&s| svc.addr(s));
+            tracing::info!(
+                address = %address.map_or_else(String::new, |a| a.to_string()),
+                services = services.join(","),
+                tls = server.tls.is_some(),
+                "serving"
+            );
+        }
+        if svc.addr(Service::Api).is_some() {
+            tracing::info!(%path, "the UI connects at the API path");
+        }
+        if svc.addr(Service::Hls).is_some() && svc.hls_base_url().is_empty() {
+            tracing::warn!("serving HLS; playlist URLs need the HLS config's public address");
+        } else if svc.addr(Service::Hls).is_some() {
+            tracing::info!(base_url = svc.hls_base_url(), "HLS playlist URLs");
         }
         if let Err(e) = tokio::signal::ctrl_c().await {
             tracing::warn!(error = %e, "can't wait for ctrl-c; running until killed");

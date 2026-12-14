@@ -117,6 +117,7 @@ pub mod capture;
 pub mod clock;
 pub mod codec;
 pub mod fetch;
+mod ingress;
 mod link;
 pub mod link_tls;
 mod model_rtc;
@@ -156,6 +157,7 @@ pub use event::{
     ChannelInfo, DriverMetrics, IndexHolder, IndexHolders, LinkInfo, NetworkInfo, NodeEvent,
     NodeMetrics, PeerInfo, RunnerMetrics, RunnerPeerInfo, StoreInfo, SwarmInfo, WriterInfo,
 };
+pub use ingress::{AcceptedWs, LinkIngress};
 pub use link_tls::LinkTls;
 pub use model_rtc::{
     ANSWER_TRANSIT, Flights, GATHER_TAIL, LinkSetup, OFFER_TRANSIT, SetupDraws, Spread, Turns,

@@ -48,8 +48,8 @@ streaming method's responses one JSON line each. The request is JSON
 schema's field names (camelCase too on input), bytes in base64, 64-bit
 integers as strings (numbers too on input), enums by name.
   --api <url>               a running service's API (default
-                            ws://127.0.0.1:8083/api: its --api-listen and
-                            --api-path)
+                            ws://127.0.0.1:8083/api: the service's default
+                            server and --api-path)
   --ca <path>               a PEM file of roots a wss:// API's certificate
                             may chain to, besides the public ones
   --db <path>               with no service running on this store: run one

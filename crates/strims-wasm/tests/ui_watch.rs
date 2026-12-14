@@ -8,12 +8,12 @@
 //! on it, and turns its RTMP ingress on; the service restarts with the
 //! profile headless and the network on its bootstrap API, whose
 //! invitations dial a `wss://` URL: a TLS-terminating proxy, with a
-//! self-signed certificate the browser accepts, in front of the node's
-//! WebSocket listener. ffmpeg publishes a test pattern (H.264 and AAC) to
+//! self-signed certificate the browser accepts, in front of the server of
+//! the node's WebSocket links. ffmpeg publishes a test pattern (H.264 and AAC) to
 //! the channel. One origin serves the production bundle (`npx webpack
 //! --mode production`, as `ui_smoke` builds it), the watch page at
-//! `/watch`, and pipes `/api/v1` to the service's HLS listener, as a
-//! reverse proxy in front of both would.
+//! `/watch`, and pipes `/api/v1` to the service's server of HLS and the
+//! bootstrap API, as a reverse proxy in front of both would.
 //!
 //! A fresh Firefox profile opens `/watch`: the channel's tile shows, its
 //! thumbnail from the API. One click on it opens the stream: the page's
@@ -59,7 +59,6 @@ use rustls::ServerConfig;
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use serde_json::{Value, json};
 use strims_crypto::CertificateChain;
-use strims_node::app::AppConfig;
 use strims_proto::auth::v1::sign_in_request::{Credentials, Password};
 use strims_proto::auth::v1::{AuthFrontendClient, SignInRequest, SignUpRequest};
 use strims_proto::network::v1::directory::listing_snippet_image::SourceOneof;
@@ -73,7 +72,7 @@ use strims_proto::video::v1::{
     VideoIngressGetChannelUrlRequest, VideoIngressSetConfigRequest,
 };
 use strims_rpc::{Client, Config as RpcConfig, connect};
-use strims_svc::{BootstrapConfig, Config, Db, ProfileLogin, Svc};
+use strims_svc::{BootstrapConfig, Config, Db, ProfileLogin, Service, Svc};
 use support::browser::{Bundle, Unavailable, build};
 use support::webdriver::Session;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -194,7 +193,7 @@ where
 
 /// A UI's connection to `svc`'s API.
 async fn connect_ui(svc: &Svc) -> Client {
-    let url = format!("ws://{}/api", svc.api_addr());
+    let url = format!("ws://{}/api", svc.addr(Service::Api).unwrap());
     let max = RpcConfig::frontend().max_message_bytes + 16;
     let config = WebSocketConfig::default()
         .max_message_size(Some(max))
@@ -212,16 +211,15 @@ fn network_key(cert: &Certificate) -> Vec<u8> {
         .to_vec()
 }
 
-/// The service's config over the store `db`: its API and node on
-/// 127.0.0.1.
+/// The service's config over the store `db`: one server on 127.0.0.1 of
+/// its API and its node's links.
 fn config(db: &Path) -> Config {
     Config {
-        api_listen: "127.0.0.1:0".into(),
+        servers: vec![strims_svc::ServerConfig::new(
+            "127.0.0.1:0",
+            [Service::Api, Service::Links],
+        )],
         db: Db::File(db.to_owned()),
-        app: AppConfig {
-            ws_listen: Some("127.0.0.1:0".into()),
-            ..AppConfig::default()
-        },
         ..Config::default()
     }
 }
@@ -608,9 +606,17 @@ async fn one_click_on_a_watch_tile_joins_the_network_and_plays_the_stream() {
                 SocketAddr::from(([127, 0, 0, 1], ws_port)),
                 accepted.clone(),
             );
-            let defaults = config(&db);
             let svc = Svc::start(Config {
-                hls_listen: Some("127.0.0.1:0".into()),
+                servers: vec![
+                    strims_svc::ServerConfig::new(
+                        format!("127.0.0.1:{ws_port}"),
+                        [Service::Api, Service::Links],
+                    ),
+                    strims_svc::ServerConfig::new(
+                        "127.0.0.1:0",
+                        [Service::Hls, Service::Bootstrap],
+                    ),
+                ],
                 profile: Some(ProfileLogin {
                     name: OWNER.into(),
                     password: PASSWORD.into(),
@@ -619,11 +625,7 @@ async fn one_click_on_a_watch_tile_joins_the_network_and_plays_the_stream() {
                     networks: vec![owned.net.clone()],
                     ws_url: format!("wss://127.0.0.1:{proxy_port}/"),
                 }),
-                app: AppConfig {
-                    ws_listen: Some(format!("127.0.0.1:{ws_port}")),
-                    ..defaults.app.clone()
-                },
-                ..defaults
+                ..config(&db)
             })
             .await
             .unwrap();
@@ -655,7 +657,7 @@ async fn one_click_on_a_watch_tile_joins_the_network_and_plays_the_stream() {
                 url.server_addr, url.stream_key
             ));
 
-            let (origin, _front) = front(bundle, svc.hls_addr().unwrap()).await;
+            let (origin, _front) = front(bundle, svc.addr(Service::Hls).unwrap()).await;
             let prefs = json!({
                 "devtools.console.stdout.content": true,
                 "media.autoplay.default": 0,

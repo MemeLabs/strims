@@ -14,7 +14,9 @@
 //! - WebSocket: a listener of its own upgrades at `/<hex profile key>` and
 //!   answers 404 elsewhere; then `LinkConfig::ws`. A `wss://` dial runs
 //!   TLS before the upgrade, as does the listener when it has a
-//!   certificate ([`LinkTls`]).
+//!   certificate ([`LinkTls`]). A node whose links a server outside it
+//!   accepts takes them from a [`LinkIngress`](crate::ingress::LinkIngress)
+//!   instead.
 //!
 //! `NodeConfig::dial_timeout` bounds a dial's connect, TLS and upgrade,
 //! and an accepted connection's wait for its `TCPMuxInit`, or its TLS and
@@ -142,7 +144,7 @@ async fn connect<N: Net>(
 
 /// Applies the send-queue options. They are best effort: a socket that
 /// refuses them still carries the link, with the kernel's default queue.
-fn send_queue<N: Net>(net: &N, stream: &N::TcpStream, io: &IoConfig) -> Option<u32> {
+pub(crate) fn send_queue<N: Net>(net: &N, stream: &N::TcpStream, io: &IoConfig) -> Option<u32> {
     net.configure_tcp_send_queue(stream, &io.tcp_socket)
         .unwrap_or_else(|e| {
             tracing::debug!(error = %e, "tcp send queue options");

@@ -6,12 +6,9 @@
 //! when the files change.
 //!
 //! [`Tls::load`] reads the chain and its key, which must match. The
-//! listeners take their configs from [`Tls::hls`] and [`Tls::api`] at each
+//! servers take their configs from [`Tls::h2`] or [`Tls::http1`] at each
 //! accept, so a reload reaches the connections accepted after it, and the
-//! connections open before keep the certificate their handshake took. The
-//! node's WebSocket listener runs on tasks of its own and takes
-//! [`Tls::links`] once: its certificate resolver hands each handshake the
-//! certificate loaded last, so a reload reaches its links the same way.
+//! connections open before keep the certificate their handshake took.
 //! [`watch`] checks the files every
 //! [`TlsConfig::reload_interval`](crate::TlsConfig::reload_interval): a
 //! change of either file's modification time or length loads both again.
@@ -31,17 +28,16 @@ use rustls::crypto::CryptoProvider;
 use rustls::pki_types::pem::{self, PemObject};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use rustls::server::{ServerSessionMemoryCache, StoresServerSessions};
-use rustls::sign::CertifiedKey;
 use tokio_rustls::TlsAcceptor;
 
 use crate::TlsConfig;
 
 /// HTTP/2's ALPN protocol id.
 pub(crate) const H2: &[u8] = b"h2";
-/// The ALPN protocols the HLS listener speaks, by preference. A client
-/// that offers none takes HTTP/1.1.
-const HLS_ALPN: &[&[u8]] = &[H2, b"http/1.1"];
-/// The sessions kept for resumption, across the listeners.
+/// The ALPN protocols of a server that answers HTTP requests, by
+/// preference. A client that offers none takes HTTP/1.1.
+const H2_ALPN: &[&[u8]] = &[H2, b"http/1.1"];
+/// The sessions kept for resumption, across the servers.
 const SESSION_CACHE: usize = 256;
 
 /// Why the certificate didn't load.
@@ -211,48 +207,6 @@ fn der_element(der: &[u8]) -> Option<(u8, &[u8], &[u8])> {
     Some((tag, contents, rest))
 }
 
-use link_certificate::LinkCertificate;
-
-mod link_certificate {
-    //! The node's WebSocket listener's certificate, which its tasks on the
-    //! runtime's threads read at each handshake and a reload replaces:
-    //! rustls's resolvers are `Send + Sync`, so the certificate sits
-    //! behind a lock, written once a reload and otherwise only read.
-
-    #![allow(clippy::disallowed_types)]
-
-    use std::sync::{Arc, PoisonError, RwLock};
-
-    use rustls::server::{ClientHello, ResolvesServerCert};
-    use rustls::sign::CertifiedKey;
-
-    /// The certificate loaded last.
-    #[derive(Debug)]
-    pub(super) struct LinkCertificate(RwLock<Arc<CertifiedKey>>);
-
-    impl LinkCertificate {
-        pub(super) fn new(key: Arc<CertifiedKey>) -> Self {
-            LinkCertificate(RwLock::new(key))
-        }
-
-        /// Serves `key` from the next handshake on.
-        pub(super) fn set(&self, key: Arc<CertifiedKey>) {
-            *self.0.write().unwrap_or_else(PoisonError::into_inner) = key;
-        }
-    }
-
-    impl ResolvesServerCert for LinkCertificate {
-        fn resolve(&self, _: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
-            Some(
-                self.0
-                    .read()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .clone(),
-            )
-        }
-    }
-}
-
 /// A file's modification time and length, `None` when it can't be read.
 type Stamp = Option<(SystemTime, u64)>;
 
@@ -261,7 +215,7 @@ fn stamp(path: &Path) -> Stamp {
     Some((m.modified().ok()?, m.len()))
 }
 
-/// The listeners' TLS configs, and the files they were loaded from.
+/// The servers' TLS configs, and the files they were loaded from.
 pub(crate) struct Tls {
     cert_path: PathBuf,
     key_path: PathBuf,
@@ -269,44 +223,31 @@ pub(crate) struct Tls {
     provider: Arc<CryptoProvider>,
     sessions: Arc<dyn StoresServerSessions>,
     state: RefCell<State>,
-    /// The node's WebSocket listener's config, over `link_cert`.
-    links: Arc<ServerConfig>,
-    link_cert: Arc<LinkCertificate>,
 }
 
 struct State {
-    hls: TlsAcceptor,
-    api: TlsAcceptor,
+    h2: TlsAcceptor,
+    http1: TlsAcceptor,
     /// The files' stamps at the last load or attempt.
     stamps: [Stamp; 2],
 }
 
 impl Tls {
-    /// Loads `config`'s certificate: the listeners' TLS, and the
+    /// Loads `config`'s certificate: the servers' TLS, and the
     /// certificate.
     pub(crate) fn load(config: &TlsConfig) -> Result<(Tls, Certificate), TlsError> {
         let stamps = [stamp(&config.cert_path), stamp(&config.key_path)];
         let cert = Certificate::load(&config.cert_path, &config.key_path)?;
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let sessions: Arc<dyn StoresServerSessions> = ServerSessionMemoryCache::new(SESSION_CACHE);
-        let (hls, api) = acceptors(&cert, &provider, &sessions)?;
-        let link_cert = Arc::new(LinkCertificate::new(certified(&cert, &provider)?));
-        let mut links = ServerConfig::builder_with_provider(provider.clone())
-            .with_safe_default_protocol_versions()
-            .map_err(TlsError::Rejected)?
-            .with_no_client_auth()
-            .with_cert_resolver(link_cert.clone());
-        // Like the API's, links negotiate no protocol.
-        links.session_storage = sessions.clone();
+        let (h2, http1) = acceptors(&cert, &provider, &sessions)?;
         let tls = Tls {
             cert_path: config.cert_path.clone(),
             key_path: config.key_path.clone(),
             reload_interval: config.reload_interval,
             provider,
             sessions,
-            state: RefCell::new(State { hls, api, stamps }),
-            links: Arc::new(links),
-            link_cert,
+            state: RefCell::new(State { h2, http1, stamps }),
         };
         Ok((tls, cert))
     }
@@ -316,19 +257,16 @@ impl Tls {
         self.reload_interval
     }
 
-    /// The HLS listener's TLS, as now loaded.
-    pub(crate) fn hls(&self) -> TlsAcceptor {
-        self.state.borrow().hls.clone()
+    /// The TLS of a server that answers HTTP requests, offering HTTP/2,
+    /// as now loaded.
+    pub(crate) fn h2(&self) -> TlsAcceptor {
+        self.state.borrow().h2.clone()
     }
 
-    /// The API listener's TLS, as now loaded.
-    pub(crate) fn api(&self) -> TlsAcceptor {
-        self.state.borrow().api.clone()
-    }
-
-    /// The node's WebSocket listener's TLS, which serves every reload.
-    pub(crate) fn links(&self) -> Arc<ServerConfig> {
-        self.links.clone()
+    /// The TLS of a server that only takes WebSocket upgrades, which
+    /// negotiates no protocol, as now loaded.
+    pub(crate) fn http1(&self) -> TlsAcceptor {
+        self.state.borrow().http1.clone()
     }
 
     /// Loads the files again if either changed since the last load or
@@ -343,26 +281,17 @@ impl Tls {
         }
         self.state.borrow_mut().stamps = stamps;
         let loaded = Certificate::load(&self.cert_path, &self.key_path).and_then(|cert| {
-            let (hls, api) = acceptors(&cert, &self.provider, &self.sessions)?;
-            let link = certified(&cert, &self.provider)?;
+            let (h2, http1) = acceptors(&cert, &self.provider, &self.sessions)?;
             let mut state = self.state.borrow_mut();
-            state.hls = hls;
-            state.api = api;
-            self.link_cert.set(link);
+            state.h2 = h2;
+            state.http1 = http1;
             Ok(cert)
         });
         Some(loaded)
     }
 }
 
-/// `cert` as a resolver serves it, its key checked against the chain.
-fn certified(cert: &Certificate, provider: &CryptoProvider) -> Result<Arc<CertifiedKey>, TlsError> {
-    CertifiedKey::from_der(cert.chain.clone(), cert.key.clone_key(), provider)
-        .map(Arc::new)
-        .map_err(TlsError::Rejected)
-}
-
-/// The HLS and API listeners' TLS with `cert`.
+/// The [`Tls::h2`] and [`Tls::http1`] configs with `cert`.
 fn acceptors(
     cert: &Certificate,
     provider: &Arc<CryptoProvider>,
@@ -379,14 +308,15 @@ fn acceptors(
         c.session_storage = sessions.clone();
         Ok(TlsAcceptor::from(Arc::new(c)))
     };
-    // The API negotiates no protocol: WebSocket upgrades take HTTP/1.1.
-    Ok((config(HLS_ALPN)?, config(&[])?))
+    // WebSocket upgrades take HTTP/1.1.
+    Ok((config(H2_ALPN)?, config(&[])?))
 }
 
 /// Checks `tls`'s files every reload interval and serves a renewed
 /// certificate, until aborted. `hosts` are the hosts the service
-/// advertised over TLS when it started (the HLS URLs', the node's link
-/// URIs'), which a renewal that doesn't name them leaves as they are.
+/// advertised over this certificate when it started (the HLS URLs', the
+/// node's link URIs'), which a renewal that doesn't name them leaves as
+/// they are.
 pub(crate) async fn watch(tls: Rc<Tls>, hosts: Vec<String>) {
     loop {
         tokio::time::sleep(tls.reload_interval).await;
@@ -568,7 +498,7 @@ mod tests {
         let (cert, key, _) = self_signed(&["a.example"]);
         let (cert_path, key_path) = write(&dir, &cert, &key);
         let (tls, _) = Tls::load(&TlsConfig::new(&cert_path, &key_path)).unwrap();
-        let before = tls.hls();
+        let before = tls.h2();
 
         // A renewal written one file at a time: the new certificate with
         // the old key fails once, then loads with its key.
@@ -576,16 +506,16 @@ mod tests {
         std::fs::write(&cert_path, &renewed).unwrap();
         assert!(matches!(tls.reload(), Some(Err(TlsError::Rejected(_)))));
         assert!(tls.reload().is_none(), "a failed pair is tried once");
-        assert!(Arc::ptr_eq(before.config(), tls.hls().config()));
+        assert!(Arc::ptr_eq(before.config(), tls.h2().config()));
         // File times may not move between writes this close together, so
         // the renewed key differs in length too.
         std::fs::write(&key_path, format!("{renewed_key}\n")).unwrap();
         let cert = tls.reload().unwrap().unwrap();
         assert_eq!(cert.dns_names(), ["b.example", "a.example"]);
-        assert!(!Arc::ptr_eq(before.config(), tls.hls().config()));
+        assert!(!Arc::ptr_eq(before.config(), tls.h2().config()));
         assert!(Arc::ptr_eq(
             &before.config().session_storage,
-            &tls.api().config().session_storage
+            &tls.http1().config().session_storage
         ));
         assert!(tls.reload().is_none());
 

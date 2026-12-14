@@ -19,13 +19,6 @@ resource "hcloud_firewall" "relay" {
     port        = "443"
     source_ips  = ["0.0.0.0/0", "::/0"]
   }
-  rule {
-    description = "relay https"
-    direction   = "in"
-    protocol    = "tcp"
-    port        = "8443"
-    source_ips  = ["0.0.0.0/0", "::/0"]
-  }
   # From any relay the controller buys; WireGuard drops unknown peers'.
   rule {
     description = "wireguard"

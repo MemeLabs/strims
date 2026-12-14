@@ -26,7 +26,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{self, Message};
 
 use super::ProfileLogin;
-use crate::{Config, Db, Svc};
+use crate::{Config, Db, ServerConfig, Service, Svc};
 
 /// The API a running service serves by default.
 pub const DEFAULT_API: &str = "ws://127.0.0.1:8083/api";
@@ -61,7 +61,7 @@ impl Connection {
                     return Err(missing_store(path));
                 }
                 let config = Config {
-                    api_listen: "127.0.0.1:0".into(),
+                    servers: vec![ServerConfig::new("127.0.0.1:0", [Service::Api])],
                     db: Db::File(path.clone()),
                     ..Config::default()
                 };
@@ -72,7 +72,8 @@ impl Connection {
                         path.display()
                     )
                 })?;
-                let client = dial(&format!("ws://{}{api_path}", svc.api_addr()), None).await?;
+                let api = svc.addr(Service::Api).ok_or("the service serves no API")?;
+                let client = dial(&format!("ws://{api}{api_path}"), None).await?;
                 Ok(Connection {
                     client,
                     svc: Some(svc),

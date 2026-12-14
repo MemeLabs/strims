@@ -1,19 +1,28 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The headless service: runs a profile's node, serves the UI's frontend
-//! RPC over WebSocket, and serves the node's HLS streams over HTTP, each
-//! with TLS when given a certificate, as the node's WebSocket links can
-//! be.
+//! The headless service: runs a profile's node, and serves the UI's
+//! frontend RPC, the node's WebSocket links, its HLS streams and the
+//! bootstrap API on the HTTP servers its config defines.
 //!
 //! [`Svc`] opens the profiles' stores in one redb file, runs their
 //! sessions through a [`Manager`] with the node session factory
-//! ([`NodeFactory`]), and accepts the UI's WebSocket connections on its
-//! API address at its API path. A connection starts with only the auth
-//! service bound; signing in or up starts the profile's node and binds its
-//! frontends on the connection. A process runs one profile's node at a
-//! time. Each start records the sign-in on the profile's record of this
-//! device, named [`Config::device`] when it is set.
+//! ([`NodeFactory`]), and accepts the UI's WebSocket connections at its
+//! API path. A connection starts with only the auth service bound;
+//! signing in or up starts the profile's node and binds its frontends on
+//! the connection. A process runs one profile's node at a time. Each
+//! start records the sign-in on the profile's record of this device,
+//! named [`Config::device`] when it is set.
+//!
+//! # Servers
+//!
+//! Each of [`Config::servers`] listens on its address, over TLS with its
+//! certificate if it has one, and serves the [`Service`]s it names
+//! ([`server`] routes its connections). A service no server names isn't
+//! served, and none is served twice: one server may serve all four, or
+//! each its own. The API creates profiles and runs their nodes for
+//! whoever reaches it, so a public node serves it only on a private
+//! address.
 //!
 //! # Connections
 //!
@@ -27,17 +36,16 @@
 //!
 //! # HLS
 //!
-//! With [`Config::hls_listen`], the service answers players' HTTP
-//! requests for the running profile's HLS streams there, over TLS with
-//! [`Config::tls`], from the factory's
-//! [`HlsRoutes`](strims_video::hls::HlsRoutes), within the HTTP bounds of
-//! [`HlsSettings`](strims_video::HlsSettings). The node's video control
-//! then supports HLS egress
+//! With a server serving [`Service::Hls`], the service answers players'
+//! HTTP requests for the running profile's HLS streams there, from the
+//! factory's [`HlsRoutes`](strims_video::hls::HlsRoutes), within the HTTP
+//! bounds of [`HlsSettings`](strims_video::HlsSettings). The node's video
+//! control then supports HLS egress
 //! ([`HlsSettings::serve`](strims_video::HlsSettings::serve)), and its
 //! playlist URLs start with
 //! [`HlsSettings::base_url`](strims_video::HlsSettings::base_url) when
 //! the device's HLS config names no public server address. Without the
-//! listener, HLS egress is unsupported.
+//! server, HLS egress is unsupported.
 //!
 //! The playlists are low-latency HLS with parts of
 //! [`HlsSettings::part_target`](strims_video::HlsSettings::part_target)
@@ -48,10 +56,10 @@
 //! starts): a player that loads parts holds
 //! a blocking reload and the hinted part open, each answered as its part
 //! comes, over HTTP/2 on one connection. Safari plays parts at low
-//! latency only over HTTP/2, so only with [`Config::tls`].
+//! latency only over HTTP/2, so only over TLS.
 //!
-//! An empty base URL becomes one at the listener's port. Without TLS, it
-//! is `http://` and the listener's IP, or for an unspecified address
+//! An empty base URL becomes one at the server's port. Without TLS, it
+//! is `http://` and the server's IP, or for an unspecified address
 //! [`AppConfig::public_ip`], else [`AppConfig::ws_public_hostname`]. Over
 //! TLS, it is `https://` and the first of those three the certificate
 //! names, else the first host the certificate names (a DNS name that isn't
@@ -61,28 +69,26 @@
 //!
 //! # TLS
 //!
-//! With [`Config::tls`], the HLS listener serves HTTPS, HTTP/2 to the
-//! players whose handshake offers it and HTTP/1.1 to the others, with
-//! [`TlsConfig::api`] the API takes `wss://` connections, and with
-//! [`TlsConfig::links`] the node's WebSocket listener
-//! ([`AppConfig::ws_listen`]) takes `wss://` links, all with the
+//! A server with a [`TlsConfig`] serves HTTPS and `wss://` with the
 //! operator's certificate: a PEM file of its chain, the service's own
 //! certificate first, and one of its private key. The service doesn't
-//! start unless both load and match. A connection's handshake counts
-//! toward the time it has for its request head
-//! ([`HlsSettings::request_head_timeout`](strims_video::HlsSettings::request_head_timeout))
-//! or its upgrade. Every [`TlsConfig::reload_interval`] the files are
-//! checked, and a renewed pair serves the connections accepted after it
-//! loads.
+//! start unless both load and match. HTTP/2 goes to the clients whose
+//! handshake offers it, on a server serving HLS or the bootstrap API, and
+//! HTTP/1.1 to the others. A connection's handshake counts toward the
+//! time it has for its request head
+//! ([`HlsSettings::request_head_timeout`](strims_video::HlsSettings::request_head_timeout)).
+//! Every [`TlsConfig::reload_interval`] the files are checked, and a
+//! renewed pair serves the connections accepted after it loads.
 //!
-//! The node's `wss://` link URIs name [`AppConfig::ws_public_hostname`]
-//! when it is set. Otherwise they name the first of
-//! [`AppConfig::public_ip`] and the listener's address that the
-//! certificate names, else the first host the certificate names, else
-//! the first of the two, with a warning: so a browser, which dials only
-//! `wss://`, reaches a node on a LAN at a URI its certificate verifies.
-//! Native nodes verify it with [`AppConfig::tls_roots`] besides the public
-//! roots, or not at all for a bootstrap client that skips verification.
+//! The node's `wss://` link URIs, from a server serving [`Service::Links`]
+//! over TLS, name [`AppConfig::ws_public_hostname`] when it is set.
+//! Otherwise they name the first of [`AppConfig::public_ip`] and the
+//! server's address that the certificate names, else the first host the
+//! certificate names, else the first of the two, with a warning: so a
+//! browser, which dials only `wss://`, reaches a node on a LAN at a URI
+//! its certificate verifies. Native nodes verify it with
+//! [`AppConfig::tls_roots`] besides the public roots, or not at all for a
+//! bootstrap client that skips verification.
 //!
 //! An HTTP/2 player makes one TLS handshake for all its requests. One that
 //! speaks only HTTP/1.1 makes one for each, since an HTTP/1.1 connection
@@ -125,10 +131,11 @@
 //!
 //! # Bootstrap API
 //!
-//! With [`Config::bootstrap`], the HLS listener also answers the bootstrap
-//! API under `/api/v1/` for the profile whose node runs, the headless one
-//! or the first a UI signs in, so a browser opens a stream of a network it
-//! isn't a member of yet in one step:
+//! With [`Config::bootstrap`] and a server serving [`Service::Bootstrap`],
+//! that server answers the bootstrap API under `/api/v1/` for the profile
+//! whose node runs, the headless one or the first a UI signs in, so a
+//! browser opens a stream of a network it isn't a member of yet in one
+//! step:
 //!
 //! - `GET /api/v1/directory/events`: a stream of the networks' media
 //!   listings, uvarint-delimited `FrontendWatchListingsResponse`s as the
@@ -144,8 +151,8 @@
 //! serves the networks the config names, or every network the profile
 //! owns when it names none: a network one of the profile's devices holds
 //! the CA of. A headless profile must own each network named, or the
-//! service doesn't start. Until a profile's node runs, and without the
-//! config, the API's paths answer 503.
+//! service doesn't start. Until a profile's node runs, the API's paths
+//! answer 503.
 //!
 //! # Threads
 //!
@@ -159,8 +166,10 @@ mod bootstrap;
 pub mod cli;
 mod http;
 mod http2;
+mod server;
 mod tls;
 
+use std::collections::BTreeSet;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -171,12 +180,15 @@ use strims_base::rng::DetRng;
 use strims_dao::Table;
 use strims_dao::schema::network::{Networks, is_owned, network_key};
 use strims_kv_redb::RedbKv;
-use strims_node::app::{AppConfig, AppRuntime, NodeFactory, NodeTimer, PsiMode, StartError};
+use strims_node::app::{
+    AppConfig, AppRuntime, NodeFactory, NodeTimer, PsiMode, StartError, WsListen,
+};
 use strims_node::{NodeInfo, SystemClock, TokioNet};
 use strims_session::{Manager, Session};
 use tokio::net::TcpListener;
 use tokio::task::{AbortHandle, spawn_local};
 
+use crate::server::{Served, Server};
 pub use crate::tls::TlsError;
 use crate::tls::{Certificate, Tls};
 
@@ -197,27 +209,22 @@ pub enum Db {
 /// How the service runs.
 #[derive(Clone)]
 pub struct Config {
-    /// `host:port` the API accepts the UI's connections on; port 0 picks
-    /// one.
-    pub api_listen: String,
+    /// The HTTP servers and what each serves (see
+    /// [Servers](crate#servers)).
+    pub servers: Vec<ServerConfig>,
     /// The path the API upgrades WebSocket connections at.
     pub api_path: String,
     pub db: Db,
     /// How a signed-in profile's node runs; by default its PSI sessions
-    /// compute on their own thread ([`PsiMode::Thread`]). The service sets
+    /// compute on their own thread ([`PsiMode::Thread`]). Its
+    /// [`ws_listen`](AppConfig::ws_listen) is the server's that serves
+    /// [`Service::Links`], so it is unset. The service sets
     /// [`HlsSettings::serve`](strims_video::HlsSettings::serve) in its
     /// video config, and fills an empty
     /// [`HlsSettings::base_url`](strims_video::HlsSettings::base_url).
     pub app: AppConfig,
     /// The most UI connections served at once.
     pub max_connections: usize,
-    /// `host:port` HLS is served to players on, over HTTP, or HTTPS with
-    /// [`tls`](Config::tls); port 0 picks one. `None` serves no HLS.
-    pub hls_listen: Option<String>,
-    /// The certificate HLS is served with over TLS, the API with
-    /// [`TlsConfig::api`], and the node's WebSocket links with
-    /// [`TlsConfig::links`]. `None` serves them all without TLS.
-    pub tls: Option<TlsConfig>,
     /// The profile whose node runs from the start
     /// ([headless](crate#headless-profile)); `None` starts a node only
     /// when a UI signs in.
@@ -225,10 +232,74 @@ pub struct Config {
     /// The name the profile's record of this device carries, written at
     /// each session start; `None` leaves the record's.
     pub device: Option<String>,
-    /// The [bootstrap API](crate#bootstrap-api), on the HLS listener for
-    /// the profile whose node runs: it needs
-    /// [`hls_listen`](Config::hls_listen).
+    /// The [bootstrap API](crate#bootstrap-api), on the server that serves
+    /// [`Service::Bootstrap`]: the two go together.
     pub bootstrap: Option<BootstrapConfig>,
+}
+
+/// An HTTP server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerConfig {
+    /// `host:port` it listens on; port 0 picks one.
+    pub listen: String,
+    /// Its certificate; `None` serves without TLS.
+    pub tls: Option<TlsConfig>,
+    /// What it serves.
+    pub services: BTreeSet<Service>,
+}
+
+impl ServerConfig {
+    /// A server on `listen` of `services`, without TLS.
+    pub fn new(listen: impl Into<String>, services: impl IntoIterator<Item = Service>) -> Self {
+        ServerConfig {
+            listen: listen.into(),
+            tls: None,
+            services: services.into_iter().collect(),
+        }
+    }
+}
+
+/// What a server serves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Service {
+    /// The UI's frontend RPC, at [`Config::api_path`].
+    Api,
+    /// The running node's WebSocket links, at `/<hex profile key>`.
+    Links,
+    /// The running profile's HLS streams.
+    Hls,
+    /// The [bootstrap API](crate#bootstrap-api), under `/api/v1/`.
+    Bootstrap,
+}
+
+impl Service {
+    pub const ALL: [Service; 4] = [
+        Service::Api,
+        Service::Links,
+        Service::Hls,
+        Service::Bootstrap,
+    ];
+
+    /// Its name on the command line.
+    pub fn name(self) -> &'static str {
+        match self {
+            Service::Api => "api",
+            Service::Links => "links",
+            Service::Hls => "hls",
+            Service::Bootstrap => "bootstrap",
+        }
+    }
+
+    /// The service named `name` on the command line.
+    pub fn from_name(name: &str) -> Option<Service> {
+        Service::ALL.into_iter().find(|s| s.name() == name)
+    }
+}
+
+impl std::fmt::Display for Service {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
 }
 
 /// A profile's name and password, which the service signs in with.
@@ -252,18 +323,18 @@ pub struct BootstrapConfig {
     /// The keys of the networks it serves, each one the running profile
     /// owns; empty serves every network the running profile owns.
     pub networks: Vec<Vec<u8>>,
-    /// The `ws://` or `wss://` URL the node's WebSocket listener is
-    /// reached at, without the profile key; a browser dials only `wss://`.
-    /// Its invitations' bootstrap client dials it and the running
-    /// profile's key in hex.
+    /// The `ws://` or `wss://` URL the node's links are reached at,
+    /// without the profile key; a browser dials only `wss://`. Its
+    /// invitations' bootstrap client dials it and the running profile's
+    /// key in hex.
     pub ws_url: String,
 }
 
 /// How often a [`TlsConfig`] checks its files by default.
 pub const DEFAULT_TLS_RELOAD_INTERVAL: StdDuration = StdDuration::from_secs(60);
 
-/// The operator's certificate, which the service's listeners serve TLS
-/// with (see [TLS](crate#tls)).
+/// The operator's certificate, which a server serves TLS with (see
+/// [TLS](crate#tls)).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TlsConfig {
     /// A PEM file of the certificate chain, the service's own certificate
@@ -272,34 +343,30 @@ pub struct TlsConfig {
     /// A PEM file of its private key, in PKCS #8, PKCS #1 (RSA) or SEC1
     /// (EC).
     pub key_path: PathBuf,
-    /// The API takes its connections over TLS too, as `wss://`.
-    pub api: bool,
-    /// The node's WebSocket listener takes its links over TLS too, as
-    /// `wss://`, and its link URIs say so.
-    pub links: bool,
     /// How often the files are checked for a renewed certificate; zero
     /// never checks.
     pub reload_interval: StdDuration,
 }
 
 impl TlsConfig {
-    /// The certificate in these files, for HLS alone, checked every
+    /// The certificate in these files, checked every
     /// [`DEFAULT_TLS_RELOAD_INTERVAL`].
     pub fn new(cert_path: impl Into<PathBuf>, key_path: impl Into<PathBuf>) -> TlsConfig {
         TlsConfig {
             cert_path: cert_path.into(),
             key_path: key_path.into(),
-            api: false,
-            links: false,
             reload_interval: DEFAULT_TLS_RELOAD_INTERVAL,
         }
     }
 }
 
+/// The address the API listens on by default.
+pub const DEFAULT_API_LISTEN: &str = "127.0.0.1:8083";
+
 impl Default for Config {
     fn default() -> Self {
         Config {
-            api_listen: "127.0.0.1:8083".to_owned(),
+            servers: vec![ServerConfig::new(DEFAULT_API_LISTEN, [Service::Api])],
             api_path: "/api".to_owned(),
             db: Db::Memory,
             app: AppConfig {
@@ -307,8 +374,6 @@ impl Default for Config {
                 ..AppConfig::default()
             },
             max_connections: 64,
-            hls_listen: None,
-            tls: None,
             profile: None,
             device: None,
             bootstrap: None,
@@ -319,12 +384,21 @@ impl Default for Config {
 /// Why the service didn't start.
 #[derive(Debug, thiserror::Error)]
 pub enum SvcError {
+    #[error("{0} is served by more than one server")]
+    ServedTwice(Service),
+    #[error("the server on {0} serves nothing")]
+    ServesNothing(String),
+    #[error("the bootstrap API's config and a server serving it go together")]
+    BootstrapConfig,
+    #[error("the node's WebSocket links are a server's (Service::Links), not app.ws_listen")]
+    WsListen,
     #[error("opening the store: {0}")]
     Store(#[from] strims_kv::Error),
-    #[error("listening for the API: {0}")]
-    Listen(#[from] std::io::Error),
-    #[error("listening for HLS: {0}")]
-    HlsListen(std::io::Error),
+    #[error("listening on {listen}: {source}")]
+    Listen {
+        listen: String,
+        source: std::io::Error,
+    },
     #[error("drawing a seed from OS entropy: {0}")]
     Entropy(#[from] getrandom::Error),
     #[error("checking the codec stage's ffmpeg: {0}")]
@@ -337,38 +411,44 @@ pub enum SvcError {
     Profile(StartError),
     #[error("reading the profile's networks: {0}")]
     Networks(strims_dao::Error),
-    #[error("the bootstrap API needs an HLS listener")]
-    BootstrapConfig,
     #[error("the bootstrap API's network {0} isn't one the profile owns")]
     NotOwner(String),
 }
 
-/// A running service. Dropping it stops serving the UI and HLS.
+/// A running service. Dropping it stops its servers.
 pub struct Svc {
     manager: Rc<SvcManager>,
-    api: Rc<api::Api>,
-    api_addr: SocketAddr,
-    accept: AbortHandle,
-    hls: Option<Hls>,
-    /// Checks the certificate's files for a renewal.
-    watch: Option<AbortHandle>,
+    servers: Vec<Running>,
+    /// The start of HLS playlist URLs; empty for none.
+    hls_base_url: String,
+    /// Check the certificates' files for renewals.
+    watch: Vec<AbortHandle>,
     /// The headless profile's session and node.
     headless: Option<(Rc<Session<RedbKv>>, Rc<SvcRuntime>)>,
 }
 
-/// The HLS server.
-struct Hls {
-    http: Rc<http::Http>,
+/// A server, serving.
+struct Running {
+    server: Rc<Server>,
     addr: SocketAddr,
-    base_url: String,
+    services: BTreeSet<Service>,
     accept: AbortHandle,
 }
 
+/// A certificate the servers serve, loaded once for all that name it.
+struct Loaded {
+    config: TlsConfig,
+    tls: Rc<Tls>,
+    cert: Certificate,
+    /// The hosts the service advertises over it.
+    hosts: Vec<String>,
+}
+
 impl Svc {
-    /// Opens the store and starts serving the API, and HLS if configured.
-    /// A config naming an ffmpeg for the codec stage starts only if
+    /// Opens the store and starts the servers. A config naming an ffmpeg
+    /// for the codec stage starts only if
     /// [`probe_ffmpeg`](strims_node::codec::probe_ffmpeg) takes it, and
-    /// one with a certificate only if it loads. Runs inside a tokio
+    /// one with certificates only if they load. Runs inside a tokio
     /// `LocalSet`. A start that fails has released the store when it
     /// returns, so another may open it.
     pub async fn start(config: Config) -> Result<Svc, SvcError> {
@@ -382,71 +462,105 @@ impl Svc {
     }
 
     async fn try_start(config: Config) -> Result<Svc, SvcError> {
-        if config.bootstrap.is_some() && config.hls_listen.is_none() {
-            return Err(SvcError::BootstrapConfig);
-        }
-        let (tls, cert) = match &config.tls {
-            Some(c) => {
-                let (tls, cert) = Tls::load(c)?;
-                (Some(Rc::new(tls)), Some(cert))
-            }
-            None => (None, None),
+        check(&config)?;
+        let serving = |service| {
+            config
+                .servers
+                .iter()
+                .position(|s| s.services.contains(&service))
         };
-        // The HLS address goes into the video config the factory takes.
-        let hls_listener = match &config.hls_listen {
-            Some(addr) => {
-                let listener = TcpListener::bind(addr).await.map_err(SvcError::HlsListen)?;
-                let addr = listener.local_addr().map_err(SvcError::HlsListen)?;
-                Some((listener, addr))
-            }
-            None => None,
-        };
-        let mut app = config.app;
-        app.video.hls.serve = hls_listener.is_some();
-        if let Some(floor) = app.video.hls.part_hold_back_floor()
-            && hls_listener.is_some()
-            && app.video.hls.part_hold_back < floor
-        {
-            tracing::warn!(
-                part_hold_back_ms = app.video.hls.part_hold_back.as_millis(),
-                floor_ms = floor.as_millis(),
-                "the HLS part hold-back is under three part targets: players start three part targets behind"
-            );
-        }
-        // The hosts a certificate renewal should name too.
-        let mut tls_hosts = Vec::new();
-        if let Some((_, addr)) = &hls_listener {
-            if app.video.hls.base_url.is_empty() {
-                if let Some(base) = hls_base_url(*addr, &app, cert.as_ref()) {
-                    if let Some(cert) = &cert {
-                        if !cert.valid_for(&base.host) {
-                            tracing::warn!(
-                                host = base.host,
-                                "the TLS certificate doesn't name the HLS URLs' host"
-                            );
-                        }
-                        tls_hosts.push(base.host);
-                    }
-                    app.video.hls.base_url = base.url;
+        // Each server's certificate, as an index into `loaded`.
+        let mut loaded: Vec<Loaded> = Vec::new();
+        let mut certs = Vec::with_capacity(config.servers.len());
+        for server in &config.servers {
+            let Some(c) = &server.tls else {
+                certs.push(None);
+                continue;
+            };
+            let same =
+                |l: &Loaded| l.config.cert_path == c.cert_path && l.config.key_path == c.key_path;
+            let i = match loaded.iter().position(same) {
+                Some(i) => i,
+                None => {
+                    let (tls, cert) = Tls::load(c)?;
+                    loaded.push(Loaded {
+                        config: c.clone(),
+                        tls: Rc::new(tls),
+                        cert,
+                        hosts: Vec::new(),
+                    });
+                    loaded.len() - 1
                 }
-            } else if cert.is_some() && has_scheme(&app.video.hls.base_url, "http://") {
+            };
+            certs.push(Some(i));
+        }
+        let mut listeners = Vec::with_capacity(config.servers.len());
+        for server in &config.servers {
+            let listen = |source| SvcError::Listen {
+                listen: server.listen.clone(),
+                source,
+            };
+            let listener = TcpListener::bind(&server.listen).await.map_err(listen)?;
+            let addr = listener.local_addr().map_err(listen)?;
+            listeners.push((listener, addr));
+        }
+
+        // The HLS address goes into the video config the factory takes.
+        let mut app = config.app;
+        let hls_at = serving(Service::Hls);
+        app.video.hls.serve = hls_at.is_some();
+        if let Some(i) = hls_at {
+            if let Some(floor) = app.video.hls.part_hold_back_floor()
+                && app.video.hls.part_hold_back < floor
+            {
                 tracing::warn!(
-                    base_url = app.video.hls.base_url,
-                    "HLS is served over TLS, but its base URL is http://"
+                    part_hold_back_ms = app.video.hls.part_hold_back.as_millis(),
+                    floor_ms = floor.as_millis(),
+                    "the HLS part hold-back is under three part targets: players start three part targets behind"
                 );
             }
+            let cert = certs.get(i).copied().flatten();
+            let addr = listeners.get(i).map(|(_, a)| *a);
+            if let Some(addr) = addr {
+                if app.video.hls.base_url.is_empty() {
+                    let loaded_cert = cert.and_then(|c| loaded.get(c)).map(|l| &l.cert);
+                    if let Some(base) = hls_base_url(addr, &app, loaded_cert) {
+                        if let Some(l) = cert.and_then(|c| loaded.get_mut(c)) {
+                            if !l.cert.valid_for(&base.host) {
+                                tracing::warn!(
+                                    host = base.host,
+                                    "the TLS certificate doesn't name the HLS URLs' host"
+                                );
+                            }
+                            l.hosts.push(base.host);
+                        }
+                        app.video.hls.base_url = base.url;
+                    }
+                } else if cert.is_some() && has_scheme(&app.video.hls.base_url, "http://") {
+                    tracing::warn!(
+                        base_url = app.video.hls.base_url,
+                        "HLS is served over TLS, but its base URL is http://"
+                    );
+                }
+            }
         }
-        if let (Some(tls), Some(cert), Some(listen)) = (&tls, &cert, &app.ws_listen)
-            && config.tls.as_ref().is_some_and(|t| t.links)
+        if let Some(i) = serving(Service::Links)
+            && let Some((_, addr)) = listeners.get(i)
         {
-            if let Some(host) = link_host(listen, &app, cert) {
-                if !cert.valid_for(&host) {
+            let cert = certs.get(i).copied().flatten();
+            if let Some(l) = cert.and_then(|c| loaded.get_mut(c))
+                && let Some(host) = link_host(&addr.to_string(), &app, &l.cert)
+            {
+                if !l.cert.valid_for(&host) {
                     tracing::warn!(host, "the TLS certificate doesn't name the link URIs' host");
                 }
-                tls_hosts.push(host.clone());
+                l.hosts.push(host.clone());
                 app.ws_public_hostname = host;
             }
-            app.ws_tls = Some(tls.links());
+            app.ws_listen = Some(WsListen::Served {
+                addr: *addr,
+                secure: cert.is_some(),
+            });
         }
         if let Some(ffmpeg) = &app.ffmpeg {
             let version = strims_node::codec::probe_ffmpeg(ffmpeg)
@@ -454,7 +568,7 @@ impl Svc {
                 .map_err(SvcError::Ffmpeg)?;
             tracing::info!(program = %ffmpeg.program.display(), version, "transcoding with ffmpeg");
         }
-        let hls_limits = http::Limits::new(&app.video.hls);
+        let limits = http::Limits::new(&app.video.hls);
         let hls_base_url = app.video.hls.base_url.clone();
 
         let kv = match &config.db {
@@ -482,72 +596,79 @@ impl Svc {
         if let (Some(b), Some((session, _))) = (&config.bootstrap, &headless) {
             check_owned(session, &b.networks).await?;
         }
-        let bootstrap = config.bootstrap.as_ref().map(|b| {
-            Rc::new(bootstrap::Bootstrap::new(
-                &manager,
-                b,
-                hls_limits.max_connections,
+
+        let api = serving(Service::Api).map(|_| {
+            Rc::new(api::Api::new(
+                manager.clone(),
+                config.api_path.clone(),
+                config.max_connections,
             ))
         });
-        let listener = TcpListener::bind(&config.api_listen).await?;
-        let api_addr = listener.local_addr()?;
-        let api_tls = tls
-            .clone()
-            .filter(|_| config.tls.as_ref().is_some_and(|t| t.api));
-        let api = Rc::new(api::Api::new(
-            manager.clone(),
-            config.api_path,
-            config.max_connections,
-            api_tls,
-        ));
-        let accept = spawn_local(api::accept(listener, api.clone())).abort_handle();
-        let hls = hls_listener.map(|(listener, addr)| {
+        let http = (hls_at.is_some() || serving(Service::Bootstrap).is_some()).then(|| {
             let mut http = http::Http::new(
                 manager.factory().hls_routes().clone(),
                 manager.timer().clone(),
-                hls_limits,
-                tls.clone(),
+                limits,
             );
-            if let Some(b) = bootstrap {
-                http = http.with_bootstrap(b);
+            if let Some(b) = &config.bootstrap {
+                http = http.with_bootstrap(Rc::new(bootstrap::Bootstrap::new(
+                    &manager,
+                    b,
+                    limits.max_connections,
+                )));
             }
-            let http = Rc::new(http);
-            let accept = spawn_local(http::accept(listener, http.clone())).abort_handle();
-            Hls {
-                http,
-                addr,
-                base_url: hls_base_url,
-                accept,
-            }
+            Rc::new(http)
         });
-        let watch = tls
-            .filter(|t| !t.reload_interval().is_zero())
-            .map(|t| spawn_local(tls::watch(t, tls_hosts)).abort_handle());
+        let links = manager.factory().link_ingress().clone();
+        let mut servers = Vec::with_capacity(config.servers.len());
+        for ((server, (listener, addr)), cert) in
+            config.servers.into_iter().zip(listeners).zip(certs)
+        {
+            let has = |s| server.services.contains(&s);
+            let served = Served {
+                api: api.clone().filter(|_| has(Service::Api)),
+                links: has(Service::Links).then(|| links.clone()),
+                http: http
+                    .clone()
+                    .filter(|_| has(Service::Hls) || has(Service::Bootstrap)),
+                routes: server::routes(&server.services),
+            };
+            let tls = cert.and_then(|c| loaded.get(c)).map(|l| l.tls.clone());
+            let s = Rc::new(Server::new(served, tls, &limits));
+            let accept = spawn_local(server::accept(listener, s.clone())).abort_handle();
+            servers.push(Running {
+                server: s,
+                addr,
+                services: server.services,
+                accept,
+            });
+        }
+        let watch = loaded
+            .into_iter()
+            .filter(|l| !l.tls.reload_interval().is_zero())
+            .map(|l| spawn_local(tls::watch(l.tls, l.hosts)).abort_handle())
+            .collect();
         Ok(Svc {
             manager,
-            api,
-            api_addr,
-            accept,
-            hls,
+            servers,
+            hls_base_url,
             watch,
             headless,
         })
     }
 
-    /// The address the API accepts connections on.
-    pub fn api_addr(&self) -> SocketAddr {
-        self.api_addr
-    }
-
-    /// The address HLS is served on, if it is.
-    pub fn hls_addr(&self) -> Option<SocketAddr> {
-        self.hls.as_ref().map(|h| h.addr)
+    /// The address of the server that serves `service`, if one does.
+    pub fn addr(&self, service: Service) -> Option<SocketAddr> {
+        self.servers
+            .iter()
+            .find(|r| r.services.contains(&service))
+            .map(|r| r.addr)
     }
 
     /// The start of HLS playlist URLs when the HLS config names no public
     /// server address; empty for none, and when HLS isn't served.
     pub fn hls_base_url(&self) -> &str {
-        self.hls.as_ref().map_or("", |h| h.base_url.as_str())
+        &self.hls_base_url
     }
 
     /// The running profile's node, once a sign-in started one.
@@ -561,7 +682,7 @@ impl Svc {
         session.profile.key.as_ref().map(|k| k.public.as_slice())
     }
 
-    /// Stops serving the UI and HLS, and stops the running node.
+    /// Stops the servers and the running node.
     pub async fn stop(self) {
         drop(self);
         tokio::task::yield_now().await;
@@ -570,16 +691,41 @@ impl Svc {
 
 impl Drop for Svc {
     fn drop(&mut self) {
-        self.accept.abort();
-        self.api.close();
-        if let Some(hls) = &self.hls {
-            hls.accept.abort();
-            hls.http.close();
+        for r in &self.servers {
+            r.accept.abort();
+            r.server.close();
         }
-        if let Some(watch) = &self.watch {
+        for watch in &self.watch {
             watch.abort();
         }
     }
+}
+
+/// Checks that `config`'s servers serve each service once at most, each
+/// something, and the bootstrap API with its config.
+fn check(config: &Config) -> Result<(), SvcError> {
+    for server in &config.servers {
+        if server.services.is_empty() {
+            return Err(SvcError::ServesNothing(server.listen.clone()));
+        }
+    }
+    for service in Service::ALL {
+        let servers = config.servers.iter();
+        if servers.filter(|s| s.services.contains(&service)).count() > 1 {
+            return Err(SvcError::ServedTwice(service));
+        }
+    }
+    let bootstrap_served = config
+        .servers
+        .iter()
+        .any(|s| s.services.contains(&Service::Bootstrap));
+    if bootstrap_served != config.bootstrap.is_some() {
+        return Err(SvcError::BootstrapConfig);
+    }
+    if config.app.ws_listen.is_some() {
+        return Err(SvcError::WsListen);
+    }
+    Ok(())
 }
 
 /// Signs in `login`'s profile and starts its session.
@@ -625,7 +771,7 @@ struct BaseUrl {
     host: String,
 }
 
-/// A host a player may reach the HLS listener at.
+/// A host a player may reach the HLS server at.
 #[derive(Clone)]
 enum Host {
     Ip(IpAddr),

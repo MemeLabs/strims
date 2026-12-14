@@ -51,7 +51,7 @@ use strims_proto::profile::v1::{
 };
 use strims_proto::replication::v1::{CreatePairingTokenRequest, ReplicationFrontendClient};
 use strims_rpc::Client;
-use strims_svc::{BootstrapConfig, Config, Db, Svc, SvcError};
+use strims_svc::{BootstrapConfig, Config, Db, ServerConfig, Service, Svc, SvcError};
 use support::tls::dir;
 use support::video::{STEP, Steps, request};
 use support::*;
@@ -67,12 +67,19 @@ const WS_URL: &str = "wss://relay.example";
 /// The most a record takes to reach another linked device of the profile.
 const REPLICATION: StdDuration = StdDuration::from_secs(120);
 
-/// A relay on the store `db`: no profile, named [`DEVICE`], with the
-/// bootstrap API on an HLS listener for every network its profile owns.
+/// A relay on the store `db`: no profile, named [`DEVICE`], its API on a
+/// server of its own, and its links, HLS and the bootstrap API, for every
+/// network its profile owns, on another.
 fn relay_config(db: &Path) -> Config {
     Config {
+        servers: vec![
+            ServerConfig::new("127.0.0.1:0", [Service::Api]),
+            ServerConfig::new(
+                "127.0.0.1:0",
+                [Service::Links, Service::Hls, Service::Bootstrap],
+            ),
+        ],
         db: Db::File(db.to_owned()),
-        hls_listen: Some("127.0.0.1:0".into()),
         device: Some(DEVICE.into()),
         bootstrap: Some(BootstrapConfig {
             networks: Vec::new(),
@@ -227,7 +234,7 @@ fn a_relay_signed_in_over_its_api_serves_its_profiles_networks() {
             let db = dir.join("relay.redb");
             let relay = Svc::start(relay_config(&db)).await.unwrap();
             assert!(relay.node_info().is_none());
-            let addr = relay.hls_addr().unwrap();
+            let addr = relay.addr(Service::Hls).unwrap();
             let path = format!("/api/v1/invitation/{}", BASE64URL_NOPAD.encode(&net));
             assert_eq!(request(addr, "GET", &path).await.status, 503);
             let events = request(addr, "GET", "/api/v1/directory/events").await;
@@ -288,7 +295,7 @@ fn a_relay_signed_in_over_its_api_serves_its_profiles_networks() {
                 ..relay_config(&db)
             })
             .await;
-            let addr = relay.hls_addr().unwrap();
+            let addr = relay.addr(Service::Hls).unwrap();
             assert_eq!(request(addr, "GET", &path).await.status, 503);
             let relay_ui = connect_ui(&relay).await;
             assert_eq!(sign_in(&relay_ui.client, NAME, None).await, relay_device);

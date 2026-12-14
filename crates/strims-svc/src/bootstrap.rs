@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The bootstrap API: what a browser needs to open a stream of a network
-//! it isn't a member of yet, in one step, served on the HLS listener under
-//! [`PREFIX`] for the networks [`BootstrapConfig::networks`] names, or for
+//! it isn't a member of yet, in one step, served under [`PREFIX`] on the
+//! server serving it (with HLS's connection bound) for the networks [`BootstrapConfig::networks`] names, or for
 //! every network the running profile owns when it names none. Each must be
 //! one the running profile owns ([`is_owned`]: one of its devices holds the
 //! network's CA), since its invitations then admit any number of newcomers
@@ -26,10 +26,10 @@
 //!   carries pings alone and ends after [`IDLE_STREAM`], so the client's
 //!   next one names those that started since. The client reconnects
 //!   whenever a stream ends, and starts its view over. At most
-//!   [`Bootstrap::max_streams`] are open at once, half the listener's
-//!   connections: over HTTP/1.1 each holds one, so the other routes keep
-//!   the rest, and a stream past the bound answers 503 rather than finding
-//!   the listener full.
+//!   [`Bootstrap::max_streams`] are open at once, half the connections HLS
+//!   and the bootstrap API share: over HTTP/1.1 each holds one, so the
+//!   other routes keep the rest, and a stream past the bound answers 503
+//!   rather than finding the bound reached.
 //! - `GET /api/v1/directory/thumbnails/<network>/<listing id>/<digest>`
 //!   answers the raster image of the listing's snippet whose SHA-256
 //!   ([`digest`] of its encoded `ListingSnippetImage`) the path names, in
@@ -52,7 +52,7 @@
 //! A snippet's images come from whichever member published its listing,
 //! and the API may share an origin with the UI, whose storage holds
 //! profile keys. So only raster images, which run no script, are served;
-//! with `nosniff` on every answer of the listener, a browser takes each as
+//! with `nosniff` on every answer of its routes and HLS's, a browser takes each as
 //! its type says, and [`POLICY`] sandboxes an answer opened as a page.
 
 use std::cell::Cell;

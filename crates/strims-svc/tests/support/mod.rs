@@ -14,7 +14,7 @@ use strims_crypto::CertificateChain;
 use strims_node::app::AppConfig;
 use strims_proto::types::Certificate;
 use strims_rpc::{Client, Config as RpcConfig, connect};
-use strims_svc::{Config, Db, Svc};
+use strims_svc::{Config, Db, ServerConfig, Service, Svc};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::task::{LocalSet, spawn_local};
 use tokio_tungstenite::WebSocketStream;
@@ -29,22 +29,30 @@ pub mod rtmp;
 pub mod tls;
 pub mod video;
 
-/// The config of a service on localhost: its API, and a node on TCP and
-/// WebSocket listeners, all on ports the OS picks, under the service's
-/// defaults otherwise.
+/// The config of a service on localhost: one server of its API and its
+/// node's WebSocket links, and a TCP listener, on ports the OS picks,
+/// under the service's defaults otherwise.
 pub fn local_config() -> Config {
     let defaults = Config::default();
     Config {
-        api_listen: "127.0.0.1:0".into(),
+        servers: vec![ServerConfig::new(
+            "127.0.0.1:0",
+            [Service::Api, Service::Links],
+        )],
         db: Db::Memory,
         app: AppConfig {
             tcp_listen: Some("127.0.0.1:0".into()),
-            ws_listen: Some("127.0.0.1:0".into()),
             allow_insecure_ws: true,
             ..defaults.app.clone()
         },
         ..defaults
     }
+}
+
+/// `config` with its first server serving `services` too.
+pub fn serving(mut config: Config, services: impl IntoIterator<Item = Service>) -> Config {
+    config.servers[0].services.extend(services);
+    config
 }
 
 /// A service of [`local_config`].
@@ -73,7 +81,8 @@ pub async fn connect_at(
     path: &str,
     cookie: Option<&str>,
 ) -> Result<Ui, tungstenite::Error> {
-    let mut req = format!("ws://{}{path}", svc.api_addr()).into_client_request()?;
+    let api = svc.addr(Service::Api).expect("an API server");
+    let mut req = format!("ws://{api}{path}").into_client_request()?;
     if let Some(c) = cookie {
         req.headers_mut()
             .insert(COOKIE, HeaderValue::from_str(c).unwrap());

@@ -16,7 +16,7 @@ use prost::Message;
 use strims_base::rng::det_rng;
 use strims_dao::auth;
 use strims_kv::MemoryKv;
-use strims_node::app::{AppConfig, AppRuntime, NodeFactory, NodeTimer, PsiMode};
+use strims_node::app::{AppConfig, AppRuntime, NodeFactory, NodeTimer, PsiMode, WsListen};
 use strims_node::psi::THREAD_NAME;
 use strims_node::{Clock, Node, SystemClock, TokioNet};
 use strims_proto::network::v1::bootstrap::{
@@ -132,7 +132,7 @@ impl Profile {
         .unwrap();
         let config = AppConfig {
             tcp_listen: Some("127.0.0.1:0".into()),
-            ws_listen: Some("127.0.0.1:0".into()),
+            ws_listen: Some(WsListen::Bind("127.0.0.1:0".into())),
             allow_insecure_ws: true,
             label: name.into(),
             psi: PsiMode::Thread,

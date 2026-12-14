@@ -81,7 +81,7 @@ use strims_proto::network::v1::{
     ListNetworksRequest, ListPeersRequest, Network, NetworkFrontendClient, WatchNetworksRequest,
 };
 use strims_rpc::{Client, ClientStream, Config as RpcConfig, connect};
-use strims_svc::{Config, Db, Svc};
+use strims_svc::{Config, Db, ServerConfig, Service, Svc};
 use support::browser::{Browser, PAGE_TIMEOUT, Socket};
 use tokio::task::{LocalSet, spawn_local};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
@@ -153,14 +153,16 @@ async fn connect_page(browser: &mut Browser) -> Client {
     client_over(ws)
 }
 
-/// The native service: an in-memory store, a node that accepts WebSocket
-/// links on 127.0.0.1, and the API on 127.0.0.1.
+/// The native service: an in-memory store, and one server on 127.0.0.1
+/// of the API and its node's WebSocket links.
 async fn native_service() -> Svc {
     Svc::start(Config {
-        api_listen: "127.0.0.1:0".into(),
+        servers: vec![ServerConfig::new(
+            "127.0.0.1:0",
+            [Service::Api, Service::Links],
+        )],
         db: Db::Memory,
         app: AppConfig {
-            ws_listen: Some("127.0.0.1:0".into()),
             allow_insecure_ws: true,
             ..AppConfig::default()
         },
@@ -172,7 +174,7 @@ async fn native_service() -> Svc {
 
 /// The UI's connection to `svc`'s API.
 async fn connect_native(svc: &Svc) -> Client {
-    let url = format!("ws://{}/api", svc.api_addr());
+    let url = format!("ws://{}/api", svc.addr(Service::Api).unwrap());
     let max = RpcConfig::frontend().max_message_bytes + 16;
     let config = WebSocketConfig::default()
         .max_message_size(Some(max))

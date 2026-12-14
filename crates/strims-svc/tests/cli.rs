@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use serde_json::Value;
-use strims_svc::{Config, Db, Svc, TlsConfig};
+use strims_svc::{Config, Db, ServerConfig, Service, Svc, TlsConfig};
 use support::tls::TestCert;
 use tokio::io::AsyncWriteExt as _;
 use tokio::process::Command;
@@ -140,7 +140,7 @@ fn network_names(list: &Value) -> Vec<String> {
 
 async fn service_on(db: &Path) -> Svc {
     Svc::start(Config {
-        api_listen: "127.0.0.1:0".into(),
+        servers: vec![ServerConfig::new("127.0.0.1:0", [Service::Api])],
         db: Db::File(db.to_owned()),
         ..Config::default()
     })
@@ -235,7 +235,7 @@ fn a_profile_is_added_called_on_exported_removed_and_imported_from_the_command_l
         // a service on the store holds it; the command line reaches it by
         // its API
         let svc = service_on(Path::new(&db)).await;
-        let api = format!("ws://{}/api", svc.api_addr());
+        let api = format!("ws://{}/api", svc.addr(Service::Api).unwrap());
         call(on_db(&["NetworkFrontend.List"]))
             .await
             .fails(1, "--api");
@@ -437,17 +437,19 @@ fn a_wss_api_answers_with_its_ca() {
         let cert = TestCert::new(&["localhost", "127.0.0.1"]);
         let (cert_path, key_path) = cert.write(&s.dir, 0);
         let svc = Svc::start(Config {
-            api_listen: "127.0.0.1:0".into(),
+            servers: vec![ServerConfig {
+                tls: Some(TlsConfig::new(&cert_path, &key_path)),
+                ..ServerConfig::new("127.0.0.1:0", [Service::Api])
+            }],
             db: Db::Memory,
-            tls: Some(TlsConfig {
-                api: true,
-                ..TlsConfig::new(&cert_path, &key_path)
-            }),
             ..Config::default()
         })
         .await
         .unwrap();
-        let api = format!("wss://localhost:{}/api", svc.api_addr().port());
+        let api = format!(
+            "wss://localhost:{}/api",
+            svc.addr(Service::Api).unwrap().port()
+        );
         let (ca, pw) = (cert_path.to_str().unwrap(), s.path("pw"));
         run(&[
             "call",

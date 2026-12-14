@@ -45,6 +45,16 @@ walks through creating a network, a channel and an ingress.
 - A usage error exits 2, and a failure (connecting, signing in, an RPC
   error) exits 1.
 
+## Servers
+
+`--server NAME=HOST:PORT[,cert=PATH,key=PATH]` defines an HTTP server and
+`--serve SVC[,SVC...]=NAME` puts services on it: `api` (the UI's RPC at
+`--api-path`), `links` (the node's WebSocket links), `hls` and
+`bootstrap`. Without either flag the API alone serves on 127.0.0.1:8083.
+Dev puts all four on one server; a relay (infra/fleet/image/relay.sh)
+keeps `api` on a private one, since whoever reaches the API can sign up
+and run the node.
+
 ## Headless profile and bootstrap API
 
 `--profile NAME --profile-password-file FILE` on the service signs in at
@@ -53,8 +63,8 @@ and a failed sign-in fails the start. A UI that signs in later joins the
 same session. `--device NAME` names this device in the profile's record
 of it (`Device.device`), set as the profile's node starts.
 
-`--bootstrap-ws-url URL` with `--hls-listen` serves the bootstrap API on
-the HLS listener (crates/strims-svc/src/bootstrap.rs) for the profile
+`--bootstrap-ws-url URL` with `--serve bootstrap=<server>` serves the
+bootstrap API on that server (crates/strims-svc/src/bootstrap.rs) for the profile
 whose node runs: the `--profile` one, or one signed in later over the API
 (AuthFrontend.SignIn, with a pairing token the first time), so a service
 started without a profile serves the API once a controller signs it in.
@@ -82,9 +92,10 @@ The code holds these rules. Changes must keep them:
   Don't add a quota check or a separate identity for the owner.
 - **One prefix.** Every route is under `/api/v1/` (`bootstrap::PREFIX`):
   `directory/events`, `directory/thumbnails/...` and `invitation/<network>`.
-  Without the bootstrap config, or a profile running, these paths answer
-  503. New routes go under the same prefix, and src/watch/api.ts names
+  Until a profile runs they answer 503; a server that doesn't serve
+  `bootstrap` answers 404. New routes go under the same prefix, and src/watch/api.ts names
   them for the page.
-- Event streams are capped at half the listener's connections. Only
+- Event streams are capped at half the connections HLS and the
+  bootstrap API share (`HlsSettings::max_connections`). Only
   raster thumbnails are served, with nosniff and a sandboxing CSP,
   because the API may share an origin with the UI's stored keys.

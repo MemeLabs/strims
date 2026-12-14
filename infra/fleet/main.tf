@@ -14,7 +14,7 @@ locals {
   # reaches it over the pod network.
   registry = "10.43.200.200:5000"
 
-  relay_ports = [443, 8443]
+  relay_ports = [443]
 }
 
 locals {

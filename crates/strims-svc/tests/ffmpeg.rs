@@ -55,7 +55,7 @@ use strims_proto::video::v1::{
     VideoIngressClient, VideoIngressConfig, VideoIngressGetChannelUrlRequest,
     VideoIngressListStreamsRequest, VideoIngressSetConfigRequest,
 };
-use strims_svc::Config;
+use strims_svc::Service;
 use strims_video::ingress_options;
 use support::video::*;
 use support::*;
@@ -96,10 +96,7 @@ struct Channel {
 impl Channel {
     /// A channel with an RTMP ingress.
     async fn open() -> Channel {
-        let config = Config {
-            hls_listen: Some("127.0.0.1:0".into()),
-            ..local_config()
-        };
+        let config = serving(local_config(), [Service::Hls]);
         let alice = Profile::sign_up(config).await;
         let network = NetworkFrontendClient::new(alice.client())
             .create_server(&CreateServerRequest {
@@ -413,7 +410,7 @@ impl Live {
     /// `secs`, and opens its HLS stream.
     async fn start(inputs: &[String], video: &[&str], secs: u32, steps: &mut Steps) -> Live {
         let ch = Channel::open().await;
-        let hls_addr = ch.alice.svc.hls_addr().unwrap();
+        let hls_addr = ch.alice.svc.addr(Service::Hls).unwrap();
         ch.wait_listening().await;
         steps.done("alice has a channel and an RTMP ingress");
 

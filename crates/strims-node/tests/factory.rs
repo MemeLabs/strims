@@ -17,7 +17,9 @@ use strims_dao::auth::{self, ProfileKey};
 use strims_dao::schema::vnic::{DEFAULT_MAX_PEERS, VnicConfig};
 use strims_dao::{ProfileStore, Singleton};
 use strims_kv::MemoryKv;
-use strims_node::app::{AppConfig, FRONTEND_SERVICES, NodeFactory, NodeTimer, StartError};
+use strims_node::app::{
+    AppConfig, FRONTEND_SERVICES, NodeFactory, NodeTimer, StartError, WsListen,
+};
 use strims_node::{Clock, Node, SystemClock, TokioNet};
 use strims_proto::vnic::v1::Config as VnicRecord;
 use strims_qos::DEFAULT_RATE_LIMIT;
@@ -43,7 +45,7 @@ fn one_profile_runs_per_process_with_every_frontend_bound() {
             .unwrap();
         let config = AppConfig {
             tcp_listen: Some("127.0.0.1:0".into()),
-            ws_listen: Some("127.0.0.1:0".into()),
+            ws_listen: Some(WsListen::Bind("127.0.0.1:0".into())),
             allow_insecure_ws: true,
             ..AppConfig::default()
         };
@@ -192,5 +194,42 @@ fn a_ceiling_caps_a_larger_stored_vnic_config() {
         VnicConfig::set(&mut tx, vnic(0, 0)).await.unwrap();
         tx.commit().await.unwrap();
         wait_for_limits(node, (500_000, 3)).await;
+    });
+}
+
+#[test]
+fn a_node_behind_a_served_listener_advertises_it_and_takes_its_links_while_it_runs() {
+    run_local(async {
+        let served = "127.0.0.1:8443".parse().unwrap();
+        let config = AppConfig {
+            ws_listen: Some(WsListen::Served {
+                addr: served,
+                secure: true,
+            }),
+            ..AppConfig::default()
+        };
+        let (manager, alice) = manager(config, None).await;
+        let ingress = manager.factory().link_ingress().clone();
+        let (_, runtime) = manager.get_or_create(&alice).await.unwrap();
+        let info = manager.factory().running().unwrap();
+        assert_eq!(info.ws_addr, Some(served));
+        let ws_uri = info.ws_uri.unwrap();
+        let hex = ws_uri
+            .strip_prefix("wss://127.0.0.1:8443/")
+            .unwrap_or_else(|| panic!("{ws_uri}"));
+        let key: [u8; 32] = std::array::from_fn(|i| {
+            u8::from_str_radix(hex.get(2 * i..2 * i + 2).unwrap(), 16).unwrap()
+        });
+        // The node takes its links once its task starts.
+        let started = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !ingress.routes(&key) {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        });
+        started.await.expect("the node starts");
+        assert!(!ingress.routes(&[0; 32]));
+
+        runtime.node().shutdown().await.unwrap();
+        assert!(!ingress.routes(&key));
     });
 }

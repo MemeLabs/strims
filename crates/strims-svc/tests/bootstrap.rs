@@ -15,16 +15,16 @@
 //! SVG logo, which the owner's own directory holds, is neither in the
 //! stream nor served. Every answer carries `nosniff` and the API's
 //! sandboxing content security policy, over both protocols. The API's
-//! invitation dials the node's WebSocket listener, and more profiles than
+//! invitation dials the node's WebSocket links, and more profiles than
 //! an inviter's quota join through it and are renewed, each recorded as
 //! the owner's invitee, the owner's quota unspent.
 //!
-//! Event streams take at most half the listener's connections: past them
+//! Event streams take at most half of HLS's connections: past them
 //! a stream answers 503, and other requests are still answered.
 //!
 //! A service whose bootstrap network the headless profile doesn't own (one
 //! it joined, or none it has), whose profile isn't in the store or can't
-//! sign in, or whose API has no HLS listener doesn't start.
+//! sign in, or whose bootstrap API no server serves doesn't start.
 //!
 //! Each step prints how long it took.
 
@@ -47,7 +47,6 @@ use futures_util::future::join_all;
 use prost::Message as _;
 use strims_crypto::{CertificateChain, membership_trusted};
 use strims_dao::schema::network::DEFAULT_INVITE_QUOTA;
-use strims_node::app::AppConfig;
 use strims_node::{Clock, SystemClock};
 use strims_ppspp::{SwarmId, Uri};
 use strims_proto::auth::v1::sign_in_request::{Credentials, Password};
@@ -72,7 +71,9 @@ use strims_proto::video::v1::{
     VideoIngressGetChannelUrlRequest, VideoIngressSetConfigRequest,
 };
 use strims_rpc::Client;
-use strims_svc::{BootstrapConfig, Config, Db, ProfileLogin, Svc, SvcError, TlsConfig};
+use strims_svc::{
+    BootstrapConfig, Config, Db, ProfileLogin, ServerConfig, Service, Svc, SvcError, TlsConfig,
+};
 use strims_video::synth::script::{Script, ScriptConfig};
 use strims_video::{ingress_options, units};
 use support::rtmp::Publish;
@@ -443,11 +444,18 @@ fn the_bootstrap_api_serves_an_owned_networks_streams_and_invitations() {
             let cert = TestCert::new(&["localhost"]);
             let (cert_path, key_path) = cert.write(&dir, 0);
             let ws_port = free_port();
-            let defaults = local_config();
             let svc = Svc::start(Config {
+                servers: vec![
+                    ServerConfig::new(
+                        format!("127.0.0.1:{ws_port}"),
+                        [Service::Api, Service::Links],
+                    ),
+                    ServerConfig {
+                        tls: Some(TlsConfig::new(cert_path, key_path)),
+                        ..ServerConfig::new("127.0.0.1:0", [Service::Hls, Service::Bootstrap])
+                    },
+                ],
                 db: Db::File(db.clone()),
-                hls_listen: Some("127.0.0.1:0".into()),
-                tls: Some(TlsConfig::new(cert_path, key_path)),
                 profile: Some(ProfileLogin {
                     name: OWNER.into(),
                     password: PASSWORD.into(),
@@ -456,11 +464,7 @@ fn the_bootstrap_api_serves_an_owned_networks_streams_and_invitations() {
                     networks: vec![owned.net.clone()],
                     ws_url: format!("ws://127.0.0.1:{ws_port}/"),
                 }),
-                app: AppConfig {
-                    ws_listen: Some(format!("127.0.0.1:{ws_port}")),
-                    ..defaults.app.clone()
-                },
-                ..defaults
+                ..local_config()
             })
             .await
             .unwrap();
@@ -526,7 +530,7 @@ fn the_bootstrap_api_serves_an_owned_networks_streams_and_invitations() {
             let _streaming = spawn_local(publish.stream(script));
             steps.done("a publisher streams to the channel");
 
-            let addr = svc.hls_addr().unwrap();
+            let addr = svc.addr(Service::Hls).unwrap();
             let channel = Uri::new(
                 SwarmId::new(&owned.channel_key),
                 ingress_options().uri_options(),
@@ -689,7 +693,6 @@ fn event_streams_leave_the_listener_room_for_other_requests() {
         app.video.hls.max_connections = 4;
         let svc = Svc::start(Config {
             db: Db::File(db.clone()),
-            hls_listen: Some("127.0.0.1:0".into()),
             profile: Some(ProfileLogin {
                 name: OWNER.into(),
                 password: PASSWORD.into(),
@@ -699,11 +702,11 @@ fn event_streams_leave_the_listener_room_for_other_requests() {
                 ws_url: "wss://node.example".into(),
             }),
             app,
-            ..local_config()
+            ..serving(local_config(), [Service::Hls, Service::Bootstrap])
         })
         .await
         .unwrap();
-        let addr = svc.hls_addr().unwrap();
+        let addr = svc.addr(Service::Hls).unwrap();
         let mut open = Vec::new();
         for _ in 0..2 {
             let (head, s) = open_events(addr).await;
@@ -775,7 +778,6 @@ fn a_bootstrap_api_the_profile_cant_serve_fails_the_start() {
 
         let config = |name: &str, password: &str, networks: Vec<Vec<u8>>| Config {
             db: Db::File(db.clone()),
-            hls_listen: Some("127.0.0.1:0".into()),
             profile: Some(ProfileLogin {
                 name: name.into(),
                 password: password.into(),
@@ -784,7 +786,7 @@ fn a_bootstrap_api_the_profile_cant_serve_fails_the_start() {
                 networks,
                 ws_url: "wss://node.example".into(),
             }),
-            ..local_config()
+            ..serving(local_config(), [Service::Hls, Service::Bootstrap])
         };
         let err = |c: Config| async { Svc::start(c).await.err().unwrap() };
         for networks in [
@@ -803,11 +805,16 @@ fn a_bootstrap_api_the_profile_cant_serve_fails_the_start() {
                 SvcError::SignIn(..)
             ));
         }
-        let no_listener = Config {
-            hls_listen: None,
+        let unserved = Config {
+            servers: local_config().servers,
             ..config(OWNER, PASSWORD, vec![net.clone()])
         };
-        assert!(matches!(err(no_listener).await, SvcError::BootstrapConfig));
+        assert!(matches!(err(unserved).await, SvcError::BootstrapConfig));
+        let unconfigured = Config {
+            bootstrap: None,
+            ..config(OWNER, PASSWORD, vec![net.clone()])
+        };
+        assert!(matches!(err(unconfigured).await, SvcError::BootstrapConfig));
         let svc = Svc::start(config(OWNER, PASSWORD, vec![net]))
             .await
             .unwrap();

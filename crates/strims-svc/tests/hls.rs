@@ -19,8 +19,8 @@
 //! reload asking for the part after it, answer once the parts come. Unknown streams answer 404, other methods
 //! 405, a HEAD has no body, and every answer allows any origin.
 //!
-//! A service without an HLS listener doesn't support HLS egress, and one
-//! whose HLS address is taken doesn't start.
+//! A service without a server serving HLS doesn't support HLS egress, and
+//! one whose HLS server's address is taken doesn't start.
 //!
 //! Each step prints how long it took.
 
@@ -44,7 +44,7 @@ use strims_proto::video::v1::{
     VideoChannelGetRequest, VideoChannelListRequest, VideoIngressClient, VideoIngressConfig,
     VideoIngressGetChannelUrlRequest, VideoIngressIsSupportedRequest, VideoIngressSetConfigRequest,
 };
-use strims_svc::{Config, Svc, SvcError};
+use strims_svc::{ServerConfig, Service, Svc, SvcError};
 use strims_video::fmp4::{media_duration, parse_init};
 use strims_video::hls::{HlsMuxer, HlsMuxerConfig, target_secs};
 use strims_video::synth::script::{Script, ScriptConfig, media_without_publish_times, mux_tags};
@@ -113,12 +113,9 @@ fn hls_serves_an_rtmp_stream_to_players() {
     run(async {
         tokio::time::timeout(StdDuration::from_secs(300), async {
             let mut steps = Steps(Instant::now());
-            let config = Config {
-                hls_listen: Some("127.0.0.1:0".into()),
-                ..local_config()
-            };
+            let config = serving(local_config(), [Service::Hls]);
             let alice = Profile::sign_up(config).await;
-            let hls_addr = alice.svc.hls_addr().unwrap();
+            let hls_addr = alice.svc.addr(Service::Hls).unwrap();
             assert_eq!(alice.svc.hls_base_url(), format!("http://{hls_addr}"));
             assert!(alice.hls_supported().await);
             steps.done("alice signs up on a service serving HLS");
@@ -366,10 +363,10 @@ fn hls_serves_an_rtmp_stream_to_players() {
 }
 
 #[test]
-fn a_service_without_an_hls_listener_supports_no_hls_egress() {
+fn a_service_without_an_hls_server_supports_no_hls_egress() {
     run(async {
         let alice = Profile::sign_up(local_config()).await;
-        assert_eq!(alice.svc.hls_addr(), None);
+        assert_eq!(alice.svc.addr(Service::Hls), None);
         assert_eq!(alice.svc.hls_base_url(), "");
         assert!(!alice.hls_supported().await);
         alice.set_hls(true).await;
@@ -391,13 +388,17 @@ fn a_service_without_an_hls_listener_supports_no_hls_egress() {
 fn an_hls_address_in_use_fails_the_start() {
     run(async {
         let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let config = Config {
-            hls_listen: Some(taken.local_addr().unwrap().to_string()),
-            ..local_config()
-        };
+        let at = taken.local_addr().unwrap().to_string();
+        let mut config = local_config();
+        config
+            .servers
+            .push(ServerConfig::new(at.clone(), [Service::Hls]));
         let Err(e) = Svc::start(config).await else {
             panic!("the service started on a taken HLS address");
         };
-        assert!(matches!(e, SvcError::HlsListen(_)), "{e}");
+        assert!(
+            matches!(&e, SvcError::Listen { listen, .. } if *listen == at),
+            "{e}"
+        );
     });
 }

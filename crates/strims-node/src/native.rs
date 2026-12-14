@@ -34,6 +34,7 @@ use tokio::time::Sleep;
 use tokio_tungstenite::WebSocketStream;
 
 use crate::clock::{Clock, SimClock, SystemClock};
+use crate::ingress::{LinkIngress, Registration, Served};
 use crate::link::{self, Transport};
 use crate::link_tls::LinkTls;
 use crate::model_rtc;
@@ -58,7 +59,19 @@ pub async fn spawn_with_tls<N: Net, C: Clock>(
     clock: C,
     tls: LinkTls,
 ) -> Result<(Node, NodeEvents), NodeError> {
-    let (setup, io) = NativeIo::bind(&config, net, clock, tls).await?;
+    spawn_native(config, net, clock, tls, None).await
+}
+
+/// [`spawn_with_tls`], its WebSocket links taken from `served` in place of
+/// a listener of its own.
+pub(crate) async fn spawn_native<N: Net, C: Clock>(
+    config: NodeConfig,
+    net: N,
+    clock: C,
+    tls: LinkTls,
+    served: Option<Served<N>>,
+) -> Result<(Node, NodeEvents), NodeError> {
+    let (setup, io) = NativeIo::bind(&config, net, clock, tls, served).await?;
     let (node, events, task) = strims_node_core::start(&config, setup, io)?;
     tokio::spawn(task.run());
     Ok((node, events))
@@ -91,6 +104,10 @@ pub(crate) struct NativeIo<N: Net, C: Clock> {
     io: IoConfig,
     tcp_listener: Option<N::TcpListener>,
     ws_listener: Option<N::TcpListener>,
+    /// The ingress the node's served links come from, until it starts.
+    ingress: Option<LinkIngress<N>>,
+    /// The node's place in that ingress, while it runs.
+    registration: Option<Registration<N>>,
     /// The WebRTC sockets' tasks, spawned when the loop starts.
     udp_tasks: Vec<UdpTasks<N>>,
     /// STUN servers to resolve, and how often.
@@ -111,6 +128,7 @@ impl<N: Net, C: Clock> NativeIo<N, C> {
         net: N,
         clock: C,
         tls: LinkTls,
+        served: Option<Served<N>>,
     ) -> Result<(NodeSetup, NativeIo<N, C>), NodeError> {
         let profile_key = config.profile_public_key()?;
         let tcp_listener = match &config.tcp_listen {
@@ -125,10 +143,16 @@ impl<N: Net, C: Clock> NativeIo<N, C> {
             .as_ref()
             .map(|l| net.tcp_listener_addr(l))
             .transpose()?;
-        let ws_addr = ws_listener
-            .as_ref()
-            .map(|l| net.tcp_listener_addr(l))
-            .transpose()?;
+        let (ws_addr, ws_secure, ingress) = match served {
+            Some(s) => (Some(s.addr), s.secure, Some(s.ingress)),
+            None => {
+                let addr = ws_listener
+                    .as_ref()
+                    .map(|l| net.tcp_listener_addr(l))
+                    .transpose()?;
+                (addr, tls.server.is_some(), None)
+            }
+        };
 
         // A URI that can't be formatted (an unspecified listen address
         // without a public address) isn't advertised.
@@ -159,9 +183,7 @@ impl<N: Net, C: Clock> NativeIo<N, C> {
                 address: a.to_string(),
                 public_hostname,
                 public_port: config.ws_public_port,
-                // TODO: a config flag to advertise `wss://` when TLS
-                // terminates at a reverse proxy.
-                secure: tls.server.is_some(),
+                secure: ws_secure,
             };
             format_ws_uri(&addr, &profile_key)
                 .map_err(|e| unadvertised("ws", a, e))
@@ -209,6 +231,8 @@ impl<N: Net, C: Clock> NativeIo<N, C> {
                 io,
                 tcp_listener,
                 ws_listener,
+                ingress,
+                registration: None,
                 udp_tasks,
                 stun,
                 model_rtc,
@@ -268,6 +292,10 @@ impl<N: Net, C: Clock> NodeIo for NativeIo<N, C> {
                 inputs.clone(),
             ));
             self.tasks.push(h.abort_handle());
+        }
+        if let Some(ingress) = self.ingress.take() {
+            self.registration =
+                Some(ingress.register(self.net.clone(), self.io.clone(), inputs.clone()));
         }
         for t in std::mem::take(&mut self.udp_tasks) {
             let h = tokio::spawn(udp::reader(
@@ -405,6 +433,7 @@ impl<N: Net, C: Clock> NodeIo for NativeIo<N, C> {
     }
 
     fn stop(&mut self) {
+        self.registration = None;
         for t in self.tasks.drain(..) {
             t.abort();
         }

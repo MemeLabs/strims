@@ -3,6 +3,7 @@
 
 //! The command line.
 
+use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::path::PathBuf;
 
@@ -13,7 +14,10 @@ use strims_base::time::Duration;
 use strims_node::CaptureConfig;
 use strims_node::app::PsiMode;
 use strims_node::codec::FfmpegConfig;
-use strims_svc::{BootstrapConfig, Config, Db, ProfileLogin, TlsConfig, cli};
+use strims_svc::{
+    BootstrapConfig, Config, DEFAULT_API_LISTEN, Db, ProfileLogin, ServerConfig, Service,
+    TlsConfig, cli,
+};
 use strims_video::codec::ffmpeg::FfmpegSettings;
 use strims_video::codec::{MAX_RENDITIONS, RenditionPlan};
 
@@ -22,28 +26,39 @@ usage: strims-svc (--db <path> | --db-memory) [options]
        strims-svc (call | methods | describe | decode | encode | profiles) ...
                                   (`strims-svc call --help` describes them)
 
-Runs a profile's node, serves the UI's frontend RPC over WebSocket, and
-serves the node's HLS streams to players over HTTP, or HTTPS with a
-certificate. Its commands call that frontend API from the command line,
-as the UI does, and manage a store's profiles.
+Runs a profile's node, and serves the UI's frontend RPC, the node's
+WebSocket links, its HLS streams and the bootstrap API on HTTP servers, or
+HTTPS with a certificate. Its commands call that frontend API from the
+command line, as the UI does, and manage a store's profiles.
 
 options:
   --db <path>               the redb file holding the profiles' stores
   --db-memory               keep the stores in memory
-  --api-listen <host:port>  where the UI connects (default 127.0.0.1:8083)
+  --server <name>=<host:port>[,cert=<path>,key=<path>]
+                            an HTTP server; with cert and key, HTTPS with
+                            the certificate chain in the cert PEM file, the
+                            service's own first, and its key; repeatable
+  --serve <service>[,<service>...]=<name>
+                            the services server <name> serves, each served
+                            by one server at most, and not at all if none:
+                              api        the UI's frontend RPC (anyone who
+                                         reaches it can make profiles and
+                                         run the node: keep it private)
+                              links      the node's WebSocket links
+                              hls        HLS to players (HTTP/2 over TLS)
+                              bootstrap  the bootstrap API, /api/v1/
+                            Without --server and --serve, the API alone is
+                            served on 127.0.0.1:8083
   --api-path <path>         the API's WebSocket path (default /api)
   --tcp-listen <host:port>  where the node accepts TCP links
-  --ws-listen <host:port>   where the node accepts WebSocket links
-  --public-ip <ip>          the address link URIs advertise for listeners
-                            on an unspecified address
-  --public-hostname <host>  the host WebSocket link URIs advertise
+  --public-ip <ip>          the address link URIs advertise for servers and
+                            listeners on an unspecified address
+  --public-hostname <host>  the host WebSocket link URIs advertise; over
+                            TLS without it, the first of --public-ip and
+                            the links' server's address the certificate
+                            names, else the certificate's first name
   --ws-public-port <port>   the port WebSocket link URIs advertise
   --allow-insecure-ws       dial ws:// links, which TLS doesn't protect
-  --ws-tls                  the --ws-listen listener takes wss:// links with
-                            the --tls-cert certificate, and its link URIs are
-                            wss:// at --public-hostname, else the first of
-                            --public-ip and its address the certificate
-                            names, else the certificate's first name
   --tls-ca <path>           a PEM file of roots the node's wss:// dials and
                             HTTPS requests trust besides the public ones;
                             repeatable
@@ -55,14 +70,13 @@ options:
   --psi <inline|thread>     where PSI sessions compute: on the node's
                             thread, or on their own (default thread)
   --max-connections <n>     UI connections served at once (default 64)
-  --hls-listen <host:port>  where players fetch HLS over HTTP; without it,
-                            HLS egress is unsupported
   --hls-public-url <url>    the http(s):// URL playlist URLs start with when
                             the HLS config sets no public address (default
-                            http:// and the HLS address; for an unspecified
-                            address, the public IP or hostname at its port;
-                            with --tls-cert, https:// and the first of those
-                            the certificate names, else its DNS name)
+                            http:// and the hls server's address; for an
+                            unspecified address, the public IP or hostname
+                            at its port; over TLS, https:// and the first
+                            of those the certificate names, else its DNS
+                            name)
   --hls-part-target <secs>  the most a low-latency HLS part lasts, from 0.1
                             to the 4 s segment target; 0 serves whole
                             segments alone (default 1)
@@ -70,13 +84,6 @@ options:
                             how far behind live players of parts start, up
                             to 60; three part targets at least, a shorter
                             one raised to them (default 6)
-  --tls-cert <path>         serve HLS over HTTPS (HTTP/2 or HTTP/1.1), the
-                            API with --api-tls and the node's links with
-                            --ws-tls, with the certificate chain in this PEM
-                            file, the service's own first
-  --tls-key <path>          the PEM file of the certificate's private key
-  --api-tls                 the API takes wss:// connections, with the
-                            --tls-cert certificate
   --ffmpeg <path>           the ffmpeg (7.1 or later, with libx264) the node
                             transcodes with: it turns HEVC and AV1 publishes
                             into the H.264 stream every viewer can play
@@ -97,20 +104,27 @@ options:
                             trailing newline isn't part of it
   --device <name>           the name the profile's record of this device
                             carries, set as the profile's node starts
-  --bootstrap-ws-url <url>  serve the bootstrap API under /api/v1/ on the
-                            --hls-listen listener for the profile whose node
-                            runs (--profile, or the first API sign-in); 503
-                            until one runs. The ws:// or wss:// URL the
-                            --ws-listen listener is reached at, which its
-                            invitations dial with the profile's key
-                            appended; browsers dial only wss://: --ws-tls,
-                            or a TLS proxy
+  --bootstrap-ws-url <url>  with bootstrap served, the ws:// or wss:// URL
+                            the links' server is reached at, which the
+                            bootstrap API's invitations dial with the
+                            profile's key appended; browsers dial only
+                            wss://: a links server with a certificate, or a
+                            TLS proxy. The API serves the profile whose
+                            node runs (--profile, or the first API
+                            sign-in); 503 until one runs
   --bootstrap-network <key> serve the bootstrap API for this network alone,
                             its key in unpadded URL-safe base64, one the
                             profile owns (a device of it holds the
                             network's CA); repeatable. Without it, the API
                             serves every network the profile owns
   --help                    print this
+
+A relay serves the API only on a private address:
+  --server control=10.0.0.5:8083 --serve api=control
+  --server public=[::]:443,cert=/tls/tls.crt,key=/tls/tls.key
+  --serve links,hls,bootstrap=public
+A dev machine may serve them all on one:
+  --server dev=127.0.0.1:8083 --serve api,links,hls,bootstrap=dev
 
 Players accept a certificate that chains to a root their device trusts
 and names the playlist URL's host. A DNS name's certificate from a public
@@ -182,10 +196,8 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, S
     let mut db = None;
     let mut capture_dir = None;
     let mut capture_max = None;
-    let mut tls_cert = None;
-    let mut tls_key = None;
-    let mut api_tls = false;
-    let mut ws_tls = false;
+    let mut servers: Vec<(String, ServerConfig)> = Vec::new();
+    let mut serves: Vec<(Vec<Service>, String)> = Vec::new();
     let mut tls_ca = Vec::new();
     let mut profile = None;
     let mut password_file = None;
@@ -208,7 +220,14 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, S
             "--help" | "-h" => return Ok(Command::Help),
             "--db" => db = Some(Db::File(PathBuf::from(value()?))),
             "--db-memory" => db = Some(Db::Memory),
-            "--api-listen" => config.api_listen = value()?,
+            "--server" => {
+                let (name, server) = server(&value()?)?;
+                if servers.iter().any(|(n, _)| *n == name) {
+                    return Err(format!("--server {name} is named twice"));
+                }
+                servers.push((name, server));
+            }
+            "--serve" => serves.push(serve(&value()?)?),
             "--api-path" => {
                 let path = value()?;
                 if !path.starts_with('/') {
@@ -217,7 +236,6 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, S
                 config.api_path = path;
             }
             "--tcp-listen" => app.tcp_listen = Some(value()?),
-            "--ws-listen" => app.ws_listen = Some(value()?),
             "--public-ip" => app.public_ip = Some(number::<IpAddr>(&flag, &value()?)?),
             "--public-hostname" => app.ws_public_hostname = value()?,
             "--ws-public-port" => app.ws_public_port = number(&flag, &value()?)?,
@@ -233,7 +251,6 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, S
                 }
             }
             "--max-connections" => config.max_connections = number(&flag, &value()?)?,
-            "--hls-listen" => config.hls_listen = Some(value()?),
             "--hls-public-url" => {
                 let url = value()?;
                 if !is_http_url(&url) {
@@ -261,10 +278,6 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, S
                 }
                 app.video.hls.part_hold_back = Duration::from_secs_f64(secs);
             }
-            "--tls-cert" => tls_cert = Some(PathBuf::from(value()?)),
-            "--tls-key" => tls_key = Some(PathBuf::from(value()?)),
-            "--api-tls" => api_tls = true,
-            "--ws-tls" => ws_tls = true,
             "--tls-ca" => tls_ca.push(PathBuf::from(value()?)),
             "--ffmpeg" => {
                 app.ffmpeg = Some(FfmpegConfig {
@@ -313,8 +326,38 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, S
         (None, Some(_)) => return Err("--ppspp-capture-max needs --ppspp-capture".to_owned()),
         (None, None) => {}
     }
-    if config.hls_listen.is_none() && !config.app.video.hls.base_url.is_empty() {
-        return Err("--hls-public-url needs --hls-listen".to_owned());
+    if servers.is_empty() && serves.is_empty() {
+        servers.push((
+            "api".to_owned(),
+            ServerConfig::new(DEFAULT_API_LISTEN, BTreeSet::new()),
+        ));
+        serves.push((vec![Service::Api], "api".to_owned()));
+    }
+    for (services, name) in serves {
+        let Some((_, server)) = servers.iter_mut().find(|(n, _)| *n == name) else {
+            return Err(format!("--serve names no --server {name}"));
+        };
+        for service in services {
+            server.services.insert(service);
+        }
+    }
+    for service in Service::ALL {
+        let serving = servers
+            .iter()
+            .filter(|(_, s)| s.services.contains(&service));
+        if serving.count() > 1 {
+            return Err(format!("--serve: {service} is served by two servers"));
+        }
+    }
+    if let Some((name, _)) = servers.iter().find(|(_, s)| s.services.is_empty()) {
+        return Err(format!(
+            "--server {name} serves nothing: give it --serve <services>={name}"
+        ));
+    }
+    config.servers = servers.into_iter().map(|(_, s)| s).collect();
+    let served = |service| config.servers.iter().any(|s| s.services.contains(&service));
+    if !served(Service::Hls) && !config.app.video.hls.base_url.is_empty() {
+        return Err("--hls-public-url needs hls served (--serve hls=<server>)".to_owned());
     }
     config.profile = match (profile, password_file) {
         (Some(name), Some(path)) => {
@@ -328,39 +371,28 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, S
         (None, None) => None,
         _ => return Err("--profile and --profile-password-file go together".to_owned()),
     };
+    if !served(Service::Api) && config.profile.is_none() {
+        return Err(
+            "nothing would start a node: serve the api (--serve api=<server>) or pass --profile"
+                .to_owned(),
+        );
+    }
     config.device = device;
     config.bootstrap = match bootstrap_ws_url {
+        None if served(Service::Bootstrap) => {
+            return Err("--serve bootstrap needs --bootstrap-ws-url".to_owned());
+        }
         None if bootstrap_networks.is_empty() => None,
         None => return Err("--bootstrap-network needs --bootstrap-ws-url".to_owned()),
-        Some(_) if config.hls_listen.is_none() => {
-            return Err("--bootstrap-ws-url needs --hls-listen".to_owned());
+        Some(_) if !served(Service::Bootstrap) => {
+            return Err(
+                "--bootstrap-ws-url needs bootstrap served (--serve bootstrap=<server>)".to_owned(),
+            );
         }
         Some(ws_url) => Some(BootstrapConfig {
             networks: bootstrap_networks,
             ws_url,
         }),
-    };
-    if ws_tls && config.app.ws_listen.is_none() {
-        return Err("--ws-tls needs --ws-listen".to_owned());
-    }
-    config.tls = match (tls_cert, tls_key) {
-        (Some(cert), Some(key)) => {
-            if config.hls_listen.is_none() && !api_tls && !ws_tls {
-                return Err(
-                    "--tls-cert serves --hls-listen, the API with --api-tls, or links with --ws-tls"
-                        .to_owned(),
-                );
-            }
-            Some(TlsConfig {
-                api: api_tls,
-                links: ws_tls,
-                ..TlsConfig::new(cert, key)
-            })
-        }
-        (None, None) if api_tls => return Err("--api-tls needs --tls-cert".to_owned()),
-        (None, None) if ws_tls => return Err("--ws-tls needs --tls-cert".to_owned()),
-        (None, None) => None,
-        _ => return Err("--tls-cert and --tls-key go together".to_owned()),
     };
     for path in tls_ca {
         let roots = CertificateDer::pem_file_iter(&path)
@@ -372,6 +404,55 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, S
         config.app.tls_roots.extend(roots);
     }
     Ok(Command::Run(Box::new(config)))
+}
+
+/// A `--server` value: `<name>=<host:port>[,cert=<path>,key=<path>]`.
+fn server(v: &str) -> Result<(String, ServerConfig), String> {
+    let bad = || format!("--server takes <name>=<host:port>[,cert=<path>,key=<path>]: {v}");
+    let (name, rest) = v.split_once('=').ok_or_else(bad)?;
+    let mut parts = rest.split(',');
+    let listen = parts.next().unwrap_or_default();
+    if name.is_empty() || listen.is_empty() {
+        return Err(bad());
+    }
+    let (mut cert, mut key) = (None, None);
+    for part in parts {
+        match part.split_once('=') {
+            Some(("cert", c)) if cert.is_none() && !c.is_empty() => cert = Some(PathBuf::from(c)),
+            Some(("key", k)) if key.is_none() && !k.is_empty() => key = Some(PathBuf::from(k)),
+            _ => return Err(bad()),
+        }
+    }
+    let tls = match (cert, key) {
+        (Some(cert), Some(key)) => Some(TlsConfig::new(cert, key)),
+        (None, None) => None,
+        _ => return Err(format!("--server {name}: cert and key go together")),
+    };
+    let server = ServerConfig {
+        tls,
+        ..ServerConfig::new(listen, [])
+    };
+    Ok((name.to_owned(), server))
+}
+
+/// A `--serve` value: `<service>[,<service>...]=<server name>`.
+fn serve(v: &str) -> Result<(Vec<Service>, String), String> {
+    let Some((list, name)) = v
+        .split_once('=')
+        .filter(|(l, n)| !l.is_empty() && !n.is_empty())
+    else {
+        return Err(format!(
+            "--serve takes <service>[,<service>...]=<server>: {v}"
+        ));
+    };
+    let services = list
+        .split(',')
+        .map(|s| {
+            Service::from_name(s)
+                .ok_or_else(|| format!("--serve: no service {s} (api, links, hls or bootstrap)"))
+        })
+        .collect::<Result<_, _>>()?;
+    Ok((services, name.to_owned()))
 }
 
 /// What a ppspp capture keeps without `--ppspp-capture-max`, in MiB.
@@ -453,12 +534,15 @@ mod tests {
     fn flags_take_values_after_a_space_or_an_equals_sign() {
         let c = run(&[
             "--db=/tmp/a.redb",
-            "--api-listen",
-            "0.0.0.0:9000",
+            "--server",
+            "control=0.0.0.0:9000",
+            "--server=public=[::]:443,cert=/etc/strims/fullchain.pem,key=/etc/strims/privkey.pem",
+            "--serve",
+            "api=control",
+            "--serve=links,hls,bootstrap=public",
             "--api-path=/manage",
             "--tcp-listen",
             "0.0.0.0:9001",
-            "--ws-listen=0.0.0.0:9002",
             "--public-ip",
             "10.0.0.1",
             "--public-hostname=node.example",
@@ -473,40 +557,41 @@ mod tests {
             "--psi=inline",
             "--max-connections",
             "8",
-            "--hls-listen",
-            "0.0.0.0:8082",
             "--hls-public-url=https://media.example",
             "--hls-part-target=0.5",
             "--hls-part-hold-back",
             "4.5",
+            "--bootstrap-ws-url=wss://node.example",
             "--ppspp-capture",
             "/tmp/cap",
             "--ppspp-capture-max=16",
             "--ffmpeg=/opt/ffmpeg/bin/ffmpeg",
-            "--tls-cert",
-            "/etc/strims/fullchain.pem",
-            "--tls-key=/etc/strims/privkey.pem",
-            "--api-tls",
-            "--ws-tls",
         ])
         .unwrap();
         assert_eq!(
-            c.tls,
-            Some(TlsConfig {
-                api: true,
-                links: true,
-                ..TlsConfig::new("/etc/strims/fullchain.pem", "/etc/strims/privkey.pem")
-            })
+            c.servers,
+            [
+                ServerConfig::new("0.0.0.0:9000", [Service::Api]),
+                ServerConfig {
+                    tls: Some(TlsConfig::new(
+                        "/etc/strims/fullchain.pem",
+                        "/etc/strims/privkey.pem"
+                    )),
+                    ..ServerConfig::new(
+                        "[::]:443",
+                        [Service::Links, Service::Hls, Service::Bootstrap]
+                    )
+                },
+            ]
         );
         assert!(c.app.video.ingress.transcode.ladder.is_empty());
         let ffmpeg = c.app.ffmpeg.as_ref().unwrap();
         assert_eq!(ffmpeg.program.to_str(), Some("/opt/ffmpeg/bin/ffmpeg"));
         assert_eq!(ffmpeg.settings, FfmpegSettings::default());
         assert!(matches!(&c.db, Db::File(p) if p.to_str() == Some("/tmp/a.redb")));
-        assert_eq!(c.api_listen, "0.0.0.0:9000");
         assert_eq!(c.api_path, "/manage");
         assert_eq!(c.app.tcp_listen.as_deref(), Some("0.0.0.0:9001"));
-        assert_eq!(c.app.ws_listen.as_deref(), Some("0.0.0.0:9002"));
+        assert_eq!(c.app.ws_listen, None);
         assert_eq!(c.app.public_ip, Some("10.0.0.1".parse().unwrap()));
         assert_eq!(c.app.ws_public_hostname, "node.example");
         assert_eq!(c.app.ws_public_port, 443);
@@ -516,7 +601,6 @@ mod tests {
         assert_eq!(c.app.label, "a");
         assert_eq!(c.app.psi, PsiMode::Inline);
         assert_eq!(c.max_connections, 8);
-        assert_eq!(c.hls_listen.as_deref(), Some("0.0.0.0:8082"));
         assert_eq!(c.app.video.hls.base_url, "https://media.example");
         assert_eq!(c.app.video.hls.part_target, Duration::from_millis(500));
         assert_eq!(c.app.video.hls.part_hold_back, Duration::from_millis(4500));
@@ -539,14 +623,16 @@ mod tests {
     fn defaults_hold_without_flags() {
         let c = run(&["--db-memory"]).unwrap();
         assert!(matches!(c.db, Db::Memory));
-        assert_eq!(c.api_listen, "127.0.0.1:8083");
+        assert_eq!(
+            c.servers,
+            [ServerConfig::new("127.0.0.1:8083", [Service::Api])]
+        );
         assert_eq!(c.api_path, "/api");
         assert_eq!(c.app.tcp_listen, None);
         assert!(!c.app.allow_insecure_ws);
         assert_eq!(c.app.max_peers, None);
         assert_eq!(c.app.max_upload, None);
         assert_eq!(c.app.psi, PsiMode::Thread);
-        assert_eq!(c.hls_listen, None);
         assert_eq!(c.app.video.hls.base_url, "");
         assert_eq!(c.app.video.hls.part_target, Duration::from_secs(1));
         assert_eq!(c.app.video.hls.part_hold_back, Duration::from_secs(6));
@@ -565,19 +651,37 @@ mod tests {
                 .unwrap();
             assert!(err.contains("--hls-part-hold-back"), "{bad}: {err}");
         }
-        assert_eq!(c.tls, None);
-        let c = run(&[
-            "--db-memory",
-            "--hls-listen=:0",
-            "--tls-cert=c",
-            "--tls-key=k",
-        ])
-        .unwrap();
-        let tls = c.tls.unwrap();
-        assert!(!tls.api);
-        assert!(!tls.links);
+        let c = run(&["--db-memory", "--server=s=:0,cert=c,key=k", "--serve=api=s"]).unwrap();
+        let tls = c.servers.first().and_then(|s| s.tls.as_ref()).unwrap();
         assert_eq!(tls.reload_interval, strims_svc::DEFAULT_TLS_RELOAD_INTERVAL);
         assert!(c.app.tls_roots.is_empty());
+    }
+
+    #[test]
+    fn servers_serve_what_their_serves_name() {
+        let dev = run(&[
+            "--db-memory",
+            "--server=dev=127.0.0.1:8083",
+            "--serve=api,links,hls,bootstrap=dev",
+            "--bootstrap-ws-url=wss://n",
+        ])
+        .unwrap();
+        assert_eq!(
+            dev.servers,
+            [ServerConfig::new("127.0.0.1:8083", Service::ALL)]
+        );
+        // A service named twice for one server is served once.
+        let twice = run(&[
+            "--db-memory",
+            "--server=a=:0",
+            "--serve=api=a",
+            "--serve=api,hls=a",
+        ])
+        .unwrap();
+        assert_eq!(
+            twice.servers,
+            [ServerConfig::new(":0", [Service::Api, Service::Hls])]
+        );
     }
 
     #[test]
@@ -654,7 +758,8 @@ mod tests {
         let other = BASE64URL_NOPAD.encode(&[8; 32]);
         let c = run(&[
             "--db-memory",
-            "--hls-listen=127.0.0.1:8084",
+            "--server=public=127.0.0.1:8084",
+            "--serve=links,hls,bootstrap=public",
             "--profile",
             "owner",
             &pw,
@@ -665,6 +770,14 @@ mod tests {
             "--bootstrap-ws-url=wss://node.example/",
         ])
         .unwrap();
+        // A headless profile needs no API.
+        assert_eq!(
+            c.servers,
+            [ServerConfig::new(
+                "127.0.0.1:8084",
+                [Service::Links, Service::Hls, Service::Bootstrap]
+            )]
+        );
         assert_eq!(c.device.as_deref(), Some("relay 1"));
         let login = c.profile.unwrap();
         assert_eq!(
@@ -688,6 +801,7 @@ mod tests {
         };
         let ws = "--bootstrap-ws-url=wss://n";
         let with_net = format!("--bootstrap-network={net}");
+        let (server, bootstrap) = ("--server=a=:0", "--serve=api,bootstrap=a");
         bad(&["--profile=owner"], "go together");
         bad(&[&pw], "go together");
         bad(
@@ -695,18 +809,22 @@ mod tests {
             "/nonexistent/pw",
         );
         bad(
-            &["--hls-listen=:0", "--profile=owner", &pw, &with_net],
+            &[server, "--serve=api=a", "--profile=owner", &pw, &with_net],
             "--bootstrap-ws-url",
         );
-        bad(&[ws], "--bootstrap-ws-url needs --hls-listen");
+        bad(&[ws], "--bootstrap-ws-url needs bootstrap served");
         bad(
             &["--profile=owner", &pw, &with_net, ws],
-            "--bootstrap-ws-url needs --hls-listen",
+            "--bootstrap-ws-url needs bootstrap served",
+        );
+        bad(
+            &[server, bootstrap],
+            "--serve bootstrap needs --bootstrap-ws-url",
         );
 
         // Without a profile or a network named, it serves the profile
         // signed in later, and every network it owns.
-        let c = run(&["--db-memory", "--hls-listen=:0", ws]).unwrap();
+        let c = run(&["--db-memory", server, bootstrap, ws]).unwrap();
         assert!(c.profile.is_none());
         assert_eq!(c.device, None);
         assert_eq!(
@@ -736,6 +854,15 @@ mod tests {
         assert!(run(&["--db-memory", "--tcp-listen"]).is_err());
         assert!(run(&["--db-memory", "--psi", "worker"]).is_err());
         assert!(run(&["--db-memory", "--bogus"]).is_err());
+        for gone in [
+            "--api-listen=:0",
+            "--ws-listen=:0",
+            "--hls-listen=:0",
+            "--ws-tls",
+        ] {
+            let e = run(&["--db-memory", gone]).err().unwrap();
+            assert!(e.contains("unknown argument"), "{gone}: {e}");
+        }
         let max = run(&["--db-memory", "--ppspp-capture-max", "8"]);
         assert!(max.err().unwrap().contains("needs --ppspp-capture"));
         assert!(
@@ -746,38 +873,47 @@ mod tests {
             ])
             .is_err()
         );
+        let hls = ["--server=a=:0", "--serve=api,hls=a"];
         for url in ["media.example", "ftp://media.example", "http://"] {
-            let args = ["--db-memory", "--hls-listen=:0", "--hls-public-url", url];
+            let args = [&["--db-memory"][..], &hls, &["--hls-public-url", url]].concat();
             assert!(run(&args).err().unwrap().contains("http(s)://"), "{url}");
         }
         let lone = run(&["--db-memory", "--hls-public-url", "HTTP://a"]);
-        assert!(lone.err().unwrap().contains("--hls-listen"));
+        assert!(lone.err().unwrap().contains("hls served"));
         for (args, why) in [
-            (&["--hls-listen=:0", "--tls-cert=c"][..], "go together"),
-            (&["--hls-listen=:0", "--tls-key=k"], "go together"),
-            (&["--hls-listen=:0", "--api-tls"], "--api-tls needs"),
-            (&["--tls-cert=c", "--tls-key=k"], "serves --hls-listen"),
-            (&["--ws-listen=:0", "--ws-tls"], "--ws-tls needs --tls-cert"),
+            (&["--server=a"][..], "--server takes"),
+            (&["--server==:0"], "--server takes"),
+            (&["--server=a="], "--server takes"),
+            (&["--server=a=:0,cert=c"], "cert and key go together"),
+            (&["--server=a=:0,key=k"], "cert and key go together"),
+            (&["--server=a=:0,cert=c,cert=d,key=k"], "--server takes"),
+            (&["--server=a=:0,tls"], "--server takes"),
+            (&["--server=a=:0", "--server=a=:1"], "named twice"),
+            (&["--server=a=:0"], "serves nothing"),
+            (&["--server=a=:0", "--serve=api=b"], "no --server b"),
+            (&["--serve=api=api"], "no --server api"),
+            (&["--server=a=:0", "--serve=web=a"], "no service web"),
+            (&["--server=a=:0", "--serve=api,=a"], "no service"),
+            (&["--server=a=:0", "--serve=api"], "--serve takes"),
+            (&["--server=a=:0", "--serve==a"], "--serve takes"),
             (
-                &["--tls-cert=c", "--tls-key=k", "--ws-tls"],
-                "--ws-tls needs --ws-listen",
+                &[
+                    "--server=a=:0",
+                    "--server=b=:1",
+                    "--serve=api,hls=a",
+                    "--serve=hls=b",
+                ],
+                "hls is served by two servers",
+            ),
+            (
+                &["--server=a=:0", "--serve=hls=a"],
+                "nothing would start a node",
             ),
         ] {
             let args = [&["--db-memory"][..], args].concat();
             let e = run(&args).err().unwrap();
             assert!(e.contains(why), "{args:?}: {e}");
         }
-        let api_only = run(&["--db-memory", "--tls-cert=c", "--tls-key=k", "--api-tls"]);
-        assert!(api_only.unwrap().tls.unwrap().api);
-        let links_only = run(&[
-            "--db-memory",
-            "--ws-listen=:0",
-            "--tls-cert=c",
-            "--tls-key=k",
-            "--ws-tls",
-        ]);
-        let tls = links_only.unwrap().tls.unwrap();
-        assert!(tls.links && !tls.api);
         assert!(matches!(
             parse(["--help".to_owned()]).unwrap(),
             Command::Help

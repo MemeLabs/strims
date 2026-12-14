@@ -31,19 +31,18 @@ use strims_proto::video::v1::{
     HlsEgressClient, HlsEgressConfig, HlsEgressIsSupportedRequest, HlsEgressOpenStreamRequest,
     HlsEgressSetConfigRequest, VideoChannelCreateRequest, VideoChannelFrontendClient,
 };
-use strims_svc::{Config, Svc, SvcError, TlsConfig, TlsError};
+use strims_svc::{Config, ServerConfig, Service, Svc, SvcError, TlsConfig, TlsError};
 use strims_video::{ingress_options, units};
 use support::tls::*;
 use support::video::STEP;
 use support::*;
 
-/// A service of [`local_config`] serving HLS, with `tls`.
+/// A service of [`local_config`] serving its API, links and HLS on one
+/// server, over `tls`.
 fn tls_config(tls: TlsConfig) -> Config {
-    Config {
-        hls_listen: Some("127.0.0.1:0".into()),
-        tls: Some(tls),
-        ..local_config()
-    }
+    let mut config = serving(local_config(), [Service::Hls]);
+    config.servers[0].tls = Some(tls);
+    config
 }
 
 #[test]
@@ -52,13 +51,10 @@ fn hls_and_the_api_serve_with_the_operator_certificate() {
         let dir = dir("serve");
         let cert = TestCert::new(&["localhost", "127.0.0.1"]);
         let (cert_path, key_path) = cert.write(&dir, 0);
-        let svc = Svc::start(tls_config(TlsConfig {
-            api: true,
-            ..TlsConfig::new(&cert_path, &key_path)
-        }))
-        .await
-        .unwrap();
-        let hls_addr = svc.hls_addr().unwrap();
+        let svc = Svc::start(tls_config(TlsConfig::new(&cert_path, &key_path)))
+            .await
+            .unwrap();
+        let hls_addr = svc.addr(Service::Hls).unwrap();
         assert_eq!(svc.hls_base_url(), format!("https://{hls_addr}"));
 
         // The API takes wss:// alone, from clients that trust the
@@ -190,13 +186,12 @@ fn a_renewed_certificate_serves_new_connections_without_a_restart() {
         let first = TestCert::new(&["localhost"]);
         let (cert_path, key_path) = first.write(&dir, 0);
         let svc = Svc::start(tls_config(TlsConfig {
-            api: true,
             reload_interval: StdDuration::from_millis(50),
             ..TlsConfig::new(&cert_path, &key_path)
         }))
         .await
         .unwrap();
-        let hls_addr = svc.hls_addr().unwrap();
+        let hls_addr = svc.addr(Service::Hls).unwrap();
         assert_eq!(
             svc.hls_base_url(),
             format!("https://localhost:{}", hls_addr.port())
@@ -262,11 +257,16 @@ fn node_links_take_wss_with_the_operator_certificate() {
         let first = TestCert::new(&["localhost", "127.0.0.1"]);
         let (cert_path, key_path) = first.write(&dir, 0);
         let alice = Svc::start(Config {
-            tls: Some(TlsConfig {
-                links: true,
-                reload_interval: StdDuration::from_millis(50),
-                ..TlsConfig::new(&cert_path, &key_path)
-            }),
+            servers: vec![
+                ServerConfig::new("127.0.0.1:0", [Service::Api]),
+                ServerConfig {
+                    tls: Some(TlsConfig {
+                        reload_interval: StdDuration::from_millis(50),
+                        ..TlsConfig::new(&cert_path, &key_path)
+                    }),
+                    ..ServerConfig::new("127.0.0.1:0", [Service::Links])
+                },
+            ],
             ..local_config()
         })
         .await
@@ -276,6 +276,7 @@ fn node_links_take_wss_with_the_operator_certificate() {
         let info = alice.node_info().unwrap();
         let uri = info.ws_uri.unwrap();
         let ws_addr = info.ws_addr.unwrap();
+        assert_eq!(Some(ws_addr), alice.addr(Service::Links));
         assert_eq!(uri, format!("wss://{ws_addr}/{key}"));
 
         // Bob trusts the certificate and bootstraps to alice over wss://.

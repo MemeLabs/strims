@@ -42,7 +42,8 @@ func freePort(t *testing.T) int {
 // stopped or the test ends.
 func svcProcess(t *testing.T, bin, db string, port int, args ...string) (stop func()) {
 	t.Helper()
-	cmd := exec.Command(bin, append([]string{"--db", db, "--api-listen", fmt.Sprint("127.0.0.1:", port)}, args...)...)
+	api := []string{"--db", db, "--server", fmt.Sprint("control=127.0.0.1:", port), "--serve", "api=control"}
+	cmd := exec.Command(bin, append(api, args...)...)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -106,7 +107,7 @@ func TestSvcIntegration(t *testing.T) {
 	homePort, relayPort := freePort(t), freePort(t)
 	svcProcess(t, bin, filepath.Join(dir, "home.redb"), homePort, "--device", "home")
 	relay := func() func() {
-		return svcProcess(t, bin, filepath.Join(dir, "relay.redb"), relayPort, "--device", "a."+zone, "--hls-listen", "127.0.0.1:0", "--bootstrap-ws-url", "wss://"+zone)
+		return svcProcess(t, bin, filepath.Join(dir, "relay.redb"), relayPort, "--device", "a."+zone, "--server", "public=127.0.0.1:0", "--serve", "links,hls,bootstrap=public", "--bootstrap-ws-url", "wss://"+zone)
 	}
 	stop := relay()
 

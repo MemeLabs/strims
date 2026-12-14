@@ -38,19 +38,30 @@ use http::{Request, Response, StatusCode};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::time::{Instant, sleep_until, timeout, timeout_at};
 
-use crate::http::{Answer, BodyStream, Http};
+use crate::http::{Answer, BodyStream, Http, Routes};
 
 /// The most requests a connection has open at once.
 pub(crate) const MAX_STREAMS: u32 = 16;
 /// The most bytes of a response queued for sending.
 pub(crate) const SEND_BUFFER: usize = 64 * 1024;
 
-/// Serves HTTP/2 on `io` until the connection closes, fails or idles out;
-/// its preface is due by `deadline`.
-pub(crate) async fn serve<S>(http: &Http, io: S, addr: SocketAddr, deadline: Instant)
-where
+/// Serves HTTP/2 on `io` for a server answering `served`, until the
+/// connection closes, fails or idles out; its preface is due by
+/// `deadline`. It closes at once when the connections being answered are
+/// at their bound.
+pub(crate) async fn serve<S>(
+    http: &Http,
+    io: S,
+    addr: SocketAddr,
+    deadline: Instant,
+    served: Routes,
+) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    let Some(_open) = http.enter() else {
+        tracing::debug!(%addr, "refusing an HTTP/2 connection beyond the limit");
+        return;
+    };
     let limits = &http.limits;
     let handshake = h2::server::Builder::new()
         .max_concurrent_streams(MAX_STREAMS)
@@ -76,7 +87,7 @@ where
         tokio::select! {
             biased;
             accepted = conn.accept() => match accepted {
-                Some(Ok((req, respond))) => answers.push(answer(http, req, respond, addr)),
+                Some(Ok((req, respond))) => answers.push(answer(http, req, respond, addr, served)),
                 Some(Err(e)) => {
                     tracing::debug!(%addr, error = %e, "an HLS HTTP/2 connection failed");
                     return;
@@ -102,6 +113,7 @@ async fn answer(
     req: Request<RecvStream>,
     mut respond: SendResponse<Bytes>,
     addr: SocketAddr,
+    served: Routes,
 ) {
     let path = req
         .uri()
@@ -112,7 +124,7 @@ async fn answer(
     drop(req);
     let answer = tokio::select! {
         biased;
-        answer = http.route(&method, &path, false) => answer,
+        answer = http.route(&method, &path, false, served) => answer,
         _ = poll_fn(|cx| respond.poll_reset(cx)) => {
             tracing::debug!(%addr, "an HLS HTTP/2 request was reset while it waited");
             return;
@@ -264,14 +276,15 @@ mod tests {
     use strims_video::HlsSettings;
     use strims_video::hls::{HlsPart, HlsProfile, HlsRoutes, HlsStream, PlaylistConfig};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
     use tokio::task::{JoinHandle, LocalSet, spawn_local};
     use tokio_rustls::TlsConnector;
 
     use super::*;
     use crate::TlsConfig;
     use crate::http::testing::Streaming;
-    use crate::http::{ApiRoutes, Limits, accept};
+    use crate::http::{ApiRoutes, Limits};
+    use crate::server::Server;
+    use crate::server::testing::serving as serving_http;
     use crate::tls::Tls;
     use crate::tls::testing::{client, connect, dir, self_signed, write};
 
@@ -314,7 +327,7 @@ mod tests {
         limits: Limits,
         name: &str,
         alpn: &[&[u8]],
-    ) -> (Rc<Http>, SocketAddr, TlsConnector) {
+    ) -> (Rc<Server>, SocketAddr, TlsConnector) {
         serving_api(f, limits, name, alpn, None).await
     }
 
@@ -325,26 +338,18 @@ mod tests {
         name: &str,
         alpn: &[&[u8]],
         api: Option<Rc<dyn ApiRoutes>>,
-    ) -> (Rc<Http>, SocketAddr, TlsConnector) {
+    ) -> (Rc<Server>, SocketAddr, TlsConnector) {
         let dir = dir(name);
         let (cert, key, root) = self_signed(&["localhost"]);
         let (cert, key) = write(&dir, &cert, &key);
         let (tls, _) = Tls::load(&TlsConfig::new(cert, key)).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let mut h = Http::new(
-            f.routes.clone(),
-            NodeTimer(SystemClock),
-            limits,
-            Some(Rc::new(tls)),
-        );
+        let mut h = Http::new(f.routes.clone(), NodeTimer(SystemClock), limits);
         if let Some(api) = api {
             h = h.with_bootstrap(api);
         }
-        let h = Rc::new(h);
-        spawn_local(accept(listener, h.clone()));
-        (h, addr, client(&root, alpn))
+        let (server, addr) = serving_http(Rc::new(h), Some(Rc::new(tls))).await;
+        (server, addr, client(&root, alpn))
     }
 
     /// Waits until `flag` is set, for at most 5 s.

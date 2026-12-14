@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The UI's and a player's side of a service's video: a signed-up profile
-//! with its HLS calls, and raw HTTP requests of its HLS listener.
+//! with its HLS calls, and raw HTTP requests of its HLS server.
 
 use std::net::SocketAddr;
 use std::time::Duration as StdDuration;

@@ -18,8 +18,9 @@
 //!   so they run inside a tokio `LocalSet`.
 //! - [`NodeFactory`] is the [`SessionFactory`] that runs a signed-in
 //!   profile on a `NativePlatform`, one profile per process. It holds the
-//!   [`HlsRoutes`] the running profile's HLS streams are served on, for
-//!   the driver's HTTP server.
+//!   [`HlsRoutes`] the running profile's HLS streams are served on, and
+//!   the [`LinkIngress`] its served WebSocket links come in by
+//!   ([`WsListen::Served`]), for the driver's HTTP servers.
 //!
 //! The core's hosts and peer services are re-exported for tests and
 //! simulations that compose services themselves: [`NodeHost`],
@@ -27,7 +28,7 @@
 
 use std::cell::RefCell;
 use std::future::Future;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -52,6 +53,7 @@ pub use strims_node_core::app::{
 
 use crate::codec::{FfmpegConfig, NodeVideoHost};
 use crate::fetch::{NetFetch, tls_client_config_with};
+use crate::ingress::{LinkIngress, Served};
 use crate::link_tls::LinkTls;
 use crate::psi::ThreadPsi;
 use crate::{Clock, Net, Node, NodeConfig, NodeError, NodeEvents, NodeInfo};
@@ -124,9 +126,8 @@ pub enum PsiMode {
 pub struct AppConfig {
     /// `host:port` the node accepts TCP links on; port 0 picks one.
     pub tcp_listen: Option<String>,
-    /// `host:port` the node accepts WebSocket links on, at
-    /// `/<hex profile key>`.
-    pub ws_listen: Option<String>,
+    /// Where the node takes WebSocket links, at `/<hex profile key>`.
+    pub ws_listen: Option<WsListen>,
     /// The address link URIs advertise for a listener on an unspecified
     /// address.
     pub public_ip: Option<IpAddr>,
@@ -136,9 +137,6 @@ pub struct AppConfig {
     pub ws_public_port: u16,
     /// Whether the node dials `ws://` links, which aren't encrypted by TLS.
     pub allow_insecure_ws: bool,
-    /// The WebSocket listener's certificate: with it, `ws_listen` takes
-    /// `wss://` links and advertises `wss://` URIs.
-    pub ws_tls: Option<Arc<rustls::ServerConfig>>,
     /// Roots the node's `wss://` dials and HTTPS requests trust besides
     /// the public ones.
     pub tls_roots: Vec<CertificateDer<'static>>,
@@ -173,6 +171,16 @@ pub struct AppConfig {
     /// [`probe_ffmpeg`](crate::codec::probe_ffmpeg) checked; `None` runs
     /// the node without the stage.
     pub ffmpeg: Option<FfmpegConfig>,
+}
+
+/// Where a node takes its WebSocket links.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WsListen {
+    /// `host:port` the node listens on; port 0 picks one.
+    Bind(String),
+    /// A server outside the node accepts them at `addr`, over TLS when
+    /// `secure`, and hands them to [`NodeFactory::link_ingress`].
+    Served { addr: SocketAddr, secure: bool },
 }
 
 impl AppConfig {
@@ -210,6 +218,7 @@ pub struct NativePlatform<N: Net, C: Clock> {
     /// dials: the public roots and [`AppConfig::tls_roots`].
     tls: Arc<rustls::ClientConfig>,
     hls: HlsRoutes,
+    links: LinkIngress<N>,
     /// The PSI thread, once a start under [`PsiMode::Thread`] started it.
     psi_thread: RefCell<Option<ThreadPsi>>,
 }
@@ -223,6 +232,7 @@ impl<N: Net, C: Clock> NativePlatform<N, C> {
             tls: tls_client_config_with(&config.tls_roots),
             config,
             hls: HlsRoutes::new(),
+            links: LinkIngress::default(),
             psi_thread: RefCell::new(None),
         }
     }
@@ -264,7 +274,10 @@ impl<N: Net, C: Clock> AppPlatform for NativePlatform<N, C> {
         let mut config = NodeConfig::new(key, seed);
         config.label.clone_from(&c.label);
         config.tcp_listen.clone_from(&c.tcp_listen);
-        config.ws_listen.clone_from(&c.ws_listen);
+        config.ws_listen = match &c.ws_listen {
+            Some(WsListen::Bind(addr)) => Some(addr.clone()),
+            Some(WsListen::Served { .. }) | None => None,
+        };
         config.public_ip = c.public_ip;
         config.ws_public_hostname.clone_from(&c.ws_public_hostname);
         config.ws_public_port = c.ws_public_port;
@@ -295,9 +308,17 @@ impl<N: Net, C: Clock> AppPlatform for NativePlatform<N, C> {
     ) -> impl Future<Output = Result<(Node, NodeEvents), NodeError>> {
         let tls = LinkTls {
             client: self.tls.clone(),
-            server: self.config.ws_tls.clone(),
+            server: None,
         };
-        crate::native::spawn_with_tls(config, self.net.clone(), self.clock.clone(), tls)
+        let served = match self.config.ws_listen {
+            Some(WsListen::Served { addr, secure }) => Some(Served {
+                ingress: self.links.clone(),
+                addr,
+                secure,
+            }),
+            Some(WsListen::Bind(_)) | None => None,
+        };
+        crate::native::spawn_native(config, self.net.clone(), self.clock.clone(), tls, served)
     }
 
     fn timer(&self) -> NodeTimer<C> {
@@ -369,6 +390,12 @@ impl<N: Net, C: Clock> NodeFactory<N, C> {
     /// set in [`AppConfig::video`].
     pub fn hls_routes(&self) -> &HlsRoutes {
         &self.platform.hls
+    }
+
+    /// Where the driver's HTTP server hands the WebSocket links it accepts
+    /// for the running node, under [`WsListen::Served`].
+    pub fn link_ingress(&self) -> &LinkIngress<N> {
+        &self.platform.links
     }
 }
 

@@ -34,7 +34,7 @@ use strims_proto::video::v1::{
     VideoIngressClient, VideoIngressConfig, VideoIngressGetChannelUrlRequest,
     VideoIngressSetConfigRequest,
 };
-use strims_svc::Config;
+use strims_svc::Service;
 use strims_video::codec::RenditionPlan;
 use support::video::*;
 use support::*;
@@ -71,10 +71,7 @@ struct Channel {
 
 impl Channel {
     async fn open(ladder: Vec<RenditionPlan>) -> Channel {
-        let mut config = Config {
-            hls_listen: Some("127.0.0.1:0".into()),
-            ..local_config()
-        };
+        let mut config = serving(local_config(), [Service::Hls]);
         config.app.ffmpeg = Some(FfmpegConfig {
             program: "ffmpeg".into(),
             ..FfmpegConfig::default()

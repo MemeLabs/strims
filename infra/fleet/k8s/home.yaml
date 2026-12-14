@@ -26,8 +26,10 @@ spec:
             - strims-svc
             - --db
             - /var/lib/strims-home/strims.redb
-            - --api-listen
-            - 0.0.0.0:8083
+            - --server
+            - api=0.0.0.0:8083
+            - --serve
+            - api=api
             - --device
             - home
           ports:

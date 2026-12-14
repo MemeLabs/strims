@@ -3,10 +3,11 @@
 
 //! HLS over HTTP: the running profile's HLS streams, answered from the
 //! node factory's [`HlsRoutes`] for external players, and under
-//! [`bootstrap::PREFIX`] the [bootstrap API](crate::bootstrap).
+//! [`bootstrap::PREFIX`] the [bootstrap API](crate::bootstrap), on the
+//! servers ([`server`](crate::server)) that serve them.
 //!
-//! The server speaks HTTP/1.1, and over TLS when it has a certificate,
-//! HTTP/2 to the clients whose handshake picks it (see [`http2`]).
+//! The servers speak HTTP/1.1, and over TLS, HTTP/2 to the clients whose
+//! handshake picks it (see [`http2`]).
 //! Either way, `GET` and `HEAD` are answered from the routes, at the
 //! node's clock; any other method answers 405, and a path (its query
 //! included) over [`HlsSettings::max_path_bytes`] 414. Every response
@@ -45,11 +46,11 @@
 //!   a socket with input unread resets the connection, which can drop the
 //!   response before the client reads it.
 //!
-//! At most [`HlsSettings::max_connections`] connections are served at
-//! once; the server closes the others as they come.
+//! At most [`HlsSettings::max_connections`] connections are answered at
+//! once; past them, an HTTP/1.1 request answers 503 and an HTTP/2
+//! connection closes.
 
-use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::cell::Cell;
 use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::rc::Rc;
@@ -59,18 +60,16 @@ use bytes::Bytes;
 use futures_util::StreamExt;
 use futures_util::future::LocalBoxFuture;
 use futures_util::stream::LocalBoxStream;
+use http::{HeaderMap, HeaderName, HeaderValue};
 use strims_rpc::Timer;
 use strims_video::HlsSettings;
 use strims_video::hls::{HlsAnswer, HlsResponse, HlsRoutes};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::task::{AbortHandle, spawn_local};
 use tokio::time::{Instant, timeout, timeout_at};
 
 use crate::SvcTimer;
 use crate::bootstrap;
-use crate::http2;
-use crate::tls::{self, Tls};
+use crate::server::Slot;
 
 /// How long a response may take to send.
 const RESPONSE_TIMEOUT: StdDuration = StdDuration::from_secs(60);
@@ -79,8 +78,6 @@ const IDLE_TIMEOUT: StdDuration = StdDuration::from_secs(30);
 /// How long a connection that answered takes the client's input before it
 /// closes.
 const LINGER: StdDuration = StdDuration::from_secs(1);
-/// A short pause after a failed accept, so a listener error doesn't spin.
-const ACCEPT_BACKOFF: StdDuration = StdDuration::from_millis(50);
 /// The most header fields a request head holds.
 const MAX_HEADERS: usize = 64;
 /// The bytes a closing connection reads its client's input in.
@@ -115,16 +112,20 @@ impl Limits {
     }
 }
 
-/// The server's shared state.
+/// What a server answers HTTP requests for.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Routes {
+    pub(crate) hls: bool,
+    pub(crate) bootstrap: bool,
+}
+
+/// The HTTP routes' shared state, across the servers.
 pub(crate) struct Http {
     routes: HlsRoutes,
     timer: SvcTimer,
     pub(crate) limits: Limits,
-    /// The certificate connections' handshakes take, if served over TLS.
-    tls: Option<Rc<Tls>>,
-    /// The connections being served. Bound: `limits.max_connections`.
-    connections: RefCell<BTreeMap<u64, AbortHandle>>,
-    next_id: Cell<u64>,
+    /// The connections being answered. Bound: `limits.max_connections`.
+    open: Cell<usize>,
     /// HTTP/1.1 requests waiting on their stream. Bound: half of
     /// `limits.max_connections`.
     waiting: Cell<usize>,
@@ -140,21 +141,18 @@ pub(crate) trait ApiRoutes {
     fn request<'a>(&'a self, path: &'a str, body: bool) -> LocalBoxFuture<'a, Answer>;
 }
 
-/// A request head's method and path, or the answer to a head that isn't
-/// one.
+/// A request head, or the answer to a head that isn't one.
 #[derive(Debug)]
 pub(crate) enum Head {
-    Request { method: String, path: String },
+    Request {
+        method: String,
+        /// The path and its query.
+        path: String,
+        headers: HeaderMap,
+        /// The bytes read past the head.
+        rest: usize,
+    },
     Error(Answer),
-}
-
-/// Over HTTP/1.1, a request counted among those waiting while it lasts.
-struct Waiting<'a>(&'a Cell<usize>);
-
-impl Drop for Waiting<'_> {
-    fn drop(&mut self) {
-        self.0.set(self.0.get().saturating_sub(1));
-    }
 }
 
 /// A body sent as it comes.
@@ -198,10 +196,12 @@ impl Answer {
     pub(crate) fn error(status: u16) -> Answer {
         let text: &[u8] = match status {
             400 => b"bad request\n",
+            403 => b"forbidden\n",
             404 => b"not found\n",
             405 => b"method not allowed\n",
             414 => b"path too long\n",
             431 => b"request head too large\n",
+            500 => b"internal error\n",
             503 => b"service unavailable\n",
             _ => b"error\n",
         };
@@ -268,29 +268,24 @@ fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
         400 => "Bad Request",
+        403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
         414 => "URI Too Long",
         431 => "Request Header Fields Too Large",
+        500 => "Internal Server Error",
         503 => "Service Unavailable",
         _ => "",
     }
 }
 
 impl Http {
-    pub(crate) fn new(
-        routes: HlsRoutes,
-        timer: SvcTimer,
-        limits: Limits,
-        tls: Option<Rc<Tls>>,
-    ) -> Http {
+    pub(crate) fn new(routes: HlsRoutes, timer: SvcTimer, limits: Limits) -> Http {
         Http {
             routes,
             timer,
             limits,
-            tls,
-            connections: RefCell::new(BTreeMap::new()),
-            next_id: Cell::new(0),
+            open: Cell::new(0),
             waiting: Cell::new(0),
             bootstrap: None,
         }
@@ -304,45 +299,22 @@ impl Http {
         }
     }
 
-    /// Whether no connection is being served.
-    #[cfg(test)]
-    pub(crate) fn connections_empty(&self) -> bool {
-        self.connections.borrow().is_empty()
-    }
-
-    /// Stops serving every connection.
-    pub(crate) fn close(&self) {
-        let connections = std::mem::take(&mut *self.connections.borrow_mut());
-        for c in connections.values() {
-            c.abort();
-        }
-    }
-
-    /// The request the head `head` begins, or `None` while more bytes may
-    /// complete it.
-    fn parse_head(head: &[u8]) -> Option<Head> {
-        let mut headers = [httparse::EMPTY_HEADER; MAX_HEADERS];
-        let mut req = httparse::Request::new(&mut headers);
-        match req.parse(head) {
-            Ok(httparse::Status::Complete(_)) => {}
-            Ok(httparse::Status::Partial) => return None,
-            Err(httparse::Error::TooManyHeaders) => return Some(Head::Error(Answer::error(431))),
-            Err(_) => return Some(Head::Error(Answer::error(400))),
-        }
-        let (Some(method), Some(path)) = (req.method, req.path) else {
-            return Some(Head::Error(Answer::error(400)));
-        };
-        Some(Head::Request {
-            method: method.to_owned(),
-            path: path.to_owned(),
-        })
+    /// A place among the connections being answered, if one is free.
+    pub(crate) fn enter(&self) -> Option<Slot<'_>> {
+        Slot::take(&self.open, self.limits.max_connections)
     }
 
     /// The answer to a request of `method` and `path`, its query included,
-    /// once it has one: a request that blocks waits for its stream, up to
-    /// its timeout. Over HTTP/1.1 (`http1`), one past the waiting bound
-    /// answers 503 at once.
-    pub(crate) async fn route(&self, method: &str, path: &str, http1: bool) -> Answer {
+    /// on a server answering `served`, once it has one: a request that
+    /// blocks waits for its stream, up to its timeout. Over HTTP/1.1
+    /// (`http1`), one past the waiting bound answers 503 at once.
+    pub(crate) async fn route(
+        &self,
+        method: &str,
+        path: &str,
+        http1: bool,
+        served: Routes,
+    ) -> Answer {
         let body = match method {
             "GET" => true,
             "HEAD" => false,
@@ -351,7 +323,11 @@ impl Http {
         if path.len() > self.limits.max_path_bytes {
             return Answer::error(414);
         }
-        if bootstrap::routes(path) {
+        let bootstrap = served.bootstrap && bootstrap::routes(path);
+        if !bootstrap && !served.hls {
+            return Answer::error(404);
+        }
+        if bootstrap {
             let answer = match &self.bootstrap {
                 Some(b) => b.request(path, body).await,
                 None => Answer {
@@ -368,11 +344,11 @@ impl Http {
             HlsAnswer::Ready(response) => response,
             HlsAnswer::Blocked(block) => {
                 let _waiting = if http1 {
-                    if self.waiting.get() >= self.limits.max_connections / 2 {
+                    let Some(slot) = Slot::take(&self.waiting, self.limits.max_connections / 2)
+                    else {
                         return Answer::whole(HlsResponse::unavailable(), body);
-                    }
-                    self.waiting.set(self.waiting.get() + 1);
-                    Some(Waiting(&self.waiting))
+                    };
+                    Some(slot)
                 } else {
                     None
                 };
@@ -385,66 +361,31 @@ impl Http {
         Answer::whole(response, body)
     }
 
-    /// Reads a request head by `deadline`; `None` when the connection
-    /// closes, fails or runs out of time first.
-    async fn read_request<S: AsyncRead + Unpin>(
-        &self,
-        stream: &mut S,
-        addr: SocketAddr,
-        deadline: Instant,
-    ) -> Option<Head> {
-        let mut head = vec![0u8; self.limits.max_head_bytes];
-        let mut len = 0;
-        loop {
-            let Some(free) = head.get_mut(len..).filter(|f| !f.is_empty()) else {
-                return Some(Head::Error(Answer::error(431)));
-            };
-            let n = match timeout_at(deadline, stream.read(free)).await {
-                Ok(Ok(0)) => return None,
-                Ok(Ok(n)) => n,
-                Ok(Err(e)) => {
-                    tracing::debug!(%addr, error = %e, "reading an HLS request failed");
-                    return None;
-                }
-                Err(_) => {
-                    tracing::debug!(%addr, "an HLS request head timed out");
-                    return None;
-                }
-            };
-            // `n` is at most `free.len()`, so `len` stays within `head`.
-            len += n;
-            if let Some(head) = Http::parse_head(head.get(..len).unwrap_or_default()) {
-                return Some(head);
-            }
-        }
-    }
-
-    /// Reads a request on `stream` by `deadline`, answers it, and ends
-    /// the connection. A client that closes the connection while its
-    /// request waits gets no answer.
-    async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
+    /// Answers the request of `method` and `path` on `stream`, on a
+    /// server answering `served`, and ends the connection; 503 when the
+    /// connections being answered are at their bound. A client that
+    /// closes the connection while its request waits gets no answer.
+    pub(crate) async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
         &self,
         mut stream: S,
+        method: &str,
+        path: &str,
         addr: SocketAddr,
-        deadline: Instant,
+        served: Routes,
     ) {
-        let Some(head) = self.read_request(&mut stream, addr, deadline).await else {
+        let Some(_open) = self.enter() else {
+            reply(stream, &Answer::error(503), addr).await;
             return;
         };
-        let mut answer = match head {
-            Head::Error(answer) => answer,
-            Head::Request { method, path } => {
-                tokio::select! {
-                    biased;
-                    answer = self.route(&method, &path, true) => {
-                        tracing::trace!(%addr, %path, status = answer.response.status, "HLS request");
-                        answer
-                    }
-                    () = drain(&mut stream) => {
-                        tracing::debug!(%addr, "an HLS client left while its request waited");
-                        return;
-                    }
-                }
+        let mut answer = tokio::select! {
+            biased;
+            answer = self.route(method, path, true, served) => {
+                tracing::trace!(%addr, %path, status = answer.response.status, "HTTP request");
+                answer
+            }
+            () = drain(&mut stream) => {
+                tracing::debug!(%addr, "an HTTP client left while its request waited");
+                return;
             }
         };
         if answer.body
@@ -453,18 +394,7 @@ impl Http {
             self.stream(stream, &answer, body, addr).await;
             return;
         }
-        match timeout(self.limits.response_timeout, respond(&mut stream, &answer)).await {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => {
-                tracing::debug!(%addr, error = %e, "sending an HLS response failed");
-                return;
-            }
-            Err(_) => {
-                tracing::debug!(%addr, "sending an HLS response timed out");
-                return;
-            }
-        }
-        let _ = timeout(LINGER, drain(&mut stream)).await;
+        reply_within(stream, &answer, addr, self.limits.response_timeout).await;
     }
 
     /// Sends `answer`'s head, then `body`, the stream taken from it, as it
@@ -509,65 +439,102 @@ impl Http {
     }
 }
 
-/// Removes a connection from the server's set when its task ends.
-struct Served {
-    http: Rc<Http>,
-    id: u64,
-}
-
-impl Drop for Served {
-    fn drop(&mut self) {
-        self.http.connections.borrow_mut().remove(&self.id);
-    }
-}
-
-/// Accepts players' connections until aborted.
-pub(crate) async fn accept(listener: TcpListener, http: Rc<Http>) {
+/// Reads a request head of at most `max` bytes by `deadline`; `None` when
+/// the connection closes, fails or runs out of time first.
+pub(crate) async fn read_head<S: AsyncRead + Unpin>(
+    stream: &mut S,
+    addr: SocketAddr,
+    deadline: Instant,
+    max: usize,
+) -> Option<Head> {
+    let mut head = vec![0u8; max];
+    let mut len = 0;
     loop {
-        match listener.accept().await {
-            Ok((stream, addr)) => {
-                if http.connections.borrow().len() >= http.limits.max_connections {
-                    tracing::debug!(%addr, "refusing an HLS connection beyond the limit");
-                    continue;
-                }
-                let id = http.next_id.get() + 1;
-                http.next_id.set(id);
-                let served = Served {
-                    http: http.clone(),
-                    id,
-                };
-                let task = spawn_local(serve(served, stream, addr));
-                http.connections
-                    .borrow_mut()
-                    .insert(id, task.abort_handle());
+        let Some(free) = head.get_mut(len..).filter(|f| !f.is_empty()) else {
+            return Some(Head::Error(Answer::error(431)));
+        };
+        let n = match timeout_at(deadline, stream.read(free)).await {
+            Ok(Ok(0)) => return None,
+            Ok(Ok(n)) => n,
+            Ok(Err(e)) => {
+                tracing::debug!(%addr, error = %e, "reading a request failed");
+                return None;
             }
-            Err(e) => {
-                tracing::debug!(error = %e, "accepting an HLS connection failed");
-                tokio::time::sleep(ACCEPT_BACKOFF).await;
+            Err(_) => {
+                tracing::debug!(%addr, "a request head timed out");
+                return None;
             }
+        };
+        // `n` is at most `free.len()`, so `len` stays within `head`.
+        len += n;
+        if let Some(head) = parse_head(head.get(..len).unwrap_or_default()) {
+            return Some(head);
         }
     }
 }
 
-/// Answers a connection's request, then closes it.
-async fn serve(served: Served, stream: TcpStream, addr: SocketAddr) {
-    let http = served.http.clone();
-    if let Err(e) = stream.set_nodelay(true) {
-        tracing::debug!(%addr, error = %e, "setting TCP_NODELAY failed");
+/// The request the head `head` begins, or `None` while more bytes may
+/// complete it.
+pub(crate) fn parse_head(head: &[u8]) -> Option<Head> {
+    let mut fields = [httparse::EMPTY_HEADER; MAX_HEADERS];
+    let mut req = httparse::Request::new(&mut fields);
+    let len = match req.parse(head) {
+        Ok(httparse::Status::Complete(len)) => len,
+        Ok(httparse::Status::Partial) => return None,
+        Err(httparse::Error::TooManyHeaders) => return Some(Head::Error(Answer::error(431))),
+        Err(_) => return Some(Head::Error(Answer::error(400))),
+    };
+    let (Some(method), Some(path)) = (req.method, req.path) else {
+        return Some(Head::Error(Answer::error(400)));
+    };
+    let mut headers = HeaderMap::with_capacity(req.headers.len());
+    for h in req.headers.iter() {
+        let (Ok(name), Ok(value)) = (
+            HeaderName::from_bytes(h.name.as_bytes()),
+            HeaderValue::from_bytes(h.value),
+        ) else {
+            return Some(Head::Error(Answer::error(400)));
+        };
+        headers.append(name, value);
     }
-    let deadline = Instant::now() + http.limits.head_timeout;
-    match &http.tls {
-        None => http.exchange(stream, addr, deadline).await,
-        Some(tls) => match timeout_at(deadline, tls.hls().accept(stream)).await {
-            Ok(Ok(stream)) if stream.get_ref().1.alpn_protocol() == Some(tls::H2) => {
-                http2::serve(&http, stream, addr, deadline).await;
-            }
-            Ok(Ok(stream)) => http.exchange(stream, addr, deadline).await,
-            Ok(Err(e)) => tracing::debug!(%addr, error = %e, "an HLS TLS handshake failed"),
-            Err(_) => tracing::debug!(%addr, "an HLS TLS handshake timed out"),
-        },
+    Some(Head::Request {
+        method: method.to_owned(),
+        path: path.to_owned(),
+        headers,
+        rest: head.len().saturating_sub(len),
+    })
+}
+
+/// Sends `answer` on `stream` within [`RESPONSE_TIMEOUT`], and closes the
+/// connection.
+pub(crate) async fn reply<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: S,
+    answer: &Answer,
+    addr: SocketAddr,
+) {
+    reply_within(stream, answer, addr, RESPONSE_TIMEOUT).await;
+}
+
+/// Sends `answer` within `within`, then takes what the client still sends
+/// for at most [`LINGER`] and closes the connection.
+async fn reply_within<S: AsyncRead + AsyncWrite + Unpin>(
+    mut stream: S,
+    answer: &Answer,
+    addr: SocketAddr,
+    within: StdDuration,
+) {
+    match timeout(within, respond(&mut stream, answer)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            tracing::debug!(%addr, error = %e, "sending a response failed");
+            return;
+        }
+        Err(_) => {
+            tracing::debug!(%addr, "sending a response timed out");
+            return;
+        }
     }
-    drop(served);
+    let _ = timeout(LINGER, drain(&mut stream)).await;
 }
 
 /// Sends `answer` and ends the sending side.
@@ -646,7 +613,7 @@ pub(crate) mod testing {
 }
 
 /// Reads and drops the client's input until it ends.
-async fn drain<S: AsyncRead + Unpin>(stream: &mut S) {
+pub(crate) async fn drain<S: AsyncRead + Unpin>(stream: &mut S) {
     let mut buf = [0u8; DRAIN_BUFFER];
     loop {
         match stream.read(&mut buf).await {
@@ -675,9 +642,21 @@ mod tests {
     use tokio::task::LocalSet;
     use tokio_rustls::TlsConnector;
 
+    use tokio::net::TcpStream;
+    use tokio::task::spawn_local;
+
     use super::*;
     use crate::TlsConfig;
+    use crate::server::Server;
+    use crate::server::testing::serving as serving_http;
+    use crate::tls::Tls;
     use crate::tls::testing::{self, client, connect, dir, self_signed, write};
+
+    /// Every route.
+    const ALL: Routes = Routes {
+        hls: true,
+        bootstrap: true,
+    };
 
     /// Routes holding one stream with one segment.
     struct Fixture {
@@ -706,7 +685,7 @@ mod tests {
     }
 
     fn http(routes: &HlsRoutes, limits: Limits) -> Http {
-        Http::new(routes.clone(), NodeTimer(SystemClock), limits, None)
+        Http::new(routes.clone(), NodeTimer(SystemClock), limits)
     }
 
     fn get(path: &str) -> Vec<u8> {
@@ -716,9 +695,16 @@ mod tests {
     /// The answer to the request head `head` begins, when it is whole and
     /// its request doesn't wait.
     fn answer(h: &Http, head: &[u8]) -> Option<Answer> {
-        match Http::parse_head(head)? {
+        answer_on(h, head, ALL)
+    }
+
+    /// [`answer`] on a server answering `served`.
+    fn answer_on(h: &Http, head: &[u8], served: Routes) -> Option<Answer> {
+        match parse_head(head)? {
             Head::Error(answer) => Some(answer),
-            Head::Request { method, path } => h.route(&method, &path, true).now_or_never(),
+            Head::Request { method, path, .. } => {
+                h.route(&method, &path, true, served).now_or_never()
+            }
         }
     }
 
@@ -804,12 +790,8 @@ mod tests {
     }
 
     /// A server on localhost under `limits`.
-    async fn serving(routes: &HlsRoutes, limits: Limits) -> (Rc<Http>, SocketAddr) {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let h = Rc::new(http(routes, limits));
-        spawn_local(accept(listener, h.clone()));
-        (h, addr)
+    async fn serving(routes: &HlsRoutes, limits: Limits) -> (Rc<Server>, SocketAddr) {
+        serving_http(Rc::new(http(routes, limits)), None).await
     }
 
     /// Sends `req` and reads until the server closes or resets the
@@ -838,9 +820,13 @@ mod tests {
             let f = fixture();
             let (h, addr) = serving(&f.routes, limits()).await;
             let segment = f.stream.path().replace("index.m3u8", "");
-            let playlist =
-                String::from_utf8(f.routes.get(h.timer.now(), f.stream.path()).body.to_vec())
-                    .unwrap();
+            let playlist = String::from_utf8(
+                f.routes
+                    .get(NodeTimer(SystemClock).now(), f.stream.path())
+                    .body
+                    .to_vec(),
+            )
+            .unwrap();
             let seq = playlist.lines().find(|l| l.ends_with(".m4s")).unwrap();
             let out = exchange(addr, &get(&format!("{segment}{seq}"))).await;
             let text = String::from_utf8_lossy(&out);
@@ -867,7 +853,7 @@ mod tests {
                 "{text}"
             );
             assert!(text.ends_with("Connection: close\r\n\r\n"), "{text}");
-            assert!(h.connections.borrow().len() <= 1);
+            assert!(h.connections() <= 1);
         });
     }
 
@@ -1050,16 +1036,9 @@ mod tests {
 
     /// A server on localhost under `limits`, over `tls`.
     async fn serving_tls(routes: &HlsRoutes, limits: Limits, tls: Rc<Tls>) -> SocketAddr {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let h = Rc::new(Http::new(
-            routes.clone(),
-            NodeTimer(SystemClock),
-            limits,
-            Some(tls),
-        ));
-        spawn_local(accept(listener, h));
-        addr
+        serving_http(Rc::new(http(routes, limits)), Some(tls))
+            .await
+            .1
     }
 
     #[test]
@@ -1114,10 +1093,21 @@ mod tests {
     }
 
     #[test]
-    fn api_paths_answer_503_without_the_api() {
+    fn bootstrap_paths_answer_503_without_the_api_and_404_where_it_isnt_served() {
         let f = fixture();
         let h = http(&f.routes, limits());
+        let hls_only = Routes {
+            hls: true,
+            bootstrap: false,
+        };
+        let bootstrap_only = Routes {
+            hls: false,
+            bootstrap: true,
+        };
         for path in ["/api/v1/directory/events", "/api/v1/invitation/x"] {
+            let a = answer_on(&h, &get(path), hls_only).unwrap();
+            assert_eq!(a.response.status, 404, "{path}");
+            assert!(!a.head().contains("Content-Security-Policy"));
             let a = answer(&h, &get(path)).unwrap();
             assert_eq!(a.response.status, 503, "{path}");
             let head = a.head();
@@ -1130,6 +1120,8 @@ mod tests {
                 "{head}"
             );
         }
+        let playlist = answer_on(&h, &get(f.stream.path()), bootstrap_only).unwrap();
+        assert_eq!(playlist.response.status, 404);
         let a = answer(&h, &get("/api/v2/x")).unwrap();
         assert_eq!(a.response.status, 404);
         let head = a.head();
@@ -1156,10 +1148,8 @@ mod tests {
         run(async {
             let f = fixture();
             let (api, tx) = crate::http::testing::Streaming::new();
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let addr = listener.local_addr().unwrap();
             let h = Rc::new(http(&f.routes, limits()).with_bootstrap(api.clone()));
-            spawn_local(accept(listener, h));
+            let (_server, addr) = serving_http(h, None).await;
             let mut s = TcpStream::connect(addr).await.unwrap();
             s.write_all(&get("/api/v1/directory/events")).await.unwrap();
             let head = read_head(&mut s).await;
@@ -1200,10 +1190,8 @@ mod tests {
         run(async {
             let f = fixture();
             let (api, _tx) = crate::http::testing::Streaming::new();
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let addr = listener.local_addr().unwrap();
             let h = Rc::new(http(&f.routes, limits()).with_bootstrap(api.clone()));
-            spawn_local(accept(listener, h.clone()));
+            let (h, addr) = serving_http(h, None).await;
             let mut s = TcpStream::connect(addr).await.unwrap();
             s.write_all(&get("/api/v1/directory/events")).await.unwrap();
             read_head(&mut s).await;
@@ -1229,7 +1217,7 @@ mod tests {
             let (h, addr) = serving(&f.routes, limits).await;
             let mut first = TcpStream::connect(addr).await.unwrap();
             first.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
-            while h.connections.borrow().is_empty() {
+            while h.connections() == 0 {
                 tokio::time::sleep(StdDuration::from_millis(5)).await;
             }
             let out = exchange(addr, &get(f.stream.path())).await;
