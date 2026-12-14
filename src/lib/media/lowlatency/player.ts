@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { Feed, WindowBatches } from "../feed";
+import { registerPlayer, unregisterPlayer } from "../registry";
 import { CueTracks } from "../textTracks";
 import { WINDOW_BATCHES, WINDOW_BYTES } from "../units";
 import { AudioPlayout, sharedAudioContext } from "./audio";
@@ -82,11 +83,6 @@ interface TrackGenerator extends MediaStreamTrack {
 }
 
 type TrackGeneratorConstructor = new (init: { kind: "video" }) => TrackGenerator;
-
-/** A registry of the players on the page, for the debugger and the harnesses. */
-interface PlayerRegistry {
-  __strims_players__?: unknown[];
-}
 
 const defaultWorker = () =>
   new Worker(
@@ -183,7 +179,7 @@ export class LowLatencyPlayer {
     this.cues = new CueTracks(video);
     video.addEventListener("pause", this.onPause);
     video.addEventListener("play", this.onPlay);
-    ((window as PlayerRegistry).__strims_players__ ??= []).push(this);
+    registerPlayer(this);
     this.start();
   }
 
@@ -254,6 +250,7 @@ export class LowLatencyPlayer {
       renderLate: { p50: null, p95: null },
       publishLag: null,
       busy: 0,
+      codecs: { video: null, audio: null },
       width: 0,
       height: 0,
       ended: false,
@@ -289,8 +286,7 @@ export class LowLatencyPlayer {
     this.video.removeEventListener("pause", this.onPause);
     this.video.removeEventListener("play", this.onPlay);
     this.attach(null);
-    const players = (window as PlayerRegistry).__strims_players__ ?? [];
-    if (players.includes(this)) players.splice(players.indexOf(this), 1);
+    unregisterPlayer(this);
   }
 
   private start(): void {

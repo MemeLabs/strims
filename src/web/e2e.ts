@@ -19,6 +19,7 @@
 
 import { Feed } from "../lib/media/feed";
 import { UNITS_MIME_TYPE } from "../lib/media/mime";
+import { registeredPlayers } from "../lib/media/registry";
 import { UnitsPlayer } from "../lib/media/units";
 import { WSReadWriter } from "../lib/ws";
 import { SignalTiming, startWasmNode } from "./wasm";
@@ -45,10 +46,6 @@ const VIDEO_EVENTS = [
   "ratechange",
   "error",
 ];
-
-interface PlayerRegistry {
-  __strims_players__?: UnitsPlayer[];
-}
 
 interface VideoEvent {
   type: string;
@@ -121,8 +118,7 @@ class Viewer {
   }
 
   private post(): void {
-    const players = (window as PlayerRegistry).__strims_players__ ?? [];
-    const player = players.find((p) => p === this.player);
+    const player = registeredPlayers().find((p) => p === this.player);
     const line = {
       type: "player",
       postMs: Date.now(),

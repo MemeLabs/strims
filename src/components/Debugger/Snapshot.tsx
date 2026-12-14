@@ -44,7 +44,7 @@ interface BranchProps {
 }
 
 // Renders its children only while open, since a snapshot can be large.
-const Branch: React.FC<BranchProps> = ({ name, value, defaultOpen = false }) => {
+export const Branch: React.FC<BranchProps> = ({ name, value, defaultOpen = false }) => {
   const [open, setOpen] = useState(defaultOpen);
   const entries = Object.entries(value);
   const summary = Array.isArray(value) ? `[${value.length}]` : "{…}";
@@ -73,28 +73,37 @@ const Branch: React.FC<BranchProps> = ({ name, value, defaultOpen = false }) => 
   );
 };
 
-interface SnapshotProps {
-  snapshot: Metrics;
+interface CopyJsonProps {
+  value: () => unknown;
 }
 
-const Snapshot: React.FC<SnapshotProps> = ({ snapshot }) => {
+// Copies value() to the clipboard as JSON.
+export const CopyJson: React.FC<CopyJsonProps> = ({ value }) => {
   const [copied, setCopied] = useState(false);
 
-  const handleCopyClick = () => {
-    void navigator.clipboard.writeText(JSON.stringify(snapshot, jsonReplacer, 2)).then(() => {
+  const handleClick = () => {
+    void navigator.clipboard.writeText(JSON.stringify(value(), jsonReplacer, 2)).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1000);
     });
   };
 
   return (
-    <div className="debugger_snapshot">
-      <button className="debugger_snapshot__copy" onClick={handleCopyClick}>
-        {copied ? "copied" : "copy JSON"}
-      </button>
-      <Branch name="metrics" value={snapshot} defaultOpen />
-    </div>
+    <button className="debugger_snapshot__copy" onClick={handleClick}>
+      {copied ? "copied" : "copy JSON"}
+    </button>
   );
 };
+
+interface SnapshotProps {
+  snapshot: Metrics;
+}
+
+const Snapshot: React.FC<SnapshotProps> = ({ snapshot }) => (
+  <div className="debugger_snapshot">
+    <CopyJson value={() => snapshot} />
+    <Branch name="metrics" value={snapshot} defaultOpen />
+  </div>
+);
 
 export default Snapshot;

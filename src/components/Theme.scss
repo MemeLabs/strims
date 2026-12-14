@@ -391,6 +391,7 @@
     --color-border-debugger: var(--color-slate-12);
     --color-border-debugger-graph: var(--color-slate-9);
     --color-text-debugger-muted: var(--color-grey-6);
+    --color-text-debugger-error: var(--color-red-12);
     // ---
 
     --body-background: #{$slate-300};
@@ -596,6 +597,7 @@
     --color-border-debugger: var(--color-hinted-grey-11);
     --color-border-debugger-graph: var(--color-hinted-grey-14);
     --color-text-debugger-muted: var(--color-grey-2);
+    --color-text-debugger-error: var(--color-red-8);
     // ---
 
     --body-background: var(--color-hinted-grey-14);

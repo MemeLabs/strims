@@ -109,6 +109,26 @@
     font-weight: normal;
     color: var(--color-text-debugger-muted);
   }
+
+  // A row per name, its value after it; names one width across tables.
+  &--rows th {
+    width: 80px;
+  }
+
+  &--rows td {
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+.debugger_player {
+  border-bottom: 1px solid var(--color-border-debugger-graph);
+  margin-bottom: 2px;
+
+  &__error td {
+    color: var(--color-text-debugger-error);
+  }
 }
 
 .debugger_snapshot {

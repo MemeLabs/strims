@@ -457,6 +457,7 @@ describe("PlayerCore", () => {
     const s = w.core.stats();
     assert.ok(s.joined, "not joined");
     assert.strictEqual(s.clock, "audio");
+    assert.deepStrictEqual(s.codecs, { video: "avc1.64001f", audio: "mp4a.40.2" });
     // The first picture shown is at the start, past the keyframe at 4 s.
     const first = w.rendered[0];
     assert.ok(first.pts > 4.5, `${first.pts}`);
@@ -525,6 +526,7 @@ describe("PlayerCore", () => {
     const s = w.core.stats();
     assert.ok(s.joined);
     assert.strictEqual(s.clock, "free");
+    assert.deepStrictEqual(s.codecs, { video: "avc1.64001f", audio: null });
     assert.ok(Math.abs(s.lag - s.target) < 0.2, `lag ${s.lag} target ${s.target}`);
     assert.ok(w.rendered.length > 200);
   });

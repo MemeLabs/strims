@@ -6,6 +6,7 @@ import React, { useEffect } from "react";
 import Debugger from "../../../../components/Debugger";
 import { MockApi, Story } from "../../../storybook";
 import { MetricsMode, MetricsService } from "./metrics";
+import { useFakePlayers } from "./players";
 import { PortletPlacement, usePortletPlacement } from "./portlet";
 import { useFakePeerConnections } from "./rtc";
 
@@ -58,6 +59,11 @@ const RTCStory: React.FC = () => {
 
 const LARGE = { width: 720, height: 700 };
 
+const PlayerStory: React.FC = () => {
+  useFakePlayers();
+  return <DebuggerStory tab="player" {...LARGE} />;
+};
+
 const stories: Story[] = [
   {
     name: "Activity",
@@ -70,6 +76,14 @@ const stories: Story[] = [
   {
     name: "Swarms",
     component: () => <DebuggerStory tab="swarms" {...LARGE} />,
+  },
+  {
+    name: "Player",
+    component: () => <PlayerStory />,
+  },
+  {
+    name: "No players",
+    component: () => <DebuggerStory tab="player" />,
   },
   {
     name: "Mock streams",

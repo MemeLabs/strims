@@ -26,12 +26,19 @@ export interface SwarmSeries {
 
 type Value = bigint | number;
 
-interface Sample {
+export interface Sample {
   value: Value;
   label: string;
 }
 
-type Samples = Map<string, Sample>;
+/** A snapshot's samples, by series key. */
+export type Samples = Map<string, Sample>;
+
+/** The times of a chart's snapshots: snapshot i's in Unix seconds, and the seconds since snapshot i - 1. */
+export interface Timeline {
+  x: (i: number) => number;
+  dt: (i: number) => number;
+}
 
 export const hex = (bytes: Uint8Array): string =>
   Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
@@ -47,10 +54,14 @@ export const timeDomain = (history: Metrics[], seconds: number): [number, number
   return [end - seconds, end];
 };
 
-// The change per second from a to b. Counters only grow, so a fall (counted
-// things leaving a sum, or a restart) reads as 0.
-const perSecond = (prev: Metrics, next: Metrics, a: Value, b: Value): number | undefined => {
-  const dt = Number(next.time - prev.time) / 1e9;
+const metricsTimeline = (history: Metrics[]): Timeline => ({
+  x: (i) => toSeconds(history[i]),
+  dt: (i) => Number(history[i].time - history[i - 1].time) / 1e9,
+});
+
+// The change per second from a to b, dt seconds apart. Counters only grow,
+// so a fall (counted things leaving a sum, or a restart) reads as 0.
+const perSecond = (dt: number, a: Value, b: Value): number | undefined => {
   if (!(dt > 0)) {
     return undefined;
   }
@@ -72,6 +83,7 @@ export const gauge = (history: Metrics[], value: (m: Metrics) => Value | undefin
 // A counter's rate between each pair of consecutive snapshots that both have
 // it, at the later one.
 export const rate = (history: Metrics[], value: (m: Metrics) => Value | undefined): Point[] => {
+  const t = metricsTimeline(history);
   const points: Point[] = [];
   for (let i = 1; i < history.length; i++) {
     const a = value(history[i - 1]);
@@ -79,7 +91,7 @@ export const rate = (history: Metrics[], value: (m: Metrics) => Value | undefine
     if (a === undefined || b === undefined) {
       continue;
     }
-    const y = perSecond(history[i - 1], history[i], a, b);
+    const y = perSecond(t.dt(i), a, b);
     if (y !== undefined) {
       points.push({ x: toSeconds(history[i]), y });
     }
@@ -90,7 +102,7 @@ export const rate = (history: Metrics[], value: (m: Metrics) => Value | undefine
 // One series per key in first appearance order, each labelled from the latest
 // snapshot that has its key. A key that leaves the snapshots stops its line.
 const keyed = (
-  history: Metrics[],
+  t: Timeline,
   samples: Samples[],
   point: (i: number, sample: Sample, prev?: Sample) => number | undefined
 ): Series[] => {
@@ -105,22 +117,20 @@ const keyed = (
       s.label = sample.label;
       const y = point(i, sample, samples[i - 1]?.get(key));
       if (y !== undefined) {
-        s.points.push({ x: toSeconds(history[i]), y });
+        s.points.push({ x: t.x(i), y });
       }
     }
   });
   return Array.from(series.values());
 };
 
-const keyedGauges = (history: Metrics[], samples: Samples[]): Series[] =>
-  keyed(history, samples, (_, { value }) => Number(value));
+// Each key's value at each snapshot that has it.
+export const keyedGauges = (t: Timeline, samples: Samples[]): Series[] =>
+  keyed(t, samples, (_, { value }) => Number(value));
 
-const keyedRates = (history: Metrics[], samples: Samples[]): Series[] =>
-  keyed(
-    history,
-    samples,
-    (i, { value }, prev) => prev && perSecond(history[i - 1], history[i], prev.value, value)
-  );
+// Each key's rate between consecutive snapshots that both have it.
+export const keyedRates = (t: Timeline, samples: Samples[]): Series[] =>
+  keyed(t, samples, (i, { value }, prev) => prev && perSecond(t.dt(i), prev.value, value));
 
 // Adds value to key's sample, so samples that share a key count once.
 const addSample = (samples: Samples, key: string, label: string, value: number) => {
@@ -139,7 +149,7 @@ export const linkLabel = ({ hostId, kind }: LinkInfo): string =>
 // transport share a series.
 export const linkRates = (history: Metrics[], direction: "read" | "write"): Series[] =>
   keyedRates(
-    history,
+    metricsTimeline(history),
     history.map((m) => {
       const samples: Samples = new Map();
       for (const link of m.node?.links ?? []) {
@@ -180,14 +190,15 @@ const swarmTotals = (m: Metrics): { read: Samples; write: Samples } => {
 // Each swarm's data rates. A channel that closes takes its bytes out of the
 // sum, which reads as 0 rather than a negative rate.
 export const swarmRates = (history: Metrics[]): SwarmSeries[] => {
+  const t = metricsTimeline(history);
   const totals = history.map(swarmTotals);
   const read = keyedRates(
-    history,
+    t,
     totals.map(({ read }) => read)
   );
   const write = new Map(
     keyedRates(
-      history,
+      t,
       totals.map(({ write }) => write)
     ).map((s) => [s.key, s])
   );
@@ -203,7 +214,7 @@ export const swarmRates = (history: Metrics[]): SwarmSeries[] => {
 // have one.
 export const readerLatencies = (history: Metrics[]): Series[] =>
   keyedGauges(
-    history,
+    metricsTimeline(history),
     history.map((m) => {
       const samples: Samples = new Map();
       for (const r of m.debug?.readers ?? []) {

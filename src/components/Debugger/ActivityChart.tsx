@@ -52,7 +52,7 @@ const lineColor = (i: number) => COLORS[i % COLORS.length];
 const IN_COLOR = COLORS[0];
 const OUT_COLOR = COLORS[1];
 
-const formatValue = format(".3~s");
+export const formatValue = format(".3~s");
 
 const lastValue = (points: { y: number }[]) => {
   const last = points[points.length - 1];
@@ -216,7 +216,7 @@ interface LineGraphProps extends AbstractGraphProps {
   className?: string;
 }
 
-const LineGraph: React.FC<LineGraphProps> = ({
+export const LineGraph: React.FC<LineGraphProps> = ({
   label,
   values,
   labels,
@@ -269,7 +269,7 @@ interface SeriesGraphProps extends AbstractGraphProps {
 }
 
 // A line per series, with a legend.
-const SeriesGraph: React.FC<SeriesGraphProps> = ({ series, ...props }) => (
+export const SeriesGraph: React.FC<SeriesGraphProps> = ({ series, ...props }) => (
   <LineGraph
     {...props}
     values={series.map(({ points }) => points)}
@@ -281,7 +281,7 @@ interface ChartProps {
   history: Metrics[];
 }
 
-const useGraphSize = (largeHeight: number) => {
+export const useGraphSize = (largeHeight: number) => {
   const { width, height } = usePortletSize();
   const large = height > 600;
   return { width, height: large ? largeHeight : 20, showAxes: large };

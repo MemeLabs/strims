@@ -9,6 +9,7 @@ import type {
   CueOutput,
   DemuxerOutput,
 } from "../../../../crates/strims-player/Cargo.toml";
+import type { Codecs } from "../protocol";
 
 export type {
   AudioDecoderTrack,
@@ -152,6 +153,7 @@ export interface CoreStats {
   publishLag: number | null;
   /** The share of the worker's time spent in the player's code. */
   busy: number;
+  codecs: Codecs;
   width: number;
   height: number;
   /** The stream ended, and plays out to its end. */

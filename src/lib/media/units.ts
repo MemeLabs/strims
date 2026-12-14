@@ -4,8 +4,9 @@
 import { WIRELESS_CHANGED, airPlayCapable, attachSources, playsWireless } from "./airplay";
 import { BatchWriter, Credit, DataMessage, Feed, MAX_BATCH_BYTES } from "./feed";
 import { LiveEdge, LiveStats } from "./live";
-import { CoreOutput, SinkMode, UnitInfo, WindowMessage, WorkerMessage } from "./protocol";
+import { Codecs, CoreOutput, SinkMode, UnitInfo, WindowMessage, WorkerMessage } from "./protocol";
 import { timeRanges } from "./ranges";
+import { registerPlayer, unregisterPlayer } from "./registry";
 import { MediaSink, MediaSourceConstructor } from "./sink";
 import { CueTracks } from "./textTracks";
 
@@ -57,7 +58,12 @@ export interface PlayerHandlers {
 }
 
 export interface PlayerStats extends LiveStats {
+  kind: "units";
   mode: SinkMode;
+  codecs: Codecs;
+  /** The video's picture size, in pixels: 0 before its first. */
+  width: number;
+  height: number;
   restarts: number;
   messages: number;
   bytes: number;
@@ -76,11 +82,6 @@ export interface PlayerStats extends LiveStats {
   /** The stream ended, and plays out to its end. */
   ended: boolean;
   error: string | null;
-}
-
-/** A registry of the players on the page, for the debugger. */
-interface PlayerRegistry {
-  __strims_players__?: UnitsPlayer[];
 }
 
 // Where the stream's MediaSource can live: in the player's worker where
@@ -171,6 +172,7 @@ export class UnitsPlayer {
   /** Recent units' presentation and publish times, video's when the stream has video. */
   private published: { pts: number; published: number }[] = [];
   private hasVideo = false;
+  private codecs: Codecs = { video: null, audio: null };
   private waiting = false;
   private lastCurrentTime = -1;
   /** The video's error a restart answered, which lasts until its new media loads. */
@@ -215,8 +217,7 @@ export class UnitsPlayer {
     video.addEventListener("playing", this.onPlaying);
     video.addEventListener("seeked", this.onPlaying);
     video.addEventListener("ended", this.onEnded);
-    const players = ((window as PlayerRegistry).__strims_players__ ??= []);
-    players.push(this);
+    registerPlayer(this);
     if (this.mode === null) {
       this.fail("this browser has no MediaSource");
       return;
@@ -289,7 +290,11 @@ export class UnitsPlayer {
     return {
       ...this.live.stats(),
       ...this.counts,
+      kind: "units",
       mode: this.mode,
+      codecs: this.codecs,
+      width: this.video.videoWidth,
+      height: this.video.videoHeight,
       publishLag: this.publishLag(),
       currentTime: this.video.currentTime,
       buffered: timeRanges(this.video.buffered),
@@ -317,8 +322,7 @@ export class UnitsPlayer {
       this.video.removeAttribute("src");
       this.video.load();
     }
-    const players = (window as PlayerRegistry).__strims_players__ ?? [];
-    if (players.includes(this)) players.splice(players.indexOf(this), 1);
+    unregisterPlayer(this);
   }
 
   private start(): void {
@@ -479,6 +483,10 @@ export class UnitsPlayer {
     switch (out.type) {
       case "init":
         this.hasVideo = out.tracks.some((t) => t.kind === "video");
+        this.codecs = {
+          video: out.tracks.find((t) => t.kind === "video")?.codec ?? null,
+          audio: out.tracks.find((t) => t.kind === "audio")?.codec ?? null,
+        };
         this.sink?.init(out.data, out.mime, out.compatible);
         return;
       case "media": {

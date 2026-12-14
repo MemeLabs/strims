@@ -372,6 +372,7 @@ export class PlayerCore {
       renderLate: { p50: pct(this.renderLates, 0.5), p95: pct(this.renderLates, 0.95) },
       publishLag: c.published === null ? null : c.at - c.published,
       busy: 0,
+      codecs: { video: this.videoTrack?.codec ?? null, audio: this.audioTrack?.codec ?? null },
       width: this.width,
       height: this.height,
       ended: this.ended,

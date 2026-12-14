@@ -5,7 +5,7 @@ import assert from "assert";
 
 import { WIRELESS_CHANGED } from "./airplay";
 import { Feed, parseBatch } from "./feed";
-import { SinkMode, WindowMessage, WorkerMessage } from "./protocol";
+import { SinkMode, TrackInfo, WindowMessage, WorkerMessage } from "./protocol";
 import { cueTrack } from "./textTracks";
 import { FakeCue, FakeTextTrack, FakeTextVideo } from "./textTracks.test";
 import { TICK_MS, UnitsPlayer, WINDOW_BYTES } from "./units";
@@ -42,6 +42,8 @@ class FakeVideo extends FakeTextVideo {
   seeking = false;
   readyState = 0;
   playbackRate = 1;
+  videoWidth = 0;
+  videoHeight = 0;
   error: MediaError | null = null;
   disableRemotePlayback = false;
 }
@@ -173,6 +175,45 @@ describe("UnitsPlayer", () => {
     );
     for (const o of f.opened) o.port.close();
     for (const w of workers) (w.posted[0].message as { feed: MessagePort }).feed.close();
+  });
+
+  it("reports the codecs of the stream's latest init, and the video's picture size", () => {
+    const { p, video, workers } = player();
+    const init = (tracks: TrackInfo[]): WorkerMessage => ({
+      type: "outputs",
+      at: 0,
+      messages: 0,
+      bytes: 0,
+      outputs: [{ type: "init", mime: "video/mp4", tracks, compatible: false }],
+    });
+    assert.deepStrictEqual(p.stats().codecs, { video: null, audio: null });
+    workers[0].send(
+      init([
+        { id: 1, kind: "video", codec: "avc1.64001f", timescale: 90000, width: 1280, height: 720 },
+        {
+          id: 2,
+          kind: "audio",
+          codec: "mp4a.40.2",
+          timescale: 48000,
+          sampleRate: 48000,
+          channels: 2,
+        },
+      ])
+    );
+    video.videoWidth = 1280;
+    video.videoHeight = 720;
+    const s = p.stats();
+    assert.deepStrictEqual(
+      [s.kind, s.codecs, s.width, s.height],
+      ["units", { video: "avc1.64001f", audio: "mp4a.40.2" }, 1280, 720]
+    );
+    workers[0].send(
+      init([
+        { id: 2, kind: "audio", codec: "Opus", timescale: 48000, sampleRate: 48000, channels: 2 },
+      ])
+    );
+    assert.deepStrictEqual(p.stats().codecs, { video: null, audio: "Opus" });
+    p.destroy();
   });
 
   it("relays the worker's acks of a feed back to it, and counts what it fed", () => {

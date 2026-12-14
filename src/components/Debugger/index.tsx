@@ -7,14 +7,16 @@ import clsx from "clsx";
 import React, { useState } from "react";
 
 import { ActivityChart, MockStreamChart, RTCChart, SwarmChart } from "./ActivityChart";
+import { PlayerChart } from "./PlayerChart";
 import Portlet, { PortletProps } from "./Portlet";
 import Snapshot from "./Snapshot";
 import { latest } from "./series";
 import useMetricsHistory from "./useMetricsHistory";
+import usePlayerHistory from "./usePlayerHistory";
 
-type Tab = "activity" | "swarms" | "mock streams" | "rtc" | "snapshot";
+type Tab = "activity" | "swarms" | "player" | "mock streams" | "rtc" | "snapshot";
 
-const TABS: Tab[] = ["activity", "swarms", "mock streams", "rtc", "snapshot"];
+const TABS: Tab[] = ["activity", "swarms", "player", "mock streams", "rtc", "snapshot"];
 
 interface DebuggerContentProps {
   selectedTab: Tab;
@@ -22,13 +24,17 @@ interface DebuggerContentProps {
 }
 
 // The portlet mounts its children only while it's open, so the metrics are
-// watched only then.
+// watched, and the players sampled, only then.
 const DebuggerContent: React.FC<DebuggerContentProps> = ({ selectedTab, onSelectTab }) => {
   const { snapshots, error } = useMetricsHistory();
+  const players = usePlayerHistory();
 
   const content = (() => {
     if (selectedTab === "rtc") {
       return <RTCChart />;
+    }
+    if (selectedTab === "player") {
+      return <PlayerChart history={players} />;
     }
     if (snapshots.length === 0) {
       return <div className="debugger__status">{error ?? "waiting for metrics"}</div>;

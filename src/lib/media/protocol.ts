@@ -39,6 +39,12 @@ export const enum SinkMode {
   Window = "window",
 }
 
+/** The codec strings of the stream's video and audio tracks: null for a track it lacks, or before its config. */
+export interface Codecs {
+  video: string | null;
+  audio: string | null;
+}
+
 /** What the window posts the worker. */
 export type WindowMessage =
   /**
