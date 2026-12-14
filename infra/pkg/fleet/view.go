@@ -134,7 +134,7 @@ func (vw *Viewer) View(ctx context.Context, env Env) (*View, error) {
 
 // ViewerCount is the swarm's viewers.
 func (s *SwarmReport) ViewerCount() int {
-	n := 0
+	n := s.Unplaced
 	for _, v := range s.Viewers {
 		n += v.N
 	}

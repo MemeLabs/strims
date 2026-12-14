@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/netip"
 	"net/url"
@@ -65,6 +66,8 @@ type SvcOptions struct {
 	Dial func(ctx context.Context, url string) (*apis.FrontendClient, error)
 	// Places places the swarms' viewers; nil places none.
 	Places Places
+	// Log gets the relays whose metrics fail; nil discards them.
+	Log *slog.Logger
 }
 
 // Places places viewers by their network.
@@ -93,8 +96,10 @@ type Svc struct {
 	// relays are clients of the serving relays signed in to the profile,
 	// by name.
 	relays map[string]*relayClient
-	// counters are each relay's last read, by name.
+	// counters are each admitted relay's last read, by name.
 	counters map[string]counters
+	// listed are the swarms the home last listed.
+	listed map[fleet.SwarmID][]byte
 }
 
 type relayClient struct {
@@ -102,12 +107,13 @@ type relayClient struct {
 	c   *apis.FrontendClient
 }
 
-// counters are a relay's byte counters at a time: its links' and each
-// listed swarm's upload.
+// counters are a relay's byte counters at a time, its links' and each
+// listed swarm's upload, and the listed swarms it seeds from a push.
 type counters struct {
 	at      int64
 	written uint64
 	uploads map[fleet.SwarmID]uint64
+	ingress map[fleet.SwarmID]bool
 }
 
 var _ Relays = (*Svc)(nil)
@@ -127,6 +133,9 @@ func NewSvc(cluster Cluster, o SvcOptions) (*Svc, error) {
 	if o.Dial == nil {
 		o.Dial = svcapi.Dial
 	}
+	if o.Log == nil {
+		o.Log = slog.New(slog.DiscardHandler)
+	}
 	return &Svc{
 		cluster: cluster, o: o, admitted: map[string]kube.Node{}, devices: map[string]uint64{},
 		relays: map[string]*relayClient{}, counters: map[string]counters{},
@@ -139,13 +148,14 @@ func (s *Svc) relayOf(device string) (string, bool) {
 	return name, ok && relayName(name)
 }
 
-// Report reads the admitted relays: one whose pod is ready serves, and one
-// whose pod isn't but whose API answers is locked. Serving relays' metrics
-// give the swarms the home lists (Swarms), with rates since their last
-// read; with none read, Swarms is empty. Leftovers are relays' cluster nodes that no listed node has, or
-// that have none of its addresses, and relays' devices of names no listed
-// node has, or not a live relay's own. A relay whose metrics fail is
-// read as serving no swarm, and its error returned with the reading.
+// Report reads the admitted relays: one whose pod is ready and whose
+// metrics read serves, and one whose pod isn't but whose API answers is
+// locked. The relays' metrics give the swarms the home lists (Swarms),
+// with rates since their last read; a relay not read keeps its last
+// read's swarms, at no rate, and with none ever read Swarms is empty.
+// Leftovers are relays' cluster nodes that no listed node has, or that
+// have none of its addresses, and relays' devices of names no listed node
+// has, or not a live relay's own.
 func (s *Svc) Report(ctx context.Context, nodes []Node, complete bool) (*Reading, error) {
 	knodes, err := s.cluster.Nodes(ctx)
 	if err != nil {
@@ -211,23 +221,24 @@ func (s *Svc) Report(ctx context.Context, nodes []Node, complete bool) (*Reading
 			delete(s.counters, name)
 		}
 	}
-	var errs []error
 	for i, rd := range reads {
 		switch {
 		case rd == nil:
 		case rd.err != nil:
 			reads[i] = nil
-			errs = append(errs, fmt.Errorf("production: %s's metrics: %w", names[i], rd.err))
+			reports[i].Serving = false
+			s.o.Log.Warn("a serving relay's metrics fail", "relay", names[i], "err", rd.err)
 		default:
 			s.relays[names[i]] = rd.client
 		}
 	}
-	if slices.ContainsFunc(reads, func(rd *relayRead) bool { return rd != nil }) {
-		swarms, lerr := s.listedSwarms(ctx)
-		if lerr != nil {
-			errs = append(errs, lerr)
+	var lerr error
+	if slices.ContainsFunc(reads, func(rd *relayRead) bool { return rd != nil }) || len(s.counters) > 0 {
+		var listed map[fleet.SwarmID][]byte
+		if listed, lerr = s.listedSwarms(ctx); lerr == nil {
+			s.listed = listed
 		}
-		r.Swarms = s.swarms(names, reads, reports, swarms)
+		r.Swarms = s.swarms(names, reads, reports)
 	}
 	r.Relays = reports
 
@@ -251,7 +262,7 @@ func (s *Svc) Report(ctx context.Context, nodes []Node, complete bool) (*Reading
 	for _, name := range slices.Sorted(maps.Keys(left)) {
 		r.Leftovers = append(r.Leftovers, *left[name])
 	}
-	return r, errors.Join(slices.Concat(errs, []error{herr})...)
+	return r, errors.Join(lerr, herr)
 }
 
 // metricsFields are the parts of a relay's metrics Report reads.
@@ -298,7 +309,7 @@ func (s *Svc) readRelay(ctx context.Context, k kube.Node, c *relayClient) *relay
 var swarmIDs = base32.StdEncoding.WithPadding(base32.NoPadding)
 
 // listedSwarms are the ids of the fleet network's media listings at the
-// home.
+// home, each rendition's swarm among them.
 func (s *Svc) listedSwarms(ctx context.Context) (map[fleet.SwarmID][]byte, error) {
 	ids := map[fleet.SwarmID][]byte{}
 	err := s.atHome(ctx, func(home *apis.FrontendClient) error {
@@ -327,8 +338,14 @@ func (s *Svc) listedSwarms(ctx context.Context) (map[fleet.SwarmID][]byte, error
 				continue
 			}
 			for _, l := range nl.Listings {
-				if id, ok := swarmID(l.GetListing().GetMedia().GetSwarmUri()); ok {
-					ids[fleet.SwarmID(swarmIDs.EncodeToString(id))] = id
+				uris := []string{l.GetListing().GetMedia().GetSwarmUri()}
+				for _, rd := range l.GetSnippet().GetRenditions() {
+					uris = append(uris, rd.GetSwarmUri())
+				}
+				for _, uri := range uris {
+					if id, ok := swarmID(uri); ok {
+						ids[fleet.SwarmID(swarmIDs.EncodeToString(id))] = id
+					}
 				}
 			}
 		}
@@ -375,37 +392,47 @@ func rate(from, to int64, a, b uint64) (float64, bool) {
 	return float64(b-a) * 8 / 1e6 / (float64(to-from) / 1e9), true
 }
 
-// swarms reports listed, filling in reports the relays' egress and swarms
-// from reads, a nil read a relay unread. Each viewer counts once, by its
-// host hash, at its place.
-func (s *Svc) swarms(names []string, reads []*relayRead, reports []fleet.RelayReport, listed map[fleet.SwarmID][]byte) []fleet.SwarmReport {
-	out := make(map[fleet.SwarmID]*fleet.SwarmReport, len(listed))
-	for id := range listed {
+// swarms reports the listed swarms, filling in reports the relays' egress
+// and swarms from reads, a nil read a relay unread. Each viewer counts
+// once, by its host hash, at its place.
+func (s *Svc) swarms(names []string, reads []*relayRead, reports []fleet.RelayReport) []fleet.SwarmReport {
+	out := make(map[fleet.SwarmID]*fleet.SwarmReport, len(s.listed))
+	for id := range s.listed {
 		out[id] = &fleet.SwarmReport{ID: id}
 	}
 	holders := map[[sha256.Size]byte]map[[4]byte][]byte{}
-	for i, rd := range reads {
-		if rd == nil {
-			continue
-		}
-		r, m := &reports[i], rd.m
-		now := counters{at: m.GetTime(), written: m.GetNode().GetDriver().GetBytesWritten(), uploads: map[fleet.SwarmID]uint64{}}
-		ingress := map[fleet.SwarmID]bool{}
-		for _, sw := range m.GetNode().GetRunner().GetSwarms() {
-			id := fleet.SwarmID(swarmIDs.EncodeToString(sw.Id))
-			if out[id] == nil {
-				continue
+	for i, name := range names {
+		r, rd := &reports[i], reads[i]
+		last, had := s.counters[name]
+		now := last
+		if rd != nil {
+			m := rd.m
+			now = counters{
+				at: m.GetTime(), written: m.GetNode().GetDriver().GetBytesWritten(),
+				uploads: map[fleet.SwarmID]uint64{}, ingress: map[fleet.SwarmID]bool{},
 			}
-			now.uploads[id] += sw.UploadBytes
-			ingress[id] = ingress[id] || sw.Publishers > 0
-		}
-		last, ok := s.counters[names[i]]
-		if ok {
-			r.EgressMbps, _ = rate(last.at, now.at, last.written, now.written)
+			for _, sw := range m.GetNode().GetRunner().GetSwarms() {
+				id := fleet.SwarmID(swarmIDs.EncodeToString(sw.Id))
+				if out[id] == nil {
+					continue
+				}
+				now.uploads[id] += sw.UploadBytes
+				now.ingress[id] = now.ingress[id] || sw.Publishers > 0
+			}
+			if had {
+				r.EgressMbps, _ = rate(last.at, now.at, last.written, now.written)
+			}
+			s.counters[name] = now
+			addHolders(holders, m)
+		} else if !had {
+			continue
 		}
 		for _, id := range slices.Sorted(maps.Keys(now.uploads)) {
 			sr := out[id]
-			if ingress[id] {
+			if sr == nil {
+				continue
+			}
+			if now.ingress[id] {
 				r.Ingress = append(r.Ingress, id)
 				if sr.Ingress == nil {
 					id := r.ID
@@ -415,29 +442,9 @@ func (s *Svc) swarms(names []string, reads []*relayRead, reports []fleet.RelayRe
 				r.Swarms = append(r.Swarms, id)
 				sr.Relays = append(sr.Relays, r.ID)
 			}
-			if prev, had := last.uploads[id]; ok && had {
+			if prev, ok := last.uploads[id]; rd != nil && had && ok {
 				if mbps, ok := rate(last.at, now.at, prev, now.uploads[id]); ok {
 					sr.Egress = append(sr.Egress, fleet.RelayRate{Relay: r.ID, Mbps: mbps})
-				}
-			}
-		}
-		s.counters[names[i]] = now
-		for _, n := range m.GetNode().GetNetworks() {
-			for _, ih := range n.Index {
-				if len(ih.Hash) != sha256.Size {
-					continue
-				}
-				h := [sha256.Size]byte(ih.Hash)
-				if holders[h] == nil {
-					holders[h] = map[[4]byte][]byte{}
-				}
-				for _, x := range ih.Holders {
-					if len(x.Host) != 4 {
-						continue
-					}
-					if _, seen := holders[h][[4]byte(x.Host)]; !seen {
-						holders[h][[4]byte(x.Host)] = x.Prefix
-					}
 				}
 			}
 		}
@@ -445,22 +452,50 @@ func (s *Svc) swarms(names []string, reads []*relayRead, reports []fleet.RelayRe
 	var res []fleet.SwarmReport
 	for _, id := range slices.Sorted(maps.Keys(out)) {
 		sr := out[id]
-		if s.o.Places != nil {
-			at := map[geo.Place]int{}
-			for _, prefix := range holders[sha256.Sum256(listed[id])] {
-				if p, ok := s.o.Places.Place(prefix); ok {
-					at[p]++
-				}
+		at := map[geo.Place]int{}
+		for _, prefix := range holders[sha256.Sum256(s.listed[id])] {
+			p, ok := geo.Place{}, false
+			if s.o.Places != nil && len(prefix) > 0 {
+				p, ok = s.o.Places.Place(prefix)
 			}
-			for _, p := range slices.SortedFunc(maps.Keys(at), func(a, b geo.Place) int {
-				return cmp.Or(cmp.Compare(a.Hub, b.Hub), cmp.Compare(a.SpurKm, b.SpurKm))
-			}) {
-				sr.Viewers = append(sr.Viewers, fleet.PlaceCount{Place: p, N: at[p]})
+			if ok {
+				at[p]++
+			} else {
+				sr.Unplaced++
 			}
+		}
+		for _, p := range slices.SortedFunc(maps.Keys(at), func(a, b geo.Place) int {
+			return cmp.Or(cmp.Compare(a.Hub, b.Hub), cmp.Compare(a.SpurKm, b.SpurKm))
+		}) {
+			sr.Viewers = append(sr.Viewers, fleet.PlaceCount{Place: p, N: at[p]})
 		}
 		res = append(res, *sr)
 	}
 	return res
+}
+
+// addHolders adds m's index holders to holders, by hash and host, keeping
+// a host's first prefix.
+func addHolders(holders map[[sha256.Size]byte]map[[4]byte][]byte, m *metricsv1.Metrics) {
+	for _, n := range m.GetNode().GetNetworks() {
+		for _, ih := range n.Index {
+			if len(ih.Hash) != sha256.Size {
+				continue
+			}
+			h := [sha256.Size]byte(ih.Hash)
+			if holders[h] == nil {
+				holders[h] = map[[4]byte][]byte{}
+			}
+			for _, x := range ih.Holders {
+				if len(x.Host) != 4 {
+					continue
+				}
+				if _, seen := holders[h][[4]byte(x.Host)]; !seen {
+					holders[h][[4]byte(x.Host)] = x.Prefix
+				}
+			}
+		}
+	}
 }
 
 func (s *Svc) url(api netip.Addr) string {

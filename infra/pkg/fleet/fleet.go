@@ -186,8 +186,10 @@ type SwarmReport struct {
 	// or while a push has no relay.
 	Ingress *RelayID
 	Relays  []RelayID
-	// Viewers are the swarm's viewers by where they are.
-	Viewers []PlaceCount
+	// Viewers are the swarm's viewers by where they are, and Unplaced
+	// those of no known place.
+	Viewers  []PlaceCount
+	Unplaced int
 	// Egress is each relay's upload to the swarm, the ingress relay's
 	// included.
 	Egress []RelayRate

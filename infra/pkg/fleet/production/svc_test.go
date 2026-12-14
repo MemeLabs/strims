@@ -52,9 +52,11 @@ type store struct {
 	devices  map[uint64]*profilev1.Device
 	networks []*networkv1.Network
 	clients  []*networkv1bootstrap.BootstrapClient
-	// metrics are the node's, listings its directory's.
+	// metrics are the node's, listings its directory's, which fail while
+	// listFail.
 	metrics  *metricsv1.Metrics
 	listings []*networkv1directory.NetworkListings
+	listFail bool
 	// tokens, pairs and signIns count the store's.
 	tokens, pairs, signIns int
 }
@@ -211,6 +213,9 @@ type fakeDirectory struct {
 func (s *fakeDirectory) GetListings(_ context.Context, req *networkv1directory.FrontendGetListingsRequest) (*networkv1directory.FrontendGetListingsResponse, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.listFail {
+		return nil, refused(daov1errors.ErrorCode_INVALID)
+	}
 	res := &networkv1directory.FrontendGetListingsResponse{}
 	for _, l := range s.listings {
 		if slices.ContainsFunc(req.NetworkKeys, func(k []byte) bool { return bytes.Equal(k, l.Network.Key) }) {
@@ -452,9 +457,11 @@ func (p places) Place(prefix []byte) (geo.Place, bool) {
 	return pl, ok
 }
 
-// TestSvcReadsSwarms reads the home's listed swarms from the relays'
-// metrics: their ingress and relays, their viewers each once at its place,
-// and rates from a relay's last read, none across a reset.
+// TestSvcReadsSwarms reads the home's listed swarms, renditions included,
+// from the relays' metrics: their ingress and relays, their viewers each
+// once at its place or unplaced, and rates from a relay's last read, none
+// across a reset. A relay whose metrics fail doesn't serve and keeps its
+// last swarms, and a failed listing keeps the last.
 func TestSvcReadsSwarms(t *testing.T) {
 	london, tokyo := []byte{203, 0, 113}, []byte{0x20, 0x01, 0x0d, 0xb8, 0, 1}
 	f := newSvcFixture(t, places{string(london): geo.At(geo.London), string(tokyo): geo.At(geo.Tokyo)})
@@ -466,15 +473,24 @@ func TestSvcReadsSwarms(t *testing.T) {
 	f.home.networks = []*networkv1.Network{
 		{Id: 7, ServerConfig: &networkv1.ServerConfig{Name: "fleet"}, Certificate: &certificate.Certificate{Body: []byte("leaf"), Parent: &certificate.Certificate{Body: root}}},
 	}
-	a, b, dir := []byte("swarm-a"), []byte("swarm-b"), []byte("directory")
-	ida, idb := fleet.SwarmID(swarmIDs.EncodeToString(a)), fleet.SwarmID(swarmIDs.EncodeToString(b))
-	media := func(id fleet.SwarmID) *networkv1directory.NetworkListingsItem {
-		return &networkv1directory.NetworkListingsItem{Listing: &networkv1directory.Listing{Content: &networkv1directory.Listing_Media_{
-			Media: &networkv1directory.Listing_Media{SwarmUri: "magnet:?xt=urn:ppspp:" + string(id) + "&x.cs=1024"},
+	a, b, c, dir := []byte("swarm-a"), []byte("swarm-b"), []byte("swarm-c"), []byte("directory")
+	id := func(b []byte) fleet.SwarmID { return fleet.SwarmID(swarmIDs.EncodeToString(b)) }
+	ida, idb, idc := id(a), id(b), id(c)
+	uri := func(id fleet.SwarmID) string { return "magnet:?xt=urn:ppspp:" + string(id) + "&x.cs=1024" }
+	media := func(id fleet.SwarmID, renditions ...fleet.SwarmID) *networkv1directory.NetworkListingsItem {
+		item := &networkv1directory.NetworkListingsItem{Listing: &networkv1directory.Listing{Content: &networkv1directory.Listing_Media_{
+			Media: &networkv1directory.Listing_Media{SwarmUri: uri(id)},
 		}}}
+		if len(renditions) > 0 {
+			item.Snippet = &networkv1directory.ListingSnippet{}
+			for _, r := range renditions {
+				item.Snippet.Renditions = append(item.Snippet.Renditions, &networkv1directory.ListingRendition{SwarmUri: uri(r)})
+			}
+		}
+		return item
 	}
 	f.home.listings = []*networkv1directory.NetworkListings{
-		{Network: &networkv1directory.Network{Key: netKey}, Listings: []*networkv1directory.NetworkListingsItem{media(ida), media(idb), {Listing: &networkv1directory.Listing{}}}},
+		{Network: &networkv1directory.Network{Key: netKey}, Listings: []*networkv1directory.NetworkListingsItem{media(ida, ida, idc), media(idb), {Listing: &networkv1directory.Listing{}}}},
 		{Network: &networkv1directory.Network{Key: []byte{0xdd}}, Listings: []*networkv1directory.NetworkListingsItem{media("AAAA")}},
 	}
 	r1 := f.relay(t, "r1", "203.0.113.1", "10.42.1.0", true)
@@ -496,11 +512,11 @@ func TestSvcReadsSwarms(t *testing.T) {
 	}
 	const sec = int64(1e9)
 	r1.metrics = metrics(100*sec, 1000,
-		[]*metricsv1.SwarmInfo{{Id: a, UploadBytes: 1000, Publishers: 1}, {Id: dir, UploadBytes: 9000}},
+		[]*metricsv1.SwarmInfo{{Id: a, UploadBytes: 1000, Publishers: 1}, {Id: c, UploadBytes: 100}, {Id: dir, UploadBytes: 9000}},
 		held(a, holder(1, london), holder(2, []byte{198, 51, 100}), holder(3, nil)), held(b, holder(4, tokyo)), held(dir, holder(5, london)))
 	r2.metrics = metrics(100*sec, 5000,
 		[]*metricsv1.SwarmInfo{{Id: a, UploadBytes: 500}},
-		held(a, holder(1, london), holder(6, london)))
+		held(a, holder(1, london), holder(6, london)), held(c, holder(7, tokyo)))
 	ctx := context.Background()
 	r, err := f.svc.Report(ctx, f.nodes, false)
 	if err != nil {
@@ -508,44 +524,61 @@ func TestSvcReadsSwarms(t *testing.T) {
 	}
 	id1, id2 := f.nodes[0].ID, f.nodes[1].ID
 	want := []fleet.SwarmReport{
-		{ID: ida, Ingress: &id1, Relays: []fleet.RelayID{id2}, Viewers: []fleet.PlaceCount{{Place: geo.At(geo.London), N: 2}}},
+		{ID: ida, Ingress: &id1, Relays: []fleet.RelayID{id2}, Viewers: []fleet.PlaceCount{{Place: geo.At(geo.London), N: 2}}, Unplaced: 2},
 		{ID: idb, Viewers: []fleet.PlaceCount{{Place: geo.At(geo.Tokyo), N: 1}}},
+		{ID: idc, Relays: []fleet.RelayID{id1}, Viewers: []fleet.PlaceCount{{Place: geo.At(geo.Tokyo), N: 1}}},
 	}
 	slices.SortFunc(want, func(x, y fleet.SwarmReport) int { return strings.Compare(string(x.ID), string(y.ID)) })
 	if !reflect.DeepEqual(r.Swarms, want) {
 		t.Errorf("swarms %+v, want %+v", r.Swarms, want)
 	}
-	wantRelays := []fleet.RelayReport{{ID: id1, Serving: true, Ingress: []fleet.SwarmID{ida}}, {ID: id2, Serving: true, Swarms: []fleet.SwarmID{ida}}}
+	wantRelays := []fleet.RelayReport{
+		{ID: id1, Serving: true, Swarms: []fleet.SwarmID{idc}, Ingress: []fleet.SwarmID{ida}},
+		{ID: id2, Serving: true, Swarms: []fleet.SwarmID{ida}},
+	}
 	if !reflect.DeepEqual(r.Relays, wantRelays) {
 		t.Errorf("relays %+v, want %+v", r.Relays, wantRelays)
 	}
+	f.mu.Lock()
+	signIns := r1.signIns
+	f.mu.Unlock()
 
 	// Ten seconds on, r1 sent 12.5 MB, 6.25 MB of them to a; r2 restarted.
-	// r3 serves, but its API doesn't answer.
+	// r3's pod is ready, but its API doesn't answer: it doesn't serve.
 	f.mu.Lock()
-	r1.metrics = metrics(110*sec, 1000+12_500_000, []*metricsv1.SwarmInfo{{Id: a, UploadBytes: 1000 + 6_250_000, Publishers: 1}})
+	r1.metrics = metrics(110*sec, 1000+12_500_000, []*metricsv1.SwarmInfo{{Id: a, UploadBytes: 1000 + 6_250_000, Publishers: 1}, {Id: c, UploadBytes: 100}})
 	r2.metrics = metrics(5*sec, 10, []*metricsv1.SwarmInfo{{Id: a, UploadBytes: 10}})
 	f.mu.Unlock()
 	f.nodes = append(f.nodes, Node{ID: fleet.RelayID{Account: "a", Node: "r3"}, Name: "r3", IPs: []netip.Addr{netip.MustParseAddr("203.0.113.3")}})
 	f.cluster.nodes = append(f.cluster.nodes, kube.Node{Name: "r3", ExternalIPs: []netip.Addr{netip.MustParseAddr("203.0.113.3")}, API: netip.MustParseAddr("10.42.3.0"), Ready: true})
-	r, err = f.svc.Report(ctx, f.nodes, false)
-	if err == nil || !strings.Contains(err.Error(), "r3") || r == nil {
-		t.Fatalf("Report = %+v, %v; want r3's error beside the reading", r, err)
+	if r, err = f.svc.Report(ctx, f.nodes, false); err != nil {
+		t.Fatal(err)
 	}
-	if got := r.Relays[0].EgressMbps; !near(got, 10) || r.Relays[1].EgressMbps != 0 || r.Relays[2].Serving != true || r.Relays[2].Swarms != nil {
+	if !near(r.Relays[0].EgressMbps, 10) || r.Relays[1].EgressMbps != 0 || !reflect.DeepEqual(r.Relays[2], fleet.RelayReport{ID: f.nodes[2].ID}) {
 		t.Errorf("relays %+v", r.Relays)
 	}
 	if e := r.Swarms[slices.IndexFunc(r.Swarms, func(s fleet.SwarmReport) bool { return s.ID == ida })].Egress; len(e) != 1 || e[0].Relay != id1 || !near(e[0].Mbps, 5) {
 		t.Errorf("a's egress %+v", e)
 	}
 	f.mu.Lock()
-	signIns := r1.signIns
+	if r1.signIns != signIns {
+		t.Errorf("%d sign-ins after %d", r1.signIns, signIns)
+	}
+
+	// r1's metrics fail and the home's listing does: r1 keeps its swarms
+	// and the swarms the last listing.
+	r1.profile, f.home.listings = nil, nil
+	f.home.listFail = true
 	f.mu.Unlock()
-	_, err = f.svc.Report(ctx, f.nodes[:2], false)
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err != nil || r1.signIns != signIns {
-		t.Errorf("a third read: %v, %d sign-ins after %d", err, r1.signIns, signIns)
+	r, err = f.svc.Report(ctx, f.nodes[:2], false)
+	if err == nil || strings.Contains(err.Error(), "r1") {
+		t.Errorf("Report's error %v, want the listing's alone", err)
+	}
+	if r.Relays[0].Serving || !slices.Equal(r.Relays[0].Swarms, []fleet.SwarmID{idc}) || !slices.Equal(r.Relays[0].Ingress, []fleet.SwarmID{ida}) {
+		t.Errorf("r1 %+v", r.Relays[0])
+	}
+	if len(r.Swarms) != 3 || r.Swarms[0].Ingress == nil || *r.Swarms[0].Ingress != id1 || r.Swarms[0].Egress != nil {
+		t.Errorf("swarms %+v", r.Swarms)
 	}
 }
 

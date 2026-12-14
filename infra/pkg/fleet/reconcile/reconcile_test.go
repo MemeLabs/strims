@@ -808,3 +808,39 @@ func TestForgetsLeftovers(t *testing.T) {
 	w.report()
 	want(t, "gone", step(t, l, w))
 }
+
+// TestOfflineRelaysGo unroutes a running relay that stops serving whatever
+// the controller wants, routes it again once it serves, and deletes one
+// that stays offline for Offline: from when it last served, first ran, or
+// the reconciler started.
+func TestOfflineRelaysGo(t *testing.T) {
+	w := newWorld("a")
+	r1, r2, r3 := w.add("a", "r1", true), w.add("a", "r2", false), w.add("a", "r3", true)
+	w.relays[r2].serving = false
+	w.report()
+	t0 := w.now
+	l := &reconcile.Loop{Controller: &fixed{want: keepAll(nil)}, Reconciler: reconcile.New(config())}
+	want(t, "first", step(t, l, w))
+	w.relays[r1].serving, w.relays[r3].serving = false, false
+	w.report()
+	want(t, "offline", step(t, l, w), "unroute n1", "unroute n3")
+	w.relays[r3].serving = true
+	w.report()
+	want(t, "r3 back", step(t, l, w), "route n3")
+	w.report()
+	w.now = t0.Add(29 * time.Minute)
+	want(t, "within Offline", step(t, l, w))
+	want(t, "past Offline", step(t, l, w), "delete n1", "delete n2")
+
+	// A fresh reconciler gives a relay offline from its start the whole
+	// Offline.
+	w = newWorld("a")
+	w.relays[w.add("a", "r4", false)].serving = false
+	w.report()
+	t0 = w.now
+	l = &reconcile.Loop{Controller: &fixed{want: keepAll(nil)}, Reconciler: reconcile.New(config())}
+	want(t, "fresh", step(t, l, w))
+	w.now = t0.Add(29 * time.Minute)
+	want(t, "fresh, within Offline", step(t, l, w))
+	want(t, "fresh, past Offline", step(t, l, w), "delete n1")
+}

@@ -115,8 +115,11 @@ func main() {
 }
 
 // geoipRefresh is how often fleetd looks for a new month's GeoIP
-// database.
-const geoipRefresh = 24 * time.Hour
+// database, and geoipTimeout bounds each look, its download included.
+const (
+	geoipRefresh = 24 * time.Hour
+	geoipTimeout = 15 * time.Minute
+)
 
 func run(path string, log *slog.Logger) error {
 	c, err := LoadConfig(path)
@@ -129,7 +132,9 @@ func run(path string, log *slog.Logger) error {
 	if _, err := mk(); err != nil {
 		return err
 	}
-	places, err := geoip.Open(ctx, geoip.Options{Dir: filepath.Join(c.State, "geoip")})
+	octx, cancel := context.WithTimeout(ctx, geoipTimeout)
+	places, err := geoip.Open(octx, geoip.Options{Dir: filepath.Join(c.State, "geoip")})
+	cancel()
 	if err != nil {
 		return err
 	}
@@ -149,9 +154,11 @@ func run(path string, log *slog.Logger) error {
 				return
 			case <-t.C:
 			}
-			if err := places.Refresh(ctx); err != nil {
+			rctx, cancel := context.WithTimeout(ctx, geoipTimeout)
+			if err := places.Refresh(rctx); err != nil {
 				log.Warn("geoip", "month", places.Month(), "err", err)
 			}
+			cancel()
 		}
 	}()
 	d.run(ctx)
@@ -176,7 +183,9 @@ func open(c *Config, mk func() (fleet.Controller, error), places production.Plac
 	if err != nil {
 		return nil, err
 	}
-	svc, err := production.NewSvc(cluster, production.SvcOptions{Profile: c.Profile, Zone: c.Zone, Password: c.Password, Home: c.Home, Places: places})
+	svc, err := production.NewSvc(cluster, production.SvcOptions{
+		Profile: c.Profile, Zone: c.Zone, Password: c.Password, Home: c.Home, Places: places, Log: log,
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -198,7 +198,7 @@ func (c *Controller) observe(v *fleet.View, now time.Time) {
 			t.Slope = 0.5*t.Slope + 0.5*(n-t.N)/dt
 		}
 		t.N, t.At = n, now
-		if eg := s.EgressMbps(); eg > 0 && n > 0 {
+		if eg := s.EgressMbps(); eg > 0 && n > 0 && s.BitrateMbps > 0 {
 			obs, saturated := 0.0, false
 			for _, e := range s.Egress {
 				if r := v.Relays[e.Relay]; r != nil {

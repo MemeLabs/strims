@@ -4,7 +4,9 @@
 // Package reconcile converges the fleet to what its controller wants: it
 // buys, retires, routes and assigns through the fleet's levers, unlocks and
 // names relays and forgets what gone ones left, and holds each action until
-// the relays' reports confirm it.
+// the relays' reports confirm it. A running relay that doesn't serve is
+// offline: unrouted whatever the controller wants, and deleted once
+// offline for Config.Offline.
 package reconcile
 
 import (
@@ -65,6 +67,11 @@ type Config struct {
 	MaxHourly float64
 	// Frozen makes no action: each it would make goes to Log.
 	Frozen bool
+	// Offline is how long a running relay may go without serving before
+	// it's deleted whatever the controller wants: from when the reports
+	// last showed it serving, first showed it running, or the reconciler
+	// started. 0 keeps it.
+	Offline time.Duration
 }
 
 // Defaults are the settings a production fleet starts from; DNSTTL is the
@@ -72,7 +79,7 @@ type Config struct {
 func Defaults() Config {
 	return Config{
 		Deadline: 5 * time.Minute, BuyDeadline: 30 * time.Minute, Backoff: time.Minute, MaxBackoff: 30 * time.Minute,
-		Refused: 10 * time.Minute, MaxRefused: 4 * time.Hour,
+		Refused: 10 * time.Minute, MaxRefused: 4 * time.Hour, Offline: 30 * time.Minute,
 	}
 }
 
@@ -126,7 +133,10 @@ type Reconciler struct {
 	// after routed, or at the reconciler's first step, unrouted.
 	unrouted map[fleet.RelayID]time.Time
 	// routed are the relays the last reports showed routed.
-	routed  map[fleet.RelayID]bool
+	routed map[fleet.RelayID]bool
+	// online are when the reports last showed running relays serving, or
+	// first showed them running, or the reconciler started.
+	online  map[fleet.RelayID]time.Time
 	started bool
 	waits   map[string]*wait
 	// creates and removes are when the last hour's creates and deletes
@@ -140,7 +150,7 @@ func New(c Config) *Reconciler {
 	return &Reconciler{
 		Config: c, buys: map[string]*buy{}, created: map[fleet.RelayID]*made{}, routes: map[fleet.RelayID]*flight{},
 		pairs: map[pair]*flight{}, deletes: map[fleet.RelayID]*flight{}, unrouted: map[fleet.RelayID]time.Time{},
-		routed: map[fleet.RelayID]bool{}, unlocks: map[fleet.RelayID]*flight{}, names: map[fleet.RelayID]*flight{},
+		routed: map[fleet.RelayID]bool{}, online: map[fleet.RelayID]time.Time{}, unlocks: map[fleet.RelayID]*flight{}, names: map[fleet.RelayID]*flight{},
 		forgets: map[string]*flight{},
 		waits:   map[string]*wait{}, accounts: map[cloud.Provider]*account{},
 	}
@@ -390,6 +400,16 @@ func (r *Reconciler) confirm(now time.Time, raw *fleet.Telemetry) {
 			r.unrouted[rr.ID] = now
 		}
 		r.routed[rr.ID] = rr.Routed
+		if _, ok := r.online[rr.ID]; rr.State != cloud.StateRunning {
+			delete(r.online, rr.ID)
+		} else if rr.Serving || !ok {
+			r.online[rr.ID] = now
+		}
+	}
+	for id := range r.online {
+		if rep[id] == nil {
+			delete(r.online, id)
+		}
 	}
 	r.started = true
 	for k, w := range r.waits {
@@ -499,6 +519,23 @@ func (r *Reconciler) apply(ctx context.Context, w World, d *fleet.Desired, shown
 	for i := range raw.Relays {
 		rep[raw.Relays[i].ID] = &raw.Relays[i]
 	}
+	// Relays offline for Offline go whatever the controller wants.
+	if r.Offline > 0 {
+		var kept fleet.Desired
+		for id := range d.Keep {
+			at, ok := r.online[id]
+			if rr := rep[id]; ok && rr != nil && rr.State == cloud.StateRunning && !rr.Serving && now.Sub(at) >= r.Offline {
+				if kept.Keep == nil {
+					kept = *d
+					kept.Keep = maps.Clone(d.Keep)
+				}
+				delete(kept.Keep, id)
+			}
+		}
+		if kept.Keep != nil {
+			d = &kept
+		}
+	}
 	routed := func(id fleet.RelayID) bool {
 		if f := r.routes[id]; f != nil {
 			return f.want
@@ -531,8 +568,8 @@ func (r *Reconciler) apply(ctx context.Context, w World, d *fleet.Desired, shown
 		if on, ok := dns[id]; ok && !on {
 			cur = false
 		}
-		switch want := d.Routed[id]; {
-		case want && !cur && rr.Serving:
+		switch want := d.Routed[id] && rr.Serving; {
+		case want && !cur:
 			dns[id] = true
 		case !want && cur:
 			dns[id] = false

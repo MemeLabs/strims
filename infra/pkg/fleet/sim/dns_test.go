@@ -228,21 +228,20 @@ func TestNoLiveAddressResolvesAnew(t *testing.T) {
 
 // TestBlackoutStrandsUntilUnrouted strands London's viewers when
 // Falkenstein's relay goes dark, the nearest location's only record, until
-// the controller unroutes it and Ashburn answers them.
+// the reconciler unroutes it, though the controller keeps it routed, and
+// Ashburn answers them; offline for the reconciler's Offline, it goes.
 func TestBlackoutStrandsUntilUnrouted(t *testing.T) {
 	sc := dnsUnit(t, "{kind: blackout, account: hetzner, location: fsn1, from: 10m, to: 2h}",
 		`{account: hetzner, location: fsn1, plan: cx23, routed: true}, {account: hetzner, location: ash, plan: ccx13, routed: true}`)
-	tr := joinsAt(10, 60, 0)
-	_, kept := viewers(t, sc, tr, nil)
-	at, unrouted := viewers(t, sc, tr, func(r fleet.RelayReport) bool { return r.Serving })
-	if kept.Bad.Stranded < 10*45 {
-		t.Errorf("kept routed: %v stranded minutes", kept.Bad.Stranded)
-	}
-	if unrouted.Bad.Stranded <= 0 || unrouted.Bad.Stranded > 10*4 {
-		t.Errorf("unrouted: %v stranded minutes", unrouted.Bad.Stranded)
+	at, r := viewers(t, sc, joinsAt(10, 60, 0), func(fleet.RelayReport) bool { return true })
+	if r.Bad.Stranded <= 0 || r.Bad.Stranded > 10*4 {
+		t.Errorf("%v stranded minutes", r.Bad.Stranded)
 	}
 	if got := at[len(at)-1]; got["ash/ccx13"] != 10 {
 		t.Errorf("viewers by relay %v", got)
+	}
+	if r.Deletes != 1 {
+		t.Errorf("%d deletes", r.Deletes)
 	}
 }
 
