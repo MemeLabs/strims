@@ -9,13 +9,13 @@ use std::collections::BTreeMap;
 
 use slotmap::SlotMap;
 use strims_base::time::{Duration, Time};
-use strims_binmap::Bin;
+use strims_binmap::{Bin, Map};
 
 use crate::codec::{Announce, AnnounceEntry, Delays};
 use crate::loop_meter::{CongestionLevel, LoopReading, PeerLinkInfo};
 use crate::runner::PeerKey;
 use crate::swarm_controller::flow::budget::{INITIAL_BUDGET_BPS, UplinkBudget};
-use crate::swarm_controller::flow::pull::PullPeer;
+use crate::swarm_controller::flow::pull::{HaveUnion, PullPeer};
 use crate::swarm_controller::flow::push::{
     CandStream, ParentState, RelayPush, STALL_EVICT, StreamRate,
 };
@@ -597,16 +597,23 @@ fn seed_keeps_the_streams_of_a_holder_most_reporters_vouch_for() {
     // reporters vouch for h and two for v: v is proven, h a hub.
     let peers = make_peers(7);
     let (h, v, reporters) = (peers[0], peers[1], &peers[2..]);
-    let ids: BTreeMap<Vec<u8>, PeerKey> =
-        [(b"h".to_vec(), h), (b"v".to_vec(), v)].into_iter().collect();
+    let ids: BTreeMap<Vec<u8>, PeerKey> = [(b"h".to_vec(), h), (b"v".to_vec(), v)]
+        .into_iter()
+        .collect();
     let mut seed = SeedAllocator::new(16);
     for &p in &peers {
         seed.add_peer(p);
     }
     for s in 0..16u16 {
-        assert!(seed.on_request(h, s, Bin(0), t(0), PeerTier::Participant, None, 32).0);
+        assert!(
+            seed.on_request(h, s, Bin(0), t(0), PeerTier::Participant, None, 32)
+                .0
+        );
     }
-    assert!(seed.on_request(v, 0, Bin(0), t(0), PeerTier::Participant, None, 32).0);
+    assert!(
+        seed.on_request(v, 0, Bin(0), t(0), PeerTier::Participant, None, 32)
+            .0
+    );
     vouch(&mut seed, reporters, b"h", 1, &ids, t(100));
     vouch(&mut seed, &reporters[..2], b"v", 0, &ids, t(100));
     let reconcile = |seed: &mut SeedAllocator, ms, slots| {
@@ -625,8 +632,7 @@ fn seed_keeps_the_streams_of_a_holder_most_reporters_vouch_for() {
 
     // At budget, v takes none of h's streams, though h holds more than
     // its share.
-    let (ok, displaced) =
-        seed.on_request(v, 5, Bin(0), t(300), PeerTier::Participant, None, 17);
+    let (ok, displaced) = seed.on_request(v, 5, Bin(0), t(300), PeerTier::Participant, None, 17);
     assert!(!ok && displaced.is_none());
 
     // A shed to one copy closes v's second copy, not h's.
@@ -680,4 +686,225 @@ fn relay_sheds_on_a_held_shortfall_but_not_a_latency_step() {
         tick_budget(&mut b, i * 100, &throttled, 200_000.0, false, false);
     }
     assert_eq!(b.push_budget_bps(), 42_500.0);
+}
+
+#[test]
+fn have_union_stays_bounded_and_matches_reference() {
+    let mut union = HaveUnion::default();
+    let mut p1 = Map::new();
+    let mut p2 = Map::new();
+
+    // Two disjoint full-window bins (32768 chunks each): O(1) runs, not O(window).
+    let b1 = Bin::new(15, 10);
+    let b2 = Bin::new(15, 20);
+    union.add_new_range(&p1, b1.base_left(), b1.base_right());
+    p1.set(b1);
+    union.add_new_range(&p2, b2.base_left(), b2.base_right());
+    p2.set(b2);
+    assert!(union.run_count() <= 4);
+    assert!(union.map().filled_at(b1));
+    assert!(union.map().filled_at(b2));
+
+    // Partial trim of p1's first half leaves p1's second half and all of p2.
+    let mid = Bin::new(0, b1.base_offset() + (1 << 14));
+    union.remove_before(&p1, mid);
+    p1.reset_before(mid);
+    assert!(!union.map().filled_at(b1.base_left()));
+    assert!(union.map().filled_at(mid));
+    assert!(union.map().filled_at(b2));
+    assert!(union.run_count() <= 4);
+
+    // Removing both empties the map and collapses all runs.
+    union.remove_map(&p1);
+    union.remove_map(&p2);
+    assert!(union.map().is_empty());
+    assert_eq!(union.run_count(), 0);
+
+    // Exhaustive equivalence against a per-chunk reference over small chunks.
+    let mut maps = vec![Map::new(); 4];
+    let mut counts = [0u32; 128];
+    let mut state = 0x1234_5678_9abc_def0u64;
+    let mut next_u64 = || {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        state
+    };
+    for _ in 0..400 {
+        let p = (next_u64() as usize) % maps.len();
+        match next_u64() % 4 {
+            0 | 1 => {
+                let layer = next_u64() % 4;
+                let max_off = 128u64 >> layer;
+                let off = next_u64() % max_off;
+                let bin = Bin::new(layer, off);
+                let (l, r) = bin.base();
+                union.add_new_range(&maps[p], l, r);
+                for idx in bin.base_offset()..(bin.base_offset() + bin.base_length()) {
+                    if !maps[p].filled_at(Bin::new(0, idx)) {
+                        counts[idx as usize] += 1;
+                    }
+                }
+                maps[p].set(bin);
+            }
+            2 => {
+                let cut_idx = next_u64() % 128;
+                let cut = Bin::new(0, cut_idx);
+                union.remove_before(&maps[p], cut);
+                for idx in 0..cut_idx {
+                    if maps[p].filled_at(Bin::new(0, idx)) {
+                        counts[idx as usize] -= 1;
+                    }
+                }
+                maps[p].reset_before(cut);
+            }
+            _ => {
+                union.remove_map(&maps[p]);
+                for idx in 0..128u64 {
+                    if maps[p].filled_at(Bin::new(0, idx)) {
+                        counts[idx as usize] -= 1;
+                    }
+                }
+                maps[p] = Map::new();
+            }
+        }
+        for (idx, &cnt) in counts.iter().enumerate() {
+            assert_eq!(
+                union.map().filled_at(Bin::new(0, idx as u64)),
+                cnt > 0,
+                "mismatch at chunk {idx}"
+            );
+        }
+    }
+}
+
+#[test]
+fn seed_reset_clears_hub_votes() {
+    let peers = make_peers(10);
+    let (h, v, reporters) = (peers[0], peers[1], &peers[2..]);
+    let ids: BTreeMap<Vec<u8>, PeerKey> = [(b"h".to_vec(), h)].into_iter().collect();
+    let mut seed = SeedAllocator::new(16);
+    for &p in &peers {
+        seed.add_peer(p);
+    }
+    for s in 0..16u16 {
+        assert!(
+            seed.on_request(h, s, Bin(0), t(0), PeerTier::Participant, None, 32)
+                .0
+        );
+    }
+    vouch(&mut seed, reporters, b"h", 1, &ids, t(100));
+    seed.reconcile(
+        t(200),
+        32,
+        16_000.0,
+        CongestionLevel::Clear,
+        None,
+        |_| PeerTier::Participant,
+        |_| None,
+        |_| true,
+    );
+    // Epoch reset clears hub votes so h is no longer protected as a hub.
+    seed.reset();
+    for s in 0..16u16 {
+        assert!(
+            seed.on_request(h, s, Bin(0), t(300), PeerTier::Participant, None, 16)
+                .0
+        );
+    }
+    let (ok, displaced) = seed.on_request(v, 5, Bin(0), t(400), PeerTier::Participant, None, 16);
+    assert!(ok && displaced == Some(h));
+}
+
+#[test]
+fn seed_displaces_non_hub_behind_hub_on_same_stream() {
+    let peers = make_peers(12);
+    let (h, v, req, reporters) = (peers[0], peers[1], peers[2], &peers[3..]);
+    let ids: BTreeMap<Vec<u8>, PeerKey> = [
+        (b"h".to_vec(), h),
+        (b"v".to_vec(), v),
+        (b"req".to_vec(), req),
+    ]
+    .into_iter()
+    .collect();
+    let mut seed = SeedAllocator::new(16);
+    for &p in &peers {
+        seed.add_peer(p);
+    }
+    // Give h worse RTT (200 ms) than v (120 ms), and req best RTT (10 ms).
+    let link = |rtt_ms| PeerLinkInfo {
+        base_rtt: Some(Duration::from_millis(rtt_ms)),
+        ..PeerLinkInfo::default()
+    };
+    assert!(
+        seed.on_request(
+            h,
+            0,
+            Bin(0),
+            t(0),
+            PeerTier::Participant,
+            Some(link(200)),
+            32
+        )
+        .0
+    );
+    assert!(
+        seed.on_request(
+            v,
+            0,
+            Bin(0),
+            t(0),
+            PeerTier::Participant,
+            Some(link(120)),
+            32
+        )
+        .0
+    );
+    assert!(
+        seed.on_request(
+            req,
+            1,
+            Bin(0),
+            t(0),
+            PeerTier::Participant,
+            Some(link(10)),
+            32
+        )
+        .0
+    );
+    // All 3 are proven relayers (proven_tier = 0), so h has the worst rank_key
+    // on stream 0 (200 ms > 120 ms), while only h reaches hub_votes.
+    vouch(&mut seed, reporters, b"h", 0, &ids, t(100));
+    vouch(&mut seed, &reporters[..2], b"v", 0, &ids, t(100));
+    vouch(&mut seed, &reporters[..2], b"req", 1, &ids, t(100));
+    seed.reconcile(
+        t(200),
+        32,
+        16_000.0,
+        CongestionLevel::Clear,
+        None,
+        |_| PeerTier::Participant,
+        |p| {
+            if p == h {
+                Some(link(200))
+            } else if p == v {
+                Some(link(120))
+            } else if p == req {
+                Some(link(10))
+            } else {
+                None
+            }
+        },
+        |_| true,
+    );
+    // At budget after v's tenure elapses, req must skip the worse-ranked
+    // protected hub h and displace the non-hub v.
+    let (ok, displaced) = seed.on_request(
+        req,
+        0,
+        Bin(0),
+        t(15_000),
+        PeerTier::Participant,
+        Some(link(10)),
+        2,
+    );
+    assert_eq!((ok, displaced), (true, Some(v)));
 }

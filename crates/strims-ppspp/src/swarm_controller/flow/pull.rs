@@ -355,12 +355,44 @@ impl PullPeer {
     }
 }
 
-/// The union of a swarm's askable peers' `have` maps, kept as they change:
-/// how many of the maps hold each base chunk.
+/// Visits the minimal sequence of aligned bins covering base chunk indices
+/// `[lo, hi)`.
+fn for_each_aligned_bin(mut lo: u64, hi: u64, mut f: impl FnMut(Bin)) {
+    while lo < hi {
+        let max_len = hi - lo;
+        let align_layer = if lo == 0 {
+            62
+        } else {
+            lo.trailing_zeros().min(62)
+        };
+        let len_layer = 63 - max_len.leading_zeros();
+        let layer = u64::from(align_layer.min(len_layer));
+        f(Bin::new(layer, lo >> layer));
+        lo += 1u64 << layer;
+    }
+}
+
+/// Sets base chunk indices `[lo, hi)` in `map` via aligned bins.
+pub(crate) fn set_bin_range(map: &mut Map, lo: u64, hi: u64) {
+    for_each_aligned_bin(lo, hi, |b| map.set(b));
+}
+
+/// Resets base chunk indices `[lo, hi)` in `map` via aligned bins.
+fn reset_bin_range(map: &mut Map, lo: u64, hi: u64) {
+    for_each_aligned_bin(lo, hi, |b| map.reset(b));
+}
+
+/// The union of a swarm's askable peers' `have` maps, kept as a coalesced
+/// piecewise-constant holder count over base chunk indices.
+///
+/// Invariant: for any chunk index `x`, the holder count is the value at the
+/// greatest key `k <= x` in `runs` (or `0` if none), no two adjacent keys
+/// share a value, and the first key's value is non-zero. Each peer's contiguous
+/// window contributes at most two boundary entries.
 #[derive(Debug, Default)]
 pub(crate) struct HaveUnion {
     map: Map,
-    holders: BTreeMap<Bin, u32>,
+    runs: BTreeMap<u64, u32>,
 }
 
 impl HaveUnion {
@@ -368,67 +400,161 @@ impl HaveUnion {
         &self.map
     }
 
-    /// Counts one more holder of base chunk `c`.
-    fn hold(&mut self, c: Bin) {
-        let n = self.holders.entry(c).or_insert(0);
-        *n += 1;
-        if *n == 1 {
-            self.map.set(c);
+    fn value_at(&self, x: u64) -> u32 {
+        self.runs.range(..=x).next_back().map_or(0, |(_, &v)| v)
+    }
+
+    fn coalesce_at(&mut self, x: u64) {
+        let Some(&val) = self.runs.get(&x) else {
+            return;
+        };
+        let prev_val = self.runs.range(..x).next_back().map_or(0, |(_, &v)| v);
+        if prev_val == val {
+            self.runs.remove(&x);
         }
     }
 
-    /// Counts one holder fewer of base chunk `c`.
-    fn release(&mut self, c: Bin) {
-        if let Some(n) = self.holders.get_mut(&c) {
-            *n -= 1;
-            if *n == 0 {
-                self.holders.remove(&c);
-                self.map.reset(c);
+    /// Increments the holder count across base chunk indices `[lo, hi)`.
+    fn inc_range(&mut self, lo: u64, hi: u64) {
+        if lo >= hi {
+            return;
+        }
+        let after_val = self.value_at(hi);
+        self.runs.entry(hi).or_insert(after_val);
+        let start_val = self.value_at(lo);
+        self.runs.entry(lo).or_insert(start_val);
+
+        let mut prev: Option<(u64, bool)> = None;
+        for (&k, v) in self.runs.range_mut(lo..=hi) {
+            if let Some((seg_start, became_nonzero)) = prev
+                && became_nonzero
+            {
+                set_bin_range(&mut self.map, seg_start, k);
+            }
+            if k < hi {
+                let became_nonzero = *v == 0;
+                *v = v.saturating_add(1);
+                prev = Some((k, became_nonzero));
             }
         }
+        self.coalesce_at(lo);
+        self.coalesce_at(hi);
     }
 
-    /// Counts one more holder of each base chunk of `b` that `have` lacks.
-    pub(crate) fn add_new(&mut self, have: &Map, b: Bin) {
-        let (mut c, r) = b.base();
-        while c <= r {
-            if !have.filled_at(c) {
-                self.hold(c);
+    /// Decrements the holder count across base chunk indices `[lo, hi)`.
+    fn dec_range(&mut self, lo: u64, hi: u64) {
+        if lo >= hi {
+            return;
+        }
+        let after_val = self.value_at(hi);
+        self.runs.entry(hi).or_insert(after_val);
+        let start_val = self.value_at(lo);
+        self.runs.entry(lo).or_insert(start_val);
+
+        let mut prev: Option<(u64, bool)> = None;
+        for (&k, v) in self.runs.range_mut(lo..=hi) {
+            if let Some((seg_start, became_zero)) = prev
+                && became_zero
+            {
+                reset_bin_range(&mut self.map, seg_start, k);
             }
-            c += 2;
+            if k < hi {
+                debug_assert!(*v > 0);
+                let became_zero = *v == 1;
+                *v = v.saturating_sub(1);
+                prev = Some((k, became_zero));
+            }
+        }
+        self.coalesce_at(lo);
+        self.coalesce_at(hi);
+    }
+
+    /// Counts one more holder of each base chunk in `[lo_bin, hi_bin]`
+    /// (inclusive base bins) that `have` lacks.
+    pub(crate) fn add_new_range(&mut self, have: &Map, lo_bin: Bin, hi_bin: Bin) {
+        if lo_bin.is_none() || hi_bin.is_none() || lo_bin > hi_bin {
+            return;
+        }
+        let mut c = lo_bin;
+        while !c.is_none() && c <= hi_bin {
+            let gap_start = have.find_empty_after(c);
+            if gap_start.is_none() || gap_start > hi_bin {
+                break;
+            }
+            let next_filled = have.find_filled_after(gap_start);
+            let gap_end_excl = if next_filled.is_none() || next_filled > hi_bin {
+                hi_bin.base_offset() + 1
+            } else {
+                next_filled.base_offset()
+            };
+            self.inc_range(gap_start.base_offset(), gap_end_excl);
+            if next_filled.is_none() || next_filled >= hi_bin {
+                break;
+            }
+            c = next_filled + 2;
         }
     }
 
     /// Counts `have`'s base chunks as held by one more peer.
     pub(crate) fn add_map(&mut self, have: &Map) {
+        let mut run: Option<(u64, u64)> = None;
         for b in have.iterate_filled() {
-            let (mut c, r) = b.base();
-            while c <= r {
-                self.hold(c);
-                c += 2;
+            let lo = b.base_offset();
+            let hi = lo.saturating_add(b.base_length());
+            match run {
+                Some((r_lo, r_hi)) if r_hi == lo => run = Some((r_lo, hi)),
+                Some((r_lo, r_hi)) => {
+                    self.inc_range(r_lo, r_hi);
+                    run = Some((lo, hi));
+                }
+                None => run = Some((lo, hi)),
             }
+        }
+        if let Some((r_lo, r_hi)) = run {
+            self.inc_range(r_lo, r_hi);
         }
     }
 
     /// Counts `have`'s base chunks before `until`'s first as held by one
     /// peer fewer.
     pub(crate) fn remove_before(&mut self, have: &Map, until: Bin) {
-        let until = until.base_left();
+        let until_idx = if until.is_none() {
+            u64::MAX
+        } else {
+            until.base_left().base_offset()
+        };
+        let mut run: Option<(u64, u64)> = None;
         for b in have.iterate_filled() {
-            let (mut c, r) = b.base();
-            while c <= r {
-                if c >= until {
-                    return;
-                }
-                self.release(c);
-                c += 2;
+            let lo = b.base_offset();
+            if lo >= until_idx {
+                break;
             }
+            let hi = lo.saturating_add(b.base_length()).min(until_idx);
+            match run {
+                Some((r_lo, r_hi)) if r_hi == lo => run = Some((r_lo, hi)),
+                Some((r_lo, r_hi)) => {
+                    self.dec_range(r_lo, r_hi);
+                    run = Some((lo, hi));
+                }
+                None => run = Some((lo, hi)),
+            }
+            if hi == until_idx {
+                break;
+            }
+        }
+        if let Some((r_lo, r_hi)) = run {
+            self.dec_range(r_lo, r_hi);
         }
     }
 
     /// Counts `have`'s base chunks as held by one peer fewer.
     pub(crate) fn remove_map(&mut self, have: &Map) {
         self.remove_before(have, Bin::NONE);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn run_count(&self) -> usize {
+        self.runs.len()
     }
 }
 

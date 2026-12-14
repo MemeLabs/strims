@@ -347,28 +347,37 @@ impl Chan {
     }
 
     /// Takes a `HAVE` of `bin`, and counts it in `union` when the peer is
-    /// askable. Returns the floor `have` was trimmed below, if the trim
-    /// emptied any bin of it.
-    fn take_have(&mut self, bin: Bin, ours: u64, union: &mut HaveUnion) -> Option<Bin> {
+    /// askable.
+    fn take_have(&mut self, bin: Bin, ours: u64, union: &mut HaveUnion) {
         let askable = self.askable();
         let top = bin.base_right();
         if self.newest.is_none_or(|n| top > n) {
             self.newest = Some(top);
         }
-        if askable {
-            union.add_new(&self.have, bin);
-        }
-        self.have.set(bin);
-        self.known.set(bin);
-        let n = self.newest?;
+        let Some(n) = self.newest else {
+            return;
+        };
         let floor = window_floor(n, self.window.min(ours));
-        let trimmed = filled_before(&self.have, floor);
-        if trimmed && askable {
-            union.remove_before(&self.have, floor);
+        let lo = bin.base_left().max(floor);
+        if lo <= top {
+            if askable {
+                union.add_new_range(&self.have, lo, top);
+            }
+            if lo == bin.base_left() {
+                self.have.set(bin);
+                self.known.set(bin);
+            } else {
+                pull::set_bin_range(&mut self.have, lo.base_offset(), top.base_offset() + 1);
+                pull::set_bin_range(&mut self.known, lo.base_offset(), top.base_offset() + 1);
+            }
         }
-        self.have.reset_before(floor);
+        if filled_before(&self.have, floor) {
+            if askable {
+                union.remove_before(&self.have, floor);
+            }
+            self.have.reset_before(floor);
+        }
         self.known.reset_before(floor);
-        trimmed.then_some(floor)
     }
 
     /// Urgent control messages that should wake the peer immediately.
@@ -471,14 +480,8 @@ struct SwarmState {
     requests: BTreeMap<Bin, OpenReq>,
     /// Map of open pull requests (for fast skip during candidate scan).
     asked: Map,
-    /// Union of askable peers' `have` maps (maintained incrementally).
-    any_have: Map,
-    any_have_dirty: bool,
-    /// The union `any_have` takes when rebuilt.
+    /// Exact union of askable peers' `have` maps.
     union: HaveUnion,
-    /// The base bin from which `any_have` holds the union's bins exactly
-    /// (`Bin::NONE`: nowhere); before it, trims may have parted them.
-    any_have_exact_from: Bin,
     /// Chunks expected via push from an open parent.
     expected: BTreeMap<Bin, ExpectedChunk>,
     /// Unreleased expected chunks ordered by `(recheck_at, chunk)` for O(1) timeout lookup.
@@ -528,10 +531,7 @@ impl SwarmState {
             channels: BTreeMap::new(),
             requests: BTreeMap::new(),
             asked: Map::new(),
-            any_have: Map::new(),
-            any_have_dirty: false,
             union: HaveUnion::default(),
-            any_have_exact_from: Bin(0),
             expected: BTreeMap::new(),
             expected_by_time: BTreeSet::new(),
             expected_map: Map::new(),
@@ -556,10 +556,7 @@ impl SwarmState {
         self.backlog = None;
         self.requests.clear();
         self.asked = Map::new();
-        self.any_have = Map::new();
-        self.any_have_dirty = false;
         self.union = HaveUnion::default();
-        self.any_have_exact_from = Bin(0);
         self.expected.clear();
         self.expected_by_time.clear();
         self.expected_map = Map::new();
@@ -634,31 +631,6 @@ impl SwarmState {
         {
             self.remove_expected(c);
         }
-    }
-
-    fn ensure_any_have(&mut self) {
-        if !self.any_have_dirty {
-            return;
-        }
-        self.any_have.clone_from(self.union.map());
-        self.any_have_dirty = false;
-        self.any_have_exact_from = Bin(0);
-    }
-
-    /// Notes that `any_have` and the union may part before `b`.
-    fn part_any_have_before(&mut self, b: Bin) {
-        self.any_have_exact_from = self.any_have_exact_from.max(b.base_left());
-    }
-
-    /// Rebuilds `any_have` unless it holds the union's bins already.
-    /// Returns whether it rebuilt.
-    fn refresh_any_have(&mut self) -> bool {
-        if self.any_have_exact_from != Bin(0) {
-            self.any_have_dirty = true;
-        }
-        let rebuild = self.any_have_dirty;
-        self.ensure_any_have();
-        rebuild
     }
 
     /// Computes the live-edge start bin for a new `STREAM_REQUEST`, using the
@@ -1239,20 +1211,6 @@ impl Controller {
             sw.backlog = v.backlog;
             let floor = v.store_from();
             sw.held.reset_before(floor);
-            let min_peer_floor = sw
-                .channels
-                .values()
-                .filter(|c| c.askable())
-                .filter_map(|c| c.newest.map(|n| window_floor(n, c.window.min(v.window))))
-                .min();
-            let any_floor = match min_peer_floor {
-                Some(pf) if pf > floor => pf,
-                _ => floor,
-            };
-            if filled_before(&sw.any_have, any_floor) {
-                sw.part_any_have_before(any_floor);
-            }
-            sw.any_have.reset_before(any_floor);
             while let Some(e) = sw.first_seen.first_entry()
                 && *e.key() < floor
             {
@@ -1376,20 +1334,18 @@ impl Controller {
         }
 
         let live_from = v.next.max(v.window_start);
-        sw.ensure_any_have();
 
         if any_proven_room {
             // Live repair pass: request oldest missing chunks in small randomized groups.
             let mut cursor = live_from;
             let mut rounds = 0usize;
-            let mut rebuilt_any_have = false;
             while rounds < 16 {
                 rounds += 1;
                 let Some(sw) = self.swarms.get_mut(&sk) else {
                     return;
                 };
                 collect_missing_group(
-                    &sw.any_have,
+                    sw.union.map(),
                     &sw.held,
                     &sw.asked,
                     &sw.expected_map,
@@ -1413,23 +1369,6 @@ impl Controller {
                     sw.pull_scratch = group;
                 }
                 if !placed_any {
-                    if !rebuilt_any_have
-                        && let Some(sw) = self.swarms.get_mut(&sk)
-                        && sw
-                            .channels
-                            .values()
-                            .any(|c| c.askable() && c.pull.has_room(chunk_size, now, true))
-                    {
-                        rebuilt_any_have = true;
-                        if sw.refresh_any_have() {
-                            continue;
-                        }
-                        // The retry would take this group again and place
-                        // none of it: only its shuffle's draws are left.
-                        if rounds < 16 {
-                            shuffle_group(cx.rng(), &mut sw.pull_scratch);
-                        }
-                    }
                     break;
                 }
                 cursor = last_bin + 2;
@@ -1445,7 +1384,7 @@ impl Controller {
                         return;
                     };
                     collect_missing_group(
-                        &sw.any_have,
+                        sw.union.map(),
                         &sw.held,
                         &sw.asked,
                         &sw.expected_map,
@@ -2289,11 +2228,10 @@ impl SwarmController for Controller {
                 announce_window(&sw.held, &mut ch.haves, s.store());
                 ch.schedule_have(now, true, false);
             }
-            if let Some(old) = sw.channels.insert(peer, ch) {
-                if old.askable() {
-                    sw.union.remove_map(&old.have);
-                }
-                sw.part_any_have_before(Bin::NONE);
+            if let Some(old) = sw.channels.insert(peer, ch)
+                && old.askable()
+            {
+                sw.union.remove_map(&old.have);
             }
             if sw.is_seed {
                 sw.seed.add_peer(peer);
@@ -2343,7 +2281,6 @@ impl SwarmController for Controller {
             {
                 sw.union.remove_map(&ch.have);
             }
-            sw.any_have_dirty = true;
         }
         if let Some(p) = self.peers.get_mut(&peer) {
             p.swarms.remove(&swarm);
@@ -2458,7 +2395,6 @@ impl SwarmController for Controller {
                     ch.schedule_have(now, true, false);
                     self.wake.insert(peer);
                 }
-                sw.any_have_dirty = true;
                 self.dirty.insert(sk);
                 Heard::Taken
             }
@@ -2476,7 +2412,6 @@ impl SwarmController for Controller {
                     self.wake.insert(peer);
                 }
                 sw.withdraw_peer_reqs(peer, false, &mut self.wake);
-                sw.any_have_dirty = true;
                 self.dirty.insert(sk);
                 Heard::Taken
             }
@@ -2673,18 +2608,8 @@ impl SwarmController for Controller {
                     }
                     let has_hs = sw.channels.get(&peer).is_some_and(|c| c.handshake);
                     if has_hs {
-                        let (is_askable, trimmed) = match sw.channels.get_mut(&peer) {
-                            Some(ch) => {
-                                let trimmed = ch.take_have(bin, window, &mut sw.union);
-                                (ch.askable(), trimmed)
-                            }
-                            None => (false, None),
-                        };
-                        if is_askable {
-                            sw.any_have.set(bin);
-                            if let Some(floor) = trimmed {
-                                sw.part_any_have_before(floor);
-                            }
+                        if let Some(ch) = sw.channels.get_mut(&peer) {
+                            ch.take_have(bin, window, &mut sw.union);
                         }
                         // Bound live-edge HAVE walk against huge jumps / malicious far-future HAVEs.
                         let (l, r) = bin.base();
@@ -2828,7 +2753,6 @@ impl SwarmController for Controller {
                     ch.choked = true;
                 }
                 sw.withdraw_peer_reqs(peer, false, &mut self.wake);
-                sw.any_have_dirty = true;
                 self.dirty.insert(sk);
                 Heard::Taken
             }
@@ -2839,7 +2763,6 @@ impl SwarmController for Controller {
                     }
                     ch.choked = false;
                 }
-                sw.any_have_dirty = true;
                 self.dirty.insert(sk);
                 Heard::Taken
             }

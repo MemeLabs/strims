@@ -386,22 +386,25 @@ impl PeerSlot {
     }
 
     /// Whether the link backs up on its own: it holds a frame unsent past
-    /// [`STALL_UNSENT_SPAN`], or holds a backlog with a delivery window under
-    /// [`SLOW_WINDOW_SHARE`] of the best other link's at an excess
-    /// [`SLOW_EXCESS`] past `sibling`, its siblings' low quantile.
+    /// [`STALL_UNSENT_SPAN`], or while active holds a backlog with a fresh
+    /// delivery window under [`SLOW_WINDOW_SHARE`] of the best other link's at
+    /// an excess [`SLOW_EXCESS`] past `sibling`, its siblings' low quantile.
     fn backs_up(&self, now: Time, best_win: [f64; 2], sibling: Option<Duration>) -> bool {
         let backlog = !self.reads_unsent || self.unsent.is_some_and(|u| u >= HELD_FRAME_BYTES);
-        let slow = backlog
+        let slow = self.active_write(now)
+            && backlog
             && self.last_path.is_some_and(|r| {
-                let w = link_window(r);
-                let other = if w >= best_win[0] {
-                    best_win[1]
-                } else {
-                    best_win[0]
-                };
-                other > 0.0
-                    && w < SLOW_WINDOW_SHARE * other
-                    && r.latest_excess() >= sibling.unwrap_or_default() + SLOW_EXCESS
+                r.age(now) <= ACTIVE_ECHO_AGE && {
+                    let w = link_window(r);
+                    let other = if w >= best_win[0] {
+                        best_win[1]
+                    } else {
+                        best_win[0]
+                    };
+                    other > 0.0
+                        && w < SLOW_WINDOW_SHARE * other
+                        && r.latest_excess() >= sibling.unwrap_or_default() + SLOW_EXCESS
+                }
             });
         slow || self.unsent_held(now) >= STALL_UNSENT_SPAN
     }
@@ -753,7 +756,9 @@ impl LoopMeter {
         let backed_up = self
             .peers
             .values()
-            .filter(|s| !s.silent(now) && s.backs_up(now, best_win, sibling_excess))
+            .filter(|s| {
+                s.active_write(now) && !s.silent(now) && s.backs_up(now, best_win, sibling_excess)
+            })
             .count();
         let isolate =
             clean_drainers > 0 && backed_up <= ((siblings as f64 * STALL_MINORITY) as usize).max(1);
@@ -1533,5 +1538,66 @@ mod tests {
         }
         assert_eq!(m.reading().congestion, CongestionLevel::Clear);
         assert!(m.reading().capacity_bps.unwrap() > 300_000.0);
+    }
+
+    #[test]
+    fn quiescent_peer_does_not_disable_slow_link_isolation() {
+        // 4 peers: peers[3] goes quiescent after a stale high-excess sample;
+        // peers[0] is genuinely slow while peers[1..=2] drain cleanly. The
+        // quiescent peer must not count in `backed_up` and disable isolation.
+        let peers = make_peers(4);
+        let mut m = LoopMeter::new();
+        for &p in &peers {
+            m.input(t(0), &MeterInput::PeerAdded(p));
+        }
+        // Step 1: peers[3] gets one slow path sample with no further writes.
+        m.input(
+            t(100),
+            &MeterInput::Wrote {
+                peer: peers[3],
+                bytes: 4_000,
+            },
+        );
+        m.input(
+            t(100),
+            &empty_tick(vec![(peers[3], Some(path(t(100), 250, 30, 10_000, 1)))]),
+        );
+        // Advance past ACTIVE_WRITE_AGE (2s) with peers[0] slow and peers[1..=2] clean.
+        for step in 30..=42 {
+            let now = t(step * 100);
+            let mut links = Vec::new();
+            for (i, &p) in peers[..3].iter().enumerate() {
+                m.input(
+                    now,
+                    &MeterInput::Wrote {
+                        peer: p,
+                        bytes: 10_000,
+                    },
+                );
+                m.input(
+                    now,
+                    &MeterInput::LinkWritten {
+                        peer: p,
+                        bytes: 10_000,
+                    },
+                );
+                let unsent = if i == 0 { 64_000 } else { 0 };
+                m.input(
+                    now,
+                    &MeterInput::Unsent {
+                        peer: p,
+                        bytes: Some(unsent),
+                    },
+                );
+                let (rtt, rate) = if i == 0 { (250, 10_000) } else { (30, 100_000) };
+                links.push((p, Some(path(now, rtt, 30, rate, step as u64))));
+            }
+            m.input(now, &empty_tick(links));
+        }
+        assert_eq!(m.reading().congestion, CongestionLevel::Clear);
+        assert!(m.peer_info(peers[0], t(4200)).unwrap().stalled);
+        assert!(!m.peer_info(peers[1], t(4200)).unwrap().stalled);
+        assert!(!m.peer_info(peers[2], t(4200)).unwrap().stalled);
+        assert!(!m.peer_info(peers[3], t(4200)).unwrap().stalled);
     }
 }

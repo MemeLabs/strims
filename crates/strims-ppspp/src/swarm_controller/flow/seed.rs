@@ -241,10 +241,18 @@ impl SeedAllocator {
             sp.sample_chunk = None;
             sp.silent_checks = 0;
             sp.holder_since = Time::NIL;
+            sp.own_delays.clear();
+            sp.reports_about.clear();
+            sp.prev_reports_about.clear();
+            sp.report_bucket_start = Time::NIL;
+            sp.last_report_ask = Time::NIL;
+            sp.served_votes = 0;
+            sp.failed_votes = 0;
         }
         for set in &mut self.stream_subs {
             set.clear();
         }
+        self.hub_votes = usize::MAX;
     }
 
     pub(crate) fn add_peer(&mut self, peer: PeerKey) {
@@ -449,11 +457,11 @@ impl SeedAllocator {
         let worst = self.stream_subs.get(idx).and_then(|subs| {
             subs.iter()
                 .copied()
-                .filter_map(|p| self.peers.get(&p).map(|sp| (p, sp.rank_key())))
+                .filter_map(|p| {
+                    let sp = self.peers.get(&p)?;
+                    (my_hub || !sp.is_hub(hub_votes)).then(|| (p, sp.rank_key()))
+                })
                 .max_by_key(|&(_, rk)| rk)
-        });
-        let worst = worst.filter(|&(p, _)| {
-            my_hub || self.peers.get(&p).is_none_or(|sp| !sp.is_hub(hub_votes))
         });
         if let Some((worst_peer, worst_rank)) = worst {
             let tenured = self.peers.get(&worst_peer).is_some_and(|sp| {
