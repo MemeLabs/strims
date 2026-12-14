@@ -163,6 +163,13 @@ pub trait RtcEndpoint: Send + Debug {
         Err("no in-process data channels".to_owned())
     }
 
+    /// The remote address of an in-process channel's connection: its
+    /// selected pair's remote candidate.
+    fn remote_addr(&self, conn: RtcConn) -> Option<SocketAddr> {
+        let _ = conn;
+        None
+    }
+
     /// Bytes written into an in-process channel and not yet acknowledged.
     fn buffered_amount(&mut self, conn: RtcConn) -> usize {
         let _ = conn;

@@ -178,6 +178,9 @@ struct Conn {
     last_now: Time,
     /// Entries in `WebRtcEndpoint::routes` naming this connection.
     routes: usize,
+    /// Where str0m sends the connection's DTLS and SCTP: its nominated
+    /// pair's remote candidate.
+    remote: Option<SocketAddr>,
 }
 
 /// Every WebRTC connection of one node. The crate docs give the driver
@@ -413,6 +416,7 @@ impl WebRtcEndpoint {
             closing: None,
             last_now: now,
             routes: 0,
+            remote: None,
         };
         let key = self.conns.insert(conn);
         self.send_stun_requests(key, now);
@@ -809,6 +813,12 @@ impl WebRtcEndpoint {
         self.conns.get(conn).map(|c| c.mtu)
     }
 
+    /// The remote candidate of the connection's selected pair, once ICE
+    /// has one.
+    pub fn remote_addr(&self, conn: ConnId) -> Option<SocketAddr> {
+        self.conns.get(conn).and_then(|c| c.remote)
+    }
+
     /// Bytes written but not yet acknowledged by the peer.
     pub fn buffered_amount(&mut self, conn: ConnId) -> usize {
         let Some(c) = self.conns.get_mut(conn) else {
@@ -889,6 +899,11 @@ impl WebRtcEndpoint {
                         .iter()
                         .find(|(_, adv)| *adv == t.source)
                         .map_or(t.source, |(socket, _)| *socket);
+                    // str0m sends all but STUN (first byte 0 to 3, RFC
+                    // 7983) to its nominated pair only.
+                    if t.contents.first().is_some_and(|b| *b > 3) {
+                        c.remote = Some(t.destination);
+                    }
                     self.transmits.push_back(Transmit {
                         source,
                         destination: t.destination,

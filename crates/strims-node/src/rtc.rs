@@ -258,6 +258,10 @@ impl RtcEndpoint for NativeRtc {
             .map_err(|e| e.to_string())
     }
 
+    fn remote_addr(&self, conn: RtcConn) -> Option<SocketAddr> {
+        self.ep.remote_addr(conn_id(conn))
+    }
+
     fn buffered_amount(&mut self, conn: RtcConn) -> usize {
         self.ep.buffered_amount(conn_id(conn))
     }

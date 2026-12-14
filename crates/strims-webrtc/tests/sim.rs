@@ -432,6 +432,9 @@ fn transfer(seed: u64, cond: Conditions, size: usize) -> Transfer {
     sim.run_until(Duration::from_secs(30), |s| {
         s.is_open(a, ca) && s.is_open(b, cb)
     });
+    // Each side's selected remote is the other's socket.
+    assert_eq!(sim.nodes[a].ep.remote_addr(ca), Some(sim.nodes[b].addrs[0]));
+    assert_eq!(sim.nodes[b].ep.remote_addr(cb), Some(sim.nodes[a].addrs[0]));
 
     let ab = payload(seed ^ 1, size);
     let ba = payload(seed ^ 2, size);
@@ -598,6 +601,13 @@ fn one_socket_serves_many_connections() {
             .iter()
             .all(|(x, y, (cx, cy))| sim.is_open(*x, *cx) && sim.is_open(*y, *cy))
     });
+    // Each side's selected remote is one of the other's sockets.
+    for (x, y, (cx, cy)) in &pairs {
+        for (i, c, j) in [(*x, *cx, *y), (*y, *cy, *x)] {
+            let remote = sim.nodes[i].ep.remote_addr(c).unwrap();
+            assert!(sim.nodes[j].addrs.contains(&remote), "{remote}");
+        }
+    }
     for (k, (x, y, (cx, cy))) in pairs.iter().enumerate() {
         sim.nodes[*x].links.get_mut(cx).unwrap().out = payload(k as u64, 200_000);
         sim.nodes[*y].links.get_mut(cy).unwrap().out = payload(100 + k as u64, 300_000);

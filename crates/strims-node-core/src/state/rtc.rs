@@ -391,13 +391,14 @@ impl State {
         let Some(rtc) = rtc else {
             return;
         };
+        let remote = rtc.ep.remote_addr(conn);
         let Some(rc) = rtc.conns.get_mut(&conn) else {
             return;
         };
         metrics.webrtc_opened += 1;
         let config = LinkConfig {
             echo_greed: *echo_greed,
-            ..LinkConfig::webrtc().with_mtu(mtu)
+            ..LinkConfig::webrtc().with_mtu(mtu).with_remote(remote)
         };
         match vnic.add_link(now, config) {
             Ok(link) => {

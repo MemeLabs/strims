@@ -99,6 +99,7 @@
 //! [`Host::link_path`] reads the link's measure.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::net::SocketAddr;
 
 use slotmap::SlotMap;
 use strims_base::path::{
@@ -234,6 +235,10 @@ pub struct LinkConfig {
     /// How this host answers the peer's probes; the default answers them
     /// as the path measure needs (see Path).
     pub echo_greed: EchoGreed,
+    /// The transport's remote address: the TCP or WebSocket peer's, or
+    /// WebRTC's selected remote candidate. `None` where the transport
+    /// shows none.
+    pub remote: Option<SocketAddr>,
 }
 
 /// A host that answers its peer's probes other than as the path measure
@@ -264,6 +269,7 @@ impl LinkConfig {
             tcp_mux_init: None,
             aes: None,
             echo_greed: EchoGreed::default(),
+            remote: None,
         }
     }
 
@@ -296,6 +302,13 @@ impl LinkConfig {
     /// A WebRTC data channel link (either side).
     pub fn webrtc() -> LinkConfig {
         LinkConfig::new(LinkKind::WebRtc, crate::webrtc::DATA_CHANNEL_MTU)
+    }
+
+    /// Sets the transport's remote address, an IPv4-mapped IPv6 address
+    /// as IPv4.
+    pub fn with_remote(self, remote: Option<SocketAddr>) -> LinkConfig {
+        let remote = remote.map(|a| SocketAddr::new(a.ip().to_canonical(), a.port()));
+        LinkConfig { remote, ..self }
     }
 
     /// Overrides the MTU, keeping a send buffer of two MTUs.
@@ -533,6 +546,7 @@ enum Stage<T> {
 #[derive(Debug)]
 struct Link<T> {
     kind: LinkKind,
+    remote: Option<SocketAddr>,
     mtu: usize,
     send_buffer: usize,
     stage: Stage<T>,
@@ -780,6 +794,7 @@ impl<T: Copy> Host<T> {
         }
         let key = self.links.insert(Link {
             kind: config.kind,
+            remote: config.remote,
             mtu: config.mtu,
             send_buffer: config.send_buffer,
             stage,
@@ -1225,6 +1240,11 @@ impl<T: Copy> Host<T> {
 
     pub fn link_kind(&self, link: PeerKey) -> Option<LinkKind> {
         self.links.get(link).map(|l| l.kind)
+    }
+
+    /// [`LinkConfig::remote`].
+    pub fn link_remote(&self, link: PeerKey) -> Option<SocketAddr> {
+        self.links.get(link).and_then(|l| l.remote)
     }
 
     pub fn link_mtu(&self, link: PeerKey) -> Option<usize> {

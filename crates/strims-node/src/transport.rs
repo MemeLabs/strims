@@ -100,11 +100,8 @@ async fn connect<N: Net>(
                 .map_err(|e| e.to_string())?;
             net.configure_tcp(&s, &io.tcp).map_err(|e| e.to_string())?;
             let lowat = send_queue(net, &s, io);
-            Ok((
-                Transport::Tcp(s),
-                LinkConfig::tcp_dial(&uri.peer_key),
-                lowat,
-            ))
+            let config = LinkConfig::tcp_dial(&uri.peer_key).with_remote(net.peer_addr(&s));
+            Ok((Transport::Tcp(s), config, lowat))
         }
         DialTarget::Ws(t) => {
             let addr = ws_authority(&t.url)?;
@@ -113,6 +110,7 @@ async fn connect<N: Net>(
             // WebSocket links carry vnic's small writes too: TCP_NODELAY.
             net.configure_tcp(&s, &io.tcp).map_err(|e| e.to_string())?;
             let lowat = send_queue(net, &s, io);
+            let config = LinkConfig::ws().with_remote(net.peer_addr(&s));
             let url = t.url.as_str();
             let transport = if t.secure {
                 let client = if t.insecure_skip_verify {
@@ -137,7 +135,7 @@ async fn connect<N: Net>(
                         .map_err(|e| e.to_string())?;
                 Transport::Ws(Box::new(ws))
             };
-            Ok((transport, LinkConfig::ws(), lowat))
+            Ok((transport, config, lowat))
         }
     }
 }
@@ -222,7 +220,7 @@ async fn tcp_accept<N: Net, C: Clock>(
         Ok(leftover) => Input::Connected {
             dial: None,
             transport: Transport::Tcp(stream),
-            config: LinkConfig::tcp_accept(),
+            config: LinkConfig::tcp_accept().with_remote(Some(addr)),
             leftover,
             notsent_lowat,
             rtc: None,
@@ -273,13 +271,13 @@ pub(crate) async fn ws_accept_loop<N: Net>(
 ) {
     loop {
         match net.tcp_accept(&listener).await {
-            Ok((stream, _)) => {
+            Ok((stream, addr)) => {
                 // WebSocket links carry vnic's small writes too: TCP_NODELAY.
                 if let Err(e) = net.configure_tcp(&stream, &io.tcp) {
                     tracing::debug!(error = %e, "ws socket options");
                 }
                 let lowat = send_queue(&net, &stream, &io);
-                tokio::spawn(ws_accept(stream, io.clone(), lowat, input.clone()));
+                tokio::spawn(ws_accept(stream, addr, io.clone(), lowat, input.clone()));
             }
             Err(e) => {
                 tracing::debug!(error = %e, "ws accept");
@@ -291,6 +289,7 @@ pub(crate) async fn ws_accept_loop<N: Net>(
 
 async fn ws_accept<N: Net>(
     stream: N::TcpStream,
+    addr: SocketAddr,
     io: IoConfig,
     notsent_lowat: Option<u32>,
     input: mpsc::Sender<Input<N>>,
@@ -330,7 +329,7 @@ async fn ws_accept<N: Net>(
         Some(Ok(transport)) => Input::Connected {
             dial: None,
             transport,
-            config: LinkConfig::ws(),
+            config: LinkConfig::ws().with_remote(Some(addr)),
             leftover: Leftover::default(),
             notsent_lowat,
             rtc: None,
@@ -396,6 +395,77 @@ mod tests {
             panic!("accept failed");
         };
         assert!(accepted.get_ref().nodelay().unwrap(), "accepted ws socket");
+    }
+
+    /// Dialed and accepted TCP and WebSocket links carry their peer's
+    /// address, a dual-stack listener's IPv4-mapped one as IPv4.
+    #[tokio::test]
+    async fn links_carry_the_peers_address() {
+        use tokio::io::AsyncWriteExt;
+
+        use crate::net::TokioNet;
+
+        let key = [9u8; 32];
+        let io = IoConfig {
+            tcp: TcpOptions::default(),
+            tcp_socket: TcpSocketConfig::default(),
+            ws: strims_vnic::ws::WsOptions::default(),
+            dial_timeout: strims_base::time::Duration::from_secs(5),
+            profile_key: key,
+            tls: LinkTls::default(),
+        };
+        let net = TokioNet;
+        let Ok(tcp) = net.tcp_bind("[::]:0".to_owned()).await else {
+            eprintln!("no IPv6: skipped");
+            return;
+        };
+        let ws = net.tcp_bind("[::]:0".to_owned()).await.unwrap();
+        let tcp_port = net.tcp_listener_addr(&tcp).unwrap().port();
+        let ws_port = net.tcp_listener_addr(&ws).unwrap().port();
+        let (tx, mut rx) = mpsc::channel::<Input<TokioNet>>(4);
+        let tcp_task = tokio::spawn(tcp_accept_loop(
+            net,
+            SystemClock,
+            tcp,
+            io.clone(),
+            tx.clone(),
+        ));
+        let ws_task = tokio::spawn(ws_accept_loop(net, ws, io.clone(), tx));
+
+        let uri = format!("tcp://127.0.0.1:{tcp_port}/{}", hex::encode(key));
+        let target = DialTarget::parse(&uri, false).unwrap();
+        let Ok((Transport::Tcp(mut dialed), config, _)) = connect(&net, target, &io).await else {
+            panic!("tcp dial failed");
+        };
+        assert_eq!(
+            config.remote,
+            Some(SocketAddr::from(([127, 0, 0, 1], tcp_port)))
+        );
+        let local = dialed.local_addr().unwrap();
+        let mut init = Vec::new();
+        strims_vnic::tcp::encode_tcp_mux_init(&key, &mut init).unwrap();
+        dialed.write_all(&init).await.unwrap();
+        let Some(Input::Connected { config, .. }) = rx.recv().await else {
+            panic!("tcp accept failed");
+        };
+        assert_eq!(config.remote, Some(local), "accepted tcp");
+
+        let uri = format!("ws://127.0.0.1:{ws_port}{}", ws_path(&key));
+        let target = DialTarget::parse(&uri, true).unwrap();
+        let Ok((Transport::Ws(dialed), config, _)) = connect(&net, target, &io).await else {
+            panic!("ws dial failed");
+        };
+        assert_eq!(
+            config.remote,
+            Some(SocketAddr::from(([127, 0, 0, 1], ws_port)))
+        );
+        let local = dialed.get_ref().local_addr().unwrap();
+        let Some(Input::Connected { config, .. }) = rx.recv().await else {
+            panic!("ws accept failed");
+        };
+        assert_eq!(config.remote, Some(local), "accepted ws");
+        tcp_task.abort();
+        ws_task.abort();
     }
 
     /// The send-queue options reach every TCP socket a link runs on: dialed

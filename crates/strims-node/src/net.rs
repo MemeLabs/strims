@@ -40,6 +40,13 @@ pub trait Net: Clone + Send + Sync + 'static {
 
     fn tcp_listener_addr(&self, listener: &Self::TcpListener) -> io::Result<SocketAddr>;
 
+    /// The address `stream` is connected to, a link's
+    /// `LinkConfig::remote`. The default: none.
+    fn peer_addr(&self, stream: &Self::TcpStream) -> Option<SocketAddr> {
+        let _ = stream;
+        None
+    }
+
     /// Applies the socket options of [`TcpOptions`]: keepalive, buffer
     /// sizes, and `TCP_NODELAY`, so vnic's small writes (vpn messages,
     /// ppspp control frames) don't wait on Nagle's algorithm. The deadlines
@@ -245,6 +252,10 @@ impl Net for TokioNet {
         listener.local_addr()
     }
 
+    fn peer_addr(&self, stream: &Self::TcpStream) -> Option<SocketAddr> {
+        stream.peer_addr().ok()
+    }
+
     fn configure_tcp(&self, stream: &Self::TcpStream, options: &TcpOptions) -> io::Result<()> {
         stream.set_nodelay(true)?;
         let sock = socket2::SockRef::from(stream);
@@ -400,6 +411,10 @@ mod sim {
 
         fn tcp_listener_addr(&self, listener: &Self::TcpListener) -> io::Result<SocketAddr> {
             listener.local_addr()
+        }
+
+        fn peer_addr(&self, stream: &Self::TcpStream) -> Option<SocketAddr> {
+            stream.peer_addr().ok()
         }
 
         fn configure_tcp(&self, stream: &Self::TcpStream, _: &TcpOptions) -> io::Result<()> {
