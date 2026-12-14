@@ -318,7 +318,7 @@ func TestVPSAbandonedCart(t *testing.T) {
 	ctx := context.Background()
 	f := newFakeVPSAPI(t)
 	r := record{name: vpsSpec.Name, plan: vpsSpec.Plan, location: vpsSpec.Location, term: monthly}
-	f.carts["cart-1"] = &fakeCart{ID: "cart-1", Description: r.description(), Expire: now.Add(cartTTL), Config: map[string]string{}}
+	f.carts["cart-1"] = &fakeCart{ID: "cart-1", Description: r.description(), Expire: now.Add(cartTTL), Assigned: true, Config: map[string]string{}}
 	v := f.provider()
 	if ns, err := v.List(ctx); err != nil || len(ns) != 0 {
 		t.Fatalf("List = %+v, %v", ns, err)

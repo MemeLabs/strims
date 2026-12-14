@@ -663,7 +663,7 @@ func (v *VPS) orderings(ctx context.Context) (map[string]*ordering, error) {
 	return out, nil
 }
 
-// newCart makes a cart for r.
+// newCart makes a cart for r, assigned to the account: only those list.
 func (v *VPS) newCart(ctx context.Context, r record) (cart, error) {
 	var c cart
 	err := v.call(ctx, "POST", "/order/cart", map[string]any{
@@ -671,7 +671,14 @@ func (v *VPS) newCart(ctx context.Context, r record) (cart, error) {
 		"description":   r.description(),
 		"expire":        v.now().Add(cartTTL).UTC().Format(time.RFC3339),
 	}, &c)
-	return c, err
+	if err != nil {
+		return c, err
+	}
+	if err := v.call(ctx, "POST", "/order/cart/"+url.PathEscape(c.CartID)+"/assign", nil, nil); err != nil {
+		v.dropCarts(context.WithoutCancel(ctx), []cart{c})
+		return c, err
+	}
+	return c, nil
 }
 
 func (v *VPS) dropCarts(ctx context.Context, cs []cart) error {
@@ -1269,9 +1276,6 @@ func (v *VPS) order(ctx context.Context, r record, os string, options []string) 
 			v.dropCarts(context.WithoutCancel(ctx), []cart{c})
 		}
 	}()
-	if err := v.call(ctx, "POST", path+"/assign", nil, nil); err != nil {
-		return 0, err
-	}
 	mode := modeOf(r.term)
 	var defs []struct {
 		PlanCode string `json:"planCode"`

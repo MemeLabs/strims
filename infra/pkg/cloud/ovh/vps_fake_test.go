@@ -18,7 +18,7 @@ import (
 )
 
 // fakeVPSAPI is OVH's VPS, cart and order API in memory, for account
-// subsidiary US. An order moves on each time its status is read: checking,
+// subsidiary US. Only assigned carts list. An order moves on each time its status is read: checking,
 // delivering, then delivered with its VPS; a rebuild task on each read:
 // todo, doing, done.
 type fakeVPSAPI struct {
@@ -47,6 +47,7 @@ type fakeCart struct {
 	Description string
 	Expire      time.Time
 	ReadOnly    bool
+	Assigned    bool
 	Plan        string
 	Config      map[string]string
 	Options     []string
@@ -168,7 +169,14 @@ func (f *fakeVPSAPI) mux() *http.ServeMux {
 	})
 
 	h("GET /1.0/order/cart", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, slices.Sorted(maps.Keys(f.carts)))
+		ids := []string{}
+		for id, c := range f.carts {
+			if c.Assigned {
+				ids = append(ids, id)
+			}
+		}
+		slices.Sort(ids)
+		reply(w, ids)
 	})
 	h("POST /1.0/order/cart", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
@@ -214,7 +222,13 @@ func (f *fakeVPSAPI) mux() *http.ServeMux {
 	h("DELETE /1.0/order/cart/{cart}", func(w http.ResponseWriter, r *http.Request) {
 		delete(f.carts, r.PathValue("cart"))
 	})
-	h("POST /1.0/order/cart/{cart}/assign", func(w http.ResponseWriter, r *http.Request) {})
+	h("POST /1.0/order/cart/{cart}/assign", func(w http.ResponseWriter, r *http.Request) {
+		if c := f.carts[r.PathValue("cart")]; c != nil {
+			c.Assigned = true
+			return
+		}
+		notFound(w)
+	})
 	h("GET /1.0/order/cart/{cart}/vps", func(w http.ResponseWriter, r *http.Request) {
 		type price struct {
 			Capacities  []string `json:"capacities"`
