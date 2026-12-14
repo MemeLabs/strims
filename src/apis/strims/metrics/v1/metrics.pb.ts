@@ -1335,6 +1335,12 @@ export type ISwarmInfo = {
    * headers.
    */
   uploadBytes?: bigint;
+  /**
+   * Bytes a second of the swarm's stream as its controller measures it: every
+   * stream's chunks, by the source's clock, without push overhead. 0 until
+   * measured.
+   */
+  streamRate?: bigint;
 }
 
 export class SwarmInfo {
@@ -1355,6 +1361,12 @@ export class SwarmInfo {
    * headers.
    */
   uploadBytes: bigint;
+  /**
+   * Bytes a second of the swarm's stream as its controller measures it: every
+   * stream's chunks, by the source's clock, without push overhead. 0 until
+   * measured.
+   */
+  streamRate: bigint;
 
   constructor(v?: ISwarmInfo) {
     this.swarm = v?.swarm || BigInt(0);
@@ -1368,6 +1380,7 @@ export class SwarmInfo {
     this.readersWaiting = v?.readersWaiting || BigInt(0);
     this.publishers = v?.publishers || BigInt(0);
     this.uploadBytes = v?.uploadBytes || BigInt(0);
+    this.streamRate = v?.streamRate || BigInt(0);
   }
 
   static encode(m: SwarmInfo, w?: Writer): Writer {
@@ -1383,6 +1396,7 @@ export class SwarmInfo {
     if (m.readersWaiting) w.uint32(72).uint64(m.readersWaiting);
     if (m.publishers) w.uint32(80).uint64(m.publishers);
     if (m.uploadBytes) w.uint32(88).uint64(m.uploadBytes);
+    if (m.streamRate) w.uint32(96).uint64(m.streamRate);
     return w;
   }
 
@@ -1426,6 +1440,9 @@ export class SwarmInfo {
         break;
         case 11:
         m.uploadBytes = r.uint64();
+        break;
+        case 12:
+        m.streamRate = r.uint64();
         break;
         default:
         r.skipType(tag & 7, tag >>> 3);

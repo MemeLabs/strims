@@ -781,6 +781,9 @@ pub struct SwarmInfo {
     /// Bytes of data written to the swarm's peers since it was added
     /// (ppspp `Runner::swarm_upload`), under any controller.
     pub upload_bytes: u64,
+    /// The stream's bytes a second as the controller measures it (ppspp
+    /// `Runner::stream_rate`); 0 until measured.
+    pub stream_rate: u64,
 }
 
 /// A hybrid seed's view of a swarm (ppspp `SeedAllocationStats`): its

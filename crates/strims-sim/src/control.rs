@@ -571,6 +571,7 @@ mod tests {
             readers_waiting: 0,
             publishers: 0,
             upload_bytes: 0,
+            stream_rate: 0,
         });
         (m, key)
     }

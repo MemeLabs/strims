@@ -1656,7 +1656,11 @@ type SwarmInfo struct {
 	// Bytes of data written to the swarm's peers since it was added, under
 	// any controller: DATA and INTEGRITY messages and their share of frame
 	// headers.
-	UploadBytes   uint64 `protobuf:"varint,11,opt,name=upload_bytes,json=uploadBytes,proto3" json:"upload_bytes,omitempty"`
+	UploadBytes uint64 `protobuf:"varint,11,opt,name=upload_bytes,json=uploadBytes,proto3" json:"upload_bytes,omitempty"`
+	// Bytes a second of the swarm's stream as its controller measures it: every
+	// stream's chunks, by the source's clock, without push overhead. 0 until
+	// measured.
+	StreamRate    uint64 `protobuf:"varint,12,opt,name=stream_rate,json=streamRate,proto3" json:"stream_rate,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1764,6 +1768,13 @@ func (x *SwarmInfo) GetPublishers() uint64 {
 func (x *SwarmInfo) GetUploadBytes() uint64 {
 	if x != nil {
 		return x.UploadBytes
+	}
+	return 0
+}
+
+func (x *SwarmInfo) GetStreamRate() uint64 {
+	if x != nil {
+		return x.StreamRate
 	}
 	return 0
 }
@@ -5715,7 +5726,7 @@ const file_metrics_v1_metrics_proto_rawDesc = "" +
 	"\x06totals\x18\x03 \x01(\v2 .strims.metrics.v1.ChannelTotalsR\x06totals\"\x8b\x01\n" +
 	"\rChannelTotals\x12;\n" +
 	"\ainbound\x18\x01 \x01(\v2!.strims.metrics.v1.ChannelMetricsR\ainbound\x12=\n" +
-	"\boutbound\x18\x02 \x01(\v2!.strims.metrics.v1.ChannelMetricsR\boutbound\"\x95\x03\n" +
+	"\boutbound\x18\x02 \x01(\v2!.strims.metrics.v1.ChannelMetricsR\boutbound\"\xb6\x03\n" +
 	"\tSwarmInfo\x12\x14\n" +
 	"\x05swarm\x18\x01 \x01(\x04R\x05swarm\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\fR\x02id\x12\x14\n" +
@@ -5730,7 +5741,9 @@ const file_metrics_v1_metrics_proto_rawDesc = "" +
 	"publishers\x18\n" +
 	" \x01(\x04R\n" +
 	"publishers\x12!\n" +
-	"\fupload_bytes\x18\v \x01(\x04R\vuploadBytes\"\x84\x01\n" +
+	"\fupload_bytes\x18\v \x01(\x04R\vuploadBytes\x12\x1f\n" +
+	"\vstream_rate\x18\f \x01(\x04R\n" +
+	"streamRate\"\x84\x01\n" +
 	"\tStoreInfo\x12\x14\n" +
 	"\x05ready\x18\x01 \x01(\bR\x05ready\x12\x12\n" +
 	"\x04tail\x18\x02 \x01(\x04R\x04tail\x12\x12\n" +

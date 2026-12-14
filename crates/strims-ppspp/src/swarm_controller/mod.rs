@@ -165,6 +165,13 @@ pub trait SwarmController {
         None
     }
 
+    /// The swarm's stream rate as the controller measures it: bytes a second
+    /// of every stream's chunks, by the source's clock, without push
+    /// overhead; `None` until measured.
+    fn stream_rate(&self, _swarm: SwarmKey) -> Option<f64> {
+        None
+    }
+
     // --- settings ---------------------------------------------------------
 
     /// Turns PUSH_READs on or off (off at first).

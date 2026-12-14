@@ -1166,6 +1166,10 @@ impl SwarmController for Legacy {
             .meter_facts(now, streams_too)
     }
 
+    fn stream_rate(&self, swarm: SwarmKey) -> Option<f64> {
+        self.scheduler(swarm)?.s.source_rate()
+    }
+
     fn set_push_read(&mut self, on: bool) {
         self.push_read = on;
         for sched in self.schedulers_mut() {

@@ -218,6 +218,10 @@ message SwarmInfo {
   // any controller: DATA and INTEGRITY messages and their share of frame
   // headers.
   uint64 upload_bytes = 11;
+  // Bytes a second of the swarm's stream as its controller measures it: every
+  // stream's chunks, by the source's clock, without push overhead. 0 until
+  // measured.
+  uint64 stream_rate = 12;
 }
 
 message StoreInfo {

@@ -544,6 +544,7 @@ fn swarm(s: SwarmInfo) -> v1::SwarmInfo {
         readers_waiting,
         publishers,
         upload_bytes,
+        stream_rate,
     } = s;
     v1::SwarmInfo {
         swarm: key(swarm),
@@ -557,6 +558,7 @@ fn swarm(s: SwarmInfo) -> v1::SwarmInfo {
         readers_waiting: count(readers_waiting),
         publishers: count(publishers),
         upload_bytes,
+        stream_rate,
     }
 }
 
@@ -1480,6 +1482,7 @@ mod tests {
                     readers_waiting: 0,
                     publishers: 0,
                     upload_bytes: 4096,
+                    stream_rate: 562_500,
                 }],
                 peers: vec![RunnerPeerInfo {
                     host_id,
@@ -1547,7 +1550,7 @@ mod tests {
         let runner = n.runner.unwrap();
         let swarm = &runner.swarms[0];
         assert_eq!(swarm.swarm, 0x1_0000_0003);
-        assert_eq!(swarm.upload_bytes, 4096);
+        assert_eq!((swarm.upload_bytes, swarm.stream_rate), (4096, 562_500));
         assert_eq!(
             (swarm.id.as_slice(), swarm.label.as_str()),
             (&[1, 2, 3][..], "mock")

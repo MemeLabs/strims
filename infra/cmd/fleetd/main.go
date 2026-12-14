@@ -57,6 +57,9 @@ type Config struct {
 	Set        []string `yaml:"set"`
 	// Price is what a bad viewer-minute costs, in the base currency.
 	Price float64 `yaml:"price"`
+	// UnmeasuredBitrateMbps is the bitrate of a swarm whose stream rate no
+	// relay measures; 0 is live.SvcOptions' default.
+	UnmeasuredBitrateMbps float64 `yaml:"unmeasured_bitrate_mbps"`
 	// Home is the home's API URL.
 	Home string `yaml:"home"`
 	// Kubeconfig names the cluster; empty is the one fleetd runs in.
@@ -185,6 +188,7 @@ func open(c *Config, mk func() (fleet.Controller, error), places live.Places, lo
 	}
 	svc, err := live.NewSvc(cluster, live.SvcOptions{
 		Profile: c.Profile, Zone: c.Zone, Password: c.Password, Home: c.Home, Places: places, Log: log,
+		UnmeasuredMbps: c.UnmeasuredBitrateMbps,
 	})
 	if err != nil {
 		return nil, err

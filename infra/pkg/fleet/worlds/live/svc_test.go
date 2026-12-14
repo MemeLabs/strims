@@ -619,10 +619,11 @@ func (p places) Place(prefix []byte) (geo.Place, bool) {
 
 // TestSvcReadsSwarms reads the home's listed swarms, renditions included,
 // from the relays' metrics: their ingress and relays, their viewers each
-// once at its place or unplaced, and rates from a relay's last read, none
-// across a reset. A relay whose metrics fail doesn't serve and keeps its
-// last swarms, a locked one keeps them but not its ingress, and a failed
-// listing keeps the last.
+// once at its place or unplaced, rates from a relay's last read, none
+// across a reset, and as bitrate the highest stream rate a relay reads, the
+// default where none does. A relay whose metrics fail doesn't serve and
+// keeps its last swarms and stream rates, a locked one keeps them but not
+// its ingress, and a failed listing keeps the last.
 func TestSvcReadsSwarms(t *testing.T) {
 	london, tokyo := []byte{203, 0, 113}, []byte{0x20, 0x01, 0x0d, 0xb8, 0, 1}
 	f := newSvcFixture(t, places{string(london): geo.At(geo.London), string(tokyo): geo.At(geo.Tokyo)})
@@ -673,10 +674,10 @@ func TestSvcReadsSwarms(t *testing.T) {
 	}
 	const sec = int64(1e9)
 	r1.metrics = metrics(100*sec, 1000,
-		[]*metricsv1.SwarmInfo{{Id: a, UploadBytes: 1000, Publishers: 1}, {Id: c, UploadBytes: 100}, {Id: dir, UploadBytes: 9000}},
+		[]*metricsv1.SwarmInfo{{Id: a, UploadBytes: 1000, Publishers: 1, StreamRate: 562_500}, {Id: c, UploadBytes: 100, StreamRate: 250_000}, {Id: dir, UploadBytes: 9000}},
 		held(a, holder(1, london), holder(2, []byte{198, 51, 100}), holder(3, nil)), held(b, holder(4, tokyo)), held(dir, holder(5, london)))
 	r2.metrics = metrics(100*sec, 5000,
-		[]*metricsv1.SwarmInfo{{Id: a, UploadBytes: 500}, {Id: b, UploadBytes: 7}},
+		[]*metricsv1.SwarmInfo{{Id: a, UploadBytes: 500, StreamRate: 500_000}, {Id: b, UploadBytes: 7}},
 		held(a, holder(1, london), holder(6, london)), held(c, holder(7, tokyo)))
 	// The relays' swarms are their fleet rules' while they seed: r2 runs b
 	// without one, and r1's rules for b are another network's and salted.
@@ -692,9 +693,9 @@ func TestSvcReadsSwarms(t *testing.T) {
 	}
 	id1, id2 := f.nodes[0].ID, f.nodes[1].ID
 	want := []fleet.SwarmReport{
-		{ID: ida, Ingress: &id1, Relays: []fleet.RelayID{id2}, Viewers: []fleet.PlaceCount{{Place: geo.At(geo.London), N: 2}}, Unplaced: 2},
-		{ID: idb, Viewers: []fleet.PlaceCount{{Place: geo.At(geo.Tokyo), N: 1}}},
-		{ID: idc, Relays: []fleet.RelayID{id1}, Viewers: []fleet.PlaceCount{{Place: geo.At(geo.Tokyo), N: 1}}},
+		{ID: ida, BitrateMbps: 4.5, Ingress: &id1, Relays: []fleet.RelayID{id2}, Viewers: []fleet.PlaceCount{{Place: geo.At(geo.London), N: 2}}, Unplaced: 2},
+		{ID: idb, BitrateMbps: 6, Viewers: []fleet.PlaceCount{{Place: geo.At(geo.Tokyo), N: 1}}},
+		{ID: idc, BitrateMbps: 2, Relays: []fleet.RelayID{id1}, Viewers: []fleet.PlaceCount{{Place: geo.At(geo.Tokyo), N: 1}}},
 	}
 	slices.SortFunc(want, func(x, y fleet.SwarmReport) int { return strings.Compare(string(x.ID), string(y.ID)) })
 	if !reflect.DeepEqual(r.Swarms, want) {
@@ -711,11 +712,11 @@ func TestSvcReadsSwarms(t *testing.T) {
 	joins := r1.joins
 	f.mu.Unlock()
 
-	// Ten seconds on, r1 sent 12.5 MB, 6.25 MB of them to a; r2's counters
-	// went back.
+	// Ten seconds on, r1 sent 12.5 MB, 6.25 MB of them to a, whose stream
+	// it reads at 3 Mbit/s; r2's counters went back, and it reads none.
 	// r3's API doesn't answer: it neither serves nor is locked.
 	f.mu.Lock()
-	r1.metrics = metrics(110*sec, 1000+12_500_000, []*metricsv1.SwarmInfo{{Id: a, UploadBytes: 1000 + 6_250_000, Publishers: 1}, {Id: c, UploadBytes: 100}})
+	r1.metrics = metrics(110*sec, 1000+12_500_000, []*metricsv1.SwarmInfo{{Id: a, UploadBytes: 1000 + 6_250_000, Publishers: 1, StreamRate: 375_000}, {Id: c, UploadBytes: 100}})
 	r2.metrics = metrics(5*sec, 10, []*metricsv1.SwarmInfo{{Id: a, UploadBytes: 10}})
 	f.mu.Unlock()
 	f.nodes = append(f.nodes, Node{ID: fleet.RelayID{Account: "a", Node: "r3"}, Name: "r3", IPs: []netip.Addr{netip.MustParseAddr("203.0.113.3")}})
@@ -726,8 +727,14 @@ func TestSvcReadsSwarms(t *testing.T) {
 	if !near(r.Relays[0].EgressMbps, 10) || r.Relays[1].EgressMbps != 0 || !reflect.DeepEqual(r.Relays[2], fleet.RelayReport{ID: f.nodes[2].ID}) {
 		t.Errorf("relays %+v", r.Relays)
 	}
-	if e := r.Swarms[slices.IndexFunc(r.Swarms, func(s fleet.SwarmReport) bool { return s.ID == ida })].Egress; len(e) != 1 || e[0].Relay != id1 || !near(e[0].Mbps, 5) {
+	swarmA := func() fleet.SwarmReport {
+		return r.Swarms[slices.IndexFunc(r.Swarms, func(s fleet.SwarmReport) bool { return s.ID == ida })]
+	}
+	if e := swarmA().Egress; len(e) != 1 || e[0].Relay != id1 || !near(e[0].Mbps, 5) {
 		t.Errorf("a's egress %+v", e)
+	}
+	if b := swarmA().BitrateMbps; !near(b, 3) {
+		t.Errorf("a's bitrate %v, want 3", b)
 	}
 	f.mu.Lock()
 	if r1.joins != joins {
@@ -746,7 +753,7 @@ func TestSvcReadsSwarms(t *testing.T) {
 	if r.Relays[0].Serving || !slices.Equal(r.Relays[0].Swarms, []fleet.SwarmID{idc}) || !slices.Equal(r.Relays[0].Ingress, []fleet.SwarmID{ida}) {
 		t.Errorf("r1 %+v", r.Relays[0])
 	}
-	if len(r.Swarms) != 3 || r.Swarms[0].Ingress == nil || *r.Swarms[0].Ingress != id1 || r.Swarms[0].Egress != nil {
+	if len(r.Swarms) != 3 || r.Swarms[0].Ingress == nil || *r.Swarms[0].Ingress != id1 || r.Swarms[0].Egress != nil || !near(swarmA().BitrateMbps, 3) {
 		t.Errorf("swarms %+v", r.Swarms)
 	}
 

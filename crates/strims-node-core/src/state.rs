@@ -1875,8 +1875,8 @@ impl State {
     }
 
     /// Swarm `key`'s info but the legacy controller's: its id, label,
-    /// channels, store, the upload meter's readings and local handles, the
-    /// rest empty.
+    /// channels, store, the upload meter's readings, local handles, upload
+    /// and stream rate, the rest empty.
     fn swarm_basics(&self, key: SwarmKey) -> Option<SwarmInfo> {
         let swarm = self.runner.swarm(key)?;
         let store = swarm.store();
@@ -1906,6 +1906,7 @@ impl State {
             readers_waiting: readers.filter(|r| r.pending.is_some()).count(),
             publishers: self.publishers.values().filter(|p| p.swarm == key).count(),
             upload_bytes: self.runner.swarm_upload(key).unwrap_or(0),
+            stream_rate: self.runner.stream_rate(key).unwrap_or(0),
         })
     }
 

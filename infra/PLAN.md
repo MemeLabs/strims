@@ -10,10 +10,6 @@ Forward-looking work only. What exists is described by the code.
   stops replicating once that many have paired.
 - Route cloud pushes to their ingress relay through the relay zone's own
   name, which routes by latency.
-- Add the stream rate each swarm's controller measures (legacy's and
-  flow's) to the node's metrics, for `SwarmReport.BitrateMbps`: a
-  listing's rendition bitrate is nominal, 0 when unknown, and absent for
-  a stream of one rendition.
 - Add a saturation signal to relays' reports (send queue, drops or CPU)
   beside their egress, which alone can't tell a swarm needing less from a
   relay capped below its estimate. The uplink meter's readings aren't

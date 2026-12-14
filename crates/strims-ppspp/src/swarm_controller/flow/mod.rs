@@ -3750,6 +3750,11 @@ impl SwarmController for Controller {
         })
     }
 
+    fn stream_rate(&self, swarm: SwarmKey) -> Option<f64> {
+        let rate = self.swarms.get(&swarm)?.rate.swarm_rate_bps();
+        (rate > 0.0).then_some(rate)
+    }
+
     fn set_push_read(&mut self, on: bool) {
         self.push_read_on = on;
     }

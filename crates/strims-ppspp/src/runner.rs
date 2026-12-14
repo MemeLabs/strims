@@ -1638,6 +1638,12 @@ impl Runner {
         self.core.swarms.get(swarm).map(|rs| rs.upload)
     }
 
+    /// The swarm's stream rate in bytes a second, as its controller measures
+    /// it ([`SwarmController::stream_rate`]); `None` until measured.
+    pub fn stream_rate(&self, swarm: SwarmKey) -> Option<u64> {
+        dispatch!(&self.control, c => c.stream_rate(swarm)).map(|r| r as u64)
+    }
+
     /// The upload meter's readings as `swarm` last took them, while the
     /// controller pushes in it and it has channels.
     pub fn uplink_readings(&self, swarm: SwarmKey) -> Option<UplinkReadings> {

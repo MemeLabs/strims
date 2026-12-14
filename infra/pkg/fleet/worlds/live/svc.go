@@ -66,6 +66,9 @@ type SvcOptions struct {
 	// Timeout bounds each try of a read or an assignment through a relay's
 	// API; 0 is 5 seconds.
 	Timeout time.Duration
+	// UnmeasuredMbps is the bitrate of a swarm whose stream rate no relay
+	// measures; 0 is 6.
+	UnmeasuredMbps float64
 	// Dial dials an API; nil is svcapi.Dial.
 	Dial func(ctx context.Context, url string) (*apis.FrontendClient, error)
 	// Places places the swarms' viewers; nil places none.
@@ -116,12 +119,13 @@ type relayClient struct {
 }
 
 // counters are a relay's byte counters at a time, its links' and each
-// listed swarm's upload, the listed swarms it seeds from a push, and those
-// assigned to it.
+// listed swarm's upload, the stream rates it measures, the listed swarms it
+// seeds from a push, and those assigned to it.
 type counters struct {
 	at       int64
 	written  uint64
 	uploads  map[fleet.SwarmID]uint64
+	rates    map[fleet.SwarmID]uint64
 	ingress  map[fleet.SwarmID]bool
 	assigned map[fleet.SwarmID]bool
 }
@@ -139,6 +143,9 @@ func NewSvc(cluster Cluster, o SvcOptions) (*Svc, error) {
 	}
 	if o.Timeout <= 0 {
 		o.Timeout = 5 * time.Second
+	}
+	if o.UnmeasuredMbps <= 0 {
+		o.UnmeasuredMbps = 6
 	}
 	if o.Dial == nil {
 		o.Dial = svcapi.Dial
@@ -290,6 +297,7 @@ func (s *Svc) Report(ctx context.Context, nodes []Node, complete bool) (*Reading
 var metricsFields = []string{
 	"time", "node.driver.bytes_written", "node.networks.index",
 	"node.runner.swarms.id", "node.runner.swarms.upload_bytes", "node.runner.swarms.publishers",
+	"node.runner.swarms.stream_rate",
 }
 
 type relayRead struct {
@@ -472,7 +480,8 @@ func rate(from, to int64, a, b uint64) (float64, bool) {
 
 // swarms reports the listed swarms, filling in reports the relays' egress
 // and swarms from reads, a nil read a relay unread. Each viewer counts
-// once, by its host hash, at its place.
+// once, by its host hash, at its place. A swarm's bitrate is the highest
+// stream rate a relay measures of it, s.o.UnmeasuredMbps where none does.
 func (s *Svc) swarms(names []string, reads []*relayRead, reports []fleet.RelayReport) []fleet.SwarmReport {
 	out := make(map[fleet.SwarmID]*fleet.SwarmReport, len(s.listed))
 	for id := range s.listed {
@@ -487,7 +496,7 @@ func (s *Svc) swarms(names []string, reads []*relayRead, reports []fleet.RelayRe
 			m := rd.m
 			now = counters{
 				at: m.GetTime(), written: m.GetNode().GetDriver().GetBytesWritten(),
-				uploads: map[fleet.SwarmID]uint64{}, ingress: map[fleet.SwarmID]bool{}, assigned: map[fleet.SwarmID]bool{},
+				uploads: map[fleet.SwarmID]uint64{}, rates: map[fleet.SwarmID]uint64{}, ingress: map[fleet.SwarmID]bool{}, assigned: map[fleet.SwarmID]bool{},
 			}
 			for _, sw := range m.GetNode().GetRunner().GetSwarms() {
 				id := fleet.SwarmID(swarmIDs.EncodeToString(sw.Id))
@@ -495,6 +504,7 @@ func (s *Svc) swarms(names []string, reads []*relayRead, reports []fleet.RelayRe
 					continue
 				}
 				now.uploads[id] += sw.UploadBytes
+				now.rates[id] = max(now.rates[id], sw.StreamRate)
 				now.ingress[id] = now.ingress[id] || sw.Publishers > 0
 			}
 			for _, rule := range rd.rules {
@@ -509,6 +519,11 @@ func (s *Svc) swarms(names []string, reads []*relayRead, reports []fleet.RelayRe
 			addHolders(holders, m)
 		} else if !had {
 			continue
+		}
+		for id, rate := range now.rates {
+			if sr := out[id]; sr != nil {
+				sr.BitrateMbps = max(sr.BitrateMbps, float64(rate)*8/1e6)
+			}
 		}
 		for _, id := range slices.Sorted(maps.Keys(now.assigned)) {
 			if sr := out[id]; sr != nil {
@@ -538,6 +553,9 @@ func (s *Svc) swarms(names []string, reads []*relayRead, reports []fleet.RelayRe
 	var res []fleet.SwarmReport
 	for _, id := range slices.Sorted(maps.Keys(out)) {
 		sr := out[id]
+		if sr.BitrateMbps == 0 {
+			sr.BitrateMbps = s.o.UnmeasuredMbps
+		}
 		at := map[geo.Place]int{}
 		for _, prefix := range holders[sha256.Sum256(s.listed[id])] {
 			p, ok := geo.Place{}, false

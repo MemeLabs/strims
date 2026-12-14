@@ -317,6 +317,36 @@ fn a_swarms_upload_outlives_its_channels() {
     swarm_upload(LEGACY);
 }
 
+/// The seed's and the leech's stream rates after 6 s of a munro every
+/// 250 ms, 256 KiB a second; none before a chunk is written.
+fn stream_rates(kind: SwarmControllerKind) -> [Option<u64>; 2] {
+    let mut p = Pair::under(kind, options());
+    p.tick(50);
+    assert_eq!(p.seed.runner.stream_rate(p.seed.swarm), None);
+    for _ in 0..24 {
+        p.write(1);
+        for _ in 0..5 {
+            p.tick(50);
+        }
+    }
+    [&p.seed, &p.leech].map(|n| n.runner.stream_rate(n.swarm))
+}
+
+/// A controller that measures the stream rate reads the source's, on the
+/// seed and the leech alike.
+fn stream_rate(kind: SwarmControllerKind) {
+    let want = 4.0 * MUNRO as f64;
+    for rate in stream_rates(kind) {
+        let rate = rate.unwrap() as f64;
+        assert!((rate / want - 1.0).abs() < 0.1, "{rate}, want {want}");
+    }
+}
+
+#[test]
+fn the_stream_rate_is_the_sources() {
+    stream_rate(LEGACY);
+}
+
 /// After a writer reset the stream restarts at bin 0 under a new epoch.
 /// The leech must forget the seed's old newest HAVE, or it would ask for
 /// nothing until the new stream passed the old position.
@@ -4963,6 +4993,11 @@ mod pull {
     }
 
     #[test]
+    fn pull_measures_no_stream_rate() {
+        assert_eq!(stream_rates(controller()), [None, None]);
+    }
+
+    #[test]
     fn writer_reset_restarts_the_stream() {
         writer_reset(controller());
     }
@@ -5041,6 +5076,11 @@ mod flow {
     #[test]
     fn a_swarms_upload_outlives_its_channels() {
         swarm_upload(controller());
+    }
+
+    #[test]
+    fn the_stream_rate_is_the_sources() {
+        stream_rate(controller());
     }
 
     #[test]

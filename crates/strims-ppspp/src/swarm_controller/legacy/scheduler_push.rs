@@ -1598,6 +1598,13 @@ impl SwarmState {
         self.push.as_ref()?.cost
     }
 
+    /// The source's rate of every stream, bytes a second: the cost of a
+    /// subscriber to each, without [`PUSH_OVERHEAD`]. `None` as the cost is.
+    pub(crate) fn source_rate(&self) -> Option<f64> {
+        let streams = f64::from(self.stream_count.max(1));
+        Some(self.stream_cost()? * streams / PUSH_OVERHEAD)
+    }
+
     /// [`SwarmState::stream_rate`] from every chunk stored since the
     /// first, over the time since it: high while the first munros arrive.
     pub(crate) fn early_stream_rate(&self, now: Time) -> Option<f64> {
