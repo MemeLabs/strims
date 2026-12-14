@@ -21,40 +21,71 @@ import (
 
 var update = flag.Bool("update", false, "rewrite the snapshot from the market cassettes")
 
-// recorded is when the market cassettes were recorded.
-var recorded = time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+// recorded* are when the market cassettes were recorded.
+var (
+	recorded1211 = time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	recorded1214 = time.Date(2026, 12, 14, 23, 50, 0, 0, time.UTC)
+)
 
-const snapshotPath = "../snapshots/2026-12-11.json"
+// market is an account read from its market cassette.
+type market struct {
+	asOf time.Time
+	open func(t *testing.T) cloud.Provider
+}
 
-// TestSnapshot checks the committed snapshot is what the drivers read from
-// their market cassettes.
-func TestSnapshot(t *testing.T) {
-	ovhProvider := func(name, cassette, endpoint string) cloud.Provider {
+func ovhMarket(name, cassette, endpoint string) market {
+	return market{recorded1211, func(t *testing.T) cloud.Provider {
 		p, err := ovh.New(name, ovh.Config{ClientID: "id", ClientSecret: "secret", Endpoint: endpoint},
 			cloudtest.Replay(t, cassette).Client())
 		if err != nil {
 			t.Fatal(err)
 		}
 		return p
-	}
-	raw := []cloud.Provider{
-		hetzner.New("hetzner", nil, hcloud.WithToken("test"),
-			hcloud.WithHTTPClient(cloudtest.Replay(t, "../hetzner/testdata/market.json").Client())),
-		ovhProvider("ovh_ca", "../ovh/testdata/market_ca.json", "ovh-ca"),
-		ovhProvider("ovh_us", "../ovh/testdata/market_us.json", "ovh-us"),
-		vultr.New("vultr", "test", nil, cloudtest.Replay(t, "../vultr/testdata/market.json").Client()),
-	}
+	}}
+}
+
+func vpsMarket(name, cassette, endpoint string) market {
+	return market{recorded1214, func(t *testing.T) cloud.Provider {
+		p, err := ovh.NewVPS(name, ovh.VPSConfig{ClientID: "id", ClientSecret: "secret", Endpoint: endpoint},
+			cloudtest.Replay(t, cassette).Client())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}}
+}
+
+// accounts are the snapshot's.
+var accounts = []market{
+	{recorded1211, func(t *testing.T) cloud.Provider {
+		return hetzner.New("hetzner", nil, hcloud.WithToken("test"),
+			hcloud.WithHTTPClient(cloudtest.Replay(t, "../hetzner/testdata/market.json").Client()))
+	}},
+	ovhMarket("ovh_ca", "../ovh/testdata/market_ca.json", "ovh-ca"),
+	vpsMarket("ovh_ca_vps", "../ovh/testdata/vps_market_ca.json", "ovh-ca"),
+	ovhMarket("ovh_us", "../ovh/testdata/market_us.json", "ovh-us"),
+	vpsMarket("ovh_us_vps", "../ovh/testdata/vps_market_us.json", "ovh-us"),
+	{recorded1211, func(t *testing.T) cloud.Provider {
+		return vultr.New("vultr", "test", nil, cloudtest.Replay(t, "../vultr/testdata/market.json").Client())
+	}},
+}
+
+const snapshotPath = "../snapshots/2026-12-14.json"
+
+// TestSnapshot checks the committed snapshot is what the drivers read from
+// their market cassettes.
+func TestSnapshot(t *testing.T) {
 	ps := &cloud.Providers{FX: cloud.FX{Base: "USD"}}
-	for _, p := range raw {
-		ps.List = append(ps.List, cloud.Calibrated(p, cloud.DefaultCalibration))
+	for _, m := range accounts {
+		ps.List = append(ps.List, cloud.Calibrated(m.open(t), cloud.DefaultCalibration))
 	}
-	s, err := cloud.TakeSnapshot(context.Background(), ps, recorded)
+	s, err := cloud.TakeSnapshot(context.Background(), ps, recorded1214)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := range s.Accounts {
-		s.Accounts[i].Catalog.AsOf = recorded
-		s.Accounts[i].Availability.AsOf = recorded
+	for i, m := range accounts {
+		s.Accounts[i].Catalog.AsOf = m.asOf
+		s.Accounts[i].Availability.AsOf = m.asOf
 	}
 	var b bytes.Buffer
 	if err := s.WriteJSON(&b); err != nil {
