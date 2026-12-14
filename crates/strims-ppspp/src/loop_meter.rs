@@ -83,7 +83,7 @@ const CEILING_RELAX_AFTER: Duration = Duration::from_secs(3);
 /// Upward relaxation rate of the congestion ceiling per second while `Clear`.
 const CEILING_RELAX_PER_SEC: f64 = 0.10;
 /// Multiple of the verified peak past which the ceiling stops relaxing.
-const CEILING_RELAX_MAX: f64 = 1.5;
+const CEILING_RELAX_MAX: f64 = 2.0;
 /// Excess over its siblings' (their low quantile) at which a backed-up link
 /// is individually slow.
 const SLOW_EXCESS: Duration = Duration::from_millis(60);
