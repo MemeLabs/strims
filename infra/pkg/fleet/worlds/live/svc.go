@@ -66,9 +66,6 @@ type SvcOptions struct {
 	// Timeout bounds each try of a read or an assignment through a relay's
 	// API; 0 is 5 seconds.
 	Timeout time.Duration
-	// UnmeasuredMbps is the bitrate of a swarm whose stream rate no relay
-	// measures; 0 is 6.
-	UnmeasuredMbps float64
 	// Dial dials an API; nil is svcapi.Dial.
 	Dial func(ctx context.Context, url string) (*apis.FrontendClient, error)
 	// Places places the swarms' viewers; nil places none.
@@ -143,9 +140,6 @@ func NewSvc(cluster Cluster, o SvcOptions) (*Svc, error) {
 	}
 	if o.Timeout <= 0 {
 		o.Timeout = 5 * time.Second
-	}
-	if o.UnmeasuredMbps <= 0 {
-		o.UnmeasuredMbps = 6
 	}
 	if o.Dial == nil {
 		o.Dial = svcapi.Dial
@@ -250,9 +244,9 @@ func (s *Svc) Report(ctx context.Context, nodes []Node, complete bool) (*Reading
 			continue
 		case errors.Is(rd.err, errLocked):
 			reports[i].Locked = true
-			// Its rules outlive its session, but not its uploads.
+			// Its rules outlive its session, but not its uploads and rates.
 			if c, ok := s.counters[names[i]]; ok {
-				c.uploads, c.ingress = nil, nil
+				c.uploads, c.rates, c.ingress = nil, nil, nil
 				s.counters[names[i]] = c
 			}
 		case !errors.Is(rd.err, errUnanswered):
@@ -481,7 +475,7 @@ func rate(from, to int64, a, b uint64) (float64, bool) {
 // swarms reports the listed swarms, filling in reports the relays' egress
 // and swarms from reads, a nil read a relay unread. Each viewer counts
 // once, by its host hash, at its place. A swarm's bitrate is the highest
-// stream rate a relay measures of it, s.o.UnmeasuredMbps where none does.
+// stream rate a relay measures of it.
 func (s *Svc) swarms(names []string, reads []*relayRead, reports []fleet.RelayReport) []fleet.SwarmReport {
 	out := make(map[fleet.SwarmID]*fleet.SwarmReport, len(s.listed))
 	for id := range s.listed {
@@ -553,9 +547,6 @@ func (s *Svc) swarms(names []string, reads []*relayRead, reports []fleet.RelayRe
 	var res []fleet.SwarmReport
 	for _, id := range slices.Sorted(maps.Keys(out)) {
 		sr := out[id]
-		if sr.BitrateMbps == 0 {
-			sr.BitrateMbps = s.o.UnmeasuredMbps
-		}
 		at := map[geo.Place]int{}
 		for _, prefix := range holders[sha256.Sum256(s.listed[id])] {
 			p, ok := geo.Place{}, false

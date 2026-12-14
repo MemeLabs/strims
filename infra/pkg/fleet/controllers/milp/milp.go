@@ -43,6 +43,8 @@ type Controller struct {
 	// RelayShare is a swarm's need from relays over its stream rate before
 	// telemetry shows it.
 	RelayShare float64
+	// UnmeasuredMbps is a swarm's stream rate while no relay measures it.
+	UnmeasuredMbps float64
 	// HubsPerSwarm is the hubs nearest a swarm's viewers it may use.
 	HubsPerSwarm int
 	// MinMbps is the least capacity of an offer bought.
@@ -91,7 +93,7 @@ type Controller struct {
 func New() *Controller {
 	return &Controller{
 		SolveEvery: 5 * time.Minute, Horizon: time.Hour, Lookahead: 10 * time.Minute, Headroom: 0.4, Util: 0.7,
-		MinViewers: 3, RelayShare: 0.6, HubsPerSwarm: 3, MinMbps: 150, MaxBuy: 40, Uncovered: 2, EtaRTT: 120 * time.Millisecond,
+		MinViewers: 3, RelayShare: 0.6, UnmeasuredMbps: 6, HubsPerSwarm: 3, MinMbps: 150, MaxBuy: 40, Uncovered: 2, EtaRTT: 120 * time.Millisecond,
 		Reconnect: 5 * time.Second, Gap: 0.02, AbsGap: 0.05, MaxNodes: 2000, Floor: []string{"north-america", "europe", "asia"},
 		LeadTime: map[cloud.PlanKind]time.Duration{cloud.KindCloud: 5 * time.Minute, cloud.KindMetal: 7 * 24 * time.Hour},
 		Grace:    20 * time.Minute, Avoid: time.Hour,
@@ -424,7 +426,7 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 		if t != nil {
 			share = t.Share
 		}
-		sw := &swarm{rep: s, n: n, w: w, need: n * s.BitrateMbps * (share + c.Headroom), current: map[geo.City]float64{}}
+		sw := &swarm{rep: s, n: n, w: w, need: n * s.Bitrate(c.UnmeasuredMbps) * (share + c.Headroom), current: map[geo.City]float64{}}
 		if n < float64(c.MinViewers) {
 			sw.need = 0
 		}
@@ -480,7 +482,7 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 			}
 		}
 		slices.Sort(cands)
-		r := s.rep.BitrateMbps
+		r := s.rep.Bitrate(c.UnmeasuredMbps)
 		u := m.Var(0, math.Inf(1), price*60*T*c.Uncovered/r, highs.Continuous)
 		cover := []highs.Term{{V: u, C: 1}}
 		for _, city := range cands {

@@ -149,3 +149,11 @@ func (s *SwarmReport) EgressMbps() float64 {
 	}
 	return x
 }
+
+// Bitrate is BitrateMbps, or unmeasured while no relay measures it.
+func (s *SwarmReport) Bitrate(unmeasured float64) float64 {
+	if s.BitrateMbps > 0 {
+		return s.BitrateMbps
+	}
+	return unmeasured
+}

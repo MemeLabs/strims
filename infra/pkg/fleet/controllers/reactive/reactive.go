@@ -27,8 +27,10 @@ type Controller struct {
 	MinViewers int
 	// RelayShare is the share of a swarm's stream rate relays carry.
 	RelayShare float64
-	TargetUse  float64
-	LowUse     float64
+	// UnmeasuredMbps is a swarm's stream rate while no relay measures it.
+	UnmeasuredMbps float64
+	TargetUse      float64
+	LowUse         float64
 	// Idle is how long a region stays below LowUse before a relay drains.
 	Idle time.Duration
 	// MaxCreates bounds the relays bought per step.
@@ -48,7 +50,7 @@ type Controller struct {
 
 // New returns the autoscaler with its defaults.
 func New() *Controller {
-	return &Controller{MinViewers: 10, RelayShare: 0.75, TargetUse: 0.7, LowUse: 0.3, Idle: time.Hour, MaxCreates: 2, MinMbps: 150,
+	return &Controller{MinViewers: 10, RelayShare: 0.75, UnmeasuredMbps: 6, TargetUse: 0.7, LowUse: 0.3, Idle: time.Hour, MaxCreates: 2, MinMbps: 150,
 		Floor:    []string{"north-america", "europe", "asia"},
 		viewer:   fleet.Viewer{CatalogTTL: 6 * time.Hour},
 		lowSince: map[string]time.Time{}, draining: map[fleet.RelayID]bool{}}
@@ -75,7 +77,7 @@ func (c *Controller) Step(ctx context.Context, env fleet.Env) (*fleet.Desired, e
 	want := map[string]float64{}
 	for _, s := range v.Telemetry.Swarms {
 		for _, pc := range s.Viewers {
-			want[pc.Place.Hub.Region()] += float64(pc.N) * s.BitrateMbps * c.RelayShare / c.TargetUse
+			want[pc.Place.Hub.Region()] += float64(pc.N) * s.Bitrate(c.UnmeasuredMbps) * c.RelayShare / c.TargetUse
 		}
 	}
 	capacity, egress, count := map[string]float64{}, map[string]float64{}, map[string]int{}
@@ -226,7 +228,7 @@ func (c *Controller) assign(d *fleet.Desired, v *fleet.View) {
 			}
 			continue
 		}
-		need := float64(n) * s.BitrateMbps * c.RelayShare
+		need := float64(n) * s.Bitrate(c.UnmeasuredMbps) * c.RelayShare
 		have := s.EgressMbps()
 		on := map[fleet.RelayID]bool{}
 		for _, r := range s.Relays {

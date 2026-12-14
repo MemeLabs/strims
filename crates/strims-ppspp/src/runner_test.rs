@@ -54,6 +54,8 @@ struct Pair {
     written: u64,
     /// Every frame sent, in order.
     frames: Vec<Vec<u8>>,
+    /// The frames the seed sent the leech, in order.
+    to_leech: Vec<Vec<u8>>,
     /// A frame's first byte comes this long before the read that completes
     /// it.
     split: Duration,
@@ -134,6 +136,7 @@ impl Pair {
             now: t(0),
             written: 0,
             frames: Vec::new(),
+            to_leech: Vec::new(),
             split: Duration::ZERO,
         }
     }
@@ -155,6 +158,9 @@ impl Pair {
                     }
                     moved = true;
                     self.frames.push(buf[..n].to_vec());
+                    if from == 0 {
+                        self.to_leech.push(buf[..n].to_vec());
+                    }
                     let at = self.now.unix_nanos();
                     let read = FrameRead {
                         started: Some(Stamp::from_nanos(at - self.split.as_nanos())),
@@ -317,28 +323,58 @@ fn a_swarms_upload_outlives_its_channels() {
     swarm_upload(LEGACY);
 }
 
-/// The seed's and the leech's stream rates after 6 s of a munro every
-/// 250 ms, 256 KiB a second; none before a chunk is written.
-fn stream_rates(kind: SwarmControllerKind) -> [Option<u64>; 2] {
-    let mut p = Pair::under(kind, options());
+/// The seed's and the leech's stream rates in a swarm of `streams` after 6 s
+/// of a munro every 250 ms, 256 KiB a second, and the leech's once the last
+/// second's frames to it came again; none before a chunk is written.
+fn stream_rates(kind: SwarmControllerKind, streams: usize) -> [Option<u64>; 3] {
+    let o = SwarmOptions {
+        stream_count: streams,
+        ..options()
+    };
+    let mut p = Pair::made(kind, o.clone(), o, |_| {});
     p.tick(50);
     assert_eq!(p.seed.runner.stream_rate(p.seed.swarm), None);
-    for _ in 0..24 {
+    let mut last = 0;
+    for i in 0..24 {
+        if i == 20 {
+            last = p.to_leech.len();
+        }
         p.write(1);
         for _ in 0..5 {
             p.tick(50);
         }
     }
-    [&p.seed, &p.leech].map(|n| n.runner.stream_rate(n.swarm))
+    let [seed, leech] = [&p.seed, &p.leech].map(|n| n.runner.stream_rate(n.swarm));
+    let at = Some(Stamp::from_nanos(p.now.unix_nanos()));
+    for f in &p.to_leech[last..] {
+        let read = FrameRead {
+            started: at,
+            read: at,
+            len: 4 + f.len(),
+        };
+        p.leech
+            .runner
+            .handle_frame(p.leech.peer, p.now, read, f)
+            .unwrap();
+    }
+    [seed, leech, p.leech.runner.stream_rate(p.leech.swarm)]
 }
 
 /// A controller that measures the stream rate reads the source's, on the
-/// seed and the leech alike.
+/// seed and the leech alike, over one stream or several, and a chunk that
+/// comes again doesn't count again.
 fn stream_rate(kind: SwarmControllerKind) {
     let want = 4.0 * MUNRO as f64;
-    for rate in stream_rates(kind) {
-        let rate = rate.unwrap() as f64;
-        assert!((rate / want - 1.0).abs() < 0.1, "{rate}, want {want}");
+    for streams in [1, 4] {
+        let [seed, leech, again] = stream_rates(kind, streams);
+        for rate in [seed, leech] {
+            let rate = rate.unwrap() as f64;
+            assert!(
+                (rate / want - 1.0).abs() < 0.1,
+                "{streams} streams: {rate}, want {want}"
+            );
+        }
+        assert_eq!(again, leech, "{streams} streams");
     }
 }
 
@@ -4994,7 +5030,7 @@ mod pull {
 
     #[test]
     fn pull_measures_no_stream_rate() {
-        assert_eq!(stream_rates(controller()), [None, None]);
+        assert_eq!(stream_rates(controller(), 1), [None; 3]);
     }
 
     #[test]

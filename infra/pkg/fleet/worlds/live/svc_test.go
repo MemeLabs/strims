@@ -620,10 +620,10 @@ func (p places) Place(prefix []byte) (geo.Place, bool) {
 // TestSvcReadsSwarms reads the home's listed swarms, renditions included,
 // from the relays' metrics: their ingress and relays, their viewers each
 // once at its place or unplaced, rates from a relay's last read, none
-// across a reset, and as bitrate the highest stream rate a relay reads, the
-// default where none does. A relay whose metrics fail doesn't serve and
-// keeps its last swarms and stream rates, a locked one keeps them but not
-// its ingress, and a failed listing keeps the last.
+// across a reset, and as bitrate the highest stream rate a relay reads. A
+// relay whose metrics fail doesn't serve and keeps its last swarms and
+// stream rates, a locked one keeps its swarms but not its ingress or rates,
+// and a failed listing keeps the last.
 func TestSvcReadsSwarms(t *testing.T) {
 	london, tokyo := []byte{203, 0, 113}, []byte{0x20, 0x01, 0x0d, 0xb8, 0, 1}
 	f := newSvcFixture(t, places{string(london): geo.At(geo.London), string(tokyo): geo.At(geo.Tokyo)})
@@ -694,7 +694,7 @@ func TestSvcReadsSwarms(t *testing.T) {
 	id1, id2 := f.nodes[0].ID, f.nodes[1].ID
 	want := []fleet.SwarmReport{
 		{ID: ida, BitrateMbps: 4.5, Ingress: &id1, Relays: []fleet.RelayID{id2}, Viewers: []fleet.PlaceCount{{Place: geo.At(geo.London), N: 2}}, Unplaced: 2},
-		{ID: idb, BitrateMbps: 6, Viewers: []fleet.PlaceCount{{Place: geo.At(geo.Tokyo), N: 1}}},
+		{ID: idb, Viewers: []fleet.PlaceCount{{Place: geo.At(geo.Tokyo), N: 1}}},
 		{ID: idc, BitrateMbps: 2, Relays: []fleet.RelayID{id1}, Viewers: []fleet.PlaceCount{{Place: geo.At(geo.Tokyo), N: 1}}},
 	}
 	slices.SortFunc(want, func(x, y fleet.SwarmReport) int { return strings.Compare(string(x.ID), string(y.ID)) })
@@ -764,7 +764,7 @@ func TestSvcReadsSwarms(t *testing.T) {
 	r1.running = false
 	f.mu.Unlock()
 	r, _ = f.svc.Report(ctx, f.nodes[:2], false)
-	if !r.Relays[0].Locked || !slices.Equal(r.Relays[0].Swarms, []fleet.SwarmID{idc}) || r.Relays[0].Ingress != nil || r.Swarms[0].Ingress != nil {
+	if !r.Relays[0].Locked || !slices.Equal(r.Relays[0].Swarms, []fleet.SwarmID{idc}) || r.Relays[0].Ingress != nil || r.Swarms[0].Ingress != nil || swarmA().BitrateMbps != 0 {
 		t.Errorf("locked r1 %+v, swarms %+v", r.Relays[0], r.Swarms)
 	}
 }

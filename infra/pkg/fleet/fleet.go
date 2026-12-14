@@ -182,7 +182,9 @@ type RelayReport struct {
 
 // SwarmReport is a live swarm as the relays see it.
 type SwarmReport struct {
-	ID          SwarmID
+	ID SwarmID
+	// BitrateMbps is the swarm's stream rate as its relays measure it, 0
+	// while none does.
 	BitrateMbps float64
 	// Ingress is the relay seeding the swarm; nil for a streamer's own node,
 	// or while a push has no relay.

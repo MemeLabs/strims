@@ -22,6 +22,13 @@ kubectl apply -f - <<<"$secret"
 # (its startupapicheck hook).
 kubectl -n kube-system wait --for=create --timeout=2m job/helm-install-cert-manager
 kubectl -n kube-system wait --for=condition=complete --timeout=10m job/helm-install-cert-manager
-for f in certificates.yaml relay.yaml home.yaml fleetd.yaml; do
-  envsubst '${RELAY_ZONE} ${RELAY_ZONE_ID} ${IMAGE} ${FLEETD_IMAGE} ${FLEETD_CONFIG_HASH}' < "$f" | kubectl apply -f -
+apply() {
+  envsubst '${RELAY_ZONE} ${RELAY_ZONE_ID} ${IMAGE} ${FLEETD_IMAGE} ${FLEETD_CONFIG_HASH}' < "$1" | kubectl apply -f -
+}
+for f in certificates.yaml relay.yaml home.yaml; do
+  apply "$f"
 done
+# fleetd reads the relays' metrics by its own version's fields, which an
+# older relay refuses, so the relays roll out first.
+kubectl -n strims rollout status daemonset/relay --timeout=30m
+apply fleetd.yaml

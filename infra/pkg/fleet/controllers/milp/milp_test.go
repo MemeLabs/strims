@@ -150,3 +150,27 @@ func TestAvoid(t *testing.T) {
 	e.shun(view(relay("stuck", cloud.StateProvisioning, false)), t0.Add(30*time.Minute))
 	check(e, "loaded empty", t0.Add(30*time.Minute), true)
 }
+
+// TestObserveLearnsFromMeasuredRates moves a swarm's relay share toward its
+// relays' egress over its viewers' stream, and leaves the share of a swarm
+// whose stream rate no relay measures.
+func TestObserveLearnsFromMeasuredRates(t *testing.T) {
+	c := New()
+	r := relay("r", cloud.StateRunning, true)
+	r.Place = geo.At(geo.London)
+	v := view(r)
+	viewers := []fleet.PlaceCount{{Place: geo.At(geo.London), N: 10}}
+	egress := []fleet.RelayRate{{Relay: r.ID, Mbps: 10}}
+	v.Telemetry.Swarms = []fleet.SwarmReport{
+		{ID: "measured", BitrateMbps: 4, Relays: []fleet.RelayID{r.ID}, Viewers: viewers, Egress: egress},
+		{ID: "unmeasured", Relays: []fleet.RelayID{r.ID}, Viewers: viewers, Egress: egress},
+	}
+	c.observe(v, t0)
+	c.observe(v, t0.Add(time.Minute))
+	if s := c.tracks["measured"].Share; s >= c.RelayShare {
+		t.Errorf("measured share %v, want below %v", s, c.RelayShare)
+	}
+	if s := c.tracks["unmeasured"].Share; s != c.RelayShare {
+		t.Errorf("unmeasured share %v, want %v", s, c.RelayShare)
+	}
+}

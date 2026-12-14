@@ -3065,6 +3065,11 @@ impl SwarmController for Controller {
                 let v = StoreView::of(swarm);
                 let store = swarm.store();
                 let signed = swarm.verifier().signed_at(bin);
+                let held: u64 = sw
+                    .held
+                    .iterate_filled_at(bin)
+                    .map(|b| b.base_length())
+                    .sum();
                 sw.held.set(bin);
                 sw.held.reset_before(v.store_from());
                 let top = bin.base_right();
@@ -3072,10 +3077,11 @@ impl SwarmController for Controller {
                     sw.newest = Some(top);
                 }
                 // Count stored chunks (data-less included) in source-clock rate
-                // only when within the live window (not backlog rewinds).
+                // only when within the live window (not backlog rewinds), and
+                // a duplicate's not again.
                 if top >= v.window_start {
-                    sw.rate
-                        .observe(bin.base_length(), sw.chunk_size, signed, now);
+                    let fresh = bin.base_length().saturating_sub(held);
+                    sw.rate.observe(fresh, sw.chunk_size, signed, now);
                 }
 
                 // Update per-stream newest_held and push new live chunks to subscribers.
