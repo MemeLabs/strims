@@ -5,6 +5,7 @@
 
 use strims_ppspp::Uri;
 use strims_proto::network::v1::directory::listing::{Chat, Media};
+use strims_proto::network::v1::directory::{self as pb, ListingRendition, ListingSnippet};
 
 use super::*;
 use crate::capture_options;
@@ -25,13 +26,43 @@ fn rule(id: u64, network_key: &[u8], swarm: u8, salt: &[u8]) -> (u64, Rule) {
     )
 }
 
-fn media_with(swarm: u8, options: &SwarmOptions) -> Listing {
-    let uri = Uri::new(SwarmId::new(&[swarm; 32]), options.uri_options());
+/// A view's listing of `content`.
+fn viewed(content: Content) -> Listing {
     Listing {
-        content: Some(Content::Media(Media {
-            mime_type: "video/mp4".into(),
-            swarm_uri: uri.to_string(),
-        })),
+        listing: pb::Listing {
+            content: Some(content),
+        },
+        ..Default::default()
+    }
+}
+
+/// The URI of the swarm `swarm` with `options`.
+fn uri(swarm: u8, options: &SwarmOptions) -> String {
+    Uri::new(SwarmId::new(&[swarm; 32]), options.uri_options()).to_string()
+}
+
+fn media_with(swarm: u8, options: &SwarmOptions) -> Listing {
+    viewed(Content::Media(Media {
+        mime_type: "video/mp4".into(),
+        swarm_uri: uri(swarm, options),
+    }))
+}
+
+/// `l` with a snippet that lists renditions of the swarm URIs `uris`.
+fn with_renditions(l: Listing, uris: &[String]) -> Listing {
+    let renditions = uris
+        .iter()
+        .map(|u| ListingRendition {
+            swarm_uri: u.clone(),
+            ..Default::default()
+        })
+        .collect();
+    Listing {
+        snippet: Some(ListingSnippet {
+            renditions,
+            ..Default::default()
+        }),
+        ..l
     }
 }
 
@@ -61,12 +92,10 @@ fn rules_match_media_listings_of_their_swarm_on_their_network() {
         rule(3, OTHER_NET, 3, b""),
         rule(4, NET, 4, b""),
     ]);
-    let chat = Listing {
-        content: Some(Content::Chat(Chat {
-            key: vec![4; 32],
-            name: "chat".into(),
-        })),
-    };
+    let chat = viewed(Content::Chat(Chat {
+        key: vec![4; 32],
+        name: "chat".into(),
+    }));
     let ix = index(
         &rules,
         &[
@@ -132,12 +161,10 @@ fn listings_with_bad_options_are_skipped() {
         chunk_size: 64,
         ..capture_options()
     };
-    let bad_uri = Listing {
-        content: Some(Content::Media(Media {
-            mime_type: "video/mp4".into(),
-            swarm_uri: "magnet:?xt=urn:ppspp:@@@".into(),
-        })),
-    };
+    let bad_uri = viewed(Content::Media(Media {
+        mime_type: "video/mp4".into(),
+        swarm_uri: "magnet:?xt=urn:ppspp:@@@".into(),
+    }));
     let ix = index(
         &rules,
         &[
@@ -164,6 +191,63 @@ fn the_index_holds_only_listings_rules_name() {
     assert!(ix.update(&egress, NET, 11, &media(1)));
     assert!(ix.clear(NET));
     assert!(plan(true, &rules, &ix, 8).is_empty());
+}
+
+#[test]
+fn rules_match_the_renditions_a_listings_snippet_lists() {
+    let rules = BTreeMap::from([
+        rule(1, NET, 2, b""),
+        rule(2, NET, 3, b""),
+        rule(3, NET, 1, b""),
+    ]);
+    let signed_each = SwarmOptions {
+        chunks_per_signature: 1,
+        ..capture_options()
+    };
+    let tiny_chunks = SwarmOptions {
+        chunk_size: 64,
+        ..capture_options()
+    };
+    let listing = with_renditions(
+        media(1),
+        &[
+            uri(1, &capture_options()),
+            uri(2, &signed_each),
+            uri(3, &tiny_chunks),
+        ],
+    );
+    let mut ix = index(&rules, &[(NET, 10, listing)]);
+    let wants = plan(true, &rules, &ix, 8);
+    // Rendition 3's options fail the egress checks.
+    assert_eq!(wanted(&wants), [(1, 10), (3, 10)]);
+    assert_eq!(wants[&1].swarm_id, SwarmId::new(&[2; 32]));
+    assert_eq!(wants[&1].options.chunks_per_signature, 1);
+    assert_eq!(
+        wants[&3].options.chunks_per_signature,
+        capture_options().chunks_per_signature
+    );
+
+    // A snippet that drops the rendition drops its match.
+    let egress = EgressSettings::default();
+    assert!(ix.update(&egress, NET, 10, &with_renditions(media(1), &[])));
+    assert_eq!(wanted(&plan(true, &rules, &ix, 8)), [(3, 10)]);
+}
+
+#[test]
+fn a_rendition_of_a_lower_listing_id_wins() {
+    let rules = BTreeMap::from([rule(1, NET, 2, b"")]);
+    let ix = index(
+        &rules,
+        &[
+            (NET, 20, media(2)),
+            (
+                NET,
+                10,
+                with_renditions(media(1), &[uri(2, &capture_options())]),
+            ),
+        ],
+    );
+    assert_eq!(wanted(&plan(true, &rules, &ix, 8)), [(1, 10)]);
 }
 
 #[test]

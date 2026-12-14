@@ -17,10 +17,11 @@
 //! # Seeds
 //!
 //! While the config is enabled, a rule matches a media listing in the
-//! view of its network whose swarm URI names its swarm id, with options
-//! within the egress bounds ([`EgressSettings`]); the salt takes no part.
-//! A rule that matches listings seeds the swarm with the options of the
-//! one of lowest listing id, and a live window of
+//! view of its network whose swarm URI, or one of its snippet's
+//! renditions', names its swarm id, with options within the egress bounds
+//! ([`EgressSettings`]); the salt takes no part. A rule that matches
+//! listings seeds the swarm with the options of the one of lowest listing
+//! id, and a live window of
 //! [`EgressSettings::window_bytes`]: a swarm the node adds or seeds with
 //! other options is reopened with those, and so is a seeded swarm when its
 //! listing's options change ([`egress`](crate::egress#options)). At most
@@ -62,11 +63,11 @@ use futures_util::FutureExt;
 use strims_dao::schema::autoseed::{AutoseedConfig, AutoseedRules, new_rule};
 use strims_dao::{Singleton, Table};
 use strims_directory::listing::MAX_SWARM_ID_BYTES;
+use strims_directory::view::Listing;
 use strims_directory::{DirectoryEvent, Host, ListingEvent};
 use strims_kv::Kv;
 use strims_ppspp::{SwarmId, SwarmOptions};
 use strims_proto::autoseed::v1::{Config as SeedConfig, Rule};
-use strims_proto::network::v1::directory::Listing;
 use strims_proto::network::v1::directory::listing::Content;
 use strims_rpc::Timer;
 use strims_transfer::TransferId;
@@ -87,17 +88,27 @@ pub(crate) struct Candidate {
     pub(crate) options: SwarmOptions,
 }
 
-/// The swarm of `l`, if it is a media listing whose swarm URI passes the
+/// The swarms of `l`, if it is a media listing: its own, then its
+/// snippet's renditions', each once, of the swarm URIs that pass the
 /// egress checks of `egress`.
-pub(crate) fn candidate(egress: &EgressSettings, l: &Listing) -> Option<Candidate> {
-    let Some(Content::Media(m)) = &l.content else {
-        return None;
+pub(crate) fn candidates(egress: &EgressSettings, l: &Listing) -> Vec<Candidate> {
+    let Some(Content::Media(m)) = &l.listing.content else {
+        return Vec::new();
     };
-    let (uri, options) = check_stream(egress, &m.swarm_uri, &[]).ok()?;
-    Some(Candidate {
-        swarm_id: uri.id,
-        options,
-    })
+    let renditions = l.snippet.iter().flat_map(|s| &s.renditions);
+    let mut out: Vec<Candidate> = Vec::new();
+    for uri in std::iter::once(&m.swarm_uri).chain(renditions.map(|r| &r.swarm_uri)) {
+        let Ok((uri, options)) = check_stream(egress, uri, &[]) else {
+            continue;
+        };
+        if !out.iter().any(|c| c.swarm_id == uri.id) {
+            out.push(Candidate {
+                swarm_id: uri.id,
+                options,
+            });
+        }
+    }
+    out
 }
 
 /// The listings that match some rule, by network key and listing id.
@@ -108,7 +119,8 @@ pub(crate) struct Index {
     /// Bound: the listings of the views of the networks rules name
     /// ([`ViewLimits::max_listings`](strims_directory::ViewLimits::max_listings)
     /// each).
-    listings: BTreeMap<Vec<u8>, BTreeMap<u64, Candidate>>,
+    /// Each listing's swarms that rules name, its own first.
+    listings: BTreeMap<Vec<u8>, BTreeMap<u64, Vec<Candidate>>>,
 }
 
 impl Index {
@@ -144,13 +156,13 @@ impl Index {
         let Some(swarms) = self.named.get(key) else {
             return false;
         };
-        match candidate(egress, l).filter(|c| swarms.contains(&c.swarm_id)) {
-            Some(c) => {
-                let listings = self.listings.entry(key.to_vec()).or_default();
-                listings.insert(id, c.clone()) != Some(c)
-            }
-            None => self.remove(key, id),
+        let mut cs = candidates(egress, l);
+        cs.retain(|c| swarms.contains(&c.swarm_id));
+        if cs.is_empty() {
+            return self.remove(key, id);
         }
+        let listings = self.listings.entry(key.to_vec()).or_default();
+        listings.insert(id, cs.clone()) != Some(cs)
     }
 
     /// Drops listing `id` of the network `key`. Returns whether the index
@@ -218,7 +230,10 @@ pub(crate) fn plan(
             continue;
         };
         let swarm_id = SwarmId::new(&r.swarm_id);
-        let Some((listing_id, c)) = listings.iter().find(|(_, c)| c.swarm_id == swarm_id) else {
+        let Some((listing_id, c)) = listings
+            .iter()
+            .find_map(|(id, cs)| cs.iter().find(|c| c.swarm_id == swarm_id).map(|c| (id, c)))
+        else {
             continue;
         };
         wants.insert(
@@ -361,7 +376,7 @@ impl<K: Kv, H: Host, V: VideoHost, T: Timer> Shared<K, H, V, T> {
         };
         for (id, key) in named {
             for l in self.directory.listings(id) {
-                index.update(&self.config.egress, &key, l.id, &l.listing);
+                index.update(&self.config.egress, &key, l.id, &l);
             }
         }
         self.autoseed.borrow_mut().index = index;
@@ -394,7 +409,7 @@ impl<K: Kv, H: Host, V: VideoHost, T: Timer> Shared<K, H, V, T> {
                     };
                     match event {
                         ListingEvent::Changed(l) => {
-                            a.index.update(&self.config.egress, key, l.id, &l.listing)
+                            a.index.update(&self.config.egress, key, l.id, l)
                         }
                         ListingEvent::Unpublished(l) => a.index.remove(key, l.id),
                         ListingEvent::UserCountChanged { .. } => false,

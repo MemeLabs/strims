@@ -75,9 +75,8 @@ on it is in `CONVENTIONS.md`.
 - **Capture.** Turning the iPhone during a capture, and screen capture on
   real devices, are untested; a capture started upside down
   (landscape-secondary) isn't caught by the aspect check.
-- **Renditions.** Autoseed rules seed only a listing's main swarm, not its
-  renditions. OBS multitrack sources, switching renditions by bandwidth,
-  and large forward jumps in FLV tag times are left.
+- **Renditions.** OBS multitrack sources, switching renditions by
+  bandwidth, and large forward jumps in FLV tag times are left.
 - **Subtitles.** CC1 only; 708 is carried but not decoded; AV1 sources'
   T.35 captions are lost in their H.264 renditions. Safari's in-band 608
   ignores the erase code, so each caption shows until the next. ffmpeg
