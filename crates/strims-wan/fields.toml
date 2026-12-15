@@ -6283,3 +6283,503 @@ sims = ["fleetsim"]
 type = "num"
 unit = "currency"
 description = "The account's egress charges past its allowances."
+
+# --- relayload (crates/strims-relayload): relay load ramps ----------------------
+
+[rows.relay_cpus]
+sims = ["relayload"]
+type = "int"
+description = "The relay host's online CPUs."
+
+[rows.loadgen_cpus]
+sims = ["relayload"]
+type = "int"
+description = "The load generator host's online CPUs, which its viewers and the home share."
+
+[rows.profile_streams]
+sims = ["relayload"]
+type = "int"
+description = "The streams of the run's stream:viewer profile, each a swarm the relay is assigned."
+
+[rows.profile_bps]
+sims = ["relayload"]
+type = "int"
+unit = "bytes/s"
+description = "The profile's streams' nominal rates summed: what one viewer of each stream would take from the relay."
+
+[rows.knee_viewers]
+sims = ["relayload"]
+type = "int"
+none = "empty"
+description = "The viewers of the ramp's last healthy step, its knee; empty where no step was healthy."
+
+[rows.knee_written_bps]
+sims = ["relayload"]
+type = "int"
+unit = "bytes/s"
+none = "empty"
+description = "The bytes the relay's node handed its links per second over the knee step's window, the egress reading fleetd takes; empty where no step was healthy."
+
+[rows.knee_nic_tx_bps]
+sims = ["relayload"]
+type = "int"
+unit = "bytes/s"
+none = "empty"
+description = "The bytes the relay host's NIC transmitted per second over the knee step's window, headers included; empty where no step was healthy or the host wasn't sampled."
+
+[rows.knee_nic_tx_pps]
+sims = ["relayload"]
+type = "int"
+unit = "packets/s"
+none = "empty"
+description = "The packets the relay host's NIC transmitted per second over the knee step's window; empty where no step was healthy or the host wasn't sampled."
+
+[rows.knee_relay_cpu]
+sims = ["relayload"]
+type = "num"
+unit = "cores"
+none = "empty"
+description = "The relay process's CPU over the knee step's window, all its threads, in cores; empty where no step was healthy or the host wasn't sampled."
+
+[rows.knee_relay_thread_max_cpu]
+sims = ["relayload"]
+type = "num"
+unit = "cores"
+none = "empty"
+description = "The relay process's busiest thread's CPU over the knee step's window, in cores; empty where no step was healthy or the host wasn't sampled."
+
+[rows.bound]
+sims = ["relayload"]
+type = "text"
+description = "What ended the ramp past its knee: cpu (the relay's busiest thread at 0.9 of a core or more, or the process at 0.9 of the host's CPUs), loadgen (the load generator's CPU past 0.85 of its CPUs, so the knee is a lower bound), max_viewers (the ramp reached its cap healthy), or other."
+
+[rows.viewer_served_bytes]
+sims = ["relayload"]
+type = "int"
+unit = "bytes"
+description = "The DATA and INTEGRITY bytes the run's viewers' swarms wrote to their peers, control traffic aside: 0 where the relay carried every viewer alone."
+
+[tables.relayload_seconds]
+sims = ["relayload"]
+grain = "second of the run, from 0 at the ramp's start"
+keys = "k, t_s"
+joins = "relayload_stream_seconds USING (k, src, t_s); relayload_steps USING (k, src, step)"
+description = "The relay under load each second: the ramp's viewers, the relay's egress, CPU and queues, the load generator's CPU, and the viewers' lag and stalls."
+
+[columns.relayload_seconds.t_s]
+sims = ["relayload"]
+type = "int"
+unit = "s"
+description = "The second's start, from the ramp's start."
+
+[columns.relayload_seconds.step]
+sims = ["relayload"]
+type = "int"
+description = "The ramp step the second falls in, from 0."
+
+[columns.relayload_seconds.viewers]
+sims = ["relayload"]
+type = "int"
+description = "The viewers the ramp has started by the second's end, fixed and weighted."
+
+[columns.relayload_seconds.viewers_playing]
+sims = ["relayload"]
+type = "int"
+description = "The viewers that read a unit record in the second."
+
+[columns.relayload_seconds.written_bps]
+sims = ["relayload"]
+type = "int"
+unit = "bytes/s"
+none = "empty"
+description = "The bytes the relay's node handed its links in the second (its driver's bytes_written, the egress reading fleetd takes); empty where the relay's metrics missed the second."
+
+[columns.relayload_seconds.nic_tx_bps]
+sims = ["relayload"]
+type = "int"
+unit = "bytes/s"
+none = "empty"
+description = "The bytes the relay host's NIC transmitted in the second, headers included; empty where the host wasn't sampled."
+
+[columns.relayload_seconds.nic_tx_pps]
+sims = ["relayload"]
+type = "int"
+unit = "packets/s"
+none = "empty"
+description = "The packets the relay host's NIC transmitted in the second; empty where the host wasn't sampled."
+
+[columns.relayload_seconds.relay_cpu]
+sims = ["relayload"]
+type = "num"
+unit = "cores"
+none = "empty"
+description = "The relay process's CPU in the second, all its threads, in cores; empty where the host or the process wasn't sampled."
+
+[columns.relayload_seconds.relay_thread_max_cpu]
+sims = ["relayload"]
+type = "num"
+unit = "cores"
+none = "empty"
+description = "The relay process's busiest thread's CPU in the second, in cores; empty where the host or the process wasn't sampled."
+
+[columns.relayload_seconds.host_cpu]
+sims = ["relayload"]
+type = "num"
+unit = "cores"
+none = "empty"
+description = "The relay host's busy CPU in the second, every process's and the kernel's, steal aside, in cores; empty where the host wasn't sampled."
+
+[columns.relayload_seconds.host_steal_cpu]
+sims = ["relayload"]
+type = "num"
+unit = "cores"
+none = "empty"
+description = "The CPU the relay host's hypervisor took from it in the second (steal), in cores; empty where the host wasn't sampled."
+
+[columns.relayload_seconds.links]
+sims = ["relayload"]
+type = "int"
+none = "empty"
+description = "The relay's active links at the second's end; empty where the relay's metrics missed the second."
+
+[columns.relayload_seconds.transmit_pending_bytes]
+sims = ["relayload"]
+type = "int"
+unit = "bytes"
+none = "empty"
+description = "The bytes waiting to be sent on the relay's links at the second's end, summed over its links; empty where the relay's metrics missed the second."
+
+[columns.relayload_seconds.queue_dropped]
+sims = ["relayload"]
+type = "int"
+none = "empty"
+description = "The messages the relay's peer queues dropped in the second, summed over its peers; empty where the relay's metrics missed the second."
+
+[columns.relayload_seconds.push_late]
+sims = ["relayload"]
+type = "int"
+none = "empty"
+description = "The relay's swarms' pushes counted late in the second, summed over its swarms; empty where the relay's metrics missed the second."
+
+[columns.relayload_seconds.push_shed]
+sims = ["relayload"]
+type = "int"
+none = "empty"
+description = "The relay's swarms' pushes shed in the second, summed over its swarms; empty where the relay's metrics missed the second."
+
+[columns.relayload_seconds.memory_bytes]
+sims = ["relayload"]
+type = "int"
+unit = "bytes"
+none = "empty"
+description = "The relay's heap at the second's end, as its counting allocator reports it; empty where the relay's metrics missed the second."
+
+[columns.relayload_seconds.loadgen_cpu]
+sims = ["relayload"]
+type = "num"
+unit = "cores"
+none = "empty"
+description = "The load generator process's CPU in the second, its viewers' and its home's threads, in cores; empty where it wasn't sampled."
+
+[columns.relayload_seconds.lag_p50_ms]
+sims = ["relayload"]
+type = "int"
+unit = "ms"
+none = "empty"
+description = "The median of the unit records' lags read in the second, over every viewer: read time less publish time; empty without a read."
+
+[columns.relayload_seconds.lag_p99_ms]
+sims = ["relayload"]
+type = "int"
+unit = "ms"
+none = "empty"
+description = "The 99th percentile of the unit records' lags read in the second, over every viewer; empty without a read."
+
+[columns.relayload_seconds.stalled_viewers]
+sims = ["relayload"]
+type = "int"
+description = "The viewers whose playout, at the sims' first delay, was stalled at some point in the second."
+
+[tables.relayload_stream_seconds]
+sims = ["relayload"]
+grain = "stream of the profile in a second of the run"
+keys = "k, stream, t_s"
+joins = "relayload_seconds USING (k, src, t_s)"
+description = "Each profile stream each second: its viewers, the relay's upload in its swarm, and its viewers' lag and stalls."
+
+[columns.relayload_stream_seconds.stream]
+sims = ["relayload"]
+type = "int"
+description = "The stream's place in the profile, from 0."
+
+[columns.relayload_stream_seconds.t_s]
+sims = ["relayload"]
+type = "int"
+unit = "s"
+description = "The second's start, from the ramp's start."
+
+[columns.relayload_stream_seconds.stream_bps]
+sims = ["relayload"]
+type = "int"
+unit = "bytes/s"
+description = "The stream's nominal rate, as the profile gives it."
+
+[columns.relayload_stream_seconds.weight]
+sims = ["relayload"]
+type = "int"
+none = "empty"
+description = "The stream's weight among the profile's weighted streams; empty for a stream of fixed viewers."
+
+[columns.relayload_stream_seconds.fixed_viewers]
+sims = ["relayload"]
+type = "int"
+none = "empty"
+description = "The stream's fixed count of viewers, joined in the first step and held; empty for a weighted stream."
+
+[columns.relayload_stream_seconds.viewers]
+sims = ["relayload"]
+type = "int"
+description = "The stream's viewers started by the second's end."
+
+[columns.relayload_stream_seconds.viewers_playing]
+sims = ["relayload"]
+type = "int"
+description = "The stream's viewers that read a unit record in the second."
+
+[columns.relayload_stream_seconds.upload_bps]
+sims = ["relayload"]
+type = "int"
+unit = "bytes/s"
+none = "empty"
+description = "The DATA and INTEGRITY bytes the relay wrote in the stream's swarm in the second (its swarm's upload_bytes); empty where the relay's metrics missed the second or the swarm."
+
+[columns.relayload_stream_seconds.push_late]
+sims = ["relayload"]
+type = "int"
+none = "empty"
+description = "The relay's pushes in the stream's swarm counted late in the second; empty where the relay's metrics missed the second or the swarm."
+
+[columns.relayload_stream_seconds.push_shed]
+sims = ["relayload"]
+type = "int"
+none = "empty"
+description = "The relay's pushes in the stream's swarm shed in the second; empty where the relay's metrics missed the second or the swarm."
+
+[columns.relayload_stream_seconds.lag_p50_ms]
+sims = ["relayload"]
+type = "int"
+unit = "ms"
+none = "empty"
+description = "The median of the unit records' lags the stream's viewers read in the second; empty without a read."
+
+[columns.relayload_stream_seconds.lag_p99_ms]
+sims = ["relayload"]
+type = "int"
+unit = "ms"
+none = "empty"
+description = "The 99th percentile of the unit records' lags the stream's viewers read in the second; empty without a read."
+
+[columns.relayload_stream_seconds.stalled_viewers]
+sims = ["relayload"]
+type = "int"
+description = "The stream's viewers whose playout, at the sims' first delay, was stalled at some point in the second."
+
+[tables.relayload_steps]
+sims = ["relayload"]
+grain = "step of the ramp, from 0"
+keys = "k, step"
+joins = "relayload_seconds USING (k, src, step); relayload_viewers USING (k, src, step)"
+description = "Each ramp step's measurement window: the relay's egress and CPU, the viewers' delivery pooled and in their worst stream, and whether the step was healthy, which the ramp stopped on."
+
+[columns.relayload_steps.step]
+sims = ["relayload"]
+type = "int"
+description = "The step, from 0."
+
+[columns.relayload_steps.viewers]
+sims = ["relayload"]
+type = "int"
+description = "The viewers the ramp had started by the step's end, fixed and weighted."
+
+[columns.relayload_steps.window_start_s]
+sims = ["relayload"]
+type = "int"
+unit = "s"
+description = "When the step's measurement window opened, from the ramp's start."
+
+[columns.relayload_steps.window_end_s]
+sims = ["relayload"]
+type = "int"
+unit = "s"
+description = "When the step's measurement window closed, from the ramp's start: the step's end."
+
+[columns.relayload_steps.written_bps]
+sims = ["relayload"]
+type = "int"
+unit = "bytes/s"
+none = "empty"
+description = "The bytes the relay's node handed its links per second, the mean over the window's seconds that read it; empty where none did."
+
+[columns.relayload_steps.nic_tx_bps]
+sims = ["relayload"]
+type = "int"
+unit = "bytes/s"
+none = "empty"
+description = "The bytes the relay host's NIC transmitted per second, the mean over the window's sampled seconds; empty where none was."
+
+[columns.relayload_steps.nic_tx_pps]
+sims = ["relayload"]
+type = "int"
+unit = "packets/s"
+none = "empty"
+description = "The packets the relay host's NIC transmitted per second, the mean over the window's sampled seconds; empty where none was."
+
+[columns.relayload_steps.relay_cpu]
+sims = ["relayload"]
+type = "num"
+unit = "cores"
+none = "empty"
+description = "The relay process's CPU, all its threads, the mean over the window's sampled seconds, in cores; empty where none was."
+
+[columns.relayload_steps.relay_thread_max_cpu]
+sims = ["relayload"]
+type = "num"
+unit = "cores"
+none = "empty"
+description = "The relay process's busiest thread's CPU, the mean over the window's sampled seconds of each second's busiest, in cores; empty where none was."
+
+[columns.relayload_steps.host_steal_cpu]
+sims = ["relayload"]
+type = "num"
+unit = "cores"
+none = "empty"
+description = "The CPU the relay host's hypervisor took from it, the mean over the window's sampled seconds, in cores; empty where none was."
+
+[columns.relayload_steps.loadgen_cpu]
+sims = ["relayload"]
+type = "num"
+unit = "cores"
+none = "empty"
+description = "The load generator process's CPU, the mean over the window's sampled seconds, in cores; empty where none was."
+
+[columns.relayload_steps.lag_p50_ms]
+sims = ["relayload"]
+type = "int"
+unit = "ms"
+none = "empty"
+description = "The median of the lags of the unit records the window's counted viewers read in it; empty without a read."
+
+[columns.relayload_steps.lag_p99_ms]
+sims = ["relayload"]
+type = "int"
+unit = "ms"
+none = "empty"
+description = "The 99th percentile of the lags of the unit records the window's counted viewers read in it; empty without a read."
+
+[columns.relayload_steps.stalled_share]
+sims = ["relayload"]
+type = "num"
+unit = "fraction"
+none = "empty"
+description = "The share of the counted viewers' time in the window their playout spent stalled, at the sims' first delay; empty without a counted viewer."
+
+[columns.relayload_steps.late_share]
+sims = ["relayload"]
+type = "num"
+unit = "fraction"
+none = "empty"
+description = "The share of the unit records the counted viewers read in the window whose lag passed the sims' first delay; empty without a read."
+
+[columns.relayload_steps.worst_stream]
+sims = ["relayload"]
+type = "int"
+none = "empty"
+description = "The stream whose counted viewers fared worst in the window, by the larger of its stalled and late shares (ties to the lower stream); empty without a counted viewer."
+
+[columns.relayload_steps.worst_stream_stalled_share]
+sims = ["relayload"]
+type = "num"
+unit = "fraction"
+none = "empty"
+description = "The worst stream's stalled share in the window; empty without a counted viewer."
+
+[columns.relayload_steps.worst_stream_late_share]
+sims = ["relayload"]
+type = "num"
+unit = "fraction"
+none = "empty"
+description = "The worst stream's late share in the window; empty without a read."
+
+[columns.relayload_steps.healthy]
+sims = ["relayload"]
+type = "bool"
+description = "Whether the step was healthy: its stalled and late shares at most 0.01, pooled and in every stream with a counted viewer."
+
+[tables.relayload_viewers]
+sims = ["relayload"]
+grain = "viewer in a step of the ramp, from the step it joined in"
+keys = "k, viewer, step"
+joins = "relayload_steps USING (k, src, step)"
+description = "Each viewer in each step from its join: its stream, when it joined and started playing, and its delivery in the step's measurement window."
+
+[columns.relayload_viewers.viewer]
+sims = ["relayload"]
+type = "int"
+description = "The viewer, numbered in the order the ramp started them, from 0."
+
+[columns.relayload_viewers.step]
+sims = ["relayload"]
+type = "int"
+description = "The step, from 0."
+
+[columns.relayload_viewers.stream]
+sims = ["relayload"]
+type = "int"
+description = "The profile stream the viewer watches."
+
+[columns.relayload_viewers.joined_ms]
+sims = ["relayload"]
+type = "int"
+unit = "ms"
+description = "When the viewer started joining, from the ramp's start."
+
+[columns.relayload_viewers.startup_ms]
+sims = ["relayload"]
+type = "int"
+unit = "ms"
+none = "empty"
+description = "From the viewer's join to its first unit record read; empty while it hasn't read one by the step's end."
+
+[columns.relayload_viewers.counted]
+sims = ["relayload"]
+type = "bool"
+description = "Whether the viewer counts in the step's window: it read a unit record before the window opened."
+
+[columns.relayload_viewers.units]
+sims = ["relayload"]
+type = "int"
+description = "The unit records the viewer read in the step's window."
+
+[columns.relayload_viewers.late_units]
+sims = ["relayload"]
+type = "int"
+description = "The unit records the viewer read in the step's window whose lag passed the sims' first delay."
+
+[columns.relayload_viewers.stall_ms]
+sims = ["relayload"]
+type = "int"
+unit = "ms"
+description = "The time the viewer's playout spent stalled in the step's window, at the sims' first delay."
+
+[columns.relayload_viewers.lag_p99_ms]
+sims = ["relayload"]
+type = "int"
+unit = "ms"
+none = "empty"
+description = "The 99th percentile of the lags of the unit records the viewer read in the step's window; empty without a read."
+
+[columns.relayload_viewers.served_bytes]
+sims = ["relayload"]
+type = "int"
+unit = "bytes"
+description = "The DATA and INTEGRITY bytes the viewer's swarm wrote to its peers in the step, control traffic aside: 0 where the relay carried it alone."

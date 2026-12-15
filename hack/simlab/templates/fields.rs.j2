@@ -80,7 +80,7 @@ const {{ v.names_const }}: [&str; {{ v.names | length }}] = [{% for n in v.names
 #![allow(clippy::enum_variant_names)]
 
 use std::collections::BTreeSet;
-use std::fmt::{Arguments, Display, Write};
+use std::fmt::{Arguments, {% if families %}Display, {% endif %}Write};
 
 /// A recorded name: a row field, a `series_meta.json` key or a column.
 pub(crate) trait Key: Copy + sealed::Sealed {
@@ -238,7 +238,12 @@ impl JsonRow {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Ty {
     Int,
+{% if num_columns %}
+    Num,
+{% endif %}
+{% if text_columns %}
     Text,
+{% endif %}
     Bool,
 }
 
@@ -247,7 +252,12 @@ impl Ty {
     pub(crate) fn sql(self) -> &'static str {
         match self {
             Ty::Int => "BIGINT",
+{% if num_columns %}
+            Ty::Num => "DOUBLE",
+{% endif %}
+{% if text_columns %}
             Ty::Text => "VARCHAR",
+{% endif %}
             Ty::Bool => "BOOLEAN",
         }
     }

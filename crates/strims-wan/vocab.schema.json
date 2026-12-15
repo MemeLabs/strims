@@ -9,7 +9,8 @@
           "items": {
             "enum": [
               "strims-sim",
-              "fleetsim"
+              "fleetsim",
+              "relayload"
             ],
             "type": "string"
           },
@@ -49,7 +50,8 @@
           "items": {
             "enum": [
               "strims-sim",
-              "fleetsim"
+              "fleetsim",
+              "relayload"
             ],
             "type": "string"
           },
@@ -68,7 +70,8 @@
               "propertyNames": {
                 "enum": [
                   "strims-sim",
-                  "fleetsim"
+                  "fleetsim",
+                  "relayload"
                 ]
               },
               "type": "object"
@@ -242,7 +245,8 @@
           "propertyNames": {
             "enum": [
               "strims-sim",
-              "fleetsim"
+              "fleetsim",
+              "relayload"
             ]
           },
           "title": "Code",
@@ -260,7 +264,8 @@
           "propertyNames": {
             "enum": [
               "strims-sim",
-              "fleetsim"
+              "fleetsim",
+              "relayload"
             ]
           },
           "title": "Consts",
@@ -281,7 +286,8 @@
           "propertyNames": {
             "enum": [
               "strims-sim",
-              "fleetsim"
+              "fleetsim",
+              "relayload"
             ]
           },
           "title": "Notes",
@@ -303,7 +309,8 @@
           "items": {
             "enum": [
               "strims-sim",
-              "fleetsim"
+              "fleetsim",
+              "relayload"
             ],
             "type": "string"
           },
@@ -441,7 +448,8 @@
           "propertyNames": {
             "enum": [
               "strims-sim",
-              "fleetsim"
+              "fleetsim",
+              "relayload"
             ]
           },
           "title": "Notes",

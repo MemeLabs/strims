@@ -24,9 +24,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from . import vocab
 
-SIMS = ("strims-sim", "fleetsim")
+SIMS = ("strims-sim", "fleetsim", "relayload")
 LINES = ("decl", "p4tf", "attackers")
-Sim = Literal["strims-sim", "fleetsim"]
+Sim = Literal["strims-sim", "fleetsim", "relayload"]
 Line = Literal["decl", "p4tf", "attackers"]
 # The lab's programs that add a field to a sim's row, its name an
 # underscore's: suite (hack/simlab/suite.py's local runs) and worker (the

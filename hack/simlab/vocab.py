@@ -687,13 +687,15 @@ def write(path=None):
 NAMES = ROOT / "crates" / "strims-wan" / "fields.toml"
 SCHEMA = ROOT / "crates" / "strims-wan" / "vocab.schema.json"
 TEMPLATES = Path(__file__).with_name("templates")
-# The sims that record names (fields.toml's): strims-sim, and fleetsim
-# (infra/cmd/fleetsim), the fleet sim, which records no events (SIMS).
-FIELD_SIMS = ("strims-sim", "fleetsim")
+# The sims that record names (fields.toml's): strims-sim; fleetsim
+# (infra/cmd/fleetsim), the fleet sim; and relayload (crates/strims-relayload),
+# the relay load tool. Only strims-sim records events (SIMS).
+FIELD_SIMS = ("strims-sim", "fleetsim", "relayload")
 # Each sim's generated module of its recorded names: Rust (fields.rs.j2) or
 # Go (fields.go.j2), by its suffix.
 FIELD_MODULES = {"strims-sim": ROOT / "crates" / "strims-sim" / "src" / "fields.rs",
-                 "fleetsim": ROOT / "infra" / "pkg" / "fleet" / "worlds" / "sim" / "fields.go"}
+                 "fleetsim": ROOT / "infra" / "pkg" / "fleet" / "worlds" / "sim" / "fields.go",
+                 "relayload": ROOT / "crates" / "strims-relayload" / "src" / "fields.rs"}
 # The shared formatters, by fields.toml's tables' `shared`: the module made
 # of their tables' columns, the Rust path of the formatter that writes them
 # (its Column and ColumnType), and each table's const there.
@@ -709,7 +711,7 @@ ROW_ENUMS = {"int": ("RowInt", "an integer"), "num": ("RowNum", "a number (null 
              "text": ("RowText", "text"), "bool": ("RowBool", "a boolean"),
              "ints": ("RowInts", "a list of integers"), "nums": ("RowNums", "a list of numbers"),
              "json": ("RowJson", "another JSON value")}
-COLUMN_TYPES = {"int": "Int", "text": "Text", "bool": "Bool"}
+COLUMN_TYPES = {"int": "Int", "num": "Num", "text": "Text", "bool": "Bool"}
 
 
 @functools.cache
@@ -890,7 +892,7 @@ def _variants(entries, sim, prefix):
 
 def _ty_groups(variants):
     groups = []
-    for t in ("int", "text", "bool"):
+    for t in ("int", "num", "text", "bool"):
         vs = [v for v in variants if v["type"] == t]
         if vs:
             groups.append({"ty": COLUMN_TYPES[t], "variants": vs})
@@ -1005,7 +1007,9 @@ def field_module(doc, sim, header):
     return env.get_template("fields.rs.j2").render(
         header=header, sim=sim, enums=enums, key_enums=key_enums, tables=tables, bridges=bridges, zstd=zstd,
         families=families, col_families=any(v["family"] for en in tables for v in en["variants"]),
-        tests=_code_tests(doc, sim), int_types=INT_TYPES, key_traits=key_traits, methods=set(by_type))
+        tests=_code_tests(doc, sim), int_types=INT_TYPES, key_traits=key_traits, methods=set(by_type),
+        num_columns=any(v["type"] == "num" for en in tables for v in en["variants"]),
+        text_columns=bool(bridges) or any(v["type"] == "text" for en in tables for v in en["variants"]))
 
 
 def _rustdoc(text, indent):
