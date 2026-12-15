@@ -1,0 +1,444 @@
+{
+  "hover": {
+    "x": "t_s"
+  },
+  "vconcat": [
+    {
+      "title": "The relay's egress: its node's written bytes and its NIC's (Mbit/s)",
+      "width": "container",
+      "height": 150,
+      "hover": {
+        "tooltip": [
+          {
+            "field": "t_s",
+            "title": "s",
+            "format": ",d"
+          },
+          {
+            "field": "series"
+          },
+          {
+            "field": "value",
+            "format": ",.2f"
+          }
+        ]
+      },
+      "transform": [
+        {
+          "filter": "datum.track === 'egress'"
+        }
+      ],
+      "mark": {
+        "type": "line",
+        "interpolate": "step-after",
+        "tooltip": true
+      },
+      "encoding": {
+        "x": {
+          "field": "t_s",
+          "type": "quantitative",
+          "title": null,
+          "scale": {
+            "zero": false
+          }
+        },
+        "y": {
+          "field": "value",
+          "type": "quantitative",
+          "title": "Mbit/s"
+        },
+        "tooltip": [
+          {
+            "field": "t_s",
+            "title": "s",
+            "format": ",d"
+          },
+          {
+            "field": "series"
+          },
+          {
+            "field": "value",
+            "format": ",.2f"
+          }
+        ],
+        "color": {
+          "field": "series",
+          "type": "nominal",
+          "title": null,
+          "scale": {
+            "domain": [
+              "written",
+              "nic_tx"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "title": "The relay host's NIC packets (thousands/s)",
+      "width": "container",
+      "height": 100,
+      "hover": {
+        "tooltip": [
+          {
+            "field": "t_s",
+            "title": "s",
+            "format": ",d"
+          },
+          {
+            "field": "series"
+          },
+          {
+            "field": "value",
+            "format": ",.2f"
+          }
+        ]
+      },
+      "transform": [
+        {
+          "filter": "datum.track === 'packets'"
+        }
+      ],
+      "mark": {
+        "type": "line",
+        "interpolate": "step-after",
+        "tooltip": true
+      },
+      "encoding": {
+        "x": {
+          "field": "t_s",
+          "type": "quantitative",
+          "title": null,
+          "scale": {
+            "zero": false
+          }
+        },
+        "y": {
+          "field": "value",
+          "type": "quantitative",
+          "title": "kpps"
+        },
+        "tooltip": [
+          {
+            "field": "t_s",
+            "title": "s",
+            "format": ",d"
+          },
+          {
+            "field": "series"
+          },
+          {
+            "field": "value",
+            "format": ",.2f"
+          }
+        ],
+        "color": {
+          "field": "series",
+          "type": "nominal",
+          "title": null,
+          "scale": {
+            "domain": [
+              "nic_tx_kpps"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "title": "CPU: the relay, its busiest thread, its host, steal, and the load generator (cores)",
+      "width": "container",
+      "height": 150,
+      "hover": {
+        "tooltip": [
+          {
+            "field": "t_s",
+            "title": "s",
+            "format": ",d"
+          },
+          {
+            "field": "series"
+          },
+          {
+            "field": "value",
+            "format": ",.2f"
+          }
+        ]
+      },
+      "transform": [
+        {
+          "filter": "datum.track === 'cpu'"
+        }
+      ],
+      "mark": {
+        "type": "line",
+        "interpolate": "step-after",
+        "tooltip": true
+      },
+      "encoding": {
+        "x": {
+          "field": "t_s",
+          "type": "quantitative",
+          "title": null,
+          "scale": {
+            "zero": false
+          }
+        },
+        "y": {
+          "field": "value",
+          "type": "quantitative",
+          "title": "cores"
+        },
+        "tooltip": [
+          {
+            "field": "t_s",
+            "title": "s",
+            "format": ",d"
+          },
+          {
+            "field": "series"
+          },
+          {
+            "field": "value",
+            "format": ",.2f"
+          }
+        ],
+        "color": {
+          "field": "series",
+          "type": "nominal",
+          "title": null,
+          "scale": {
+            "domain": [
+              "relay",
+              "relay_thread_max",
+              "host",
+              "steal",
+              "loadgen"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "title": "Viewers started, playing and stalled",
+      "width": "container",
+      "height": 150,
+      "hover": {
+        "tooltip": [
+          {
+            "field": "t_s",
+            "title": "s",
+            "format": ",d"
+          },
+          {
+            "field": "series"
+          },
+          {
+            "field": "value",
+            "format": ",.2f"
+          }
+        ]
+      },
+      "transform": [
+        {
+          "filter": "datum.track === 'viewers'"
+        }
+      ],
+      "mark": {
+        "type": "line",
+        "interpolate": "step-after",
+        "tooltip": true
+      },
+      "encoding": {
+        "x": {
+          "field": "t_s",
+          "type": "quantitative",
+          "title": null,
+          "scale": {
+            "zero": false
+          }
+        },
+        "y": {
+          "field": "value",
+          "type": "quantitative",
+          "title": "viewers"
+        },
+        "tooltip": [
+          {
+            "field": "t_s",
+            "title": "s",
+            "format": ",d"
+          },
+          {
+            "field": "series"
+          },
+          {
+            "field": "value",
+            "format": ",.2f"
+          }
+        ],
+        "color": {
+          "field": "series",
+          "type": "nominal",
+          "title": null,
+          "scale": {
+            "domain": [
+              "viewers",
+              "viewers_playing",
+              "stalled_viewers"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "title": "The lag of the unit records read (ms)",
+      "width": "container",
+      "height": 150,
+      "hover": {
+        "tooltip": [
+          {
+            "field": "t_s",
+            "title": "s",
+            "format": ",d"
+          },
+          {
+            "field": "series"
+          },
+          {
+            "field": "value",
+            "format": ",.2f"
+          }
+        ]
+      },
+      "transform": [
+        {
+          "filter": "datum.track === 'lag'"
+        }
+      ],
+      "mark": {
+        "type": "line",
+        "interpolate": "step-after",
+        "tooltip": true
+      },
+      "encoding": {
+        "x": {
+          "field": "t_s",
+          "type": "quantitative",
+          "title": null,
+          "scale": {
+            "zero": false
+          }
+        },
+        "y": {
+          "field": "value",
+          "type": "quantitative",
+          "title": "ms"
+        },
+        "tooltip": [
+          {
+            "field": "t_s",
+            "title": "s",
+            "format": ",d"
+          },
+          {
+            "field": "series"
+          },
+          {
+            "field": "value",
+            "format": ",.2f"
+          }
+        ],
+        "color": {
+          "field": "series",
+          "type": "nominal",
+          "title": null,
+          "scale": {
+            "domain": [
+              "p50",
+              "p99"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "title": "The ramp's step health (1 healthy)",
+      "width": "container",
+      "height": 60,
+      "hover": {
+        "tooltip": [
+          {
+            "field": "t_s",
+            "title": "s",
+            "format": ",d"
+          },
+          {
+            "field": "series"
+          },
+          {
+            "field": "value",
+            "format": ",.2f"
+          }
+        ]
+      },
+      "transform": [
+        {
+          "filter": "datum.track === 'health'"
+        }
+      ],
+      "mark": {
+        "type": "line",
+        "interpolate": "step-after",
+        "tooltip": true
+      },
+      "encoding": {
+        "x": {
+          "field": "t_s",
+          "type": "quantitative",
+          "title": null,
+          "scale": {
+            "zero": false
+          }
+        },
+        "y": {
+          "field": "value",
+          "type": "quantitative",
+          "title": "healthy"
+        },
+        "tooltip": [
+          {
+            "field": "t_s",
+            "title": "s",
+            "format": ",d"
+          },
+          {
+            "field": "series"
+          },
+          {
+            "field": "value",
+            "format": ",.2f"
+          }
+        ],
+        "color": {
+          "field": "series",
+          "type": "nominal",
+          "title": null,
+          "scale": {
+            "domain": [
+              "step_health"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "resolve": {
+    "scale": {
+      "x": "shared",
+      "color": "independent"
+    },
+    "legend": {
+      "color": "independent"
+    }
+  }
+}

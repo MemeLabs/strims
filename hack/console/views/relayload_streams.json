@@ -1,0 +1,22 @@
+{
+  "title": "Relay load streams",
+  "description": "One relay load run's profile streams on one time axis in seconds from the ramp's start: each stream's viewers, the relay's DATA and INTEGRITY in its swarm (Mbit/s), its viewers' lag p99 and how many stalled (relayload_stream_seconds).",
+  "params": [
+    {
+      "name": "exp",
+      "kind": "exp"
+    },
+    {
+      "name": "cell",
+      "kind": "cell"
+    },
+    {
+      "name": "arm",
+      "kind": "arm"
+    },
+    {
+      "name": "seed",
+      "kind": "seed"
+    }
+  ]
+}

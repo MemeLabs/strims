@@ -240,6 +240,120 @@
       ]
     }
   ],
+  "relayload": [
+    {
+      "id": "The relay's egress: its node's written bytes and its NIC's (Mbit/s)",
+      "path": "0",
+      "time": "t_s",
+      "x2": null,
+      "encoded": [
+        "t_s",
+        "value",
+        "series"
+      ]
+    },
+    {
+      "id": "The relay host's NIC packets (thousands/s)",
+      "path": "1",
+      "time": "t_s",
+      "x2": null,
+      "encoded": [
+        "t_s",
+        "value",
+        "series"
+      ]
+    },
+    {
+      "id": "CPU: the relay, its busiest thread, its host, steal, and the load generator (cores)",
+      "path": "2",
+      "time": "t_s",
+      "x2": null,
+      "encoded": [
+        "t_s",
+        "value",
+        "series"
+      ]
+    },
+    {
+      "id": "Viewers started, playing and stalled",
+      "path": "3",
+      "time": "t_s",
+      "x2": null,
+      "encoded": [
+        "t_s",
+        "value",
+        "series"
+      ]
+    },
+    {
+      "id": "The lag of the unit records read (ms)",
+      "path": "4",
+      "time": "t_s",
+      "x2": null,
+      "encoded": [
+        "t_s",
+        "value",
+        "series"
+      ]
+    },
+    {
+      "id": "The ramp's step health (1 healthy)",
+      "path": "5",
+      "time": "t_s",
+      "x2": null,
+      "encoded": [
+        "t_s",
+        "value",
+        "series"
+      ]
+    }
+  ],
+  "relayload_streams": [
+    {
+      "id": "Each stream's viewers",
+      "path": "0",
+      "time": "t_s",
+      "x2": null,
+      "encoded": [
+        "t_s",
+        "value",
+        "stream"
+      ]
+    },
+    {
+      "id": "The relay's DATA and INTEGRITY in each stream's swarm (Mbit/s)",
+      "path": "1",
+      "time": "t_s",
+      "x2": null,
+      "encoded": [
+        "t_s",
+        "value",
+        "stream"
+      ]
+    },
+    {
+      "id": "Each stream's viewers' lag p99 (ms)",
+      "path": "2",
+      "time": "t_s",
+      "x2": null,
+      "encoded": [
+        "t_s",
+        "value",
+        "stream"
+      ]
+    },
+    {
+      "id": "Each stream's viewers stalled",
+      "path": "3",
+      "time": "t_s",
+      "x2": null,
+      "encoded": [
+        "t_s",
+        "value",
+        "stream"
+      ]
+    }
+  ],
   "run_overlay": [
     {
       "id": "Lag across viewers (p99 solid, max dashed; playout delays grey)",

@@ -1,0 +1,22 @@
+{
+  "title": "Relay load run",
+  "description": "One relay load run (an experiment's relay host, profile and repeat) on one time axis in seconds from the ramp's start: the relay's egress as its node counts it and as its NIC does (Mbit/s), the NIC's packets, CPU (the relay process, its busiest thread, its host, steal and the load generator, in cores), the viewers started, playing and stalled, the lag p50 and p99 of what they read, and each step's health (relayload_seconds, relayload_steps).",
+  "params": [
+    {
+      "name": "exp",
+      "kind": "exp"
+    },
+    {
+      "name": "cell",
+      "kind": "cell"
+    },
+    {
+      "name": "arm",
+      "kind": "arm"
+    },
+    {
+      "name": "seed",
+      "kind": "seed"
+    }
+  ]
+}
