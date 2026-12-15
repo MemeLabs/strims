@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The wasm-bindgen glue for crates/strims-wasm, which
-// vendor_modules/strims-wasm-loader builds when the worker imports the
-// crate's Cargo.toml.
+// webpack/StrimsWasmLoader.ts builds when the worker imports the crate's
+// Cargo.toml.
 declare module "*/strims-wasm/Cargo.toml" {
   /** Fetches and instantiates the module. */
   export default function init(): Promise<unknown>;

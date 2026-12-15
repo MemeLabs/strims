@@ -62,7 +62,6 @@ COPY .git ./.git
 COPY assets ./assets
 COPY src ./src
 COPY webpack ./webpack
-COPY vendor_modules ./vendor_modules
 COPY \
   package.json \
   pnpm-lock.yaml \

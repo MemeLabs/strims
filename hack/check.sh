@@ -146,7 +146,7 @@ wasm_build() {
   cargo test --locked -p strims-wasm --target wasm32-unknown-unknown --no-run \
     --message-format=json-render-diagnostics >"$out/wasm-tests.json"
 }
-# The builds strims-wasm's webpack loader asks for (vendor_modules/strims-wasm-loader).
+# The builds strims-wasm's webpack loader asks for (webpack/StrimsWasmLoader.ts).
 e2e_wasm() {
   cargo build --locked -p strims-wasm --lib --target wasm32-unknown-unknown --profile dev \
     --features e2e

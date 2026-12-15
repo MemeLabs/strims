@@ -2,8 +2,6 @@ module github.com/MemeLabs/strims
 
 go 1.27.5
 
-// replace github.com/MemeLabs/protobuf => ./vendor_modules/protobuf
-
 require (
 	github.com/MemeLabs/protobuf v0.4.0
 	github.com/aws/aws-sdk-go-v2 v1.50.0

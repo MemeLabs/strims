@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The wasm-bindgen glue for crates/strims-player, which
-// vendor_modules/strims-wasm-loader builds when the player worker imports the
+// webpack/StrimsWasmLoader.ts builds when the player worker imports the
 // crate's Cargo.toml. crates/strims-player/tests/wasm.rs checks the objects'
 // shapes.
 declare module "*/strims-player/Cargo.toml" {

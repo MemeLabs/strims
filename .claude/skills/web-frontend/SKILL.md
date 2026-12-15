@@ -33,8 +33,9 @@ ui" section starts the dev server (`pnpm run dev:web`).
     pnpm run test:js     # mocha over src/**/*.test.ts
 
 Then run the strict catalog check and the compare below. Prettier
-(.prettierrc.json) formats on save. A change to a plugin in webpack/ needs
-`pnpm exec tsc -p webpack`, with webpack/lib committed beside it.
+(.prettierrc.json) formats on save. A change to a plugin or loader in
+webpack/ needs `pnpm exec tsc -p webpack`, with webpack/lib committed
+beside it.
 
 ## The storybook
 

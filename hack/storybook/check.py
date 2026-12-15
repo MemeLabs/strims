@@ -315,8 +315,8 @@ REPORTS = ROOT / "target" / "storybook" / "compare"
 LOCKFILES = {"pnpm-lock.yaml": "pnpm", "package-lock.json": "npm"}
 # What `pnpm run console:build` reads of the checkout (webpack.config.js's
 # inputs): a build that began before a change to any of them doesn't hold it.
-HEAD_INPUTS = ("src", "assets", "webpack", "vendor_modules", "package.json", "pnpm-lock.yaml",
-               "webpack.config.js", "tsconfig.json")
+HEAD_INPUTS = ("src", "assets", "webpack", "package.json", "pnpm-lock.yaml", "webpack.config.js",
+               "tsconfig.json")
 # What each story's frame loads, as the console build's
 # StorybookManifestPlugin writes it, and the form of it this checker reads
 # (the plugin's MANIFEST_VERSION).

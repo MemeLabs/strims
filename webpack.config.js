@@ -50,7 +50,7 @@ module.exports = (env, argv) => {
   const wasmCrateRule = (crate, features) => ({
     test: new RegExp(`crates/${crate}/Cargo\\.toml$`),
     type: "javascript/auto",
-    loader: path.resolve(__dirname, "vendor_modules", "strims-wasm-loader", "index.js"),
+    loader: path.resolve(__dirname, "webpack", "lib", "StrimsWasmLoader.js"),
     options: {
       profile: isProduction ? "release-wasm" : "dev",
       features,
