@@ -2384,6 +2384,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "strims-relayload"
+version = "0.1.0"
+dependencies = [
+ "rcgen",
+ "serde",
+ "serde_json",
+ "strims-base",
+ "strims-wan",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "strims-replication"
 version = "0.1.0"
 dependencies = [

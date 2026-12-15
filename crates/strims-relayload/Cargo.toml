@@ -1,0 +1,25 @@
+[package]
+name = "strims-relayload"
+description = "A load tool for strims-svc relays: a source, a relay assigned swarms as fleetd assigns them, and many viewers in one process, ramped until their delivery degrades"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "strims-relayload"
+path = "src/main.rs"
+
+[dependencies]
+strims-base.workspace = true
+strims-wan.workspace = true
+rcgen.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "time", "net", "io-util", "sync", "process"] }
+
+[lints]
+workspace = true

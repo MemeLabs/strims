@@ -35,6 +35,7 @@ members = [
   "crates/strims-node",
   "crates/strims-sim",
   "crates/strims-testbed",
+  "crates/strims-relayload",
   "crates/strims-svc",
   "crates/strims-wasm",
 ]
