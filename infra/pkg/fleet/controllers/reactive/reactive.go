@@ -52,7 +52,7 @@ type Controller struct {
 func New() *Controller {
 	return &Controller{MinViewers: 10, RelayShare: 0.75, UnmeasuredMbps: 6, TargetUse: 0.7, LowUse: 0.3, Idle: time.Hour, MaxCreates: 2, MinMbps: 150,
 		Floor:    []string{"north-america", "europe", "asia"},
-		viewer:   fleet.Viewer{CatalogTTL: 6 * time.Hour, MaxCommitment: time.Hour},
+		viewer:   fleet.Viewer{MaxCommitment: time.Hour},
 		lowSince: map[string]time.Time{}, draining: map[fleet.RelayID]bool{}}
 }
 

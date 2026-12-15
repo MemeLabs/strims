@@ -384,9 +384,15 @@ func TestConvergesOnceAndHolds(t *testing.T) {
 }
 
 func TestBuys(t *testing.T) {
+	for _, refusal := range []error{cloud.ErrSoldOut, cloud.ErrPriceChanged} {
+		t.Run(refusal.Error(), func(t *testing.T) { testBuys(t, refusal) })
+	}
+}
+
+func testBuys(t *testing.T, refusal error) {
 	w := newWorld("a", "b")
 	w.fail["create x"] = errors.New("timeout")
-	w.fail["offer p@m"] = cloud.ErrSoldOut
+	w.fail["offer p@m"] = refusal
 	var buys []fleet.Buy
 	c := &fixed{want: func(env fleet.Env) *fleet.Desired {
 		d := keepAll(nil)(env)

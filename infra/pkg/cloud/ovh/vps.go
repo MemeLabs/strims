@@ -1303,8 +1303,12 @@ func (v *VPS) order(ctx context.Context, p purchase) (int64, error) {
 	path := "/order/cart/" + url.PathEscape(c.CartID)
 	q, err := v.quote(ctx, c)
 	if err == nil && (q.Currency != p.limit.Currency || q.Amount > p.limit.Amount+0.005) {
-		err = fmt.Errorf("vps %s at %s: checkout quotes %.2f %s, past the offer's %.2f %s",
-			p.rec.plan, p.rec.location, q.Amount, q.Currency, p.limit.Amount, p.limit.Currency)
+		// The catalog is stale: the next read fetches it.
+		v.mu.Lock()
+		v.market = nil
+		v.mu.Unlock()
+		err = fmt.Errorf("vps %s at %s: checkout quotes %.2f %s, past the offer's %.2f %s: %w",
+			p.rec.plan, p.rec.location, q.Amount, q.Currency, p.limit.Amount, p.limit.Currency, cloud.ErrPriceChanged)
 	}
 	if err != nil {
 		v.dropCarts(context.WithoutCancel(ctx), []cart{c})

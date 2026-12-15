@@ -68,7 +68,7 @@ func TestViewStepsThroughADownAccount(t *testing.T) {
 		as:  &fleet.Accounts{List: []fleet.Account{&account{"a", &aErr}, &account{"b", &bErr}}, FX: cloud.FX{Base: "EUR"}},
 		tel: &fleet.Telemetry{Relays: []fleet.RelayReport{{ID: fleet.RelayID{Account: "b", Node: "1"}, Plan: "p", Location: "l", State: cloud.StateRunning}}},
 	}
-	vw := &fleet.Viewer{CatalogTTL: time.Hour}
+	vw := &fleet.Viewer{}
 	view := func() *fleet.View {
 		t.Helper()
 		v, err := vw.View(context.Background(), e)
@@ -102,6 +102,53 @@ func TestViewStepsThroughADownAccount(t *testing.T) {
 	}
 	if r := v.Relays[fleet.RelayID{Account: "b", Node: "1"}]; r == nil || r.Plan.ID != "p" || r.CapacityMbps == 0 {
 		t.Errorf("b's relay %+v", r)
+	}
+}
+
+// repriced is an account whose catalog is read as of asOf, its offer at
+// rate.
+type repriced struct {
+	account
+	asOf time.Time
+	rate float64
+}
+
+func (a *repriced) Catalog(ctx context.Context) (*cloud.Catalog, error) {
+	c, err := a.account.Catalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c.AsOf = a.asOf
+	c.Offers[0].Terms[0].Rate.Amount = a.rate
+	return c, nil
+}
+
+// TestViewRebuildsOnANewReading: an account's offerings are rebuilt when its
+// catalog's reading changes, and only then.
+func TestViewRebuildsOnANewReading(t *testing.T) {
+	var ok error
+	t0 := time.Date(2027, 1, 4, 0, 0, 0, 0, time.UTC)
+	a := &repriced{account: account{"a", &ok}, asOf: t0, rate: 0.1}
+	e := &env{now: t0, as: &fleet.Accounts{List: []fleet.Account{a}, FX: cloud.FX{Base: "EUR"}}, tel: &fleet.Telemetry{}}
+	vw := &fleet.Viewer{}
+	rate := func() float64 {
+		t.Helper()
+		v, err := vw.View(context.Background(), e)
+		if err != nil || len(v.Offerings) != 1 {
+			t.Fatalf("View = %+v, %v", v, err)
+		}
+		return v.Offerings[0].Offer.Terms[0].Rate.Amount
+	}
+	if r := rate(); r != 0.1 {
+		t.Errorf("first view's rate %v", r)
+	}
+	a.rate = 0.2
+	if r := rate(); r != 0.1 {
+		t.Errorf("the same reading rebuilt: rate %v", r)
+	}
+	a.asOf = t0.Add(time.Hour)
+	if r := rate(); r != 0.2 {
+		t.Errorf("a new reading kept rate %v", r)
 	}
 }
 

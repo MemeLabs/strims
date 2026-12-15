@@ -919,7 +919,8 @@ func (r *Reconciler) buy(ctx context.Context, w World, d *fleet.Desired, raw *fl
 			}
 		case ctx.Err() != nil:
 			return ctx.Err()
-		case errors.Is(err, cloud.ErrSoldOut), errors.Is(err, cloud.ErrQuota), errors.Is(err, cloud.ErrNotFound):
+		case errors.Is(err, cloud.ErrSoldOut), errors.Is(err, cloud.ErrQuota), errors.Is(err, cloud.ErrNotFound),
+			errors.Is(err, cloud.ErrPriceChanged):
 			st.state = refused
 			r.fail(okey, now, r.Refused, r.MaxRefused)
 		default:

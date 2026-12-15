@@ -15,8 +15,11 @@ var (
 	// ErrQuota is a refusal for an account or region limit.
 	ErrQuota = errors.New("cloud: quota exceeded")
 	// ErrSoldOut is a refusal for a plan the location can't supply now.
-	ErrSoldOut     = errors.New("cloud: sold out")
-	ErrRateLimited = errors.New("cloud: rate limited")
+	ErrSoldOut = errors.New("cloud: sold out")
+	// ErrPriceChanged is a refusal for an offer whose order costs more than
+	// its catalog says.
+	ErrPriceChanged = errors.New("cloud: price changed")
+	ErrRateLimited  = errors.New("cloud: rate limited")
 	// ErrUnmanaged is a refusal to change a node this package didn't create.
 	ErrUnmanaged   = errors.New("cloud: node is not managed")
 	ErrUnsupported = errors.New("cloud: unsupported")

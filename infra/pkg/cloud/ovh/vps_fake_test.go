@@ -33,6 +33,8 @@ type fakeVPSAPI struct {
 	cancel bool
 	// quote is what a checkout costs, tax aside.
 	quote float64
+	// catalogs counts the catalog's reads.
+	catalogs int
 
 	next   int64
 	carts  map[string]*fakeCart
@@ -144,6 +146,7 @@ func (f *fakeVPSAPI) mux() *http.ServeMux {
 		reply(w, map[string]any{"access_token": "token", "token_type": "bearer", "expires_in": 3600})
 	})
 	h("GET /1.0/order/catalog/public/vps", func(w http.ResponseWriter, r *http.Request) {
+		f.catalogs++
 		w.Write(fakeVPSCatalog)
 	})
 	h("GET /1.0/vps/order/rule/datacenter/aggregated", func(w http.ResponseWriter, r *http.Request) {

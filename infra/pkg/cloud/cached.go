@@ -5,6 +5,7 @@ package cloud
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 )
@@ -52,7 +53,11 @@ func (c *cached) Usage(ctx context.Context) (*Usage, error) {
 func (c *cached) Create(ctx context.Context, spec NodeSpec) (*Node, error) {
 	defer c.availability.reset()
 	defer c.usage.reset()
-	return c.Provider.Create(ctx, spec)
+	n, err := c.Provider.Create(ctx, spec)
+	if errors.Is(err, ErrPriceChanged) {
+		c.catalog.reset()
+	}
+	return n, err
 }
 
 func (c *cached) Delete(ctx context.Context, id string) error {

@@ -97,7 +97,7 @@ func New() *Controller {
 		Reconnect: 5 * time.Second, Gap: 0.02, AbsGap: 0.05, MaxNodes: 2000, Floor: []string{"north-america", "europe", "asia"},
 		LeadTime: map[cloud.PlanKind]time.Duration{cloud.KindCloud: 5 * time.Minute, cloud.KindMetal: 7 * 24 * time.Hour},
 		Grace:    20 * time.Minute, Avoid: time.Hour,
-		viewer: fleet.Viewer{CatalogTTL: 6 * time.Hour}, tracks: map[fleet.SwarmID]*track{}, avoid: map[string]map[string]time.Time{},
+		viewer: fleet.Viewer{}, tracks: map[fleet.SwarmID]*track{}, avoid: map[string]map[string]time.Time{},
 	}
 }
 

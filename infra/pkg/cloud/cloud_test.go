@@ -6,6 +6,7 @@ package cloud_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -69,9 +70,19 @@ func TestFX(t *testing.T) {
 	}
 }
 
+// countingFake counts its catalog and usage reads; its creates fail with
+// createErr if set.
 type countingFake struct {
 	*cloudtest.Fake
 	catalogs, usages int
+	createErr        error
+}
+
+func (c *countingFake) Create(ctx context.Context, spec cloud.NodeSpec) (*cloud.Node, error) {
+	if c.createErr != nil {
+		return nil, c.createErr
+	}
+	return c.Fake.Create(ctx, spec)
 }
 
 func (c *countingFake) Catalog(ctx context.Context) (*cloud.Catalog, error) {
@@ -103,6 +114,19 @@ func TestCached(t *testing.T) {
 	if f.usages != 2 || len(u.Pools) != 1 || u.Pools[0].Node != n.ID {
 		t.Errorf("Usage after Create = %+v after %d fetches", u, f.usages)
 	}
+	// Only a price change drops the catalog.
+	for _, tc := range []struct {
+		err      error
+		catalogs int
+	}{{errors.New("timeout"), 1}, {fmt.Errorf("quote: %w", cloud.ErrPriceChanged), 2}} {
+		f.createErr = tc.err
+		p.Create(ctx, cloud.NodeSpec{Name: "b", Location: "fra", Plan: "small"})
+		p.Catalog(ctx)
+		if f.catalogs != tc.catalogs {
+			t.Errorf("after a create failing with %v: %d catalog fetches, want %d", tc.err, f.catalogs, tc.catalogs)
+		}
+	}
+	f.createErr = nil
 	cloudtest.Market(t, p)
 }
 

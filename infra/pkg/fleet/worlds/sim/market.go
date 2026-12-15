@@ -380,8 +380,8 @@ func (a *account) Catalog(context.Context) (*cloud.Catalog, error) {
 	if err := a.down(); err != nil {
 		return nil, err
 	}
+	// The snapshot's reading, which never changes.
 	c := a.snap.Catalog
-	c.AsOf = a.s.now
 	return &c, nil
 }
 

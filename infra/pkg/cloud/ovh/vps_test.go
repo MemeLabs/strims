@@ -410,13 +410,18 @@ func TestVPSQuote(t *testing.T) {
 	if err != nil || q != usd(5.35) || !near(p.limit, usd(5.35)) || len(f.carts) != 0 || len(f.orders) != 0 {
 		t.Fatalf("dry run = %v, %+v, %v; carts %v", q, p, err, f.carts)
 	}
-	// Two months' first payment isn't the offer's.
+	// Two months' first payment isn't the offer's: the price changed, and
+	// the catalog is read again.
 	f.quote = 10.70
-	if _, err := v.Create(ctx, vpsSpec); err == nil || !strings.Contains(err.Error(), "quotes 10.70 USD") {
+	if _, err := v.Create(ctx, vpsSpec); !errors.Is(err, cloud.ErrPriceChanged) || !strings.Contains(err.Error(), "quotes 10.70 USD") {
 		t.Errorf("Create past the quote = %v", err)
 	}
 	if len(f.orders) != 0 || len(f.carts) != 0 {
 		t.Errorf("orders %+v, carts %+v", f.orders, f.carts)
+	}
+	read := f.catalogs
+	if _, err := v.Catalog(ctx); err != nil || f.catalogs != read+1 {
+		t.Errorf("Catalog after the refusal = %v, %d reads, want %d", err, f.catalogs, read+1)
 	}
 }
 

@@ -39,10 +39,10 @@ type RelayView struct {
 // Region is the relay's continent-scale region.
 func (r *RelayView) Region() string { return r.Place.Hub.Region() }
 
-// Viewer builds views, keeping each account's catalog for CatalogTTL, and
-// its last catalog while it fails.
+// Viewer builds views. It reads each account's catalog every view and
+// rebuilds the account's offerings when the reading (its AsOf) changes,
+// keeping the last while a read fails.
 type Viewer struct {
-	CatalogTTL time.Duration
 	// MaxCommitment leaves out the offers whose default term commits
 	// longer; 0 leaves none out.
 	MaxCommitment time.Duration
@@ -70,16 +70,16 @@ func (vw *Viewer) View(ctx context.Context, env Env) (*View, error) {
 	total := 0
 	for _, p := range ps.List {
 		name := p.Name()
-		if at, ok := vw.at[name]; !ok || env.Now().Sub(at) >= vw.CatalogTTL {
-			cat, err := p.Catalog(ctx)
-			if err != nil {
-				if ctx.Err() != nil {
-					return nil, ctx.Err()
-				}
-				down[name] = true
-				continue
+		cat, err := p.Catalog(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
 			}
-			vw.at[name] = env.Now()
+			down[name] = true
+			continue
+		}
+		if at, ok := vw.at[name]; !ok || cat.AsOf.IsZero() || !cat.AsOf.Equal(at) {
+			vw.at[name] = cat.AsOf
 			os := offerings(name, cat, ps.FX)
 			vw.offerings[name] = os
 			vw.index[name] = make(map[cloud.PlanAt]int, len(os))
