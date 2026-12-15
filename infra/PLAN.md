@@ -18,6 +18,8 @@ Forward-looking work only. What exists is described by the code.
 - Run fleetd unfrozen (`frozen: false` in the infra config's `fleet.<env>`)
   once its log of the actions it would take over production telemetry looks
   right.
+- Turn on milp's lease plan in production (`set: [Lease=730h]` in the infra
+  config's `fleet.<env>`) once ovh-vps's first buy is watched.
 
 ## Market
 
@@ -31,8 +33,7 @@ Forward-looking work only. What exists is described by the code.
   `calibration.yaml`.
 - Measure create-to-running times for the offers the sim gives per-kind
   default lead times.
-- Metal: write a Hetzner Robot driver, and let the controllers choose
-  monthly-term offers.
+- Metal: write a Hetzner Robot driver.
 - ovh-vps: watch its first buy through delivery, the rebuild (the
   cloud-init seed its postInstallScript writes must bring the relay's
   `#cloud-config` up), the rename and the cancellation, which only fakes
@@ -69,8 +70,11 @@ Forward-looking work only. What exists is described by the code.
   announced ahead.
 - Bill OVH VPSes as OVH does: the first payment is a full month, and a
   bought VPS's `serviceInfos` shows whether renewals then fall on the 1st.
-  Keep a deleted monthly node running, Deleting, until its PaidThrough, as
-  ovh-vps does.
+- Draw each offer's stock from the accounts' availability over time. The
+  sim sells every offer but for its `sold_out` process, while the
+  2026-12-14 snapshot shows 0 of 80 ovh_ca_vps and 2 of 100 ovh_us_vps
+  offers orderable, and Hetzner's cx plans are orderable only now and then;
+  record the live accounts' availability on a schedule to fit it.
 
 ## Controllers
 
@@ -90,7 +94,11 @@ Forward-looking work only. What exists is described by the code.
   price per Mbps it picks offers by.
 - milp: forecast from each region's daily profile, learned from telemetry.
 - milp: tune its knobs on seeds held out from the comparisons.
-- milp: plan over a horizon long enough to price monthly terms and choose
-  each buy's term; `Viewer.MaxCommitment` follows the horizon.
-- milp: cancel a monthly node `Notice` ahead of its `PaidThrough` unless the
-  plan keeps it, and serve from a cancelled node until it ends.
+- milp: find why the lease plan raises big swarms' stalls when it holds
+  small month-term nodes (sold-out with the ovh_*_vps accounts capped at 0
+  instances): its swarms sit on fewer relays, and capping holds at
+  1000 Mbps makes it worse. Settle it before enabling Lease where VPS stock
+  is short.
+- milp: value holding a node of a scarce offer (Hetzner's cx, OVH VPSes)
+  by how rarely the offer is orderable, so the lease plan keeps one through
+  a slack month it would otherwise give up and fail to buy back.
