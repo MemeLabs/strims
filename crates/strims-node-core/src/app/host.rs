@@ -298,6 +298,7 @@ impl strims_network::Host for NodeHost {
         self.node.hash_table_close(publication).await
     }
 
+    /// The node's own copy of the record, if any, answers at once.
     async fn resolve_address(
         &self,
         net: NetworkId,
@@ -305,7 +306,7 @@ impl strims_network::Host for NodeHost {
         salt: Vec<u8>,
     ) -> Result<Option<HostAddr>, NodeError> {
         let options = HashTableGetOptions {
-            disable_cache: true,
+            disable_cache: false,
             timeout: LOOKUP_TIMEOUT,
         };
         self.node.resolve_vpn_address(net, key, salt, options).await

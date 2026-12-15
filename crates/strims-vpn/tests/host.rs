@@ -23,7 +23,8 @@ use strims_vnic::ports;
 use strims_vpn::message::{MessageHeader, encode_message, encode_relay};
 use strims_vpn::{
     Config, Error, Event, ExchangeOutcome, HashTableGetOptions, M_BROADCAST, M_COMPRESS, M_ENCRYPT,
-    MessageView, PeerIndexHolder, Prefix, Routing, VerifyMode, peer_index_record_hash,
+    MessageView, PeerIndexHolder, Prefix, Routing, VerifyMode, hash_table_record_hash,
+    peer_index_record_hash,
 };
 
 const LAT: Duration = Duration::from_millis(5);
@@ -764,6 +765,68 @@ fn hash_table_set_get() {
         w.nodes[0].vpn.hash_table_update(p, b"x"),
         Err(Error::UnknownRequest)
     );
+}
+
+/// A hub resolves a record its closest links lack from its own copy: a get
+/// that skips the copy goes to those links, which neither hold the record
+/// nor relay the get, and finds nothing.
+#[test]
+fn a_hub_resolves_a_record_its_closest_links_lack_from_its_own_copy() {
+    let mut w = world(8);
+    for n in &mut w.nodes {
+        n.auto_exchange = false;
+    }
+    let key = key_from_seed(&[0x53; 32]);
+    let target = ID::from_bytes(&hash_table_record_hash(&key.public, b"ca"));
+    // By distance to the record: six leaves, then the hub, then the
+    // publisher.
+    let mut order: Vec<usize> = (0..w.nodes.len()).collect();
+    order.sort_by_key(|&i| w.id(i).xor(&target));
+    let (leaves, hub, publisher) = (order[..6].to_vec(), order[6], order[7]);
+
+    w.link(publisher, hub, LAT);
+    w.run_for(Duration::SECOND);
+    let (net, now) = (w.nodes[publisher].net, w.now);
+    w.nodes[publisher]
+        .vpn
+        .hash_table_set(now, net, &key, b"ca", b"addr")
+        .unwrap();
+    w.service(publisher);
+    w.run_for(Duration::SECOND);
+    for &l in &leaves {
+        w.link(l, hub, LAT);
+    }
+    w.run_for(Duration::SECOND);
+    assert_eq!(w.nodes[hub].vpn.hash_table_len(), 1);
+    assert!(leaves.iter().all(|&l| w.nodes[l].vpn.hash_table_len() == 0));
+    w.take_events(hub);
+
+    let net = w.nodes[hub].net;
+    let now = w.now;
+    let skip_copy = HashTableGetOptions {
+        disable_cache: true,
+        timeout: Duration::from_secs(5),
+    };
+    w.nodes[hub]
+        .vpn
+        .hash_table_get(now, net, &key.public, b"ca", skip_copy)
+        .unwrap();
+    w.service(hub);
+    w.run_for(Duration::from_secs(6));
+    let ev = w.take_events(hub);
+    assert!(ht_values(&ev).is_empty());
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, Event::HashTableGetClosed { .. }))
+    );
+
+    let now = w.now;
+    w.nodes[hub]
+        .vpn
+        .hash_table_get(now, net, &key.public, b"ca", HashTableGetOptions::default())
+        .unwrap();
+    let ev: Vec<_> = std::iter::from_fn(|| w.nodes[hub].vpn.poll_event()).collect();
+    assert_eq!(ht_values(&ev), vec!["addr"]);
 }
 
 #[test]

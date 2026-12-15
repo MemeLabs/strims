@@ -1,7 +1,8 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! vpn ports on one node, sending to itself.
+//! vpn ports on one node, sending to itself, and their published
+//! addresses.
 
 #![allow(
     clippy::unwrap_used,
@@ -14,6 +15,8 @@ use std::time::Duration as StdDuration;
 
 use futures_util::{SinkExt, StreamExt};
 use strims_crypto::key_from_seed;
+use strims_network::Host as _;
+use strims_node::app::NodeHost;
 use strims_node::{
     HostAddr, NetworkOptions, Node, NodeConfig, NodeError, SystemClock, TokioNet, VpnPort,
 };
@@ -133,4 +136,32 @@ async fn service_ports_are_taken_and_the_snippet_port_opens() {
         node.open_vpn_port(net, Some(14)).await.err(),
         Some(NodeError::Vpn(strims_vpn::Error::PortInUse(14)))
     );
+}
+
+/// A node resolves an address it publishes from its own record, with no
+/// peer to answer.
+#[tokio::test]
+async fn a_node_resolves_its_own_published_address_at_once() {
+    let config = NodeConfig::new(key_from_seed(&[3; 32]), 3);
+    let (node, _events) = Node::spawn(config, TokioNet, SystemClock).await.unwrap();
+    let net = node
+        .add_network(
+            &key_from_seed(&[0xee; 32]).public,
+            NetworkOptions::default(),
+        )
+        .await
+        .unwrap();
+    let key = key_from_seed(&[0x54; 32]);
+    node.publish_vpn_address(net, key.clone(), b"ca".to_vec(), 2000)
+        .await
+        .unwrap();
+    let host = NodeHost::new(node.clone());
+    let addr = tokio::time::timeout(
+        StdDuration::from_secs(1),
+        host.resolve_address(net, key.public.clone(), b"ca".to_vec()),
+    )
+    .await
+    .expect("the node's own record answers at once")
+    .unwrap();
+    assert_eq!(addr, Some(HostAddr::new(node.host_id(), 2000)));
 }
