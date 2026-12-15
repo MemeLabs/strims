@@ -152,28 +152,6 @@ func TestLiveVPSNodes(t *testing.T) {
 	cloudtest.Market(t, p)
 }
 
-// TestLiveVPSLifecycle buys vpsSpec's VPS on the account
-// $STRIMS_CLOUD_PROVIDER names and cancels it at its month's end, recording
-// the calls.
-func TestLiveVPSLifecycle(t *testing.T) {
-	_, entry := cloudtest.LiveEntry(t, "ovh-vps")
-	var c VPSConfig
-	if err := cloud.DecodeEntry(entry, &c); err != nil {
-		t.Fatal(err)
-	}
-	rec := cloudtest.Record(t, "testdata/vps_lifecycle.json", &cloudtest.Scrubber{
-		Replace: map[string]string{c.ClientID: replayConfig.ClientID, c.ClientSecret: replayConfig.ClientSecret},
-		Keys:    []string{"access_token"},
-		Keep:    []string{cloudtest.SSHKey},
-		Bodies:  vpsBodies,
-	})
-	v, err := NewVPS("vps", c, rec.Client())
-	if err != nil {
-		t.Fatal(err)
-	}
-	cloudtest.Lifecycle(t, v, vpsSpec, cloud.DefaultPoller)
-}
-
 // TestLiveVPSQuote fills vpsSpec's cart on the account
 // $STRIMS_CLOUD_PROVIDER names and has it quoted, buying nothing, recording
 // the calls.

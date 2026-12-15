@@ -33,10 +33,10 @@ Forward-looking work only. What exists is described by the code.
   default lead times.
 - Metal: write a Hetzner Robot driver, and let the controllers choose
   monthly-term offers.
-- ovh-vps: record its lifecycle cassette, buying one vps-2027-model1 at
-  US-EAST-VA with the user's go-ahead, once the OAuth2 client may call
-  `/order/cart` and `/me/order`; check there that the cloud-init seed its
-  postInstallScript writes brings the relay's `#cloud-config` up.
+- ovh-vps: watch its first buy through delivery, the rebuild (the
+  cloud-init seed its postInstallScript writes must bring the relay's
+  `#cloud-config` up), the rename and the cancellation, which only fakes
+  have run.
 - ovh-vps: order the upfront6 and upfront12 terms, which Create refuses
   until cancelling one at its engagement's end is verified.
 
