@@ -2387,14 +2387,31 @@ dependencies = [
 name = "strims-relayload"
 version = "0.1.0"
 dependencies = [
+ "data-encoding",
+ "futures-util",
+ "prost",
  "rcgen",
+ "rustls",
  "serde",
  "serde_json",
  "strims-base",
+ "strims-crypto",
+ "strims-dao",
+ "strims-kv",
+ "strims-node",
+ "strims-ppspp",
+ "strims-proto",
+ "strims-rpc",
+ "strims-session",
+ "strims-svc",
+ "strims-video",
  "strims-wan",
  "thiserror",
  "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
  "tracing",
+ "webpki-roots",
 ]
 
 [[package]]
