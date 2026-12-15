@@ -391,14 +391,3 @@ func (c *Controller) leadTime(o *fleet.Offering) time.Duration {
 	}
 	return c.LeadTime[o.Plan.Kind]
 }
-
-// drawn is the supply a plan draws at each hub.
-func (p *plan) drawn() map[geo.City]float64 {
-	out := map[geo.City]float64{}
-	for _, fs := range p.flows {
-		for city, mbps := range fs {
-			out[city] += mbps
-		}
-	}
-	return out
-}

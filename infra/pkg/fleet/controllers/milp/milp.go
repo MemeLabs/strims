@@ -166,7 +166,10 @@ func (c *Controller) Load(b []byte) error {
 type plan struct {
 	// flows are the Mbps each swarm draws at each hub.
 	flows map[fleet.SwarmID]map[geo.City]float64
-	keep  map[fleet.RelayID]bool
+	// supply is the Mbps each hub's relays send, each swarm's flows cut to
+	// what covers its need.
+	supply map[geo.City]float64
+	keep   map[fleet.RelayID]bool
 	// viewers are the swarms' viewers the plan was made for.
 	viewers map[fleet.SwarmID]float64
 	// buys are the nodes the plan buys, listed until the next solve.
@@ -196,7 +199,7 @@ func (c *Controller) Step(ctx context.Context, env fleet.Env) (*fleet.Desired, e
 		}
 		c.plan, c.solvedAt = p, now
 		if c.Lease > 0 {
-			c.usage.add(now, p.drawn(), c.Lease)
+			c.usage.add(now, p.supply, c.Lease)
 		}
 	}
 	return c.apply(now, v), nil
@@ -504,6 +507,7 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 		city geo.City
 	}
 	flow := map[sh]highs.Var{}
+	etas := map[sh]float64{}
 	use := map[sh]highs.Var{}
 	capTerms := map[geo.City][]highs.Term{}
 	slotTerms := map[geo.City][]highs.Term{}
@@ -536,7 +540,7 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 			k := sh{s, city}
 			bigM := s.need / eta[city]
 			f := m.Var(0, bigM, 1e-6, highs.Continuous)
-			flow[k] = f
+			flow[k], etas[k] = f, eta[city]
 			cover = append(cover, highs.Term{V: f, C: eta[city]})
 			capTerms[city] = append(capTerms[city], highs.Term{V: f, C: 1})
 			if s.hasIn && city == s.ingress {
@@ -604,19 +608,28 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 	}
 	c.Solves++
 
-	p := &plan{flows: map[fleet.SwarmID]map[geo.City]float64{}, keep: map[fleet.RelayID]bool{}, viewers: map[fleet.SwarmID]float64{}}
+	p := &plan{flows: map[fleet.SwarmID]map[geo.City]float64{}, supply: map[geo.City]float64{}, keep: map[fleet.RelayID]bool{}, viewers: map[fleet.SwarmID]float64{}}
 	for _, s := range swarms {
 		p.viewers[s.rep.ID] = float64(s.rep.ViewerCount())
-	}
-	for k, f := range flow {
-		if x := sol.Value(f); x > 1e-6 {
-			if z, ok := use[k]; ok && sol.Value(z) < 0.5 {
+		eta := map[geo.City]float64{}
+		for _, city := range cities {
+			k := sh{s, city}
+			f, ok := flow[k]
+			if !ok {
 				continue
 			}
-			if p.flows[k.s.rep.ID] == nil {
-				p.flows[k.s.rep.ID] = map[geo.City]float64{}
+			x := sol.Value(f)
+			if z, ok := use[k]; x <= 1e-6 || ok && sol.Value(z) < 0.5 {
+				continue
 			}
-			p.flows[k.s.rep.ID][k.city] = x
+			if p.flows[s.rep.ID] == nil {
+				p.flows[s.rep.ID] = map[geo.City]float64{}
+			}
+			p.flows[s.rep.ID][city], eta[city] = x, etas[k]
+		}
+		cut := covering(p.flows[s.rep.ID], eta, s.need, cities)
+		for _, city := range cities {
+			p.supply[city] += cut[city]
 		}
 	}
 	for id, k := range keep {
@@ -786,6 +799,27 @@ func (c *Controller) apply(now time.Time, v *fleet.View) *fleet.Desired {
 		}
 	}
 	return d
+}
+
+// covering cuts a swarm's flows at each hub, which reach its viewers at
+// eta, to those that cover its need: the solve leaves flows past the need
+// where they cost nothing.
+func covering(flows, eta map[geo.City]float64, need float64, cities []geo.City) map[geo.City]float64 {
+	covered := 0.0
+	for _, city := range cities {
+		covered += eta[city] * flows[city]
+	}
+	cut := 1.0
+	if covered > need {
+		cut = need / covered
+	}
+	out := map[geo.City]float64{}
+	for _, city := range cities {
+		if x, ok := flows[city]; ok {
+			out[city] = x * cut
+		}
+	}
+	return out
 }
 
 // letGo lets r go at its term's end: it cancels a term with notice ahead

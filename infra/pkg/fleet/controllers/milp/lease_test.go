@@ -6,6 +6,7 @@ package milp
 import (
 	"bytes"
 	"context"
+	"math"
 	"math/rand/v2"
 	"slices"
 	"testing"
@@ -316,5 +317,19 @@ func TestUsageBlocks(t *testing.T) {
 	}
 	if own != 1 || u.blocks("Nowhere") != nil {
 		t.Errorf("blocks own %v of the hours", own)
+	}
+}
+
+func TestCovering(t *testing.T) {
+	cities := []geo.City{geo.London, geo.Frankfurt, geo.Tokyo}
+	flows := map[geo.City]float64{geo.London: 600, geo.Frankfurt: 600}
+	eta := map[geo.City]float64{geo.London: 1, geo.Frankfurt: 0.5}
+	got := covering(flows, eta, 600, cities)
+	// 600 + 0.5×600 covers 900 of 600: each hub sends two thirds.
+	if len(got) != 2 || math.Abs(got[geo.London]-400) > 1e-9 || math.Abs(got[geo.Frankfurt]-400) > 1e-9 {
+		t.Errorf("past the need, supply %v, want 400 from each", got)
+	}
+	if got := covering(flows, eta, 1000, cities); got[geo.London] != 600 || got[geo.Frankfurt] != 600 {
+		t.Errorf("short of the need, supply %v, want the flows", got)
 	}
 }
