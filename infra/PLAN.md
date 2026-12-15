@@ -28,9 +28,22 @@ Forward-looking work only. What exists is described by the code.
 - Put each account's configured limits in snapshots: Hetzner and Vultr
   report no quotas, so the sim lets a fleet grow past what the accounts
   allow.
-- Measure relay egress for the plans without a measurement, which the sim
-  and controllers size from their NIC or CPU count, and record it in
-  `calibration.yaml`.
+- Measure relay egress on one 4 vCPU / 8 GB hourly cloud plan per vendor
+  (Hetzner cx33, or cpx32 while cx33 is out of stock; OVH d2-8; Vultr
+  vhp-4c-8gb-amd): the network's ceiling in Mbps and kpps by iperf3 to
+  peers at the vendor, and strims-svc's relay Mbps per CPU on that
+  hardware. Record each vendor's Mbps per CPU in `calibration.yaml` for
+  all its plans, capacity linear in CPUs up to the network's ceiling.
+  Today only cx23 has a figure, typed by hand; the rest are half their
+  NIC or 100 Mbps per CPU.
+- Record every account's availability on a schedule, across restarts:
+  when each offer (plan at location) turns orderable and when it sells
+  out. Seed it with the trackers' history: vps-in-stock.ovh (OVH's 2027
+  VPSes, 30 days of per-datacenter windows) and radar.iodev.org (Hetzner
+  Cloud capacity).
+- Fit each offer's stock from that record: the time between its windows
+  and their length, and from them the expected wait until it is next
+  orderable.
 - Measure create-to-running times for the offers the sim gives per-kind
   default lead times.
 - Metal: write a Hetzner Robot driver.
@@ -70,11 +83,9 @@ Forward-looking work only. What exists is described by the code.
   announced ahead.
 - Bill OVH VPSes as OVH does: the first payment is a full month, and a
   bought VPS's `serviceInfos` shows whether renewals then fall on the 1st.
-- Draw each offer's stock from the accounts' availability over time. The
-  sim sells every offer but for its `sold_out` process, while the
-  2026-12-14 snapshot shows 0 of 80 ovh_ca_vps and 2 of 100 ovh_us_vps
-  offers orderable, and Hetzner's cx plans are orderable only now and then;
-  record the live accounts' availability on a schedule to fit it.
+- Draw each offer's stock from its fitted windows, in place of the
+  `sold_out` process, so a controller meets VPS and cx stock as the live
+  accounts do.
 
 ## Controllers
 
@@ -99,6 +110,24 @@ Forward-looking work only. What exists is described by the code.
   instances): its swarms sit on fewer relays, and capping holds at
   1000 Mbps makes it worse. Settle it before enabling Lease where VPS stock
   is short.
-- milp: value holding a node of a scarce offer (Hetzner's cx, OVH VPSes)
-  by how rarely the offer is orderable, so the lease plan keeps one through
-  a slack month it would otherwise give up and fail to buy back.
+- milp: plan in classes of equivalent offers at a hub, a scarce one with
+  a stocked one of its capacity (OVH's VPS-2 2027 with d2-8; Hetzner's
+  cx33 with cpx32). A class's node costs its stocked member until the
+  scarce one's expected wait ends, and the scarce one after. Every plan,
+  the lease plan's included, prices scarce members this way, so none
+  leaves the catalog while out of stock.
+- reconcile: fill each class's nodes with its cheapest orderable member,
+  and when a cheaper member turns orderable, buy it, move the replaced
+  node's swarms and routes to it, and retire the replaced node at its
+  term's end.
+- milp: while a planned node boots, put the demand its hub can't take on
+  serving relays with room at the swarm's other hubs, and give a swarm
+  new since the last solve the nearest relay with room. Today `apply`
+  leaves it unplaced until the planned node serves (a lead time of ~5 min
+  plus up to a minute's step), or until the next solve.
+- milp: retune `Headroom` (0.4 of the stream rate, added to the relay
+  share) and `Util` (0.7), which together plan ~2.4× the expected relay
+  egress, against measured capacity; the fitted stall curve's knee is at
+  slack 0.96. In the month scenario (18 days) plain milp runs at 0.30 of
+  its capacity, and carrying the same egress on d2-8 at 70 % would cost
+  27 % of its bill.
