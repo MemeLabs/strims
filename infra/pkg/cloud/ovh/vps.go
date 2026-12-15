@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -114,10 +115,16 @@ type VPS struct {
 	market *market
 	// boots are the specs of the VPSes ordered and not yet rebuilt, by name.
 	boots map[string]boot
-	// rebuilds are the rebuild tasks in flight, by serviceName.
+	// rebuilds are the VPSes rebuilt, by serviceName: the task while it runs,
+	// 0 once done.
 	rebuilds map[string]int64
 	// delivered are the orders' serviceNames.
 	delivered map[int64]string
+	// placed are the orders' dates.
+	placed map[int64]time.Time
+	// cancels are the names deleted before their VPS was delivered, to
+	// cancel once it is.
+	cancels map[string]bool
 }
 
 var _ cloud.Provider = (*VPS)(nil)
@@ -141,6 +148,8 @@ func NewVPS(name string, c VPSConfig, base *http.Client) (*VPS, error) {
 		boots:     map[string]boot{},
 		rebuilds:  map[string]int64{},
 		delivered: map[int64]string{},
+		placed:    map[int64]time.Time{},
+		cancels:   map[string]bool{},
 	}, nil
 }
 
@@ -350,8 +359,12 @@ func vpsTermsOf(p vpsCatalogPlan, addons map[string][]vpsPricing, money func(int
 			}
 			best, bestRate, bestSetup := "", int64(0), int64(0)
 			for _, a := range f.Addons {
+				if strings.Contains(a, "-windows") || strings.Contains(a, "-storage-remote") {
+					// Linux on local storage, which the stock counts.
+					continue
+				}
 				r, ok := vpsPricingOf(addons[a], "renew", x.Mode)
-				if !ok || best != "" && r.net() >= bestRate {
+				if !ok || best != "" && (r.net() > bestRate || r.net() == bestRate && a > best) {
 					continue
 				}
 				best, bestRate, bestSetup = a, r.net(), 0
@@ -515,6 +528,16 @@ type vpsState struct {
 	rebuild string
 }
 
+// statusExpired is OVH's status for a service past its expiry.
+const statusExpired = 460
+
+// gone is whether err is OVH's answer for a service that is no more.
+func gone(err error) bool {
+	var e *apiError
+	return errors.Is(err, cloud.ErrNotFound) || errors.As(err, &e) && e.Status == statusExpired
+}
+
+// loadVPS reads a VPS; on an error past its first read, what it read.
 func (v *VPS) loadVPS(ctx context.Context, sn string) (*vpsState, error) {
 	s := &vpsState{sn: sn}
 	path := "/vps/" + url.PathEscape(sn)
@@ -522,22 +545,22 @@ func (v *VPS) loadVPS(ctx context.Context, sn string) (*vpsState, error) {
 		return nil, err
 	}
 	if err := v.call(ctx, "GET", path+"/serviceInfos", nil, &s.info); err != nil {
-		return nil, err
+		return s, err
 	}
 	if err := v.call(ctx, "GET", path+"/ips", nil, &s.ips); err != nil {
-		return nil, err
+		return s, err
 	}
 	var dc struct {
 		Name string `json:"name"`
 	}
 	if err := v.call(ctx, "GET", path+"/datacenter", nil, &dc); err != nil {
-		return nil, err
+		return s, err
 	}
 	s.datacenter = dc.Name
 	v.mu.Lock()
 	task, ok := v.rebuilds[sn]
 	v.mu.Unlock()
-	if ok {
+	if ok && task != 0 {
 		var t struct {
 			State string `json:"state"`
 		}
@@ -546,12 +569,12 @@ func (v *VPS) loadVPS(ctx context.Context, sn string) (*vpsState, error) {
 		case errors.Is(err, cloud.ErrNotFound):
 			t.State = "done"
 		case err != nil:
-			return nil, err
+			return s, err
 		}
 		s.rebuild = t.State
 		if t.State == "done" {
 			v.mu.Lock()
-			delete(v.rebuilds, sn)
+			v.rebuilds[sn] = 0
 			v.mu.Unlock()
 		}
 	}
@@ -609,6 +632,8 @@ type ordering struct {
 	records  []cart
 	// created is when the order's first cart was made.
 	created time.Time
+	// claims are the orders its records name; rec's is the oldest.
+	claims []int64
 }
 
 func (o *ordering) carts() []cart {
@@ -659,7 +684,10 @@ func (v *VPS) orderings(ctx context.Context) (map[string]*ordering, error) {
 			o.ordering = &c
 			continue
 		}
-		o.rec.order = r.order
+		if o.rec.order == 0 || r.order < o.rec.order {
+			o.rec.order = r.order
+		}
+		o.claims = append(o.claims, r.order)
 		o.records = append(o.records, c)
 	}
 	return out, nil
@@ -701,7 +729,7 @@ func (v *VPS) keep(ctx context.Context, o *ordering) error {
 		err := v.call(ctx, "PUT", "/order/cart/"+url.PathEscape(c.CartID), map[string]any{
 			"expire": v.now().Add(cartTTL).UTC().Format(cartTime),
 		}, nil)
-		if err != nil {
+		if err != nil && !errors.Is(err, cloud.ErrNotFound) {
 			return err
 		}
 	}
@@ -731,27 +759,74 @@ func (v *VPS) orderDetails(ctx context.Context, order int64) (string, []int64, e
 	return path, ids, err
 }
 
+// placedAt is when an order was placed; zero if OVH has no such order.
+func (v *VPS) placedAt(ctx context.Context, order int64) (time.Time, error) {
+	v.mu.Lock()
+	t, ok := v.placed[order]
+	v.mu.Unlock()
+	if ok {
+		return t, nil
+	}
+	var o struct {
+		Date time.Time `json:"date"`
+	}
+	err := v.call(ctx, "GET", "/me/order/"+strconv.FormatInt(order, 10), nil, &o)
+	if gone(err) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	v.mu.Lock()
+	v.placed[order] = o.Date
+	v.mu.Unlock()
+	return o.Date, nil
+}
+
 // recoverOrder finds the order of a cart checked out without a record: the
 // oldest order since the cart of its plan at its location that no record
 // claims. It writes the record.
 func (v *VPS) recoverOrder(ctx context.Context, o *ordering, claimed map[int64]bool) (int64, error) {
 	var ids []int64
-	from := o.created.Add(-time.Minute).UTC().Format(time.RFC3339)
-	if err := v.call(ctx, "GET", "/me/order?date.from="+url.QueryEscape(from), nil, &ids); err != nil {
+	from := o.created.Add(-time.Minute)
+	if err := v.call(ctx, "GET", "/me/order?date.from="+url.QueryEscape(from.UTC().Format(time.RFC3339)), nil, &ids); err != nil {
 		return 0, err
 	}
+	// The US API ignores date.from: back from the newest to the cart.
 	slices.Sort(ids)
-	for _, id := range ids {
+	var since []int64
+	for _, id := range slices.Backward(ids) {
+		at, err := v.placedAt(ctx, id)
+		if err != nil {
+			return 0, err
+		}
+		if at.IsZero() {
+			continue
+		}
+		if at.Before(from) {
+			break
+		}
+		since = append(since, id)
+	}
+	slices.Reverse(since)
+	for _, id := range since {
 		if claimed[id] {
 			continue
 		}
 		path, ds, err := v.orderDetails(ctx, id)
+		if gone(err) {
+			continue
+		}
 		if err != nil {
 			return 0, err
 		}
 		for _, d := range ds {
 			var it itemDetail
-			if err := v.call(ctx, "GET", path+"/"+strconv.FormatInt(d, 10)+"/extension", nil, &it); err != nil {
+			err := v.call(ctx, "GET", path+"/"+strconv.FormatInt(d, 10)+"/extension", nil, &it)
+			if gone(err) {
+				continue
+			}
+			if err != nil {
 				return 0, err
 			}
 			if it.Order.Plan.Code != o.rec.plan {
@@ -775,7 +850,8 @@ func (v *VPS) recoverOrder(ctx context.Context, o *ordering, claimed map[int64]b
 	return 0, nil
 }
 
-// deliveredAs is a delivered order's serviceName.
+// deliveredAs is a delivered order's serviceName; empty while its details
+// show none.
 func (v *VPS) deliveredAs(ctx context.Context, order int64) (string, error) {
 	v.mu.Lock()
 	sn, ok := v.delivered[order]
@@ -789,7 +865,11 @@ func (v *VPS) deliveredAs(ctx context.Context, order int64) (string, error) {
 	}
 	for _, d := range ds {
 		var od orderDetail
-		if err := v.call(ctx, "GET", path+"/"+strconv.FormatInt(d, 10), nil, &od); err != nil {
+		err := v.call(ctx, "GET", path+"/"+strconv.FormatInt(d, 10), nil, &od)
+		if gone(err) {
+			continue
+		}
+		if err != nil {
 			return "", err
 		}
 		if strings.HasPrefix(od.Domain, "vps") && strings.Contains(od.Domain, ".") {
@@ -799,7 +879,7 @@ func (v *VPS) deliveredAs(ctx context.Context, order int64) (string, error) {
 			return od.Domain, nil
 		}
 	}
-	return "", fmt.Errorf("order %d: no VPS in its details", order)
+	return "", nil
 }
 
 // listed is a node and what acts on it.
@@ -807,6 +887,8 @@ type listed struct {
 	node *cloud.Node
 	vps  *vpsState
 	ord  *ordering
+	// spent is an order OVH cancelled: its carts can go.
+	spent bool
 }
 
 func (v *VPS) List(ctx context.Context) ([]*cloud.Node, error) {
@@ -843,8 +925,8 @@ func (v *VPS) find(ctx context.Context, id string) (*listed, error) {
 }
 
 // list reads the account's VPSes and orders, and moves each order on: it
-// boots a delivered VPS whose spec it holds, and records an order whose
-// record is missing.
+// boots a delivered VPS whose spec it holds, cancels one deleted before
+// delivery, and records an order whose record is missing.
 func (v *VPS) list(ctx context.Context) ([]*listed, error) {
 	var sns []string
 	if err := v.call(ctx, "GET", "/vps", nil, &sns); err != nil {
@@ -856,7 +938,12 @@ func (v *VPS) list(ctx context.Context) ([]*listed, error) {
 	for i, sn := range sns {
 		g.Go(func() error {
 			s, err := v.loadVPS(gctx, sn)
-			if errors.Is(err, cloud.ErrNotFound) {
+			switch {
+			case gone(err):
+				return nil
+			case err != nil && s != nil && !strings.HasPrefix(s.res.DisplayName, managedPrefix):
+				// Not named the fleet's: an order's VPS is read again as
+				// the order's.
 				return nil
 			}
 			vs[i] = s
@@ -881,8 +968,8 @@ func (v *VPS) list(ctx context.Context) ([]*listed, error) {
 	}
 	claimed := map[int64]bool{}
 	for _, o := range os {
-		if o.rec.order != 0 {
-			claimed[o.rec.order] = true
+		for _, id := range o.claims {
+			claimed[id] = true
 		}
 	}
 
@@ -922,14 +1009,34 @@ func (v *VPS) list(ctx context.Context) ([]*listed, error) {
 		n := v.vpsNode(s, o)
 		if managed {
 			n.ID, n.Name, n.Managed = name, name, true
+			if o != nil && o.rec.order != 0 {
+				at, err := v.placedAt(ctx, o.rec.order)
+				if err != nil {
+					return nil, err
+				}
+				if !at.IsZero() {
+					n.CreatedAt = at
+				}
+			}
 		}
 		out = append(out, &listed{node: n, vps: s, ord: o})
 	}
 	return out, nil
 }
 
-// inFlight is a checked-out order whose VPS isn't named yet; nil if its
-// VPS is gone.
+// commitment is the least a term pays for.
+func commitment(term string) time.Duration {
+	switch term {
+	case upfront6:
+		return 6 * cloud.Month
+	case upfront12:
+		return 12 * cloud.Month
+	}
+	return cloud.Month
+}
+
+// inFlight is a checked-out order whose VPS isn't named yet; nil once it is
+// done with.
 func (v *VPS) inFlight(ctx context.Context, name string, o *ordering, bySN map[string]*vpsState, claimed map[int64]bool) (*listed, error) {
 	r := o.rec
 	n := &cloud.Node{
@@ -945,6 +1052,16 @@ func (v *VPS) inFlight(ctx context.Context, name string, o *ordering, bySN map[s
 		CreatedAt: o.created,
 	}
 	l := &listed{node: n, ord: o}
+	v.mu.Lock()
+	cancelled := v.cancels[name]
+	v.mu.Unlock()
+	// unseen is l while its VPS can't be seen.
+	unseen := func() (*listed, error) {
+		if cancelled {
+			n.State = cloud.StateDeleting
+		}
+		return l, nil
+	}
 	if r.order == 0 {
 		id, err := v.recoverOrder(ctx, o, claimed)
 		if err != nil {
@@ -954,10 +1071,17 @@ func (v *VPS) inFlight(ctx context.Context, name string, o *ordering, bySN map[s
 			if v.now().Sub(o.created) > orderGrace {
 				n.State = cloud.StateFailed
 			}
-			return l, nil
+			return unseen()
 		}
 		claimed[id] = true
 		r.order = id
+	}
+	placed, err := v.placedAt(ctx, r.order)
+	if err != nil {
+		return nil, err
+	}
+	if !placed.IsZero() {
+		n.CreatedAt = placed
 	}
 	var status string
 	if err := v.call(ctx, "GET", "/me/order/"+strconv.FormatInt(r.order, 10)+"/status", nil, &status); err != nil {
@@ -965,45 +1089,73 @@ func (v *VPS) inFlight(ctx context.Context, name string, o *ordering, bySN map[s
 	}
 	switch status {
 	case "cancelled", "cancelling":
+		if cancelled {
+			return nil, v.dropCarts(ctx, o.carts())
+		}
 		n.State = cloud.StateFailed
+		l.spent = true
 		return l, nil
 	case "delivered":
 	default:
-		return l, nil
+		return unseen()
 	}
 	sn, err := v.deliveredAs(ctx, r.order)
 	if err != nil {
 		return nil, err
 	}
+	if sn == "" {
+		return unseen()
+	}
 	s := bySN[sn]
 	if s == nil {
 		s, err = v.loadVPS(ctx, sn)
-		if errors.Is(err, cloud.ErrNotFound) {
-			// Delivered and gone: its records are spent.
+		switch {
+		case gone(err) && !placed.IsZero() && v.now().Sub(placed) < commitment(r.term):
+			// Delivered and not shown yet: it can't have expired.
+			return unseen()
+		case gone(err):
+			// Gone at its expiry: its records are spent.
 			return nil, v.dropCarts(ctx, o.carts())
-		}
-		if err != nil {
+		case err != nil:
 			return nil, err
 		}
 	}
 	l.vps = s
+	deleting := s.info.Renew != nil && s.info.Renew.DeleteAtExpiration
+	if cancelled && !deleting {
+		err := v.cancel(ctx, s)
+		if err != nil && ctx.Err() != nil {
+			return nil, err
+		}
+		deleting = err == nil
+	}
 	v.mu.Lock()
 	b, ok := v.boots[name]
+	if deleting {
+		delete(v.cancels, name)
+		delete(v.boots, name)
+	}
 	v.mu.Unlock()
+	vn := v.vpsNode(s, o)
+	vn.ID, vn.Name, vn.Managed, vn.CreatedAt = name, name, true, n.CreatedAt
+	l.node = vn
+	if deleting || cancelled {
+		vn.State = cloud.StateDeleting
+		return l, nil
+	}
 	if ok {
 		if err := v.boot(ctx, s, name, b); err != nil && ctx.Err() != nil {
 			return nil, err
 		}
-	}
-	vn := v.vpsNode(s, o)
-	vn.ID, vn.Name, vn.Managed = name, name, true
-	if strings.HasPrefix(s.res.DisplayName, managedPrefix) {
+		vn = v.vpsNode(s, o)
+		vn.ID, vn.Name, vn.Managed, vn.CreatedAt = name, name, true, n.CreatedAt
 		l.node = vn
+	}
+	if strings.HasPrefix(s.res.DisplayName, managedPrefix) {
 		return l, nil
 	}
 	vn.State = cloud.StateProvisioning
 	vn.Unbooted = !ok
-	l.node = vn
 	return l, nil
 }
 
@@ -1084,14 +1236,23 @@ func osName(image string) string {
 }
 
 // postInstall is the script a rebuild runs on first boot: user data
-// starting #! as is, other user data seeded for cloud-init to run on a
-// reboot.
-func postInstall(userData []byte) string {
+// starting #! as is; other user data, and the SSH keys past the one the
+// rebuild installs, seeded for cloud-init to run on a reboot.
+func postInstall(userData []byte, keys []string) string {
 	switch {
-	case len(userData) == 0:
+	case len(userData) == 0 && len(keys) <= 1:
 		return ""
 	case strings.HasPrefix(string(userData), "#!"):
 		return string(userData)
+	case len(userData) == 0:
+		userData = []byte("#cloud-config\n")
+	}
+	meta := ""
+	if len(keys) > 1 {
+		// JSON is YAML.
+		k, _ := json.Marshal(keys)
+		meta = `echo '` + base64.StdEncoding.EncodeToString([]byte("public-keys: "+string(k)+"\n")) + `' | base64 -d >>"$seed/meta-data"
+`
 	}
 	return `#!/bin/sh
 set -eu
@@ -1099,7 +1260,7 @@ seed=/var/lib/cloud/seed/nocloud
 mkdir -p "$seed"
 echo '` + base64.StdEncoding.EncodeToString(userData) + `' | base64 -d >"$seed/user-data"
 echo "instance-id: strims-$(date +%s)" >"$seed/meta-data"
-echo 'datasource_list: [NoCloud, None]' >/etc/cloud/cloud.cfg.d/90-strims.cfg
+` + meta + `echo 'datasource_list: [NoCloud, None]' >/etc/cloud/cloud.cfg.d/90-strims.cfg
 cloud-init clean --logs --reboot
 `
 }
@@ -1171,8 +1332,8 @@ func (v *VPS) Create(ctx context.Context, spec cloud.NodeSpec) (*cloud.Node, err
 	switch {
 	case term != monthly:
 		return nil, fmt.Errorf("term %q: %w", spec.Term, cloud.ErrUnsupported)
-	case len(spec.SSHKeys) > 1:
-		return nil, fmt.Errorf("%d ssh keys: %w", len(spec.SSHKeys), cloud.ErrUnsupported)
+	case len(spec.SSHKeys) > 1 && strings.HasPrefix(string(spec.UserData), "#!"):
+		return nil, fmt.Errorf("%d ssh keys beside a script: %w", len(spec.SSHKeys), cloud.ErrUnsupported)
 	case spec.NoIPv4:
 		return nil, fmt.Errorf("ipv6-only: %w", cloud.ErrUnsupported)
 	case spec.Firewall != "":
@@ -1180,8 +1341,8 @@ func (v *VPS) Create(ctx context.Context, spec cloud.NodeSpec) (*cloud.Node, err
 	case spec.Name == "" || strings.ContainsAny(spec.Name, "/.") || len(managedPrefix+spec.Name) > maxDisplayName:
 		return nil, fmt.Errorf("name %q: %w", spec.Name, cloud.ErrUnsupported)
 	}
-	b := boot{image: osName(spec.Image), script: postInstall(spec.UserData)}
-	if len(spec.SSHKeys) == 1 {
+	b := boot{image: osName(spec.Image), script: postInstall(spec.UserData, spec.SSHKeys)}
+	if len(spec.SSHKeys) > 0 {
 		b.key = spec.SSHKeys[0]
 	}
 	ls, err := v.list(ctx)
@@ -1421,8 +1582,8 @@ func (v *VPS) SetLabels(context.Context, string, map[string]string) (*cloud.Node
 }
 
 // Delete cancels a managed VPS at the end of its paid period; OVH removes
-// it then. An order not yet delivered can't be cancelled; a failed one's
-// carts go.
+// it then. One not yet named is cancelled as List sees it delivered; the
+// carts of an order OVH cancelled go.
 func (v *VPS) Delete(ctx context.Context, id string) error {
 	l, err := v.find(ctx, id)
 	if err != nil {
@@ -1431,16 +1592,33 @@ func (v *VPS) Delete(ctx context.Context, id string) error {
 	switch {
 	case !l.node.Managed:
 		return fmt.Errorf("vps %s: %w", id, cloud.ErrUnmanaged)
-	case l.vps == nil && l.node.State == cloud.StateFailed:
+	case l.spent:
 		return v.dropCarts(ctx, l.ord.carts())
-	case l.vps == nil:
-		return fmt.Errorf("vps %s: its order isn't delivered yet", id)
 	case l.node.State == cloud.StateDeleting:
 		return nil
-	case l.vps.info.Renew == nil:
-		return fmt.Errorf("vps %s: no renewal to cancel", id)
 	}
-	r := *l.vps.info.Renew
+	v.mu.Lock()
+	delete(v.boots, id)
+	if l.vps == nil || !strings.HasPrefix(l.vps.res.DisplayName, managedPrefix) {
+		v.cancels[id] = true
+	}
+	v.mu.Unlock()
+	if l.vps == nil {
+		return nil
+	}
+	return v.cancel(ctx, l.vps)
+}
+
+// cancel has OVH delete s at the end of its paid period.
+func (v *VPS) cancel(ctx context.Context, s *vpsState) error {
+	if s.info.Renew == nil {
+		return fmt.Errorf("vps %s: no renewal to cancel", s.sn)
+	}
+	r := *s.info.Renew
 	r.DeleteAtExpiration = true
-	return v.call(ctx, "PUT", "/vps/"+url.PathEscape(l.vps.sn)+"/serviceInfos", map[string]any{"renew": r}, nil)
+	if err := v.call(ctx, "PUT", "/vps/"+url.PathEscape(s.sn)+"/serviceInfos", map[string]any{"renew": r}, nil); err != nil {
+		return err
+	}
+	s.info.Renew = &r
+	return nil
 }

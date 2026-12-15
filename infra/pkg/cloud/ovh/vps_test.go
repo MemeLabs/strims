@@ -6,7 +6,9 @@ package ovh
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/netip"
 	"slices"
@@ -150,7 +152,7 @@ func TestVPSMarketCA(t *testing.T) {
 // running drives n's order until it runs.
 func running(t *testing.T, v *VPS, id string) *cloud.Node {
 	t.Helper()
-	for range 10 {
+	for range 20 {
 		n, err := v.Get(context.Background(), id)
 		if err != nil {
 			t.Fatal(err)
@@ -177,7 +179,7 @@ func TestVPSLifecycle(t *testing.T) {
 		}
 	}
 	if c == nil || c.Plan != vpsSpec.Plan || c.Config["vps_datacenter"] != "US-EAST-VA" || c.Config["vps_os"] != "Ubuntu 24.04" ||
-		!slices.Equal(c.Options, []string{"option-linux", "option-backup-1"}) {
+		!slices.Equal(c.Options, []string{"option-linux", "option-backup-1", "option-storage-local"}) {
 		t.Errorf("order cart = %+v", c)
 	}
 	var sn string
@@ -207,7 +209,7 @@ func TestVPSNode(t *testing.T) {
 	}
 	n := running(t, v, vpsSpec.Name)
 	if n.ID != vpsSpec.Name || n.Name != vpsSpec.Name || !n.Managed || n.Location != "US-EAST-VA" || n.Plan != "vps-2027-model1" || n.Term != monthly ||
-		!n.CreatedAt.Equal(time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)) || !n.PaidThrough.Equal(time.Date(2027, 1, 11, 0, 0, 0, 0, time.UTC)) {
+		!n.CreatedAt.Equal(now) || !n.PaidThrough.Equal(time.Date(2027, 1, 11, 0, 0, 0, 0, time.UTC)) {
 		t.Errorf("node = %+v", n)
 	}
 	if !slices.Equal(n.IPv4, []netip.Addr{netip.MustParseAddr("203.0.113.9")}) || !slices.Equal(n.IPv6, []netip.Addr{netip.MustParseAddr("2001:db8::9")}) {
@@ -215,7 +217,7 @@ func TestVPSNode(t *testing.T) {
 	}
 
 	// A fresh driver finds it by its displayName and record.
-	if n, err := f.provider().Get(ctx, vpsSpec.Name); err != nil || n.State != cloud.StateRunning || n.Plan != "vps-2027-model1" || n.Unbooted {
+	if n, err := f.provider().Get(ctx, vpsSpec.Name); err != nil || n.State != cloud.StateRunning || n.Plan != "vps-2027-model1" || n.Unbooted || !n.CreatedAt.Equal(now) {
 		t.Errorf("Get after restart = %+v, %v", n, err)
 	}
 
@@ -231,13 +233,18 @@ func TestVPSNode(t *testing.T) {
 		}
 	}
 
-	// Gone at its expiry, it leaves no records.
+	// Gone within its term, it can only be a delivery not shown yet; gone
+	// at its expiry, it leaves no records.
 	if err := v.Delete(ctx, vpsSpec.Name); err != nil {
 		t.Fatal(err)
 	}
 	for _, o := range f.orders {
 		delete(f.vpses, o.VPS)
 	}
+	if n, err := v.Get(ctx, vpsSpec.Name); err != nil || n.State != cloud.StateProvisioning || len(f.carts) == 0 {
+		t.Errorf("Get gone within its term = %+v, %v", n, err)
+	}
+	v.now = func() time.Time { return now.Add(cloud.Month + 24*time.Hour) }
 	if _, err := v.Get(ctx, vpsSpec.Name); !errors.Is(err, cloud.ErrNotFound) {
 		t.Errorf("Get after expiry = %v", err)
 	}
@@ -352,8 +359,8 @@ func TestVPSCancelledOrder(t *testing.T) {
 	if _, err := v.Create(ctx, vpsSpec); err != nil {
 		t.Fatal(err)
 	}
-	if err := v.Delete(ctx, vpsSpec.Name); err == nil {
-		t.Error("Delete before delivery succeeded")
+	if n, err := v.Get(ctx, vpsSpec.Name); err != nil || n.State != cloud.StateProvisioning {
+		t.Fatalf("Get = %+v, %v", n, err)
 	}
 	n, err := v.Get(ctx, vpsSpec.Name)
 	if err != nil || n.State != cloud.StateFailed {
@@ -364,6 +371,245 @@ func TestVPSCancelledOrder(t *testing.T) {
 	}
 	if _, err := v.Get(ctx, vpsSpec.Name); !errors.Is(err, cloud.ErrNotFound) || len(f.carts) != 0 {
 		t.Errorf("Get after Delete = %v, carts %+v", err, f.carts)
+	}
+
+	// Deleted before OVH cancels it, it goes as it's cancelled.
+	f = newFakeVPSAPI(t)
+	f.cancel = true
+	v = f.provider()
+	if _, err := v.Create(ctx, vpsSpec); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Delete(ctx, vpsSpec.Name); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.Get(ctx, vpsSpec.Name); !errors.Is(err, cloud.ErrNotFound) || len(f.carts) != 0 {
+		t.Errorf("Get after the cancellation = %v, carts %+v", err, f.carts)
+	}
+}
+
+// lastOrder is f's newest order.
+func lastOrder(f *fakeVPSAPI) *fakeOrder {
+	var o *fakeOrder
+	for _, x := range f.orders {
+		if o == nil || x.ID > o.ID {
+			o = x
+		}
+	}
+	return o
+}
+
+// TestVPSDeliveryLag: an order delivered before its VPS shows is in flight
+// still, and buying its name again buys nothing.
+func TestVPSDeliveryLag(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeVPSAPI(t)
+	f.lag = true
+	if _, err := f.provider().Create(ctx, vpsSpec); err != nil {
+		t.Fatal(err)
+	}
+	v := f.provider()
+	for range 3 {
+		if n, err := v.Get(ctx, vpsSpec.Name); err != nil || n.State != cloud.StateProvisioning || n.Unbooted {
+			t.Fatalf("Get = %+v, %v", n, err)
+		}
+	}
+	o := lastOrder(f)
+	if o.Status != "delivered" || len(f.carts) == 0 {
+		t.Fatalf("order %+v, carts %+v", o, f.carts)
+	}
+	if _, err := v.Create(ctx, vpsSpec); !errors.Is(err, cloud.ErrExists) || len(f.orders) != 1 {
+		t.Fatalf("Create again = %v; orders %+v", err, f.orders)
+	}
+	clear(f.hidden)
+	running(t, v, vpsSpec.Name)
+	if len(f.Rebuilds[o.VPS]) != 1 {
+		t.Errorf("rebuilds = %+v", f.Rebuilds)
+	}
+}
+
+// TestVPSDeleteBeforeDelivery: a node deleted in flight is cancelled on
+// delivery, never booted.
+func TestVPSDeleteBeforeDelivery(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeVPSAPI(t)
+	v := f.provider()
+	if _, err := v.Create(ctx, vpsSpec); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.Delete(ctx, vpsSpec.Name); err != nil {
+		t.Fatal(err)
+	}
+	for range 4 {
+		if n, err := v.Get(ctx, vpsSpec.Name); err != nil || n.State != cloud.StateDeleting || n.Unbooted {
+			t.Fatalf("Get = %+v, %v", n, err)
+		}
+	}
+	o := lastOrder(f)
+	if r := f.Renews[o.VPS]; len(r) != 1 || !r[0].DeleteAtExpiration || len(f.Rebuilds) != 0 {
+		t.Errorf("renews %+v, rebuilds %+v", r, f.Rebuilds)
+	}
+	if n, err := f.provider().Get(ctx, vpsSpec.Name); err != nil || n.State != cloud.StateDeleting || n.Unbooted {
+		t.Errorf("Get after restart = %+v, %v", n, err)
+	}
+}
+
+// TestVPSDeleteUnbooted: a delivered VPS deleted before its boot stays
+// unbooted.
+func TestVPSDeleteUnbooted(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeVPSAPI(t)
+	if _, err := f.provider().Create(ctx, vpsSpec); err != nil {
+		t.Fatal(err)
+	}
+	f.deliver(lastOrder(f))
+	v := f.provider()
+	if err := v.Delete(ctx, vpsSpec.Name); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []*VPS{v, f.provider()} {
+		if n, err := v.Get(ctx, vpsSpec.Name); err != nil || n.State != cloud.StateDeleting || n.Unbooted {
+			t.Errorf("Get = %+v, %v", n, err)
+		}
+		if _, err := v.Create(ctx, vpsSpec); !errors.Is(err, cloud.ErrExists) || len(f.Rebuilds) != 0 {
+			t.Errorf("Create = %v, rebuilds %+v", err, f.Rebuilds)
+		}
+	}
+}
+
+// TestVPSUnmatchedOrder: an order checked out that recovery can't match
+// fails, and its delete keeps its carts for a later match.
+func TestVPSUnmatchedOrder(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeVPSAPI(t)
+	f.failRecords = 1
+	if _, err := f.provider().Create(ctx, vpsSpec); err != nil {
+		t.Fatal(err)
+	}
+	o := lastOrder(f)
+	dc := o.DC
+	o.DC = "elsewhere"
+	v := f.provider()
+	v.now = func() time.Time { return now.Add(2 * orderGrace) }
+	if n, err := v.Get(ctx, vpsSpec.Name); err != nil || n.State != cloud.StateFailed {
+		t.Fatalf("Get = %+v, %v", n, err)
+	}
+	if err := v.Delete(ctx, vpsSpec.Name); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := v.Get(ctx, vpsSpec.Name); err != nil || n.State != cloud.StateDeleting || len(f.carts) == 0 {
+		t.Fatalf("Get after Delete = %+v, %v; carts %+v", n, err, f.carts)
+	}
+	o.DC = dc
+	for range 4 {
+		if n, err := v.Get(ctx, vpsSpec.Name); err != nil || n.State != cloud.StateDeleting {
+			t.Fatalf("Get matched = %+v, %v", n, err)
+		}
+	}
+	if r := f.Renews[o.VPS]; len(r) != 1 || !r[0].DeleteAtExpiration || len(f.Rebuilds) != 0 {
+		t.Errorf("renews %+v, rebuilds %+v", r, f.Rebuilds)
+	}
+}
+
+// TestVPSRenameRetry: a rename that fails is retried without another
+// rebuild.
+func TestVPSRenameRetry(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeVPSAPI(t)
+	f.failRenames = 3
+	v := f.provider()
+	if _, err := v.Create(ctx, vpsSpec); err != nil {
+		t.Fatal(err)
+	}
+	running(t, v, vpsSpec.Name)
+	sn := lastOrder(f).VPS
+	if len(f.Rebuilds[sn]) != 1 || f.vpses[sn].DisplayName != managedPrefix+vpsSpec.Name {
+		t.Errorf("rebuilds %+v, displayName %q", f.Rebuilds[sn], f.vpses[sn].DisplayName)
+	}
+}
+
+// TestVPSForeignErrors: a VPS not the fleet's can't fail List; one of the
+// fleet's can.
+func TestVPSForeignErrors(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeVPSAPI(t)
+	for id := range int64(2) {
+		f.orders[id+1] = &fakeOrder{ID: id + 1}
+		f.deliver(f.orders[id+1])
+	}
+	f.expired["vps-1.vps.ovh.us"] = true
+	f.failing["vps-2.vps.ovh.us"] = true
+	v := f.provider()
+	if ns, err := v.List(ctx); err != nil || len(ns) != 0 {
+		t.Fatalf("List = %+v, %v", ns, err)
+	}
+	if _, err := v.Create(ctx, vpsSpec); err != nil {
+		t.Fatal(err)
+	}
+	running(t, v, vpsSpec.Name)
+	f.failing[lastOrder(f).VPS] = true
+	if _, err := v.List(ctx); err == nil {
+		t.Error("List with the fleet's VPS failing succeeded")
+	}
+}
+
+// TestVPSExpired: past its term, a VPS that answers as expired is gone,
+// with its records.
+func TestVPSExpired(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeVPSAPI(t)
+	v := f.provider()
+	if _, err := v.Create(ctx, vpsSpec); err != nil {
+		t.Fatal(err)
+	}
+	running(t, v, vpsSpec.Name)
+	if err := v.Delete(ctx, vpsSpec.Name); err != nil {
+		t.Fatal(err)
+	}
+	f.expired[lastOrder(f).VPS] = true
+	v.now = func() time.Time { return now.Add(cloud.Month + 24*time.Hour) }
+	if ns, err := v.List(ctx); err != nil || len(ns) != 0 || len(f.carts) != 0 {
+		t.Errorf("List = %+v, %v; carts %+v", ns, err, f.carts)
+	}
+}
+
+// TestVPSOptions: a plan is ordered with Linux on local storage, the stock
+// counted, whatever the other options cost.
+func TestVPSOptions(t *testing.T) {
+	var p vpsCatalogPlan
+	var addons map[string][]vpsPricing
+	if err := errors.Join(
+		json.Unmarshal([]byte(`{"planCode": "p", "pricings": [{"capacities": ["renew"], "mode": "default", "price": 100, "repeat": {"min": 1}}],
+			"addonFamilies": [
+			 {"name": "os", "mandatory": true, "addons": ["option-windows-p", "option-linux"]},
+			 {"name": "storage", "mandatory": true, "addons": ["option-storage-remote-2027", "option-storage-local-p"]}]}`), &p),
+		json.Unmarshal([]byte(`{
+			"option-windows-p": [{"capacities": ["renew"], "mode": "default", "price": 0}],
+			"option-linux": [{"capacities": ["renew"], "mode": "default", "price": 0}],
+			"option-storage-remote-2027": [{"capacities": ["renew"], "mode": "default", "price": 0}],
+			"option-storage-local-p": [{"capacities": ["renew"], "mode": "default", "price": 5}]}`), &addons),
+	); err != nil {
+		t.Fatal(err)
+	}
+	terms, options := vpsTermsOf(p, addons, func(n int64) cloud.Money { return cloud.Money{Amount: float64(n), Currency: "USD"} })
+	if len(terms) != 1 || terms[0].Rate.Amount != 105 || !slices.Equal(options[monthly], []string{"option-linux", "option-storage-local-p"}) {
+		t.Errorf("terms %+v, options %v", terms, options)
+	}
+}
+
+// TestOrderingsClaims: a name's records all claim their orders; the oldest
+// is the name's.
+func TestOrderingsClaims(t *testing.T) {
+	f := newFakeVPSAPI(t)
+	r := record{name: "a", plan: vpsSpec.Plan, location: vpsSpec.Location, term: monthly}
+	for i, order := range []int64{3, 5} {
+		r.order = order
+		id := fmt.Sprintf("cart-%d", i)
+		f.carts[id] = &fakeCart{ID: id, Description: r.description(), Expire: now.Add(cartTTL), Assigned: true, Config: map[string]string{}}
+	}
+	os, err := f.provider().orderings(context.Background())
+	if err != nil || os["a"] == nil || os["a"].rec.order != 3 || !slices.Equal(slices.Sorted(slices.Values(os["a"].claims)), []int64{3, 5}) {
+		t.Errorf("orderings = %+v, %v", os["a"], err)
 	}
 }
 
@@ -453,7 +699,9 @@ func TestVPSCreateRefusals(t *testing.T) {
 		want error
 	}{
 		{"prepaid", func(s *cloud.NodeSpec) { s.Term = upfront6 }, cloud.ErrUnsupported},
-		{"two keys", func(s *cloud.NodeSpec) { s.SSHKeys = []string{cloudtest.SSHKey, cloudtest.SSHKey} }, cloud.ErrUnsupported},
+		{"two keys and a script", func(s *cloud.NodeSpec) {
+			s.SSHKeys, s.UserData = []string{cloudtest.SSHKey, cloudtest.SSHKey}, []byte("#!/bin/sh\n")
+		}, cloud.ErrUnsupported},
 		{"ipv6-only", func(s *cloud.NodeSpec) { s.NoIPv4 = true }, cloud.ErrUnsupported},
 		{"long name", func(s *cloud.NodeSpec) { s.Name = strings.Repeat("n", maxDisplayName) }, cloud.ErrUnsupported},
 		{"sold out", func(s *cloud.NodeSpec) { s.Location = "US-WEST-OR" }, cloud.ErrSoldOut},
@@ -472,16 +720,28 @@ func TestVPSCreateRefusals(t *testing.T) {
 }
 
 func TestPostInstall(t *testing.T) {
-	if s := postInstall([]byte("#!/bin/sh\necho hi\n")); s != "#!/bin/sh\necho hi\n" {
+	keys := []string{cloudtest.SSHKey, "ssh-ed25519 AAAAsecond a # comment"}
+	if s := postInstall([]byte("#!/bin/sh\necho hi\n"), keys[:1]); s != "#!/bin/sh\necho hi\n" {
 		t.Errorf("script = %q", s)
 	}
-	if s := postInstall(nil); s != "" {
+	if s := postInstall(nil, keys[:1]); s != "" {
 		t.Errorf("no user data = %q", s)
 	}
 	data := []byte("#cloud-config\nruncmd: [\"echo 'hi'\"]\n")
-	s := postInstall(data)
+	s := postInstall(data, keys[:1])
 	enc := base64.StdEncoding.EncodeToString(data)
-	if !strings.HasPrefix(s, "#!/bin/sh\n") || !strings.Contains(s, "echo '"+enc+"' | base64 -d") || !strings.Contains(s, "cloud-init clean --logs --reboot") {
+	if !strings.HasPrefix(s, "#!/bin/sh\n") || !strings.Contains(s, "echo '"+enc+"' | base64 -d") || !strings.Contains(s, "cloud-init clean --logs --reboot") ||
+		strings.Contains(s, ">>") {
+		t.Errorf("script = %q", s)
+	}
+	// Keys past the rebuild's one go in the seed's meta-data.
+	meta := base64.StdEncoding.EncodeToString([]byte(`public-keys: ["` + keys[0] + `","` + keys[1] + `"]` + "\n"))
+	for _, d := range [][]byte{data, nil} {
+		if s := postInstall(d, keys); !strings.Contains(s, "echo '"+meta+"' | base64 -d >>\"$seed/meta-data\"") {
+			t.Errorf("script for %q = %q", d, s)
+		}
+	}
+	if s := postInstall(nil, keys); !strings.Contains(s, base64.StdEncoding.EncodeToString([]byte("#cloud-config\n"))) {
 		t.Errorf("script = %q", s)
 	}
 }

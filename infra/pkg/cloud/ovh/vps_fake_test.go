@@ -18,10 +18,10 @@ import (
 )
 
 // fakeVPSAPI is OVH's VPS, cart and order API in memory, for account
-// subsidiary US. Only assigned carts list, and an update's expiry must have
-// a numeric offset. An order moves on each time its status is read: checking,
-// delivering, then delivered with its VPS; a rebuild task on each read:
-// todo, doing, done.
+// subsidiary US. Only assigned carts list, an update's expiry must have a
+// numeric offset, and the order list ignores date.from. An order moves on
+// each time its status is read: checking, delivering, then delivered with
+// its VPS; a rebuild task on each read: todo, doing, done.
 type fakeVPSAPI struct {
 	t  *testing.T
 	mu sync.Mutex
@@ -35,6 +35,13 @@ type fakeVPSAPI struct {
 	quote float64
 	// catalogs counts the catalog's reads.
 	catalogs int
+	// lag hides the VPSes delivered until shown.
+	lag bool
+	// hidden VPSes aren't found; expired ones answer 460 past their first
+	// read, and failing ones 500.
+	hidden, expired, failing map[string]bool
+	// failRenames fails this many renames.
+	failRenames int
 
 	next   int64
 	carts  map[string]*fakeCart
@@ -88,6 +95,9 @@ func newFakeVPSAPI(t *testing.T) *fakeVPSAPI {
 		orders:   map[int64]*fakeOrder{},
 		vpses:    map[string]*fakeVPS{},
 		tasks:    map[int64]*fakeTask{},
+		hidden:   map[string]bool{},
+		expired:  map[string]bool{},
+		failing:  map[string]bool{},
 		Rebuilds: map[string][]map[string]any{},
 		Renews:   map[string][]renew{},
 	}
@@ -252,8 +262,8 @@ func (f *fakeVPSAPI) mux() *http.ServeMux {
 		for _, code := range []string{"vps-2027-model1", "vps-2027-model2"} {
 			out = append(out, map[string]any{"planCode": code, "prices": []price{
 				{[]string{"installation", "renew"}, "P1M", "default"},
-				{[]string{"installation", "renew"}, "P6M", "upfront6"},
-				{[]string{"installation", "renew"}, "P12M", "upfront12"},
+				{[]string{"installation", "renew"}, "P1M", "upfront6"},
+				{[]string{"installation", "renew"}, "P1M", "upfront12"},
 			}})
 		}
 		reply(w, out)
@@ -322,18 +332,18 @@ func (f *fakeVPSAPI) mux() *http.ServeMux {
 	})
 
 	h("GET /1.0/me/order", func(w http.ResponseWriter, r *http.Request) {
-		from, err := time.Parse(time.RFC3339, r.URL.Query().Get("date.from"))
-		if err != nil {
+		if _, err := time.Parse(time.RFC3339, r.URL.Query().Get("date.from")); err != nil {
 			f.t.Errorf("orders from %q", r.URL.Query().Get("date.from"))
 		}
-		var ids []int64
-		for id, o := range f.orders {
-			if !o.Date.Before(from) {
-				ids = append(ids, id)
-			}
+		reply(w, slices.Sorted(maps.Keys(f.orders)))
+	})
+	h("GET /1.0/me/order/{order}", func(w http.ResponseWriter, r *http.Request) {
+		o := f.order(r)
+		if o == nil {
+			notFound(w)
+			return
 		}
-		slices.Sort(ids)
-		reply(w, ids)
+		reply(w, map[string]any{"orderId": o.ID, "date": o.Date.Format(cartTime)})
 	})
 	h("GET /1.0/me/order/{order}/status", func(w http.ResponseWriter, r *http.Request) {
 		o := f.order(r)
@@ -368,16 +378,32 @@ func (f *fakeVPSAPI) mux() *http.ServeMux {
 	})
 
 	h("GET /1.0/vps", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, slices.Sorted(maps.Keys(f.vpses)))
+		sns := []string{}
+		for sn := range f.vpses {
+			if !f.hidden[sn] {
+				sns = append(sns, sn)
+			}
+		}
+		slices.Sort(sns)
+		reply(w, sns)
 	})
 	vps := func(fn func(w http.ResponseWriter, r *http.Request, s *fakeVPS)) func(w http.ResponseWriter, r *http.Request) {
 		return func(w http.ResponseWriter, r *http.Request) {
-			s := f.vpses[r.PathValue("vps")]
-			if s == nil {
+			sn := r.PathValue("vps")
+			s := f.vpses[sn]
+			sub := r.URL.Path != "/1.0/vps/"+sn
+			switch {
+			case s == nil || f.hidden[sn]:
 				notFound(w)
-				return
+			case sub && f.expired[sn]:
+				w.WriteHeader(statusExpired)
+				reply(w, map[string]string{"class": "Client::ServiceExpired", "message": "This service is expired"})
+			case sub && f.failing[sn]:
+				w.WriteHeader(http.StatusInternalServerError)
+				reply(w, map[string]string{"class": "Server::InternalServerError", "message": "boom"})
+			default:
+				fn(w, r, s)
 			}
-			fn(w, r, s)
 		}
 	}
 	h("GET /1.0/vps/{vps}", vps(func(w http.ResponseWriter, r *http.Request, s *fakeVPS) {
@@ -385,9 +411,16 @@ func (f *fakeVPSAPI) mux() *http.ServeMux {
 	}))
 	h("PUT /1.0/vps/{vps}", vps(func(w http.ResponseWriter, r *http.Request, s *fakeVPS) {
 		var in struct{ DisplayName string }
-		if decode(w, r, &in) {
-			s.DisplayName = in.DisplayName
+		if !decode(w, r, &in) {
+			return
 		}
+		if f.failRenames > 0 {
+			f.failRenames--
+			w.WriteHeader(http.StatusInternalServerError)
+			reply(w, map[string]string{"class": "Server::InternalServerError", "message": "boom"})
+			return
+		}
+		s.DisplayName = in.DisplayName
 	}))
 	h("GET /1.0/vps/{vps}/serviceInfos", vps(func(w http.ResponseWriter, r *http.Request, s *fakeVPS) {
 		reply(w, s.Info)
@@ -466,6 +499,7 @@ func (f *fakeVPSAPI) advance(o *fakeOrder) {
 func (f *fakeVPSAPI) deliver(o *fakeOrder) {
 	o.Status = "delivered"
 	o.VPS = fmt.Sprintf("vps-%d.vps.ovh.us", o.ID)
+	f.hidden[o.VPS] = f.lag
 	period := int64(1)
 	f.vpses[o.VPS] = &fakeVPS{
 		Name: o.VPS, State: "running", Model: "vps-2027-model1", DC: "us-east-vin",
@@ -496,6 +530,7 @@ var fakeVPSCatalog = []byte(`{
   "addonFamilies": [
    {"name": "os", "mandatory": true, "addons": ["option-windows", "option-linux"]},
    {"name": "automatedBackup", "mandatory": true, "addons": ["option-backup-7", "option-backup-1"]},
+   {"name": "storage", "mandatory": true, "addons": ["option-storage-remote", "option-storage-local"]},
    {"name": "snapshot", "mandatory": false, "addons": ["option-snapshot"]}]},
  {"planCode": "vps-2027-model1.LZ", "product": "vps-2027-model1",
   "pricings": [{"capacities": ["renew"], "mode": "default", "price": 600000000, "repeat": {"min": 1}}],
@@ -519,6 +554,14 @@ var fakeVPSCatalog = []byte(`{
   {"capacities": ["renew"], "mode": "default", "price": 50000000, "promotions": [{"duration": null, "endDate": null, "discount": {"value": 50000000}}]},
   {"capacities": ["renew"], "mode": "upfront6", "price": 50000000, "promotions": [{"duration": null, "endDate": null, "discount": {"value": 50000000}}]},
   {"capacities": ["renew"], "mode": "upfront12", "price": 50000000, "promotions": [{"duration": 3, "endDate": "2026-12-01T00:00:00Z", "discount": {"value": 50000000}}]}]},
+ {"planCode": "option-storage-remote", "pricings": [
+  {"capacities": ["renew"], "mode": "default", "price": 0},
+  {"capacities": ["renew"], "mode": "upfront6", "price": 0},
+  {"capacities": ["renew"], "mode": "upfront12", "price": 0}]},
+ {"planCode": "option-storage-local", "pricings": [
+  {"capacities": ["renew"], "mode": "default", "price": 0},
+  {"capacities": ["renew"], "mode": "upfront6", "price": 0},
+  {"capacities": ["renew"], "mode": "upfront12", "price": 0}]},
  {"planCode": "option-backup-7", "pricings": [
   {"capacities": ["renew"], "mode": "default", "price": 140000000},
   {"capacities": ["renew"], "mode": "upfront6", "price": 140000000},

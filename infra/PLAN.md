@@ -36,7 +36,10 @@ Forward-looking work only. What exists is described by the code.
 - ovh-vps: watch its first buy through delivery, the rebuild (the
   cloud-init seed its postInstallScript writes must bring the relay's
   `#cloud-config` up), the rename and the cancellation, which only fakes
-  have run.
+  have run. Check there what only the fake says: a delivered order's
+  detail has the VPS's serviceName as its domain, its extension has a
+  `vps_datacenter` configuration, the rebuild offers an image named
+  `Ubuntu 24.04`, and the checked-out cart stays listed.
 - ovh-vps: order the upfront6 and upfront12 terms, which Create refuses
   until cancelling one at its engagement's end is verified.
 
