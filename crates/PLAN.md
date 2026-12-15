@@ -473,6 +473,19 @@ and dropped are in `TRIED.md`.
 ### strims-ppspp defects
 - Remove the unused `add_stream_close`.
 
+### strims-network defects
+- A member whose certificate is still provisional waits `RENEW_RETRY`
+  after any failed renewal, a relay's busy refusal (`MAX_FORWARDS`)
+  included, so a crowd joining one relay at once stalls for minutes.
+  Retry a provisional member's failed renewal after `FORWARD_INTERVAL`
+  plus jitter, backing off to `RENEW_RETRY`.
+
+### strims-vpn defects
+- The hash table never hands its records to a newly linked host closer
+  to the key, so a host without its own copy misses a record once newer
+  hosts outrank its holders, until the next republish. Send a new link the
+  records it is closer to.
+
 ### strims-chat defects
 - A whisper whose state write fails stays ENQUEUED outside the delivery
   queue until the queue is reseeded (a lease change or a lagged store
