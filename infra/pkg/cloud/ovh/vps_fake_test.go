@@ -18,7 +18,8 @@ import (
 )
 
 // fakeVPSAPI is OVH's VPS, cart and order API in memory, for account
-// subsidiary US. Only assigned carts list. An order moves on each time its status is read: checking,
+// subsidiary US. Only assigned carts list, and an update's expiry must have
+// a numeric offset. An order moves on each time its status is read: checking,
 // delivering, then delivered with its VPS; a rebuild task on each read:
 // todo, doing, done.
 type fakeVPSAPI struct {
@@ -210,13 +211,19 @@ func (f *fakeVPSAPI) mux() *http.ServeMux {
 	h("PUT /1.0/order/cart/{cart}", func(w http.ResponseWriter, r *http.Request) {
 		c := f.carts[r.PathValue("cart")]
 		var in struct {
-			Expire time.Time `json:"expire"`
+			Expire string `json:"expire"`
 		}
 		if c == nil || !decode(w, r, &in) {
 			notFound(w)
 			return
 		}
-		c.Expire = in.Expire
+		t, err := time.Parse(cartTime, in.Expire)
+		if err != nil || strings.HasSuffix(in.Expire, "Z") {
+			w.WriteHeader(http.StatusBadRequest)
+			reply(w, map[string]string{"class": "Client::BadRequest", "message": "Parameter expire isn't formatted correctly"})
+			return
+		}
+		c.Expire = t
 		reply(w, c.json())
 	})
 	h("DELETE /1.0/order/cart/{cart}", func(w http.ResponseWriter, r *http.Request) {

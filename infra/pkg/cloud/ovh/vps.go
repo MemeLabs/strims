@@ -64,6 +64,8 @@ const (
 	// orderGrace is how long a checked-out cart may wait for its order to
 	// show before it counts as failed.
 	orderGrace = time.Hour
+	// cartTime is a cart's expiry: updates refuse RFC 3339's Z.
+	cartTime = "2006-01-02T15:04:05-07:00"
 )
 
 // vpsTerms are the terms sold, by the catalog's pricing mode.
@@ -669,7 +671,7 @@ func (v *VPS) newCart(ctx context.Context, r record) (cart, error) {
 	err := v.call(ctx, "POST", "/order/cart", map[string]any{
 		"ovhSubsidiary": v.endpoint.subsidiary,
 		"description":   r.description(),
-		"expire":        v.now().Add(cartTTL).UTC().Format(time.RFC3339),
+		"expire":        v.now().Add(cartTTL).UTC().Format(cartTime),
 	}, &c)
 	if err != nil {
 		return c, err
@@ -697,7 +699,7 @@ func (v *VPS) keep(ctx context.Context, o *ordering) error {
 			continue
 		}
 		err := v.call(ctx, "PUT", "/order/cart/"+url.PathEscape(c.CartID), map[string]any{
-			"expire": v.now().Add(cartTTL).UTC().Format(time.RFC3339),
+			"expire": v.now().Add(cartTTL).UTC().Format(cartTime),
 		}, nil)
 		if err != nil {
 			return err
@@ -912,9 +914,8 @@ func (v *VPS) list(ctx context.Context) ([]*listed, error) {
 		var o *ordering
 		if managed {
 			if o = os[name]; o != nil {
-				// Past its record, the node's plan and location are the VPS's own.
-				if err := v.keep(ctx, o); err != nil && ctx.Err() != nil {
-					return nil, ctx.Err()
+				if err := v.keep(ctx, o); err != nil {
+					return nil, fmt.Errorf("keeping %s's record: %w", name, err)
 				}
 			}
 		}

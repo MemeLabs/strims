@@ -219,6 +219,18 @@ func TestVPSNode(t *testing.T) {
 		t.Errorf("Get after restart = %+v, %v", n, err)
 	}
 
+	// Past half its life, its record is extended.
+	later := f.provider()
+	later.now = func() time.Time { return now.Add(20 * 24 * time.Hour) }
+	if _, err := later.List(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range f.carts {
+		if r, ok := parseRecord(c.Description); ok && r.order != 0 && !c.Expire.Equal(now.Add(20*24*time.Hour+cartTTL)) {
+			t.Errorf("record expires %s", c.Expire)
+		}
+	}
+
 	// Gone at its expiry, it leaves no records.
 	if err := v.Delete(ctx, vpsSpec.Name); err != nil {
 		t.Fatal(err)
