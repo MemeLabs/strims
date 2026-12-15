@@ -1321,7 +1321,8 @@ func (v *VPS) order(ctx context.Context, p purchase) (int64, error) {
 	return o.OrderID, nil
 }
 
-// quote is what checking out c would charge now, tax aside.
+// quote is what checking out c would charge now, tax aside: its summary,
+// which prices it as a checkout would.
 func (v *VPS) quote(ctx context.Context, c cart) (cloud.Money, error) {
 	var o struct {
 		Prices struct {
@@ -1331,7 +1332,7 @@ func (v *VPS) quote(ctx context.Context, c cart) (cloud.Money, error) {
 			} `json:"withoutTax"`
 		} `json:"prices"`
 	}
-	if err := v.call(ctx, "GET", "/order/cart/"+url.PathEscape(c.CartID)+"/checkout", nil, &o); err != nil {
+	if err := v.call(ctx, "GET", "/order/cart/"+url.PathEscape(c.CartID)+"/summary", nil, &o); err != nil {
 		return cloud.Money{}, err
 	}
 	return cloud.Money{Amount: o.Prices.WithoutTax.Value, Currency: o.Prices.WithoutTax.CurrencyCode}, nil

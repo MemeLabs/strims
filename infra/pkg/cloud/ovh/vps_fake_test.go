@@ -293,7 +293,7 @@ func (f *fakeVPSAPI) mux() *http.ServeMux {
 		c.Options = append(c.Options, in.PlanCode)
 		reply(w, map[string]any{"itemId": 8})
 	})
-	h("GET /1.0/order/cart/{cart}/checkout", func(w http.ResponseWriter, r *http.Request) {
+	h("GET /1.0/order/cart/{cart}/summary", func(w http.ResponseWriter, r *http.Request) {
 		if f.carts[r.PathValue("cart")] == nil {
 			notFound(w)
 			return

@@ -19949,9 +19949,9 @@
               "code": "ca-east-bhs",
               "datacenter": "BHS",
               "daysBeforeDelivery": 0,
-              "linuxStatus": "out-of-stock",
+              "linuxStatus": "available",
               "remoteStorage": false,
-              "status": "out-of-stock",
+              "status": "available",
               "windowsStatus": "out-of-stock"
             },
             {
@@ -20026,9 +20026,9 @@
               "code": "ca-east-bhs",
               "datacenter": "BHS",
               "daysBeforeDelivery": 0,
-              "linuxStatus": "out-of-stock",
+              "linuxStatus": "available",
               "remoteStorage": false,
-              "status": "out-of-stock",
+              "status": "available",
               "windowsStatus": "out-of-stock"
             },
             {
@@ -21256,7 +21256,7 @@
     "url": "https://api.us.ovhcloud.com/1.0/order/cart",
     "request": {
       "description": "strims/cloudtest-lifecycle/vps-2027-model1/US-EAST-VA/monthly",
-      "expire": "2027-01-14T00:12:57+00:00",
+      "expire": "2027-01-14T00:20:59+00:00",
       "ovhSubsidiary": "US"
     },
     "status": 200,
@@ -21264,16 +21264,16 @@
       "Content-Type": "application/json; charset=utf-8"
     },
     "response": {
-      "cartId": "12e7400d-d859-4e9b-a309-4b1f0ec3e2a5",
+      "cartId": "2923822d-2b18-4ae1-9a85-2761b197b9ee",
       "description": "strims/cloudtest-lifecycle/vps-2027-model1/US-EAST-VA/monthly",
-      "expire": "2027-01-14T00:12:57+00:00",
+      "expire": "2027-01-14T00:20:59+00:00",
       "items": [],
       "readOnly": false
     }
   },
   {
     "method": "POST",
-    "url": "https://api.us.ovhcloud.com/1.0/order/cart/12e7400d-d859-4e9b-a309-4b1f0ec3e2a5/assign",
+    "url": "https://api.us.ovhcloud.com/1.0/order/cart/2923822d-2b18-4ae1-9a85-2761b197b9ee/assign",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -21282,7 +21282,7 @@
   },
   {
     "method": "GET",
-    "url": "https://api.us.ovhcloud.com/1.0/order/cart/12e7400d-d859-4e9b-a309-4b1f0ec3e2a5/vps",
+    "url": "https://api.us.ovhcloud.com/1.0/order/cart/2923822d-2b18-4ae1-9a85-2761b197b9ee/vps",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -23332,7 +23332,7 @@
   },
   {
     "method": "POST",
-    "url": "https://api.us.ovhcloud.com/1.0/order/cart/12e7400d-d859-4e9b-a309-4b1f0ec3e2a5/vps",
+    "url": "https://api.us.ovhcloud.com/1.0/order/cart/2923822d-2b18-4ae1-9a85-2761b197b9ee/vps",
     "request": {
       "duration": "P1M",
       "planCode": "vps-2027-model1",
@@ -23344,10 +23344,10 @@
       "Content-Type": "application/json; charset=utf-8"
     },
     "response": {
-      "cartId": "12e7400d-d859-4e9b-a309-4b1f0ec3e2a5",
+      "cartId": "2923822d-2b18-4ae1-9a85-2761b197b9ee",
       "configurations": [],
       "duration": "P1M",
-      "itemId": 30853896,
+      "itemId": 30854127,
       "offerId": null,
       "options": [],
       "prices": [
@@ -23371,7 +23371,7 @@
   },
   {
     "method": "POST",
-    "url": "https://api.us.ovhcloud.com/1.0/order/cart/12e7400d-d859-4e9b-a309-4b1f0ec3e2a5/item/30853896/configuration",
+    "url": "https://api.us.ovhcloud.com/1.0/order/cart/2923822d-2b18-4ae1-9a85-2761b197b9ee/item/30854127/configuration",
     "request": {
       "label": "vps_datacenter",
       "value": "US-EAST-VA"
@@ -23381,14 +23381,14 @@
       "Content-Type": "application/json; charset=utf-8"
     },
     "response": {
-      "id": 27587198,
+      "id": 27587365,
       "label": "vps_datacenter",
       "value": "US-EAST-VA"
     }
   },
   {
     "method": "POST",
-    "url": "https://api.us.ovhcloud.com/1.0/order/cart/12e7400d-d859-4e9b-a309-4b1f0ec3e2a5/item/30853896/configuration",
+    "url": "https://api.us.ovhcloud.com/1.0/order/cart/2923822d-2b18-4ae1-9a85-2761b197b9ee/item/30854127/configuration",
     "request": {
       "label": "vps_os",
       "value": "Ubuntu 24.04"
@@ -23398,14 +23398,14 @@
       "Content-Type": "application/json; charset=utf-8"
     },
     "response": {
-      "id": 27587199,
+      "id": 27587366,
       "label": "vps_os",
       "value": "Ubuntu 24.04"
     }
   },
   {
     "method": "GET",
-    "url": "https://api.us.ovhcloud.com/1.0/order/cart/12e7400d-d859-4e9b-a309-4b1f0ec3e2a5/item/30853896/requiredConfiguration",
+    "url": "https://api.us.ovhcloud.com/1.0/order/cart/2923822d-2b18-4ae1-9a85-2761b197b9ee/item/30854127/requiredConfiguration",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -23518,10 +23518,10 @@
   },
   {
     "method": "POST",
-    "url": "https://api.us.ovhcloud.com/1.0/order/cart/12e7400d-d859-4e9b-a309-4b1f0ec3e2a5/vps/options",
+    "url": "https://api.us.ovhcloud.com/1.0/order/cart/2923822d-2b18-4ae1-9a85-2761b197b9ee/vps/options",
     "request": {
       "duration": "P1M",
-      "itemId": 30853896,
+      "itemId": 30854127,
       "planCode": "option-linux",
       "pricingMode": "default",
       "quantity": 1
@@ -23531,10 +23531,10 @@
       "Content-Type": "application/json; charset=utf-8"
     },
     "response": {
-      "cartId": "12e7400d-d859-4e9b-a309-4b1f0ec3e2a5",
+      "cartId": "2923822d-2b18-4ae1-9a85-2761b197b9ee",
       "configurations": [],
       "duration": "P1M",
-      "itemId": 30853897,
+      "itemId": 30854128,
       "offerId": null,
       "options": [],
       "prices": [
@@ -23558,10 +23558,10 @@
   },
   {
     "method": "POST",
-    "url": "https://api.us.ovhcloud.com/1.0/order/cart/12e7400d-d859-4e9b-a309-4b1f0ec3e2a5/vps/options",
+    "url": "https://api.us.ovhcloud.com/1.0/order/cart/2923822d-2b18-4ae1-9a85-2761b197b9ee/vps/options",
     "request": {
       "duration": "P1M",
-      "itemId": 30853896,
+      "itemId": 30854127,
       "planCode": "option-auto-backup-2027-1-model1",
       "pricingMode": "default",
       "quantity": 1
@@ -23571,10 +23571,10 @@
       "Content-Type": "application/json; charset=utf-8"
     },
     "response": {
-      "cartId": "12e7400d-d859-4e9b-a309-4b1f0ec3e2a5",
+      "cartId": "2923822d-2b18-4ae1-9a85-2761b197b9ee",
       "configurations": [],
       "duration": "P1M",
-      "itemId": 30853898,
+      "itemId": 30854129,
       "offerId": null,
       "options": [],
       "prices": [
@@ -23598,10 +23598,10 @@
   },
   {
     "method": "POST",
-    "url": "https://api.us.ovhcloud.com/1.0/order/cart/12e7400d-d859-4e9b-a309-4b1f0ec3e2a5/vps/options",
+    "url": "https://api.us.ovhcloud.com/1.0/order/cart/2923822d-2b18-4ae1-9a85-2761b197b9ee/vps/options",
     "request": {
       "duration": "P1M",
-      "itemId": 30853896,
+      "itemId": 30854127,
       "planCode": "option-storage-local-2027-model1",
       "pricingMode": "default",
       "quantity": 1
@@ -23611,10 +23611,10 @@
       "Content-Type": "application/json; charset=utf-8"
     },
     "response": {
-      "cartId": "12e7400d-d859-4e9b-a309-4b1f0ec3e2a5",
+      "cartId": "2923822d-2b18-4ae1-9a85-2761b197b9ee",
       "configurations": [],
       "duration": "P1M",
-      "itemId": 30853899,
+      "itemId": 30854130,
       "offerId": null,
       "options": [],
       "prices": [
@@ -23638,7 +23638,7 @@
   },
   {
     "method": "GET",
-    "url": "https://api.us.ovhcloud.com/1.0/order/cart/12e7400d-d859-4e9b-a309-4b1f0ec3e2a5/checkout",
+    "url": "https://api.us.ovhcloud.com/1.0/order/cart/2923822d-2b18-4ae1-9a85-2761b197b9ee/summary",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"
@@ -23705,6 +23705,114 @@
             "currencyCode": "USD",
             "text": "$5.35 USD",
             "value": 5.35
+          }
+        },
+        {
+          "description": "Linux",
+          "detailType": "INSTALLATION",
+          "domain": "*",
+          "originalTotalPrice": {
+            "currencyCode": "USD",
+            "text": "$0.00 USD",
+            "value": 0
+          },
+          "quantity": 1,
+          "reductionTotalPrice": {
+            "currencyCode": "USD",
+            "text": "$0.00 USD",
+            "value": 0
+          },
+          "reductions": [],
+          "totalPrice": {
+            "currencyCode": "USD",
+            "text": "$0.00 USD",
+            "value": 0
+          },
+          "unitPrice": {
+            "currencyCode": "USD",
+            "text": "$0.00 USD",
+            "value": 0
+          }
+        },
+        {
+          "description": "Linux - 1 month",
+          "detailType": "DURATION",
+          "domain": "*",
+          "originalTotalPrice": {
+            "currencyCode": "USD",
+            "text": "$0.00 USD",
+            "value": 0
+          },
+          "quantity": 1,
+          "reductionTotalPrice": {
+            "currencyCode": "USD",
+            "text": "$0.00 USD",
+            "value": 0
+          },
+          "reductions": [],
+          "totalPrice": {
+            "currencyCode": "USD",
+            "text": "$0.00 USD",
+            "value": 0
+          },
+          "unitPrice": {
+            "currencyCode": "USD",
+            "text": "$0.00 USD",
+            "value": 0
+          }
+        },
+        {
+          "description": "Option Local Storage - VPS-1 2027",
+          "detailType": "INSTALLATION",
+          "domain": "*",
+          "originalTotalPrice": {
+            "currencyCode": "USD",
+            "text": "$0.00 USD",
+            "value": 0
+          },
+          "quantity": 1,
+          "reductionTotalPrice": {
+            "currencyCode": "USD",
+            "text": "$0.00 USD",
+            "value": 0
+          },
+          "reductions": [],
+          "totalPrice": {
+            "currencyCode": "USD",
+            "text": "$0.00 USD",
+            "value": 0
+          },
+          "unitPrice": {
+            "currencyCode": "USD",
+            "text": "$0.00 USD",
+            "value": 0
+          }
+        },
+        {
+          "description": "Option Local Storage - VPS-1 2027 - 1 month",
+          "detailType": "DURATION",
+          "domain": "*",
+          "originalTotalPrice": {
+            "currencyCode": "USD",
+            "text": "$0.00 USD",
+            "value": 0
+          },
+          "quantity": 1,
+          "reductionTotalPrice": {
+            "currencyCode": "USD",
+            "text": "$0.00 USD",
+            "value": 0
+          },
+          "reductions": [],
+          "totalPrice": {
+            "currencyCode": "USD",
+            "text": "$0.00 USD",
+            "value": 0
+          },
+          "unitPrice": {
+            "currencyCode": "USD",
+            "text": "$0.00 USD",
+            "value": 0
           }
         },
         {
@@ -23777,114 +23885,6 @@
             "text": "$0.00 USD",
             "value": 0
           }
-        },
-        {
-          "description": "Option Local Storage - VPS-1 2027",
-          "detailType": "INSTALLATION",
-          "domain": "*",
-          "originalTotalPrice": {
-            "currencyCode": "USD",
-            "text": "$0.00 USD",
-            "value": 0
-          },
-          "quantity": 1,
-          "reductionTotalPrice": {
-            "currencyCode": "USD",
-            "text": "$0.00 USD",
-            "value": 0
-          },
-          "reductions": [],
-          "totalPrice": {
-            "currencyCode": "USD",
-            "text": "$0.00 USD",
-            "value": 0
-          },
-          "unitPrice": {
-            "currencyCode": "USD",
-            "text": "$0.00 USD",
-            "value": 0
-          }
-        },
-        {
-          "description": "Option Local Storage - VPS-1 2027 - 1 month",
-          "detailType": "DURATION",
-          "domain": "*",
-          "originalTotalPrice": {
-            "currencyCode": "USD",
-            "text": "$0.00 USD",
-            "value": 0
-          },
-          "quantity": 1,
-          "reductionTotalPrice": {
-            "currencyCode": "USD",
-            "text": "$0.00 USD",
-            "value": 0
-          },
-          "reductions": [],
-          "totalPrice": {
-            "currencyCode": "USD",
-            "text": "$0.00 USD",
-            "value": 0
-          },
-          "unitPrice": {
-            "currencyCode": "USD",
-            "text": "$0.00 USD",
-            "value": 0
-          }
-        },
-        {
-          "description": "Linux",
-          "detailType": "INSTALLATION",
-          "domain": "*",
-          "originalTotalPrice": {
-            "currencyCode": "USD",
-            "text": "$0.00 USD",
-            "value": 0
-          },
-          "quantity": 1,
-          "reductionTotalPrice": {
-            "currencyCode": "USD",
-            "text": "$0.00 USD",
-            "value": 0
-          },
-          "reductions": [],
-          "totalPrice": {
-            "currencyCode": "USD",
-            "text": "$0.00 USD",
-            "value": 0
-          },
-          "unitPrice": {
-            "currencyCode": "USD",
-            "text": "$0.00 USD",
-            "value": 0
-          }
-        },
-        {
-          "description": "Linux - 1 month",
-          "detailType": "DURATION",
-          "domain": "*",
-          "originalTotalPrice": {
-            "currencyCode": "USD",
-            "text": "$0.00 USD",
-            "value": 0
-          },
-          "quantity": 1,
-          "reductionTotalPrice": {
-            "currencyCode": "USD",
-            "text": "$0.00 USD",
-            "value": 0
-          },
-          "reductions": [],
-          "totalPrice": {
-            "currencyCode": "USD",
-            "text": "$0.00 USD",
-            "value": 0
-          },
-          "unitPrice": {
-            "currencyCode": "USD",
-            "text": "$0.00 USD",
-            "value": 0
-          }
         }
       ],
       "orderId": null,
@@ -23920,7 +23920,7 @@
   },
   {
     "method": "DELETE",
-    "url": "https://api.us.ovhcloud.com/1.0/order/cart/12e7400d-d859-4e9b-a309-4b1f0ec3e2a5",
+    "url": "https://api.us.ovhcloud.com/1.0/order/cart/2923822d-2b18-4ae1-9a85-2761b197b9ee",
     "status": 200,
     "header": {
       "Content-Type": "application/json; charset=utf-8"

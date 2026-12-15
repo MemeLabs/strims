@@ -39,9 +39,9 @@ func liveVPSMarket(t *testing.T, endpoint, cassette string) {
 
 // vpsBodies trim the recordings' large bodies to what the driver reads.
 var vpsBodies = map[*regexp.Regexp]func(json.RawMessage) json.RawMessage{
-	regexp.MustCompile(`/order/catalog/public/vps`):   trimVPSCatalog,
-	regexp.MustCompile(`/order/cart/[^/]+/vps$`):      trimCartVPS,
-	regexp.MustCompile(`/order/cart/[^/]+/checkout$`): trimCheckout,
+	regexp.MustCompile(`/order/catalog/public/vps`):  trimVPSCatalog,
+	regexp.MustCompile(`/order/cart/[^/]+/vps$`):     trimCartVPS,
+	regexp.MustCompile(`/order/cart/[^/]+/summary$`): trimCheckout,
 }
 
 // trimCartVPS keeps the VPS plans' durations and pricing modes.
@@ -175,8 +175,8 @@ func TestLiveVPSLifecycle(t *testing.T) {
 }
 
 // TestLiveVPSQuote fills vpsSpec's cart on the account
-// $STRIMS_CLOUD_PROVIDER names and has its checkout quoted, buying
-// nothing, recording the calls.
+// $STRIMS_CLOUD_PROVIDER names and has it quoted, buying nothing, recording
+// the calls.
 func TestLiveVPSQuote(t *testing.T) {
 	_, entry := cloudtest.LiveEntry(t, "ovh-vps")
 	var c VPSConfig
