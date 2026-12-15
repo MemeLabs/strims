@@ -53,6 +53,9 @@ const (
 	// cartPrefix starts the descriptions of the carts that order VPSes and
 	// record their orders.
 	cartPrefix = "strims/"
+	// cancelPrefix starts the description of a cart that records a node's
+	// delete before its VPS could be cancelled.
+	cancelPrefix = "strims-cancel/"
 	// cartTTL is how long a cart lasts; List extends the records of the VPSes
 	// it lists.
 	cartTTL = 30 * 24 * time.Hour
@@ -122,9 +125,9 @@ type VPS struct {
 	delivered map[int64]string
 	// placed are the orders' dates.
 	placed map[int64]time.Time
-	// cancels are the names deleted before their VPS was delivered, to
-	// cancel once it is.
-	cancels map[string]bool
+	// undetailed are when orders were first seen delivered with no VPS in
+	// their details.
+	undetailed map[int64]time.Time
 }
 
 var _ cloud.Provider = (*VPS)(nil)
@@ -142,14 +145,14 @@ func NewVPS(name string, c VPSConfig, base *http.Client) (*VPS, error) {
 		return nil, err
 	}
 	return &VPS{
-		client:    cl,
-		name:      name,
-		quotas:    c.Quotas,
-		boots:     map[string]boot{},
-		rebuilds:  map[string]int64{},
-		delivered: map[int64]string{},
-		placed:    map[int64]time.Time{},
-		cancels:   map[string]bool{},
+		client:     cl,
+		name:       name,
+		quotas:     c.Quotas,
+		boots:      map[string]boot{},
+		rebuilds:   map[string]int64{},
+		delivered:  map[int64]string{},
+		placed:     map[int64]time.Time{},
+		undetailed: map[int64]time.Time{},
 	}, nil
 }
 
@@ -634,10 +637,12 @@ type ordering struct {
 	created time.Time
 	// claims are the orders its records name; rec's is the oldest.
 	claims []int64
+	// cancels record its node's delete, to cancel its VPS once delivered.
+	cancels []cart
 }
 
 func (o *ordering) carts() []cart {
-	cs := slices.Clone(o.records)
+	cs := slices.Concat(o.records, o.cancels)
 	if o.ordering != nil {
 		cs = append(cs, *o.ordering)
 	}
@@ -666,7 +671,12 @@ func (v *VPS) orderings(ctx context.Context) (map[string]*ordering, error) {
 		return nil, err
 	}
 	out := map[string]*ordering{}
+	cancels := map[string][]cart{}
 	for _, c := range cs {
+		if name, ok := strings.CutPrefix(c.Description, cancelPrefix); ok && name != "" {
+			cancels[name] = append(cancels[name], c)
+			continue
+		}
 		r, ok := parseRecord(c.Description)
 		if !ok {
 			continue
@@ -690,15 +700,22 @@ func (v *VPS) orderings(ctx context.Context) (map[string]*ordering, error) {
 		o.claims = append(o.claims, r.order)
 		o.records = append(o.records, c)
 	}
+	for name, cs := range cancels {
+		if out[name] == nil {
+			out[name] = &ordering{rec: record{name: name}}
+		}
+		out[name].cancels = cs
+	}
 	return out, nil
 }
 
-// newCart makes a cart for r, assigned to the account: only those list.
-func (v *VPS) newCart(ctx context.Context, r record) (cart, error) {
+// newCart makes a cart described so, assigned to the account: only those
+// list.
+func (v *VPS) newCart(ctx context.Context, description string) (cart, error) {
 	var c cart
 	err := v.call(ctx, "POST", "/order/cart", map[string]any{
 		"ovhSubsidiary": v.endpoint.subsidiary,
-		"description":   r.description(),
+		"description":   description,
 		"expire":        v.now().Add(cartTTL).UTC().Format(cartTime),
 	}, &c)
 	if err != nil {
@@ -836,7 +853,7 @@ func (v *VPS) recoverOrder(ctx context.Context, o *ordering, claimed map[int64]b
 				if c.Label == "vps_datacenter" && c.Value == o.rec.location {
 					r := o.rec
 					r.order = id
-					rc, err := v.newCart(ctx, r)
+					rc, err := v.newCart(ctx, r.description())
 					if err != nil {
 						return 0, err
 					}
@@ -981,6 +998,9 @@ func (v *VPS) list(ctx context.Context) ([]*listed, error) {
 		if named[name] != nil || !checkedOut {
 			continue
 		}
+		if err := v.keep(ctx, o); err != nil {
+			return nil, fmt.Errorf("keeping %s's record: %w", name, err)
+		}
 		l, err := v.inFlight(ctx, name, o, bySN, claimed)
 		if err != nil {
 			return nil, err
@@ -1024,15 +1044,17 @@ func (v *VPS) list(ctx context.Context) ([]*listed, error) {
 	return out, nil
 }
 
-// commitment is the least a term pays for.
-func commitment(term string) time.Duration {
+// earliestExpiry is the soonest a VPS ordered at placed on term can expire:
+// its months on, less a day for OVH's dates.
+func earliestExpiry(placed time.Time, term string) time.Time {
+	months := 1
 	switch term {
 	case upfront6:
-		return 6 * cloud.Month
+		months = 6
 	case upfront12:
-		return 12 * cloud.Month
+		months = 12
 	}
-	return cloud.Month
+	return placed.AddDate(0, months, -1)
 }
 
 // inFlight is a checked-out order whose VPS isn't named yet; nil once it is
@@ -1052,9 +1074,7 @@ func (v *VPS) inFlight(ctx context.Context, name string, o *ordering, bySN map[s
 		CreatedAt: o.created,
 	}
 	l := &listed{node: n, ord: o}
-	v.mu.Lock()
-	cancelled := v.cancels[name]
-	v.mu.Unlock()
+	cancelled := len(o.cancels) > 0
 	// unseen is l while its VPS can't be seen.
 	unseen := func() (*listed, error) {
 		if cancelled {
@@ -1104,13 +1124,27 @@ func (v *VPS) inFlight(ctx context.Context, name string, o *ordering, bySN map[s
 		return nil, err
 	}
 	if sn == "" {
+		v.mu.Lock()
+		since, ok := v.undetailed[r.order]
+		if !ok {
+			since = v.now()
+			v.undetailed[r.order] = since
+		}
+		v.mu.Unlock()
+		if v.now().Sub(since) > orderGrace {
+			// Delivered, and its details name no VPS.
+			n.State = cloud.StateFailed
+		}
 		return unseen()
 	}
+	v.mu.Lock()
+	delete(v.undetailed, r.order)
+	v.mu.Unlock()
 	s := bySN[sn]
 	if s == nil {
 		s, err = v.loadVPS(ctx, sn)
 		switch {
-		case gone(err) && !placed.IsZero() && v.now().Sub(placed) < commitment(r.term):
+		case gone(err) && !placed.IsZero() && v.now().Before(earliestExpiry(placed, r.term)):
 			// Delivered and not shown yet: it can't have expired.
 			return unseen()
 		case gone(err):
@@ -1131,16 +1165,20 @@ func (v *VPS) inFlight(ctx context.Context, name string, o *ordering, bySN map[s
 	}
 	v.mu.Lock()
 	b, ok := v.boots[name]
-	if deleting {
-		delete(v.cancels, name)
+	if cancelled {
 		delete(v.boots, name)
 	}
 	v.mu.Unlock()
 	vn := v.vpsNode(s, o)
 	vn.ID, vn.Name, vn.Managed, vn.CreatedAt = name, name, true, n.CreatedAt
 	l.node = vn
-	if deleting || cancelled {
+	switch {
+	case deleting:
 		vn.State = cloud.StateDeleting
+		return l, nil
+	case cancelled:
+		// Its cancel failed: Delete tries it again.
+		vn.State = cloud.StateProvisioning
 		return l, nil
 	}
 	if ok {
@@ -1368,7 +1406,7 @@ func (v *VPS) Create(ctx context.Context, spec cloud.NodeSpec) (*cloud.Node, err
 			return l.node, err
 		}
 		n := v.vpsNode(l.vps, l.ord)
-		n.ID, n.Name, n.Managed = spec.Name, spec.Name, true
+		n.ID, n.Name, n.Managed, n.CreatedAt = spec.Name, spec.Name, true, l.node.CreatedAt
 		return n, cloud.ErrExists
 	}
 	p, err := v.prepare(ctx, spec, term, b.image)
@@ -1379,9 +1417,13 @@ func (v *VPS) Create(ctx context.Context, spec cloud.NodeSpec) (*cloud.Node, err
 	if err != nil {
 		return nil, err
 	}
-	if o := os[spec.Name]; o != nil && o.ordering != nil && !o.ordering.ReadOnly {
-		// An order that never reached checkout.
-		if err := v.dropCarts(ctx, []cart{*o.ordering}); err != nil {
+	if o := os[spec.Name]; o != nil {
+		// What an order that never reached checkout, or a node gone, left.
+		stale := o.cancels
+		if o.ordering != nil && !o.ordering.ReadOnly {
+			stale = append(stale, *o.ordering)
+		}
+		if err := v.dropCarts(ctx, stale); err != nil {
 			return nil, err
 		}
 	}
@@ -1395,7 +1437,7 @@ func (v *VPS) Create(ctx context.Context, spec cloud.NodeSpec) (*cloud.Node, err
 	v.mu.Unlock()
 	r.order = order
 	// Without its record, List finds the order from its cart.
-	v.newCart(ctx, r)
+	v.newCart(ctx, r.description())
 	return &cloud.Node{
 		Provider:  v.name,
 		ID:        spec.Name,
@@ -1507,7 +1549,7 @@ func (v *VPS) quote(ctx context.Context, c cart) (cloud.Money, error) {
 // if it can't be filled.
 func (v *VPS) fill(ctx context.Context, p purchase) (_ cart, err error) {
 	r := p.rec
-	c, err := v.newCart(ctx, r)
+	c, err := v.newCart(ctx, r.description())
 	if err != nil {
 		return c, err
 	}
@@ -1582,8 +1624,8 @@ func (v *VPS) SetLabels(context.Context, string, map[string]string) (*cloud.Node
 }
 
 // Delete cancels a managed VPS at the end of its paid period; OVH removes
-// it then. One not yet named is cancelled as List sees it delivered; the
-// carts of an order OVH cancelled go.
+// it then. One not yet delivered is cancelled as List sees it delivered;
+// the carts of an order OVH cancelled go.
 func (v *VPS) Delete(ctx context.Context, id string) error {
 	l, err := v.find(ctx, id)
 	if err != nil {
@@ -1599,10 +1641,14 @@ func (v *VPS) Delete(ctx context.Context, id string) error {
 	}
 	v.mu.Lock()
 	delete(v.boots, id)
-	if l.vps == nil || !strings.HasPrefix(l.vps.res.DisplayName, managedPrefix) {
-		v.cancels[id] = true
-	}
 	v.mu.Unlock()
+	named := l.vps != nil && strings.HasPrefix(l.vps.res.DisplayName, managedPrefix)
+	if !named && l.ord != nil && len(l.ord.cancels) == 0 {
+		// Recorded, for whichever driver sees it delivered to cancel it.
+		if _, err := v.newCart(ctx, cancelPrefix+id); err != nil {
+			return err
+		}
+	}
 	if l.vps == nil {
 		return nil
 	}

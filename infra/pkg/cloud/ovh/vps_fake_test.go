@@ -42,6 +42,8 @@ type fakeVPSAPI struct {
 	hidden, expired, failing map[string]bool
 	// failRenames fails this many renames.
 	failRenames int
+	// undetailed orders' details never name their VPS.
+	undetailed bool
 
 	next   int64
 	carts  map[string]*fakeCart
@@ -360,7 +362,7 @@ func (f *fakeVPSAPI) mux() *http.ServeMux {
 	h("GET /1.0/me/order/{order}/details/{detail}", func(w http.ResponseWriter, r *http.Request) {
 		o := f.order(r)
 		domain := "*001"
-		if r.PathValue("detail") == "1" && o.VPS != "" {
+		if r.PathValue("detail") == "1" && o.VPS != "" && !f.undetailed {
 			domain = o.VPS
 		}
 		reply(w, map[string]any{"domain": domain})
