@@ -33,9 +33,11 @@ Forward-looking work only. What exists is described by the code.
   489 Mbit/s on 0.36 of a cpx32's 4 cores). Fill `NICMbps` for Hetzner's
   plans (500 Mbit/s, the top of its FAQ's 300-500) and Vultr's from their
   documentation, as OVH's driver does from its API. Make `fleet.Capacity`
-  that figure, not half of it, capped at one relay process's ceiling (its
-  one busy thread: 1.78 Gbit/s on cpx32). Drop `relay_mbps_per_cpu` and
-  the 100 Mbps-per-CPU fallback.
+  that figure, not half of it, and drop `relay_mbps_per_cpu` and the
+  100 Mbps-per-CPU fallback. One relay process sends at most what its one
+  busy thread can (1.78 Gbit/s on cpx32), so a node advertising more runs
+  a relay pod per that much; today the relay is a DaemonSet on the host's
+  port 443, one a node.
 - Record every account's availability on a schedule, across restarts:
   when each offer (plan at location) turns orderable and when it sells
   out. Seed it with the trackers' history: vps-in-stock.ovh (OVH's 2027
