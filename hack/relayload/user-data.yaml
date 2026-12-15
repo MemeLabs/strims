@@ -1,0 +1,11 @@
+#cloud-config
+# A relay load run's host (hack/relayload/cloud.py fills in the
+# placeholders). The load generator's key reaches the relay host; the
+# scheduled shutdown stops a forgotten host's work, though a stopped server
+# still bills until cloud.py deletes it.
+ssh_authorized_keys:
+  - @GEN_KEY@
+runcmd:
+  - [sh, -c, "shutdown -h +@MINUTES@"]
+  - [sh, -c, "systemctl disable --now unattended-upgrades.service apt-daily.timer apt-daily-upgrade.timer || true"]
+  - [install, -d, /opt/relayload, /var/lib/relayload]
