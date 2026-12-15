@@ -5,6 +5,7 @@ package fleet
 
 import (
 	"math"
+	"time"
 
 	"github.com/MemeLabs/strims/infra/pkg/cloud"
 	"github.com/MemeLabs/strims/infra/pkg/fleet/geo"
@@ -43,22 +44,38 @@ func Capacity(p cloud.Plan, nicDerate, mbpsPerCPU float64) (mbps float64, measur
 	}
 }
 
-// Offering is an offer and what a planner needs of it.
+// Offering is an offer on one of its terms and what a planner needs of it.
 type Offering struct {
 	Account      string
 	Offer        cloud.Offer
+	Term         cloud.Term
 	Plan         cloud.Plan
 	Location     cloud.Location
 	Place        geo.Place
 	CapacityMbps float64
 	Measured     bool
-	// PerMbps is a month on the default term at full load, in the base
-	// currency, over the capacity.
+	// PerMbps is a month on Term at full load, in the base currency, over
+	// the capacity.
 	PerMbps float64
+	fx      cloud.FX
 }
 
-// offerings are a catalog's offers with their places, capacities and
-// prices.
+// Cost is running the offering d of a Month at mbps, in the base currency;
+// +Inf where it can't be priced.
+func (o *Offering) Cost(d time.Duration, mbps float64) float64 {
+	m, err := cloud.Cost(o.Offer, o.Term, d, cloud.Load{EgressMbps: mbps})
+	if err != nil {
+		return math.Inf(1)
+	}
+	b, err := o.fx.Convert(m)
+	if err != nil {
+		return math.Inf(1)
+	}
+	return b.Amount
+}
+
+// offerings are a catalog's offers on each of their terms with their
+// places, capacities and prices.
 func offerings(account string, cat *cloud.Catalog, fx cloud.FX) []Offering {
 	plans := map[string]cloud.Plan{}
 	for _, pl := range cat.Plans {
@@ -72,21 +89,14 @@ func offerings(account string, cat *cloud.Catalog, fx cloud.FX) []Offering {
 	for _, o := range cat.Offers {
 		pl, l := plans[o.Plan], locs[o.Location]
 		c, m := Capacity(pl, DefaultNICDerate, DefaultMbpsPerCPU)
-		of := Offering{Account: account, Offer: o, Plan: pl, Location: l, Place: geo.Locate(l.Lat, l.Lng), CapacityMbps: c, Measured: m}
-		of.PerMbps = of.monthlyPerMbps(fx)
-		out = append(out, of)
+		for _, t := range o.Terms {
+			of := Offering{Account: account, Offer: o, Term: t, Plan: pl, Location: l, Place: geo.Locate(l.Lat, l.Lng), CapacityMbps: c, Measured: m, fx: fx}
+			of.PerMbps = math.Inf(1)
+			if c > 0 {
+				of.PerMbps = of.Cost(cloud.Month, c) / c
+			}
+			out = append(out, of)
+		}
 	}
 	return out
-}
-
-func (o Offering) monthlyPerMbps(fx cloud.FX) float64 {
-	m, err := cloud.MonthlyCost(o.Offer, o.Offer.Terms[0], cloud.Load{EgressMbps: o.CapacityMbps})
-	if err != nil {
-		return math.Inf(1)
-	}
-	b, err := fx.Convert(m)
-	if err != nil || o.CapacityMbps <= 0 {
-		return math.Inf(1)
-	}
-	return b.Amount / o.CapacityMbps
 }

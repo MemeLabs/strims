@@ -442,7 +442,7 @@ func (r *Reconciler) env(w World) *env {
 		if _, ok := idx[id]; !ok {
 			n := r.created[id].n
 			t.Relays = append(t.Relays, fleet.RelayReport{
-				ID: id, Name: n.Name, Location: n.Location, Plan: n.Plan, State: n.State, CreatedAt: n.CreatedAt,
+				ID: id, Name: n.Name, Location: n.Location, Plan: n.Plan, Term: n.Term, State: n.State, CreatedAt: n.CreatedAt,
 				PaidThrough: n.PaidThrough,
 			})
 		}
@@ -831,7 +831,7 @@ func (r *Reconciler) buy(ctx context.Context, w World, d *fleet.Desired, raw *fl
 	for id, m := range r.created {
 		taken[m.n.Name] = true
 		if live[id] == nil {
-			live[id] = &fleet.RelayReport{ID: id, Plan: m.n.Plan, Location: m.n.Location, State: m.n.State}
+			live[id] = &fleet.RelayReport{ID: id, Plan: m.n.Plan, Term: m.n.Term, Location: m.n.Location, State: m.n.State}
 		}
 	}
 	for id, rr := range live {
@@ -843,7 +843,7 @@ func (r *Reconciler) buy(ctx context.Context, w World, d *fleet.Desired, raw *fl
 	if r.MaxHourly > 0 {
 		for _, id := range slices.SortedFunc(maps.Keys(live), compareRelays) {
 			if rr := live[id]; rr.State != cloud.StateDeleting && r.deletes[id] == nil {
-				hourly += r.hourly(ctx, w, id.Account, rr.Plan, rr.Location)
+				hourly += r.hourly(ctx, w, id.Account, rr.Plan, rr.Location, rr.Term)
 			}
 		}
 	}
@@ -877,7 +877,7 @@ func (r *Reconciler) buy(ctx context.Context, w World, d *fleet.Desired, raw *fl
 		r.creates = within(r.creates, now)
 		var price float64
 		if r.MaxHourly > 0 {
-			price = r.hourly(ctx, w, b.Account, b.Spec.Plan, b.Spec.Location)
+			price = r.hourly(ctx, w, b.Account, b.Spec.Plan, b.Spec.Location, b.Spec.Term)
 		}
 		switch {
 		case r.Frozen:
@@ -931,9 +931,9 @@ func (r *Reconciler) buy(ctx context.Context, w World, d *fleet.Desired, raw *fl
 	return nil
 }
 
-// hourly is an offer's price an hour at its first term and no load, in the
-// base currency; 0 where the catalog lacks it.
-func (r *Reconciler) hourly(ctx context.Context, w World, account, plan, location string) float64 {
+// hourly is an offer's price an hour on a term (empty is its first) at no
+// load, in the base currency; 0 where the catalog lacks it.
+func (r *Reconciler) hourly(ctx context.Context, w World, account, plan, location, term string) float64 {
 	ps := w.Accounts()
 	p := ps.Get(account)
 	if p == nil {
@@ -944,17 +944,22 @@ func (r *Reconciler) hourly(ctx context.Context, w World, account, plan, locatio
 		return 0
 	}
 	for _, o := range cat.Offers {
-		if o.Plan == plan && o.Location == location && len(o.Terms) > 0 {
-			m, err := cloud.MonthlyCost(o, o.Terms[0], cloud.Load{})
-			if err != nil {
-				return 0
-			}
-			b, err := ps.FX.Convert(m)
-			if err != nil {
-				return 0
-			}
-			return b.Amount / cloud.Month.Hours()
+		if o.Plan != plan || o.Location != location || len(o.Terms) == 0 {
+			continue
 		}
+		t := o.Terms[0]
+		if i := slices.IndexFunc(o.Terms, func(t cloud.Term) bool { return t.Name == term }); i >= 0 {
+			t = o.Terms[i]
+		}
+		m, err := cloud.MonthlyCost(o, t, cloud.Load{})
+		if err != nil {
+			return 0
+		}
+		b, err := ps.FX.Convert(m)
+		if err != nil {
+			return 0
+		}
+		return b.Amount / cloud.Month.Hours()
 	}
 	return 0
 }

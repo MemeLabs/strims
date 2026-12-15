@@ -60,6 +60,37 @@ func TestMonthlyCost(t *testing.T) {
 	}
 }
 
+func TestCost(t *testing.T) {
+	ip := &cloud.Money{Amount: 0.5, Currency: "EUR"}
+	hourly := cloud.Term{Name: "hourly", Rate: eur(0.01), Increment: time.Hour, Commitment: time.Hour, Cap: &cloud.Money{Amount: 5, Currency: "EUR"}}
+	monthly := cloud.Term{Name: "monthly", Rate: eur(4), Increment: cloud.Month, Commitment: cloud.Month}
+	metered := cloud.Traffic{Metered: true, Pool: cloud.PoolNode, Included: 1e12, OveragePerGB: eur(0.001)}
+	const half100 = 100e6 / 8 * 365 * 3600
+
+	for _, tc := range []struct {
+		name string
+		o    cloud.Offer
+		t    cloud.Term
+		d    time.Duration
+		l    cloud.Load
+		want float64
+	}{
+		{"hourly", cloud.Offer{}, hourly, 100 * time.Hour, cloud.Load{}, 1},
+		{"hourly started increment", cloud.Offer{}, hourly, 90*time.Minute + time.Second, cloud.Load{}, 0.02},
+		{"hourly past its cap", cloud.Offer{}, hourly, 600 * time.Hour, cloud.Load{}, 5},
+		{"monthly for an hour", cloud.Offer{}, monthly, time.Hour, cloud.Load{}, 4},
+		{"past a month", cloud.Offer{}, monthly, 2 * cloud.Month, cloud.Load{}, 4},
+		{"ipv4 while it exists", cloud.Offer{IPv4: ip}, hourly, cloud.Month / 2, cloud.Load{}, 3.65 + 0.25},
+		{"ipv4 through the commitment", cloud.Offer{IPv4: ip}, monthly, time.Hour, cloud.Load{}, 4.5},
+		{"traffic while it runs", cloud.Offer{Traffic: metered}, monthly, cloud.Month / 2, cloud.Load{EgressMbps: 100}, 4 + (half100-1e12)/1e9*0.001},
+	} {
+		got, err := cloud.Cost(tc.o, tc.t, tc.d, tc.l)
+		if err != nil || got.Currency != "EUR" || math.Abs(got.Amount-tc.want) > 1e-9 {
+			t.Errorf("%s: Cost = %v, %v; want %f EUR", tc.name, got, err, tc.want)
+		}
+	}
+}
+
 func TestFX(t *testing.T) {
 	fx := cloud.FX{Base: "USD", Rates: map[string]float64{"EUR": 1.2}}
 	if m, err := fx.Convert(eur(10)); err != nil || m != (cloud.Money{Amount: 12, Currency: "USD"}) {

@@ -190,3 +190,52 @@ func TestViewBoundsCommitment(t *testing.T) {
 		}
 	}
 }
+
+// terms is an account selling its offer hourly and monthly.
+type terms struct{ account }
+
+func (a *terms) Catalog(ctx context.Context) (*cloud.Catalog, error) {
+	c, err := a.account.Catalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c.Offers[0].Terms = append(c.Offers[0].Terms, cloud.Term{Name: "monthly", Increment: cloud.Month, Commitment: cloud.Month, Rate: cloud.Money{Amount: 40, Currency: "EUR"}})
+	return c, nil
+}
+
+// TestViewTerms: an offer gives an offering per term, priced on it, each
+// bounded by MaxCommitment, and a relay gets its own term's.
+func TestViewTerms(t *testing.T) {
+	var ok error
+	e := &env{
+		now: time.Date(2027, 1, 4, 0, 0, 0, 0, time.UTC),
+		as:  &fleet.Accounts{List: []fleet.Account{&terms{account{"a", &ok}}}, FX: cloud.FX{Base: "EUR"}},
+		tel: &fleet.Telemetry{Relays: []fleet.RelayReport{
+			{ID: fleet.RelayID{Account: "a", Node: "1"}, Plan: "p", Location: "l"},
+			{ID: fleet.RelayID{Account: "a", Node: "2"}, Plan: "p", Location: "l", Term: "monthly"},
+		}},
+	}
+	for _, tc := range []struct {
+		max  time.Duration
+		want []string
+	}{{0, []string{"hourly", "monthly"}}, {time.Hour, []string{"hourly"}}} {
+		v, err := (&fleet.Viewer{MaxCommitment: tc.max}).View(context.Background(), e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, o := range v.Offerings {
+			got = append(got, o.Term.Name)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("MaxCommitment %s: terms %v, want %v", tc.max, got, tc.want)
+		}
+		r1, r2 := v.Relays[fleet.RelayID{Account: "a", Node: "1"}], v.Relays[fleet.RelayID{Account: "a", Node: "2"}]
+		if r1.Offering == nil || r1.Offering.Term.Name != "hourly" || r2.Offering == nil || r2.Offering.Term.Name != "monthly" {
+			t.Errorf("MaxCommitment %s: relays' offerings %+v, %+v", tc.max, r1.Offering, r2.Offering)
+		}
+		if tc.max == 0 && (v.Offerings[0].PerMbps != 73.0/200 || v.Offerings[1].PerMbps != 40.0/200) {
+			t.Errorf("per Mbps %v, %v; want %v, %v", v.Offerings[0].PerMbps, v.Offerings[1].PerMbps, 73.0/200, 40.0/200)
+		}
+	}
+}

@@ -6,6 +6,7 @@ package cloud
 import (
 	"fmt"
 	"math"
+	"time"
 )
 
 // Load is a node's month of service.
@@ -19,6 +20,14 @@ type Load struct {
 
 // MonthlyCost is the cost of running an offer for a Month on term t under l.
 func MonthlyCost(o Offer, t Term, l Load) (Money, error) {
+	return Cost(o, t, Month, l)
+}
+
+// Cost is the cost over a Month of running an offer for d of it on term t
+// under l, l's egress flowing while it runs: the increments d starts, or
+// the Month's share of its commitment's, the setup over the commitment,
+// and IPv4 and the traffic allowance while the node exists.
+func Cost(o Offer, t Term, d time.Duration, l Load) (Money, error) {
 	if t.Increment <= 0 {
 		return Money{}, fmt.Errorf("cloud: term %q has no increment", t.Name)
 	}
@@ -27,12 +36,16 @@ func MonthlyCost(o Offer, t Term, l Load) (Money, error) {
 			return Money{}, err
 		}
 	}
-	cost := termCharge(t, int(math.Ceil(float64(Month)/float64(t.Increment))))
+	d = min(d, Month)
+	exists := max(d, min(t.Commitment, Month))
+	var cost float64
 	if t.Increment > Month {
 		cost = t.Rate.Amount * float64(Month) / float64(t.Increment)
 		if t.Cap != nil {
 			cost = min(cost, t.Cap.Amount)
 		}
+	} else {
+		cost = termCharge(t, int(math.Ceil(float64(exists)/float64(t.Increment))))
 	}
 	if t.Setup.Amount != 0 {
 		if err := sameCurrency(t.Rate, t.Setup); err != nil {
@@ -44,10 +57,10 @@ func MonthlyCost(o Offer, t Term, l Load) (Money, error) {
 		if err := sameCurrency(t.Rate, *o.IPv4); err != nil {
 			return Money{}, err
 		}
-		cost += ipv4Charge(*o.IPv4, Month)
+		cost += ipv4Charge(*o.IPv4, exists)
 	}
-	egress := l.EgressMbps * 1e6 / 8 * Month.Seconds()
-	if over := overage(o.Traffic, egress, allowance(o.Traffic, Month)+float64(l.Headroom)); over > 0 {
+	egress := l.EgressMbps * 1e6 / 8 * d.Seconds()
+	if over := overage(o.Traffic, egress, allowance(o.Traffic, exists)+float64(l.Headroom)); over > 0 {
 		if err := sameCurrency(t.Rate, o.Traffic.OveragePerGB); err != nil {
 			return Money{}, err
 		}

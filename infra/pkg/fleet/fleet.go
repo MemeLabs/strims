@@ -158,7 +158,10 @@ type RelayReport struct {
 	Name     string
 	Location string
 	Plan     string
-	State    cloud.State
+	// Term is the name of the term the node bills on; empty is its offer's
+	// first.
+	Term  string
+	State cloud.State
 	// CreatedAt is when the node was ordered.
 	CreatedAt time.Time
 	// PaidThrough is when the node's current billing increment ends.

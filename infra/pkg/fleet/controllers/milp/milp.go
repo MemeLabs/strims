@@ -577,7 +577,7 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 		for _, o := range hubs[city].offers {
 			for range int(math.Round(sol.Value(buy[o]))) {
 				name := fmt.Sprintf("milp-%d-%d", now.Unix(), len(p.buys)+1)
-				p.buys = append(p.buys, fleet.Buy{Account: o.Account, Spec: cloud.NodeSpec{Name: name, Location: o.Offer.Location, Plan: o.Plan.ID}})
+				p.buys = append(p.buys, fleet.Buy{Account: o.Account, Spec: cloud.NodeSpec{Name: name, Location: o.Offer.Location, Plan: o.Plan.ID, Term: o.Term.Name}})
 			}
 		}
 	}
@@ -588,7 +588,7 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 // shortest billing included, with a premium for the capacity its lead
 // time loses.
 func (c *Controller) buyCost(o *fleet.Offering, T float64) float64 {
-	t := o.Offer.Terms[0]
+	t := o.Term
 	hours := max(T, t.Increment.Hours(), t.Commitment.Hours())
 	return 1.1*o.PerMbps*o.CapacityMbps/cloud.Month.Hours()*hours + t.Setup.Amount
 }

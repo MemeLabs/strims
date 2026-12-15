@@ -43,14 +43,20 @@ func (r *RelayView) Region() string { return r.Place.Hub.Region() }
 // rebuilds the account's offerings when the reading (its AsOf) changes,
 // keeping the last while a read fails.
 type Viewer struct {
-	// MaxCommitment leaves out the offers whose default term commits
-	// longer; 0 leaves none out.
+	// MaxCommitment leaves out the offerings whose term commits longer; 0
+	// leaves none out.
 	MaxCommitment time.Duration
 	at            map[string]time.Time
 	offerings     map[string][]Offering
-	index         map[string]map[cloud.PlanAt]int
+	index         map[string]map[termAt]int
 	plans         map[string]map[string]cloud.Plan
 	places        map[string]map[string]geo.Place
+}
+
+// termAt is an offer on a term; an empty term is the offer's first.
+type termAt struct {
+	cloud.PlanAt
+	Term string
 }
 
 // NewView reads the accounts' catalogs and availability beside the
@@ -63,7 +69,7 @@ func NewView(ctx context.Context, env Env) (*View, error) {
 func (vw *Viewer) View(ctx context.Context, env Env) (*View, error) {
 	ps := env.Accounts()
 	if vw.at == nil {
-		vw.at, vw.offerings, vw.index = map[string]time.Time{}, map[string][]Offering{}, map[string]map[cloud.PlanAt]int{}
+		vw.at, vw.offerings, vw.index = map[string]time.Time{}, map[string][]Offering{}, map[string]map[termAt]int{}
 		vw.plans, vw.places = map[string]map[string]cloud.Plan{}, map[string]map[string]geo.Place{}
 	}
 	down := map[string]bool{}
@@ -82,9 +88,13 @@ func (vw *Viewer) View(ctx context.Context, env Env) (*View, error) {
 			vw.at[name] = cat.AsOf
 			os := offerings(name, cat, ps.FX)
 			vw.offerings[name] = os
-			vw.index[name] = make(map[cloud.PlanAt]int, len(os))
+			vw.index[name] = make(map[termAt]int, len(os))
 			for i, o := range os {
-				vw.index[name][cloud.PlanAt{Plan: o.Offer.Plan, Location: o.Offer.Location}] = i
+				pa := cloud.PlanAt{Plan: o.Offer.Plan, Location: o.Offer.Location}
+				vw.index[name][termAt{pa, o.Term.Name}] = i
+				if o.Term.Name == o.Offer.Terms[0].Name {
+					vw.index[name][termAt{pa, ""}] = i
+				}
 			}
 			vw.plans[name], vw.places[name] = map[string]cloud.Plan{}, map[string]geo.Place{}
 			for _, pl := range cat.Plans {
@@ -101,7 +111,7 @@ func (vw *Viewer) View(ctx context.Context, env Env) (*View, error) {
 		pl := vw.plans[r.ID.Account][r.Plan]
 		c, _ := Capacity(pl, DefaultNICDerate, DefaultMbpsPerCPU)
 		rv := &RelayView{RelayReport: r, Plan: pl, Place: vw.places[r.ID.Account][r.Location], CapacityMbps: c}
-		if i, ok := vw.index[r.ID.Account][cloud.PlanAt{Plan: r.Plan, Location: r.Location}]; ok {
+		if i, ok := vw.index[r.ID.Account][termAt{cloud.PlanAt{Plan: r.Plan, Location: r.Location}, r.Term}]; ok {
 			rv.Offering = &vw.offerings[r.ID.Account][i]
 		}
 		v.Relays[r.ID] = rv
@@ -119,16 +129,15 @@ func (vw *Viewer) View(ctx context.Context, env Env) (*View, error) {
 			v.Down = append(v.Down, p.Name())
 			continue
 		}
-		os, idx := vw.offerings[p.Name()], vw.index[p.Name()]
-		orderable := make([]bool, len(os))
+		os := vw.offerings[p.Name()]
+		orderable := make(map[cloud.PlanAt]bool, len(av.Orderable))
 		for _, pa := range av.Orderable {
-			if i, ok := idx[pa]; ok {
-				orderable[i] = true
-			}
+			orderable[pa] = true
 		}
 		for i := range os {
-			committed := vw.MaxCommitment > 0 && os[i].Offer.Terms[0].Commitment > vw.MaxCommitment
-			if orderable[i] && !committed && cloud.Fits(av.Quotas, os[i].Plan, os[i].Offer.Location) {
+			committed := vw.MaxCommitment > 0 && os[i].Term.Commitment > vw.MaxCommitment
+			pa := cloud.PlanAt{Plan: os[i].Offer.Plan, Location: os[i].Offer.Location}
+			if orderable[pa] && !committed && cloud.Fits(av.Quotas, os[i].Plan, os[i].Offer.Location) {
 				v.Offerings = append(v.Offerings, &os[i])
 			}
 		}
