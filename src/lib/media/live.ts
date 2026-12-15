@@ -22,10 +22,6 @@ export const TARGET_MARGIN = 0.3;
 /** The least and most target lag: the delivery SLO's target and maximum covered. */
 export const MIN_TARGET = DELIVERY_TARGET + TARGET_MARGIN;
 export const MAX_TARGET = DELIVERY_MAX + TARGET_MARGIN;
-/** The quantile of arrival lateness the target covers. */
-export const JITTER_QUANTILE = 0.98;
-/** Seconds of arrivals the jitter quantile is taken over. */
-export const JITTER_WINDOW = 30;
 /** Seconds of arrivals the live edge is estimated from. */
 export const EDGE_WINDOW = 60;
 /**
@@ -39,6 +35,19 @@ export const OUTAGE_LATENESS = DELIVERY_MAX;
  */
 export const STALL_BUMP = 0.25;
 export const STALL_HALF_LIFE = 60;
+/**
+ * Arrivals later than DELIVERY_TARGET, each within EPISODE_GAP seconds of
+ * the last, are a late episode, as late as the latest of them.
+ */
+export const EPISODE_GAP = 60;
+/**
+ * A lateness n of the session's late episodes reached stays covered
+ * EPISODE_HOLD * 2^(n - 1) seconds past the last of them, at most MAX_HOLD.
+ */
+export const EPISODE_HOLD = 30 * 60;
+export const MAX_HOLD = 4 * 60 * 60;
+/** The late episodes kept: the latest. */
+export const MAX_EPISODES = 256;
 /** The most the target falls per second, once JITTER_INFORMED seconds of arrivals came. */
 export const TARGET_FALL_RATE = 0.05;
 export const JITTER_INFORMED = 10;
@@ -91,7 +100,7 @@ export interface LiveStats {
   /** Seconds behind the estimated live edge. */
   lag: number | null;
   target: number;
-  /** The arrival lateness quantile the target covers. */
+  /** The arrival lateness the target covers: the late episodes held, 0 without any. */
   jitter: number;
   stalls: number;
   stallTime: number;
@@ -103,13 +112,6 @@ export interface LiveStats {
   outages: number;
 }
 
-// The q-quantile of values, 0 without any.
-export const quantile = (values: number[], q: number): number => {
-  if (!values.length) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
-};
-
 /**
  * Holds a live stream's playback at a target lag behind its live edge, at
  * playback rate 1.
@@ -118,9 +120,9 @@ export const quantile = (values: number[], q: number): number => {
  * promptly as the most prompt arrival of the last EDGE_WINDOW seconds: the
  * clock plus the most media time ahead of arrival time any arrival had. An
  * arrival's lateness is how far it fell behind that edge. The target lag
- * covers the JITTER_QUANTILE of lateness, at least DELIVERY_TARGET, plus a
- * bump per stall and TARGET_MARGIN, up to MAX_TARGET; it rises at once and
- * falls slowly.
+ * covers the lateness of the late episodes it holds (EPISODE_HOLD), at
+ * least DELIVERY_TARGET, plus a bump per stall and TARGET_MARGIN, up to
+ * MAX_TARGET; it rises at once and falls slowly.
  *
  * A join waits for the backlog its reader rewound to, then seeks to the
  * target lag behind the edge within the newest buffered range. A stall
@@ -133,7 +135,8 @@ export const quantile = (values: number[], q: number): number => {
 export class LiveEdge {
   /** Arrivals, kept for their media time ahead of arrival time, `ahead`, decreasing. */
   private edge: { at: number; ahead: number }[] = [];
-  private lateness: { at: number; late: number }[] = [];
+  /** Late episodes, by their last arrival, `end`, and as late as they came, `late`. */
+  private episodes: { end: number; late: number }[] = [];
   /** `ahead` of the edge, at recent ticks, for the join's settling. */
   private history: { now: number; ahead: number }[] = [];
   private firstAt: number | null = null;
@@ -168,15 +171,24 @@ export class LiveEdge {
     const late = this.edge[0].ahead - ahead;
     if (late > OUTAGE_LATENESS) {
       this.counts.outages++;
-    } else {
-      this.lateness.push({ at, late });
+    } else if (late > DELIVERY_TARGET) {
+      const last = this.episodes[this.episodes.length - 1];
+      if (last && at - last.end <= EPISODE_GAP) {
+        last.end = at;
+        last.late = Math.max(last.late, late);
+      } else {
+        this.episodes.push({ end: at, late });
+        if (this.episodes.length > MAX_EPISODES) this.episodes.shift();
+      }
     }
   }
 
-  /** The timeline changed: the arrivals so far say nothing of the edge. */
+  /**
+   * The timeline changed: the arrivals so far say nothing of the edge. The
+   * late episodes stay.
+   */
   relearn(): void {
     this.edge = [];
-    this.lateness = [];
     this.history = [];
     this.firstAt = null;
   }
@@ -309,26 +321,33 @@ export class LiveEdge {
     while (this.edge.length && this.edge[0].at < now - EDGE_WINDOW) {
       this.edge.shift();
     }
-    while (this.lateness.length && this.lateness[0].at < now - JITTER_WINDOW) {
-      this.lateness.shift();
+  }
+
+  // The most lateness the late episodes hold at `now`, 0 without any.
+  private held(now: number): number {
+    const byLate = [...this.episodes].sort((a, b) => b.late - a.late);
+    let end = -Infinity;
+    for (let n = 1; n <= byLate.length; n++) {
+      const e = byLate[n - 1];
+      end = Math.max(end, e.end);
+      if (now < end + Math.min(MAX_HOLD, EPISODE_HOLD * 2 ** (n - 1))) {
+        return e.late;
+      }
     }
+    return 0;
   }
 
   private updateTarget(now: number): void {
     const dt = this.lastTick === null ? 0 : Math.max(0, now - this.lastTick);
     this.lastTick = now;
     this.bump *= Math.pow(0.5, dt / STALL_HALF_LIFE);
-    if (this.lateness.length) {
-      this.jitter = quantile(
-        this.lateness.map((l) => l.late),
-        JITTER_QUANTILE
-      );
-    }
+    this.jitter = this.held(now);
     const want = Math.min(
       MAX_TARGET,
       Math.max(this.jitter, DELIVERY_TARGET) + this.bump + TARGET_MARGIN
     );
-    const informed = this.lateness.length > 0 && this.lateness[0].at <= now - JITTER_INFORMED;
+    const informed =
+      this.edge.length > 0 && this.firstAt !== null && this.firstAt <= now - JITTER_INFORMED;
     if (want >= this.target) {
       this.target = want;
     } else if (informed) {

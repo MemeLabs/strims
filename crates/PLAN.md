@@ -61,6 +61,10 @@ on it is in `CONVENTIONS.md`.
     which is audible in music, take its target's limits from the delivery
     SLO as `LiveEdge` does, and measure device CPU and iOS's display
     latency under `VideoTrackGenerator`.
+  - A delivery pause past the lag stalls `UnitsPlayer` twice: Chromium
+    plays again at about 0.4 s buffered, before `LiveEdge`'s seek at the
+    target, and stalls again while delivery catches up. Hold the stall to
+    one freeze that ends at the target lag buffered.
   - `UnitsPlayer.restart()` drops its reason: log it and keep the last one
     in `stats()`.
   - `UnitsPlayer`'s `publishLag` reads the writer's clock against the

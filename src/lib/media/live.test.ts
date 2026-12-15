@@ -6,7 +6,10 @@ import assert from "assert";
 import {
   Action,
   DELIVERY_TARGET,
+  EPISODE_GAP,
+  EPISODE_HOLD,
   LiveEdge,
+  MAX_HOLD,
   MAX_TARGET,
   MIN_TARGET,
   PlaybackState,
@@ -15,7 +18,6 @@ import {
   STALL_HALF_LIFE,
   TARGET_FALL_RATE,
   TARGET_MARGIN,
-  quantile,
 } from "./live";
 import { Range } from "./ranges";
 
@@ -71,6 +73,13 @@ const run = (
 
 const seeks = (actions: { t: number; action: Action }[]) =>
   actions.filter(({ action }) => action.seek !== undefined);
+
+// Every other arrival comes 2 s late while `late(t)`, and the video plays
+// 2.5 s behind the edge.
+const lateWhile = (late: (t: number) => boolean) => ({
+  frontier: (t: number) => 100 + t - (late(t) && Math.round(t / ARRIVAL) % 2 ? 2 : 0),
+  video: (t: number) => ({ ranges: [[100, 100 + t]] as Range[], currentTime: 100 + t - 2.5 }),
+});
 
 // Joins a live stream whose media at 100 + t arrives at t, buffered from
 // 95, playing at `lag` behind the edge once joined.
@@ -292,7 +301,7 @@ describe("LiveEdge", () => {
     assert.strictEqual(seeks(actions).length, 0);
   });
 
-  it("raises the target to the arrivals' lateness quantile plus its margin, up to the delivery SLO's maximum", () => {
+  it("raises the target to the arrivals' lateness plus its margin, up to the delivery SLO's maximum", () => {
     const live = new LiveEdge();
     // Every other arrival comes 4 s late.
     run(
@@ -334,26 +343,88 @@ describe("LiveEdge", () => {
     assert.strictEqual(live.stats().target, MIN_TARGET);
   });
 
-  it("lowers the target slowly once late arrivals leave its window", () => {
+  it("holds a late episode's lateness for EPISODE_HOLD, then lowers the target slowly", () => {
     const live = new LiveEdge();
-    // Every other arrival comes 2 s late for 10 s, then all come promptly.
-    const frontier = (t: number) => 100 + t - (t < 10 && Math.round(t / ARRIVAL) % 2 ? 2 : 0);
-    const video = (t: number) => ({
-      ranges: [[100, 100 + t]] as Range[],
-      currentTime: 100 + t - 2.5,
-    });
+    const { frontier, video } = lateWhile((t) => t < 10);
     run(live, 0, 10, frontier, video);
     const high = live.stats().target;
     assert.ok(Math.abs(high - (2 + TARGET_MARGIN)) < 0.01, `${high}`);
-    // Under 2% of the window's arrivals are late from about 39 s on.
-    run(live, 10.05, 45, frontier, video);
-    const falling = live.stats().target;
-    assert.ok(falling < high && falling > MIN_TARGET, `${falling}`);
-    run(live, 45.05, 50, frontier, video);
-    const fell = falling - live.stats().target;
+    // The episode's last late arrival came at 9.95.
+    const lapse = 9.95 + EPISODE_HOLD;
+    run(live, 10.05, lapse - 1, frontier, video);
+    assert.strictEqual(live.stats().target, high);
+    run(live, lapse - 0.95, lapse + 5, frontier, video);
+    const fell = high - live.stats().target;
     assert.ok(Math.abs(fell - 5 * TARGET_FALL_RATE) < 0.02, `fell ${fell} in 5 s`);
-    run(live, 50.05, 80, frontier, video);
+    run(live, lapse + 5.05, lapse + 60, frontier, video);
     assert.strictEqual(live.stats().target, MIN_TARGET);
+  });
+
+  it("holds a lateness reached again twice as long", () => {
+    const live = new LiveEdge();
+    const { frontier, video } = lateWhile((t) => t < 10 || (t >= 600 && t < 610));
+    const last = 609.95;
+    run(live, 0, last + EPISODE_HOLD + 60, frontier, video);
+    assert.ok(Math.abs(live.stats().target - (2 + TARGET_MARGIN)) < 0.01, `${live.stats().target}`);
+    run(live, last + EPISODE_HOLD + 60.05, last + 2 * EPISODE_HOLD + 60, frontier, video);
+    assert.strictEqual(live.stats().target, MIN_TARGET);
+  });
+
+  it("counts late arrivals within EPISODE_GAP of each other as one episode", () => {
+    const live = new LiveEdge();
+    const { frontier, video } = lateWhile((t) => t < 10 || (t >= 40 && t < 50));
+    assert.ok(40 - 10 < EPISODE_GAP);
+    run(live, 0, 49.95 + EPISODE_HOLD + 60, frontier, video);
+    assert.strictEqual(live.stats().target, MIN_TARGET);
+  });
+
+  it("holds a lateness at most MAX_HOLD", () => {
+    const live = new LiveEdge();
+    // Five episodes, two minutes apart.
+    const { frontier, video } = lateWhile((t) => t < 490 && t % 120 < 10);
+    const last = 489.95;
+    assert.ok(EPISODE_HOLD * 2 ** 4 > MAX_HOLD);
+    run(live, 0, last + MAX_HOLD - 60, frontier, video);
+    assert.ok(Math.abs(live.stats().target - (2 + TARGET_MARGIN)) < 0.01, `${live.stats().target}`);
+    run(live, last + MAX_HOLD - 59.95, last + MAX_HOLD + 60, frontier, video);
+    assert.strictEqual(live.stats().target, MIN_TARGET);
+  });
+
+  it("keeps the held lateness through rejoining", () => {
+    const live = new LiveEdge();
+    const late = lateWhile((t) => t < 10);
+    run(live, 0, 10, late.frontier, late.video);
+    const high = live.stats().target;
+    live.rejoin();
+    const actions = run(
+      live,
+      10.05,
+      40,
+      (t) => 100 + t,
+      (t) => ({ ranges: [[105, 100 + t]] })
+    );
+    const [join] = seeks(actions);
+    assert.ok(Math.abs(join.action.seek - (100 + join.t - high)) < 0.06, `${join.action.seek}`);
+    assert.strictEqual(live.stats().target, high);
+  });
+
+  it("stalls only at the first of a session's recurring delivery pauses", () => {
+    const live = new LiveEdge();
+    // For two hours, arrivals stop for 3.6 s every 205 s, then catch up at
+    // twice real time: the stall leaves the lag past what the floor's skip
+    // sheds.
+    const PAUSE = 3.6;
+    const behind = (t: number) => {
+      const p = (t % 205) - 100;
+      return p < 0 ? 0 : p < PAUSE ? p : Math.max(0, 2 * PAUSE - p);
+    };
+    const frontier = (t: number) => 100 + t - behind(t);
+    const actions = run(live, 0, 2 * 3600, frontier, (t) => ({ ranges: [[100, frontier(t)]] }));
+    const { stalls, seeks: skips, lag, target } = live.stats();
+    assert.deepStrictEqual({ stalls, skips }, { stalls: 1, skips: 0 });
+    assert.strictEqual(seeks(actions).length, 1, "seeked past the join");
+    assert.ok(lag > PAUSE, `lag ${lag}`);
+    assert.ok(Math.abs(target - (PAUSE + TARGET_MARGIN)) < 0.01, `target ${target}`);
   });
 
   it("bumps the target for a stall", () => {
@@ -427,13 +498,5 @@ describe("LiveEdge", () => {
     );
     assert.strictEqual(seeks(actions).length, 1);
     assert.ok(seeks(actions)[0].action.play);
-  });
-});
-
-describe("quantile", () => {
-  it("takes the value at the quantile's rank", () => {
-    assert.strictEqual(quantile([5, 1, 4, 2, 3], 0.5), 3);
-    assert.strictEqual(quantile([5, 1, 4, 2, 3], 0.98), 5);
-    assert.strictEqual(quantile([], 0.5), 0);
   });
 });
