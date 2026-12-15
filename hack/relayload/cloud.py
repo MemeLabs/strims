@@ -33,7 +33,6 @@ import json
 import shlex
 import subprocess
 import sys
-import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -208,13 +207,13 @@ def run(a):
     durable_key()
     print(f"session {stamp} in {d}")
     nodes = {}
-    threads = [threading.Thread(target=create, args=(a, role, pick[role], loc, f"bench-relayload-{stamp}-{role}",
-                                                     d / "user-data.yaml", nodes)) for role in ("relay", "gen")]
     try:
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
+        # One at a time: a key Hetzner hasn't seen is added by the first
+        # create, and two at once race to add it.
+        for role in ("relay", "gen"):
+            create(a, role, pick[role], loc, f"bench-relayload-{stamp}-{role}", d / "user-data.yaml", nodes)
+            if isinstance(nodes[role], Exception):
+                break
         (d / "nodes.json").write_text(json.dumps({k: v for k, v in nodes.items() if isinstance(v, dict)}, indent=1))
         if errs := [v for v in nodes.values() if isinstance(v, Exception)]:
             raise errs[0]
