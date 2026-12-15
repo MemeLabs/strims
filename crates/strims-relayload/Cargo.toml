@@ -34,10 +34,12 @@ webpki-roots.workspace = true
 rand_core.workspace = true
 rcgen.workspace = true
 serde.workspace = true
+sha2.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 tokio = { workspace = true, features = ["rt", "macros", "time", "net", "io-util", "sync", "process"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "env-filter", "ansi"] }
 
 [dev-dependencies]
 strims-svc.workspace = true

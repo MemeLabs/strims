@@ -2395,6 +2395,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sha2",
  "strims-base",
  "strims-crypto",
  "strims-dao",
@@ -2412,6 +2413,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "tracing",
+ "tracing-subscriber",
  "webpki-roots",
 ]
 
