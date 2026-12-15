@@ -28,13 +28,14 @@ Forward-looking work only. What exists is described by the code.
 - Put each account's configured limits in snapshots: Hetzner and Vultr
   report no quotas, so the sim lets a fleet grow past what the accounts
   allow.
-- Measure relay egress with it on one 4 vCPU / 8 GB hourly cloud plan per
-  vendor (Hetzner cx33, or cpx32 while cx33 is out of stock; OVH d2-8;
-  Vultr vhp-4c-8gb-amd): the egress at which its viewers' delivery
-  degrades, and whether CPU or the network binds there. Record each
-  vendor's Mbps per CPU in `calibration.yaml` for all its plans, capacity
-  linear in CPUs up to the network's ceiling. Today only cx23 has a
-  figure, typed by hand; the rest are half their NIC or 100 Mbps per CPU.
+- Size relays on their vendors' advertised bandwidth, the most a fleet
+  can rely on: below it neither CPU nor strims-svc binds (a relay sent
+  489 Mbit/s on 0.36 of a cpx32's 4 cores). Fill `NICMbps` for Hetzner's
+  plans (500 Mbit/s, the top of its FAQ's 300-500) and Vultr's from their
+  documentation, as OVH's driver does from its API. Make `fleet.Capacity`
+  that figure, not half of it, capped at one relay process's ceiling (its
+  one busy thread: 1.78 Gbit/s on cpx32). Drop `relay_mbps_per_cpu` and
+  the 100 Mbps-per-CPU fallback.
 - Record every account's availability on a schedule, across restarts:
   when each offer (plan at location) turns orderable and when it sells
   out. Seed it with the trackers' history: vps-in-stock.ovh (OVH's 2027
