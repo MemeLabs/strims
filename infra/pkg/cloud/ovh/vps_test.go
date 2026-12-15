@@ -388,6 +388,56 @@ func TestVPSUnmanaged(t *testing.T) {
 	}
 }
 
+// dryRun fills spec's cart and quotes it, then drops the cart.
+func dryRun(ctx context.Context, v *VPS, spec cloud.NodeSpec) (cloud.Money, purchase, error) {
+	p, err := v.prepare(ctx, spec, monthly, osName(spec.Image))
+	if err != nil {
+		return cloud.Money{}, p, err
+	}
+	c, err := v.fill(ctx, p)
+	if err != nil {
+		return cloud.Money{}, p, err
+	}
+	q, err := v.quote(ctx, c)
+	return q, p, errors.Join(err, v.dropCarts(ctx, []cart{c}))
+}
+
+func TestVPSQuote(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeVPSAPI(t)
+	v := f.provider()
+	q, p, err := dryRun(ctx, v, vpsSpec)
+	if err != nil || q != usd(5.35) || !near(p.limit, usd(5.35)) || len(f.carts) != 0 || len(f.orders) != 0 {
+		t.Fatalf("dry run = %v, %+v, %v; carts %v", q, p, err, f.carts)
+	}
+	// Two months' first payment isn't the offer's.
+	f.quote = 10.70
+	if _, err := v.Create(ctx, vpsSpec); err == nil || !strings.Contains(err.Error(), "quotes 10.70 USD") {
+		t.Errorf("Create past the quote = %v", err)
+	}
+	if len(f.orders) != 0 || len(f.carts) != 0 {
+		t.Errorf("orders %+v, carts %+v", f.orders, f.carts)
+	}
+}
+
+// TestVPSQuoteCassette: OVH quoted the offer's price for a filled cart,
+// which went unpaid.
+func TestVPSQuoteCassette(t *testing.T) {
+	v, pl := replayVPS(t, "ovh-us", "testdata/vps_quote.json")
+	q, p, err := dryRun(context.Background(), v, vpsSpec)
+	if err != nil || !near(q, usd(5.35)) || !near(p.limit, usd(5.35)) {
+		t.Fatalf("dry run = %v, %+v, %v", q, p, err)
+	}
+	for _, r := range pl.Requests {
+		if r.Method == "POST" && strings.HasSuffix(r.URL, "/checkout") {
+			t.Errorf("checked out: %s", r.URL)
+		}
+	}
+	if last := pl.Requests[len(pl.Requests)-1]; last.Method != "DELETE" {
+		t.Errorf("last request %s %s, want the cart's DELETE", last.Method, last.URL)
+	}
+}
+
 func TestVPSCreateRefusals(t *testing.T) {
 	ctx := context.Background()
 	f := newFakeVPSAPI(t)

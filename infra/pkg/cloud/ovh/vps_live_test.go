@@ -37,6 +37,56 @@ func liveVPSMarket(t *testing.T, endpoint, cassette string) {
 	}
 }
 
+// vpsBodies trim the recordings' large bodies to what the driver reads.
+var vpsBodies = map[*regexp.Regexp]func(json.RawMessage) json.RawMessage{
+	regexp.MustCompile(`/order/catalog/public/vps`):   trimVPSCatalog,
+	regexp.MustCompile(`/order/cart/[^/]+/vps$`):      trimCartVPS,
+	regexp.MustCompile(`/order/cart/[^/]+/checkout$`): trimCheckout,
+}
+
+// trimCartVPS keeps the VPS plans' durations and pricing modes.
+func trimCartVPS(b json.RawMessage) json.RawMessage {
+	var ps []struct {
+		PlanCode string `json:"planCode"`
+		Prices   []struct {
+			Capacities  []string `json:"capacities"`
+			Duration    string   `json:"duration"`
+			PricingMode string   `json:"pricingMode"`
+		} `json:"prices"`
+	}
+	if json.Unmarshal(b, &ps) != nil {
+		return b
+	}
+	ps = slices.DeleteFunc(ps, func(p struct {
+		PlanCode string `json:"planCode"`
+		Prices   []struct {
+			Capacities  []string `json:"capacities"`
+			Duration    string   `json:"duration"`
+			PricingMode string   `json:"pricingMode"`
+		} `json:"prices"`
+	}) bool {
+		return !vpsPlan.MatchString(p.PlanCode)
+	})
+	out, _ := json.Marshal(ps)
+	return out
+}
+
+// trimCheckout keeps a quote's prices and lines, and its contracts' names.
+func trimCheckout(b json.RawMessage) json.RawMessage {
+	var o map[string]json.RawMessage
+	if json.Unmarshal(b, &o) != nil {
+		return b
+	}
+	var cs []struct {
+		Name string `json:"name"`
+	}
+	if json.Unmarshal(o["contracts"], &cs) == nil {
+		o["contracts"], _ = json.Marshal(cs)
+	}
+	out, _ := json.Marshal(o)
+	return out
+}
+
 // trimVPSCatalog keeps what parseMarket reads of the plans it sells.
 func trimVPSCatalog(b json.RawMessage) json.RawMessage {
 	var c vpsCatalog
@@ -115,13 +165,36 @@ func TestLiveVPSLifecycle(t *testing.T) {
 		Replace: map[string]string{c.ClientID: replayConfig.ClientID, c.ClientSecret: replayConfig.ClientSecret},
 		Keys:    []string{"access_token"},
 		Keep:    []string{cloudtest.SSHKey},
-		Bodies: map[*regexp.Regexp]func(json.RawMessage) json.RawMessage{
-			regexp.MustCompile(`/order/catalog/public/vps`): trimVPSCatalog,
-		},
+		Bodies:  vpsBodies,
 	})
 	v, err := NewVPS("vps", c, rec.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
 	cloudtest.Lifecycle(t, v, vpsSpec, cloud.DefaultPoller)
+}
+
+// TestLiveVPSQuote fills vpsSpec's cart on the account
+// $STRIMS_CLOUD_PROVIDER names and has its checkout quoted, buying
+// nothing, recording the calls.
+func TestLiveVPSQuote(t *testing.T) {
+	_, entry := cloudtest.LiveEntry(t, "ovh-vps")
+	var c VPSConfig
+	if err := cloud.DecodeEntry(entry, &c); err != nil {
+		t.Fatal(err)
+	}
+	rec := cloudtest.Record(t, "testdata/vps_quote.json", &cloudtest.Scrubber{
+		Replace: map[string]string{c.ClientID: replayConfig.ClientID, c.ClientSecret: replayConfig.ClientSecret},
+		Keys:    []string{"access_token"},
+		Bodies:  vpsBodies,
+	})
+	v, err := NewVPS("vps", c, rec.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, p, err := dryRun(context.Background(), v, vpsSpec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("quote %.2f %s, limit %.2f %s", q.Amount, q.Currency, p.limit.Amount, p.limit.Currency)
 }

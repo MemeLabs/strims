@@ -64,8 +64,9 @@ Forward-looking work only. What exists is described by the code.
 - Convert real viewer counts to the demand trace, once there is data.
 - Add a scenario with the accounts' real limits, and one with an event
   announced ahead.
-- Bill OVH VPSes as OVH does, renewing on the 1st of the month, and keep a
-  deleted monthly node running, Deleting, until its PaidThrough, as
+- Bill OVH VPSes as OVH does: the first payment is a full month, and a
+  bought VPS's `serviceInfos` shows whether renewals then fall on the 1st.
+  Keep a deleted monthly node running, Deleting, until its PaidThrough, as
   ovh-vps does.
 
 ## Controllers

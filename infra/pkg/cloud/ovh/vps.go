@@ -1210,24 +1210,9 @@ func (v *VPS) Create(ctx context.Context, spec cloud.NodeSpec) (*cloud.Node, err
 		n.ID, n.Name, n.Managed = spec.Name, spec.Name, true
 		return n, cloud.ErrExists
 	}
-	m, err := v.loadMarket(ctx)
+	p, err := v.prepare(ctx, spec, term, b.image)
 	if err != nil {
 		return nil, err
-	}
-	at := cloud.PlanAt{Plan: spec.Plan, Location: spec.Location}
-	options, ok := m.options[spec.Plan][term]
-	if !ok || !slices.ContainsFunc(m.catalog.Offers, func(o cloud.Offer) bool { return o.Plan == at.Plan && o.Location == at.Location }) {
-		return nil, fmt.Errorf("vps %s at %s: %w", spec.Plan, spec.Location, cloud.ErrNotFound)
-	}
-	if !slices.Contains(m.os[spec.Plan], b.image) {
-		return nil, fmt.Errorf("os %s for %s: %w", b.image, spec.Plan, cloud.ErrNotFound)
-	}
-	stock, err := v.stock(ctx, m)
-	if err != nil {
-		return nil, err
-	}
-	if !stock[at] {
-		return nil, fmt.Errorf("vps %s at %s: %w", spec.Plan, spec.Location, cloud.ErrSoldOut)
 	}
 	os, err := v.orderings(ctx)
 	if err != nil {
@@ -1239,8 +1224,8 @@ func (v *VPS) Create(ctx context.Context, spec cloud.NodeSpec) (*cloud.Node, err
 			return nil, err
 		}
 	}
-	r := record{name: spec.Name, plan: spec.Plan, location: spec.Location, term: term}
-	order, err := v.order(ctx, r, b.image, options)
+	r := p.rec
+	order, err := v.order(ctx, p)
 	if err != nil {
 		return nil, err
 	}
@@ -1264,19 +1249,108 @@ func (v *VPS) Create(ctx context.Context, spec cloud.NodeSpec) (*cloud.Node, err
 	}, nil
 }
 
-// order checks out a cart of r's VPS with options, and returns its order.
-func (v *VPS) order(ctx context.Context, r record, os string, options []string) (_ int64, err error) {
-	c, err := v.newCart(ctx, r)
+// purchase is what a VPS is ordered with.
+type purchase struct {
+	rec     record
+	os      string
+	options []string
+	// limit is the most its first payment may be: a period and its setup.
+	limit cloud.Money
+}
+
+// prepare is spec's purchase on term, if its offer is sold and in stock.
+func (v *VPS) prepare(ctx context.Context, spec cloud.NodeSpec, term, os string) (purchase, error) {
+	m, err := v.loadMarket(ctx)
+	if err != nil {
+		return purchase{}, err
+	}
+	at := cloud.PlanAt{Plan: spec.Plan, Location: spec.Location}
+	options, ok := m.options[spec.Plan][term]
+	i := slices.IndexFunc(m.catalog.Offers, func(o cloud.Offer) bool { return o.Plan == at.Plan && o.Location == at.Location })
+	if !ok || i < 0 {
+		return purchase{}, fmt.Errorf("vps %s at %s: %w", spec.Plan, spec.Location, cloud.ErrNotFound)
+	}
+	j := slices.IndexFunc(m.catalog.Offers[i].Terms, func(t cloud.Term) bool { return t.Name == term })
+	if j < 0 {
+		return purchase{}, fmt.Errorf("vps %s on %s: %w", spec.Plan, term, cloud.ErrNotFound)
+	}
+	if !slices.Contains(m.os[spec.Plan], os) {
+		return purchase{}, fmt.Errorf("os %s for %s: %w", os, spec.Plan, cloud.ErrNotFound)
+	}
+	stock, err := v.stock(ctx, m)
+	if err != nil {
+		return purchase{}, err
+	}
+	if !stock[at] {
+		return purchase{}, fmt.Errorf("vps %s at %s: %w", spec.Plan, spec.Location, cloud.ErrSoldOut)
+	}
+	t := m.catalog.Offers[i].Terms[j]
+	return purchase{
+		rec:     record{name: spec.Name, plan: spec.Plan, location: spec.Location, term: term},
+		os:      os,
+		options: options,
+		limit:   cloud.Money{Amount: t.Rate.Amount + t.Setup.Amount, Currency: t.Rate.Currency},
+	}, nil
+}
+
+// order checks out p's cart, if its quote is within p's limit, and returns
+// its order.
+func (v *VPS) order(ctx context.Context, p purchase) (int64, error) {
+	c, err := v.fill(ctx, p)
 	if err != nil {
 		return 0, err
 	}
 	path := "/order/cart/" + url.PathEscape(c.CartID)
-	checkout := false
+	q, err := v.quote(ctx, c)
+	if err == nil && (q.Currency != p.limit.Currency || q.Amount > p.limit.Amount+0.005) {
+		err = fmt.Errorf("vps %s at %s: checkout quotes %.2f %s, past the offer's %.2f %s",
+			p.rec.plan, p.rec.location, q.Amount, q.Currency, p.limit.Amount, p.limit.Currency)
+	}
+	if err != nil {
+		v.dropCarts(context.WithoutCancel(ctx), []cart{c})
+		return 0, err
+	}
+	var o struct {
+		OrderID int64 `json:"orderId"`
+	}
+	if err := v.call(ctx, "POST", path+"/checkout", map[string]any{
+		"autoPayWithPreferredPaymentMethod": true, "waiveRetractationPeriod": true,
+	}, &o); err != nil {
+		return 0, err
+	}
+	return o.OrderID, nil
+}
+
+// quote is what checking out c would charge now, tax aside.
+func (v *VPS) quote(ctx context.Context, c cart) (cloud.Money, error) {
+	var o struct {
+		Prices struct {
+			WithoutTax struct {
+				CurrencyCode string  `json:"currencyCode"`
+				Value        float64 `json:"value"`
+			} `json:"withoutTax"`
+		} `json:"prices"`
+	}
+	if err := v.call(ctx, "GET", "/order/cart/"+url.PathEscape(c.CartID)+"/checkout", nil, &o); err != nil {
+		return cloud.Money{}, err
+	}
+	return cloud.Money{Amount: o.Prices.WithoutTax.Value, Currency: o.Prices.WithoutTax.CurrencyCode}, nil
+}
+
+// fill makes p's cart: its VPS, configured, and its options. The cart goes
+// if it can't be filled.
+func (v *VPS) fill(ctx context.Context, p purchase) (_ cart, err error) {
+	r := p.rec
+	c, err := v.newCart(ctx, r)
+	if err != nil {
+		return c, err
+	}
 	defer func() {
-		if err != nil && !checkout {
+		if err != nil {
 			v.dropCarts(context.WithoutCancel(ctx), []cart{c})
 		}
 	}()
+	path := "/order/cart/" + url.PathEscape(c.CartID)
 	mode := modeOf(r.term)
 	var defs []struct {
 		PlanCode string `json:"planCode"`
@@ -1287,18 +1361,18 @@ func (v *VPS) order(ctx context.Context, r record, os string, options []string) 
 		} `json:"prices"`
 	}
 	if err := v.call(ctx, "GET", path+"/vps", nil, &defs); err != nil {
-		return 0, err
+		return c, err
 	}
 	duration := ""
 	for _, d := range defs {
-		for _, p := range d.Prices {
-			if d.PlanCode == r.plan && p.PricingMode == mode && slices.Contains(p.Capacities, "renew") {
-				duration = p.Duration
+		for _, pr := range d.Prices {
+			if d.PlanCode == r.plan && pr.PricingMode == mode && slices.Contains(pr.Capacities, "renew") {
+				duration = pr.Duration
 			}
 		}
 	}
 	if duration == "" {
-		return 0, fmt.Errorf("vps %s on %s: %w", r.plan, r.term, cloud.ErrNotFound)
+		return c, fmt.Errorf("vps %s on %s: %w", r.plan, r.term, cloud.ErrNotFound)
 	}
 	var item struct {
 		ItemID int64 `json:"itemId"`
@@ -1306,13 +1380,13 @@ func (v *VPS) order(ctx context.Context, r record, os string, options []string) 
 	if err := v.call(ctx, "POST", path+"/vps", map[string]any{
 		"planCode": r.plan, "duration": duration, "pricingMode": mode, "quantity": 1,
 	}, &item); err != nil {
-		return 0, err
+		return c, err
 	}
 	itemPath := path + "/item/" + strconv.FormatInt(item.ItemID, 10)
-	set := map[string]string{"vps_datacenter": r.location, "vps_os": os}
+	set := map[string]string{"vps_datacenter": r.location, "vps_os": p.os}
 	for _, label := range slices.Sorted(maps.Keys(set)) {
 		if err := v.call(ctx, "POST", itemPath+"/configuration", map[string]any{"label": label, "value": set[label]}, nil); err != nil {
-			return 0, err
+			return c, err
 		}
 	}
 	var reqs []struct {
@@ -1320,30 +1394,21 @@ func (v *VPS) order(ctx context.Context, r record, os string, options []string) 
 		Required bool   `json:"required"`
 	}
 	if err := v.call(ctx, "GET", itemPath+"/requiredConfiguration", nil, &reqs); err != nil {
-		return 0, err
+		return c, err
 	}
 	for _, q := range reqs {
 		if _, ok := set[q.Label]; q.Required && !ok {
-			return 0, fmt.Errorf("vps %s needs %s: %w", r.plan, q.Label, cloud.ErrUnsupported)
+			return c, fmt.Errorf("vps %s needs %s: %w", r.plan, q.Label, cloud.ErrUnsupported)
 		}
 	}
-	for _, o := range options {
+	for _, o := range p.options {
 		if err := v.call(ctx, "POST", path+"/vps/options", map[string]any{
 			"itemId": item.ItemID, "planCode": o, "duration": duration, "pricingMode": mode, "quantity": 1,
 		}, nil); err != nil {
-			return 0, err
+			return c, err
 		}
 	}
-	checkout = true
-	var o struct {
-		OrderID int64 `json:"orderId"`
-	}
-	if err := v.call(ctx, "POST", path+"/checkout", map[string]any{
-		"autoPayWithPreferredPaymentMethod": true, "waiveRetractationPeriod": true,
-	}, &o); err != nil {
-		return 0, err
-	}
-	return o.OrderID, nil
+	return c, nil
 }
 
 func (v *VPS) SetLabels(context.Context, string, map[string]string) (*cloud.Node, error) {

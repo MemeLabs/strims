@@ -31,6 +31,8 @@ type fakeVPSAPI struct {
 	failRecords int
 	// cancel cancels orders instead of delivering them.
 	cancel bool
+	// quote is what a checkout costs, tax aside.
+	quote float64
 
 	next   int64
 	carts  map[string]*fakeCart
@@ -79,6 +81,7 @@ func newFakeVPSAPI(t *testing.T) *fakeVPSAPI {
 		t:        t,
 		stock:    map[[2]string]string{{"vps-2027-model1", "US-EAST-VA"}: "available", {"vps-2027-model1", "US-WEST-OR"}: "out-of-stock"},
 		next:     100,
+		quote:    5.35,
 		carts:    map[string]*fakeCart{},
 		orders:   map[int64]*fakeOrder{},
 		vpses:    map[string]*fakeVPS{},
@@ -289,6 +292,14 @@ func (f *fakeVPSAPI) mux() *http.ServeMux {
 		c := f.carts[r.PathValue("cart")]
 		c.Options = append(c.Options, in.PlanCode)
 		reply(w, map[string]any{"itemId": 8})
+	})
+	h("GET /1.0/order/cart/{cart}/checkout", func(w http.ResponseWriter, r *http.Request) {
+		if f.carts[r.PathValue("cart")] == nil {
+			notFound(w)
+			return
+		}
+		price := func(v float64) map[string]any { return map[string]any{"currencyCode": "USD", "value": v} }
+		reply(w, map[string]any{"orderId": nil, "prices": map[string]any{"withoutTax": price(f.quote), "withTax": price(f.quote * 1.1)}})
 	})
 	h("POST /1.0/order/cart/{cart}/checkout", func(w http.ResponseWriter, r *http.Request) {
 		c := f.carts[r.PathValue("cart")]
