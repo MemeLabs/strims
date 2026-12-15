@@ -61,7 +61,8 @@ type Result struct {
 	Controller string
 	Seed       uint64
 	Oracle     bool
-	// Cost is the vendors' charges in the snapshot's base currency.
+	// Cost is what the nodes cost through the run's end, in the snapshot's
+	// base currency.
 	Cost          cloud.Charges
 	ViewerMinutes float64
 	Bad           Bad
@@ -342,11 +343,11 @@ func (t *table[R]) close() error {
 	return os.WriteFile(filepath.Join(filepath.Dir(t.f.Name()), t.spec.name+".schema.json"), append(b, '\n'), 0o644)
 }
 
-// cost is the accounts' charges at now in the base currency.
+// cost is what the accounts' nodes cost through now, in the base currency.
 func (s *Sim) cost() (cloud.Charges, error) {
 	out := cloud.Charges{Currency: s.snap.FX.Base}
 	for _, a := range s.accounts {
-		c := a.bill.Charges(s.now)
+		c := a.bill.Accrued(s.now)
 		if c.Currency == "" {
 			continue
 		}
@@ -492,7 +493,7 @@ func (s *Sim) finish() (*Result, error) {
 	}
 	for _, a := range s.accounts {
 		for _, n := range a.liveAndGone() {
-			nc, _ := a.bill.NodeCharges(n.n.ID, s.now)
+			nc, _ := a.bill.NodeAccrued(n.n.ID, s.now)
 			cost, err := s.base(nc.Total().Amount, nc.Currency)
 			if nc.Currency == "" {
 				cost, err = 0, nil

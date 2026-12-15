@@ -561,7 +561,7 @@ func (r *Reconciler) apply(ctx context.Context, w World, d *fleet.Desired, shown
 	}
 	for _, id := range ids {
 		rr := rep[id]
-		if !d.Keep[id] || rr == nil || rr.State == cloud.StateDeleting || r.deletes[id] != nil {
+		if !d.Keep[id] || rr == nil {
 			continue
 		}
 		cur := routed(id)
@@ -581,12 +581,12 @@ func (r *Reconciler) apply(ctx context.Context, w World, d *fleet.Desired, shown
 
 	for _, id := range ids {
 		rr := rep[id]
-		if d.Keep[id] || rr == nil || rr.State == cloud.StateDeleting || r.deletes[id] != nil {
+		if rr == nil || rr.State == cloud.StateDeleting || r.deletes[id] != nil || d.Keep[id] && !d.Cancel[id] {
 			continue
 		}
 		// A serving relay goes once the reports show it unrouted for the
-		// TTL.
-		if rr.Serving {
+		// TTL; a cancelled one serves on.
+		if rr.Serving && !d.Keep[id] {
 			if rr.Routed || routed(id) {
 				continue
 			}
@@ -640,7 +640,7 @@ func (r *Reconciler) apply(ctx context.Context, w World, d *fleet.Desired, shown
 		}
 	}
 	for _, p := range slices.SortedFunc(maps.Keys(want), comparePairs) {
-		if !cur[p] && rep[p.relay].Serving && rep[p.relay].State == cloud.StateRunning {
+		if rr := rep[p.relay]; !cur[p] && rr.Serving && (rr.State == cloud.StateRunning || rr.State == cloud.StateDeleting) {
 			if err := r.assign(ctx, w, p, true); err != nil {
 				return err
 			}

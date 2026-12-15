@@ -127,6 +127,45 @@ func TestBill(t *testing.T) {
 	}
 }
 
+func TestBillAccrued(t *testing.T) {
+	hourly := cloud.Term{Name: "hourly", Rate: usd(0.01), Increment: time.Hour, Commitment: time.Hour, Cap: &cloud.Money{Amount: 5, Currency: "USD"}}
+	monthly := cloud.Term{Name: "monthly", Rate: usd(30), Increment: cloud.Month, Commitment: cloud.Month}
+	noticed := cloud.Term{Name: "noticed", Rate: usd(73), Increment: cloud.Month, Commitment: cloud.Month, Notice: 24 * time.Hour}
+	day := 24 * time.Hour
+	for _, tc := range []struct {
+		name    string
+		t       cloud.Term
+		to, at  time.Duration
+		accrued float64
+		charges float64
+	}{
+		{"hourly mid-hour", hourly, 0, 90 * time.Minute, 0.015, 0.02},
+		{"hourly capped", hourly, 0, 600 * time.Hour, 5, 5},
+		{"monthly ten days in", monthly, 0, 10 * day, 30 * 240.0 / 730, 30},
+		{"monthly stopped before", monthly, day, 40 * day, 30, 30},
+		{"cancelled within its notice", noticed, 20 * day, 25 * day, 73 * 600.0 / 730, 73},
+		{"cancelled past its notice", noticed, cloud.Month - 2*time.Hour, cloud.Month - time.Hour, 73 * 729.0 / 730, 146},
+	} {
+		b := cloud.NewBill()
+		if err := b.Start("n", cloud.Offer{}, tc.t, false, jan); err != nil {
+			t.Fatal(err)
+		}
+		if tc.to > 0 {
+			b.Stop("n", jan.Add(tc.to))
+		}
+		at := jan.Add(tc.at)
+		if got := b.Accrued(at); got.Currency != "USD" || !near(got.Compute, tc.accrued) {
+			t.Errorf("%s: accrued %+v, want compute %v", tc.name, got, tc.accrued)
+		}
+		if got, err := b.NodeAccrued("n", at); err != nil || !near(got.Compute, tc.accrued) {
+			t.Errorf("%s: node accrued %+v, %v; want compute %v", tc.name, got, err, tc.accrued)
+		}
+		if got := b.Charges(at); !near(got.Compute, tc.charges) {
+			t.Errorf("%s: charges %+v, want compute %v", tc.name, got, tc.charges)
+		}
+	}
+}
+
 func TestBillKeepAndPaidThrough(t *testing.T) {
 	hourly := cloud.Term{Name: "hourly", Rate: usd(0.01), Increment: time.Hour, Cap: &cloud.Money{Amount: 5, Currency: "USD"}}
 	monthly := cloud.Term{Name: "monthly", Rate: usd(30), Increment: cloud.Month, Commitment: cloud.Month}

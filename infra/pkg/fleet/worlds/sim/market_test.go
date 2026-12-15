@@ -78,6 +78,73 @@ fleet: {boot: 2m}
 	}
 }
 
+// TestCancelRunsOut: a VPS cancelled within its notice serves, Deleting,
+// until its paid month ends and is billed that month; one cancelled past
+// its notice runs into a second month.
+func TestCancelRunsOut(t *testing.T) {
+	sc, err := sim.ParseScenario([]byte(base[:len(base)-len("market: {accounts: [hetzner]}\n")] + "market: {accounts: [ovh_ca_vps]}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2027, 1, 4, 0, 0, 0, 0, time.UTC)
+	tr := &demand.Trace{Start: start, Tick: time.Hour, Steps: make([]demand.Step, 801)}
+	dir := t.TempDir()
+	type seen struct {
+		state   cloud.State
+		serving bool
+		paid    time.Time
+	}
+	at := map[string][]seen{"v": nil, "w": nil}
+	run(t, sc, &script{do: func(env fleet.Env, d *fleet.Desired, step int) {
+		if step == 0 {
+			for _, name := range []string{"v", "w"} {
+				d.Buys = append(d.Buys, fleet.Buy{Account: "ovh_ca_vps", Spec: cloud.NodeSpec{Name: name, Location: "BHS", Plan: "vps-2027-model1"}})
+			}
+		}
+		got := map[string]seen{}
+		for _, r := range env.Telemetry().Relays {
+			got[r.Name] = seen{r.State, r.Serving, r.PaidThrough}
+			if r.Name == "v" && step >= 24 || r.Name == "w" && step >= 718 {
+				d.Cancel[r.ID] = true
+			}
+		}
+		for name := range at {
+			at[name] = append(at[name], got[name])
+		}
+	}}, sim.Options{Seed: 1, Out: dir, Trace: tr})
+
+	month := start.Add(cloud.Month)
+	for name, steps := range at {
+		for k, s := range steps {
+			end, cancel := month, 24
+			if name == "w" {
+				end, cancel = month.Add(cloud.Month), 718
+			}
+			// The reports show a change a tick or two after it.
+			now, last := start.Add(time.Duration(k)*time.Hour), int(end.Sub(start)/time.Hour)
+			switch {
+			case k < 2 || k > cancel && k <= cancel+2 || k >= last && k <= last+2:
+			case k <= cancel:
+				if s.state != cloud.StateRunning || !s.paid.Equal(month) {
+					t.Fatalf("%s at %d: %+v before its cancel", name, k, s)
+				}
+			case now.Before(end):
+				if s.state != cloud.StateDeleting || !s.serving || !s.paid.Equal(end) {
+					t.Fatalf("%s at %d: %+v cancelled, want Deleting and serving to %s", name, k, s, end)
+				}
+			case s.serving || s.state != "":
+				t.Fatalf("%s at %d: %+v past its end %s", name, k, s, end)
+			}
+		}
+	}
+	col, rows := readTable(t, dir, "fleet_relays")
+	for _, row := range rows {
+		if row[col["name"]] == "v" && row[col["cost"]] != "5.3500000000000005" {
+			t.Errorf("v cost %s, want a month's 5.35", row[col["cost"]])
+		}
+	}
+}
+
 func TestOracle(t *testing.T) {
 	sc := unit(t, "")
 	var seen []int

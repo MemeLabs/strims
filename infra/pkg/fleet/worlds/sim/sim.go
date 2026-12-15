@@ -848,7 +848,7 @@ func (e *env) Assign(_ context.Context, swarm fleet.SwarmID, relay fleet.RelayID
 	switch {
 	case st == nil:
 		err = fmt.Errorf("sim: no live swarm %s", swarm)
-	case n == nil || n.n.State == cloud.StateDeleting || n.n.State == cloud.StateFailed:
+	case n == nil || n.ended():
 		err = fmt.Errorf("sim: no relay %v: %w", relay, cloud.ErrNotFound)
 	case n.swarms[swarm]:
 		return nil
@@ -861,7 +861,7 @@ func (e *env) Assign(_ context.Context, swarm fleet.SwarmID, relay fleet.RelayID
 	}
 	return s.call(action{kind: "assign", relay: relay, swarm: swarm}, s.sc.Actions.Assign, func() {
 		st, n := e.stream(swarm), s.node(relay)
-		if st == nil || n == nil || n.n.State == cloud.StateDeleting || n.n.State == cloud.StateFailed ||
+		if st == nil || n == nil || n.ended() ||
 			!n.swarms[swarm] && len(n.swarms) >= s.sc.Fleet.MaxSwarms {
 			return
 		}
@@ -900,7 +900,7 @@ func (e *env) SetRouted(_ context.Context, routed map[fleet.RelayID]bool) (map[f
 			}
 			continue
 		}
-		if n := s.node(id); n == nil || n.n.State == cloud.StateDeleting || n.n.State == cloud.StateFailed {
+		if n := s.node(id); n == nil || n.ended() {
 			err := fmt.Errorf("sim: no relay %v: %w", id, cloud.ErrNotFound)
 			s.record(action{kind: "route", relay: id, err: err})
 			if failed == nil {
@@ -920,7 +920,7 @@ func (e *env) SetRouted(_ context.Context, routed map[fleet.RelayID]bool) (map[f
 		for _, a := range as {
 			if a.kind == "unroute" {
 				delete(s.records, a.relay)
-			} else if n := s.node(a.relay); n != nil && n.n.State != cloud.StateDeleting && n.n.State != cloud.StateFailed {
+			} else if n := s.node(a.relay); n != nil && !n.ended() {
 				s.records[a.relay] = n
 			}
 		}

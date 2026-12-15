@@ -693,7 +693,7 @@ FIELD_SIMS = ("strims-sim", "fleetsim")
 # Each sim's generated module of its recorded names: Rust (fields.rs.j2) or
 # Go (fields.go.j2), by its suffix.
 FIELD_MODULES = {"strims-sim": ROOT / "crates" / "strims-sim" / "src" / "fields.rs",
-                 "fleetsim": ROOT / "infra" / "pkg" / "fleet" / "sim" / "fields.go"}
+                 "fleetsim": ROOT / "infra" / "pkg" / "fleet" / "worlds" / "sim" / "fields.go"}
 # The shared formatters, by fields.toml's tables' `shared`: the module made
 # of their tables' columns, the Rust path of the formatter that writes them
 # (its Column and ColumnType), and each table's const there.

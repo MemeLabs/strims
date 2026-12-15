@@ -133,13 +133,31 @@ func (b *Bill) Charges(at time.Time) Charges {
 	return c
 }
 
-// NodeCharges is what node id owes at at, traffic aside.
-func (b *Bill) NodeCharges(id string, at time.Time) (Charges, error) {
+// Accrued is what the nodes' service through at costs: Charges at at, less
+// the share past at of each node's increment running at at, and without
+// the increments a commitment or notice starts after at.
+func (b *Bill) Accrued(at time.Time) Charges {
+	c := Charges{Currency: b.currency}
+	for _, n := range b.nodes {
+		if n.created.After(at) {
+			continue
+		}
+		nc := n.accrued(at)
+		c.Compute += nc.Compute
+		c.Setup += nc.Setup
+		c.IPv4 += nc.IPv4
+	}
+	c.Traffic = b.traffic(at)
+	return c
+}
+
+// NodeAccrued is node id's service through at, traffic aside.
+func (b *Bill) NodeAccrued(id string, at time.Time) (Charges, error) {
 	n, ok := b.byID[id]
 	if !ok {
 		return Charges{}, fmt.Errorf("cloud: bill: no node %s", id)
 	}
-	c := n.charges(at)
+	c := n.accrued(at)
 	c.Currency = b.currency
 	return c, nil
 }
@@ -230,13 +248,32 @@ func (n *billed) increments(lo, hi, end time.Time) int {
 }
 
 func (n *billed) charges(at time.Time) Charges {
-	c := Charges{Setup: n.term.Setup.Amount}
+	return n.chargesTo(n.owedUntil(at), n.lived(at))
+}
+
+func (n *billed) accrued(at time.Time) Charges {
 	owed := n.owedUntil(at)
+	if owed.Before(at) {
+		return n.chargesTo(owed, n.lived(at))
+	}
+	c := n.chargesTo(at, n.lived(at))
+	inc := n.term.Increment
+	if start := n.created.Add(at.Sub(n.created) / inc * inc); start.Before(at) {
+		m := monthOf(start)
+		k := n.increments(m, nextMonth(m), at)
+		c.Compute -= (termCharge(n.term, k) - termCharge(n.term, k-1)) * float64(start.Add(inc).Sub(at)) / float64(inc)
+	}
+	return c
+}
+
+// chargesTo is the increments started before owed and the IPv4 held until
+// life.
+func (n *billed) chargesTo(owed, life time.Time) Charges {
+	c := Charges{Setup: n.term.Setup.Amount}
 	for m := monthOf(n.created); m.Before(owed); m = nextMonth(m) {
 		c.Compute += termCharge(n.term, n.increments(m, nextMonth(m), owed))
 	}
 	if n.ipv4 {
-		life := n.lived(at)
 		for m := monthOf(n.created); m.Before(life); m = nextMonth(m) {
 			c.IPv4 += ipv4Charge(*n.offer.IPv4, overlap(n.created, life, m, nextMonth(m)))
 		}

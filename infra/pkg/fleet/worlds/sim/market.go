@@ -43,6 +43,7 @@ type node struct {
 	a     *account
 	n     cloud.Node
 	offer cloud.Offer
+	term  cloud.Term
 	plan  cloud.Plan
 	place geo.Place
 	// anchor is the point the DNS name answers with the node's record from.
@@ -60,6 +61,10 @@ type node struct {
 	// deleted, its billing stopping; zero until then.
 	failedAt  time.Time
 	deletedAt time.Time
+	// endsAt is when a node cancelled on a term with notice stops running:
+	// its paid time's end at the cancel. Zero once it has stopped, and for
+	// a node deleted outright.
+	endsAt time.Time
 
 	// stuck and dark are a node an outage left never running and never
 	// serving.
@@ -72,9 +77,19 @@ type node struct {
 
 func (n *node) id() fleet.RelayID { return fleet.RelayID{Account: n.a.snap.Name, Node: n.n.ID} }
 
+// running is true while the node runs: until its end once cancelled.
+func (n *node) running() bool {
+	return n.n.State == cloud.StateRunning || n.n.State == cloud.StateDeleting && n.a.s.now.Before(n.endsAt)
+}
+
+// ended is true once the node failed or a delete stopped it.
+func (n *node) ended() bool {
+	return n.n.State == cloud.StateFailed || n.n.State == cloud.StateDeleting && !n.running()
+}
+
 // serving is true while the relay can carry swarms and bootstrap viewers.
 func (n *node) serving() bool {
-	return n.n.State == cloud.StateRunning && !n.a.s.now.Before(n.servingAt) && !n.dark &&
+	return n.running() && !n.a.s.now.Before(n.servingAt) && !n.dark &&
 		!n.a.outage("blackout", cloud.PlanAt{Plan: n.n.Plan, Location: n.n.Location})
 }
 
@@ -267,7 +282,7 @@ func (a *account) add(id string, spec cloud.NodeSpec, o cloud.Offer, plan cloud.
 	loc := a.locations[o.Location]
 	capMbps, measured := a.capacity(plan)
 	n := &node{
-		a: a, offer: o, plan: plan, place: geo.Locate(loc.Lat, loc.Lng), anchor: geo.AnchorOf(loc.Lat, loc.Lng),
+		a: a, offer: o, term: term, plan: plan, place: geo.Locate(loc.Lat, loc.Lng), anchor: geo.AnchorOf(loc.Lat, loc.Lng),
 		capMbps: capMbps, measured: measured,
 		runningAt: runningAt, servingAt: runningAt.Add(s.sc.Fleet.Boot), swarms: map[fleet.SwarmID]bool{},
 		n: cloud.Node{
@@ -363,11 +378,18 @@ func (a *account) Delete(_ context.Context, id string) error {
 		a.s.record(action{kind: "delete", relay: n.id(), err: errTimeout, fault: fault})
 		return fmt.Errorf("%s: %w", a.snap.Name, errTimeout)
 	}
-	a.s.stopRelay(n)
+	a.bill.Stop(id, a.s.now)
+	end := a.s.now
+	if n.n.State == cloud.StateRunning && n.term.Notice > 0 {
+		// A cancel: the node runs out its paid time.
+		end, _ = a.bill.PaidThrough(id, a.s.now)
+		n.endsAt = end
+	} else {
+		a.s.stopRelay(n)
+	}
 	n.n.State = cloud.StateDeleting
 	n.deletedAt = a.s.now
-	n.goneAt = a.s.now.Add(a.s.sc.Market.DeleteTime)
-	a.bill.Stop(id, a.s.now)
+	n.goneAt = end.Add(a.s.sc.Market.DeleteTime)
 	if fault == "ambiguous" {
 		a.s.record(action{kind: "delete", relay: n.id(), err: errTimeout, fault: fault})
 		return fmt.Errorf("%s: %w", a.snap.Name, errTimeout)
@@ -416,6 +438,9 @@ func (a *account) advance() {
 		switch {
 		case n.n.State == cloud.StateProvisioning && !n.stuck && !now.Before(n.runningAt):
 			n.n.State = cloud.StateRunning
+		case n.n.State == cloud.StateDeleting && !n.endsAt.IsZero() && !now.Before(n.endsAt):
+			a.s.stopRelay(n)
+			n.endsAt = time.Time{}
 		case n.n.State == cloud.StateRunning && !n.failAt.IsZero() && !now.Before(n.failAt):
 			a.s.stopRelay(n)
 			n.n.State = cloud.StateFailed

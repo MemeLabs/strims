@@ -62,6 +62,10 @@ type Desired struct {
 	// Keep are the relays kept: one the controller was shown and left out
 	// is retired.
 	Keep map[RelayID]bool
+	// Cancel are kept relays to cancel at their terms' ends: a cancelled
+	// relay is routed and carries swarms as the rest says until its node
+	// ends.
+	Cancel map[RelayID]bool
 	// Routed are the kept relays the latency-routed name answers with once
 	// they serve.
 	Routed map[RelayID]bool
@@ -75,7 +79,7 @@ type Desired struct {
 
 // NewDesired is an empty desired fleet.
 func NewDesired() *Desired {
-	return &Desired{Keep: map[RelayID]bool{}, Routed: map[RelayID]bool{}, Swarms: map[SwarmID][]RelayID{}}
+	return &Desired{Keep: map[RelayID]bool{}, Cancel: map[RelayID]bool{}, Routed: map[RelayID]bool{}, Swarms: map[SwarmID][]RelayID{}}
 }
 
 // Buy is a node to create through an account.

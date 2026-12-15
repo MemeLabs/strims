@@ -10,8 +10,8 @@ package sim
 type runRow struct {
 	// The snapshot's base currency, which the run's costs, its score and its price are in.
 	Currency string `json:"currency"`
-	// What the vendors charged for the run's nodes' compute, their started increments through their
-	// commitments and notices, in the base currency.
+	// What the run's nodes' compute cost through the run's end: their increments, the one running at
+	// the end prorated to it, in the base currency.
 	ComputeCost float64 `json:"compute_cost"`
 	// The setup fees of the run's nodes' terms, in the base currency.
 	SetupCost float64 `json:"setup_cost"`
@@ -264,7 +264,8 @@ type fleetRelaysRow struct {
 	DeletedS *float64
 	// The node's state at the run's end: provisioning, running, failed or deleting.
 	State string
-	// What the node cost through the run's end, traffic aside, in the base currency.
+	// What the node cost through the run's end, traffic aside, its increment running at the end
+	// prorated to it, in the base currency.
 	Cost float64
 }
 

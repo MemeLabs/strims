@@ -46,7 +46,10 @@ type relay struct {
 	state           cloud.State
 	serving, routed bool
 	locked, named   bool
-	swarms          map[fleet.SwarmID]bool
+	// notice is a node that a delete cancels: it runs, serving, to its
+	// term's end.
+	notice bool
+	swarms map[fleet.SwarmID]bool
 }
 
 func newWorld(accounts ...string) *world {
@@ -283,8 +286,11 @@ func (a *account) Delete(_ context.Context, node string) error {
 	if r == nil {
 		return cloud.ErrNotFound
 	}
-	r.state, r.serving, r.routed = cloud.StateDeleting, false, false
-	clear(r.swarms)
+	r.state = cloud.StateDeleting
+	if !r.notice {
+		r.serving, r.routed = false, false
+		clear(r.swarms)
+	}
 	return nil
 }
 
@@ -693,6 +699,36 @@ func TestUnroutesARelayBeingDeleted(t *testing.T) {
 	w.report()
 	l := &reconcile.Loop{Controller: &fixed{want: func(fleet.Env) *fleet.Desired { return fleet.NewDesired() }}, Reconciler: reconcile.New(config())}
 	want(t, "deleting", step(t, l, w), "unroute n1")
+}
+
+// TestCancelsAndServesOn: a cancelled relay is deleted without an unroute
+// first, and serves on as the controller wants until its node ends.
+func TestCancelsAndServesOn(t *testing.T) {
+	w := newWorld("a")
+	r1 := w.add("a", "r1", true)
+	w.relays[r1].notice = true
+	w.swarms["s1"] = nil
+	w.report()
+	route, swarms := true, []fleet.SwarmID{"s1"}
+	c := &fixed{want: func(fleet.Env) *fleet.Desired {
+		d := fleet.NewDesired()
+		d.Keep[r1], d.Cancel[r1], d.Routed[r1] = true, true, route
+		for _, s := range swarms {
+			d.Swarms[s] = []fleet.RelayID{r1}
+		}
+		return d
+	}}
+	l := &reconcile.Loop{Controller: c, Reconciler: reconcile.New(config())}
+	want(t, "cancel", step(t, l, w), "delete n1", "assign s1 n1")
+	w.report()
+	want(t, "cancelled", step(t, l, w))
+	w.swarms["s2"] = nil
+	swarms = append(swarms, "s2")
+	w.report()
+	want(t, "a swarm more", step(t, l, w), "assign s2 n1")
+	w.report()
+	route, swarms = false, nil
+	want(t, "winding down", step(t, l, w), "unroute n1", "unassign s1 n1", "unassign s2 n1")
 }
 
 // astray moves a listed relay's record out of place: a stray, reported

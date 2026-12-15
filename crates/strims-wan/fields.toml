@@ -5770,7 +5770,7 @@ description = "The snapshot's base currency, which the run's costs, its score an
 sims = ["fleetsim"]
 type = "num"
 unit = "currency"
-description = "What the vendors charged for the run's nodes' compute, their started increments through their commitments and notices, in the base currency."
+description = "What the run's nodes' compute cost through the run's end: their increments, the one running at the end prorated to it, in the base currency."
 
 [rows.setup_cost]
 sims = ["fleetsim"]
@@ -6241,7 +6241,7 @@ description = "The node's state at the run's end: provisioning, running, failed 
 sims = ["fleetsim"]
 type = "num"
 unit = "currency"
-description = "What the node cost through the run's end, traffic aside, in the base currency."
+description = "What the node cost through the run's end, traffic aside, its increment running at the end prorated to it, in the base currency."
 
 [tables.fleet_bills]
 sims = ["fleetsim"]
