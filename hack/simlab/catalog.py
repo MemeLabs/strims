@@ -324,7 +324,10 @@ seed_sends.t_ms = due_ms; a send meets every CANCEL of its chunk; the
 path probes (path_probes) to viewers on node and on peer, the link's
 other end. fleetsim's tables: fleet_swarm_ticks to fleet_ticks USING (k,
 src, tick), fleet_actions to fleet_relays USING (k, src, account, node), and
-fleet_relays to fleet_bills USING (k, src, account).
+fleet_relays to fleet_bills USING (k, src, account). relayload's tables:
+relayload_stream_seconds to relayload_seconds USING (k, src, t_s),
+relayload_seconds and relayload_viewers to relayload_steps USING (k, src,
+step).
 
   SELECT e.cell, e.arm_label, count(*) AS runs, sum(c.collapsed::INT) AS collapsed
   FROM experiment_jobs e
@@ -952,11 +955,11 @@ FIELDS = vocab.NAMES
 # FIELDS is.
 METRICS_DOC = semantic.METRICS
 # A table's knob in each sim: the setting's prefix.
-KNOB_PREFIX = {"strims-sim": "STRIMS_SIM_", "fleetsim": "FLEETSIM_"}
+KNOB_PREFIX = {"strims-sim": "STRIMS_SIM_", "fleetsim": "FLEETSIM_", "relayload": "RELAYLOAD_"}
 
 
 # A sim's name in the docs' prose.
-SIM_TEXT = {"strims-sim": "strims-sim", "fleetsim": "fleetsim"}
+SIM_TEXT = {"strims-sim": "strims-sim", "fleetsim": "fleetsim", "relayload": "relayload"}
 
 
 def field_text(e):
@@ -2061,12 +2064,13 @@ RAN = ran_sql({"seconds"})
 
 # The runs of raw.runs (r) that are their source's experiment's, not a
 # suite farm run's (whose experiments its index names): a suite
-# invocation's (suite/...), a testbed ingest's or twins' (testbed/...) and
-# a fleetsim invocation's (fleet/..., simlab.fleet), each its source; and a
-# farm run's testbed runs, each of its flushes' (farm/<run>/<host>/<seq>)
-# the farm run's, farm/<run> (LOCAL_EXP).
+# invocation's (suite/...), a testbed ingest's or twins' (testbed/...), a
+# fleetsim invocation's (fleet/..., simlab.fleet) and relay load runs'
+# (relayload/..., simlab.relayload), each its source; and a farm run's
+# testbed runs, each of its flushes' (farm/<run>/<host>/<seq>) the farm
+# run's, farm/<run> (LOCAL_EXP).
 LOCAL_RUNS = ("(r.src LIKE 'suite/%' OR r.src LIKE 'testbed/%' OR r.src LIKE 'fleet/%' "
-              "OR (r.sim = 'testbed' AND r.src LIKE 'farm/%'))")
+              "OR r.src LIKE 'relayload/%' OR (r.sim = 'testbed' AND r.src LIKE 'farm/%'))")
 LOCAL_EXP = ("CASE WHEN r.src LIKE 'farm/%' THEN 'farm/' || split_part(r.src, '/', 2) ELSE r.src END")
 
 JOBS_SQL = """

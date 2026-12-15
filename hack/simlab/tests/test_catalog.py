@@ -235,8 +235,8 @@ if __name__ == "__main__":
 
 import golden_cli  # noqa: E402
 import simlab  # noqa: E402
-from simlab import (ask, catalog, describe, engine, fleet, forecast, query, scoring, semantic, store,  # noqa: E402
-                    store_host, suite, testbed, verdict, views, vocab)
+from simlab import (ask, catalog, describe, engine, fleet, forecast, query, relayload, scoring, semantic,  # noqa: E402
+                    store, store_host, suite, testbed, verdict, views, vocab)
 
 
 class Fixture(unittest.TestCase):
@@ -3191,7 +3191,7 @@ class Registries(unittest.TestCase):
         self.assertEqual(list(store_host.SAMPLE_TABLES), [t for t, e in tables.items() if e.get("sample")])
         for t, tab in tables.items():
             with self.subTest(table=t):
-                self.assertIn(tab["sims"], ([], ["strims-sim"], ["fleetsim"]), "a table no sim writes")
+                self.assertIn(tab["sims"], ([], ["strims-sim"], ["fleetsim"], ["relayload"]), "a table no sim writes")
 
     def test_the_sims_compressed_tables_are_registered(self):
         path = catalog.ROOT / "crates" / "strims-sim" / "src" / "fields.rs"
@@ -3487,6 +3487,31 @@ class Fleet(Fixture):
                                       "NULL;"), [{"n": 2}])
         rows = catalog.lake("SELECT grain FROM table_catalog WHERE name = 'fleet_relays';")
         self.assertEqual(rows, [{"grain": "node an account made in the run, in its state at the run's end"}])
+
+
+class Relayload(Fixture):
+    def test_relay_load_runs_are_an_experiment_of_their_hosts_and_profiles(self):
+        import test_relayload
+        out = self.root / "relayload" / "cx33-a"
+        test_relayload.run_dir(out / "1", "rl-1", seed=1)
+        test_relayload.run_dir(out / "2", "rl-2", arm="6M:1", seed=1)
+        relayload.ingest([out])
+        self.index()
+        got = catalog.lake("SELECT exp_id, cell, arm_label, seed, k FROM experiment_jobs "
+                           "WHERE exp_id LIKE 'relayload/%' ORDER BY k;")
+        self.assertEqual([tuple(r.values()) for r in got], [("relayload/cx33-a", "cx33", "6M:1,3M=2", 1, "rl-1"),
+                                                           ("relayload/cx33-a", "cx33", "6M:1", 1, "rl-2")])
+        self.assertEqual({r["sim"] for r in catalog.lake("SELECT sim FROM jobs WHERE k LIKE 'rl-%';")}, {"relayload"})
+        # An empty field is NULL: a second without a host sample, a step
+        # without a counted viewer, a viewer not started.
+        self.assertEqual(catalog.lake("SELECT count(*) AS n FROM relayload_seconds WHERE relay_cpu IS NULL;"),
+                         [{"n": 2}])
+        self.assertEqual(catalog.lake("SELECT count(*) AS n FROM relayload_steps WHERE stalled_share IS NULL "
+                                      "AND NOT healthy;"), [{"n": 2}])
+        self.assertEqual(catalog.lake("SELECT count(*) AS n FROM relayload_viewers WHERE startup_ms IS NULL;"),
+                         [{"n": 2}])
+        rows = catalog.lake("SELECT grain FROM table_catalog WHERE name = 'relayload_steps';")
+        self.assertEqual(rows, [{"grain": "step of the ramp, from 0"}])
 
 
 if __name__ == "__main__":

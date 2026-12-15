@@ -34,6 +34,7 @@
   hack/sim-db/simdb.py testbed RUN_DIR... --name NAME [--arm A] [--knob KEY=VALUE ...] [--bin PATH]
                        [--replace]
   hack/sim-db/simdb.py fleet DIR... [--name NAME] [--replace]
+  hack/sim-db/simdb.py relayload DIR... [--name NAME] [--replace]
   hack/sim-db/simdb.py twin SRC_LIKE --name NAME --bin SCENARIOS [--seeds N] [--arm A] [--kind K]
                        [--side-arm A] [--env KEY=VALUE ...] [--packet-hosts seed|all|N,...] [--replace]
   hack/sim-db/simdb.py testbed-tier DIR [--repeats N] [--ref REF]
@@ -665,6 +666,15 @@ def cmd_fleet(a):
         print("simdb.py index takes them in")
 
 
+def cmd_relayload(a):
+    from simlab import relayload
+
+    src, jobs = relayload.ingest(a.dirs, a.name, replace=a.replace)
+    for j in jobs:
+        print(f"{src} {j['k']} {j['cell']} {j['arm']} seed {j['seed']}  {j['dir']}")
+    print("simdb.py index takes them in")
+
+
 def cmd_replay(a):
     from simlab import bench
 
@@ -848,6 +858,11 @@ def main():
     fl.add_argument("dirs", nargs="+", help="dirs holding the runs (each a job.json beside its tables)")
     fl.add_argument("--name", help="the source's name: fleet/NAME (default: the one dir's name, its stamp)")
     fl.add_argument("--replace", action="store_true", help="write over an existing fleet/NAME (its runs go)")
+    rl = sub.add_parser("relayload", help="strims-relayload's runs into the cache as source relayload/NAME, an "
+                        "experiment of their relay hosts, profiles and seeds (simlab.relayload)")
+    rl.add_argument("dirs", nargs="+", help="dirs holding the runs (each a job.json beside its tables)")
+    rl.add_argument("--name", help="the source's name: relayload/NAME (default: the one dir's name)")
+    rl.add_argument("--replace", action="store_true", help="write over an existing relayload/NAME (its runs go)")
     r = sub.add_parser("replay", help="testbed runs' offered packets replayed through each node's link in the "
                        "model (the shaper bench: strims-sim's shaper_replay) into the cache as source testbed/NAME: "
                        "a run's every offer (arm replay) and what its link carried (replay:carried), each a job of "
@@ -921,6 +936,8 @@ def main():
         cmd_testbed(a)
     elif a.cmd == "fleet":
         cmd_fleet(a)
+    elif a.cmd == "relayload":
+        cmd_relayload(a)
     elif a.cmd == "twin":
         cmd_twin(a)
     elif a.cmd == "testbed-tier":

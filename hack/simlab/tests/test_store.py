@@ -35,6 +35,7 @@ import duckdb  # noqa: E402
 
 import golden_cli  # noqa: E402
 import test_fleet  # noqa: E402
+import test_relayload  # noqa: E402
 import simlab  # noqa: E402
 from simlab import store, store_host  # noqa: E402
 
@@ -312,13 +313,16 @@ class FoldExport(Scratch):
                 "packet_bytes", "cum_tsn", "gaps", "cwnd_bytes", "flight_bytes", "estimated")],
                 [(0, 1, 0, 0, 1_000_400 + n, "out", "data", 0, 0, 1, 1160, 1188, None, None, 11_910, 1176, False),
                  (0, 1, 0, 1, 1_031_000 + n, "in", "sack", None, None, 0, 0, 28, 0, 0, 11_910, 0, False)])
-            # fleetsim's tables, which a fold reads wherever a dir holds them.
+            # fleetsim's and relayload's tables, which a fold reads wherever
+            # a dir holds them.
             test_fleet.tables(d)
+            test_relayload.tables(d)
             if ":" in j["sim"]:
                 for t in ("reads", "asks", "haves", "seed_decisions", "seed_sends", "path_probes", "peer_samples",
                           "sockets",
                           "packets", "parent_checks", "decisions", "timers", "link_writes",
-                          "link_reads", "link_samples", "sctp_events", "fleet_swarm_ticks", "fleet_actions"):
+                          "link_reads", "link_samples", "sctp_events", "fleet_swarm_ticks", "fleet_actions",
+                          "relayload_steps", "relayload_viewers"):
                     csv = d / f"{t}.csv"
                     (d / f"{t}.csv.zst").write_bytes(zstd.compress(csv.read_bytes()))
                     csv.unlink()
