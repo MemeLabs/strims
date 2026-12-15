@@ -224,15 +224,16 @@ impl Bench {
         }
     }
 
-    /// `threads` viewer threads for this bench's relay.
-    fn shards(&self, threads: usize) -> Shards {
+    /// `threads` viewer threads for this bench's relay, each viewer's
+    /// stream window `window_bytes`.
+    fn shards(&self, threads: usize, window_bytes: usize) -> Shards {
         Shards::start(
             threads,
             ViewerConfig {
                 bootstrap: format!("https://127.0.0.1:{}", self.public_port),
                 network_key: self.home.network_key.clone(),
                 ca_pem: self.ca_pem.clone(),
-                window_bytes: 8 << 20,
+                window_bytes,
                 psi: PsiMode::Inline,
                 origin_ms: SystemClock.now().unix_millis(),
             },
@@ -240,15 +241,16 @@ impl Bench {
         .unwrap()
     }
 
-    /// Starts a viewer of each of `streams`, `gap_ms` apart.
-    fn spawn(&self, shards: &Shards, streams: &[usize], gap_ms: i64) {
-        for (viewer, &stream) in streams.iter().enumerate() {
+    /// Starts viewers `first..` of each of `streams`, `gap_ms` apart from
+    /// `at_ms`.
+    fn spawn(&self, shards: &Shards, first: usize, streams: &[usize], at_ms: i64, gap_ms: i64) {
+        for (i, &stream) in streams.iter().enumerate() {
             let l = &self.listed[stream];
             let target = Target {
                 swarm_uri: l.swarm_uri.clone(),
                 mime_type: l.mime_type.clone(),
             };
-            shards.spawn(viewer, stream, target, gap_ms * viewer as i64);
+            shards.spawn(first + i, stream, target, at_ms + gap_ms * i as i64);
         }
     }
 
@@ -269,24 +271,29 @@ impl Bench {
     }
 }
 
-/// Drains `shards` until each of its `n` viewers has read a unit, adding
-/// their reads to `reads`; panics on a failed viewer.
-async fn until_all_play(shards: &Shards, reads: &mut [usize]) {
-    let deadline = tokio::time::Instant::now() + STEP;
+/// Drains `shards` until each of its viewers has read a unit, for at most
+/// `limit`, adding their reads to `reads`: those yet to read one, with
+/// their phases and join times. Panics on a failed viewer.
+async fn play(
+    shards: &Shards,
+    reads: &mut [usize],
+    limit: StdDuration,
+) -> Vec<(usize, Phase, Option<i64>)> {
+    let deadline = tokio::time::Instant::now() + limit;
     loop {
+        let mut waiting = Vec::new();
         for r in shards.drain().await {
             if let Phase::Failed(e) = &r.phase {
                 panic!("viewer {} failed: {e}", r.viewer);
             }
             reads[r.viewer] += r.reads.len();
+            if reads[r.viewer] == 0 {
+                waiting.push((r.viewer, r.phase, r.joined_ms));
+            }
         }
-        if reads.iter().all(|&n| n > 0) {
-            return;
+        if waiting.is_empty() || tokio::time::Instant::now() >= deadline {
+            return waiting;
         }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "viewers {reads:?} read units"
-        );
         tokio::time::sleep(StdDuration::from_secs(1)).await;
     }
 }
@@ -297,12 +304,13 @@ fn a_relays_swarms_carry_a_profiles_viewers() {
         tokio::time::timeout(StdDuration::from_secs(300), async {
             let profile = profile();
             let bench = Bench::start(&profile).await;
-            let shards = bench.shards(2);
+            let shards = bench.shards(2, 2 << 20);
             // Three viewers of the weighted stream, one of the fixed one.
             let streams = [0, 0, 0, 1];
-            bench.spawn(&shards, &streams, 317);
+            bench.spawn(&shards, 0, &streams, 0, 317);
             let mut reads = vec![0usize; streams.len()];
-            until_all_play(&shards, &mut reads).await;
+            let waiting = play(&shards, &mut reads, STEP).await;
+            assert!(waiting.is_empty(), "viewers yet to read: {waiting:?}");
             // A window of play, then the viewers' totals and a later
             // relay snapshot.
             tokio::time::sleep(StdDuration::from_secs(20)).await;
@@ -380,12 +388,14 @@ fn viewer_cpu_s() -> f64 {
     ticks as f64 / 100.0
 }
 
-/// The load generator's cost per viewer of a 3 Mbit/s stream: its viewer
-/// threads' CPU and the process's resident memory, printed.
+/// The load generator's cost per viewer of a 3 Mbit/s stream with an
+/// 8 MiB window: its viewer threads' CPU and the process's resident
+/// memory, printed.
 #[test]
 #[ignore = "a measurement, not a check"]
 fn viewer_cost() {
     const VIEWERS: usize = 40;
+    const BATCH: usize = 4;
     const WINDOW: StdDuration = StdDuration::from_secs(30);
     run(async {
         let profile = Profile {
@@ -396,11 +406,24 @@ fn viewer_cost() {
             }],
         };
         let bench = Bench::start(&profile).await;
-        let shards = bench.shards(4);
+        let shards = bench.shards(4, 8 << 20);
         let before = rss_bytes();
-        bench.spawn(&shards, &[0; VIEWERS], 100);
-        let mut reads = vec![0usize; VIEWERS];
-        until_all_play(&shards, &mut reads).await;
+        // A joiner whose certificate renewal the relay fails to forward
+        // waits minutes to retry, and the relay forwards at most 8 at
+        // once: viewers join in batches, and those that don't play are
+        // left out of the per-viewer figures.
+        let mut reads = Vec::new();
+        let mut stalled = 0;
+        for first in (0..VIEWERS).step_by(BATCH) {
+            let n = BATCH.min(VIEWERS - first);
+            let at = SystemClock.now().unix_millis() - shards.origin_ms();
+            bench.spawn(&shards, first, &vec![0; n], at, 100);
+            reads.resize(first + n, 0);
+            stalled = play(&shards, &mut reads, StdDuration::from_secs(20))
+                .await
+                .len();
+        }
+        let playing = (VIEWERS - stalled) as f64;
         let read0: u64 = shards.drain().await.iter().map(|r| r.read_bytes).sum();
         let cpu0 = viewer_cpu_s();
         tokio::time::sleep(WINDOW).await;
@@ -413,10 +436,11 @@ fn viewer_cost() {
             .filter(|r| matches!(r.phase, Phase::Failed(_)))
             .count();
         eprintln!(
-            "{VIEWERS} viewers of 3 Mbit/s ({failed} failed): {:.4} cores per viewer, \
-             {:.1} MB resident per viewer, {:.1} Mbit/s read in all",
-            cpu / WINDOW.as_secs_f64() / VIEWERS as f64,
-            after.saturating_sub(before) as f64 / VIEWERS as f64 / 1e6,
+            "{VIEWERS} viewers of 3 Mbit/s ({stalled} stalled, {failed} failed): \
+             {:.4} cores and {:.1} MB resident per playing viewer, \
+             {:.1} Mbit/s read in all",
+            cpu / WINDOW.as_secs_f64() / playing,
+            after.saturating_sub(before) as f64 / playing / 1e6,
             read as f64 * 8.0 / 1e6 / WINDOW.as_secs_f64(),
         );
         shards.stop().await;

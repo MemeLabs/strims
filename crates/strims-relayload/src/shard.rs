@@ -50,6 +50,7 @@ enum Command {
 
 /// The viewer threads.
 pub struct Shards {
+    origin_ms: i64,
     commands: Vec<mpsc::UnboundedSender<Command>>,
     threads: Vec<JoinHandle<()>>,
 }
@@ -57,6 +58,7 @@ pub struct Shards {
 impl Shards {
     /// Starts `threads` threads (at least 1) for viewers of `config`.
     pub fn start(threads: usize, config: ViewerConfig) -> Result<Shards, String> {
+        let origin_ms = config.origin_ms;
         let mut commands = Vec::new();
         let mut handles = Vec::new();
         for i in 0..threads.max(1) {
@@ -70,9 +72,15 @@ impl Shards {
             handles.push(handle);
         }
         Ok(Shards {
+            origin_ms,
             commands,
             threads: handles,
         })
+    }
+
+    /// The run's start, in Unix ms, that join times count from.
+    pub fn origin_ms(&self) -> i64 {
+        self.origin_ms
     }
 
     /// Starts `viewer` watching profile stream `stream` at `target`, joining
