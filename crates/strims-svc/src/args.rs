@@ -107,6 +107,8 @@ options:
                             swarm the node seeds: comma-separated
                             <side>p<fps>@<bitrate>, such as
                             720p60@3000k,480p30@1200k (default none)
+  --ingress-sessions <n>    streams the RTMP ingress publishes at once, its
+                            connections raised to as many (default 4)
   --ppspp-capture <dir>     capture the node's ppspp frames and scheduler
                             decisions into <dir> (`ppspp-capture` reads them)
   --ppspp-capture-max <MiB> the most a capture keeps, in its last 8 files
@@ -308,6 +310,11 @@ pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, S
                 })
             }
             "--renditions" => app.video.ingress.transcode.ladder = ladder(&value()?)?,
+            "--ingress-sessions" => {
+                let n: usize = positive(&flag, &value()?)?;
+                app.video.ingress.max_sessions = n;
+                app.video.ingress.max_connections = app.video.ingress.max_connections.max(n);
+            }
             "--ppspp-capture" => capture_dir = Some(PathBuf::from(value()?)),
             "--ppspp-capture-max" => capture_max = Some(positive::<u64>(&flag, &value()?)?),
             "--profile" => profile = Some(value()?),
@@ -979,6 +986,20 @@ mod tests {
         let e = run(&["--db-memory", "--tls-ca", missing.to_str().unwrap()]);
         assert!(e.err().unwrap().contains("--tls-ca"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ingress_sessions_raise_the_publishing_cap_and_its_connections() {
+        let c = run(&["--db-memory", "--ingress-sessions", "16"]).unwrap();
+        assert_eq!(c.app.video.ingress.max_sessions, 16);
+        assert_eq!(c.app.video.ingress.max_connections, 16);
+        let c = run(&["--db-memory", "--ingress-sessions", "2"]).unwrap();
+        assert_eq!(c.app.video.ingress.max_sessions, 2);
+        assert_eq!(
+            c.app.video.ingress.max_connections,
+            strims_video::IngressSettings::default().max_connections
+        );
+        assert!(run(&["--db-memory", "--ingress-sessions", "0"]).is_err());
     }
 
     #[test]

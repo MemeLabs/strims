@@ -38,7 +38,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::Instant;
 
-use crate::profile::Profile;
+use crate::profile::{MAX_STREAMS, Profile};
 
 /// How long a publisher's script runs before it loops.
 pub const SCRIPT_SECS: u32 = 60;
@@ -68,6 +68,8 @@ impl HomeArgs {
             format!("api={}", self.api),
             "--serve".into(),
             "api=api".into(),
+            "--ingress-sessions".into(),
+            MAX_STREAMS.to_string(),
         ]
     }
 }
