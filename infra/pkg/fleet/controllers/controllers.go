@@ -28,10 +28,11 @@ var registry = map[string]func() fleet.Controller{
 // Names lists the controllers.
 func Names() []string { return slices.Sorted(maps.Keys(registry)) }
 
-// New returns a fresh controller by name with exported fields set from
-// "Field=value" overrides.
+// New returns a fresh controller by name, or by "name/label" for an arm of
+// it, with exported fields set from "Field=value" overrides.
 func New(name string, set ...string) (fleet.Controller, error) {
-	mk, ok := registry[name]
+	base, _, _ := strings.Cut(name, "/")
+	mk, ok := registry[base]
 	if !ok {
 		return nil, fmt.Errorf("no controller %q; have %v", name, Names())
 	}

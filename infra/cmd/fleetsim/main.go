@@ -117,7 +117,7 @@ func compareCmd() *cobra.Command {
 		},
 	}
 	f.add(c)
-	c.Flags().StringVarP(&ctrls, "controllers", "c", "static,reactive", "controllers, the first the baseline")
+	c.Flags().StringVarP(&ctrls, "controllers", "c", "static,reactive", "controllers, the first the baseline; name/label is another arm of name, set by --set name/label.Field=value")
 	c.Flags().BoolVar(&oracleToo, "with-oracle", false, "also run each controller with the oracle")
 	return c
 }
@@ -421,6 +421,8 @@ func runAll(f runFlags, names []string) ([]*sim.Result, error) {
 			if errs[k] == nil {
 				jb.WallS, jb.At = time.Since(at).Seconds(), at.UTC().Format(time.RFC3339)
 				errs[k] = sim.WriteJob(dir, jb, rs[k])
+				// The scorecards name a run by its arm.
+				rs[k].Controller = j.name
 			}
 			if errs[k] != nil {
 				errs[k] = fmt.Errorf("%s seed %d: %w", j.name, j.seed, errs[k])

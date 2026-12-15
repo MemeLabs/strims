@@ -78,6 +78,17 @@ type Controller struct {
 	// Avoid is how long an account's location is left out of the buys once
 	// a relay there stopped counting.
 	Avoid time.Duration
+	// Lease is the horizon the lease plan holds relays over, on month
+	// terms and capped ones; 0 plans no leases.
+	Lease time.Duration
+	// LeaseEvery is the time between lease plans; an offering to hold
+	// cheaper than its hub's best plans sooner.
+	LeaseEvery time.Duration
+	// LeaseWarmup is the history of the plans' supply a lease plan needs.
+	LeaseWarmup time.Duration
+	// Wind is how long before a cancelled relay ends that it is unrouted
+	// and its swarms move off.
+	Wind time.Duration
 
 	viewer   fleet.Viewer
 	plan     *plan
@@ -85,8 +96,10 @@ type Controller struct {
 	tracks   map[fleet.SwarmID]*track
 	// avoid is when each account's avoided locations may be bought at again.
 	avoid map[string]map[string]time.Time
-	// Solves counts the solves.
-	Solves int
+	lease *leasePlan
+	usage *usage
+	// Solves and LeaseSolves count the solves.
+	Solves, LeaseSolves int
 }
 
 // New returns the solver with its defaults.
@@ -96,8 +109,8 @@ func New() *Controller {
 		MinViewers: 3, RelayShare: 0.6, UnmeasuredMbps: 6, HubsPerSwarm: 3, MinMbps: 150, MaxBuy: 40, Uncovered: 2, EtaRTT: 120 * time.Millisecond,
 		Reconnect: 5 * time.Second, Gap: 0.02, AbsGap: 0.05, MaxNodes: 2000, Floor: []string{"north-america", "europe", "asia"},
 		LeadTime: map[cloud.PlanKind]time.Duration{cloud.KindCloud: 5 * time.Minute, cloud.KindMetal: 7 * 24 * time.Hour},
-		Grace:    20 * time.Minute, Avoid: time.Hour,
-		viewer: fleet.Viewer{}, tracks: map[fleet.SwarmID]*track{}, avoid: map[string]map[string]time.Time{},
+		Grace:    20 * time.Minute, Avoid: time.Hour, LeaseEvery: time.Hour, LeaseWarmup: 72 * time.Hour, Wind: 30 * time.Minute,
+		viewer: fleet.Viewer{}, tracks: map[fleet.SwarmID]*track{}, avoid: map[string]map[string]time.Time{}, usage: &usage{},
 	}
 }
 
@@ -119,9 +132,17 @@ type saved struct {
 	Tracks map[fleet.SwarmID]*track `json:"tracks"`
 	// Avoid outlives the relays that set it.
 	Avoid map[string]map[string]time.Time `json:"avoid"`
+	// Usage is the supply the plans drew, which lease plans size from.
+	Usage *usage `json:"usage,omitempty"`
 }
 
-func (c *Controller) Save() ([]byte, error) { return json.Marshal(saved{c.tracks, c.avoid}) }
+func (c *Controller) Save() ([]byte, error) {
+	sv := saved{Tracks: c.tracks, Avoid: c.avoid}
+	if c.Lease > 0 {
+		sv.Usage = c.usage
+	}
+	return json.Marshal(sv)
+}
 
 func (c *Controller) Load(b []byte) error {
 	var sv saved
@@ -134,7 +155,10 @@ func (c *Controller) Load(b []byte) error {
 	if sv.Avoid == nil {
 		sv.Avoid = map[string]map[string]time.Time{}
 	}
-	c.tracks, c.avoid = sv.Tracks, sv.Avoid
+	if sv.Usage == nil {
+		sv.Usage = &usage{}
+	}
+	c.tracks, c.avoid, c.usage = sv.Tracks, sv.Avoid, sv.Usage
 	return nil
 }
 
@@ -150,7 +174,7 @@ type plan struct {
 }
 
 func (c *Controller) Step(ctx context.Context, env fleet.Env) (*fleet.Desired, error) {
-	c.viewer.MaxCommitment = max(c.Horizon, time.Hour)
+	c.viewer.MaxCommitment = max(c.Horizon, c.Lease, time.Hour)
 	v, err := c.viewer.View(ctx, env)
 	if err != nil {
 		return nil, err
@@ -158,14 +182,36 @@ func (c *Controller) Step(ctx context.Context, env fleet.Env) (*fleet.Desired, e
 	now := env.Now()
 	c.observe(v, now)
 	c.shun(v, now)
+	if c.Lease > 0 && c.leaseDue(v, now) {
+		lp, err := c.leaseSolve(ctx, env, v, now)
+		if err != nil {
+			return nil, err
+		}
+		c.lease = lp
+	}
 	if c.plan == nil || now.Sub(c.solvedAt) >= c.SolveEvery || c.outgrown(v) {
 		p, err := c.solve(ctx, env, v)
 		if err != nil {
 			return nil, err
 		}
 		c.plan, c.solvedAt = p, now
+		if c.Lease > 0 {
+			c.usage.add(now, p.drawn(), c.Lease)
+		}
 	}
 	return c.apply(now, v), nil
+}
+
+// solver finds the HiGHS binary.
+func (c *Controller) solver() error {
+	if c.Highs == "" {
+		p, err := highs.Find()
+		if err != nil {
+			return err
+		}
+		c.Highs = p
+	}
+	return nil
 }
 
 // assigned are the serving relays each swarm is on, its ingress aside.
@@ -226,8 +272,12 @@ func (c *Controller) observe(v *fleet.View, now time.Time) {
 }
 
 // counts is whether a relay's capacity counts: it serves, or it may still
-// start, within its lead time's p95 and Grace of its order.
+// start, within its lead time's p95 and Grace of its order; a cancelled
+// one until Wind before it ends.
 func (c *Controller) counts(r *fleet.RelayView, now time.Time) bool {
+	if c.runsOut(r, now) {
+		return r.Serving && now.Before(r.PaidThrough.Add(-c.Wind))
+	}
 	if r.State != cloud.StateProvisioning && r.State != cloud.StateRunning {
 		return false
 	}
@@ -343,12 +393,8 @@ type hub struct {
 }
 
 func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*plan, error) {
-	if c.Highs == "" {
-		p, err := highs.Find()
-		if err != nil {
-			return nil, err
-		}
-		c.Highs = p
+	if err := c.solver(); err != nil {
+		return nil, err
 	}
 	now := env.Now()
 	T := c.Horizon.Hours()
@@ -374,7 +420,7 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 	}
 	best := map[geo.City][2]*fleet.Offering{}
 	for _, o := range v.Offerings {
-		if o.CapacityMbps < c.MinMbps || math.IsInf(o.PerMbps, 0) || c.avoided(o, now) {
+		if o.CapacityMbps < c.MinMbps || math.IsInf(o.PerMbps, 0) || c.avoided(o, now) || c.leaseTerm(o.Term) {
 			continue
 		}
 		b := best[o.Place.Hub]
@@ -522,11 +568,14 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 		capRow := slices.Clone(capTerms[city])
 		slotRow := slices.Clone(slotTerms[city])
 		for _, r := range h.relays {
-			lo := 0.0
+			lo, cost := 0.0, c.keepCost(r, now, T)
 			if ingress[r.ID] > 0 {
 				lo = 1
 			}
-			k := m.Var(lo, 1, c.keepCost(r, now, T), highs.Binary)
+			if c.held(r) {
+				lo, cost = 1, 0
+			}
+			k := m.Var(lo, 1, cost, highs.Binary)
 			keep[r.ID] = k
 			floor[city.Region()] = append(floor[city.Region()], highs.Term{V: k, C: 1})
 			capRow = append(capRow, highs.Term{V: k, C: -(c.Util*r.CapacityMbps - float64(ingress[r.ID])*5)})
@@ -610,13 +659,17 @@ func (c *Controller) keepCost(r *fleet.RelayView, now time.Time, T float64) floa
 	return r.Offering.PerMbps * r.Offering.CapacityMbps / cloud.Month.Hours() * end.Sub(from).Hours()
 }
 
-// apply keeps the relays the plan keeps, and until their paid time those it
-// doesn't and the stalled ones; routes the serving ones it keeps;
-// and puts each swarm on enough relays at each hub of its plan.
+// apply keeps the relays the plan keeps or the lease plan holds, and until
+// their terms' ends those it lets go and the stalled ones; routes the
+// serving ones it keeps; and puts each swarm on enough relays at each hub
+// of its plan.
 func (c *Controller) apply(now time.Time, v *fleet.View) *fleet.Desired {
 	p := c.plan
 	d := fleet.NewDesired()
-	d.Buys = p.buys
+	d.Buys = slices.Clone(p.buys)
+	if c.lease != nil {
+		d.Buys = append(d.Buys, c.lease.buys...)
+	}
 	type budget struct {
 		r     *fleet.RelayView
 		mbps  float64
@@ -635,10 +688,16 @@ func (c *Controller) apply(now time.Time, v *fleet.View) *fleet.Desired {
 			continue
 		}
 		d.Keep[id] = true
-		paid := r.PaidThrough.Sub(now) <= 2*c.Interval()
+		if c.runsOut(r, now) {
+			if c.counts(r, now) {
+				d.Routed[id] = true
+				byHub[r.Place.Hub] = append(byHub[r.Place.Hub], &budget{r: r, mbps: c.Util * r.CapacityMbps, slots: fleet.MaxSwarms})
+			}
+			continue
+		}
 		if c.stalled(r, now) {
-			if paid && !ingress[id] {
-				delete(d.Keep, id)
+			if !ingress[id] {
+				c.letGo(d, r, now)
 			}
 			continue
 		}
@@ -646,10 +705,15 @@ func (c *Controller) apply(now time.Time, v *fleet.View) *fleet.Desired {
 			continue
 		}
 		kept, planned := p.keep[id]
-		if planned && !kept && !ingress[id] {
-			if paid {
-				delete(d.Keep, id)
+		switch {
+		case ingress[id] || c.held(r):
+		case c.Lease > 0 && c.leaseTerm(term(r)):
+			// Its term is the lease plan's to end.
+			if c.letGo(d, r, now) {
+				continue
 			}
+		case planned && !kept:
+			c.letGo(d, r, now)
 			continue
 		}
 		if r.Serving {
@@ -722,6 +786,31 @@ func (c *Controller) apply(now time.Time, v *fleet.View) *fleet.Desired {
 		}
 	}
 	return d
+}
+
+// letGo lets r go at its term's end: it cancels a term with notice ahead
+// of it, and leaves out of d.Keep one whose increment ends within a step
+// or two, or within Wind for an increment past the horizon. It is whether
+// r left d.Keep.
+func (c *Controller) letGo(d *fleet.Desired, r *fleet.RelayView, now time.Time) bool {
+	t := term(r)
+	switch {
+	case t.Notice > 0:
+		if !now.Before(r.PaidThrough.Add(-t.Notice - cancelMargin)) {
+			d.Cancel[r.ID] = true
+		}
+		return false
+	case t.Increment > c.Horizon:
+		if !now.Before(r.PaidThrough.Add(-c.Wind)) {
+			delete(d.Keep, r.ID)
+			return true
+		}
+		return false
+	case r.PaidThrough.Sub(now) <= 2*c.Interval():
+		delete(d.Keep, r.ID)
+		return true
+	}
+	return false
 }
 
 func sortedRelays[V any](m map[fleet.RelayID]V) []fleet.RelayID {
