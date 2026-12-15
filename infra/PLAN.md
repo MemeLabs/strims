@@ -28,14 +28,23 @@ Forward-looking work only. What exists is described by the code.
 - Put each account's configured limits in snapshots: Hetzner and Vultr
   report no quotas, so the sim lets a fleet grow past what the accounts
   allow.
-- Measure relay egress on one 4 vCPU / 8 GB hourly cloud plan per vendor
-  (Hetzner cx33, or cpx32 while cx33 is out of stock; OVH d2-8; Vultr
-  vhp-4c-8gb-amd): the network's ceiling in Mbps and kpps by iperf3 to
-  peers at the vendor, and strims-svc's relay Mbps per CPU on that
-  hardware. Record each vendor's Mbps per CPU in `calibration.yaml` for
-  all its plans, capacity linear in CPUs up to the network's ceiling.
-  Today only cx23 has a figure, typed by hand; the rest are half their
-  NIC or 100 Mbps per CPU.
+- Build a load tool for strims-svc relays: a source publishing streams at
+  real bitrates and chunk sizes, and a load generator running many viewers
+  in one process over the transports browsers reach relays by, uploading
+  nothing so the relay carries them all. It boots the relay under test on
+  a bare VM, without k3s (its binary, a headless profile, and swarms
+  assigned as fleetd assigns them), raises its per-source connection
+  limits, ramps viewers until their delivery degrades (late chunks,
+  stalls), and records the relay's egress Mbps and kpps, its CPU and its
+  own metrics along the ramp. It runs on one host for development and on
+  cloud VMs through cloudctl.
+- Measure relay egress with it on one 4 vCPU / 8 GB hourly cloud plan per
+  vendor (Hetzner cx33, or cpx32 while cx33 is out of stock; OVH d2-8;
+  Vultr vhp-4c-8gb-amd): the egress at which its viewers' delivery
+  degrades, and whether CPU or the network binds there. Record each
+  vendor's Mbps per CPU in `calibration.yaml` for all its plans, capacity
+  linear in CPUs up to the network's ceiling. Today only cx23 has a
+  figure, typed by hand; the rest are half their NIC or 100 Mbps per CPU.
 - Record every account's availability on a schedule, across restarts:
   when each offer (plan at location) turns orderable and when it sells
   out. Seed it with the trackers' history: vps-in-stock.ovh (OVH's 2027
