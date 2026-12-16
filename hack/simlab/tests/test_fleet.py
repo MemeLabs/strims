@@ -47,6 +47,9 @@ def tables(d):
     golden_cli.write_table(d, "fleet_relays", [("account", "VARCHAR"), ("node", "VARCHAR"), ("hub", "VARCHAR"),
                                                ("created_s", "DOUBLE"), ("deleted_s", "DOUBLE")],
                            [("hetzner", "hetzner-1", "new-york", 0.0, None)])
+    golden_cli.write_table(d, "fleet_relay_hours", [("account", "VARCHAR"), ("node", "VARCHAR"), ("hour", "BIGINT"),
+                                                    ("egress_bytes", "DOUBLE"), ("routed_s", "DOUBLE")],
+                           [("hetzner", "hetzner-1", 0, 2.5e9, 3600.0)])
     golden_cli.write_table(d, "fleet_bills", [("account", "VARCHAR"), ("currency", "VARCHAR"), ("compute", "DOUBLE")],
                            [("hetzner", "EUR", 0.0105)])
 
@@ -87,7 +90,7 @@ class Ingest(unittest.TestCase):
                          [("fl-1", "week", "milp", 1), ("fl-2", "week", "milp", 2), ("fl-3", "week", "reactive", 1)])
         tables = self.manifest(src)["tables"]
         for t in ("runs", "scalars", "fleet_ticks", "fleet_swarm_ticks", "fleet_actions", "fleet_relays",
-                  "fleet_bills"):
+                  "fleet_relay_hours", "fleet_bills"):
             self.assertIn(t, tables)
         self.assertEqual(tables["fleet_relays"]["rows"], 3)
         self.assertEqual(tables["runs"]["rows"], 3)

@@ -71,8 +71,8 @@ TABLES = ("seconds", "viewer_seconds", "reads", "stalls", "bins", "viewers", "ev
           "decisions", "node_bins", "meter_samples", "forecast", "spec_requests", "parks", "arrivals", "asks", "haves",
           "seed_decisions", "seed_sends", "path_probes", "peer_samples", "sockets", "packets", "hosts", "timers",
           "link_writes", "link_reads", "link_samples", "sctp_events", "fleet_ticks", "fleet_swarm_ticks",
-          "fleet_actions", "fleet_relays", "fleet_bills", "relayload_seconds", "relayload_stream_seconds",
-          "relayload_steps", "relayload_viewers")
+          "fleet_actions", "fleet_relays", "fleet_relay_hours", "fleet_bills", "relayload_seconds",
+          "relayload_stream_seconds", "relayload_steps", "relayload_viewers")
 # The bulky tables: the farm uploads them under sim-samples/, and a pull
 # fetches them only when asked (`--reads`, or a query that reads them).
 SAMPLE_TABLES = ("reads", "decisions", "forecast", "arrivals", "asks", "haves", "packets", "timers",

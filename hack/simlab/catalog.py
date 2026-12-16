@@ -323,8 +323,9 @@ with seed_sends.how = 'push': a cancel's push or none, a check's with
 seed_sends.t_ms = due_ms; a send meets every CANCEL of its chunk; the
 path probes (path_probes) to viewers on node and on peer, the link's
 other end. fleetsim's tables: fleet_swarm_ticks to fleet_ticks USING (k,
-src, tick), fleet_actions to fleet_relays USING (k, src, account, node), and
-fleet_relays to fleet_bills USING (k, src, account). relayload's tables:
+src, tick), fleet_actions and fleet_relay_hours to fleet_relays USING (k,
+src, account, node), and fleet_relays to fleet_bills USING (k, src,
+account). relayload's tables:
 relayload_stream_seconds to relayload_seconds USING (k, src, t_s),
 relayload_seconds and relayload_viewers to relayload_steps USING (k, src,
 step).
