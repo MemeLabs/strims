@@ -71,6 +71,7 @@ func TestBill(t *testing.T) {
 	ipv4 := usd(0.62)
 	pooled := cloud.Traffic{Metered: true, Pool: cloud.PoolAccount, Included: 1e12, Prorated: true, OveragePerGB: usd(0.01)}
 	perNode := cloud.Traffic{Metered: true, Pool: cloud.PoolNode, Included: 1e12, OveragePerGB: usd(0.001)}
+	freeTier := cloud.Traffic{Metered: true, Pool: cloud.PoolAccount, PoolIncluded: 1e12, OveragePerGB: usd(0.01)}
 
 	type node struct {
 		o        cloud.Offer
@@ -106,6 +107,10 @@ func TestBill(t *testing.T) {
 			{o: cloud.Offer{Traffic: perNode}, t: monthly, from: jan, egress: 2e12},
 			{o: cloud.Offer{Traffic: perNode}, t: monthly, from: jan},
 		}, jan.Add(cloud.Month), cloud.Charges{Compute: 60, Traffic: 1}},
+		{"account allowance once a month", []node{
+			{o: cloud.Offer{Traffic: freeTier}, t: monthly, from: jan, egress: 3e12},
+			{o: cloud.Offer{Traffic: freeTier}, t: monthly, from: jan},
+		}, jan.Add(cloud.Month), cloud.Charges{Compute: 60, Traffic: 20}},
 	} {
 		b := cloud.NewBill()
 		for i, n := range tc.nodes {

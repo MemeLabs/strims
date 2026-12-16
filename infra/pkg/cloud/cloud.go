@@ -11,6 +11,7 @@ type Vendor string
 
 const (
 	Hetzner Vendor = "hetzner"
+	OCI     Vendor = "oci"
 	OVH     Vendor = "ovh"
 	Vultr   Vendor = "vultr"
 )

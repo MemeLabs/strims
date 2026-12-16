@@ -194,7 +194,7 @@ func (a *account) quotas() []cloud.Quota {
 		qs[i].Used = 0
 		for _, n := range a.live() {
 			if qs[i].Location == "" || qs[i].Location == n.n.Location {
-				qs[i].Used += n.plan.Uses(qs[i].Resource)
+				qs[i].Used += qs[i].Of(n.plan)
 			}
 		}
 	}
@@ -236,7 +236,7 @@ func (a *account) Create(_ context.Context, spec cloud.NodeSpec) (_ *cloud.Node,
 	}
 	plan := a.plans[spec.Plan]
 	for _, q := range a.quotas() {
-		if (q.Location == "" || q.Location == spec.Location) && q.Used+plan.Uses(q.Resource) > q.Limit {
+		if (q.Location == "" || q.Location == spec.Location) && q.Used+q.Of(plan) > q.Limit {
 			return nil, fmt.Errorf("%s: %s at %q: %w", a.snap.Name, q.Resource, q.Location, cloud.ErrQuota)
 		}
 	}

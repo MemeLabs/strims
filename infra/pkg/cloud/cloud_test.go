@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -214,15 +215,19 @@ func TestConfigQuotas(t *testing.T) {
 	if len(qs) != len(want) {
 		t.Fatalf("ConfigQuotas = %+v", qs)
 	}
-	for i := range want {
-		if qs[i] != want[i] {
-			t.Errorf("quota %d = %+v, want %+v", i, qs[i], want[i])
-		}
+	if !reflect.DeepEqual(qs, want) {
+		t.Errorf("ConfigQuotas = %+v, want %+v", qs, want)
 	}
 	// The dedicated CPUs left take no large plan; the shared ones a small.
 	small, large := f.Cat.Plans[0], f.Cat.Plans[1]
 	if !cloud.Fits(qs, small, "l") || cloud.Fits(qs, large, "l") {
 		t.Errorf("fits small %v, large %v; want true, false", cloud.Fits(qs, small, "l"), cloud.Fits(qs, large, "l"))
+	}
+	// A quota of some plans counts only those.
+	only := []cloud.Quota{{Location: "l", Resource: cloud.ResourceCPUs, Plans: []string{large.ID}, Limit: int64(large.CPUs) - 1}}
+	if !cloud.Fits(only, small, "l") || cloud.Fits(only, large, "l") || !cloud.Fits(only, large, "m") {
+		t.Errorf("plans quota fits small %v, large %v, large elsewhere %v; want true, false, true",
+			cloud.Fits(only, small, "l"), cloud.Fits(only, large, "l"), cloud.Fits(only, large, "m"))
 	}
 }
 

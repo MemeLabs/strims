@@ -286,7 +286,9 @@ func (b *Bill) traffic(at time.Time) float64 {
 	type pool struct {
 		traffic   Traffic
 		allowance float64
-		used      float64
+		// free is the pool's own allowance, beside its nodes'.
+		free float64
+		used float64
 	}
 	var first time.Time
 	for _, n := range b.nodes {
@@ -319,11 +321,12 @@ func (b *Bill) traffic(at time.Time) float64 {
 			p.used += float64(n.egress[m])
 			if d := overlap(n.created, n.lived(at), m, nextMonth(m)); d > 0 {
 				p.allowance += allowance(tr, d)
+				p.free = max(p.free, float64(tr.PoolIncluded))
 			}
 		}
 		for _, k := range keys {
 			p := pools[k]
-			total += overage(p.traffic, p.used, p.allowance)
+			total += overage(p.traffic, p.used, p.allowance+p.free)
 		}
 	}
 	return total

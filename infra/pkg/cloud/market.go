@@ -3,7 +3,10 @@
 
 package cloud
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // Month is the billing month prices are compared over.
 const Month = 730 * time.Hour
@@ -108,6 +111,9 @@ type Traffic struct {
 	Included uint64
 	// Prorated is true when Included shrinks with the hours a node exists.
 	Prorated bool
+	// PoolIncluded is the egress bytes per Month the pool includes however
+	// many nodes it has: an account's free tier.
+	PoolIncluded uint64
 	// OveragePerGB is charged per 10^9 egress bytes beyond the pool's allowance.
 	OveragePerGB Money
 }
@@ -153,8 +159,10 @@ type Quota struct {
 	// Location is empty for an account-wide quota.
 	Location string
 	Resource Resource
-	Limit    int64
-	Used     int64
+	// Plans are the plan IDs the quota counts; empty is every plan.
+	Plans []string
+	Limit int64
+	Used  int64
 	// FromConfig is set when Limit comes from the config, not the vendor.
 	FromConfig bool
 }
@@ -180,10 +188,18 @@ func (p Plan) Uses(r Resource) int64 {
 	return 0
 }
 
+// Of is what a node of p takes of q.
+func (q Quota) Of(p Plan) int64 {
+	if len(q.Plans) > 0 && !slices.Contains(q.Plans, p.ID) {
+		return 0
+	}
+	return p.Uses(q.Resource)
+}
+
 // Fits reports whether one more node of p at location stays within qs.
 func Fits(qs []Quota, p Plan, location string) bool {
 	for _, q := range qs {
-		if (q.Location == "" || q.Location == location) && q.Used+p.Uses(q.Resource) > q.Limit {
+		if (q.Location == "" || q.Location == location) && q.Used+q.Of(p) > q.Limit {
 			return false
 		}
 	}
