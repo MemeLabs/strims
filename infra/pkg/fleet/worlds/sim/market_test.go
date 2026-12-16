@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -203,5 +204,37 @@ func TestUsageReportsTheBill(t *testing.T) {
 	}
 	if want := float64(included) * float64(at) / float64(cloud.Month); math.Abs(float64(p.Included)-want) > 1 {
 		t.Errorf("included %d, want %.0f accrued over %v", p.Included, want, at)
+	}
+}
+
+// TestRelayHours: a routed relay's rows cover each hour it lived, routed
+// its whole hours, and its hours' egress is the fleet's egress at its
+// ticks, as billed.
+func TestRelayHours(t *testing.T) {
+	sc := unit(t, "initial: [{account: hetzner, location: fsn1, plan: cx23, routed: true}]\n")
+	dir := t.TempDir()
+	run(t, sc, &script{do: assignAll}, sim.Options{Out: dir, Trace: oneStream(demand.CloudIngress, 0, 4.5, geo.London, 50, 90)})
+	tc, ticks := readTable(t, dir, "fleet_ticks")
+	var fleet float64
+	for _, r := range ticks {
+		mbps, _ := strconv.ParseFloat(r[tc["egress_mbps"]], 64)
+		fleet += mbps * 1e6 / 8 * 60
+	}
+	hc, hours := readTable(t, dir, "fleet_relay_hours")
+	if len(hours) != 2 {
+		t.Fatalf("rows %v, want hours 0 and 1 of the one node", hours)
+	}
+	var egress float64
+	for i, r := range hours {
+		egressBytes, _ := strconv.ParseFloat(r[hc["egress_bytes"]], 64)
+		routed, _ := strconv.ParseFloat(r[hc["routed_s"]], 64)
+		egress += egressBytes
+		// Ticks 0-59 fall in hour 0 and ticks 60-90 in hour 1.
+		if want := []float64{3600, 31 * 60}[i]; r[hc["hour"]] != strconv.Itoa(i) || routed != want {
+			t.Errorf("row %v: want hour %d routed %v s", r, i, want)
+		}
+	}
+	if egress == 0 || math.Abs(egress-fleet) > float64(len(ticks)) {
+		t.Errorf("egress %.0f bytes, fleet's %.0f", egress, fleet)
 	}
 }

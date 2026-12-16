@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -46,7 +47,16 @@ type run struct {
 	bills             []bill
 	// planHours are the relay-hours by account/plan.
 	planHours map[string]float64
+	// days is the run's length in days, and daily each account/plan's
+	// egress and routing by hour of the run's days, for runs that record
+	// them.
+	days  float64
+	daily map[string]*[24]hourSum
 }
+
+// hourSum is a plan's egress bytes, routed seconds and node-hours at an
+// hour of the day.
+type hourSum struct{ egress, routed, hours float64 }
 
 // bill is an account's charges, in its currency.
 type bill struct {
@@ -121,7 +131,7 @@ func readRun(dir string) (*run, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &run{planHours: map[string]float64{}}
+	r := &run{planHours: map[string]float64{}, daily: map[string]*[24]hourSum{}}
 	if err := json.Unmarshal(b, &r.job); err != nil {
 		return nil, err
 	}
@@ -138,11 +148,14 @@ func readRun(dir string) (*run, error) {
 		r.demandTB += num(t["demand_mbps"]) * span / 8 / 1e6
 		r.relayTB += num(t["egress_mbps"]) * span / 8 / 1e6
 	}
+	r.days = (end + span) / 86400
 	relays, err := readCSV(dir, "fleet_relays")
 	if err != nil {
 		return nil, err
 	}
+	plans := map[[2]string]string{}
 	for _, rl := range relays {
+		plans[[2]string{rl["account"], rl["node"]}] = rl["account"] + "/" + rl["plan"]
 		stop := end
 		for _, k := range []string{"deleted_s", "failed_s"} {
 			if v := rl[k]; v != "" {
@@ -151,6 +164,20 @@ func readRun(dir string) (*run, error) {
 			}
 		}
 		r.planHours[rl["account"]+"/"+rl["plan"]] += max(0, stop-num(rl["created_s"])) / 3600
+	}
+	hours, err := readCSV(dir, "fleet_relay_hours")
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	for _, h := range hours {
+		k := plans[[2]string{h["account"], h["node"]}]
+		if r.daily[k] == nil {
+			r.daily[k] = &[24]hourSum{}
+		}
+		x := &r.daily[k][int(num(h["hour"]))%24]
+		x.egress += num(h["egress_bytes"])
+		x.routed += num(h["routed_s"])
+		x.hours++
 	}
 	bills, err := readCSV(dir, "fleet_bills")
 	if err != nil {
@@ -259,8 +286,46 @@ func printSummary(w io.Writer, gs []*group) {
 			parts = append(parts, fmt.Sprintf("%s %.0f", p, hours[p]))
 		}
 		fmt.Fprintf(w, "  relay-hours %.0f: %s\n", total, strings.Join(parts, ", "))
+		printDaily(w, g, func(account string) bool { return accts[account] != nil && accts[account].traffic > 0.005 })
 		for _, r := range g.runs {
 			fmt.Fprintf(w, "  seed %d: demand %.1f TB, cost %.2f, bad %.2f %%\n", r.job.Seed, r.demandTB, r.cost(), 100*r.bad()/max(r.job.Row.ViewerMinutes, 1))
 		}
+	}
+}
+
+// printDaily prints, for each plan of a billed account that sent 0.1 TB
+// or more a run, its egress a day by hour of the run's days, 0 at its
+// start, and the share of its node-hours routed.
+func printDaily(w io.Writer, g *group, billed func(account string) bool) {
+	n := float64(len(g.runs))
+	sum := map[string]*[24]hourSum{}
+	var days float64
+	for _, r := range g.runs {
+		days += r.days / n
+		for k, d := range r.daily {
+			if sum[k] == nil {
+				sum[k] = &[24]hourSum{}
+			}
+			for h, x := range d {
+				sum[k][h].egress += x.egress / n
+				sum[k][h].routed += x.routed / n
+				sum[k][h].hours += x.hours / n
+			}
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(sum)) {
+		var tb float64
+		for _, x := range sum[k] {
+			tb += x.egress / 1e12
+		}
+		if account, _, _ := strings.Cut(k, "/"); !billed(account) || tb < 0.1 {
+			continue
+		}
+		gb, routed := make([]string, 24), make([]string, 24)
+		for h, x := range sum[k] {
+			gb[h] = fmt.Sprintf("%.0f", x.egress/1e9/max(days, 1e-9))
+			routed[h] = fmt.Sprintf("%.0f", 100*x.routed/max(3600*x.hours, 1e-9))
+		}
+		fmt.Fprintf(w, "  %s %.1f TB, by hour of the day from 0: GB a day %s; routed %% %s\n", k, tb, strings.Join(gb, " "), strings.Join(routed, " "))
 	}
 }

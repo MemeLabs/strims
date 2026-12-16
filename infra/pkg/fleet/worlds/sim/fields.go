@@ -288,6 +288,35 @@ func (r fleetRelaysRow) values() []any {
 	return []any{r.Account, r.Node, r.Name, r.Location, r.Hub, r.Plan, r.Term, r.CapacityMbps, r.CreatedS, r.ServingS, r.FailedS, r.DeletedS, r.State, r.Cost}
 }
 
+// fleetRelayHoursRow is a row of the `fleet_relay_hours` table: a row per node and hour of the run the node was live in.
+type fleetRelayHoursRow struct {
+	// The account the node is in.
+	Account string
+	// The node's ID, unique in its account.
+	Node string
+	// The hour of the run the row covers, from 0 at the run's start.
+	Hour int64
+	// What the node sent in the hour, as its account bills it.
+	EgressBytes float64
+	// The seconds of the hour the DNS name had records for the node, so that viewers bootstrapped and
+	// pushes reached it.
+	RoutedS float64
+}
+
+var fleetRelayHoursSpec = &tableSpec{name: "fleet_relay_hours", zstd: false, columns: []column{
+	{"account", "VARCHAR"},
+	{"node", "VARCHAR"},
+	{"hour", "BIGINT"},
+	{"egress_bytes", "DOUBLE"},
+	{"routed_s", "DOUBLE"},
+}}
+
+func (fleetRelayHoursRow) spec() *tableSpec { return fleetRelayHoursSpec }
+
+func (r fleetRelayHoursRow) values() []any {
+	return []any{r.Account, r.Node, r.Hour, r.EgressBytes, r.RoutedS}
+}
+
 // fleetBillsRow is a row of the `fleet_bills` table: a row per account of the run.
 type fleetBillsRow struct {
 	// The account billed.

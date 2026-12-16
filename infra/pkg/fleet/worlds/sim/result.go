@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -198,15 +199,23 @@ type tables struct {
 	ticks   *table[fleetTicksRow]
 	swarms  *table[fleetSwarmTicksRow]
 	actions *table[fleetActionsRow]
+	hours   *table[fleetRelayHoursRow]
 	// seq numbers the actions.
 	seq int64
+	// hour is the run's hour sums are of: each live node's egress and
+	// routed seconds.
+	hour int
+	sums map[*node]*relayHour
 }
+
+// relayHour is a node's egress bytes and routed seconds in an hour.
+type relayHour struct{ egress, routed float64 }
 
 func newTables(dir string) (*tables, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	t := &tables{dir: dir}
+	t := &tables{dir: dir, sums: map[*node]*relayHour{}}
 	var err error
 	if t.ticks, err = openTable[fleetTicksRow](dir); err != nil {
 		return nil, err
@@ -214,8 +223,23 @@ func newTables(dir string) (*tables, error) {
 	if t.swarms, err = openTable[fleetSwarmTicksRow](dir); err != nil {
 		return nil, err
 	}
-	t.actions, err = openTable[fleetActionsRow](dir)
+	if t.actions, err = openTable[fleetActionsRow](dir); err != nil {
+		return nil, err
+	}
+	t.hours, err = openTable[fleetRelayHoursRow](dir)
 	return t, err
+}
+
+// writeHours writes the nodes' sums of the hour, by account and node.
+func (t *tables) writeHours() {
+	ns := slices.SortedFunc(maps.Keys(t.sums), func(x, y *node) int {
+		return cmp.Or(cmp.Compare(x.a.snap.Name, y.a.snap.Name), cmp.Compare(x.n.ID, y.n.ID))
+	})
+	for _, n := range ns {
+		x := t.sums[n]
+		t.hours.write(fleetRelayHoursRow{Account: n.a.snap.Name, Node: n.n.ID, Hour: int64(t.hour), EgressBytes: x.egress, RoutedS: x.routed})
+	}
+	clear(t.sums)
 }
 
 // column is a table column's name and DuckDB type.
@@ -403,6 +427,25 @@ func (s *Sim) writeTick() error {
 			demandMbps += float64(v) * st.d.BitrateMbps
 		}
 	}
+	if h := int(s.now.Sub(s.start) / time.Hour); h != s.out.hour {
+		s.out.writeHours()
+		s.out.hour = h
+	}
+	secs := s.tick.Seconds()
+	for _, a := range s.accounts {
+		for _, n := range a.live() {
+			x := s.out.sums[n]
+			if x == nil {
+				x = &relayHour{}
+				s.out.sums[n] = x
+			}
+			// As serve bills it.
+			x.egress += float64(uint64(n.egressMbps * 1e6 / 8 * secs))
+			if s.records[n.id()] != nil {
+				x.routed += secs
+			}
+		}
+	}
 	c, err := s.cost()
 	if err != nil {
 		return err
@@ -496,7 +539,8 @@ func (s *Sim) finish() (*Result, error) {
 		bills.write(fleetBillsRow{Account: a.snap.Name, Currency: ch.Currency, Compute: ch.Compute, Setup: ch.Setup,
 			Ipv4: ch.IPv4, Traffic: ch.Traffic})
 	}
-	for _, close := range []func() error{s.out.ticks.close, s.out.swarms.close, s.out.actions.close, relays.close, bills.close} {
+	s.out.writeHours()
+	for _, close := range []func() error{s.out.ticks.close, s.out.swarms.close, s.out.actions.close, s.out.hours.close, relays.close, bills.close} {
 		if err := close(); err != nil {
 			return nil, err
 		}

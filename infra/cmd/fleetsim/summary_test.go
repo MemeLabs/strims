@@ -36,6 +36,15 @@ func TestSummaryReadsRuns(t *testing.T) {
 	if r.demandTB <= 0 || r.relayTB <= 0 || hours <= 0 || len(r.bills) == 0 {
 		t.Errorf("demand %v TB relay %v TB, %v relay-hours, bills %+v", r.demandTB, r.relayTB, hours, r.bills)
 	}
+	var daily float64
+	for _, d := range r.daily {
+		for _, x := range d {
+			daily += x.egress / 1e12
+		}
+	}
+	if r.days <= 0 || math.Abs(daily-r.relayTB) > 1e-6+1e-6*r.relayTB {
+		t.Errorf("%v days, %v TB by hour of the day, want the relays' %v TB", r.days, daily, r.relayTB)
+	}
 	var b bytes.Buffer
 	printSummary(&b, gs)
 	if s := b.String(); !strings.Contains(s, "week@0.1d") || !strings.Contains(s, "seed 1: demand") {

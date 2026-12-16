@@ -6233,6 +6233,40 @@ type = "num"
 unit = "currency"
 description = "What the node cost through the run's end, traffic aside, its increment running at the end prorated to it, in the base currency."
 
+[tables.fleet_relay_hours]
+sims = ["fleetsim"]
+grain = "node and hour of the run the node was live in"
+keys = "k, account, node, hour"
+joins = "fleet_relays USING (k, src, account, node)"
+description = "Each node's egress and routed time in each hour of the run it was live in, so a node's traffic shows by hour of the day."
+
+[columns.fleet_relay_hours.account]
+sims = ["fleetsim"]
+type = "text"
+description = "The account the node is in."
+
+[columns.fleet_relay_hours.node]
+sims = ["fleetsim"]
+type = "text"
+description = "The node's ID, unique in its account."
+
+[columns.fleet_relay_hours.hour]
+sims = ["fleetsim"]
+type = "int"
+description = "The hour of the run the row covers, from 0 at the run's start."
+
+[columns.fleet_relay_hours.egress_bytes]
+sims = ["fleetsim"]
+type = "num"
+unit = "bytes"
+description = "What the node sent in the hour, as its account bills it."
+
+[columns.fleet_relay_hours.routed_s]
+sims = ["fleetsim"]
+type = "num"
+unit = "s"
+description = "The seconds of the hour the DNS name had records for the node, so that viewers bootstrapped and pushes reached it."
+
 [tables.fleet_bills]
 sims = ["fleetsim"]
 grain = "account of the run"
