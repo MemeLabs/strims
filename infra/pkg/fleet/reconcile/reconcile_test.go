@@ -44,8 +44,10 @@ type world struct {
 type relay struct {
 	name, plan, loc string
 	state           cloud.State
+	createdAt       time.Time
 	serving, routed bool
 	locked, named   bool
+	unbooted        bool
 	// notice is a node that a delete cancels: it runs, serving, to its
 	// term's end.
 	notice bool
@@ -85,8 +87,8 @@ func (w *world) report() {
 	for _, id := range slices.SortedFunc(maps.Keys(w.relays), compareRelays) {
 		r := w.relays[id]
 		t.Relays = append(t.Relays, fleet.RelayReport{
-			ID: id, Name: r.name, Plan: r.plan, Location: r.loc, State: r.state, Serving: r.serving, Routed: r.routed,
-			Locked: r.locked, Named: r.named, Swarms: slices.Sorted(maps.Keys(r.swarms)),
+			ID: id, Name: r.name, Plan: r.plan, Location: r.loc, State: r.state, CreatedAt: r.createdAt, Serving: r.serving, Routed: r.routed,
+			Locked: r.locked, Named: r.named, Unbooted: r.unbooted, Swarms: slices.Sorted(maps.Keys(r.swarms)),
 		})
 	}
 	for _, s := range slices.Sorted(maps.Keys(w.swarms)) {
@@ -253,7 +255,10 @@ func (a *account) Features() cloud.Features { return cloud.Features{} }
 func (a *account) Create(_ context.Context, spec cloud.NodeSpec) (*cloud.Node, error) {
 	for id, r := range a.w.relays {
 		if id.Account == a.name && r.name == spec.Name {
-			a.w.calls = append(a.w.calls, "create "+spec.Name)
+			if err := a.w.call("create " + spec.Name); err != nil {
+				return nil, err
+			}
+			r.unbooted = false
 			return &cloud.Node{ID: id.Node, Name: r.name, State: r.state}, cloud.ErrExists
 		}
 	}
@@ -295,6 +300,9 @@ func (a *account) Delete(_ context.Context, node string) error {
 }
 
 func (a *account) Catalog(context.Context) (*cloud.Catalog, error) {
+	if err := a.w.fail["catalog "+a.name]; err != nil {
+		return nil, err
+	}
 	month := cloud.Money{Amount: 73, Currency: "EUR"}
 	term := cloud.Term{Name: "hourly", Increment: time.Hour, Rate: cloud.Money{Amount: 0.1, Currency: "EUR"}, Cap: &month}
 	return &cloud.Catalog{Offers: []cloud.Offer{{Plan: "p", Location: "l", Terms: []cloud.Term{term}}, {Plan: "p", Location: "m", Terms: []cloud.Term{term}}}}, nil
@@ -885,4 +893,138 @@ func TestOfflineRelaysGo(t *testing.T) {
 	w.now = t0.Add(c.Offline - time.Minute)
 	want(t, "fresh, within Offline", step(t, l, w))
 	want(t, "fresh, past Offline", step(t, l, w), "delete n1")
+}
+
+func TestOfflineBootGraceAndAllOffline(t *testing.T) {
+	// A newly created relay that has never served gets BootGrace before Offline
+	// deletes it.
+	w := newWorld("a")
+	r1, r2 := w.add("a", "r1", true), w.add("a", "r2", false)
+	w.relays[r2].serving = false
+	w.relays[r2].createdAt = w.now
+	w.report()
+	t0, cfg := w.now, config()
+	l := &reconcile.Loop{Controller: &fixed{want: keepAll(nil)}, Reconciler: reconcile.New(cfg)}
+	want(t, "start", step(t, l, w))
+	w.now = t0.Add(cfg.Offline)
+	want(t, "within BootGrace", step(t, l, w))
+	w.now = t0.Add(cfg.BootGrace - time.Minute)
+	want(t, "just before BootGrace", step(t, l, w))
+	want(t, "past BootGrace", step(t, l, w), "delete n2")
+
+	// When >= 2 kept running relays exist and none report Serving, Offline
+	// deletions are held (all_offline) rather than wiping the fleet.
+	w = newWorld("a")
+	r1, r2 = w.add("a", "r1", true), w.add("a", "r2", true)
+	w.report()
+	t0 = w.now
+	var held []string
+	rc := reconcile.New(cfg)
+	rc.Log = func(a reconcile.Action) {
+		if a.Held == "all_offline" {
+			held = append(held, a.Relay.Node)
+		}
+	}
+	l = &reconcile.Loop{Controller: &fixed{want: keepAll(nil)}, Reconciler: rc}
+	want(t, "serving", step(t, l, w))
+	w.relays[r1].serving, w.relays[r2].serving = false, false
+	w.report()
+	want(t, "all dark unroutes", step(t, l, w), "unroute n1", "unroute n2")
+	w.report()
+	w.now = t0.Add(cfg.Offline + time.Minute)
+	want(t, "all dark holds deletes", step(t, l, w))
+	if !slices.Equal(held, []string{"n1", "n2"}) {
+		t.Errorf("all_offline held %v, want [n1 n2]", held)
+	}
+}
+
+func TestBootsUnbootedRelays(t *testing.T) {
+	w := newWorld("a")
+	r1, r2 := w.add("a", "r1", false), w.add("a", "r2", false)
+	for _, id := range []fleet.RelayID{r1, r2} {
+		w.relays[id].state, w.relays[id].serving, w.relays[id].unbooted = cloud.StateProvisioning, false, true
+	}
+	w.report()
+	keep := func(fleet.Env) *fleet.Desired {
+		d := fleet.NewDesired()
+		d.Keep[r1] = true
+		return d
+	}
+	// Frozen holds Boot.
+	cfg := config()
+	cfg.Frozen = true
+	var frozenBoot bool
+	rc := reconcile.New(cfg)
+	rc.Log = func(a reconcile.Action) {
+		if a.Kind == reconcile.Boot && a.Held == "frozen" {
+			frozenBoot = true
+		}
+	}
+	l := &reconcile.Loop{Controller: &fixed{want: keep}, Reconciler: rc}
+	want(t, "frozen", step(t, l, w))
+	if !frozenBoot {
+		t.Error("frozen did not log Boot held")
+	}
+
+	// Unfrozen boots r1 (kept) and deletes r2 (unkept) without booting r2.
+	l = &reconcile.Loop{Controller: &fixed{want: keep}, Reconciler: reconcile.New(config())}
+	want(t, "boot r1 only", step(t, l, w), "delete n2", "create r1")
+	want(t, "in flight", step(t, l, w))
+	w.report()
+	want(t, "booted", step(t, l, w))
+}
+
+func TestMaxHourlyFailsClosed(t *testing.T) {
+	w := newWorld("a")
+	w.add("a", "r1", true)
+	w.fail["catalog a"] = errors.New("500")
+	w.report()
+	cfg := config()
+	cfg.MaxHourly = 10
+	var held []string
+	rc := reconcile.New(cfg)
+	rc.Log = func(a reconcile.Action) {
+		if a.Held != "" {
+			held = append(held, a.Held)
+		}
+	}
+	l := &reconcile.Loop{Controller: &fixed{want: keepAll(nil, "x")}, Reconciler: rc}
+	want(t, "catalog down holds buy", step(t, l, w))
+	if !slices.Equal(held, []string{"MaxHourly"}) {
+		t.Errorf("held %v, want [MaxHourly]", held)
+	}
+}
+
+func TestHeldBuysDoNotExpire(t *testing.T) {
+	w := newWorld("a")
+	w.report()
+	cfg := config()
+	cfg.Frozen = true
+	cfg.BuyDeadline = 10 * time.Minute
+	logged := 0
+	rc := reconcile.New(cfg)
+	rc.Log = func(a reconcile.Action) {
+		if a.Kind == reconcile.Create && a.Held == "frozen" {
+			logged++
+		}
+	}
+	l := &reconcile.Loop{Controller: &fixed{want: keepAll(nil, "x")}, Reconciler: rc}
+	want(t, "first frozen", step(t, l, w))
+	w.now = w.now.Add(time.Hour)
+	want(t, "past BuyDeadline frozen", step(t, l, w))
+	if logged != 2 {
+		t.Errorf("logged %d frozen buys, want 2", logged)
+	}
+}
+
+func TestUnassignSkipsNonServing(t *testing.T) {
+	w := newWorld("a")
+	r1 := w.add("a", "r1", false, "s1")
+	w.relays[r1].serving = false
+	w.report()
+	l := &reconcile.Loop{Controller: &fixed{want: keepAll(nil)}, Reconciler: reconcile.New(config())}
+	want(t, "non-serving skips unassign", step(t, l, w))
+	w.relays[r1].serving = true
+	w.report()
+	want(t, "serving unassigns", step(t, l, w), "route n1", "unassign s1 n1")
 }

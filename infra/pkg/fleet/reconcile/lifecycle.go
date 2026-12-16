@@ -38,6 +38,15 @@ func (r *Reconciler) lifecycle(ctx context.Context, w World, d *fleet.Desired, r
 	}
 	for i := range relays {
 		rr := &relays[i]
+		if rr.Unbooted && rr.Name != "" && rr.State != cloud.StateDeleting && rr.State != cloud.StateFailed &&
+			r.deletes[rr.ID] == nil && d.Keep[rr.ID] && r.boots[rr.ID] == nil {
+			if err := r.boot(ctx, w, rr); err != nil {
+				return err
+			}
+		}
+	}
+	for i := range relays {
+		rr := &relays[i]
 		if rr.Locked && live(rr) && d.Keep[rr.ID] && r.unlocks[rr.ID] == nil {
 			if err := r.unlock(ctx, w, rr.ID); err != nil {
 				return err
@@ -94,6 +103,41 @@ func (r *Reconciler) setNamed(ctx context.Context, w World, ids []fleet.RelayID)
 		default:
 			r.fail(nameKey(id), now, r.Backoff, r.MaxBackoff)
 		}
+	}
+	return nil
+}
+
+func (r *Reconciler) boot(ctx context.Context, w World, rr *fleet.RelayReport) error {
+	now := w.Now()
+	if r.waiting(bootKey(rr.ID), now) || r.waiting(accountKey(rr.ID.Account), now) {
+		return nil
+	}
+	a := Action{At: now, Kind: Boot, Relay: rr.ID}
+	if r.Frozen {
+		a.Held = "frozen"
+		r.log(a)
+		return nil
+	}
+	p := w.Accounts().Get(rr.ID.Account)
+	if p == nil {
+		return nil
+	}
+	_, err := p.Create(ctx, cloud.NodeSpec{Name: rr.Name, Location: rr.Location, Plan: rr.Plan, Term: rr.Term})
+	if errors.Is(err, cloud.ErrExists) {
+		err = nil
+	}
+	a.Err = err
+	r.log(a)
+	switch {
+	case err == nil:
+		r.ok(bootKey(rr.ID), accountKey(rr.ID.Account))
+		r.boots[rr.ID] = &flight{want: true, at: now}
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.Is(err, cloud.ErrNotFound):
+	default:
+		r.fail(bootKey(rr.ID), now, r.Backoff, r.MaxBackoff)
+		r.fail(accountKey(rr.ID.Account), now, r.Backoff, r.MaxBackoff)
 	}
 	return nil
 }

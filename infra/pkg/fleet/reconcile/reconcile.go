@@ -62,8 +62,9 @@ type Config struct {
 	// hour; 0 is no bound.
 	MaxCreates int
 	MaxDeletes int
-	// MaxHourly bounds the fleet's hourly price, its nodes' offers at their
-	// first terms and no load, in the base currency; 0 is no bound.
+	// MaxHourly bounds the fleet's hourly price, its nodes' offers on their
+	// terms (or first term) at no load, in the base currency; 0 is no
+	// bound. Buys are held while any live node or the buy can't be priced.
 	MaxHourly float64
 	// Frozen makes no action: each it would make goes to Log.
 	Frozen bool
@@ -72,6 +73,10 @@ type Config struct {
 	// last showed it serving, first showed it running, or the reconciler
 	// started. 0 keeps it.
 	Offline time.Duration
+	// BootGrace is how long after CreatedAt a running relay that has never
+	// served is given before Offline can delete it; 0 applies Offline
+	// immediately.
+	BootGrace time.Duration
 }
 
 // Defaults are the settings fleetd and the sim start from; DNSTTL is the
@@ -79,7 +84,7 @@ type Config struct {
 func Defaults() Config {
 	return Config{
 		Deadline: 5 * time.Minute, BuyDeadline: 30 * time.Minute, Backoff: time.Minute, MaxBackoff: 30 * time.Minute,
-		Refused: 10 * time.Minute, MaxRefused: 4 * time.Hour, Offline: 10 * time.Minute,
+		Refused: 10 * time.Minute, MaxRefused: 4 * time.Hour, Offline: 10 * time.Minute, BootGrace: 20 * time.Minute,
 	}
 }
 
@@ -93,6 +98,7 @@ const (
 	Unassign Kind = "unassign"
 	Route    Kind = "route"
 	Unroute  Kind = "unroute"
+	Boot     Kind = "boot"
 	Unlock   Kind = "unlock"
 	Name     Kind = "name"
 	Forget   Kind = "forget"
@@ -125,6 +131,7 @@ type Reconciler struct {
 	routes  map[fleet.RelayID]*flight
 	pairs   map[pair]*flight
 	deletes map[fleet.RelayID]*flight
+	boots   map[fleet.RelayID]*flight
 	unlocks map[fleet.RelayID]*flight
 	names   map[fleet.RelayID]*flight
 	// forgets are by the leftover's name.
@@ -136,7 +143,9 @@ type Reconciler struct {
 	routed map[fleet.RelayID]bool
 	// online are when the reports last showed running relays serving, or
 	// first showed them running, or the reconciler started.
-	online  map[fleet.RelayID]time.Time
+	online map[fleet.RelayID]time.Time
+	// served are the relays the reports have shown serving at least once.
+	served  map[fleet.RelayID]bool
 	started bool
 	waits   map[string]*wait
 	// creates and removes are when the last hour's creates and deletes
@@ -149,8 +158,8 @@ type Reconciler struct {
 func New(c Config) *Reconciler {
 	return &Reconciler{
 		Config: c, buys: map[string]*buy{}, created: map[fleet.RelayID]*made{}, routes: map[fleet.RelayID]*flight{},
-		pairs: map[pair]*flight{}, deletes: map[fleet.RelayID]*flight{}, unrouted: map[fleet.RelayID]time.Time{},
-		routed: map[fleet.RelayID]bool{}, online: map[fleet.RelayID]time.Time{}, unlocks: map[fleet.RelayID]*flight{}, names: map[fleet.RelayID]*flight{},
+		pairs: map[pair]*flight{}, deletes: map[fleet.RelayID]*flight{}, boots: map[fleet.RelayID]*flight{}, unrouted: map[fleet.RelayID]time.Time{},
+		routed: map[fleet.RelayID]bool{}, online: map[fleet.RelayID]time.Time{}, served: map[fleet.RelayID]bool{}, unlocks: map[fleet.RelayID]*flight{}, names: map[fleet.RelayID]*flight{},
 		forgets: map[string]*flight{},
 		waits:   map[string]*wait{}, accounts: map[cloud.Provider]*account{},
 	}
@@ -287,6 +296,7 @@ func offerKey(account, plan, location string) string {
 func accountKey(account string) string  { return "a/" + account }
 func relayKey(id fleet.RelayID) string  { return "r/" + id.Account + "/" + id.Node }
 func buyKey(name string) string         { return "b/" + name }
+func bootKey(id fleet.RelayID) string   { return "k/" + id.Account + "/" + id.Node }
 func unlockKey(id fleet.RelayID) string { return "u/" + id.Account + "/" + id.Node }
 func nameKey(id fleet.RelayID) string   { return "n/" + id.Account + "/" + id.Node }
 func leftoverKey(name string) string    { return "l/" + name }
@@ -364,6 +374,11 @@ func (r *Reconciler) confirm(now time.Time, raw *fleet.Telemetry) {
 			delete(r.deletes, id)
 		}
 	}
+	for id, f := range r.boots {
+		if rr := rep[id]; rr == nil || !rr.Unbooted || late(f.at) {
+			delete(r.boots, id)
+		}
+	}
 	for id, f := range r.unlocks {
 		if rr := rep[id]; rr == nil || !rr.Locked || late(f.at) {
 			delete(r.unlocks, id)
@@ -400,6 +415,9 @@ func (r *Reconciler) confirm(now time.Time, raw *fleet.Telemetry) {
 			r.unrouted[rr.ID] = now
 		}
 		r.routed[rr.ID] = rr.Routed
+		if rr.Serving {
+			r.served[rr.ID] = true
+		}
 		if _, ok := r.online[rr.ID]; rr.State != cloud.StateRunning {
 			delete(r.online, rr.ID)
 		} else if rr.Serving || !ok {
@@ -409,6 +427,11 @@ func (r *Reconciler) confirm(now time.Time, raw *fleet.Telemetry) {
 	for id := range r.online {
 		if rep[id] == nil {
 			delete(r.online, id)
+		}
+	}
+	for id := range r.served {
+		if rep[id] == nil {
+			delete(r.served, id)
 		}
 	}
 	r.started = true
@@ -519,18 +542,39 @@ func (r *Reconciler) apply(ctx context.Context, w World, d *fleet.Desired, shown
 	for i := range raw.Relays {
 		rep[raw.Relays[i].ID] = &raw.Relays[i]
 	}
-	// Relays offline for Offline go whatever the controller wants.
+	// Relays offline for Offline go whatever the controller wants, unless
+	// every kept running relay is non-serving (a control-plane outage) or a
+	// fresh relay is still within BootGrace.
 	if r.Offline > 0 {
-		var kept fleet.Desired
+		runningKept, servingKept := 0, 0
 		for id := range d.Keep {
-			at, ok := r.online[id]
-			if rr := rep[id]; ok && rr != nil && rr.State == cloud.StateRunning && !rr.Serving && now.Sub(at) >= r.Offline {
-				if kept.Keep == nil {
-					kept = *d
-					kept.Keep = maps.Clone(d.Keep)
+			if rr := rep[id]; rr != nil && rr.State == cloud.StateRunning {
+				runningKept++
+				if rr.Serving {
+					servingKept++
 				}
-				delete(kept.Keep, id)
 			}
+		}
+		allOffline := runningKept >= 2 && servingKept == 0
+		var kept fleet.Desired
+		for _, id := range slices.SortedFunc(maps.Keys(d.Keep), compareRelays) {
+			at, ok := r.online[id]
+			rr := rep[id]
+			if !ok || rr == nil || rr.State != cloud.StateRunning || rr.Serving || now.Sub(at) < r.Offline {
+				continue
+			}
+			if r.BootGrace > 0 && !r.served[id] && !rr.CreatedAt.IsZero() && now.Before(rr.CreatedAt.Add(r.BootGrace)) {
+				continue
+			}
+			if allOffline {
+				r.log(Action{At: now, Kind: Delete, Relay: id, Held: "all_offline"})
+				continue
+			}
+			if kept.Keep == nil {
+				kept = *d
+				kept.Keep = maps.Clone(d.Keep)
+			}
+			delete(kept.Keep, id)
 		}
 		if kept.Keep != nil {
 			d = &kept
@@ -633,7 +677,7 @@ func (r *Reconciler) apply(ctx context.Context, w World, d *fleet.Desired, shown
 		cur[p] = f.want
 	}
 	for _, p := range slices.SortedFunc(maps.Keys(cur), comparePairs) {
-		if cur[p] && !want[p] {
+		if rr := rep[p.relay]; cur[p] && !want[p] && rr != nil && rr.Serving {
 			if err := r.assign(ctx, w, p, false); err != nil {
 				return err
 			}
@@ -840,10 +884,18 @@ func (r *Reconciler) buy(ctx context.Context, w World, d *fleet.Desired, raw *fl
 		}
 	}
 	var hourly float64
+	var hourlyUnknown bool
 	if r.MaxHourly > 0 {
 		for _, id := range slices.SortedFunc(maps.Keys(live), compareRelays) {
 			if rr := live[id]; rr.State != cloud.StateDeleting && r.deletes[id] == nil {
-				hourly += r.hourly(ctx, w, id.Account, rr.Plan, rr.Location, rr.Term)
+				h, ok, err := r.hourly(ctx, w, id.Account, rr.Plan, rr.Location, rr.Term)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					hourlyUnknown = true
+				}
+				hourly += h
 			}
 		}
 	}
@@ -851,7 +903,7 @@ func (r *Reconciler) buy(ctx context.Context, w World, d *fleet.Desired, raw *fl
 		name := b.Spec.Name
 		st := r.buys[name]
 		if st == nil {
-			st = &buy{first: now}
+			st = &buy{}
 			r.buys[name] = st
 		}
 		if st.state != trying {
@@ -865,7 +917,7 @@ func (r *Reconciler) buy(ctx context.Context, w World, d *fleet.Desired, raw *fl
 			st.state = done
 			continue
 		}
-		if now.Sub(st.first) >= r.BuyDeadline {
+		if !st.first.IsZero() && now.Sub(st.first) >= r.BuyDeadline {
 			st.state = expired
 			continue
 		}
@@ -876,8 +928,13 @@ func (r *Reconciler) buy(ctx context.Context, w World, d *fleet.Desired, raw *fl
 		a := Action{At: now, Kind: Create, Relay: fleet.RelayID{Account: b.Account}, Buy: &b}
 		r.creates = within(r.creates, now)
 		var price float64
+		priceOK := true
 		if r.MaxHourly > 0 {
-			price = r.hourly(ctx, w, b.Account, b.Spec.Plan, b.Spec.Location, b.Spec.Term)
+			var err error
+			price, priceOK, err = r.hourly(ctx, w, b.Account, b.Spec.Plan, b.Spec.Location, b.Spec.Term)
+			if err != nil {
+				return err
+			}
 		}
 		switch {
 		case r.Frozen:
@@ -886,12 +943,15 @@ func (r *Reconciler) buy(ctx context.Context, w World, d *fleet.Desired, raw *fl
 			a.Held = "MaxNodes"
 		case r.MaxCreates > 0 && len(r.creates) >= r.MaxCreates:
 			a.Held = "MaxCreates"
-		case r.MaxHourly > 0 && hourly+price > r.MaxHourly:
+		case r.MaxHourly > 0 && (hourlyUnknown || !priceOK || hourly+price > r.MaxHourly):
 			a.Held = "MaxHourly"
 		}
 		if a.Held != "" {
 			r.log(a)
 			continue
+		}
+		if st.first.IsZero() {
+			st.first = now
 		}
 		p := w.Accounts().Get(b.Account)
 		if p == nil {
@@ -932,16 +992,19 @@ func (r *Reconciler) buy(ctx context.Context, w World, d *fleet.Desired, raw *fl
 }
 
 // hourly is an offer's price an hour on a term (empty is its first) at no
-// load, in the base currency; 0 where the catalog lacks it.
-func (r *Reconciler) hourly(ctx context.Context, w World, account, plan, location, term string) float64 {
+// load, in the base currency; ok is false where it can't be priced.
+func (r *Reconciler) hourly(ctx context.Context, w World, account, plan, location, term string) (float64, bool, error) {
 	ps := w.Accounts()
 	p := ps.Get(account)
 	if p == nil {
-		return 0
+		return 0, false, nil
 	}
 	cat, err := p.Catalog(ctx)
 	if err != nil {
-		return 0
+		if ctx.Err() != nil {
+			return 0, false, ctx.Err()
+		}
+		return 0, false, nil
 	}
 	for _, o := range cat.Offers {
 		if o.Plan != plan || o.Location != location || len(o.Terms) == 0 {
@@ -953,13 +1016,13 @@ func (r *Reconciler) hourly(ctx context.Context, w World, account, plan, locatio
 		}
 		m, err := cloud.MonthlyCost(o, t, cloud.Load{})
 		if err != nil {
-			return 0
+			return 0, false, nil
 		}
 		b, err := ps.FX.Convert(m)
 		if err != nil {
-			return 0
+			return 0, false, nil
 		}
-		return b.Amount / cloud.Month.Hours()
+		return b.Amount / cloud.Month.Hours(), true, nil
 	}
-	return 0
+	return 0, false, nil
 }

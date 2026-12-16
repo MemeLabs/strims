@@ -109,13 +109,24 @@ func cmpFloat(a, b float64) int {
 	return 0
 }
 
+// pendingBuy is an ordered lease buy waiting to appear in telemetry.
+type pendingBuy struct {
+	buy      fleet.Buy
+	hub      geo.City
+	capacity float64
+	lead     time.Duration
+	ordered  time.Time
+}
+
 // leasePlan is a lease solve's outcome.
 type leasePlan struct {
-	at time.Time
+	at     time.Time
+	warmup bool
 	// hold are the relays held, and ordered the buys held once they show,
 	// by when a plan first ordered them.
 	hold    map[fleet.RelayID]bool
 	ordered map[string]time.Time
+	pending []pendingBuy
 	buys    []fleet.Buy
 	// best is each planned hub's least cost per Mbps held among its
 	// orderable offerings, +Inf for none.
@@ -126,6 +137,9 @@ type leasePlan struct {
 func (c *Controller) held(r *fleet.RelayView) bool {
 	if c.lease == nil {
 		return false
+	}
+	if c.lease.warmup && c.leaseTerm(term(r)) {
+		return true
 	}
 	_, named := c.lease.ordered[r.Name]
 	return c.lease.hold[r.ID] || named
@@ -184,7 +198,11 @@ func (c *Controller) keepHeld(r *fleet.RelayView, now time.Time) float64 {
 	if !from.Before(end) {
 		return 0
 	}
-	return r.Offering.Cost(cloud.Month, c.Util*r.CapacityMbps) * end.Sub(from).Hours() / cloud.Month.Hours()
+	cost := r.Offering.Cost(cloud.Month, c.Util*r.CapacityMbps)
+	if math.IsInf(cost, 0) {
+		return 0
+	}
+	return cost * end.Sub(from).Hours() / cloud.Month.Hours()
 }
 
 // candidate is whether the lease plan may buy o.
@@ -224,6 +242,7 @@ type leaseHub struct {
 func (c *Controller) leaseSolve(ctx context.Context, env fleet.Env, v *fleet.View, now time.Time) (*leasePlan, error) {
 	lp := &leasePlan{at: now, hold: map[fleet.RelayID]bool{}, ordered: map[string]time.Time{}, best: map[geo.City]float64{}}
 	if time.Duration(c.usage.observed())*time.Hour < max(c.LeaseWarmup, time.Hour) {
+		lp.warmup = true
 		return lp, nil
 	}
 	if err := c.solver(); err != nil {
@@ -248,15 +267,15 @@ func (c *Controller) leaseSolve(ctx context.Context, env fleet.Env, v *fleet.Vie
 		for _, r := range v.Relays {
 			shown[r.Name] = true
 		}
-		for _, b := range prev.buys {
-			o, at := c.offeringOf(v, b), prev.ordered[b.Spec.Name]
-			if o == nil || shown[b.Spec.Name] || !now.Before(at.Add(c.leadTime(o)+c.Grace)) {
+		for _, pb := range prev.pending {
+			if shown[pb.buy.Spec.Name] || !now.Before(pb.ordered.Add(pb.lead+c.Grace)) {
 				continue
 			}
-			if h := hubs[o.Place.Hub]; h != nil {
-				h.pending += c.Util * o.CapacityMbps
-				lp.buys = append(lp.buys, b)
-				lp.ordered[b.Spec.Name] = at
+			if h := hubs[pb.hub]; h != nil {
+				h.pending += c.Util * pb.capacity
+				lp.buys = append(lp.buys, pb.buy)
+				lp.ordered[pb.buy.Spec.Name] = pb.ordered
+				lp.pending = append(lp.pending, pb)
 			}
 		}
 	}
@@ -366,22 +385,14 @@ func (c *Controller) leaseSolve(ctx context.Context, env fleet.Env, v *fleet.Vie
 		for _, o := range hubs[city].holds {
 			for range int(math.Round(sol.Value(holdVar[o]))) {
 				name := fmt.Sprintf("milp-lease-%d-%d", now.Unix(), len(lp.buys)+1)
-				lp.buys = append(lp.buys, fleet.Buy{Account: o.Account, Spec: cloud.NodeSpec{Name: name, Location: o.Offer.Location, Plan: o.Plan.ID, Term: o.Term.Name}})
+				b := fleet.Buy{Account: o.Account, Spec: cloud.NodeSpec{Name: name, Location: o.Offer.Location, Plan: o.Plan.ID, Term: o.Term.Name}}
+				lp.buys = append(lp.buys, b)
 				lp.ordered[name] = now
+				lp.pending = append(lp.pending, pendingBuy{buy: b, hub: city, capacity: o.CapacityMbps, lead: c.leadTime(o), ordered: now})
 			}
 		}
 	}
 	return lp, nil
-}
-
-// offeringOf is a buy's offering in v; nil if v doesn't list it.
-func (c *Controller) offeringOf(v *fleet.View, b fleet.Buy) *fleet.Offering {
-	for _, o := range v.Offerings {
-		if o.Account == b.Account && o.Plan.ID == b.Spec.Plan && o.Offer.Location == b.Spec.Location && o.Term.Name == b.Spec.Term {
-			return o
-		}
-	}
-	return nil
 }
 
 // leadTime is an offering's lead time's p95, or its kind's.

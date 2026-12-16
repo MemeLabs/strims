@@ -381,7 +381,7 @@ var swarmIDs = base32.StdEncoding.WithPadding(base32.NoPadding)
 // home, each rendition's swarm among them.
 func (s *Svc) listedSwarms(ctx context.Context) (map[fleet.SwarmID][]byte, error) {
 	ids := map[fleet.SwarmID][]byte{}
-	err := s.atHome(ctx, func(home *apis.FrontendClient) error {
+	err := s.atHome(ctx, func(ctx context.Context, home *apis.FrontendClient) error {
 		key, err := s.networkKey(ctx, home)
 		if key == nil {
 			return err
@@ -616,6 +616,8 @@ func (s *Svc) Unlock(ctx context.Context, node Node) error {
 	if !ok || !k.API.IsValid() {
 		return fmt.Errorf("live: no relay of %s is admitted: %w", node.Name, cloud.ErrNotFound)
 	}
+	ctx, cancel := context.WithTimeout(ctx, s.o.Timeout)
+	defer cancel()
 	delete(s.devices, node.Name)
 	relay, err := s.o.Dial(ctx, s.url(k.API))
 	if err != nil {
@@ -652,9 +654,11 @@ func (s *Svc) Forget(ctx context.Context, l fleet.Leftover) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, s.o.Timeout)
+	defer cancel()
 	var errs []error
 	if len(l.Devices) > 0 {
-		errs = append(errs, s.atHome(ctx, func(home *apis.FrontendClient) error {
+		errs = append(errs, s.atHome(ctx, func(ctx context.Context, home *apis.FrontendClient) error {
 			for _, id := range l.Devices {
 				err := home.Profile.DeleteDevice(ctx, &profilev1.DeleteDeviceRequest{Id: id}, &profilev1.DeleteDeviceResponse{})
 				if err != nil && !svcapi.Is(err, daov1errors.ErrorCode_RECORD_NOT_FOUND) {
@@ -760,8 +764,9 @@ func deleteRule(ctx context.Context, c *apis.FrontendClient, id uint64) error {
 }
 
 // atRelay calls f with a client of relay signed in to the profile, the
-// fleet network's key and the relay's autoseed rules, within s.o.Timeout.
-// It keeps the client unless f fails.
+// fleet network's key and the relay's autoseed rules, within s.o.Timeout,
+// retrying once if a cached client's connection closed. It keeps the
+// client unless f fails.
 func (s *Svc) atRelay(ctx context.Context, relay fleet.RelayID, f func(context.Context, *apis.FrontendClient, []byte, []*autoseedv1.Rule) error) error {
 	name, ok := s.names[relay]
 	k, admitted := s.admitted[name]
@@ -770,7 +775,7 @@ func (s *Svc) atRelay(ctx context.Context, relay fleet.RelayID, f func(context.C
 	}
 	key := s.key
 	if key == nil {
-		err := s.atHome(ctx, func(home *apis.FrontendClient) (err error) {
+		err := s.atHome(ctx, func(ctx context.Context, home *apis.FrontendClient) (err error) {
 			key, err = s.networkKey(ctx, home)
 			return err
 		})
@@ -781,13 +786,29 @@ func (s *Svc) atRelay(ctx context.Context, relay fleet.RelayID, f func(context.C
 			return errors.New("live: the home holds no fleet network")
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, s.o.Timeout)
-	defer cancel()
 	c := s.relays[name]
 	delete(s.relays, name)
+	for try := 0; ; try++ {
+		had := c != nil
+		tctx, cancel := context.WithTimeout(ctx, s.o.Timeout)
+		rc, err := s.callRelay(tctx, k, c, key, f)
+		cancel()
+		if err == nil || errors.Is(err, fleet.ErrFull) {
+			s.relays[name] = rc
+			return err
+		}
+		if had && try == 0 && ctx.Err() == nil && svcapi.Closed(err) {
+			c = nil
+			continue
+		}
+		return fmt.Errorf("live: %s: %w", name, err)
+	}
+}
+
+func (s *Svc) callRelay(ctx context.Context, k kube.Node, c *relayClient, key []byte, f func(context.Context, *apis.FrontendClient, []byte, []*autoseedv1.Rule) error) (*relayClient, error) {
 	c, err := s.signedIn(ctx, k, c)
 	if err != nil {
-		return fmt.Errorf("live: %s: %w", name, err)
+		return nil, err
 	}
 	rules := &autoseedv1.ListRulesResponse{}
 	err = c.c.Autoseed.ListRules(ctx, &autoseedv1.ListRulesRequest{}, rules)
@@ -796,16 +817,32 @@ func (s *Svc) atRelay(ctx context.Context, relay fleet.RelayID, f func(context.C
 	}
 	if err != nil && !errors.Is(err, fleet.ErrFull) {
 		c.c.Close()
-		return fmt.Errorf("live: %s: %w", name, err)
+		return nil, err
 	}
-	s.relays[name] = c
-	return err
+	return c, err
 }
 
 // atHome calls f with a client of the home signed in to the fleet's
-// profile, signing it up first if the home lacks it. A client f fails with
-// is closed.
-func (s *Svc) atHome(ctx context.Context, f func(*apis.FrontendClient) error) error {
+// profile, signing it up first if the home lacks it, within s.o.Timeout
+// and retrying once if a cached client's connection closed. A client f
+// fails with is closed.
+func (s *Svc) atHome(ctx context.Context, f func(context.Context, *apis.FrontendClient) error) error {
+	for try := 0; ; try++ {
+		had := s.home != nil
+		tctx, cancel := context.WithTimeout(ctx, s.o.Timeout)
+		err := s.callHome(tctx, f)
+		cancel()
+		if err == nil {
+			return nil
+		}
+		if had && try == 0 && ctx.Err() == nil && svcapi.Closed(err) {
+			continue
+		}
+		return err
+	}
+}
+
+func (s *Svc) callHome(ctx context.Context, f func(context.Context, *apis.FrontendClient) error) error {
 	if s.home == nil {
 		home, err := s.o.Dial(ctx, s.o.Home)
 		if err != nil {
@@ -824,7 +861,7 @@ func (s *Svc) atHome(ctx context.Context, f func(*apis.FrontendClient) error) er
 		}
 		s.home, s.profile = home, in.Profile
 	}
-	if err := f(s.home); err != nil {
+	if err := f(ctx, s.home); err != nil {
 		s.home.Close()
 		s.home, s.profile = nil, nil
 		return fmt.Errorf("live: the home: %w", err)
@@ -835,7 +872,7 @@ func (s *Svc) atHome(ctx context.Context, f func(*apis.FrontendClient) error) er
 // homeDevices are the fleet profile's devices.
 func (s *Svc) homeDevices(ctx context.Context) ([]*profilev1.Device, error) {
 	res := &profilev1.ListDevicesResponse{}
-	err := s.atHome(ctx, func(home *apis.FrontendClient) error {
+	err := s.atHome(ctx, func(ctx context.Context, home *apis.FrontendClient) error {
 		return home.Profile.ListDevices(ctx, &profilev1.ListDevicesRequest{}, res)
 	})
 	return res.Devices, err
@@ -845,7 +882,7 @@ func (s *Svc) homeDevices(ctx context.Context) ([]*profilev1.Device, error) {
 // profile has its network and a bootstrap client of the relays.
 func (s *Svc) pairingToken(ctx context.Context) (*authv1.PairingToken, error) {
 	var token *authv1.PairingToken
-	err := s.atHome(ctx, func(home *apis.FrontendClient) error {
+	err := s.atHome(ctx, func(ctx context.Context, home *apis.FrontendClient) error {
 		network, err := s.network(ctx, home)
 		if err != nil {
 			return err

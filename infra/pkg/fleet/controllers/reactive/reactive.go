@@ -84,13 +84,19 @@ func (c *Controller) Step(ctx context.Context, env fleet.Env) (*fleet.Desired, e
 	for _, id := range ids {
 		r := v.Relays[id]
 		switch r.State {
-		case cloud.StateFailed:
+		case cloud.StateFailed, cloud.StateStopped:
 			delete(c.draining, id)
 			continue
 		case cloud.StateDeleting:
 			continue
 		}
 		d.Keep[id] = true
+		if r.Uncataloged || r.State == cloud.StateUnknown {
+			if r.Serving {
+				d.Routed[id] = true
+			}
+			continue
+		}
 		if c.draining[id] {
 			continue
 		}

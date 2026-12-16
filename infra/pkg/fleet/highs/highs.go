@@ -142,7 +142,7 @@ func (m *Model) WriteLP(out io.Writer) error {
 	}
 	w.WriteString("Bounds\n")
 	for i := range m.lo {
-		if m.kind[i] == Binary {
+		if m.kind[i] == Binary && m.lo[i] == 0 && m.hi[i] == 1 {
 			continue
 		}
 		fmt.Fprintf(w, " %s <= x%d <= %s\n", bound(m.lo[i]), i, bound(m.hi[i]))
@@ -193,6 +193,9 @@ var ErrNoSolution = errors.New("highs: no feasible solution")
 
 // Solve runs the binary at path on m.
 func Solve(ctx context.Context, path string, m *Model, o Options) (*Solution, error) {
+	if m.Vars() == 0 {
+		return &Solution{Status: "Optimal"}, nil
+	}
 	dir, err := os.MkdirTemp("", "highs-")
 	if err != nil {
 		return nil, err

@@ -179,7 +179,9 @@ type RelayReport struct {
 	// the profile for the controller to join.
 	Locked bool
 	// Named is whether the relay's own name has records at its addresses.
-	Named      bool
+	Named bool
+	// Unbooted is set on a delivered node waiting for its boot spec.
+	Unbooted   bool
 	EgressMbps float64
 	// Swarms are the swarms assigned to it.
 	Swarms []SwarmID

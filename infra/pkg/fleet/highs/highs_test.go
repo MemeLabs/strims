@@ -34,3 +34,30 @@ func TestSolve(t *testing.T) {
 		t.Error("infeasible model solved")
 	}
 }
+
+func TestBinaryBoundsAndEmpty(t *testing.T) {
+	path, err := Find()
+	if err != nil {
+		t.Skip(err)
+	}
+	var m Model
+	fixedOne := m.Var(1, 1, 10, Binary)
+	fixedZero := m.Var(0, 0, -10, Binary)
+	free := m.Var(0, 1, 1, Binary)
+	s, err := Solve(context.Background(), path, &m, Options{Gap: 1e-6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Status != "Optimal" || s.Value(fixedOne) != 1 || s.Value(fixedZero) != 0 || s.Value(free) != 0 {
+		t.Errorf("binary bounds solution %+v", s)
+	}
+
+	var empty Model
+	s, err = Solve(context.Background(), path, &empty, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Status != "Optimal" || len(s.X) != 0 {
+		t.Errorf("empty model solution %+v", s)
+	}
+}

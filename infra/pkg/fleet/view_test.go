@@ -100,8 +100,34 @@ func TestViewStepsThroughADownAccount(t *testing.T) {
 	if !slices.Equal(v.Down, []string{"b"}) || !slices.Equal(accounts(v), []string{"a"}) {
 		t.Errorf("b's catalog failing: down %v, offers of %v", v.Down, accounts(v))
 	}
-	if r := v.Relays[fleet.RelayID{Account: "b", Node: "1"}]; r == nil || r.Plan.ID != "p" || r.CapacityMbps == 0 {
+	if r := v.Relays[fleet.RelayID{Account: "b", Node: "1"}]; r == nil || r.Plan.ID != "p" || r.CapacityMbps == 0 || r.Uncataloged {
 		t.Errorf("b's relay %+v", r)
+	}
+}
+
+func TestViewColdStartUncataloged(t *testing.T) {
+	aErr := errors.New("500")
+	id := fleet.RelayID{Account: "a", Node: "1"}
+	e := &env{
+		now: time.Date(2027, 1, 4, 0, 0, 0, 0, time.UTC),
+		as:  &fleet.Accounts{List: []fleet.Account{&account{"a", &aErr}}, FX: cloud.FX{Base: "EUR"}},
+		tel: &fleet.Telemetry{Relays: []fleet.RelayReport{{ID: id, Plan: "p", Location: "l", State: cloud.StateRunning}}},
+	}
+	vw := &fleet.Viewer{}
+	v, err := vw.View(context.Background(), e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := v.Relays[id]; r == nil || !r.Uncataloged {
+		t.Fatalf("cold-start down: relay %+v, want Uncataloged", r)
+	}
+	aErr = nil
+	v, err = vw.View(context.Background(), e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := v.Relays[id]; r == nil || r.Uncataloged || r.Plan.ID != "p" || r.CapacityMbps == 0 {
+		t.Fatalf("after recovery: relay %+v, want cataloged", r)
 	}
 }
 

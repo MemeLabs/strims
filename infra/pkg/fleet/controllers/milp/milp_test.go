@@ -5,7 +5,9 @@ package milp
 
 import (
 	"cmp"
+	"context"
 	"maps"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -172,5 +174,116 @@ func TestObserveLearnsFromMeasuredRates(t *testing.T) {
 	}
 	if s := c.tracks["unmeasured"].Share; s != c.RelayShare {
 		t.Errorf("unmeasured share %v, want %v", s, c.RelayShare)
+	}
+}
+
+func TestSolveKeepsSmallSwarmIngressRelay(t *testing.T) {
+	c := New()
+	if err := c.solver(); err != nil {
+		t.Skip(err)
+	}
+	c.Floor = []string{"europe"}
+	// Expensive existing ingress relay vs cheap offer in the same region,
+	// carrying a swarm with 1 viewer (< MinViewers).
+	expensive := cloud.Term{Name: "hourly", Rate: usd(10), Increment: time.Hour, Commitment: time.Hour}
+	cheap := cloud.Term{Name: "hourly", Rate: usd(0.05), Increment: time.Hour, Commitment: time.Hour}
+	e := newEnv(t0, sells("exp", 500, expensive), sells("cheap", 500, cheap))
+	in := fleet.RelayID{Account: "exp", Node: "n1"}
+	e.tel.Relays = []fleet.RelayReport{{
+		ID: in, Name: "r1", Location: "l", Plan: "exp", Term: "hourly",
+		State: cloud.StateRunning, Serving: true, CreatedAt: t0.Add(-2 * time.Hour), PaidThrough: t0,
+	}}
+	e.tel.Swarms = []fleet.SwarmReport{{
+		ID: "s1", BitrateMbps: 5, Ingress: &in,
+		Viewers: []fleet.PlaceCount{{Place: geo.At(geo.London), N: 1}},
+	}}
+	v := c.viewOf(t, e)
+	p, err := c.solve(context.Background(), e, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.keep[in] {
+		t.Errorf("solve dropped ingress relay %v", in)
+	}
+	if len(p.buys) != 0 {
+		t.Errorf("solve bought %+v despite ingress relay covering europe floor", p.buys)
+	}
+}
+
+func TestCostsConvertFXAndGuardInf(t *testing.T) {
+	c := New()
+	eur := func(a float64) cloud.Money { return cloud.Money{Amount: a, Currency: "EUR"} }
+	term := cloud.Term{Name: "hourly", Rate: eur(1), Increment: time.Hour, Commitment: time.Hour, Setup: eur(10)}
+	m := sells("e", 500, term)
+	e := newEnv(t0, m)
+	e.as.FX = cloud.FX{Base: "USD", Rates: map[string]float64{"EUR": 2}}
+	v := c.viewOf(t, e)
+	if len(v.Offerings) != 1 {
+		t.Fatalf("offerings %+v", v.Offerings)
+	}
+	// 1h rate (1 EUR) + setup (10 EUR) = 11 EUR = 22 USD, times 1.1 = 24.2 USD.
+	if got, want := c.buyCost(v.Offerings[0], 1), 24.2; math.Abs(got-want) > 1e-9 {
+		t.Errorf("buyCost = %v, want %v", got, want)
+	}
+	// +Inf PerMbps and 0 capacity must not produce NaN or +Inf in keepCost / keepHeld.
+	r := relay("inf", cloud.StateRunning, true)
+	r.CapacityMbps = 0
+	r.Offering = &fleet.Offering{CapacityMbps: 0, PerMbps: math.Inf(1)}
+	if got := c.keepCost(r, t0, 1); got != 0 || math.IsNaN(got) || math.IsInf(got, 0) {
+		t.Errorf("keepCost = %v, want 0", got)
+	}
+	c.Lease = cloud.Month
+	if got := c.keepHeld(r, t0); got != 0 || math.IsNaN(got) || math.IsInf(got, 0) {
+		t.Errorf("keepHeld = %v, want 0", got)
+	}
+}
+
+func TestApplyExhaustedRelayUncatalogedStoppedAndDrain(t *testing.T) {
+	c := New()
+	// r1 (700 Mbps budget at Util=0.7) is filled completely by big swarm s1;
+	// small swarm s2 already on r1 must move to r2 instead of staying pinned to r1.
+	r1 := relay("r1", cloud.StateRunning, true)
+	r2 := relay("r2", cloud.StateRunning, true)
+	uncat := relay("uncat", cloud.StateRunning, true)
+	uncat.Uncataloged = true
+	uncat.CapacityMbps = 0
+	stopped := relay("stopped", cloud.StateStopped, false)
+	earlyHourly := relay("early", cloud.StateRunning, true)
+	earlyHourly.PaidThrough = t0.Add(30 * time.Minute)
+	drainingHourly := relay("drain", cloud.StateRunning, true)
+	drainingHourly.PaidThrough = t0.Add(4 * time.Minute)
+	v := view(r1, r2, uncat, stopped, earlyHourly, drainingHourly)
+	v.Telemetry.Swarms = []fleet.SwarmReport{
+		{ID: "s1", BitrateMbps: 5, Relays: []fleet.RelayID{r1.ID}, Viewers: []fleet.PlaceCount{{Place: r1.Place, N: 100}}},
+		{ID: "s2", BitrateMbps: 5, Relays: []fleet.RelayID{r1.ID}, Viewers: []fleet.PlaceCount{{Place: r1.Place, N: 10}}},
+	}
+	c.plan = &plan{
+		flows: map[fleet.SwarmID]map[geo.City]float64{
+			"s1": {r1.Place.Hub: 700},
+			"s2": {r1.Place.Hub: 50},
+		},
+		keep: map[fleet.RelayID]bool{
+			r1.ID: true, r2.ID: true, earlyHourly.ID: false, drainingHourly.ID: false,
+		},
+		viewers: map[fleet.SwarmID]float64{"s1": 100, "s2": 10},
+	}
+	d := c.apply(t0, v)
+	if !slices.Equal(d.Swarms["s1"], []fleet.RelayID{r1.ID}) {
+		t.Errorf("s1 on %v, want [r1]", d.Swarms["s1"])
+	}
+	if !slices.Equal(d.Swarms["s2"], []fleet.RelayID{r2.ID}) {
+		t.Errorf("s2 on %v, want [r2] (not pinned to full r1)", d.Swarms["s2"])
+	}
+	if !d.Keep[uncat.ID] || !d.Routed[uncat.ID] {
+		t.Errorf("uncataloged relay keep=%v routed=%v, want true/true", d.Keep[uncat.ID], d.Routed[uncat.ID])
+	}
+	if d.Keep[stopped.ID] {
+		t.Errorf("stopped relay kept")
+	}
+	if !d.Keep[earlyHourly.ID] || !d.Routed[earlyHourly.ID] {
+		t.Errorf("early hourly keep=%v routed=%v, want kept and routed until drain window", d.Keep[earlyHourly.ID], d.Routed[earlyHourly.ID])
+	}
+	if !d.Keep[drainingHourly.ID] || d.Routed[drainingHourly.ID] {
+		t.Errorf("draining hourly keep=%v routed=%v, want kept and unrouted", d.Keep[drainingHourly.ID], d.Routed[drainingHourly.ID])
 	}
 }

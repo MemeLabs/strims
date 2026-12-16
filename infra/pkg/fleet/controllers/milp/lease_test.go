@@ -333,3 +333,51 @@ func TestCovering(t *testing.T) {
 		t.Errorf("short of the need, supply %v, want the flows", got)
 	}
 }
+
+func TestLeasePendingSurvivesSellOut(t *testing.T) {
+	c := leasing(t, 100, func(int) float64 { return 300 })
+	now := t0.Add(100 * time.Hour)
+	open := true
+	cx := sells("c", 400, capped)
+	cx.open = &open
+	e := newEnv(now, sells("h", 250, hourly), cx)
+	lp, err := c.leaseSolve(context.Background(), e, c.viewOf(t, e), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lp.buys) != 1 {
+		t.Fatalf("initial buys %+v, want 1", lp.buys)
+	}
+	c.lease = lp
+	// The offer sells out right after ordering, before the node appears in v.Relays.
+	open = false
+	lp2, err := c.leaseSolve(context.Background(), e, c.viewOf(t, e), now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lp2.buys) != 1 || lp2.buys[0].Spec.Name != lp.buys[0].Spec.Name {
+		t.Errorf("after sell-out, buys = %+v, want pending %s retained", lp2.buys, lp.buys[0].Spec.Name)
+	}
+	if _, ok := lp2.ordered[lp.buys[0].Spec.Name]; !ok {
+		t.Errorf("after sell-out, pending buy dropped from ordered")
+	}
+}
+
+func TestLeaseWarmupHoldsExistingLeases(t *testing.T) {
+	c := leasing(t, 10, func(int) float64 { return 500 })
+	now := t0.Add(10 * time.Hour)
+	e := newEnv(now, sells("v", 1000, monthly))
+	lp, err := c.leaseSolve(context.Background(), e, c.viewOf(t, e), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.lease = lp
+	r := relay("due", cloud.StateRunning, true)
+	r.Offering = &fleet.Offering{Term: monthly}
+	r.PaidThrough = now.Add(29 * time.Hour)
+	c.plan = &plan{flows: map[fleet.SwarmID]map[geo.City]float64{}, keep: map[fleet.RelayID]bool{r.ID: false}, viewers: map[fleet.SwarmID]float64{}}
+	d := c.apply(now, view(r))
+	if d.Cancel[r.ID] || !d.Keep[r.ID] || !d.Routed[r.ID] {
+		t.Errorf("during warmup: cancel=%v keep=%v routed=%v, want false/true/true", d.Cancel[r.ID], d.Keep[r.ID], d.Routed[r.ID])
+	}
+}

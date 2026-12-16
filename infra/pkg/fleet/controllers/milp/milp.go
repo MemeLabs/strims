@@ -255,7 +255,7 @@ func (c *Controller) observe(v *fleet.View, now time.Time) {
 			for _, e := range s.Egress {
 				if r := v.Relays[e.Relay]; r != nil {
 					obs += e.Mbps * c.eta(r.Place, viewerWeights(s))
-					saturated = saturated || r.EgressMbps >= 0.9*r.CapacityMbps
+					saturated = saturated || (r.CapacityMbps > 0 && r.EgressMbps >= 0.9*r.CapacityMbps)
 				}
 			}
 			obs /= n * s.BitrateMbps
@@ -278,6 +278,9 @@ func (c *Controller) observe(v *fleet.View, now time.Time) {
 // start, within its lead time's p95 and Grace of its order; a cancelled
 // one until Wind before it ends.
 func (c *Controller) counts(r *fleet.RelayView, now time.Time) bool {
+	if r.Uncataloged {
+		return false
+	}
 	if c.runsOut(r, now) {
 		return r.Serving && now.Before(r.PaidThrough.Add(-c.Wind))
 	}
@@ -294,8 +297,18 @@ func (c *Controller) counts(r *fleet.RelayView, now time.Time) bool {
 	return now.Before(r.CreatedAt.Add(lead + c.Grace))
 }
 
-// stalled is whether a provisioning or running relay stopped counting.
+// stalled is whether a provisioning, running or unknown relay stopped counting.
 func (c *Controller) stalled(r *fleet.RelayView, now time.Time) bool {
+	if r.Uncataloged {
+		return false
+	}
+	if r.State == cloud.StateUnknown {
+		lead := c.LeadTime[r.Plan.Kind]
+		if r.Offering != nil && r.Offering.Offer.LeadTime.P95 > 0 {
+			lead = r.Offering.Offer.LeadTime.P95
+		}
+		return !now.Before(r.CreatedAt.Add(lead + c.Grace))
+	}
 	return (r.State == cloud.StateProvisioning || r.State == cloud.StateRunning) && !c.counts(r, now)
 }
 
@@ -561,9 +574,9 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 	keep := map[fleet.RelayID]highs.Var{}
 	buy := map[*fleet.Offering]highs.Var{}
 	ingress := map[fleet.RelayID]int{}
-	for _, s := range swarms {
-		if s.rep.Ingress != nil {
-			ingress[*s.rep.Ingress]++
+	for i := range v.Telemetry.Swarms {
+		if in := v.Telemetry.Swarms[i].Ingress; in != nil {
+			ingress[*in]++
 		}
 	}
 	floor := map[string][]highs.Term{}
@@ -582,7 +595,7 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 			k := m.Var(lo, 1, cost, highs.Binary)
 			keep[r.ID] = k
 			floor[city.Region()] = append(floor[city.Region()], highs.Term{V: k, C: 1})
-			capRow = append(capRow, highs.Term{V: k, C: -(c.Util*r.CapacityMbps - float64(ingress[r.ID])*5)})
+			capRow = append(capRow, highs.Term{V: k, C: -max(0, c.Util*r.CapacityMbps-float64(ingress[r.ID])*5)})
 			slotRow = append(slotRow, highs.Term{V: k, C: -fleet.MaxSwarms})
 		}
 		for _, o := range h.offers {
@@ -652,13 +665,17 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 func (c *Controller) buyCost(o *fleet.Offering, T float64) float64 {
 	t := o.Term
 	hours := max(T, t.Increment.Hours(), t.Commitment.Hours())
-	return 1.1*o.PerMbps*o.CapacityMbps/cloud.Month.Hours()*hours + t.Setup.Amount
+	dur := time.Duration(hours * float64(time.Hour))
+	if dur <= cloud.Month {
+		return 1.1 * o.Cost(dur, o.CapacityMbps)
+	}
+	return 1.1 * o.Cost(cloud.Month, o.CapacityMbps) * hours / cloud.Month.Hours()
 }
 
 // keepCost is what keeping a relay through the horizon adds to its bill,
 // prorated past its paid time.
 func (c *Controller) keepCost(r *fleet.RelayView, now time.Time, T float64) float64 {
-	if r.Offering == nil {
+	if r.Offering == nil || math.IsInf(r.Offering.PerMbps, 0) || r.Offering.CapacityMbps <= 0 {
 		return 0
 	}
 	end := now.Add(time.Duration(T * float64(time.Hour)))
@@ -687,29 +704,36 @@ func (c *Controller) apply(now time.Time, v *fleet.View) *fleet.Desired {
 		r     *fleet.RelayView
 		mbps  float64
 		slots int
+		kept  bool
 	}
 	byHub := map[geo.City][]*budget{}
-	ingress := map[fleet.RelayID]bool{}
+	ingress := map[fleet.RelayID]int{}
 	for i := range v.Telemetry.Swarms {
 		if in := v.Telemetry.Swarms[i].Ingress; in != nil {
-			ingress[*in] = true
+			ingress[*in]++
 		}
 	}
 	for _, id := range sortedRelays(v.Relays) {
 		r := v.Relays[id]
-		if r.State == cloud.StateFailed {
+		if r.State == cloud.StateFailed || (r.State == cloud.StateStopped && ingress[id] == 0) {
 			continue
 		}
 		d.Keep[id] = true
+		if r.Uncataloged {
+			if r.State == cloud.StateRunning && r.Serving {
+				d.Routed[id] = true
+			}
+			continue
+		}
 		if c.runsOut(r, now) {
 			if c.counts(r, now) {
 				d.Routed[id] = true
-				byHub[r.Place.Hub] = append(byHub[r.Place.Hub], &budget{r: r, mbps: c.Util * r.CapacityMbps, slots: fleet.MaxSwarms})
+				byHub[r.Place.Hub] = append(byHub[r.Place.Hub], &budget{r: r, mbps: max(0, c.Util*r.CapacityMbps-float64(ingress[id])*5), slots: fleet.MaxSwarms})
 			}
 			continue
 		}
 		if c.stalled(r, now) {
-			if !ingress[id] {
+			if ingress[id] == 0 {
 				c.letGo(d, r, now)
 			}
 			continue
@@ -718,20 +742,24 @@ func (c *Controller) apply(now time.Time, v *fleet.View) *fleet.Desired {
 			continue
 		}
 		kept, planned := p.keep[id]
+		staying := true
 		switch {
-		case ingress[id] || c.held(r):
-		case c.Lease > 0 && c.leaseTerm(term(r)):
+		case ingress[id] > 0 || c.held(r):
+		case c.leaseTerm(term(r)):
 			// Its term is the lease plan's to end.
+			staying = false
 			if c.letGo(d, r, now) {
 				continue
 			}
 		case planned && !kept:
-			c.letGo(d, r, now)
-			continue
+			staying = false
+			if c.letGo(d, r, now) || r.PaidThrough.Sub(now) <= 5*c.Interval() {
+				continue
+			}
 		}
 		if r.Serving {
 			d.Routed[id] = true
-			byHub[r.Place.Hub] = append(byHub[r.Place.Hub], &budget{r: r, mbps: c.Util * r.CapacityMbps, slots: fleet.MaxSwarms})
+			byHub[r.Place.Hub] = append(byHub[r.Place.Hub], &budget{r: r, mbps: max(0, c.Util*r.CapacityMbps-float64(ingress[id])*5), slots: fleet.MaxSwarms, kept: staying})
 		}
 	}
 
@@ -762,7 +790,7 @@ func (c *Controller) apply(now time.Time, v *fleet.View) *fleet.Desired {
 		left[i] = d.mbps
 		for _, b := range byHub[d.city] {
 			isIngress := d.s.Ingress != nil && b.r.ID == *d.s.Ingress
-			if left[i] <= 0 || !(isIngress || on[d.s.ID][b.r.ID]) {
+			if left[i] <= 1e-6 || b.mbps <= 1e-6 || (!isIngress && b.slots <= 0) || !(isIngress || on[d.s.ID][b.r.ID]) {
 				continue
 			}
 			take := min(left[i], b.mbps)
@@ -778,7 +806,8 @@ func (c *Controller) apply(now time.Time, v *fleet.View) *fleet.Desired {
 		for left[i] > 1e-6 {
 			var pick *budget
 			for _, b := range byHub[d.city] {
-				if !want[d.s.ID][b.r.ID] && b.slots > 0 && b.mbps > 0 && (pick == nil || b.mbps > pick.mbps) &&
+				if !want[d.s.ID][b.r.ID] && b.slots > 0 && b.mbps > 0 &&
+					(pick == nil || (b.kept && !pick.kept) || (b.kept == pick.kept && b.mbps > pick.mbps)) &&
 					(d.s.Ingress == nil || b.r.ID != *d.s.Ingress) {
 					pick = b
 				}

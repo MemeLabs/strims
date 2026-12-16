@@ -34,6 +34,10 @@ type RelayView struct {
 	// Offering is the relay's offer in its account's catalog; nil if the
 	// catalog no longer lists it.
 	Offering *Offering
+	// Uncataloged is set when the relay's account has no catalog yet or
+	// the catalog lacks its location, so Plan, Place and CapacityMbps are
+	// unknown.
+	Uncataloged bool
 }
 
 // Region is the relay's continent-scale region.
@@ -109,8 +113,10 @@ func (vw *Viewer) View(ctx context.Context, env Env) (*View, error) {
 	v := &View{Telemetry: env.Telemetry(), Relays: map[RelayID]*RelayView{}, Offerings: make([]*Offering, 0, total)}
 	for _, r := range v.Telemetry.Relays {
 		pl := vw.plans[r.ID.Account][r.Plan]
+		place, hasLoc := vw.places[r.ID.Account][r.Location]
+		_, hasCat := vw.plans[r.ID.Account]
 		c, _ := Capacity(pl, DefaultNICDerate, DefaultMbpsPerCPU)
-		rv := &RelayView{RelayReport: r, Plan: pl, Place: vw.places[r.ID.Account][r.Location], CapacityMbps: c}
+		rv := &RelayView{RelayReport: r, Plan: pl, Place: place, CapacityMbps: c, Uncataloged: !hasCat || !hasLoc}
 		if i, ok := vw.index[r.ID.Account][termAt{cloud.PlanAt{Plan: r.Plan, Location: r.Location}, r.Term}]; ok {
 			rv.Offering = &vw.offerings[r.ID.Account][i]
 		}

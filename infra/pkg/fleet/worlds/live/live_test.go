@@ -6,7 +6,6 @@ package live
 import (
 	"context"
 	"errors"
-	"fmt"
 	"maps"
 	"math/rand/v2"
 	"reflect"
@@ -256,7 +255,7 @@ func TestBuysBoot(t *testing.T) {
 	}
 }
 
-func TestUnbootedBoots(t *testing.T) {
+func TestUnbootedReportedNotMutated(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
 	p := f.w.Accounts().Get("a")
@@ -264,32 +263,32 @@ func TestUnbootedBoots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, look := range []func() (*cloud.Node, error){
-		func() (*cloud.Node, error) { return p.Get(ctx, n.ID) },
-		func() (*cloud.Node, error) {
-			ns, err := p.List(ctx)
-			if len(ns) != 1 {
-				return nil, fmt.Errorf("List = %v", ns)
-			}
-			return ns[0], err
-		},
-	} {
-		f.fa.unbooted = map[string]bool{"relay-dev-n1": true}
-		f.fa.specs = nil
-		got, err := look()
-		if err != nil || got.ID != n.ID || got.Name != "n1" || got.Unbooted {
-			t.Errorf("look = %+v, %v; want n1 booted", got, err)
-		}
-		if len(f.fa.specs) != 1 || f.fa.specs[0].Name != "relay-dev-n1" || string(f.fa.specs[0].UserData) != "node-name: n1\n" ||
-			f.fa.specs[0].Location != "fra" || f.fa.specs[0].Plan != "small" || f.fa.specs[0].Term != "hourly" {
-			t.Errorf("boot specs = %+v", f.fa.specs)
-		}
-	}
-	// An outsider waiting for its spec is left alone.
-	f.fa.unbooted = map[string]bool{"relay-prod-n1": true}
+	f.fa.unbooted = map[string]bool{"relay-dev-n1": true}
 	f.fa.specs = nil
-	if _, err := p.List(ctx); err != nil || len(f.fa.specs) != 0 {
-		t.Errorf("List = %v, specs %+v", err, f.fa.specs)
+	// Get, List and Refresh must not call Create on an Unbooted node.
+	if got, err := p.Get(ctx, n.ID); err != nil || !got.Unbooted || len(f.fa.specs) != 0 {
+		t.Fatalf("Get = %+v, %v, specs %+v; want Unbooted with no Create", got, err, f.fa.specs)
+	}
+	if ns, err := p.List(ctx); err != nil || len(ns) != 1 || !ns[0].Unbooted || len(f.fa.specs) != 0 {
+		t.Fatalf("List = %+v, %v, specs %+v; want Unbooted with no Create", ns, err, f.fa.specs)
+	}
+	tel := f.refresh(t)
+	if len(tel.Relays) != 1 || !tel.Relays[0].Unbooted || len(f.fa.specs) != 0 {
+		t.Fatalf("Refresh relays = %+v, specs %+v; want Unbooted with no Create", tel.Relays, f.fa.specs)
+	}
+	// Explicit Create boots it with the fleet's boot spec.
+	got, err := p.Create(ctx, cloud.NodeSpec{Name: "n1", Location: "fra", Plan: "small", Term: "hourly"})
+	if !errors.Is(err, cloud.ErrExists) || got == nil || got.ID != n.ID || got.Unbooted {
+		t.Fatalf("Create = %+v, %v; want booted with ErrExists", got, err)
+	}
+	if len(f.fa.specs) != 1 || f.fa.specs[0].Name != "relay-dev-n1" || string(f.fa.specs[0].UserData) != "node-name: n1\n" {
+		t.Errorf("boot specs = %+v", f.fa.specs)
+	}
+	// Delete of an Unbooted node must not call Create first.
+	f.fa.unbooted = map[string]bool{"relay-dev-n1": true}
+	f.fa.specs = nil
+	if err := p.Delete(ctx, n.ID); err != nil || len(f.fa.specs) != 0 {
+		t.Errorf("Delete = %v, specs %+v; want nil with no Create", err, f.fa.specs)
 	}
 }
 

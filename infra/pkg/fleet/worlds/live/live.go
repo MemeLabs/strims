@@ -210,7 +210,7 @@ func (w *World) Refresh(ctx context.Context) error {
 			nodes[id] = true
 			r := fleet.RelayReport{
 				ID: id, Name: n.Name, Location: n.Location, Plan: n.Plan, Term: n.Term, State: n.State, CreatedAt: n.CreatedAt,
-				PaidThrough: n.PaidThrough, Routed: records[id],
+				PaidThrough: n.PaidThrough, Routed: records[id], Unbooted: n.Unbooted,
 			}
 			if o := own[id]; o != nil {
 				r.Serving, r.Locked, r.EgressMbps, r.Swarms, r.Ingress = o.Serving, o.Locked, o.EgressMbps, o.Swarms, o.Ingress

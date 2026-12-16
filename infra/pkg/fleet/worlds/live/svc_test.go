@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/MemeLabs/protobuf/pkg/rpc"
 	"google.golang.org/protobuf/proto"
@@ -881,5 +882,52 @@ func TestSvcAssigns(t *testing.T) {
 	f.mu.Unlock()
 	if !errors.Is(f.svc.Assign(ctx, s0, id1), fleet.ErrFull) {
 		t.Error("assigning past the relay's rules")
+	}
+}
+
+func TestSvcRetriesClosedConnectionsAndTimesOut(t *testing.T) {
+	f := newSvcFixture(t, nil)
+	r1 := f.relay(t, "r1", "203.0.113.1", "10.42.1.0")
+	f.started(r1)
+	r1.metrics = &metricsv1.Metrics{}
+	netKey := []byte{0xee, 1}
+	root, err := proto.Marshal(&certificate.CertificateBody{Key: netKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.home.networks = []*networkv1.Network{{Id: 7, ServerConfig: &networkv1.ServerConfig{Name: "fleet"}, Certificate: &certificate.Certificate{Body: root}}}
+	f.mu.Unlock()
+	ctx := context.Background()
+	f.report(t, true)
+	// Closing the cached home and relay clients transparently reconnects on
+	// the next Report (home) and Assign (relay).
+	f.svc.home.Close()
+	if _, err := f.svc.Report(ctx, f.nodes, true); err != nil {
+		t.Fatalf("Report after closed home: %v", err)
+	}
+	f.svc.relays["r1"].c.Close()
+	id1 := f.nodes[0].ID
+	s0 := fleet.SwarmID(swarmIDs.EncodeToString([]byte("swarm-retry")))
+	if err := f.svc.Assign(ctx, s0, id1); err != nil {
+		t.Fatalf("Assign after closed relay: %v", err)
+	}
+
+	// Unlock and atHome honor s.o.Timeout instead of blocking indefinitely.
+	f.svc.o.Timeout = 50 * time.Millisecond
+	f.svc.o.Dial = func(ctx context.Context, _ string) (*apis.FrontendClient, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	f.svc.home.Close()
+	f.svc.home = nil
+	if err := f.svc.Unlock(ctx, f.nodes[0]); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Unlock err = %v, want DeadlineExceeded", err)
+	}
+	if _, err := f.svc.homeDevices(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("homeDevices err = %v, want DeadlineExceeded", err)
+	}
+	if err := f.svc.Forget(ctx, fleet.Leftover{Name: "r1", Devices: []uint64{1}}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Forget err = %v, want DeadlineExceeded", err)
 	}
 }
