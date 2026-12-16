@@ -72,9 +72,6 @@ type runRow struct {
 	RelayHours float64 `json:"relay_hours"`
 	// Serving relays' egress over their capacity, weighted by their serving hours.
 	Utilization float64 `json:"utilization"`
-	// The plans the run's nodes ran without a measured relay capacity, as account/plan, sized from
-	// their NIC or CPU count.
-	Unmeasured any `json:"unmeasured"`
 	// The controller's steps that failed, after each of which the reconciler went on toward what the
 	// controller last wanted.
 	FailedSteps int64 `json:"failed_steps"`
@@ -248,10 +245,9 @@ type fleetRelaysRow struct {
 	Plan string
 	// The term the node is paid on (hourly, monthly, ...).
 	Term string
-	// The relay's egress capacity: the plan's measured one, else its NIC's or CPU count's estimate.
+	// The relay's egress capacity: the lesser of its plan's advertised bandwidth and benchmark
+	// estimate, up to one relay process's ceiling.
 	CapacityMbps float64
-	// Whether the plan's capacity was measured.
-	Measured bool
 	// When the node was created, from the run's start; 0 for the scenario's initial nodes.
 	CreatedS float64
 	// When the relay booted and could serve, from the run's start, as planned at its create: later
@@ -278,7 +274,6 @@ var fleetRelaysSpec = &tableSpec{name: "fleet_relays", zstd: false, columns: []c
 	{"plan", "VARCHAR"},
 	{"term", "VARCHAR"},
 	{"capacity_mbps", "DOUBLE"},
-	{"measured", "BOOLEAN"},
 	{"created_s", "DOUBLE"},
 	{"serving_s", "DOUBLE"},
 	{"failed_s", "DOUBLE"},
@@ -290,7 +285,7 @@ var fleetRelaysSpec = &tableSpec{name: "fleet_relays", zstd: false, columns: []c
 func (fleetRelaysRow) spec() *tableSpec { return fleetRelaysSpec }
 
 func (r fleetRelaysRow) values() []any {
-	return []any{r.Account, r.Node, r.Name, r.Location, r.Hub, r.Plan, r.Term, r.CapacityMbps, r.Measured, r.CreatedS, r.ServingS, r.FailedS, r.DeletedS, r.State, r.Cost}
+	return []any{r.Account, r.Node, r.Name, r.Location, r.Hub, r.Plan, r.Term, r.CapacityMbps, r.CreatedS, r.ServingS, r.FailedS, r.DeletedS, r.State, r.Cost}
 }
 
 // fleetBillsRow is a row of the `fleet_bills` table: a row per account of the run.

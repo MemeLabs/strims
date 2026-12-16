@@ -55,15 +55,9 @@ type Plan struct {
 	DiskGB    int
 	// NICMbps is the vendor's advertised egress bandwidth; 0 if unpublished.
 	NICMbps int
-	// Capacity is the plan's measured capacity; nil if unmeasured.
-	Capacity *Capacity
-}
-
-// Capacity is a plan's measured throughput as a relay; 0 is unmeasured.
-type Capacity struct {
-	EgressMbps      float64
-	EgressKpps      float64
-	RelayMbpsPerCPU float64
+	// EgressMbps is the plan's likely sustained egress from public
+	// benchmarks; 0 if unestimated.
+	EgressMbps float64
 }
 
 // Offer is a plan sold at a location.

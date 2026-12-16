@@ -115,8 +115,7 @@ func (vw *Viewer) View(ctx context.Context, env Env) (*View, error) {
 		pl := vw.plans[r.ID.Account][r.Plan]
 		place, hasLoc := vw.places[r.ID.Account][r.Location]
 		_, hasCat := vw.plans[r.ID.Account]
-		c, _ := Capacity(pl, DefaultNICDerate, DefaultMbpsPerCPU)
-		rv := &RelayView{RelayReport: r, Plan: pl, Place: place, CapacityMbps: c, Uncataloged: !hasCat || !hasLoc}
+		rv := &RelayView{RelayReport: r, Plan: pl, Place: place, CapacityMbps: Capacity(pl), Uncataloged: !hasCat || !hasLoc}
 		if i, ok := vw.index[r.ID.Account][termAt{cloud.PlanAt{Plan: r.Plan, Location: r.Location}, r.Term}]; ok {
 			rv.Offering = &vw.offerings[r.ID.Account][i]
 		}

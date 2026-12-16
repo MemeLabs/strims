@@ -223,6 +223,7 @@ type plan struct {
 	Disk           int              `json:"disk"`
 	DiskCount      int              `json:"disk_count"`
 	Bandwidth      uint64           `json:"bandwidth"`
+	LinkSpeed      int              `json:"link_speed"` // advertised, in Gbit/s; 0 if unpublished
 	MonthlyCost    float64          `json:"monthly_cost"`
 	HourlyCost     float64          `json:"hourly_cost"`
 	Type           string           `json:"type"`
@@ -311,6 +312,7 @@ func (p *Provider) Catalog(ctx context.Context) (*cloud.Catalog, error) {
 			Arch:         "amd64",
 			MemoryMiB:    pl.RAM,
 			DiskGB:       pl.Disk * max(pl.DiskCount, 1),
+			NICMbps:      pl.LinkSpeed * 1000,
 		})
 		for _, region := range pl.Locations {
 			if !located[region] {

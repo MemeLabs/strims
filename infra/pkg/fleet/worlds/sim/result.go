@@ -84,8 +84,6 @@ type Result struct {
 	RelayHours   float64
 	// Utilization is serving relays' mean egress over capacity.
 	Utilization float64
-	// Unmeasured are the plans run without a measured capacity.
-	Unmeasured []string
 	// FailedSteps are the controller's steps that failed; StepError is the
 	// first one's error.
 	FailedSteps int
@@ -455,19 +453,6 @@ func (s *Sim) finish() (*Result, error) {
 	if s.m.relayHours > 0 {
 		r.Utilization = s.m.utilHours / s.m.relayHours
 	}
-	unmeasured := map[string]bool{}
-	for _, a := range s.accounts {
-		for _, n := range a.nodes {
-			if !n.measured {
-				unmeasured[a.snap.Name+"/"+n.plan.ID] = true
-			}
-		}
-	}
-	for p := range unmeasured {
-		r.Unmeasured = append(r.Unmeasured, p)
-	}
-	slices.Sort(r.Unmeasured)
-	unmeasuredRow := append([]string{}, r.Unmeasured...)
 	r.row = runRow{
 		Currency: c.Currency, ComputeCost: c.Compute, SetupCost: c.Setup, Ipv4Cost: c.IPv4, TrafficCost: c.Traffic,
 		Price: s.sc.Price, Score: r.Score, ViewerMinutes: r.ViewerMinutes,
@@ -477,8 +462,7 @@ func (s *Sim) finish() (*Result, error) {
 		IngressDrops: int64(r.IngressDrops), Creates: int64(r.Creates), CreateErrors: int64(r.CreateErrors),
 		Deletes: int64(r.Deletes), Failures: int64(r.Failures), Assigns: int64(r.Assigns), Unassigns: int64(r.Unassigns),
 		PeakRelays: int64(r.PeakRelays), RelayHours: r.RelayHours, Utilization: r.Utilization, FailedSteps: int64(r.FailedSteps),
-		Restarts:   int64(r.Restarts),
-		Unmeasured: unmeasuredRow,
+		Restarts: int64(r.Restarts),
 	}
 	if s.out == nil {
 		return r, nil
@@ -503,7 +487,7 @@ func (s *Sim) finish() (*Result, error) {
 			}
 			relays.write(fleetRelaysRow{
 				Account: a.snap.Name, Node: n.n.ID, Name: n.n.Name, Location: n.n.Location, Hub: n.place.Hub.Name(), Plan: n.plan.ID,
-				Term: n.n.Term, CapacityMbps: n.capMbps, Measured: n.measured, CreatedS: n.n.CreatedAt.Sub(s.start).Seconds(),
+				Term: n.n.Term, CapacityMbps: n.capMbps, CreatedS: n.n.CreatedAt.Sub(s.start).Seconds(),
 				ServingS: n.servingAt.Sub(s.start).Seconds(), FailedS: s.at(n.failedAt), DeletedS: s.at(n.deletedAt),
 				State: string(n.n.State), Cost: cost,
 			})

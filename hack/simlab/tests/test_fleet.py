@@ -58,7 +58,7 @@ def run_dir(d, k, cell="week", arm="milp", seed=1, sim="fleetsim"):
     tables(d)
     job = {"k": k, "sim": sim, "test": "week", "cell": cell, "arm": arm, "seed": seed,
            "env": {"FLEETSIM_SCENARIO": "week", "FLEETSIM_CONTROLLER": arm}, "wall_s": 1.5,
-           "at": "2026-12-12T16:23:25Z", "row": {"score": 12.5, "creates": 1, "create_errors": 1, "unmeasured": []}}
+           "at": "2026-12-12T16:23:25Z", "row": {"score": 12.5, "creates": 1, "create_errors": 1}}
     (d / "job.json").write_text(json.dumps(job))
     return job
 

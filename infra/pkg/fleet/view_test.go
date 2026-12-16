@@ -44,7 +44,7 @@ func (a *account) Catalog(context.Context) (*cloud.Catalog, error) {
 	}
 	term := cloud.Term{Name: "hourly", Increment: time.Hour, Rate: cloud.Money{Amount: 0.1, Currency: "EUR"}}
 	return &cloud.Catalog{
-		Plans:     []cloud.Plan{{ID: "p", CPUs: 2}},
+		Plans:     []cloud.Plan{{ID: "p", CPUs: 2, NICMbps: 200}},
 		Locations: []cloud.Location{{ID: "l", Lat: 50, Lng: 8}},
 		Offers:    []cloud.Offer{{Plan: "p", Location: "l", Terms: []cloud.Term{term}}},
 	}, nil

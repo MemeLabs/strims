@@ -34,7 +34,7 @@ type market struct {
 }
 
 func sells(name string, mbps float64, t cloud.Term) *market {
-	return &market{name: name, plan: cloud.Plan{ID: name, Kind: cloud.KindCloud, CPUs: 2, Capacity: &cloud.Capacity{EgressMbps: mbps}}, t: t}
+	return &market{name: name, plan: cloud.Plan{ID: name, Kind: cloud.KindCloud, CPUs: 2, EgressMbps: mbps}, t: t}
 }
 
 func (m *market) Name() string { return m.name }

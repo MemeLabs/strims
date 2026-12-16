@@ -1,5 +1,11 @@
-# Measured capacity and lead time by vendor and plan.
+# Benchmark estimates and measured lead times by vendor and plan (ID or pattern).
 hetzner:
-  cx23:
-    egress_mbps: 200
-    egress_kpps: 20
+  # vpsbenchmarks 10-thread uploads to ISP servers, cx/cpx/cax/ccx 2021-2026:
+  # median 1810 Mbit/s of 10; no scaling by family or size.
+  "*": {egress_mbps: 1800}
+vultr:
+  # vpsbenchmarks uploads, vc2/vhf/vhp/voc 2024-2026: median 1480 of 14.
+  "vc2-*": {egress_mbps: 1500}
+  "vhf-*": {egress_mbps: 1500}
+  "vhp-*": {egress_mbps: 1500}
+  "voc-*": {egress_mbps: 1500}

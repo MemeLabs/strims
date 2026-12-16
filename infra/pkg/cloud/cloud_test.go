@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"testing"
 	"time"
@@ -162,14 +163,17 @@ func TestCached(t *testing.T) {
 }
 
 func TestCalibrated(t *testing.T) {
-	cal := cloud.Calibration{cloudtest.FakeVendor: {"small": {EgressMbps: 200, EgressKpps: 20, LeadTimeP50: time.Minute}}}
+	cal := cloud.Calibration{cloudtest.FakeVendor: {
+		"small": {EgressMbps: 200, LeadTimeP50: time.Minute},
+		"*":     {EgressMbps: 900},
+	}}
 	c, err := cloud.Calibrated(cloudtest.NewFake("fake"), cal).Catalog(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range c.Plans {
-		if (p.Capacity != nil) != (p.ID == "small") || p.Capacity != nil && *p.Capacity != (cloud.Capacity{EgressMbps: 200, EgressKpps: 20}) {
-			t.Errorf("plan %s capacity %+v", p.ID, p.Capacity)
+		if want := map[string]float64{"small": 200, "large": 900}[p.ID]; p.EgressMbps != want {
+			t.Errorf("plan %s egress %v, want %v", p.ID, p.EgressMbps, want)
 		}
 	}
 	for _, o := range c.Offers {
@@ -177,8 +181,20 @@ func TestCalibrated(t *testing.T) {
 			t.Errorf("offer %s at %s lead time %+v", o.Plan, o.Location, o.LeadTime)
 		}
 	}
-	if m := cloud.DefaultCalibration[cloud.Hetzner]["cx23"]; m.EgressMbps == 0 {
-		t.Errorf("calibration.yaml lacks hetzner cx23: %+v", m)
+	ambiguous := cloud.Calibration{cloudtest.FakeVendor: {"l*": {EgressMbps: 1}, "*e": {EgressMbps: 2}}}
+	if _, err := cloud.Calibrated(cloudtest.NewFake("fake"), ambiguous).Catalog(context.Background()); err == nil {
+		t.Error("a plan matching two patterns calibrated")
+	}
+	for v, plan := range map[cloud.Vendor]string{cloud.Hetzner: "cpx32", cloud.Vultr: "vhp-4c-8gb-amd"} {
+		n := 0
+		for pat, m := range cloud.DefaultCalibration[v] {
+			if ok, _ := path.Match(pat, plan); ok && m.EgressMbps > 0 {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("calibration.yaml gives %s %s egress from %d entries, want 1", v, plan, n)
+		}
 	}
 }
 

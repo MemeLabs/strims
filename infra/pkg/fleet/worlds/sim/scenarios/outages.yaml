@@ -1,12 +1,12 @@
 # The week with an outage of each kind at a European evening peak:
-# Hetzner's API down, Hetzner's Falkenstein creates stuck, OVH's
-# Gravelines nodes dark, and a blackout of Hetzner's Falkenstein nodes.
+# Hetzner's API down, OVH's Gravelines creates stuck and later its nodes
+# dark, and a blackout of Hetzner's Falkenstein nodes.
 name: outages
 price: 0.01
 market:
   outages:
     - {kind: api, account: hetzner, from: 42h, to: 46h}
-    - {kind: stuck, account: hetzner, location: fsn1, from: 66h, to: 70h}
+    - {kind: stuck, account: ovh_ca, location: GRA11, from: 66h, to: 70h}
     - {kind: dark, account: ovh_ca, location: GRA11, from: 90h, to: 94h}
     - {kind: blackout, account: hetzner, location: fsn1, from: 114h, to: 116h}
 demand:

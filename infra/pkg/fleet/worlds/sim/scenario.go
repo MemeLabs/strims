@@ -73,11 +73,6 @@ type Market struct {
 	Instances map[string]int `yaml:"instances"`
 	// MTBF is a node's mean time to fail; 0 is never.
 	MTBF time.Duration `yaml:"mtbf"`
-	// NICDerate is an unmeasured plan's relay egress over its NIC's.
-	NICDerate float64 `yaml:"nic_derate"`
-	// MbpsPerCPU is the relay egress of a plan with neither a measurement
-	// nor a published NIC.
-	MbpsPerCPU float64 `yaml:"mbps_per_cpu"`
 	// DeleteTime is how long a deleted node takes to go.
 	DeleteTime time.Duration `yaml:"delete_time"`
 }
@@ -256,8 +251,6 @@ func (sc *Scenario) defaults() {
 	if _, ok := m.LeadTime[cloud.KindMetal]; !ok {
 		m.LeadTime[cloud.KindMetal] = LeadTime{P50: 48 * time.Hour, P95: 7 * 24 * time.Hour}
 	}
-	or(&m.NICDerate, 0.5)
-	or(&m.MbpsPerCPU, 100)
 	or(&m.DeleteTime, time.Minute)
 
 	s := &sc.Swarm

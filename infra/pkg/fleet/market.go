@@ -11,37 +11,24 @@ import (
 	"github.com/MemeLabs/strims/infra/pkg/fleet/geo"
 )
 
-const (
-	// DefaultNICDerate is an unmeasured plan's relay egress over its NIC's.
-	DefaultNICDerate = 0.5
-	// DefaultMbpsPerCPU is the relay egress per CPU of a plan with neither
-	// a measurement nor a published NIC.
-	DefaultMbpsPerCPU = 100
-)
+// RelayCeilingMbps is the most one relay process sends: its one busy thread
+// on a cpx32.
+const RelayCeilingMbps = 1780
 
-// Capacity is a plan's relay egress: its measured capacity, else its NIC's
-// derated, else a rate per CPU; measured is false for the guesses.
-func Capacity(p cloud.Plan, nicDerate, mbpsPerCPU float64) (mbps float64, measured bool) {
+// Capacity is a plan's relay egress: the lesser of its advertised bandwidth
+// and benchmark estimate, up to one relay's ceiling; 0 if it has neither.
+func Capacity(p cloud.Plan) float64 {
 	m := math.Inf(1)
-	if c := p.Capacity; c != nil {
-		if c.EgressMbps > 0 {
-			m = min(m, c.EgressMbps)
-		}
-		if c.EgressKpps > 0 {
-			m = min(m, c.EgressKpps*1000*1200*8/1e6)
-		}
-		if c.RelayMbpsPerCPU > 0 {
-			m = min(m, c.RelayMbpsPerCPU*float64(p.CPUs))
-		}
+	if p.NICMbps > 0 {
+		m = float64(p.NICMbps)
 	}
-	switch {
-	case !math.IsInf(m, 1):
-		return m, true
-	case p.NICMbps > 0:
-		return float64(p.NICMbps) * nicDerate, false
-	default:
-		return float64(p.CPUs) * mbpsPerCPU, false
+	if p.EgressMbps > 0 {
+		m = min(m, p.EgressMbps)
 	}
+	if math.IsInf(m, 1) {
+		return 0
+	}
+	return min(m, RelayCeilingMbps)
 }
 
 // Offering is an offer on one of its terms and what a planner needs of it.
@@ -53,7 +40,6 @@ type Offering struct {
 	Location     cloud.Location
 	Place        geo.Place
 	CapacityMbps float64
-	Measured     bool
 	// PerMbps is a month on Term at full load, in the base currency, over
 	// the capacity.
 	PerMbps float64
@@ -88,9 +74,9 @@ func offerings(account string, cat *cloud.Catalog, fx cloud.FX) []Offering {
 	var out []Offering
 	for _, o := range cat.Offers {
 		pl, l := plans[o.Plan], locs[o.Location]
-		c, m := Capacity(pl, DefaultNICDerate, DefaultMbpsPerCPU)
+		c := Capacity(pl)
 		for _, t := range o.Terms {
-			of := Offering{Account: account, Offer: o, Term: t, Plan: pl, Location: l, Place: geo.Locate(l.Lat, l.Lng), CapacityMbps: c, Measured: m, fx: fx}
+			of := Offering{Account: account, Offer: o, Term: t, Plan: pl, Location: l, Place: geo.Locate(l.Lat, l.Lng), CapacityMbps: c, fx: fx}
 			of.PerMbps = math.Inf(1)
 			if c > 0 {
 				of.PerMbps = of.Cost(cloud.Month, c) / c

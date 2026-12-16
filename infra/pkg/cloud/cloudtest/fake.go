@@ -62,7 +62,7 @@ func NewFake(name string) *Fake {
 				{ID: "ewr", Country: "US", City: "Newark", Lat: 40.74, Lng: -74.17, Zone: "us"},
 			},
 			Plans: []cloud.Plan{
-				{ID: "small", Kind: cloud.KindCloud, CPUs: 2, Arch: "amd64", MemoryMiB: 4096, DiskGB: 40},
+				{ID: "small", Kind: cloud.KindCloud, CPUs: 2, Arch: "amd64", MemoryMiB: 4096, DiskGB: 40, NICMbps: 200},
 				{ID: "large", Kind: cloud.KindCloud, CPUs: 8, DedicatedCPU: true, Arch: "amd64", MemoryMiB: 32768, DiskGB: 240, NICMbps: 10000},
 			},
 		},

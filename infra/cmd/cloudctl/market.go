@@ -19,8 +19,8 @@ func catalogCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "catalog",
 		Short: "List offers by monthly cost",
-		Long: "List offers by monthly cost in the config's currency. FULL is a month at the plan's\n" +
-			"measured egress, or at its NIC speed (marked ~) when unmeasured.",
+		Long: "List offers by monthly cost in the config's currency. FULL is a month at the lesser of\n" +
+			"the plan's advertised NIC and its benchmark EGRESS estimate.",
 		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			return gather(func(ctx context.Context, p cloud.Provider) (*cloud.Catalog, error) {
@@ -69,13 +69,13 @@ func showCatalog(ps *cloud.Providers, res map[string]*cloud.Catalog) {
 						r.month = c.Amount
 					}
 				}
-				mbps, mark := float64(p.NICMbps), "~"
-				if p.Capacity != nil && p.Capacity.EgressMbps > 0 {
-					mbps, mark = p.Capacity.EgressMbps, ""
+				mbps := float64(p.NICMbps)
+				if p.EgressMbps > 0 && (mbps == 0 || p.EgressMbps < mbps) {
+					mbps = p.EgressMbps
 				}
 				if mbps > 0 {
 					if m, err := cloud.MonthlyCost(o, t, cloud.Load{EgressMbps: mbps}); err == nil {
-						r.full = mark + money(ps, &m)
+						r.full = money(ps, &m)
 					}
 				}
 				rows = append(rows, r)
@@ -91,16 +91,16 @@ func showCatalog(ps *cloud.Providers, res map[string]*cloud.Catalog) {
 		}
 		return 0
 	})
-	w := table("PROVIDER", "PLAN", "LOCATION", "CPUS", "MEM GIB", "NIC", "EGRESS", "KPPS", "TERM", "RATE", "PER", "MONTH "+ps.FX.Base,
+	w := table("PROVIDER", "PLAN", "LOCATION", "CPUS", "MEM GIB", "NIC", "EGRESS", "TERM", "RATE", "PER", "MONTH "+ps.FX.Base,
 		"INCL TB", "OVER/TB", "FULL", "LEAD", "UNTIL")
 	for _, r := range rows {
 		cpus := fmt.Sprint(r.plan.CPUs)
 		if r.plan.DedicatedCPU {
 			cpus += "d"
 		}
-		egress, kpps := "-", "-"
-		if r.plan.Capacity != nil {
-			egress, kpps = fmt.Sprint(r.plan.Capacity.EgressMbps), fmt.Sprint(r.plan.Capacity.EgressKpps)
+		egress := "-"
+		if r.plan.EgressMbps > 0 {
+			egress = fmt.Sprint(r.plan.EgressMbps)
 		}
 		incl, over := "∞", "-"
 		if r.offer.Traffic.Metered {
@@ -118,7 +118,7 @@ func showCatalog(ps *cloud.Providers, res map[string]*cloud.Catalog) {
 			until = r.offer.UnavailableAfter.Format("2006-01-02")
 		}
 		row(w, r.provider, r.plan.ID, r.offer.Location, cpus, fmt.Sprintf("%.3g", float64(r.plan.MemoryMiB)/1024), or0(r.plan.NICMbps),
-			egress, kpps, r.term.Name, fmt.Sprintf("%.4g %s", r.term.Rate.Amount, r.term.Rate.Currency), dur(r.term.Increment),
+			egress, r.term.Name, fmt.Sprintf("%.4g %s", r.term.Rate.Amount, r.term.Rate.Currency), dur(r.term.Increment),
 			month, incl, over, r.full, dur(r.offer.LeadTime.P50), until)
 	}
 	w.Flush()

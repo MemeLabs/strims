@@ -102,14 +102,15 @@ func assignAll(env fleet.Env, d *fleet.Desired, _ int) {
 }
 
 func TestNearRelayServesBetter(t *testing.T) {
+	const viewers = 267
 	results := map[string]*sim.Result{}
 	for _, loc := range []string{"ash", "fsn1"} {
 		sc := unit(t, "initial: [{account: hetzner, location: "+loc+", plan: ccx13, routed: true}]\n")
-		results[loc] = run(t, sc, &script{do: assignAll}, sim.Options{Trace: streamFrom(geo.NewYork, demand.HomeSeed, 20, 4.5, geo.NewYork, 30, 60)})
+		results[loc] = run(t, sc, &script{do: assignAll}, sim.Options{Trace: streamFrom(geo.NewYork, demand.HomeSeed, 20, 4.5, geo.NewYork, viewers, 60)})
 	}
 	n, f := results["ash"], results["fsn1"]
 	// The swarm reaches the relay two ticks in, past the report delay.
-	if n.Bad.Shortfall > 2*30 {
+	if n.Bad.Shortfall > 2*viewers {
 		t.Errorf("near relay: shortfall %v minutes", n.Bad.Shortfall)
 	}
 	if n.LagP50 >= f.LagP50 || n.StartupP50 >= f.StartupP50 || n.BadMinutes >= f.BadMinutes {
@@ -157,13 +158,13 @@ func TestUnassignCostsARelink(t *testing.T) {
 				}
 			}
 		}
-	}}, sim.Options{Trace: oneStream(demand.HomeSeed, 20, 4.5, geo.London, 400, 60)})
+	}}, sim.Options{Trace: oneStream(demand.HomeSeed, 20, 4.5, geo.London, 3560, 60)})
 	dark, err := sim.ParseScenario([]byte(strings.Replace(base, "market: {accounts: [hetzner]}",
 		"market: {accounts: [hetzner], outages: [{kind: blackout, account: hetzner, location: fsn1, from: 30m, to: 2h}]}", 1) + two))
 	if err != nil {
 		t.Fatal(err)
 	}
-	lost := run(t, dark, &script{do: assignAll}, sim.Options{Trace: oneStream(demand.HomeSeed, 20, 4.5, geo.London, 400, 60)})
+	lost := run(t, dark, &script{do: assignAll}, sim.Options{Trace: oneStream(demand.HomeSeed, 20, 4.5, geo.London, 3560, 60)})
 	want := sc.Swarm.ReconnectAbrupt.Seconds() / sc.Swarm.Reconnect.Seconds()
 	if got := lost.Bad.Churn / left.Bad.Churn; left.Bad.Churn <= 0 || !near(got, want, 0.05*want) {
 		t.Errorf("churn lost %.2f, left %.2f: %.3f, want %.3f", lost.Bad.Churn, left.Bad.Churn, got, want)

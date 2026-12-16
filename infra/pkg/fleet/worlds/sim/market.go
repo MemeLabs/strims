@@ -48,10 +48,8 @@ type node struct {
 	place geo.Place
 	// anchor is the point the DNS name answers with the node's record from.
 	anchor geo.Anchor
-	// capMbps is the relay's egress capacity; measured is false when the
-	// plan's isn't.
-	capMbps  float64
-	measured bool
+	// capMbps is the relay's egress capacity.
+	capMbps float64
 
 	runningAt time.Time
 	servingAt time.Time
@@ -122,11 +120,6 @@ func newAccount(s *Sim, snap cloud.Account) *account {
 func (a *account) Name() string             { return a.snap.Name }
 func (a *account) Vendor() cloud.Vendor     { return a.snap.Vendor }
 func (a *account) Features() cloud.Features { return a.snap.Features }
-
-// capacity is a plan's relay egress.
-func (a *account) capacity(p cloud.Plan) (float64, bool) {
-	return fleet.Capacity(p, a.s.sc.Market.NICDerate, a.s.sc.Market.MbpsPerCPU)
-}
 
 // outage is whether an outage of kind holds pa now.
 func (a *account) outage(kind string, pa cloud.PlanAt) bool {
@@ -280,10 +273,9 @@ func (a *account) Create(_ context.Context, spec cloud.NodeSpec) (_ *cloud.Node,
 func (a *account) add(id string, spec cloud.NodeSpec, o cloud.Offer, plan cloud.Plan, term cloud.Term, at, runningAt time.Time) *node {
 	s := a.s
 	loc := a.locations[o.Location]
-	capMbps, measured := a.capacity(plan)
 	n := &node{
 		a: a, offer: o, term: term, plan: plan, place: geo.Locate(loc.Lat, loc.Lng), anchor: geo.AnchorOf(loc.Lat, loc.Lng),
-		capMbps: capMbps, measured: measured,
+		capMbps:   fleet.Capacity(plan),
 		runningAt: runningAt, servingAt: runningAt.Add(s.sc.Fleet.Boot), swarms: map[fleet.SwarmID]bool{},
 		n: cloud.Node{
 			Provider: a.snap.Name, ID: id, Name: spec.Name, Location: o.Location, Plan: plan.ID, State: cloud.StateProvisioning,

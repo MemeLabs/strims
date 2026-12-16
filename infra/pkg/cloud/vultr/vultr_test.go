@@ -61,6 +61,10 @@ func TestMarket(t *testing.T) {
 			if !pl.DedicatedCPU {
 				t.Errorf("%s isn't dedicated", pl.ID)
 			}
+		case "vx1-c-2c-4g":
+			if pl.NICMbps != 15000 {
+				t.Errorf("%s NIC %d Mbps, want its link speed, 15000", pl.ID, pl.NICMbps)
+			}
 		case "vcg-a16-6c-60g-16vram":
 			t.Errorf("GPU plan %s in catalog", pl.ID)
 		}

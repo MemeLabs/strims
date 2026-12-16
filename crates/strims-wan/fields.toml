@@ -5920,11 +5920,6 @@ type = "num"
 unit = "fraction"
 description = "Serving relays' egress over their capacity, weighted by their serving hours."
 
-[rows.unmeasured]
-sims = ["fleetsim"]
-type = "json"
-description = "The plans the run's nodes ran without a measured relay capacity, as account/plan, sized from their NIC or CPU count."
-
 [rows.failed_steps]
 sims = ["fleetsim"]
 type = "int"
@@ -6199,12 +6194,7 @@ description = "The term the node is paid on (hourly, monthly, ...)."
 sims = ["fleetsim"]
 type = "num"
 unit = "Mbit/s"
-description = "The relay's egress capacity: the plan's measured one, else its NIC's or CPU count's estimate."
-
-[columns.fleet_relays.measured]
-sims = ["fleetsim"]
-type = "bool"
-description = "Whether the plan's capacity was measured."
+description = "The relay's egress capacity: the lesser of its plan's advertised bandwidth and benchmark estimate, up to one relay process's ceiling."
 
 [columns.fleet_relays.created_s]
 sims = ["fleetsim"]
