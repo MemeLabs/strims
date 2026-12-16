@@ -398,6 +398,9 @@ type swarm struct {
 	hasIn   bool
 	// current is the share of the swarm's relay supply each hub gave.
 	current map[geo.City]float64
+	// egress is the relay egress its viewers are expected to draw: its
+	// need without Headroom.
+	egress float64
 }
 
 // hub is a city's relays and offers.
@@ -434,23 +437,34 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 			h.relays = append(h.relays, r)
 		}
 	}
-	best := map[geo.City][2]*fleet.Offering{}
+	// A hub's offers are its cheapest per Mbps without traffic, any and of
+	// 1000 Mbps or more, in each traffic pool: traffic is priced apart.
+	type slot struct {
+		city geo.City
+		pool string
+	}
+	best := map[slot][2]*fleet.Offering{}
+	perMbps := map[*fleet.Offering]float64{}
 	for _, o := range v.Offerings {
 		if o.CapacityMbps < c.MinMbps || math.IsInf(o.PerMbps, 0) || c.avoided(o, now) || c.leaseTerm(o.Term) {
 			continue
 		}
-		b := best[o.Place.Hub]
-		if b[0] == nil || o.PerMbps < b[0].PerMbps {
+		perMbps[o] = o.Cost(cloud.Month, 0) / o.CapacityMbps
+		k := slot{o.Place.Hub, pool(o)}
+		b := best[k]
+		if b[0] == nil || perMbps[o] < perMbps[b[0]] {
 			b[0] = o
 		}
-		if o.CapacityMbps >= 1000 && (b[1] == nil || o.PerMbps < b[1].PerMbps) {
+		if o.CapacityMbps >= 1000 && (b[1] == nil || perMbps[o] < perMbps[b[1]]) {
 			b[1] = o
 		}
-		best[o.Place.Hub] = b
+		best[k] = b
 	}
-	for _, city := range slices.Sorted(maps.Keys(best)) {
-		h := hubOf(best[city][0].Place)
-		for _, o := range best[city] {
+	for _, k := range slices.SortedFunc(maps.Keys(best), func(a, b slot) int {
+		return cmp.Or(cmp.Compare(a.city, b.city), cmp.Compare(a.pool, b.pool))
+	}) {
+		h := hubOf(best[k][0].Place)
+		for _, o := range best[k] {
 			if o != nil && !slices.Contains(h.offers, o) {
 				h.offers = append(h.offers, o)
 			}
@@ -489,9 +503,10 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 		if t != nil {
 			share = t.Share
 		}
-		sw := &swarm{rep: s, n: n, w: w, need: n * s.Bitrate(c.UnmeasuredMbps) * (share + c.Headroom), current: map[geo.City]float64{}}
+		b := n * s.Bitrate(c.UnmeasuredMbps)
+		sw := &swarm{rep: s, n: n, w: w, need: b * (share + c.Headroom), egress: b * share, current: map[geo.City]float64{}}
 		if n < float64(c.MinViewers) {
-			sw.need = 0
+			sw.need, sw.egress = 0, 0
 		}
 		if s.Ingress != nil {
 			if r := v.Relays[*s.Ingress]; r != nil {
@@ -524,6 +539,9 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 	use := map[sh]highs.Var{}
 	capTerms := map[geo.City][]highs.Term{}
 	slotTerms := map[geo.City][]highs.Term{}
+	// hubEgress and hubNeed are the expected egress and need of the swarms
+	// each hub may carry.
+	hubEgress, hubNeed := map[geo.City]float64{}, map[geo.City]float64{}
 	for _, s := range swarms {
 		if s.need <= 0 {
 			continue
@@ -546,6 +564,10 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 			}
 		}
 		slices.Sort(cands)
+		for _, city := range cands {
+			hubEgress[city] += s.egress
+			hubNeed[city] += s.need
+		}
 		r := s.rep.Bitrate(c.UnmeasuredMbps)
 		u := m.Var(0, math.Inf(1), price*60*T*c.Uncovered/r, highs.Continuous)
 		cover := []highs.Term{{V: u, C: 1}}
@@ -582,8 +604,27 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 	floor := map[string][]highs.Term{}
 	for _, city := range cities {
 		h := hubs[city]
+		// The hub's flows are shared among its nodes' traffic pools, each up
+		// to its nodes' capacity. A pool's share costs its overage rate on
+		// the expected egress past the allowance its nodes bring filled to
+		// Util, so a node bought or kept for its allowance alone earns
+		// nothing.
 		capRow := slices.Clone(capTerms[city])
 		slotRow := slices.Clone(slotTerms[city])
+		byPool := map[string][]highs.Term{}
+		rate, credit := map[string]float64{}, map[string]float64{}
+		member := func(o *fleet.Offering, mbps float64) string {
+			key := pool(o)
+			if key == "" || mbps <= 0 {
+				return key
+			}
+			allowance, r := o.Egress()
+			rate[key] = max(rate[key], r)
+			if a, ok := credit[key]; !ok || allowance/mbps < a {
+				credit[key] = allowance / mbps
+			}
+			return key
+		}
 		for _, r := range h.relays {
 			lo, cost := 0.0, c.keepCost(r, now, T)
 			if ingress[r.ID] > 0 {
@@ -595,15 +636,26 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 			k := m.Var(lo, 1, cost, highs.Binary)
 			keep[r.ID] = k
 			floor[city.Region()] = append(floor[city.Region()], highs.Term{V: k, C: 1})
-			capRow = append(capRow, highs.Term{V: k, C: -max(0, c.Util*r.CapacityMbps-float64(ingress[r.ID])*5)})
+			key := member(r.Offering, c.Util*r.CapacityMbps)
+			byPool[key] = append(byPool[key], highs.Term{V: k, C: -max(0, c.Util*r.CapacityMbps-float64(ingress[r.ID])*5)})
 			slotRow = append(slotRow, highs.Term{V: k, C: -fleet.MaxSwarms})
 		}
 		for _, o := range h.offers {
 			n := m.Var(0, float64(c.MaxBuy), c.buyCost(o, T), highs.Integer)
 			buy[o] = n
 			floor[city.Region()] = append(floor[city.Region()], highs.Term{V: n, C: 1})
-			capRow = append(capRow, highs.Term{V: n, C: -c.Util * o.CapacityMbps})
+			key := member(o, c.Util*o.CapacityMbps)
+			byPool[key] = append(byPool[key], highs.Term{V: n, C: -c.Util * o.CapacityMbps})
 			slotRow = append(slotRow, highs.Term{V: n, C: -fleet.MaxSwarms})
+		}
+		rho := 0.0
+		if hubNeed[city] > 0 {
+			rho = hubEgress[city] / hubNeed[city]
+		}
+		for _, key := range slices.Sorted(maps.Keys(byPool)) {
+			e := m.Var(0, math.Inf(1), T*rate[key]*max(0, rho-credit[key]), highs.Continuous)
+			m.Row(append(byPool[key], highs.Term{V: e, C: 1}), highs.LE, 0)
+			capRow = append(capRow, highs.Term{V: e, C: -1})
 		}
 		m.Row(capRow, highs.LE, 0)
 		m.Row(slotRow, highs.LE, 0)
@@ -659,21 +711,21 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 	return p, nil
 }
 
-// buyCost is a new node's charge over the horizon at full load, its
-// shortest billing included, with a premium for the capacity its lead
+// buyCost is a new node's charge over the horizon, its shortest billing
+// included and its traffic aside, with a premium for the capacity its lead
 // time loses.
 func (c *Controller) buyCost(o *fleet.Offering, T float64) float64 {
 	t := o.Term
 	hours := max(T, t.Increment.Hours(), t.Commitment.Hours())
 	dur := time.Duration(hours * float64(time.Hour))
 	if dur <= cloud.Month {
-		return 1.1 * o.Cost(dur, o.CapacityMbps)
+		return 1.1 * o.Cost(dur, 0)
 	}
-	return 1.1 * o.Cost(cloud.Month, o.CapacityMbps) * hours / cloud.Month.Hours()
+	return 1.1 * o.Cost(cloud.Month, 0) * hours / cloud.Month.Hours()
 }
 
 // keepCost is what keeping a relay through the horizon adds to its bill,
-// prorated past its paid time.
+// prorated past its paid time, its traffic aside.
 func (c *Controller) keepCost(r *fleet.RelayView, now time.Time, T float64) float64 {
 	if r.Offering == nil || math.IsInf(r.Offering.PerMbps, 0) || r.Offering.CapacityMbps <= 0 {
 		return 0
@@ -686,7 +738,30 @@ func (c *Controller) keepCost(r *fleet.RelayView, now time.Time, T float64) floa
 	if !from.Before(end) {
 		return 0
 	}
-	return r.Offering.PerMbps * r.Offering.CapacityMbps / cloud.Month.Hours() * end.Sub(from).Hours()
+	return r.Offering.Cost(cloud.Month, 0) / cloud.Month.Hours() * end.Sub(from).Hours()
+}
+
+// pool is the traffic pool o's egress is priced in: none if unmetered or
+// unknown, else its account's, or its location's for a location's or a
+// node's pool.
+func pool(o *fleet.Offering) string {
+	if o == nil || !o.Offer.Traffic.Metered {
+		return ""
+	}
+	if o.Offer.Traffic.Pool == cloud.PoolAccount {
+		return o.Account
+	}
+	return o.Account + "/" + o.Offer.Location
+}
+
+// overageRate is what an hour at a Mbps past its pool's allowance costs on
+// r; 0 if unmetered or unknown.
+func overageRate(r *fleet.RelayView) float64 {
+	if r.Offering == nil {
+		return 0
+	}
+	_, rate := r.Offering.Egress()
+	return rate
 }
 
 // apply keeps the relays the plan keeps or the lease plan holds, and until
@@ -705,6 +780,8 @@ func (c *Controller) apply(now time.Time, v *fleet.View) *fleet.Desired {
 		mbps  float64
 		slots int
 		kept  bool
+		// rate is the relay's overage rate.
+		rate float64
 	}
 	byHub := map[geo.City][]*budget{}
 	ingress := map[fleet.RelayID]int{}
@@ -728,7 +805,7 @@ func (c *Controller) apply(now time.Time, v *fleet.View) *fleet.Desired {
 		if c.runsOut(r, now) {
 			if c.counts(r, now) {
 				d.Routed[id] = true
-				byHub[r.Place.Hub] = append(byHub[r.Place.Hub], &budget{r: r, mbps: max(0, c.Util*r.CapacityMbps-float64(ingress[id])*5), slots: fleet.MaxSwarms})
+				byHub[r.Place.Hub] = append(byHub[r.Place.Hub], &budget{r: r, mbps: max(0, c.Util*r.CapacityMbps-float64(ingress[id])*5), slots: fleet.MaxSwarms, rate: overageRate(r)})
 			}
 			continue
 		}
@@ -759,7 +836,7 @@ func (c *Controller) apply(now time.Time, v *fleet.View) *fleet.Desired {
 		}
 		if r.Serving {
 			d.Routed[id] = true
-			byHub[r.Place.Hub] = append(byHub[r.Place.Hub], &budget{r: r, mbps: max(0, c.Util*r.CapacityMbps-float64(ingress[id])*5), slots: fleet.MaxSwarms, kept: staying})
+			byHub[r.Place.Hub] = append(byHub[r.Place.Hub], &budget{r: r, mbps: max(0, c.Util*r.CapacityMbps-float64(ingress[id])*5), slots: fleet.MaxSwarms, kept: staying, rate: overageRate(r)})
 		}
 	}
 
@@ -784,7 +861,8 @@ func (c *Controller) apply(now time.Time, v *fleet.View) *fleet.Desired {
 	}
 	slices.SortStableFunc(ds, func(a, b demand) int { return cmp.Compare(b.mbps, a.mbps) })
 	// Relays a swarm is on keep it first; then the largest demands take the
-	// relays with the most room.
+	// relays staying on, those with the cheapest traffic first, then the most
+	// room.
 	left := make([]float64, len(ds))
 	for i, d := range ds {
 		left[i] = d.mbps
@@ -807,7 +885,7 @@ func (c *Controller) apply(now time.Time, v *fleet.View) *fleet.Desired {
 			var pick *budget
 			for _, b := range byHub[d.city] {
 				if !want[d.s.ID][b.r.ID] && b.slots > 0 && b.mbps > 0 &&
-					(pick == nil || (b.kept && !pick.kept) || (b.kept == pick.kept && b.mbps > pick.mbps)) &&
+					(pick == nil || b.kept && !pick.kept || b.kept == pick.kept && (b.rate < pick.rate || b.rate == pick.rate && b.mbps > pick.mbps)) &&
 					(d.s.Ingress == nil || b.r.ID != *d.s.Ingress) {
 					pick = b
 				}

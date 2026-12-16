@@ -60,6 +60,23 @@ func (o *Offering) Cost(d time.Duration, mbps float64) float64 {
 	return b.Amount
 }
 
+// Egress is the offering's traffic terms in the base currency: the
+// allowance a node adds to its pool, as a mean rate over a Month, and an
+// hour at a Mbps past the pool's; 0 for both if unmetered, and +Inf for a
+// rate that can't be converted.
+func (o *Offering) Egress() (allowanceMbps, perMbpsHour float64) {
+	tr := o.Offer.Traffic
+	if !tr.Metered {
+		return 0, 0
+	}
+	allowanceMbps = float64(tr.Included) * 8 / 1e6 / cloud.Month.Seconds()
+	m, err := o.fx.Convert(tr.OveragePerGB)
+	if err != nil {
+		return allowanceMbps, math.Inf(1)
+	}
+	return allowanceMbps, m.Amount * time.Hour.Seconds() * 1e6 / 8 / 1e9
+}
+
 // offerings are a catalog's offers on each of their terms with their
 // places, capacities and prices.
 func offerings(account string, cat *cloud.Catalog, fx cloud.FX) []Offering {

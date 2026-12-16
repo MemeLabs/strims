@@ -25,12 +25,14 @@ var (
 	capped  = cloud.Term{Name: "hourly", Rate: usd(0.1), Increment: time.Hour, Commitment: time.Hour, Cap: &cloud.Money{Amount: 50, Currency: "USD"}}
 )
 
-// market sells one plan at London on term t, orderable while open is.
+// market sells one plan at London on term t, orderable while open is,
+// its egress billed as traffic says.
 type market struct {
-	name string
-	plan cloud.Plan
-	t    cloud.Term
-	open *bool
+	name    string
+	plan    cloud.Plan
+	t       cloud.Term
+	open    *bool
+	traffic cloud.Traffic
 }
 
 func sells(name string, mbps float64, t cloud.Term) *market {
@@ -43,7 +45,7 @@ func (m *market) Catalog(context.Context) (*cloud.Catalog, error) {
 	lat, lng := geo.London.Coords()
 	return &cloud.Catalog{
 		AsOf: t0, Plans: []cloud.Plan{m.plan}, Locations: []cloud.Location{{ID: "l", Lat: lat, Lng: lng}},
-		Offers: []cloud.Offer{{Plan: m.plan.ID, Location: "l", Terms: []cloud.Term{m.t}}},
+		Offers: []cloud.Offer{{Plan: m.plan.ID, Location: "l", Terms: []cloud.Term{m.t}, Traffic: m.traffic}},
 	}, nil
 }
 

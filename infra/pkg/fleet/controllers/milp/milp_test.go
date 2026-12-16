@@ -287,3 +287,66 @@ func TestApplyExhaustedRelayUncatalogedStoppedAndDrain(t *testing.T) {
 		t.Errorf("draining hourly keep=%v routed=%v, want kept and unrouted", d.Keep[drainingHourly.ID], d.Routed[drainingHourly.ID])
 	}
 }
+
+// meters sells a 1000 Mbps plan at $0.1 an hour, its egress pooled on the
+// account, each node adding mbps of allowance over a Month, at $0.01 a GB
+// past it.
+func meters(mbps float64) *market {
+	m := sells("metered", 1000, cloud.Term{Name: "hourly", Rate: usd(0.1), Increment: time.Hour, Commitment: time.Hour})
+	m.traffic = cloud.Traffic{Metered: true, Pool: cloud.PoolAccount, Included: uint64(mbps * 1e6 / 8 * cloud.Month.Seconds()), OveragePerGB: usd(0.01)}
+	return m
+}
+
+// TestTrafficPricedAtExpectedEgress: a swarm needing 500 Mbps draws 300
+// Mbps without Headroom. A metered node whose allowance takes 400 Mbps
+// carries most of it free, so it costs less than an unmetered one at $0.4
+// an hour. With 200 Mbps its overage costs more, and a second node's
+// allowance, bought for itself, earns nothing.
+func TestTrafficPricedAtExpectedEgress(t *testing.T) {
+	for _, tc := range []struct {
+		allowance float64
+		want      []string
+	}{{400, []string{"metered"}}, {200, []string{"free"}}} {
+		c := New()
+		if err := c.solver(); err != nil {
+			t.Skip(err)
+		}
+		e := newEnv(t0, sells("free", 1000, cloud.Term{Name: "hourly", Rate: usd(0.4), Increment: time.Hour, Commitment: time.Hour}), meters(tc.allowance))
+		e.tel.Swarms = []fleet.SwarmReport{{ID: "s", BitrateMbps: 5, Viewers: []fleet.PlaceCount{{Place: geo.At(geo.London), N: 100}}}}
+		p, err := c.solve(context.Background(), e, c.viewOf(t, e))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, b := range p.buys {
+			got = append(got, b.Account)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("allowance %v Mbps: bought %v, want %v", tc.allowance, got, tc.want)
+		}
+	}
+}
+
+// TestApplyFillsCheapTrafficFirst puts a swarm on the hub's unmetered relay
+// over a metered one with more room.
+func TestApplyFillsCheapTrafficFirst(t *testing.T) {
+	c := New()
+	e := newEnv(t0, sells("free", 500, hourly), meters(0))
+	for _, a := range []string{"free", "metered"} {
+		e.tel.Relays = append(e.tel.Relays, fleet.RelayReport{
+			ID: fleet.RelayID{Account: a, Node: "n"}, Location: "l", Plan: a, State: cloud.StateRunning, Serving: true,
+			CreatedAt: t0, PaidThrough: t0.Add(time.Hour),
+		})
+	}
+	e.tel.Swarms = []fleet.SwarmReport{{ID: "s", BitrateMbps: 5, Viewers: []fleet.PlaceCount{{Place: geo.At(geo.London), N: 100}}}}
+	v := c.viewOf(t, e)
+	keep := map[fleet.RelayID]bool{}
+	for id := range v.Relays {
+		keep[id] = true
+	}
+	c.plan = &plan{flows: map[fleet.SwarmID]map[geo.City]float64{"s": {geo.London: 300}}, keep: keep, viewers: map[fleet.SwarmID]float64{"s": 100}}
+	d := c.apply(t0, v)
+	if got, want := d.Swarms["s"], []fleet.RelayID{{Account: "free", Node: "n"}}; !slices.Equal(got, want) {
+		t.Errorf("s on %v, want %v", got, want)
+	}
+}
