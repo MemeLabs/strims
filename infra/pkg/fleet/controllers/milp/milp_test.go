@@ -327,6 +327,37 @@ func TestTrafficPricedAtExpectedEgress(t *testing.T) {
 	}
 }
 
+// TestPoolAllowanceTakesEgressOff: a pool's own allowance, whatever its
+// nodes, carries the swarm's 300 Mbps of expected egress free up to its
+// rate. At 400 Mbps the metered node costs least; at 100 Mbps its overage
+// on the other 200 costs more than the unmetered one.
+func TestPoolAllowanceTakesEgressOff(t *testing.T) {
+	for _, tc := range []struct {
+		free float64
+		want []string
+	}{{400, []string{"metered"}}, {100, []string{"free"}}} {
+		c := New()
+		if err := c.solver(); err != nil {
+			t.Skip(err)
+		}
+		pooled := meters(0)
+		pooled.traffic.PoolIncluded = uint64(tc.free * 1e6 / 8 * cloud.Month.Seconds())
+		e := newEnv(t0, sells("free", 1000, cloud.Term{Name: "hourly", Rate: usd(0.4), Increment: time.Hour, Commitment: time.Hour}), pooled)
+		e.tel.Swarms = []fleet.SwarmReport{{ID: "s", BitrateMbps: 5, Viewers: []fleet.PlaceCount{{Place: geo.At(geo.London), N: 100}}}}
+		p, err := c.solve(context.Background(), e, c.viewOf(t, e))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, b := range p.buys {
+			got = append(got, b.Account)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("pool allowance %v Mbps: bought %v, want %v", tc.free, got, tc.want)
+		}
+	}
+}
+
 // TestApplyFillsCheapTrafficFirst puts a swarm on the hub's unmetered relay
 // over a metered one with more room.
 func TestApplyFillsCheapTrafficFirst(t *testing.T) {

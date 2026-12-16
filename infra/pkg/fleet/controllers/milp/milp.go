@@ -602,13 +602,17 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 		}
 	}
 	floor := map[string][]highs.Term{}
+	// freeTerms are each pool's egress within its own allowance, by hub;
+	// free is that allowance as a mean rate.
+	freeTerms, free := map[string][]highs.Term{}, map[string]float64{}
 	for _, city := range cities {
 		h := hubs[city]
 		// The hub's flows are shared among its nodes' traffic pools, each up
 		// to its nodes' capacity. A pool's share costs its overage rate on
 		// the expected egress past the allowance its nodes bring filled to
 		// Util, so a node bought or kept for its allowance alone earns
-		// nothing.
+		// nothing; a pool's own allowance takes egress off that across its
+		// hubs.
 		capRow := slices.Clone(capTerms[city])
 		slotRow := slices.Clone(slotTerms[city])
 		byPool := map[string][]highs.Term{}
@@ -622,6 +626,9 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 			rate[key] = max(rate[key], r)
 			if a, ok := credit[key]; !ok || allowance/mbps < a {
 				credit[key] = allowance / mbps
+			}
+			if f := o.PoolFreeMbps(); f > 0 {
+				free[key] = max(free[key], f)
 			}
 			return key
 		}
@@ -656,9 +663,17 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 			e := m.Var(0, math.Inf(1), T*rate[key]*max(0, rho-credit[key]), highs.Continuous)
 			m.Row(append(byPool[key], highs.Term{V: e, C: 1}), highs.LE, 0)
 			capRow = append(capRow, highs.Term{V: e, C: -1})
+			if free[key] > 0 {
+				f := m.Var(0, math.Inf(1), -T*rate[key], highs.Continuous)
+				m.Row([]highs.Term{{V: f, C: 1}, {V: e, C: -max(0, rho-credit[key])}}, highs.LE, 0)
+				freeTerms[key] = append(freeTerms[key], highs.Term{V: f, C: 1})
+			}
 		}
 		m.Row(capRow, highs.LE, 0)
 		m.Row(slotRow, highs.LE, 0)
+	}
+	for _, key := range slices.Sorted(maps.Keys(freeTerms)) {
+		m.Row(freeTerms[key], highs.LE, free[key])
 	}
 
 	for _, region := range c.Floor {
@@ -718,10 +733,17 @@ func (c *Controller) buyCost(o *fleet.Offering, T float64) float64 {
 	t := o.Term
 	hours := max(T, t.Increment.Hours(), t.Commitment.Hours())
 	dur := time.Duration(hours * float64(time.Hour))
+	var cost float64
 	if dur <= cloud.Month {
-		return 1.1 * o.Cost(dur, 0)
+		cost = 1.1 * o.Cost(dur, 0)
+	} else {
+		cost = 1.1 * o.Cost(cloud.Month, 0) * hours / cloud.Month.Hours()
 	}
-	return 1.1 * o.Cost(cloud.Month, 0) * hours / cloud.Month.Hours()
+	if cost == 0 {
+		// A free node is bought only for capacity the plan uses.
+		return 1e-3
+	}
+	return cost
 }
 
 // keepCost is what keeping a relay through the horizon adds to its bill,

@@ -77,6 +77,16 @@ func (o *Offering) Egress() (allowanceMbps, perMbpsHour float64) {
 	return allowanceMbps, m.Amount * time.Hour.Seconds() * 1e6 / 8 / 1e9
 }
 
+// PoolFreeMbps is the egress the offering's pool includes beside its
+// nodes' allowances, as a mean rate over a Month; 0 if unmetered.
+func (o *Offering) PoolFreeMbps() float64 {
+	tr := o.Offer.Traffic
+	if !tr.Metered {
+		return 0
+	}
+	return float64(tr.PoolIncluded) * 8 / 1e6 / cloud.Month.Seconds()
+}
+
 // offerings are a catalog's offers on each of their terms with their
 // places, capacities and prices.
 func offerings(account string, cat *cloud.Catalog, fx cloud.FX) []Offering {
