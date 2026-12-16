@@ -128,10 +128,20 @@ Forward-looking work only. What exists is described by the code.
   blocks' expected egress past its nodes' allowance at `Util`); today it
   prices them a month at `Util` load, overage included.
 - milp: forecast from each region's daily profile, learned from telemetry.
-- milp: spend a pool's own allowance (Oracle's free 10 TB a month) from
-  the month's use so far; today it takes the allowance off as a flat
-  rate over the month, so a month whose traffic peaks late pays overage
-  the plan never priced.
+- milp: price each node's traffic from the egress it is expected to
+  send, learned from its own history by hour of day and by whether it was
+  routed, and each pool's allowance as the period's budget: its use so far
+  (`cloud.Usage`, carried in the view; the sim's accounts report only
+  `Accrued`, so they report their pools and nodes as the drivers do) plus
+  its expected egress to the period's end gives each TB's expected
+  overage. Encode no rule for any kind of node: from those prices alone,
+  a node free to run whose overage is dear should come out kept all month
+  and used off-peak. Today milp prices a pool's egress from its plan's
+  flows, past an allowance taken off as a flat rate, and never sees what a
+  node sent: Oracle's free node, kept as the ingress of 29-100 % of
+  swarm-ticks, carried 10-49 TB a month against its free 10 TB in the
+  month tiers. Gate it on those tiers against main, and look at when in
+  the day the free node's egress falls.
 - milp: tune its knobs on seeds held out from the comparisons.
 - milp: find why the lease plan raises big swarms' stalls when it holds
   small month-term nodes (sold-out with the ovh_*_vps accounts capped at 0
