@@ -77,8 +77,9 @@ Forward-looking work only. What exists is described by the code.
   viewers upload under a bitrate each, so only viewers on uplinks several
   bitrates wide beside a starved relay would show them.
 - Convert real viewer counts to the demand trace, once there is data.
-- Add a scenario with the accounts' real limits, and one with an event
-  announced ahead.
+- Add Vultr's and the OVH VPS accounts' node limits to the snapshot
+  (`drivers/snapshot_test.go`'s limits), as Hetzner's are.
+- Add a scenario with an event announced ahead.
 - Bill OVH VPSes as OVH does: the first payment is a full month, and a
   bought VPS's `serviceInfos` shows whether renewals then fall on the 1st.
 - Draw each offer's stock from its fitted windows, in place of the
@@ -129,6 +130,6 @@ Forward-looking work only. What exists is described by the code.
   share) and `Util` (0.7), which together plan ~2.4× the expected relay
   egress, against the planning capacity (`fleet.Capacity`); the fitted
   stall curve's knee is at slack 0.96. In the month scenario (18 days,
-  seed 1) plain milp runs at 0.22 of its capacity on 59 relays at peak,
-  5.1 % of its viewer-minutes bad, and carrying the same egress on d2-8
+  seed 1) plain milp runs at 0.22 of its capacity on 55 relays at peak,
+  4.7 % of its viewer-minutes bad, and carrying the same egress on d2-8
   at 70 % would cost 14 % of its bill.
