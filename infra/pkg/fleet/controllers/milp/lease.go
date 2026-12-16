@@ -371,6 +371,11 @@ func (c *Controller) leaseSolve(ctx context.Context, env fleet.Env, v *fleet.Vie
 	if len(holdVar)+len(keepVar) == 0 {
 		return lp, nil
 	}
+	var holds []*fleet.Offering
+	for _, city := range slices.Sorted(maps.Keys(hubs)) {
+		holds = append(holds, hubs[city].holds...)
+	}
+	fitQuotas(&m, v, holds, holdVar)
 	sol, err := highs.Solve(ctx, c.Highs, &m, highs.Options{Gap: c.Gap, AbsGap: c.AbsGap, MaxNodes: c.MaxNodes})
 	if err != nil {
 		return nil, fmt.Errorf("milp: lease: %w", err)

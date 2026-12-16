@@ -675,6 +675,11 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 	for _, key := range slices.Sorted(maps.Keys(freeTerms)) {
 		m.Row(freeTerms[key], highs.LE, free[key])
 	}
+	var offers []*fleet.Offering
+	for _, city := range cities {
+		offers = append(offers, hubs[city].offers...)
+	}
+	fitQuotas(&m, v, offers, buy)
 
 	for _, region := range c.Floor {
 		if len(floor[region]) > 0 {
@@ -724,6 +729,24 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 		}
 	}
 	return p, nil
+}
+
+// fitQuotas bounds the nodes bought of offers, buy's, to what their
+// accounts' quotas have left.
+func fitQuotas(m *highs.Model, v *fleet.View, offers []*fleet.Offering, buy map[*fleet.Offering]highs.Var) {
+	for _, a := range slices.Sorted(maps.Keys(v.Quotas)) {
+		for _, q := range v.Quotas[a] {
+			var row []highs.Term
+			for _, o := range offers {
+				if n := q.Of(o.Plan); n > 0 && o.Account == a && (q.Location == "" || q.Location == o.Offer.Location) {
+					row = append(row, highs.Term{V: buy[o], C: float64(n)})
+				}
+			}
+			if len(row) > 0 {
+				m.Row(row, highs.LE, float64(max(0, q.Limit-q.Used)))
+			}
+		}
+	}
 }
 
 // buyCost is a new node's charge over the horizon, its shortest billing

@@ -23,6 +23,8 @@ type View struct {
 	// Down are the accounts whose catalog or availability failed: their
 	// offers are left out, their relays kept.
 	Down []string
+	// Quotas are each account's limits on its nodes.
+	Quotas map[string][]cloud.Quota
 }
 
 // RelayView is a relay's report and what its catalog says of it.
@@ -110,7 +112,7 @@ func (vw *Viewer) View(ctx context.Context, env Env) (*View, error) {
 		}
 		total += len(vw.offerings[name])
 	}
-	v := &View{Telemetry: env.Telemetry(), Relays: map[RelayID]*RelayView{}, Offerings: make([]*Offering, 0, total)}
+	v := &View{Telemetry: env.Telemetry(), Relays: map[RelayID]*RelayView{}, Offerings: make([]*Offering, 0, total), Quotas: map[string][]cloud.Quota{}}
 	for _, r := range v.Telemetry.Relays {
 		pl := vw.plans[r.ID.Account][r.Plan]
 		place, hasLoc := vw.places[r.ID.Account][r.Location]
@@ -133,6 +135,9 @@ func (vw *Viewer) View(ctx context.Context, env Env) (*View, error) {
 			}
 			v.Down = append(v.Down, p.Name())
 			continue
+		}
+		if len(av.Quotas) > 0 {
+			v.Quotas[p.Name()] = av.Quotas
 		}
 		os := vw.offerings[p.Name()]
 		orderable := make(map[cloud.PlanAt]bool, len(av.Orderable))

@@ -26,13 +26,14 @@ var (
 )
 
 // market sells one plan at London on term t, orderable while open is,
-// its egress billed as traffic says.
+// its egress billed as traffic says, within quotas.
 type market struct {
 	name    string
 	plan    cloud.Plan
 	t       cloud.Term
 	open    *bool
 	traffic cloud.Traffic
+	quotas  []cloud.Quota
 }
 
 func sells(name string, mbps float64, t cloud.Term) *market {
@@ -50,7 +51,7 @@ func (m *market) Catalog(context.Context) (*cloud.Catalog, error) {
 }
 
 func (m *market) Availability(context.Context) (*cloud.Availability, error) {
-	av := &cloud.Availability{}
+	av := &cloud.Availability{Quotas: m.quotas}
 	if m.open == nil || *m.open {
 		av.Orderable = []cloud.PlanAt{{Plan: m.plan.ID, Location: "l"}}
 	}

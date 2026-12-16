@@ -381,3 +381,33 @@ func TestApplyFillsCheapTrafficFirst(t *testing.T) {
 		t.Errorf("s on %v, want %v", got, want)
 	}
 }
+
+// TestSolveBuysWithinQuota: a swarm needs two nodes' capacity. A cheap
+// offer's quota has room for one more node, so the solve buys one and keeps
+// the dear relay whose paid hour ends, not two that can't both be ordered.
+func TestSolveBuysWithinQuota(t *testing.T) {
+	c := New()
+	if err := c.solver(); err != nil {
+		t.Skip(err)
+	}
+	c.Floor = []string{"europe"}
+	cheap := sells("cheap", 1000, cloud.Term{Name: "hourly", Rate: usd(0.05), Increment: time.Hour, Commitment: time.Hour})
+	cheap.quotas = []cloud.Quota{{Resource: cloud.ResourceInstances, Limit: 1}}
+	e := newEnv(t0, sells("dear", 1000, cloud.Term{Name: "hourly", Rate: usd(2), Increment: time.Hour, Commitment: time.Hour}), cheap)
+	dear := fleet.RelayID{Account: "dear", Node: "n1"}
+	e.tel.Relays = []fleet.RelayReport{{
+		ID: dear, Location: "l", Plan: "dear", Term: "hourly", State: cloud.StateRunning, Serving: true,
+		CreatedAt: t0.Add(-time.Hour), PaidThrough: t0,
+	}}
+	e.tel.Swarms = []fleet.SwarmReport{{ID: "s", BitrateMbps: 5, Relays: []fleet.RelayID{dear}, Viewers: []fleet.PlaceCount{{Place: geo.At(geo.London), N: 250}}}}
+	p, err := c.solve(context.Background(), e, c.viewOf(t, e))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.keep[dear] {
+		t.Errorf("let the dear relay go")
+	}
+	if len(p.buys) != 1 || p.buys[0].Account != "cheap" {
+		t.Errorf("bought %+v, want one cheap node", p.buys)
+	}
+}
