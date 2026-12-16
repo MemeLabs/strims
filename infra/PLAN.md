@@ -99,9 +99,10 @@ Forward-looking work only. What exists is described by the code.
   so its swarms' relay share falls and milp buys less while their viewers
   stall. A saturated relay uploads 0.92 of its uplink (strims-sim's flow,
   `RelayUse`), so the test has 2 % to spare.
-- milp: price traffic by account pool in the objective, beside the full-load
-  price per Mbps it picks offers by: egress past the allowances is $3,005
-  of plain milp's $3,518 bill in the month scenario (seed 1).
+- milp's lease plan: price holds and layers at their compute, and their
+  traffic as the hourly solve does (each pool's overage rate on the
+  blocks' expected egress past its nodes' allowance at `Util`); today it
+  prices them a month at `Util` load, overage included.
 - milp: forecast from each region's daily profile, learned from telemetry.
 - milp: tune its knobs on seeds held out from the comparisons.
 - milp: find why the lease plan raises big swarms' stalls when it holds
@@ -128,6 +129,6 @@ Forward-looking work only. What exists is described by the code.
   share) and `Util` (0.7), which together plan ~2.4× the expected relay
   egress, against the planning capacity (`fleet.Capacity`); the fitted
   stall curve's knee is at slack 0.96. In the month scenario (18 days,
-  seed 1) plain milp runs at 0.24 of its capacity on 53 relays at peak,
-  7.7 % of its viewer-minutes bad, and carrying the same egress on d2-8
-  at 70 % would cost 9 % of its bill.
+  seed 1) plain milp runs at 0.22 of its capacity on 59 relays at peak,
+  5.1 % of its viewer-minutes bad, and carrying the same egress on d2-8
+  at 70 % would cost 14 % of its bill.
