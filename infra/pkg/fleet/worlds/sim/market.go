@@ -420,7 +420,8 @@ func (a *account) Usage(context.Context) (*cloud.Usage, error) {
 	m := time.Date(a.s.now.Year(), a.s.now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	c := a.bill.Charges(a.s.now)
 	total := c.Total()
-	return &cloud.Usage{AsOf: a.s.now, PeriodStart: m, PeriodEnd: m.AddDate(0, 1, 0), Accrued: &total}, nil
+	pools, nodes := a.bill.Usage(a.s.now)
+	return &cloud.Usage{AsOf: a.s.now, PeriodStart: m, PeriodEnd: m.AddDate(0, 1, 0), Pools: pools, Nodes: nodes, Accrued: &total}, nil
 }
 
 // advance moves the account's nodes through their states to now.

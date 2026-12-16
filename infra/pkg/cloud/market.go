@@ -223,8 +223,10 @@ type Usage struct {
 type TrafficPool struct {
 	Scope PoolScope
 	// Location is set for PoolLocation and Node for PoolNode.
-	Location     string
-	Node         string
+	Location string
+	Node     string
+	// Included is the allowance accrued so far this period, the pool's own
+	// included.
 	Included     uint64
 	Used         uint64
 	OveragePerGB Money

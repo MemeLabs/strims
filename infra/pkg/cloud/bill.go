@@ -283,13 +283,6 @@ func (n *billed) chargesTo(owed, life time.Time) Charges {
 
 // traffic is the overage of every pool in every month through at.
 func (b *Bill) traffic(at time.Time) float64 {
-	type pool struct {
-		traffic   Traffic
-		allowance float64
-		// free is the pool's own allowance, beside its nodes'.
-		free float64
-		used float64
-	}
 	var first time.Time
 	for _, n := range b.nodes {
 		if first.IsZero() || n.created.Before(first) {
@@ -298,38 +291,77 @@ func (b *Bill) traffic(at time.Time) float64 {
 	}
 	var total float64
 	for m := monthOf(first); !first.IsZero() && !m.After(at); m = nextMonth(m) {
-		pools := map[string]*pool{}
-		var keys []string
-		for _, n := range b.nodes {
-			tr := n.offer.Traffic
-			if !tr.Metered || n.created.After(at) {
-				continue
-			}
-			key := "account"
-			switch tr.Pool {
-			case PoolNode:
-				key = "node/" + n.id
-			case PoolLocation:
-				key = "location/" + n.location
-			}
-			p, ok := pools[key]
-			if !ok {
-				p = &pool{traffic: tr}
-				pools[key] = p
-				keys = append(keys, key)
-			}
-			p.used += float64(n.egress[m])
-			if d := overlap(n.created, n.lived(at), m, nextMonth(m)); d > 0 {
-				p.allowance += allowance(tr, d)
-				p.free = max(p.free, float64(tr.PoolIncluded))
-			}
-		}
-		for _, k := range keys {
-			p := pools[k]
+		for _, p := range b.pools(m, at) {
 			total += overage(p.traffic, p.used, p.allowance+p.free)
 		}
 	}
 	return total
+}
+
+// pool is a traffic pool's billing month.
+type pool struct {
+	TrafficPool
+	traffic Traffic
+	// allowance is what its nodes added; free is the pool's own.
+	allowance, free, used float64
+	// billed is whether a node of it existed in the month.
+	billed bool
+}
+
+// pools are the metered pools of month m as at at, in the order their
+// first nodes started.
+func (b *Bill) pools(m, at time.Time) []*pool {
+	by := map[string]*pool{}
+	var ps []*pool
+	for _, n := range b.nodes {
+		tr := n.offer.Traffic
+		if !tr.Metered || n.created.After(at) {
+			continue
+		}
+		key, tp := "account", TrafficPool{Scope: PoolAccount}
+		switch tr.Pool {
+		case PoolNode:
+			key, tp = "node/"+n.id, TrafficPool{Scope: PoolNode, Node: n.id}
+		case PoolLocation:
+			key, tp = "location/"+n.location, TrafficPool{Scope: PoolLocation, Location: n.location}
+		}
+		p, ok := by[key]
+		if !ok {
+			tp.OveragePerGB = tr.OveragePerGB
+			p = &pool{TrafficPool: tp, traffic: tr}
+			by[key] = p
+			ps = append(ps, p)
+		}
+		p.used += float64(n.egress[m])
+		if d := overlap(n.created, n.lived(at), m, nextMonth(m)); d > 0 {
+			p.allowance += allowance(tr, d)
+			p.free = max(p.free, float64(tr.PoolIncluded))
+			p.billed = true
+		}
+	}
+	return ps
+}
+
+// Usage is at's billing month through at: its metered pools, their
+// allowances accrued so far, and the egress of the nodes billed in it.
+func (b *Bill) Usage(at time.Time) ([]TrafficPool, []NodeUsage) {
+	m := monthOf(at)
+	var pools []TrafficPool
+	for _, p := range b.pools(m, at) {
+		if !p.billed {
+			continue
+		}
+		tp := p.TrafficPool
+		tp.Included, tp.Used = uint64(p.allowance+p.free), uint64(p.used)
+		pools = append(pools, tp)
+	}
+	var nodes []NodeUsage
+	for _, n := range b.nodes {
+		if !n.created.After(at) && overlap(n.created, n.lived(at), m, nextMonth(m)) > 0 {
+			nodes = append(nodes, NodeUsage{Node: n.id, EgressBytes: n.egress[m]})
+		}
+	}
+	return pools, nodes
 }
 
 // termCharge is what n increments started in one billing month cost.

@@ -208,3 +208,65 @@ func TestBillKeepAndPaidThrough(t *testing.T) {
 		t.Error("a bill took two currencies")
 	}
 }
+
+// TestBillUsage reports a month's pools with the allowance accrued through
+// now, the month's egress alone, and the nodes billed in it.
+func TestBillUsage(t *testing.T) {
+	monthly := cloud.Term{Name: "monthly", Rate: usd(30), Increment: cloud.Month, Commitment: cloud.Month}
+	pooled := cloud.Offer{Traffic: cloud.Traffic{Metered: true, Pool: cloud.PoolAccount, Included: 730e9, Prorated: true, OveragePerGB: usd(0.01)}}
+	perNode := cloud.Offer{Traffic: cloud.Traffic{Metered: true, Pool: cloud.PoolNode, Included: 1e12, OveragePerGB: usd(0.001)}}
+	day := 24 * time.Hour
+	b := cloud.NewBill()
+	for _, n := range []struct {
+		id       string
+		o        cloud.Offer
+		from, to time.Time
+		egress   uint64
+	}{
+		{"a", pooled, jan, time.Time{}, 2e11},
+		{"b", pooled, jan.Add(-20 * day), jan.Add(5 * day), 0},
+		{"c", perNode, jan, time.Time{}, 3e11},
+		{"gone", perNode, jan.Add(-20 * day), jan.Add(-10 * day), 0},
+	} {
+		if err := b.Start(n.id, n.o, monthly, false, n.from); err != nil {
+			t.Fatal(err)
+		}
+		if n.egress > 0 {
+			b.Egress(n.id, n.egress, n.from.Add(time.Hour))
+		}
+		if !n.to.IsZero() {
+			b.Stop(n.id, n.to)
+		}
+	}
+	b.Egress("b", 5e11, jan.Add(-time.Hour))
+	pools, nodes := b.Usage(jan.Add(10 * day))
+	want := []cloud.TrafficPool{
+		// 1 GB an hour accrues over a's 240 hours and b's 120 this month.
+		{Scope: cloud.PoolAccount, Included: 360e9, Used: 2e11, OveragePerGB: usd(0.01)},
+		{Scope: cloud.PoolNode, Node: "c", Included: 1e12, Used: 3e11, OveragePerGB: usd(0.001)},
+	}
+	if len(pools) != len(want) {
+		t.Fatalf("pools %+v, want %+v", pools, want)
+	}
+	for i := range want {
+		if pools[i] != want[i] {
+			t.Errorf("pool %d: %+v, want %+v", i, pools[i], want[i])
+		}
+	}
+	wantNodes := []cloud.NodeUsage{{Node: "a", EgressBytes: 2e11}, {Node: "b"}, {Node: "c", EgressBytes: 3e11}}
+	if len(nodes) != len(wantNodes) {
+		t.Fatalf("nodes %+v, want %+v", nodes, wantNodes)
+	}
+	for i := range wantNodes {
+		if nodes[i] != wantNodes[i] {
+			t.Errorf("node %d: %+v, want %+v", i, nodes[i], wantNodes[i])
+		}
+	}
+	free := cloud.NewBill()
+	if err := free.Start("f", cloud.Offer{Traffic: cloud.Traffic{Metered: true, Pool: cloud.PoolAccount, PoolIncluded: 1e13, OveragePerGB: usd(0.0085)}}, monthly, false, jan); err != nil {
+		t.Fatal(err)
+	}
+	if pools, _ := free.Usage(jan.Add(day)); len(pools) != 1 || pools[0].Included != 1e13 {
+		t.Errorf("free tier pools %+v, want its whole allowance from the start", pools)
+	}
+}

@@ -4,7 +4,9 @@
 package sim_test
 
 import (
+	"context"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -165,4 +167,41 @@ func TestOracle(t *testing.T) {
 			t.Error("a scored run has an oracle")
 		}
 	}}, sim.Options{Trace: oneStream(demand.HomeSeed, 20, 4.5, geo.Tokyo, 7, 3)})
+}
+
+// TestUsageReportsTheBill: an account reports a node pool per Hetzner node,
+// its allowance accrued so far and its egress, as the node's.
+func TestUsageReportsTheBill(t *testing.T) {
+	sc := unit(t, "initial: [{account: hetzner, location: fsn1, plan: cx23, routed: true}]\n")
+	var u *cloud.Usage
+	var included uint64
+	var at time.Duration
+	run(t, sc, &script{do: func(env fleet.Env, d *fleet.Desired, step int) {
+		assignAll(env, d, step)
+		if step != 50 {
+			return
+		}
+		a := env.Accounts().List[0]
+		var err error
+		if u, err = a.Usage(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		cat, _ := a.Catalog(context.Background())
+		for _, o := range cat.Offers {
+			if o.Plan == "cx23" && o.Location == "fsn1" {
+				included = o.Traffic.Included
+			}
+		}
+		at = env.Now().Sub(time.Date(2027, 1, 4, 0, 0, 0, 0, time.UTC))
+	}}, sim.Options{Trace: oneStream(demand.CloudIngress, 0, 4.5, geo.London, 50, 60)})
+	if u == nil || len(u.Pools) != 1 || len(u.Nodes) != 1 {
+		t.Fatalf("usage %+v", u)
+	}
+	p, n := u.Pools[0], u.Nodes[0]
+	if p.Scope != cloud.PoolNode || p.Node != n.Node || p.Used != n.EgressBytes || n.EgressBytes == 0 {
+		t.Errorf("pool %+v, node %+v: want the node's own pool, its egress used", p, n)
+	}
+	if want := float64(included) * float64(at) / float64(cloud.Month); math.Abs(float64(p.Included)-want) > 1 {
+		t.Errorf("included %d, want %.0f accrued over %v", p.Included, want, at)
+	}
 }
