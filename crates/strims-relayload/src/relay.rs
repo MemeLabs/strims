@@ -35,19 +35,20 @@ use tokio_tungstenite::tungstenite::{self, Message};
 pub const RULE_LABEL: &str = "fleetd";
 
 /// The relay's metrics fields [`Relay::watch`] reads.
-pub const WATCH_FIELDS: [&str; 12] = [
+pub const WATCH_FIELDS: [&str; 13] = [
     "time",
     "memory.live_bytes",
     "node.driver.bytes_written",
     "node.host.links_active",
     "node.links.transmit_pending",
+    "node.runner.peers.host_id",
     "node.runner.peers.queues.dropped",
     "node.runner.swarms.id",
     "node.runner.swarms.upload_bytes",
     "node.runner.swarms.channels",
     "node.runner.swarms.readers",
-    "node.runner.swarms.push.late",
-    "node.runner.swarms.push.shed",
+    "node.runner.swarms.push.sheds_sent",
+    "node.runner.swarms.push.stale_drops",
 ];
 
 /// How a relay process runs: its store, device name, servers and the
@@ -124,8 +125,10 @@ pub struct SwarmSample {
     pub channels: u64,
     /// Its readers on the relay itself.
     pub readers: u64,
-    pub push_late: u64,
-    pub push_shed: u64,
+    /// Subscribers it closed because its uplink saturated.
+    pub sheds_sent: u64,
+    /// Pushes it dropped for waiting past ppspp's `PUSH_STALE`.
+    pub stale_drops: u64,
 }
 
 /// The relay's counters at one snapshot of its metrics. Counters are
@@ -140,8 +143,8 @@ pub struct RelaySample {
     pub links: u64,
     /// Bytes queued on its links, summed.
     pub transmit_pending_bytes: u64,
-    /// Data its peers' queues dropped, summed over the peers it has.
-    pub queue_dropped: u64,
+    /// Data each peer's queues dropped, by the peer's host id.
+    pub queue_dropped: Vec<(Vec<u8>, u64)>,
     /// The heap's live bytes; `None` where the relay counts none.
     pub memory_bytes: Option<u64>,
     pub swarms: Vec<SwarmSample>,
@@ -162,12 +165,11 @@ impl RelaySample {
                 .map_or(0, |h| h.links_active),
             transmit_pending_bytes: node
                 .map_or(0, |n| n.links.iter().map(|l| l.transmit_pending).sum()),
-            queue_dropped: runner.map_or(0, |r| {
+            queue_dropped: runner.map_or_else(Vec::new, |r| {
                 r.peers
                     .iter()
-                    .filter_map(|p| p.queues.as_ref())
-                    .map(|q| q.dropped)
-                    .sum()
+                    .filter_map(|p| Some((p.host_id.clone(), p.queues.as_ref()?.dropped)))
+                    .collect()
             }),
             memory_bytes: m.memory.as_ref().map(|mm| mm.live_bytes),
             swarms: runner.map_or_else(Vec::new, |r| {
@@ -178,8 +180,8 @@ impl RelaySample {
                         upload_bytes: s.upload_bytes,
                         channels: s.channels,
                         readers: s.readers,
-                        push_late: s.push.as_ref().map_or(0, |p| p.late),
-                        push_shed: s.push.as_ref().map_or(0, |p| p.shed),
+                        sheds_sent: s.push.as_ref().map_or(0, |p| p.sheds_sent),
+                        stale_drops: s.push.as_ref().map_or(0, |p| p.stale_drops),
                     })
                     .collect()
             }),

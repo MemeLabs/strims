@@ -6351,7 +6351,7 @@ description = "The relay process's busiest thread's CPU over the knee step's win
 [rows.bound]
 sims = ["relayload"]
 type = "text"
-description = "What ended the ramp past its knee: cpu (the relay's busiest thread at 0.9 of a core or more, or the process at 0.9 of the host's CPUs), loadgen (the load generator's CPU past 0.85 of its CPUs, so the knee is a lower bound), max_viewers (the ramp reached its cap healthy), or other."
+description = "What ended the ramp: two unhealthy steps in a row, as cpu where in the first unhealthy step past the knee the relay's busiest thread was at 0.9 of a core or more or the process at 0.9 of the host's CPUs, else other; loadgen (the load generator's CPU past 0.85 of its CPUs, so the knee is a lower bound); max_viewers (the ramp reached its cap); or deadline (its next step would have ended past the run's deadline)."
 
 [rows.viewer_served_bytes]
 sims = ["relayload"]
@@ -6453,19 +6453,19 @@ description = "The bytes waiting to be sent on the relay's links at the second's
 sims = ["relayload"]
 type = "int"
 none = "empty"
-description = "The messages the relay's peer queues dropped in the second, summed over its peers; empty where the relay's metrics missed the second."
+description = "The messages the relay's peer queues dropped in the second, summed over the peers it had at the second's end (a new one's from 0); empty where the relay's metrics missed the second."
 
-[columns.relayload_seconds.push_late]
+[columns.relayload_seconds.sheds_sent]
 sims = ["relayload"]
 type = "int"
 none = "empty"
-description = "The relay's swarms' pushes counted late in the second, summed over its swarms; empty where the relay's metrics missed the second."
+description = "The subscribers the relay closed in the second because its uplink saturated (ppspp's PushStats sheds_sent), summed over its swarms; empty where the relay's metrics missed the second."
 
-[columns.relayload_seconds.push_shed]
+[columns.relayload_seconds.stale_drops]
 sims = ["relayload"]
 type = "int"
 none = "empty"
-description = "The relay's swarms' pushes shed in the second, summed over its swarms; empty where the relay's metrics missed the second."
+description = "The pushes the relay dropped in the second for waiting longer than ppspp's PUSH_STALE (PushStats' stale_drops), summed over its swarms; empty where the relay's metrics missed the second."
 
 [columns.relayload_seconds.memory_bytes]
 sims = ["relayload"]
@@ -6479,7 +6479,7 @@ sims = ["relayload"]
 type = "num"
 unit = "cores"
 none = "empty"
-description = "The load generator process's CPU in the second, its viewers' and its home's threads, in cores; empty where it wasn't sampled."
+description = "The load generator's CPU in the second, its viewers' process and its home's, in cores; empty where it wasn't sampled."
 
 [columns.relayload_seconds.lag_p50_ms]
 sims = ["relayload"]
@@ -6498,7 +6498,7 @@ description = "The 99th percentile of the unit records' lags read in the second,
 [columns.relayload_seconds.stalled_viewers]
 sims = ["relayload"]
 type = "int"
-description = "The viewers whose playout, at the sims' first delay, was stalled at some point in the second."
+description = "The viewers whose playout, at the sims' first delay, was stalled at some point in the second, a viewer not yet playing 3 s after it started joining counted stalled."
 
 [tables.relayload_stream_seconds]
 sims = ["relayload"]
@@ -6553,17 +6553,17 @@ unit = "bytes/s"
 none = "empty"
 description = "The DATA and INTEGRITY bytes the relay wrote in the stream's swarm in the second (its swarm's upload_bytes); empty where the relay's metrics missed the second or the swarm."
 
-[columns.relayload_stream_seconds.push_late]
+[columns.relayload_stream_seconds.sheds_sent]
 sims = ["relayload"]
 type = "int"
 none = "empty"
-description = "The relay's pushes in the stream's swarm counted late in the second; empty where the relay's metrics missed the second or the swarm."
+description = "The subscribers the relay closed in the stream's swarm in the second because its uplink saturated (PushStats' sheds_sent); empty where the relay's metrics missed the second or the swarm."
 
-[columns.relayload_stream_seconds.push_shed]
+[columns.relayload_stream_seconds.stale_drops]
 sims = ["relayload"]
 type = "int"
 none = "empty"
-description = "The relay's pushes in the stream's swarm shed in the second; empty where the relay's metrics missed the second or the swarm."
+description = "The pushes the relay dropped in the stream's swarm in the second for waiting longer than ppspp's PUSH_STALE (PushStats' stale_drops); empty where the relay's metrics missed the second or the swarm."
 
 [columns.relayload_stream_seconds.lag_p50_ms]
 sims = ["relayload"]
@@ -6582,7 +6582,7 @@ description = "The 99th percentile of the unit records' lags the stream's viewer
 [columns.relayload_stream_seconds.stalled_viewers]
 sims = ["relayload"]
 type = "int"
-description = "The stream's viewers whose playout, at the sims' first delay, was stalled at some point in the second."
+description = "The stream's viewers whose playout, at the sims' first delay, was stalled at some point in the second, a viewer not yet playing 3 s after it started joining counted stalled."
 
 [tables.relayload_steps]
 sims = ["relayload"]
@@ -6599,7 +6599,7 @@ description = "The step, from 0."
 [columns.relayload_steps.viewers]
 sims = ["relayload"]
 type = "int"
-description = "The viewers the ramp had started by the step's end, fixed and weighted."
+description = "The viewers that had started joining by the step's end, fixed and weighted: fewer than the ramp's schedule where joins waited for the join cap."
 
 [columns.relayload_steps.window_start_s]
 sims = ["relayload"]
@@ -6681,7 +6681,7 @@ sims = ["relayload"]
 type = "num"
 unit = "fraction"
 none = "empty"
-description = "The share of the counted viewers' time in the window their playout spent stalled, at the sims' first delay; empty without a counted viewer."
+description = "The share of the counted viewers' time in the window their playout spent stalled, at the sims' first delay, a viewer stalled from 3 s after it started joining until it played; empty without a counted viewer."
 
 [columns.relayload_steps.late_share]
 sims = ["relayload"]
@@ -6753,7 +6753,7 @@ description = "From the viewer's join to its first unit record read; empty while
 [columns.relayload_viewers.counted]
 sims = ["relayload"]
 type = "bool"
-description = "Whether the viewer counts in the step's window: it read a unit record before the window opened."
+description = "Whether the viewer counts in the step's window: it started joining at least 3 s (its startup grace) before the window opened."
 
 [columns.relayload_viewers.units]
 sims = ["relayload"]
@@ -6769,7 +6769,7 @@ description = "The unit records the viewer read in the step's window whose lag p
 sims = ["relayload"]
 type = "int"
 unit = "ms"
-description = "The time the viewer's playout spent stalled in the step's window, at the sims' first delay."
+description = "The time the viewer's playout spent stalled in the step's window, at the sims' first delay, from 3 s after it started joining until it played included."
 
 [columns.relayload_viewers.lag_p99_ms]
 sims = ["relayload"]
@@ -6782,4 +6782,4 @@ description = "The 99th percentile of the lags of the unit records the viewer re
 sims = ["relayload"]
 type = "int"
 unit = "bytes"
-description = "The DATA and INTEGRITY bytes the viewer's swarm wrote to its peers in the step, control traffic aside: 0 where the relay carried it alone."
+description = "The DATA and INTEGRITY bytes the viewer's swarm wrote to its peers by the step's end, control traffic aside: 0 where the relay carried it alone."

@@ -30,13 +30,17 @@ run starts a home (--svc) and a relay, pairs the relay and assigns it the
 profile's swarms as fleetd does, and ramps viewers in this process until
 their delivery degrades, writing a run directory under --out
 (default target/relayload). The relay runs here unless --relay-exec names
-the words that run it elsewhere (an ssh), with its strims-svc at
---relay-svc.
+words that run a shell command line on its host (ssh HOST); the relay
+there stops when their input closes. With --relay-exec, its paths and
+addresses are its host's: --relay-svc, --relay-db, --relay-tls,
+--relay-api-listen, --relay-api, --relay-public and --relay-sampler are
+required.
 
 run options:
   --tls DIR                 the run's ca.crt, tls.crt, tls.key; made when missing
                             (default OUT/tls)
-  --relay-exec WORDS        run the relay after these words (space-separated)
+  --relay-exec WORDS        run the relay's command line through these words
+                            (space-separated)
   --relay-svc PATH          the relay's strims-svc (default --svc)
   --relay-db PATH           the relay's store (default: the run directory's, removed after)
   --relay-tls DIR           where the relay reads tls.crt and tls.key (default --tls)
@@ -50,6 +54,8 @@ run options:
   --start N                 weighted viewers in the first step (default 10)
   --step-s S                a step's length (default 30)
   --max-viewers N           stop the ramp at N viewers
+  --deadline-s S            end the ramp before a step that would end more than
+                            S seconds after the run's start
   --shards N                viewer threads (default: CPUs less one)
   --window-bytes N          a viewer's stream window (default 8 MiB)
   --join-cap N              viewers joining at once, at most (default 4)
@@ -57,6 +63,7 @@ run options:
   --cell NAME               the run's cell (default local)
   --env K=V                 a setting recorded with the run (repeatable)
   --commit SHA              the source's commit (default: git's, if any)
+  --dirty true|false        whether its tree had changes (with --commit)
 ";
 
 fn main() -> ExitCode {
@@ -168,6 +175,7 @@ const RUN_FLAGS: &[&str] = &[
     "start",
     "step-s",
     "max-viewers",
+    "deadline-s",
     "shards",
     "window-bytes",
     "join-cap",
@@ -175,6 +183,19 @@ const RUN_FLAGS: &[&str] = &[
     "cell",
     "env",
     "commit",
+    "dirty",
+];
+
+/// The flags a relay run through `--relay-exec` needs: its host's paths
+/// and addresses, which have no default there.
+const REMOTE_RELAY_FLAGS: &[&str] = &[
+    "relay-svc",
+    "relay-db",
+    "relay-tls",
+    "relay-api-listen",
+    "relay-api",
+    "relay-public",
+    "relay-sampler",
 ];
 
 fn run_cmd(args: &[String]) -> Result<(), Usage> {
@@ -192,6 +213,11 @@ fn run_cmd(args: &[String]) -> Result<(), Usage> {
         .one("relay-exec")
         .map(|w| w.split_whitespace().map(String::from).collect())
         .unwrap_or_default();
+    if !exec.is_empty()
+        && let Some(missing) = REMOTE_RELAY_FLAGS.iter().find(|n| f.one(n).is_none())
+    {
+        return Err(Usage(format!("--relay-exec needs --{missing}")));
+    }
     let api_listen: SocketAddr = match f.parsed("relay-api-listen")? {
         Some(a) => a,
         None => SocketAddr::from(([127, 0, 0, 1], free_port()?)),
@@ -209,7 +235,10 @@ fn run_cmd(args: &[String]) -> Result<(), Usage> {
         env.insert(k.to_string(), v.to_string());
     }
     let (commit, dirty) = match f.one("commit") {
-        Some(c) => (Some(c.to_string()), None),
+        Some(c) => (Some(c.to_string()), f.parsed("dirty")?),
+        None if f.one("dirty").is_some() => {
+            return Err(Usage("--dirty needs --commit".into()));
+        }
         None => git_head(),
     };
     let shards = match f.parsed("shards")? {
@@ -250,6 +279,7 @@ fn run_cmd(args: &[String]) -> Result<(), Usage> {
         shards,
         window_bytes: f.parsed("window-bytes")?.unwrap_or(DEFAULT_WINDOW_BYTES),
         join_cap: f.parsed("join-cap")?.unwrap_or(DEFAULT_JOIN_CAP),
+        deadline_ms: f.parsed::<i64>("deadline-s")?.map(|s| s * 1000),
         cell: f.one("cell").unwrap_or("local").to_string(),
         env,
         commit,

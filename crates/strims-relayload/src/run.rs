@@ -22,7 +22,8 @@ use tokio::task::spawn_local;
 use crate::home::{self, Home, HomeArgs, Listed};
 use crate::profile::{Profile, Share};
 use crate::ramp::{
-    self, Playback, RampConfig, Read, Schedule, Step, StepReading, Stop, Stopper, ViewerInput,
+    self, Playback, RampConfig, Read, STARTUP_GRACE_MS, Schedule, Step, StepReading, Stop, Stopper,
+    ViewerInput,
 };
 use crate::relay::{Relay, RelayArgs, RelaySample};
 use crate::sample::{self, HostSample, Sampler, Target};
@@ -47,12 +48,16 @@ const SETUP: Duration = Duration::from_secs(120);
 const SECOND_MS: i64 = 1000;
 /// How long a step's scoring waits for its last second's samples.
 const SAMPLE_GRACE_MS: i64 = 750;
+/// How long a relay run through `--relay-exec` gets to stop once its input
+/// closes.
+const REMOTE_STOP: Duration = Duration::from_secs(10);
 
 /// How the relay under test runs.
 #[derive(Clone, Debug)]
 pub struct RelayLaunch {
-    /// Words run before its strims-svc and arguments, as an ssh to its
-    /// host; empty runs it here.
+    /// Words that run a shell command line on its host, as `ssh HOST`
+    /// does; empty runs it here. The relay there stops when their input
+    /// closes.
     pub exec: Vec<String>,
     /// Its strims-svc, where it runs.
     pub svc: PathBuf,
@@ -89,6 +94,9 @@ pub struct RunConfig {
     pub shards: usize,
     pub window_bytes: usize,
     pub join_cap: usize,
+    /// When the ramp must end, in ms from the run's start: it stops before
+    /// a step that would end later.
+    pub deadline_ms: Option<i64>,
     pub cell: String,
     /// Settings recorded with the run, named without their `RELAYLOAD_`.
     pub env: BTreeMap<String, String>,
@@ -127,6 +135,7 @@ pub async fn run(c: RunConfig) -> Result<PathBuf, String> {
         api: home_api,
     };
     let mut home_proc = spawn(&[], &c.svc, &home_args.argv(), &dir.join("home.log"))?;
+    let home_pid = home_proc.id().ok_or("the home has exited")?;
     let home_url = format!("ws://{home_api}/api");
     let client = retry("the home's API", || crate::relay::api(&home_url, None)).await?;
     let ingress = SocketAddr::from(([127, 0, 0, 1], free_port()?));
@@ -154,6 +163,7 @@ pub async fn run(c: RunConfig) -> Result<PathBuf, String> {
         &c,
         &dir,
         &home,
+        home_pid,
         &relay_args,
         &relay_proc,
         &ca_pem,
@@ -161,7 +171,8 @@ pub async fn run(c: RunConfig) -> Result<PathBuf, String> {
         &stamp,
     )
     .await;
-    let _ = relay_proc.kill().await;
+    let grace = (!c.relay.exec.is_empty()).then_some(REMOTE_STOP);
+    stop_relay(&mut relay_proc, grace).await;
     let _ = home_proc.kill().await;
     let _ = std::fs::remove_file(&home_args.db);
     if c.relay.db.is_none() {
@@ -175,6 +186,7 @@ async fn ramp_run(
     c: &RunConfig,
     dir: &Path,
     home: &Home,
+    home_pid: u32,
     relay_args: &RelayArgs,
     relay_proc: &Child,
     ca_pem: &[u8],
@@ -230,7 +242,9 @@ async fn ramp_run(
         },
     )?;
     let mut own = Sampler::new(Target::Pid(std::process::id()), None);
+    let mut own_home = Sampler::new(Target::Pid(home_pid), None);
     let _ = own.sample(sample::unix_ms());
+    let _ = own_home.sample(sample::unix_ms());
     let mut writer = RunWriter::create(dir).map_err(|e| e.to_string())?;
     let streams = c.profile.streams.len();
     let mut viewers: BTreeMap<u32, ViewerState> = BTreeMap::new();
@@ -244,6 +258,11 @@ async fn ramp_run(
         let Some(step) = schedule.step() else {
             break Stop::MaxViewers;
         };
+        if c.deadline_ms
+            .is_some_and(|d| origin + step.end_ms + SAMPLE_GRACE_MS > started + d)
+        {
+            break Stop::Deadline;
+        }
         for j in &step.joins {
             viewers.insert(
                 j.viewer,
@@ -268,7 +287,11 @@ async fn ramp_run(
             let now = sample::unix_ms() - origin;
             let mut joining = viewers
                 .values()
-                .filter(|v| v.spawned_ms.is_some() && v.first_read_ms.is_none() && !v.failed)
+                .filter(|v| {
+                    v.spawned_ms.is_some_and(|s| now < s + STARTUP_GRACE_MS)
+                        && v.first_read_ms.is_none()
+                        && !v.failed
+                })
                 .count();
             while let Some(j) = pending.front().copied() {
                 if j.at_ms >= t + SECOND_MS || joining >= c.join_cap {
@@ -291,11 +314,16 @@ async fn ramp_run(
             }
             sleep_until(origin + t + SECOND_MS).await;
             drain(&shards, &mut viewers).await;
-            let g = own.sample(sample::unix_ms()).ok().flatten();
+            let at = sample::unix_ms();
+            let g = own.sample(at).ok().flatten();
+            let h = own_home.sample(at).ok().flatten();
             loadgen_cpus = loadgen_cpus.or(g.as_ref().map(|g| g.cpus));
             seconds.push(Second {
                 t_ms: t,
-                loadgen_cpu: g.and_then(|g| g.process_cpu),
+                loadgen_cpu: g
+                    .and_then(|g| g.process_cpu)
+                    .zip(h.and_then(|h| h.process_cpu))
+                    .map(|(a, b)| a + b),
             });
             t += SECOND_MS;
         }
@@ -314,7 +342,7 @@ async fn ramp_run(
         )?;
         tracing::info!(
             step = step.index,
-            viewers = step.viewers,
+            viewers = row.viewers,
             healthy = row.healthy,
             written_mbps = row.written_bps.map(|b| b as f64 * 8.0 / 1e6),
             relay_cpu = row.relay_cpu,
@@ -429,8 +457,8 @@ fn finish_step(
             let reads = reads_in(&v.reads, from, to);
             t.playing += u32::from(!reads.is_empty());
             t.lags.extend(reads.iter().map(|r| r.lag_ms));
-            t.stalled +=
-                u32::from(pb.started_ms().is_some_and(|b| b < to) && pb.stalled_ms(from, to) > 0);
+            let due = v.spawned_ms.unwrap_or(v.at_ms) + STARTUP_GRACE_MS;
+            t.stalled += u32::from(pb.stalled_ms(due, from, to) > 0);
         }
         let mut lags: Vec<i64> = tallies
             .iter()
@@ -451,8 +479,8 @@ fn finish_step(
             links: r.as_ref().map(|r| r.links),
             transmit_pending_bytes: r.as_ref().map(|r| r.transmit_pending_bytes),
             queue_dropped: r.as_ref().map(|r| r.queue_dropped),
-            push_late: r.as_ref().map(|r| r.push_late),
-            push_shed: r.as_ref().map(|r| r.push_shed),
+            sheds_sent: r.as_ref().map(|r| r.sheds_sent),
+            stale_drops: r.as_ref().map(|r| r.stale_drops),
             memory_bytes: r.as_ref().and_then(|r| r.memory_bytes),
             loadgen_cpu: s.loadgen_cpu,
             lag_p50_ms: quantile(&mut lags, 0.5),
@@ -483,8 +511,8 @@ fn finish_step(
                     viewers: t.started,
                     viewers_playing: t.playing,
                     upload_bps: swarm.map(|s| s.0),
-                    push_late: swarm.map(|s| s.1),
-                    push_shed: swarm.map(|s| s.2),
+                    sheds_sent: swarm.map(|s| s.1),
+                    stale_drops: swarm.map(|s| s.2),
                     lag_p50_ms: quantile(&mut t.lags, 0.5),
                     lag_p99_ms: quantile(&mut t.lags, 0.99),
                     stalled_viewers: t.stalled,
@@ -498,6 +526,7 @@ fn finish_step(
         .zip(&playbacks)
         .map(|((_, v), pb)| ViewerInput {
             stream: v.stream,
+            joined_ms: v.spawned_ms.unwrap_or(v.at_ms),
             reads: &v.reads,
             playback: pb,
         })
@@ -529,7 +558,7 @@ fn finish_step(
         .and_then(|w| score.streams.get(w).map(|d| (w, d)));
     let row = StepRow {
         step: step.index,
-        viewers: step.viewers,
+        viewers: u32::try_from(spawned.len()).unwrap_or(u32::MAX),
         window_start_s: step.window.start_ms / SECOND_MS,
         window_end_s: step.window.end_ms / SECOND_MS,
         written_bps: ramp::mean(written).map(|b| b.round() as i64),
@@ -567,18 +596,18 @@ struct Tally {
     lags: Vec<i64>,
 }
 
-/// The relay's metrics over one second: rates and deltas between the
-/// last snapshot before `from` and the last one before `to`, and its state
-/// at `to`.
+/// The relay's metrics over one second: its counters' rates per second
+/// between the last snapshot by `from` and the last one by `to`, and its
+/// state at `to`.
 struct RelaySecond {
     written_bps: i64,
     links: i64,
     transmit_pending_bytes: i64,
     queue_dropped: i64,
-    push_late: i64,
-    push_shed: i64,
+    sheds_sent: i64,
+    stale_drops: i64,
     memory_bytes: Option<i64>,
-    /// By the profile's stream: upload bytes/s, late and shed pushes.
+    /// By the profile's stream: upload bytes/s, sheds sent and stale drops.
     swarms: Vec<Option<(i64, i64, i64)>>,
 }
 
@@ -597,7 +626,6 @@ fn relay_second(
         .find(|s| at(s) < at(end) && at(s) <= from)?;
     let dt = (at(end) - at(begin)).max(1) as f64 / 1000.0;
     let rate = |a: u64, b: u64| (b.saturating_sub(a) as f64 / dt).round() as i64;
-    let per_second = |a: u64, b: u64| b.saturating_sub(a) as i64;
     let swarms = listed
         .iter()
         .map(|l| {
@@ -605,21 +633,31 @@ fn relay_second(
             let b = end.swarms.iter().find(|s| s.id == l.swarm_id)?;
             Some((
                 rate(a.upload_bytes, b.upload_bytes),
-                per_second(a.push_late, b.push_late),
-                per_second(a.push_shed, b.push_shed),
+                rate(a.sheds_sent, b.sheds_sent),
+                rate(a.stale_drops, b.stale_drops),
             ))
         })
         .collect();
     let sum = |s: &RelaySample, f: fn(&crate::relay::SwarmSample) -> u64| -> u64 {
         s.swarms.iter().map(f).sum()
     };
+    let was: BTreeMap<&[u8], u64> = begin
+        .queue_dropped
+        .iter()
+        .map(|(id, d)| (id.as_slice(), *d))
+        .collect();
+    let dropped: u64 = end
+        .queue_dropped
+        .iter()
+        .map(|(id, d)| d.saturating_sub(was.get(id.as_slice()).copied().unwrap_or(0)))
+        .sum();
     Some(RelaySecond {
         written_bps: rate(begin.written_bytes, end.written_bytes),
         links: end.links as i64,
         transmit_pending_bytes: end.transmit_pending_bytes as i64,
-        queue_dropped: per_second(begin.queue_dropped, end.queue_dropped),
-        push_late: per_second(sum(begin, |s| s.push_late), sum(end, |s| s.push_late)),
-        push_shed: per_second(sum(begin, |s| s.push_shed), sum(end, |s| s.push_shed)),
+        queue_dropped: rate(0, dropped),
+        sheds_sent: rate(sum(begin, |s| s.sheds_sent), sum(end, |s| s.sheds_sent)),
+        stale_drops: rate(sum(begin, |s| s.stale_drops), sum(end, |s| s.stale_drops)),
         memory_bytes: end.memory_bytes.map(|m| m as i64),
         swarms,
     })
@@ -712,24 +750,26 @@ async fn sleep_until(unix_ms: i64) {
     }
 }
 
-/// Starts `svc` with `args` after `exec`'s words, its output to `log`.
-/// After an ssh, each argument is quoted for the remote shell.
+/// Starts `svc` with `args`, its output to `log`: here, or through
+/// `exec`'s words in a shell command line that stops it when its input
+/// closes.
 fn spawn(exec: &[String], svc: &Path, args: &[String], log: &Path) -> Result<Child, String> {
     let out = std::fs::File::create(log).map_err(|e| format!("{}: {e}", log.display()))?;
     let err = out.try_clone().map_err(|e| e.to_string())?;
     let mut words: Vec<String> = exec.to_vec();
     let svc = svc.display().to_string();
-    if exec.is_empty() {
+    let stdin = if exec.is_empty() {
         words.push(svc);
         words.extend(args.iter().cloned());
+        Stdio::null()
     } else {
-        words.push(quote(&svc));
-        words.extend(args.iter().map(|a| quote(a)));
-    }
+        words.push(remote_line(&svc, args));
+        Stdio::piped()
+    };
     let (program, rest) = words.split_first().ok_or("no command")?;
     Command::new(program)
         .args(rest)
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(out)
         .stderr(err)
         .kill_on_drop(true)
@@ -737,11 +777,35 @@ fn spawn(exec: &[String], svc: &Path, args: &[String], log: &Path) -> Result<Chi
         .map_err(|e| format!("starting {program}: {e}"))
 }
 
+/// A shell command line running `svc` with `args` until its input closes.
+fn remote_line(svc: &str, args: &[String]) -> String {
+    let words: Vec<String> = std::iter::once(svc)
+        .chain(args.iter().map(String::as_str))
+        .map(quote)
+        .collect();
+    format!(
+        "{} & p=$!; cat >/dev/null; kill $p; wait $p",
+        words.join(" ")
+    )
+}
+
+/// Stops the relay: one run through `--relay-exec` by closing its input,
+/// killed if it outlasts `grace`; without one, at once.
+async fn stop_relay(relay: &mut Child, grace: Option<Duration>) {
+    drop(relay.stdin.take());
+    if let Some(g) = grace
+        && tokio::time::timeout(g, relay.wait()).await.is_ok()
+    {
+        return;
+    }
+    let _ = relay.kill().await;
+}
+
 /// `s` quoted for a POSIX shell.
 pub fn quote(s: &str) -> String {
     if !s.is_empty()
         && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_./=:,@[]".contains(&b))
+            .all(|b| b.is_ascii_alphanumeric() || b"-_./=:,@".contains(&b))
     {
         return s.into();
     }
@@ -831,19 +895,48 @@ fn sha256_file(path: &Path) -> Option<String> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
     #[test]
     fn quoting_keeps_plain_words_and_quotes_the_rest() {
         assert_eq!(quote("--db"), "--db");
-        assert_eq!(
-            quote("public=[::]:443,cert=/a/b"),
-            "public=[::]:443,cert=/a/b"
-        );
+        assert_eq!(quote("public=a:443,cert=/a/b"), "public=a:443,cert=/a/b");
+        assert_eq!(quote("[::]:443"), "'[::]:443'");
         assert_eq!(quote("a b"), "'a b'");
         assert_eq!(quote("it's"), r"'it'\''s'");
         assert_eq!(quote(""), "''");
+    }
+
+    #[test]
+    fn a_remote_line_runs_the_relay_until_its_input_closes() {
+        let args = ["--api".to_string(), "x y".to_string()];
+        assert_eq!(
+            remote_line("/opt/strims-svc", &args),
+            "/opt/strims-svc --api 'x y' & p=$!; cat >/dev/null; kill $p; wait $p"
+        );
+    }
+
+    /// Through a shell as an ssh runs it, the relay ends with its input:
+    /// the shell exits by itself only once the relay has.
+    #[tokio::test(flavor = "current_thread")]
+    async fn closing_a_remote_relays_input_stops_it() {
+        use std::os::unix::process::ExitStatusExt;
+        let dir = std::env::temp_dir().join(format!("relayload-stop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exec = ["sh".to_string(), "-c".to_string()];
+        let mut relay = spawn(
+            &exec,
+            Path::new("sleep"),
+            &["3600".to_string()],
+            &dir.join("relay.log"),
+        )
+        .unwrap();
+        stop_relay(&mut relay, Some(Duration::from_secs(3600))).await;
+        let status = relay.try_wait().unwrap().unwrap();
+        assert_eq!(status.signal(), None, "{status:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

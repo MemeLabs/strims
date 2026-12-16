@@ -343,11 +343,12 @@ impl Key for RowNum {
 /// The row's fields that hold text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RowText {
-    /// What ended the ramp past its knee: cpu (the relay's busiest thread at
-    /// 0.9 of a core or more, or the process at 0.9 of the host's CPUs),
+    /// What ended the ramp: two unhealthy steps in a row, as cpu where in the
+    /// first unhealthy step past the knee the relay's busiest thread was at 0.9
+    /// of a core or more or the process at 0.9 of the host's CPUs, else other;
     /// loadgen (the load generator's CPU past 0.85 of its CPUs, so the knee is
-    /// a lower bound), max_viewers (the ramp reached its cap healthy), or
-    /// other.
+    /// a lower bound); max_viewers (the ramp reached its cap); or deadline (its
+    /// next step would have ended past the run's deadline).
     Bound,
 }
 
@@ -436,27 +437,30 @@ pub(crate) mod cols {
         /// Unit: bytes. None is written as an empty field.
         TransmitPendingBytes,
         /// The messages the relay's peer queues dropped in the second, summed
-        /// over its peers; empty where the relay's metrics missed the second.
+        /// over the peers it had at the second's end (a new one's from 0);
+        /// empty where the relay's metrics missed the second.
         ///
         /// None is written as an empty field.
         QueueDropped,
-        /// The relay's swarms' pushes counted late in the second, summed over
-        /// its swarms; empty where the relay's metrics missed the second.
+        /// The subscribers the relay closed in the second because its uplink
+        /// saturated (ppspp's PushStats sheds_sent), summed over its swarms;
+        /// empty where the relay's metrics missed the second.
         ///
         /// None is written as an empty field.
-        PushLate,
-        /// The relay's swarms' pushes shed in the second, summed over its
-        /// swarms; empty where the relay's metrics missed the second.
+        ShedsSent,
+        /// The pushes the relay dropped in the second for waiting longer than
+        /// ppspp's PUSH_STALE (PushStats' stale_drops), summed over its swarms;
+        /// empty where the relay's metrics missed the second.
         ///
         /// None is written as an empty field.
-        PushShed,
+        StaleDrops,
         /// The relay's heap at the second's end, as its counting allocator
         /// reports it; empty where the relay's metrics missed the second.
         ///
         /// Unit: bytes. None is written as an empty field.
         MemoryBytes,
-        /// The load generator process's CPU in the second, its viewers' and its
-        /// home's threads, in cores; empty where it wasn't sampled.
+        /// The load generator's CPU in the second, its viewers' process and its
+        /// home's, in cores; empty where it wasn't sampled.
         ///
         /// Unit: cores. None is written as an empty field.
         LoadgenCpu,
@@ -471,7 +475,8 @@ pub(crate) mod cols {
         /// Unit: ms. None is written as an empty field.
         LagP99Ms,
         /// The viewers whose playout, at the sims' first delay, was stalled at
-        /// some point in the second.
+        /// some point in the second, a viewer not yet playing 3 s after it
+        /// started joining counted stalled.
         StalledViewers,
     }
 
@@ -493,8 +498,8 @@ pub(crate) mod cols {
                 RelayloadSeconds::Links => "links",
                 RelayloadSeconds::TransmitPendingBytes => "transmit_pending_bytes",
                 RelayloadSeconds::QueueDropped => "queue_dropped",
-                RelayloadSeconds::PushLate => "push_late",
-                RelayloadSeconds::PushShed => "push_shed",
+                RelayloadSeconds::ShedsSent => "sheds_sent",
+                RelayloadSeconds::StaleDrops => "stale_drops",
                 RelayloadSeconds::MemoryBytes => "memory_bytes",
                 RelayloadSeconds::LoadgenCpu => "loadgen_cpu",
                 RelayloadSeconds::LagP50Ms => "lag_p50_ms",
@@ -527,8 +532,8 @@ pub(crate) mod cols {
                 | RelayloadSeconds::Links
                 | RelayloadSeconds::TransmitPendingBytes
                 | RelayloadSeconds::QueueDropped
-                | RelayloadSeconds::PushLate
-                | RelayloadSeconds::PushShed
+                | RelayloadSeconds::ShedsSent
+                | RelayloadSeconds::StaleDrops
                 | RelayloadSeconds::MemoryBytes
                 | RelayloadSeconds::LagP50Ms
                 | RelayloadSeconds::LagP99Ms
@@ -576,16 +581,18 @@ pub(crate) mod cols {
         ///
         /// Unit: bytes/s. None is written as an empty field.
         UploadBps,
-        /// The relay's pushes in the stream's swarm counted late in the second;
+        /// The subscribers the relay closed in the stream's swarm in the second
+        /// because its uplink saturated (PushStats' sheds_sent); empty where
+        /// the relay's metrics missed the second or the swarm.
+        ///
+        /// None is written as an empty field.
+        ShedsSent,
+        /// The pushes the relay dropped in the stream's swarm in the second for
+        /// waiting longer than ppspp's PUSH_STALE (PushStats' stale_drops);
         /// empty where the relay's metrics missed the second or the swarm.
         ///
         /// None is written as an empty field.
-        PushLate,
-        /// The relay's pushes in the stream's swarm shed in the second; empty
-        /// where the relay's metrics missed the second or the swarm.
-        ///
-        /// None is written as an empty field.
-        PushShed,
+        StaleDrops,
         /// The median of the unit records' lags the stream's viewers read in
         /// the second; empty without a read.
         ///
@@ -597,7 +604,8 @@ pub(crate) mod cols {
         /// Unit: ms. None is written as an empty field.
         LagP99Ms,
         /// The stream's viewers whose playout, at the sims' first delay, was
-        /// stalled at some point in the second.
+        /// stalled at some point in the second, a viewer not yet playing 3 s
+        /// after it started joining counted stalled.
         StalledViewers,
     }
 
@@ -613,8 +621,8 @@ pub(crate) mod cols {
                 RelayloadStreamSeconds::Viewers => "viewers",
                 RelayloadStreamSeconds::ViewersPlaying => "viewers_playing",
                 RelayloadStreamSeconds::UploadBps => "upload_bps",
-                RelayloadStreamSeconds::PushLate => "push_late",
-                RelayloadStreamSeconds::PushShed => "push_shed",
+                RelayloadStreamSeconds::ShedsSent => "sheds_sent",
+                RelayloadStreamSeconds::StaleDrops => "stale_drops",
                 RelayloadStreamSeconds::LagP50Ms => "lag_p50_ms",
                 RelayloadStreamSeconds::LagP99Ms => "lag_p99_ms",
                 RelayloadStreamSeconds::StalledViewers => "stalled_viewers",
@@ -643,8 +651,8 @@ pub(crate) mod cols {
                 | RelayloadStreamSeconds::Viewers
                 | RelayloadStreamSeconds::ViewersPlaying
                 | RelayloadStreamSeconds::UploadBps
-                | RelayloadStreamSeconds::PushLate
-                | RelayloadStreamSeconds::PushShed
+                | RelayloadStreamSeconds::ShedsSent
+                | RelayloadStreamSeconds::StaleDrops
                 | RelayloadStreamSeconds::LagP50Ms
                 | RelayloadStreamSeconds::LagP99Ms
                 | RelayloadStreamSeconds::StalledViewers => Ty::Int,
@@ -658,8 +666,9 @@ pub(crate) mod cols {
     pub(crate) enum RelayloadSteps {
         /// The step, from 0.
         Step,
-        /// The viewers the ramp had started by the step's end, fixed and
-        /// weighted.
+        /// The viewers that had started joining by the step's end, fixed and
+        /// weighted: fewer than the ramp's schedule where joins waited for the
+        /// join cap.
         Viewers,
         /// When the step's measurement window opened, from the ramp's start.
         ///
@@ -717,7 +726,8 @@ pub(crate) mod cols {
         /// Unit: ms. None is written as an empty field.
         LagP99Ms,
         /// The share of the counted viewers' time in the window their playout
-        /// spent stalled, at the sims' first delay; empty without a counted
+        /// spent stalled, at the sims' first delay, a viewer stalled from 3 s
+        /// after it started joining until it played; empty without a counted
         /// viewer.
         ///
         /// Unit: fraction. None is written as an empty field.
@@ -829,8 +839,8 @@ pub(crate) mod cols {
         ///
         /// Unit: ms. None is written as an empty field.
         StartupMs,
-        /// Whether the viewer counts in the step's window: it read a unit
-        /// record before the window opened.
+        /// Whether the viewer counts in the step's window: it started joining
+        /// at least 3 s (its startup grace) before the window opened.
         Counted,
         /// The unit records the viewer read in the step's window.
         Units,
@@ -838,7 +848,8 @@ pub(crate) mod cols {
         /// passed the sims' first delay.
         LateUnits,
         /// The time the viewer's playout spent stalled in the step's window, at
-        /// the sims' first delay.
+        /// the sims' first delay, from 3 s after it started joining until it
+        /// played included.
         ///
         /// Unit: ms.
         StallMs,
@@ -848,8 +859,8 @@ pub(crate) mod cols {
         /// Unit: ms. None is written as an empty field.
         LagP99Ms,
         /// The DATA and INTEGRITY bytes the viewer's swarm wrote to its peers
-        /// in the step, control traffic aside: 0 where the relay carried it
-        /// alone.
+        /// by the step's end, control traffic aside: 0 where the relay carried
+        /// it alone.
         ///
         /// Unit: bytes.
         ServedBytes,

@@ -26,6 +26,9 @@ pub const DELAY_MS: i64 = DELAYS_MS[0];
 /// The most of its time a healthy step's viewers stall, and the most of
 /// their units that arrive late, pooled and in each stream.
 pub const HEALTHY_SHARE: f64 = 0.01;
+/// How long a viewer may take from starting to join to playing: past it,
+/// a viewer not playing is stalled, and no longer holds a join slot.
+pub const STARTUP_GRACE_MS: i64 = 3_000;
 /// The load generator's CPU, as a share of its CPUs, past which its
 /// viewers' delivery says more about it than the relay.
 pub const LOADGEN_BUSY: f64 = 0.85;
@@ -211,15 +214,16 @@ impl Playback {
         self.span.map(|(s, _)| s)
     }
 
-    /// Its stalled ms within `[from, to)`: its stalls', and the time past
-    /// its last unit's play, where it ran dry. 0 before playback started.
-    pub fn stalled_ms(&self, from: i64, to: i64) -> i64 {
-        let Some((start, last)) = self.span else {
-            return 0;
-        };
+    /// Its stalled ms within `[from, to)`: from `due_ms`, when it should
+    /// have been playing, until its playback started; then its stalls, and
+    /// the time past its last unit's play, where it ran dry.
+    pub fn stalled_ms(&self, due_ms: i64, from: i64, to: i64) -> i64 {
         let overlap = |b: i64, e: i64| (e.min(to) - b.max(from)).max(0);
+        let Some((start, last)) = self.span else {
+            return overlap(due_ms, i64::MAX);
+        };
         let stalls: i64 = self.stalls.iter().map(|&(b, d)| overlap(b, b + d)).sum();
-        stalls + overlap(last.max(start), i64::MAX)
+        overlap(due_ms, start) + stalls + overlap(last.max(start), i64::MAX)
     }
 }
 
@@ -227,6 +231,8 @@ impl Playback {
 #[derive(Clone, Copy, Debug)]
 pub struct ViewerInput<'a> {
     pub stream: usize,
+    /// When it started joining, in ms from the run's start.
+    pub joined_ms: i64,
     pub reads: &'a [Read],
     pub playback: &'a Playback,
 }
@@ -234,7 +240,8 @@ pub struct ViewerInput<'a> {
 /// A viewer's delivery in a window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ViewerScore {
-    /// Whether it counts: it played before the window opened.
+    /// Whether it counts: it started joining at least
+    /// [`STARTUP_GRACE_MS`] before the window opened.
     pub counted: bool,
     pub units: u64,
     pub late_units: u64,
@@ -308,7 +315,8 @@ pub fn score_step(
     let mut by_stream = vec![Delivery::default(); streams];
     let mut scores = Vec::with_capacity(viewers.len());
     for v in viewers {
-        let counted = v.playback.started_ms().is_some_and(|t| t < window.start_ms);
+        let due_ms = v.joined_ms + STARTUP_GRACE_MS;
+        let counted = due_ms <= window.start_ms;
         let mut lags: Vec<i64> = v
             .reads
             .iter()
@@ -320,7 +328,9 @@ pub fn score_step(
             counted,
             units: lags.len() as u64,
             late_units: lags.iter().filter(|&&l| l > DELAY_MS).count() as u64,
-            stall_ms: v.playback.stalled_ms(window.start_ms, window.end_ms),
+            stall_ms: v
+                .playback
+                .stalled_ms(due_ms, window.start_ms, window.end_ms),
             lag_p99_ms: percentile(&lags, 99),
         };
         if counted {
@@ -379,6 +389,8 @@ pub enum Stop {
     Loadgen,
     /// The ramp held its most viewers.
     MaxViewers,
+    /// Its next step would have ended past the run's deadline.
+    Deadline,
 }
 
 /// Decides, step by step, when the ramp stops.
@@ -426,6 +438,7 @@ pub fn bound(stop: Stop, steps: &[StepReading], relay_cpus: Option<u32>) -> &'st
     match stop {
         Stop::Loadgen => "loadgen",
         Stop::MaxViewers => "max_viewers",
+        Stop::Deadline => "deadline",
         Stop::Unhealthy => {
             let after = knee(steps).map_or(0, |k| k.index + 1);
             let broke = steps.iter().find(|s| s.index >= after && !s.healthy);
@@ -476,9 +489,11 @@ mod tests {
             .collect()
     }
 
+    /// A viewer of `stream` that started joining at 1 s.
     fn input<'a>(stream: usize, reads: &'a [Read], playback: &'a Playback) -> ViewerInput<'a> {
         ViewerInput {
             stream,
+            joined_ms: 1_000,
             reads,
             playback,
         }
@@ -597,21 +612,49 @@ mod tests {
     }
 
     #[test]
-    fn viewers_playing_after_the_window_opens_dont_count() {
-        let r = reads(16_000, 30_000, 400, None);
+    fn viewers_joining_within_the_grace_of_the_window_dont_count() {
+        let r = reads(14_000, 30_000, 400, None);
         let pb = Playback::of(&r);
-        let (step, viewers) = score_step(&[input(0, &r, &pb)], 1, WINDOW);
+        let late = ViewerInput {
+            joined_ms: WINDOW.start_ms - STARTUP_GRACE_MS + 1,
+            ..input(0, &r, &pb)
+        };
+        let (step, viewers) = score_step(&[late], 1, WINDOW);
         assert!(!viewers[0].counted);
         assert_eq!(step.pooled.counted, 0);
         assert!(
             !step.healthy,
             "a step without a counted viewer is unhealthy"
         );
-        // Read before the window opened, but played from 15.35 s.
-        let r = reads(14_500, 30_000, 400, None);
+        let on_time = ViewerInput {
+            joined_ms: WINDOW.start_ms - STARTUP_GRACE_MS,
+            ..late
+        };
+        let (_, viewers) = score_step(&[on_time], 1, WINDOW);
+        assert!(viewers[0].counted);
+    }
+
+    #[test]
+    fn a_counted_viewer_not_yet_playing_stalls_from_its_grace_on() {
+        // Never played: stalled through the window, and the step with it.
+        let pb = Playback::of(&[]);
+        let (step, viewers) = score_step(&[input(0, &[], &pb)], 1, WINDOW);
+        assert!(viewers[0].counted);
+        assert_eq!(viewers[0].stall_ms, WINDOW.len_ms());
+        assert_eq!(step.pooled.stalled_share(), Some(1.0));
+        assert!(!step.healthy);
+        // Playing from after the window opened: stalled until then.
+        let r = reads(16_950, 30_000, 400, None);
         let pb = Playback::of(&r);
+        let start = pb.started_ms().unwrap();
         let (_, viewers) = score_step(&[input(0, &r, &pb)], 1, WINDOW);
-        assert!(!viewers[0].counted);
+        assert_eq!(viewers[0].stall_ms, start - WINDOW.start_ms);
+        // Due within the window: stalled from its due time alone.
+        let due = 1_000 + STARTUP_GRACE_MS;
+        assert_eq!(
+            pb.stalled_ms(due, 0, WINDOW.start_ms),
+            WINDOW.start_ms - due
+        );
     }
 
     #[test]
@@ -663,6 +706,7 @@ mod tests {
         assert_eq!(bound(Stop::Unhealthy, &cool, Some(4)), "other");
         assert_eq!(bound(Stop::Loadgen, &cool, Some(4)), "loadgen");
         assert_eq!(bound(Stop::MaxViewers, &cool, None), "max_viewers");
+        assert_eq!(bound(Stop::Deadline, &cool, None), "deadline");
         assert_eq!(knee(&[step(0, false, 0.1)]), None);
     }
 

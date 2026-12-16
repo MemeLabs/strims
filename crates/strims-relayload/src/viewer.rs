@@ -173,9 +173,18 @@ async fn watch(
         .map_err(|e| format!("opening the stream: {e}"))?;
     let mut head: Vec<u8> = Vec::with_capacity(HEAD_KEEP);
     let mut served = tokio::time::interval(SERVED_EVERY);
+    served.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let node = runtime.node().clone();
     loop {
         tokio::select! {
+            biased;
+            // Once a second, so the stream never starves it.
+            _ = served.tick() => {
+                if let Ok(m) = node.meter_metrics().await {
+                    let bytes = m.runner.swarms.iter().map(|s| s.upload_bytes).sum();
+                    progress.borrow_mut().served_bytes = bytes;
+                }
+            }
             msg = stream.next() => {
                 let msg = match msg {
                     None => return Err("the stream ended".into()),
@@ -197,12 +206,6 @@ async fn watch(
                     }
                     Some(Body::Error(e)) => return Err(format!("the stream failed: {}", e.message)),
                     None => {}
-                }
-            }
-            _ = served.tick() => {
-                if let Ok(m) = node.meter_metrics().await {
-                    let bytes = m.runner.swarms.iter().map(|s| s.upload_bytes).sum();
-                    progress.borrow_mut().served_bytes = bytes;
                 }
             }
         }
