@@ -31,7 +31,7 @@ type Interaction struct {
 	Response json.RawMessage   `json:"response,omitempty"`
 }
 
-var keptHeaders = []string{"Content-Type", "Retry-After"}
+var keptHeaders = []string{"Content-Type", "Retry-After", "Opc-Next-Page"}
 
 // Player serves a cassette: a request gets the next unplayed interaction
 // with its method and URL, or the last one once all have played.

@@ -103,6 +103,59 @@ func Market(t *testing.T, p cloud.Provider) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
+	locations := catalog(ctx, t, p)
+	ns, err := p.List(ctx)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	nodes := map[string]bool{}
+	for _, n := range ns {
+		nodes[n.ID] = true
+		if n.Provider != p.Name() || n.ID == "" || n.State == "" {
+			t.Errorf("node %+v", n)
+		}
+	}
+	u, err := p.Usage(ctx)
+	if err != nil {
+		t.Fatalf("Usage: %v", err)
+	}
+	if u.AsOf.IsZero() || !u.PeriodStart.Before(u.PeriodEnd) {
+		t.Errorf("Usage period %s..%s as of %s", u.PeriodStart, u.PeriodEnd, u.AsOf)
+	}
+	for _, pool := range u.Pools {
+		switch pool.Scope {
+		case cloud.PoolNode:
+			if !nodes[pool.Node] {
+				t.Errorf("pool of unlisted node %q", pool.Node)
+			}
+		case cloud.PoolLocation:
+			if !locations[pool.Location] {
+				t.Errorf("pool of unknown location %q", pool.Location)
+			}
+		case cloud.PoolAccount:
+		default:
+			t.Errorf("pool scope %q", pool.Scope)
+		}
+		if len(pool.OveragePerGB.Currency) != 3 {
+			t.Errorf("pool %+v has no overage currency", pool)
+		}
+	}
+	for _, nu := range u.Nodes {
+		if !nodes[nu.Node] {
+			t.Errorf("usage of unlisted node %q", nu.Node)
+		}
+	}
+}
+
+// Catalog checks the consistency of p's catalog and availability.
+func Catalog(t *testing.T, p cloud.Provider) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	catalog(ctx, t, p)
+}
+
+// catalog checks p's catalog and availability and returns its locations.
+func catalog(ctx context.Context, t *testing.T, p cloud.Provider) map[string]bool {
 	c, err := p.Catalog(ctx)
 	if err != nil {
 		t.Fatalf("Catalog: %v", err)
@@ -169,47 +222,11 @@ func Market(t *testing.T, p cloud.Provider) {
 		if q.Location != "" && !locations[q.Location] || q.Resource == "" || q.Limit < 0 || q.Used < 0 {
 			t.Errorf("quota %+v", q)
 		}
-	}
-
-	ns, err := p.List(ctx)
-	if err != nil {
-		t.Fatalf("List: %v", err)
-	}
-	nodes := map[string]bool{}
-	for _, n := range ns {
-		nodes[n.ID] = true
-		if n.Provider != p.Name() || n.ID == "" || n.State == "" {
-			t.Errorf("node %+v", n)
-		}
-	}
-	u, err := p.Usage(ctx)
-	if err != nil {
-		t.Fatalf("Usage: %v", err)
-	}
-	if u.AsOf.IsZero() || !u.PeriodStart.Before(u.PeriodEnd) {
-		t.Errorf("Usage period %s..%s as of %s", u.PeriodStart, u.PeriodEnd, u.AsOf)
-	}
-	for _, pool := range u.Pools {
-		switch pool.Scope {
-		case cloud.PoolNode:
-			if !nodes[pool.Node] {
-				t.Errorf("pool of unlisted node %q", pool.Node)
+		for _, id := range q.Plans {
+			if !plans[id] {
+				t.Errorf("quota %+v counts plan %s, not in the catalog", q, id)
 			}
-		case cloud.PoolLocation:
-			if !locations[pool.Location] {
-				t.Errorf("pool of unknown location %q", pool.Location)
-			}
-		case cloud.PoolAccount:
-		default:
-			t.Errorf("pool scope %q", pool.Scope)
-		}
-		if len(pool.OveragePerGB.Currency) != 3 {
-			t.Errorf("pool %+v has no overage currency", pool)
 		}
 	}
-	for _, nu := range u.Nodes {
-		if !nodes[nu.Node] {
-			t.Errorf("usage of unlisted node %q", nu.Node)
-		}
-	}
+	return locations
 }

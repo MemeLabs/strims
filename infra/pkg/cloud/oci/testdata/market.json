@@ -1,0 +1,1917 @@
+[
+  {
+    "method": "GET",
+    "url": "https://identity.us-ashburn-1.oci.oraclecloud.com/20160918/tenancies/ocid1.tenancy.oc1..tenancy/regionSubscriptions",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": [
+      {
+        "isHomeRegion": true,
+        "regionKey": "IAD",
+        "regionName": "us-ashburn-1",
+        "status": "READY"
+      }
+    ]
+  },
+  {
+    "method": "GET",
+    "url": "https://iaas.us-ashburn-1.oraclecloud.com/20160918/shapes?compartmentId=ocid1.compartment.oc1..compartment",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": [
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-1",
+        "baselineOcpuUtilizations": [
+          "BASELINE_1_8",
+          "BASELINE_1_2",
+          "BASELINE_1_1"
+        ],
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 40,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 114,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-e3-core-ad-count",
+          "standard-e3-memory-count"
+        ],
+        "shape": "VM.Standard.E3.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-1",
+        "baselineOcpuUtilizations": [
+          "BASELINE_1_2",
+          "BASELINE_1_1"
+        ],
+        "billingType": "LIMITED_FREE",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 40,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 80,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-a1-memory-count",
+          "standard-a1-memory-regional-count",
+          "standard-a1-core-count",
+          "standard-a1-core-regional-count"
+        ],
+        "shape": "VM.Standard.A1.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-1",
+        "baselineOcpuUtilizations": [
+          "BASELINE_1_8",
+          "BASELINE_1_2",
+          "BASELINE_1_1"
+        ],
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 40,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 56,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard3-memory-count",
+          "standard3-core-count"
+        ],
+        "shape": "VM.Standard3.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-1",
+        "baselineOcpuUtilizations": [
+          "BASELINE_1_8",
+          "BASELINE_1_2",
+          "BASELINE_1_1"
+        ],
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 40,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 126,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-e5-core-count",
+          "standard-e5-memory-count"
+        ],
+        "shape": "VM.Standard.E5.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-1",
+        "baselineOcpuUtilizations": null,
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 78,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 78,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-a2-core-regional-count",
+          "standard-a2-core-count",
+          "standard-a2-memory-regional-count",
+          "standard-a2-memory-count"
+        ],
+        "shape": "VM.Standard.A2.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-2",
+        "baselineOcpuUtilizations": [
+          "BASELINE_1_8",
+          "BASELINE_1_2",
+          "BASELINE_1_1"
+        ],
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 40,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 114,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-e3-core-ad-count",
+          "standard-e3-memory-count"
+        ],
+        "shape": "VM.Standard.E3.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-2",
+        "baselineOcpuUtilizations": [
+          "BASELINE_1_2",
+          "BASELINE_1_1"
+        ],
+        "billingType": "LIMITED_FREE",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 40,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 80,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-a1-memory-count",
+          "standard-a1-memory-regional-count",
+          "standard-a1-core-count",
+          "standard-a1-core-regional-count"
+        ],
+        "shape": "VM.Standard.A1.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-2",
+        "baselineOcpuUtilizations": [
+          "BASELINE_1_8",
+          "BASELINE_1_2",
+          "BASELINE_1_1"
+        ],
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 40,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 56,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard3-memory-count",
+          "standard3-core-count"
+        ],
+        "shape": "VM.Standard3.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-2",
+        "baselineOcpuUtilizations": [
+          "BASELINE_1_8",
+          "BASELINE_1_2",
+          "BASELINE_1_1"
+        ],
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 40,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 126,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-e5-core-count",
+          "standard-e5-memory-count"
+        ],
+        "shape": "VM.Standard.E5.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-2",
+        "baselineOcpuUtilizations": null,
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 99.6,
+          "minInGbps": 0.5
+        },
+        "ocpuOptions": {
+          "max": 45,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-a4-core-count",
+          "standard-a4-memory-count"
+        ],
+        "shape": "VM.Standard.A4.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-2",
+        "baselineOcpuUtilizations": null,
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 78,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 78,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-a2-core-regional-count",
+          "standard-a2-core-count",
+          "standard-a2-memory-regional-count",
+          "standard-a2-memory-count"
+        ],
+        "shape": "VM.Standard.A2.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-3",
+        "baselineOcpuUtilizations": [
+          "BASELINE_1_8",
+          "BASELINE_1_2",
+          "BASELINE_1_1"
+        ],
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 40,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 114,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-e3-core-ad-count",
+          "standard-e3-memory-count"
+        ],
+        "shape": "VM.Standard.E3.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-3",
+        "baselineOcpuUtilizations": null,
+        "billingType": "LIMITED_FREE",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 40,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 80,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-a1-memory-count",
+          "standard-a1-memory-regional-count",
+          "standard-a1-core-count",
+          "standard-a1-core-regional-count"
+        ],
+        "shape": "VM.Standard.A1.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-3",
+        "baselineOcpuUtilizations": [
+          "BASELINE_1_8",
+          "BASELINE_1_2",
+          "BASELINE_1_1"
+        ],
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 40,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 56,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard3-memory-count",
+          "standard3-core-count"
+        ],
+        "shape": "VM.Standard3.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-3",
+        "baselineOcpuUtilizations": [
+          "BASELINE_1_8",
+          "BASELINE_1_2",
+          "BASELINE_1_1"
+        ],
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 40,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 126,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-e5-core-count",
+          "standard-e5-memory-count"
+        ],
+        "shape": "VM.Standard.E5.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-3",
+        "baselineOcpuUtilizations": null,
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 99.6,
+          "minInGbps": 0.5
+        },
+        "ocpuOptions": {
+          "max": 45,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-a4-core-count",
+          "standard-a4-memory-count"
+        ],
+        "shape": "VM.Standard.A4.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-3",
+        "baselineOcpuUtilizations": null,
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 78,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 78,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-a2-core-regional-count",
+          "standard-a2-core-count",
+          "standard-a2-memory-regional-count",
+          "standard-a2-memory-count"
+        ],
+        "shape": "VM.Standard.A2.Flex"
+      }
+    ]
+  },
+  {
+    "method": "GET",
+    "url": "https://apexapps.oracle.com/pls/apex/cetools/api/v1/products/?currencyCode=USD\u0026partNumber=B109529",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "items": [
+        {
+          "currencyCodeLocalizations": [
+            {
+              "currencyCode": "USD",
+              "prices": [
+                {
+                  "model": "PAY_AS_YOU_GO",
+                  "value": 0.014
+                }
+              ]
+            }
+          ],
+          "displayName": "Compute - Standard - A2 OCPU",
+          "metricName": "OCPU Per Hour",
+          "partNumber": "B109529",
+          "serviceCategory": "Compute - Virtual Machine"
+        }
+      ],
+      "lastUpdated": "2026-12-10T17:15:23.037Z"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://apexapps.oracle.com/pls/apex/cetools/api/v1/products/?currencyCode=USD\u0026partNumber=B109530",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "items": [
+        {
+          "currencyCodeLocalizations": [
+            {
+              "currencyCode": "USD",
+              "prices": [
+                {
+                  "model": "PAY_AS_YOU_GO",
+                  "value": 0.002
+                }
+              ]
+            }
+          ],
+          "displayName": "Compute - Standard - A2 Memory",
+          "metricName": "Gigabytes Per Hour",
+          "partNumber": "B109530",
+          "serviceCategory": "Compute - Virtual Machine"
+        }
+      ],
+      "lastUpdated": "2026-12-10T17:15:23.037Z"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://apexapps.oracle.com/pls/apex/cetools/api/v1/products/?currencyCode=USD\u0026partNumber=B112145",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "items": [
+        {
+          "currencyCodeLocalizations": [
+            {
+              "currencyCode": "USD",
+              "prices": [
+                {
+                  "model": "PAY_AS_YOU_GO",
+                  "value": 0.0138
+                }
+              ]
+            }
+          ],
+          "displayName": "OCI - Compute - Standard - A4 - OCPU",
+          "metricName": "OCPU Per Hour",
+          "partNumber": "B112145",
+          "serviceCategory": "Compute - Virtual Machine"
+        }
+      ],
+      "lastUpdated": "2026-12-10T17:15:23.037Z"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://apexapps.oracle.com/pls/apex/cetools/api/v1/products/?currencyCode=USD\u0026partNumber=B112146",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "items": [
+        {
+          "currencyCodeLocalizations": [
+            {
+              "currencyCode": "USD",
+              "prices": [
+                {
+                  "model": "PAY_AS_YOU_GO",
+                  "value": 0.0027
+                }
+              ]
+            }
+          ],
+          "displayName": "OCI - Compute - Standard - A4 - Memory",
+          "metricName": "Gigabyte Per Hour",
+          "partNumber": "B112146",
+          "serviceCategory": "Compute - Virtual Machine"
+        }
+      ],
+      "lastUpdated": "2026-12-10T17:15:23.037Z"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://apexapps.oracle.com/pls/apex/cetools/api/v1/products/?currencyCode=USD\u0026partNumber=B88327",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "items": [
+        {
+          "currencyCodeLocalizations": [
+            {
+              "currencyCode": "USD",
+              "prices": [
+                {
+                  "model": "PAY_AS_YOU_GO",
+                  "rangeMax": 10240,
+                  "rangeMin": 0,
+                  "value": 0
+                },
+                {
+                  "model": "PAY_AS_YOU_GO",
+                  "rangeMax": 999999999999999,
+                  "rangeMin": 10240,
+                  "value": 0.0085
+                }
+              ]
+            }
+          ],
+          "displayName": "Outbound Data Transfer - Originating in North America, Europe, and UK",
+          "metricName": "Gigabyte Outbound Data Transfer Per Month",
+          "partNumber": "B88327",
+          "serviceCategory": "Networking - Virtual Cloud Networks"
+        }
+      ],
+      "lastUpdated": "2026-12-10T17:15:23.037Z"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://apexapps.oracle.com/pls/apex/cetools/api/v1/products/?currencyCode=USD\u0026partNumber=B91961",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "items": [
+        {
+          "currencyCodeLocalizations": [
+            {
+              "currencyCode": "USD",
+              "prices": [
+                {
+                  "model": "PAY_AS_YOU_GO",
+                  "value": 0.0255
+                }
+              ]
+            }
+          ],
+          "displayName": "Storage - Block Volume - Storage",
+          "metricName": "Gigabyte Storage Capacity Per Month",
+          "partNumber": "B91961",
+          "serviceCategory": "Storage - Block Volumes"
+        }
+      ],
+      "lastUpdated": "2026-12-10T17:15:23.037Z"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://apexapps.oracle.com/pls/apex/cetools/api/v1/products/?currencyCode=USD\u0026partNumber=B91962",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "items": [
+        {
+          "currencyCodeLocalizations": [
+            {
+              "currencyCode": "USD",
+              "prices": [
+                {
+                  "model": "PAY_AS_YOU_GO",
+                  "value": 0.0017
+                }
+              ]
+            }
+          ],
+          "displayName": "Storage - Block Volume - Performance Units",
+          "metricName": "Performance Units Per Gigabyte Per Month",
+          "partNumber": "B91962",
+          "serviceCategory": "Storage - Block Volumes"
+        }
+      ],
+      "lastUpdated": "2026-12-10T17:15:23.037Z"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://apexapps.oracle.com/pls/apex/cetools/api/v1/products/?currencyCode=USD\u0026partNumber=B92306",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "items": [
+        {
+          "currencyCodeLocalizations": [
+            {
+              "currencyCode": "USD",
+              "prices": [
+                {
+                  "model": "PAY_AS_YOU_GO",
+                  "value": 0.025
+                }
+              ]
+            }
+          ],
+          "displayName": "Compute - Standard - E3 - OCPU",
+          "metricName": "OCPU Per Hour",
+          "partNumber": "B92306",
+          "serviceCategory": "Compute - Virtual Machine"
+        }
+      ],
+      "lastUpdated": "2026-12-10T17:15:23.037Z"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://apexapps.oracle.com/pls/apex/cetools/api/v1/products/?currencyCode=USD\u0026partNumber=B92307",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "items": [
+        {
+          "currencyCodeLocalizations": [
+            {
+              "currencyCode": "USD",
+              "prices": [
+                {
+                  "model": "PAY_AS_YOU_GO",
+                  "value": 0.0015
+                }
+              ]
+            }
+          ],
+          "displayName": "Compute - Standard - E3 - Memory",
+          "metricName": "Gigabytes Per Hour",
+          "partNumber": "B92307",
+          "serviceCategory": "Compute - Virtual Machine"
+        }
+      ],
+      "lastUpdated": "2026-12-10T17:15:23.037Z"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://apexapps.oracle.com/pls/apex/cetools/api/v1/products/?currencyCode=USD\u0026partNumber=B93297",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "items": [
+        {
+          "currencyCodeLocalizations": [
+            {
+              "currencyCode": "USD",
+              "prices": [
+                {
+                  "model": "PAY_AS_YOU_GO",
+                  "rangeMax": 3000,
+                  "rangeMin": 0,
+                  "value": 0
+                },
+                {
+                  "model": "PAY_AS_YOU_GO",
+                  "rangeMax": 999999999999999,
+                  "rangeMin": 3000,
+                  "value": 0.01
+                }
+              ]
+            }
+          ],
+          "description": "In Oracle's ARM compute shapes, OCPUs equate to vCPUs.",
+          "displayName": "Compute - Standard - A1 - OCPU",
+          "metricName": "OCPU Per Hour",
+          "partNumber": "B93297",
+          "serviceCategory": "Compute - Virtual Machine"
+        }
+      ],
+      "lastUpdated": "2026-12-10T17:15:23.037Z"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://apexapps.oracle.com/pls/apex/cetools/api/v1/products/?currencyCode=USD\u0026partNumber=B93298",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "items": [
+        {
+          "currencyCodeLocalizations": [
+            {
+              "currencyCode": "USD",
+              "prices": [
+                {
+                  "model": "PAY_AS_YOU_GO",
+                  "rangeMax": 18000,
+                  "rangeMin": 0,
+                  "value": 0
+                },
+                {
+                  "model": "PAY_AS_YOU_GO",
+                  "rangeMax": 999999999999999,
+                  "rangeMin": 18000,
+                  "value": 0.0015
+                }
+              ]
+            }
+          ],
+          "displayName": "Compute - Standard - A1 - Memory",
+          "metricName": "Gigabyte Per Hour",
+          "partNumber": "B93298",
+          "serviceCategory": "Compute - Virtual Machine"
+        }
+      ],
+      "lastUpdated": "2026-12-10T17:15:23.037Z"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://apexapps.oracle.com/pls/apex/cetools/api/v1/products/?currencyCode=USD\u0026partNumber=B94176",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "items": [
+        {
+          "currencyCodeLocalizations": [
+            {
+              "currencyCode": "USD",
+              "prices": [
+                {
+                  "model": "PAY_AS_YOU_GO",
+                  "value": 0.04
+                }
+              ]
+            }
+          ],
+          "displayName": "Compute - Standard - X9 - OCPU",
+          "metricName": "OCPU Per Hour",
+          "partNumber": "B94176",
+          "serviceCategory": "Compute - Virtual Machine"
+        }
+      ],
+      "lastUpdated": "2026-12-10T17:15:23.037Z"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://apexapps.oracle.com/pls/apex/cetools/api/v1/products/?currencyCode=USD\u0026partNumber=B94177",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "items": [
+        {
+          "currencyCodeLocalizations": [
+            {
+              "currencyCode": "USD",
+              "prices": [
+                {
+                  "model": "PAY_AS_YOU_GO",
+                  "value": 0.0015
+                }
+              ]
+            }
+          ],
+          "displayName": "Compute - Standard - X9 - Memory",
+          "metricName": "Gigabytes Per Hour",
+          "partNumber": "B94177",
+          "serviceCategory": "Compute - Virtual Machine"
+        }
+      ],
+      "lastUpdated": "2026-12-10T17:15:23.037Z"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://apexapps.oracle.com/pls/apex/cetools/api/v1/products/?currencyCode=USD\u0026partNumber=B97384",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "items": [
+        {
+          "currencyCodeLocalizations": [
+            {
+              "currencyCode": "USD",
+              "prices": [
+                {
+                  "model": "PAY_AS_YOU_GO",
+                  "value": 0.03
+                }
+              ]
+            }
+          ],
+          "displayName": "Compute - Standard - E5 - OCPU",
+          "metricName": "OCPU Per Hour",
+          "partNumber": "B97384",
+          "serviceCategory": "Compute - Virtual Machine"
+        }
+      ],
+      "lastUpdated": "2026-12-10T17:15:23.037Z"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://apexapps.oracle.com/pls/apex/cetools/api/v1/products/?currencyCode=USD\u0026partNumber=B97385",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "items": [
+        {
+          "currencyCodeLocalizations": [
+            {
+              "currencyCode": "USD",
+              "prices": [
+                {
+                  "model": "PAY_AS_YOU_GO",
+                  "value": 0.002
+                }
+              ]
+            }
+          ],
+          "displayName": "Compute - Standard - E5 - Memory",
+          "metricName": "Gigabytes Per Hour",
+          "partNumber": "B97385",
+          "serviceCategory": "Compute - Virtual Machine"
+        }
+      ],
+      "lastUpdated": "2026-12-10T17:15:23.037Z"
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://identity.us-ashburn-1.oci.oraclecloud.com/20160918/tenancies/ocid1.tenancy.oc1..tenancy/regionSubscriptions",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": [
+      {
+        "isHomeRegion": true,
+        "regionKey": "IAD",
+        "regionName": "us-ashburn-1",
+        "status": "READY"
+      }
+    ]
+  },
+  {
+    "method": "GET",
+    "url": "https://iaas.us-ashburn-1.oraclecloud.com/20160918/shapes?compartmentId=ocid1.compartment.oc1..compartment",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": [
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-1",
+        "baselineOcpuUtilizations": [
+          "BASELINE_1_8",
+          "BASELINE_1_2",
+          "BASELINE_1_1"
+        ],
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 40,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 114,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-e3-core-ad-count",
+          "standard-e3-memory-count"
+        ],
+        "shape": "VM.Standard.E3.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-1",
+        "baselineOcpuUtilizations": [
+          "BASELINE_1_2",
+          "BASELINE_1_1"
+        ],
+        "billingType": "LIMITED_FREE",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 40,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 80,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-a1-memory-count",
+          "standard-a1-memory-regional-count",
+          "standard-a1-core-count",
+          "standard-a1-core-regional-count"
+        ],
+        "shape": "VM.Standard.A1.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-1",
+        "baselineOcpuUtilizations": [
+          "BASELINE_1_8",
+          "BASELINE_1_2",
+          "BASELINE_1_1"
+        ],
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 40,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 56,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard3-memory-count",
+          "standard3-core-count"
+        ],
+        "shape": "VM.Standard3.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-1",
+        "baselineOcpuUtilizations": [
+          "BASELINE_1_8",
+          "BASELINE_1_2",
+          "BASELINE_1_1"
+        ],
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 40,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 126,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-e5-core-count",
+          "standard-e5-memory-count"
+        ],
+        "shape": "VM.Standard.E5.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-1",
+        "baselineOcpuUtilizations": null,
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 78,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 78,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-a2-core-regional-count",
+          "standard-a2-core-count",
+          "standard-a2-memory-regional-count",
+          "standard-a2-memory-count"
+        ],
+        "shape": "VM.Standard.A2.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-2",
+        "baselineOcpuUtilizations": [
+          "BASELINE_1_8",
+          "BASELINE_1_2",
+          "BASELINE_1_1"
+        ],
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 40,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 114,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-e3-core-ad-count",
+          "standard-e3-memory-count"
+        ],
+        "shape": "VM.Standard.E3.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-2",
+        "baselineOcpuUtilizations": [
+          "BASELINE_1_2",
+          "BASELINE_1_1"
+        ],
+        "billingType": "LIMITED_FREE",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 40,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 80,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-a1-memory-count",
+          "standard-a1-memory-regional-count",
+          "standard-a1-core-count",
+          "standard-a1-core-regional-count"
+        ],
+        "shape": "VM.Standard.A1.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-2",
+        "baselineOcpuUtilizations": [
+          "BASELINE_1_8",
+          "BASELINE_1_2",
+          "BASELINE_1_1"
+        ],
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 40,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 56,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard3-memory-count",
+          "standard3-core-count"
+        ],
+        "shape": "VM.Standard3.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-2",
+        "baselineOcpuUtilizations": [
+          "BASELINE_1_8",
+          "BASELINE_1_2",
+          "BASELINE_1_1"
+        ],
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 40,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 126,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-e5-core-count",
+          "standard-e5-memory-count"
+        ],
+        "shape": "VM.Standard.E5.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-2",
+        "baselineOcpuUtilizations": null,
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 99.6,
+          "minInGbps": 0.5
+        },
+        "ocpuOptions": {
+          "max": 45,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-a4-core-count",
+          "standard-a4-memory-count"
+        ],
+        "shape": "VM.Standard.A4.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-2",
+        "baselineOcpuUtilizations": null,
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 78,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 78,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-a2-core-regional-count",
+          "standard-a2-core-count",
+          "standard-a2-memory-regional-count",
+          "standard-a2-memory-count"
+        ],
+        "shape": "VM.Standard.A2.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-3",
+        "baselineOcpuUtilizations": [
+          "BASELINE_1_8",
+          "BASELINE_1_2",
+          "BASELINE_1_1"
+        ],
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 40,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 114,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-e3-core-ad-count",
+          "standard-e3-memory-count"
+        ],
+        "shape": "VM.Standard.E3.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-3",
+        "baselineOcpuUtilizations": null,
+        "billingType": "LIMITED_FREE",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 40,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 80,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-a1-memory-count",
+          "standard-a1-memory-regional-count",
+          "standard-a1-core-count",
+          "standard-a1-core-regional-count"
+        ],
+        "shape": "VM.Standard.A1.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-3",
+        "baselineOcpuUtilizations": [
+          "BASELINE_1_8",
+          "BASELINE_1_2",
+          "BASELINE_1_1"
+        ],
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 40,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 56,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard3-memory-count",
+          "standard3-core-count"
+        ],
+        "shape": "VM.Standard3.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-3",
+        "baselineOcpuUtilizations": [
+          "BASELINE_1_8",
+          "BASELINE_1_2",
+          "BASELINE_1_1"
+        ],
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 40,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 126,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-e5-core-count",
+          "standard-e5-memory-count"
+        ],
+        "shape": "VM.Standard.E5.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-3",
+        "baselineOcpuUtilizations": null,
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 99.6,
+          "minInGbps": 0.5
+        },
+        "ocpuOptions": {
+          "max": 45,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-a4-core-count",
+          "standard-a4-memory-count"
+        ],
+        "shape": "VM.Standard.A4.Flex"
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-3",
+        "baselineOcpuUtilizations": null,
+        "billingType": "PAID",
+        "isFlexible": true,
+        "memoryOptions": {
+          "minInGBs": 1,
+          "minPerOcpuInGBs": 1
+        },
+        "networkingBandwidthOptions": {
+          "defaultPerOcpuInGbps": 1,
+          "maxInGbps": 78,
+          "minInGbps": 1
+        },
+        "ocpuOptions": {
+          "max": 78,
+          "min": 1
+        },
+        "quotaNames": [
+          "standard-a2-core-regional-count",
+          "standard-a2-core-count",
+          "standard-a2-memory-regional-count",
+          "standard-a2-memory-count"
+        ],
+        "shape": "VM.Standard.A2.Flex"
+      }
+    ]
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/limitValues?compartmentId=ocid1.tenancy.oc1..tenancy\u0026name=standard-a1-core-count\u0026serviceName=compute",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": [
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-1",
+        "name": "standard-a1-core-count",
+        "scopeType": "AD",
+        "value": 41
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-2",
+        "name": "standard-a1-core-count",
+        "scopeType": "AD",
+        "value": 41
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-3",
+        "name": "standard-a1-core-count",
+        "scopeType": "AD",
+        "value": 41
+      }
+    ]
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/services/compute/limits/standard-a1-core-count/resourceAvailability?availabilityDomain=Abcd%3AUS-ASHBURN-AD-1\u0026compartmentId=ocid1.tenancy.oc1..tenancy",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "available": 41,
+      "fractionalAvailability": 41,
+      "fractionalUsage": 0,
+      "used": 0
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/services/compute/limits/standard-a1-core-count/resourceAvailability?availabilityDomain=Abcd%3AUS-ASHBURN-AD-2\u0026compartmentId=ocid1.tenancy.oc1..tenancy",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "available": 41,
+      "fractionalAvailability": 41,
+      "fractionalUsage": 0,
+      "used": 0
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/services/compute/limits/standard-a1-core-count/resourceAvailability?availabilityDomain=Abcd%3AUS-ASHBURN-AD-3\u0026compartmentId=ocid1.tenancy.oc1..tenancy",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "available": 41,
+      "fractionalAvailability": 41,
+      "fractionalUsage": 0,
+      "used": 0
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/limitValues?compartmentId=ocid1.tenancy.oc1..tenancy\u0026name=standard-a1-core-regional-count\u0026serviceName=compute",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": [
+      {
+        "name": "standard-a1-core-regional-count",
+        "scopeType": "REGION",
+        "value": 16
+      }
+    ]
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/services/compute/limits/standard-a1-core-regional-count/resourceAvailability?compartmentId=ocid1.tenancy.oc1..tenancy",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "available": 16,
+      "fractionalAvailability": 16,
+      "fractionalUsage": 0,
+      "used": 0
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/limitValues?compartmentId=ocid1.tenancy.oc1..tenancy\u0026name=standard-a2-core-regional-count\u0026serviceName=compute",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": [
+      {
+        "name": "standard-a2-core-regional-count",
+        "scopeType": "REGION",
+        "value": 500000000
+      }
+    ]
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/services/compute/limits/standard-a2-core-regional-count/resourceAvailability?compartmentId=ocid1.tenancy.oc1..tenancy",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "available": 500000000,
+      "fractionalAvailability": 500000000,
+      "fractionalUsage": 0,
+      "used": 0
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/limitValues?compartmentId=ocid1.tenancy.oc1..tenancy\u0026name=standard-a2-core-count\u0026serviceName=compute",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": [
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-1",
+        "name": "standard-a2-core-count",
+        "scopeType": "AD",
+        "value": 29
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-2",
+        "name": "standard-a2-core-count",
+        "scopeType": "AD",
+        "value": 29
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-3",
+        "name": "standard-a2-core-count",
+        "scopeType": "AD",
+        "value": 29
+      }
+    ]
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/services/compute/limits/standard-a2-core-count/resourceAvailability?availabilityDomain=Abcd%3AUS-ASHBURN-AD-1\u0026compartmentId=ocid1.tenancy.oc1..tenancy",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "available": 29,
+      "fractionalAvailability": 29,
+      "fractionalUsage": 0,
+      "used": 0
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/services/compute/limits/standard-a2-core-count/resourceAvailability?availabilityDomain=Abcd%3AUS-ASHBURN-AD-2\u0026compartmentId=ocid1.tenancy.oc1..tenancy",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "available": 29,
+      "fractionalAvailability": 29,
+      "fractionalUsage": 0,
+      "used": 0
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/services/compute/limits/standard-a2-core-count/resourceAvailability?availabilityDomain=Abcd%3AUS-ASHBURN-AD-3\u0026compartmentId=ocid1.tenancy.oc1..tenancy",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "available": 29,
+      "fractionalAvailability": 29,
+      "fractionalUsage": 0,
+      "used": 0
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/limitValues?compartmentId=ocid1.tenancy.oc1..tenancy\u0026name=standard-a4-core-count\u0026serviceName=compute",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": [
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-1",
+        "name": "standard-a4-core-count",
+        "scopeType": "AD",
+        "value": 6
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-2",
+        "name": "standard-a4-core-count",
+        "scopeType": "AD",
+        "value": 6
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-3",
+        "name": "standard-a4-core-count",
+        "scopeType": "AD",
+        "value": 6
+      }
+    ]
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/services/compute/limits/standard-a4-core-count/resourceAvailability?availabilityDomain=Abcd%3AUS-ASHBURN-AD-2\u0026compartmentId=ocid1.tenancy.oc1..tenancy",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "available": 6,
+      "fractionalAvailability": 6,
+      "fractionalUsage": 0,
+      "used": 0
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/services/compute/limits/standard-a4-core-count/resourceAvailability?availabilityDomain=Abcd%3AUS-ASHBURN-AD-3\u0026compartmentId=ocid1.tenancy.oc1..tenancy",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "available": 6,
+      "fractionalAvailability": 6,
+      "fractionalUsage": 0,
+      "used": 0
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/limitValues?compartmentId=ocid1.tenancy.oc1..tenancy\u0026name=standard-e3-core-ad-count\u0026serviceName=compute",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": [
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-1",
+        "name": "standard-e3-core-ad-count",
+        "scopeType": "AD",
+        "value": 16
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-2",
+        "name": "standard-e3-core-ad-count",
+        "scopeType": "AD",
+        "value": 16
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-3",
+        "name": "standard-e3-core-ad-count",
+        "scopeType": "AD",
+        "value": 16
+      }
+    ]
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/services/compute/limits/standard-e3-core-ad-count/resourceAvailability?availabilityDomain=Abcd%3AUS-ASHBURN-AD-1\u0026compartmentId=ocid1.tenancy.oc1..tenancy",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "available": 16,
+      "fractionalAvailability": 16,
+      "fractionalUsage": 0,
+      "used": 0
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/services/compute/limits/standard-e3-core-ad-count/resourceAvailability?availabilityDomain=Abcd%3AUS-ASHBURN-AD-2\u0026compartmentId=ocid1.tenancy.oc1..tenancy",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "available": 16,
+      "fractionalAvailability": 16,
+      "fractionalUsage": 0,
+      "used": 0
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/services/compute/limits/standard-e3-core-ad-count/resourceAvailability?availabilityDomain=Abcd%3AUS-ASHBURN-AD-3\u0026compartmentId=ocid1.tenancy.oc1..tenancy",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "available": 16,
+      "fractionalAvailability": 16,
+      "fractionalUsage": 0,
+      "used": 0
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/limitValues?compartmentId=ocid1.tenancy.oc1..tenancy\u0026name=standard-e5-core-count\u0026serviceName=compute",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": [
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-1",
+        "name": "standard-e5-core-count",
+        "scopeType": "AD",
+        "value": 13
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-2",
+        "name": "standard-e5-core-count",
+        "scopeType": "AD",
+        "value": 13
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-3",
+        "name": "standard-e5-core-count",
+        "scopeType": "AD",
+        "value": 13
+      }
+    ]
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/services/compute/limits/standard-e5-core-count/resourceAvailability?availabilityDomain=Abcd%3AUS-ASHBURN-AD-1\u0026compartmentId=ocid1.tenancy.oc1..tenancy",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "available": 13,
+      "fractionalAvailability": 13,
+      "fractionalUsage": 0,
+      "used": 0
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/services/compute/limits/standard-e5-core-count/resourceAvailability?availabilityDomain=Abcd%3AUS-ASHBURN-AD-2\u0026compartmentId=ocid1.tenancy.oc1..tenancy",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "available": 13,
+      "fractionalAvailability": 13,
+      "fractionalUsage": 0,
+      "used": 0
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/services/compute/limits/standard-e5-core-count/resourceAvailability?availabilityDomain=Abcd%3AUS-ASHBURN-AD-3\u0026compartmentId=ocid1.tenancy.oc1..tenancy",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "available": 13,
+      "fractionalAvailability": 13,
+      "fractionalUsage": 0,
+      "used": 0
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/limitValues?compartmentId=ocid1.tenancy.oc1..tenancy\u0026name=standard3-core-count\u0026serviceName=compute",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": [
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-1",
+        "name": "standard3-core-count",
+        "scopeType": "AD",
+        "value": 10
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-2",
+        "name": "standard3-core-count",
+        "scopeType": "AD",
+        "value": 10
+      },
+      {
+        "availabilityDomain": "Abcd:US-ASHBURN-AD-3",
+        "name": "standard3-core-count",
+        "scopeType": "AD",
+        "value": 10
+      }
+    ]
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/services/compute/limits/standard3-core-count/resourceAvailability?availabilityDomain=Abcd%3AUS-ASHBURN-AD-1\u0026compartmentId=ocid1.tenancy.oc1..tenancy",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "available": 10,
+      "fractionalAvailability": 10,
+      "fractionalUsage": 0,
+      "used": 0
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/services/compute/limits/standard3-core-count/resourceAvailability?availabilityDomain=Abcd%3AUS-ASHBURN-AD-2\u0026compartmentId=ocid1.tenancy.oc1..tenancy",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "available": 10,
+      "fractionalAvailability": 10,
+      "fractionalUsage": 0,
+      "used": 0
+    }
+  },
+  {
+    "method": "GET",
+    "url": "https://limits.us-ashburn-1.oci.oraclecloud.com/20190729/services/compute/limits/standard3-core-count/resourceAvailability?availabilityDomain=Abcd%3AUS-ASHBURN-AD-3\u0026compartmentId=ocid1.tenancy.oc1..tenancy",
+    "status": 200,
+    "header": {
+      "Content-Type": "application/json"
+    },
+    "response": {
+      "available": 10,
+      "fractionalAvailability": 10,
+      "fractionalUsage": 0,
+      "used": 0
+    }
+  }
+]
