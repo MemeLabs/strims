@@ -174,6 +174,8 @@ type plan struct {
 	viewers map[fleet.SwarmID]float64
 	// buys are the nodes the plan buys, listed until the next solve.
 	buys []fleet.Buy
+	// buyHubs are the hubs of buys.
+	buyHubs map[geo.City]bool
 }
 
 func (c *Controller) Step(ctx context.Context, env fleet.Env) (*fleet.Desired, error) {
@@ -725,6 +727,10 @@ func (c *Controller) solve(ctx context.Context, env fleet.Env, v *fleet.View) (*
 			for range int(math.Round(sol.Value(buy[o]))) {
 				name := fmt.Sprintf("milp-%d-%d", now.Unix(), len(p.buys)+1)
 				p.buys = append(p.buys, fleet.Buy{Account: o.Account, Spec: cloud.NodeSpec{Name: name, Location: o.Offer.Location, Plan: o.Plan.ID, Term: o.Term.Name}})
+				if p.buyHubs == nil {
+					p.buyHubs = map[geo.City]bool{}
+				}
+				p.buyHubs[city] = true
 			}
 		}
 	}
@@ -812,7 +818,9 @@ func overageRate(r *fleet.RelayView) float64 {
 // apply keeps the relays the plan keeps or the lease plan holds, and until
 // their terms' ends those it lets go and the stalled ones; routes the
 // serving ones it keeps; and puts each swarm on enough relays at each hub
-// of its plan.
+// of its plan. What a hub's serving relays can't take while a node boots
+// there, and a swarm new since the plan, go on serving relays with room at
+// the swarm's hubs, nearest its viewers first.
 func (c *Controller) apply(now time.Time, v *fleet.View) *fleet.Desired {
 	p := c.plan
 	d := fleet.NewDesired()
@@ -820,15 +828,13 @@ func (c *Controller) apply(now time.Time, v *fleet.View) *fleet.Desired {
 	if c.lease != nil {
 		d.Buys = append(d.Buys, c.lease.buys...)
 	}
-	type budget struct {
-		r     *fleet.RelayView
-		mbps  float64
-		slots int
-		kept  bool
-		// rate is the relay's overage rate.
-		rate float64
-	}
 	byHub := map[geo.City][]*budget{}
+	// booting are the hubs of the plan's buys and of the relays that count
+	// but don't serve yet.
+	booting := maps.Clone(p.buyHubs)
+	if booting == nil {
+		booting = map[geo.City]bool{}
+	}
 	ingress := map[fleet.RelayID]int{}
 	for i := range v.Telemetry.Swarms {
 		if in := v.Telemetry.Swarms[i].Ingress; in != nil {
@@ -859,6 +865,9 @@ func (c *Controller) apply(now time.Time, v *fleet.View) *fleet.Desired {
 				c.letGo(d, r, now)
 			}
 			continue
+		}
+		if !r.Serving && c.counts(r, now) {
+			booting[r.Place.Hub] = true
 		}
 		if r.State != cloud.StateRunning {
 			continue
@@ -906,8 +915,7 @@ func (c *Controller) apply(now time.Time, v *fleet.View) *fleet.Desired {
 	}
 	slices.SortStableFunc(ds, func(a, b demand) int { return cmp.Compare(b.mbps, a.mbps) })
 	// Relays a swarm is on keep it first; then the largest demands take the
-	// relays staying on, those with the cheapest traffic first, then the most
-	// room.
+	// better relays.
 	left := make([]float64, len(ds))
 	for i, d := range ds {
 		left[i] = d.mbps
@@ -929,8 +937,7 @@ func (c *Controller) apply(now time.Time, v *fleet.View) *fleet.Desired {
 		for left[i] > 1e-6 {
 			var pick *budget
 			for _, b := range byHub[d.city] {
-				if !want[d.s.ID][b.r.ID] && b.slots > 0 && b.mbps > 0 &&
-					(pick == nil || b.kept && !pick.kept || b.kept == pick.kept && (b.rate < pick.rate || b.rate == pick.rate && b.mbps > pick.mbps)) &&
+				if !want[d.s.ID][b.r.ID] && b.slots > 0 && b.mbps > 0 && b.better(pick) &&
 					(d.s.Ingress == nil || b.r.ID != *d.s.Ingress) {
 					pick = b
 				}
@@ -945,12 +952,117 @@ func (c *Controller) apply(now time.Time, v *fleet.View) *fleet.Desired {
 			want[d.s.ID][pick.r.ID] = true
 		}
 	}
+	// cover is what each swarm's viewers lack, as they receive it: what a
+	// booting hub's serving relays couldn't take, and the need of a swarm
+	// new since the plan.
+	cover := map[fleet.SwarmID]float64{}
+	var spill []*fleet.SwarmReport
+	for i, d := range ds {
+		if left[i] <= 1e-6 || !booting[d.city] {
+			continue
+		}
+		if _, ok := cover[d.s.ID]; !ok {
+			spill = append(spill, d.s)
+		}
+		cover[d.s.ID] += left[i] * c.eta(geo.At(d.city), viewerWeights(d.s))
+	}
+	for i := range v.Telemetry.Swarms {
+		s := &v.Telemetry.Swarms[i]
+		if _, planned := p.viewers[s.ID]; planned || s.ViewerCount() < c.MinViewers {
+			continue
+		}
+		share := c.RelayShare
+		if t := c.tracks[s.ID]; t != nil {
+			share = t.Share
+		}
+		spill = append(spill, s)
+		cover[s.ID] = float64(s.ViewerCount()) * s.Bitrate(c.UnmeasuredMbps) * (share + c.Headroom)
+	}
+	slices.SortStableFunc(spill, func(a, b *fleet.SwarmReport) int { return cmp.Compare(cover[b.ID], cover[a.ID]) })
+	for _, s := range spill {
+		c.spill(s, cover[s.ID], v, byHub, on[s.ID], want[s.ID])
+	}
 	for _, id := range slices.Sorted(maps.Keys(want)) {
 		if len(want[id]) > 0 {
 			d.Swarms[id] = sortedRelays(want[id])
 		}
 	}
 	return d
+}
+
+// budget is what a serving relay has left for the swarms apply puts on it.
+type budget struct {
+	r     *fleet.RelayView
+	mbps  float64
+	slots int
+	kept  bool
+	// rate is the relay's overage rate.
+	rate float64
+}
+
+// better is whether b is a better relay to add than pick: one staying on,
+// then with the cheapest traffic, then the most room.
+func (b *budget) better(pick *budget) bool {
+	return pick == nil || b.kept && !pick.kept || b.kept == pick.kept && (b.rate < pick.rate || b.rate == pick.rate && b.mbps > pick.mbps)
+}
+
+// spill covers what s's viewers lack, cover, from serving relays with room
+// at its hubs: the HubsPerSwarm with serving relays nearest its viewers
+// and those of the relays it is on. The relays carrying it take it first,
+// then those it was on, then the better relays of the nearest hubs.
+func (c *Controller) spill(s *fleet.SwarmReport, cover float64, v *fleet.View, byHub map[geo.City][]*budget, on, want map[fleet.RelayID]bool) {
+	w := viewerWeights(s)
+	eta := map[geo.City]float64{}
+	hubs := slices.Sorted(maps.Keys(byHub))
+	for _, city := range hubs {
+		eta[city] = c.eta(geo.At(city), w)
+	}
+	slices.SortStableFunc(hubs, func(a, b geo.City) int { return cmp.Compare(eta[b], eta[a]) })
+	its := map[geo.City]bool{}
+	for _, city := range hubs[:min(len(hubs), c.HubsPerSwarm)] {
+		its[city] = true
+	}
+	ingress := func(id fleet.RelayID) bool { return s.Ingress != nil && id == *s.Ingress }
+	for _, id := range sortedRelays(v.Relays) {
+		if on[id] || want[id] || ingress(id) {
+			its[v.Relays[id].Place.Hub] = true
+		}
+	}
+	hubs = slices.DeleteFunc(hubs, func(city geo.City) bool { return !its[city] })
+	take := func(b *budget, slot bool) {
+		x := min(cover/eta[b.r.Place.Hub], b.mbps)
+		b.mbps -= x
+		cover -= x * eta[b.r.Place.Hub]
+		if slot {
+			b.slots--
+			want[b.r.ID] = true
+		}
+	}
+	for _, city := range hubs {
+		for _, b := range byHub[city] {
+			switch {
+			case cover <= 1e-6 || b.mbps <= 1e-6:
+			case want[b.r.ID] || ingress(b.r.ID):
+				take(b, false)
+			case on[b.r.ID] && b.slots > 0:
+				take(b, true)
+			}
+		}
+	}
+	for _, city := range hubs {
+		for cover > 1e-6 {
+			var pick *budget
+			for _, b := range byHub[city] {
+				if !want[b.r.ID] && !ingress(b.r.ID) && b.slots > 0 && b.mbps > 1e-6 && b.better(pick) {
+					pick = b
+				}
+			}
+			if pick == nil {
+				break
+			}
+			take(pick, true)
+		}
+	}
 }
 
 // covering cuts a swarm's flows at each hub, which reach its viewers at

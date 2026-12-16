@@ -148,11 +148,6 @@ Forward-looking work only. What exists is described by the code.
   and when a cheaper member turns orderable, buy it, move the replaced
   node's swarms and routes to it, and retire the replaced node at its
   term's end.
-- milp: while a planned node boots, put the demand its hub can't take on
-  serving relays with room at the swarm's other hubs, and give a swarm
-  new since the last solve the nearest relay with room. Today `apply`
-  leaves it unplaced until the planned node serves (a lead time of ~5 min
-  plus up to a minute's step), or until the next solve.
 - milp: retune `Headroom` (0.4 of the stream rate, added to the relay
   share) and `Util` (0.7), which together plan ~2.4× the expected relay
   egress, against the planning capacity (`fleet.Capacity`); the fitted

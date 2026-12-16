@@ -411,3 +411,77 @@ func TestSolveBuysWithinQuota(t *testing.T) {
 		t.Errorf("bought %+v, want one cheap node", p.buys)
 	}
 }
+
+// at is a serving relay at a hub.
+func at(node string, city geo.City) *fleet.RelayView {
+	r := relay(node, cloud.StateRunning, true)
+	r.Place = geo.At(city)
+	return r
+}
+
+// TestApplySpillsWhileANodeBoots puts the demand of a hub whose node boots
+// on the nearest hubs' relays with room, as many as HubsPerSwarm, keeps it
+// on the one it is on, and moves it to the node once it serves; a full hub
+// with no node booting keeps its demand.
+func TestApplySpillsWhileANodeBoots(t *testing.T) {
+	c := New()
+	c.HubsPerSwarm = 2
+	lon := relay("lon", cloud.StateProvisioning, false)
+	lon.Place = geo.At(geo.London)
+	ams, fra, nyc := at("ams", geo.Amsterdam), at("fra", geo.Frankfurt), at("nyc", geo.NewYork)
+	v := view(lon, ams, fra, nyc)
+	v.Telemetry.Swarms = []fleet.SwarmReport{{ID: "s", BitrateMbps: 5, Viewers: []fleet.PlaceCount{{Place: geo.At(geo.London), N: 100}}}}
+	keep := map[fleet.RelayID]bool{lon.ID: true, ams.ID: true, fra.ID: true, nyc.ID: true}
+	for _, tc := range []struct {
+		name  string
+		mbps  float64
+		on    []fleet.RelayID
+		serve bool
+		want  []fleet.RelayID
+	}{
+		{"booting", 300, nil, false, []fleet.RelayID{ams.ID}},
+		{"past its nearest hubs' room", 2000, nil, false, []fleet.RelayID{ams.ID, fra.ID}},
+		{"on a farther hub", 300, []fleet.RelayID{fra.ID}, false, []fleet.RelayID{fra.ID}},
+		{"served", 300, []fleet.RelayID{ams.ID}, true, []fleet.RelayID{lon.ID}},
+		{"served, past its room", 2000, []fleet.RelayID{lon.ID}, true, []fleet.RelayID{lon.ID}},
+	} {
+		lon.State, lon.Serving = cloud.StateProvisioning, false
+		if tc.serve {
+			lon.State, lon.Serving = cloud.StateRunning, true
+		}
+		v.Telemetry.Swarms[0].Relays = tc.on
+		c.plan = &plan{flows: map[fleet.SwarmID]map[geo.City]float64{"s": {geo.London: tc.mbps}}, keep: keep, viewers: map[fleet.SwarmID]float64{"s": 100}}
+		if got := c.apply(t0, v).Swarms["s"]; !slices.Equal(got, tc.want) {
+			t.Errorf("%s: s on %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestApplyPlacesNewSwarm puts a swarm new since the plan, with MinViewers
+// or more, on the nearest relay with room.
+func TestApplyPlacesNewSwarm(t *testing.T) {
+	for _, tc := range []struct {
+		viewers int
+		want    []fleet.RelayID
+	}{{10, []fleet.RelayID{{Account: "a", Node: "ams"}}}, {2, nil}} {
+		c := New()
+		lon, ams, nyc := at("lon", geo.London), at("ams", geo.Amsterdam), at("nyc", geo.NewYork)
+		v := view(lon, ams, nyc)
+		london := []fleet.PlaceCount{{Place: geo.At(geo.London), N: tc.viewers}}
+		v.Telemetry.Swarms = []fleet.SwarmReport{
+			{ID: "big", BitrateMbps: 5, Relays: []fleet.RelayID{lon.ID}, Viewers: []fleet.PlaceCount{{Place: geo.At(geo.London), N: 200}}},
+			{ID: "new", BitrateMbps: 5, Viewers: london},
+		}
+		c.plan = &plan{
+			flows: map[fleet.SwarmID]map[geo.City]float64{"big": {geo.London: 700}},
+			keep:  map[fleet.RelayID]bool{lon.ID: true, ams.ID: true, nyc.ID: true}, viewers: map[fleet.SwarmID]float64{"big": 200},
+		}
+		d := c.apply(t0, v)
+		if got := d.Swarms["new"]; !slices.Equal(got, tc.want) {
+			t.Errorf("%d viewers: new on %v, want %v", tc.viewers, got, tc.want)
+		}
+		if got := d.Swarms["big"]; !slices.Equal(got, []fleet.RelayID{lon.ID}) {
+			t.Errorf("%d viewers: big on %v, want [lon]", tc.viewers, got)
+		}
+	}
+}
