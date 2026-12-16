@@ -201,10 +201,14 @@ func TestCalibrated(t *testing.T) {
 func TestConfigQuotas(t *testing.T) {
 	f := cloudtest.NewFake("fake")
 	ns := []*cloud.Node{{Plan: "small"}, {Plan: "large"}}
-	qs := cloud.ConfigQuotas(map[cloud.Resource]int64{cloud.ResourceInstances: 10, cloud.ResourceCPUs: 40, cloud.ResourceMemoryMiB: 1 << 20}, ns, f.Cat.Plans)
+	qs := cloud.ConfigQuotas(map[cloud.Resource]int64{
+		cloud.ResourceInstances: 10, cloud.ResourceCPUs: 40, cloud.ResourceSharedCPUs: 31, cloud.ResourceDedicatedCPUs: 12, cloud.ResourceMemoryMiB: 1 << 20,
+	}, ns, f.Cat.Plans)
 	want := []cloud.Quota{
 		{Resource: cloud.ResourceInstances, Limit: 10, Used: 2, FromConfig: true},
 		{Resource: cloud.ResourceCPUs, Limit: 40, Used: 10, FromConfig: true},
+		{Resource: cloud.ResourceSharedCPUs, Limit: 31, Used: 2, FromConfig: true},
+		{Resource: cloud.ResourceDedicatedCPUs, Limit: 12, Used: 8, FromConfig: true},
 		{Resource: cloud.ResourceMemoryMiB, Limit: 1 << 20, Used: 4096 + 32768, FromConfig: true},
 	}
 	if len(qs) != len(want) {
@@ -214,6 +218,11 @@ func TestConfigQuotas(t *testing.T) {
 		if qs[i] != want[i] {
 			t.Errorf("quota %d = %+v, want %+v", i, qs[i], want[i])
 		}
+	}
+	// The dedicated CPUs left take no large plan; the shared ones a small.
+	small, large := f.Cat.Plans[0], f.Cat.Plans[1]
+	if !cloud.Fits(qs, small, "l") || cloud.Fits(qs, large, "l") {
+		t.Errorf("fits small %v, large %v; want true, false", cloud.Fits(qs, small, "l"), cloud.Fits(qs, large, "l"))
 	}
 }
 

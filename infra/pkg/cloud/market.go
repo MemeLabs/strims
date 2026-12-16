@@ -140,8 +140,12 @@ type Resource string
 const (
 	ResourceInstances Resource = "instances"
 	ResourceCPUs      Resource = "cpus"
-	ResourceMemoryMiB Resource = "memory_mib"
-	ResourceIPv4      Resource = "ipv4"
+	// ResourceSharedCPUs and ResourceDedicatedCPUs are the CPUs of plans
+	// without and with dedicated CPUs.
+	ResourceSharedCPUs    Resource = "shared_cpus"
+	ResourceDedicatedCPUs Resource = "dedicated_cpus"
+	ResourceMemoryMiB     Resource = "memory_mib"
+	ResourceIPv4          Resource = "ipv4"
 )
 
 // Quota is a limit on an account's nodes.
@@ -162,6 +166,14 @@ func (p Plan) Uses(r Resource) int64 {
 		return 1
 	case ResourceCPUs:
 		return int64(p.CPUs)
+	case ResourceSharedCPUs:
+		if !p.DedicatedCPU {
+			return int64(p.CPUs)
+		}
+	case ResourceDedicatedCPUs:
+		if p.DedicatedCPU {
+			return int64(p.CPUs)
+		}
 	case ResourceMemoryMiB:
 		return int64(p.MemoryMiB)
 	}

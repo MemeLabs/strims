@@ -27,14 +27,16 @@ var (
 	recorded1214 = time.Date(2026, 12, 14, 23, 50, 0, 0, time.UTC)
 )
 
-// market is an account read from its market cassette.
+// market is an account read from its market cassette, with the limits
+// its API doesn't report.
 type market struct {
-	asOf time.Time
-	open func(t *testing.T) cloud.Provider
+	asOf   time.Time
+	open   func(t *testing.T) cloud.Provider
+	limits map[cloud.Resource]int64
 }
 
 func ovhMarket(name, cassette, endpoint string) market {
-	return market{recorded1211, func(t *testing.T) cloud.Provider {
+	return market{asOf: recorded1211, open: func(t *testing.T) cloud.Provider {
 		p, err := ovh.New(name, ovh.Config{ClientID: "id", ClientSecret: "secret", Endpoint: endpoint},
 			cloudtest.Replay(t, cassette).Client())
 		if err != nil {
@@ -45,7 +47,7 @@ func ovhMarket(name, cassette, endpoint string) market {
 }
 
 func vpsMarket(name, cassette, endpoint string) market {
-	return market{recorded1214, func(t *testing.T) cloud.Provider {
+	return market{asOf: recorded1214, open: func(t *testing.T) cloud.Provider {
 		p, err := ovh.NewVPS(name, ovh.VPSConfig{ClientID: "id", ClientSecret: "secret", Endpoint: endpoint},
 			cloudtest.Replay(t, cassette).Client())
 		if err != nil {
@@ -57,15 +59,15 @@ func vpsMarket(name, cassette, endpoint string) market {
 
 // accounts are the snapshot's.
 var accounts = []market{
-	{recorded1211, func(t *testing.T) cloud.Provider {
+	{asOf: recorded1211, open: func(t *testing.T) cloud.Provider {
 		return hetzner.New("hetzner", nil, hcloud.WithToken("test"),
 			hcloud.WithHTTPClient(cloudtest.Replay(t, "../hetzner/testdata/market.json").Client()))
-	}},
+	}, limits: map[cloud.Resource]int64{cloud.ResourceSharedCPUs: 31, cloud.ResourceDedicatedCPUs: 21}},
 	ovhMarket("ovh_ca", "../ovh/testdata/market_ca.json", "ovh-ca"),
 	vpsMarket("ovh_ca_vps", "../ovh/testdata/vps_market_ca.json", "ovh-ca"),
 	ovhMarket("ovh_us", "../ovh/testdata/market_us.json", "ovh-us"),
 	vpsMarket("ovh_us_vps", "../ovh/testdata/vps_market_us.json", "ovh-us"),
-	{recorded1211, func(t *testing.T) cloud.Provider {
+	{asOf: recorded1211, open: func(t *testing.T) cloud.Provider {
 		return vultr.New("vultr", "test", nil, cloudtest.Replay(t, "../vultr/testdata/market.json").Client())
 	}},
 }
@@ -86,6 +88,9 @@ func TestSnapshot(t *testing.T) {
 	for i, m := range accounts {
 		s.Accounts[i].Catalog.AsOf = m.asOf
 		s.Accounts[i].Availability.AsOf = m.asOf
+		if m.limits != nil {
+			s.Accounts[i].Availability.Quotas = cloud.ConfigQuotas(m.limits, nil, s.Accounts[i].Catalog.Plans)
+		}
 	}
 	var b bytes.Buffer
 	if err := s.WriteJSON(&b); err != nil {

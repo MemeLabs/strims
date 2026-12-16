@@ -66,12 +66,13 @@ func ConfigQuotas(limits map[Resource]int64, nodes []*Node, plans []Plan) []Quot
 			used[ResourceIPv4]++
 		}
 		if p, ok := byID[n.Plan]; ok {
-			used[ResourceCPUs] += int64(p.CPUs)
-			used[ResourceMemoryMiB] += int64(p.MemoryMiB)
+			for _, r := range []Resource{ResourceCPUs, ResourceSharedCPUs, ResourceDedicatedCPUs, ResourceMemoryMiB} {
+				used[r] += p.Uses(r)
+			}
 		}
 	}
 	var qs []Quota
-	for _, r := range []Resource{ResourceInstances, ResourceCPUs, ResourceMemoryMiB, ResourceIPv4} {
+	for _, r := range []Resource{ResourceInstances, ResourceCPUs, ResourceSharedCPUs, ResourceDedicatedCPUs, ResourceMemoryMiB, ResourceIPv4} {
 		if limit, ok := limits[r]; ok {
 			qs = append(qs, Quota{Resource: r, Limit: limit, Used: used[r], FromConfig: true})
 		}
