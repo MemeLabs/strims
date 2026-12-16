@@ -47,6 +47,8 @@ SETUP_MINUTES = 15
 RELAY_PORT = 443
 API_PORT = 8083
 TUNNEL_PORT = 18083
+# The run's own end before its timeout: time to stop and write its tables.
+FINISH_SECONDS = 60
 
 
 def cloudctl(*args):
@@ -153,15 +155,16 @@ def create(a, role, plan, loc, name, user_data, out):
 
 
 def git_head():
-    """This checkout's commit, marked when its tracked files differ."""
+    """This checkout's commit, and whether its tracked files differ from it."""
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, check=True, capture_output=True,
                           text=True).stdout.strip()
     dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT, check=True,
                            capture_output=True, text=True).stdout.strip()
-    return head + ("-dirty" if dirty else "")
+    return head, bool(dirty)
 
 
 def gen_command(a, profile, relay_ip, cell, env):
+    head, dirty = git_head()
     ssh = "ssh -i /root/relay_key -o BatchMode=yes -o StrictHostKeyChecking=accept-new"
     host = f"root@{relay_ip}"
     args = [
@@ -174,7 +177,8 @@ def gen_command(a, profile, relay_ip, cell, env):
         "--relay-api-listen", f"127.0.0.1:{API_PORT}", "--relay-api", f"ws://127.0.0.1:{TUNNEL_PORT}/api",
         "--relay-public", f"{relay_ip}:{RELAY_PORT}", "--relay-bind", f"0.0.0.0:{RELAY_PORT}",
         "--relay-sampler", f"{ssh} {host} {REMOTE}/strims-relayload sample --pid-of strims-svc",
-        "--cell", cell, "--commit", git_head(),
+        "--cell", cell, "--commit", head, "--dirty", str(dirty).lower(),
+        "--deadline-s", str(a.run_minutes * 60 - FINISH_SECONDS),
     ]
     for flag, v in (("--max-viewers", a.max_viewers), ("--start", a.start), ("--step-s", a.step_s)):
         if v:
@@ -185,6 +189,7 @@ def gen_command(a, profile, relay_ip, cell, env):
 
 
 def run(a):
+    a.profiles = len(a.profile)
     if not a.yes:
         quote(a)
         sys.exit("spends money: rerun with --yes")
@@ -193,7 +198,6 @@ def run(a):
         if not b.exists():
             sys.exit(f"{b}: build it first (cargo build --release -p strims-svc -p strims-relayload)")
     profiles = [p if not (HERE / "profiles" / p).exists() else f"{REMOTE}/profiles/{p}" for p in a.profile]
-    a.profiles = len(profiles)
     pick = quote(a)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
     d = ROOT / "target" / "relayload" / stamp
