@@ -52,6 +52,18 @@ Forward-looking work only. What exists is described by the code.
   `Ubuntu 24.04`, and the checked-out cart stays listed.
 - ovh-vps: order the upfront6 and upfront12 terms, which Create refuses
   until cancelling one at its engagement's end is verified.
+- oci: write Nodes and Usage, then register the driver and add the
+  account's `cloud.oci` entry to the infra config: a VCN and subnet for
+  relays in infra/fleet's tofu, an arm64 relay image for A1, and a relay
+  load that keeps an Always Free node out of idle reclaim (Oracle
+  reclaims one whose CPU p95, network and memory all stay under 20 % for
+  7 days).
+- oci: subscribe a second region once Oracle raises the tenancy's
+  subscribed-region limit (1 for pay-as-you-go; a Console limit request),
+  and re-record the market. A region outside North America and Europe
+  bills its egress at another rate in the same account pool, so first
+  bill each pool member's egress at its own offer's rate: today the pool
+  bills at the first node's.
 
 ## Simulator
 
@@ -105,6 +117,10 @@ Forward-looking work only. What exists is described by the code.
   blocks' expected egress past its nodes' allowance at `Util`); today it
   prices them a month at `Util` load, overage included.
 - milp: forecast from each region's daily profile, learned from telemetry.
+- milp: spend a pool's own allowance (Oracle's free 10 TB a month) from
+  the month's use so far; today it takes the allowance off as a flat
+  rate over the month, so a month whose traffic peaks late pays overage
+  the plan never priced.
 - milp: tune its knobs on seeds held out from the comparisons.
 - milp: find why the lease plan raises big swarms' stalls when it holds
   small month-term nodes (sold-out with the ovh_*_vps accounts capped at 0

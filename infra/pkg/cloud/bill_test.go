@@ -20,7 +20,8 @@ func near(a, b float64) bool { return math.Abs(a-b) < 1e-6 }
 var jan = time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // TestBillMatchesMonthlyCost runs every snapshot offer for a Month at no and
-// at full load: a bill then owes what MonthlyCost says.
+// at full load: a bill then owes what MonthlyCost says, the node alone in
+// its pool taking all of the pool's own allowance as headroom.
 func TestBillMatchesMonthlyCost(t *testing.T) {
 	s, err := snapshots.Latest()
 	if err != nil {
@@ -38,6 +39,7 @@ func TestBillMatchesMonthlyCost(t *testing.T) {
 					continue
 				}
 				for _, l := range []cloud.Load{{}, {EgressMbps: float64(max(plans[o.Plan].NICMbps, 1000))}, {EgressMbps: 10, IPv6Only: true}} {
+					l.Headroom = o.Traffic.PoolIncluded
 					want, err := cloud.MonthlyCost(o, tm, l)
 					if err != nil {
 						t.Fatal(err)

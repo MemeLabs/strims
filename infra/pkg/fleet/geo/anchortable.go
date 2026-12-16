@@ -28,15 +28,15 @@ var Anchors = []Anchor{
 	{Lat: 35.2, Lng: 137.58},   // vultr:itm vultr:nrt
 	{Lat: 37.34, Lng: -121.89}, // vultr:sjc
 	{Lat: 37.57, Lng: 126.98},  // vultr:icn
-	{Lat: 39.46, Lng: -76.56},  // ovh_us:US-EAST-VA-1 hetzner:ash vultr:ewr
+	{Lat: 39.46, Lng: -76.56},  // ovh_us:US-EAST-VA-1 ovh_us_vps:US-EAST-VA hetzner:ash oci:us-ashburn-1 vultr:ewr
 	{Lat: 40.42, Lng: -3.7},    // vultr:mad
 	{Lat: 41.88, Lng: -87.63},  // vultr:ord
-	{Lat: 44.51, Lng: -76.66},  // vultr:yto ovh_ca:BHS5
-	{Lat: 45.46, Lng: 9.19},    // ovh_ca:EU-SOUTH-MIL vultr:mxp
-	{Lat: 46.58, Lng: -122.65}, // hetzner:hil ovh_us:US-WEST-OR-1 vultr:sea
-	{Lat: 49.67, Lng: 9.95},    // ovh_ca:SBG5 hetzner:nbg1 ovh_ca:DE1 vultr:fra hetzner:fsn1
-	{Lat: 50.73, Lng: 3.12},    // ovh_ca:EU-WEST-PAR vultr:cdg ovh_ca:RBX-A ovh_ca:GRA11 vultr:ams
-	{Lat: 52.23, Lng: 21.01},   // ovh_ca:WAW1 vultr:waw
-	{Lat: 52.5, Lng: -1.16},    // ovh_ca:UK1 vultr:lhr vultr:man
+	{Lat: 44.51, Lng: -76.66},  // vultr:yto ovh_ca:BHS5 ovh_ca_vps:BHS ovh_us_vps:BHS
+	{Lat: 45.46, Lng: 9.19},    // ovh_ca:EU-SOUTH-MIL ovh_ca_vps:EU-SOUTH-MIL ovh_us_vps:EU-SOUTH-MIL vultr:mxp
+	{Lat: 46.58, Lng: -122.65}, // hetzner:hil ovh_us:US-WEST-OR-1 ovh_us_vps:US-WEST-OR vultr:sea
+	{Lat: 49.67, Lng: 9.95},    // ovh_ca:SBG5 ovh_ca_vps:SBG ovh_us_vps:SBG hetzner:nbg1 ovh_ca:DE1 ovh_ca_vps:DE ovh_us_vps:DE vultr:fra hetzner:fsn1
+	{Lat: 50.73, Lng: 3.12},    // ovh_ca:EU-WEST-PAR vultr:cdg ovh_ca:RBX-A ovh_ca_vps:EU-WEST-RBX ovh_us_vps:EU-WEST-RBX ovh_ca:GRA11 ovh_ca_vps:GRA ovh_us_vps:GRA vultr:ams
+	{Lat: 52.23, Lng: 21.01},   // ovh_ca:WAW1 ovh_ca_vps:WAW ovh_us_vps:WAW vultr:waw
+	{Lat: 52.5, Lng: -1.16},    // ovh_ca:UK1 ovh_ca_vps:UK ovh_us_vps:UK vultr:lhr vultr:man
 	{Lat: 59.79, Lng: 21.46},   // vultr:sto hetzner:hel1
 }
