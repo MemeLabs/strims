@@ -715,21 +715,22 @@ fn hash_table_set_get() {
             .any(|e| matches!(e, Event::HashTableGetClosed { .. }))
     );
 
-    // A fresh local copy answers at once and closes.
+    // A fresh local copy comes out at once; nothing newer answers.
     let now = w.now;
     w.nodes[2]
         .vpn
-        .hash_table_get(
-            now,
-            net2,
-            &key.public,
-            b"foo",
-            HashTableGetOptions::default(),
-        )
+        .hash_table_get(now, net2, &key.public, b"foo", opts_with_copy())
         .unwrap();
     let ev: Vec<_> = std::iter::from_fn(|| w.nodes[2].vpn.poll_event()).collect();
     assert_eq!(ht_values(&ev), vec!["bar"]);
-    assert!(matches!(ev.last(), Some(Event::HashTableGetClosed { .. })));
+    w.service(2);
+    w.run_for(Duration::from_secs(6));
+    let ev = w.take_events(2);
+    assert!(ht_values(&ev).is_empty());
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, Event::HashTableGetClosed { .. }))
+    );
 
     // Cut node 2 off, update the value, and let the republish reach node 1.
     w.unlink(1);
@@ -827,6 +828,105 @@ fn a_hub_resolves_a_record_its_closest_links_lack_from_its_own_copy() {
         .unwrap();
     let ev: Vec<_> = std::iter::from_fn(|| w.nodes[hub].vpn.poll_event()).collect();
     assert_eq!(ht_values(&ev), vec!["addr"]);
+}
+
+/// A get that uses the local copy, timing out in 5 s.
+fn opts_with_copy() -> HashTableGetOptions {
+    HashTableGetOptions {
+        disable_cache: false,
+        timeout: Duration::from_secs(5),
+    }
+}
+
+/// In a chain of three, node 2 takes node 0's record "v0" from a get, is
+/// cut off, and node 0 restarts its publisher with "v1", which node 1
+/// stores. Returns the record's key.
+fn cache_then_move(w: &mut World) -> strims_proto::types::Key {
+    chain(w);
+    let key = key_from_seed(&[0x55; 32]);
+    let (net, now) = (w.nodes[0].net, w.now);
+    let p = w.nodes[0]
+        .vpn
+        .hash_table_set(now, net, &key, b"ca", b"v0")
+        .unwrap();
+    w.service(0);
+    w.run_for(Duration::SECOND);
+    let skip_copy = HashTableGetOptions {
+        disable_cache: true,
+        timeout: Duration::SECOND,
+    };
+    let (net2, now) = (w.nodes[2].net, w.now);
+    w.nodes[2]
+        .vpn
+        .hash_table_get(now, net2, &key.public, b"ca", skip_copy)
+        .unwrap();
+    w.service(2);
+    w.run_for(Duration::from_secs(2));
+    assert_eq!(ht_values(&w.take_events(2)), vec!["v0"]);
+
+    w.unlink(1);
+    let now = w.now;
+    w.nodes[0].vpn.hash_table_close(now, p).unwrap();
+    w.service(0);
+    w.run_for(Duration::SECOND);
+    let now = w.now;
+    w.nodes[0]
+        .vpn
+        .hash_table_set(now, net, &key, b"ca", b"v1")
+        .unwrap();
+    w.service(0);
+    w.run_for(Duration::SECOND);
+    key
+}
+
+/// Node 2, linked to node 1 again, gets the record: its copy "v0" at once,
+/// then "v1" from node 1; the next get's copy is "v1".
+fn assert_newer_record_wins(w: &mut World, key: &[u8]) {
+    w.link(1, 2, LAT);
+    w.run_for(Duration::SECOND);
+    w.take_events(2);
+    let (net, now) = (w.nodes[2].net, w.now);
+    w.nodes[2]
+        .vpn
+        .hash_table_get(now, net, key, b"ca", opts_with_copy())
+        .unwrap();
+    let ev: Vec<_> = std::iter::from_fn(|| w.nodes[2].vpn.poll_event()).collect();
+    assert_eq!(ht_values(&ev), vec!["v0"]);
+    w.service(2);
+    w.run_for(Duration::from_secs(6));
+    let ev = w.take_events(2);
+    assert_eq!(ht_values(&ev), vec!["v1"]);
+    assert!(
+        ev.iter()
+            .any(|e| matches!(e, Event::HashTableGetClosed { .. }))
+    );
+
+    let now = w.now;
+    w.nodes[2]
+        .vpn
+        .hash_table_get(now, net, key, b"ca", opts_with_copy())
+        .unwrap();
+    let ev: Vec<_> = std::iter::from_fn(|| w.nodes[2].vpn.poll_event()).collect();
+    assert_eq!(ht_values(&ev), vec!["v1"]);
+}
+
+/// A record newer than a get's fresh local copy answers the get after the
+/// copy, and is the next get's copy.
+#[test]
+fn a_newer_record_answers_after_a_fresh_copy() {
+    let mut w = world(3);
+    let key = cache_then_move(&mut w);
+    assert_newer_record_wins(&mut w, &key.public);
+}
+
+/// A record that moved while the local copy went stale answers the get
+/// after the copy, and is the next get's copy.
+#[test]
+fn a_moved_record_answers_after_a_stale_copy() {
+    let mut w = world(3);
+    let key = cache_then_move(&mut w);
+    w.run_for(strims_vpn::hash_table::HASH_TABLE_SET_INTERVAL + Duration::SECOND);
+    assert_newer_record_wins(&mut w, &key.public);
 }
 
 #[test]

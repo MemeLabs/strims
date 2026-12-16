@@ -697,8 +697,7 @@ impl Node {
     }
 }
 
-/// Values of a hash table get, until the get closes (timeout, or answered
-/// from the local copy).
+/// Values of a hash table get, until it times out.
 #[derive(Debug)]
 pub struct HashTableGet {
     rx: mpsc::Receiver<Vec<u8>>,

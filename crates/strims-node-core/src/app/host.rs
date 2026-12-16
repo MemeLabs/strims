@@ -298,7 +298,8 @@ impl strims_network::Host for NodeHost {
         self.node.hash_table_close(publication).await
     }
 
-    /// The node's own copy of the record, if any, answers at once.
+    /// The node's copy of the record, if any, answers at once; a newer
+    /// record the lookup finds answers the next call.
     async fn resolve_address(
         &self,
         net: NetworkId,

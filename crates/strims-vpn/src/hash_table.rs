@@ -11,11 +11,10 @@
 //!   record whose body is marked `unpublish`, so a publish can't stand in
 //!   for one.
 //! - **Get** ([`Host::hash_table_get`]): the local copy, if any, comes
-//!   first. If it is fresh (younger than the publish interval) the get
-//!   closes at once; otherwise a get request is broadcast towards the hash
-//!   and hosts holding a newer record answer the requester directly. Every
-//!   accepted answer comes out as [`Event::HashTableValue`] until the get
-//!   times out ([`Event::HashTableGetClosed`]).
+//!   out at once, and a get request is broadcast towards the hash; hosts
+//!   holding a newer record answer the requester directly. Every accepted
+//!   answer is stored and comes out as [`Event::HashTableValue`] until the
+//!   get times out ([`Event::HashTableGetClosed`]).
 //! - **Store** (`HashTableStore`): host-wide, keyed by
 //!   `(host id XOR hash) || network`, so that when it is full the record
 //!   farthest from this host goes first. Records expire 30 minutes after
@@ -66,7 +65,8 @@ pub fn hash_table_record_hash(key: &[u8], salt: &[u8]) -> [u8; 32] {
 /// Options for [`Host::hash_table_get`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HashTableGetOptions {
-    /// Skip the local copy and always ask the network.
+    /// Skip the local copy: any holder's record answers, not only a newer
+    /// one.
     pub disable_cache: bool,
     pub timeout: Duration,
 }
@@ -447,8 +447,7 @@ impl<H: Copy> Host<H> {
 
     /// Looks up the value under (`key`, `salt`).
     ///
-    /// Values arrive as [`Event::HashTableValue`]. When the local copy is
-    /// fresh no request is sent and the get closes at once.
+    /// Values arrive as [`Event::HashTableValue`], the local copy's at once.
     pub fn hash_table_get(
         &mut self,
         now: Time,
@@ -474,27 +473,22 @@ impl<H: Copy> Host<H> {
                 .get(store_id, &hash)
                 .map(|r| (r.timestamp, r.value.clone()))
         };
-        let timestamp = cached.as_ref().map_or(0, |c| c.0);
-        let request = options.disable_cache
-            || now.after(Time::from_unix(timestamp, 0) + HASH_TABLE_SET_INTERVAL);
-        if request {
-            let msg = HashTableMessage {
-                body: Some(Body::GetRequest(GetRequest {
-                    request_id: rid,
-                    hash: hash.to_vec(),
-                    if_modified_since: timestamp,
-                })),
-            };
-            self.send_proto_with_flags(
-                now,
-                net,
-                target,
-                HASH_TABLE_PORT,
-                HASH_TABLE_PORT,
-                &msg,
-                M_BROADCAST,
-            )?;
-        }
+        let msg = HashTableMessage {
+            body: Some(Body::GetRequest(GetRequest {
+                request_id: rid,
+                hash: hash.to_vec(),
+                if_modified_since: cached.as_ref().map_or(0, |c| c.0),
+            })),
+        };
+        self.send_proto_with_flags(
+            now,
+            net,
+            target,
+            HASH_TABLE_PORT,
+            HASH_TABLE_PORT,
+            &msg,
+            M_BROADCAST,
+        )?;
         let get = self.hash_table.gets.insert(Get {
             network: net,
             rid,
@@ -502,18 +496,13 @@ impl<H: Copy> Host<H> {
             deadline: now + options.timeout,
             delivered: cached.is_some(),
         });
+        self.hash_table.rids.insert((net, rid), get);
         if let Some((_, value)) = cached {
             self.push_event(Event::HashTableValue {
                 network: net,
                 get,
                 value,
             });
-        }
-        if request {
-            self.hash_table.rids.insert((net, rid), get);
-        } else {
-            self.hash_table.gets.remove(get);
-            self.push_event(Event::HashTableGetClosed { network: net, get });
         }
         Ok(get)
     }

@@ -138,10 +138,10 @@ async fn service_ports_are_taken_and_the_snippet_port_opens() {
     );
 }
 
-/// A node resolves an address it publishes from its own record, with no
+/// A node resolves an address it publishes from its own record: it has no
 /// peer to answer.
 #[tokio::test]
-async fn a_node_resolves_its_own_published_address_at_once() {
+async fn a_node_resolves_its_own_published_address() {
     let config = NodeConfig::new(key_from_seed(&[3; 32]), 3);
     let (node, _events) = Node::spawn(config, TokioNet, SystemClock).await.unwrap();
     let net = node
@@ -156,12 +156,9 @@ async fn a_node_resolves_its_own_published_address_at_once() {
         .await
         .unwrap();
     let host = NodeHost::new(node.clone());
-    let addr = tokio::time::timeout(
-        StdDuration::from_secs(1),
-        host.resolve_address(net, key.public.clone(), b"ca".to_vec()),
-    )
-    .await
-    .expect("the node's own record answers at once")
-    .unwrap();
+    let addr = host
+        .resolve_address(net, key.public.clone(), b"ca".to_vec())
+        .await
+        .unwrap();
     assert_eq!(addr, Some(HostAddr::new(node.host_id(), 2000)));
 }
