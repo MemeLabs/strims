@@ -89,6 +89,17 @@ Forward-looking work only. What exists is described by the code.
   viewers upload under a bitrate each, so only viewers on uplinks several
   bitrates wide beside a starved relay would show them.
 - Convert real viewer counts to the demand trace, once there is data.
+- Split a city's relay traffic among a swarm's relays as the swarm
+  protocol does, its ingress among them. Today the sim gives each city's
+  deficit whole to its nearest holder, the ingress on a tie
+  (`partition`), so the relay a push lands on carries its hub's viewers
+  alone: Oracle's free node at Ashburn, the ingress of 30-56 % of
+  swarm-ticks in the month sweep, carried 13-93 TB a month. Measure the
+  split in strims-sim first: a relay-fit matrix whose swarm is pushed
+  through one relay, with one to three more at varied distances from its
+  viewers, recording each relay's share of the relays' upload by viewer
+  city (`UploadDistribution`). Fit `partition` and `allocate` to it as
+  `fleetsim fit` fits the stall curve, judged by their correlation.
 - Add Vultr's and the OVH VPS accounts' node limits to the snapshot
   (`drivers/snapshot_test.go`'s limits), as Hetzner's are.
 - Add a scenario with an event announced ahead.
