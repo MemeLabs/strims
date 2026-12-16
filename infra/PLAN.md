@@ -18,6 +18,10 @@ Forward-looking work only. What exists is described by the code.
 - Run fleetd unfrozen (`frozen: false` in the infra config's `fleet.<env>`)
   once its log of the actions it would take over production telemetry looks
   right.
+- Run a relay pod per `fleet.RelayCeilingMbps` (one relay process's
+  most, 1.78 Gbit/s on cpx32) of a node's advertised bandwidth, then lift
+  the ceiling out of `fleet.Capacity`; today the relay is a DaemonSet on
+  the host's port 443, one a node.
 - Turn on milp's lease plan in production (`set: [Lease=730h]` in the infra
   config's `fleet.<env>`) once ovh-vps's first buy is watched.
 
@@ -28,16 +32,6 @@ Forward-looking work only. What exists is described by the code.
 - Put each account's configured limits in snapshots: Hetzner and Vultr
   report no quotas, so the sim lets a fleet grow past what the accounts
   allow.
-- Size relays on their vendors' advertised bandwidth, the most a fleet
-  can rely on: below it neither CPU nor strims-svc binds (a relay sent
-  489 Mbit/s on 0.36 of a cpx32's 4 cores). Fill `NICMbps` for Hetzner's
-  plans (500 Mbit/s, the top of its FAQ's 300-500) and Vultr's from their
-  documentation, as OVH's driver does from its API. Make `fleet.Capacity`
-  that figure, not half of it, and drop `relay_mbps_per_cpu` and the
-  100 Mbps-per-CPU fallback. One relay process sends at most what its one
-  busy thread can (1.78 Gbit/s on cpx32), so a node advertising more runs
-  a relay pod per that much; today the relay is a DaemonSet on the host's
-  port 443, one a node.
 - Record every account's availability on a schedule, across restarts:
   when each offer (plan at location) turns orderable and when it sells
   out. Seed it with the trackers' history: vps-in-stock.ovh (OVH's 2027
@@ -65,9 +59,11 @@ Forward-looking work only. What exists is described by the code.
   experiment's arms over `fleet_runs_of` (score, cost, bad share, with
   intervals), in place of `fleetsim compare`'s.
 - Give each node a true relay capacity drawn around its plan's estimate:
-  a bias by account and location and a spread by node, the controllers'
-  estimate (`fleet.Capacity`) unchanged. Today a node's capacity is that
-  estimate exactly, so no controller meets a relay that underdelivers.
+  a bias by account and location and a spread by node (the benchmark
+  uploads behind `calibration.yaml`'s estimates spread 550-2,400 Mbit/s),
+  the controllers' estimate (`fleet.Capacity`) unchanged. Today a node's
+  capacity is that estimate exactly, so no controller meets a relay that
+  underdelivers.
 - Refit the swarm model's path efficiency past 72 ms, and fit its added
   lag, to strims-sim's `wan_relay` under the flow controller
   (`hack/sim-farm/matrices/relay-fit*.toml`, `fleetsim fit`), once flow
@@ -104,7 +100,8 @@ Forward-looking work only. What exists is described by the code.
   stall. A saturated relay uploads 0.92 of its uplink (strims-sim's flow,
   `RelayUse`), so the test has 2 % to spare.
 - milp: price traffic by account pool in the objective, beside the full-load
-  price per Mbps it picks offers by.
+  price per Mbps it picks offers by: egress past the allowances is $3,005
+  of plain milp's $3,518 bill in the month scenario (seed 1).
 - milp: forecast from each region's daily profile, learned from telemetry.
 - milp: tune its knobs on seeds held out from the comparisons.
 - milp: find why the lease plan raises big swarms' stalls when it holds
@@ -129,7 +126,8 @@ Forward-looking work only. What exists is described by the code.
   plus up to a minute's step), or until the next solve.
 - milp: retune `Headroom` (0.4 of the stream rate, added to the relay
   share) and `Util` (0.7), which together plan ~2.4× the expected relay
-  egress, against measured capacity; the fitted stall curve's knee is at
-  slack 0.96. In the month scenario (18 days) plain milp runs at 0.30 of
-  its capacity, and carrying the same egress on d2-8 at 70 % would cost
-  27 % of its bill.
+  egress, against the planning capacity (`fleet.Capacity`); the fitted
+  stall curve's knee is at slack 0.96. In the month scenario (18 days,
+  seed 1) plain milp runs at 0.24 of its capacity on 53 relays at peak,
+  7.7 % of its viewer-minutes bad, and carrying the same egress on d2-8
+  at 70 % would cost 9 % of its bill.
