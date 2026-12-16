@@ -179,6 +179,7 @@ func offer(st *hcloud.ServerType, pr hcloud.ServerTypeLocationPricing, currency 
 			Metered:      true,
 			Pool:         cloud.PoolNode,
 			Included:     pr.IncludedTraffic,
+			Prorated:     true,
 			OveragePerGB: overage,
 		},
 	}, nil

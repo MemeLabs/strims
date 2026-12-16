@@ -65,7 +65,7 @@ func TestMarket(t *testing.T) {
 		if len(o.Terms) != 1 || tm.Name != "hourly" || tm.Rate != usd(0.0104) || *tm.Cap != usd(6.49) || tm.Increment != time.Hour {
 			t.Errorf("cx23 at nbg1 terms = %+v", o.Terms)
 		}
-		if o.Traffic.Included != 20<<40 || !o.Traffic.Metered || o.Traffic.Pool != cloud.PoolNode || math.Abs(o.Traffic.OveragePerGB.Amount-1.2e9/(1<<40)) > 1e-12 {
+		if o.Traffic.Included != 20<<40 || !o.Traffic.Metered || o.Traffic.Pool != cloud.PoolNode || !o.Traffic.Prorated || math.Abs(o.Traffic.OveragePerGB.Amount-1.2e9/(1<<40)) > 1e-12 {
 			t.Errorf("cx23 at nbg1 traffic = %+v", o.Traffic)
 		}
 		if o.IPv4 == nil || *o.IPv4 != usd(0.6) {
