@@ -122,10 +122,12 @@ const names = (v: unknown): string[] =>
       ? v.filter((x): x is string => typeof x === "string")
       : [];
 
-const transforms = (s: Spec): Spec[] =>
+/** A spec's own transforms. */
+export const transforms = (s: Spec): Spec[] =>
   Array.isArray(s.transform) ? s.transform.filter(isSpec) : [];
 
-const scan = (chain: Spec[], from: Rows = { made: new Set(), kept: null }): Rows => {
+/** What `chain` leaves of the columns `from` has. */
+export const scan = (chain: Spec[], from: Rows = { made: new Set(), kept: null }): Rows => {
   let rows = from;
   for (const t of chain) {
     if ("filter" in t) continue;
@@ -555,7 +557,7 @@ export interface Highlight {
 }
 
 /** The node at `path` of `spec`'s concats, replaced by `f` of it. */
-const replaced = (spec: Spec, path: string, f: (s: Spec) => Spec): Spec => {
+export const replaced = (spec: Spec, path: string, f: (s: Spec) => Spec): Spec => {
   if (isPanel(spec)) return path === "0" ? f(spec) : spec;
   const [i, ...rest] = path.split(".").map(Number);
   for (const k of CONCATS)

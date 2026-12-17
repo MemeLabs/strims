@@ -9,6 +9,8 @@ import type { Result, VisualizationSpec } from "vega-embed";
 import type { Json } from "./api";
 import { expandVocab } from "./domains";
 import { CURSOR, CURSOR_MARKS, brushName, hovered } from "./hover";
+import { clickable, clicked, legendHit, withHidden } from "./legend";
+import type { Found, SceneItem, Toggles } from "./legend";
 import { added, fromBrush, fromClick, fromMoment, highlighted, panels, pathOf } from "./sel";
 import type { Panel, Sel } from "./sel";
 import { config } from "./theme";
@@ -43,6 +45,8 @@ const DRAWN = /^(brush_[\d_]+_brush(_bg)?|moment_\d+_marks|ring_\d+_marks)$/;
 const CURSOR_RULES = /^hover_\d+_(marks|voronoi)$/;
 /** How far a press moves before it is a drag (a brush), not a click. */
 const DRAG_PX = 4;
+/** No series hidden. */
+const NONE: Toggles = {};
 
 /** The compiled Vega spec with the selection's marks out of the way of the pointer. */
 const quiet = (vg: Spec): Spec => {
@@ -90,7 +94,9 @@ export interface VegaChartProps {
  * - shift adds a click's values to the selection;
  * - Escape, or a click on the plot's background, clears it.
  *
- * A new selection draws the chart again, the last one shown until the new one is.
+ * A click on a legend's entry hides or shows series (legend.ts), until the spec changes.
+ *
+ * A new selection, or series hidden, draws the chart again, the last one shown until the new one is.
  */
 const VegaChart: React.FC<VegaChartProps> = ({ spec, rows, sel = null, onSel }) => {
   const select = useRef(onSel);
@@ -103,6 +109,11 @@ const VegaChart: React.FC<VegaChartProps> = ({ spec, rows, sel = null, onSel }) 
   const [width, setWidth] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const selKey = selectable && sel ? JSON.stringify(sel) : "";
+  const [legends, setLegends] = useState<{ spec: Spec; toggles: Toggles }>({ spec, toggles: NONE });
+  const toggles = legends.spec === spec ? legends.toggles : NONE;
+  const hidden = useRef(toggles);
+  hidden.current = toggles;
+  const togglesKey = JSON.stringify(toggles);
 
   useLayoutEffect(() => setWidth(box.current?.clientWidth ?? 0), []);
   useResizeObserver(box, (e) => setWidth(Math.round(e.contentRect.width)));
@@ -122,13 +133,16 @@ const VegaChart: React.FC<VegaChartProps> = ({ spec, rows, sel = null, onSel }) 
     let result: Result | null = null;
     let live = true;
     const undo: (() => void)[] = [];
+    const shown = hidden.current;
+    let found: Found[] = [];
     let expanded: Spec;
     let ps: Panel[];
     let lit: ReturnType<typeof highlighted>;
     try {
       expanded = expandVocab(spec);
-      ps = selectable ? panels(expanded) : [];
-      lit = selectable ? highlighted(expanded, current.current) : { spec: expanded };
+      const drawn = withHidden(expanded, shown);
+      ps = selectable ? panels(drawn) : [];
+      lit = selectable ? highlighted(drawn, current.current) : { spec: drawn };
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       return;
@@ -151,7 +165,10 @@ const VegaChart: React.FC<VegaChartProps> = ({ spec, rows, sel = null, onSel }) 
     embed(el, full as VisualizationSpec, {
       actions: { export: true, source: false, compiled: false, editor: false },
       renderer: "svg",
-      ...(selectable ? { patch: quiet as never } : {}),
+      patch: ((vg: Spec) => {
+        found = clickable(vg, expanded, shown);
+        return selectable ? quiet(vg) : vg;
+      }) as never,
     }).then(
       (r) => {
         if (!live) {
@@ -163,6 +180,20 @@ const VegaChart: React.FC<VegaChartProps> = ({ spec, rows, sel = null, onSel }) 
         for (const c of [...host.children]) if (c !== el) c.remove();
         el.classList.remove("console__chart-next");
         const view = r.view;
+        view.addEventListener("click", (event, item) => {
+          const hit = legendHit(item as SceneItem | null, expanded);
+          if (!hit) return;
+          const e = event as MouseEvent;
+          const domain = (scale: string): unknown[] => {
+            try {
+              return (view.scale(scale) as { domain: () => unknown[] }).domain();
+            } catch {
+              return [];
+            }
+          };
+          const next = clicked(shown, hit, !(e.ctrlKey || e.metaKey), found, domain);
+          setLegends({ spec, toggles: next });
+        });
         if (!selectable) return;
         const byPath = new Map(ps.map((p) => [p.path, p]));
         const panelOf = (it: Item): Panel | undefined =>
@@ -257,7 +288,7 @@ const VegaChart: React.FC<VegaChartProps> = ({ spec, rows, sel = null, onSel }) 
       undo.forEach((f) => f());
       result?.finalize();
     };
-  }, [spec, rows, width, selectable, selKey]);
+  }, [spec, rows, width, selectable, selKey, togglesKey]);
 
   return (
     <div className="console__chart" ref={box}>
