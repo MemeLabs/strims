@@ -104,7 +104,8 @@ type Outage struct {
 	To       time.Duration `yaml:"to"`
 }
 
-// Swarm is the delivery model's knobs.
+// Swarm is the delivery model's knobs. Its bad minutes are strims-sim's
+// at a 4250 ms playout delay (hack/sim-farm/matrices/relay-fit*.toml).
 type Swarm struct {
 	// ViewerUpload is what a viewer uploads, in bitrates, by client.
 	ViewerUpload struct {
@@ -258,15 +259,15 @@ func (sc *Scenario) defaults() {
 	or(&s.ViewerUpload.Native, 1.5)
 	or(&s.UplinkUse, 0.72)
 	or(&s.RelayUse, 0.92)
-	or(&s.EtaRTT, 120*time.Millisecond)
-	or(&s.Stall.Knee, 0.96)
-	or(&s.Stall.Width, 0.035)
-	or(&s.Stall.Tail.Share, 0.11)
-	or(&s.Stall.Tail.Knee, 1.31)
-	or(&s.Stall.Tail.Width, 0.13)
-	or(&s.Shortfall, 0.095)
-	or(&s.Reconnect, 61*time.Second)
-	or(&s.ReconnectAbrupt, 100*time.Second)
+	or(&s.EtaRTT, 131*time.Millisecond)
+	or(&s.Stall.Knee, 0.922)
+	or(&s.Stall.Width, 0.0082)
+	or(&s.Stall.Tail.Share, 0.441)
+	or(&s.Stall.Tail.Knee, 0.955)
+	or(&s.Stall.Tail.Width, 0.0354)
+	or(&s.Shortfall, 0.209)
+	or(&s.Reconnect, 1500*time.Millisecond)
+	or(&s.ReconnectAbrupt, 35*time.Second)
 	or(&s.PushReconnect, 20*time.Second)
 	or(&s.Buffer, time.Second)
 	or(&s.SearchSettle, 2*time.Second)

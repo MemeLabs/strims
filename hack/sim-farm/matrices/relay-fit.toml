@@ -9,10 +9,11 @@
 # beside viewers on 2 Mbit/s, and the two -confirm.toml cells between
 # theirs on fresh seeds, held out. Pull them (`simdb.py pull --run RUN
 # --commit SHA`, `simdb.py index`), then write each run's point and fit
-# them, at 1250 ms and at 4250 ms, the cell a matrix's or several
+# them at 4250 ms, the playout delay the model's bad minutes take, the cell
+# a matrix's or several
 # (`stored_cell IN (...)`):
 #
-#   simdb.py lake --json --param cell=relay-fit --param delay=1250 "
+#   simdb.py lake --json --param cell=relay-fit --param delay=4250 "
 #     WITH runs AS (SELECT k, src, seed FROM jobs WHERE stored_cell = \$cell AND test = 'wan_relay'),
 #     h AS (SELECT k, src,
 #       any_value(up_bps) FILTER (WHERE role = 'seed') * 8e-6 AS seed_up_mbps,
@@ -27,8 +28,8 @@
 #       regexp_extract(w.scenario, ' ([0-9]+) Mibit/s', 1)::DOUBLE * 1.048576 AS bitrate_mbps,
 #       r.seed::INT AS seed, b.minutes, b.bad
 #     FROM runs r JOIN rows w USING (k, src) JOIN h USING (k, src) JOIN b USING (k, src)
-#     WHERE b.bad IS NOT NULL ORDER BY ALL" > points-1250.json
-#   go run ./infra/cmd/fleetsim fit points-1250.json --hold held-1250.json
+#     WHERE b.bad IS NOT NULL ORDER BY ALL" > points-4250.json
+#   go run ./infra/cmd/fleetsim fit points-4250.json --hold held-4250.json
 #
 # The swarm model's supply terms (UplinkUse, RelayUse) are what each run's
 # nodes upload from 20 s on, as shares of their uplinks, where its viewers

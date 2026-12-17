@@ -82,9 +82,7 @@ Forward-looking work only. What exists is described by the code.
   sends a far relay's viewers what they lack (crates/PLAN.md). Until then
   a relay 118 ms or more from its viewers carries a fixed rate whatever
   its uplink, which no EtaRTT fits, and the fit stops at Dallas (38 ms).
-  London's relay (72 ms) carries what its viewers lack, but its cells all
-  lie past their knee, where 3-18 % of their minutes are bad against
-  near relays' 1-4 %: the stall curve needs a distance term for them.
+  London's relay (72 ms) carries what its viewers lack.
 - Fit ViewerUpload's caps (in bitrates) to strims-sim: `relay-fit`'s
   viewers upload under a bitrate each, so only viewers on uplinks several
   bitrates wide beside a starved relay would show them.
@@ -112,7 +110,7 @@ Forward-looking work only. What exists is described by the code.
 ## Controllers
 
 - milp: charge each unassign and retire the relinks it costs viewers, at
-  `Reconnect` a supplied viewer. Relinks are 98k of its 477k bad
+  `Reconnect` a supplied viewer. Relinks are 11k of its 209k bad
   viewer-minutes in the week scenario (seeds 1-4), and it rebuys 33-45 %
   of the relays it retires in the same hub within 10 minutes, which saves
   nothing on the bill.
@@ -161,7 +159,7 @@ Forward-looking work only. What exists is described by the code.
 - milp: retune `Headroom` (0.4 of the stream rate, added to the relay
   share) and `Util` (0.7), which together plan ~2.4× the expected relay
   egress, against the planning capacity (`fleet.Capacity`); the fitted
-  stall curve's knee is at slack 0.96. In the month scenario (18 days,
+  stall curve's knee is at slack 0.92. In the month scenario (18 days,
   seed 1) plain milp runs at 0.22 of its capacity on 55 relays at peak,
-  4.7 % of its viewer-minutes bad, and carrying the same egress on d2-8
+  and carrying the same egress on d2-8
   at 70 % would cost 14 % of its bill.

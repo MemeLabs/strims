@@ -1,10 +1,35 @@
-# The swarm model's relink charge (infra/pkg/fleet/worlds/sim's Swarm.Reconnect):
+# The swarm model's relink charges (infra/pkg/fleet/worlds/sim's
+# Swarm.Reconnect and Swarm.ReconnectAbrupt):
 # strims-sim's wan_relay as relay-fit.toml runs it, with two relays beside
 # the viewers on 400 Mbit/s uplinks each, the first leaving at 60 s,
 # abruptly or gracefully, against both staying. A seed's charge is its
-# leave's bad viewer-minutes at 1250 ms past its stay's, over its viewers'
-# minutes the leaving relay supplied (relay-fit.toml's header gives the
-# shares' query).
+# leave's bad viewer-minutes at 4250 ms past its stay's, in the steady and
+# after_departure phases, over the viewers the leaving relay supplied: its
+# share of the nodes' upload from 25 to 50 s, times the viewers. An arm's
+# charge is its seeds' mean:
+#
+#   simdb.py lake --param delay=4250 "
+#     WITH runs AS (SELECT DISTINCT k, src, seed, coalesce(env['STRIMS_SIM_RELAY_LEAVE'], 'stay') AS arm FROM jobs
+#       WHERE stored_cell = 'relay-fit-leave'),
+#     spans AS (SELECT p.k, p.src, p.viewer, p.start, p.stop FROM viewer_phases_of((SELECT list({'k': k, 'src': src}) FROM runs)) p
+#       SEMI JOIN (SELECT k, src, viewer FROM viewers WHERE NOT hostile) USING (k, src, viewer)
+#       WHERE p.phase IN ('steady', 'after_departure')),
+#     secs AS (SELECT v.k, v.src, v.viewer, v.sec // 60 AS minute, count(*) AS n, sum(v.missed) AS missed
+#       FROM viewer_seconds v JOIN spans p ON p.k = v.k AND p.src = v.src AND p.viewer = v.viewer AND v.sec >= p.start AND v.sec < p.stop
+#       GROUP BY ALL),
+#     stalled AS (SELECT DISTINCT k, src, viewer, unnest(range(lo // 60, hi // 60 + 1)) AS minute FROM (
+#       SELECT s.k, s.src, s.viewer, greatest(s.t_ms // 1000, p.start) AS lo, least((s.t_ms + greatest(s.stall_ms, 1) - 1) // 1000, p.stop - 1) AS hi
+#       FROM stalls s JOIN spans p ON p.k = s.k AND p.src = s.src AND p.viewer = s.viewer WHERE s.delay_ms = \$delay) WHERE lo <= hi),
+#     b AS (SELECT x.k, x.src, sum(x.n) FILTER (WHERE s.minute IS NOT NULL OR x.missed > 0) / 60 AS bad
+#       FROM secs x LEFT JOIN stalled s USING (k, src, viewer, minute) GROUP BY ALL),
+#     m AS (SELECT k, src, node, (max(bytes_written) - min(bytes_written)) / nullif(max(t_ms) - min(t_ms), 0) * 1000 AS bps
+#       FROM meter_samples SEMI JOIN runs USING (k, src) WHERE t_ms >= 25000 AND t_ms < 50000 GROUP BY ALL),
+#     share AS (SELECT k, src, sum(m.bps) FILTER (WHERE h.name = 'relay') / sum(m.bps) AS relay_share FROM hosts h JOIN m USING (k, src, node) GROUP BY ALL),
+#     nv AS (SELECT k, src, count(*) AS viewers FROM viewers WHERE NOT hostile GROUP BY ALL),
+#     per AS (SELECT r.seed, r.arm, coalesce(b.bad, 0) AS bad, sh.relay_share, nv.viewers
+#       FROM runs r LEFT JOIN b USING (k, src) JOIN share sh USING (k, src) JOIN nv USING (k, src))
+#     SELECT l.arm, count(*) AS seeds, avg((l.bad - s.bad) / (l.relay_share * l.viewers)) * 60 AS charge_s
+#     FROM per l JOIN per s ON s.seed = l.seed AND s.arm = 'stay' WHERE l.arm <> 'stay' GROUP BY ALL ORDER BY 1"
 
 package = "strims-sim"
 target = "scenarios"
@@ -41,5 +66,5 @@ columns = [
   "delivery:mean,min",
   "lag_p50_ms:median",
   "lag_p99_ms:median,max",
-  "stalls_per_min_1250_honest:mean",
+  "stalls_per_min_4250_honest:mean",
 ]
