@@ -117,7 +117,8 @@ the Rust and Python checks, and what each golden diff means.
   its hosts from the main checkout, so a change landed during a run can
   hand its hosts different code. Before landing a change to either,
   check that no farm run is live:
-  `pgrep -a python3 | grep -E 'farm.py|suite.py'` and
+  `pgrep -a python | grep -E 'farm.py|suite.py'` (a venv's script runs
+  as `python`) and
   `python3 hack/sim-farm/farm.py status`.
 - **Path-scoped commits.** The main checkout holds other sessions'
   edits, under `src/devtools` among them: name exact files. Never

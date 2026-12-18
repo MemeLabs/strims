@@ -128,183 +128,55 @@ crates differ from those the page was built from builds its own page.
   run as they read a sim run. A run with a node that never ran (its
   harness's error, or no lines or records) has no tables, and the index
   takes no testbed run without its own seconds rows; a run whose viewers
-  ran and read nothing is a result, kept. A run whose settings don't say
-  STAMPS=clock (run.sh's clock stamped its steps and samples) keys apart
-  (TESTBED_STAMPS=date: uutils' `date` stamps late), and so do a sampler's
-  stamps that go back (back) and a step or competing upload off its
-  schedule (TESTBED_SCHEDULE). run.sh writes STAMPS=clock; a run from
-  before it did has no twin. Likewise a run whose settings don't say
-  JOIN_LINKS=together (its nodes made their links at their joins all at
-  once, as a deployed viewer does; before, one at a time, each awaited,
-  seed first) keys apart (TESTBED_JOIN_LINKS=serial), and has no twin,
-  whose viewers link as the harness now does. run.sh stamps it from what
-  the run's NODE_BIN and BROWSER_BIN say (`--join-links`, stamp.py
-  join-links), so a local binary from before they said it keys apart too. So does a run whose
-  settings don't say NEIGHBOURS=static (TESTBED_NEIGHBOURS=arp): run.sh
-  gives every container a MAC of its address and a permanent neighbour
-  entry for every other before its node starts, as a deployed node
-  reaches its peers through a router it has long resolved; before, each
-  container's first packet to a peer waited for ARP, a round trip through
-  both delays and queues ahead of a link's first check or SYN. So does a
-  run whose settings don't say SWARMS=transfers (TESTBED_SWARMS=direct):
-  its nodes now run their swarm with each peer as the twin's hosts do,
-  once strims-transfer's announce and answer bind its channels
-  (strims-testbed's peers module), as a deployed node does but without
-  the network membership run that precedes them on a deployed node (a
-  PLAN item), the relay serving the
-  transfers and refusing each announce; before, each node ran it as the
-  peer's link came up, where the side whose link comes up first now runs
-  it a trip after the other's came up. So does a run whose settings don't
-  say LINES=apart (TESTBED_LINES=whole): a node now asks for its line's
-  metrics once the second's push period's writes have gone, so the node
-  takes them in its next pass (a browser seed's about 7 ms after the
-  second at the median, a native node's tens of ms; the meter sample's
-  `t_ms` says when), takes the line's records then on its own thread, and
-  writes the line on a thread of its own (native) or in the page's lines
-  worker (a browser: the records cross as bytes, strims-testbed's
-  `record::wire`), as a deployed node, which writes none, loses no time
-  to it; before, each took its metrics in that period's own pass (a
-  browser seed's 1.6 ms after the second) and wrote its line on its
-  thread once they came: a browser seed's 100 kB line (SPEC and its link
-  log on) put every whole second's push period's first write 2-5 ms
-  late, a native node's took 0.5 ms later in the period. What stays on
-  the node's thread is the metrics' collection in its pass (node-core's,
-  some 0.4 ms on a browser seed, mostly its runner's) and the take. So
-  does a run whose JOINS draw
-  the arrivals profile its matrix's knobs name and sit on the runner's
-  100 ms tick grid, each a whole number of ticks from the start
-  (TESTBED_JOINS=tick), as a draw to the tenth of a second or in whole
-  seconds does: each node's tick, set from its first channel, then
-  lands at one place in every later joiner's link-up, where the twin's
-  draws and a deployed viewer's joins fall anywhere in it
-  (`testbed-tier` draws them to the ms). A run folded before the testbed
-  module knew a marker keeps its key until it is folded again.
+  ran and read nothing is a result, kept.
+  A run keys apart from every cell, and has no twin, where its settings
+  lack a marker run.sh writes for a harness behaviour the twin models;
+  strims-sim's `testbed::knobs_of` says what a run without each did:
+  - STAMPS=clock (else TESTBED_STAMPS=date: uutils' `date` stamps late):
+    run.sh's clock stamps its steps and samples. A sampler's stamps that
+    go back key apart too (TESTBED_STAMPS=back), and so does a step or
+    competing upload off its schedule (TESTBED_SCHEDULE).
+  - JOIN_LINKS=together (else TESTBED_JOIN_LINKS=serial): the nodes make
+    their links at their joins all at once, as a deployed viewer does.
+    run.sh stamps it from what the run's NODE_BIN and BROWSER_BIN say
+    (`--join-links`, stamp.py join-links), so a local binary that
+    doesn't say it keys apart too.
+  - NEIGHBOURS=static (else TESTBED_NEIGHBOURS=arp): every container has
+    a MAC of its address and a permanent neighbour entry for every other
+    before its node starts, as a deployed node reaches its peers through
+    a router it has long resolved.
+  - SWARMS=transfers (else TESTBED_SWARMS=direct): the nodes run their
+    swarm with each peer as the twin's hosts do, once strims-transfer's
+    announce and answer bind its channels (strims-testbed's peers
+    module), the relay serving the transfers and refusing each announce
+    (a deployed node's network membership run before them is a PLAN
+    item).
+  - LINES=apart (else TESTBED_LINES=whole): a node asks for its line's
+    metrics once the second's push period's writes have gone (a browser
+    seed's about 7 ms after the second at the median, a native node's
+    tens of ms; the meter sample's `t_ms` says when), takes the line's
+    records then on its own thread, and writes the line on a thread of
+    its own (native) or in the page's lines worker (a browser: the
+    records cross as bytes, strims-testbed's `record::wire`). The node's
+    thread keeps only the metrics' collection in its pass (node-core's,
+    some 0.4 ms on a browser seed) and the take.
+  Joins drawn from the arrivals profile the matrix's knobs name key apart
+  where they all sit on the runner's 100 ms tick grid
+  (TESTBED_JOINS=tick): each node's tick then lands at one place in
+  every later joiner's link-up, where the twin's draws and a deployed
+  viewer's joins fall anywhere in it (`testbed-tier` draws them to the
+  ms). A run folded before the testbed module knew a marker keeps its
+  key until it is folded again.
 - **The twin.** `simdb.py twin 'testbed/NAME' --name NAME-twin --bin
   SCENARIOS --seeds 8` runs strims-sim's `calibration_star` with each
-  cell's knobs (a scenarios test binary from `cargo test --release -p
-  strims-sim --test scenarios --no-run`), its runs a side's from the
-  catalog (index first; `farm/RUN/%` for a farm run's, `--kind` and
-  `--side-arm` as testbed_side's). It steps strims-sim's default 250 µs
-  (`Scenario::tick`), so a hop keeps its sub-ms delay and a link
-  setup's messages that cross within a ms keep the testbed's order,
-  which a whole-ms step rounds away. A native node's setup work that
-  waits on the host's vCPUs still resumes on tokio's whole ms
-  (setup_cost's `HostCpus`), so it can go on up to a ms late. A twin of
-  one run (a side of one, as a joins-paired twin's is) sets its clocks'
-  epoch phase to the run's (`STRIMS_SIM_CAL_EPOCH_MS`, the ms of its second the stream started
-  at, which the fold records), so its upload meter's 100 ms grid sits
-  against the stream's writes as the run's did; a twin of runs that
-  started at different ms of their second leaves it out, each of its
-  seeds drawing its own. A run's Chromium nodes' cost of a packet on
-  their network thread, set by the host's CPU model (EPYC 9R45 5.4 µs,
-  9R14 12.3, 7R13 18.1, the dev VM 15.4), is its twin's
-  (`STRIMS_SIM_CAL_PACKET_COST_US`, which the fold reads from the long
-  trains of a Chromium node's offered capture, else, and always in a
-  TRACE_SCTP run, from the CPU model run.sh writes to the out dir's
-  `cpu`, else a farm run's row's `cpu_model`: strims-sim's
-  `testbed::thread_cost`); the bench sim takes its
-  run's too. The fold records that model beside it
-  (`STRIMS_SIM_CAL_CPU`), which the twin takes as its runs' one model,
-  else each seed its paired run's (`testbed.twin_cpu`): its Chromium
-  seed's frame writer runs as late as that CPU's, its whole-second writes
-  apart (strims-sim's `late::WRITER_BY_CPU`), unless
-  `STRIMS_SIM_WRITER_CPU=off`, and a native seed's or viewer's (not a
-  browsers cell's relay's) link dials and link-setup
-  messages each take its thread that CPU's time on the testbed host's
-  vCPUs, which all its native nodes share (4 up to 16 nodes, else 8, as
-  `testbed.HOST_CORES`) in the kernel's 3 ms slices (2.25 ms on 4), 1 ms
-  either side, round robin, the threads that become runnable together in
-  an order of the run's draw, before it handles the message, its pass's
-  writes after its last
-  (strims-sim's `setup_cost`:
-  `SETUP_BY_CPU`, EPYC 9R14's alone, and `HostCpus`), unless
-  `STRIMS_SIM_SETUP_CPU=off`. The fold records the model for every run,
-  native or browser, whose `cpu` or farm row names it; a fold made before
-  it read the farm row, or before it recorded native runs' model, records
-  none for them: refold, or give the twin its runs'
-  (`--env STRIMS_SIM_CAL_CPU=...`). A cell's twin takes its runs'
-  median where they all ran on one CPU model, else each twin seed its
-  paired run's (`testbed.twin_cost`), so a farm cell whose repeats ran on
-  two instance types is twinned on both; a cell with a run of no recorded
-  model (its run dir from before `cpu`, of no farm row's) pairs too, as
-  one model's runs' costs spread wider than two models' lie apart. So are its browser
-  pages' offer times, their host's too: a Firefox page's gathering end
-  after its node's connect and its offer's post after that, and a
-  Chromium page's first setting (`STRIMS_SIM_CAL_FIREFOX_GATHER_MS`,
-  `STRIMS_SIM_CAL_FIREFOX_POST_MS`, `STRIMS_SIM_CAL_CHROMIUM_SET_MS`,
-  a comma list, a node of its kind each in node order, from
-  node-<i>.err's `rtcTiming` and the offered captures, else one value by
-  CPU model: strims-sim's `testbed::offer_timing`); each twin page takes
-  its node's, by its rank among its kind's, and a cell of one model's
-  runs each node's median (`testbed.twin_offer`). A run's seed steps
-  where steps.log stamps them, less the seed's egress delay, as its own
-  scenario does (`STRIMS_SIM_CAL_SEED_UP_STEPS_MS`, ms of stream: tens of
-  ms past their schedule), and its twin with them: a cell's takes their
-  median where its runs' times of each step lie within 2 ms
-  (`testbed.twin_steps`), else each twin seed its paired run's. A log
-  from before run.sh stamped when the tc applied (two columns) gives the
-  exec's return, upper bounds (`STRIMS_SIM_CAL_SEED_UP_STAMP=exec`, no
-  twin knob). A cell's
-  twin logs the seed's packets
-  where its runs hold them in the catalog (a PCAP=1 run's every node:
-  `STRIMS_SIM_PACKET_LOG`, which `testbed.cells_in` adds), which the wire
-  fits read at their `at_node`; `--packet-hosts all` (or host numbers)
-  logs more of the hosts the runs hold, a log held to the run's end; a
-  host no cell's runs hold is refused before any twin runs. A
-  fit none of whose model runs holds a row of a table a reading takes (a
-  twin without that log) fails the query, naming the table and its knob,
-  rather than fail the reading. A table the catalog lacks, which none of
-  its runs logs (a tier's lake, its runs PCAP=1 without TRACE_SCTP or
-  LINK_LOG), leaves its readings unscored and the rest scoring: each of
-  them a row, pass NULL, whose `caveat` names the table and the settings
-  that keep it, or an index older than the lab's registration of it
-  (`bench_logs`). sctp_fit_of's unruled readings have pass NULL too,
-  their caveat NULL: tell the two apart by caveat.
-  sctp_fit_of's model side is the twin of the testbed's logged cell
-  (TRACE_SCTP), whose wire is the log-off cell's twin's (the sim's SCTP
-  log moves nothing).
-  The macros `twin_runs_of` and
-  `twin_fit_of` compare the two over the same tables (`simdb.py describe
-  twin_fit_of`): a side is `testbed_side(SRC_LIKE, kind := ..., arm :=
-  ...)`, and twin_fit_of gives each cell's medians and the testbed runs'
-  place among the twin's seeds (b_quantile). Both score each run's stream
-  by default, from 10 s to its own SECS (`twin_window_of`): a twin records
-  10 s past its stream and a testbed run about 5, where the meter reads
-  nothing and the lag is carried. `effects` scores one against
-  the other, a testbed run paired with the twin seed of its number.
-  `simdb.py criterion TB_LIKE TW_LIKE --kind K` scores crates/PLAN.md's
-  meter-search resume criterion (the macro `twin_criterion_of`): each
-  group's and measure's readings, bars and verdict, and each cell's runs a
-  side; `--paired` takes each testbed run against its own joins-paired
-  twins (arm `pair-r<n>`, of its seed n) where its cell has them;
-  otherwise the cell's twins. seed_budget is judged within each of its
-  states (floor and upper), never by a ratio of cell means: a run settles
-  in one, so a cell's mean over 8 runs swings with how many did. How
-  many runs sit at the floor is floor_p's, an exact test stratified by
-  cell (`fisher_strata_p`): floor shares differ between cells, so counts
-  pooled over a group with more repeats in some cells than others (32
-  testbed runs an at-once cell, 8 an arrivals one, against 32 twin seeds
-  each) differ where no cell's shares do. It tests the testbed's total
-  over a group's cells, so cells shifted in opposite directions offset:
-  the arrivals and at-once groups gate apart, but a shift that cancels
-  within one goes unseen. A verdict
-  of underpowered is a gating state's interval across a bound, or a gating
-  state no cell holds on both sides: it is settled by more testbed runs,
-  not by a model change tuned to its point ratio. The places table (non-gating) shows where
-  the testbed runs stand among their twins. The bare TCP bench is
-  `hack/testbed/bench.sh` with `benchsuite.py run` and `benchsuite.py
-  score`, over the cases in hack/testbed/bench/. Its sim (`benchsuite.py
-  sim`, testbed_bench `--sim`) gives each uplink the run's tbf bucket, as
-  the tier's twins' `tbf` class does; `--no-bucket` drains it at its rate
-  alone. Its comparison
-  (`hack/testbed/bench.py`) reads a run's uplink queue and qdisc tree
-  through a release testbed_tables (`--uplink`; `TABLES_BIN`, else `cargo
-  build --release -p strims-sim --example testbed_tables`). A case with
-  browser KINDS passes run.sh's stamp check only with testbed_bench
-  stamped (`hack/testbed/stamp.py write
-  target/release/examples/testbed_bench` after the build); bench.sh
-  stamps the bench page itself before such a run, its stamp untracked
-  beside it (hack/testbed/bench/page.stamp, gitignored).
+  cell's knobs, and the macros `twin_runs_of` and `twin_fit_of` compare
+  it with the testbed runs; `simdb.py criterion` scores crates/PLAN.md's
+  meter-search resume criterion. The bare TCP bench is
+  `hack/testbed/bench.sh` with `benchsuite.py`. Read
+  `references/twin.md` before running or judging a twin or a bench: what
+  the twin takes from its runs (CPU models, offer times, seed steps,
+  packet logs), how the fits, the criterion and their caveats read, and
+  the bench's sim.
 - **The shaper bench.** A PCAP=1 run's tables hold each node's `packets`:
   what it offered its link (its offered capture, GSO's buffers cut) and
   each one's fate past the queue. `simdb.py replay OUT... --name NAME`

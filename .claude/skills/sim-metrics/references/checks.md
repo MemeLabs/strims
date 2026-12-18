@@ -73,8 +73,9 @@ at a time, each under `timeout 900`:
 
 - The scorecards set reads the shared catalog: while another process
   writes it (an index), the set can fail with "database is locked".
-  That says nothing of the change; run `golden.py check --only
-  scorecards` again once the writer is done.
+  That says nothing of the change. Once the writer is done, run the
+  half that failed again (`golden.py check --only scorecards1` or
+  `golden.py check --only scorecards2`), under `timeout 900`.
 - `pnpm run test:js` under load needs mocha's `--timeout 20000`, and a
   `--spec` of one file still runs the whole suite (the config's spec
   glob adds to it).
