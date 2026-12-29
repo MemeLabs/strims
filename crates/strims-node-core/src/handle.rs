@@ -546,15 +546,18 @@ impl Node {
         .await?
     }
 
-    /// Finds hosts that published (`key`, `salt`).
+    /// Finds hosts that published (`key`, `salt`) and aren't peers: up to
+    /// about `limit`, or without one as many as the peer budget has use
+    /// for, so none once it is spent.
     pub async fn peer_index_search(
         &self,
         net: NetworkId,
         key: Vec<u8>,
         salt: Vec<u8>,
+        limit: Option<usize>,
     ) -> Result<PeerIndexSearch, NodeError> {
         let (tx, rx) = mpsc::channel(RESULT_QUEUE);
-        self.call(move |s, now| s.peer_index_search(now, net, &key, &salt, tx))
+        self.call(move |s, now| s.peer_index_search(now, net, &key, &salt, limit, tx))
             .await??;
         Ok(PeerIndexSearch { rx })
     }

@@ -399,10 +399,15 @@ impl<H: Copy> Host<H> {
         });
     }
 
-    /// Whether vnic's peer budget has room for another peer past its peers
-    /// and the open exchanges, each of which may make one.
+    /// How many more peers fit vnic's peer budget past its peers and the
+    /// open exchanges, each of which may make one.
+    pub fn peer_slots<T: Copy>(&self, vnic: &VnicHost<T>) -> usize {
+        vnic.max_peers()
+            .saturating_sub(vnic.peer_count() + self.peer_exchange.exchanges.len())
+    }
+
     fn peer_room<T: Copy>(&self, vnic: &VnicHost<T>) -> bool {
-        vnic.peer_count() + self.peer_exchange.exchanges.len() < vnic.max_peers()
+        self.peer_slots(vnic) > 0
     }
 
     /// Closes answered exchanges whose offerer is a peer, then answers

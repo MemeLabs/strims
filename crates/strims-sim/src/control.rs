@@ -379,10 +379,20 @@ async fn get(w: Rc<World>, node: Node, net: strims_node::NetworkId, target: Host
 
 async fn search(w: Rc<World>, node: Node, net: strims_node::NetworkId, target: HostIx) {
     let start = sim_now_ms();
-    let mut ok = false;
-    if let Ok(mut s) = node
-        .peer_index_search(net, PEER_INDEX_KEY.to_vec(), w.peer_index_salt(target))
+    // A search doesn't look for the node's own peers.
+    let mut ok = node
+        .peers()
         .await
+        .is_ok_and(|p| p.iter().any(|p| w.ix_of(&p.host_id) == Some(target)));
+    if !ok
+        && let Ok(mut s) = node
+            .peer_index_search(
+                net,
+                PEER_INDEX_KEY.to_vec(),
+                w.peer_index_salt(target),
+                Some(strims_vpn::peer_index::PEER_INDEX_SEARCH_LIMIT),
+            )
+            .await
     {
         let found = tokio::time::timeout(LOOKUP_TIMEOUT, async {
             while let Some(host) = s.next().await {

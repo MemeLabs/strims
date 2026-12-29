@@ -225,7 +225,7 @@ async fn scenario(kind: Kind, controller: SwarmControllerKind) {
         loop {
             let mut search = c
                 .node
-                .peer_index_search(nets[2], b"swarm".to_vec(), b"salt".to_vec())
+                .peer_index_search(nets[2], b"swarm".to_vec(), b"salt".to_vec(), None)
                 .await
                 .unwrap();
             while let Some(h) = search.next().await {
@@ -437,7 +437,7 @@ async fn index_holders(kind: Kind) {
         loop {
             let mut search = a
                 .node
-                .peer_index_search(nets[0], b"swarm".to_vec(), Vec::new())
+                .peer_index_search(nets[0], b"swarm".to_vec(), Vec::new(), None)
                 .await
                 .unwrap();
             while let Some(h) = search.next().await {

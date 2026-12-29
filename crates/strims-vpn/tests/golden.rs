@@ -304,6 +304,8 @@ fn peer_index_records_and_messages() {
         let search = msg(pi::Body::SearchRequest(pi::SearchRequest {
             request_id: 99,
             hash: hash.to_vec(),
+            limit: 16,
+            hops: 4,
         }));
         g.check_hex(e, "publish", publish);
         g.check_hex(e, "unpublish", unpublish);
@@ -314,6 +316,7 @@ fn peer_index_records_and_messages() {
         body: Some(pi::Body::SearchResponse(pi::SearchResponse {
             request_id: 99,
             records,
+            path: vec![vec![0x55; 32]],
         })),
     };
     let e = g.entry("pi_search_response");

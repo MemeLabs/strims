@@ -122,6 +122,11 @@ impl Announcer {
         self.told.remove(id);
     }
 
+    /// The links `id` last announced, in id order.
+    pub(crate) fn links_of(&self, id: &ID) -> &[ID] {
+        self.lists.get(id).map_or(&[], |(_, l)| l)
+    }
+
     /// Whether `id` announced its links since `since`, so routes with
     /// [`Routing::Learned`](crate::Routing::Learned).
     fn announced_since(&self, id: &ID, since: Time) -> bool {

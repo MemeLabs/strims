@@ -548,9 +548,14 @@ impl strims_transfer::Host for SimTransferHost {
     }
 
     async fn index_search(&self, _: (), key: Vec<u8>, salt: Vec<u8>) -> Result<Found, NodeError> {
+        // A pool replaces peers, so it has use for hosts past the budget.
+        let limit = self
+            .pool
+            .is_some()
+            .then_some(strims_vpn::peer_index::PEER_INDEX_SEARCH_LIMIT);
         match self.index {
             Some(net) => Ok(Found(Some(
-                self.node.peer_index_search(net, key, salt).await?,
+                self.node.peer_index_search(net, key, salt, limit).await?,
             ))),
             None => Ok(Found(None)),
         }

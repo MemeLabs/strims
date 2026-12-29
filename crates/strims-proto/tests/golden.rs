@@ -337,6 +337,8 @@ fn vpn_messages(v: &mut Vectors) {
         &peer_index(pi::Body::SearchRequest(pi::SearchRequest {
             request_id: 99,
             hash: seq(0x44, 32),
+            limit: 16,
+            hops: 4,
         })),
     );
     v.pin(
@@ -348,6 +350,7 @@ fn vpn_messages(v: &mut Vectors) {
                 peer_index_record(100),
                 peer_index_record(200),
             ],
+            path: vec![seq(0x55, 32)],
         })),
     );
 

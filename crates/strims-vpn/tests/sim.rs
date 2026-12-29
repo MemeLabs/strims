@@ -196,11 +196,10 @@ fn run(seed: u64) -> (Report, Vec<String>) {
         let (net, now) = (w.nodes[s].net, w.now);
         w.nodes[s]
             .vpn
-            .peer_index_search(now, net, b"swarm", b"")
+            .peer_index_search(now, net, b"swarm", b"", 16)
             .unwrap();
         w.service(s);
         w.run_for(Duration::from_secs(61));
-        r.pi_searches += 1;
         let ev = w.take_events(s);
         let found = ev
             .iter()
@@ -209,6 +208,12 @@ fn run(seed: u64) -> (Report, Vec<String>) {
             ev.iter()
                 .any(|e| matches!(e, Event::PeerIndexSearchClosed { .. }))
         );
+        // A search doesn't look for the searcher's links.
+        if w.nodes[s].vnic.has_peer(&holder_id) {
+            assert!(!found);
+            continue;
+        }
+        r.pi_searches += 1;
         r.pi_found += usize::from(found);
     }
 
@@ -288,7 +293,7 @@ fn simulation() {
         r.ht_gets
     );
     assert!(
-        r.pi_found * 10 >= r.pi_searches * 8,
+        r.pi_searches >= 5 && r.pi_found * 10 >= r.pi_searches * 8,
         "peer index {}/{}",
         r.pi_found,
         r.pi_searches
@@ -925,16 +930,18 @@ fn sweep_run(s: Scenario) -> (SweepReport, Vec<String>) {
             let (net, now) = (w.nodes[s].net, w.now);
             w.nodes[s]
                 .vpn
-                .peer_index_search(now, net, &swarm, b"")
+                .peer_index_search(now, net, &swarm, b"", 16)
                 .unwrap();
             w.service(s);
             searchers.push(s);
         }
         w.run_for(Duration::from_secs(5));
         for s in searchers {
-            let found = w.take_events(s).iter().any(
-                |e| matches!(e, Event::PeerIndexHost { host, .. } if host.host_id == holder_id),
-            );
+            // A search doesn't look for the searcher's links.
+            let found = dist[s][holder] == 1
+                || w.take_events(s).iter().any(
+                    |e| matches!(e, Event::PeerIndexHost { host, .. } if host.host_id == holder_id),
+                );
             r.pi.add(found);
         }
     }

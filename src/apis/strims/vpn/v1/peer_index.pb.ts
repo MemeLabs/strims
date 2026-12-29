@@ -330,24 +330,44 @@ export class PeerIndexMessage_Unpublish {
   }
 }
 
+/**
+ * With a limit, a request for one link: the receiver answers with up to
+ * limit records and asks one more link for the rest, up to hops links
+ * away, the receiver included. Without one, a broadcast every receiver
+ * answers.
+ */
 export type PeerIndexMessage_ISearchRequest = {
   requestId?: bigint;
   hash?: Uint8Array;
+  limit?: number;
+  hops?: number;
 }
 
+/**
+ * With a limit, a request for one link: the receiver answers with up to
+ * limit records and asks one more link for the rest, up to hops links
+ * away, the receiver included. Without one, a broadcast every receiver
+ * answers.
+ */
 export class PeerIndexMessage_SearchRequest {
   requestId: bigint;
   hash: Uint8Array;
+  limit: number;
+  hops: number;
 
   constructor(v?: PeerIndexMessage_ISearchRequest) {
     this.requestId = v?.requestId || BigInt(0);
     this.hash = v?.hash || new Uint8Array();
+    this.limit = v?.limit || 0;
+    this.hops = v?.hops || 0;
   }
 
   static encode(m: PeerIndexMessage_SearchRequest, w?: Writer): Writer {
     if (!w) w = new Writer();
     if (m.requestId) w.uint32(8).uint64(m.requestId);
     if (m.hash.length) w.uint32(18).bytes(m.hash);
+    if (m.limit) w.uint32(24).uint32(m.limit);
+    if (m.hops) w.uint32(32).uint32(m.hops);
     return w;
   }
 
@@ -365,6 +385,12 @@ export class PeerIndexMessage_SearchRequest {
         case 2:
         m.hash = r.bytes();
         break;
+        case 3:
+        m.limit = r.uint32();
+        break;
+        case 4:
+        m.hops = r.uint32();
+        break;
         default:
         r.skipType(tag & 7, tag >>> 3);
         break;
@@ -378,21 +404,33 @@ export class PeerIndexMessage_SearchRequest {
 export type PeerIndexMessage_ISearchResponse = {
   requestId?: bigint;
   records?: PeerIndexMessage_IRecord[];
+  /**
+   * The hosts the answer came through, from the one linked to the
+   * records' holders to the one before the sender.
+   */
+  path?: Uint8Array[];
 }
 
 export class PeerIndexMessage_SearchResponse {
   requestId: bigint;
   records: PeerIndexMessage_Record[];
+  /**
+   * The hosts the answer came through, from the one linked to the
+   * records' holders to the one before the sender.
+   */
+  path: Uint8Array[];
 
   constructor(v?: PeerIndexMessage_ISearchResponse) {
     this.requestId = v?.requestId || BigInt(0);
     this.records = v?.records ? v.records.map(v => new PeerIndexMessage_Record(v)) : [];
+    this.path = v?.path ? v.path : [];
   }
 
   static encode(m: PeerIndexMessage_SearchResponse, w?: Writer): Writer {
     if (!w) w = new Writer();
     if (m.requestId) w.uint32(8).uint64(m.requestId);
     for (const v of m.records) PeerIndexMessage_Record.encode(v, w.uint32(18).fork()).ldelim();
+    for (const v of m.path) w.uint32(26).bytes(v);
     return w;
   }
 
@@ -409,6 +447,9 @@ export class PeerIndexMessage_SearchResponse {
         break;
         case 2:
         m.records.push(PeerIndexMessage_Record.decode(r, r.uint32()));
+        break;
+        case 3:
+        m.path.push(r.bytes())
         break;
         default:
         r.skipType(tag & 7, tag >>> 3);

@@ -358,10 +358,16 @@ func (x *PeerIndexMessage_Unpublish) GetRecord() *PeerIndexMessage_Record {
 	return nil
 }
 
+// With a limit, a request for one link: the receiver answers with up to
+// limit records and asks one more link for the rest, up to hops links
+// away, the receiver included. Without one, a broadcast every receiver
+// answers.
 type PeerIndexMessage_SearchRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RequestId     uint64                 `protobuf:"varint,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	Hash          []byte                 `protobuf:"bytes,2,opt,name=hash,proto3" json:"hash,omitempty"`
+	Limit         uint32                 `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
+	Hops          uint32                 `protobuf:"varint,4,opt,name=hops,proto3" json:"hops,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -410,10 +416,27 @@ func (x *PeerIndexMessage_SearchRequest) GetHash() []byte {
 	return nil
 }
 
+func (x *PeerIndexMessage_SearchRequest) GetLimit() uint32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *PeerIndexMessage_SearchRequest) GetHops() uint32 {
+	if x != nil {
+		return x.Hops
+	}
+	return 0
+}
+
 type PeerIndexMessage_SearchResponse struct {
-	state         protoimpl.MessageState     `protogen:"open.v1"`
-	RequestId     uint64                     `protobuf:"varint,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	Records       []*PeerIndexMessage_Record `protobuf:"bytes,2,rep,name=records,proto3" json:"records,omitempty"`
+	state     protoimpl.MessageState     `protogen:"open.v1"`
+	RequestId uint64                     `protobuf:"varint,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	Records   []*PeerIndexMessage_Record `protobuf:"bytes,2,rep,name=records,proto3" json:"records,omitempty"`
+	// The hosts the answer came through, from the one linked to the
+	// records' holders to the one before the sender.
+	Path          [][]byte `protobuf:"bytes,3,rep,name=path,proto3" json:"path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -462,11 +485,18 @@ func (x *PeerIndexMessage_SearchResponse) GetRecords() []*PeerIndexMessage_Recor
 	return nil
 }
 
+func (x *PeerIndexMessage_SearchResponse) GetPath() [][]byte {
+	if x != nil {
+		return x.Path
+	}
+	return nil
+}
+
 var File_vpn_v1_peer_index_proto protoreflect.FileDescriptor
 
 const file_vpn_v1_peer_index_proto_rawDesc = "" +
 	"\n" +
-	"\x17vpn/v1/peer_index.proto\x12\rstrims.vpn.v1\"\xf4\x06\n" +
+	"\x17vpn/v1/peer_index.proto\x12\rstrims.vpn.v1\"\xb3\a\n" +
 	"\x10PeerIndexMessage\x12C\n" +
 	"\apublish\x18\x01 \x01(\v2'.strims.vpn.v1.PeerIndexMessage.PublishH\x00R\apublish\x12I\n" +
 	"\tunpublish\x18\x02 \x01(\v2).strims.vpn.v1.PeerIndexMessage.UnpublishH\x00R\tunpublish\x12V\n" +
@@ -485,15 +515,18 @@ const file_vpn_v1_peer_index_proto_rawDesc = "" +
 	"\aPublish\x12>\n" +
 	"\x06record\x18\x01 \x01(\v2&.strims.vpn.v1.PeerIndexMessage.RecordR\x06record\x1aK\n" +
 	"\tUnpublish\x12>\n" +
-	"\x06record\x18\x01 \x01(\v2&.strims.vpn.v1.PeerIndexMessage.RecordR\x06record\x1aB\n" +
+	"\x06record\x18\x01 \x01(\v2&.strims.vpn.v1.PeerIndexMessage.RecordR\x06record\x1al\n" +
 	"\rSearchRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\x04R\trequestId\x12\x12\n" +
-	"\x04hash\x18\x02 \x01(\fR\x04hash\x1aq\n" +
+	"\x04hash\x18\x02 \x01(\fR\x04hash\x12\x14\n" +
+	"\x05limit\x18\x03 \x01(\rR\x05limit\x12\x12\n" +
+	"\x04hops\x18\x04 \x01(\rR\x04hops\x1a\x85\x01\n" +
 	"\x0eSearchResponse\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\x04R\trequestId\x12@\n" +
-	"\arecords\x18\x02 \x03(\v2&.strims.vpn.v1.PeerIndexMessage.RecordR\arecordsB\x06\n" +
+	"\arecords\x18\x02 \x03(\v2&.strims.vpn.v1.PeerIndexMessage.RecordR\arecords\x12\x12\n" +
+	"\x04path\x18\x03 \x03(\fR\x04pathB\x06\n" +
 	"\x04bodyBJ\n" +
 	"\x10gg.strims.vpn.v1Z0github.com/MemeLabs/strims/pkg/apis/vpn/v1;vpnv1\xba\x02\x03SVNb\x06proto3"
 

@@ -481,6 +481,13 @@ and dropped are in `TRIED.md`.
   plus jitter, backing off to `RENEW_RETRY`.
 
 ### strims-vpn defects
+- A search finds a swarm only through hosts linked to its members, so one
+  far from them is broadcast. Publish a record towards its hash too, on
+  three paths, stored at every host on the way; withdraw it the same way
+  and on shutdown; shorten its life, as no link says its host left; and
+  drop the broadcast (`search_flood`). Then let hosts store the answers
+  they pass back, ageing from the publisher's timestamp, with a withdrawal
+  remembered as long as the record could live.
 - The hash table never hands its records to a newly linked host closer
   to the key, so a host without its own copy misses a record once newer
   hosts outrank its holders, until the next republish. Send a new link the

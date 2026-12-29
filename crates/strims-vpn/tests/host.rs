@@ -980,7 +980,7 @@ fn peer_index_publish_search() {
     let (net2, now) = (w.nodes[2].net, w.now);
     w.nodes[2]
         .vpn
-        .peer_index_search(now, net2, b"swarm", b"salt")
+        .peer_index_search(now, net2, b"swarm", b"salt", 16)
         .unwrap();
     w.service(2);
     w.run_for(Duration::from_secs(61));
@@ -1480,7 +1480,7 @@ fn removing_a_network_ends_its_requests() {
         ..Default::default()
     };
     vpn.hash_table_get(now, net, b"k", b"s", opts).unwrap();
-    vpn.peer_index_search(now, net, b"k", b"s").unwrap();
+    vpn.peer_index_search(now, net, b"k", b"s", 16).unwrap();
     w.nodes[0].vpn.poll_event();
     let node = &mut w.nodes[0];
     node.vpn.remove_network(&mut node.vnic, net).unwrap();
@@ -1741,7 +1741,7 @@ fn records_published_before_links_are_found() {
     let (net2, now) = (w.nodes[2].net, w.now);
     w.nodes[2]
         .vpn
-        .peer_index_search(now, net2, b"swarm", b"salt")
+        .peer_index_search(now, net2, b"swarm", b"salt", 16)
         .unwrap();
     let opts = HashTableGetOptions {
         disable_cache: true,
@@ -1812,4 +1812,113 @@ fn new_links_get_records() {
     w.run_for(Duration::from_secs(15));
     assert_eq!(w.nodes[1].vpn.metrics().records_pushed, 0);
     assert_eq!(w.nodes[1].vpn.metrics().messages_sent, before.messages_sent);
+}
+
+/// Frames sent, by all hosts.
+fn sent(w: &World) -> u64 {
+    w.nodes.iter().map(|n| n.vpn.metrics().frames_sent).sum()
+}
+
+fn publish(w: &mut World, i: usize) {
+    let (net, now) = (w.nodes[i].net, w.now);
+    w.nodes[i]
+        .vpn
+        .peer_index_publish(now, net, b"swarm", b"", 1)
+        .unwrap();
+    w.service(i);
+}
+
+/// The hosts a search by node `i` finds in `secs` seconds.
+fn search(w: &mut World, i: usize, limit: usize, secs: i64) -> Vec<ID> {
+    let (net, now) = (w.nodes[i].net, w.now);
+    w.nodes[i]
+        .vpn
+        .peer_index_search(now, net, b"swarm", b"", limit)
+        .unwrap();
+    w.service(i);
+    w.run_for(Duration::from_secs(secs));
+    w.take_events(i)
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::PeerIndexHost { host, .. } => Some(host.host_id),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A search with a member among its links goes from link to link until it
+/// has what it asked for, and its answers come back the same way; the
+/// searcher then knows the path to who it found. It names no host linked
+/// to the searcher, and a limit of 0 sends nothing.
+#[test]
+fn searches_stop_when_answered() {
+    let mut w = world(6);
+    chain(&mut w);
+    for i in 1..6 {
+        publish(&mut w, i);
+    }
+    w.run_for(Duration::from_secs(40));
+    w.take_events(0);
+    let before = sent(&w);
+    // Node 1 answers for 2: one request, one answer.
+    assert_eq!(search(&mut w, 0, 1, 2), [w.id(2)]);
+    assert_eq!(sent(&w) - before, 2);
+    // For two: 1 asks 2, whose answer comes back through 1.
+    let before = sent(&w);
+    let found = search(&mut w, 0, 2, 2);
+    assert_eq!(found, [w.id(2), w.id(3)]);
+    assert_eq!(sent(&w) - before, 5);
+    // It reaches four links out, whose links are the last a message can.
+    let mut found = search(&mut w, 0, 16, 2);
+    found.sort();
+    let mut want: Vec<ID> = (2..6).map(|i| w.id(i)).collect();
+    want.sort();
+    assert_eq!(found, want);
+    w.send(0, 5, b"found");
+    w.run_for(Duration::SECOND);
+    assert_eq!(messages(&w.take_events(5)).len(), 1);
+    let before = sent(&w);
+    assert!(search(&mut w, 0, 0, 2).is_empty());
+    assert_eq!(sent(&w) - before, 0);
+}
+
+/// A search by a host none of whose links published the hash, and that
+/// finds nothing link by link, is broadcast.
+///
+/// ```text
+///     1 - 2 - 3 - 4        0's links: 1, 5, 6, 7, 8
+///   /
+/// 0 - 5, 6, 7, 8
+/// ```
+#[test]
+fn searches_without_a_member_are_broadcast() {
+    let mut w = world(9);
+    for (a, b) in [
+        (0, 1),
+        (1, 2),
+        (2, 3),
+        (3, 4),
+        (0, 5),
+        (0, 6),
+        (0, 7),
+        (0, 8),
+    ] {
+        w.link(a, b, LAT);
+    }
+    publish(&mut w, 4);
+    w.run_for(Duration::from_secs(5));
+    let before = sent(&w);
+    // Nobody published this one: three links asked, then all five.
+    let (net, now) = (w.nodes[0].net, w.now);
+    w.nodes[0]
+        .vpn
+        .peer_index_search(now, net, b"nothing", b"", 16)
+        .unwrap();
+    w.service(0);
+    w.run_for(Duration::from_millis(900));
+    let asked = sent(&w) - before;
+    assert!((3..=6).contains(&asked), "{asked}");
+    w.run_for(Duration::SECOND);
+    assert!(sent(&w) - before >= asked + 5);
+    assert_eq!(search(&mut w, 0, 16, 2), [w.id(4)]);
 }

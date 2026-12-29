@@ -35,14 +35,23 @@ message PeerIndexMessage {
     Record record = 1;
   }
 
+  // With a limit, a request for one link: the receiver answers with up to
+  // limit records and asks one more link for the rest, up to hops links
+  // away, the receiver included. Without one, a broadcast every receiver
+  // answers.
   message SearchRequest {
     uint64 request_id = 1;
     bytes hash = 2;
+    uint32 limit = 3;
+    uint32 hops = 4;
   }
 
   message SearchResponse {
     uint64 request_id = 1;
     repeated Record records = 2;
+    // The hosts the answer came through, from the one linked to the
+    // records' holders to the one before the sender.
+    repeated bytes path = 3;
   }
 
   oneof body {

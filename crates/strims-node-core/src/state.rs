@@ -2523,9 +2523,12 @@ impl State {
         net: NetworkId,
         key: &[u8],
         salt: &[u8],
+        limit: Option<usize>,
         tx: mpsc::Sender<PeerIndexHost>,
     ) -> Result<(), NodeError> {
-        let search = self.vpn.peer_index_search(now, net, key, salt)?;
+        // Twice the room, as hosts found may be full or gone.
+        let limit = limit.unwrap_or_else(|| self.vpn.peer_slots(&self.vnic).saturating_mul(2));
+        let search = self.vpn.peer_index_search(now, net, key, salt, limit)?;
         self.searches.insert(search, tx);
         Ok(())
     }

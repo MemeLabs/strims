@@ -168,7 +168,7 @@ impl strims_transfer::Host for NodeHost {
         key: Vec<u8>,
         salt: Vec<u8>,
     ) -> Result<IndexHosts, NodeError> {
-        let search = self.node.peer_index_search(net, key, salt).await?;
+        let search = self.node.peer_index_search(net, key, salt, None).await?;
         Ok(IndexHosts(search))
     }
 
