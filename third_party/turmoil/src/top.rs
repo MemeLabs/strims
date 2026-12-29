@@ -1,4 +1,4 @@
-use crate::envelope::{Envelope, Protocol};
+use crate::envelope::{Envelope, Protocol, Segment};
 use crate::hash::IndexMap;
 use crate::host::Host;
 use crate::rt::Rt;
@@ -127,6 +127,13 @@ impl SentRef<'_> {
     /// Schedule the message for delivery the next time the simulation steps,
     /// consuming the item.
     pub fn deliver(self) {
+        self.sent.deliver(self.now);
+    }
+
+    /// Schedule a TCP reset for delivery in the message's place: the
+    /// receiver's socket goes, its reader failing past what it was sent.
+    pub fn reset(self) {
+        self.sent.protocol = Protocol::Tcp(Segment::Rst);
         self.sent.deliver(self.now);
     }
 }

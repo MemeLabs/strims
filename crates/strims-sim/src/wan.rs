@@ -1722,6 +1722,9 @@ pub(crate) struct Scheduler {
     /// The data channels' senders and receivers, by the connection that
     /// carries the channel's data. Bound: one per channel opened.
     assocs: FastMap<(SocketAddr, SocketAddr), sctp::Assoc>,
+    /// The data channels closed ([`Scheduler::sctp_close`]) whose FINs
+    /// haven't reached their peers. Bound: one per channel opened.
+    closing: BTreeSet<ConnKey>,
     rcvs: FastMap<(SocketAddr, SocketAddr), sctp::Rcv>,
     /// Per host, when its network thread is done with what it sent so far,
     /// its associations' packets and its datagrams ([`sctp`]'s module
@@ -1983,6 +1986,7 @@ impl Scheduler {
             ack_whys: vec![[0; ACK_WHYS.len()]; spec.hosts.len()],
             ack_waits: vec![AckWaits::default(); spec.hosts.len()],
             assocs: FastMap::default(),
+            closing: BTreeSet::new(),
             rcvs: FastMap::default(),
             threads: vec![Time::NIL; spec.hosts.len()],
             thread_costs: spec
@@ -4382,6 +4386,7 @@ impl Scheduler {
         let records = &mut self.records;
         let ip_host = &self.ip_host;
         let assocs = &self.assocs;
+        let closing = &mut self.closing;
         let frozen = &self.frozen;
         let next = &mut self.next;
         // A link with records whose queue turmoil emptied on its own.
@@ -4499,7 +4504,23 @@ impl Scheduler {
                         if r.state == State::Due && (frozen || held(r)) {
                             ls.due = true;
                         } else if r.state == State::Due {
-                            sent.deliver();
+                            // A closed channel's FIN is its stack's ABORT or
+                            // close_notify, which ends the link whatever the
+                            // stack dropped before it.
+                            let conn = (src, dst);
+                            let cut = matches!(what, What::Fin(_))
+                                && closing.remove(&conn)
+                                && ls.records.iter().take(at).any(|id| {
+                                    records.get(id).is_some_and(|r| {
+                                        (r.src, r.dst) == conn
+                                            && matches!(r.what, What::Data { .. })
+                                    })
+                                });
+                            if cut {
+                                sent.reset();
+                            } else {
+                                sent.deliver();
+                            }
                             records.remove(&id);
                             if let Some(x) = ls.records.get_mut(at) {
                                 *x = DELIVERED;

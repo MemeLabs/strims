@@ -328,6 +328,11 @@ fn check(on: Links) {
         }
         let uplink = exp == ["uplink-meter"];
         assert!(at(SEED).removed > 0, "{exp:?}: {:?}", at(SEED));
+        // The viewer leaves at 8 s, whatever its link had yet to send.
+        let late = Duration::from_millis(8_500);
+        for (t, peers) in &logged.hosts[SEED].neighbours {
+            assert!(*t < late || !peers.contains(&LEAVES), "{exp:?}: {t:?}");
+        }
         assert_eq!(
             at(SEED).removed_under_uplink > 0,
             uplink,

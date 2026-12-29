@@ -1169,6 +1169,7 @@ impl Scheduler {
     /// `conn` carries a data channel from now on, sent as `profile` sends.
     pub(crate) fn open_channel(&mut self, conn: ConnKey, profile: SctpProfile) {
         self.sctp_closes();
+        self.closing.remove(&conn);
         self.assocs.insert(conn, Assoc::new(profile));
     }
 
@@ -1818,14 +1819,17 @@ impl Scheduler {
     /// network thread ([`Handover`]); its packets in its uplink's queue or
     /// on their way stay, as the stack had sent them. The peer's
     /// association, until its own node closes the link, sends to no stack
-    /// ([`Assoc::peer_gone`]). None of the close's packets is modelled,
-    /// neither dcSCTP's ABORT nor str0m's SHUTDOWN and close_notify: the
-    /// peer's node learns of the close from the link's own. A crash closes its host's
+    /// ([`Assoc::peer_gone`]). The link's FIN stands for the close's packets,
+    /// dcSCTP's ABORT and str0m's SHUTDOWN and close_notify: it resets the
+    /// peer's link if data before it never got there
+    /// ([`Scheduler::match_queues`]). A crash closes its host's
     /// sockets in tokio's task order (run.rs `cut_off`), so a close removes
     /// only what is its own, whatever the order.
     pub(super) fn sctp_close(&mut self, conn: ConnKey) {
         let back = (conn.1, conn.0);
-        self.assocs.shift_remove(&conn);
+        if self.assocs.shift_remove(&conn).is_some() {
+            self.closing.insert(conn);
+        }
         self.rcvs.shift_remove(&back);
         self.events.retain(|_, e| match e {
             Event::SctpSack { conn: c }

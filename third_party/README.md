@@ -45,6 +45,10 @@ at its time, then its clock advances by at most a millisecond with
 `tokio::time::advance`, whose yield parks the driver for no time and so
 fires the timers whose millisecond the clock reached.
 
+`SentRef::reset` (`src/top.rs`) delivers a TCP reset in a message's place,
+which strims-sim's data channels close with when they drop what they had yet
+to send.
+
 The patch depends on tokio 1.54's paused clock: a yield parks the
 current-thread scheduler's driver for no time (`park_yield`), firing the
 timers due, and the clock auto-advances only when no timer woke a task

@@ -1764,14 +1764,16 @@ impl SimTcpStream {
     fn arm_poll(&mut self, cx: &mut Context<'_>) {
         if self.host_poll.is_none() {
             let now = sim_now();
-            let late = self.pacer.draw(now.truncate(Time::PRECISION) + HOST_POLL);
+            // The page's clock reads whole ms.
+            let deadline = now.truncate(Time::PRECISION) + HOST_POLL;
+            let late = self.pacer.draw(deadline);
             let poll = match (&self.conn, self.pacer.turns) {
                 (Some((key, b)), true) => b.arm_poll(key),
                 _ => 0,
             };
             let repoll = std::mem::replace(&mut self.repolls, true);
             self.armed = Some((now, poll, repoll));
-            let wait = (HOST_POLL + late).to_std().unwrap_or_default();
+            let wait = (deadline + late - now).to_std().unwrap_or_default();
             self.host_poll = Some(Box::pin(tokio::time::sleep(wait)));
         }
         if let Some(poll) = &mut self.host_poll {
