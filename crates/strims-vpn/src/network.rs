@@ -324,8 +324,8 @@ pub(crate) struct Network<H> {
     pub(crate) peer_index: PeerIndexStore,
     /// Links whose queue changed since the last `flush`.
     pub(crate) dirty: BTreeSet<PeerKey>,
-    /// The lists this host's links announced ([`crate::announce`]).
-    pub(crate) neighbour_lists: crate::announce::NeighbourLists,
+    /// The state of this host's link announcements ([`crate::announce`]).
+    pub(crate) announcer: crate::announce::Announcer,
     /// The links (or a neighbour's list) changed: `flush` schedules a link
     /// announcement.
     pub(crate) links_changed: bool,
@@ -374,7 +374,7 @@ impl<H: Copy> Network<H> {
             topology,
             peer_index,
             dirty: BTreeSet::new(),
-            neighbour_lists: Default::default(),
+            announcer: Default::default(),
             links_changed: false,
             announce_at: Time::NIL,
             new_links: BTreeSet::new(),
@@ -429,7 +429,7 @@ impl<H: Copy> Network<H> {
             self.routes.remove(&link.host_id);
         }
         self.next_hop.remove_via(&link.host_id);
-        self.neighbour_lists.remove(&link.host_id);
+        self.announcer.remove(&link.host_id);
         self.dirty.remove(&peer);
         self.new_links.remove(&peer);
         self.links_changed = true;

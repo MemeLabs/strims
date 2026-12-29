@@ -194,7 +194,7 @@ impl Default for Config {
             routing: Routing::default(),
             route_copies: 2,
             topology_max_nodes: 512,
-            topology_max_degree: 16,
+            topology_max_degree: crate::announce::MAX_ANNOUNCED_LINKS,
             topology_ttl: Duration::from_secs(5 * 60),
             announce_reach: 2,
             max_message_len: DEFAULT_MAX_MESSAGE_LEN,
@@ -1458,7 +1458,7 @@ impl<H: Copy> Host<H> {
         } = self;
         for (net, n) in networks.iter_mut() {
             if std::mem::take(&mut n.links_changed) && learned {
-                let at = now + crate::announce::ANNOUNCE_DELAY;
+                let at = n.announcer.change(now, n.routes.iter().map(|r| r.id));
                 if n.announce_at.is_nil() || at < n.announce_at {
                     n.announce_at = at;
                 }
@@ -1575,10 +1575,8 @@ impl<H: Copy> Host<H> {
             .map(|(k, _)| k)
             .collect();
         for net in due {
-            if let Some(n) = self.networks.get_mut(net) {
-                n.announce_at = now + crate::announce::ANNOUNCE_INTERVAL;
-            }
-            // A failed announcement is retried at the next interval.
+            // It sets the next `announce_at`. What failed to go out is
+            // sent again at the next interval.
             let _ = self.link_announce(now, net);
         }
         let push: Vec<NetworkId> = self

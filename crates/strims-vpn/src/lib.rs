@@ -109,7 +109,7 @@
 //!   [`Config::topology_max_nodes`] hosts per network (least recently seen
 //!   evicted) and [`Config::topology_max_degree`] links each (oldest
 //!   evicted), ignored after [`Config::topology_ttl`]; one announced list of
-//!   at most 64 ids per link;
+//!   at most 64 ids per link, and at most 256 ids last announced;
 //! - deliveries: [`Config::max_queued_deliveries`] events, then dropped
 //!   ([`Metrics::deliveries_dropped`]);
 //! - hash table store: [`Config::hash_table_max_records`] and

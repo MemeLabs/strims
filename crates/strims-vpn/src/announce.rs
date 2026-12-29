@@ -11,8 +11,11 @@
 //! before it reaches a host that knows a path.
 //!
 //! - **When:** [`ANNOUNCE_DELAY`] after this host's links or a neighbour's
-//!   announced list change (so a burst of changes sends one announcement),
-//!   and every [`ANNOUNCE_INTERVAL`], well inside the learned-link ttl.
+//!   announced list change, but under sustained change at intervals that
+//!   double up to [`ANNOUNCE_MAX_WAIT`], and only if there is something to
+//!   tell. A new link is told [`ANNOUNCE_DELAY`] after it came up whatever
+//!   the interval. Every link is told everything again every
+//!   [`ANNOUNCE_INTERVAL`], well inside the learned-link ttl.
 //! - **To links that announce:** a broadcast flagged [`M_NORELAY`].
 //! - **To the other links**, with [`Config::announce_reach`] 2 (the
 //!   default): a broadcast without `M_NORELAY` whose trailer already holds
@@ -27,15 +30,19 @@
 //!   ```text
 //!   version (1) | flags (1; bit 0: the own list is complete)
 //!   count (1) | count host ids          this host's routed links, in id order
-//!   then, until the end, per link:      the list that link last announced
+//!   then, until the end, per link:      hosts that link announced
 //!     host id | count (1) | count host ids
 //!   ```
 //!
 //!   At most [`MAX_ANNOUNCED_LINKS`] own links and [`MAX_ANNOUNCED_IDS`]
 //!   ids in all (8 KiB). A complete own list replaces the links learned
-//!   for the sender; everything else only adds learned links. A host passes
-//!   on only lists it received first-hand (in one hop) within the
-//!   learned-link ttl, so stale links can't circulate.
+//!   for the sender; everything else only adds learned links. A host two
+//!   hops away is named once, under one of the links that lead to it, as
+//!   the receiver needs only its distance through the sender. A link that
+//!   announces and has been told the rest gets the own list and the hosts
+//!   not named to it yet. A host passes on only lists it received
+//!   first-hand (in one hop) within the learned-link ttl, so stale links
+//!   can't circulate.
 //! - **Trust:** an announcement whose trailer holds only its sender came in
 //!   one hop, from the vnic peer the frame came from. One relayed once
 //!   names its sender in the first trailer entry, which only
@@ -44,7 +51,7 @@
 //!
 //! [`Config::announce_reach`]: crate::Config::announce_reach
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use strims_base::time::{Duration, Time};
 use strims_kademlia::{ID, ID_LENGTH};
@@ -63,6 +70,8 @@ pub const LINK_ANNOUNCE_PORT: u16 = 20;
 pub const ANNOUNCE_INTERVAL: Duration = Duration::from_secs(2 * 60);
 /// How long a host waits after a change before announcing.
 pub const ANNOUNCE_DELAY: Duration = Duration::SECOND;
+/// The longest a change waits for the last announcement to age.
+pub const ANNOUNCE_MAX_WAIT: Duration = Duration::from_secs(16);
 /// The most own links one announcement lists.
 pub const MAX_ANNOUNCED_LINKS: usize = 64;
 /// The most host ids one announcement carries (8 KiB).
@@ -71,14 +80,31 @@ pub const MAX_ANNOUNCED_IDS: usize = 256;
 const VERSION: u8 = 1;
 const COMPLETE: u8 = 1;
 
-/// The lists this host's links announced to it, with when they last did.
-/// Bounded by the links, each list by [`MAX_ANNOUNCED_LINKS`].
+/// One network's announcements: the lists this host's links announced to
+/// it, what it told them, and when it tells them more.
 #[derive(Debug, Default)]
-pub(crate) struct NeighbourLists {
+pub(crate) struct Announcer {
+    /// Each link's list, with when it last came. Bounded by the links, each
+    /// list by [`MAX_ANNOUNCED_LINKS`].
     lists: BTreeMap<ID, (Time, Vec<ID>)>,
+    /// The links that were told everything once. Bounded by the links.
+    told: BTreeSet<ID>,
+    /// The own list last told to every link.
+    own: Vec<ID>,
+    /// The hosts two hops away as last told, each with the link it was
+    /// named under. Bounded by [`MAX_ANNOUNCED_IDS`].
+    beyond: BTreeMap<ID, ID>,
+    /// Something changed since every link was last told.
+    pending: bool,
+    /// When every link was last told (`Time::NIL`: never), and the least
+    /// time until the next.
+    spread_at: Time,
+    wait: Duration,
+    /// When every link is next told everything (`Time::NIL`: at once).
+    refresh_at: Time,
 }
 
-impl NeighbourLists {
+impl Announcer {
     /// Stores `id`'s list; returns whether it changed.
     fn set(&mut self, now: Time, id: ID, links: &[ID]) -> bool {
         let (seen, list) = self.lists.entry(id).or_default();
@@ -93,6 +119,7 @@ impl NeighbourLists {
 
     pub(crate) fn remove(&mut self, id: &ID) {
         self.lists.remove(id);
+        self.told.remove(id);
     }
 
     /// Whether `id` announced its links since `since`, so routes with
@@ -102,14 +129,88 @@ impl NeighbourLists {
             .get(id)
             .is_some_and(|(seen, _)| !seen.before(since))
     }
+
+    /// No announcement for so long that the next change needn't wait.
+    fn quiet(&self, now: Time) -> bool {
+        self.spread_at.is_nil() || now - self.spread_at > ANNOUNCE_MAX_WAIT * 2
+    }
+
+    /// When every link may next be told of a change.
+    fn spread_due(&self, now: Time) -> Time {
+        if self.quiet(now) {
+            now
+        } else {
+            self.spread_at + self.wait
+        }
+    }
+
+    /// Notes a change; returns when to announce it to the links `routed`.
+    pub(crate) fn change(&mut self, now: Time, mut routed: impl Iterator<Item = ID>) -> Time {
+        self.pending = true;
+        let soon = now + ANNOUNCE_DELAY;
+        if routed.any(|id| !self.told.contains(&id)) {
+            soon
+        } else {
+            soon.max(self.spread_due(now))
+        }
+    }
+
+    /// Every link is told now.
+    fn spread(&mut self, now: Time) {
+        self.wait = if self.quiet(now) {
+            ANNOUNCE_DELAY
+        } else {
+            (self.wait * 2).min(ANNOUNCE_MAX_WAIT)
+        };
+        self.spread_at = now;
+    }
+
+    /// The hosts that `own`'s lists received since `fresh` name beyond
+    /// `own` and `me`, each under one link: the one it was last told under
+    /// while that holds. Within the bound on ids.
+    fn beyond(&self, me: &ID, own: &[ID], fresh: Time) -> BTreeMap<ID, ID> {
+        let list = |via: &ID| {
+            own.binary_search(via).ok()?;
+            let (seen, list) = self.lists.get(via)?;
+            (!seen.before(fresh)).then_some(list)
+        };
+        let kept = self
+            .beyond
+            .iter()
+            .filter(|(id, via)| list(via).is_some_and(|l| l.contains(id)))
+            .map(|(id, via)| (*id, *via));
+        let all = own
+            .iter()
+            .filter_map(|via| Some((via, list(via)?)))
+            .flat_map(|(via, l)| l.iter().map(move |id| (*id, *via)));
+        let mut out = BTreeMap::new();
+        let mut vias = BTreeSet::new();
+        let budget = MAX_ANNOUNCED_IDS.saturating_sub(own.len());
+        for (id, via) in kept.chain(all) {
+            if id == *me || own.binary_search(&id).is_ok() || out.contains_key(&id) {
+                continue;
+            }
+            let new = usize::from(!vias.contains(&via));
+            if out.len() + vias.len() + 1 + new > budget {
+                continue;
+            }
+            vias.insert(via);
+            out.insert(id, via);
+        }
+        out
+    }
 }
 
-/// Encodes this host's announcement: `own` links (sorted), then the lists
-/// in `neighbours` of those links received since `fresh`, within the size
-/// bounds.
-fn encode(out: &mut Vec<u8>, own: &[ID], neighbours: &NeighbourLists, fresh: Time) {
+/// The part of the sorted own links an announcement lists.
+fn listed(own: &[ID]) -> &[ID] {
+    own.get(..MAX_ANNOUNCED_LINKS).unwrap_or(own)
+}
+
+/// Encodes an announcement of the sorted links `own` and of the hosts
+/// `beyond` them (host, link), without those whose link isn't listed.
+fn encode(out: &mut Vec<u8>, own: &[ID], beyond: impl Iterator<Item = (ID, ID)>) {
     let complete = own.len() <= MAX_ANNOUNCED_LINKS;
-    let own = own.get(..MAX_ANNOUNCED_LINKS).unwrap_or(own);
+    let own = listed(own);
     out.push(VERSION);
     out.push(if complete { COMPLETE } else { 0 });
     // invariant: at most MAX_ANNOUNCED_LINKS < 256.
@@ -117,20 +218,19 @@ fn encode(out: &mut Vec<u8>, own: &[ID], neighbours: &NeighbourLists, fresh: Tim
     for id in own {
         out.extend_from_slice(&id.to_bytes());
     }
-    let mut budget = MAX_ANNOUNCED_IDS.saturating_sub(own.len());
-    for id in own {
-        let Some((seen, list)) = neighbours.lists.get(id) else {
-            continue;
-        };
-        if seen.before(fresh) || list.is_empty() || budget < 1 + list.len() {
-            continue;
+    let mut lists: BTreeMap<ID, Vec<ID>> = BTreeMap::new();
+    for (id, via) in beyond {
+        if own.binary_search(&via).is_ok() {
+            lists.entry(via).or_default().push(id);
         }
-        budget -= 1 + list.len();
-        out.extend_from_slice(&id.to_bytes());
-        // invariant: lists are at most MAX_ANNOUNCED_LINKS long.
+    }
+    for (via, list) in lists {
+        out.extend_from_slice(&via.to_bytes());
+        // invariant: from one announced list, at most MAX_ANNOUNCED_LINKS
+        // long.
         out.push(list.len() as u8);
-        for m in list {
-            out.extend_from_slice(&m.to_bytes());
+        for id in list {
+            out.extend_from_slice(&id.to_bytes());
         }
     }
 }
@@ -169,41 +269,87 @@ fn next_list(rest: &[u8]) -> Option<(ID, &[[u8; ID_LENGTH]], &[u8])> {
 }
 
 impl<H: Copy> Host<H> {
-    /// Sends this host's announcement to every routed link of `net`: in
-    /// one hop to the links that announce themselves, and with a reach of
-    /// 2 ([`Config::announce_reach`]) to the others.
+    /// Tells the routed links of `net` what is due, and schedules the next
+    /// announcement: everything to links not told yet, and to all of them
+    /// every [`ANNOUNCE_INTERVAL`]; to the rest what changed. It goes one
+    /// hop to the links that announce themselves, and with a reach of 2
+    /// ([`Config::announce_reach`]) to the others, which always get
+    /// everything, as who hears them there may change.
     ///
     /// [`Config::announce_reach`]: crate::Config::announce_reach
     pub(crate) fn link_announce(&mut self, now: Time, net: NetworkId) -> Result<(), Error> {
-        let n = self.networks.get(net).ok_or(Error::NetworkNotFound)?;
+        let n = self.networks.get_mut(net).ok_or(Error::NetworkNotFound)?;
+        let a = &mut n.announcer;
         let mut own: Vec<ID> = n.routes.iter().map(|r| r.id).collect();
         if own.is_empty() {
+            *a = Announcer::default();
+            n.announce_at = Time::NIL;
             return Ok(());
         }
         own.sort();
         let fresh = now - self.config.topology_ttl;
+        let refresh = a.refresh_at.is_nil() || !now.before(a.refresh_at);
+        let mut news = None;
+        if refresh || (a.pending && !now.before(a.spread_due(now))) {
+            a.pending = false;
+            let beyond = a.beyond(&self.id, listed(&own), fresh);
+            let new: Vec<(ID, ID)> = beyond
+                .iter()
+                .filter(|(id, via)| a.beyond.get(id) != Some(via))
+                .map(|(id, via)| (*id, *via))
+                .collect();
+            a.beyond = beyond;
+            if refresh || !new.is_empty() || a.own != own {
+                a.spread(now);
+                a.own.clone_from(&own);
+                news = Some(new);
+            }
+        }
+        if refresh {
+            a.refresh_at = now + ANNOUNCE_INTERVAL;
+        }
+        n.announce_at = if a.pending {
+            a.refresh_at.min(a.spread_due(now))
+        } else {
+            a.refresh_at
+        };
+
         let reach = self.config.announce_reach.clamp(1, 2);
-        let (mut near, mut far) = (Vec::new(), Vec::new());
+        let (mut near, mut far, mut rest) = (Vec::new(), Vec::new(), Vec::new());
         for r in n.routes.iter() {
-            if reach == 1 || n.neighbour_lists.announced_since(&r.id, fresh) {
+            let first = a.told.insert(r.id);
+            if !first && news.is_none() {
+                continue;
+            }
+            let announces = a.announced_since(&r.id, fresh);
+            if announces && !first && !refresh {
+                rest.push(r.peer);
+            } else if announces || reach == 1 {
                 near.push(r.peer);
             } else {
                 far.push(r.peer);
             }
         }
-        let mut body = self.pool.take();
-        encode(&mut body, &own, &n.neighbour_lists, fresh);
+        let mut full = self.pool.take();
+        encode(
+            &mut full,
+            &own,
+            a.beyond.iter().map(|(id, via)| (*id, *via)),
+        );
+        let mut change = self.pool.take();
+        encode(&mut change, &own, news.into_iter().flatten());
         let mut res = Ok(());
-        for (reach, peers) in [(1, &near), (reach, &far)] {
+        for (reach, body, peers) in [(1, &full, &near), (reach, &full, &far), (1, &change, &rest)] {
             if peers.is_empty() {
                 continue;
             }
-            match self.send_announcement(now, net, &body, reach, peers) {
+            match self.send_announcement(now, net, body, reach, peers) {
                 Ok(()) => self.metrics.link_announcements_sent += 1,
                 Err(e) => res = Err(e),
             }
         }
-        self.pool.put(body);
+        self.pool.put(full);
+        self.pool.put(change);
         res
     }
 
@@ -269,10 +415,7 @@ impl<H: Copy> Host<H> {
         n.topology.set_links(now, msg.src, own, a.complete);
         // A changed list goes into this host's next announcement; only
         // first-hand lists are passed on.
-        if distance == 1
-            && n.by_host.contains_key(&msg.src)
-            && n.neighbour_lists.set(now, msg.src, own)
-        {
+        if distance == 1 && n.by_host.contains_key(&msg.src) && n.announcer.set(now, msg.src, own) {
             n.links_changed = true;
         }
         let mut rest = a.rest;
@@ -306,31 +449,34 @@ mod tests {
         ID([i, 0, 0, 0])
     }
 
+    fn t(s: i64) -> Time {
+        Time::from_unix(1000, 0) + Duration::from_secs(s)
+    }
+
+    /// The (link, hosts) lists of an announcement.
+    fn lists(rest: &[u8]) -> Vec<(ID, Vec<ID>)> {
+        let mut out = Vec::new();
+        let mut rest = rest;
+        while let Some((id, links, r)) = next_list(rest) {
+            out.push((id, links.iter().map(ID::from_bytes).collect()));
+            rest = r;
+        }
+        assert!(rest.is_empty());
+        out
+    }
+
     #[test]
     fn codec() {
         let own = [id(1), id(2)];
-        let t = Time::from_unix(1000, 0);
-        let mut nl = NeighbourLists::default();
-        assert!(nl.set(t, id(1), &[id(5), id(6)]));
-        assert!(!nl.set(t, id(1), &[id(5), id(6)]));
-        nl.set(t, id(9), &[id(7)]);
-        // Stale lists aren't passed on.
         let mut b = Vec::new();
-        encode(&mut b, &own, &nl, t + Duration::SECOND);
-        assert_eq!(b.len(), 3 + 2 * ID_LENGTH);
-        let mut b = Vec::new();
-        encode(&mut b, &own, &nl, t);
-        assert_eq!(b.len(), 3 + 2 * ID_LENGTH + ID_LENGTH + 1 + 2 * ID_LENGTH);
+        // Only hosts under listed links are encoded.
+        let beyond = [(id(5), id(1)), (id(6), id(1)), (id(7), id(9))];
+        encode(&mut b, &own, beyond.into_iter());
         let a = decode(&b).unwrap();
         assert!(a.complete);
         let got: Vec<ID> = a.own.iter().map(ID::from_bytes).collect();
         assert_eq!(got, own);
-        // Only lists of own links are passed on.
-        let (n, links, rest) = next_list(a.rest).unwrap();
-        assert_eq!(n, id(1));
-        let links: Vec<ID> = links.iter().map(ID::from_bytes).collect();
-        assert_eq!(links, [id(5), id(6)]);
-        assert!(rest.is_empty());
+        assert_eq!(lists(a.rest), [(id(1), vec![id(5), id(6)])]);
         // Truncated, wrong version, empty.
         assert!(decode(&b[..3 + ID_LENGTH]).is_err());
         assert!(next_list(&a.rest[..a.rest.len() - 1]).is_none());
@@ -340,26 +486,63 @@ mod tests {
     }
 
     #[test]
+    fn hosts_beyond_are_named_once() {
+        let (me, own) = (id(0), [id(1), id(2)]);
+        let mut a = Announcer::default();
+        assert!(a.set(t(0), id(1), &[me, id(2), id(5)]));
+        assert!(!a.set(t(0), id(1), &[me, id(2), id(5)]));
+        a.set(t(1), id(2), &[me, id(1), id(5), id(6)]);
+        // Not a link.
+        a.set(t(1), id(9), &[id(7)]);
+        a.beyond = a.beyond(&me, &own, t(0));
+        assert_eq!(a.beyond, [(id(5), id(1)), (id(6), id(2))].into());
+        // A host moves to another link when its own goes stale or drops it.
+        assert_eq!(
+            a.beyond(&me, &own, t(1)),
+            [(id(5), id(2)), (id(6), id(2))].into()
+        );
+        // It stays where it is while that holds.
+        a.beyond.insert(id(5), id(2));
+        assert_eq!(a.beyond(&me, &own, t(0)), a.beyond);
+    }
+
+    #[test]
+    fn sustained_change_backs_off() {
+        let mut a = Announcer::default();
+        let told = [id(1)];
+        a.told.insert(id(1));
+        let mut now = t(0);
+        let mut gaps = Vec::new();
+        for _ in 0..8 {
+            let at = a.change(now, told.into_iter());
+            gaps.push((at - now).as_secs());
+            a.spread(at);
+            now = at;
+        }
+        assert_eq!(gaps, [1, 1, 2, 4, 8, 16, 16, 16]);
+        // A new link doesn't wait.
+        assert_eq!(a.change(now, [id(2)].into_iter()), now + ANNOUNCE_DELAY);
+        // Quiet ends it.
+        let later = now + ANNOUNCE_MAX_WAIT * 3;
+        assert_eq!(a.change(later, told.into_iter()), later + ANNOUNCE_DELAY);
+    }
+
+    #[test]
     fn size_is_bounded() {
         let own: Vec<ID> = (0..100).map(id).collect();
-        let t = Time::from_unix(1000, 0);
-        let mut nl = NeighbourLists::default();
-        let list: Vec<ID> = (1000..1064).map(id).collect();
+        let mut a = Announcer::default();
         for i in 0..100 {
-            nl.set(t, id(i), &list);
+            let list: Vec<ID> = (0..64).map(|k| id(1000 + 64 * i + k)).collect();
+            a.set(t(0), id(i), &list);
         }
+        let beyond = a.beyond(&id(999), listed(&own), t(0));
         let mut b = Vec::new();
-        encode(&mut b, &own, &nl, t);
+        encode(&mut b, &own, beyond.into_iter());
         let a = decode(&b).unwrap();
         assert!(!a.complete);
         assert_eq!(a.own.len(), MAX_ANNOUNCED_LINKS);
-        let mut ids = a.own.len();
-        let mut rest = a.rest;
-        while let Some((_, links, r)) = next_list(rest) {
-            ids += 1 + links.len();
-            rest = r;
-        }
-        assert!(ids <= MAX_ANNOUNCED_IDS);
+        let ids: usize = lists(a.rest).iter().map(|(_, l)| 1 + l.len()).sum();
+        assert_eq!(a.own.len() + ids, MAX_ANNOUNCED_IDS);
         assert!(b.len() <= 3 + MAX_ANNOUNCED_IDS * ID_LENGTH + MAX_ANNOUNCED_LINKS);
     }
 }
