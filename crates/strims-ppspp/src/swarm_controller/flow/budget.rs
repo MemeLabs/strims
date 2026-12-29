@@ -250,6 +250,9 @@ impl UplinkBudget {
                 now,
                 reading,
                 committed_push_bps,
+                min_step_bps,
+                eta,
+                dc_tax,
                 seeds_any,
                 answer_queue_wait,
             );
@@ -340,6 +343,15 @@ impl UplinkBudget {
         } else {
             let cooldown_over =
                 self.last_cut_at.is_nil() || now - self.last_cut_at >= BACKOFF_COOLDOWN;
+            // Before any congestion on a non-seed relay, keep initial budget
+            // high enough for at least 4 stripes (scales cleanly to 8+ Mibit/s
+            // streams without forcing startup refusals).
+            if !seeds_any && !self.seen_congestion && reading.congestion == CongestionLevel::Clear {
+                let start_floor = INITIAL_BUDGET_BPS.max(min_step_bps * 4.0);
+                if self.push_budget_bps < start_floor {
+                    self.push_budget_bps = start_floor;
+                }
+            }
             // Pull up to verified capacity floor only when Clear and past backoff
             // cooldown; on seeds after congestion use live 1 s carried rate so an
             // aged pre-drop peak never snaps the budget back into overload.
@@ -364,9 +376,27 @@ impl UplinkBudget {
             let queue_low = reading
                 .shared_queue
                 .is_none_or(|q| q < Duration::from_millis(20));
-            if reading.congestion == CongestionLevel::Clear && unmet_demand && cooldown_over {
+            // Before first congestion on an uncongested high-bitrate or
+            // high-rate relay, proactively grow headroom as commitments
+            // approach budget so capable relays (e.g. fiber viewers on 4-8+
+            // Mibit/s streams) scale up without first refusing children onto
+            // weaker peers, while thin low-bitrate relays probe only on unmet
+            // demand.
+            let proactive_relay = !seeds_any
+                && !self.seen_congestion
+                && queue_low
+                && (min_step_bps * 16.0 >= 500_000.0 || committed_push_bps >= 500_000.0)
+                && (committed_push_bps <= 0.0
+                    || reading.delivered_bps >= committed_push_bps * 0.80)
+                && (committed_push_bps >= self.push_budget_bps * 0.60
+                    || committed_push_bps + min_step_bps * 2.0 > self.push_budget_bps);
+            if reading.congestion == CongestionLevel::Clear
+                && (unmet_demand || proactive_relay)
+                && cooldown_over
+            {
                 let near_budget = committed_push_bps >= self.push_budget_bps * 0.70
-                    || committed_push_bps + min_step_bps > self.push_budget_bps;
+                    || committed_push_bps + min_step_bps > self.push_budget_bps
+                    || proactive_relay;
                 if near_budget && (!seeds_any || self.seen_congestion || queue_low) {
                     let interval = if self.seen_congestion {
                         if seeds_any {
@@ -437,6 +467,9 @@ impl UplinkBudget {
             now,
             reading,
             committed_push_bps,
+            min_step_bps,
+            eta,
+            dc_tax,
             seeds_any,
             answer_queue_wait,
         );
@@ -462,11 +495,15 @@ impl UplinkBudget {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn update_answer_pace(
         &mut self,
         now: Time,
         reading: &LoopReading,
         committed_push_bps: f64,
+        min_step_bps: f64,
+        eta: f64,
+        dc_tax: f64,
         seeds_any: bool,
         push_wait: Option<Duration>,
     ) {
@@ -526,20 +563,25 @@ impl UplinkBudget {
             ANSWER_FLOOR_BPS
         };
 
+        let high_rate_seed =
+            seeds_any && min_step_bps * 16.0 >= 750_000.0 && committed_push_bps >= 750_000.0;
+        let target_delay = if high_rate_seed {
+            ANSWER_TARGET_DELAY / 2
+        } else {
+            ANSWER_TARGET_DELAY
+        };
+
         if !self.answer_engaged {
-            let deep = settled.filter(|&d| d > ANSWER_TARGET_DELAY * ANSWER_DEEP_MULT);
-            let stood = standing.filter(|&d| d > ANSWER_TARGET_DELAY);
+            let deep = settled.filter(|&d| d > target_delay * ANSWER_DEEP_MULT);
+            let stood = standing.filter(|&d| d > target_delay);
             let congested_trig = matches!(
                 reading.congestion,
                 CongestionLevel::Congested | CongestionLevel::Severe
             ) && share >= 0.15;
             let trigger_d = deep.or(stood);
             if (trigger_d.is_some() && share >= ANSWER_ENGAGE_SHARE) || congested_trig {
-                let d_secs = trigger_d
-                    .or(q_signal)
-                    .unwrap_or(ANSWER_TARGET_DELAY)
-                    .as_secs_f64();
-                let target_secs = ANSWER_TARGET_DELAY.as_secs_f64();
+                let d_secs = trigger_d.or(q_signal).unwrap_or(target_delay).as_secs_f64();
+                let target_secs = target_delay.as_secs_f64();
                 let full = (1.0 - 0.5 * (d_secs - target_secs).max(0.0) / target_secs).max(0.5);
                 let cut = 1.0 - share * (1.0 - full);
                 let recent_sent: u64 = self.answer_hist.iter().skip(1).map(|&(.., b, _)| b).sum();
@@ -576,7 +618,7 @@ impl UplinkBudget {
             if flowed
                 && !bound_lately
                 && reading.congestion == CongestionLevel::Clear
-                && standing.is_none_or(|d| d < ANSWER_TARGET_DELAY / 2)
+                && standing.is_none_or(|d| d < target_delay / 2)
             {
                 self.answer_engaged = false;
                 self.answer_limited = false;
@@ -589,7 +631,7 @@ impl UplinkBudget {
                     self.answer_moved = now;
                     let limited = std::mem::take(&mut self.answer_limited);
                     let d_secs = d.as_secs_f64();
-                    let target_secs = ANSWER_TARGET_DELAY.as_secs_f64();
+                    let target_secs = target_delay.as_secs_f64();
                     if share < ANSWER_ENGAGE_SHARE {
                         if limited {
                             self.answer_aimd_bps *= 2.0;
@@ -611,11 +653,43 @@ impl UplinkBudget {
             }
         }
 
-        let _ = committed_push_bps;
+        // On a high-bitrate seed (>= 6 Mbit/s stream with >= 750 KB/s
+        // committed pushes), bound total pull-answer rate to measured spare
+        // uplink headroom above committed pushes (with a 128 KB/s Clear repair
+        // floor) so pull storms from non-holder neighbours cannot overflow
+        // shallow home-uplink buffers without affecting low-bitrate thin-relay
+        // or star/rewind seeds.
+        let seed_spare_cap = if high_rate_seed {
+            let cap_est = reading
+                .capacity_bps
+                .map(|c| (c * eta - dc_tax).max(MIN_BUDGET_BPS))
+                .unwrap_or(self.push_budget_bps);
+            let avail = cap_est.min(self.push_budget_bps);
+            let min_spare = if reading.congestion == CongestionLevel::Clear {
+                floor.max(128_000.0)
+            } else {
+                floor
+            };
+            Some((avail - committed_push_bps).max(min_spare))
+        } else {
+            None
+        };
+
         if self.answer_engaged {
             let was_paced = self.answer_paced;
             self.answer_paced = true;
-            self.answer_rate_bps = self.answer_aimd_bps.max(floor);
+            let rate = self.answer_aimd_bps.max(floor);
+            self.answer_rate_bps = seed_spare_cap.map_or(rate, |cap| rate.min(cap));
+            if !was_paced {
+                self.answer_tokens = self.answer_bucket_cap();
+                self.answer_refilled = now;
+            } else {
+                self.answer_tokens = self.answer_tokens.min(self.answer_bucket_cap());
+            }
+        } else if let Some(cap) = seed_spare_cap {
+            let was_paced = self.answer_paced;
+            self.answer_paced = true;
+            self.answer_rate_bps = cap;
             if !was_paced {
                 self.answer_tokens = self.answer_bucket_cap();
                 self.answer_refilled = now;

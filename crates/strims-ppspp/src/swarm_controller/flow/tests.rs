@@ -205,7 +205,16 @@ fn seed_allocator_evicts_dead_holder_quickly_and_covers_all_streams() {
         seed.add_peer(p);
     }
     for s in 0..4u16 {
-        let (ok, _) = seed.on_request(peers[0], s, Bin(0), t(0), PeerTier::Participant, None, 4);
+        let (ok, _) = seed.on_request(
+            peers[0],
+            s,
+            Bin(0),
+            t(0),
+            PeerTier::Participant,
+            None,
+            16_000.0,
+            4,
+        );
         assert!(ok);
     }
     assert_eq!(seed.peer_stream_count(peers[0]), 4);
@@ -297,6 +306,9 @@ fn relay_sheds_defectors_and_extra_streams_before_interior() {
             PeerTier::Contributor,
             false,
             true,
+            true,
+            true,
+            4,
             0.0,
             100_000.0,
             30_000.0,
@@ -314,6 +326,9 @@ fn relay_sheds_defectors_and_extra_streams_before_interior() {
             PeerTier::Participant,
             false,
             true,
+            true,
+            true,
+            4,
             30_000.0,
             100_000.0,
             30_000.0,
@@ -330,6 +345,9 @@ fn relay_sheds_defectors_and_extra_streams_before_interior() {
             PeerTier::Participant,
             false,
             true,
+            true,
+            true,
+            4,
             60_000.0,
             100_000.0,
             30_000.0,
@@ -367,6 +385,9 @@ fn relay_evicts_a_stalled_child_once_it_stays_stalled() {
                 PeerTier::Participant,
                 false,
                 true,
+                true,
+                true,
+                4,
                 i as f64 * 30_000.0,
                 1_000_000.0,
                 30_000.0,
@@ -471,13 +492,20 @@ fn pull_cwnd_trims_under_queue_excess_and_floor_ignores_srtt_inflation() {
 fn reputation_classifies_silent_peers_as_defectors_after_grace() {
     let mut rep = PeerReputation::new(t(0));
     assert_eq!(rep.tier(t(1000), 0), PeerTier::Newcomer);
-    assert_eq!(rep.tier(t(4000), 0), PeerTier::Defector);
-    rep.note_have(t(4100));
-    assert_eq!(rep.tier(t(4200), 0), PeerTier::Participant);
-    rep.note_valid_data(t(4300), true, false);
-    assert_eq!(rep.tier(t(4400), 10_000), PeerTier::Contributor);
-    rep.add_liar_strike(t(4500));
-    assert_eq!(rep.tier(t(4600), 10_000), PeerTier::Defector);
+    // Before receiving data from us, a bootstrapping newcomer gets bootstrap grace.
+    assert_eq!(rep.tier(t(4000), 0), PeerTier::Newcomer);
+    assert_eq!(rep.tier(t(7000), 0), PeerTier::Defector);
+    // Once we send a silent peer data, it flips to Defector after NEWCOMER_GRACE (2 s).
+    let mut freerider = PeerReputation::new(t(0));
+    freerider.note_sent_data(t(500));
+    assert_eq!(freerider.tier(t(2000), 0), PeerTier::Newcomer);
+    assert_eq!(freerider.tier(t(2600), 0), PeerTier::Defector);
+    rep.note_have(t(7100));
+    assert_eq!(rep.tier(t(7200), 0), PeerTier::Participant);
+    rep.note_valid_data(t(7300), true, false);
+    assert_eq!(rep.tier(t(7400), 10_000), PeerTier::Contributor);
+    rep.add_liar_strike(t(7500));
+    assert_eq!(rep.tier(t(7600), 10_000), PeerTier::Defector);
 }
 
 #[test]
@@ -525,8 +553,16 @@ fn seed_allocator_stripes_streams_and_sheds_worst_ranked_first() {
     seed.note_rtt(peers[3], Duration::from_millis(95));
     // Peer 0 joins first and temporarily covers all 16 streams (1 copy = 16 slots).
     for s in 0..16u16 {
-        let (ok, disp) =
-            seed.on_request(peers[0], s, Bin(0), t(0), PeerTier::Participant, None, 16);
+        let (ok, disp) = seed.on_request(
+            peers[0],
+            s,
+            Bin(0),
+            t(0),
+            PeerTier::Participant,
+            None,
+            16_000.0,
+            16,
+        );
         assert!(ok && disp.is_none());
     }
     assert_eq!(seed.peer_stream_count(peers[0]), 16);
@@ -534,7 +570,16 @@ fn seed_allocator_stripes_streams_and_sheds_worst_ranked_first() {
     // Peers 1..3 join and request all 16 streams -> rebalance to <= 8 streams each.
     for &p in &peers[1..] {
         for s in 0..16u16 {
-            let _ = seed.on_request(p, s, Bin(0), t(10), PeerTier::Participant, None, 16);
+            let _ = seed.on_request(
+                p,
+                s,
+                Bin(0),
+                t(10),
+                PeerTier::Participant,
+                None,
+                16_000.0,
+                16,
+            );
         }
     }
     assert_eq!(seed.total_slots(), 16);
@@ -546,7 +591,16 @@ fn seed_allocator_stripes_streams_and_sheds_worst_ranked_first() {
     // shedding drops higher-RTT holders before low-RTT holders.
     for &p in &peers {
         for s in 0..16u16 {
-            let _ = seed.on_request(p, s, Bin(0), t(100), PeerTier::Participant, None, 32);
+            let _ = seed.on_request(
+                p,
+                s,
+                Bin(0),
+                t(100),
+                PeerTier::Participant,
+                None,
+                16_000.0,
+                32,
+            );
         }
     }
     assert_eq!(seed.total_slots(), 32);
@@ -606,13 +660,31 @@ fn seed_keeps_the_streams_of_a_holder_most_reporters_vouch_for() {
     }
     for s in 0..16u16 {
         assert!(
-            seed.on_request(h, s, Bin(0), t(0), PeerTier::Participant, None, 32)
-                .0
+            seed.on_request(
+                h,
+                s,
+                Bin(0),
+                t(0),
+                PeerTier::Participant,
+                None,
+                16_000.0,
+                32
+            )
+            .0
         );
     }
     assert!(
-        seed.on_request(v, 0, Bin(0), t(0), PeerTier::Participant, None, 32)
-            .0
+        seed.on_request(
+            v,
+            0,
+            Bin(0),
+            t(0),
+            PeerTier::Participant,
+            None,
+            16_000.0,
+            32
+        )
+        .0
     );
     vouch(&mut seed, reporters, b"h", 1, &ids, t(100));
     vouch(&mut seed, &reporters[..2], b"v", 0, &ids, t(100));
@@ -632,7 +704,16 @@ fn seed_keeps_the_streams_of_a_holder_most_reporters_vouch_for() {
 
     // At budget, v takes none of h's streams, though h holds more than
     // its share.
-    let (ok, displaced) = seed.on_request(v, 5, Bin(0), t(300), PeerTier::Participant, None, 17);
+    let (ok, displaced) = seed.on_request(
+        v,
+        5,
+        Bin(0),
+        t(300),
+        PeerTier::Participant,
+        None,
+        16_000.0,
+        17,
+    );
     assert!(!ok && displaced.is_none());
 
     // A shed to one copy closes v's second copy, not h's.
@@ -787,8 +868,17 @@ fn seed_reset_clears_hub_votes() {
     }
     for s in 0..16u16 {
         assert!(
-            seed.on_request(h, s, Bin(0), t(0), PeerTier::Participant, None, 32)
-                .0
+            seed.on_request(
+                h,
+                s,
+                Bin(0),
+                t(0),
+                PeerTier::Participant,
+                None,
+                16_000.0,
+                32
+            )
+            .0
         );
     }
     vouch(&mut seed, reporters, b"h", 1, &ids, t(100));
@@ -806,11 +896,29 @@ fn seed_reset_clears_hub_votes() {
     seed.reset();
     for s in 0..16u16 {
         assert!(
-            seed.on_request(h, s, Bin(0), t(300), PeerTier::Participant, None, 16)
-                .0
+            seed.on_request(
+                h,
+                s,
+                Bin(0),
+                t(300),
+                PeerTier::Participant,
+                None,
+                16_000.0,
+                16
+            )
+            .0
         );
     }
-    let (ok, displaced) = seed.on_request(v, 5, Bin(0), t(400), PeerTier::Participant, None, 16);
+    let (ok, displaced) = seed.on_request(
+        v,
+        5,
+        Bin(0),
+        t(400),
+        PeerTier::Participant,
+        None,
+        16_000.0,
+        16,
+    );
     assert!(ok && displaced == Some(h));
 }
 
@@ -842,6 +950,7 @@ fn seed_displaces_non_hub_behind_hub_on_same_stream() {
             t(0),
             PeerTier::Participant,
             Some(link(200)),
+            16_000.0,
             32
         )
         .0
@@ -854,6 +963,7 @@ fn seed_displaces_non_hub_behind_hub_on_same_stream() {
             t(0),
             PeerTier::Participant,
             Some(link(120)),
+            16_000.0,
             32
         )
         .0
@@ -866,6 +976,7 @@ fn seed_displaces_non_hub_behind_hub_on_same_stream() {
             t(0),
             PeerTier::Participant,
             Some(link(10)),
+            16_000.0,
             32
         )
         .0
@@ -904,7 +1015,487 @@ fn seed_displaces_non_hub_behind_hub_on_same_stream() {
         t(15_000),
         PeerTier::Participant,
         Some(link(10)),
+        16_000.0,
         2,
     );
     assert_eq!((ok, displaced), (true, Some(v)));
+}
+
+fn relay_vouch(
+    relay: &mut RelayPush,
+    reporters: &[PeerKey],
+    id: &[u8],
+    stream: u16,
+    ids: &BTreeMap<Vec<u8>, PeerKey>,
+    now: Time,
+) {
+    let entry = [AnnounceEntry {
+        stream,
+        hits: 10,
+        late: 0,
+        misses: 0,
+        oldest_miss: None,
+        hit_delays: Delays::default(),
+        repairs: Delays::default(),
+        parent: id,
+    }];
+    let report = Announce::new(&entry).unwrap();
+    for &r in reporters {
+        relay.on_announce(r, &report, now, PeerTier::Participant, ids);
+    }
+}
+
+#[test]
+fn relay_hub_prioritization_displaces_leaves_and_protects_hubs() {
+    let peers = make_peers(10);
+    let (leaf0, leaf1, hub, newcomer) = (peers[0], peers[1], peers[2], peers[3]);
+    let reporters = &peers[4..];
+    let ids: BTreeMap<Vec<u8>, PeerKey> = [(b"hub".to_vec(), hub)].into_iter().collect();
+
+    let mut r = RelayPush::default();
+    // Fill 16 subscriptions across streams 0..8 (2 copies each: leaf0 + leaf1).
+    let cost = 50_000.0;
+    let fill_budget = cost * 20.0;
+    let budget = cost * 16.0;
+    let mut committed = 0.0;
+    for s in 0..8u16 {
+        for &p in &[leaf0, leaf1] {
+            let (ok, disp) = r.on_request(
+                p,
+                s,
+                Bin(0),
+                t(0),
+                PeerTier::Participant,
+                false,
+                true,
+                true,
+                true,
+                4,
+                committed,
+                fill_budget,
+                cost,
+                |_| PeerTier::Participant,
+            );
+            assert!(ok && disp.is_none());
+            committed += cost;
+        }
+    }
+    assert_eq!(r.total_subs(), 16);
+    assert!(r.should_ask_reports(t(1_000), 4));
+
+    // Three reporters vouch for `hub`, while self-reports and defectors are ignored.
+    relay_vouch(&mut r, &reporters[..3], b"hub", 0, &ids, t(1_000));
+    let self_entry = [AnnounceEntry {
+        stream: 0,
+        hits: 20,
+        late: 0,
+        misses: 0,
+        oldest_miss: None,
+        hit_delays: Delays::default(),
+        repairs: Delays::default(),
+        parent: b"hub",
+    }];
+    let self_report = Announce::new(&self_entry).unwrap();
+    r.on_announce(hub, &self_report, t(1_000), PeerTier::Participant, &ids);
+    r.on_announce(
+        reporters[3],
+        &self_report,
+        t(1_000),
+        PeerTier::Defector,
+        &ids,
+    );
+    assert_eq!(r.hub_reporters(hub, t(1_500)), 3);
+
+    // Before HUB_TENURE (3 s), newly admitted leaves are protected so they can earn reports.
+    let (ok, disp) = r.on_request(
+        hub,
+        0,
+        Bin(0),
+        t(2_000),
+        PeerTier::Participant,
+        false,
+        true,
+        true,
+        true,
+        4,
+        budget,
+        budget,
+        cost,
+        |_| PeerTier::Participant,
+    );
+    assert!(!ok && disp.is_none());
+
+    // After HUB_TENURE, proven hub displaces a 0-reporter leaf at full budget.
+    let (ok, disp) = r.on_request(
+        hub,
+        0,
+        Bin(0),
+        t(4_000),
+        PeerTier::Participant,
+        false,
+        true,
+        true,
+        true,
+        4,
+        budget,
+        budget,
+        cost,
+        |_| PeerTier::Participant,
+    );
+    assert!(ok);
+    assert!(disp.is_some_and(|(p, _)| p == leaf0 || p == leaf1));
+
+    // An unproven newcomer rebalances an unproven monopolizer holding > 4 stripes
+    // down toward the fair-share cap, then stops once all unproven holders are <= 4.
+    let (ok, disp) = r.on_request(
+        newcomer,
+        1,
+        Bin(0),
+        t(7_000),
+        PeerTier::Participant,
+        false,
+        true,
+        true,
+        true,
+        4,
+        budget,
+        budget,
+        cost,
+        |_| PeerTier::Participant,
+    );
+    assert!(ok);
+    assert!(disp.is_some_and(|(p, _)| p == leaf0 || p == leaf1));
+
+    // Once newcomer reaches 4 stripes, it cannot displace unproven holders further.
+    for s in 2..5u16 {
+        let (ok, _) = r.on_request(
+            newcomer,
+            s,
+            Bin(0),
+            t(7_100),
+            PeerTier::Participant,
+            false,
+            true,
+            true,
+            true,
+            4,
+            budget,
+            budget,
+            cost,
+            |_| PeerTier::Participant,
+        );
+        assert!(ok);
+    }
+    let (ok_over, disp_over) = r.on_request(
+        newcomer,
+        5,
+        Bin(0),
+        t(7_200),
+        PeerTier::Participant,
+        false,
+        true,
+        true,
+        true,
+        4,
+        budget,
+        budget,
+        cost,
+        |_| PeerTier::Participant,
+    );
+    assert!(!ok_over && disp_over.is_none());
+
+    // Shedding drops 0-reporter leaves before the proven hub.
+    let closed = r.shed(
+        t(7_500),
+        cost * 2.0,
+        cost,
+        Duration::ZERO,
+        |_| PeerTier::Participant,
+        |_| None,
+    );
+    assert_eq!(closed.len(), 2);
+    assert!(closed.iter().all(|&(p, _)| p != hub));
+}
+
+#[test]
+fn seed_answer_rate_bounded_by_spare_uplink_headroom() {
+    let mut b = UplinkBudget::default();
+    let clear = LoopReading {
+        capacity_bps: Some(2_000_000.0),
+        delivered_bps: 1_250_000.0,
+        write_rate_bps: 1_250_000.0,
+        shared_queue: Some(Duration::ZERO),
+        congestion: CongestionLevel::Clear,
+        active_links: 4,
+        ..LoopReading::default()
+    };
+    // Low-bitrate seed (min_step = 16 KB/s -> 256 KB/s copy) stays unthrottled when Clear.
+    tick_budget(&mut b, 0, &clear, 1_250_000.0, false, true);
+    assert!(b.admits_answer(t(0), PeerTier::Participant));
+    b.spend_answer(t(0), PeerTier::Participant, 32_768);
+    assert!(b.admits_answer(t(10), PeerTier::Participant));
+
+    // High-bitrate seed (min_step = 64 KB/s -> 1,024 KB/s copy >= 750 KB/s)
+    // bounds pull answers to spare headroom above committed pushes.
+    b.tick(
+        t(500),
+        &clear,
+        1_250_000.0,
+        false,
+        64_000.0,
+        16,
+        1.0,
+        true,
+        false,
+        None,
+        None,
+    );
+    assert!(b.admits_answer(t(500), PeerTier::Participant));
+    b.spend_answer(t(500), PeerTier::Participant, 32_768);
+    assert!(!b.admits_answer(t(510), PeerTier::Participant));
+    assert!(b.admits_answer(t(900), PeerTier::Participant));
+}
+
+#[test]
+fn relay_balances_stream_coverage_on_request_and_shed() {
+    let peers = make_peers(14);
+    let mut r = RelayPush::default();
+    let cost = 50_000.0;
+    let fill_budget = cost * 20.0;
+    let budget = cost * 16.0;
+    let mut committed = 0.0;
+    // Skew on a multi-copy hub relay (16 subs >= hub_relay_min_subs(4)):
+    // 10 copies of stream 0 and 2 copies each of streams 1, 2, 3.
+    for &p in &peers[0..10] {
+        assert!(
+            r.on_request(
+                p,
+                0,
+                Bin(0),
+                t(0),
+                PeerTier::Participant,
+                false,
+                true,
+                true,
+                true,
+                4,
+                committed,
+                fill_budget,
+                cost,
+                |_| PeerTier::Participant,
+            )
+            .0
+        );
+        committed += cost;
+    }
+    for s in 1..4u16 {
+        for &p in &peers[10..12] {
+            assert!(
+                r.on_request(
+                    p,
+                    s,
+                    Bin(0),
+                    t(0),
+                    PeerTier::Participant,
+                    false,
+                    true,
+                    true,
+                    true,
+                    4,
+                    committed,
+                    fill_budget,
+                    cost,
+                    |_| PeerTier::Participant,
+                )
+                .0
+            );
+            committed += cost;
+        }
+    }
+    assert_eq!(r.stream_subs(0), 10);
+    assert_eq!(r.stream_subs(1), 2);
+
+    // Before HUB_TENURE, newly admitted subscribers on stream 0 are not churned.
+    let (ok_early, disp_early) = r.on_request(
+        peers[12],
+        1,
+        Bin(0),
+        t(100),
+        PeerTier::Participant,
+        false,
+        true,
+        true,
+        true,
+        4,
+        budget,
+        budget,
+        cost,
+        |_| PeerTier::Participant,
+    );
+    assert!(!ok_early && disp_early.is_none());
+
+    // After HUB_TENURE, request for under-covered stream 1 (cov=2) at full budget
+    // displaces a subscriber from over-covered stream 0 (cov=10 >= 2 + 2).
+    let (ok, disp) = r.on_request(
+        peers[12],
+        1,
+        Bin(0),
+        t(4_000),
+        PeerTier::Participant,
+        false,
+        true,
+        true,
+        true,
+        4,
+        budget,
+        budget,
+        cost,
+        |_| PeerTier::Participant,
+    );
+    assert!(ok);
+    assert!(disp.is_some_and(|(_, s)| s == 0));
+    assert_eq!(r.stream_subs(0), 9);
+    assert_eq!(r.stream_subs(1), 3);
+
+    // Shedding 2 slots drops from skewed stream 0 (cov=9) rather than streams 2/3 (cov=2).
+    let closed = r.shed(
+        t(4_200),
+        cost * 2.0,
+        cost,
+        Duration::ZERO,
+        |_| PeerTier::Participant,
+        |_| None,
+    );
+    assert_eq!(closed.len(), 2);
+    assert!(closed.iter().all(|&(_, s)| s == 0));
+    assert_eq!(r.stream_subs(0), 7);
+    assert_eq!(r.stream_subs(1), 3);
+    assert_eq!(r.stream_subs(2), 2);
+    assert_eq!(r.stream_subs(3), 2);
+}
+
+#[test]
+fn seed_does_not_evict_high_rate_holder_flagged_stalled_with_fresh_echo() {
+    let peers = make_peers(2);
+    let mut seed = SeedAllocator::new(16);
+    for &p in &peers {
+        seed.add_peer(p);
+    }
+    let cost = 64_000.0;
+    for s in 0..16u16 {
+        assert!(
+            seed.on_request(
+                peers[0],
+                s,
+                Bin(0),
+                t(0),
+                PeerTier::Participant,
+                None,
+                cost,
+                16
+            )
+            .0
+        );
+    }
+    // Live hub delivering 100% of its 16 streams (~1 MB/s) with fresh 80 ms echoes
+    // while its link queue briefly flags `stalled = true`: must NOT be evicted.
+    let live_busy = PeerLinkInfo {
+        echo_age: Duration::from_millis(80),
+        stalled: true,
+        delivered_bps: cost * 16.0,
+        ..PeerLinkInfo::default()
+    };
+    for ms in [100, 1_000, 2_000, 3_000] {
+        let a = seed.reconcile(
+            t(ms),
+            16,
+            cost,
+            CongestionLevel::Clear,
+            None,
+            |_| PeerTier::Participant,
+            |p| (p == peers[0]).then_some(live_busy),
+            |_| true,
+        );
+        assert!(a.close.is_empty(), "falsely evicted live hub at {ms}ms");
+    }
+    assert_eq!(seed.peer_stream_count(peers[0]), 16);
+
+    // If the link genuinely stalls (rate collapses below 50%), it still evicts in 600 ms.
+    let truly_stalled = PeerLinkInfo {
+        echo_age: Duration::from_millis(80),
+        stalled: true,
+        delivered_bps: cost * 2.0,
+        ..PeerLinkInfo::default()
+    };
+    let a1 = seed.reconcile(
+        t(3_500),
+        16,
+        cost,
+        CongestionLevel::Clear,
+        None,
+        |_| PeerTier::Participant,
+        |p| (p == peers[0]).then_some(truly_stalled),
+        |_| true,
+    );
+    assert!(a1.close.is_empty());
+    let a2 = seed.reconcile(
+        t(4_200),
+        16,
+        cost,
+        CongestionLevel::Clear,
+        None,
+        |_| PeerTier::Participant,
+        |p| (p == peers[0]).then_some(truly_stalled),
+        |_| true,
+    );
+    assert_eq!(a2.close.len(), 16);
+}
+
+#[test]
+fn relay_does_not_evict_high_rate_child_flagged_stalled_with_fresh_echo() {
+    let peers = make_peers(1);
+    let mut r = RelayPush::default();
+    let cost = 64_000.0;
+    for s in 0..8u16 {
+        assert!(
+            r.on_request(
+                peers[0],
+                s,
+                Bin(0),
+                t(0),
+                PeerTier::Participant,
+                false,
+                true,
+                true,
+                true,
+                16,
+                s as f64 * cost,
+                cost * 16.0,
+                cost,
+                |_| PeerTier::Participant,
+            )
+            .0
+        );
+    }
+    let live_busy = PeerLinkInfo {
+        echo_age: Duration::from_millis(90),
+        stalled: true,
+        delivered_bps: cost * 8.0,
+        ..PeerLinkInfo::default()
+    };
+    for ms in (100..=5_000).step_by(500) {
+        let closed = r.shed(
+            t(ms),
+            0.0,
+            cost,
+            STALL_EVICT,
+            |_| PeerTier::Participant,
+            |_| Some(live_busy),
+        );
+        assert!(
+            closed.is_empty(),
+            "falsely evicted live relay child at {ms}ms"
+        );
+    }
+    assert_eq!(r.total_subs(), 8);
 }

@@ -91,6 +91,13 @@ const RELAY_SHED_SLACK: f64 = 0.1;
 const RELAY_KEEP_COPIES: f64 = 4.0;
 /// Maximum age of a queued push that holds cross-peer pull answers back.
 const FRESH_PUSH_PRIORITY: Duration = Duration::from_millis(400);
+/// Maximum age of a queued pull answer before dropping it as stale (requester
+/// has already timed out and repaired elsewhere).
+const MAX_ANSWER_AGE: Duration = Duration::from_secs(2);
+/// EWMA smoothing factor for per-swarm relay push fulfillment tracking.
+const PUSH_FULFILL_ALPHA: f64 = 1.0 / 32.0;
+/// Relay stale-drop fulfillment floor below which new non-displacing admissions pause.
+const RELAY_ADMIT_FULFILL_MIN: f64 = 0.85;
 /// Maximum wait on a low-latency joiner's initial read gap before skipping to live.
 const FIRST_GAP_WAIT: Duration = Duration::from_secs(5);
 /// Periodic HAVE keepalive horizon so peers we rarely announce new chunks to
@@ -507,6 +514,15 @@ struct SwarmState {
     next_pace_review: Time,
     /// Whether any eligible peer was declined recently (signals unmet push demand).
     unmet_demand_until: Time,
+    /// Relay push fulfillment EWMA (`1.0` = every committed push written on time;
+    /// `0.0` = dropped stale).
+    push_fulfill_ewma: f64,
+    /// Snapshotted 1-second `ANNOUNCE` report batch shared across all requesters
+    /// (both seed and hub relays) so multiple requesters do not drain each other.
+    report_entries: Vec<(Stream, push::ParentReport)>,
+    report_streams: Vec<AnnounceStream>,
+    /// Rotating cursor for asking hub-relay peers for `ANNOUNCE` reports.
+    report_ask_cursor: Option<PeerKey>,
     /// Scratch buffer for pull group selection.
     pull_scratch: Vec<Bin>,
 }
@@ -546,8 +562,41 @@ impl SwarmState {
             pace_review_until: now + PACE_REVIEW_SPAN,
             next_pace_review: now + PACE_REVIEW_INTERVAL,
             unmet_demand_until: Time::NIL,
+            push_fulfill_ewma: 1.0,
+            report_entries: Vec::new(),
+            report_streams: Vec::new(),
+            report_ask_cursor: None,
             pull_scratch: Vec::with_capacity(8),
         }
+    }
+
+    fn snapshot_reports(&mut self) {
+        self.report_entries.clear();
+        self.report_streams.clear();
+        for (s_idx, sub) in self.subs.iter_mut().enumerate() {
+            let s = s_idx as Stream;
+            let own = sub.take_own_delays();
+            if own.n > 0 && self.report_streams.len() < MAX_ANNOUNCE_STREAMS {
+                self.report_streams.push(AnnounceStream {
+                    stream: s,
+                    first: own,
+                });
+            }
+            for rep in sub.banked_reports.drain(..) {
+                self.report_entries.push((s, rep));
+            }
+            if let Some(p) = &mut sub.parent
+                && let Some(rep) = p.take_report()
+            {
+                self.report_entries.push((s, rep));
+            }
+        }
+    }
+
+    fn note_push_outcome(&mut self, delivered: bool) {
+        let sample = if delivered { 1.0 } else { 0.0 };
+        self.push_fulfill_ewma =
+            self.push_fulfill_ewma * (1.0 - PUSH_FULFILL_ALPHA) + sample * PUSH_FULFILL_ALPHA;
     }
 
     fn reset(&mut self, now: Time) {
@@ -568,6 +617,10 @@ impl SwarmState {
         self.seed.reset();
         self.relay.reset();
         self.rate.reset();
+        self.push_fulfill_ewma = 1.0;
+        self.report_entries.clear();
+        self.report_streams.clear();
+        self.report_ask_cursor = None;
         for ch in self.channels.values_mut() {
             ch.reset(now, self.chunk_size);
         }
@@ -917,6 +970,19 @@ impl Controller {
             .get(&peer)
             .and_then(|ps| ps.answers.front().copied())
         {
+            if now - a.queued_at > MAX_ANSWER_AGE {
+                if let Some(ch) = self
+                    .swarms
+                    .get_mut(&a.swarm)
+                    .and_then(|sw| sw.channels.get_mut(&peer))
+                {
+                    ch.queued_answers = ch.queued_answers.saturating_sub(1);
+                }
+                if let Some(ps) = self.peers.get_mut(&peer) {
+                    ps.answers.pop_front();
+                }
+                continue;
+            }
             let overdue = now - a.queued_at >= FRESH_PUSH_PRIORITY;
             if (overdue_only && !overdue)
                 || (!overdue_only && self.fresh_push_waiting(now))
@@ -951,6 +1017,7 @@ impl Controller {
                     }
                     if let Some(ps) = self.peers.get_mut(&peer) {
                         ps.answers.pop_front();
+                        ps.reputation.note_sent_data(now);
                     }
                 }
                 Err(DataError::Full) if !frame.is_empty() => return false,
@@ -1728,8 +1795,16 @@ impl Controller {
                 .and_then(|c| c.lag_ewma_ms)
                 .unwrap_or_else(|| parent.delay.mean_ms())
                 .min(parent.delay.mean_ms());
+            let cost = sw.rate.stream_cost_bps(sc, sw.chunk_size);
+            let switch_margin = if sw.relay.total_subs() >= push::hub_relay_min_subs(sc)
+                || (cost * sc as f64 >= 500_000.0 && sw.relay.total_subs() >= 8)
+            {
+                push::HUB_SWITCH_MARGIN_MS
+            } else {
+                push::LEAF_SWITCH_MARGIN_MS
+            };
             if let Some((cand_peer, cand_score)) = sw.pick_candidate(stream, now, Some(parent.peer))
-                && beats_parent(cand_score, parent_lag)
+                && beats_parent(cand_score, parent_lag, switch_margin)
             {
                 switches.push((stream, cand_peer));
             } else if let Some(sub_mut) = sw.subs.get_mut(s_idx) {
@@ -1839,7 +1914,43 @@ impl Controller {
 
         let seeds_any = self.swarms.values().any(|s| s.is_seed);
         let keeps_children = !seeds_any && copies >= RELAY_KEEP_COPIES;
-        let (push_only_wait, combined_wait) = self.push_wait_quantiles(now);
+        let (push_only_wait, mut combined_wait) = self.push_wait_quantiles(now);
+        // On a high-rate seed with many control-only HAVE neighbours,
+        // `shared_queue` is diluted by idle neighbours even while the seed's
+        // actual push holder(s) build deep queues under pull floods. Feed the
+        // push holders' own low-quantile path excess into seed answer pacing.
+        if seeds_any && total_committed >= 750_000.0 {
+            let mut holder_excesses: Vec<Duration> = Vec::new();
+            for sw in self
+                .swarms
+                .values()
+                .filter(|s| s.is_seed && s.channels.len() >= 16)
+            {
+                let cost = sw.rate.stream_cost_bps(sw.stream_count, sw.chunk_size);
+                for (&p, ch) in &sw.channels {
+                    if !ch.subscribed_from_us.is_empty()
+                        && let Some(link) = cx.peer_link(p)
+                        && link.echo_age <= Duration::from_millis(1200)
+                    {
+                        let assigned = ch.subscribed_from_us.len() as f64 * cost;
+                        // Ignore individually stalled slow downlinks so one
+                        // slow viewer's downlink queue never poisons the
+                        // seed's uplink-queue signal for healthy viewers.
+                        if !link.stalled
+                            || (assigned > 0.0 && link.delivered_bps >= assigned * 0.65)
+                        {
+                            holder_excesses.push(link.excess);
+                        }
+                    }
+                }
+            }
+            if !holder_excesses.is_empty() {
+                holder_excesses.sort_unstable();
+                if let Some(&hq) = holder_excesses.get(holder_excesses.len() / 3) {
+                    combined_wait = Some(combined_wait.map_or(hq, |w| w.max(hq)));
+                }
+            }
+        }
         self.budget.tick(
             now,
             &reading,
@@ -1948,6 +2059,37 @@ impl Controller {
                     (swarm_budget, Duration::ZERO)
                 };
                 let excess = (committed - line).max(0.0);
+                // Multi-copy hub relays periodically ask their peers for ANNOUNCE
+                // reports so they can prioritize proven high-fanout forwarders.
+                if sw.relay.should_ask_reports(now, sc) {
+                    const MAX_RELAY_ASK: usize = 256;
+                    let keys: Vec<PeerKey> = sw
+                        .channels
+                        .iter()
+                        .filter(|(_, ch)| ch.handshake)
+                        .map(|(&p, _)| p)
+                        .collect();
+                    let n = keys.len();
+                    if n > 0 {
+                        let start = sw
+                            .report_ask_cursor
+                            .and_then(|cur| keys.iter().position(|&p| p > cur))
+                            .unwrap_or(0);
+                        let take = n.min(MAX_RELAY_ASK);
+                        let mut last_asked = None;
+                        for offset in 0..take {
+                            let Some(&p) = keys.get((start + offset) % n) else {
+                                continue;
+                            };
+                            if let Some(ch) = sw.channels.get_mut(&p) {
+                                ch.send_announce_ask = true;
+                                self.wake.insert(p);
+                                last_asked = Some(p);
+                            }
+                        }
+                        sw.report_ask_cursor = last_asked;
+                    }
+                }
                 let closed = sw.relay.shed(
                     now,
                     excess,
@@ -2034,32 +2176,16 @@ impl Controller {
             ch.send_announce_ask = false;
         }
         if ch.send_announce_report {
-            // Collect reports for parents other than `peer`, plus own stream delays.
+            // Emit the snapshotted 1 s report batch (filtering out `peer` itself)
+            // so multiple requesters (seed + relays) all receive complete reports.
             let mut entries_buf: Vec<AnnounceEntry<'_>> = Vec::new();
-            let mut streams_buf: Vec<AnnounceStream> = Vec::new();
-            let mut raw_entries: Vec<(Stream, push::ParentReport)> = Vec::new();
-            for (s_idx, sub) in sw.subs.iter_mut().enumerate() {
-                let s = s_idx as Stream;
-                let own = sub.take_own_delays();
-                if own.n > 0 && streams_buf.len() < MAX_ANNOUNCE_STREAMS {
-                    streams_buf.push(AnnounceStream {
-                        stream: s,
-                        first: own,
-                    });
+            for &(stream, rep) in &sw.report_entries {
+                if rep.peer == peer {
+                    continue;
                 }
-                for rep in sub.banked_reports.drain(..) {
-                    if rep.peer != peer {
-                        raw_entries.push((s, rep));
-                    }
+                if entries_buf.len() >= MAX_ANNOUNCE_ENTRIES {
+                    break;
                 }
-                if let Some(p) = &mut sub.parent
-                    && p.peer != peer
-                    && let Some(rep) = p.take_report()
-                {
-                    raw_entries.push((s, rep));
-                }
-            }
-            for (stream, rep) in raw_entries.into_iter().take(MAX_ANNOUNCE_ENTRIES) {
                 if let Some(id) = cx_ids.get(&rep.peer) {
                     let om =
                         (rep.misses > 0 && !rep.oldest_miss.is_none() && rep.oldest_miss.is_base())
@@ -2079,8 +2205,8 @@ impl Controller {
                     }
                 }
             }
-            if (!entries_buf.is_empty() || !streams_buf.is_empty())
-                && let Some(msg) = Announce::with_streams(&entries_buf, &streams_buf)
+            if (!entries_buf.is_empty() || !sw.report_streams.is_empty())
+                && let Some(msg) = Announce::with_streams(&entries_buf, &sw.report_streams)
             {
                 w.write(&Message::Announce(msg))?;
             }
@@ -2349,10 +2475,15 @@ impl SwarmController for Controller {
         let cong_dc = self.budget.congestion() != CongestionLevel::Clear
             && self.last_uplink.is_some_and(|r| r.datachannel_share > 0.5);
 
-        // Pre-build peer_id -> PeerKey map only if this is a non-empty ANNOUNCE at a seed.
+        // Pre-build peer_id -> PeerKey map for non-empty ANNOUNCE reports at seeds
+        // and multi-copy hub relays.
         let id_to_peer: Option<BTreeMap<Vec<u8>, PeerKey>> = match &msg {
             Incoming::Announce(a)
-                if !a.is_empty() && self.swarms.get(&sk).is_some_and(|s| s.is_seed) =>
+                if !a.is_empty()
+                    && self.swarms.get(&sk).is_some_and(|s| {
+                        s.is_seed
+                            || s.relay.total_subs() >= push::hub_relay_min_subs(s.stream_count)
+                    }) =>
             {
                 let mut m = BTreeMap::new();
                 for p in cx.peers() {
@@ -2677,9 +2808,8 @@ impl SwarmController for Controller {
                 if !peer_bin_ok(bin, window) {
                     Heard::Refused
                 } else {
-                    let seed_congested =
-                        sw.is_seed && self.budget.congestion() >= CongestionLevel::Congested;
-                    let seed_paced = sw.is_seed && self.budget.is_answer_paced();
+                    let congested = self.budget.congestion() >= CongestionLevel::Congested;
+                    let paced = self.budget.is_answer_paced();
                     if let Some(ch) = sw.channels.get_mut(&peer) {
                         if (!sw.is_seed || !ch.subscribed_from_us.is_empty())
                             && self
@@ -2689,9 +2819,10 @@ impl SwarmController for Controller {
                         {
                             ch.last_request_in = now;
                         }
-                        let win_cap = if seed_congested && ch.subscribed_from_us.is_empty() {
+                        let is_sub = !ch.subscribed_from_us.is_empty();
+                        let win_cap = if sw.is_seed && congested && !is_sub {
                             4
-                        } else if seed_paced && ch.subscribed_from_us.is_empty() {
+                        } else if sw.is_seed && paced && !is_sub {
                             8
                         } else {
                             ANSWER_WINDOW
@@ -2798,9 +2929,9 @@ impl SwarmController for Controller {
                             } else {
                                 sw.stream_count
                             };
-                            let (ok, old_peer) = sw
-                                .seed
-                                .on_request(peer, stream, bin, now, peer_tier, link_info, slots);
+                            let (ok, old_peer) = sw.seed.on_request(
+                                peer, stream, bin, now, peer_tier, link_info, cost, slots,
+                            );
                             (ok, old_peer.map(|p| (p, stream)))
                         } else {
                             let is_upstream = sw.subs.get(usize::from(stream)).is_some_and(|s| {
@@ -2810,11 +2941,23 @@ impl SwarmController for Controller {
                             if is_upstream {
                                 (false, None)
                             } else {
-                                let has_healthy_parent = sw
-                                    .subs
-                                    .get(usize::from(stream))
+                                let sub_ref = sw.subs.get(usize::from(stream));
+                                let has_healthy_parent = sub_ref
                                     .and_then(|s| s.parent)
                                     .is_some_and(|p| p.delivered > 0 && p.silent_misses == 0);
+                                let has_stream_data = sub_ref
+                                    .is_some_and(|s| s.parent.is_some() || s.newest_held.is_some());
+                                let fulfill_ok = sw.push_fulfill_ewma >= RELAY_ADMIT_FULFILL_MIN;
+                                let projected_bps =
+                                    (sw.relay.peer_stream_count(peer) + 1) as f64 * cost;
+                                let live_high_rate = link_info.is_some_and(|l| {
+                                    l.echo_age < Duration::from_millis(1200)
+                                        && projected_bps > 0.0
+                                        && l.delivered_bps >= projected_bps * 0.65
+                                        && l.delivered_bps >= 500_000.0
+                                });
+                                let peer_stalled =
+                                    link_info.is_some_and(|l| l.stalled) && !live_high_rate;
                                 let peers_ref = &self.peers;
                                 sw.relay.on_request(
                                     peer,
@@ -2822,8 +2965,11 @@ impl SwarmController for Controller {
                                     bin,
                                     now,
                                     peer_tier,
-                                    link_info.is_some_and(|l| l.stalled),
+                                    peer_stalled,
                                     has_healthy_parent,
+                                    has_stream_data,
+                                    fulfill_ok,
+                                    sw.stream_count,
                                     node_committed,
                                     node_budget,
                                     cost,
@@ -2992,10 +3138,12 @@ impl SwarmController for Controller {
                     if let Some(ch) = sw.channels.get_mut(&peer) {
                         ch.report_lease_until = now + REPORT_LEASE;
                     }
-                } else if sw.is_seed
-                    && let Some(map) = id_to_peer.as_ref()
-                {
-                    sw.seed.on_announce(peer, &a, now, peer_tier, map);
+                } else if let Some(map) = id_to_peer.as_ref() {
+                    if sw.is_seed {
+                        sw.seed.on_announce(peer, &a, now, peer_tier, map);
+                    } else {
+                        sw.relay.on_announce(peer, &a, now, peer_tier, map);
+                    }
                 }
                 Heard::Taken
             }
@@ -3319,6 +3467,13 @@ impl SwarmController for Controller {
                 let send_reports = !sw.is_seed && now - sw.last_report_at >= REPORT_INTERVAL;
                 if send_reports {
                     sw.last_report_at = now;
+                    let any_lease = sw
+                        .channels
+                        .values()
+                        .any(|ch| !ch.report_lease_until.is_nil() && now < ch.report_lease_until);
+                    if any_lease {
+                        sw.snapshot_reports();
+                    }
                 }
                 let parent_counts: BTreeMap<PeerKey, usize> = sw
                     .channels
@@ -3564,10 +3719,12 @@ impl SwarmController for Controller {
                         ps.pop_push();
                         touched_pushes = true;
                     }
-                    if let Some(sw) = self.swarms.get_mut(&qp.swarm)
-                        && sw.is_seed
-                    {
-                        sw.seed.note_stale_drop(peer);
+                    if let Some(sw) = self.swarms.get_mut(&qp.swarm) {
+                        if sw.is_seed {
+                            sw.seed.note_stale_drop(peer);
+                        } else {
+                            sw.note_push_outcome(false);
+                        }
                     }
                     continue;
                 }
@@ -3606,11 +3763,14 @@ impl SwarmController for Controller {
                         if let Some(ps) = self.peers.get_mut(&peer) {
                             ps.pop_push();
                             ps.last_push_at = now;
+                            ps.reputation.note_sent_data(now);
                             touched_pushes = true;
                         }
                         if let Some(sw) = self.swarms.get_mut(&qp.swarm) {
                             if sw.is_seed {
                                 sw.seed.note_push_written(peer, qp.chunk, now);
+                            } else {
+                                sw.note_push_outcome(true);
                             }
                             if let Some(ch) = sw.channels.get_mut(&peer) {
                                 ch.known.set(qp.chunk);

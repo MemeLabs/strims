@@ -9,9 +9,13 @@ use strims_binmap::{Bin, Map};
 use crate::store::Buffer;
 use crate::{DeliveryMode, MAX_PEER_QOS_WEIGHT, MIN_PEER_QOS_WEIGHT};
 
-/// Grace period for a newly joined peer before silence classifies it as a
-/// defector.
+/// Grace period for a newly joined peer after we first send it data before
+/// silence classifies it as a defector.
 pub const NEWCOMER_GRACE: Duration = Duration::from_secs(2);
+/// Longer bootstrap grace before we have sent a peer any data yet, so honest
+/// newcomers joining a busy large swarm are not refused while awaiting their
+/// first chunks.
+const JOIN_BOOTSTRAP_GRACE: Duration = Duration::from_secs(6);
 /// Silence horizon for recent valid data before falling back to participant/defector.
 pub const SILENT_HORIZON: Duration = Duration::from_secs(4);
 /// Longer silence horizon for peers that have previously announced chunks, so a
@@ -57,6 +61,7 @@ pub enum PeerTier {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PeerReputation {
     pub(crate) joined_at: Time,
+    pub(crate) first_sent_data_at: Time,
     pub(crate) last_have_at: Time,
     pub(crate) last_valid_data_at: Time,
     pub(crate) verified_chunks: u64,
@@ -71,6 +76,7 @@ impl PeerReputation {
     pub(crate) fn new(now: Time) -> PeerReputation {
         PeerReputation {
             joined_at: now,
+            first_sent_data_at: Time::NIL,
             last_have_at: Time::NIL,
             last_valid_data_at: Time::NIL,
             verified_chunks: 0,
@@ -78,6 +84,12 @@ impl PeerReputation {
             invalid_chunks: 0,
             liar_strikes: 0,
             liar_until: Time::NIL,
+        }
+    }
+
+    pub(crate) fn note_sent_data(&mut self, now: Time) {
+        if self.first_sent_data_at.is_nil() {
+            self.first_sent_data_at = now;
         }
     }
 
@@ -139,7 +151,14 @@ impl PeerReputation {
         if recent_have {
             return PeerTier::Participant;
         }
-        if self.joined_at.is_nil() || now - self.joined_at < NEWCOMER_GRACE {
+        if self.joined_at.is_nil() {
+            return PeerTier::Newcomer;
+        }
+        if !self.first_sent_data_at.is_nil() {
+            if now - self.first_sent_data_at < NEWCOMER_GRACE {
+                return PeerTier::Newcomer;
+            }
+        } else if now - self.joined_at < JOIN_BOOTSTRAP_GRACE {
             return PeerTier::Newcomer;
         }
         PeerTier::Defector

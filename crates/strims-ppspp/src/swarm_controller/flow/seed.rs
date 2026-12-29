@@ -343,6 +343,7 @@ impl SeedAllocator {
         now: Time,
         tier: PeerTier,
         link: Option<PeerLinkInfo>,
+        stream_cost_bps: f64,
         slot_budget: usize,
     ) -> (bool, Option<PeerKey>) {
         let idx = usize::from(stream);
@@ -358,8 +359,17 @@ impl SeedAllocator {
         }
         let peer_is_dc = sp.is_dc;
 
-        // Reject barred, defector, or individually stalled peers.
-        if sp.is_barred(now) || tier == PeerTier::Defector || link.is_some_and(|l| l.stalled) {
+        // Reject barred, defector, or genuinely stalled peers (echo silent or
+        // stalled below high-rate delivery of projected assigned streams).
+        let projected_bps = (sp.streams.len() + 1) as f64 * stream_cost_bps;
+        let live_high_rate = link.is_some_and(|l| {
+            l.echo_age < DEAD_HOLDER_EVICT * 2
+                && projected_bps > 0.0
+                && l.delivered_bps >= projected_bps * 0.65
+                && l.delivered_bps >= 500_000.0
+        });
+        let peer_stalled = link.is_some_and(|l| l.stalled) && !live_high_rate;
+        if sp.is_barred(now) || tier == PeerTier::Defector || peer_stalled {
             return (false, None);
         }
 
@@ -743,10 +753,21 @@ impl SeedAllocator {
             }
 
             // Abrupt-death / individual-stall fast eviction: require our own
-            // uplink to be clear (low shared queue and no shared congestion) so
-            // local competing uploads never self-evict healthy sole holders.
-            let dead_or_stalled =
-                link.is_some_and(|l| l.stalled || l.echo_age >= DEAD_HOLDER_EVICT * 2);
+            // uplink to be clear (low shared queue and no shared congestion) AND
+            // that the holder is actually silent or delivering well below its
+            // assigned stream rate, so healthy high-rate holders (e.g. a relay
+            // carrying a full copy over a cable uplink) are never self-evicted
+            // merely because transport unsent stays above one frame during bursts.
+            let assigned_bps = sp.streams.len() as f64 * stream_cost_bps;
+            let live_high_rate = link.is_some_and(|l| {
+                l.echo_age < DEAD_HOLDER_EVICT * 2
+                    && assigned_bps > 0.0
+                    && l.delivered_bps >= assigned_bps * 0.65
+                    && l.delivered_bps >= 500_000.0
+            });
+            let dead_or_stalled = link.is_some_and(|l| {
+                l.echo_age >= DEAD_HOLDER_EVICT * 2 || (l.stalled && !live_high_rate)
+            });
             if dead_or_stalled && own_uplink_clear {
                 if sp.stalled_since.is_nil() {
                     sp.stalled_since = now;

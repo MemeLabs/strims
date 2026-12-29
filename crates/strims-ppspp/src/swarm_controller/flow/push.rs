@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use strims_base::time::{Duration, Time};
 use strims_binmap::Bin;
 
-use crate::codec::{Delays, Stream};
+use crate::codec::{Announce, Delays, Stream};
 use crate::loop_meter::PeerLinkInfo;
 use crate::runner::PeerKey;
 use crate::swarm_controller::flow::budget::PUSH_OVERHEAD;
@@ -43,7 +43,7 @@ const SERVED_SPAN: Duration = Duration::from_secs(10);
 pub const CANDIDATE_FRESHNESS: Duration = Duration::from_secs(3);
 /// Post-open hold before switching away from a delivering parent.
 const SWITCH_HOLD: Duration = Duration::from_secs(4);
-/// Consecutive checks a challenger must beat the parent to trigger a switch.
+/// Consecutive checks a challenger must beat a healthy parent to trigger a switch.
 const SWITCH_STREAK: u8 = 3;
 /// Minimum absolute and relative lag improvement required to switch parents.
 const SWITCH_MARGIN_MS: f64 = 50.0;
@@ -64,9 +64,9 @@ const ZERO_DELIVERY_SILENCE: Duration = Duration::from_millis(550);
 const ZERO_DELIVERY_MISSES: u64 = 2;
 const ABRUPT_DEATH_SILENCE: Duration = Duration::from_millis(850);
 const ABRUPT_DEATH_MISSES: u32 = 3;
-const SUSTAINED_MISS_RATE: f64 = 0.30;
-const SUSTAINED_MIN_EXPECTED: u64 = 48;
-const SUSTAINED_MIN_AGE: Duration = Duration::from_secs(3);
+const SUSTAINED_MISS_RATE: f64 = 0.22;
+const SUSTAINED_MIN_EXPECTED: u64 = 24;
+const SUSTAINED_MIN_AGE: Duration = Duration::from_secs(2);
 const MISS_EWMA_ALPHA: f64 = 1.0 / 24.0;
 /// Maximum age of a queued push before dropping as stale.
 pub const PUSH_STALE: Duration = Duration::SECOND;
@@ -88,6 +88,32 @@ pub const REPORT_LEASE: Duration = Duration::from_secs(8);
 const UNPROVEN_PENALTY_MS: f64 = 25.0;
 /// Maximum expected-chunk entries tracked per swarm.
 pub const MAX_EXPECTED: usize = 4096;
+/// Lifetime of an `ANNOUNCE` hub vouch on a relay.
+const HUB_VOUCH_TTL: Duration = Duration::from_secs(8);
+/// Minimum tenure a newly admitted subscriber gets at a full hub relay before
+/// a proven hub or fair-share rebalance may displace it.
+const HUB_TENURE: Duration = Duration::from_secs(3);
+/// Maximum stripes an unproven (`< 2` reporters) subscriber retains on a full
+/// multi-copy hub relay when another eligible peer holds fewer stripes,
+/// preventing early low-uplink arrivals from monopolizing all relay slots.
+const HUB_UNPROVEN_CAP: usize = 4;
+/// Interval between asking relay peers to refresh `ANNOUNCE` reports.
+const RELAY_REPORT_ASK_INTERVAL: Duration = Duration::from_secs(6);
+/// Maximum entries processed from a single relay `ANNOUNCE` report.
+const MAX_RELAY_ANNOUNCE_ENTRIES: usize = 32;
+/// Maximum distinct subjects tracked in relay hub vouches.
+const MAX_HUB_SUBJECTS: usize = 256;
+/// Maximum distinct reporters tracked per subject.
+const MAX_HUB_REPORTERS: usize = 64;
+/// Minimum total subscriptions floor before a relay runs hub-prioritized
+/// displacement and asks peers for `ANNOUNCE` reports.
+pub const HUB_RELAY_MIN_SUBS: usize = 16;
+
+/// Subscription count above which a relay acts as a multi-copy hub (`>= 4`
+/// copies, matching `RELAY_KEEP_COPIES`).
+pub fn hub_relay_min_subs(stream_count: usize) -> usize {
+    stream_count.saturating_mul(4).max(HUB_RELAY_MIN_SUBS)
+}
 
 /// Decaying-peak delay estimator for munro-burst push arrivals.
 #[derive(Clone, Copy, Debug)]
@@ -453,10 +479,15 @@ pub(crate) struct ExpectedChunk {
 }
 
 /// Checks whether a candidate `cand_score_ms` clearly beats `parent_score_ms`.
-pub(crate) fn beats_parent(cand_score_ms: f64, parent_score_ms: f64) -> bool {
-    parent_score_ms - cand_score_ms >= SWITCH_MARGIN_MS
-        && cand_score_ms <= parent_score_ms * SWITCH_RATIO
+pub(crate) fn beats_parent(cand_score_ms: f64, parent_score_ms: f64, margin_ms: f64) -> bool {
+    parent_score_ms - cand_score_ms >= margin_ms && cand_score_ms <= parent_score_ms * SWITCH_RATIO
 }
+
+/// Default switch margin (ms) for leaf viewers.
+pub(crate) const LEAF_SWITCH_MARGIN_MS: f64 = SWITCH_MARGIN_MS;
+/// Tighter switch margin (ms) for active forwarders so high-fanout hubs climb
+/// closer to the root relay without unnecessary leaf churn.
+pub(crate) const HUB_SWITCH_MARGIN_MS: f64 = 25.0;
 
 /// Checks whether a parent is eligible for switching evaluation.
 pub(crate) fn can_switch_from(parent: &ParentState, now: Time) -> bool {
@@ -496,6 +527,11 @@ pub(crate) struct RelayPush {
     pub(crate) subs: BTreeMap<(PeerKey, Stream), RelaySub>,
     /// When each child's link last turned stalled, while it stays so.
     stalled_since: BTreeMap<PeerKey, Time>,
+    /// Verified downstream fanout vouches from `ANNOUNCE` reports:
+    /// `subject -> (reporter -> (last_at, stream_mask))`.
+    hub_vouches: BTreeMap<PeerKey, BTreeMap<PeerKey, (Time, u64)>>,
+    /// Last time this relay asked its peers for `ANNOUNCE` reports.
+    last_report_ask: Time,
 }
 
 impl RelayPush {
@@ -504,12 +540,92 @@ impl RelayPush {
         self.interior_idle_since = Time::NIL;
         self.subs.clear();
         self.stalled_since.clear();
+        self.hub_vouches.clear();
+        self.last_report_ask = Time::NIL;
     }
 
     pub(crate) fn remove_peer(&mut self, peer: PeerKey, now: Time) {
         self.subs.retain(|&(p, _), _| p != peer);
         self.stalled_since.remove(&peer);
+        self.hub_vouches.remove(&peer);
+        for reps in self.hub_vouches.values_mut() {
+            reps.remove(&peer);
+        }
         self.check_interior_idle(now);
+    }
+
+    /// Whether this relay should ask its peers for `ANNOUNCE` reports now.
+    pub(crate) fn should_ask_reports(&mut self, now: Time, stream_count: usize) -> bool {
+        if self.subs.len() < hub_relay_min_subs(stream_count) {
+            return false;
+        }
+        if self.last_report_ask.is_nil() || now - self.last_report_ask >= RELAY_REPORT_ASK_INTERVAL
+        {
+            self.last_report_ask = now;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Records an incoming `ANNOUNCE` report from `reporter` so this relay learns
+    /// which neighbors are actively forwarding healthy pushes to multiple peers.
+    pub(crate) fn on_announce(
+        &mut self,
+        reporter: PeerKey,
+        announce: &Announce<'_>,
+        now: Time,
+        reporter_tier: PeerTier,
+        id_to_peer: &BTreeMap<Vec<u8>, PeerKey>,
+    ) {
+        if reporter_tier == PeerTier::Defector {
+            return;
+        }
+        for entry in announce.iter().take(MAX_RELAY_ANNOUNCE_ENTRIES) {
+            if entry.hits < 2 || entry.misses.saturating_mul(4) > entry.hits {
+                continue;
+            }
+            let Some(&subject) = id_to_peer.get(entry.parent) else {
+                continue;
+            };
+            if subject == reporter {
+                continue;
+            }
+            if !self.hub_vouches.contains_key(&subject)
+                && self.hub_vouches.len() >= MAX_HUB_SUBJECTS
+            {
+                continue;
+            }
+            let reps = self.hub_vouches.entry(subject).or_default();
+            if !reps.contains_key(&reporter) && reps.len() >= MAX_HUB_REPORTERS {
+                continue;
+            }
+            let bit = if entry.stream < 64 {
+                1u64 << entry.stream
+            } else {
+                0
+            };
+            reps.entry(reporter)
+                .and_modify(|(at, mask)| {
+                    if now - *at > HUB_VOUCH_TTL {
+                        *mask = bit;
+                    } else {
+                        *mask |= bit;
+                    }
+                    *at = now;
+                })
+                .or_insert((now, bit));
+        }
+    }
+
+    /// Count of distinct non-defector reporters vouching for `peer` within `HUB_VOUCH_TTL`.
+    pub(crate) fn hub_reporters(&self, peer: PeerKey, now: Time) -> usize {
+        let Some(reps) = self.hub_vouches.get(&peer) else {
+            return 0;
+        };
+        reps.values()
+            .filter(|&&(at, _)| now - at <= HUB_VOUCH_TTL)
+            .count()
     }
 
     pub(crate) fn remove_sub(&mut self, peer: PeerKey, stream: Stream, now: Time) {
@@ -555,14 +671,18 @@ impl RelayPush {
             self.interior = None;
             self.interior_idle_since = Time::NIL;
         }
+        self.hub_vouches.retain(|_, reps| {
+            reps.retain(|_, &mut (at, _)| now - at <= HUB_VOUCH_TTL);
+            !reps.is_empty()
+        });
     }
 
     /// Decides whether to admit `(peer, stream)` on this relay.
     ///
     /// Returns `(admitted, optional_displaced)` where a first subscriber for an
     /// unserved held stream may displace a redundant (`cov >= 2`) subscriber on
-    /// another stream so a constrained seed holder forwards every stream it holds
-    /// before duplicating any single stream.
+    /// another stream, and on multi-copy hubs a proven forwarder may displace a
+    /// lower-fanout subscriber once its tenure has elapsed.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn on_request(
         &mut self,
@@ -573,6 +693,9 @@ impl RelayPush {
         tier: PeerTier,
         link_stalled: bool,
         we_have_healthy_parent: bool,
+        we_have_stream_data: bool,
+        fulfill_ok: bool,
+        stream_count: usize,
         node_committed_bps: f64,
         node_budget_bps: f64,
         stream_cost_bps: f64,
@@ -587,6 +710,11 @@ impl RelayPush {
                 sub.from_bin = bin;
             }
             return (true, None);
+        }
+        // Do not accept new subscriptions for a stripe we have neither a parent
+        // nor any live data on once we already serve other stripes.
+        if !we_have_stream_data && !self.subs.is_empty() {
+            return (false, None);
         }
 
         // Choose interior stream if none set (prefer streams where we have a
@@ -607,7 +735,171 @@ impl RelayPush {
         let cur_stream_subs = self.stream_subs(stream);
         let mut displaced: Option<(PeerKey, Stream)> = None;
 
-        let admitted = if stream_cost_bps <= 0.0 {
+        // Helper: find a victim to displace when full (at budget or dropping stale pushes).
+        let find_displace = |subs: &BTreeMap<(PeerKey, Stream), RelaySub>,
+                             int: Option<Stream>,
+                             hub_vouches: &BTreeMap<PeerKey, BTreeMap<PeerKey, (Time, u64)>>|
+         -> Option<(PeerKey, Stream)> {
+            let reps_of = |p: PeerKey| -> usize {
+                hub_vouches.get(&p).map_or(0, |m| {
+                    m.values()
+                        .filter(|&&(at, _)| now - at <= HUB_VOUCH_TTL)
+                        .count()
+                })
+            };
+            let mut cov: BTreeMap<Stream, usize> = BTreeMap::new();
+            for &(_, s) in subs.keys() {
+                *cov.entry(s).or_insert(0) += 1;
+            }
+            // 1a. Sole-stream coverage: an unserved stream we hold displaces any
+            //     redundant (cov >= 2) subscriber, highest coverage & non-hub first.
+            if cur_stream_subs == 0 && we_have_healthy_parent {
+                let victim = subs
+                    .iter()
+                    .filter(|&(&(_, s), _)| cov.get(&s).copied().unwrap_or(0) >= 2)
+                    .max_by_key(|&(&(p, s), sub)| {
+                        let c = cov.get(&s).copied().unwrap_or(0);
+                        let non_hub = u8::from(reps_of(p) < 2);
+                        let extra_flag = u8::from(int != Some(s));
+                        (non_hub, c, extra_flag, peer_tier(p), sub.admitted_at, p, s)
+                    })
+                    .map(|(&(p, s), _)| (p, s));
+                if let Some(v) = victim {
+                    return Some(v);
+                }
+            }
+            // 1b. Per-stream fanout balance on multi-copy hub relays (and on
+            //     1+ copy forwarders of high-bitrate >= 4 Mbit/s streams): if
+            //     another stream carries >= 2 more copies than `stream`, shift
+            //     one tenured slot from the most over-covered stream (protecting
+            //     proven hubs unless skew reaches >= 4 copies) so no stripe
+            //     starves at 1-2 copies while others hold 10+.
+            let balance_ready = subs.len() >= hub_relay_min_subs(stream_count)
+                || (stream_cost_bps * stream_count as f64 >= 500_000.0
+                    && subs.len() >= stream_count);
+            if balance_ready && we_have_stream_data {
+                let asker_reps = reps_of(peer);
+                let victim = subs
+                    .iter()
+                    .filter(|&(&(p, s), sub)| {
+                        let c = cov.get(&s).copied().unwrap_or(0);
+                        let vr = reps_of(p);
+                        p != peer
+                            && s != stream
+                            && c >= cur_stream_subs + 2
+                            && now - sub.admitted_at >= HUB_TENURE
+                            && (vr < 2 || vr <= asker_reps || c >= cur_stream_subs + 4)
+                    })
+                    .max_by_key(|&(&(p, s), sub)| {
+                        let c = cov.get(&s).copied().unwrap_or(0);
+                        let vr = reps_of(p);
+                        let non_hub = u8::from(vr < 2);
+                        let inv_reps = usize::MAX - vr;
+                        let extra_flag = u8::from(int != Some(s));
+                        (
+                            non_hub,
+                            c,
+                            inv_reps,
+                            extra_flag,
+                            peer_tier(p),
+                            sub.admitted_at,
+                            p,
+                            s,
+                        )
+                    })
+                    .map(|(&(p, s), _)| (p, s));
+                if let Some(v) = victim {
+                    return Some(v);
+                }
+            }
+            // 2. Hub-relay displacement (multi-copy hubs serving >= 4 copies):
+            //    (a) proven high-fanout forwarders displace lower-fanout
+            //        subscribers (oldest 0-reporter leaves first), and
+            //    (b) unproven peers with fewer than `HUB_UNPROVEN_CAP` stripes
+            //        rebalance unproven monopolizers down to `HUB_UNPROVEN_CAP`
+            //        so late-arriving high-uplink viewers can enter hop 1 and
+            //        earn downstream `ANNOUNCE` reports.
+            //    Never steal a slot from a stream with `<= cur_stream_subs` copies
+            //    so hub displacement cannot drain low-coverage streams.
+            if subs.len() >= hub_relay_min_subs(stream_count) && we_have_stream_data {
+                let asker_reps = reps_of(peer);
+                if asker_reps >= 2
+                    && let Some(v) = subs
+                        .iter()
+                        .filter(|&(&(p, s), sub)| {
+                            let c = cov.get(&s).copied().unwrap_or(0);
+                            p != peer
+                                && (s == stream || c > cur_stream_subs)
+                                && reps_of(p).saturating_add(2) <= asker_reps
+                                && now - sub.admitted_at >= HUB_TENURE
+                        })
+                        .max_by_key(|&(&(p, s), sub)| {
+                            let c = cov.get(&s).copied().unwrap_or(0);
+                            let vr = reps_of(p);
+                            let zero_rep = u8::from(vr == 0);
+                            let inv_reps = usize::MAX - vr;
+                            let over = c.saturating_sub(cur_stream_subs);
+                            let extra_flag = u8::from(int != Some(s));
+                            let age = now - sub.admitted_at;
+                            (
+                                zero_rep,
+                                inv_reps,
+                                over,
+                                extra_flag,
+                                peer_tier(p),
+                                age,
+                                p,
+                                s,
+                            )
+                        })
+                        .map(|(&(p, s), _)| (p, s))
+                {
+                    return Some(v);
+                }
+                let mut peer_cnt: BTreeMap<PeerKey, usize> = BTreeMap::new();
+                for &(p, _) in subs.keys() {
+                    *peer_cnt.entry(p).or_insert(0) += 1;
+                }
+                let asker_cnt = peer_cnt.get(&peer).copied().unwrap_or(0);
+                if asker_cnt < HUB_UNPROVEN_CAP {
+                    return subs
+                        .iter()
+                        .filter(|&(&(p, s), sub)| {
+                            let p_cnt = peer_cnt.get(&p).copied().unwrap_or(0);
+                            let c = cov.get(&s).copied().unwrap_or(0);
+                            p != peer
+                                && (s == stream || c > cur_stream_subs)
+                                && reps_of(p) < 2
+                                && p_cnt > HUB_UNPROVEN_CAP
+                                && p_cnt > asker_cnt + 1
+                                && now - sub.admitted_at >= HUB_TENURE
+                        })
+                        .max_by_key(|&(&(p, s), sub)| {
+                            let p_cnt = peer_cnt.get(&p).copied().unwrap_or(0);
+                            let c = cov.get(&s).copied().unwrap_or(0);
+                            let over = c.saturating_sub(cur_stream_subs);
+                            let same_stream = u8::from(s == stream);
+                            let zero_rep = u8::from(reps_of(p) == 0);
+                            let age = now - sub.admitted_at;
+                            (zero_rep, p_cnt, over, same_stream, peer_tier(p), age, p, s)
+                        })
+                        .map(|(&(p, s), _)| (p, s));
+                }
+            }
+            None
+        };
+
+        let overcommitted = !fulfill_ok && self.subs.len() >= hub_relay_min_subs(stream_count);
+
+        let admitted = if overcommitted {
+            if let Some((vp, vs)) = find_displace(&self.subs, self.interior, &self.hub_vouches) {
+                self.subs.remove(&(vp, vs));
+                displaced = Some((vp, vs));
+                true
+            } else {
+                false
+            }
+        } else if stream_cost_bps <= 0.0 {
             // Rate not yet measured: allow bounded interior fanout plus 1 child
             // per distinct stream we actively hold so seed holders forward all
             // their streams immediately.
@@ -615,37 +907,24 @@ impl RelayPush {
                 || (cur_stream_subs == 0 && we_have_healthy_parent && self.subs.len() < 16)
         } else {
             let projected = node_committed_bps + stream_cost_bps;
-            let limit = if is_interior || (cur_stream_subs == 0 && we_have_healthy_parent) {
+            let limit = if is_interior
+                || (cur_stream_subs == 0 && we_have_healthy_parent)
+                || self.subs.len() >= hub_relay_min_subs(stream_count)
+                || (stream_cost_bps * stream_count as f64 >= 500_000.0
+                    && self.subs.len() >= stream_count)
+            {
                 node_budget_bps
             } else {
                 node_budget_bps * EXTRA_SHARE
             };
             if projected <= limit {
                 true
-            } else if cur_stream_subs == 0 && we_have_healthy_parent {
-                // Unserved stream we hold: displace one redundant (cov >= 2)
-                // subscriber so every held stream keeps at least 1 child.
-                let mut cov: BTreeMap<Stream, usize> = BTreeMap::new();
-                for &(_, s) in self.subs.keys() {
-                    *cov.entry(s).or_insert(0) += 1;
-                }
-                let int = self.interior;
-                let victim = self
-                    .subs
-                    .iter()
-                    .filter(|&(&(_, s), _)| cov.get(&s).copied().unwrap_or(0) >= 2)
-                    .max_by_key(|&(&(p, s), sub)| {
-                        let extra_flag = u8::from(int != Some(s));
-                        (extra_flag, peer_tier(p), sub.admitted_at, p, s)
-                    })
-                    .map(|(&(p, s), _)| (p, s));
-                if let Some((vp, vs)) = victim {
-                    self.subs.remove(&(vp, vs));
-                    displaced = Some((vp, vs));
-                    true
-                } else {
-                    false
-                }
+            } else if let Some((vp, vs)) =
+                find_displace(&self.subs, self.interior, &self.hub_vouches)
+            {
+                self.subs.remove(&(vp, vs));
+                displaced = Some((vp, vs));
+                true
             } else {
                 false
             }
@@ -690,7 +969,16 @@ impl RelayPush {
         for p in children {
             if peer_tier(p) == PeerTier::Defector {
                 evict.insert(p);
-            } else if peer_link(p).is_some_and(|l| l.stalled) {
+            } else if let Some(l) = peer_link(p)
+                && l.stalled
+                && {
+                    let assigned = self.peer_stream_count(p) as f64 * stream_cost_bps;
+                    !(l.echo_age < Duration::from_millis(1200)
+                        && assigned > 0.0
+                        && l.delivered_bps >= assigned * 0.65
+                        && l.delivered_bps >= 500_000.0)
+                }
+            {
                 let since = *self.stalled_since.entry(p).or_insert(now);
                 if now - since >= stall_hold {
                     evict.insert(p);
@@ -723,13 +1011,38 @@ impl RelayPush {
             *cov.entry(s).or_insert(0) += 1;
         }
         while excess_bps > 0.0 && !self.subs.is_empty() {
+            let active_streams = cov.values().filter(|&&c| c > 0).count();
+            let multi_copy =
+                active_streams >= 4 && self.subs.len() >= active_streams.saturating_mul(2);
+            let min_cov = cov.values().copied().filter(|&c| c > 0).min().unwrap_or(0);
             let victim = self
                 .subs
                 .iter()
                 .max_by_key(|&(&(p, s), sub)| {
-                    let redundant = u8::from(cov.get(&s).copied().unwrap_or(0) > 1);
+                    let c = cov.get(&s).copied().unwrap_or(0);
+                    let redundant = u8::from(c > 1);
+                    let skewed = u8::from(multi_copy && c >= min_cov + 2);
+                    let reps = self.hub_reporters(p, now);
+                    let non_hub = u8::from(reps < 2);
+                    let inv_reps = usize::MAX - reps;
+                    let cov_excess = if multi_copy {
+                        c.saturating_sub(min_cov)
+                    } else {
+                        0
+                    };
                     let extra_flag = u8::from(int != Some(s));
-                    (redundant, extra_flag, peer_tier(p), sub.admitted_at, p, s)
+                    (
+                        redundant,
+                        skewed,
+                        non_hub,
+                        inv_reps,
+                        cov_excess,
+                        extra_flag,
+                        peer_tier(p),
+                        sub.admitted_at,
+                        p,
+                        s,
+                    )
                 })
                 .map(|(&(p, s), _)| (p, s));
             let Some((p, s)) = victim else {
