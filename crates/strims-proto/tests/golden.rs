@@ -342,6 +342,14 @@ fn vpn_messages(v: &mut Vectors) {
         })),
     );
     v.pin(
+        "vpn_peer_index_search_request_broadcast",
+        &peer_index(pi::Body::SearchRequest(pi::SearchRequest {
+            request_id: 99,
+            hash: seq(0x44, 32),
+            ..Default::default()
+        })),
+    );
+    v.pin(
         "vpn_peer_index_search_response",
         &peer_index(pi::Body::SearchResponse(pi::SearchResponse {
             request_id: 99,

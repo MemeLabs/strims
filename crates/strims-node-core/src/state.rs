@@ -96,6 +96,9 @@ pub(crate) type VpnHost = strims_vpn::Host<u16>;
 /// everything else waits on I/O or a timer.
 const PUMP_ROUNDS: usize = 8;
 
+/// The fewest hosts a search looks for while the peer budget has room.
+const SEARCH_LIMIT_MIN: usize = 6;
+
 /// The weight of the transfer (ppspp) QoS class under vnic's root.
 const TRANSFER_QOS_WEIGHT: u64 = 1;
 
@@ -2526,8 +2529,12 @@ impl State {
         limit: Option<usize>,
         tx: mpsc::Sender<PeerIndexHost>,
     ) -> Result<(), NodeError> {
-        // Twice the room, as hosts found may be full or gone.
-        let limit = limit.unwrap_or_else(|| self.vpn.peer_slots(&self.vnic).saturating_mul(2));
+        // Twice the room, as hosts found may be full or gone, and for the
+        // same reason not too few.
+        let limit = limit.unwrap_or_else(|| match self.vpn.peer_slots(&self.vnic) {
+            0 => 0,
+            slots => slots.saturating_mul(2).max(SEARCH_LIMIT_MIN),
+        });
         let search = self.vpn.peer_index_search(now, net, key, salt, limit)?;
         self.searches.insert(search, tx);
         Ok(())

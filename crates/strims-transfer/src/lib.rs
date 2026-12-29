@@ -114,7 +114,8 @@ pub struct Config {
     pub search_settle: Duration,
     /// How long a search takes hosts for at most ...
     pub search_timeout: Duration,
-    /// ... and how long it waits for the next.
+    /// ... and how long it waits for the next: longer than the node takes
+    /// to widen a search that found few, and the answers to come.
     pub search_idle: Duration,
     /// The most hosts one search takes.
     pub max_search_hosts: usize,
@@ -134,7 +135,7 @@ impl Default for Config {
             search_retry: Duration::from_secs(1),
             search_settle: Duration::from_secs(2),
             search_timeout: Duration::from_secs(10),
-            search_idle: Duration::from_secs(2),
+            search_idle: Duration::from_secs(3),
             max_search_hosts: 16,
             connect_backoff: Duration::from_secs(60),
             max_contacted: 1024,

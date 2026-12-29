@@ -18,7 +18,9 @@ use strims_base::time::{Duration, Time};
 use strims_crypto::{Signer, key_from_seed};
 use strims_kademlia::ID;
 use strims_proto::vpn::v1::PeerExchangeMessage;
+use strims_proto::vpn::v1::PeerIndexMessage;
 use strims_proto::vpn::v1::peer_exchange_message::{Body as PxBody, LinkAnswer};
+use strims_proto::vpn::v1::peer_index_message::{Body as PiBody, SearchRequest};
 use strims_vnic::ports;
 use strims_vpn::message::{MessageHeader, encode_message, encode_relay};
 use strims_vpn::{
@@ -1830,13 +1832,22 @@ fn publish(w: &mut World, i: usize) {
 
 /// The hosts a search by node `i` finds in `secs` seconds.
 fn search(w: &mut World, i: usize, limit: usize, secs: i64) -> Vec<ID> {
+    search_start(w, i, limit);
+    w.run_for(Duration::from_secs(secs));
+    search_found(w, i)
+}
+
+fn search_start(w: &mut World, i: usize, limit: usize) {
     let (net, now) = (w.nodes[i].net, w.now);
     w.nodes[i]
         .vpn
         .peer_index_search(now, net, b"swarm", b"", limit)
         .unwrap();
     w.service(i);
-    w.run_for(Duration::from_secs(secs));
+}
+
+/// The hosts node `i`'s searches found since its events were last taken.
+fn search_found(w: &mut World, i: usize) -> Vec<ID> {
     w.take_events(i)
         .into_iter()
         .filter_map(|e| match e {
@@ -1921,4 +1932,150 @@ fn searches_without_a_member_are_broadcast() {
     w.run_for(Duration::SECOND);
     assert!(sent(&w) - before >= asked + 5);
     assert_eq!(search(&mut w, 0, 16, 2), [w.id(4)]);
+}
+
+/// Nodes 1 to 5, the closest to the swarm's hash first.
+fn nearest(w: &World) -> [usize; 5] {
+    let hash = ID::from_bytes(&peer_index_record_hash(b"swarm", b""));
+    let mut near = [1, 2, 3, 4, 5];
+    near.sort_by_key(|&i| w.id(i) ^ hash);
+    near
+}
+
+/// Node 0 linked to [`nearest`], which are returned: a search asks the
+/// first three, and a broadcast all five. Node 6, a member, is linked only
+/// to the last.
+fn star(w: &mut World) -> [usize; 5] {
+    for i in 1..6 {
+        w.link(0, i, LAT);
+    }
+    let near = nearest(w);
+    w.link(near[4], 6, LAT);
+    publish(w, 6);
+    near
+}
+
+/// A link that is a member but knows no other doesn't keep a search from
+/// being broadcast.
+#[test]
+fn a_member_without_links_does_not_stop_the_broadcast() {
+    let mut w = world(7);
+    let near = star(&mut w);
+    publish(&mut w, near[0]);
+    w.run_for(Duration::from_secs(5));
+    assert_eq!(search(&mut w, 0, 16, 2), [w.id(6)]);
+}
+
+/// Answers that name the searcher or its links find nothing: they aren't
+/// reported, and the search is broadcast.
+#[test]
+fn a_search_does_not_find_itself_or_its_links() {
+    let mut w = world(7);
+    let near = star(&mut w);
+    // The first asks the second or the fourth, both of which have 0 and
+    // each other as members.
+    for (a, b) in [(0, 1), (0, 3), (1, 3)] {
+        w.link(near[a], near[b], LAT);
+    }
+    for i in [0, near[1], near[3]] {
+        publish(&mut w, i);
+    }
+    w.run_for(Duration::from_secs(5));
+    assert_eq!(search(&mut w, 0, 16, 2), [w.id(6)]);
+}
+
+/// However many hosts one link names, the search is broadcast.
+#[test]
+fn one_link_does_not_stop_the_broadcast() {
+    let mut w = world(11);
+    let near = star(&mut w);
+    for i in 7..11 {
+        w.link(near[0], i, LAT);
+        publish(&mut w, i);
+    }
+    w.run_for(Duration::from_secs(5));
+    search_start(&mut w, 0, 16);
+    w.run_for(Duration::from_millis(900));
+    assert_eq!(search_found(&mut w, 0).len(), 4);
+    w.run_for(Duration::SECOND);
+    assert_eq!(search_found(&mut w, 0), [w.id(6)]);
+}
+
+/// Two of a search's paths meet at a relay `m`, which gives each the
+/// records it didn't give the other, its own or those of a link asked for
+/// each.
+///
+/// ```text
+///     a           c - 6, 7, 8        with `far`; else m is linked to
+///   /   \       /                    6 to 11 itself
+/// 0       m ---
+///   \   /       \
+///     b           d - 9, 10, 11
+/// ```
+#[test]
+fn paths_that_meet_share_the_records() {
+    for far in [false, true] {
+        let mut w = world(12);
+        // `m` asks the links closest to the hash.
+        let [c, d, m, a, b] = nearest(&w);
+        for (x, y) in [(0, a), (0, b), (a, m), (b, m), (m, c), (m, d)] {
+            w.link(x, y, LAT);
+        }
+        for i in 6..12 {
+            let to = match i {
+                _ if !far => m,
+                ..9 => c,
+                _ => d,
+            };
+            w.link(to, i, LAT);
+            publish(&mut w, i);
+        }
+        w.run_for(Duration::from_secs(5));
+        search_start(&mut w, 0, 6);
+        w.run_for(Duration::from_millis(900));
+        let mut found = search_found(&mut w, 0);
+        found.sort();
+        let mut want: Vec<ID> = (6..12).map(|i| w.id(i)).collect();
+        want.sort();
+        assert_eq!(found, want, "far {far}");
+    }
+}
+
+/// However many searches one link has a relay pass on, the answers to
+/// another link's come back.
+#[test]
+fn searches_of_one_link_do_not_evict_anothers() {
+    // 0 and 4 search through 1; the member 3 is linked to 2.
+    let mut w = world(5);
+    for (a, b) in [(0, 1), (1, 2), (2, 3), (4, 1)] {
+        w.link(a, b, LAT);
+    }
+    publish(&mut w, 3);
+    w.run_for(Duration::from_secs(5));
+    search_start(&mut w, 0, 16);
+    // They reach 1 after 0's request and before its answer.
+    w.run_for(Duration::from_millis(2));
+    let (net, now, relay) = (w.nodes[4].net, w.now, w.id(1));
+    for request_id in 0..1100 {
+        let msg = PeerIndexMessage {
+            body: Some(PiBody::SearchRequest(SearchRequest {
+                request_id,
+                hash: vec![9; 32],
+                limit: 16,
+                hops: 4,
+            })),
+        };
+        let port = ports::PEER_INDEX_PORT;
+        w.nodes[4]
+            .vpn
+            .send_proto(now, net, relay, port, port, &msg)
+            .unwrap();
+        // Within its link's queue.
+        if request_id % 50 == 49 {
+            w.service(4);
+        }
+    }
+    w.run_for(Duration::from_millis(500));
+    assert!(w.nodes[1].vpn.metrics().frames_sent >= 1100);
+    assert_eq!(search_found(&mut w, 0), [w.id(3)]);
 }

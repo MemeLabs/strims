@@ -15,12 +15,15 @@
 //!   and asks one more link for what is left of the share, at most
 //!   [`SEARCH_HOPS`] links from the searcher. Links that published the hash
 //!   are asked first, then the ones closest to it. Answers go back link by
-//!   link, and no host passes back more than the share it was asked for.
-//!   A search that found nothing within [`SEARCH_FLOOD_DELAY`], by a host
-//!   with no link that published the hash, is broadcast towards the hash:
-//!   every host it reaches answers with up to five records.
-//!   Answers are checked against the requested hash, and each host comes
-//!   out once as [`Event::PeerIndexHost`] until the search times out.
+//!   link, and no host passes back more than the share it was asked for,
+//!   nor a record that names the link it goes to or that link's own links.
+//!   A search that found fewer than [`SEARCH_FEW`] hosts, or only through
+//!   one of the links asked, within [`SEARCH_FLOOD_DELAY`] is broadcast
+//!   towards the hash: every host it reaches answers with up to five
+//!   records.
+//!   Answers are checked against the requested hash, and each host that
+//!   isn't the searcher or its link comes out once as
+//!   [`Event::PeerIndexHost`] until the search times out.
 //! - **Store** (`PeerIndexStore`): per network, records live 30 minutes
 //!   after they were last received. A record must be signed by the host it
 //!   names; a newer one replaces it, and an older unpublish is ignored. A
@@ -67,16 +70,22 @@ pub const SEARCH_PATHS: usize = 3;
 /// How many links from the searcher a search goes. A holder is one more,
 /// which a message can still reach ([`crate::message::MAX_MESSAGE_HOPS`]).
 pub const SEARCH_HOPS: usize = 4;
-/// How long a search without a link in the swarm waits for a record before
-/// it is broadcast.
+/// How long a search waits for answers before it is broadcast, if they
+/// were few.
 pub const SEARCH_FLOOD_DELAY: Duration = Duration::SECOND;
-/// Searches of other hosts whose answers this host passes back; past it
-/// the oldest goes.
-const PASSED_MAX: usize = 1024;
+/// The hosts a search must find not to be broadcast, or its limit if less.
+/// If it asked several links, those one named count for one less at most.
+pub const SEARCH_FEW: usize = 3;
+/// Searches one link asked whose answers this host passes back; past it
+/// that link's oldest goes.
+const PASSED_PER_LINK: usize = 256;
 /// How long a host passes back the answers to a search.
 const PASSED_TTL: Duration = Duration::from_secs(10);
 /// Distinct hosts reported per search.
 const SEARCH_SEEN_MAX: usize = 256;
+/// The longest record body taken: an answer of [`PEER_INDEX_SEARCH_LIMIT`]
+/// records fits a message.
+const RECORD_BODY_MAX: usize = 256;
 
 /// `sha256(key || salt)`: what a record advertises.
 pub fn peer_index_record_hash(key: &[u8], salt: &[u8]) -> [u8; 32] {
@@ -166,6 +175,9 @@ pub(crate) struct PeerIndexStore {
 /// must carry a 32-byte hash and host id and be signed by that host's own
 /// key, so that no key can advertise another host.
 fn validate(r: Record, unpublish: bool) -> Result<(ItemKey, Verified<RecordBody>), Error> {
+    if r.body.len() > RECORD_BODY_MAX {
+        return Err(Error::InvalidRecord("peer index record length"));
+    }
     let r = Verified::<RecordBody>::open(r)
         .map_err(|_| Error::InvalidRecord("peer index record signature"))?;
     if r.unpublish != unpublish {
@@ -176,6 +188,23 @@ fn validate(r: Record, unpublish: bool) -> Result<(ItemKey, Verified<RecordBody>
     let host = <[u8; 32]>::try_from(r.host_id.as_slice())
         .map_err(|_| Error::InvalidRecord("peer index host id length"))?;
     Ok(((hash, host), r))
+}
+
+/// The records of an answer to a search for `hash`, at most
+/// [`PEER_INDEX_SEARCH_LIMIT`] and up to the first that is no such record,
+/// and whether there was one.
+fn validate_answer(
+    records: Vec<Record>,
+    hash: &[u8; 32],
+) -> (Vec<(ID, Verified<RecordBody>)>, bool) {
+    let mut valid = Vec::new();
+    for r in records.into_iter().take(PEER_INDEX_SEARCH_LIMIT) {
+        match validate(r, false) {
+            Ok(((h, host), r)) if h == *hash => valid.push((ID::from_bytes(&host), r)),
+            _ => return (valid, true),
+        }
+    }
+    (valid, false)
 }
 
 /// Keeps `max` of `v`, drawn at random.
@@ -272,6 +301,19 @@ impl PeerIndexStore {
         requester: &ID,
         has_peer: impl Fn(&ID) -> bool,
     ) -> Vec<Record> {
+        self.eligible_holders(hash, requester, has_peer)
+            .into_iter()
+            .map(|(_, r)| r)
+            .collect()
+    }
+
+    /// [`Self::eligible`], with the holders.
+    fn eligible_holders(
+        &self,
+        hash: &[u8; 32],
+        requester: &ID,
+        has_peer: impl Fn(&ID) -> bool,
+    ) -> Vec<(ID, Record)> {
         let mut f = Filter::new(*requester);
         for (_, item) in self.items.range((*hash, [0; 32])..=(*hash, [0xff; 32])) {
             f.push(Holder {
@@ -281,7 +323,7 @@ impl PeerIndexStore {
         }
         f.iter()
             .filter(|h| h.id != *requester && has_peer(&h.id))
-            .map(|h| h.record.envelope().clone())
+            .map(|h| (h.id, h.record.envelope().clone()))
             .collect()
     }
 
@@ -353,24 +395,48 @@ pub(crate) struct Search {
     deadline: Time,
     /// Hosts already reported; bounded by `SEARCH_SEEN_MAX`.
     seen: BTreeSet<(ID, u16)>,
-    /// The hosts asked, and how many records each may still answer with.
+    limit: usize,
     /// Bounded by `SEARCH_PATHS`.
-    asked: BTreeMap<ID, usize>,
-    /// When to broadcast it if nothing was found (`Time::NIL`: not again).
+    asked: BTreeMap<ID, Asked>,
+    /// When to broadcast it if few were found (`Time::NIL`: not again).
     flood_at: Time,
     /// It was broadcast, so any host may answer.
     flooded: bool,
 }
 
-/// Another host's search that this host answered or passed on.
+/// A link a search asked.
+#[derive(Clone, Copy, Debug)]
+struct Asked {
+    /// How many records it may still answer with.
+    left: usize,
+    /// The hosts it was the first to name.
+    found: usize,
+}
+
+impl Search {
+    /// Whether the links asked found too few hosts. Where several were, no
+    /// one of them is enough unless the limit is lower; a broadcast by a
+    /// host with one link is that link's to answer too.
+    fn found_few(&self) -> bool {
+        let most = SEARCH_FEW - usize::from(self.asked.len() > 1);
+        let found: usize = self.asked.values().map(|a| a.found.min(most)).sum();
+        found < SEARCH_FEW.min(self.limit)
+    }
+}
+
+/// `(network, request id, the link that asked)`.
+type PassedKey = (NetworkId, u64, ID);
+
+/// A link's search that this host answered or passed on.
 #[derive(Debug)]
 struct Passed {
-    /// Who asked first; the answers go there.
-    from: ID,
-    /// The hosts asked for the rest. Bounded by the links.
-    asked: BTreeSet<ID>,
-    /// How many records may still be passed back.
-    left: usize,
+    hash: [u8; 32],
+    /// The link asked for the rest, and how many records of its may still
+    /// be passed back.
+    next: Option<(ID, usize)>,
+    /// The holders named to the link that asked. Bounded by the search's
+    /// limit.
+    sent: BTreeSet<ID>,
     at: Time,
 }
 
@@ -382,10 +448,10 @@ pub(crate) struct PeerIndexService {
     /// Bounded by the owner's calls.
     searches: SlotMap<PeerIndexSearchId, Search>,
     rids: BTreeMap<(NetworkId, u64), PeerIndexSearchId>,
-    /// Bounded by `PASSED_MAX`.
-    passed: BTreeMap<(NetworkId, u64), Passed>,
-    /// The keys of `passed`, oldest first.
-    passed_order: VecDeque<(NetworkId, u64)>,
+    /// Bounded by `PASSED_PER_LINK` a link.
+    passed: BTreeMap<PassedKey, Passed>,
+    /// The request ids of `passed`, by the link that asked, oldest first.
+    passed_order: BTreeMap<(NetworkId, ID), VecDeque<u64>>,
 }
 
 impl PeerIndexService {
@@ -394,27 +460,36 @@ impl PeerIndexService {
         self.publishers.values().any(|p| p.network == net)
     }
 
-    /// Remembers a search to pass back answers to `from`, dropping those
-    /// too old and, when full, the oldest.
-    fn pass(&mut self, now: Time, key: (NetworkId, u64), from: ID) {
-        while let Some(k) = self.passed_order.front() {
-            let old = self.passed.get(k).is_none_or(|p| now - p.at > PASSED_TTL);
-            if !old && self.passed.len() < PASSED_MAX {
-                break;
+    /// Remembers a search `from` asked, dropping those too old and, when
+    /// `from` has too many, its oldest.
+    fn pass(&mut self, now: Time, (net, rid, from): PassedKey, passed: Passed) {
+        let PeerIndexService {
+            passed: all,
+            passed_order,
+            ..
+        } = self;
+        passed_order.retain(|&(n, link), rids| {
+            let max = PASSED_PER_LINK - usize::from((n, link) == (net, from));
+            while let Some(&r) = rids.front() {
+                let key = (n, r, link);
+                let old = all.get(&key).is_none_or(|p| now - p.at > PASSED_TTL);
+                if !old && rids.len() <= max {
+                    break;
+                }
+                all.remove(&key);
+                rids.pop_front();
             }
-            self.passed.remove(k);
-            self.passed_order.pop_front();
-        }
-        self.passed_order.push_back(key);
-        self.passed.insert(
-            key,
-            Passed {
-                from,
-                asked: BTreeSet::new(),
-                left: 0,
-                at: now,
-            },
-        );
+            !rids.is_empty()
+        });
+        passed_order.entry((net, from)).or_default().push_back(rid);
+        all.insert((net, rid, from), passed);
+    }
+
+    /// Search `rid` as each link asked it, with that link.
+    fn passed(&self, net: NetworkId, rid: u64) -> impl Iterator<Item = (ID, &Passed)> {
+        self.passed
+            .range((net, rid, ID::MIN)..=(net, rid, ID::MAX))
+            .map(|(&(_, _, from), p)| (from, p))
     }
 }
 
@@ -554,6 +629,7 @@ impl<H: Copy> Host<H> {
             hash,
             deadline: now + timeout,
             seen: BTreeSet::new(),
+            limit,
             asked: BTreeMap::new(),
             flood_at: Time::NIL,
             flooded: false,
@@ -563,49 +639,50 @@ impl<H: Copy> Host<H> {
             return Ok(search);
         }
         let paths = SEARCH_PATHS.min(limit);
-        let (hosts, member) = self.search_next(net, &hash, &BTreeSet::new(), paths);
+        let hosts = self.search_next(net, &hash, &BTreeSet::new(), paths);
         let mut asked = BTreeMap::new();
         for (i, host) in hosts.iter().enumerate() {
             let share = limit / hosts.len() + usize::from(i < limit % hosts.len());
             self.search_ask(now, net, *host, rid, &hash, share, SEARCH_HOPS);
-            asked.insert(*host, share);
+            asked.insert(
+                *host,
+                Asked {
+                    left: share,
+                    found: 0,
+                },
+            );
         }
         if let Some(s) = self.peer_index.searches.get_mut(search) {
             s.asked = asked;
-            if !member {
-                s.flood_at = now + SEARCH_FLOOD_DELAY;
-            }
+            s.flood_at = now + SEARCH_FLOOD_DELAY;
         }
         Ok(search)
     }
 
     /// Up to `count` routed links but `skip` to ask for `hash`: ones that
-    /// published it, drawn at random, then the closest to it. Also returns
-    /// whether any link published it.
+    /// published it, drawn at random, then the closest to it.
     fn search_next(
         &mut self,
         net: NetworkId,
         hash: &[u8; 32],
         skip: &BTreeSet<ID>,
         count: usize,
-    ) -> (Vec<ID>, bool) {
+    ) -> Vec<ID> {
         let Some(n) = self.networks.get(net) else {
-            return (Vec::new(), false);
+            return Vec::new();
         };
         let (mut members, mut rest): (Vec<ID>, Vec<ID>) = n
             .routes
             .iter()
             .map(|r| r.id)
+            .filter(|id| !skip.contains(id))
             .partition(|id| n.peer_index.contains(hash, id));
-        let member = !members.is_empty();
-        members.retain(|id| !skip.contains(id));
-        rest.retain(|id| !skip.contains(id));
         let target = ID::from_bytes(hash);
         rest.sort_by_key(|id| *id ^ target);
         sample(&mut self.rng, &mut members, count);
         members.extend(rest);
         members.truncate(count);
-        (members, member)
+        members
     }
 
     /// Sends `msg` to the link to `host` alone.
@@ -647,8 +724,8 @@ impl<H: Copy> Host<H> {
     }
 
     /// A request with a limit, from the link to `src`: answers it, and asks
-    /// one more link for the rest. A request that comes again over another
-    /// path is only passed on, as this host's records are on their way.
+    /// one more link for the rest. Links that ask for the same search are
+    /// each given other records, and another link is asked for each.
     #[allow(clippy::too_many_arguments)]
     fn search_asked(
         &mut self,
@@ -660,73 +737,190 @@ impl<H: Copy> Host<H> {
         limit: usize,
         hops: usize,
     ) {
-        let key = (net, rid);
-        if self.peer_index.rids.contains_key(&key) {
+        if self.peer_index.rids.contains_key(&(net, rid)) {
             return;
         }
-        let limit = limit.min(PEER_INDEX_SEARCH_LIMIT);
-        let mut left = limit;
-        if !self.peer_index.passed.contains_key(&key) {
-            self.peer_index.pass(now, key, src);
-            let Some(n) = self.networks.get(net) else {
+        let mut skip = BTreeSet::from([src]);
+        let mut named = BTreeSet::new();
+        for (from, p) in self.peer_index.passed(net, rid) {
+            if from == src {
                 return;
-            };
-            let known = n.announcer.links_of(&src);
-            let mut records = n.peer_index.eligible(hash, &src, |id| {
-                n.link_to(id).is_some() && known.binary_search(id).is_err()
-            });
-            sample(&mut self.rng, &mut records, limit);
-            left -= records.len();
-            if !records.is_empty() {
-                let msg = PeerIndexMessage {
-                    body: Some(Body::SearchResponse(SearchResponse {
-                        request_id: rid,
-                        records,
-                        path: Vec::new(),
-                    })),
-                };
-                self.peer_index_send_to(now, net, &src, &msg);
             }
+            skip.insert(from);
+            skip.extend(p.next.map(|(host, _)| host));
+            named.extend(p.sent.iter().copied());
         }
-        if left == 0 || hops <= 1 {
-            return;
-        }
-        let Some(p) = self.peer_index.passed.get(&key) else {
-            return;
-        };
-        let mut skip = p.asked.clone();
-        skip.extend([src, p.from]);
-        let (next, _) = self.search_next(net, hash, &skip, 1);
-        let Some(&host) = next.first() else {
+        let Some(n) = self.networks.get(net) else {
             return;
         };
-        if let Some(p) = self.peer_index.passed.get_mut(&key) {
-            p.asked.insert(host);
-            p.left += left;
+        let known = n.announcer.links_of(&src);
+        let mut found = n.peer_index.eligible_holders(hash, &src, |id| {
+            n.link_to(id).is_some() && known.binary_search(id).is_err() && !named.contains(id)
+        });
+        let limit = limit.min(PEER_INDEX_SEARCH_LIMIT);
+        sample(&mut self.rng, &mut found, limit);
+        let left = limit - found.len();
+        let (sent, records): (BTreeSet<ID>, Vec<Record>) = found.into_iter().unzip();
+        let next = if left > 0 && hops > 1 {
+            self.search_next(net, hash, &skip, 1).first().copied()
+        } else {
+            None
+        };
+        self.peer_index.pass(
+            now,
+            (net, rid, src),
+            Passed {
+                hash: *hash,
+                next: next.map(|host| (host, left)),
+                sent,
+                at: now,
+            },
+        );
+        if !records.is_empty() {
+            let msg = PeerIndexMessage {
+                body: Some(Body::SearchResponse(SearchResponse {
+                    request_id: rid,
+                    records,
+                    path: Vec::new(),
+                })),
+            };
+            self.peer_index_send_to(now, net, &src, &msg);
         }
-        self.search_ask(now, net, host, rid, hash, left, hops.min(SEARCH_HOPS) - 1);
+        if let Some(host) = next {
+            self.search_ask(now, net, host, rid, hash, left, hops.min(SEARCH_HOPS) - 1);
+        }
     }
 
-    /// Passes an answer from `src` back to who asked, within what was asked
-    /// for.
-    fn search_answered(&mut self, now: Time, net: NetworkId, src: ID, mut r: SearchResponse) {
-        let Some(p) = self.peer_index.passed.get_mut(&(net, r.request_id)) else {
+    /// Passes an answer from `src` back to the link it was asked for,
+    /// within what was asked for.
+    fn search_answered(&mut self, now: Time, net: NetworkId, src: ID, r: SearchResponse) {
+        let rid = r.request_id;
+        let mut to = None;
+        let mut named = BTreeSet::new();
+        for (from, p) in self.peer_index.passed(net, rid) {
+            if let Some((host, left)) = p.next
+                && host == src
+                && left > 0
+                && now - p.at <= PASSED_TTL
+            {
+                to = Some((from, p.hash));
+            }
+            named.extend(p.sent.iter().copied());
+        }
+        let Some((to, hash)) = to.filter(|_| r.path.len() < SEARCH_HOPS) else {
             return;
         };
-        if !p.asked.contains(&src) || now - p.at > PASSED_TTL || r.path.len() >= SEARCH_HOPS {
+        let (mut found, invalid) = validate_answer(r.records, &hash);
+        let Some(n) = self.networks.get(net) else {
+            return;
+        };
+        let known = n.announcer.links_of(&to);
+        found.retain(|(id, _)| *id != to && known.binary_search(id).is_err() && named.insert(*id));
+        let Some(p) = self.peer_index.passed.get_mut(&(net, rid, to)) else {
+            return;
+        };
+        let Some((_, left)) = &mut p.next else {
+            return;
+        };
+        found.truncate(*left);
+        *left = if invalid { 0 } else { *left - found.len() };
+        if found.is_empty() {
             return;
         }
-        r.records.truncate(p.left);
-        if r.records.is_empty() {
-            return;
-        }
-        p.left -= r.records.len();
-        let from = p.from;
-        r.path.push(src.to_bytes().to_vec());
+        p.sent.extend(found.iter().map(|(id, _)| *id));
+        let mut path = r.path;
+        path.push(src.to_bytes().to_vec());
         let msg = PeerIndexMessage {
-            body: Some(Body::SearchResponse(r)),
+            body: Some(Body::SearchResponse(SearchResponse {
+                request_id: rid,
+                records: found.into_iter().map(|(_, r)| r.into_envelope()).collect(),
+                path,
+            })),
         };
-        self.peer_index_send_to(now, net, &from, &msg);
+        self.peer_index_send_to(now, net, &to, &msg);
+    }
+
+    /// An answer to this host's own search.
+    fn search_response(
+        &mut self,
+        now: Time,
+        net: NetworkId,
+        search: PeerIndexSearchId,
+        msg: &Inbound<'_>,
+        r: SearchResponse,
+    ) {
+        let (Some(s), Some(n)) = (
+            self.peer_index.searches.get_mut(search),
+            self.networks.get_mut(net),
+        ) else {
+            return;
+        };
+        let mut asked = s.asked.get_mut(&msg.src).filter(|_| msg.hops == 1);
+        if !s.flooded && asked.as_ref().is_none_or(|a| a.left == 0) {
+            return;
+        }
+        let (mut records, invalid) = validate_answer(r.records, &s.hash);
+        if let Some(a) = &mut asked {
+            if !s.flooded {
+                records.truncate(a.left);
+            }
+            a.left = if invalid {
+                0
+            } else {
+                a.left.saturating_sub(records.len())
+            };
+        }
+        if records.is_empty() {
+            return;
+        }
+        // Responders only list holders that are their own links, so each is
+        // a learned link (`Routing::Learned`): the app's next message is
+        // usually to that holder.
+        if self.config.routing == crate::Routing::Learned {
+            // Who is linked to the holders, then who passed it on.
+            let path: Vec<ID> = r
+                .path
+                .iter()
+                .filter(|_| asked.is_some())
+                .take(SEARCH_HOPS)
+                .filter_map(|id| Some(ID::from_bytes(id.as_slice().try_into().ok()?)))
+                .chain([msg.src])
+                .collect();
+            if let Some(&at) = path.first() {
+                for (holder, _) in &records {
+                    n.topology.learn_edge(now, at, *holder);
+                }
+            }
+            for (a, b) in path.iter().zip(path.iter().skip(1)) {
+                n.topology.learn_edge(now, *a, *b);
+            }
+        }
+        let mut found = Vec::new();
+        for (host_id, rec) in records {
+            let h = PeerIndexHost {
+                timestamp: Time::from_unix(rec.timestamp, 0),
+                host_id,
+                // Ports are 16 bits; higher bits are ignored.
+                port: rec.port as u16,
+            };
+            if host_id != self.id
+                && n.link_to(&host_id).is_none()
+                && s.seen.len() < SEARCH_SEEN_MAX
+                && s.seen.insert((host_id, h.port))
+            {
+                found.push(h);
+            }
+        }
+        if let Some(a) = asked {
+            a.found += found.len();
+        }
+        for host in found {
+            self.push_event(Event::PeerIndexHost {
+                network: net,
+                search,
+                host,
+            });
+        }
     }
 
     /// Broadcasts a search towards its hash.
@@ -860,72 +1054,11 @@ impl<H: Copy> Host<H> {
                     M_STD_FLAGS,
                 )
             }
-            Some(Body::SearchResponse(mut r)) => {
-                let Some(&search) = self.peer_index.rids.get(&(net, r.request_id)) else {
-                    if msg.hops == 1 {
-                        self.search_answered(now, net, msg.src, r);
-                    }
-                    return Ok(());
-                };
-                // Who is linked to the holders, then who passed it on.
-                let path: Vec<ID> = r
-                    .path
-                    .iter()
-                    .take(SEARCH_HOPS)
-                    .filter_map(|id| Some(ID::from_bytes(id.as_slice().try_into().ok()?)))
-                    .chain([msg.src])
-                    .collect();
-                let mut found = Vec::new();
-                let mut hinted = Vec::new();
-                if let Some(s) = self.peer_index.searches.get_mut(search) {
-                    if !s.flooded {
-                        let left = s.asked.get_mut(&msg.src).filter(|_| msg.hops == 1);
-                        let Some(left) = left else {
-                            return Ok(());
-                        };
-                        r.records.truncate(*left);
-                        *left -= r.records.len();
-                    }
-                    for rec in r.records {
-                        let Ok(((hash, host), rec)) = validate(rec, false) else {
-                            continue;
-                        };
-                        if hash != s.hash {
-                            continue;
-                        }
-                        let h = PeerIndexHost {
-                            timestamp: Time::from_unix(rec.timestamp, 0),
-                            host_id: ID::from_bytes(&host),
-                            // Ports are 16 bits; higher bits are ignored.
-                            port: rec.port as u16,
-                        };
-                        hinted.push(h.host_id);
-                        if s.seen.len() < SEARCH_SEEN_MAX && s.seen.insert((h.host_id, h.port)) {
-                            found.push(h);
-                        }
-                    }
-                }
-                // Responders only list holders that are their own links, so
-                // each is a learned link (`Routing::Learned`): the app's
-                // next message is usually to that holder.
-                if self.config.routing == crate::Routing::Learned
-                    && let Some(n) = self.networks.get_mut(net)
-                {
-                    if let Some(&at) = path.first() {
-                        for holder in hinted {
-                            n.topology.learn_edge(now, at, holder);
-                        }
-                    }
-                    for (a, b) in path.iter().zip(path.iter().skip(1)) {
-                        n.topology.learn_edge(now, *a, *b);
-                    }
-                }
-                for host in found {
-                    self.push_event(Event::PeerIndexHost {
-                        network: net,
-                        search,
-                        host,
-                    });
+            Some(Body::SearchResponse(r)) => {
+                if let Some(&search) = self.peer_index.rids.get(&(net, r.request_id)) {
+                    self.search_response(now, net, search, msg, r);
+                } else if msg.hops == 1 {
+                    self.search_answered(now, net, msg.src, r);
                 }
                 Ok(())
             }
@@ -966,7 +1099,7 @@ impl<H: Copy> Host<H> {
         for (k, s) in self.peer_index.searches.iter_mut() {
             if !s.flood_at.is_nil() && !now.before(s.flood_at) {
                 s.flood_at = Time::NIL;
-                if s.seen.is_empty() {
+                if s.found_few() {
                     flood.push(k);
                 }
             }
@@ -994,8 +1127,8 @@ impl<H: Copy> Host<H> {
 
     pub(crate) fn peer_index_network_removed(&mut self, net: NetworkId) {
         self.peer_index.publishers.retain(|_, p| p.network != net);
-        self.peer_index.passed.retain(|&(n, _), _| n != net);
-        self.peer_index.passed_order.retain(|&(n, _)| n != net);
+        self.peer_index.passed.retain(|&(n, _, _), _| n != net);
+        self.peer_index.passed_order.retain(|&(n, _), _| n != net);
         let searches: Vec<PeerIndexSearchId> = self
             .peer_index
             .searches
@@ -1236,6 +1369,84 @@ mod tests {
         assert_eq!(s.get(&[6; 32], &ID::MIN, |_| true).len(), 1);
     }
 
+    /// A link that answers with an invalid record is taken no more records
+    /// from, and the others are.
+    #[test]
+    fn an_invalid_record_ends_its_senders_share() {
+        use strims_vnic::WriterId;
+
+        use crate::network::Link;
+
+        let mut vnic = crate::VnicHost::<u16>::new(
+            key_from_seed(&[1; 32]),
+            strims_vnic::HostConfig::default(),
+            strims_base::rng::det_rng(1),
+        )
+        .unwrap();
+        let mut host = Host::<u16>::new(
+            &mut vnic,
+            crate::Config::default(),
+            strims_base::rng::det_rng(2),
+        )
+        .unwrap();
+        let net = host.add_network(&mut vnic, b"net").unwrap();
+        let mut keys: SlotMap<PeerKey, ()> = SlotMap::with_key();
+        let mut writers: SlotMap<WriterId, ()> = SlotMap::with_key();
+        let links = [ID([1; 4]), ID([2; 4])];
+        for host_id in links {
+            let link = Link {
+                host_id,
+                prefix: None,
+                src_port: 1,
+                writer: writers.insert(()),
+                max_body: 1000,
+                queue: VecDeque::new(),
+                queued_bytes: 0,
+                routed: false,
+                dropped_at: Time::NIL,
+            };
+            let n = host.networks.get_mut(net).unwrap();
+            n.insert_link(keys.insert(()), link);
+        }
+        let search = host
+            .peer_index_search(now(), net, b"swarm", b"", 16)
+            .unwrap();
+        let request_id = host.peer_index.searches[search].rid;
+        let hash = peer_index_record_hash(b"swarm", b"");
+        let mut answer = |src: ID, records: Vec<Record>| {
+            let body = prost::Message::encode_to_vec(&PeerIndexMessage {
+                body: Some(Body::SearchResponse(SearchResponse {
+                    request_id,
+                    records,
+                    path: Vec::new(),
+                })),
+            });
+            let msg = Inbound {
+                header: crate::MessageHeader::default(),
+                src,
+                hops: 1,
+                lead: 1,
+                verified: None,
+                link: None,
+                body: &body,
+            };
+            host.peer_index_handle(now(), net, &msg).unwrap();
+            let mut found = Vec::new();
+            while let Some(e) = host.poll_event() {
+                if let Event::PeerIndexHost { host, .. } = e {
+                    found.push(host.host_id);
+                }
+            }
+            found
+        };
+        let [(r3, id3), (r4, _), (r5, id5)] =
+            [3, 4, 5].map(|seed| record(seed, &hash, 0, now().unix()));
+        let bad = signed(6, body(&r4));
+        assert_eq!(answer(links[0], vec![r3, bad, r4.clone()]), [id3]);
+        assert!(answer(links[0], vec![r4]).is_empty());
+        assert_eq!(answer(links[1], vec![r5]), [id5]);
+    }
+
     #[test]
     fn records_must_be_signed_by_their_host() {
         let hash = [3u8; 32];
@@ -1246,6 +1457,12 @@ mod tests {
         let mut short = body(&r);
         short.hash = vec![1; 31];
         assert!(validate(signed(1, short), false).is_err());
+        let mut long = body(&r);
+        long.hash = vec![1; RECORD_BODY_MAX];
+        assert_eq!(
+            validate(signed(1, long), false).err(),
+            Some(Error::InvalidRecord("peer index record length"))
+        );
     }
 
     /// A publish can't be replayed as an unpublish, nor the reverse.

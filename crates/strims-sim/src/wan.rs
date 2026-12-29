@@ -9681,6 +9681,51 @@ mod tests {
         }
     }
 
+    /// A closed channel's peer that was sent all of it reads its end, not a
+    /// reset.
+    #[test]
+    fn a_closed_channel_with_nothing_missing_ends_in_a_fin() {
+        let mut sim = build();
+        let end = Rc::new(Cell::new(None));
+        let out = end.clone();
+        sim.host("a", move || {
+            let out = out.clone();
+            async move {
+                let l = TcpListener::bind("0.0.0.0:9000").await?;
+                let (mut s, _) = l.accept().await?;
+                let mut buf = Vec::new();
+                let read = s.read_to_end(&mut buf).await;
+                out.set(Some(read.map_err(|e| e.kind())));
+                Ok(())
+            }
+        });
+        let local = Rc::new(Cell::new(None));
+        let conn = local.clone();
+        sim.client("b", async move {
+            let mut s = TcpStream::connect(("a", 9000)).await?;
+            conn.set(Some((s.local_addr()?, s.peer_addr()?)));
+            s.write_all(&[7; 100]).await?;
+            tokio::time::sleep(StdDuration::from_secs(1)).await;
+            drop(s);
+            tokio::time::sleep(StdDuration::from_secs(1)).await;
+            Ok(())
+        });
+        let fiber = Site::new(City::Frankfurt, Access::Fiber);
+        let s = spec(&[("a", fiber), ("b", fiber)]);
+        let mut wan = Scheduler::new(&sim, &s, QUIET, 1, None).unwrap();
+        loop {
+            wan.walk(&sim).unwrap();
+            if let Some(c) = local.take() {
+                wan.closing.insert(c);
+            }
+            if sim.step().unwrap() {
+                break;
+            }
+        }
+        assert_eq!(end.take(), Some(Ok(100)));
+        assert!(wan.closing.is_empty());
+    }
+
     /// A channel's socket that closes within a step closes after the
     /// step's writes, as a Firefox, a Chromium and str0m: a message the
     /// page sent 50 µs into the step goes through the association, a

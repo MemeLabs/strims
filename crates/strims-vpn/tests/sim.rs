@@ -226,6 +226,7 @@ fn run(seed: u64) -> (Report, Vec<String>) {
             continue;
         };
         let (net, now, id) = (w.nodes[a].net, w.now, w.id(b));
+        let lost = w.frames_lost;
         let node = &mut w.nodes[a];
         node.vpn.connect(&node.vnic, now, net, id).unwrap().unwrap();
         w.service(a);
@@ -248,7 +249,12 @@ fn run(seed: u64) -> (Report, Vec<String>) {
             .collect();
         assert_eq!(closed.len(), 1, "{ev:?}");
         if w.linked(a, b) && w.nodes[a].vnic.has_peer(&id) {
-            assert!(matches!(closed[0], ExchangeOutcome::RemoteConnected));
+            // The answer that says so may be lost.
+            assert!(
+                matches!(closed[0], ExchangeOutcome::RemoteConnected)
+                    || (matches!(closed[0], ExchangeOutcome::TimedOut) && w.frames_lost > lost),
+                "{closed:?}"
+            );
             r.exchanges_linked += 1;
         }
     }
@@ -921,10 +927,12 @@ fn sweep_run(s: Scenario) -> (SweepReport, Vec<String>) {
         w.service(holder);
         w.run_for(Duration::from_secs(2));
         let holder_id = w.id(holder);
+        // A search doesn't look for the searcher's links.
+        let far = (0..n).filter(|&i| dist[i][holder] > 1).count();
         let mut searchers = Vec::new();
-        while searchers.len() < s.lookups {
+        while searchers.len() < s.lookups.min(far) {
             let s = pick(&mut w, holder);
-            if searchers.contains(&s) {
+            if searchers.contains(&s) || dist[s][holder] == 1 {
                 continue;
             }
             let (net, now) = (w.nodes[s].net, w.now);
@@ -937,15 +945,13 @@ fn sweep_run(s: Scenario) -> (SweepReport, Vec<String>) {
         }
         w.run_for(Duration::from_secs(5));
         for s in searchers {
-            // A search doesn't look for the searcher's links.
-            let found = dist[s][holder] == 1
-                || w.take_events(s).iter().any(
-                    |e| matches!(e, Event::PeerIndexHost { host, .. } if host.host_id == holder_id),
-                );
+            let found = w.take_events(s).iter().any(
+                |e| matches!(e, Event::PeerIndexHost { host, .. } if host.host_id == holder_id),
+            );
             r.pi.add(found);
         }
     }
-    r.pi_frames = (frames_sent(&w) - f0) / r.pi.of as u64;
+    r.pi_frames = (frames_sent(&w) - f0) / r.pi.of.max(1) as u64;
     (r, w.trace)
 }
 
