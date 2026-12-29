@@ -1,0 +1,186 @@
+// Copyright 2026 Strims contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+package gg.strims.app.rpc
+
+import com.squareup.wire.Message
+import com.squareup.wire.ProtoAdapter
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.Buffer
+import okio.ByteString
+import strims.rpc.Call
+import strims.rpc.Cancel
+import strims.rpc.Error
+
+class RpcException(message: String, val code: Int) : IOException(message)
+
+/** Calls to a node's frontend API over a WebSocket. */
+class RpcClient(address: String, http: OkHttpClient = defaultHttp) : AutoCloseable {
+  private class Pending(val responses: Channel<Call>)
+
+  private val lock = Any()
+  private val pending = HashMap<Long, Pending>()
+  private var nextId = 0L
+  private var failure: IOException? = null
+  private val opened = CompletableDeferred<Unit>()
+  private val frames = FrameReader(MAX_MESSAGE_BYTES)
+
+  private val socket: WebSocket =
+    http.newWebSocket(
+      Request.Builder().url(address).build(),
+      object : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+          opened.complete(Unit)
+        }
+
+        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+          try {
+            frames.push(bytes, ::dispatch)
+          } catch (e: IOException) {
+            fail(e)
+            webSocket.cancel()
+          }
+        }
+
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+          webSocket.close(1000, null)
+          fail(IOException("connection closed"))
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) =
+          fail(t as? IOException ?: IOException(t))
+      },
+    )
+
+  /** A call with one response. */
+  suspend fun <T : Message<T, *>> unary(
+    method: String,
+    request: Message<*, *>,
+    response: ProtoAdapter<T>,
+    timeout: Duration = 5.seconds,
+  ): T = withTimeout(timeout) {
+    opened.await()
+    val (id, call) = start(method, request)
+    var done = false
+    try {
+      val res = call.responses.receive()
+      done = true
+      when (res.kind) {
+        Call.Kind.CALL_KIND_DEFAULT -> response.decode(res.argument)
+        Call.Kind.CALL_KIND_ERROR -> throw toException(res)
+        else -> throw IOException("unexpected response ${res.kind}")
+      }
+    } finally {
+      finish(id, cancel = !done)
+    }
+  }
+
+  /** A call with a stream of responses, cancelled with its collector. */
+  fun <T : Message<T, *>> stream(
+    method: String,
+    request: Message<*, *>,
+    response: ProtoAdapter<T>,
+  ): Flow<T> = flow {
+    opened.await()
+    val (id, call) = start(method, request)
+    var done = false
+    try {
+      for (res in call.responses) {
+        when (res.kind) {
+          Call.Kind.CALL_KIND_DEFAULT -> emit(response.decode(res.argument))
+          Call.Kind.CALL_KIND_CLOSE -> {
+            done = true
+            return@flow
+          }
+          Call.Kind.CALL_KIND_ERROR -> {
+            done = true
+            throw toException(res)
+          }
+          else -> throw IOException("unexpected response ${res.kind}")
+        }
+      }
+    } finally {
+      finish(id, cancel = !done)
+    }
+  }
+
+  override fun close() {
+    fail(IOException("connection closed"))
+    socket.close(1000, null)
+  }
+
+  private fun start(method: String, request: Message<*, *>): Pair<Long, Pending> {
+    val call = Pending(Channel(Channel.UNLIMITED))
+    val id = synchronized(lock) {
+      failure?.let { throw it }
+      (++nextId).also { pending[it] = call }
+    }
+    send(Call(id = id, method = method, argument = request.encodeByteString()))
+    return id to call
+  }
+
+  private fun finish(id: Long, cancel: Boolean) {
+    val live = synchronized(lock) { pending.remove(id) != null && failure == null }
+    if (cancel && live) {
+      val callId = synchronized(lock) { ++nextId }
+      send(
+        Call(
+          id = callId,
+          parent_id = id,
+          method = "CANCEL",
+          kind = Call.Kind.CALL_KIND_CANCEL,
+          argument = Cancel().encodeByteString(),
+        )
+      )
+    }
+  }
+
+  private fun send(call: Call) {
+    val bytes = Call.ADAPTER.encode(call)
+    val frame = Buffer()
+    writeVarint(frame, bytes.size)
+    socket.send(frame.write(bytes).readByteString())
+  }
+
+  private fun dispatch(frame: ByteString) {
+    val call = Call.ADAPTER.decode(frame)
+    synchronized(lock) { pending[call.parent_id] }?.responses?.trySend(call)
+  }
+
+  private fun fail(e: IOException) {
+    val calls = synchronized(lock) {
+      if (failure != null) return
+      failure = e
+      pending.values.toList().also { pending.clear() }
+    }
+    opened.completeExceptionally(e)
+    calls.forEach { it.responses.close(e) }
+  }
+
+  private fun toException(res: Call): RpcException {
+    val error = Error.ADAPTER.decode(res.argument)
+    return RpcException(error.message, error.code)
+  }
+
+  companion object {
+    /** The most a frontend call's message holds: strims-rpc's Config::frontend. */
+    private const val MAX_MESSAGE_BYTES = 10 * 1024 * 1024
+
+    val defaultHttp: OkHttpClient by lazy {
+      OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).build()
+    }
+  }
+}

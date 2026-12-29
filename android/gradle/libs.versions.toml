@@ -1,0 +1,19 @@
+[versions]
+agp = "9.5.3"
+kotlin = "2.5.0"
+wire = "7.2.2"
+
+[libraries]
+activity-compose = "androidx.activity:activity-compose:1.13.1"
+compose-bom = "androidx.compose:compose-bom:2026.12.00"
+compose-foundation = { module = "androidx.compose.foundation:foundation" }
+coroutines = "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0"
+junit = "junit:junit:4.13.2"
+okhttp = "com.squareup.okhttp3:okhttp:5.5.1"
+wire-runtime = { module = "com.squareup.wire:wire-runtime", version.ref = "wire" }
+
+[plugins]
+android = { id = "com.android.application", version.ref = "agp" }
+compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+kotlin = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+wire = { id = "com.squareup.wire", version.ref = "wire" }
