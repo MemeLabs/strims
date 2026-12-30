@@ -106,21 +106,24 @@ module.exports = (env, argv) => {
   };
 
   // The storybook's mock emote images, which the mocks hand the UI as bytes
-  // (an emote's, a network's icon), are inlined as data URLs, whose bytes
-  // the mocks read without a request (fixtures' imageBytes).
-  const mockEmotes = path.resolve(__dirname, "src", "devtools", "mocks", "chat", "emotes");
+  // (an emote's, a modifier's, a network's icon), are inlined as data URLs,
+  // whose bytes the mocks read without a request (fixtures' imageBytes).
+  const mockImages = [
+    path.resolve(__dirname, "src", "devtools", "mocks", "chat", "emotes"),
+    path.resolve(__dirname, "assets", "chat", "modifiers"),
+  ];
 
   const sharedRules = [
     scriptModuleRule,
     styleModuleRule,
     {
-      test: /\.png$/i,
-      include: [mockEmotes],
+      test: /\.(png|svg)$/i,
+      include: mockImages,
       type: "asset/inline",
     },
     {
       test: /\.(png|jpg|gif|woff|woff2|eot|ttf|svg)$/i,
-      exclude: [mockEmotes],
+      exclude: mockImages,
       type: "asset/resource",
     },
     {

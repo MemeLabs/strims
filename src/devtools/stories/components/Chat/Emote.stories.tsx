@@ -17,7 +17,7 @@ import ChatEmoteForm, { ChatEmoteFormData } from "../../../../pages/Settings/Cha
 import { toEmoteProps } from "../../../../pages/Settings/Chat/utils";
 import { MockChat, RoomProvider, RoomStyles } from "../../../contexts/Chat";
 import { replay } from "../../../mocks/chat/MessageEmitter";
-import { emoteNames, modifierNames } from "../../../mocks/chat/assetBundle";
+import assetBundle, { emoteNames, modifierNames } from "../../../mocks/chat/assetBundle";
 import imgBrick from "../../../mocks/chat/emotes/static/Brick.png";
 import { chatMessage } from "../../../mocks/chat/messages";
 import ChatService from "../../../mocks/chat/service";
@@ -73,6 +73,49 @@ const modifierCells = (name: string): Cell[] => [
     props: { name, modifiers: ["wide", "flip", "spin"], shouldAnimateForever: true },
   },
 ];
+
+// Modifiers alone and stacked, each in a cell of a fixed size with its emote at
+// whole pixels, for hack/emote-compare/compare.py to shoot at chosen times.
+const nativeReference = ["FeelsGoodMan", "PeepoRun"].flatMap((name) =>
+  [
+    [],
+    ...modifierNames.map((m) => [m]),
+    ["wide", "spin"],
+    ["spin", "wide"],
+    ["love", "wide"],
+    ["wide", "gold"],
+    ["angel", "love", "spin"],
+  ].map((modifiers) => ({ name, modifiers }))
+);
+
+// The room's asset bundle as an app receives it, for compare.py to read.
+const AssetBundleData: React.FC = () => {
+  const [data, setData] = useState("");
+  useEffect(() => {
+    void assetBundle().then((b) => setData(Base64.fromUint8Array(AssetBundle.encode(b).finish())));
+  }, []);
+  return <script type="application/octet-stream" id="asset-bundle" data-base64={data} />;
+};
+
+const NativeReference: React.FC = () => (
+  <MockChat chat={() => new ChatService(replay([]))}>
+    <RoomProvider>
+      <RoomStyles className="chat_story_reference">
+        {nativeReference.map(({ name, modifiers }) => {
+          const code = [name, ...modifiers].join(":");
+          return (
+            <div key={code} className="chat_story_reference__cell" data-emote={code}>
+              <Emote name={name} modifiers={modifiers} shouldAnimateForever>
+                {name}
+              </Emote>
+            </div>
+          );
+        })}
+        <AssetBundleData />
+      </RoomStyles>
+    </RoomProvider>
+  </MockChat>
+);
 
 // A line of text with emotes in it, as a message body lays them out.
 const Line: React.FC<{ compactSpacing?: boolean }> = ({ compactSpacing }) => (
@@ -232,6 +275,7 @@ const stories: Story[] = [
     name: "Animated modifiers",
     component: () => <EmoteGrid cells={modifierCells("PeepoRun")} />,
   },
+  { name: "Native reference", component: NativeReference },
   {
     name: "Modifiers hidden",
     component: () => (

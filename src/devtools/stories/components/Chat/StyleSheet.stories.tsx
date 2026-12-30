@@ -5,9 +5,11 @@ import "./chat.stories.scss";
 
 import React, { useEffect } from "react";
 
+import { Modifier } from "../../../../apis/strims/chat/v1/chat.pb";
 import { useRoom } from "../../../../contexts/Chat";
 import { MessageList, MockChat, RoomProvider, RoomStyles } from "../../../contexts/Chat";
 import { peerKey, replay } from "../../../mocks/chat/MessageEmitter";
+import assetBundle from "../../../mocks/chat/assetBundle";
 import { chatMessage } from "../../../mocks/chat/messages";
 import ChatService, { ChatServiceOptions } from "../../../mocks/chat/service";
 import { Story } from "../../../storybook";
@@ -52,6 +54,41 @@ const SelectPeers: React.FC<{ aliases: string[] }> = ({ aliases }) => {
   useEffect(() => aliases.forEach((a) => toggleSelectedPeer(peerKey(a), true)), []);
   return null;
 };
+
+// Style sheets StyleSheet refuses whole, each of which would hide or uncover
+// the emote were any of its rules kept.
+const refused: Record<string, string> = {
+  selector: ".this { transform: scale(2); } .chat { display: none; }",
+  position: ".this { position: fixed; top: 0; }",
+  asset: '.this { transform: scale(2); background: url("http://www.example.com/test.png"); }',
+};
+
+const refusedMessages = Object.keys(refused).map((name) =>
+  chatMessage("soadsoap", `${name}: PeepoRun:${name}`, (e) => ({
+    emotes: [e.emote("PeepoRun", [name])],
+  }))
+);
+
+const refusedBundle = async () => {
+  const bundle = await assetBundle();
+  bundle.modifiers = Object.entries(refused).map(
+    ([name, css], i) => new Modifier({ id: BigInt(9000 + i), name, styleSheet: { css } })
+  );
+  return bundle;
+};
+
+const Refused: React.FC = () => (
+  <MockChat chat={() => new ChatService(replay([]), { assetBundle: refusedBundle })}>
+    <RoomProvider>
+      <RoomStyles className="chat_story chat_story--messages">
+        <p className="chat_story__caption">
+          modifiers whose style sheets are refused: plain emotes
+        </p>
+        <MessageList messages={refusedMessages} />
+      </RoomStyles>
+    </RoomProvider>
+  </MockChat>
+);
 
 interface StyledProps {
   options?: ChatServiceOptions;
@@ -146,6 +183,7 @@ const stories: Story[] = [
       />
     ),
   },
+  { name: "Refused modifiers", component: Refused },
 ];
 
 export default stories;

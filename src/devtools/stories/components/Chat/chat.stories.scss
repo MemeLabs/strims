@@ -118,3 +118,21 @@
     word-break: break-all;
   }
 }
+
+// Cells the size of hack/emote-compare/compare.py's pictures.
+.chat.chat_story_reference {
+  display: block;
+  width: 1200px;
+  height: auto;
+
+  .chat_story_reference__cell {
+    box-sizing: border-box;
+    float: left;
+    width: 200px;
+    height: 120px;
+    padding: 45px 0 0 82px;
+    text-align: left;
+    white-space: nowrap;
+    background: #1b1b1b;
+  }
+}
