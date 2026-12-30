@@ -14,6 +14,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,6 +42,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -51,7 +54,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import gg.strims.app.R
 import gg.strims.app.chat.ChatActions
 import gg.strims.app.chat.ChatState
@@ -63,6 +65,7 @@ import gg.strims.app.ui.Icons
 import gg.strims.app.ui.LocalChatOnLeft
 import gg.strims.app.ui.Text
 import gg.strims.app.ui.tr
+import java.text.NumberFormat
 import java.util.Calendar
 import java.util.Date
 import kotlin.math.roundToInt
@@ -86,7 +89,7 @@ fun RoomMenu(
   drawer: DrawerState,
   initialTab: MenuTab,
   onClose: () -> Unit,
-) = BoxWithConstraints(Modifier.fillMaxSize()) {
+) = BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
   val width = if (locked) maxWidth else minOf(maxWidth - 10.dp, 420.dp)
   val widthPx = with(LocalDensity.current) { width.toPx() }
   val mirrored = LocalChatOnLeft.current
@@ -109,12 +112,14 @@ fun RoomMenu(
       },
     )
   // The menu's own drags are read here, where nothing moves under the finger.
-  Box(Modifier.fillMaxSize().then(if (open && !locked) swipe else Modifier)) {
-    if (open && !locked) Box(Modifier.fillMaxSize().pointerInput(Unit) {}.clickable(null, null, onClick = onClose))
+  Box(
+    Modifier.align(if (mirrored) Alignment.CenterStart else Alignment.CenterEnd)
+      .width(width)
+      .fillMaxHeight()
+      .then(if (open && !locked) swipe else Modifier)
+  ) {
     Column(
-      Modifier.align(if (mirrored) Alignment.CenterStart else Alignment.CenterEnd)
-        .width(width)
-        .fillMaxHeight()
+      Modifier.fillMaxSize()
         .offset { IntOffset((away.value * widthPx * outward).roundToInt(), 0) }
         .shadow(8.dp)
         .background(Colors.chatMenu)
@@ -133,7 +138,7 @@ fun RoomMenu(
         }
         if (mirrored) Box(Modifier.weight(1f)) else close()
         for (t in MenuTab.entries.let { if (mirrored) it.reversed() else it }) {
-          Tab(t.icon, tr(t.label), t == tab) { tab = t }
+          Tab(t.icon, tr(t.label), wide = width > 400.dp, t == tab) { tab = t }
         }
         if (mirrored) close()
       }
@@ -161,10 +166,11 @@ fun RoomMenu(
 }
 
 @Composable
-private fun Tab(icon: ImageVector, label: String, active: Boolean, onClick: () -> Unit) =
-  Box(
+private fun Tab(icon: ImageVector, label: String, wide: Boolean, active: Boolean, onClick: () -> Unit) =
+  Row(
     Modifier.padding(horizontal = 1.6.dp)
-      .size(38.dp, 36.dp)
+      .height(36.dp)
+      .widthIn(min = 38.dp)
       .background(
         if (active) Colors.chatTabActive else Colors.chatMenu,
         RoundedCornerShape(3.2.dp),
@@ -173,10 +179,14 @@ private fun Tab(icon: ImageVector, label: String, active: Boolean, onClick: () -
         contentDescription = label
         selected = active
       }
-      .clickable(role = Role.Tab, onClick = onClick),
-    Alignment.Center,
+      .clickable(role = Role.Tab, onClick = onClick)
+      .padding(horizontal = 9.6.dp),
+    Arrangement.spacedBy(6.4.dp),
+    Alignment.CenterVertically,
   ) {
-    Icon(icon, Modifier.size(18.dp), if (active) Colors.text else Colors.chatMenuMuted)
+    val color = if (active) Colors.text else Colors.chatMenuMuted
+    Icon(icon, Modifier.size(18.dp), color)
+    if (wide) Text(label, color = color)
   }
 
 @Composable
@@ -196,11 +206,11 @@ private fun Rooms(rooms: List<RoomListing>, onOpen: (RoomListing) -> Unit) {
             Modifier.fillMaxWidth()
               .clickable(role = Role.Button) { onOpen(room) }
               .padding(top = 9.6.dp, bottom = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Bottom,
           ) {
-            Text(room.name, Modifier.weight(1f, fill = false), color = Colors.chatMenuText, maxLines = 1)
+            Text(room.name, Modifier.weight(1f, fill = false), color = Colors.chatMenuText)
             Text(" \u2014 ", color = Colors.chatMenuText)
-            Text("${room.userCount}", size = 14.4.sp, color = Colors.chatMenuMuted)
+            Text(NumberFormat.getInstance().format(room.userCount), size = 14.4.sp, color = Colors.chatMenuMuted)
             Icon(Icons.user, Modifier.size(14.4.dp), Colors.chatMenuMuted)
           }
         }
@@ -213,13 +223,15 @@ private fun Rooms(rooms: List<RoomListing>, onOpen: (RoomListing) -> Unit) {
 private fun Whispers(state: ChatState, actions: ChatActions, onClose: () -> Unit) {
   LaunchedEffect(Unit) { actions.refreshChatters() }
   val networks = state.chatters.associate { it.peerKey to it.networkKey }
-  Heading(tr(R.string.chat_drawers_whispers).uppercase())
+  if (state.whispers.isNotEmpty()) Heading(tr(R.string.chat_drawers_whispers).uppercase())
   var deleting by remember { mutableStateOf<ByteString?>(null) }
   for ((peer, thread) in state.whispers.entries.sortedByDescending { it.value.last_message_time }) {
     // Someone who left can still be read, and written to once back.
     val network = networks[peer]
+    val touch = remember(peer) { LastTouch() }
     Row(
       Modifier.fillMaxWidth()
+        .record(touch)
         .combinedClickable(
           role = Role.Button,
           onLongClickLabel = tr(R.string.common_delete),
@@ -235,30 +247,25 @@ private fun Whispers(state: ChatState, actions: ChatActions, onClose: () -> Unit
         Modifier.size(9.6.dp)
           .background(if (network != null) Colors.chatOnline else Colors.chatOffline, CircleShape)
       )
-      Text(thread.alias, Modifier.padding(start = 6.4.dp), color = Colors.chatMenuText, maxLines = 1)
-      Text(
-        if (thread.unread_count > 0) "(${thread.unread_count})" else "",
-        Modifier.weight(1f).padding(start = 6.4.dp),
-        14.4.sp,
-        Colors.chatMenuMuted,
-      )
+      Row(Modifier.weight(1f).padding(horizontal = 6.4.dp), Arrangement.spacedBy(6.4.dp), Alignment.CenterVertically) {
+        Text(thread.alias, Modifier.weight(1f, fill = false), color = Colors.chatMenuText)
+        if (thread.unread_count > 0) Text("(${thread.unread_count})", size = 14.4.sp, color = Colors.chatMenuMuted)
+      }
       Text(formatThreadTime(thread.last_message_time), color = Colors.chatMenuText)
-    }
-    if (deleting == peer) {
-      Dialog({ deleting = null }) {
-        Column(Modifier.background(Colors.chatMenu, RoundedCornerShape(3.2.dp))) {
-          MenuItem(tr(R.string.chat_whispers_delete, "name" to thread.alias)) {
+      if (deleting == peer) {
+        ContextMenu(touch, { deleting = null }) {
+          MenuItem(tr(R.string.chat_whispers_deleteThread)) {
             deleting = null
             actions.deleteWhispers(peer)
           }
-          MenuItem(tr(R.string.cancel)) { deleting = null }
         }
       }
     }
   }
-  Box(Modifier.height(16.dp))
-  Heading(tr(R.string.chat_whispers_chatters).uppercase())
-  for (chatter in state.chatters.filter { it.peerKey !in state.whispers }) {
+  if (state.whispers.isNotEmpty()) Box(Modifier.height(16.dp))
+  val strangers = state.chatters.filter { it.peerKey !in state.whispers }
+  if (strangers.isNotEmpty()) Heading(tr(R.string.chat_whispers_chatters).uppercase())
+  for (chatter in strangers) {
     Text(
       chatter.alias,
       Modifier.fillMaxWidth()

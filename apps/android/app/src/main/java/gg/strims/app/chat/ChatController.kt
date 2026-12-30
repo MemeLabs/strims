@@ -3,12 +3,15 @@
 
 package gg.strims.app.chat
 
+import androidx.annotation.StringRes
 import gg.strims.app.Phrase
 import gg.strims.app.R
 import gg.strims.app.phrase
 import gg.strims.app.rpc.Frontend
 import gg.strims.app.rpc.RpcException
 import gg.strims.chat.v1.errors.ErrorCode
+import gg.strims.network.v1.directory.FrontendGetListingRequest
+import gg.strims.network.v1.directory.FrontendGetListingResponse
 import gg.strims.network.v1.directory.FrontendJoinRequest
 import gg.strims.network.v1.directory.FrontendPartRequest
 import gg.strims.network.v1.directory.FrontendWatchListingUsersRequest
@@ -23,6 +26,7 @@ import gg.strims.ppspp.proto.HighlightRequest
 import gg.strims.ppspp.proto.IgnoreRequest
 import gg.strims.ppspp.proto.ListWhispersRequest
 import gg.strims.ppspp.proto.MarkWhispersReadRequest
+import gg.strims.ppspp.proto.Message.DirectoryRef
 import gg.strims.ppspp.proto.OpenClientRequest
 import gg.strims.ppspp.proto.OpenClientResponse
 import gg.strims.ppspp.proto.SetUIConfigRequest
@@ -87,6 +91,9 @@ interface ChatActions {
 
   /** Tags a peer with a color's name, or takes their tag off. */
   fun setTag(topic: Topic, alias: String, peer: ByteString, color: String?) {}
+
+  /** What the directory has of a stream someone watches, or null if it doesn't say. */
+  suspend fun getListing(ref: DirectoryRef): FrontendGetListingResponse? = null
 }
 
 /** The profile's chat: its open rooms and whispers, over the node's frontend. */
@@ -100,6 +107,10 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
   private var savedConfig: UIConfig? = null
   private val saving = Mutex()
   private val unsaved = AtomicInteger()
+
+  /** Told what went wrong where no open thread can say so. */
+  var onFailure: (Phrase) -> Unit = {}
+
   private var foreground = true
   private var shown = false
 
@@ -285,23 +296,24 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
   }
 
   override fun deleteWhispers(peer: ByteString) =
-    call(state.value.active) { it.chat.deleteWhisperThread(DeleteWhisperThreadRequest(peer)) }
-
-  override fun refreshChatters() =
-    call(null) { frontend ->
-      val res = frontend.directory.getUsers()
-      val self = state.value.self
-      val chatters =
-        res.users
-          .filter { it.peer_key != self }
-          .mapNotNull { user ->
-            val alias = user.aliases.firstOrNull() ?: return@mapNotNull null
-            val network = alias.network_ids.firstNotNullOfOrNull { res.networks[it] }
-            Chatter(user.peer_key, alias.alias, network?.key ?: return@mapNotNull null)
-          }
-          .sortedBy { it.alias.lowercase() }
-      mutableState.update { it.copy(chatters = chatters) }
+    call(state.value.active, R.string.chat_whispers_deleteError to state.value.whispers[peer]?.alias.orEmpty()) {
+      it.chat.deleteWhisperThread(DeleteWhisperThreadRequest(peer))
     }
+
+  override fun refreshChatters() = ask { frontend ->
+    val res = frontend.directory.getUsers()
+    val self = state.value.self
+    val chatters =
+      res.users
+        .filter { it.peer_key != self }
+        .mapNotNull { user ->
+          val alias = user.aliases.firstOrNull() ?: return@mapNotNull null
+          val network = alias.network_ids.firstNotNullOfOrNull { res.networks[it] }
+          Chatter(user.peer_key, alias.alias, network?.key ?: return@mapNotNull null)
+        }
+        .sortedBy { it.alias.lowercase() }
+    mutableState.update { it.copy(chatters = chatters) }
+  }
 
   override fun activate(topic: Topic) {
     mutableState.update { if (topic in it.threads) it.copy(active = topic) else it }
@@ -318,7 +330,7 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
   override fun markRead(topic: Topic) {
     val s = state.value
     if (topic.type == Topic.Type.Whisper && topic in s.threads) {
-      call(null) { it.chat.markWhispersRead(MarkWhispersReadRequest(topic.key)) }
+      ask { it.chat.markWhispersRead(MarkWhispersReadRequest(topic.key)) }
       mutableState.update {
         val thread = it.whispers[topic.key] ?: return@update it
         it.copy(whispers = it.whispers + (topic.key to thread.copy(unread_count = 0)))
@@ -416,39 +428,73 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
   override fun setReading(topic: Topic, reading: Boolean) = edit(topic) { it.copy(reading = reading) }
 
   override fun setHighlighted(topic: Topic, alias: String, peer: ByteString, on: Boolean) =
-    moderate(topic) { frontend, network ->
+    moderate(topic, alias, if (on) R.string.chat_user_highlightError else R.string.chat_user_unhighlightError) {
+      frontend,
+      network ->
       if (on) frontend.chat.highlight(HighlightRequest(network, alias))
       else frontend.chat.unhighlight(UnhighlightRequest(network, peer_key = peer))
     }
 
   override fun setIgnored(topic: Topic, alias: String, peer: ByteString, on: Boolean) =
-    moderate(topic) { frontend, network ->
+    moderate(topic, alias, if (on) R.string.chat_user_ignoreError else R.string.chat_user_unignoreError) {
+      frontend,
+      network ->
       if (on) frontend.chat.ignore(IgnoreRequest(network, alias))
       else frontend.chat.unignore(UnignoreRequest(network, peer_key = peer))
     }
 
   override fun setTag(topic: Topic, alias: String, peer: ByteString, color: String?) =
-    moderate(topic) { frontend, network ->
+    moderate(topic, alias, if (color != null) R.string.chat_user_tagError else R.string.chat_user_untagError) {
+      frontend,
+      network ->
       if (color != null) frontend.chat.tag(TagRequest(network, alias, color))
       else frontend.chat.untag(UntagRequest(network, peer_key = peer))
     }
 
-  private fun moderate(topic: Topic, f: suspend (Frontend, ByteString) -> Unit) {
-    val network = state.value.threads[topic]?.networkKey ?: return
-    call(topic) { f(it, network) }
+  override suspend fun getListing(ref: DirectoryRef): FrontendGetListingResponse? {
+    val req = FrontendGetListingRequest(ListingQuery(id = ref.directory_id), ref.network_key)
+    var res: FrontendGetListingResponse? = null
+    quietly { res = frontend?.directory?.getListing(req) }
+    return res
   }
 
-  /** Calls the node, and says in [topic]'s thread, if given, when that fails. */
-  private fun call(topic: Topic?, f: suspend (Frontend) -> Unit) {
+  private fun moderate(
+    topic: Topic,
+    alias: String,
+    @StringRes failed: Int,
+    f: suspend (Frontend, ByteString) -> Unit,
+  ) {
+    val network = state.value.threads[topic]?.networkKey ?: return
+    call(topic, failed to alias) { f(it, network) }
+  }
+
+  /** Asks the node for what nobody waits on. */
+  private fun ask(f: suspend (Frontend) -> Unit) {
+    val frontend = frontend ?: return
+    scope.launch { quietly { f(frontend) } }
+  }
+
+  /**
+   * Calls the node, and says in [topic]'s thread when that fails, or with that closed to [onFailure]; first, if given,
+   * the message for what [failed] and the name of whom it was about.
+   */
+  private fun call(topic: Topic?, failed: Pair<Int, String>? = null, f: suspend (Frontend) -> Unit) {
     val frontend = frontend ?: return
     scope.launch {
-      try {
-        f(frontend)
-      } catch (e: IOException) {
-        if (topic != null) notify(topic, e.phrase(R.string.chat_refused))
-      } catch (_: TimeoutCancellationException) {
-        if (topic != null) notify(topic, Phrase(R.string.chat_noAnswer))
-      }
+      val why =
+        try {
+          f(frontend)
+          return@launch
+        } catch (e: IOException) {
+          e.phrase(R.string.chat_refused)
+        } catch (_: TimeoutCancellationException) {
+          Phrase(R.string.chat_noAnswer)
+        }
+      val notice =
+        failed?.let { (id, name) ->
+          Phrase(R.string.common_errorDetail, "what" to Phrase(id, "name" to name), "why" to why)
+        } ?: why
+      if (topic != null && topic in state.value.threads) notify(topic, notice) else onFailure(notice)
     }
   }
 

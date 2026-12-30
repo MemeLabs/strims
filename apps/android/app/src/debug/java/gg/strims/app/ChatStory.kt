@@ -11,6 +11,7 @@ import gg.strims.app.chat.ChatConfig
 import gg.strims.app.chat.ChatMessage
 import gg.strims.app.chat.ChatState
 import gg.strims.app.chat.ChatThread
+import gg.strims.app.chat.EmojiSet
 import gg.strims.app.chat.RoomAssets
 import gg.strims.app.chat.RoomListing
 import gg.strims.app.chat.Topic
@@ -53,8 +54,11 @@ private val lines =
 fun chatStory(
   indicator: UserPresenceIndicator = UserPresenceIndicator.USER_PRESENCE_INDICATOR_BAR
 ): ChatState {
-  val files = LocalContext.current.assets
+  val context = LocalContext.current
+  val files = context.assets
   return remember {
+    // So the emote menu has them at once.
+    EmojiSet.load(context)
     val emotes =
       files.list("static").orEmpty().mapIndexed { i, file ->
         val data = files.open("static/$file").use { it.readBytes() }

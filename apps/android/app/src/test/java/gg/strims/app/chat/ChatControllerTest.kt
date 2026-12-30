@@ -21,6 +21,7 @@ import gg.strims.ppspp.proto.Room
 import gg.strims.type.CertificateBody
 import java.io.File
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -107,8 +108,20 @@ class ChatControllerTest : SvcTest() {
       assertNull(chat.state.value.activeThread!!.notice)
       chat.close(Topic(Topic.Type.Whisper, stranger))
 
+      // A failure says whom it was about, in the thread, or apart when none is open.
+      fun failure(phrase: Phrase?) = ((phrase as? Phrase.Message)?.args?.get("what"))
+      chat.dismissNotice(topic)
+      chat.setTag(topic, "nobody", stranger, "red")
+      val untagged = chat.await { it.activeThread!!.notice != null }.activeThread!!.notice
+      assertEquals(Phrase(R.string.chat_user_tagError, "name" to "nobody"), failure(untagged))
+
       chat.close(topic)
       assertTrue(chat.state.value.topics.isEmpty())
+      val apart = CompletableDeferred<Phrase>()
+      chat.onFailure = apart::complete
+      chat.deleteWhispers(stranger)
+      val undeleted = withTimeout(20.seconds) { apart.await() }
+      assertEquals(Phrase(R.string.chat_whispers_deleteError, "name" to ""), failure(undeleted))
       chat.openRoom(room)
       chat.await { it.activeThread?.open == true }
     }

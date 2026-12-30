@@ -122,6 +122,15 @@ data class ChatThread(
   }
 }
 
+/** The stream [peer] watches, as last said with a message by them or one that names them. */
+fun ChatThread.watchedBy(peer: ByteString): Message.DirectoryRef? {
+  for ((_, message) in messages.asReversed()) {
+    if (message.peer_key == peer) return message.viewed_listing
+    message.entities?.nicks?.find { it.peer_key == peer }?.let { return it.viewed_listing }
+  }
+  return null
+}
+
 /** The node's chat settings: how messages show, and whose. */
 data class ChatConfig(
   val ui: UIConfig = DEFAULT_UI_CONFIG,

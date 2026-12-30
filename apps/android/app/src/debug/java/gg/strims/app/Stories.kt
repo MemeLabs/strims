@@ -55,7 +55,7 @@ import okio.ByteString.Companion.toByteString
 
 /** Each screen with fixed data, by name. */
 val stories: Map<String, @Composable () -> Unit> =
-  mapOf(
+  mapOf<String, @Composable () -> Unit>(
     "login" to { LandingPage { ProfileForm("Log in", "Create profile", {}, {}) } },
     "login_validation" to
       { LandingPage { ProfileForm("Log in", "Create profile", {}, {}, initiallySubmitted = true) } },
@@ -129,6 +129,7 @@ val stories: Map<String, @Composable () -> Unit> =
       { Main(PlayerState(), DrawerState(open = true), chat = chatStory(), panels = ChatPanels(emotes = true)) },
     *sessionStories.toList().toTypedArray(),
     *shellStories.toList().toTypedArray(),
+    *roomsStories.toList().toTypedArray(),
   )
 
 @Composable

@@ -112,6 +112,13 @@ object Colors {
   val composerPlaceholder = Color(0xFFA2A2A2)
   val emoteMenu = Color(0xFF1E252F)
   val emoteMenuControl = Color(0xFF2D3542)
+  val emoteMenuNav = Color(0xFF151C26)
+  val emoteMenuNavIcon = Color(0xFFA0A0A0)
+  val emoteMenuNavFocus = Color(0xFFF1F1F1)
+  val contextMenu = Color(0xFF121822)
+  val contextMenuItem = Color(0xFFC3C3C3)
+  val contextMenuDisabled = Color.White.copy(alpha = 0.4f)
+  val contextMenuIcon = Color(0xFFBBBBBB)
 }
 
 fun textStyle(size: TextUnit = 16.sp, color: Color = Colors.text) =
