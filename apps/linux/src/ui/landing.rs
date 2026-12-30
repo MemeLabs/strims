@@ -213,15 +213,23 @@ impl Pairing {
         });
         let weak = entry.downgrade();
         scan.connect_clicked(move |button| {
-            let weak = weak.clone();
-            scan::show(button, scan::cameras(), move |text| {
-                if pairing_token(text).is_none() {
-                    return Err(NOT_A_TOKEN);
+            let (weak, button) = (weak.clone(), button.clone());
+            button.set_sensitive(false);
+            glib::spawn_future_local(async move {
+                let cameras = scan::cameras().await;
+                button.set_sensitive(true);
+                if !button.is_mapped() {
+                    return;
                 }
-                if let Some(entry) = weak.upgrade() {
-                    entry.set_text(text);
-                }
-                Ok(())
+                scan::show(&button, cameras, move |text| {
+                    if pairing_token(text).is_none() {
+                        return Err(NOT_A_TOKEN);
+                    }
+                    if let Some(entry) = weak.upgrade() {
+                        entry.set_text(text);
+                    }
+                    Ok(())
+                });
             });
         });
         Pairing { entry, field }
@@ -508,8 +516,10 @@ impl Landing {
         root.append(&header);
         root.append(&scroll);
         let build = match REVISION {
-            Some(revision) => format!("rev. {}", revision.get(..7).unwrap_or(revision)),
-            None => format!("version {}", env!("CARGO_PKG_VERSION")),
+            Some(revision) if !revision.is_empty() => {
+                format!("rev. {}", revision.get(..7).unwrap_or(revision))
+            }
+            _ => format!("version {}", env!("CARGO_PKG_VERSION")),
         };
         root.append(
             &gtk::Label::builder()

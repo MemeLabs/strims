@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gst::prelude::{DeviceExt, *};
-use gtk::{gdk, glib};
+use gtk::{gdk, gio, glib};
 
 use super::add_network::{body, dialog, error_label, own, show_error};
 
@@ -28,16 +28,22 @@ pub struct Camera {
     pub open: Box<dyn Fn() -> Result<gst::Element, glib::BoolError>>,
 }
 
-/// The computer's cameras.
-pub fn cameras() -> Vec<Camera> {
-    let monitor = gst::DeviceMonitor::new();
-    monitor.add_filter(Some("Video/Source"), None);
-    if monitor.start().is_err() {
-        return Vec::new();
-    }
-    let devices = monitor.devices();
-    monitor.stop();
+/// The computer's cameras, looked for off the main thread: it takes opening
+/// each.
+pub async fn cameras() -> Vec<Camera> {
+    let devices = gio::spawn_blocking(|| {
+        let monitor = gst::DeviceMonitor::new();
+        monitor.add_filter(Some("Video/Source"), None);
+        if monitor.start().is_err() {
+            return Vec::new();
+        }
+        let devices = monitor.devices();
+        monitor.stop();
+        devices.into_iter().collect::<Vec<gst::Device>>()
+    });
     devices
+        .await
+        .unwrap_or_default()
         .into_iter()
         .map(|d| Camera {
             name: d.display_name().into(),
@@ -95,6 +101,7 @@ impl Scanner {
     }
 
     fn fail(&self, why: &str) {
+        self.running.take();
         self.view.set_paintable(gdk::Paintable::NONE);
         show_error(&self.error, &format!("The camera doesn't work: {why}"));
     }
