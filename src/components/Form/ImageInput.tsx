@@ -3,10 +3,12 @@
 
 import "./ImageInput.scss";
 
+import { TFunction } from "i18next";
 import { Base64 } from "js-base64";
 import React, { ReactElement } from "react";
 import Dropzone, { ErrorCode, FileRejection } from "react-dropzone";
 import { FieldValues, useController } from "react-hook-form";
+import { useTranslation } from "react-i18next";
 import { MdAddAPhoto } from "react-icons/md";
 
 import { CompatibleUseControllerProps } from "./Form";
@@ -25,12 +27,15 @@ export interface ImageInputPlaceholderProps {
   classNameBase: string;
 }
 
-export const ImageInputPlaceholder: React.FC<ImageInputPlaceholderProps> = ({ classNameBase }) => (
-  <div className={`${classNameBase}__placeholder`}>
-    <MdAddAPhoto size={30} className={`${classNameBase}__placeholder__icon`} />
-    <span className={`${classNameBase}__placeholder__text`}>upload</span>
-  </div>
-);
+export const ImageInputPlaceholder: React.FC<ImageInputPlaceholderProps> = ({ classNameBase }) => {
+  const { t } = useTranslation();
+  return (
+    <div className={`${classNameBase}__placeholder`}>
+      <MdAddAPhoto size={30} className={`${classNameBase}__placeholder__icon`} />
+      <span className={`${classNameBase}__placeholder__text`}>{t("common.upload")}</span>
+    </div>
+  );
+};
 
 export interface ImageInputPreviewProps {
   src: string;
@@ -46,10 +51,10 @@ const formatSize = (n: number) =>
     ? `${(n / 1024).toFixed(1).replace(/\.0$/, "")} KiB`
     : `${(n / (1024 * 1024)).toFixed(1).replace(/\.0$/, "")} MiB`;
 
-const rejectionMessage = ({ errors: [error] }: FileRejection, maxSize: number) =>
+const rejectionMessage = (t: TFunction, { errors: [error] }: FileRejection, maxSize: number) =>
   error?.code === ErrorCode.FileTooLarge
-    ? `Image is larger than ${formatSize(maxSize)}`
-    : (error?.message ?? "Invalid file");
+    ? t("common.imageTooLarge", { size: formatSize(maxSize) })
+    : (error?.message ?? t("common.invalidFile"));
 
 export interface ImageInput {
   maxSize?: number;
@@ -65,6 +70,7 @@ const ImageInput = <T extends FieldValues>({
   preview: Preview = ImageInputPreview,
   ...controllerProps
 }: ImageInput & CompatibleUseControllerProps<T, ImageValue>): ReactElement => {
+  const { t } = useTranslation();
   const [previewUrl, setPreviewUrl] = React.useState<string>();
   const [rejection, setRejection] = React.useState<string>();
   React.useEffect(() => () => URL.revokeObjectURL(previewUrl), [previewUrl]);
@@ -85,7 +91,7 @@ const ImageInput = <T extends FieldValues>({
   // preview as they were.
   const handleDrop = async ([file]: File[], [rejected]: FileRejection[]) => {
     if (!file) {
-      setRejection(rejected ? rejectionMessage(rejected, maxSize) : undefined);
+      setRejection(rejected ? rejectionMessage(t, rejected, maxSize) : undefined);
       return;
     }
     setRejection(undefined);

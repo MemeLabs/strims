@@ -40,8 +40,13 @@ const ChatTagCreateFormPage: React.FC = () => {
 
   return (
     <>
-      <TableTitleBar label="Create Tag" backLink={backLink} />
-      <ChatTagForm onSubmit={onSubmit} error={error} loading={loading} submitLabel="Create Tag" />
+      <TableTitleBar label={t("settings.tags.create")} backLink={backLink} />
+      <ChatTagForm
+        onSubmit={onSubmit}
+        error={error}
+        loading={loading}
+        submitLabel={t("settings.tags.create")}
+      />
     </>
   );
 };

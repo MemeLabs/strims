@@ -4,6 +4,7 @@
 import { Error } from "@memelabs/protobuf/lib/apis/strims/rpc/rpc.pb";
 import React from "react";
 import { useForm } from "react-hook-form";
+import { useTranslation } from "react-i18next";
 
 import { Button, ButtonSet, InputError, TextInput, ToggleInput } from "../../../components/Form";
 import { formatError } from "../../../lib/rpcError";
@@ -29,6 +30,7 @@ const ChatTagForm: React.FC<ChatTagFormProps> = ({
   values = {},
   submitLabel,
 }) => {
+  const { t } = useTranslation();
   const { handleSubmit, control } = useForm<ChatTagFormData>({
     mode: "onBlur",
     defaultValues: values,
@@ -36,32 +38,32 @@ const ChatTagForm: React.FC<ChatTagFormProps> = ({
 
   return (
     <form className="thing_form" onSubmit={handleSubmit(onSubmit)}>
-      {error && <InputError error={formatError(error) || "Error creating tag"} />}
+      {error && <InputError error={formatError(error) || t("settings.tags.saveError")} />}
       <TextInput
         control={control}
         rules={{
           required: {
             value: true,
-            message: "Name is required",
+            message: t("common.nameRequired"),
           },
         }}
         name="name"
-        label="Name"
-        placeholder="Enter a modifier name"
+        label={t("settings.form.name")}
+        placeholder={t("settings.tags.namePlaceholder")}
       />
       <TextInput
         control={control}
         rules={{
           required: {
             value: true,
-            message: "Color is required",
+            message: t("settings.tags.colorRequired"),
           },
         }}
         name="color"
-        label="Color"
-        placeholder="Enter a color code"
+        label={t("settings.tags.color")}
+        placeholder={t("settings.tags.colorPlaceholder")}
       />
-      <ToggleInput control={control} name="sensitive" label="Sensitive" />
+      <ToggleInput control={control} name="sensitive" label={t("settings.tags.sensitive")} />
       <ButtonSet>
         <Button disabled={loading}>{submitLabel}</Button>
       </ButtonSet>

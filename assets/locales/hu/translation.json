@@ -115,25 +115,56 @@
   },
 
   "settings": {
-    "network.title": "Hálózati Beállítások - Strims",
-    "bootstrap.title": "Hálózati Bootstrap Beálllítások - Strims",
-    "chat.title": "Csevegő beállítások - Strims",
-    "videoIngress.title": "Videó Ingress Beállítások - Strims",
-    "videoEgress.title": "Videó Egress Beállítások - Strims",
-    "videoChannel.title": "Videó Csatorna beállítások - Strims",
-    "autoseed.title": "Autoseed Beállítások - Strims",
-    "vnic.title": "VNIC Beállítások - Strims",
-    "debug.title": "Hibakeresési Beállítások - Strims"
+    "network": {
+      "title": "Hálózati Beállítások - Strims"
+    },
+
+    "bootstrap": {
+      "title": "Hálózati Bootstrap Beálllítások - Strims"
+    },
+
+    "chat": {
+      "title": "Csevegő beállítások - Strims"
+    },
+
+    "videoIngress": {
+      "title": "Videó Ingress Beállítások - Strims"
+    },
+
+    "videoEgress": {
+      "title": "Videó Egress Beállítások - Strims"
+    },
+
+    "videoChannel": {
+      "title": "Videó Csatorna beállítások - Strims"
+    },
+
+    "autoseed": {
+      "title": "Autoseed Beállítások - Strims"
+    },
+
+    "vnic": {
+      "title": "VNIC Beállítások - Strims"
+    },
+
+    "debug": {
+      "title": "Hibakeresési Beállítások - Strims"
+    }
   },
 
   "landing": {
-    "login.title": "Bejelentkezés - Strims",
-    "signUp.title": "Regisztráció - Strims"
+    "login": {
+      "title": "Bejelentkezés - Strims"
+    },
+
+    "signUp": {
+      "title": "Regisztráció - Strims"
+    }
   },
 
   "directory": {
     "searchPlaceholder": "Keresés...",
-    "embed": "Beágyazás",
+    "embed": "{stream} beágyazása",
     "title": "Könyvtár - {network} - Strims",
     "titleFallback": "Könyvtár - Strims",
 

@@ -107,10 +107,10 @@ const LoginPage: React.FC<LoginPageProps> = ({ newLogin }) => {
           ))}
           <ButtonSet>
             <InternalLink to={`/signup${qs.stringify({ next }, { addQueryPrefix: true })}`}>
-              Create Profile
+              {t("landing.createProfile")}
             </InternalLink>
             <InternalLink to={`/login/new${qs.stringify({ next }, { addQueryPrefix: true })}`}>
-              New Login
+              {t("landing.newLogin")}
             </InternalLink>
           </ButtonSet>
         </div>
@@ -140,8 +140,8 @@ const LoginPage: React.FC<LoginPageProps> = ({ newLogin }) => {
         onSubmit={handleSubmit}
         error={formatError(session.error)}
         secondaryUri={`/signup${qs.stringify({ next }, { addQueryPrefix: true })}`}
-        secondaryLabel="Create profile"
-        submitLabel="Log in"
+        secondaryLabel={t("landing.createProfile")}
+        submitLabel={t("landing.logIn")}
         defaultValues={{
           name: selectedProfile?.name,
           serverAddress: selectedProfile?.serverAddress,

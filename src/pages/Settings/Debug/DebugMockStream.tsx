@@ -1,6 +1,7 @@
 // Copyright 2022 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { TFunction } from "i18next";
 import { Base64 } from "js-base64";
 import React, { useCallback, useContext, useMemo } from "react";
 import { useForm } from "react-hook-form";
@@ -29,32 +30,9 @@ import { NetworkContext } from "../../../contexts/Network";
 import { certificateRoot } from "../../../lib/certificate";
 import { formatError } from "../../../lib/rpcError";
 
-const timeoutMsOptions = [
-  {
-    value: 60000,
-    label: "1 minute",
-  },
-  {
-    value: 300000,
-    label: "5 minutes",
-  },
-  {
-    value: 600000,
-    label: "10 minutes",
-  },
-  {
-    value: 1800000,
-    label: "30 minutes",
-  },
-  {
-    value: 3600000,
-    label: "1 hour",
-  },
-];
-
-const formatDuration = (ms: number) => {
+const formatDuration = (t: TFunction, ms: number) => {
   if (ms === 0) {
-    return "none";
+    return t("settings.debug.noTimeout");
   }
   if (ms % 3600000 === 0) {
     return `${ms / 3600000} h`;
@@ -72,6 +50,7 @@ interface MockStreamTableItemProps {
 }
 
 const MockStreamTableItem = ({ mockStream, networkName, onStop }: MockStreamTableItemProps) => {
+  const { t } = useTranslation();
   const [, stopMockStream] = useLazyCall("debug", "stopMockStream", { onComplete: onStop });
 
   const handleStop = useCallback(() => stopMockStream({ id: mockStream.id }), [mockStream]);
@@ -85,13 +64,13 @@ const MockStreamTableItem = ({ mockStream, networkName, onStop }: MockStreamTabl
       <TableCell>{mockStream.bitrateKbps} kbps</TableCell>
       <TableCell>{mockStream.segmentIntervalMs} ms</TableCell>
       <TableCell title={startedAt.toLocaleString()}>{startedAt.toLocaleTimeString()}</TableCell>
-      <TableCell>{formatDuration(mockStream.timeoutMs)}</TableCell>
+      <TableCell>{formatDuration(t, mockStream.timeoutMs)}</TableCell>
       <TableCell>{mockStream.segments.toString()}</TableCell>
       <TableCell title={mockStream.listingId?.value.toString()}>
-        {mockStream.listingId ? "yes" : "no"}
+        {mockStream.listingId ? t("common.yes") : t("common.no")}
       </TableCell>
       <MenuCell>
-        <MenuItem label="Stop" onClick={handleStop} />
+        <MenuItem label={t("settings.debug.stop")} onClick={handleStop} />
       </MenuCell>
     </tr>
   );
@@ -107,6 +86,15 @@ interface DebugMockStreamData {
 const DebugMockStream = () => {
   const { t } = useTranslation();
   useTitle(t("settings.debug.title"));
+
+  const minutes = [1, 5, 10, 30].map((count) => ({
+    value: count * 60000,
+    label: t("settings.debug.minutes", { count }),
+  }));
+  const timeoutMsOptions = [
+    ...minutes,
+    { value: 3600000, label: t("settings.debug.hours", { count: 1 }) },
+  ];
 
   const [mockStreamsRes, listMockStreams] = useCall("debug", "listMockStreams");
   useInterval(() => void listMockStreams(), 2000);
@@ -164,11 +152,11 @@ const DebugMockStream = () => {
 
   return (
     <>
-      <TableTitleBar label="Mock stream" backLink="/settings/debug" />
+      <TableTitleBar label={t("settings.debug.mockStream")} backLink="/settings/debug" />
       <form className="thing_form" onSubmit={onSubmit}>
         {startMockStreamRes.error && (
           <InputError
-            error={formatError(startMockStreamRes.error) || "Error creating mock stream"}
+            error={formatError(startMockStreamRes.error) || t("settings.debug.startError")}
           />
         )}
         <TextInput
@@ -176,19 +164,19 @@ const DebugMockStream = () => {
           rules={{
             required: {
               value: true,
-              message: "Bitrate is required",
+              message: t("settings.debug.bitrateRequired"),
             },
             min: {
               value: 0,
-              message: "Bitrate must be at least 0 kbps",
+              message: t("settings.debug.bitrateMin", { min: 0 }),
             },
             max: {
               value: 50000,
-              message: "Bitrate must be at most 50000 kbps",
+              message: t("settings.debug.bitrateMax", { max: 50000 }),
             },
           }}
           name="bitrateKbps"
-          label="Bitrate (kbps)"
+          label={t("settings.debug.bitrateInput")}
           type="number"
         />
         <TextInput
@@ -196,24 +184,24 @@ const DebugMockStream = () => {
           rules={{
             required: {
               value: true,
-              message: "Segment interval is required",
+              message: t("settings.debug.intervalRequired"),
             },
             min: {
               value: 100,
-              message: "Segment interval must be at least 100 ms",
+              message: t("settings.debug.intervalMin", { min: 100 }),
             },
             max: {
               value: 10000,
-              message: "Segment interval must be at most 10000 ms",
+              message: t("settings.debug.intervalMax", { max: 10000 }),
             },
           }}
           name="segmentIntervalMs"
-          label="Segment interval (ms)"
+          label={t("settings.debug.intervalInput")}
           type="number"
         />
         <SelectInput
           control={control}
-          label="Duration"
+          label={t("settings.debug.duration")}
           name="timeoutMs"
           options={timeoutMsOptions}
         />
@@ -222,29 +210,29 @@ const DebugMockStream = () => {
           rules={{
             required: {
               value: true,
-              message: "Network is required",
+              message: t("settings.form.networkRequired"),
             },
           }}
           name="networkKey"
-          label="Network"
-          placeholder="Select network"
+          label={t("settings.form.network")}
+          placeholder={t("settings.form.networkPlaceholder")}
         />
         <ButtonSet>
-          <Button disabled={formState.isSubmitting}>Start mock stream</Button>
+          <Button disabled={formState.isSubmitting}>{t("settings.debug.startMockStream")}</Button>
         </ButtonSet>
       </form>
       {!!rows?.length && (
         <Table>
           <thead>
             <tr>
-              <th>ID</th>
-              <th>Network</th>
-              <th>Bitrate</th>
-              <th>Interval</th>
-              <th>Started</th>
-              <th>Timeout</th>
-              <th>Segments</th>
-              <th>Listed</th>
+              <th>{t("settings.form.id")}</th>
+              <th>{t("settings.form.network")}</th>
+              <th>{t("settings.debug.bitrate")}</th>
+              <th>{t("settings.debug.interval")}</th>
+              <th>{t("settings.debug.started")}</th>
+              <th>{t("settings.debug.timeout")}</th>
+              <th>{t("settings.debug.segments")}</th>
+              <th>{t("settings.debug.listed")}</th>
               <th></th>
             </tr>
           </thead>

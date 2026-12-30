@@ -9,6 +9,7 @@ import clsx from "clsx";
 import { Base64 } from "js-base64";
 import { isEqual } from "lodash";
 import React, { MouseEventHandler, ReactNode, useCallback, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import { FreeMode, Mousewheel } from "swiper/modules";
 import { Swiper, SwiperSlide } from "swiper/react";
 
@@ -31,6 +32,7 @@ interface RoomCarouselGemProps extends Topic {
 }
 
 const RoomCarouselGem: React.FC<RoomCarouselGemProps> = (props) => {
+  const { t } = useTranslation();
   const { icon, unreadCount, type, topicKey, onChange, selected } = props;
   const topic = { type, topicKey };
   const [{ popoutTopicCapacity }, chatActions] = useChat();
@@ -102,12 +104,12 @@ const RoomCarouselGem: React.FC<RoomCarouselGemProps> = (props) => {
       </Gem>
       <Menu>
         <MenuItem disabled={unreadCount === 0} onClick={handleMarkReadClick}>
-          mark as read
+          {t("chat.rooms.markRead")}
         </MenuItem>
         <MenuItem disabled={popoutTopicCapacity === 0} onClick={handleOpenPopoutClick}>
-          open mini chat
+          {t("chat.rooms.openMiniChat")}
         </MenuItem>
-        <MenuItem onClick={handleCloseClick}>close</MenuItem>
+        <MenuItem onClick={handleCloseClick}>{t("common.close")}</MenuItem>
       </Menu>
     </div>
   );

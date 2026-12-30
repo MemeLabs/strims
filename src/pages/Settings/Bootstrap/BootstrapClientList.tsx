@@ -31,6 +31,7 @@ interface BootstrapTableItemProps {
 }
 
 const BootstrapTableItem = ({ client, onDelete, onDeleteError }: BootstrapTableItemProps) => {
+  const { t } = useTranslation();
   const [, deleteClient] = useLazyCall("bootstrap", "deleteClient", {
     onComplete: onDelete,
     onError: onDeleteError,
@@ -59,7 +60,7 @@ const BootstrapTableItem = ({ client, onDelete, onDeleteError }: BootstrapTableI
         <Link to={`/settings/bootstrap/clients/${client.id}`}>{url}</Link>
       </TableCell>
       <MenuCell>
-        <MenuItem label="Delete" onClick={() => void handleDelete()} />
+        <MenuItem label={t("common.delete")} onClick={() => void handleDelete()} />
       </MenuCell>
     </tr>
   );
@@ -97,20 +98,23 @@ const BootstrapsList = () => {
 
   return (
     <>
-      <TableTitleBar label="Boostraps" backLink="/settings/bootstrap">
-        <TableMenu label="Create">
-          <MenuLink label="Create Client" to="/settings/bootstrap/clients/new" />
+      <TableTitleBar label={t("settings.bootstrap.heading")} backLink="/settings/bootstrap">
+        <TableMenu label={t("common.create")}>
+          <MenuLink
+            label={t("settings.bootstrap.createClient")}
+            to="/settings/bootstrap/clients/new"
+          />
         </TableMenu>
       </TableTitleBar>
       {deleteError && (
         <div className="thing_form">
-          <InputError error={formatError(deleteError) || "Error deleting the bootstrap client"} />
+          <InputError error={formatError(deleteError) || t("settings.bootstrap.deleteError")} />
         </div>
       )}
       <Table>
         <thead>
           <tr>
-            <th>URL</th>
+            <th>{t("settings.form.url")}</th>
             <th></th>
           </tr>
         </thead>

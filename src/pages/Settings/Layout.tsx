@@ -5,6 +5,7 @@ import "./Layout.scss";
 
 import clsx from "clsx";
 import React, { ReactElement, Suspense, useCallback, useEffect } from "react";
+import { useTranslation } from "react-i18next";
 import { NavLink, Outlet } from "react-router";
 
 import LoadingPlaceholder from "../../components/LoadingPlaceholder";
@@ -18,6 +19,7 @@ export interface NavProps {
 }
 
 export const Nav: React.FC<NavProps> = ({ open, onToggle }) => {
+  const { t } = useTranslation();
   const [videoIngressIsSupported] = useCall("videoIngress", "isSupported");
   const [hlsEgressIsSupported] = useCall("hlsEgress", "isSupported");
 
@@ -40,38 +42,38 @@ export const Nav: React.FC<NavProps> = ({ open, onToggle }) => {
       direction="right"
     >
       <NavLink className={linkClassName} onClick={onLinkClick} to="profile">
-        Profile
+        {t("settings.profile.heading")}
       </NavLink>
       <NavLink className={linkClassName} onClick={onLinkClick} to="appearance">
-        Appearance
+        {t("settings.appearance.heading")}
       </NavLink>
       <NavLink className={linkClassName} onClick={onLinkClick} to="networks">
-        Networks
+        {t("settings.network.heading")}
       </NavLink>
       <NavLink className={linkClassName} onClick={onLinkClick} to="bootstrap">
-        Bootstraps
+        {t("settings.bootstrap.heading")}
       </NavLink>
       <NavLink className={linkClassName} onClick={onLinkClick} to="chat-servers">
-        Chat Servers
+        {t("settings.chat.heading")}
       </NavLink>
       {videoIngressIsSupported.value?.supported && (
         <NavLink className={linkClassName} onClick={onLinkClick} to="video/ingress">
-          Video Ingress
+          {t("settings.videoIngress.heading")}
         </NavLink>
       )}
       {hlsEgressIsSupported.value?.supported && (
         <NavLink className={linkClassName} onClick={onLinkClick} to="video/egress">
-          Video Egress
+          {t("settings.videoEgress.heading")}
         </NavLink>
       )}
       <NavLink className={linkClassName} onClick={onLinkClick} to="autoseed/config">
-        Autoseed
+        {t("settings.autoseed.heading")}
       </NavLink>
       <NavLink className={linkClassName} onClick={onLinkClick} to="vnic">
-        VNIC
+        {t("settings.vnic.heading")}
       </NavLink>
       <NavLink className={linkClassName} onClick={onLinkClick} to="debug">
-        Debug
+        {t("settings.debug.heading")}
       </NavLink>
     </SwipablePanel>
   );

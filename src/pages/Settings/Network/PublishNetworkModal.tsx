@@ -54,18 +54,18 @@ const PublishNetworkModal = ({ network, onClose }: { network: Network; onClose: 
       <div className="thing_list__modal_mask"></div>
       <div className="thing_list__modal">
         <form className="thing_form" onSubmit={onSubmit}>
-          {error && <InputError error={formatError(error) || "Error publishing the network"} />}
+          {error && <InputError error={formatError(error) || t("settings.network.publishError")} />}
           <SelectInput
             control={control}
             rules={{
               required: {
                 value: true,
-                message: "Bootstrap peer is required",
+                message: t("settings.network.peerRequired"),
               },
             }}
             name="peer"
-            label="Bootstrap peer"
-            placeholder="Select bootstrap peer"
+            label={t("settings.network.peer")}
+            placeholder={t("settings.network.peerPlaceholder")}
             options={bootstrapPeersRes.value?.peers.map((p) => ({
               value: p.peerId,
               label: p.label,
@@ -73,10 +73,10 @@ const PublishNetworkModal = ({ network, onClose }: { network: Network; onClose: 
           />
           <div className="input_buttons">
             <button type="button" className="input input_button" onClick={onClose}>
-              Cancel
+              {t("cancel")}
             </button>
             <button className="input input_button" disabled={loading}>
-              Publish Network
+              {t("settings.network.publishNetwork")}
             </button>
           </div>
         </form>

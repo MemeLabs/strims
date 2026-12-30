@@ -4,6 +4,7 @@
 import { Error } from "@memelabs/protobuf/lib/apis/strims/rpc/rpc.pb";
 import React, { useEffect } from "react";
 import { useForm } from "react-hook-form";
+import { useTranslation } from "react-i18next";
 
 import { Button, ButtonSet, InputError, TextInput, ToggleInput } from "../../../components/Form";
 import { formatError } from "../../../lib/rpcError";
@@ -31,6 +32,7 @@ const NetworkDirectoryForm: React.FC<NetworkDirectoryFormProps> = ({
   loading,
   values = {},
 }) => {
+  const { t } = useTranslation();
   const { handleSubmit, control, watch, clearErrors } = useForm<NetworkDirectoryFormData>({
     mode: "onBlur",
     defaultValues: values,
@@ -42,54 +44,68 @@ const NetworkDirectoryForm: React.FC<NetworkDirectoryFormProps> = ({
 
   return (
     <form className="thing_form" onSubmit={handleSubmit(onSubmit)}>
-      {error && <InputError error={formatError(error) || "Error creating tag"} />}
-      <ToggleInput control={control} name="angelthumpEnable" label="Allow AngelThump embed" />
-      <ToggleInput control={control} name="twitchEnable" label="Allow Twitch embed" />
-      <TextInput
+      {error && <InputError error={formatError(error) || t("settings.network.updateError")} />}
+      <ToggleInput
         control={control}
-        rules={{
-          required: {
-            value: twitchEnable,
-            message: "Twitch client ID",
-          },
-        }}
-        name="twitchClientId"
-        autoComplete="off"
-        label="Twitch client ID"
-        placeholder="Enter a Twitch client ID"
+        name="angelthumpEnable"
+        label={t("settings.network.allowAngelThump")}
+      />
+      <ToggleInput
+        control={control}
+        name="twitchEnable"
+        label={t("settings.network.allowTwitch")}
       />
       <TextInput
         control={control}
         rules={{
           required: {
             value: twitchEnable,
-            message: "Twitch client secret",
+            message: t("settings.network.twitchIdRequired"),
+          },
+        }}
+        name="twitchClientId"
+        autoComplete="off"
+        label={t("settings.network.twitchId")}
+        placeholder={t("settings.network.twitchIdPlaceholder")}
+      />
+      <TextInput
+        control={control}
+        rules={{
+          required: {
+            value: twitchEnable,
+            message: t("settings.network.twitchSecretRequired"),
           },
         }}
         name="twitchClientSecret"
         autoComplete="off"
         type="password"
-        label="Twitch client Secret"
-        placeholder="Enter a Twitch client secret"
+        label={t("settings.network.twitchSecret")}
+        placeholder={t("settings.network.twitchSecretPlaceholder")}
       />
-      <ToggleInput control={control} name="youtubeEnable" label="Allow YouTube embed" />
+      <ToggleInput
+        control={control}
+        name="youtubeEnable"
+        label={t("settings.network.allowYouTube")}
+      />
       <TextInput
         control={control}
         rules={{
           required: {
             value: youtubeEnable,
-            message: "YouTube public API key required",
+            message: t("settings.network.youTubeKeyRequired"),
           },
         }}
         name="youtubePublicApiKey"
         autoComplete="off"
         type="password"
-        label="YouTube public API key"
-        placeholder="Enter a YouTube public API key"
+        label={t("settings.network.youTubeKey")}
+        placeholder={t("settings.network.youTubeKeyPlaceholder")}
       />
-      <ToggleInput control={control} name="swarmEnable" label="Allow swarm embed" />
+      <ToggleInput control={control} name="swarmEnable" label={t("settings.network.allowSwarm")} />
       <ButtonSet>
-        <Button disabled={loading}>{values ? "Update Network" : "Create Network"}</Button>
+        <Button disabled={loading}>
+          {values ? t("settings.network.update") : t("settings.network.create")}
+        </Button>
       </ButtonSet>
     </form>
   );

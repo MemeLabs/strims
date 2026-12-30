@@ -37,14 +37,14 @@ const ChatServerCreateFormPage: React.FC = () => {
   return (
     <>
       <TableTitleBar
-        label="Create Server"
+        label={t("settings.chat.create")}
         backLink={!!value?.servers.length && "/settings/chat-servers"}
       />
       <ChatServerForm
         onSubmit={onSubmit}
         error={error}
         loading={loading}
-        submitLabel="Create Server"
+        submitLabel={t("settings.chat.create")}
       />
     </>
   );

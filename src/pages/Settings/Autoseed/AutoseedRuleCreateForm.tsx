@@ -41,12 +41,12 @@ const ChatModifierCreateFormPage: React.FC = () => {
 
   return (
     <>
-      <TableTitleBar label="Create Rule" backLink={backLink} />
+      <TableTitleBar label={t("settings.autoseed.createRule")} backLink={backLink} />
       <AutoseedRuleForm
         onSubmit={onSubmit}
         error={error}
         loading={loading}
-        submitLabel={"Create Rule"}
+        submitLabel={t("settings.autoseed.createRule")}
       />
     </>
   );

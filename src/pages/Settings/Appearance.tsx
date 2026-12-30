@@ -29,7 +29,7 @@ const AppearancePage: React.FC = () => {
 
   return (
     <>
-      <TableTitleBar label="Appearance" />
+      <TableTitleBar label={t("settings.appearance.heading")} />
       <form className="thing_form" onSubmit={(e) => e.preventDefault()}>
         <ToggleInput
           control={control}

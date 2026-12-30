@@ -4,6 +4,7 @@
 import clsx from "clsx";
 import React from "react";
 import { useForm } from "react-hook-form";
+import { useTranslation } from "react-i18next";
 import createUrlRegexp from "url-regex-safe";
 
 import { validNamePattern } from "../../lib/validation";
@@ -42,6 +43,7 @@ const ProfileForm: React.FC<ProfileFormProps> = ({
   defaultValues,
   enablePairing,
 }) => {
+  const { t } = useTranslation();
   const { control, handleSubmit, watch } = useForm<ProfileFormValues>({
     mode: "onSubmit",
     defaultValues,
@@ -56,28 +58,28 @@ const ProfileForm: React.FC<ProfileFormProps> = ({
         rules={{
           required: {
             value: true,
-            message: "Name is required",
+            message: t("common.nameRequired"),
           },
           pattern: {
             value: validNamePattern,
-            message: "Name contains invalid characters",
+            message: t("common.nameInvalid"),
           },
         }}
-        label="Profile Name"
+        label={t("landing.profileName")}
         name="name"
-        placeholder="Enter a profile name"
+        placeholder={t("landing.profileNamePlaceholder")}
       />
       <TextInput
         control={control}
         rules={{
           required: {
             value: true,
-            message: "Password is required",
+            message: t("landing.passwordRequired"),
           },
         }}
-        label="Password"
+        label={t("landing.password")}
         name="password"
-        placeholder="Enter a password"
+        placeholder={t("landing.passwordPlaceholder")}
         type="password"
         autoComplete="password"
       />
@@ -87,7 +89,7 @@ const ProfileForm: React.FC<ProfileFormProps> = ({
           "landing_page__accordion--enabled": advanced,
         })}
       >
-        <ToggleInput control={control} label="Advanced" name="advanced" />
+        <ToggleInput control={control} label={t("landing.advanced")} name="advanced" />
 
         <div className="landing_page__accordion__content">
           <TextInput
@@ -95,16 +97,16 @@ const ProfileForm: React.FC<ProfileFormProps> = ({
             rules={{
               pattern: {
                 value: createUrlRegexp(),
-                message: "Invalid url",
+                message: t("landing.urlInvalid"),
               },
             }}
-            label="Server address"
+            label={t("landing.serverAddress")}
             name="serverAddress"
             placeholder="wss://next.strims.gg"
             // defaultValue={`wss://${location.host}/api`}
             // defaultValue={`wss://${location.host}/manage`}
           />
-          <ToggleInput control={control} label="Stay logged in" name="persistLogin" />
+          <ToggleInput control={control} label={t("landing.stayLoggedIn")} name="persistLogin" />
           {enablePairing && <PairingTokenInput control={control} />}
         </div>
       </div>

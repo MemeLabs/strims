@@ -80,7 +80,7 @@ const NetworkNav: React.FC = () => {
           </button>
         </div>
       </Tooltip>
-      <Tooltip label="Networks">
+      <Tooltip label={t("layout.networkNav.networks")}>
         <div className="network_nav__header_icon">
           <BiNetworkChart />
         </div>

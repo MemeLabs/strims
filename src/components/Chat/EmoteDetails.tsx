@@ -4,6 +4,7 @@
 import "./EmoteDetails.scss";
 
 import React, { useEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import { FiExternalLink } from "react-icons/fi";
 import { MdClose } from "react-icons/md";
 
@@ -22,6 +23,7 @@ interface EmoteDetailsProps {
 }
 
 const EmoteDetails: React.FC<EmoteDetailsProps> = ({ name, modifiers, anchor, onClose }) => {
+  const { t } = useTranslation();
   const layout = useLayout();
   const { Portal } = usePortal({ target: layout.root });
 
@@ -68,7 +70,7 @@ const EmoteDetails: React.FC<EmoteDetailsProps> = ({ name, modifiers, anchor, on
           )}
           {emote.contributor && (
             <div className="emote_details__contributor">
-              <span className="emote_details__contributor__label">by:</span>
+              <span className="emote_details__contributor__label">{t("chat.contributedBy")}</span>
               <span className="emote_details__contributor__name">{emote.contributor.name}</span>
               {emote.contributor.link && (
                 <ExternalLink

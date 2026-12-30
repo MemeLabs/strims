@@ -14,6 +14,7 @@ import React, {
   useMemo,
   useState,
 } from "react";
+import { useTranslation } from "react-i18next";
 import { BsThreeDots } from "react-icons/bs";
 import { MdChevronLeft } from "react-icons/md";
 import { Link } from "react-router";
@@ -192,9 +193,16 @@ export interface TableMenuProps {
   children: ReactNode;
 }
 
-export const TableMenu: React.FC<TableMenuProps> = ({ label = "Create", children }) => (
-  <Dropdown baseClassName="thing_table_dropdown" anchor={label} items={children} />
-);
+export const TableMenu: React.FC<TableMenuProps> = ({ label, children }) => {
+  const { t } = useTranslation();
+  return (
+    <Dropdown
+      baseClassName="thing_table_dropdown"
+      anchor={label ?? t("common.create")}
+      items={children}
+    />
+  );
+};
 
 export interface MenuItemProps {
   label: string;

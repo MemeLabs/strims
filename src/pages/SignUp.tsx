@@ -42,8 +42,8 @@ const SignUpPage: React.FC = () => {
         onSubmit={handleSubmit}
         error={formatError(session.error)}
         secondaryUri={`/login${qs.stringify({ next }, { addQueryPrefix: true })}`}
-        secondaryLabel="Log in"
-        submitLabel="Create Profile"
+        secondaryLabel={t("landing.logIn")}
+        submitLabel={t("landing.createProfile")}
         defaultValues={{
           persistLogin: true,
         }}

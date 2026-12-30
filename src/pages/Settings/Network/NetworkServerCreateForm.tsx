@@ -40,41 +40,41 @@ const CreateForm: React.FC = () => {
   return (
     <>
       <TableTitleBar
-        label="Create Network"
+        label={t("settings.network.create")}
         backLink={!!value?.networks.length && "/settings/networks"}
       />
       <form className="thing_form" onSubmit={onSubmit}>
-        {error && <InputError error={formatError(error) || "Error creating network"} />}
+        {error && <InputError error={formatError(error) || t("settings.network.createError")} />}
         <TextInput
           control={control}
           rules={{
             required: {
               value: true,
-              message: "Name is required",
+              message: t("common.nameRequired"),
             },
             pattern: {
               value: validNetworkNamePattern,
-              message: "Names contains invalid characers",
+              message: t("settings.network.nameInvalid"),
             },
           }}
-          label="Name"
+          label={t("settings.form.name")}
           name="name"
-          placeholder="Enter a network name"
+          placeholder={t("settings.network.namePlaceholder")}
         />
         <TextInput
           control={control}
           rules={{
             pattern: {
               value: validNamePattern,
-              message: "Name contains invalid characters",
+              message: t("common.nameInvalid"),
             },
           }}
-          label="Alternate Name"
+          label={t("settings.network.alias")}
           name="alias"
-          placeholder="Enter an alternate name for this network"
+          placeholder={t("inviteAuth.aliasPlaceholder")}
         />
         <ButtonSet>
-          <Button disabled={loading}>Create Network</Button>
+          <Button disabled={loading}>{t("settings.network.create")}</Button>
         </ButtonSet>
       </form>
     </>

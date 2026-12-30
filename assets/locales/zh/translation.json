@@ -115,25 +115,56 @@
   },
 
   "settings": {
-    "network.title": "网络设定 - Strims",
-    "bootstrap.title": "网络Bootstrap设定 - Strims",
-    "chat.title": "聊天室设定 - Strims",
-    "videoIngress.title": "视频进口设定 - Strims",
-    "videoEgress.title": "视频出口设定 - Strims",
-    "videoChannel.title": "视频频道设定 - Strims",
-    "autoseed.title": "自动种子设定 - Strims",
-    "vnic.title": "虚拟网络接口卡 设定 - Strims",
-    "debug.title": "调试设定 - Strims"
+    "network": {
+      "title": "网络设定 - Strims"
+    },
+
+    "bootstrap": {
+      "title": "网络Bootstrap设定 - Strims"
+    },
+
+    "chat": {
+      "title": "聊天室设定 - Strims"
+    },
+
+    "videoIngress": {
+      "title": "视频进口设定 - Strims"
+    },
+
+    "videoEgress": {
+      "title": "视频出口设定 - Strims"
+    },
+
+    "videoChannel": {
+      "title": "视频频道设定 - Strims"
+    },
+
+    "autoseed": {
+      "title": "自动种子设定 - Strims"
+    },
+
+    "vnic": {
+      "title": "虚拟网络接口卡 设定 - Strims"
+    },
+
+    "debug": {
+      "title": "调试设定 - Strims"
+    }
   },
 
   "landing": {
-    "login.title": "登录 - Strims",
-    "signUp.title": "报名 - Strims"
+    "login": {
+      "title": "登录 - Strims"
+    },
+
+    "signUp": {
+      "title": "报名 - Strims"
+    }
   },
 
   "directory": {
     "searchPlaceholder": "找...",
-    "embed": "嵌",
+    "embed": "嵌入 {stream}",
     "title": "目录 - {network} - Strims",
     "titleFallback": "目录 - Strims",
 

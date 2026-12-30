@@ -39,13 +39,13 @@ const ChatEmoteCreateFormPage: React.FC = () => {
 
   return (
     <>
-      <TableTitleBar label="Create Emote" backLink={backLink} />
+      <TableTitleBar label={t("settings.emotes.create")} backLink={backLink} />
       <ChatEmoteForm
         onSubmit={onSubmit}
         error={error}
         loading={loading}
         serverId={BigInt(serverId)}
-        submitLabel="Create Emote"
+        submitLabel={t("settings.emotes.create")}
       />
     </>
   );

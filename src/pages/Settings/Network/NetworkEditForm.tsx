@@ -32,9 +32,9 @@ const NetworkEditForm: React.FC = () => {
   if (!network) {
     return (
       <>
-        <TableTitleBar label="Edit Network" backLink="/settings/networks" />
+        <TableTitleBar label={t("settings.network.edit")} backLink="/settings/networks" />
         <div className="thing_form">
-          <InputError error={formatError(getRes.error) || "Error loading network"} />
+          <InputError error={formatError(getRes.error) || t("settings.network.loadOneError")} />
         </div>
       </>
     );
@@ -57,7 +57,7 @@ const NetworkEditForm: React.FC = () => {
 
   return (
     <>
-      <TableTitleBar label="Edit Network" backLink="/settings/networks" />
+      <TableTitleBar label={t("settings.network.edit")} backLink="/settings/networks" />
       <NetworkForm
         onSubmit={onSubmit}
         error={getRes.error || updateRes.error}

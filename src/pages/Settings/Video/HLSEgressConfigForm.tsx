@@ -66,30 +66,29 @@ const HLSEgressConfigForm = () => {
 
   return (
     <>
-      <TableTitleBar label="Video Egress" />
+      <TableTitleBar label={t("settings.videoEgress.heading")} />
       <form className="thing_form" onSubmit={onSubmit}>
         {setConfigRes.error && (
-          <InputError error={formatError(setConfigRes.error) || "Error saving ingress settings"} />
+          <InputError error={formatError(setConfigRes.error) || t("settings.form.saveError")} />
         )}
-        <ToggleInput control={control} label="Enable" name="enabled" />
+        <ToggleInput control={control} label={t("settings.form.enable")} name="enabled" />
         <TextInput
           control={control}
           rules={{
             validate: {
-              length: (v: string) => isAddrLength(v) || "Public address is too long",
-              url: (v: string) =>
-                !v ||
-                isHttpUrl(v) ||
-                "Public address must be an http:// or https:// URL, e.g. https://cdn.strims.gg",
+              length: (v: string) => isAddrLength(v) || t("settings.videoEgress.publicTooLong"),
+              url: (v: string) => !v || isHttpUrl(v) || t("settings.videoEgress.publicInvalid"),
             },
           }}
-          label="Public address"
-          description="Public address where clients can reach the HLS server."
+          label={t("settings.videoEgress.public")}
+          description={t("settings.videoEgress.publicDescription")}
           name="publicServerAddr"
-          placeholder="ex: https://cdn.strims.gg"
+          placeholder={t("settings.videoEgress.publicPlaceholder")}
         />
         <ButtonSet>
-          <Button disabled={formState.isSubmitting || !formState.isDirty}>Save Changes</Button>
+          <Button disabled={formState.isSubmitting || !formState.isDirty}>
+            {t("settings.form.save")}
+          </Button>
         </ButtonSet>
       </form>
     </>

@@ -43,41 +43,41 @@ const JoinForm: React.FC = () => {
   return (
     <>
       <TableTitleBar
-        label="Join Network"
+        label={t("settings.network.join")}
         backLink={!!value?.networks.length && "/settings/networks"}
       />
       <form className="thing_form" onSubmit={onSubmit}>
-        {error && <InputError error={formatError(error) || "Error creating membership"} />}
+        {error && <InputError error={formatError(error) || t("settings.network.joinError")} />}
         <TextInput
           control={control}
           rules={{
             required: {
               value: true,
-              message: "invite is required",
+              message: t("addNetwork.inviteRequired"),
             },
             pattern: {
               value: /^[a-zA-Z0-9+/]+={0,2}$/,
-              message: "invalid invite string",
+              message: t("addNetwork.inviteInvalid"),
             },
           }}
-          label="Invite string"
+          label={t("addNetwork.invite")}
           name="invitationB64"
-          placeholder="Enter an invite string"
+          placeholder={t("addNetwork.invitePlaceholder")}
         />
         <TextInput
           control={control}
           rules={{
             pattern: {
               value: validNamePattern,
-              message: "Name contains invalid characters",
+              message: t("common.nameInvalid"),
             },
           }}
-          label="Alternate Name"
+          label={t("settings.network.alias")}
           name="alias"
-          placeholder="Enter an alternate name for this network"
+          placeholder={t("inviteAuth.aliasPlaceholder")}
         />
         <ButtonSet>
-          <Button disabled={loading}>Join Network</Button>
+          <Button disabled={loading}>{t("settings.network.join")}</Button>
         </ButtonSet>
       </form>
     </>

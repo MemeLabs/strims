@@ -46,8 +46,11 @@ const ChatEmoteEditFormPage: React.FC = () => {
   if (getRes.error) {
     return (
       <>
-        <TableTitleBar label="Edit Emote" backLink={`/settings/chat-servers/${serverId}/emotes`} />
-        <InputError error={formatError(getRes.error) || "Error loading emote"} />
+        <TableTitleBar
+          label={t("settings.emotes.edit")}
+          backLink={`/settings/chat-servers/${serverId}/emotes`}
+        />
+        <InputError error={formatError(getRes.error) || t("settings.emotes.loadError")} />
       </>
     );
   }
@@ -110,14 +113,17 @@ const ChatEmoteEditFormPage: React.FC = () => {
 
   return (
     <>
-      <TableTitleBar label="Edit Emote" backLink={`/settings/chat-servers/${serverId}/emotes`} />
+      <TableTitleBar
+        label={t("settings.emotes.edit")}
+        backLink={`/settings/chat-servers/${serverId}/emotes`}
+      />
       <ChatEmoteForm
         onSubmit={onSubmit}
         error={getRes.error || updateRes.error}
         loading={getRes.loading || updateRes.loading}
         values={data}
         serverId={BigInt(serverId)}
-        submitLabel={"Update Emote"}
+        submitLabel={t("settings.emotes.update")}
       />
     </>
   );

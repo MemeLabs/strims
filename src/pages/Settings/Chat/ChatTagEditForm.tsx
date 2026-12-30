@@ -40,13 +40,16 @@ const ChatTagEditForm: React.FC = () => {
 
   return (
     <>
-      <TableTitleBar label="Edit Tag" backLink={`/settings/chat-servers/${serverId}/tags`} />
+      <TableTitleBar
+        label={t("settings.tags.edit")}
+        backLink={`/settings/chat-servers/${serverId}/tags`}
+      />
       <ChatTagForm
         onSubmit={onSubmit}
         error={getRes.error || updateRes.error}
         loading={getRes.loading || updateRes.loading}
         values={getRes.value?.tag}
-        submitLabel="Update Tag"
+        submitLabel={t("settings.tags.update")}
       />
     </>
   );

@@ -68,25 +68,25 @@ const NetworkInviteCreateForm: React.FC = () => {
     void navigator.clipboard.writeText(code);
     pushTransientNotification({
       status: Notification_Status.STATUS_SUCCESS,
-      message: "Invitation code copied to clipboard",
+      message: t("settings.network.inviteCopied"),
     });
     void navigate("/settings/networks");
   });
 
   return (
     <>
-      <TableTitleBar label="Create Invite" backLink={"/settings/networks"} />
+      <TableTitleBar label={t("settings.network.createInvite")} backLink={"/settings/networks"} />
       <form className="thing_form" onSubmit={onSubmit}>
-        {error && <InputError error={formatError(error) || "Error creating invitation"} />}
+        {error && <InputError error={formatError(error) || t("settings.network.inviteError")} />}
         <SelectInput
           control={control}
           name="bootstrapClient"
-          label="Bootstrap"
-          placeholder="Select bootstrap"
+          label={t("settings.network.inviteBootstrap")}
+          placeholder={t("settings.network.inviteBootstrapPlaceholder")}
           options={options}
         />
         <ButtonSet>
-          <Button disabled={formState.isSubmitting}>Create Invite</Button>
+          <Button disabled={formState.isSubmitting}>{t("settings.network.createInvite")}</Button>
         </ButtonSet>
       </form>
     </>

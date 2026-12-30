@@ -29,6 +29,7 @@ interface AutoseedRuleTableItemProps {
 }
 
 const AutoseedRuleTableItem = ({ rule, onDelete, onDeleteError }: AutoseedRuleTableItemProps) => {
+  const { t } = useTranslation();
   const [, deleteRule] = useLazyCall("autoseed", "deleteRule", {
     onComplete: onDelete,
     onError: onDeleteError,
@@ -49,7 +50,7 @@ const AutoseedRuleTableItem = ({ rule, onDelete, onDeleteError }: AutoseedRuleTa
       </TableCell>
       <TableCell truncate>{base32Encode(rule.swarmId, "RFC4648", { padding: false })}</TableCell>
       <MenuCell>
-        <MenuItem label="Delete" onClick={() => void handleDelete()} />
+        <MenuItem label={t("common.delete")} onClick={() => void handleDelete()} />
       </MenuCell>
     </tr>
   );
@@ -87,21 +88,21 @@ const AutoseedRulesList = () => {
 
   return (
     <>
-      <TableTitleBar label="Autoseed Rules" backLink="/settings/autoseed/config">
-        <TableMenu label="Create">
-          <MenuLink label="Create Rule" to="/settings/autoseed/rules/new" />
+      <TableTitleBar label={t("settings.autoseed.rules")} backLink="/settings/autoseed/config">
+        <TableMenu label={t("common.create")}>
+          <MenuLink label={t("settings.autoseed.createRule")} to="/settings/autoseed/rules/new" />
         </TableMenu>
       </TableTitleBar>
       {deleteError && (
         <div className="thing_form">
-          <InputError error={formatError(deleteError) || "Error deleting the rule"} />
+          <InputError error={formatError(deleteError) || t("settings.autoseed.deleteError")} />
         </div>
       )}
       <Table>
         <thead>
           <tr>
-            <th>Label</th>
-            <th>ID</th>
+            <th>{t("settings.form.label")}</th>
+            <th>{t("settings.form.id")}</th>
             <th></th>
           </tr>
         </thead>

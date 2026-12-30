@@ -4,6 +4,7 @@
 import { Error } from "@memelabs/protobuf/lib/apis/strims/rpc/rpc.pb";
 import React from "react";
 import { FormProvider, useForm } from "react-hook-form";
+import { useTranslation } from "react-i18next";
 
 import { Button, ButtonSet, InputError, TextInput, ToggleInput } from "../../../components/Form";
 import {
@@ -35,6 +36,7 @@ const ChatModifierForm: React.FC<ChatModifierFormProps> = ({
   values = {},
   submitLabel,
 }) => {
+  const { t } = useTranslation();
   const formMethods = useForm<ChatModifierFormData>({
     mode: "onBlur",
     defaultValues: values,
@@ -46,25 +48,25 @@ const ChatModifierForm: React.FC<ChatModifierFormProps> = ({
   return (
     <FormProvider {...formMethods}>
       <form className="thing_form" onSubmit={handleSubmit(onSubmit)}>
-        {error && <InputError error={formatError(error) || "Error creating modifier"} />}
+        {error && <InputError error={formatError(error) || t("settings.modifiers.saveError")} />}
         <TextInput
           control={control}
           rules={{
             required: {
               value: true,
-              message: "Name is required",
+              message: t("common.nameRequired"),
             },
           }}
           name="name"
-          label="Name"
-          placeholder="Enter a modifier name"
+          label={t("settings.form.name")}
+          placeholder={t("settings.modifiers.namePlaceholder")}
         />
         <TextInput
           control={control}
           type="number"
           name="priority"
-          label="Priority"
-          placeholder="Enter a modifier priority"
+          label={t("settings.modifiers.priority")}
+          placeholder={t("settings.modifiers.priorityPlaceholder")}
         />
         <TextInput
           control={control}
@@ -72,22 +74,22 @@ const ChatModifierForm: React.FC<ChatModifierFormProps> = ({
             min: 0,
             max: {
               value: 10,
-              message: "Rendering too many elements will degrade performance",
+              message: t("settings.chatStyle.tooManyWrappers"),
             },
           }}
           type="number"
           name="extraWrapCount"
-          label="Extra Wrappers"
-          placeholder="Enter a number of extra wrapper elements to render"
+          label={t("settings.chatStyle.extraWrappers")}
+          placeholder={t("settings.chatStyle.extraWrappersPlaceholder")}
         />
         <ChatStyleSheetInput />
-        <ToggleInput control={control} name="internal" label="Internal" />
+        <ToggleInput control={control} name="internal" label={t("settings.modifiers.internal")} />
         <TextInput
           control={control}
           name="procChance"
-          label="Proc chance"
+          label={t("settings.modifiers.procChance")}
           type="number"
-          placeholder="Chance of randomly occurring in a message"
+          placeholder={t("settings.modifiers.procChancePlaceholder")}
           disabled={!internal}
         />
         <ButtonSet>

@@ -7,6 +7,7 @@ import clsx from "clsx";
 import { format as formatDate } from "date-and-time";
 import { Base64 } from "js-base64";
 import React, { ReactNode, useContext, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { BsArrowBarRight } from "react-icons/bs";
 import { FiSettings } from "react-icons/fi";
 import { HiOutlineChatAlt2, HiOutlineUser, HiOutlineUsers } from "react-icons/hi";
@@ -62,6 +63,7 @@ interface RoomMenuProps extends RoomMenuPropsBase {
 }
 
 export const RoomButtons: React.FC<RoomMenuProps> = ({ onChange, onClose }) => {
+  const { t } = useTranslation();
   const [activeTab, setActiveTab] = useState<Tab>(Tab.Rooms);
   const tabs = useMemo(
     () => [
@@ -69,8 +71,8 @@ export const RoomButtons: React.FC<RoomMenuProps> = ({ onChange, onClose }) => {
         key: Tab.Rooms,
         label: (
           <>
-            <HiOutlineChatAlt2 className="room_menu__tab__icon" title="rooms" />
-            <span className="room_menu__tab__label">rooms</span>
+            <HiOutlineChatAlt2 className="room_menu__tab__icon" title={t("chat.rooms.title")} />
+            <span className="room_menu__tab__label">{t("chat.rooms.title")}</span>
           </>
         ),
       },
@@ -78,8 +80,8 @@ export const RoomButtons: React.FC<RoomMenuProps> = ({ onChange, onClose }) => {
         key: Tab.Whispers,
         label: (
           <>
-            <HiOutlineUsers className="room_menu__tab__icon" title="whispers" />
-            <span className="room_menu__tab__label">whispers</span>
+            <HiOutlineUsers className="room_menu__tab__icon" title={t("chat.drawers.whispers")} />
+            <span className="room_menu__tab__label">{t("chat.drawers.whispers")}</span>
           </>
         ),
       },
@@ -87,13 +89,13 @@ export const RoomButtons: React.FC<RoomMenuProps> = ({ onChange, onClose }) => {
         key: Tab.Settings,
         label: (
           <>
-            <FiSettings className="room_menu__tab__icon" title="settings" />
-            <span className="room_menu__tab__label">settings</span>
+            <FiSettings className="room_menu__tab__icon" title={t("chat.drawers.settings")} />
+            <span className="room_menu__tab__label">{t("chat.drawers.settings")}</span>
           </>
         ),
       },
     ],
-    []
+    [t]
   );
 
   const list = (() => {
@@ -167,6 +169,7 @@ const roomListingsReq = {
 };
 
 const RoomsList: React.FC<RoomMenuPropsBase> = ({ onChange }) => {
+  const { t } = useTranslation();
   const { networkListings } = useListings(roomListingsReq);
 
   const content: ReactNode[] = [];
@@ -200,7 +203,7 @@ const RoomsList: React.FC<RoomMenuPropsBase> = ({ onChange }) => {
   return (
     <Scrollbars autoHide={true} className="rooms_list">
       <div className="rooms_list__content">
-        <h4 className="rooms_list__header">rooms</h4>
+        <h4 className="rooms_list__header">{t("chat.rooms.title")}</h4>
         {content}
       </div>
     </Scrollbars>
@@ -231,6 +234,7 @@ interface WhispersListItemProps extends RoomMenuPropsBase {
 }
 
 const WhispersListItem: React.FC<WhispersListItemProps> = ({ onChange, thread, online }) => {
+  const { t } = useTranslation();
   const [, { openWhispers }] = useChat();
   const formatMessageTime = useMessageTimeFormatter();
 
@@ -259,7 +263,7 @@ const WhispersListItem: React.FC<WhispersListItemProps> = ({ onChange, thread, o
   const handleDeleteThreadClick = useStableCallback(() => {
     client.chat
       .deleteWhisperThread({ peerKey: thread.peerKey })
-      .catch(errorToast(`Couldn't delete the whispers with ${thread.alias}`));
+      .catch(errorToast(t("chat.whispers.deleteError", { name: thread.alias })));
     closeMenu();
   });
 
@@ -277,7 +281,7 @@ const WhispersListItem: React.FC<WhispersListItemProps> = ({ onChange, thread, o
               "whispers_list__status__icon": true,
               "whispers_list__status__icon--online": online,
             })}
-            title={online ? "online" : "offline"}
+            title={online ? t("chat.online") : t("chat.offline")}
           />
         </td>
         <td className="whispers_list__label">
@@ -291,7 +295,7 @@ const WhispersListItem: React.FC<WhispersListItemProps> = ({ onChange, thread, o
         </td>
       </tr>
       <Menu>
-        <MenuItem onClick={handleDeleteThreadClick}>delete thread</MenuItem>
+        <MenuItem onClick={handleDeleteThreadClick}>{t("chat.whispers.deleteThread")}</MenuItem>
       </Menu>
     </>
   );
@@ -323,6 +327,7 @@ const UsersListItem: React.FC<UsersListItemProps> = ({ onChange, user, networks 
 };
 
 const WhispersList: React.FC<RoomMenuPropsBase> = ({ onChange }) => {
+  const { t } = useTranslation();
   const [{ whisperThreads }] = useChat();
   const [getUsersRes] = useCall("directory", "getUsers");
 
@@ -355,7 +360,7 @@ const WhispersList: React.FC<RoomMenuPropsBase> = ({ onChange }) => {
       <div className="whispers_list__content">
         {threads.length > 0 && (
           <>
-            <h4 className="whispers_list__header">whispers</h4>
+            <h4 className="whispers_list__header">{t("chat.drawers.whispers")}</h4>
             <table className="whispers_list__table">
               <tbody>
                 {threads.map((thread) => (
@@ -372,7 +377,7 @@ const WhispersList: React.FC<RoomMenuPropsBase> = ({ onChange }) => {
         )}
         {users?.length > 0 && (
           <>
-            <h4 className="whispers_list__header">chatters</h4>
+            <h4 className="whispers_list__header">{t("chat.whispers.chatters")}</h4>
             {users.map((user) => (
               <UsersListItem
                 key={Base64.fromUint8Array(user.peerKey)}

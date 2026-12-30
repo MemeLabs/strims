@@ -27,6 +27,7 @@ export interface ChatModifierTableProps {
 }
 
 const ChatModifierTable: React.FC<ChatModifierTableProps> = ({ serverId, modifiers, onDelete }) => {
+  const { t } = useTranslation();
   const [{ error }, deleteChatModifier] = useLazyCall("chatServer", "deleteModifier", {
     onComplete: onDelete,
   });
@@ -52,7 +53,7 @@ const ChatModifierTable: React.FC<ChatModifierTableProps> = ({ serverId, modifie
           </Link>
         </TableCell>
         <MenuCell>
-          <MenuItem label="Delete" onClick={() => void handleDelete()} />
+          <MenuItem label={t("common.delete")} onClick={() => void handleDelete()} />
         </MenuCell>
       </tr>
     );
@@ -61,13 +62,13 @@ const ChatModifierTable: React.FC<ChatModifierTableProps> = ({ serverId, modifie
     <>
       {error && (
         <div className="thing_form">
-          <InputError error={formatError(error) || "Error deleting the modifier"} />
+          <InputError error={formatError(error) || t("settings.modifiers.deleteError")} />
         </div>
       )}
       <Table>
         <thead>
           <tr>
-            <th>Title</th>
+            <th>{t("settings.form.title")}</th>
             <th></th>
           </tr>
         </thead>
@@ -94,10 +95,13 @@ const ChatModifierList: React.FC = () => {
   }
   return (
     <>
-      <TableTitleBar label="Emote Modifiers" backLink={`/settings/chat-servers/${serverId}`}>
-        <TableMenu label="Create">
+      <TableTitleBar
+        label={t("settings.modifiers.heading")}
+        backLink={`/settings/chat-servers/${serverId}`}
+      >
+        <TableMenu label={t("common.create")}>
           <MenuLink
-            label="Create Modifier"
+            label={t("settings.modifiers.create")}
             to={`/settings/chat-servers/${serverId}/modifiers/new`}
           />
         </TableMenu>

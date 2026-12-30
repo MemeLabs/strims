@@ -80,7 +80,7 @@ const EmbedMenuItem: React.FC<EmbedMenuItemProps> = ({
       onClick={onSelect}
     >
       <img className="search__menu__embed__logo" src={label.logo} />
-      {t("directory.embed")} {label.name}
+      {t("directory.embed", { stream: label.name })}
     </div>
   );
 };

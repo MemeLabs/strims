@@ -51,9 +51,12 @@ const AutoseedRuleEditForm: React.FC = () => {
   if (getRes.error) {
     return (
       <>
-        <TableTitleBar label="Edit Rule" backLink="/settings/autoseed/rules" />
+        <TableTitleBar
+          label={t("settings.autoseed.editRule")}
+          backLink="/settings/autoseed/rules"
+        />
         <div className="thing_form">
-          <InputError error={formatError(getRes.error) || "Error loading rule"} />
+          <InputError error={formatError(getRes.error) || t("settings.autoseed.loadError")} />
         </div>
       </>
     );
@@ -69,13 +72,13 @@ const AutoseedRuleEditForm: React.FC = () => {
 
   return (
     <>
-      <TableTitleBar label="Edit Rule" backLink="/settings/autoseed/rules" />
+      <TableTitleBar label={t("settings.autoseed.editRule")} backLink="/settings/autoseed/rules" />
       <AutoseedRuleForm
         onSubmit={onSubmit}
         error={getRes.error || updateRes.error}
         loading={getRes.loading || updateRes.loading}
         values={data}
-        submitLabel="Update Rule"
+        submitLabel={t("settings.autoseed.updateRule")}
       />
     </>
   );

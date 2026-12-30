@@ -64,9 +64,12 @@ const VideoChannelEditForm: React.FC = () => {
   if (getRes.error) {
     return (
       <>
-        <TableTitleBar label="Edit Channel" backLink="/settings/video/channels" />
+        <TableTitleBar
+          label={t("settings.videoChannel.edit")}
+          backLink="/settings/video/channels"
+        />
         <div className="thing_form">
-          <InputError error={formatError(getRes.error) || "Error loading channel"} />
+          <InputError error={formatError(getRes.error) || t("settings.videoChannel.loadError")} />
         </div>
       </>
     );
@@ -107,13 +110,13 @@ const VideoChannelEditForm: React.FC = () => {
 
   return (
     <>
-      <TableTitleBar label="Edit Channel" backLink="/settings/video/channels" />
+      <TableTitleBar label={t("settings.videoChannel.edit")} backLink="/settings/video/channels" />
       <VideoChannelForm
         onSubmit={onSubmit}
         error={getRes.error || updateRes.error}
         loading={getRes.loading || updateRes.loading}
         values={data}
-        submitLabel="Update Channel"
+        submitLabel={t("settings.videoChannel.update")}
       />
     </>
   );

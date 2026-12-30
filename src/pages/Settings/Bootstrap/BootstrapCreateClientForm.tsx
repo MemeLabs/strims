@@ -35,14 +35,14 @@ const ChatModifierCreateFormPage: React.FC = () => {
   return (
     <>
       <TableTitleBar
-        label="Create Bootstrap"
+        label={t("settings.bootstrap.create")}
         backLink={!!value?.bootstrapClients.length && "/settings/bootstrap/clients"}
       />
       <BootstrapForm
         onSubmit={onSubmit}
         error={error}
         loading={loading}
-        submitLabel="Create Bootstrap"
+        submitLabel={t("settings.bootstrap.create")}
       />
     </>
   );

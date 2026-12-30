@@ -6,6 +6,7 @@ import "./UserContextMenu.scss";
 import { Base64 } from "js-base64";
 import { isEqual } from "lodash";
 import React, { useCallback, useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import { FiX } from "react-icons/fi";
 import { HiOutlineUser } from "react-icons/hi";
 
@@ -35,6 +36,7 @@ const UserContextMenuItems: React.FC<UserContextMenuItemsProps> = ({
   viewedListing,
   onClose,
 }) => {
+  const { t } = useTranslation();
   const client = useClient();
   const [{ uiConfigHighlights, uiConfigIgnores }, { openWhispers }] = useChat();
   const [, { getNetworkKeys }] = useRoom();
@@ -55,20 +57,24 @@ const UserContextMenuItems: React.FC<UserContextMenuItemsProps> = ({
     if (highlighted) {
       client.chat
         .unhighlight({ networkKey, peerKey })
-        .catch(errorToast(`Couldn't unhighlight ${nick}`));
+        .catch(errorToast(t("chat.user.unhighlightError", { name: nick })));
     } else {
       client.chat
         .highlight({ networkKey, alias: nick })
-        .catch(errorToast(`Couldn't highlight ${nick}`));
+        .catch(errorToast(t("chat.user.highlightError", { name: nick })));
     }
     onClose();
   });
 
   const handleIgnoreClick = useStableCallback(() => {
     if (ignored) {
-      client.chat.unignore({ networkKey, peerKey }).catch(errorToast(`Couldn't unignore ${nick}`));
+      client.chat
+        .unignore({ networkKey, peerKey })
+        .catch(errorToast(t("chat.user.unignoreError", { name: nick })));
     } else {
-      client.chat.ignore({ networkKey, alias: nick }).catch(errorToast(`Couldn't ignore ${nick}`));
+      client.chat
+        .ignore({ networkKey, alias: nick })
+        .catch(errorToast(t("chat.user.ignoreError", { name: nick })));
     }
     onClose();
   });
@@ -78,10 +84,12 @@ const UserContextMenuItems: React.FC<UserContextMenuItemsProps> = ({
       <ListingMenuItem viewedListing={viewedListing} onClick={onClose} />
       <TagMenuItem nick={nick} peerKey={peerKey} onClick={onClose} />
       <MenuItem onClick={handleHighlightClick}>
-        {highlighted ? "Unhighlight" : "Highlight"}
+        {highlighted ? t("chat.user.unhighlight") : t("chat.user.highlight")}
       </MenuItem>
-      <MenuItem onClick={handleIgnoreClick}>{ignored ? "Unignore" : "Ignore"}</MenuItem>
-      <MenuItem onClick={handleWhisperClick}>Whisper</MenuItem>
+      <MenuItem onClick={handleIgnoreClick}>
+        {ignored ? t("chat.user.unignore") : t("chat.user.ignore")}
+      </MenuItem>
+      <MenuItem onClick={handleWhisperClick}>{t("chat.user.whisper")}</MenuItem>
     </>
   );
 };
@@ -92,6 +100,7 @@ interface ListingMenuItemProps {
 }
 
 const ListingMenuItem: React.FC<ListingMenuItemProps> = ({ viewedListing, onClick }) => {
+  const { t } = useTranslation();
   if (!viewedListing) {
     return null;
   }
@@ -113,6 +122,10 @@ const ListingMenuItem: React.FC<ListingMenuItemProps> = ({ viewedListing, onClic
   }
 
   const { snippet, userCount } = res.value;
+  const count = Number(snippet.userCount);
+  const audience = snippet.live
+    ? t("directory.viewerCount", { count, shown: formatNumber(count) })
+    : t("directory.viewCount", { count, shown: formatNumber(count) });
 
   return (
     <MenuItem className="user_context_menu__listing" onClick={handleClick}>
@@ -126,12 +139,7 @@ const ListingMenuItem: React.FC<ListingMenuItemProps> = ({ viewedListing, onClic
             fallback={monkey}
             source={snippet.thumbnail}
           />
-          <span
-            className="user_context_menu__listing__viewers"
-            title={`${formatNumber(Number(snippet.userCount))} ${
-              snippet.live ? "viewers" : "views"
-            }`}
-          >
+          <span className="user_context_menu__listing__viewers" title={audience}>
             <HiOutlineUser />
             {formatNumber(userCount)}
           </span>
@@ -159,6 +167,7 @@ interface TagMenuItemProps {
 }
 
 const TagMenuItem: React.FC<TagMenuItemProps> = ({ nick, peerKey, onClick }) => {
+  const { t } = useTranslation();
   const client = useClient();
   const [, { getNetworkKeys }] = useRoom();
   const errorToast = useErrorToast();
@@ -168,9 +177,13 @@ const TagMenuItem: React.FC<TagMenuItemProps> = ({ nick, peerKey, onClick }) => 
   const handleTagClick = useStableCallback((e: React.MouseEvent<HTMLElement>) => {
     const color = e.currentTarget.dataset["color"];
     if (color) {
-      client.chat.tag({ networkKey, alias: nick, color }).catch(errorToast(`Couldn't tag ${nick}`));
+      client.chat
+        .tag({ networkKey, alias: nick, color })
+        .catch(errorToast(t("chat.user.tagError", { name: nick })));
     } else {
-      client.chat.untag({ networkKey, peerKey }).catch(errorToast(`Couldn't untag ${nick}`));
+      client.chat
+        .untag({ networkKey, peerKey })
+        .catch(errorToast(t("chat.user.untagError", { name: nick })));
     }
     onClick();
   });
@@ -187,7 +200,7 @@ const TagMenuItem: React.FC<TagMenuItemProps> = ({ nick, peerKey, onClick }) => 
 
   return (
     <MenuItem className="user_context_menu__tag" component="div">
-      <span className="user_context_menu__tag__label">Tag</span>
+      <span className="user_context_menu__tag__label">{t("chat.user.tag")}</span>
       <button className="user_context_menu__tag__untag" onClick={handleTagClick}>
         <FiX />
       </button>

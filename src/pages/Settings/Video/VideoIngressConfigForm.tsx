@@ -72,45 +72,42 @@ const VideoIngressConfigForm = () => {
 
   return (
     <>
-      <TableTitleBar label="Video Ingress" />
+      <TableTitleBar label={t("settings.videoIngress.heading")} />
       <form className="thing_form" onSubmit={onSubmit}>
         {setConfigRes.error && (
-          <InputError error={formatError(setConfigRes.error) || "Error saving ingress settings"} />
+          <InputError error={formatError(setConfigRes.error) || t("settings.form.saveError")} />
         )}
-        <ToggleInput control={control} label="Enable" name="enabled" />
+        <ToggleInput control={control} label={t("settings.form.enable")} name="enabled" />
         <TextInput
           control={control}
           rules={{
             required: {
               value: true,
-              message: "Server address is required",
+              message: t("settings.videoIngress.serverRequired"),
             },
             validate: {
-              length: (v: string) => isAddrLength(v) || "Server address is too long",
-              hostPort: (v: string) =>
-                isHostPort(v) || "Server address must be host:port, e.g. 127.0.0.1:1935",
+              length: (v: string) => isAddrLength(v) || t("settings.videoIngress.serverTooLong"),
+              hostPort: (v: string) => isHostPort(v) || t("settings.videoIngress.serverInvalid"),
             },
           }}
-          label="Server address"
-          description="RTMP server address"
+          label={t("settings.videoIngress.server")}
+          description={t("settings.videoIngress.serverDescription")}
           name="serverAddr"
-          placeholder="eg. 127.0.0.1:1935"
+          placeholder={t("settings.videoIngress.serverPlaceholder")}
         />
         <TextInput
           control={control}
           rules={{
             validate: {
-              length: (v: string) => isAddrLength(v) || "Public address is too long",
+              length: (v: string) => isAddrLength(v) || t("settings.videoIngress.publicTooLong"),
               host: (v: string) =>
-                !v ||
-                isHostOptionalPort(v) ||
-                "Public address must be a host, optionally with a port, e.g. ingress.strims.gg",
+                !v || isHostOptionalPort(v) || t("settings.videoIngress.publicInvalid"),
             },
           }}
-          label="Public address"
-          description="Public address where broadcasters can reach the RTMP server."
+          label={t("settings.videoIngress.public")}
+          description={t("settings.videoIngress.publicDescription")}
           name="publicServerAddr"
-          placeholder="ex: ingress.strims.gg"
+          placeholder={t("settings.videoIngress.publicPlaceholder")}
         />
         {/*
           The sharing field (serviceNetworkKeys) is hidden: no node serves
@@ -118,9 +115,11 @@ const VideoIngressConfigForm = () => {
           create streams. The form saves the stored keys as it loaded them.
         */}
         <ButtonSet>
-          <Button disabled={formState.isSubmitting || !formState.isDirty}>Save Changes</Button>
+          <Button disabled={formState.isSubmitting || !formState.isDirty}>
+            {t("settings.form.save")}
+          </Button>
         </ButtonSet>
-        <ForwardLink to="/settings/video/channels" title="Channels" />
+        <ForwardLink to="/settings/video/channels" title={t("settings.videoChannel.heading")} />
       </form>
     </>
   );

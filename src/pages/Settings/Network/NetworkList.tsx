@@ -29,6 +29,7 @@ interface NetworkTableProps {
 }
 
 const NetworkTable: React.FC<NetworkTableProps> = ({ networks, onDelete }) => {
+  const { t } = useTranslation();
   const client = useClient();
   const navigate = useNavigate();
   const [publishNetwork, setPublishNetwork] = useState<Network>();
@@ -46,8 +47,14 @@ const NetworkTable: React.FC<NetworkTableProps> = ({ networks, onDelete }) => {
       try {
         await client.network.delete({ id: network.id });
       } catch (e) {
-        const name = certificateRoot(network.certificate).subject || "the network";
-        setError(`Error deleting ${name}: ${formatError(e) || "unknown error"}`);
+        const name =
+          certificateRoot(network.certificate).subject || t("settings.network.theNetwork");
+        setError(
+          t("common.errorDetail", {
+            what: t("settings.network.deleteError", { name }),
+            why: formatError(e) || t("common.unknownError"),
+          })
+        );
         return;
       }
       onDelete();
@@ -61,16 +68,16 @@ const NetworkTable: React.FC<NetworkTableProps> = ({ networks, onDelete }) => {
       <tr key={network.id.toString()}>
         <TableCell truncate>
           <Link to={network.id.toString()}>
-            {certificateRoot(network.certificate).subject || "unknown"}
+            {certificateRoot(network.certificate).subject || t("common.unknown")}
           </Link>
         </TableCell>
         <TableCell showFor="md">
           {new Date(Number(certificateBody(network.certificate).notAfter) * 1000).toLocaleString()}
         </TableCell>
         <MenuCell>
-          <MenuItem label="Delete" onClick={() => void handleDelete()} />
-          <MenuItem label="Create Invite" onClick={handleCreateInvite} />
-          <MenuItem label="Publish" onClick={handlePublish} />
+          <MenuItem label={t("common.delete")} onClick={() => void handleDelete()} />
+          <MenuItem label={t("settings.network.createInvite")} onClick={handleCreateInvite} />
+          <MenuItem label={t("settings.network.publish")} onClick={handlePublish} />
         </MenuCell>
       </tr>
     );
@@ -91,8 +98,8 @@ const NetworkTable: React.FC<NetworkTableProps> = ({ networks, onDelete }) => {
       <Table>
         <thead>
           <tr>
-            <th>Name</th>
-            <TableHeader showFor="md">Certificate expires</TableHeader>
+            <th>{t("settings.form.name")}</th>
+            <TableHeader showFor="md">{t("settings.network.certificateExpires")}</TableHeader>
             <th></th>
           </tr>
         </thead>
@@ -113,15 +120,15 @@ const NetworkList: React.FC = () => {
   }
   return (
     <>
-      <TableTitleBar label="Networks">
-        <TableMenu label="Add Network">
-          <MenuLink label="Create new network" to="/settings/networks/new" />
-          <MenuLink label="Add invite code" to="/settings/networks/join" />
+      <TableTitleBar label={t("settings.network.heading")}>
+        <TableMenu label={t("settings.network.add")}>
+          <MenuLink label={t("settings.network.createNew")} to="/settings/networks/new" />
+          <MenuLink label={t("settings.network.addInvite")} to="/settings/networks/join" />
         </TableMenu>
       </TableTitleBar>
       {error ? (
         <div className="thing_form">
-          <InputError error={formatError(error) || "Error loading networks"} />
+          <InputError error={formatError(error) || t("settings.network.loadError")} />
         </div>
       ) : (
         <NetworkTable networks={value.networks} onDelete={() => getServers()} />

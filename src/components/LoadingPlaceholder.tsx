@@ -5,6 +5,7 @@ import "./LoadingPlaceholder.scss";
 
 import clsx from "clsx";
 import React from "react";
+import { useTranslation } from "react-i18next";
 
 import { withTheme } from "./Theme";
 
@@ -12,8 +13,9 @@ interface LoadingPlaceholderProps {
   className: string;
 }
 
-const LoadingPlaceholder: React.FC<LoadingPlaceholderProps> = ({ className }) => (
-  <div className={clsx(className, "loading_placeholder")}>loading</div>
-);
+const LoadingPlaceholder: React.FC<LoadingPlaceholderProps> = ({ className }) => {
+  const { t } = useTranslation();
+  return <div className={clsx(className, "loading_placeholder")}>{t("common.loading")}</div>;
+};
 
 export default withTheme(LoadingPlaceholder);

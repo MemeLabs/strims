@@ -53,6 +53,7 @@ const ChatEmoteTable: React.FC<ChatEmoteTableProps> = ({
   search,
   tableRef,
 }) => {
+  const { t } = useTranslation();
   const [{ error }, deleteChatEmote] = useLazyCall("chatServer", "deleteEmote", {
     onComplete: onDelete,
   });
@@ -91,7 +92,7 @@ const ChatEmoteTable: React.FC<ChatEmoteTableProps> = ({
           ))}
         </TableCell>
         <MenuCell>
-          <MenuItem label="Delete" onClick={() => void handleDelete()} />
+          <MenuItem label={t("common.delete")} onClick={() => void handleDelete()} />
         </MenuCell>
       </tr>
     );
@@ -100,7 +101,7 @@ const ChatEmoteTable: React.FC<ChatEmoteTableProps> = ({
     <>
       {error && (
         <div className="thing_form">
-          <InputError error={formatError(error) || "Error deleting the emote"} />
+          <InputError error={formatError(error) || t("settings.emotes.deleteError")} />
         </div>
       )}
       <Table ref={tableRef}>
@@ -108,7 +109,7 @@ const ChatEmoteTable: React.FC<ChatEmoteTableProps> = ({
           <tr>
             <CheckboxHeader name="id" />
             <th></th>
-            <th>Title</th>
+            <th>{t("settings.form.title")}</th>
             <TableHeader showFor="md"></TableHeader>
             <th></th>
           </tr>
@@ -152,8 +153,12 @@ const ChatEmoteList: React.FC = () => {
         enable: { value },
       });
     } catch (e) {
-      const action = value ? "enabling" : "disabling";
-      setUpdateError(`Error ${action} the emotes: ${formatError(e) || "unknown error"}`);
+      setUpdateError(
+        t("common.errorDetail", {
+          what: value ? t("settings.emotes.enableError") : t("settings.emotes.disableError"),
+          why: formatError(e) || t("common.unknownError"),
+        })
+      );
       return;
     }
     void getEmotes();
@@ -170,15 +175,21 @@ const ChatEmoteList: React.FC = () => {
   }
   return (
     <>
-      <TableTitleBar label="Emotes" backLink={`/settings/chat-servers/${serverId}`}>
-        <Search onChange={handleSearchChange} placeholder="Search" />
+      <TableTitleBar
+        label={t("settings.emotes.heading")}
+        backLink={`/settings/chat-servers/${serverId}`}
+      >
+        <Search onChange={handleSearchChange} placeholder={t("common.search")} />
         <TableMenu label={<BsThreeDots />}>
-          <MenuItem label="Enable selected" onClick={handleEnableClick} />
-          <MenuItem label="Disable selected" onClick={handleDisableClick} />
+          <MenuItem label={t("settings.emotes.enableSelected")} onClick={handleEnableClick} />
+          <MenuItem label={t("settings.emotes.disableSelected")} onClick={handleDisableClick} />
           <MenuHr />
-          <MenuLink label="Create emote" to={`/settings/chat-servers/${serverId}/emotes/new`} />
           <MenuLink
-            label="Create several emotes"
+            label={t("settings.emotes.create")}
+            to={`/settings/chat-servers/${serverId}/emotes/new`}
+          />
+          <MenuLink
+            label={t("settings.emotes.createSeveral")}
             to={`/settings/chat-servers/${serverId}/emotes/new-bulk`}
           />
         </TableMenu>

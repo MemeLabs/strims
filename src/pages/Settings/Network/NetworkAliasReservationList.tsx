@@ -24,6 +24,7 @@ interface NetworkTableProps {
 }
 
 const AliasReservationTable: React.FC<NetworkTableProps> = ({ aliasReservations, onChange }) => {
+  const { t } = useTranslation();
   const client = useClient();
   const [error, setError] = useState<string>(null);
 
@@ -44,18 +45,23 @@ const AliasReservationTable: React.FC<NetworkTableProps> = ({ aliasReservations,
     try {
       await client.network.resetAliasReservationCooldown({ id });
     } catch (e) {
-      setError(`Error resetting ${alias}'s cooldown: ${formatError(e) || "unknown error"}`);
+      setError(
+        t("common.errorDetail", {
+          what: t("settings.networkAliases.resetCooldownError", { name: alias }),
+          why: formatError(e) || t("common.unknownError"),
+        })
+      );
       return;
     }
     onChange();
   };
 
   const rows = sortedAliasReservations.map((reservation) => {
-    let state = "Active";
+    let state = t("settings.networkAliases.active");
     if (reservation.peerKey.length === 0) {
-      state = "On cooldown";
+      state = t("settings.networkAliases.onCooldown");
       if (Number(reservation.reservedUntil < Date.now() / 1000)) {
-        state = "Free";
+        state = t("settings.networkAliases.free");
       }
     }
 
@@ -68,7 +74,7 @@ const AliasReservationTable: React.FC<NetworkTableProps> = ({ aliasReservations,
         <MenuCell>
           {reservation.peerKey.length === 0 && (
             <MenuItem
-              label="Reset cooldown"
+              label={t("settings.networkAliases.resetCooldown")}
               onClick={() => void handleResetCooldown(reservation)}
             />
           )}
@@ -87,8 +93,8 @@ const AliasReservationTable: React.FC<NetworkTableProps> = ({ aliasReservations,
       <Table>
         <thead>
           <tr>
-            <th>Name</th>
-            <th>State</th>
+            <th>{t("settings.form.name")}</th>
+            <th>{t("settings.networkAliases.state")}</th>
             <th />
           </tr>
         </thead>
@@ -117,12 +123,12 @@ const NetworkAliasReservationList: React.FC = () => {
   return (
     <>
       <TableTitleBar
-        label="Network alias reservations"
+        label={t("settings.networkAliases.heading")}
         backLink={`/settings/networks/${networkId}`}
       />
       {error ? (
         <div className="thing_form">
-          <InputError error={formatError(error) || "Error loading alias reservations"} />
+          <InputError error={formatError(error) || t("settings.networkAliases.loadError")} />
         </div>
       ) : (
         <AliasReservationTable

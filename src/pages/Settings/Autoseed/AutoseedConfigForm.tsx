@@ -58,16 +58,18 @@ const AutoseedConfigForm = () => {
 
   return (
     <>
-      <TableTitleBar label="Autoseed" />
+      <TableTitleBar label={t("settings.autoseed.heading")} />
       <form className="thing_form" onSubmit={onSubmit}>
         {setConfigRes.error && (
-          <InputError error={formatError(setConfigRes.error) || "Error saving autoseed settings"} />
+          <InputError error={formatError(setConfigRes.error) || t("settings.form.saveError")} />
         )}
-        <ToggleInput control={control} label="Enable" name="enable" />
+        <ToggleInput control={control} label={t("settings.form.enable")} name="enable" />
         <ButtonSet>
-          <Button disabled={formState.isSubmitting || !formState.isDirty}>Save Changes</Button>
+          <Button disabled={formState.isSubmitting || !formState.isDirty}>
+            {t("settings.form.save")}
+          </Button>
         </ButtonSet>
-        <ForwardLink to={`/settings/autoseed/rules`} title="Autoseed rules" />
+        <ForwardLink to={`/settings/autoseed/rules`} title={t("settings.autoseed.rules")} />
       </form>
     </>
   );

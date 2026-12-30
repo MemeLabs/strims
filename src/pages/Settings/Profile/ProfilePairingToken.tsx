@@ -42,21 +42,21 @@ const ProfilePairingToken = () => {
 
     pushTransientNotification({
       status: Notification_Status.STATUS_SUCCESS,
-      message: "Token copied to clipboard",
+      message: t("settings.profile.tokenCopied"),
     });
   };
 
   return (
     <>
-      <TableTitleBar label="Profile" backLink="/settings/profile" />
+      <TableTitleBar label={t("settings.profile.heading")} backLink="/settings/profile" />
       <div className="thing_form">
         {createPairingTokenRes.error && (
           <InputError
-            error={formatError(createPairingTokenRes.error) || "Error creating a pairing token"}
+            error={formatError(createPairingTokenRes.error) || t("settings.profile.tokenError")}
           />
         )}
         {code && (
-          <InputLabel text="token">
+          <InputLabel text={t("settings.profile.token")}>
             <canvas ref={canvas} height="500" width="500" />
             <code
               style={{

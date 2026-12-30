@@ -48,8 +48,11 @@ const ChatServerIconEditForm: React.FC = () => {
   if (getRes.error) {
     return (
       <>
-        <TableTitleBar label="Edit Server Icon" backLink={`/settings/chat-servers/${serverId}`} />
-        <InputError error={formatError(getRes.error) || "Error loading server icon"} />
+        <TableTitleBar
+          label={t("settings.chat.editIcon")}
+          backLink={`/settings/chat-servers/${serverId}`}
+        />
+        <InputError error={formatError(getRes.error) || t("settings.chat.iconLoadError")} />
       </>
     );
   }
@@ -60,13 +63,16 @@ const ChatServerIconEditForm: React.FC = () => {
 
   return (
     <>
-      <TableTitleBar label="Edit Server Icon" backLink={`/settings/chat-servers/${serverId}`} />
+      <TableTitleBar
+        label={t("settings.chat.editIcon")}
+        backLink={`/settings/chat-servers/${serverId}`}
+      />
       <ChatServerIconForm
         onSubmit={onSubmit}
         error={getRes.error || updateRes.error}
         loading={getRes.loading || updateRes.loading}
         values={data}
-        submitLabel={"Update Server Icon"}
+        submitLabel={t("settings.chat.updateIcon")}
       />
     </>
   );

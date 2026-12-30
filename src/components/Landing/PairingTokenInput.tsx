@@ -7,6 +7,7 @@ import clsx from "clsx";
 import { Base64 } from "js-base64";
 import React, { CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { Control, useController } from "react-hook-form";
+import { useTranslation } from "react-i18next";
 import { BsExclamationCircleFill } from "react-icons/bs";
 import { MdCheckCircle, MdClose } from "react-icons/md";
 
@@ -21,12 +22,13 @@ interface PairingTokenInputProps {
 }
 
 const PairingTokenInput: React.FC<PairingTokenInputProps> = ({ control }) => {
+  const { t } = useTranslation();
   const { field } = useController({
     name: "pairingTokenString",
     defaultValue: "",
     control,
     rules: {
-      validate: (v) => (!v || checkPairingToken(v) ? true : "Invalid pairing token"),
+      validate: (v) => (!v || checkPairingToken(v) ? true : t("landing.pairingToken.invalid")),
     },
   });
 
@@ -69,14 +71,14 @@ const PairingTokenInput: React.FC<PairingTokenInputProps> = ({ control }) => {
 
   return (
     <>
-      <InputLabel text="Pairing token" inlineInput onClick={handleLabelClick}>
+      <InputLabel text={t("landing.pairingToken.label")} inlineInput onClick={handleLabelClick}>
         {!field.value ? (
           <ButtonSet>
             <Button primary onClick={handlePasteClick}>
-              Paste
+              {t("landing.pairingToken.paste")}
             </Button>
             <Button primary onClick={scanCode}>
-              Scan
+              {t("landing.pairingToken.scan")}
             </Button>
           </ButtonSet>
         ) : checkPairingToken(field.value) ? (
@@ -229,12 +231,15 @@ const QRScanner: React.FC<QRScannerProps> = ({ onScan, onError }) => {
   );
 };
 
-const PairingTokenError = () => (
-  <div className="pairing_token_input__result">
-    Invalid token
-    <BsExclamationCircleFill size={20} className="pairing_token_input__error" />
-  </div>
-);
+const PairingTokenError = () => {
+  const { t } = useTranslation();
+  return (
+    <div className="pairing_token_input__result">
+      {t("landing.pairingToken.invalid")}
+      <BsExclamationCircleFill size={20} className="pairing_token_input__error" />
+    </div>
+  );
+};
 
 interface PairingTokenValueProps {
   value: string;
@@ -255,6 +260,7 @@ interface PairingTokenInputModalProps {
 }
 
 const PairingTokenInputModal: React.FC<PairingTokenInputModalProps> = ({ onDone }) => {
+  const { t } = useTranslation();
   const textarea = useRef<HTMLTextAreaElement>(null);
   const [doneDisabled, setDoneDisabled] = useState(true);
 
@@ -277,11 +283,11 @@ const PairingTokenInputModal: React.FC<PairingTokenInputModalProps> = ({ onDone 
           onChange={handleTokenChange}
           onBlur={handleTokenChange}
           className="pairing_token_input__modal__textarea"
-          placeholder="Paste your pairing token."
+          placeholder={t("landing.pairingToken.placeholder")}
         />
         <ButtonSet>
           <Button primary onClick={handleDoneClick} disabled={doneDisabled}>
-            Done
+            {t("common.done")}
           </Button>
         </ButtonSet>
       </div>

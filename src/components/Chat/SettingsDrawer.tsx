@@ -285,7 +285,7 @@ const SettingsDrawer: React.FC = () => {
             rules={{
               pattern: {
                 value: /^\d+$/i,
-                message: "Maximum messages must be numeric",
+                message: t("chat.settings.maxMessagesInvalid"),
               },
             }}
             onBlur={handleChange}

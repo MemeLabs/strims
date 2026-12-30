@@ -8,6 +8,7 @@ import { format as formatDate } from "date-and-time";
 import { Base64 } from "js-base64";
 import { isEqual, uniq } from "lodash";
 import React, { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { FiExternalLink } from "react-icons/fi";
 import { Link } from "react-router";
 
@@ -381,6 +382,7 @@ const ComboMessage: React.FC<MessageImplProps> = ({
   fwRef,
   ...props
 }) => {
+  const { t } = useTranslation();
   const formattedBody = useMemo(() => {
     const formatter = new MessageFormatter(body);
     entities.emotes.forEach((entity) =>
@@ -433,8 +435,8 @@ const ComboMessage: React.FC<MessageImplProps> = ({
         {formattedBody}
         <i className="chat__combo_message__count">{count}</i>
         <i className="chat__combo_message__x">x</i>
-        <i className="chat__combo_message__hits">hits</i>
-        <i className="chat__combo_message__combo">c-c-c-combo</i>
+        <i className="chat__combo_message__hits">{t("chat.hits")}</i>
+        <i className="chat__combo_message__combo">{t("chat.combo")}</i>
       </span>
     </div>
   );

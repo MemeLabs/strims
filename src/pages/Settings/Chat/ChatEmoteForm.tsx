@@ -4,6 +4,7 @@
 import { Error } from "@memelabs/protobuf/lib/apis/strims/rpc/rpc.pb";
 import React, { useEffect, useMemo } from "react";
 import { FormProvider, useForm } from "react-hook-form";
+import { useTranslation } from "react-i18next";
 
 import {
   Button,
@@ -67,6 +68,7 @@ const ChatEmoteForm: React.FC<ChatEmoteFormProps> = ({
   values = {},
   submitLabel,
 }) => {
+  const { t } = useTranslation();
   const formMethods = useForm<ChatEmoteFormData>({
     mode: "onBlur",
     defaultValues: {
@@ -96,20 +98,20 @@ const ChatEmoteForm: React.FC<ChatEmoteFormProps> = ({
   return (
     <FormProvider {...formMethods}>
       <form className="thing_form" onSubmit={handleSubmit(onSubmit)}>
-        {error && <InputError error={formatError(error) || "Error creating chat server"} />}
+        {error && <InputError error={formatError(error) || t("settings.emotes.saveError")} />}
         <TextInput
           control={control}
           rules={{
             required: {
               value: true,
-              message: "Name is required",
+              message: t("common.nameRequired"),
             },
           }}
           name="name"
-          label="Name"
-          placeholder="Enter a emote name"
+          label={t("settings.form.name")}
+          placeholder={t("settings.emotes.namePlaceholder")}
         />
-        <InputLabel required={true} text="Image" component="div">
+        <InputLabel required={true} text={t("settings.form.image")} component="div">
           <ImageInput
             control={control}
             name="image"
@@ -117,7 +119,7 @@ const ChatEmoteForm: React.FC<ChatEmoteFormProps> = ({
             rules={{
               required: {
                 value: true,
-                message: "Image is required",
+                message: t("settings.form.imageRequired"),
               },
             }}
           />
@@ -125,12 +127,16 @@ const ChatEmoteForm: React.FC<ChatEmoteFormProps> = ({
         <SelectInput
           control={control}
           name="scale"
-          label="Scale"
+          label={t("settings.emotes.scale")}
           options={scaleOptions}
           isSearchable={false}
         />
-        <TextInput control={control} label="contributor" name="contributor" />
-        <TextInput control={control} label="contributor link" name="contributorLink" />
+        <TextInput control={control} label={t("settings.emotes.contributor")} name="contributor" />
+        <TextInput
+          control={control}
+          label={t("settings.emotes.contributorLink")}
+          name="contributorLink"
+        />
 
         <TextInput
           control={control}
@@ -138,71 +144,75 @@ const ChatEmoteForm: React.FC<ChatEmoteFormProps> = ({
             min: 0,
             max: {
               value: 10,
-              message: "Rendering too many elements will degrade performance",
+              message: t("settings.chatStyle.tooManyWrappers"),
             },
           }}
           type="number"
           name="extraWrapCount"
-          label="Extra Wrappers"
-          placeholder="Enter a number of extra wrapper elements to render"
+          label={t("settings.chatStyle.extraWrappers")}
+          placeholder={t("settings.chatStyle.extraWrappersPlaceholder")}
         />
-        <ToggleInput control={control} label="wrap adjacent emotes" name="wrapAdjacent" />
+        <ToggleInput
+          control={control}
+          label={t("settings.emotes.wrapAdjacent")}
+          name="wrapAdjacent"
+        />
         <ChatStyleSheetInput />
-        <ToggleInput control={control} label="animated" name="animated" />
+        <ToggleInput control={control} label={t("settings.emotes.animated")} name="animated" />
         <TextInput
           control={control}
-          label="frame count"
+          label={t("settings.emotes.frameCount")}
           name="animationFrameCount"
           type="number"
           disabled={!animated}
         />
         <TextInput
           control={control}
-          label="duration (ms)"
+          label={t("settings.emotes.duration")}
           name="animationDuration"
           type="number"
           disabled={!animated}
         />
         <TextInput
           control={control}
-          label="loops"
+          label={t("settings.emotes.loops")}
           name="animationIterationCount"
           type="number"
           disabled={!animated}
         />
         <TextInput
           control={control}
-          label="end on frame"
+          label={t("settings.emotes.endOnFrame")}
           name="animationEndOnFrame"
           type="number"
           disabled={!animated}
         />
         <ToggleInput
           control={control}
-          label="loop forever"
+          label={t("settings.emotes.loopForever")}
           name="animationLoopForever"
           disabled={!animated}
         />
         <ToggleInput
           control={control}
-          label="alternate directions"
+          label={t("settings.emotes.alternate")}
           name="animationAlternateDirection"
           disabled={!animated}
         />
         <CreatableSelectInput
           control={control}
           name="defaultModifiers"
-          label="Default modifiers"
-          placeholder="Modifiers"
+          label={t("settings.emotes.defaultModifiers")}
+          placeholder={t("settings.emotes.modifiersPlaceholder")}
           options={modifierOptions}
         />
         <CreatableSelectInput
           control={control}
           name="labels"
-          label="Labels"
+          label={t("settings.form.labels")}
           options={labelOptions}
         />
-        <ToggleInput control={control} label="enable" name="enable" />
+        <ToggleInput control={control} label={t("settings.form.enable")} name="enable" />
         <ButtonSet>
           <Button disabled={loading}>{submitLabel}</Button>
         </ButtonSet>

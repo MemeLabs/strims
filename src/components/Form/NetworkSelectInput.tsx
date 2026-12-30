@@ -7,6 +7,7 @@ import clsx from "clsx";
 import { Base64 } from "js-base64";
 import React, { ReactElement, useEffect, useState } from "react";
 import { FieldValues, useController } from "react-hook-form";
+import { useTranslation } from "react-i18next";
 import Select, { PropsValue, Props as SelectProps } from "react-select";
 
 import { useCall } from "../../contexts/FrontendApi";
@@ -42,6 +43,7 @@ const NetworkSelectInput = <T extends FieldValues, M extends boolean>({
   allowEmpty = false,
   ...inputProps
 }: NetworkSelectInputProps<M> & CompatibleUseControllerProps<T, Value<M>>): ReactElement => {
+  const { t } = useTranslation();
   const {
     field: { value: controlValue, ...field },
     fieldState: { error },
@@ -66,7 +68,7 @@ const NetworkSelectInput = <T extends FieldValues, M extends boolean>({
       if (allowEmpty) {
         options.unshift({
           value: "",
-          label: "None",
+          label: t("common.none"),
         });
       }
       setOptions(options);

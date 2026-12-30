@@ -4,6 +4,7 @@
 import { Error } from "@memelabs/protobuf/lib/apis/strims/rpc/rpc.pb";
 import React from "react";
 import { useForm } from "react-hook-form";
+import { useTranslation } from "react-i18next";
 
 import { Button, ButtonSet, InputError, TextInput } from "../../../components/Form";
 import { formatError } from "../../../lib/rpcError";
@@ -31,6 +32,7 @@ const NetworkForm: React.FC<NetworkFormProps> = ({
   showDirectoryFormLink,
   values,
 }) => {
+  const { t } = useTranslation();
   const { control, handleSubmit } = useForm<{
     alias: string;
   }>({
@@ -43,31 +45,40 @@ const NetworkForm: React.FC<NetworkFormProps> = ({
 
   return (
     <form className="thing_form" onSubmit={handleSubmit(onSubmit)}>
-      {error && <InputError error={formatError(error) || "Error creating membership"} />}
+      {error && <InputError error={formatError(error) || t("settings.network.joinError")} />}
       <TextInput
         control={control}
         rules={{
           pattern: {
             value: validNamePattern,
-            message: "Name contains invalid characters",
+            message: t("common.nameInvalid"),
           },
         }}
-        label="Alternate Name"
+        label={t("settings.network.alias")}
         name="alias"
-        placeholder="Enter an alternate name for this network"
-        description="Your name in chat and private messages."
+        placeholder={t("inviteAuth.aliasPlaceholder")}
+        description={t("inviteAuth.aliasDescription")}
       />
       <ButtonSet>
-        <Button disabled={loading}>Update Network</Button>
+        <Button disabled={loading}>{t("settings.network.update")}</Button>
       </ButtonSet>
       {showDirectoryFormLink && (
         <>
-          <ForwardLink to={`/settings/networks/${networkId}/directory`} title="Directory" />
-          <ForwardLink to={`/settings/networks/${networkId}/icon`} title="Icon" />
-          <ForwardLink to={`/settings/networks/${networkId}/peers`} title="Peers" />
+          <ForwardLink
+            to={`/settings/networks/${networkId}/directory`}
+            title={t("settings.network.directory")}
+          />
+          <ForwardLink
+            to={`/settings/networks/${networkId}/icon`}
+            title={t("settings.network.icon")}
+          />
+          <ForwardLink
+            to={`/settings/networks/${networkId}/peers`}
+            title={t("settings.network.peers")}
+          />
           <ForwardLink
             to={`/settings/networks/${networkId}/alias-reservations`}
-            title="Alias reservations"
+            title={t("settings.network.aliases")}
           />
         </>
       )}

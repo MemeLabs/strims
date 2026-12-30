@@ -4,6 +4,7 @@
 import { Error } from "@memelabs/protobuf/lib/apis/strims/rpc/rpc.pb";
 import React from "react";
 import { SubmitHandler, useForm } from "react-hook-form";
+import { useTranslation } from "react-i18next";
 
 import {
   Button,
@@ -36,6 +37,7 @@ const AutoseedRuleForm: React.FC<AutoseedRuleFormProps> = ({
   loading,
   submitLabel,
 }) => {
+  const { t } = useTranslation();
   const { handleSubmit, control, formState } = useForm<AutoseedRuleFormData>({
     mode: "onBlur",
     defaultValues: {
@@ -49,17 +51,17 @@ const AutoseedRuleForm: React.FC<AutoseedRuleFormProps> = ({
 
   return (
     <form className="thing_form" onSubmit={handleSubmit(onSubmit)}>
-      {error && <InputError error={formatError(error) || "Error creating channel"} />}
+      {error && <InputError error={formatError(error) || t("settings.autoseed.saveError")} />}
       <TextInput
         control={control}
         rules={{
           required: {
             value: true,
-            message: "Label is required",
+            message: t("settings.form.labelRequired"),
           },
         }}
-        label="Label"
-        placeholder="Label"
+        label={t("settings.form.label")}
+        placeholder={t("settings.form.label")}
         name="label"
       />
       <NetworkSelectInput
@@ -67,31 +69,36 @@ const AutoseedRuleForm: React.FC<AutoseedRuleFormProps> = ({
         rules={{
           required: {
             value: true,
-            message: "Network is required",
+            message: t("settings.form.networkRequired"),
           },
         }}
         name="networkKey"
-        label="Network"
-        placeholder="Select network"
+        label={t("settings.form.network")}
+        placeholder={t("settings.form.networkPlaceholder")}
       />
       <TextInput
         control={control}
         rules={{
           required: {
             value: true,
-            message: "Swarm ID is required",
+            message: t("settings.autoseed.swarmIdRequired"),
           },
           // What the pages' base32Decode (RFC 4648) reads.
           pattern: {
             value: /^[A-Z2-7]+=*$/,
-            message: "Swarm ID must be base32 (A-Z and 2-7)",
+            message: t("settings.autoseed.swarmIdInvalid"),
           },
         }}
-        label="Swarm ID"
-        placeholder="Swarm ID"
+        label={t("settings.autoseed.swarmId")}
+        placeholder={t("settings.autoseed.swarmId")}
         name="swarmId"
       />
-      <TextInput control={control} label="Salt" placeholder="Salt" name="salt" />
+      <TextInput
+        control={control}
+        label={t("settings.autoseed.salt")}
+        placeholder={t("settings.autoseed.salt")}
+        name="salt"
+      />
       <ButtonSet>
         <Button disabled={loading || formState.isSubmitting || !formState.isDirty}>
           {submitLabel}

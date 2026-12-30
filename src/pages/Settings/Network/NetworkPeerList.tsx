@@ -25,6 +25,7 @@ interface NetworkTableProps {
 }
 
 const PeerTable: React.FC<NetworkTableProps> = ({ peers, onChange }) => {
+  const { t } = useTranslation();
   const client = useClient();
   const [error, setError] = useState<string>(null);
 
@@ -44,26 +45,36 @@ const PeerTable: React.FC<NetworkTableProps> = ({ peers, onChange }) => {
     try {
       await action();
     } catch (e) {
-      setError(`${failure}: ${formatError(e) || "unknown error"}`);
+      setError(
+        t("common.errorDetail", {
+          what: failure,
+          why: formatError(e) || t("common.unknownError"),
+        })
+      );
       return;
     }
     onChange();
   };
 
   const handleBan = ({ id, alias, isBanned }: Peer) =>
-    act(`Error ${isBanned ? "unbanning" : "banning"} ${alias}`, () =>
-      client.network.togglePeerBan({ id, value: !isBanned })
+    act(
+      isBanned
+        ? t("settings.networkPeers.unbanError", { name: alias })
+        : t("settings.networkPeers.banError", { name: alias }),
+      () => client.network.togglePeerBan({ id, value: !isBanned })
     );
   const handleGrantInvitation = ({ id, alias }: Peer) =>
-    act(`Error granting ${alias} an invitation`, () =>
+    act(t("settings.networkPeers.grantInvitationError", { name: alias }), () =>
       client.network.grantPeerInvitation({ id, count: 1 })
     );
   const handleResetRenameCooldown = ({ id, alias }: Peer) =>
-    act(`Error resetting ${alias}'s rename cooldown`, () =>
+    act(t("settings.networkPeers.resetCooldownError", { name: alias }), () =>
       client.network.resetPeerRenameCooldown({ id })
     );
   const handleDelete = ({ id, alias }: Peer) =>
-    act(`Error deleting ${alias}`, () => client.network.deletePeer({ id }));
+    act(t("settings.networkPeers.deleteError", { name: alias }), () =>
+      client.network.deletePeer({ id })
+    );
 
   const rows = sortedPeers.map((peer) => {
     return (
@@ -74,15 +85,23 @@ const PeerTable: React.FC<NetworkTableProps> = ({ peers, onChange }) => {
         <TableCell showFor="md">
           {new Date(Number(peer.createdAt) * 1000).toLocaleString()}
         </TableCell>
-        <TableCell>{peer.isBanned ? "true" : "false"}</TableCell>
+        <TableCell>{peer.isBanned ? t("common.yes") : t("common.no")}</TableCell>
         <MenuCell>
-          <MenuItem label={peer.isBanned ? "Unban" : "Ban"} onClick={() => void handleBan(peer)} />
-          <MenuItem label="Grant invitation" onClick={() => void handleGrantInvitation(peer)} />
           <MenuItem
-            label="Reset rename cooldown"
+            label={
+              peer.isBanned ? t("settings.networkPeers.unban") : t("settings.networkPeers.ban")
+            }
+            onClick={() => void handleBan(peer)}
+          />
+          <MenuItem
+            label={t("settings.networkPeers.grantInvitation")}
+            onClick={() => void handleGrantInvitation(peer)}
+          />
+          <MenuItem
+            label={t("settings.networkPeers.resetCooldown")}
             onClick={() => void handleResetRenameCooldown(peer)}
           />
-          <MenuItem label="Delete" onClick={() => void handleDelete(peer)} />
+          <MenuItem label={t("common.delete")} onClick={() => void handleDelete(peer)} />
         </MenuCell>
       </tr>
     );
@@ -98,9 +117,9 @@ const PeerTable: React.FC<NetworkTableProps> = ({ peers, onChange }) => {
       <Table>
         <thead>
           <tr>
-            <th>Name</th>
-            <TableHeader showFor="md">Created at</TableHeader>
-            <th>Banned</th>
+            <th>{t("settings.form.name")}</th>
+            <TableHeader showFor="md">{t("settings.networkPeers.createdAt")}</TableHeader>
+            <th>{t("settings.networkPeers.banned")}</th>
             <th />
           </tr>
         </thead>
@@ -124,10 +143,13 @@ const NetworkPeerList: React.FC = () => {
   }
   return (
     <>
-      <TableTitleBar label="Network peers" backLink={`/settings/networks/${networkId}`} />
+      <TableTitleBar
+        label={t("settings.networkPeers.heading")}
+        backLink={`/settings/networks/${networkId}`}
+      />
       {error ? (
         <div className="thing_form">
-          <InputError error={formatError(error) || "Error loading peers"} />
+          <InputError error={formatError(error) || t("settings.networkPeers.loadError")} />
         </div>
       ) : (
         <PeerTable peers={value.peers} onChange={listPeers} />

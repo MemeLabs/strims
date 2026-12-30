@@ -33,9 +33,12 @@ const NetworkIconEditForm: React.FC = () => {
   if (!network) {
     return (
       <>
-        <TableTitleBar label="Edit Network" backLink={`/settings/networks/${networkId}`} />
+        <TableTitleBar
+          label={t("settings.network.edit")}
+          backLink={`/settings/networks/${networkId}`}
+        />
         <div className="thing_form">
-          <InputError error={formatError(getRes.error) || "Error loading network"} />
+          <InputError error={formatError(getRes.error) || t("settings.network.loadOneError")} />
         </div>
       </>
     );
@@ -67,13 +70,16 @@ const NetworkIconEditForm: React.FC = () => {
 
   return (
     <>
-      <TableTitleBar label="Edit Network" backLink={`/settings/networks/${network.id}`} />
+      <TableTitleBar
+        label={t("settings.network.edit")}
+        backLink={`/settings/networks/${network.id}`}
+      />
       <NetworkIconForm
         onSubmit={onSubmit}
         error={getRes.error || updateRes.error}
         loading={getRes.loading || updateRes.loading}
         values={data}
-        submitLabel={"Update Icon"}
+        submitLabel={t("settings.network.updateIcon")}
       />
     </>
   );

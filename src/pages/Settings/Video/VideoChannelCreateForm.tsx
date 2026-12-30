@@ -53,12 +53,12 @@ const ChatModifierCreateFormPage: React.FC = () => {
 
   return (
     <>
-      <TableTitleBar label="Create Channel" backLink={backLink} />
+      <TableTitleBar label={t("settings.videoChannel.create")} backLink={backLink} />
       <VideoChannelForm
         onSubmit={onSubmit}
         error={error}
         loading={loading}
-        submitLabel="Create Channel"
+        submitLabel={t("settings.videoChannel.create")}
       />
     </>
   );

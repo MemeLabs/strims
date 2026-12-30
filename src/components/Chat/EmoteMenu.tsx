@@ -7,6 +7,7 @@ import clsx from "clsx";
 import { CompactEmoji } from "emojibase";
 import { escapeRegExp } from "lodash";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { BiSearch } from "react-icons/bi";
 import {
   FaBasketballBall,
@@ -156,6 +157,7 @@ interface SearchProps {
 }
 
 const Search: React.FC<SearchProps> = ({ onChange }) => {
+  const { t } = useTranslation();
   const ref = useRef<HTMLInputElement>(null);
   const handleChange = useStableCallback(() => onChange(ref.current.value));
   const handleFocus = useStableCallback(() => {
@@ -172,7 +174,7 @@ const Search: React.FC<SearchProps> = ({ onChange }) => {
         ref={ref}
         onChange={handleChange}
         onFocus={handleFocus}
-        placeholder="Find an emote"
+        placeholder={t("chat.findEmote")}
       />
       <BiSearch className="emote_menu_search__icon" />
     </div>
@@ -247,6 +249,7 @@ interface PreviewProps {
 }
 
 const Preview: React.FC<PreviewProps> = ({ item }) => {
+  const { t } = useTranslation();
   if (!item) {
     return null;
   }
@@ -270,7 +273,9 @@ const Preview: React.FC<PreviewProps> = ({ item }) => {
           <div className="emote_menu_preview__name">{name}</div>
           {contributor?.name && (
             <div className="emote_menu_preview__contributor">
-              <span className="emote_menu_preview__contributor__label">by:</span>
+              <span className="emote_menu_preview__contributor__label">
+                {t("chat.contributedBy")}
+              </span>
               <span className="emote_menu_preview__contributor__name">{contributor?.name}</span>
             </div>
           )}

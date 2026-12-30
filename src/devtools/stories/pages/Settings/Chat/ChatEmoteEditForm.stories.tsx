@@ -37,7 +37,7 @@ const stories: Story[] = [
     // A disabled emote (scrolled to its toggle).
     name: "Disabled",
     component: () => (
-      <ChatSettings path={path("FeelsBadMan")} act={(root) => scrollTo(root, "enable")} />
+      <ChatSettings path={path("FeelsBadMan")} act={(root) => scrollTo(root, "Enable")} />
     ),
   },
   {

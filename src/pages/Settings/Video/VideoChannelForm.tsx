@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { Error } from "@memelabs/protobuf/lib/apis/strims/rpc/rpc.pb";
+import { TFunction } from "i18next";
 import React from "react";
 import { SubmitHandler, useForm } from "react-hook-form";
+import { useTranslation } from "react-i18next";
 
 import {
   Button,
@@ -58,6 +60,21 @@ export const themeColorOptions = [
   },
 ];
 
+const themeColorLabel = (t: TFunction, { value, label }: SelectOption<number>) => {
+  switch (value) {
+    case 0x000000:
+      return t("common.color.black");
+    case 0xff0000:
+      return t("common.color.red");
+    case 0x00ff00:
+      return t("common.color.green");
+    case 0x0000ff:
+      return t("common.color.blue");
+    default:
+      return label;
+  }
+};
+
 const VideoChannelForm: React.FC<VideoChannelFormProps> = ({
   values,
   onSubmit,
@@ -65,6 +82,7 @@ const VideoChannelForm: React.FC<VideoChannelFormProps> = ({
   loading,
   submitLabel,
 }) => {
+  const { t } = useTranslation();
   const { handleSubmit, control, formState } = useForm<VideoChannelFormData>({
     mode: "onBlur",
     defaultValues: {
@@ -78,24 +96,24 @@ const VideoChannelForm: React.FC<VideoChannelFormProps> = ({
 
   return (
     <form className="thing_form" onSubmit={handleSubmit(onSubmit)}>
-      {error && <InputError error={formatError(error) || "Error creating channel"} />}
+      {error && <InputError error={formatError(error) || t("settings.videoChannel.saveError")} />}
       <TextInput
         control={control}
         rules={{
           required: {
             value: true,
-            message: "Channel name is required",
+            message: t("settings.videoChannel.nameRequired"),
           },
           maxLength: {
             value: 100,
-            message: "Channel name too long",
+            message: t("settings.videoChannel.nameTooLong"),
           },
         }}
-        label="Channel name"
-        placeholder="Channel name"
+        label={t("settings.videoChannel.name")}
+        placeholder={t("settings.videoChannel.name")}
         name="channelName"
       />
-      <InputLabel required={true} text="Channel logo" component="div">
+      <InputLabel required={true} text={t("settings.videoChannel.logo")} component="div">
         <ImageInput
           control={control}
           name="channelLogo"
@@ -104,7 +122,7 @@ const VideoChannelForm: React.FC<VideoChannelFormProps> = ({
           rules={{
             required: {
               value: true,
-              message: "Channel logo is required",
+              message: t("settings.videoChannel.logoRequired"),
             },
           }}
         />
@@ -114,15 +132,15 @@ const VideoChannelForm: React.FC<VideoChannelFormProps> = ({
         rules={{
           required: {
             value: true,
-            message: "Title is required",
+            message: t("settings.form.titleRequired"),
           },
           maxLength: {
             value: 100,
-            message: "Title too long",
+            message: t("settings.form.titleTooLong"),
           },
         }}
-        label="Title"
-        placeholder="Title"
+        label={t("settings.form.title")}
+        placeholder={t("settings.form.title")}
         name="title"
       />
       <TextAreaInput
@@ -130,31 +148,37 @@ const VideoChannelForm: React.FC<VideoChannelFormProps> = ({
         rules={{
           maxLength: {
             value: 500,
-            message: "Description too long",
+            message: t("settings.videoChannel.descriptionTooLong"),
           },
         }}
-        label="Description"
-        placeholder="Description"
+        label={t("settings.videoChannel.description")}
+        placeholder={t("settings.videoChannel.description")}
         name="description"
       />
       <SelectInput
         control={control}
         options={themeColorOptions}
+        getOptionLabel={(option: SelectOption<number>) => themeColorLabel(t, option)}
         name="themeColor"
-        label="Theme Color"
+        label={t("settings.videoChannel.themeColor")}
       />
-      <CreatableSelectInput control={control} name="tags" label="Tags" placeholder="Tags" />
+      <CreatableSelectInput
+        control={control}
+        name="tags"
+        label={t("settings.videoChannel.tags")}
+        placeholder={t("settings.videoChannel.tags")}
+      />
       <NetworkSelectInput
         control={control}
         rules={{
           required: {
             value: true,
-            message: "Network is required",
+            message: t("settings.form.networkRequired"),
           },
         }}
         name="networkKey"
-        label="Network"
-        placeholder="Select network"
+        label={t("settings.form.network")}
+        placeholder={t("settings.form.networkPlaceholder")}
       />
       <ButtonSet>
         <Button disabled={loading || formState.isSubmitting || !formState.isDirty}>

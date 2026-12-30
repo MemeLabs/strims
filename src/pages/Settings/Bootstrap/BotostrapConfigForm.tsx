@@ -19,6 +19,7 @@ interface BootstrapConfigFormProps {
 }
 
 const BootstrapConfigForm = ({ onCreate, config }: BootstrapConfigFormProps) => {
+  const { t } = useTranslation();
   const [{ error, loading }, setConfig] = useLazyCall("bootstrap", "setConfig", {
     onComplete: onCreate,
   });
@@ -45,12 +46,16 @@ const BootstrapConfigForm = ({ onCreate, config }: BootstrapConfigFormProps) => 
 
   return (
     <form className="thing_form" onSubmit={onSubmit}>
-      {error && <InputError error={formatError(error) || "Error saving config"} />}
-      <ToggleInput control={control} label="Enable publishing" name="enablePublishing" />
+      {error && <InputError error={formatError(error) || t("settings.form.saveError")} />}
+      <ToggleInput
+        control={control}
+        label={t("settings.bootstrap.publishing")}
+        name="enablePublishing"
+      />
       <ButtonSet>
-        <Button disabled={loading}>Store Config</Button>
+        <Button disabled={loading}>{t("settings.form.store")}</Button>
       </ButtonSet>
-      <ForwardLink to={`/settings/bootstrap/clients`} title="Bootstrap clients" />
+      <ForwardLink to={`/settings/bootstrap/clients`} title={t("settings.bootstrap.clients")} />
     </form>
   );
 };
@@ -63,10 +68,10 @@ const BootstrapConfigPage: React.FC = () => {
 
   return (
     <>
-      <TableTitleBar label="Edit Bootstrap Config" />
+      <TableTitleBar label={t("settings.bootstrap.config")} />
       {error && (
         <div className="thing_form">
-          <InputError error={formatError(error) || "Error loading config"} />
+          <InputError error={formatError(error) || t("settings.form.loadError")} />
         </div>
       )}
       {value && <BootstrapConfigForm config={value.config} onCreate={() => getConfig()} />}

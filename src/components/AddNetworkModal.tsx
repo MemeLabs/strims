@@ -5,6 +5,7 @@ import "./AddNetworkModal.scss";
 
 import React from "react";
 import { useForm } from "react-hook-form";
+import { useTranslation } from "react-i18next";
 import { MdClose } from "react-icons/md";
 
 import { CreateServerResponse } from "../apis/strims/network/v1/network.pb";
@@ -25,6 +26,7 @@ interface AddNetworkFormData {
 }
 
 const AddNetworkModal: React.FC<AddNetworkModalProps> = ({ onCreate, onClose }) => {
+  const { t } = useTranslation();
   const [{ profile }] = useSession();
 
   const [{ error, loading }, createNetwork] = useLazyCall("network", "createServer", {
@@ -51,27 +53,24 @@ const AddNetworkModal: React.FC<AddNetworkModalProps> = ({ onCreate, onClose }) 
         </button>
         <form onSubmit={onSubmit}>
           <div className="add_network_modal__body">
-            <h1 className="create_network__title">Create a network</h1>
-            <div className="create_network__description">
-              Give your new network a personality with a name and an icon. You can always change it
-              later.
-            </div>
-            {error && <InputError error={formatError(error) || "Error creating network"} />}
+            <h1 className="create_network__title">{t("addNetwork.createTitle")}</h1>
+            <div className="create_network__description">{t("addNetwork.createDescription")}</div>
+            {error && <InputError error={formatError(error) || t("addNetwork.createError")} />}
             <div className="create_network__avatar">
               <ImageInput name="icon" classNameBase="input_avatar" control={control} />
             </div>
             <TextInput
               control={control}
               rules={{ required: true }}
-              label="Network name"
+              label={t("addNetwork.name")}
               name="name"
-              defaultValue={profile ? `${profile.name}'s Network` : ""}
-              placeholder="Network name"
+              defaultValue={profile ? t("addNetwork.defaultName", { name: profile.name }) : ""}
+              placeholder={t("addNetwork.name")}
             />
           </div>
           <div className="add_network_modal__footer">
             <Button primary disabled={loading}>
-              Create
+              {t("common.create")}
             </Button>
           </div>
         </form>

@@ -5,6 +5,7 @@ import "./Footer.scss";
 
 import clsx from "clsx";
 import React, { RefObject, useCallback, useEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import { FiList, FiMenu, FiSearch, FiUser } from "react-icons/fi";
 import { Link, Routes, useNavigate, useResolvedPath } from "react-router";
 import { useToggle } from "react-use";
@@ -31,6 +32,7 @@ const SearchModal: React.FC<SearchModalProps> = ({ open, onClose, inputRef }) =>
 );
 
 const SettingsModal: React.FC<ModalProps> = ({ onClose }) => {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const backgroundRoute = useBackgroundRoute();
 
@@ -59,7 +61,7 @@ const SettingsModal: React.FC<ModalProps> = ({ onClose }) => {
       <button className="footer__settings__menu_button" onClick={() => toggleNavOpen()}>
         <FiMenu size={22} />
       </button>
-      <div>Settings</div>
+      <div>{t("layout.header.settings")}</div>
     </div>
   );
 

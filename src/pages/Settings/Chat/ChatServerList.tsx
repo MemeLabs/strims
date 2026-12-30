@@ -26,6 +26,7 @@ interface ChatServerTableProps {
 }
 
 const ChatServerTable: React.FC<ChatServerTableProps> = ({ servers, onDelete }) => {
+  const { t } = useTranslation();
   const [{ error }, deleteChatServer] = useLazyCall("chatServer", "deleteServer", {
     onComplete: onDelete,
   });
@@ -46,10 +47,12 @@ const ChatServerTable: React.FC<ChatServerTableProps> = ({ servers, onDelete }) 
     return (
       <tr key={server.id.toString()}>
         <TableCell>
-          <Link to={`/settings/chat-servers/${server.id}`}>{server.room.name || "no title"}</Link>
+          <Link to={`/settings/chat-servers/${server.id}`}>
+            {server.room.name || t("settings.form.untitled")}
+          </Link>
         </TableCell>
         <MenuCell>
-          <MenuItem label="Delete" onClick={() => void handleDelete()} />
+          <MenuItem label={t("common.delete")} onClick={() => void handleDelete()} />
         </MenuCell>
       </tr>
     );
@@ -58,13 +61,13 @@ const ChatServerTable: React.FC<ChatServerTableProps> = ({ servers, onDelete }) 
     <>
       {error && (
         <div className="thing_form">
-          <InputError error={formatError(error) || "Error deleting the chat server"} />
+          <InputError error={formatError(error) || t("settings.chat.deleteError")} />
         </div>
       )}
       <Table>
         <thead>
           <tr>
-            <th>Title</th>
+            <th>{t("settings.form.title")}</th>
             <th></th>
           </tr>
         </thead>
@@ -88,9 +91,9 @@ const ChatServerList: React.FC = () => {
   }
   return (
     <>
-      <TableTitleBar label="Chat Servers">
-        <TableMenu label="Create">
-          <MenuLink label="Create Server" to="/settings/chat-servers/new" />
+      <TableTitleBar label={t("settings.chat.heading")}>
+        <TableMenu label={t("common.create")}>
+          <MenuLink label={t("settings.chat.create")} to="/settings/chat-servers/new" />
         </TableMenu>
       </TableTitleBar>
       <ChatServerTable servers={value.servers} onDelete={() => getServers()} />

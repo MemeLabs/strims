@@ -4,6 +4,7 @@
 import { Error } from "@memelabs/protobuf/lib/apis/strims/rpc/rpc.pb";
 import React from "react";
 import { useForm } from "react-hook-form";
+import { useTranslation } from "react-i18next";
 
 import {
   Button,
@@ -37,6 +38,7 @@ const ChatServerForm: React.FC<ChatServerFormProps> = ({
   values,
   submitLabel,
 }) => {
+  const { t } = useTranslation();
   const { handleSubmit, control, formState } = useForm<ChatServerFormData>({
     mode: "onBlur",
     defaultValues: values,
@@ -44,30 +46,30 @@ const ChatServerForm: React.FC<ChatServerFormProps> = ({
 
   return (
     <form className="thing_form" onSubmit={handleSubmit(onSubmit)}>
-      {error && <InputError error={formatError(error) || "Error creating chat server"} />}
+      {error && <InputError error={formatError(error) || t("settings.chat.saveError")} />}
       <TextInput
         control={control}
         rules={{
           required: {
             value: true,
-            message: "Name is required",
+            message: t("common.nameRequired"),
           },
         }}
         name="name"
-        label="Name"
-        placeholder="Enter a chat room name"
+        label={t("settings.form.name")}
+        placeholder={t("settings.chat.namePlaceholder")}
       />
       <NetworkSelectInput
         control={control}
         rules={{
           required: {
             value: true,
-            message: "Network is required",
+            message: t("settings.form.networkRequired"),
           },
         }}
         name="networkKey"
-        label="Network"
-        placeholder="Select network"
+        label={t("settings.form.network")}
+        placeholder={t("settings.form.networkPlaceholder")}
       />
       <ButtonSet>
         <Button disabled={loading || formState.isSubmitting || !formState.isDirty}>
@@ -76,10 +78,16 @@ const ChatServerForm: React.FC<ChatServerFormProps> = ({
       </ButtonSet>
       {!!id && (
         <>
-          <ForwardLink to={`/settings/chat-servers/${id}/icon`} title="Server Icon" />
-          <ForwardLink to={`/settings/chat-servers/${id}/emotes`} title="Emotes" />
-          <ForwardLink to={`/settings/chat-servers/${id}/modifiers`} title="Emote modifiers" />
-          <ForwardLink to={`/settings/chat-servers/${id}/tags`} title="Tags" />
+          <ForwardLink to={`/settings/chat-servers/${id}/icon`} title={t("settings.chat.icon")} />
+          <ForwardLink
+            to={`/settings/chat-servers/${id}/emotes`}
+            title={t("settings.emotes.heading")}
+          />
+          <ForwardLink
+            to={`/settings/chat-servers/${id}/modifiers`}
+            title={t("settings.modifiers.heading")}
+          />
+          <ForwardLink to={`/settings/chat-servers/${id}/tags`} title={t("settings.tags.tags")} />
         </>
       )}
     </form>

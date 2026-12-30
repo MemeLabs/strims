@@ -124,28 +124,62 @@
   },
 
   "settings": {
-    "appearance.title": "Darstellungseinstellungen - Strims",
-    "appearance.chatOnLeft": "Chat links",
-    "appearance.chatOnLeftDescription": "Auf Smartphones öffnet sich die Chat-Leiste vom linken Rand aus, für die einhändige Bedienung mit der linken Hand.",
-    "network.title": "Netzwerkeinstellungen - Strims",
-    "bootstrap.title": "Netzwerk-Bootstrap-Einstellungen - Strims",
-    "chat.title": "Chat-Einstellungen - Strims",
-    "videoIngress.title": "Video-Ingress-Einstellungen - Strims",
-    "videoEgress.title": "Video-Egress-Einstellungen - Strims",
-    "videoChannel.title": "Videokanal-Einstellungen - Strims",
-    "autoseed.title": "Autoseed-Einstellungen - Strims",
-    "vnic.title": "VNIC-Einstellungen - Strims",
-    "debug.title": "Debug-Einstellungen - Strims"
+    "appearance": {
+      "title": "Darstellungseinstellungen - Strims",
+      "chatOnLeft": "Chat links",
+      "chatOnLeftDescription": "Auf Smartphones öffnet sich die Chat-Leiste vom linken Rand aus, für die einhändige Bedienung mit der linken Hand."
+    },
+
+    "network": {
+      "title": "Netzwerkeinstellungen - Strims"
+    },
+
+    "bootstrap": {
+      "title": "Netzwerk-Bootstrap-Einstellungen - Strims"
+    },
+
+    "chat": {
+      "title": "Chat-Einstellungen - Strims"
+    },
+
+    "videoIngress": {
+      "title": "Video-Ingress-Einstellungen - Strims"
+    },
+
+    "videoEgress": {
+      "title": "Video-Egress-Einstellungen - Strims"
+    },
+
+    "videoChannel": {
+      "title": "Videokanal-Einstellungen - Strims"
+    },
+
+    "autoseed": {
+      "title": "Autoseed-Einstellungen - Strims"
+    },
+
+    "vnic": {
+      "title": "VNIC-Einstellungen - Strims"
+    },
+
+    "debug": {
+      "title": "Debug-Einstellungen - Strims"
+    }
   },
 
   "landing": {
-    "login.title": "Anmelden - Strims",
-    "signUp.title": "Registrieren - Strims"
+    "login": {
+      "title": "Anmelden - Strims"
+    },
+
+    "signUp": {
+      "title": "Registrieren - Strims"
+    }
   },
 
   "directory": {
     "searchPlaceholder": "Suchen...",
-    "embed": "Einbetten",
+    "embed": "{stream} einbetten",
     "title": "Verzeichnis - {network} - Strims",
     "titleFallback": "Verzeichnis - Strims",
 

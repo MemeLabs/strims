@@ -6,6 +6,7 @@ import "./Grid.scss";
 import clsx from "clsx";
 import { Base64 } from "js-base64";
 import React, { useCallback, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { HiOutlineUser } from "react-icons/hi";
 
 import monkey from "../../../assets/directory/monkey.png";
@@ -28,6 +29,7 @@ export interface DirectoryTileProps extends DirectoryListing {
 
 /** A listing's tile: its thumbnail, which opens it, and its channel. */
 export const DirectoryTile: React.FC<DirectoryTileProps> = ({ snippet, userCount, onOpen }) => {
+  const { t } = useTranslation();
   const title = snippet.title.trim();
 
   return (
@@ -44,8 +46,10 @@ export const DirectoryTile: React.FC<DirectoryTileProps> = ({ snippet, userCount
         />
         {snippet.userCount > 0 && (
           <span className="directory_grid__item__viewer_count">
-            {formatNumber(Number(snippet.userCount))}{" "}
-            {snippet.userCount === BigInt(1) ? "viewer" : "viewers"}
+            {t("directory.viewerCount", {
+              count: Number(snippet.userCount),
+              shown: formatNumber(Number(snippet.userCount)),
+            })}
           </span>
         )}
       </button>

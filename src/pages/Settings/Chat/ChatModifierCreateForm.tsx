@@ -39,12 +39,12 @@ const ChatModifierCreateFormPage: React.FC = () => {
 
   return (
     <>
-      <TableTitleBar label="Create Modifier" backLink={backLink} />
+      <TableTitleBar label={t("settings.modifiers.create")} backLink={backLink} />
       <ChatModifierForm
         onSubmit={onSubmit}
         error={error}
         loading={loading}
-        submitLabel="Create Modifier"
+        submitLabel={t("settings.modifiers.create")}
       />
     </>
   );

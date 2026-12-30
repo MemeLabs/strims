@@ -4,6 +4,7 @@
 import { Error } from "@memelabs/protobuf/lib/apis/strims/rpc/rpc.pb";
 import React from "react";
 import { SubmitHandler, useForm } from "react-hook-form";
+import { useTranslation } from "react-i18next";
 import createUrlRegExp from "url-regex-safe";
 
 import { Button, ButtonSet, InputError, TextInput, ToggleInput } from "../../../components/Form";
@@ -29,6 +30,7 @@ const BootstrapForm: React.FC<BootstrapFormProps> = ({
   loading,
   submitLabel,
 }) => {
+  const { t } = useTranslation();
   const { handleSubmit, control } = useForm<BootstrapFormData>({
     mode: "onBlur",
     defaultValues: {
@@ -39,30 +41,30 @@ const BootstrapForm: React.FC<BootstrapFormProps> = ({
 
   return (
     <form className="thing_form" onSubmit={handleSubmit(onSubmit)}>
-      {error && <InputError error={formatError(error) || "Error creating channel"} />}
+      {error && <InputError error={formatError(error) || t("settings.bootstrap.saveError")} />}
       <TextInput
         control={control}
         rules={{
           required: {
             value: true,
-            message: "URL is required",
+            message: t("settings.form.urlRequired"),
           },
           pattern: {
             value: createUrlRegExp(),
-            message: "Invalid format",
+            message: t("settings.bootstrap.urlInvalid"),
           },
         }}
         autoCapitalize="off"
         autoCorrect="off"
-        label="URL"
+        label={t("settings.form.url")}
         name="url"
-        placeholder="Enter a bootstrap url"
+        placeholder={t("settings.bootstrap.urlPlaceholder")}
       />
       <ToggleInput
         control={control}
         name="insecureSkipVerifyTls"
-        label="Skip TLS verification"
-        description="Ignore invalid TLS certificates (native clients only)"
+        label={t("settings.bootstrap.insecure")}
+        description={t("settings.bootstrap.insecureDescription")}
       />
       <ButtonSet>
         <Button disabled={loading}>{submitLabel}</Button>

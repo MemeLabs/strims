@@ -151,16 +151,16 @@ const ChatEmoteCreateFormPage: React.FC = () => {
 
   return (
     <>
-      <TableTitleBar label="Create Emotes" backLink={backLink} />
+      <TableTitleBar label={t("settings.emotes.createAll")} backLink={backLink} />
       <form className="thing_form" onSubmit={handleSubmit(onSubmit)}>
-        {error && <InputError error={formatError(error) || "Error creating chat server"} />}
+        {error && <InputError error={formatError(error) || t("settings.emotes.saveError")} />}
         <CreatableSelectInput
           control={control}
           name="labels"
-          label="Labels"
+          label={t("settings.form.labels")}
           options={labelOptions}
         />
-        <InputLabel text="Images" component="div">
+        <InputLabel text={t("settings.emotes.images")} component="div">
           <Dropzone
             maxSize={10485764}
             multiple={true}
@@ -177,7 +177,7 @@ const ChatEmoteCreateFormPage: React.FC = () => {
         </InputLabel>
         {...emoteInputs}
         <ButtonSet>
-          <Button disabled={loading}>Create Emotes</Button>
+          <Button disabled={loading}>{t("settings.emotes.createAll")}</Button>
         </ButtonSet>
       </form>
     </>
@@ -193,6 +193,7 @@ interface EmoteInputProps {
 }
 
 const EmoteInput: React.FC<EmoteInputProps> = ({ control, index, onDelete }) => {
+  const { t } = useTranslation();
   const handleDeleteClick = useCallback((e: MouseEvent) => {
     e.preventDefault();
     onDelete(index);
@@ -205,14 +206,14 @@ const EmoteInput: React.FC<EmoteInputProps> = ({ control, index, onDelete }) => 
         rules={{
           required: {
             value: true,
-            message: "Emote name required",
+            message: t("settings.emotes.nameRequired"),
           },
         }}
         name={`emote_${index}_name`}
-        label="Name"
-        placeholder="Enter an emote name"
+        label={t("settings.form.name")}
+        placeholder={t("settings.emotes.namePlaceholder")}
       />
-      <InputLabel text="image" component="div">
+      <InputLabel text={t("settings.form.image")} component="div">
         <ImageInput
           control={control}
           name={`emote_${index}_image`}
@@ -220,13 +221,13 @@ const EmoteInput: React.FC<EmoteInputProps> = ({ control, index, onDelete }) => 
           rules={{
             required: {
               value: true,
-              message: "Image is required",
+              message: t("settings.form.imageRequired"),
             },
           }}
         />
       </InputLabel>
       <ButtonSet>
-        <Button onClick={handleDeleteClick}>Remove Emote</Button>
+        <Button onClick={handleDeleteClick}>{t("settings.emotes.removeEmote")}</Button>
       </ButtonSet>
     </>
   );

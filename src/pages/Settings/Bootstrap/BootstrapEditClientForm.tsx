@@ -46,9 +46,12 @@ const BootstrapEditForm: React.FC = () => {
   if (!value) {
     return (
       <>
-        <TableTitleBar label="Edit Bootstrap" backLink="/settings/bootstrap/clients" />
+        <TableTitleBar
+          label={t("settings.bootstrap.edit")}
+          backLink="/settings/bootstrap/clients"
+        />
         <div className="thing_form">
-          <InputError error={formatError(getRes.error) || "Error loading bootstrap"} />
+          <InputError error={formatError(getRes.error) || t("settings.bootstrap.loadError")} />
         </div>
       </>
     );
@@ -66,13 +69,13 @@ const BootstrapEditForm: React.FC = () => {
 
   return (
     <>
-      <TableTitleBar label="Edit Bootstrap" backLink="/settings/bootstrap/clients" />
+      <TableTitleBar label={t("settings.bootstrap.edit")} backLink="/settings/bootstrap/clients" />
       <BootstrapForm
         onSubmit={onSubmit}
         error={getRes.error || updateRes.error}
         loading={getRes.loading || updateRes.loading}
         values={data}
-        submitLabel="Update Bootstrap"
+        submitLabel={t("settings.bootstrap.update")}
       />
     </>
   );

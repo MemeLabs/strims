@@ -50,10 +50,10 @@ const ChatModifierEditForm: React.FC = () => {
     return (
       <>
         <TableTitleBar
-          label="Edit Modifier"
+          label={t("settings.modifiers.edit")}
           backLink={`/settings/chat-servers/${serverId}/modifiers`}
         />
-        <InputError error={formatError(getRes.error) || "Error loading modifier"} />
+        <InputError error={formatError(getRes.error) || t("settings.modifiers.loadError")} />
       </>
     );
   }
@@ -67,7 +67,7 @@ const ChatModifierEditForm: React.FC = () => {
   return (
     <>
       <TableTitleBar
-        label="Edit Modifier"
+        label={t("settings.modifiers.edit")}
         backLink={`/settings/chat-servers/${serverId}/modifiers`}
       />
       <ChatModifierForm
@@ -75,7 +75,7 @@ const ChatModifierEditForm: React.FC = () => {
         error={getRes.error || updateRes.error}
         loading={getRes.loading || updateRes.loading}
         values={values}
-        submitLabel="Update Modifier"
+        submitLabel={t("settings.modifiers.update")}
       />
     </>
   );

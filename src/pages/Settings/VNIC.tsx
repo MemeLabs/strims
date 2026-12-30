@@ -1,6 +1,7 @@
 // Copyright 2022 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { TFunction } from "i18next";
 import React from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
@@ -77,12 +78,12 @@ const parseUnits = (s: string): bigint | null => {
 };
 
 // The form's rule for a rate, the parser's verdict.
-const validateRate = (v: string) => {
+const validateRate = (t: TFunction, v: string) => {
   const n = parseUnits(v);
   if (n === null) {
-    return "Enter a number and a unit, e.g. 50mbps or 1.5 MiBps";
+    return t("settings.vnic.rateInvalid");
   }
-  return n <= MAX_RATE || "Too large";
+  return n <= MAX_RATE || t("settings.vnic.rateTooLarge");
 };
 
 interface VNICFormProps {
@@ -91,6 +92,7 @@ interface VNICFormProps {
 }
 
 const VNICForm = ({ onCreate, config }: VNICFormProps) => {
+  const { t } = useTranslation();
   const [{ error, loading }, setConfig] = useLazyCall("vnic", "setConfig", {
     onComplete: onCreate,
   });
@@ -120,41 +122,41 @@ const VNICForm = ({ onCreate, config }: VNICFormProps) => {
 
   return (
     <form className="thing_form" onSubmit={onSubmit} noValidate>
-      {error && <InputError error={formatError(error) || "Error storing the config"} />}
+      {error && <InputError error={formatError(error) || t("settings.form.saveError")} />}
       <TextInput
         control={control}
         rules={{
           required: {
             value: true,
-            message: "Value is required",
+            message: t("settings.form.valueRequired"),
           },
-          validate: validateRate,
+          validate: (v: string) => validateRate(t, v),
         }}
-        label="Max Upload Rate"
+        label={t("settings.vnic.maxUploadRate")}
         name="maxUploadBytesPerSecond"
-        placeholder="ex. 50mbps"
+        placeholder={t("settings.vnic.maxUploadRatePlaceholder")}
       />
       <TextInput
         control={control}
         rules={{
           required: {
             value: true,
-            message: "Value is required",
+            message: t("settings.form.valueRequired"),
           },
           validate: (v: number) =>
             (Number.isInteger(v) && v >= 0 && v <= MAX_PEERS) ||
-            `Enter a whole number from 0 to ${MAX_PEERS}`,
+            t("settings.vnic.maxPeersInvalid", { max: MAX_PEERS }),
         }}
-        label="Max Peers"
-        description="0 for no limit"
+        label={t("settings.vnic.maxPeers")}
+        description={t("settings.vnic.maxPeersDescription")}
         name="maxPeers"
         type="number"
         min={0}
         step={1}
-        placeholder="ex. 25"
+        placeholder={t("settings.vnic.maxPeersPlaceholder")}
       />
       <ButtonSet>
-        <Button disabled={loading}>Store Config</Button>
+        <Button disabled={loading}>{t("settings.form.store")}</Button>
       </ButtonSet>
     </form>
   );
@@ -168,10 +170,10 @@ const VNICsPage: React.FC = () => {
 
   return (
     <>
-      <TableTitleBar label="VNIC" />
+      <TableTitleBar label={t("settings.vnic.heading")} />
       {error && (
         <div className="thing_form">
-          <InputError error={formatError(error) || "Error loading config"} />
+          <InputError error={formatError(error) || t("settings.form.loadError")} />
         </div>
       )}
       {value && <VNICForm config={value.config} onCreate={() => getConfig()} />}

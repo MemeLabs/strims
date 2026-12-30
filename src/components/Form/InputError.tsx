@@ -5,6 +5,7 @@ import "./InputError.scss";
 
 import React from "react";
 import { FieldError } from "react-hook-form";
+import { useTranslation } from "react-i18next";
 import { FiAlertTriangle } from "react-icons/fi";
 
 import { formatError } from "../../lib/rpcError";
@@ -14,11 +15,13 @@ export interface InputErrorProps {
 }
 
 const InputError: React.FC<InputErrorProps> = ({ error }) => {
+  const { t } = useTranslation();
   if (!error) {
     return null;
   }
 
-  const message = (typeof error === "string" ? error : formatError(error)) || "Invalid value";
+  const message =
+    (typeof error === "string" ? error : formatError(error)) || t("common.invalidValue");
 
   return (
     <span className="input_error">

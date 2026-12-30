@@ -27,6 +27,7 @@ export interface ChatTagTableProps {
 }
 
 const ChatTagTable: React.FC<ChatTagTableProps> = ({ serverId, tags, onDelete }) => {
+  const { t } = useTranslation();
   const [{ error }, deleteChatTag] = useLazyCall("chatServer", "deleteTag", {
     onComplete: onDelete,
   });
@@ -50,7 +51,7 @@ const ChatTagTable: React.FC<ChatTagTableProps> = ({ serverId, tags, onDelete })
           <Link to={`/settings/chat-servers/${serverId}/tags/${modifier.id}`}>{modifier.name}</Link>
         </TableCell>
         <MenuCell>
-          <MenuItem label="Delete" onClick={() => void handleDelete()} />
+          <MenuItem label={t("common.delete")} onClick={() => void handleDelete()} />
         </MenuCell>
       </tr>
     );
@@ -59,13 +60,13 @@ const ChatTagTable: React.FC<ChatTagTableProps> = ({ serverId, tags, onDelete })
     <>
       {error && (
         <div className="thing_form">
-          <InputError error={formatError(error) || "Error deleting the tag"} />
+          <InputError error={formatError(error) || t("settings.tags.deleteError")} />
         </div>
       )}
       <Table>
         <thead>
           <tr>
-            <th>Title</th>
+            <th>{t("settings.form.title")}</th>
             <th></th>
           </tr>
         </thead>
@@ -92,9 +93,15 @@ const ChatTagList: React.FC = () => {
   }
   return (
     <>
-      <TableTitleBar label="Emote Tags" backLink={`/settings/chat-servers/${serverId}`}>
-        <TableMenu label="Create">
-          <MenuLink label="Create Tag" to={`/settings/chat-servers/${serverId}/tags/new`} />
+      <TableTitleBar
+        label={t("settings.tags.heading")}
+        backLink={`/settings/chat-servers/${serverId}`}
+      >
+        <TableMenu label={t("common.create")}>
+          <MenuLink
+            label={t("settings.tags.create")}
+            to={`/settings/chat-servers/${serverId}/tags/new`}
+          />
         </TableMenu>
       </TableTitleBar>
       <ChatTagTable serverId={BigInt(serverId)} tags={value.tags} onDelete={() => getTags()} />

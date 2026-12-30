@@ -48,8 +48,8 @@ const ChatServerEditForm: React.FC = () => {
   if (getRes.error) {
     return (
       <>
-        <TableTitleBar label="Edit Server" backLink="/settings/chat-servers" />
-        <InputError error={formatError(getRes.error) || "Error loading chat server"} />
+        <TableTitleBar label={t("settings.chat.edit")} backLink="/settings/chat-servers" />
+        <InputError error={formatError(getRes.error) || t("settings.chat.loadError")} />
       </>
     );
   }
@@ -62,14 +62,14 @@ const ChatServerEditForm: React.FC = () => {
 
   return (
     <>
-      <TableTitleBar label="Edit Server" backLink="/settings/chat-servers" />
+      <TableTitleBar label={t("settings.chat.edit")} backLink="/settings/chat-servers" />
       <ChatServerForm
         onSubmit={onSubmit}
         error={getRes.error || updateRes.error}
         loading={getRes.loading || updateRes.loading}
         id={BigInt(serverId)}
         values={data}
-        submitLabel="Update Server"
+        submitLabel={t("settings.chat.update")}
       />
     </>
   );

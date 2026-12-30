@@ -32,6 +32,7 @@ const VideoChannelTableItem = ({
   onDelete,
   onDeleteError,
 }: VideoChannelTableItemProps) => {
+  const { t } = useTranslation();
   const [channelURLRes] = useCall("videoIngress", "getChannelURL", { args: [{ id: channel.id }] });
   const [, deleteChannel] = useLazyCall("videoChannel", "delete", {
     onComplete: onDelete,
@@ -59,8 +60,8 @@ const VideoChannelTableItem = ({
       </TableCell>
       <TableCell truncate>{channelURLRes.value?.url}</TableCell>
       <MenuCell>
-        <MenuItem label="Copy Stream Key" onClick={handleCopyKey} />
-        <MenuItem label="Delete" onClick={() => void handleDelete()} />
+        <MenuItem label={t("settings.videoChannel.copyKey")} onClick={handleCopyKey} />
+        <MenuItem label={t("common.delete")} onClick={() => void handleDelete()} />
       </MenuCell>
     </tr>
   );
@@ -98,21 +99,21 @@ const VideoChannelsList = () => {
 
   return (
     <>
-      <TableTitleBar label="Channels" backLink="/settings/video/ingress">
-        <TableMenu label="Create">
-          <MenuLink label="Create channel" to="/settings/video/channels/new" />
+      <TableTitleBar label={t("settings.videoChannel.heading")} backLink="/settings/video/ingress">
+        <TableMenu label={t("common.create")}>
+          <MenuLink label={t("settings.videoChannel.create")} to="/settings/video/channels/new" />
         </TableMenu>
       </TableTitleBar>
       {deleteError && (
         <div className="thing_form">
-          <InputError error={formatError(deleteError) || "Error deleting the channel"} />
+          <InputError error={formatError(deleteError) || t("settings.videoChannel.deleteError")} />
         </div>
       )}
       <Table>
         <thead>
           <tr>
-            <th>Title</th>
-            <th>URL</th>
+            <th>{t("settings.form.title")}</th>
+            <th>{t("settings.form.url")}</th>
             <th></th>
           </tr>
         </thead>

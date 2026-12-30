@@ -2,6 +2,51 @@
   "cancel": "Cancel",
   "title": "Strims",
 
+  "common": {
+    "actions": "Actions",
+    "actionsFor": "Actions for {name}",
+    "add": "Add…",
+    "back": "Back",
+    "close": "Close",
+    "create": "Create",
+    "delete": "Delete",
+    "done": "Done",
+    "loading": "loading",
+    "no": "No",
+    "none": "None",
+    "notFound": "not found",
+    "remove": "Remove {name}",
+    "search": "Search",
+    "select": "Select {name}",
+    "selectAll": "Select all",
+    "tryAgain": "Try again",
+    "unknown": "unknown",
+    "upload": "Upload",
+    "yes": "Yes",
+    "errorDetail": "{what}: {why}",
+    "unknownError": "unknown error",
+    "invalidValue": "Invalid value",
+    "connectionFailed": "Connection failed",
+    "noAnswer": "The server didn't answer.",
+    "refused": "The server couldn't do this.",
+    "imageTooLarge": "Image is larger than {size}",
+    "imageUnreadable": "This picture can't be read.",
+    "imageUnshrinkable": "This picture is too large.",
+    "invalidFile": "Invalid file",
+    "nameInvalid": "Name must be 3 to 20 letters, numbers or underscores",
+    "nameRequired": "Name is required",
+
+    "color": {
+      "black": "black",
+      "blue": "blue",
+      "green": "green",
+      "orange": "orange",
+      "purple": "purple",
+      "red": "red",
+      "yellow": "yellow"
+    }
+  },
+
   // video player
   "player": {
     "exitTheaterMode": "Exit theater mode",
@@ -25,7 +70,18 @@
     "auto": "Auto",
     "autoPlaying": "Auto ({rendition})",
     "unplayableFormat": "This stream's format can't play here.",
-    "unplayable": "This stream can't play here."
+    "unplayable": "This stream can't play here.",
+    "openPlayer": "Open player",
+    "video": "Video",
+    "toggleHeight": "Toggle player height",
+    "noDecoder": "This device can't decode the stream's video.",
+    "unknownService": "The app doesn't know this service.",
+    "stopped": "The player stopped.",
+    "hostError": "{host} answered with an error ({status}).",
+    "hostUnreachable": "Can't reach {host}. Check your connection.",
+    "hostTimeout": "{host} took too long to answer.",
+    "hostInsecure": "Can't connect to {host} securely.",
+    "hostFailed": "{host} didn't load."
   },
 
   "layout": {
@@ -46,7 +102,13 @@
       "networks": "Networks",
       "expand": "Expand",
       "collapse": "Collapse",
-      "addNetwork": "Add network"
+      "addNetwork": "Add network",
+      "moveUp": "Move up",
+      "moveDown": "Move down"
+    },
+
+    "footer": {
+      "allNetworks": "All networks"
     }
   },
 
@@ -54,6 +116,23 @@
     "moreMessagesBelow": "More messages below",
     "sending": "Sending...",
     "deliveryFailed": "Message delivery failed",
+    "online": "Online",
+    "offline": "Offline",
+    "hits": "hits",
+    "combo": "c-c-c-combo",
+    "contributedBy": "by:",
+    "findEmote": "Find an emote",
+    "closeEmotes": "Close emotes",
+    "joinCombo": "Join the combo",
+    "message": "Message",
+    "dismiss": "Dismiss",
+    "openDrawer": "Open drawer",
+    "closeDrawer": "Close drawer",
+    "noAnswer": "The node didn't answer.",
+    "refused": "The node refused.",
+    "roomClosed": "The room closed.",
+    "unknownCommand": "The app has no /{command} command.",
+    "maxLinesUsage": "maxlines takes a number of lines.",
 
     "composer": {
       "members": "members",
@@ -119,41 +198,457 @@
       // banned messages options
       "bannedRemove": "Remove",
       "bannedCensor": "Censor",
-      "bannedDoNothing": "Do nothing"
+      "bannedDoNothing": "Do nothing",
+      "maxMessagesInvalid": "Maximum messages must be a number above zero"
+    },
+
+    "rooms": {
+      "title": "Rooms",
+      "menu": "Rooms, whispers and settings",
+      "closeMenu": "Close rooms",
+      "empty": "None of your networks has a room yet.",
+      "options": "Options",
+      "markRead": "Mark as read",
+      "openMiniChat": "Open mini chat"
+    },
+
+    "whispers": {
+      "chatters": "Chatters",
+      "delete": "Delete whispers with {name}",
+      "deleteThread": "Delete thread",
+      "deleteError": "Couldn't delete the whispers with {name}"
+    },
+
+    "user": {
+      "highlight": "Highlight",
+      "unhighlight": "Unhighlight",
+      "ignore": "Ignore",
+      "unignore": "Unignore",
+      "whisper": "Whisper",
+      "tag": "Tag",
+      "untag": "Untag",
+      "tagColor": "Tag {color}",
+      "highlightError": "Couldn't highlight {name}",
+      "unhighlightError": "Couldn't unhighlight {name}",
+      "ignoreError": "Couldn't ignore {name}",
+      "unignoreError": "Couldn't unignore {name}",
+      "tagError": "Couldn't tag {name}",
+      "untagError": "Couldn't untag {name}"
     }
   },
 
   "settings": {
-    "appearance.title": "Appearance Settings - Strims",
-    "appearance.chatOnLeft": "Chat on the left",
-    "appearance.chatOnLeftDescription": "On phones the chat drawer opens from the left edge, for one-handed use with the left hand.",
-    "network.title": "Network Settings - Strims",
-    "bootstrap.title": "Network Bootstrap Settings - Strims",
-    "chat.title": "Chat Settings - Strims",
-    "videoIngress.title": "Video Ingress Settings - Strims",
-    "videoEgress.title": "Video Egress Settings - Strims",
-    "videoChannel.title": "Video Channel Settings - Strims",
-    "autoseed.title": "Autoseed Settings - Strims",
-    "vnic.title": "VNIC Settings - Strims",
-    "debug.title": "Debug Settings - Strims"
+    "menu": "Settings menu",
+    "closeMenu": "Close menu",
+    "close": "Close settings",
+
+    "appearance": {
+      "title": "Appearance Settings - Strims",
+      "chatOnLeft": "Chat on the left",
+      "chatOnLeftDescription": "On phones the chat drawer opens from the left edge, for one-handed use with the left hand.",
+      "heading": "Appearance"
+    },
+
+    "network": {
+      "title": "Network Settings - Strims",
+      "heading": "Networks",
+      "certificateExpires": "Certificate expires",
+      "loadError": "Error loading networks",
+      "loadOneError": "Error loading network",
+      "deleteError": "Error deleting {name}",
+      "theNetwork": "the network",
+      "add": "Add Network",
+      "createNew": "Create new network",
+      "addInvite": "Add invite code",
+      "create": "Create Network",
+      "edit": "Edit Network",
+      "join": "Join Network",
+      "update": "Update Network",
+      "createError": "Error creating network",
+      "joinError": "Error creating membership",
+      "updateError": "Error updating the network",
+      "nameInvalid": "Name must be 3 to 20 letters, numbers, dots, dashes or underscores",
+      "namePlaceholder": "Enter a network name",
+      "alias": "Alternate Name",
+      "publish": "Publish",
+      "publishNetwork": "Publish Network",
+      "publishError": "Error publishing the network",
+      "peer": "Bootstrap peer",
+      "peerRequired": "Bootstrap peer is required",
+      "peerPlaceholder": "Select bootstrap peer",
+      "noPeers": "No bootstrap peers",
+      "createInvite": "Create Invite",
+      "inviteError": "Error creating invitation",
+      "inviteBootstrap": "Bootstrap",
+      "inviteBootstrapPlaceholder": "Select bootstrap",
+      "inviteCopied": "Invitation code copied to clipboard",
+      "directory": "Directory",
+      "icon": "Icon",
+      "updateIcon": "Update Icon",
+      "iconError": "Error saving icon",
+      "peers": "Peers",
+      "aliases": "Alias reservations",
+      "allowAngelThump": "Allow AngelThump embed",
+      "allowTwitch": "Allow Twitch embed",
+      "twitchId": "Twitch client ID",
+      "twitchIdPlaceholder": "Enter a Twitch client ID",
+      "twitchIdRequired": "Twitch client ID required",
+      "twitchSecret": "Twitch client secret",
+      "twitchSecretPlaceholder": "Enter a Twitch client secret",
+      "twitchSecretRequired": "Twitch client secret required",
+      "allowYouTube": "Allow YouTube embed",
+      "youTubeKey": "YouTube public API key",
+      "youTubeKeyPlaceholder": "Enter a YouTube public API key",
+      "youTubeKeyRequired": "YouTube public API key required",
+      "allowSwarm": "Allow swarm embed"
+    },
+
+    "bootstrap": {
+      "title": "Network Bootstrap Settings - Strims",
+      "heading": "Bootstraps",
+      "config": "Edit Bootstrap Config",
+      "publishing": "Enable publishing",
+      "clients": "Bootstrap clients",
+      "createClient": "Create Client",
+      "create": "Create Bootstrap",
+      "edit": "Edit Bootstrap",
+      "update": "Update Bootstrap",
+      "loadError": "Error loading bootstrap",
+      "saveError": "Error saving the bootstrap client",
+      "deleteError": "Error deleting the bootstrap client",
+      "urlPlaceholder": "Enter a bootstrap url",
+      "urlInvalid": "URL must start ws:// or wss://",
+      "insecure": "Skip TLS verification",
+      "insecureDescription": "Ignore invalid TLS certificates (native clients only)"
+    },
+
+    "chat": {
+      "title": "Chat Settings - Strims",
+      "heading": "Chat Servers",
+      "create": "Create Server",
+      "edit": "Edit Server",
+      "update": "Update Server",
+      "loadError": "Error loading chat server",
+      "saveError": "Error saving the chat server",
+      "deleteError": "Error deleting the chat server",
+      "namePlaceholder": "Enter a chat room name",
+      "icon": "Server Icon",
+      "editIcon": "Edit Server Icon",
+      "updateIcon": "Update Server Icon",
+      "iconLoadError": "Error loading server icon",
+      "iconSaveError": "Error saving icon"
+    },
+
+    "videoIngress": {
+      "title": "Video Ingress Settings - Strims",
+      "heading": "Video Ingress",
+      "server": "Server address",
+      "serverDescription": "RTMP server address",
+      "serverPlaceholder": "e.g. 127.0.0.1:1935",
+      "serverRequired": "Server address is required",
+      "serverTooLong": "Server address is too long",
+      "serverInvalid": "Server address must be host:port, e.g. 127.0.0.1:1935",
+      "public": "Public address",
+      "publicDescription": "Public address where broadcasters can reach the RTMP server.",
+      "publicPlaceholder": "e.g. ingress.strims.gg",
+      "publicTooLong": "Public address is too long",
+      "publicInvalid": "Public address must be a host, optionally with a port, e.g. ingress.strims.gg"
+    },
+
+    "videoEgress": {
+      "title": "Video Egress Settings - Strims",
+      "heading": "Video Egress",
+      "public": "Public address",
+      "publicDescription": "Public address where clients can reach the HLS server.",
+      "publicPlaceholder": "e.g. https://cdn.strims.gg",
+      "publicTooLong": "Public address is too long",
+      "publicInvalid": "Public address must be an http:// or https:// URL, e.g. https://cdn.strims.gg"
+    },
+
+    "videoChannel": {
+      "title": "Video Channel Settings - Strims",
+      "heading": "Channels",
+      "create": "Create Channel",
+      "edit": "Edit Channel",
+      "update": "Update Channel",
+      "loadError": "Error loading channel",
+      "saveError": "Error saving the channel",
+      "deleteError": "Error deleting the channel",
+      "copyKey": "Copy Stream Key",
+      "keyCopied": "Stream key copied to clipboard",
+      "keyError": "Error getting the stream key",
+      "name": "Channel name",
+      "nameRequired": "Channel name is required",
+      "nameTooLong": "Channel name too long",
+      "logo": "Channel logo",
+      "logoRequired": "Channel logo is required",
+      "description": "Description",
+      "descriptionTooLong": "Description too long",
+      "themeColor": "Theme Color",
+      "customColor": "Custom",
+      "tags": "Tags"
+    },
+
+    "autoseed": {
+      "title": "Autoseed Settings - Strims",
+      "heading": "Autoseed",
+      "rules": "Autoseed rules",
+      "createRule": "Create Rule",
+      "editRule": "Edit Rule",
+      "updateRule": "Update Rule",
+      "loadError": "Error loading rule",
+      "saveError": "Error saving the rule",
+      "deleteError": "Error deleting the rule",
+      "swarmId": "Swarm ID",
+      "swarmIdRequired": "Swarm ID is required",
+      "swarmIdInvalid": "Swarm ID must be base32 (A-Z and 2-7)",
+      "salt": "Salt"
+    },
+
+    "vnic": {
+      "title": "VNIC Settings - Strims",
+      "heading": "VNIC",
+      "maxUploadRate": "Max Upload Rate",
+      "maxUploadRateDescription": "0Bps for no limit",
+      "maxUploadRatePlaceholder": "e.g. 50mbps",
+      "rateInvalid": "Enter a number and a unit, e.g. 50mbps or 1.5 MiBps",
+      "rateTooLarge": "Too large",
+      "maxPeers": "Max Peers",
+      "maxPeersDescription": "0 for no limit",
+      "maxPeersPlaceholder": "e.g. 25",
+      "maxPeersInvalid": "Enter a whole number from 0 to {max}"
+    },
+
+    "debug": {
+      "title": "Debug Settings - Strims",
+      "heading": "Debug",
+      "enableMockStreams": "Enable mock streams",
+      "mockStreamNetwork": "Mock stream network",
+      "mockStreams": "Mock streams",
+      "mockStream": "Mock stream",
+      "startMockStream": "Start mock stream",
+      "startError": "Error creating mock stream",
+      "stop": "Stop",
+      "stopError": "Error stopping the stream",
+      "bitrate": "Bitrate",
+      "bitrateInput": "Bitrate (kbps)",
+      "bitrateRequired": "Bitrate is required",
+      "bitrateMin": "Bitrate must be at least {min} kbps",
+      "bitrateMax": "Bitrate must be at most {max} kbps",
+      "interval": "Interval",
+      "intervalInput": "Segment interval (ms)",
+      "intervalRequired": "Segment interval is required",
+      "intervalMin": "Segment interval must be at least {min} ms",
+      "intervalMax": "Segment interval must be at most {max} ms",
+      "duration": "Duration",
+      "noTimeout": "none",
+      "minutes": "{count, plural, =1 {1 minute} other {# minutes}}",
+      "hours": "{count, plural, =1 {1 hour} other {# hours}}",
+      "started": "Started",
+      "timeout": "Timeout",
+      "segments": "Segments",
+      "listed": "Listed"
+    },
+
+    "form": {
+      "enable": "Enable",
+      "id": "ID",
+      "image": "Image",
+      "imageRequired": "Image is required",
+      "label": "Label",
+      "labels": "Labels",
+      "labelRequired": "Label is required",
+      "name": "Name",
+      "network": "Network",
+      "networkRequired": "Network is required",
+      "networkPlaceholder": "Select network",
+      "save": "Save Changes",
+      "store": "Store Config",
+      "saveError": "Error saving the settings",
+      "loadError": "Error loading the settings",
+      "title": "Title",
+      "titleRequired": "Title is required",
+      "titleTooLong": "Title too long",
+      "untitled": "no title",
+      "url": "URL",
+      "urlRequired": "URL is required",
+      "valueRequired": "Value is required",
+      "wholeNumber": "Enter a whole number, 0 or more",
+      "number": "Enter a number"
+    },
+
+    "profile": {
+      "heading": "Profile",
+      "pairingToken": "Generate pairing token",
+      "token": "Token",
+      "tokenQRCode": "The token's QR code",
+      "tokenTooLong": "This token is too long for a QR code. Copy it instead.",
+      "copyToken": "Copy the token",
+      "tokenCopied": "Token copied to clipboard",
+      "tokenError": "Error creating a pairing token",
+      "devices": "Devices",
+      "os": "OS",
+      "device": "Device",
+      "lastLogin": "Last login",
+      "devicesError": "Error loading devices",
+      "deleteDeviceError": "Error deleting the device"
+    },
+
+    "networkPeers": {
+      "heading": "Network peers",
+      "createdAt": "Created at",
+      "banned": "Banned",
+      "ban": "Ban",
+      "unban": "Unban",
+      "grantInvitation": "Grant invitation",
+      "resetCooldown": "Reset rename cooldown",
+      "loadError": "Error loading peers",
+      "banError": "Error banning {name}",
+      "unbanError": "Error unbanning {name}",
+      "grantInvitationError": "Error granting {name} an invitation",
+      "resetCooldownError": "Error resetting {name}'s rename cooldown",
+      "deleteError": "Error deleting {name}"
+    },
+
+    "networkAliases": {
+      "heading": "Network alias reservations",
+      "state": "State",
+      "active": "Active",
+      "free": "Free",
+      "onCooldown": "On cooldown",
+      "resetCooldown": "Reset cooldown",
+      "loadError": "Error loading alias reservations",
+      "resetCooldownError": "Error resetting {name}'s cooldown"
+    },
+
+    "chatStyle": {
+      "scss": "SCSS",
+      "readOnly": "Styles are edited in the web UI. They're kept as they are here.",
+      "assets": "Assets: {names}",
+      "addAsset": "Add Asset",
+      "removeAsset": "Remove Asset",
+      "assetNameRequired": "Asset name required",
+      "assetNamePlaceholder": "Enter an asset name",
+      "extraWrappers": "Extra Wrappers",
+      "extraWrappersPlaceholder": "Enter a number of extra wrapper elements to render",
+      "tooManyWrappers": "Rendering too many elements will degrade performance"
+    },
+
+    "emotes": {
+      "heading": "Emotes",
+      "search": "Search emotes",
+      "enabled": "Enabled",
+      "enableSelected": "Enable selected",
+      "disableSelected": "Disable selected",
+      "enableError": "Error enabling the emotes",
+      "disableError": "Error disabling the emotes",
+      "create": "Create Emote",
+      "createSeveral": "Create several emotes",
+      "createAll": "Create Emotes",
+      "edit": "Edit Emote",
+      "update": "Update Emote",
+      "removeEmote": "Remove Emote",
+      "loadError": "Error loading emote",
+      "saveError": "Error saving the emote",
+      "deleteError": "Error deleting the emote",
+      "nameRequired": "Emote name required",
+      "namePlaceholder": "Enter an emote name",
+      "images": "Images",
+      "addImages": "Add images",
+      "scale": "Scale",
+      "contributor": "Contributor",
+      "contributorLink": "Contributor link",
+      "wrapAdjacent": "Wrap adjacent emotes",
+      "animated": "Animated",
+      "frameCount": "Frame count",
+      "duration": "Duration (ms)",
+      "loops": "Loops",
+      "endOnFrame": "End on frame",
+      "loopForever": "Loop forever",
+      "alternate": "Alternate directions",
+      "defaultModifiers": "Default modifiers",
+      "modifiersPlaceholder": "Modifiers"
+    },
+
+    "modifiers": {
+      "heading": "Emote modifiers",
+      "create": "Create Modifier",
+      "edit": "Edit Modifier",
+      "update": "Update Modifier",
+      "loadError": "Error loading modifier",
+      "saveError": "Error saving the modifier",
+      "deleteError": "Error deleting the modifier",
+      "namePlaceholder": "Enter a modifier name",
+      "priority": "Priority",
+      "priorityPlaceholder": "Enter a modifier priority",
+      "internal": "Internal",
+      "procChance": "Proc chance",
+      "procChancePlaceholder": "Chance of randomly occurring in a message"
+    },
+
+    "tags": {
+      "heading": "Emote Tags",
+      "tags": "Tags",
+      "create": "Create Tag",
+      "edit": "Edit Tag",
+      "update": "Update Tag",
+      "saveError": "Error saving the tag",
+      "deleteError": "Error deleting the tag",
+      "namePlaceholder": "Enter a tag name",
+      "color": "Color",
+      "colorRequired": "Color is required",
+      "colorPlaceholder": "Enter a color code",
+      "sensitive": "Sensitive"
+    }
   },
 
   "landing": {
-    "login.title": "Log In - Strims",
-    "signUp.title": "Sign Up - Strims"
+    "tagline": "Watch strims with frens.",
+    "logIn": "Log in",
+    "createProfile": "Create Profile",
+    "newLogin": "New Login",
+    "profileName": "Profile Name",
+    "profileNamePlaceholder": "Enter a profile name",
+    "password": "Password",
+    "passwordPlaceholder": "Enter a password",
+    "passwordRequired": "Password is required",
+    "advanced": "Advanced",
+    "serverAddress": "Server address",
+    "serverAddressRequired": "Server address is required",
+    "urlInvalid": "Invalid url",
+    "stayLoggedIn": "Stay logged in",
+
+    "login": {
+      "title": "Log In - Strims"
+    },
+
+    "signUp": {
+      "title": "Sign Up - Strims"
+    },
+
+    "pairingToken": {
+      "label": "Pairing token",
+      "invalid": "Invalid pairing token",
+      "paste": "Paste",
+      "scan": "Scan",
+      "placeholder": "Paste your pairing token."
+    }
   },
 
   "directory": {
     "searchPlaceholder": "Search...",
-    "embed": "Embed",
+    "embed": "Embed {stream}",
     "title": "Directory - {network} - Strims",
     "titleFallback": "Directory - Strims",
+    "viewerCount": "{shown} {count, plural, =1 {viewer} other {viewers}}",
+    "viewCount": "{shown} {count, plural, =1 {view} other {views}}",
 
     "embedType": {
       "angelThump": "AngelThump stream",
       "twitch": "Twitch stream",
       "twitchVod": "Twitch VOD",
-      "youTube": "YouTube video"
+      "youTube": "YouTube video",
+      "other": "stream"
     }
   },
 
@@ -187,5 +682,29 @@
   "outdated": {
     "message": "Strims was updated in another tab, so this one has stopped.",
     "reload": "Reload"
+  },
+
+  "addNetwork": {
+    "createTitle": "Create a network",
+    "createDescription": "Give your new network a personality with a name and an icon. You can always change it later.",
+    "createError": "Error creating network",
+    "name": "Network name",
+    "nameRequired": "A name is required",
+    "defaultName": "{name}'s Network",
+    "icon": "Icon",
+    "useInvite": "Join with an invite instead",
+    "joinTitle": "Join a network",
+    "joinDescription": "Paste the invite string a member of the network sent you.",
+    "invite": "Invite string",
+    "invitePlaceholder": "Enter an invite string",
+    "inviteRequired": "Invite is required",
+    "inviteInvalid": "Invalid invite string",
+    "failed": "The network couldn't be added."
+  },
+
+  "broadcast": {
+    "stop": "Stop broadcast",
+    "shareScreen": "Share screen",
+    "useCamera": "Use camera"
   }
 }

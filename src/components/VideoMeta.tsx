@@ -4,6 +4,7 @@
 import "./VideoMeta.scss";
 
 import React, { useContext } from "react";
+import { useTranslation } from "react-i18next";
 import { HiOutlineUser } from "react-icons/hi";
 import { TbArrowAutofitHeight, TbArrowAutofitUp } from "react-icons/tb";
 
@@ -23,6 +24,7 @@ const VideoMeta: React.FC = () => {
 export default VideoMeta;
 
 const VideoMetaContent: React.FC = () => {
+  const { t } = useTranslation();
   const { networkKey, listingId } = useContext(PlayerContext);
   const { listing } = useListing(networkKey, listingId);
 
@@ -31,6 +33,10 @@ const VideoMetaContent: React.FC = () => {
   }
 
   const { snippet } = listing;
+  const count = Number(snippet?.userCount ?? 0);
+  const audience = snippet?.live
+    ? t("directory.viewerCount", { count, shown: formatNumber(count) })
+    : t("directory.viewCount", { count, shown: formatNumber(count) });
   const title = snippet?.title;
 
   return (
@@ -50,12 +56,7 @@ const VideoMetaContent: React.FC = () => {
           {snippet?.channelName && <span className="video_meta__name">{snippet?.channelName}</span>}
         </div>
         <div className="video_meta__stats">
-          <span
-            className="video_meta__viewers"
-            title={`${formatNumber(Number(snippet?.userCount))} ${
-              snippet?.live ? "viewers" : "views"
-            }`}
-          >
+          <span className="video_meta__viewers" title={audience}>
             <HiOutlineUser />
             {formatNumber(listing.userCount)}
           </span>
@@ -72,6 +73,7 @@ const VideoMetaContent: React.FC = () => {
 };
 
 const HeightToggleButton: React.FC = () => {
+  const { t } = useTranslation();
   const { mode, setMode } = useContext(PlayerContext);
 
   const handleToggleClick = useStableCallback(() => {
@@ -82,7 +84,7 @@ const HeightToggleButton: React.FC = () => {
     <button
       className="video_meta__toggle_height"
       onClick={handleToggleClick}
-      title="Toggle player height"
+      title={t("player.toggleHeight")}
     >
       {mode === PlayerMode.FULL ? <TbArrowAutofitUp /> : <TbArrowAutofitHeight />}
     </button>

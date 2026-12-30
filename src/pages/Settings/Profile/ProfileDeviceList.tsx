@@ -27,6 +27,7 @@ interface DeviceTableItemProps {
 }
 
 const DeviceTableItem = ({ device, onDelete, onDeleteError, current }: DeviceTableItemProps) => {
+  const { t } = useTranslation();
   const [, deleteClient] = useLazyCall("profile", "deleteDevice", {
     onComplete: onDelete,
     onError: onDeleteError,
@@ -50,7 +51,7 @@ const DeviceTableItem = ({ device, onDelete, onDeleteError, current }: DeviceTab
         <TableCell />
       ) : (
         <MenuCell>
-          <MenuItem label="Delete" onClick={() => void handleDelete()} />
+          <MenuItem label={t("common.delete")} onClick={() => void handleDelete()} />
         </MenuCell>
       )}
     </tr>
@@ -79,9 +80,9 @@ const DevicesList = () => {
   if (error) {
     return (
       <>
-        <TableTitleBar label="Profile" backLink="/settings/profile" />
+        <TableTitleBar label={t("settings.profile.heading")} backLink="/settings/profile" />
         <div className="thing_form">
-          <InputError error={formatError(error) || "Error loading devices"} />
+          <InputError error={formatError(error) || t("settings.profile.devicesError")} />
         </div>
       </>
     );
@@ -102,19 +103,19 @@ const DevicesList = () => {
 
   return (
     <>
-      <TableTitleBar label="Profile" backLink="/settings/profile" />
+      <TableTitleBar label={t("settings.profile.heading")} backLink="/settings/profile" />
       {deleteError && (
         <div className="thing_form">
-          <InputError error={formatError(deleteError) || "Error deleting the device"} />
+          <InputError error={formatError(deleteError) || t("settings.profile.deleteDeviceError")} />
         </div>
       )}
       <Table>
         <thead>
           <tr>
-            <TableHeader showFor="md">ID</TableHeader>
-            <th>OS</th>
-            <TableHeader showFor="sm">Device</TableHeader>
-            <th>Last login</th>
+            <TableHeader showFor="md">{t("settings.form.id")}</TableHeader>
+            <th>{t("settings.profile.os")}</th>
+            <TableHeader showFor="sm">{t("settings.profile.device")}</TableHeader>
+            <th>{t("settings.profile.lastLogin")}</th>
             <th></th>
           </tr>
         </thead>

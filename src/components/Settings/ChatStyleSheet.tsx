@@ -5,6 +5,7 @@ import autoprefixer from "autoprefixer";
 import postcss from "postcss";
 import React, { MouseEvent, ReactNode, useCallback } from "react";
 import { Control, useFormContext } from "react-hook-form";
+import { useTranslation } from "react-i18next";
 import { Logger, compileString } from "sass";
 
 import { IStyleSheet, StyleSheet, StyleSheet_IAsset } from "../../apis/strims/chat/v1/chat.pb";
@@ -33,6 +34,7 @@ export interface ChatStyleSheetFormData {
 }
 
 export const ChatStyleSheetInput: React.FC = () => {
+  const { t } = useTranslation();
   const { control, setValue, getValues, watch } = useFormContext<ChatStyleSheetFormData>();
 
   const handleAddAssetClick = useCallback((e: MouseEvent) => {
@@ -73,14 +75,14 @@ export const ChatStyleSheetInput: React.FC = () => {
           },
         }}
         name="scss"
-        label="SCSS"
+        label={t("settings.chatStyle.scss")}
         rows={16}
         spellCheck={false}
       />
       {...assetInputs}
       <ButtonSet>
         <Button disabled={assetCount >= 4} onClick={handleAddAssetClick}>
-          Add Asset
+          {t("settings.chatStyle.addAsset")}
         </Button>
       </ButtonSet>
     </>
@@ -96,6 +98,7 @@ interface AssetInputProps {
 }
 
 const AssetInput: React.FC<AssetInputProps> = ({ control, index, onDelete }) => {
+  const { t } = useTranslation();
   const handleDeleteClick = useCallback((e: MouseEvent) => {
     e.preventDefault();
     onDelete(index);
@@ -108,14 +111,14 @@ const AssetInput: React.FC<AssetInputProps> = ({ control, index, onDelete }) => 
         rules={{
           required: {
             value: true,
-            message: "Asset name required",
+            message: t("settings.chatStyle.assetNameRequired"),
           },
         }}
         name={`asset_${index}_name`}
-        label="Name"
-        placeholder="Enter an asset name"
+        label={t("settings.form.name")}
+        placeholder={t("settings.chatStyle.assetNamePlaceholder")}
       />
-      <InputLabel text="image" component="div">
+      <InputLabel text={t("settings.form.image")} component="div">
         <ImageInput
           control={control}
           name={`asset_${index}_image`}
@@ -123,13 +126,13 @@ const AssetInput: React.FC<AssetInputProps> = ({ control, index, onDelete }) => 
           rules={{
             required: {
               value: true,
-              message: "Image is required",
+              message: t("settings.form.imageRequired"),
             },
           }}
         />
       </InputLabel>
       <ButtonSet>
-        <Button onClick={handleDeleteClick}>Remove Asset</Button>
+        <Button onClick={handleDeleteClick}>{t("settings.chatStyle.removeAsset")}</Button>
       </ButtonSet>
     </>
   );

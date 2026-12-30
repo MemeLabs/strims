@@ -142,7 +142,7 @@ const DeleteFirstThread: React.FC = () => {
     const timer = setInterval(() => {
       const row = document.querySelector<HTMLElement>(".whispers_list__row");
       const item = Array.from(document.querySelectorAll<HTMLElement>(".context_menu__item")).find(
-        (el) => el.textContent.trim() === "delete thread"
+        (el) => el.textContent.trim() === "Delete thread"
       );
       if (item) {
         clearInterval(timer);

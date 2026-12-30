@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import React, { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 import { ImageType } from "../apis/strims/type/image.pb";
 import { useClient } from "../contexts/FrontendApi";
@@ -55,6 +56,7 @@ const openMedia = (source: Source): Promise<MediaStream> =>
 const canShareScreen = (): boolean => !!navigator.mediaDevices?.getDisplayMedia;
 
 const BroadcastPage: React.FC = () => {
+  const { t } = useTranslation();
   const client = useClient();
   const videoRef = useRef<HTMLVideoElement>(null);
 
@@ -188,7 +190,7 @@ const BroadcastPage: React.FC = () => {
         <div>
           {broadcastState ? (
             <button className="input input_button" onClick={handleStopBroadcastClick}>
-              stop broadcast
+              {t("broadcast.stop")}
             </button>
           ) : (
             <>
@@ -197,14 +199,14 @@ const BroadcastPage: React.FC = () => {
                   className="input input_button"
                   onClick={() => handleStartBroadcastClick("screen")}
                 >
-                  share screen
+                  {t("broadcast.shareScreen")}
                 </button>
               )}
               <button
                 className="input input_button"
                 onClick={() => handleStartBroadcastClick("camera")}
               >
-                use camera
+                {t("broadcast.useCamera")}
               </button>
             </>
           )}

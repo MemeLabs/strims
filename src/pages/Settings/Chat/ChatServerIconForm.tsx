@@ -4,6 +4,7 @@
 import { Error } from "@memelabs/protobuf/lib/apis/strims/rpc/rpc.pb";
 import React from "react";
 import { useForm } from "react-hook-form";
+import { useTranslation } from "react-i18next";
 
 import {
   Button,
@@ -34,6 +35,7 @@ const ChatServerIconForm: React.FC<ChatServerIconFormProps> = ({
   values = {},
   submitLabel,
 }) => {
+  const { t } = useTranslation();
   const { handleSubmit, control } = useForm<ChatServerIconFormData>({
     mode: "onBlur",
     defaultValues: values,
@@ -41,8 +43,8 @@ const ChatServerIconForm: React.FC<ChatServerIconFormProps> = ({
 
   return (
     <form className="thing_form" onSubmit={handleSubmit(onSubmit)}>
-      {error && <InputError error={formatError(error) || "Error saving icon"} />}
-      <InputLabel required={true} text="Image" component="div">
+      {error && <InputError error={formatError(error) || t("settings.chat.iconSaveError")} />}
+      <InputLabel required={true} text={t("settings.form.image")} component="div">
         <ImageInput
           control={control}
           name="image"
@@ -50,7 +52,7 @@ const ChatServerIconForm: React.FC<ChatServerIconFormProps> = ({
           rules={{
             required: {
               value: true,
-              message: "Image is required",
+              message: t("settings.form.imageRequired"),
             },
           }}
         />

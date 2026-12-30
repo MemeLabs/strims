@@ -14,10 +14,13 @@ const ProfileConfigForm = () => {
 
   return (
     <>
-      <TableTitleBar label="Profile" />
+      <TableTitleBar label={t("settings.profile.heading")} />
       <div className="thing_form">
-        <ForwardLink to="/settings/profile/pairing-token" title="Generate pairing token" />
-        <ForwardLink to="/settings/profile/devices" title="Devices" />
+        <ForwardLink
+          to="/settings/profile/pairing-token"
+          title={t("settings.profile.pairingToken")}
+        />
+        <ForwardLink to="/settings/profile/devices" title={t("settings.profile.devices")} />
       </div>
     </>
   );

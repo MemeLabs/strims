@@ -68,23 +68,29 @@ const DebugConfigForm = () => {
 
   return (
     <>
-      <TableTitleBar label="Debug" />
+      <TableTitleBar label={t("settings.debug.heading")} />
       <form className="thing_form" onSubmit={onSubmit}>
         {setConfigRes.error && (
-          <InputError error={formatError(setConfigRes.error) || "Error saving debug settings"} />
+          <InputError error={formatError(setConfigRes.error) || t("settings.form.saveError")} />
         )}
-        <ToggleInput control={control} label="Enable mock streams" name="enableMockStreams" />
+        <ToggleInput
+          control={control}
+          label={t("settings.debug.enableMockStreams")}
+          name="enableMockStreams"
+        />
         <NetworkSelectInput
           control={control}
           allowEmpty
           name="mockStreamNetworkKey"
-          label="Mock stream network"
-          placeholder="Select network"
+          label={t("settings.debug.mockStreamNetwork")}
+          placeholder={t("settings.form.networkPlaceholder")}
         />
         <ButtonSet>
-          <Button disabled={formState.isSubmitting || !formState.isDirty}>Save Changes</Button>
+          <Button disabled={formState.isSubmitting || !formState.isDirty}>
+            {t("settings.form.save")}
+          </Button>
         </ButtonSet>
-        <ForwardLink to={`/settings/debug/mock-stream`} title="Mock streams" />
+        <ForwardLink to={`/settings/debug/mock-stream`} title={t("settings.debug.mockStreams")} />
       </form>
     </>
   );
