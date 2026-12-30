@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.Flow
 
 /** The frontend API's methods the app calls. */
 class Frontend(private val rpc: RpcClient) : AutoCloseable by rpc {
+  val chat = ChatFrontend(rpc)
+
   // Deriving a password's key takes longer than a call's default timeout.
   suspend fun signIn(req: SignInRequest): SignInResponse =
     rpc.unary("strims.auth.v1.AuthFrontend.SignIn", req, SignInResponse.ADAPTER, 60.seconds)

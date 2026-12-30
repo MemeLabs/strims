@@ -10,6 +10,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import gg.strims.app.chat.ChatActions
+import gg.strims.app.chat.ChatState
 import gg.strims.app.player.PlayerState
 import gg.strims.app.session.DirectoryItem
 import gg.strims.app.ui.DrawerState
@@ -18,6 +20,8 @@ import gg.strims.app.ui.LinkedProfileList
 import gg.strims.app.ui.Loading
 import gg.strims.app.ui.MainLayout
 import gg.strims.app.ui.ProfileForm
+import gg.strims.app.ui.chat.ChatPane
+import gg.strims.app.ui.chat.ChatPanels
 import gg.strims.auth.v1.LinkedProfile
 import gg.strims.network.v1.directory.ListingSnippet
 import gg.strims.network.v1.directory.Network
@@ -67,11 +71,34 @@ private val stories: Map<String, @Composable () -> Unit> =
           true,
         )
       },
+    "chat" to { Main(PlayerState(), DrawerState(open = true), chat = chatStory()) },
+    "chat_rooms" to { Main(PlayerState(), DrawerState(open = true), chat = chatStory(), panels = ChatPanels(rooms = true)) },
+    "chat_emotes" to
+      { Main(PlayerState(), DrawerState(open = true), chat = chatStory(), panels = ChatPanels(emotes = true)) },
   )
 
 @Composable
-private fun Main(state: PlayerState, drawer: DrawerState, controls: Boolean = false) =
-  MainLayout(listings, null, state, {}, {}, {}, {}, remember { drawer }, controls)
+private fun Main(
+  state: PlayerState,
+  drawer: DrawerState,
+  controls: Boolean = false,
+  chat: ChatState = ChatState(),
+  panels: ChatPanels = ChatPanels(),
+) =
+  MainLayout(
+    listings,
+    null,
+    state,
+    {},
+    {},
+    {},
+    {},
+    chat = { d, modifier -> ChatPane(chat, storyRooms, NoChatActions, d, modifier, panels) },
+    remember { drawer },
+    controls,
+  )
+
+private object NoChatActions : ChatActions
 
 private val listings =
   listOf(

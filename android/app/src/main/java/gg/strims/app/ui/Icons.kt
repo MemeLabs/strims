@@ -11,7 +11,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
 
-/** The Feather (MIT) and Material (Apache 2.0) icons the web UI uses. */
+/** The Feather (MIT), Heroicons (MIT), BoxIcons (MIT) and Material (Apache 2.0) icons the web UI uses. */
 object Icons {
   val user = feather("M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M8 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0")
   val list = feather("M8 6L21 6 M8 12L21 12 M8 18L21 18 M3 6L3.01 6 M3 12L3.01 12 M3 18L3.01 18")
@@ -25,6 +25,30 @@ object Icons {
   val drawerOpen = feather("M20 4L20 20 M15 12L4 12 M8 8L4 12L8 16")
   val drawerClose = feather("M4 4L4 20 M9 12L20 12 M16 8L20 12L16 16")
   val height = feather("M12 20H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12 M18 9L18 21 M15 18L18 21L21 18 M15 12L18 9L21 12")
+  val arrowDownCircle = feather("M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0 M8 12L12 16L16 12 M12 8L12 16")
+  val menu =
+    feather(
+      "M12 5v.01M12 12v.01M12 19v.01M12 6a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2z" +
+        "m0 7a1 1 0 110-2 1 1 0 010 2z"
+    )
+  val chat =
+    feather(
+      "M17 8h2a2 2 0 012 2v6a2 2 0 01-2 2h-2v4l-4-4H9a1.994 1.994 0 01-1.414-.586m0 0L11 14h4a2 2 0 002-2V6" +
+        "a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2v4l.586-.586z"
+    )
+  val users =
+    feather(
+      "M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"
+    )
+  val smile =
+    material(
+      "M12 2C6.486 2 2 6.486 2 12s4.486 10 10 10 10-4.486 10-10S17.514 2 12 2zm0 18c-4.411 0-8-3.589-8-8" +
+        "s3.589-8 8-8 8 3.589 8 8-3.589 8-8 8z" +
+        "M14.829 14.828a4.055 4.055 0 0 1-1.272.858 4.002 4.002 0 0 1-4.875-1.45l-1.658 1.119a6.063 6.063 0 0 0 " +
+        "1.621 1.62 5.963 5.963 0 0 0 2.148.903 6.042 6.042 0 0 0 2.415 0 5.972 5.972 0 0 0 2.148-.903" +
+        "c.313-.212.612-.458.886-.731.272-.271.52-.571.734-.889l-1.658-1.119a4.017 4.017 0 0 1-.489.592z" +
+        "M7 10.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0 M14 10.493a1.493 1.493 0 1 0 2.986 0a1.493 1.493 0 1 0-2.986 0"
+    )
 
   val close = material("M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z")
   val fullscreen = material("M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z")

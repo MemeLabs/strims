@@ -18,6 +18,8 @@ android {
     buildConfig = true
     compose = true
   }
+  // The stories' emotes, those of the web's.
+  sourceSets.getByName("debug").assets.srcDir("../../src/devtools/mocks/chat/emotes")
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17

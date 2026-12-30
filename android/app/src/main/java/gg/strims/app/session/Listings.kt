@@ -3,6 +3,7 @@
 
 package gg.strims.app.session
 
+import gg.strims.app.chat.RoomListing
 import gg.strims.network.v1.directory.FrontendWatchListingsResponse.Event
 import gg.strims.network.v1.directory.Network
 import gg.strims.network.v1.directory.NetworkListingsItem
@@ -52,3 +53,14 @@ fun ListingsMap.shown(): List<DirectoryItem> =
     .flatMap { (network, listings) -> listings.values.map { DirectoryItem(network, it) } }
     .filter { (_, it) -> it.listing?.media != null || it.listing?.embed != null }
     .sortedWith(compareByDescending<DirectoryItem> { it.item.user_count }.thenBy { it.item.id })
+
+/** The chat rooms, by network. */
+fun ListingsMap.rooms(): List<RoomListing> =
+  values.flatMap { (network, listings) ->
+    listings.values
+      .mapNotNull { item ->
+        val chat = item.listing?.chat ?: return@mapNotNull null
+        RoomListing(network.id, network.name, network.key, chat.key, chat.name, item.user_count)
+      }
+      .sortedBy { it.name.lowercase() }
+  }

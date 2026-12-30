@@ -10,7 +10,6 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -23,7 +22,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
@@ -44,9 +42,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -69,6 +64,7 @@ fun MainLayout(
   onTogglePlaying: () -> Unit,
   onToggleMuted: () -> Unit,
   onClose: () -> Unit,
+  chat: @Composable (DrawerState, Modifier) -> Unit,
   drawer: DrawerState = rememberDrawerState(),
   controlsVisible: Boolean = false,
 ) {
@@ -119,7 +115,7 @@ fun MainLayout(
         Drawer(drawer) {
           Row(Modifier.fillMaxSize()) {
             if (hasVideo) Stage(current, Modifier.weight(1f), placed)
-            Chat(drawer, if (hasVideo) Modifier.width(CHAT_WIDTH) else Modifier.weight(1f))
+            chat(drawer, if (hasVideo) Modifier.width(CHAT_WIDTH) else Modifier.weight(1f))
           }
         }
       } else {
@@ -132,7 +128,7 @@ fun MainLayout(
                 placed(Modifier.fillMaxWidth().height(videoHeight))
               }
             }
-            Chat(drawer, Modifier.weight(1f))
+            chat(drawer, Modifier.weight(1f))
           }
         }
         val y by animateDpAsState(if (drawer.shown) 60.dp else 0.dp, tween(200, easing = LinearEasing))
@@ -171,22 +167,6 @@ private fun Stage(item: DirectoryItem?, modifier: Modifier, video: @Composable (
     }
   }
 }
-
-/** Chat's place in the drawer. */
-@Composable
-private fun Chat(drawer: DrawerState, modifier: Modifier) =
-  Column(modifier.fillMaxSize().background(Colors.layoutChat)) {
-    Box(
-      Modifier.padding(start = 2.dp)
-        .size(48.dp, 51.dp)
-        .semantics { contentDescription = if (drawer.open) "Close drawer" else "Open drawer" }
-        .clickable(role = Role.Button) { drawer.open = !drawer.open },
-      Alignment.Center,
-    ) {
-      Icon(if (drawer.open) Icons.drawerClose else Icons.drawerOpen, Modifier.size(18.dp))
-    }
-    Box(Modifier.fillMaxWidth().height(1.dp).background(Colors.chatHeaderBorder))
-  }
 
 /** Hides the system bars, and turns the screen on its side for a wide video. */
 @Composable

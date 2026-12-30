@@ -11,6 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -18,21 +19,26 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import gg.strims.app.chat.ChatController
 import gg.strims.app.player.StreamPlayer
 import gg.strims.app.session.ListingsMap
 import gg.strims.app.session.Session
 import gg.strims.app.session.fold
+import gg.strims.app.session.rooms
 import gg.strims.app.session.shown
 import gg.strims.app.ui.LandingPage
 import gg.strims.app.ui.LinkedProfileList
 import gg.strims.app.ui.Loading
 import gg.strims.app.ui.MainLayout
 import gg.strims.app.ui.ProfileForm
+import gg.strims.app.ui.chat.ChatPane
+import gg.strims.app.ui.rememberDrawerState
 import gg.strims.auth.v1.LinkedProfile
 import gg.strims.network.v1.directory.FrontendWatchListingsRequest
 import gg.strims.network.v1.directory.ListingContentType
 import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -44,6 +50,7 @@ class AppModel(app: android.app.Application) : AndroidViewModel(app) {
   val session = Session(File(app.filesDir, "profiles"))
   val listings = MutableStateFlow<ListingsMap>(emptyMap())
   val player = StreamPlayer(app, viewModelScope)
+  val chat = ChatController(viewModelScope)
 
   init {
     viewModelScope.launch {
@@ -56,10 +63,15 @@ class AppModel(app: android.app.Application) : AndroidViewModel(app) {
               listOf(
                 ListingContentType.LISTING_CONTENT_TYPE_MEDIA,
                 ListingContentType.LISTING_CONTENT_TYPE_EMBED,
+                ListingContentType.LISTING_CONTENT_TYPE_CHAT,
               )
           )
         try {
-          frontend?.watchListings(req)?.collect { res -> listings.update { it.fold(res.events) } }
+          if (frontend == null) return@collectLatest
+          coroutineScope {
+            launch { chat.run(frontend, session.state.value.profile?.key?.public_) }
+            frontend.watchListings(req).collect { res -> listings.update { it.fold(res.events) } }
+          }
         } catch (_: IOException) {
           session.signOut()
         }
@@ -88,11 +100,13 @@ class MainActivity : ComponentActivity() {
   override fun onStart() {
     super.onStart()
     model.player.setForeground(true)
+    model.chat.setForeground(true)
   }
 
   override fun onStop() {
     super.onStop()
     model.player.setForeground(false)
+    model.chat.setForeground(false)
   }
 }
 
@@ -105,6 +119,9 @@ private fun App(model: AppModel) {
   if (session.profile != null) {
     val listings by model.listings.collectAsState()
     val player by model.player.state.collectAsState()
+    val chat by model.chat.state.collectAsState()
+    val drawer = rememberDrawerState()
+    LaunchedEffect(drawer.open) { model.chat.setShown(drawer.open) }
     MainLayout(
       listings.shown(),
       model.player.player,
@@ -113,6 +130,8 @@ private fun App(model: AppModel) {
       onTogglePlaying = model.player::togglePlaying,
       onToggleMuted = model.player::toggleMuted,
       onClose = model.player::close,
+      chat = { d, modifier -> ChatPane(chat, listings.rooms(), model.chat, d, modifier) },
+      drawer = drawer,
     )
     return
   }
