@@ -8,6 +8,17 @@ set -euo pipefail
 app=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 prefix=${PREFIX:-$HOME/.local}
 id=gg.strims.Strims
+packages=(
+  build-essential pkg-config libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev
+  libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+  gstreamer1.0-gtk4 gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+  gstreamer1.0-plugins-bad gstreamer1.0-libav gstreamer1.0-pipewire
+)
+if ! pkg-config --exists gtk4 libadwaita-1 webkitgtk-6.0 gstreamer-app-1.0 2>/dev/null; then
+  echo "Building needs GTK's, WebKitGTK's and GStreamer's headers. On Ubuntu:" >&2
+  echo "  sudo apt install ${packages[*]}" >&2
+  exit 1
+fi
 cd "$app"
 cargo build --release --bin strims
 install -D "${CARGO_TARGET_DIR:-target}/release/strims" "$prefix/bin/strims"
