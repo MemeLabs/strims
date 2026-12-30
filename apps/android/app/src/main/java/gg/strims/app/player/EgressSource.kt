@@ -192,12 +192,15 @@ private class EgressPeriod(
   }
 
   override fun discardBuffer(positionUs: Long, toKeyframe: Boolean) {
-    val behind = bufferedPositionUs - positionUs > MAX_BEHIND_US
-    for (track in tracks.orEmpty()) {
+    val tracks = tracks.orEmpty()
+    // A track that stopped would hold the others' samples until there's no room for its own.
+    val newest = tracks.filter { !it.text }.maxOfOrNull { it.queue.largestQueuedTimestampUs } ?: return
+    val behind = newest > positionUs + MAX_BEHIND_US
+    for (track in tracks) {
       // What text shows may have started a while ago.
       val from = if (track.text) positionUs - TEXT_BACK_US else positionUs
       track.queue.discardTo(from, toKeyframe, track.selected)
-      if (behind) track.queue.discardTo(bufferedPositionUs - KEPT_US, true, false)
+      if (behind) track.queue.discardTo(newest - KEPT_US, true, false)
     }
   }
 

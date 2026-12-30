@@ -13,6 +13,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.test.utils.robolectric.ShadowMediaCodecConfig
 import androidx.test.core.app.ApplicationProvider
+import gg.strims.app.rpc.writeVarint
 import gg.strims.video.v1.EgressOpenStreamResponse
 import java.io.File
 import java.util.Collections
@@ -69,42 +70,28 @@ class EgressSourceTest {
     stream.trySend(EgressOpenStreamResponse(data_ = EgressOpenStreamResponse.Data(record, segment_end = true)))
   }
 
-  private fun configs(kind: String) =
-    generateSequence(File("").absoluteFile) { it.parentFile }
-      .map { File(it, "crates/strims-video/golden/units.txt") }
-      .first { it.exists() }
-      .readLines()
-      .first { it.startsWith("configs tracks=$kind ") }
-      .substringAfterLast("hex=")
-      .decodeHex()
-
-  /** A frame of [size] bytes at [ms], one in 25 a keyframe. */
-  private fun frame(n: Int, size: Int): ByteString {
-    val header = Buffer().writeByte(1).writeByte(if (n % 25 == 0) 1 else 0)
-    fun varint(value: Long) {
-      var v = value
-      while (v > 0x7f) {
-        header.writeByte((v and 0x7f or 0x80).toInt())
-        v = v shr 7
-      }
-      header.writeByte(v.toInt())
-    }
-    varint(n.toLong())
-    varint(0)
-    varint(n * 40L * 90 * 2)
-    varint(0)
-    varint(0)
+  /** A unit of [track] at [dts], in its timescale. */
+  private fun unit(track: Int, seq: Int, dts: Long, keyframe: Boolean, payload: Buffer): ByteString {
+    val header = Buffer().writeByte(track).writeByte(if (keyframe) 1 else 0)
+    writeVarint(header, seq)
+    header.writeByte(0)
+    writeVarint(header, (dts * 2).toInt())
+    header.writeByte(0).writeByte(0)
     val record = Buffer().writeByte(2).writeByte(0).writeByte(header.size.toInt())
     record.writeAll(header)
-    record.writeInt(size).writeByte(0x65).write(ByteArray(size - 1))
+    record.writeAll(payload)
     return record.readByteString()
   }
+
+  /** A frame of [size] bytes, one in 25 a keyframe, of 40 ms. */
+  private fun frame(n: Int, size: Int) =
+    unit(1, n, n * 40L * 90, n % 25 == 0, Buffer().writeInt(size).writeByte(0x65).write(ByteArray(size - 1)))
 
   @Test
   fun `a paused player holds the latest of the stream, and lets go of it when stopped`() {
     prepare()
     // The formats of a video alone: the audio's entry is cut off.
-    send(videoOnly())
+    send(videoOf(vector("configs tracks=va")))
     var n = 0
     repeat(50) { send(frame(n++, 1_000)) }
     await("the stream's formats") { player.bufferedPosition > 1_900 }
@@ -138,21 +125,66 @@ class EgressSourceTest {
   }
 
   @Test
+  fun `a track that stopped leaves room for its next samples`() {
+    prepare()
+    // HE-AAC, which has no silence to stand in for it.
+    val audio = "0f020000".decodeHex().toByteArray() + "mp4a".encodeToByteArray() + "80f702042b118800".decodeHex().toByteArray()
+    val video = videoOf(vector("configs tracks=va"))
+    send(Buffer().write(video).write(audio).readByteString())
+    var n = 0
+    send(frame(n++, 1_000))
+    send(unit(2, 0, 0, true, Buffer().writeByte(1)))
+    await("the stream's formats") { player.playbackState == Player.STATE_BUFFERING }
+    repeat(1_000) {
+      send(frame(n++, 100_000))
+      Thread.sleep(1)
+    }
+    val allocator = control.getAllocator(PlayerId.UNSET)
+    await("the oldest video to go") { taken == n + 2 && allocator.totalBytesAllocated < 25_000_000 }
+    repeat(25) { send(frame(n++, 1_000)) }
+    send(unit(2, 1, n * 40L * 48, true, Buffer().writeByte(1)))
+    await("the audio to go on") { player.bufferedPosition > 30_000 }
+  }
+
+  @Test
+  fun `subtitles far ahead of the video leave it be`() {
+    prepare()
+    val cues = "0b030000".decodeHex().toByteArray() + "cues".encodeToByteArray() + "90bf0500".decodeHex().toByteArray()
+    send(Buffer().write(videoOf(vector("configs tracks=va"))).write(cues).readByteString())
+    // A keyframe at 1 s, to which it could drop those before.
+    repeat(50) { send(frame(it, 100_000)) }
+    send(unit(3, 0, 60_000 * 90, true, Buffer().write("020032".decodeHex()).writeUtf8("later")))
+    await("the subtitle") { events.contains(EgressEvent.Captions(CaptionKind.Subtitles)) }
+    repeat(50) {
+      Thread.sleep(10)
+      shadowOf(Looper.getMainLooper()).idleFor(100, TimeUnit.MILLISECONDS)
+    }
+    assertTrue(control.getAllocator(PlayerId.UNSET).totalBytesAllocated >= 5_000_000)
+  }
+
+  @Test
   fun `other tracks take another source, and an error ends it`() {
     prepare()
     stream.trySend(EgressOpenStreamResponse(open_ = EgressOpenStreamResponse.Open()))
-    send(videoOnly())
+    send(videoOf(vector("configs tracks=va")))
     send(frame(0, 100))
-    send(configs("va"))
+    send(vector("configs tracks=va"))
     stream.trySend(EgressOpenStreamResponse(error = EgressOpenStreamResponse.Error("gone")))
     await("the end") { events.size == 3 }
     assertEquals(listOf(EgressEvent.Opened, EgressEvent.TracksChanged), events.take(2))
     assertEquals("gone", (events[2] as EgressEvent.Closed).why.message)
   }
-
-  /** The vectors' H.264 track without their audio: a record's entries run to its end. */
-  private fun videoOnly(): ByteString {
-    val both = configs("va")
-    return both.substring(0, 3 + 1 + both[3].toInt())
-  }
 }
+
+/** The first of the format's vectors that starts with [start]. */
+internal fun vector(start: String) =
+  generateSequence(File("").absoluteFile) { it.parentFile }
+    .map { File(it, "crates/strims-video/golden/units.txt") }
+    .first { it.exists() }
+    .readLines()
+    .first { it.startsWith("$start ") || it.startsWith(start) && start.endsWith(' ') }
+    .substringAfterLast("hex=")
+    .decodeHex()
+
+/** [configs] with its first track alone: a record's entries run to its end. */
+internal fun videoOf(configs: ByteString) = configs.substring(0, 3 + 1 + configs[3].toInt())

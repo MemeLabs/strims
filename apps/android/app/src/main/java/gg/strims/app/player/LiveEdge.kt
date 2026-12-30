@@ -149,7 +149,7 @@ internal class LiveEdge {
     bump *= 0.5.pow(elapsed.toDouble() / STALL_HALF_LIFE)
     val want = min(MAX_TARGET.toDouble(), max(held(now), DELIVERY_TARGET) + bump + MARGIN)
     if (want >= target) target = want
-    else if (firstAt?.let { it <= now - INFORMED } == true) target = max(want, target - FALL_RATE * elapsed)
+    else if (arrivals.isNotEmpty() && firstAt?.let { it <= now - INFORMED } == true) target = max(want, target - FALL_RATE * elapsed)
   }
 
   private companion object {

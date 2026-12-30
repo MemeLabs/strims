@@ -100,6 +100,16 @@ class LiveEdgeTest {
   }
 
   @Test
+  fun `the lag stays through an outage of over a minute`() {
+    run(2_000)
+    run(400, waiting = true)
+    run(200_000, quiet = true)
+    val target = live.targetMs
+    run(5_000, quiet = true)
+    assertEquals(target, live.targetMs)
+  }
+
+  @Test
   fun `an ended stream plays out`() {
     run(2_000)
     live.end()

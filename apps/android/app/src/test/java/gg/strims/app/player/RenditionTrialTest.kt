@@ -1,9 +1,13 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
+@file:androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+
 package gg.strims.app.player
 
 import android.content.Context
+import android.media.MediaCodec
+import androidx.media3.common.PlaybackException
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,5 +54,19 @@ class RenditionTrialTest {
     assertTrue(failures().has("hvc1.1.6.L123.B0"))
     now = 30 * DAY_MS
     assertFalse(failures().has("hvc1.1.6.L123.B0"))
+  }
+
+  @Test
+  fun `a decoder there is no room for says nothing of its codec`() {
+    fun failure(code: Int, action: Int = 0): PlaybackException {
+      val make = MediaCodec.CodecException::class.java.getDeclaredConstructor(Int::class.java, Int::class.java, String::class.java)
+      make.isAccessible = true
+      val cause = IllegalStateException(make.newInstance(code, action, "") as Throwable)
+      return PlaybackException("", cause, PlaybackException.ERROR_CODE_DECODER_INIT_FAILED)
+    }
+    assertTrue(decoderWanting(failure(MediaCodec.CodecException.ERROR_INSUFFICIENT_RESOURCE)))
+    // Transient, as the platform numbers it.
+    assertTrue(decoderWanting(failure(-1, action = 1)))
+    assertFalse(decoderWanting(failure(-1)))
   }
 }

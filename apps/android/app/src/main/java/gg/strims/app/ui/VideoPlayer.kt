@@ -128,6 +128,7 @@ fun VideoPlayer(
   var visible by remember { mutableStateOf(false) }
   /** A touch of the controls keeps them up until one elsewhere. */
   var held by remember { mutableStateOf(false) }
+  LaunchedEffect(state.source) { held = false }
   LaunchedEffect(touches, state.source) {
     if (touches == 0 && state.source == null) return@LaunchedEffect
     visible = true
@@ -173,7 +174,7 @@ fun VideoPlayer(
       if (state.unplayableFormat) Unplayable(state.failure, above, what = Phrase(R.string.player_unplayableFormat))
       else Unplayable(state.failure, above, actions.stream::retry)
     }
-    else if (!state.playing && !state.paused) Spinner()
+    else if (!state.playing && !state.paused && !state.ended) Spinner()
     if (state.castError != null) CastError(state.castError, Modifier.align(Alignment.TopCenter))
 
     AnimatedVisibility(

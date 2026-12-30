@@ -6,6 +6,7 @@
 package gg.strims.app.player
 
 import android.content.Context
+import android.media.MediaCodec
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -51,6 +52,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -64,6 +66,8 @@ data class PlayerState(
   val playing: Boolean = false,
   /** Paused by the viewer, or by the system for another app's audio. */
   val paused: Boolean = false,
+  /** The publisher ended the stream, which plays out. */
+  val ended: Boolean = false,
   val muted: Boolean = false,
   val aspectRatio: Float = 16f / 9,
   /** Why the stream can't play; null while it can. */
@@ -102,7 +106,11 @@ class StreamPlayer(
   private var frontend: Frontend? = null
   private var presence: Job? = null
   private var loading: Job? = null
-  private var failures = 0
+  /** When the rendition playing failed, of late. */
+  private val failures = ArrayDeque<Long>()
+  /** The stream ended and so did its call, which opens again as the listing comes back. */
+  private var over = false
+  private var listed = true
   private var live = LiveEdge()
   /** The player has played since it was last given a stream or a place in it. */
   private var ready = false
@@ -157,11 +165,6 @@ class StreamPlayer(
           }
         }
 
-        override fun onIsPlayingChanged(isPlaying: Boolean) {
-          if (!isPlaying) return
-          failures = 0
-        }
-
         override fun onPlaybackStateChanged(playbackState: Int) {
           if (playbackState == Player.STATE_READY) ready = true
         }
@@ -183,7 +186,7 @@ class StreamPlayer(
 
         override fun onPlayerError(error: PlaybackException) {
           val why = Phrase.Quote(error.cause?.message ?: error.errorCodeName)
-          val decoding = error.errorCode in DECODING_ERRORS && error.errorCode != RECLAIMED
+          val decoding = error.errorCode in DECODING_ERRORS && !decoderWanting(error)
           val most = if (playing()?.main == false) MAX_TRIAL_FAILURES else MAX_FAILURES
           if (trial != null && decoding) failCodec(why) else if (!retry(most)) fail(why)
         }
@@ -197,6 +200,7 @@ class StreamPlayer(
     this.frontend = frontend
     mutableState.value = PlayerState(source = source, muted = state.value.muted, cast = caster.state.value)
     val listing = source.item.listing ?: return
+    listed = true
     presence = scope.launch { attend(frontend, source.network.key, listing) }
     if (listing.media == null) return
     if (!isUnits(listing.media.mime_type)) {
@@ -268,6 +272,7 @@ class StreamPlayer(
       val item = MediaItem.Builder().setMediaId(rendition.id).build()
       val size = Viewport(rendition.width, rendition.height)
       this@StreamPlayer.live = live
+      over = false
       ready = false
       trial = if (rendition.main || rendition.id in confirmed) null else RenditionTrial()
       player.setMediaSource(
@@ -283,14 +288,16 @@ class StreamPlayer(
       if (withTimeoutOrNull(OPEN_TIMEOUT_MS) { handle(events.receive()) } == null) {
         if (!retry(MAX_TRIAL_FAILURES)) fail(Phrase(R.string.chat_noAnswer))
       }
-      while (true) handle(events.receive())
+      // Those left once this is cancelled are of a stream no longer played.
+      while (isActive) handle(events.receive())
     }
   }
 
   private fun handle(event: EgressEvent) {
     when (event) {
       EgressEvent.Opened -> {}
-      EgressEvent.TracksChanged -> load()
+      // It would find them changed again until the stream's next group of pictures.
+      EgressEvent.TracksChanged -> if (!retry(MAX_FAILURES, firstMs = 0)) fail(Phrase(R.string.player_unplayable))
       is EgressEvent.Captions -> {
         mutableState.update { s ->
           s.copy(captionKinds = CaptionKind.entries.filter { it == event.kind || it in s.captionKinds })
@@ -302,8 +309,11 @@ class StreamPlayer(
   }
 
   private fun closed(why: IOException) {
-    // The publisher left, and may be back.
-    if (live.over) return load(player.totalBufferedDuration + REOPEN_MS)
+    // Opened again now, it would give what other viewers still hold of its end.
+    if (live.over) {
+      over = true
+      return
+    }
     // The node says what passes: those no longer watched make room in a while.
     val passing = why !is RpcException || why.code in PASSING_ERRORS
     if (!passing || !retry(MAX_FAILURES)) fail(why.phrase(R.string.chat_refused))
@@ -322,6 +332,7 @@ class StreamPlayer(
         seeking = !ready,
         waiting = player.playbackState == Player.STATE_BUFFERING,
       )
+    mutableState.update { it.copy(ended = live.over) }
     live.tick(playback)?.let {
       ready = false
       player.seekTo(it)
@@ -335,10 +346,13 @@ class StreamPlayer(
     }
   }
 
-  /** Loads again after a while that doubles each time, unless it has failed [most] times. */
-  private fun retry(most: Int): Boolean {
-    if (++failures > most) return false
-    load((1 shl (failures - 1)).seconds.inWholeMilliseconds)
+  /** Loads again after [firstMs], then a while that doubles each time, unless it failed [most] times of late. */
+  private fun retry(most: Int, firstMs: Long = 1_000): Boolean {
+    val now = SystemClock.elapsedRealtime()
+    failures.removeAll { it <= now - FAILURES_MS }
+    if (failures.size >= most) return false
+    load(if (failures.isEmpty()) firstMs else 1_000L shl failures.size)
+    failures += now
     return true
   }
 
@@ -367,7 +381,7 @@ class StreamPlayer(
   /** Stops playing here, for [load] to start again. */
   private fun halt() {
     loading?.cancel()
-    failures = 0
+    failures.clear()
     trial = null
     player.stop()
   }
@@ -376,7 +390,11 @@ class StreamPlayer(
   fun update(listings: List<DirectoryItem>) {
     val source = state.value.source ?: return
     val media = source.item.listing?.media ?: return
-    val now = listings.find { it.network.id == source.network.id && it.item.listing?.media == media } ?: return
+    val now = listings.find { it.network.id == source.network.id && it.item.listing?.media == media }
+    val back = now != null && !listed
+    listed = now != null
+    if (back && over) load()
+    if (now == null) return
     val snippet = now.item.snippet ?: return
     val renditions = renditionCandidates(media, snippet)
     if (renditions != candidates) assess(renditions)
@@ -439,7 +457,7 @@ class StreamPlayer(
       it.copy(qualities = if (options.size > 1) options else emptyList(), quality = next.id, pickedQuality = picked?.id)
     }
     if (next.id != was) {
-      failures = 0
+      failures.clear()
       mutableState.update { it.copy(captionKinds = emptyList(), cues = emptyList()) }
       load()
     }
@@ -555,9 +573,8 @@ class StreamPlayer(
     const val CAST_ERROR_MS = 6_000L
     const val OPEN_TIMEOUT_MS = 15_000L
     const val TICK_MS = 200L
-    const val REOPEN_MS = 2_000L
+    const val FAILURES_MS = 60_000L
     val DECODING_ERRORS = 4000..4999
-    const val RECLAIMED = PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED
     val PASSING_ERRORS =
       listOf(
           ErrorCode.TOO_MANY_SWARMS,
@@ -571,3 +588,10 @@ class StreamPlayer(
       AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
   }
 }
+
+/** Whether [error] is of a decoder that other apps left no room for, which says nothing of its codec. */
+internal fun decoderWanting(error: PlaybackException) =
+  error.errorCode == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED ||
+    generateSequence(error.cause) { it.cause }
+      .filterIsInstance<MediaCodec.CodecException>()
+      .any { it.isTransient || it.errorCode == MediaCodec.CodecException.ERROR_INSUFFICIENT_RESOURCE }

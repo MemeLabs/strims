@@ -140,6 +140,17 @@ class VideoPlayerTest {
     wait(1_500)
     assertFalse(shown())
     assertEquals(emptyList<String>(), calls)
+
+    // Held up over one stream, they pass over the next.
+    video().performTouchInput { click(topCenter) }
+    wait(1_000)
+    video().performTouchInput { click(bottomCenter) }
+    compose.runOnUiThread {
+      state.value = state.value.copy(source = DirectoryItem(Network(id = 2), NetworkListingsItem(listing = Listing())))
+    }
+    compose.waitForIdle()
+    wait(4_000)
+    assertFalse(shown())
   }
 
   @Test
