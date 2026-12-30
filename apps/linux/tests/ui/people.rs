@@ -9,9 +9,10 @@ use strims_linux::stories::fixtures;
 use strims_linux::ui::shell::Shell;
 use strims_linux::ui::{Ctx, Go, add_network, invite, notifications, scan};
 use strims_proto::network::v1::create_network_from_invitation_request::Invitation as Sent;
+use strims_proto::network::v1::network_event::{Body, NetworkStop};
 use strims_proto::network::v1::{
     CreateNetworkFromInvitationRequest, CreateServerRequest, CreateServerResponse, Invitation,
-    InvitationV0, UpdateDisplayOrderRequest,
+    InvitationV0, UiConfig, UpdateDisplayOrderRequest,
 };
 use strims_proto::notification::v1::notification::Status;
 use strims_proto::notification::v1::{DismissRequest, Event, Notification, WatchResponse, event};
@@ -56,6 +57,15 @@ pub const TESTS: &[Test] = &[
         "the_rail_is_reordered_by_keyboard",
         the_rail_is_reordered_by_keyboard,
     ),
+    (
+        "a_row_in_hand_follows_the_networks",
+        a_row_in_hand_follows_the_networks,
+    ),
+    (
+        "a_camera_is_off_once_it_fails_or_its_window_closes",
+        a_camera_is_off_once_it_fails_or_its_window_closes,
+    ),
+    ("scan_finds_no_camera_here", scan_finds_no_camera_here),
     ("a_network_is_made_and_opened", a_network_is_made_and_opened),
     (
         "an_invite_is_joined_and_opened",
@@ -302,6 +312,60 @@ fn a_qr_code_is_scanned_until_its_token_reads(app: &adw::Application) {
     window.destroy();
 }
 
+fn a_camera_is_off_once_it_fails_or_its_window_closes(app: &adw::Application) {
+    let scan = || {
+        let (window, _) = login(app);
+        settle(100);
+        let opened = Rc::new(RefCell::new(glib::WeakRef::<gst::Element>::new()));
+        let camera = camera("hello");
+        let watched = scan::Camera {
+            name: camera.name,
+            open: {
+                let opened = opened.clone();
+                Box::new(move || {
+                    let element = (camera.open)()?;
+                    opened.replace(element.downgrade());
+                    Ok(element)
+                })
+            },
+        };
+        scan::show(&window, vec![watched], |_| Err("Not that one"));
+        hears(&window, "Not that one");
+        (window, opened)
+    };
+    let off = |camera: &RefCell<glib::WeakRef<gst::Element>>| {
+        until("the camera is off", || {
+            camera.borrow().upgrade().is_none().then_some(())
+        });
+    };
+
+    let (window, camera) = scan();
+    let element = camera.borrow().upgrade().unwrap();
+    gst::element_error!(element, gst::ResourceError::Read, ["gone"]);
+    drop(element);
+    get::<gtk::Label>(&window, "what failed", |l| {
+        l.label().starts_with("The camera doesn't work")
+    });
+    off(&camera);
+    window.destroy();
+
+    let (window, camera) = scan();
+    window.destroy();
+    drop(window);
+    off(&camera);
+}
+
+fn scan_finds_no_camera_here(app: &adw::Application) {
+    let (window, _) = login(app);
+    advanced(&window);
+    get::<gtk::Button>(&window, "scan", |b| {
+        b.tooltip_text().as_deref() == Some("Scan a QR code")
+    })
+    .emit_clicked();
+    hears(&window, "No Camera");
+    window.destroy();
+}
+
 fn a_scan_without_a_camera_says_so(app: &adw::Application) {
     let (window, _) = login(app);
     settle(100);
@@ -454,6 +518,48 @@ fn the_rail_is_reordered_by_keyboard(app: &adw::Application) {
         gtk::prelude::RootExt::focus(&window).is_some_and(|w| w == row),
         "the row moved keeps the focus"
     );
+    let _ = shell;
+    window.destroy();
+}
+
+fn a_row_in_hand_follows_the_networks(app: &adw::Application) {
+    let (window, root, ctx, calls) = session(app, |_| None);
+    let shell = Shell::new(&ctx);
+    root.set_child(Some(shell.widget()));
+    window.present();
+    let row = |name: &'static str| {
+        get::<gtk::Button>(&window, name, move |b| {
+            b.tooltip_text().is_some_and(|t| t.starts_with(name))
+        })
+    };
+    let none = gdk::ModifierType::empty();
+    let test = row("Test Network");
+    test.grab_focus();
+    press(&test, gdk::Key::space, none);
+    press(&test, gdk::Key::Down, none);
+    // Another device orders them meanwhile.
+    let elsewhere = vec![6, 5, 4, 3, 2, 1];
+    ctx.networks.update(|n| {
+        n.apply(Body::UiConfigUpdate(UiConfig {
+            network_display_order: elsewhere.clone(),
+        }));
+    });
+    press(&test, gdk::Key::Up, none);
+    assert_eq!(ctx.networks.get().ids(), [6, 5, 4, 3, 1, 2]);
+    press(&test, gdk::Key::Escape, none);
+    pump();
+    assert_eq!(ctx.networks.get().ids(), elsewhere);
+
+    // The one in hand goes.
+    press(&test, gdk::Key::space, none);
+    press(&test, gdk::Key::Up, none);
+    ctx.networks
+        .update(|n| n.apply(Body::NetworkStop(NetworkStop { network_id: 1 })));
+    settle(100);
+    let other = row("Strims");
+    assert!(!press(&other, gdk::Key::Down, none), "one is still in hand");
+    assert_eq!(ctx.networks.get().ids(), [6, 5, 4, 3, 2]);
+    assert!(sent::<UpdateDisplayOrderRequest>(&calls, "UpdateDisplayOrder").is_empty());
     let _ = shell;
     window.destroy();
 }
