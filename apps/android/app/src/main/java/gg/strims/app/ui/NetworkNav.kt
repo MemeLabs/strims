@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -51,6 +52,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -70,11 +73,13 @@ import gg.strims.type.Image
 import java.text.NumberFormat
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 val NETWORK_NAV_WIDTH = 60.dp
 private val ITEM_HEIGHT = 50.dp
 private val LIST_PADDING = 10.dp
 private const val MAX_PEERS = 500
+private const val HOLD_MS = 120L
 
 /** The slot an item dragged [drag] slots from slot [from] of [count] is over. */
 fun dragTarget(from: Int, drag: Float, count: Int): Int = (from + drag.roundToInt()).coerceIn(0, count - 1)
@@ -83,17 +88,23 @@ fun dragTarget(from: Int, drag: Float, count: Int): Int = (from + drag.roundToIn
 private class Reorder {
   var id by mutableStateOf<Long?>(null)
   var drag by mutableFloatStateOf(0f)
+  /** How far it has been moved out to the side. */
+  var aside by mutableFloatStateOf(0f)
   /** Once the item has been moved, not only held. */
   var moved by mutableStateOf(false)
+  /** Once it's been held long enough not to be a tap. */
+  var held by mutableStateOf(false)
 
   fun reset(id: Long? = null) {
     this.id = id
     drag = 0f
+    aside = 0f
     moved = false
+    held = false
   }
 }
 
-/** The profile's networks, dragged into order after a long press, which also shows a name. */
+/** The profile's networks, dragged into order after a short hold, or held longer to show a name. */
 @Composable
 fun NetworkNav(
   state: NetworksState,
@@ -107,33 +118,45 @@ fun NetworkNav(
   val reorder = remember { Reorder() }
   val itemPx = with(LocalDensity.current) { ITEM_HEIGHT.toPx() }
   val from = networks.indexOfFirst { it.id == reorder.id }
-  val to = if (from < 0) -1 else dragTarget(from, reorder.drag / itemPx, networks.size)
+  val outside = with(LocalDensity.current) { abs(reorder.aside) > (NETWORK_NAV_WIDTH / 2).toPx() }
+  val to = if (from < 0 || outside) from else dragTarget(from, reorder.drag / itemPx, networks.size)
+  val system = LocalViewConfiguration.current
+  val quickHold =
+    remember(system) {
+      object : ViewConfiguration by system {
+        override val longPressTimeoutMillis = HOLD_MS
+      }
+    }
   if (from >= 0) ScrollAtEdges(reorder, scroll, from, itemPx)
   Column(modifier.background(Colors.networkNav).verticalScroll(scroll).padding(top = LIST_PADDING)) {
-    networks.forEachIndexed { i, network ->
-      key(network.id) {
-        val slots =
-          when {
-            i == from || to < 0 -> 0
-            i in (from + 1)..to -> -1
-            i in to..<from -> 1
-            else -> 0
-          }
-        NetworkItem(
-          network,
-          state.icons[network.id],
-          network.id == state.selected,
-          i,
-          networks.size,
-          slots * itemPx,
-          reorder,
-          onSelect = { onSelect(network.id) },
-          onMove = onMove,
-          onDrop = {
-            if (reorder.moved && from >= 0) onMove(from, to)
-            reorder.reset()
-          },
-        )
+    CompositionLocalProvider(LocalViewConfiguration provides quickHold) {
+      networks.forEachIndexed { i, network ->
+        key(network.id) {
+          val slots =
+            when {
+              i == from || to < 0 -> 0
+              i in (from + 1)..to -> -1
+              i in to..<from -> 1
+              else -> 0
+            }
+          NetworkItem(
+            network,
+            state.icons[network.id],
+            network.id == state.selected,
+            i,
+            networks.size,
+            slots * itemPx,
+            reorder,
+            nameDelay = system.longPressTimeoutMillis - HOLD_MS,
+            onSelect = { onSelect(network.id) },
+            onMove = onMove,
+            onDrop = {
+              if (!reorder.moved && !reorder.held) onSelect(network.id)
+              else if (reorder.moved && to != from) onMove(from, to)
+              reorder.reset()
+            },
+          )
+        }
       }
     }
     val addNetwork = tr(R.string.layout_networkNav_addNetwork)
@@ -178,6 +201,7 @@ private fun NetworkItem(
   count: Int,
   shift: Float,
   reorder: Reorder,
+  nameDelay: Long,
   onSelect: () -> Unit,
   onMove: (Int, Int) -> Unit,
   onDrop: () -> Unit,
@@ -188,6 +212,12 @@ private fun NetworkItem(
   val haptics = LocalHapticFeedback.current
   val slop = with(LocalDensity.current) { 6.dp.toPx() }
   val currentOnDrop by rememberUpdatedState(onDrop)
+  LaunchedEffect(dragged) {
+    if (!dragged) return@LaunchedEffect
+    delay(nameDelay)
+    if (!reorder.moved) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+    reorder.held = true
+  }
   val moveUp = tr(R.string.layout_networkNav_moveUp)
   val moveDown = tr(R.string.layout_networkNav_moveDown)
   Box(
@@ -218,16 +248,17 @@ private fun NetworkItem(
       // Inside the click, which would otherwise take a long press's release.
       .pointerInput(network.id) {
         detectDragGesturesAfterLongPress(
-          onDragStart = {
-            reorder.reset(network.id)
-            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-          },
+          onDragStart = { reorder.reset(network.id) },
           onDragEnd = { currentOnDrop() },
           onDragCancel = { reorder.reset() },
         ) { change, amount ->
           change.consume()
           reorder.drag += amount.y
-          if (abs(reorder.drag) > slop) reorder.moved = true
+          reorder.aside += amount.x
+          if (!reorder.moved && maxOf(abs(reorder.drag), abs(reorder.aside)) > slop) {
+            if (!reorder.held) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            reorder.moved = true
+          }
         }
       },
     Alignment.Center,
@@ -244,6 +275,7 @@ private fun NetworkItem(
     Box(
       Modifier.graphicsLayer {
         // Off the drag the list is already in its new order.
+        if (dragged) translationX = reorder.aside
         translationY = if (dragged) reorder.drag else if (reorder.id != null) animatedShift else 0f
         scaleX = scale
         scaleY = scale
@@ -251,7 +283,7 @@ private fun NetworkItem(
     ) {
       NetworkGem(network, icon, if (dragged && reorder.moved) Modifier.shadow(4.dp, CircleShape) else Modifier)
     }
-    if (dragged && !reorder.moved) Tooltip(network.name)
+    if (dragged && reorder.held && !reorder.moved) Tooltip(network.name)
   }
 }
 
