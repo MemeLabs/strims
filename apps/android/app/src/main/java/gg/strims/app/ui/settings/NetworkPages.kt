@@ -27,6 +27,7 @@ import gg.strims.app.settings.validName
 import gg.strims.app.settings.validNetworkName
 import gg.strims.app.ui.Colors
 import gg.strims.app.ui.InputError
+import gg.strims.app.ui.MAX_NETWORK_ICON_BYTES
 import gg.strims.app.ui.readPicture
 import gg.strims.app.ui.tr
 import gg.strims.network.v1.CreateInvitationRequest
@@ -324,7 +325,9 @@ internal fun NetworkIconPage(settings: Settings, page: Page.NetworkIcon) =
     val icon = remember { form.field(config.icon, picture()) }
     FormGroup(form) {
       val visit = LocalVisit.current
-      ImageRow(tr(R.string.settings_form_image), icon, ::readPicture)
+      ImageRow(tr(R.string.settings_form_image), icon) { context, uri ->
+        readPicture(context, uri, MAX_NETWORK_ICON_BYTES)
+      }
       Buttons {
         Button(tr(R.string.settings_network_updateIcon), !form.busy) {
           form.submit {

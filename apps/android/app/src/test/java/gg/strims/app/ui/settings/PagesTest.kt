@@ -26,8 +26,26 @@ import gg.strims.network.v1.Network
 import gg.strims.network.v1.ServerConfig
 import gg.strims.network.v1.bootstrap.BootstrapClient
 import gg.strims.network.v1.bootstrap.ListBootstrapClientsResponse
+import gg.strims.ppspp.proto.Emote
+import gg.strims.ppspp.proto.EmoteContributor
+import gg.strims.ppspp.proto.EmoteEffect
+import gg.strims.ppspp.proto.EmoteFileType
+import gg.strims.ppspp.proto.EmoteImage
+import gg.strims.ppspp.proto.EmoteScale
+import gg.strims.ppspp.proto.GetEmoteResponse
+import gg.strims.ppspp.proto.GetModifierResponse
+import gg.strims.ppspp.proto.ListEmoteLabelsResponse
+import gg.strims.ppspp.proto.ListEmotesResponse
+import gg.strims.ppspp.proto.ListModifiersResponse
+import gg.strims.ppspp.proto.Modifier as EmoteModifier
+import gg.strims.ppspp.proto.StyleSheet
+import gg.strims.ppspp.proto.UpdateEmoteRequest
+import gg.strims.ppspp.proto.UpdateEmoteResponse
+import gg.strims.ppspp.proto.UpdateModifierRequest
+import gg.strims.ppspp.proto.UpdateModifierResponse
 import gg.strims.type.Certificate
 import gg.strims.type.CertificateBody
+import gg.strims.type.Image
 import gg.strims.video.v1.HLSEgressIsSupportedResponse
 import gg.strims.video.v1.VideoIngressIsSupportedResponse
 import okio.ByteString
@@ -69,7 +87,7 @@ class PagesTest {
       "Debug.StartMockStream" to StartMockStreamResponse(),
       "NetworkFrontend.List" to ListNetworksResponse(listOf(Network(certificate = certificate))),
     )
-    compose.onNodeWithContentDescription("Bitrate (kbps)").performTextReplacement("6000.5")
+    compose.onNodeWithContentDescription("Bitrate (kbps)").performTextReplacement("6000,5")
     compose.onNodeWithContentDescription("Network").performScrollTo().performClick()
     compose.onNodeWithText("Strims").performClick()
     compose.onNodeWithText("Start mock stream").performScrollTo().performClick()
@@ -98,5 +116,58 @@ class PagesTest {
     compose.onNodeWithText("Twitch client ID required").assertDoesNotExist()
     compose.onNodeWithText("Update Network").performScrollTo().performClick()
     compose.onNodeWithText("Twitch client ID required").assertExists()
+  }
+
+  private val sheet =
+    StyleSheet(".this { &:hover { top: 0; } }", ".this:hover { top: 0; }", listOf(StyleSheet.Asset("a", Image())))
+
+  @Test
+  fun `an emote saved as it is keeps all it has`() {
+    val effects =
+      listOf(
+        EmoteEffect(
+          sprite_animation = EmoteEffect.SpriteAnimation(1, 2, 3, 4, loop_forever = true, alternate_direction = true)
+        ),
+        EmoteEffect(custom_css = EmoteEffect.CustomCSS(sheet, 2, true)),
+        EmoteEffect(default_modifiers = EmoteEffect.DefaultModifiers(listOf("rustle"))),
+      )
+    val images =
+      listOf(EmoteScale.EMOTE_SCALE_1X, EmoteScale.EMOTE_SCALE_4X).mapIndexed { i, scale ->
+        EmoteImage("$i".encodeUtf8(), EmoteFileType.FILE_TYPE_GIF, i, i + 1, scale)
+      }
+    val saved = Emote(1, 2, "REE", images, effects, EmoteContributor("a", "b"), listOf("pepe"), true)
+    show(
+      Page.EditEmote(2, 1),
+      "ChatServerFrontend.GetEmote" to GetEmoteResponse(saved),
+      "ChatServerFrontend.ListModifiers" to ListModifiersResponse(),
+      "ChatServerFrontend.ListEmoteLabels" to ListEmoteLabelsResponse(),
+      "ChatServerFrontend.ListEmotes" to ListEmotesResponse(),
+      "ChatServerFrontend.UpdateEmote" to UpdateEmoteResponse(),
+    )
+    compose.onNodeWithText("Update Emote").performScrollTo().performClick()
+    compose.waitForIdle()
+    val sent = UpdateEmoteRequest.ADAPTER.decode(calls.getValue("ChatServerFrontend.UpdateEmote"))
+    val got = sent.let {
+      Emote(it.id, it.server_id, it.name, it.images, it.effects, it.contributor, it.labels, it.enable)
+    }
+    assertEquals(saved, got)
+  }
+
+  @Test
+  fun `a modifier saved as it is keeps all it has`() {
+    val saved = EmoteModifier(1, 2, "rustle", 3, true, 4, 0.00001, sheet)
+    show(
+      Page.EditModifier(2, 1),
+      "ChatServerFrontend.GetModifier" to GetModifierResponse(saved),
+      "ChatServerFrontend.ListModifiers" to ListModifiersResponse(),
+      "ChatServerFrontend.UpdateModifier" to UpdateModifierResponse(),
+    )
+    compose.onNodeWithText("Update Modifier").performScrollTo().performClick()
+    compose.waitForIdle()
+    val sent = UpdateModifierRequest.ADAPTER.decode(calls.getValue("ChatServerFrontend.UpdateModifier"))
+    val got = sent.run {
+      EmoteModifier(id, server_id, name, priority, internal_, extra_wrap_count, proc_chance, style_sheet)
+    }
+    assertEquals(saved, got)
   }
 }

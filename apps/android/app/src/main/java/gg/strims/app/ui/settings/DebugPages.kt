@@ -181,7 +181,7 @@ internal fun MockStreamsPage(settings: Settings) {
 
 /** The request takes whole numbers. */
 private val Field<String>.whole: Int
-  get() = value.trim().toDouble().toInt()
+  get() = decimal(value)?.toInt() ?: 0
 
 private fun within(
   range: IntRange,
@@ -189,10 +189,10 @@ private fun within(
   @StringRes tooLow: Int,
   @StringRes tooHigh: Int,
 ): (String) -> Phrase? = {
-  val n = it.trim().toDoubleOrNull()
+  val n = decimal(it)
   when {
     it.isBlank() -> Phrase(required)
-    n == null || n.isNaN() -> Phrase(R.string.settings_form_number)
+    n == null -> Phrase(R.string.settings_form_number)
     n < range.first -> Phrase(tooLow, "min" to "${range.first}")
     n > range.last -> Phrase(tooHigh, "max" to "${range.last}")
     else -> null

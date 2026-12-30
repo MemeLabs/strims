@@ -13,6 +13,7 @@ import androidx.test.core.app.ApplicationProvider
 import gg.strims.app.Phrase
 import gg.strims.app.PhraseException
 import gg.strims.app.R
+import gg.strims.type.Image
 import gg.strims.type.ImageType
 import java.io.File
 import kotlinx.coroutines.runBlocking
@@ -36,11 +37,11 @@ class ReadIconTest {
 
     override fun getType(uri: Uri) = "image/${uri.lastPathSegment?.substringAfterLast('.')}"
 
-    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor =
-      ParcelFileDescriptor.open(
-        File(checkNotNull(context).cacheDir, checkNotNull(uri.lastPathSegment)),
-        ParcelFileDescriptor.MODE_READ_ONLY,
-      )
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+      val name = checkNotNull(uri.lastPathSegment)
+      if (name.startsWith("denied")) throw SecurityException(name)
+      return ParcelFileDescriptor.open(File(checkNotNull(context).cacheDir, name), ParcelFileDescriptor.MODE_READ_ONLY)
+    }
 
     override fun query(uri: Uri, p: Array<String>?, s: String?, a: Array<String>?, o: String?) = null
 
@@ -57,24 +58,44 @@ class ReadIconTest {
     return Uri.parse("content://pictures/$name")
   }
 
-  /** Two frames of a pixel. */
-  private val animation =
-    checkNotNull(
-        "R0lGODlhAQABAPAAAP8AAAAA/yH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAAQABAAACAkQBACH5BAAKAAAALAAAAAABAAEAAAICTAEAOw=="
-          .decodeBase64()
-      )
-      .toByteArray()
+  private fun decode(base64: String) = checkNotNull(base64.decodeBase64()).toByteArray()
+
+  // Each has two frames.
+  private val gif =
+    decode(
+      "R0lGODlhAQABAPAAAP8AAAAA/yH/C05FVFNDQVBFMi4wAwEAAAAh+QQACgAAACwAAAAAAQABAAACAkQBACH5BAAKAAAALAAAAAABAAEAAAICTAEAOw=="
+    )
+  private val apng =
+    decode(
+      "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACGFjVEwAAAACAAAAAPONk3AAAAAaZmNUTAAAAAAAAAACAAAAAgAAAAAAAAAAAAEACgAA6FTcAAAAABZJREFUeJxj/M/AwMDAwMTAwMDAwAAADR0BA2rCm+kAAAAaZmNUTAAAAAEAAAACAAAAAgAAAAAAAAAAAAEACgAAcyc21AAAABpmZEFUAAAAAnicY2Rg+M/AwMDEwMDAwMAAAAsfAQM5oA0PAAAAAElFTkSuQmCC"
+    )
+
+  private fun refusal(uri: Uri, read: suspend (Context, Uri) -> Image) =
+    assertThrows(PhraseException::class.java) { runBlocking { read(context, uri) } }.phrase
 
   @Test
   fun `a GIF is kept as it is while a record holds it, and never made still`() {
-    val large = animation + ByteArray(1024 * 1024)
+    val large = gif + ByteArray(1024 * 1024)
     val kept = runBlocking { readPicture(context, picture("a.gif", large)) }
     assertEquals(ImageType.IMAGE_TYPE_GIF, kept.type)
     assertEquals(large.size, kept.data_.size)
-    val uri = picture("b.gif", animation + ByteArray(4 * 1024 * 1024))
-    for (read in listOf(::readPicture, ::readEmote)) {
-      val e = assertThrows(PhraseException::class.java) { runBlocking { read(context, uri) } }
-      assertEquals(Phrase(R.string.common_imageAnimated), e.phrase)
-    }
+    val uri = picture("b.gif", gif + ByteArray(4 * 1024 * 1024))
+    assertEquals(Phrase(R.string.common_imageAnimated), refusal(uri) { c, u -> readPicture(c, u) })
+    assertEquals(Phrase(R.string.common_imageAnimated), refusal(uri, ::readEmote))
+  }
+
+  @Test
+  fun `a PNG that moves isn't made still either`() {
+    val png = picture("a.png", apng + ByteArray(1024 * 1024))
+    assertEquals(
+      Phrase(R.string.common_imageAnimated),
+      refusal(png) { c, u -> readPicture(c, u, MAX_NETWORK_ICON_BYTES) },
+    )
+  }
+
+  @Test
+  fun `a picture that may no longer be read is refused`() {
+    val uri = picture("denied.png", apng)
+    assertEquals(Phrase(R.string.common_imageUnreadable), refusal(uri, ::readEmote))
   }
 }

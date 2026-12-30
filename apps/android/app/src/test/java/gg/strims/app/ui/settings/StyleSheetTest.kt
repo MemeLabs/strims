@@ -4,13 +4,18 @@
 package gg.strims.app.ui.settings
 
 import gg.strims.app.Phrase
+import gg.strims.app.PhraseException
 import gg.strims.app.R
+import gg.strims.ppspp.proto.Emote
+import gg.strims.ppspp.proto.EmoteImage
 import gg.strims.ppspp.proto.StyleSheet
 import gg.strims.type.Image
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import okio.ByteString.Companion.toByteString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class StyleSheetTest {
@@ -39,7 +44,7 @@ class StyleSheetTest {
     val sheet = StyleSheetFields(form, compiled)
     sheet.scss.value = ".this { &:hover { top: 1px; } }"
     assertEquals("never sent", sent(sheet)?.scss)
-    assertEquals(Phrase(R.string.settings_chatStyle_notPlainCss), sheet.scss.error)
+    assertEquals(R.string.settings_chatStyle_badDeclaration, (sheet.scss.error as? Phrase.Message)?.id)
     val css = ".this:hover { top: 1px; }"
     sheet.scss.value = css
     assertEquals(StyleSheet(css, css, listOf(card)), sent(sheet))
@@ -52,5 +57,23 @@ class StyleSheetTest {
     assertEquals("never sent", sent(sheet)?.scss)
     sheet.remove(sheet.assets.single())
     assertNull(sent(sheet))
+  }
+
+  @Test
+  fun `a picture is used by the name its asset has now`() {
+    val sheet = StyleSheetFields(form, null)
+    sheet.scss.value = ".this { background: url(RedCard); }"
+    assertEquals("never sent", sent(sheet)?.scss)
+    sheet.add(card)
+    assertNull(sheet.scss.error)
+    sheet.assets.single().name.value = "Card"
+    assertEquals(Phrase(R.string.settings_chatStyle_badUrl, "part" to "RedCard"), sheet.scss.error)
+  }
+
+  @Test
+  fun `an emote the node wouldn't take isn't sent`() {
+    val picture = EmoteImage(ByteArray(3 * 1024 * 1024).toByteString())
+    assertEquals(1, Emote(images = listOf(picture)).fitting().images.size)
+    assertThrows(PhraseException::class.java) { Emote(images = listOf(picture, picture)).fitting() }
   }
 }

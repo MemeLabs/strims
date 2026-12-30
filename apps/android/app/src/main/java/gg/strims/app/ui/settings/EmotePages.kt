@@ -314,15 +314,18 @@ private fun EmoteForm(
         form.submit {
           save(
             Emote(
-              name = name.value,
-              images = listOf(image.value.required().toEmoteImage(scale.value)),
-              effects = effects(),
-              contributor =
-                if (contributor.value.isBlank()) null
-                else EmoteContributor(contributor.value, contributorLink.value),
-              labels = labels.value,
-              enable = enable.value,
-            )
+                name = name.value,
+                images =
+                  listOf(image.value.required().toEmoteImage(scale.value)) +
+                    // The same picture at other scales, unless it's another now.
+                    if (image.dirty) emptyList() else saved.images.drop(1),
+                effects = effects(),
+                contributor =
+                  if (contributor.value.isBlank()) null else EmoteContributor(contributor.value, contributorLink.value),
+                labels = labels.value,
+                enable = enable.value,
+              )
+              .fitting()
           )
           settings.leave(visit, Page.Emotes(server))
         }
@@ -446,6 +449,10 @@ internal fun NewEmotesPage(settings: Settings, page: Page.NewEmotes) {
 
 /** The picture's file name without its extension. */
 private fun fileName(context: Context, uri: Uri): String =
-  context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-    if (it.moveToFirst()) it.getString(0)?.substringBeforeLast('.') else null
+  try {
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+      if (it.moveToFirst()) it.getString(0)?.substringBeforeLast('.') else null
+    }
+  } catch (_: SecurityException) {
+    null
   } ?: ""

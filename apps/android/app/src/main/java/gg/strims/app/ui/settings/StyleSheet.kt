@@ -7,9 +7,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
+import com.squareup.wire.Message
 import gg.strims.app.Phrase
+import gg.strims.app.PhraseException
 import gg.strims.app.R
-import gg.strims.app.settings.isPlainCss
+import gg.strims.app.settings.cssProblem
+import gg.strims.app.ui.RECORD_BYTES
 import gg.strims.app.ui.readPicture
 import gg.strims.app.ui.tr
 import gg.strims.ppspp.proto.StyleSheet
@@ -25,9 +28,7 @@ internal class StyleSheetFields(private val form: Form, private val saved: Style
   private val savedText = saved?.scss.orEmpty()
 
   val scss =
-    form.field(savedText) {
-      if (it == savedText || isPlainCss(it)) null else Phrase(R.string.settings_chatStyle_notPlainCss)
-    }
+    form.field(savedText) { if (it == savedText) null else cssProblem(it, assets.map { asset -> asset.name.value }) }
 
   val assets = mutableStateListOf<Asset>()
 
@@ -60,6 +61,12 @@ internal class StyleSheetFields(private val form: Form, private val saved: Style
     val name = form.field(saved.name, required(R.string.settings_chatStyle_assetNameRequired))
     val image = form.field(saved.image, picture())
   }
+}
+
+/** This emote or modifier, if the node takes one so large. Far larger, it would end the connection to the node. */
+internal fun <M : Message<M, *>> M.fitting(): M {
+  if (adapter.encodedSize(this) > RECORD_BYTES) throw PhraseException(Phrase(R.string.settings_chatStyle_tooLarge))
+  return this
 }
 
 @Composable

@@ -253,7 +253,7 @@ private fun ModifierForm(
   val internal = remember { form.field(saved.internal_) }
   val chance = remember {
     form.field(plainNumber(saved.proc_chance)) {
-      if (it.isBlank() || it.toDoubleOrNull() != null) null else Phrase(R.string.settings_form_number)
+      if (it.isBlank() || decimal(it) != null) null else Phrase(R.string.settings_form_number)
     }
   }
   val sheet = remember { StyleSheetFields(form, saved.style_sheet) }
@@ -278,14 +278,16 @@ private fun ModifierForm(
       Button(action, !form.busy) {
         form.submit {
           save(
-            saved.copy(
-              name = name.value,
-              priority = priority.number,
-              extra_wrap_count = wrappers.number,
-              internal_ = internal.value,
-              proc_chance = chance.value.toDoubleOrNull() ?: 0.0,
-              style_sheet = sheet.value,
-            )
+            saved
+              .copy(
+                name = name.value,
+                priority = priority.number,
+                extra_wrap_count = wrappers.number,
+                internal_ = internal.value,
+                proc_chance = decimal(chance.value) ?: 0.0,
+                style_sheet = sheet.value,
+              )
+              .fitting()
           )
           settings.leave(visit, Page.Modifiers(server))
         }
@@ -296,6 +298,9 @@ private fun ModifierForm(
 
 /** [n] as a number field starts with it: 0 for 0.0, and never with an exponent. */
 internal fun plainNumber(n: Double): String = n.toBigDecimal().stripTrailingZeros().toPlainString()
+
+/** The number [text] says, with the point or comma the phone's keyboard gives. */
+internal fun decimal(text: String): Double? = text.trim().replace(',', '.').toDoubleOrNull()?.takeIf(Double::isFinite)
 
 internal val wrapperCount: (String) -> Phrase? = {
   when (it.trim().ifEmpty { "0" }.toLongOrNull()) {
