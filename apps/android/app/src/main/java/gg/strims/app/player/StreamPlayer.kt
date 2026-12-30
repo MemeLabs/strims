@@ -7,28 +7,23 @@ package gg.strims.app.player
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
-import androidx.media3.common.util.Util
-import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.hls.HlsManifest
-import androidx.media3.exoplayer.hls.HlsMediaSource
 import gg.strims.app.Phrase
 import gg.strims.app.R
 import gg.strims.app.phrase
 import gg.strims.app.rpc.Frontend
-import gg.strims.app.rpc.RpcClient
 import gg.strims.app.rpc.RpcException
 import gg.strims.app.session.DirectoryItem
 import gg.strims.app.ui.StreamActions
@@ -38,11 +33,11 @@ import gg.strims.network.v1.directory.FrontendPublishRequest
 import gg.strims.network.v1.directory.FrontendUnpublishRequest
 import gg.strims.network.v1.directory.Listing
 import gg.strims.network.v1.directory.ListingQuery
+import gg.strims.video.v1.EgressOpenStreamRequest
 import gg.strims.video.v1.HLSEgressCloseStreamRequest
 import gg.strims.video.v1.HLSEgressOpenStreamRequest
 import gg.strims.video.v1.errors.ErrorCode
 import java.io.IOException
-import kotlin.math.abs
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +45,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -59,7 +55,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.Request
 import okio.ByteString
 import okio.ByteString.Companion.decodeHex
 
@@ -73,6 +68,8 @@ data class PlayerState(
   val aspectRatio: Float = 16f / 9,
   /** Why the stream can't play; null while it can. */
   val failure: Phrase? = null,
+  /** No player plays streams of its format, which [failure] names. */
+  val unplayableFormat: Boolean = false,
   /** The renditions the viewer can pick, largest first; none for a stream of one. */
   val qualities: List<Rendition> = emptyList(),
   /** The ids of the rendition playing and the one picked; null leaves the choice to the player. */
@@ -91,14 +88,13 @@ data class PlayerState(
     get() = cast.casting != null && cast.casting == source?.item?.listing?.media?.swarm_uri
 }
 
-/** Plays a listing's stream from the node's HLS egress. An embed's plays in its service's player instead. */
+/** Plays a listing's stream as the node's Egress sends it. An embed's plays in its service's player instead. */
 class StreamPlayer(
   private val context: Context,
   private val scope: CoroutineScope,
   private val caster: Caster,
 ) : StreamActions {
   private val prefs = context.getSharedPreferences("player", Context.MODE_PRIVATE)
-  private val http = RpcClient.defaultHttp
 
   private val mutableState = MutableStateFlow(PlayerState(muted = prefs.getBoolean(MUTED, false)))
   val state: StateFlow<PlayerState> = mutableState
@@ -107,16 +103,18 @@ class StreamPlayer(
   private var presence: Job? = null
   private var loading: Job? = null
   private var failures = 0
-  /** The playlist this device's own node serves for the player. */
-  private var opened: String? = null
-  /** Whether the player has yet to find its place in the stream. */
-  private var joining = false
+  private var live = LiveEdge()
+  /** The player has played since it was last given a stream or a place in it. */
+  private var ready = false
   private var foreground = true
-  private var stalled = false
 
   private var candidates = emptyList<Rendition>()
   private var support = emptyMap<String, Support>()
   private val failed = mutableSetOf<String>()
+  private val codecFailures = CodecFailures(prefs, Build.FINGERPRINT)
+  /** On until the rendition playing has drawn a frame. */
+  private var trial: RenditionTrial? = null
+  private val confirmed = mutableSetOf<String>()
   private var mainFailure: Phrase? = null
   /** The size the video shows at, and the largest it has for the stream playing; null before any. */
   private var size: Viewport? = null
@@ -126,14 +124,13 @@ class StreamPlayer(
 
   private var captionChoice =
     prefs.getString(CAPTIONS, null)?.let { name -> CaptionKind.entries.find { it.name == name } }
-  /** The kinds the playlist declared when the player read it. */
-  private var loadedKinds = emptyList<CaptionKind>()
-  private var watchingCaptions: Job? = null
   private var connecting: Job? = null
 
   val player: ExoPlayer =
     ExoPlayer.Builder(context)
-      .setMediaSourceFactory(HlsMediaSource.Factory(OkHttpDataSource.Factory(http)))
+      .setLoadControl(LiveLoadControl { live })
+      // A stream may be quiet for as long as its publisher is away.
+      .setStuckBufferingDetectionTimeoutMs(Int.MAX_VALUE)
       .setHandleAudioBecomingNoisy(true)
       .build()
 
@@ -153,10 +150,6 @@ class StreamPlayer(
           mutableState.update { it.copy(playing = player.isPlaying, paused = !player.playWhenReady) }
         }
 
-        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-          if (joining && goLive(SLACK_MS)) joining = false
-        }
-
         override fun onVideoSizeChanged(size: VideoSize) {
           if (size.width > 0 && size.height > 0) {
             val ratio = size.width * size.pixelWidthHeightRatio / size.height
@@ -167,24 +160,21 @@ class StreamPlayer(
         override fun onIsPlayingChanged(isPlaying: Boolean) {
           if (!isPlaying) return
           failures = 0
-          if (stalled) {
-            stalled = false
-            catchUp()
-          }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
-          when (playbackState) {
-            Player.STATE_BUFFERING -> stalled = true
-            Player.STATE_ENDED -> awaitRestart()
-            else -> {}
-          }
+          if (playbackState == Player.STATE_READY) ready = true
+        }
+
+        override fun onRenderedFirstFrame() {
+          trial = null
+          state.value.quality?.let(confirmed::add)
         }
 
         override fun onTracksChanged(tracks: Tracks) {
           // One past what its decoder promises is tried, and often plays.
           if (tracks.containsType(C.TRACK_TYPE_VIDEO) && !tracks.isTypeSupported(C.TRACK_TYPE_VIDEO, true)) {
-            return fail(Phrase(R.string.player_noDecoder))
+            return failCodec(Phrase(R.string.player_noDecoder))
           }
           selectCaptions()
         }
@@ -192,13 +182,10 @@ class StreamPlayer(
         override fun onCues(group: CueGroup) = mutableState.update { it.copy(cues = group.cues) }
 
         override fun onPlayerError(error: PlaybackException) {
-          if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
-            if (!goLive()) player.seekToDefaultPosition()
-            player.prepare()
-          } else {
-            val most = if (playing()?.main == false) MAX_TRIAL_FAILURES else MAX_FAILURES
-            if (!retry(most)) fail(Phrase.Quote(error.cause?.message ?: error.errorCodeName))
-          }
+          val why = Phrase.Quote(error.cause?.message ?: error.errorCodeName)
+          val decoding = error.errorCode in DECODING_ERRORS && error.errorCode != RECLAIMED
+          val most = if (playing()?.main == false) MAX_TRIAL_FAILURES else MAX_FAILURES
+          if (trial != null && decoding) failCodec(why) else if (!retry(most)) fail(why)
         }
       }
     )
@@ -212,6 +199,10 @@ class StreamPlayer(
     val listing = source.item.listing ?: return
     presence = scope.launch { attend(frontend, source.network.key, listing) }
     if (listing.media == null) return
+    if (!isUnits(listing.media.mime_type)) {
+      mutableState.update { it.copy(failure = Phrase.Quote(listing.media.mime_type), unplayableFormat = true) }
+      return
+    }
     player.playWhenReady = true
     assess(renditionCandidates(listing.media, source.item.snippet))
   }
@@ -224,6 +215,7 @@ class StreamPlayer(
     // First, as the player's listener would load the stream again.
     candidates = emptyList()
     failed.clear()
+    confirmed.clear()
     mainFailure = null
     viewport.value = size
     mutableState.value = PlayerState(muted = state.value.muted, cast = caster.state.value)
@@ -233,7 +225,7 @@ class StreamPlayer(
 
   fun togglePlaying() {
     player.playWhenReady = !player.playWhenReady
-    if (player.playWhenReady) catchUp()
+    if (player.playWhenReady) follow()
   }
 
   fun toggleMuted() {
@@ -270,37 +262,76 @@ class StreamPlayer(
     loading?.cancel()
     loading = scope.launch {
       delay(delayMs)
-      val url =
-        try {
-          openHls(frontend, source, rendition)
-        } catch (e: IOException) {
-          // Those no longer watched make room in a while.
-          val full = e is RpcException && e.code == ErrorCode.TOO_MANY_HLS_STREAMS.value
-          if (!full || !retry(MAX_FAILURES)) fail(e.phrase(R.string.chat_refused))
-          return@launch
-        } catch (_: TimeoutCancellationException) {
-          if (!retry(MAX_TRIAL_FAILURES)) giveUp(Phrase(R.string.chat_noAnswer))
-          return@launch
-        }
-      if (opened != url) {
-        closeStream()
-        // Another node's may have other viewers, and closes once it has none.
-        if (!reachable(url)) opened = url
-      }
-      val variants = fetch(url)
-      // The node serves the media playlist beside it.
-      val media = url.toHttpUrlOrNull()?.resolve("index.m3u8")?.toString()
-      if (media != null && fetch(media)?.contains(ENDED) == true) {
-        awaitRestart(media)
-        return@launch load()
-      }
-      loadedKinds = variants?.let(::captionKinds).orEmpty()
-      mutableState.update { it.copy(captionKinds = loadedKinds) }
-      selectCaptions()
-      watchCaptions(url)
-      joining = true
-      player.setMediaItem(liveItem(url))
+      val live = LiveEdge()
+      val events = Channel<EgressEvent>(Channel.UNLIMITED)
+      val req = EgressOpenStreamRequest(rendition.swarmUri, listOf(source.network.key), rendition.mimeType)
+      val item = MediaItem.Builder().setMediaId(rendition.id).build()
+      val size = Viewport(rendition.width, rendition.height)
+      this@StreamPlayer.live = live
+      ready = false
+      trial = if (rendition.main || rendition.id in confirmed) null else RenditionTrial()
+      player.setMediaSource(
+        EgressSource(item, frontend.egress.openStream(req), live, size) { events.trySend(it) }
+      )
       player.prepare()
+      launch {
+        while (true) {
+          delay(TICK_MS)
+          follow()
+        }
+      }
+      if (withTimeoutOrNull(OPEN_TIMEOUT_MS) { handle(events.receive()) } == null) {
+        if (!retry(MAX_TRIAL_FAILURES)) fail(Phrase(R.string.chat_noAnswer))
+      }
+      while (true) handle(events.receive())
+    }
+  }
+
+  private fun handle(event: EgressEvent) {
+    when (event) {
+      EgressEvent.Opened -> {}
+      EgressEvent.TracksChanged -> load()
+      is EgressEvent.Captions -> {
+        mutableState.update { s ->
+          s.copy(captionKinds = CaptionKind.entries.filter { it == event.kind || it in s.captionKinds })
+        }
+        selectCaptions()
+      }
+      is EgressEvent.Closed -> closed(event.why)
+    }
+  }
+
+  private fun closed(why: IOException) {
+    // The publisher left, and may be back.
+    if (live.over) return load(player.totalBufferedDuration + REOPEN_MS)
+    // The node says what passes: those no longer watched make room in a while.
+    val passing = why !is RpcException || why.code in PASSING_ERRORS
+    if (!passing || !retry(MAX_FAILURES)) fail(why.phrase(R.string.chat_refused))
+  }
+
+  /** Keeps the player at its place behind the stream's live edge, and an eye on a rendition not seen to play. */
+  private fun follow() {
+    if (loading?.isActive != true) return
+    val now = SystemClock.elapsedRealtime()
+    val playback =
+      LiveEdge.Playback(
+        now,
+        player.currentPosition,
+        player.bufferedPosition,
+        paused = !player.playWhenReady || player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE,
+        seeking = !ready,
+        waiting = player.playbackState == Player.STATE_BUFFERING,
+      )
+    live.tick(playback)?.let {
+      ready = false
+      player.seekTo(it)
+    }
+    // Without a surface nothing is drawn.
+    if (player.surfaceSize.width == 0) return
+    when (trial?.tick(now, player.totalBufferedDuration)) {
+      RenditionTrial.Failure.Frames -> failCodec(Phrase(R.string.player_noDecoder))
+      RenditionTrial.Failure.Media -> fail(Phrase(R.string.chat_noAnswer))
+      null -> {}
     }
   }
 
@@ -311,21 +342,17 @@ class StreamPlayer(
     return true
   }
 
-  /** Has this device's own node stop downloading what the player no longer reads. */
-  private fun closeStream() {
-    val id = opened?.toHttpUrlOrNull()?.pathSegments?.dropLast(1)?.lastOrNull()?.decodeHex() ?: return
-    opened = null
-    val frontend = frontend ?: return
-    scope.launch {
-      try {
-        frontend.hlsEgress.closeStream(HLSEgressCloseStreamRequest(id))
-      } catch (_: IOException) {} catch (_: TimeoutCancellationException) {}
-    }
+  /** Has this device's own node stop serving the playlist at [url], which nothing reads. */
+  private suspend fun closeHls(frontend: Frontend, url: String) {
+    val id = url.toHttpUrlOrNull()?.pathSegments?.dropLast(1)?.lastOrNull()?.decodeHex() ?: return
+    try {
+      frontend.hlsEgress.closeStream(HLSEgressCloseStreamRequest(id))
+    } catch (_: IOException) {} catch (_: TimeoutCancellationException) {}
   }
 
   /** Tries the stream again after a failure. */
   override fun retry() {
-    if (state.value.failure == null) return
+    if (state.value.failure == null || state.value.unplayableFormat) return
     failed.clear()
     mainFailure = null
     mutableState.update { it.copy(failure = null, quality = null) }
@@ -340,10 +367,9 @@ class StreamPlayer(
   /** Stops playing here, for [load] to start again. */
   private fun halt() {
     loading?.cancel()
-    watchingCaptions?.cancel()
     failures = 0
+    trial = null
     player.stop()
-    closeStream()
   }
 
   /** Takes what [listings] now say of the stream playing. A stream that left them keeps its renditions. */
@@ -384,7 +410,12 @@ class StreamPlayer(
     assessing = scope.launch {
       support = emptyMap()
       if (renditions.size > 1) {
-        support = withContext(Dispatchers.Default) { renditions.associate { it.id to decoderSupport(context, it) } }
+        support =
+          withContext(Dispatchers.Default) {
+            renditions.associate {
+              it.id to if (!it.main && codecFailures.has(it.video)) Support(false) else decoderSupport(context, it)
+            }
+          }
         withTimeoutOrNull(SIZE_WAIT_MS) { viewport.first { it != null } }
       }
       choose()
@@ -409,6 +440,7 @@ class StreamPlayer(
     }
     if (next.id != was) {
       failures = 0
+      mutableState.update { it.copy(captionKinds = emptyList(), cues = emptyList()) }
       load()
     }
   }
@@ -425,9 +457,7 @@ class StreamPlayer(
     mutableState.update { it.copy(captions = shown) }
     val track =
       player.currentTracks.groups.find { group ->
-        val format = group.mediaTrackGroup.getFormat(0)
-        val inVideo = MimeTypes.APPLICATION_CEA608 in listOf(format.sampleMimeType, format.codecs)
-        group.type == C.TRACK_TYPE_TEXT && inVideo == (shown == CaptionKind.Captions)
+        shown != null && group.mediaTrackGroup.getFormat(0).id == shown.trackId
       }
     val selection = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT)
     selection.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, shown == null || track == null)
@@ -435,22 +465,6 @@ class StreamPlayer(
       selection.setOverrideForType(TrackSelectionOverride(track.mediaTrackGroup, 0))
     }
     player.trackSelectionParameters = selection.build()
-    // The player reads what a stream has once, as it opens.
-    if (shown != null && shown !in loadedKinds) load()
-  }
-
-  /** Finds the kinds of captions that come after the stream opened at [url]. */
-  private fun watchCaptions(url: String) {
-    watchingCaptions?.cancel()
-    watchingCaptions = scope.launch {
-      while (state.value.captionKinds.size < CaptionKind.entries.size) {
-        delay(CAPTIONS_POLL_MS)
-        val kinds = fetch(url)?.let(::captionKinds) ?: continue
-        if (kinds == state.value.captionKinds) continue
-        mutableState.update { it.copy(captionKinds = kinds) }
-        selectCaptions()
-      }
-    }
   }
 
   /** Looks for devices to cast to while the viewer picks one. */
@@ -468,8 +482,12 @@ class StreamPlayer(
       val error =
         try {
           val url = openHls(frontend, source, main)
-          if (reachable(url)) caster.cast(device, main.swarmUri, url, source.item.snippet?.title.orEmpty())
-          else Phrase(R.string.player_castUnreachable, "host" to Uri.parse(url).authority.orEmpty())
+          if (reachable(url)) {
+            caster.cast(device, main.swarmUri, url, source.item.snippet?.title.orEmpty())
+          } else {
+            closeHls(frontend, url)
+            Phrase(R.string.player_castUnreachable, "host" to Uri.parse(url).authority.orEmpty())
+          }
         } catch (_: IOException) {
           Phrase(R.string.player_castUnserved)
         } catch (_: TimeoutCancellationException) {
@@ -484,83 +502,6 @@ class StreamPlayer(
   }
 
   override fun stopCasting() = caster.stop()
-
-  // The stream's audio is never resampled to hold its latency: the change of
-  // tempo is audible in music.
-  private fun liveItem(url: String) =
-    MediaItem.Builder()
-      .setUri(url)
-      .setMimeType("application/x-mpegURL")
-      .setLiveConfiguration(
-        MediaItem.LiveConfiguration.Builder().setMinPlaybackSpeed(1f).setMaxPlaybackSpeed(1f).build()
-      )
-      .build()
-
-  /**
-   * Returns to live once far behind it. The lag is of media:
-   * [Player.getCurrentLiveOffset] is of the clock, and counts an outage of
-   * the stream for good.
-   */
-  private fun catchUp() {
-    if ((livePosition() ?: return) - player.currentPosition > MAX_LAG_MS) goLive()
-  }
-
-  /**
-   * As far from the end as the playlist asks, for want of which gaps in
-   * delivery stall it. The player's default position is so far from the
-   * clock's time, and nearer the end by all the delivery's delay.
-   */
-  private fun livePosition(): Long? {
-    if (player.currentTimeline.isEmpty) return null
-    val window = player.currentTimeline.getWindow(player.currentMediaItemIndex, Timeline.Window())
-    if (!window.isLive || window.isPlaceholder || window.durationMs == C.TIME_UNSET) return null
-    val playlist = (player.currentManifest as? HlsManifest)?.mediaPlaylist ?: return null
-    val control = playlist.serverControl
-    val back =
-      listOf(control.partHoldBackUs, control.holdBackUs).firstOrNull { it != C.TIME_UNSET }
-        ?: (3 * playlist.targetDurationUs)
-    return (window.durationMs - Util.usToMs(back)).coerceAtLeast(0)
-  }
-
-  /** Moves to the live position if over [slack] from it; false if there is none yet. */
-  private fun goLive(slack: Long = 0): Boolean {
-    val live = livePosition() ?: return false
-    if (abs(live - player.currentPosition) > slack) player.seekTo(live)
-    return true
-  }
-
-  /**
-   * The node ends a stream's playlist when its publisher leaves, and takes
-   * the end off when it returns. Preparing an ended playlist would replay
-   * its last segments, so this waits for the end to go.
-   */
-  private fun awaitRestart() {
-    val playlist = (player.currentManifest as? HlsManifest)?.mediaPlaylist?.baseUri ?: return
-    loading?.cancel()
-    loading = scope.launch {
-      awaitRestart(playlist)
-      load()
-    }
-  }
-
-  private suspend fun awaitRestart(playlist: String) {
-    do delay(RESTART_POLL_MS)
-    // Null once the node no longer serves the playlist: it opens anew.
-    while (fetch(playlist)?.contains(ENDED) == true)
-  }
-
-  private suspend fun fetch(url: String): String? =
-    withContext(Dispatchers.IO) {
-      // The node's configuration has the address, right or not.
-      val address = url.toHttpUrlOrNull() ?: return@withContext null
-      try {
-        http.newCall(Request.Builder().url(address).build()).execute().use {
-          if (it.isSuccessful) it.body.string() else null
-        }
-      } catch (_: IOException) {
-        null
-      }
-    }
 
   /** Counts the profile among [listing]'s viewers until cancelled. An embed is listed by who watches it. */
   private suspend fun attend(frontend: Frontend, key: ByteString, listing: Listing) {
@@ -593,6 +534,12 @@ class StreamPlayer(
     choose()
   }
 
+  /** As [fail], for a rendition this device can't decode, whose codec it then does without for a while. */
+  private fun failCodec(why: Phrase) {
+    playing()?.takeIf { !it.main }?.let { codecFailures.record(it.video) }
+    fail(why)
+  }
+
   private fun giveUp(why: Phrase) {
     halt()
     mutableState.update { it.copy(failure = why, playing = false) }
@@ -605,12 +552,20 @@ class StreamPlayer(
     const val MAX_TRIAL_FAILURES = 2
     const val SIZE_WAIT_MS = 1_000L
     const val RESIZE_SETTLE_MS = 1_000L
-    const val CAPTIONS_POLL_MS = 10_000L
     const val CAST_ERROR_MS = 6_000L
-    const val RESTART_POLL_MS = 2_000L
-    const val MAX_LAG_MS = 6_000L
-    const val SLACK_MS = 500L
-    const val ENDED = "#EXT-X-ENDLIST"
+    const val OPEN_TIMEOUT_MS = 15_000L
+    const val TICK_MS = 200L
+    const val REOPEN_MS = 2_000L
+    val DECODING_ERRORS = 4000..4999
+    const val RECLAIMED = PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED
+    val PASSING_ERRORS =
+      listOf(
+          ErrorCode.TOO_MANY_SWARMS,
+          ErrorCode.TOO_MANY_STREAMS,
+          ErrorCode.REOPEN_TOO_SOON,
+          ErrorCode.STREAM_CLOSED,
+        )
+        .map { it.value }
     val ATTEND_TIMEOUT = 15.seconds
     val audio =
       AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()

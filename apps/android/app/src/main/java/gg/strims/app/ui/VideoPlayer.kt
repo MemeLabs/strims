@@ -8,6 +8,7 @@ package gg.strims.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -55,6 +56,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -110,7 +112,7 @@ class PlayerActions(
   val close: () -> Unit,
 )
 
-/** A stream's video and its controls, which a touch shows for a few seconds. */
+/** A stream's video and its controls, which show for a few seconds as it opens and at a touch. */
 @Composable
 fun VideoPlayer(
   player: Player?,
@@ -124,9 +126,12 @@ fun VideoPlayer(
   var menu by remember { mutableStateOf(initialMenu) }
   var touches by remember { mutableIntStateOf(0) }
   var visible by remember { mutableStateOf(false) }
-  LaunchedEffect(touches) {
-    if (touches == 0) return@LaunchedEffect
+  /** A touch of the controls keeps them up until one elsewhere. */
+  var held by remember { mutableStateOf(false) }
+  LaunchedEffect(touches, state.source) {
+    if (touches == 0 && state.source == null) return@LaunchedEffect
     visible = true
+    if (held) return@LaunchedEffect
     delay(CONTROLS_IDLE_MS)
     visible = false
   }
@@ -151,6 +156,7 @@ fun VideoPlayer(
         detectTapGestures(
           onDoubleTap = { toggleFullscreen() },
           onPress = {
+            held = false
             touches++
             menu = null
           },
@@ -162,7 +168,11 @@ fun VideoPlayer(
     val shown = visible || controlsVisible || menu != null
     if (state.cues.isNotEmpty()) Captions(state.cues, raised = shown)
     if (state.casting) Casting(state.cast.device.orEmpty(), actions.stream::stopCasting)
-    else if (state.failure != null) Unplayable(state.failure, Modifier.padding(bottom = 50.dp), actions.stream::retry)
+    else if (state.failure != null) {
+      val above = Modifier.padding(bottom = 50.dp)
+      if (state.unplayableFormat) Unplayable(state.failure, above, what = Phrase(R.string.player_unplayableFormat))
+      else Unplayable(state.failure, above, actions.stream::retry)
+    }
     else if (!state.playing && !state.paused) Spinner()
     if (state.castError != null) CastError(state.castError, Modifier.align(Alignment.TopCenter))
 
@@ -172,19 +182,26 @@ fun VideoPlayer(
       fadeIn(tween(400)),
       fadeOut(tween(400)),
     ) {
-      Row(Modifier.fillMaxWidth().height(50.dp).background(Color.Black.copy(alpha = 0.2f))) {
+      val hold = {
+        held = true
+        touches++
+      }
+      Row(
+        Modifier.fillMaxWidth()
+          .height(50.dp)
+          .background(Color.Black.copy(alpha = 0.2f))
+          .pointerInput(Unit) { detectTapGestures(onPress = { hold() }) }
+      ) {
         fun act(action: () -> Unit) = {
-          touches++
+          hold()
           action()
         }
-        if (!state.casting) {
         if (state.paused) Control(tr(R.string.player_play), Icons.play, act(actions.togglePlaying))
         else Control(tr(R.string.player_pause), Icons.pause, act(actions.togglePlaying))
         if (state.muted) Control(tr(R.string.player_unmute), Icons.volumeOff, act(actions.toggleMuted))
         else Control(tr(R.string.player_mute), Icons.volumeUp, act(actions.toggleMuted))
-        }
         Spacer(Modifier.weight(1f))
-        if (state.captionKinds.isNotEmpty() && !state.casting) {
+        if (state.captionKinds.isNotEmpty()) {
           val label =
             when (state.captions) {
               null -> R.string.player_captionsOff
@@ -194,7 +211,7 @@ fun VideoPlayer(
           val icon = if (state.captions == null) Icons.captionsOff else Icons.captions
           Control(tr(label), icon, act(actions.stream::cycleCaptions))
         }
-        if (state.qualities.isNotEmpty() && !state.casting) {
+        if (state.qualities.isNotEmpty()) {
           Control(
             tr(R.string.player_quality),
             Icons.highQuality,
@@ -351,18 +368,26 @@ private fun Control(label: String, icon: ImageVector, onClick: () -> Unit) =
 private fun Spinner() {
   val angle by
     rememberInfiniteTransition().animateFloat(0f, 360f, infiniteRepeatable(tween(2000, easing = LinearEasing)))
-  Icon(Icons.loop, Modifier.size(24.dp).rotate(angle), Colors.text.copy(alpha = 0.8f))
+  Icon(Icons.loop, Modifier.size(144.dp).rotate(angle), Colors.text.copy(alpha = 0.8f))
 }
 
 @Composable
-internal fun Unplayable(detail: Phrase, modifier: Modifier = Modifier, onRetry: (() -> Unit)? = null) =
+internal fun Unplayable(
+  detail: Phrase,
+  modifier: Modifier = Modifier,
+  onRetry: (() -> Unit)? = null,
+  what: Phrase = Phrase(R.string.player_unplayable),
+) =
   Column(
     modifier.fillMaxSize().padding(horizontal = 16.dp),
     Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
     Alignment.CenterHorizontally,
   ) {
     // The logo, on its side.
-    Canvas(Modifier.size(64.dp).rotate(-90f)) {
+    val alpha by
+      rememberInfiniteTransition()
+        .animateFloat(0.9f, 0.8f, infiniteRepeatable(tween(1000, easing = LinearEasing), RepeatMode.Reverse))
+    Canvas(Modifier.size(64.dp).rotate(-90f).graphicsLayer { this.alpha = alpha }) {
       val unit = size.width / 926
       val r = 139 * unit
       for ((x, y) in listOf(327 to 229, 732 to 463, 327 to 697)) {
@@ -383,7 +408,7 @@ internal fun Unplayable(detail: Phrase, modifier: Modifier = Modifier, onRetry: 
       }
       drawPath(hole, Color.Black)
     }
-    Text(tr(R.string.player_unplayable), color = Color.White)
+    Text(tr(what), color = Color.White)
     Text(tr(detail), Modifier.widthIn(max = 480.dp), 12.8.sp, Color.White.copy(alpha = 0.7f), maxLines = 3)
     if (onRetry != null) PrimaryButton(tr(R.string.common_tryAgain), onRetry)
   }

@@ -4,16 +4,10 @@
 package gg.strims.app.player
 
 /** Text a stream carries: its publisher's subtitles, and the captions within its video. */
-enum class CaptionKind(internal val declaration: String) {
-  Subtitles("TYPE=SUBTITLES"),
-  Captions("TYPE=CLOSED-CAPTIONS"),
+enum class CaptionKind {
+  Subtitles,
+  Captions,
 }
-
-/** The kinds a multivariant playlist declares, which it does once the stream has had some. */
-internal fun captionKinds(playlist: String): List<CaptionKind> =
-  CaptionKind.entries.filter { kind ->
-    playlist.lineSequence().any { it.startsWith("#EXT-X-MEDIA:") && kind.declaration in it }
-  }
 
 /** The kind to show for the viewer's [choice] (null: none), the other when the stream has only it. */
 internal fun shownCaptions(choice: CaptionKind?, kinds: List<CaptionKind>): CaptionKind? =

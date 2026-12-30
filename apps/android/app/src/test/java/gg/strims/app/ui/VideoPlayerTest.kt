@@ -9,17 +9,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
+import gg.strims.app.Phrase
 import gg.strims.app.player.CaptionKind
 import gg.strims.app.player.CastDevice
 import gg.strims.app.player.CastState
 import gg.strims.app.player.PlayerState
 import gg.strims.app.player.Rendition
+import gg.strims.app.session.DirectoryItem
+import gg.strims.network.v1.directory.Listing
+import gg.strims.network.v1.directory.Network
+import gg.strims.network.v1.directory.NetworkListingsItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -103,5 +111,42 @@ class VideoPlayerTest {
     tap("Cast")
     compose.onNodeWithText("TV").performClick()
     assertEquals(listOf("captions", "cast TV"), calls)
+  }
+
+  @Test
+  fun `the controls show as a stream opens, and stay while touched`() {
+    compose.mainClock.autoAdvance = false
+    fun shown() = compose.onAllNodesWithContentDescription("Pause").fetchSemanticsNodes().isNotEmpty()
+    fun wait(ms: Long) = compose.mainClock.advanceTimeBy(ms)
+    assertFalse(shown())
+    compose.runOnUiThread {
+      state.value = state.value.copy(source = DirectoryItem(Network(), NetworkListingsItem(listing = Listing())))
+    }
+    compose.waitForIdle()
+    wait(2_500)
+    assertTrue(shown())
+    wait(1_500)
+    assertFalse(shown())
+
+    video().performTouchInput { click(topCenter) }
+    wait(1_000)
+    // Beside the buttons.
+    video().performTouchInput { click(bottomCenter) }
+    wait(10_000)
+    assertTrue(shown())
+    video().performTouchInput { click(topCenter) }
+    wait(2_500)
+    assertTrue(shown())
+    wait(1_500)
+    assertFalse(shown())
+    assertEquals(emptyList<String>(), calls)
+  }
+
+  @Test
+  fun `a format no player takes is named, with nothing to try again`() {
+    state.value = PlayerState(failure = Phrase.Quote("video/mp4"), unplayableFormat = true)
+    compose.onNodeWithText("This stream's format can't play here.").assertExists()
+    compose.onNodeWithText("video/mp4").assertExists()
+    compose.onNodeWithText("Try again").assertDoesNotExist()
   }
 }

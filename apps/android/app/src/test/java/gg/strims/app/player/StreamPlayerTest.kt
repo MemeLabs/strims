@@ -45,11 +45,9 @@ import gg.strims.video.v1.VideoIngressConfig
 import gg.strims.video.v1.VideoIngressGetChannelURLRequest
 import gg.strims.video.v1.VideoIngressSetConfigRequest
 import java.io.File
-import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
-import java.net.URL
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.ByteBuffer
@@ -172,18 +170,22 @@ class StreamPlayerTest : SvcTest() {
       assertNull(state.value.captions)
       await("no captions") { state.value.cues.isEmpty() }
 
-      // The node's playlists are at a loopback address, which no other device can reach.
       player.cast(CastDevice("1", "TV"))
       await("the cast to fail") { state.value.castError != null }
-      assertEquals(Phrase(R.string.player_castUnreachable, "host" to "127.0.0.1:$hls"), state.value.castError)
+      assertEquals(Phrase(R.string.player_castUnserved), state.value.castError)
       fun serveAt(address: String) = runBlocking {
         frontend.hlsEgress.setConfig(HLSEgressSetConfigRequest(HLSEgressConfig(true, address)))
       }
+      // The node's playlists are at a loopback address, which no other device can reach.
+      serveAt("")
+      player.cast(CastDevice("1", "TV"))
+      await("the other failure") { state.value.castError != Phrase(R.string.player_castUnserved) }
+      await("the cast to fail") { state.value.castError != null }
+      assertEquals(Phrase(R.string.player_castUnreachable, "host" to "127.0.0.1:$hls"), state.value.castError)
       serveAt("http://192.0.2.1:$hls")
       player.cast(CastDevice("1", "TV"))
       await("the cast") { state.value.casting }
       await("the player to stop") { !state.value.playing }
-      serveAt("")
       player.stopCasting()
       await("the player to resume") { state.value.playing }
 
@@ -195,6 +197,17 @@ class StreamPlayerTest : SvcTest() {
       assertEquals(emptyList<Rendition>(), state.value.qualities)
       assertNull(state.value.pickedQuality)
       assertNull(state.value.failure)
+
+      // A swarm no one is in sends nothing, and gives way to one that does.
+      val listing = item()!!.item
+      val empty = small.swarmUri.replace(swarmId(small.swarmUri).takeLast(6), "aaaaaa")
+      val silent = listing.snippet!!.renditions.single { it.swarm_uri == small.swarmUri }.copy(swarm_uri = empty)
+      val renditions = listing.snippet!!.renditions + silent
+      player.open(frontend, item()!!.copy(item = listing.copy(snippet = listing.snippet!!.copy(renditions = renditions))))
+      await("a choice of renditions") { state.value.qualities.size == 3 }
+      player.pickQuality(swarmId(empty))
+      await("the silent one") { state.value.quality == swarmId(empty) }
+      await("another to play for it") { state.value.quality == small.id && state.value.playing }
       player.release()
     }
   }
@@ -265,11 +278,11 @@ class StreamPlayerTest : SvcTest() {
       await("the stream to play") { player.state.value.playing }
       val start = player.player.currentPosition
       await("two seconds of it") { player.player.currentPosition > start + 2_000 }
-      val playlist = URL("${player.player.currentMediaItem!!.localConfiguration!!.uri}")
-      fun served() = (playlist.openConnection() as HttpURLConnection).responseCode == 200
-      assertTrue(served())
-      player.close()
-      await("the node to stop serving it") { !served() }
+      fun behind() = player.player.bufferedPosition - player.player.currentPosition
+      player.togglePlaying()
+      await("the stream to go on without it") { behind() > 5_000 }
+      player.togglePlaying()
+      await("it to return to live") { player.state.value.playing && behind() < 3_000 }
       player.release()
 
       // The profile stays on the device, and signs in with its key.
@@ -310,7 +323,7 @@ class StreamPlayerTest : SvcTest() {
     val channel =
       frontend.videoChannels.create(VideoChannelCreateRequest(directory_listing_snippet = snippet, network_key = root.key))
     val port = freePort()
-    frontend.hlsEgress.setConfig(HLSEgressSetConfigRequest(HLSEgressConfig(enabled = true)))
+    frontend.hlsEgress.setConfig(HLSEgressSetConfigRequest(HLSEgressConfig(enabled = false)))
     val config = VideoIngressConfig(enabled = true, server_addr = "127.0.0.1:$port")
     frontend.videoIngress.setConfig(VideoIngressSetConfigRequest(config))
     val url = frontend.videoIngress.getChannelURL(VideoIngressGetChannelURLRequest(channel.channel.required().id)).url

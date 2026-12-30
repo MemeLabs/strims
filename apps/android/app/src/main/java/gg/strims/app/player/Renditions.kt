@@ -65,9 +65,12 @@ private val codecName = Regex("[A-Za-z0-9.]+")
 private val audioCodec = Regex("mp4a\\.[0-9a-f.]+|opus", RegexOption.IGNORE_CASE)
 private val codecsParameter = Regex(";\\s*codecs\\s*=\\s*(?:\"([^\"]*)\"|([^;\\s]*))", RegexOption.IGNORE_CASE)
 
+/** Whether a stream of type [mime] carries the one format the player reads. */
+internal fun isUnits(mime: String) = mime.substringBefore(';').trim().equals(UNITS, ignoreCase = true)
+
 /** A stream's video codec, empty for audio alone; null for a format or codec this choice doesn't know. */
 private fun unitsVideo(mime: String): String? {
-  if (!mime.substringBefore(';').trim().equals(UNITS, ignoreCase = true)) return null
+  if (!isUnits(mime)) return null
   val list = codecsParameter.find(mime)?.run { groupValues[1] + groupValues[2] } ?: return null
   val (video, others) =
     list.split(',').map { it.trim() }.filter { it.isNotEmpty() }.partition { codecFamily(it) != null }

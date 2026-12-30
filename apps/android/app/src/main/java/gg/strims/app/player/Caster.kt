@@ -4,8 +4,10 @@
 package gg.strims.app.player
 
 import android.content.Context
+import androidx.annotation.StringRes
 import androidx.mediarouter.media.MediaRouter
 import com.google.android.gms.cast.CastMediaControlIntent
+import com.google.android.gms.cast.CastStatusCodes
 import com.google.android.gms.cast.HlsSegmentFormat
 import com.google.android.gms.cast.HlsVideoSegmentFormat
 import com.google.android.gms.cast.MediaInfo
@@ -91,7 +93,7 @@ class GoogleCaster(context: Context) : Caster {
   private var cast: CastContext? = null
   private val executor = Executors.newSingleThreadExecutor()
   private var released = false
-  private var starting: CompletableDeferred<CastSession?>? = null
+  private var starting: CompletableDeferred<CastSession>? = null
 
   init {
     try {
@@ -121,17 +123,17 @@ class GoogleCaster(context: Context) : Caster {
 
       override fun onSessionStarted(session: CastSession, id: String) = started(session)
 
-      override fun onSessionStartFailed(session: CastSession, error: Int) = ended()
+      override fun onSessionStartFailed(session: CastSession, error: Int) = ended(error)
 
       override fun onSessionEnding(session: CastSession) {}
 
-      override fun onSessionEnded(session: CastSession, error: Int) = ended()
+      override fun onSessionEnded(session: CastSession, error: Int) = ended(error)
 
       override fun onSessionResuming(session: CastSession, id: String) {}
 
       override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) = started(session)
 
-      override fun onSessionResumeFailed(session: CastSession, error: Int) = ended()
+      override fun onSessionResumeFailed(session: CastSession, error: Int) = ended(error)
 
       override fun onSessionSuspended(session: CastSession, reason: Int) {}
     }
@@ -168,9 +170,9 @@ class GoogleCaster(context: Context) : Caster {
     starting?.complete(session)
   }
 
-  private fun ended() {
+  private fun ended(error: Int) {
     mutableState.update { it.copy(device = null, casting = null) }
-    starting?.complete(null)
+    starting?.completeExceptionally(CastException(error))
   }
 
   /** A session resumed, or shared with another of the user's apps, comes with what it plays. */
@@ -182,7 +184,12 @@ class GoogleCaster(context: Context) : Caster {
   }
 
   override suspend fun cast(device: CastDevice?, swarmUri: String, url: String, title: String): Phrase? {
-    val session = cast?.sessionManager?.currentCastSession ?: start(device) ?: return Phrase(R.string.player_castFailed)
+    val session =
+      try {
+        cast?.sessionManager?.currentCastSession ?: start(device)
+      } catch (e: CastException) {
+        return failure(R.string.player_castFailed, e.code)
+      }
     val info =
       MediaInfo.Builder(url)
         .setContentType("application/x-mpegurl")
@@ -195,28 +202,36 @@ class GoogleCaster(context: Context) : Caster {
         .setCustomData(JSONObject().put(SWARM_URI, swarmUri))
         .build()
     val request = MediaLoadRequestData.Builder().setMediaInfo(info).setAutoplay(true).build()
-    val loaded = CompletableDeferred<Boolean>()
-    val client = session.remoteMediaClient ?: return Phrase(R.string.player_castFailed)
-    client.load(request).setResultCallback { loaded.complete(it.status.isSuccess) }
-    if (withTimeoutOrNull(TIMEOUT) { loaded.await() } != true) return Phrase(R.string.player_castRefused)
+    val loaded = CompletableDeferred<Int>()
+    val client = session.remoteMediaClient ?: return failure(R.string.player_castFailed, CastStatusCodes.NETWORK_ERROR)
+    client.load(request).setResultCallback { loaded.complete(it.status.statusCode) }
+    val code = withTimeoutOrNull(TIMEOUT) { loaded.await() } ?: CastStatusCodes.TIMEOUT
+    if (code != CastStatusCodes.SUCCESS) return failure(R.string.player_castRefused, code)
     mutableState.update { it.copy(casting = swarmUri) }
     return null
   }
 
   /** The SDK starts a session with the route selected. */
-  private suspend fun start(device: CastDevice?): CastSession? {
-    val route = castRoutes().find { it.id == device?.id } ?: return null
-    val session = CompletableDeferred<CastSession?>()
+  private suspend fun start(device: CastDevice?): CastSession {
+    val route = castRoutes().find { it.id == device?.id } ?: throw CastException(CastStatusCodes.NETWORK_ERROR)
+    val session = CompletableDeferred<CastSession>()
     starting = session
     router.selectRoute(route)
     var started: CastSession? = null
     try {
       started = withTimeoutOrNull(TIMEOUT) { session.await() }
-      return started
+      return started ?: throw CastException(CastStatusCodes.TIMEOUT)
     } finally {
       // It could still start, with nothing to play.
       if (started == null) stop()
     }
+  }
+
+  private class CastException(val code: Int) : Exception()
+
+  private fun failure(@StringRes what: Int, code: Int): Phrase {
+    val why = Phrase.Quote(CastStatusCodes.getStatusCodeString(code))
+    return Phrase(R.string.common_errorDetail, "what" to Phrase(what), "why" to why)
   }
 
   override fun release() {
