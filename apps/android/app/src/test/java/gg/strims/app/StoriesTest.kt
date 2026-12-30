@@ -11,6 +11,7 @@ import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
+import java.util.TimeZone
 import kotlin.coroutines.EmptyCoroutineContext
 import org.junit.Rule
 import org.junit.Test
@@ -32,6 +33,8 @@ class StoriesTest(private val story: String, private val orientation: String) {
   @Test
   fun looksTheSame() {
     RuntimeEnvironment.setQualifiers((if (story.startsWith("tablet_")) tablet else phone).getValue(orientation))
+    // The settings show times.
+    TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
     // Pictures load at once, on the thread that asks.
     SingletonImageLoader.setUnsafe {
       ImageLoader.Builder(it).coroutineContext(EmptyCoroutineContext).build()
