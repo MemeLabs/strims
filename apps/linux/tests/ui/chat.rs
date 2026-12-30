@@ -1,12 +1,36 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use strims_linux::store::Store;
+use strims_linux::stories::fixtures::{self, ROOM_KEY, World, network_key, peer_key};
+use strims_linux::stories::press;
+use strims_linux::ui::Ctx;
+use strims_linux::ui::chat::Topic;
+use strims_linux::ui::shell::Shell;
+use strims_proto::chat::v1::WhisperRequest;
+
 use super::*;
 
 pub const TESTS: &[Test] = &[
     ("chat_draws_messages", chat_draws_messages),
     ("completions_follow_the_word", completions_follow_the_word),
     ("whispers_show", whispers_show),
+    (
+        "whispers_go_over_the_peers_network",
+        whispers_go_over_the_peers_network,
+    ),
+    ("mini_chats_keep_the_thread", mini_chats_keep_the_thread),
+    (
+        "mini_chats_count_while_minimized",
+        mini_chats_count_while_minimized,
+    ),
+    ("mini_chats_fit_the_bar", mini_chats_fit_the_bar),
+    ("gems_have_a_menu", gems_have_a_menu),
+    ("the_room_menu_closes", the_room_menu_closes),
+    (
+        "whispers_are_deleted_from_a_menu",
+        whispers_are_deleted_from_a_menu,
+    ),
 ];
 
 fn chat_draws_messages(app: &adw::Application) {
@@ -78,5 +102,364 @@ fn whispers_show(app: &adw::Application) {
         let text = chat_text(&window);
         (text.contains("are you around later?") && text.contains("bringing snacks")).then_some(())
     });
+    window.destroy();
+}
+
+/// The calls the mock heard: their methods, and their requests.
+type Calls = Rc<RefCell<Vec<(String, Vec<u8>)>>>;
+
+/// A session on the mock, in a window of this size.
+fn session(
+    app: &adw::Application,
+    width: i32,
+    height: i32,
+) -> (adw::ApplicationWindow, Shell, Calls) {
+    let calls = Calls::default();
+    let api = Api::mock({
+        let calls = calls.clone();
+        move |method, req| {
+            calls.borrow_mut().push((method.to_owned(), req.to_vec()));
+            fixtures::answer(World::Full, method)
+        }
+    });
+    let toasts = adw::ToastOverlay::new();
+    let prefs = Store::new(Prefs::default());
+    let ctx = Ctx::new(
+        api,
+        "slug".into(),
+        fixtures::OWN_KEY.to_vec(),
+        prefs,
+        &toasts,
+    );
+    let shell = Shell::new(&ctx);
+    toasts.set_child(Some(shell.widget()));
+    let window = adw::ApplicationWindow::builder()
+        .application(app)
+        .default_width(width)
+        .default_height(height)
+        .content(&toasts)
+        .build();
+    window.present();
+    until("the window shows", || window.is_mapped().then_some(()));
+    until("there is room for mini chats", || {
+        (shell.chat().mini_bar().width() >= 330).then_some(())
+    });
+    settle(200);
+    (window, shell, calls)
+}
+
+fn called<T: prost::Message + Default>(calls: &Calls, method: &str) -> Vec<T> {
+    let calls = calls.borrow();
+    calls
+        .iter()
+        .filter(|(m, _)| m.ends_with(method))
+        .map(|(_, req)| T::decode(req.as_slice()).unwrap())
+        .collect()
+}
+
+/// Activates the item of an open menu.
+fn choose(root: &impl IsA<gtk::Widget>, item: &str) {
+    let label = get::<gtk::Label>(root, item, |l| {
+        l.label() == item && l.ancestor(gtk::PopoverMenu::static_type()).is_some()
+    });
+    let button = std::iter::successors(label.parent(), |w| w.parent())
+        .find(|w| w.type_().name() == "GtkModelButton")
+        .unwrap();
+    button.emit_by_name::<()>("clicked", &[]);
+    settle(50);
+}
+
+fn gems(root: &impl IsA<gtk::Widget>) -> Vec<gtk::Button> {
+    let first = find::<gtk::Button>(root, &|b| b.has_css_class("tab"));
+    std::iter::successors(first.map(|b| b.upcast()), |w: &gtk::Widget| {
+        w.next_sibling()
+    })
+    .filter_map(|w| w.downcast().ok())
+    .collect()
+}
+
+/// The mini chats, the newest first.
+fn minis(root: &impl IsA<gtk::Widget>) -> Vec<gtk::Widget> {
+    let first = find::<gtk::Widget>(root, &|b| b.has_css_class("mini-chat"));
+    std::iter::successors(first, |w| w.next_sibling()).collect()
+}
+
+fn title(mini: &gtk::Widget) -> gtk::Button {
+    find::<gtk::Button>(mini, &|b| b.has_css_class("title")).unwrap()
+}
+
+fn button(root: &impl IsA<gtk::Widget>, tip: &str) -> gtk::Button {
+    get::<gtk::Button>(root, tip, |b| b.tooltip_text().as_deref() == Some(tip))
+}
+
+fn room(n: u8) -> Topic {
+    Topic::Room(vec![n; 32])
+}
+
+fn whispers_go_over_the_peers_network(app: &adw::Application) {
+    let (window, shell, calls) = session(app, 1372, 900);
+    let sent = |n: usize| {
+        let sent = until("the whisper goes", || {
+            let sent = called::<WhisperRequest>(&calls, "Frontend.Whisper");
+            (sent.len() == n).then_some(sent)
+        });
+        sent[n - 1].clone()
+    };
+    let say = |body: &str| {
+        let input = get::<gtk::Entry>(&window, "the composer", |e| {
+            e.placeholder_text().is_some_and(|t| t.starts_with("Write"))
+        });
+        input.set_text(body);
+        input.emit_activate();
+    };
+    // From a room of another network.
+    let chat = shell.chat();
+    chat.open_room(network_key(1), ROOM_KEY.to_vec(), "test");
+    chat.open_whispers(peer_key("Nept"), "Nept");
+    say("one");
+    say("two");
+    assert_eq!(sent(2).network_key, network_key(2));
+    let bodies: Vec<String> = called::<WhisperRequest>(&calls, "Frontend.Whisper")
+        .into_iter()
+        .map(|w| w.body)
+        .collect();
+    assert_eq!(bodies, ["one", "two"]);
+    chat.close(&Topic::Whisper(peer_key("Nept")));
+
+    // From the chatters.
+    menu_button(&window).set_active(true);
+    find::<adw::ViewStack>(&window, &|_| true)
+        .unwrap()
+        .set_visible_child_name("whispers");
+    follow(&window, "Nept");
+    settle(100);
+    say("three");
+    assert_eq!(sent(3).network_key, network_key(2));
+    window.destroy();
+}
+
+fn menu_button(root: &impl IsA<gtk::Widget>) -> gtk::ToggleButton {
+    get::<gtk::ToggleButton>(root, "the menu's button", |b| {
+        b.tooltip_text().as_deref() == Some("Rooms, whispers and chat settings")
+    })
+}
+
+/// The first line in view.
+fn top_line(view: &gtk::TextView) -> String {
+    let at = view.visible_rect();
+    let start = view.iter_at_location(at.x() + 20, at.y() + 20).unwrap();
+    let mut line = start;
+    line.set_line_offset(0);
+    let mut end = line;
+    end.forward_to_line_end();
+    view.buffer().text(&line, &end, false).into()
+}
+
+fn mini_chats_keep_the_thread(app: &adw::Application) {
+    let (window, shell, calls) = session(app, 1372, 520);
+    let chat = shell.chat();
+    chat.open_room(network_key(1), ROOM_KEY.to_vec(), "test");
+    until("the messages", || {
+        chat_text(&window).contains("7×").then_some(())
+    });
+    settle(300);
+    let view = get::<gtk::TextView>(&window, "the messages", |_| true);
+    let input = get::<gtk::Entry>(&window, "the composer", |e| {
+        e.placeholder_text().is_some_and(|t| t.starts_with("Write"))
+    });
+    input.set_text("half a thou");
+    let a = view.vadjustment().unwrap();
+    until("it scrolls", || {
+        (a.upper() > a.page_size() + 60.0).then_some(())
+    });
+    a.set_value(60.0);
+    settle(100);
+    let top = top_line(&view);
+    assert!(!top.contains("either that"), "it is scrolled: {top}");
+
+    press(&gems(&window)[0], 3, 10.0, 10.0);
+    choose(&window, "Open Mini Chat");
+    let mini = until("it is a mini chat", || minis(&window).pop());
+    until("its size", || {
+        ((mini.width(), mini.height()) == (330, 300)).then_some(())
+    });
+    settle(300);
+    assert!(gems(&window).is_empty());
+    assert!(view.is_ancestor(&mini) && input.is_ancestor(&mini));
+    assert_eq!(input.text(), "half a thou");
+    assert_eq!(top_line(&view), top, "it scrolled");
+    // The menu is all the pane has.
+    get::<gtk::Button>(&window, "the menu", |b| {
+        b.tooltip_text().as_deref() == Some("Close the menu")
+    });
+
+    button(&mini, "Return to the chat pane").emit_clicked();
+    until("it is a gem", || (gems(&window).len() == 1).then_some(()));
+    settle(300);
+    assert!(minis(&window).is_empty());
+    assert!(view.is_mapped() && !menu_button(&window).is_active());
+    assert_eq!(input.text(), "half a thou");
+    assert_eq!(top_line(&view), top, "it scrolled");
+
+    chat.pop_out(&Topic::Room(ROOM_KEY.to_vec()));
+    button(&minis(&window)[0], "Close").emit_clicked();
+    until("it leaves", || {
+        let parts = called::<strims_proto::network::v1::directory::FrontendPartRequest>(
+            &calls,
+            "Frontend.Part",
+        );
+        (minis(&window).is_empty() && parts.len() == 1).then_some(())
+    });
+    window.destroy();
+}
+
+fn mini_chats_count_while_minimized(app: &adw::Application) {
+    let (window, shell, calls) = session(app, 1372, 900);
+    let chat = shell.chat();
+    // Its messages come after these.
+    chat.open_room(network_key(1), ROOM_KEY.to_vec(), "test");
+    chat.pop_out(&Topic::Room(ROOM_KEY.to_vec()));
+    let mini = minis(&window)[0].clone();
+    title(&mini).emit_clicked();
+    let shown = |t: &str| (title(&mini).tooltip_text().as_deref() == Some(t)).then_some(());
+    until("they are counted", || shown("test (19)"));
+    until("its header alone", || {
+        ((mini.width(), mini.height()) == (200, 32)).then_some(())
+    });
+    title(&mini).emit_clicked();
+    until("they are read", || shown("test"));
+
+    let jbpratt = Topic::Whisper(peer_key("jbpratt"));
+    let read = || {
+        called::<strims_proto::chat::v1::MarkWhispersReadRequest>(&calls, "MarkWhispersRead").len()
+    };
+    chat.open_whispers(peer_key("jbpratt"), "jbpratt");
+    chat.pop_out(&jbpratt);
+    let mini = minis(&window)[0].clone();
+    title(&mini).emit_clicked();
+    settle(100);
+    let before = read();
+    title(&mini).emit_clicked();
+    until("the whispers are read", || (read() > before).then_some(()));
+    window.destroy();
+}
+
+fn mini_chats_fit_the_bar(app: &adw::Application) {
+    let (window, shell, _) = session(app, 1600, 900);
+    let chat = shell.chat();
+    for n in [101, 102, 103, 104] {
+        chat.open_room(network_key(1), vec![n; 32], "test");
+    }
+    for n in [101, 102, 103] {
+        chat.pop_out(&room(n));
+    }
+    settle(100);
+    assert_eq!(minis(&window).len(), 3);
+    let [newest, .., oldest] = &minis(&window)[..] else {
+        panic!("three")
+    };
+    let x = |w: &gtk::Widget| w.compute_bounds(&window).unwrap().x();
+    until("the oldest is by the chat", || {
+        (x(oldest) - x(newest) >= 660.0).then_some(())
+    });
+    let newest = newest.clone();
+    title(&newest).emit_clicked();
+
+    // A minimized one takes a place too.
+    window.set_default_size(1000, 900);
+    until("one is left", || (minis(&window).len() == 1).then_some(()));
+    assert_eq!(minis(&window)[0], newest);
+    assert_eq!(gems(&window).len(), 3);
+    assert!(gems(&window)[0].has_css_class("current"));
+
+    // Where there is no bar there are none.
+    chat.mini_bar().set_visible(false);
+    until("none is left", || minis(&window).is_empty().then_some(()));
+    press(&gems(&window)[0], 3, 10.0, 10.0);
+    let item = get::<gtk::Label>(&window, "the menu", |l| l.label() == "Open Mini Chat");
+    assert!(!item.is_sensitive());
+    window.destroy();
+}
+
+fn gems_have_a_menu(app: &adw::Application) {
+    let (window, shell, _) = session(app, 1372, 900);
+    let chat = shell.chat();
+    chat.open_room(network_key(1), vec![102; 32], "spoilers");
+    chat.open_room(network_key(1), ROOM_KEY.to_vec(), "test");
+    let badge = |n: usize| find::<gtk::Label>(&gems(&window)[n], &|l| l.has_css_class("badge"));
+    until("a badge", || badge(0).map(|b| assert_eq!(b.label(), "19")));
+    press(&gems(&window)[1], 3, 10.0, 10.0);
+    let read = get::<gtk::Label>(&window, "the menu", |l| l.label() == "Mark as Read");
+    assert!(!read.is_sensitive(), "nothing is unread");
+    choose(&window, "Close");
+    until("one is left", || (gems(&window).len() == 1).then_some(()));
+    assert!(badge(0).is_none(), "the one before shows");
+
+    chat.open_room(network_key(1), ROOM_KEY.to_vec(), "test");
+    chat.show(&room(102));
+    until("a badge", || badge(1));
+    press(&gems(&window)[1], 2, 10.0, 10.0);
+    settle(100);
+    press(&gems(&window)[1], 3, 10.0, 10.0);
+    choose(&window, "Mark as Read");
+    until("the badge goes", || badge(1).is_none().then_some(()));
+    assert_eq!(gems(&window).len(), 2);
+    window.destroy();
+}
+
+fn the_room_menu_closes(app: &adw::Application) {
+    let (window, shell, _) = session(app, 1372, 900);
+    let shut = "Close the menu";
+    // With nothing under the menu its button hides the pane.
+    button(&window, shut).emit_clicked();
+    settle(100);
+    let chat = shell.chat();
+    chat.open_room(network_key(1), ROOM_KEY.to_vec(), "test");
+    settle(100);
+    let toggle = menu_button(&window);
+    assert!(!toggle.is_active());
+    toggle.set_active(true);
+    let close = button(&window, shut);
+    assert!(
+        find::<gtk::TextView>(&window, &|t| t.is_mapped()).is_some(),
+        "the chat stays under it"
+    );
+    close.emit_clicked();
+    until("its button", || (!toggle.is_active()).then_some(()));
+
+    toggle.set_active(true);
+    settle(100);
+    press(&window, 0, 1200.0, 300.0);
+    assert!(toggle.is_active(), "a press in it");
+    press(&window, 0, 400.0, 300.0);
+    assert!(!toggle.is_active(), "a press beside it");
+    window.destroy();
+}
+
+fn whispers_are_deleted_from_a_menu(app: &adw::Application) {
+    let window = story(app, "Chat/Menu Whispers");
+    let row = |name: &str| find::<adw::ActionRow>(&window, &|r| r.is_mapped() && r.title() == name);
+    until("the people", || row("Nept"));
+    let jbpratt = row("jbpratt").unwrap();
+    let says = |text: &str| find::<gtk::Label>(&jbpratt, &|l| l.label() == text).is_some();
+    assert!(says("2"));
+    assert!(find::<gtk::Widget>(&jbpratt, &|w| w.has_css_class("online")).is_some());
+    let mut names = 0;
+    let mut next = row("jbpratt")
+        .and_then(|r| r.parent())
+        .unwrap()
+        .first_child();
+    while let Some(r) = next {
+        names += 1;
+        next = r.next_sibling();
+    }
+    assert_eq!(names, 2, "the threads");
+    let people = row("Nept").and_then(|r| r.parent()).unwrap();
+    assert!(find::<adw::ActionRow>(&people, &|r| r.title() == "jbpratt").is_none());
+
+    press(&jbpratt, 3, 30.0, 10.0);
+    choose(&window, "Delete Whispers…");
+    get::<adw::AlertDialog>(&window, "it asks", |_| true).force_close();
+    settle(50);
     window.destroy();
 }

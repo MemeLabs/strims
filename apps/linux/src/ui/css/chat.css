@@ -7,3 +7,10 @@
 .completions row { padding: 4px 8px; }
 .emote-grid button { padding: 4px; min-width: 32px; min-height: 32px; }
 .swatch { min-width: 20px; min-height: 20px; padding: 0; border-radius: 9999px; }
+.room-menu { background: var(--secondary-sidebar-bg-color); }
+.presence { min-width: 8px; min-height: 8px; border-radius: 9999px; background: var(--strims-muted); }
+.presence.online { background: #2ec27e; }
+.mini-chat { border-radius: 8px 8px 0 0; box-shadow: 0 0 0 1px alpha(currentColor, 0.15); }
+.mini-header { min-height: 32px; background: var(--headerbar-bg-color); }
+.mini-header button { min-height: 24px; min-width: 24px; padding: 2px 4px; margin: 2px; }
+.mini-header .title { font-weight: normal; padding: 2px 8px; }

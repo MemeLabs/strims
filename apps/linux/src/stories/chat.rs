@@ -4,6 +4,7 @@
 //! The chat pane.
 
 use super::*;
+use crate::ui::chat::Topic;
 
 pub const STORIES: &[Story] = &[
     story("Chat/Room", PANE, |w, p| {
@@ -34,6 +35,34 @@ pub const STORIES: &[Story] = &[
         chat(w, p, World::Quiet);
         nothing()
     }),
+    story("Chat/Gem Menu", PANE, |w, p| {
+        let (_, panel) = chat(w, p, World::Full);
+        panel.open_room(fixtures::network_key(1), vec![102; 32], "spoilers");
+        panel.open_room(fixtures::network_key(1), ROOM_KEY.to_vec(), "test");
+        let w = w.clone();
+        Box::new(move || {
+            if let Some(gem) = find::<gtk::Button>(&w, &|b| b.has_css_class("tab")) {
+                press(&gem, 3, 20.0, 20.0);
+            }
+        })
+    }),
+    story("Chat/Whispers Row Menu", PANE, |w, p| {
+        chat(w, p, World::Full);
+        let (page, w) = (menu_page(w, "whispers"), w.clone());
+        Box::new(move || {
+            page();
+            gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(200), move || {
+                if let Some(row) = find::<adw::ActionRow>(&w, &|r| r.title() == "jbpratt") {
+                    press(&row, 3, 60.0, 20.0);
+                }
+            });
+        })
+    }),
+    story("Chat/Mini Chats", WINDOW, |w, p| mini_chats(w, p)),
+    story("Chat/Mini Chats Swapped", WINDOW, |w, p| {
+        p.update(|p| p.chat_left = true);
+        mini_chats(w, p)
+    }),
     story("Chat/Emotes", PANE, |w, p| {
         let (_, panel) = chat(w, p, World::Full);
         panel.open_room(fixtures::network_key(1), ROOM_KEY.to_vec(), "test");
@@ -59,3 +88,21 @@ pub const STORIES: &[Story] = &[
         })
     }),
 ];
+
+/// A room and whispers popped out, the whispers minimized before they came.
+fn mini_chats(w: &adw::ToastOverlay, p: &Store<Prefs>) -> After {
+    let (_, shell) = shell(w, p, World::Full);
+    let w = w.clone();
+    Box::new(move || {
+        let panel = shell.chat();
+        let network = || fixtures::network_key(1);
+        panel.open_room(network(), vec![102; 32], "spoilers");
+        panel.open_room(network(), ROOM_KEY.to_vec(), "test");
+        panel.pop_out(&Topic::Room(ROOM_KEY.to_vec()));
+        panel.open_room(network(), vec![103; 32], "music");
+        panel.pop_out(&Topic::Room(vec![103; 32]));
+        if let Some(b) = find::<gtk::Button>(&w, &|b| b.has_css_class("title")) {
+            b.emit_clicked();
+        }
+    })
+}

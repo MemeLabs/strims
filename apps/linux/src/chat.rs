@@ -11,6 +11,7 @@ use strims_proto::chat::v1::{
     AssetBundle, Emote, Message, MessageState, Modifier, Tag, UiConfig, UiConfigHighlight,
     UiConfigIgnore, UiConfigTag, WhisperRecord, watch_ui_config_response,
 };
+use strims_proto::network::v1::directory::FrontendGetUsersResponse;
 use strims_proto::r#type::Image;
 
 /// The settings a profile starts with.
@@ -260,6 +261,15 @@ impl Whispers {
         self.0.remove(&id);
     }
 
+    /// The network the newest went over.
+    pub fn network_key(&self) -> Option<Vec<u8>> {
+        self.0
+            .values()
+            .filter(|r| !r.network_key.is_empty())
+            .max_by_key(|r| r.message.as_ref().map_or(0, |m| m.server_time))
+            .map(|r| r.network_key.clone())
+    }
+
     /// The messages in the order they were sent, and each one's state.
     pub fn messages(&self) -> Vec<(&Message, MessageState)> {
         let mut messages: Vec<_> = self
@@ -270,6 +280,29 @@ impl Whispers {
         messages.sort_by_key(|(m, _)| m.server_time);
         messages
     }
+}
+
+/// The keys of the networks a peer is on, those of its first name first.
+pub fn peer_networks(users: &FrontendGetUsersResponse, peer_key: &[u8]) -> Vec<Vec<u8>> {
+    users
+        .users
+        .iter()
+        .filter(|u| u.peer_key == peer_key)
+        .flat_map(|u| &u.aliases)
+        .flat_map(|a| &a.network_ids)
+        .filter_map(|id| Some(users.networks.get(id)?.key.clone()))
+        .collect()
+}
+
+/// The network to whisper to a peer over: one it is `on`, the `last` one
+/// used if it can be, else that one, else the first of the user's.
+pub fn whisper_network(on: &[Vec<u8>], last: Option<&[u8]>, mine: &[Vec<u8>]) -> Vec<u8> {
+    let last = last.filter(|l| mine.iter().any(|m| m == l));
+    let among = if on.is_empty() { mine } else { on };
+    last.filter(|l| among.iter().any(|n| n == l))
+        .or(among.first().map(Vec::as_slice))
+        .unwrap_or_default()
+        .to_vec()
 }
 
 /// What the composer completes the word before the caret to.
@@ -423,6 +456,23 @@ mod tests {
         assert_eq!(of("p", true), [""; 0]);
         assert!(of("/uni", true).contains(&"/unignore".to_owned()));
         assert_eq!(of("/uni", false), [""; 0]);
+    }
+
+    #[test]
+    fn whispers_go_where_the_peer_is() {
+        let [a, b, c] = [vec![1], vec![2], vec![3]];
+        let mine = [a.clone(), b.clone(), c.clone()];
+        let of = |on: &[Vec<u8>], last: Option<&[u8]>| whisper_network(on, last, &mine);
+        assert_eq!(of(&[b.clone(), c.clone()], None), b);
+        assert_eq!(of(&[b.clone(), c.clone()], Some(&c)), c);
+        assert_eq!(
+            of(std::slice::from_ref(&b), Some(&c)),
+            b,
+            "it left that one"
+        );
+        assert_eq!(of(&[], Some(&c)), c, "it is away");
+        assert_eq!(of(&[], Some(&[9])), a, "the user left that one");
+        assert_eq!(whisper_network(&[], None, &[]), Vec::<u8>::new());
     }
 
     #[test]

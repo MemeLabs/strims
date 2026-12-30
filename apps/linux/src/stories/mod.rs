@@ -210,3 +210,13 @@ pub fn find<T: IsA<gtk::Widget>>(
     }
     None
 }
+
+/// Presses a button of the mouse on a widget, for what its click gestures do.
+pub fn press(widget: &impl IsA<gtk::Widget>, button: u32, x: f64, y: f64) {
+    for controller in widget.observe_controllers().iter::<gtk::glib::Object>() {
+        let click = controller.ok().and_downcast::<gtk::GestureClick>();
+        if let Some(click) = click.filter(|c| c.button() == button) {
+            click.emit_by_name::<()>("pressed", &[&1i32, &x, &y]);
+        }
+    }
+}

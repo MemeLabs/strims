@@ -4,21 +4,24 @@
 //! What the chat pane shows between threads: rooms, whispers and the chat
 //! settings.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::glib;
-use strims_proto::chat::v1::DeleteWhisperThreadRequest;
 use strims_proto::chat::v1::chat_frontend_methods::DeleteWhisperThread;
+use strims_proto::chat::v1::{DeleteWhisperThreadRequest, WhisperThread};
 use strims_proto::network::v1::directory::directory_frontend_methods::{GetUsers, WatchListings};
 use strims_proto::network::v1::directory::{
-    FrontendGetUsersRequest, FrontendWatchListingsRequest, ListingContentType,
+    FrontendGetUsersRequest, FrontendGetUsersResponse, FrontendWatchListingsRequest,
+    ListingContentType,
 };
 
-use super::{Panel, prefs};
+use super::{Panel, Topic, badge, on_context_menu, popup_menu, prefs};
+use crate::chat::peer_networks;
 use crate::listings::Listings;
 use crate::store::Store;
-use crate::ui::{self, Ctx};
+use crate::ui::{self, Ctx, still};
 
 pub fn build(ctx: &Ctx, panel: &Panel) -> gtk::Widget {
     let stack = adw::ViewStack::new();
@@ -43,12 +46,29 @@ pub fn build(ctx: &Ctx, panel: &Panel) -> gtk::Widget {
     let switcher = adw::ViewSwitcher::builder()
         .stack(&stack)
         .policy(adw::ViewSwitcherPolicy::Wide)
+        .hexpand(true)
+        .build();
+    let close = ui::icon_button("window-close-symbolic", "Close the menu");
+    close.set_valign(gtk::Align::Center);
+    let weak = panel.downgrade();
+    close.connect_clicked(move |_| {
+        if let Some(p) = weak.upgrade() {
+            Panel(p).close_menu();
+        }
+    });
+    let header = gtk::Box::builder()
+        .spacing(6)
         .margin_top(6)
         .margin_start(6)
         .margin_end(6)
         .build();
-    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    root.append(&switcher);
+    header.append(&switcher);
+    header.append(&close);
+    let root = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .css_classes(["room-menu"])
+        .build();
+    root.append(&header);
     stack.set_vexpand(true);
     root.append(&stack);
     root.upcast()
@@ -142,130 +162,227 @@ fn rooms(ctx: &Ctx, panel: &Panel) -> gtk::Widget {
     stack.upcast()
 }
 
+/// What the whispers' page shows.
+struct Whispers {
+    stack: gtk::Stack,
+    threads: adw::PreferencesGroup,
+    people: adw::PreferencesGroup,
+    rows: RefCell<Vec<(adw::PreferencesGroup, adw::ActionRow)>>,
+    /// Who is on the networks.
+    users: RefCell<FrontendGetUsersResponse>,
+}
+
 fn whispers(ctx: &Ctx, panel: &Panel) -> gtk::Widget {
     let (stack, groups) = page(
         "system-users-symbolic",
         "No Whispers",
         "People on your networks show here to whisper to",
     );
-    let threads = adw::PreferencesGroup::builder().title("Recent").build();
-    let users = adw::PreferencesGroup::builder().title("People").build();
-    groups.append(&threads);
-    groups.append(&users);
-    let rows = Rc::new(std::cell::RefCell::new(Vec::<adw::ActionRow>::new()));
-    let people = Rc::new(std::cell::RefCell::new(Vec::<adw::ActionRow>::new()));
-    let show = Rc::new({
-        let (stack, threads, users) = (stack.downgrade(), threads.clone(), users.clone());
-        let (rows, people) = (rows.clone(), people.clone());
+    let page = Rc::new(Whispers {
+        stack: stack.clone(),
+        threads: adw::PreferencesGroup::builder().title("Whispers").build(),
+        people: adw::PreferencesGroup::builder().title("Chatters").build(),
+        rows: RefCell::default(),
+        users: RefCell::default(),
+    });
+    groups.append(&page.threads);
+    groups.append(&page.people);
+
+    let draw = Rc::new({
+        let (page, panel, ctx) = (Rc::downgrade(&page), panel.downgrade(), ctx.clone());
         move || {
-            let (t, u) = (rows.borrow().len(), people.borrow().len());
-            threads.set_visible(t > 0);
-            users.set_visible(u > 0);
-            if let Some(stack) = stack.upgrade() {
-                stack.set_visible_child_name(if t + u == 0 { "empty" } else { "groups" });
+            if let (Some(page), Some(panel)) = (page.upgrade(), panel.upgrade()) {
+                page.draw(&ctx, &Panel(panel));
             }
         }
     });
-
-    let weak = Rc::downgrade(&panel.0);
-    let delete = ctx.clone();
     panel.whispers().watch(&stack, {
-        let (threads, show, weak) = (threads.clone(), show.clone(), weak.clone());
-        move |all| {
-            for row in rows.take() {
-                threads.remove(&row);
-            }
-            let mut sorted: Vec<_> = all.values().collect();
-            sorted.sort_by_key(|t| std::cmp::Reverse(t.last_message_time));
-            for t in sorted {
-                let row = adw::ActionRow::builder()
-                    .title(glib::markup_escape_text(&t.alias))
-                    .activatable(true)
-                    .build();
-                if t.unread_count > 0 {
-                    row.add_suffix(
-                        &gtk::Label::builder()
-                            .label(t.unread_count.to_string())
-                            .css_classes(["badge"])
-                            .valign(gtk::Align::Center)
-                            .build(),
-                    );
-                }
-                let remove = ui::icon_button("user-trash-symbolic", "Delete whispers");
-                remove.set_valign(gtk::Align::Center);
-                remove.connect_clicked({
-                    let (ctx, peer_key, alias) =
-                        (delete.clone(), t.peer_key.clone(), t.alias.clone());
-                    move |b| {
-                        let (ctx, peer_key) = (ctx.clone(), peer_key.clone());
-                        let heading = format!("Delete whispers with {alias}?");
-                        let b = b.clone();
-                        glib::spawn_future_local(async move {
-                            if ui::confirm(
-                                &b,
-                                &heading,
-                                "They're deleted from all of your devices.",
-                                "Delete",
-                            )
-                            .await
-                            {
-                                ctx.send::<DeleteWhisperThread>(
-                                    DeleteWhisperThreadRequest { peer_key },
-                                    "Couldn't delete the whispers",
-                                );
-                            }
-                        });
-                    }
-                });
-                row.add_suffix(&remove);
-                let (weak, peer_key, alias) = (weak.clone(), t.peer_key.clone(), t.alias.clone());
-                row.connect_activated(move |_| {
-                    if let Some(p) = weak.upgrade() {
-                        Panel(p).open_whispers(peer_key.clone(), &alias);
-                    }
-                });
-                threads.add(&row);
-                rows.borrow_mut().push(row);
-            }
-            show();
+        let draw = draw.clone();
+        // The store is lent to its watchers.
+        move |_| {
+            let draw = draw.clone();
+            glib::idle_add_local_once(move || draw());
         }
     });
-
-    // Who is on the networks, asked each time the page shows.
+    // Asked each time the page shows, and the page kept as long as it is.
     let ctx = ctx.clone();
     stack.connect_map(move |_| {
-        let (ctx, users, people) = (ctx.clone(), users.clone(), people.clone());
-        let (show, weak) = (show.clone(), weak.clone());
+        let (ctx, draw, page) = (ctx.clone(), draw.clone(), page.clone());
         glib::spawn_future_local(async move {
-            let Ok(res) = ctx.api.call::<GetUsers>(FrontendGetUsersRequest {}).await else {
-                return;
-            };
-            for row in people.take() {
-                users.remove(&row);
+            if let Ok(res) = ctx.api.call::<GetUsers>(FrontendGetUsersRequest {}).await {
+                page.users.replace(res);
+                draw();
             }
-            let mut found: Vec<(String, Vec<u8>)> = res
-                .users
-                .into_iter()
-                .filter(|u| u.peer_key != ctx.key)
-                .filter_map(|u| Some((u.aliases.into_iter().next()?.alias, u.peer_key)))
-                .collect();
-            found.sort_by_cached_key(|(alias, _)| alias.to_lowercase());
-            for (alias, peer_key) in found {
-                let row = adw::ActionRow::builder()
-                    .title(glib::markup_escape_text(&alias))
-                    .activatable(true)
-                    .build();
-                let weak = weak.clone();
-                row.connect_activated(move |_| {
-                    if let Some(p) = weak.upgrade() {
-                        Panel(p).open_whispers(peer_key.clone(), &alias);
-                    }
-                });
-                users.add(&row);
-                people.borrow_mut().push(row);
-            }
-            show();
         });
     });
     stack.upcast()
+}
+
+impl Whispers {
+    fn draw(&self, ctx: &Ctx, panel: &Panel) {
+        for (group, row) in self.rows.take() {
+            group.remove(&row);
+        }
+        let add = |group: &adw::PreferencesGroup, row: adw::ActionRow| {
+            group.add(&row);
+            self.rows.borrow_mut().push((group.clone(), row));
+        };
+        let users = self.users.borrow();
+        let all = panel.whispers().get();
+        let mut threads: Vec<_> = all.values().collect();
+        threads.sort_by_key(|t| std::cmp::Reverse(t.last_message_time));
+        for t in &threads {
+            let online = users.users.iter().any(|u| u.peer_key == t.peer_key);
+            add(&self.threads, self.thread_row(ctx, panel, t, online));
+        }
+        let mut people: Vec<(&str, &[u8])> = users
+            .users
+            .iter()
+            .filter(|u| u.peer_key != ctx.key && !all.contains_key(&u.peer_key))
+            .filter_map(|u| Some((u.aliases.first()?.alias.as_str(), u.peer_key.as_slice())))
+            .collect();
+        people.sort_by_cached_key(|(alias, _)| alias.to_lowercase());
+        for (alias, peer_key) in &people {
+            let row = adw::ActionRow::builder()
+                .title(glib::markup_escape_text(alias))
+                .activatable(true)
+                .build();
+            let network = peer_networks(&users, peer_key).into_iter().next();
+            let (weak, peer_key, alias) =
+                (panel.downgrade(), peer_key.to_vec(), (*alias).to_owned());
+            row.connect_activated(move |_| {
+                if let Some(p) = weak.upgrade() {
+                    let topic = Topic::Whisper(peer_key.clone());
+                    Panel(p).open(topic, network.clone(), &alias);
+                }
+            });
+            add(&self.people, row);
+        }
+        self.threads.set_visible(!threads.is_empty());
+        self.people.set_visible(!people.is_empty());
+        let empty = threads.is_empty() && people.is_empty();
+        self.stack
+            .set_visible_child_name(if empty { "empty" } else { "groups" });
+    }
+
+    fn thread_row(
+        &self,
+        ctx: &Ctx,
+        panel: &Panel,
+        t: &WhisperThread,
+        online: bool,
+    ) -> adw::ActionRow {
+        let row = adw::ActionRow::builder()
+            .title(glib::markup_escape_text(&t.alias))
+            .activatable(true)
+            .build();
+        let state = if online { "Online" } else { "Offline" };
+        let dot = gtk::Box::builder()
+            .css_classes(["presence"])
+            .valign(gtk::Align::Center)
+            .tooltip_text(state)
+            .accessible_role(gtk::AccessibleRole::Img)
+            .build();
+        dot.update_property(&[gtk::accessible::Property::Label(state)]);
+        if online {
+            dot.add_css_class("online");
+        }
+        row.add_prefix(&dot);
+        if let Some(badge) = badge(t.unread_count) {
+            badge.set_valign(gtk::Align::Center);
+            row.add_suffix(&badge);
+        }
+        let at = glib::DateTime::from_unix_local(t.last_message_time / 1000);
+        let now = glib::DateTime::from_unix_local(still::now());
+        if let (Ok(at), Ok(now)) = (at, now) {
+            row.add_suffix(
+                &gtk::Label::builder()
+                    .label(short_time(&at, &now))
+                    .css_classes(["muted"])
+                    .build(),
+            );
+        }
+        let (weak, peer_key, alias) = (panel.downgrade(), t.peer_key.clone(), t.alias.clone());
+        row.connect_activated(move |_| {
+            if let Some(p) = weak.upgrade() {
+                Panel(p).open_whispers(peer_key.clone(), &alias);
+            }
+        });
+        let delete: Rc<dyn Fn()> = Rc::new({
+            let (ctx, stack) = (ctx.clone(), self.stack.downgrade());
+            let (peer_key, alias) = (t.peer_key.clone(), t.alias.clone());
+            move || {
+                if let Some(stack) = stack.upgrade() {
+                    delete_thread(&ctx, &stack, peer_key.clone(), &alias);
+                }
+            }
+        });
+        // The rows are drawn again under an open menu: the page holds it.
+        on_context_menu(&row, {
+            let (stack, delete) = (self.stack.downgrade(), delete.clone());
+            move |row, at| {
+                let delete = delete.clone();
+                if let Some(stack) = stack.upgrade() {
+                    let act = Box::new(move || delete());
+                    popup_menu(&stack, row, at, vec![("Delete Whispers…", true, act)]);
+                }
+            }
+        });
+        let keys = gtk::ShortcutController::new();
+        keys.add_shortcut(gtk::Shortcut::new(
+            gtk::ShortcutTrigger::parse_string("Delete"),
+            Some(gtk::CallbackAction::new(move |_, _| {
+                delete();
+                glib::Propagation::Stop
+            })),
+        ));
+        row.add_controller(keys);
+        row
+    }
+}
+
+fn delete_thread(ctx: &Ctx, parent: &gtk::Stack, peer_key: Vec<u8>, alias: &str) {
+    let (ctx, parent) = (ctx.clone(), parent.clone());
+    let heading = format!("Delete whispers with {alias}?");
+    glib::spawn_future_local(async move {
+        let body = "They're deleted from all of your devices.";
+        if ui::confirm(&parent, &heading, body, "Delete").await {
+            ctx.send::<DeleteWhisperThread>(
+                DeleteWhisperThreadRequest { peer_key },
+                "Couldn't delete the whispers",
+            );
+        }
+    });
+}
+
+/// A time as short as `now` lets it be: the hour today, the day this year.
+fn short_time(at: &glib::DateTime, now: &glib::DateTime) -> String {
+    let format = if at.ymd() == now.ymd() {
+        "%-l:%M %p"
+    } else if at.year() == now.year() {
+        "%b %d"
+    } else {
+        "%-m/%-d/%y"
+    };
+    at.format(format).map(String::from).unwrap_or_default()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_shorten() {
+        let at = |s: &str| glib::DateTime::from_iso8601(s, None).unwrap();
+        let now = at("2026-06-01T20:00:00Z");
+        for (time, short) in [
+            ("2026-06-01T09:05:00Z", "9:05 AM"),
+            ("2026-06-01T15:30:00Z", "3:30 PM"),
+            ("2026-05-01T20:00:00Z", "May 01"),
+            ("2025-06-01T20:00:00Z", "6/1/25"),
+        ] {
+            assert_eq!(short_time(&at(time), &now), short);
+        }
+    }
 }

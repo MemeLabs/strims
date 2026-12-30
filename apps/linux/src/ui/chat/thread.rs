@@ -20,17 +20,17 @@ use strims_proto::chat::v1::{
     WhisperRequest, open_client_response, server_event, watch_whispers_response,
 };
 use strims_proto::network::v1::directory::directory_frontend_methods::{
-    Join, Part, WatchListingUsers,
+    GetUsers, Join, Part, WatchListingUsers,
 };
 use strims_proto::network::v1::directory::frontend_watch_listing_users_response::UserEventType;
 use strims_proto::network::v1::directory::{
-    FrontendJoinRequest, FrontendPartRequest, FrontendWatchListingUsersRequest, Listing,
-    ListingQuery, listing, listing_query,
+    FrontendGetUsersRequest, FrontendJoinRequest, FrontendPartRequest,
+    FrontendWatchListingUsersRequest, Listing, ListingQuery, listing, listing_query,
 };
 
 use super::composer::Composer;
 use super::view::{Action, ChatView, Who};
-use crate::chat::{Assets, Whispers, default_config};
+use crate::chat::{Assets, Whispers, default_config, peer_networks, whisper_network};
 use crate::command::{self, COMMANDS, Command};
 use crate::store::Store;
 use crate::ui::{Ctx, Go, images};
@@ -57,6 +57,8 @@ pub enum Event {
     Label,
     /// A message that stands out came while the thread is off screen.
     Highlight(String),
+    /// The user asked to whisper to a peer of its network.
+    Whisper(Who),
     /// The user left it.
     Exit,
 }
@@ -68,7 +70,11 @@ pub struct Thread(Rc<Inner>);
 struct Inner {
     ctx: Ctx,
     topic: Topic,
-    network_key: Vec<u8>,
+    /// The network it goes over; `None` until a whisper's is known.
+    network: RefCell<Option<Vec<u8>>>,
+    /// The whispers that wait for their network.
+    outbox: RefCell<Vec<String>>,
+    finding: Cell<bool>,
     root: gtk::Box,
     notice: gtk::Label,
     view: ChatView,
@@ -86,7 +92,9 @@ struct Inner {
 }
 
 impl Thread {
-    pub fn open(ctx: &Ctx, topic: Topic, network_key: Vec<u8>, name: &str) -> Thread {
+    /// Opens a thread over a network, or for whispers without one over the
+    /// peer's.
+    pub fn open(ctx: &Ctx, topic: Topic, network: Option<Vec<u8>>, name: &str) -> Thread {
         let assets = Store::<Assets>::default();
         let nicks = Store::<Vec<String>>::default();
         let view = ChatView::new(ctx, &assets);
@@ -108,7 +116,9 @@ impl Thread {
         let thread = Thread(Rc::new(Inner {
             ctx: ctx.clone(),
             topic,
-            network_key,
+            network: RefCell::new(network),
+            outbox: RefCell::default(),
+            finding: Cell::new(false),
             root,
             notice,
             view,
@@ -171,7 +181,7 @@ impl Thread {
         let api = self.0.ctx.api.clone();
         let weak = Rc::downgrade(&self.0);
         let req = OpenClientRequest {
-            network_key: self.0.network_key.clone(),
+            network_key: self.network_key(),
             server_key,
         };
         self.spawn({
@@ -196,7 +206,7 @@ impl Thread {
         self.spawn({
             let api = api.clone();
             let req = FrontendJoinRequest {
-                network_key: self.0.network_key.clone(),
+                network_key: self.network_key(),
                 query: Some(query.clone()),
             };
             async move {
@@ -209,7 +219,7 @@ impl Thread {
             }
         });
         let req = FrontendWatchListingUsersRequest {
-            network_key: self.0.network_key.clone(),
+            network_key: self.network_key(),
             query: Some(query),
         };
         self.spawn(async move {
@@ -281,6 +291,8 @@ impl Thread {
     fn open_whispers(&self, peer_key: Vec<u8>) {
         let api = self.0.ctx.api.clone();
         let weak = Rc::downgrade(&self.0);
+        // What was whispered before says over which network.
+        self.0.finding.set(true);
         self.spawn(async move {
             let res = api
                 .call::<ListWhispers>(ListWhispersRequest { peer_key })
@@ -300,7 +312,60 @@ impl Thread {
             }
             t.0.notice.set_visible(false);
             t.0.view.reset(&t.0.whispers.borrow().messages());
+            t.0.finding.set(false);
+            t.send_whispers();
         });
+    }
+
+    /// Sends the whispers that wait, over the thread's network or the one
+    /// their peer is on.
+    fn send_whispers(&self) {
+        let network = self.0.network.borrow().clone();
+        if let Some(network) = network {
+            return self.send_whispers_over(&network);
+        }
+        if self.0.outbox.borrow().is_empty() || self.0.finding.replace(true) {
+            return;
+        }
+        let api = self.0.ctx.api.clone();
+        let weak = Rc::downgrade(&self.0);
+        self.spawn(async move {
+            let res = api.call::<GetUsers>(FrontendGetUsersRequest {}).await;
+            let Some(t) = weak.upgrade().map(Thread) else {
+                return;
+            };
+            t.0.finding.set(false);
+            let on = match (&res, &t.0.topic) {
+                (Ok(res), Topic::Whisper(key)) => peer_networks(res, key),
+                _ => Vec::new(),
+            };
+            let mine: Vec<Vec<u8>> = {
+                let networks = t.0.ctx.networks.get();
+                networks.ordered().iter().map(|n| n.key.clone()).collect()
+            };
+            let last = t.0.whispers.borrow().network_key();
+            let network = whisper_network(&on, last.as_deref(), &mine);
+            t.send_whispers_over(&network);
+            // While they are away the next whisper looks again.
+            if !on.is_empty() {
+                t.0.network.replace(Some(network));
+            }
+        });
+    }
+
+    fn send_whispers_over(&self, network_key: &[u8]) {
+        let Topic::Whisper(peer_key) = &self.0.topic else {
+            return;
+        };
+        for body in self.0.outbox.take() {
+            let req = WhisperRequest {
+                network_key: network_key.to_vec(),
+                peer_key: peer_key.clone(),
+                body,
+                ..Default::default()
+            };
+            self.0.ctx.send::<Whisper>(req, "Couldn't send the whisper");
+        }
     }
 
     /// Applies an event of the whisper watch for this thread's peer.
@@ -327,22 +392,17 @@ impl Thread {
 
     fn submit(&self, body: &str) {
         let ctx = &self.0.ctx;
-        let network_key = self.0.network_key.clone();
+        let network_key = self.network_key();
         let command = command::parse(body);
         let server_key = match &self.0.topic {
             Topic::Room(key) => key.clone(),
-            Topic::Whisper(peer_key) => {
+            Topic::Whisper(_) => {
                 // Only a room has commands.
                 if command == Command::Exit {
                     return self.tell(Event::Exit);
                 }
-                let req = WhisperRequest {
-                    network_key,
-                    peer_key: peer_key.clone(),
-                    body: body.to_owned(),
-                    ..Default::default()
-                };
-                return ctx.send::<Whisper>(req, "Couldn't send the whisper");
+                self.0.outbox.borrow_mut().push(body.to_owned());
+                return self.send_whispers();
             }
         };
         match command {
@@ -473,15 +533,12 @@ impl Thread {
 
     fn act(&self, action: Action) {
         let ctx = &self.0.ctx;
-        let network_key = self.0.network_key.clone();
+        let network_key = self.network_key();
         match action {
             Action::Send(body) => self.submit(&body),
             Action::Mention(nick) => self.0.composer.insert(&nick),
             Action::Copy(text) => self.0.root.clipboard().set_text(&text),
-            Action::Whisper(Who { peer_key, nick }) => ctx.go(Go::Whisper {
-                peer_key,
-                alias: nick,
-            }),
+            Action::Whisper(who) => self.tell(Event::Whisper(who)),
             Action::Watch(viewed) => {
                 if let Some(listing) = viewed.listing {
                     ctx.go(Go::Watch {
@@ -547,9 +604,12 @@ impl Thread {
     }
 
     fn read(&self) {
-        if !self.on_screen() {
-            return;
+        if self.on_screen() {
+            self.mark_read();
         }
+    }
+
+    pub fn mark_read(&self) {
         if let Topic::Whisper(peer_key) = &self.0.topic {
             let api = self.0.ctx.api.clone();
             let req = MarkWhispersReadRequest {
@@ -591,8 +651,22 @@ impl Thread {
         &self.0.topic
     }
 
-    pub fn network_key(&self) -> &[u8] {
-        &self.0.network_key
+    /// The network it goes over; the user's first until that is known.
+    pub fn network_key(&self) -> Vec<u8> {
+        let known = self.0.network.borrow().clone();
+        known.unwrap_or_else(|| {
+            let networks = self.0.ctx.networks.get();
+            let first = networks.ordered().first().map(|n| n.key.clone());
+            first.unwrap_or_default()
+        })
+    }
+
+    /// Puts the caret in the composer.
+    pub fn focus(&self) {
+        self.0
+            .composer
+            .widget()
+            .child_focus(gtk::DirectionType::TabForward);
     }
 
     pub fn widget(&self) -> &gtk::Box {
@@ -619,7 +693,7 @@ impl Thread {
         }
         if let Some(id) = self.0.joined.take() {
             let api = self.0.ctx.api.clone();
-            let network_key = self.0.network_key.clone();
+            let network_key = self.network_key();
             glib::spawn_future_local(async move {
                 // It fails if the listing ended first, which leaves it too.
                 let _ = api

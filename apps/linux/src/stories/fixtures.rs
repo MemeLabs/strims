@@ -128,7 +128,7 @@ pub fn network_key(i: u64) -> Vec<u8> {
     vec![u8::try_from(i).unwrap_or(0); 32]
 }
 
-fn peer_key(nick: &str) -> Vec<u8> {
+pub fn peer_key(nick: &str) -> Vec<u8> {
     let mut key = nick.as_bytes().to_vec();
     key.resize(32, 0);
     key
@@ -665,8 +665,9 @@ pub fn api(world: World) -> Api {
     Api::mock(move |method, _| answer(world, method))
 }
 
+/// The mock's answer to a call.
 #[allow(clippy::too_many_lines)]
-fn answer(world: World, method: &str) -> Reply {
+pub fn answer(world: World, method: &str) -> Reply {
     let method = method.strip_prefix("strims.").unwrap_or(method);
     let some = world != World::New;
     let full = !matches!(world, World::New | World::Quiet);
@@ -740,12 +741,22 @@ fn answer(world: World, method: &str) -> Reply {
                     .map(|n| directory::frontend_get_users_response::User {
                         aliases: vec![directory::frontend_get_users_response::Alias {
                             alias: (*n).into(),
-                            network_ids: vec![1],
+                            // One isn't on the user's first network.
+                            network_ids: vec![if *n == "Nept" { 2 } else { 1 }],
                         }],
                         peer_key: peer_key(n),
                     })
                     .collect(),
-                ..Default::default()
+                networks: networks()
+                    .map(|(id, name, _)| {
+                        let network = directory::Network {
+                            id,
+                            name: name.into(),
+                            key: network_key(id),
+                        };
+                        (id, network)
+                    })
+                    .collect(),
             })
         }
         "network.v1.directory.DirectoryFrontend.WatchListingUsers" => {
