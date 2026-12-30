@@ -9,8 +9,8 @@
 //!   service's, or a mock's.
 //! - [`logins`] keeps the profiles signed in to on this device.
 //! - [`prefs`] keeps this device's preferences.
-//! - [`listings`], [`networks`], [`chat`], [`command`], [`embed`], [`format`] and
-//!   [`rate`] are the state behind the views, free of GTK.
+//! - [`listings`], [`networks`], [`chat`], [`command`], [`embed`], [`format`],
+//!   [`metrics`] and [`rate`] are the state behind the views, free of GTK.
 //! - [`media`] plays a swarm's stream.
 //! - [`ui`] is the views.
 //! - [`picture`] compares the storybook's pictures.
@@ -28,6 +28,7 @@ pub mod format;
 pub mod listings;
 pub mod logins;
 pub mod media;
+pub mod metrics;
 pub mod networks;
 pub mod node;
 pub mod picture;

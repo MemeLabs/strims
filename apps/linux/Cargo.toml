@@ -32,7 +32,7 @@ harness = false
 [dependencies]
 strims-base = { path = "../../crates/strims-base" }
 strims-player = { path = "../../crates/strims-player" }
-strims-proto = { path = "../../crates/strims-proto", features = ["services"] }
+strims-proto = { path = "../../crates/strims-proto", features = ["services", "descriptors"] }
 strims-rpc = { path = "../../crates/strims-rpc" }
 strims-video = { path = "../../crates/strims-video" }
 strims-svc = { path = "../../crates/strims-svc" }
@@ -44,7 +44,9 @@ async-channel = "2"
 data-encoding = "2"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
+pangocairo = "0.22"
 prost = "0.14"
+prost-reflect = "0.16"
 thiserror = "2"
 tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
 tracing = "0.1"
