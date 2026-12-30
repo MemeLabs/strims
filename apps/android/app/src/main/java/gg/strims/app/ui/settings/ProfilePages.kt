@@ -38,6 +38,7 @@ import gg.strims.app.Phrase
 import gg.strims.app.R
 import gg.strims.app.rpc.required
 import gg.strims.app.ui.InputError
+import gg.strims.app.ui.LocalToasts
 import gg.strims.app.ui.Text
 import gg.strims.app.ui.textStyle
 import gg.strims.app.ui.tr
@@ -96,6 +97,7 @@ internal fun DevicesPage(settings: Settings) {
 @Composable
 internal fun PairingTokenPage(settings: Settings) {
   val context = LocalContext.current
+  val toasts = LocalToasts.current
   val token = loaded { settings.frontend.replication.createPairingToken().token.required().encodeByteString().base64() }
   PageColumn(tr(R.string.settings_profile_heading), settings.back(Page.PairingToken)) {
     Group {
@@ -116,7 +118,7 @@ internal fun PairingTokenPage(settings: Settings) {
           BasicText(
             code,
             Modifier.clickable(role = Role.Button, onClickLabel = tr(R.string.settings_profile_copyToken)) {
-                copySecret(context, code, R.string.settings_profile_tokenCopied)
+                copySecret(context, toasts, code, R.string.settings_profile_tokenCopied)
               }
               .padding(10.dp),
             textStyle(13.sp).copy(fontFamily = FontFamily.Monospace, lineBreak = LineBreak.Simple),

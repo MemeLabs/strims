@@ -20,6 +20,7 @@ import gg.strims.app.settings.isHostOptionalPort
 import gg.strims.app.settings.isHostPort
 import gg.strims.app.settings.isHttpUrl
 import gg.strims.app.ui.InputError
+import gg.strims.app.ui.LocalToasts
 import gg.strims.app.ui.readIcon
 import gg.strims.app.ui.tr
 import gg.strims.network.v1.directory.ListingSnippet
@@ -141,6 +142,7 @@ internal fun VideoChannelsPage(settings: Settings) {
   val visit = LocalVisit.current
   val api = settings.frontend.videoChannels
   val context = LocalContext.current
+  val toasts = LocalToasts.current
   val task = remember { Task(settings.scope) }
   val getUrl: suspend (Long) -> VideoIngressGetChannelURLResponse = {
     settings.frontend.videoIngress.getChannelURL(VideoIngressGetChannelURLRequest(it))
@@ -165,7 +167,7 @@ internal fun VideoChannelsPage(settings: Settings) {
       listOf(
         MenuItem(R.string.settings_videoChannel_copyKey) {
           task.run(Phrase(R.string.settings_videoChannel_keyError)) {
-            copySecret(context, getUrl(channel.id).stream_key, R.string.settings_videoChannel_keyCopied)
+            copySecret(context, toasts, getUrl(channel.id).stream_key, R.string.settings_videoChannel_keyCopied)
           }
         },
         MenuItem(R.string.common_delete) {
@@ -259,12 +261,13 @@ private fun VideoChannelForm(
   FormGroup(form) {
     TextRow(tr(R.string.settings_videoChannel_name), name, tr(R.string.settings_videoChannel_name), required = true)
     ImageRow(tr(R.string.settings_videoChannel_logo), logo) { context, uri -> readIcon(context, uri, MAX_LOGO_BYTES) }
-    TextRow(tr(R.string.settings_form_title), title, tr(R.string.settings_form_title), required = true)
+    TextRow(tr(R.string.settings_form_title), title, tr(R.string.settings_form_title), required = true, prose = true)
     TextRow(
       tr(R.string.settings_videoChannel_description),
       description,
       tr(R.string.settings_videoChannel_description),
       minLines = 2,
+      prose = true,
     )
     SelectRow(
       tr(R.string.settings_videoChannel_themeColor),

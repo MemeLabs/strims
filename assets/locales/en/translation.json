@@ -532,8 +532,6 @@
 
     "chatStyle": {
       "scss": "SCSS",
-      "readOnly": "Styles are edited in the web UI. They're kept as they are here.",
-      "assets": "Assets: {names}",
       "plainCss": "The app takes plain CSS: selectors that start with .this, keyframes in percentages, no nesting, no Sass, and sums only in calc(). Edit other styles in the web UI.",
       "badSelector": "Change the selector “{part}”: start it with .this, then add only classes, :hover, :nth-child() and the like, and ::before or ::after.",
       "badAtRule": "Take out “{part}”. Only @keyframes and @media (feature: value) can be used.",

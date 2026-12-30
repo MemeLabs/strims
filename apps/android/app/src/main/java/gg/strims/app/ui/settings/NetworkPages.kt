@@ -27,6 +27,7 @@ import gg.strims.app.settings.validName
 import gg.strims.app.settings.validNetworkName
 import gg.strims.app.ui.Colors
 import gg.strims.app.ui.InputError
+import gg.strims.app.ui.LocalToasts
 import gg.strims.app.ui.MAX_NETWORK_ICON_BYTES
 import gg.strims.app.ui.readPicture
 import gg.strims.app.ui.tr
@@ -110,7 +111,7 @@ internal fun PublishDialog(settings: Settings, network: Network, onClose: () -> 
         val placeholder =
           if (peers.value?.isEmpty() == true) tr(R.string.settings_network_noPeers)
           else tr(R.string.settings_network_peerPlaceholder)
-        SelectRow(tr(R.string.settings_network_peer), peer, options, placeholder, required = true)
+        SelectRow(tr(R.string.settings_network_peer), peer, options, placeholder, required = true, loading = peers.loading)
         Buttons {
           Button(tr(R.string.cancel), onClick = onClose)
           Button(tr(R.string.settings_network_publishNetwork), !form.busy) {
@@ -268,7 +269,7 @@ internal fun NetworkDirectoryPage(settings: Settings, page: Page.NetworkDirector
     val toggle = { service: Field<Boolean>, fields: List<Field<String>> ->
       { on: Boolean ->
         service.value = on
-        fields.forEach { it.saving()() }
+        fields.forEach { it.clearError() }
       }
     }
     FormGroup(form) {
@@ -443,6 +444,7 @@ internal fun NetworkAliasesPage(settings: Settings, page: Page.NetworkAliases) {
 internal fun NetworkInvitePage(settings: Settings, page: Page.NetworkInvite) {
   val visit = LocalVisit.current
   val context = LocalContext.current
+  val toasts = LocalToasts.current
   val form = remember { Form(settings.scope) }
   val server = remember { form.field(0L) }
   val servers = loaded { settings.frontend.bootstrap.listClients().bootstrap_clients }
@@ -455,13 +457,14 @@ internal fun NetworkInvitePage(settings: Settings, page: Page.NetworkInvite) {
         server,
         options,
         tr(R.string.settings_network_inviteBootstrapPlaceholder),
+        loading = servers.loading,
       )
       Buttons {
         Button(tr(R.string.settings_network_createInvite), !form.busy) {
           form.submit {
             val res = settings.frontend.networks.createInvitation(CreateInvitationRequest(page.id, server.value))
             val code = res.invitation.required().encodeByteString().base64().trimEnd('=')
-            copySecret(context, code, R.string.settings_network_inviteCopied)
+            copySecret(context, toasts, code, R.string.settings_network_inviteCopied)
             settings.leave(visit, Page.Networks)
           }
         }

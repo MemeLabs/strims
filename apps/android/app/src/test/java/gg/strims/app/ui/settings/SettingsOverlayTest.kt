@@ -34,7 +34,6 @@ class SettingsOverlayTest {
 
   private val open = mutableStateOf(true)
   private var closed = 0
-  private val pulls = mutableListOf<Boolean>()
 
   private val restoration = StateRestorationTester(compose)
 
@@ -49,7 +48,7 @@ class SettingsOverlayTest {
     val scope = CoroutineScope(Dispatchers.Unconfined)
     val frontend = Frontend(RpcClient { silent })
     restoration.setContent {
-      SettingsOverlay(open.value, frontend, scope, ChatOnLeft(false) {}, { closed++ }, Page.Appearance, pulls::add)
+      SettingsOverlay(open.value, frontend, scope, ChatOnLeft(false) {}, { closed++ }, Page.Appearance)
     }
   }
 
@@ -94,7 +93,6 @@ class SettingsOverlayTest {
     drag(Offset(200f, 25f), Offset(0f, 150f))
     assertEquals(0, closed)
     title.assertIsDisplayed()
-    assertEquals(listOf(true, false), pulls)
     assertEquals(0f, compose.onNodeWithContentDescription("Close settings").fetchSemanticsNode().positionInRoot.y)
     drag(Offset(200f, 25f), Offset(0f, 260f))
     assertEquals(1, closed)

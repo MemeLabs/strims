@@ -4,7 +4,6 @@
 package gg.strims.app.ui.chat
 
 import android.os.SystemClock
-import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -34,7 +33,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
@@ -45,7 +43,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.Role
@@ -64,6 +61,7 @@ import gg.strims.app.chat.Topic
 import gg.strims.app.ui.Colors
 import gg.strims.app.ui.Text
 import gg.strims.app.ui.textStyle
+import gg.strims.app.ui.touchExploration
 import gg.strims.app.ui.tr
 import kotlin.math.roundToInt
 
@@ -78,18 +76,6 @@ internal fun flicksAway(dy: Float, velocity: Float, ms: Long): Boolean = dy < -2
 /** Where the carousel was last, and with which rooms. */
 class CarouselPlace {
   internal var last: Pair<LazyListState, List<Topic>>? = null
-}
-
-/** Whether a screen reader reads what is touched, and swipes from each thing to the next. */
-@Composable
-private fun touchExploration(): Boolean {
-  val manager = LocalContext.current.getSystemService(AccessibilityManager::class.java)
-  return produceState(manager.isTouchExplorationEnabled, manager) {
-      val listener = AccessibilityManager.TouchExplorationStateChangeListener { value = it }
-      manager.addTouchExplorationStateChangeListener(listener)
-      awaitDispose { manager.removeTouchExplorationStateChangeListener(listener) }
-    }
-    .value
 }
 
 /** The open threads, by their icons or the first letters of their names, in a loop if they don't all fit. */

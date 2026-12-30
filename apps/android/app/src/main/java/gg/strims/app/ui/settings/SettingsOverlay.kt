@@ -34,7 +34,6 @@ import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -44,7 +43,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.SaverScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -193,7 +191,7 @@ internal val LocalVisit = staticCompositionLocalOf { 0 }
 /** Whether the chat drawer opens from the left. */
 class ChatOnLeft(val value: Boolean, val onChange: (Boolean) -> Unit)
 
-/** The settings over the whole screen while [open]. [onPull] learns whether they're pulled down off what is behind. */
+/** The settings over the whole screen while [open]. */
 @Composable
 fun SettingsOverlay(
   open: Boolean,
@@ -202,7 +200,6 @@ fun SettingsOverlay(
   chatOnLeft: ChatOnLeft,
   onClose: () -> Unit,
   initialPage: Page? = null,
-  onPull: (Boolean) -> Unit = {},
 ) =
   AnimatedVisibility(
     open && frontend != null,
@@ -216,14 +213,6 @@ fun SettingsOverlay(
       }
     val pull = remember { Animatable(0f) }
     LaunchedEffect(open) { if (open) pull.animateTo(0f) }
-    val pulled by remember { derivedStateOf { pull.value > 0 } }
-    val currentOnPull by rememberUpdatedState(onPull)
-    if (pulled) {
-      DisposableEffect(Unit) {
-        currentOnPull(true)
-        onDispose { currentOnPull(false) }
-      }
-    }
     BackHandler { if (!state.goBack()) onClose() }
     Column(
       Modifier.fillMaxSize()

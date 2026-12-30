@@ -113,9 +113,7 @@ internal fun EmotesPage(settings: Settings, page: Page.Emotes) {
       )
     },
     controls = {
-      Box(Modifier.weight(1f)) {
-        TextBox(tr(R.string.settings_emotes_search), query, search, tr(R.string.common_search), onDone = {})
-      }
+      SearchBox(tr(R.string.settings_emotes_search), query, search, Modifier.weight(1f, fill = false))
       TitleMenu(
         null,
         MenuItem(R.string.settings_emotes_enableSelected) { if (picked.isNotEmpty()) enable(true) },
@@ -147,8 +145,9 @@ internal fun EmotesPage(settings: Settings, page: Page.Emotes) {
       }
     },
     onOpen = { settings.open(Page.EditEmote(page.server, it.id)) },
+    labels = if (wide) Emote::labels else null,
   ) { emote ->
-    listOfNotNull(emote.name, emote.labels.joinToString().takeIf { wide })
+    listOf(emote.name)
   }
 }
 
@@ -289,7 +288,7 @@ private fun EmoteForm(
   FormGroup(form) {
     TextRow(tr(R.string.settings_form_name), name, tr(R.string.settings_emotes_namePlaceholder), required = true)
     ImageRow(tr(R.string.settings_form_image), image, ::readEmote)
-    SelectRow(tr(R.string.settings_emotes_scale), scale, scales)
+    SelectRow(tr(R.string.settings_emotes_scale), scale, scales, searchable = false)
     TextRow(tr(R.string.settings_emotes_contributor), contributor)
     TextRow(tr(R.string.settings_emotes_contributorLink), contributorLink, keyboard = KeyboardType.Uri)
     NumberRow(
@@ -306,8 +305,8 @@ private fun EmoteForm(
     NumberRow(tr(R.string.settings_emotes_endOnFrame), endFrame, enabled = animated.value)
     ToggleRow(tr(R.string.settings_emotes_loopForever), forever, enabled = animated.value)
     ToggleRow(tr(R.string.settings_emotes_alternate), alternate, enabled = animated.value)
-    TagsRow(tr(R.string.settings_emotes_defaultModifiers), defaults, modifiers.value.orEmpty())
-    TagsRow(tr(R.string.settings_form_labels), labels, labelOptions.value.orEmpty())
+    TagsRow(tr(R.string.settings_emotes_defaultModifiers), defaults, modifiers.value.orEmpty(), modifiers.loading)
+    TagsRow(tr(R.string.settings_form_labels), labels, labelOptions.value.orEmpty(), labelOptions.loading)
     ToggleRow(tr(R.string.settings_form_enable), enable)
     Buttons {
       Button(action, !form.busy) {
@@ -392,7 +391,7 @@ internal fun NewEmotesPage(settings: Settings, page: Page.NewEmotes) {
     }
   PageColumn(tr(R.string.settings_emotes_createAll), settings.back(page)) {
     FormGroup(form) {
-      TagsRow(tr(R.string.settings_form_labels), labels, labelOptions.value.orEmpty())
+      TagsRow(tr(R.string.settings_form_labels), labels, labelOptions.value.orEmpty(), labelOptions.loading)
       LabelRow(tr(R.string.settings_emotes_images), error = refused) {
         Column(
           Modifier.size(128.dp).describedAs(R.string.settings_emotes_addImages).clickable(role = Role.Button) {

@@ -8,7 +8,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.PersistableBundle
 import android.text.format.DateFormat
-import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -66,14 +65,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import gg.strims.app.Phrase
 import gg.strims.app.R
 import gg.strims.app.ui.Colors
 import gg.strims.app.ui.Icon
 import gg.strims.app.ui.Icons
 import gg.strims.app.ui.InputError
 import gg.strims.app.ui.Text
+import gg.strims.app.ui.Toasts
 import gg.strims.app.ui.describedAs
 import gg.strims.app.ui.tr
+import gg.strims.notification.v1.Notification
 import java.text.SimpleDateFormat
 import java.util.Date
 
@@ -399,10 +401,10 @@ internal fun formatTime(seconds: Long): String {
 }
 
 /** Copies [text], a secret, and says in [message] what was copied, which the system's own notice doesn't. */
-internal fun copySecret(context: Context, text: String, @StringRes message: Int) {
+internal fun copySecret(context: Context, toasts: Toasts, text: String, @StringRes message: Int) {
   val clip = ClipData.newPlainText("strims", text)
   // ClipDescription.EXTRA_IS_SENSITIVE, by the name older systems know.
   clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
   context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
-  Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+  toasts.show(null, Phrase(message), Notification.Status.STATUS_SUCCESS)
 }

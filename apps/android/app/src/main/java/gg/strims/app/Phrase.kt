@@ -27,5 +27,5 @@ fun Throwable.phrase(@StringRes otherwise: Int): Phrase =
     is PhraseException -> phrase
     // Its message is the coroutine library's own.
     is TimeoutCancellationException -> Phrase(R.string.common_noAnswer)
-    else -> message?.takeIf(String::isNotBlank)?.let(Phrase::Quote) ?: Phrase(otherwise)
+    else -> text?.let(Phrase::Quote) ?: Phrase(otherwise)
   }
