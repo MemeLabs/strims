@@ -10,6 +10,7 @@ use strims_linux::ui::monitor::{self, Monitor};
 use strims_linux::ui::shell::Shell;
 use strims_proto::auth::v1::SignUpRequest;
 use strims_proto::auth::v1::auth_frontend_methods::SignUp;
+use strims_proto::metrics::v1::{LinkInfo, Metrics, NodeMetrics, WatchMetricsResponse};
 
 pub const TESTS: &[Test] = &[
     ("monitor_tabs_say_their_values", tabs_say_their_values),
@@ -17,6 +18,7 @@ pub const TESTS: &[Test] = &[
     ("monitor_polls_what_shows", polls_what_shows),
     ("monitor_failures_can_be_retried", failures_can_be_retried),
     ("monitor_snapshot_stays_open", snapshot_stays_open),
+    ("monitor_snapshot_follows_samples", snapshot_follows_samples),
     ("monitor_follows_a_node", follows_a_node),
     ("monitor_lets_go_when_closed", lets_go_when_closed),
     ("monitor_ends_with_the_session", ends_with_the_session),
@@ -246,6 +248,78 @@ fn snapshot_stays_open(app: &adw::Application) {
     let json = copied(&window);
     assert!(json.starts_with("{\n  \"time\": \""), "{json}");
     assert!(json.contains("\"kind\": \"LINK_KIND_WEBRTC\""));
+    window.destroy();
+}
+
+/// Each watch has one sample, whose links are of the next MTUs.
+fn snapshot_follows_samples(app: &adw::Application) {
+    let samples = [
+        (1000, vec![1001, 1002, 1003]),
+        (2000, vec![2001, 2002]),
+        (3000, vec![3001]),
+        (4000, vec![]),
+    ];
+    let samples = RefCell::new(samples.into_iter());
+    let api = Api::mock(move |_, _| {
+        let (time, links) = samples.borrow_mut().next().unwrap();
+        Reply::value(&WatchMetricsResponse {
+            metrics: Some(Metrics {
+                time,
+                node: Some(NodeMetrics {
+                    links: links
+                        .into_iter()
+                        .map(|mtu| LinkInfo {
+                            mtu,
+                            ..Default::default()
+                        })
+                        .collect(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+        })
+    });
+    let monitor = Monitor::new(&api, Rc::new(Vec::new));
+    let window = bare(app, monitor.widget());
+    monitor.select("snapshot");
+    says(&window, "node");
+    let tree = get::<gtk::ListView>(&window, "the tree", |_| true);
+    let toggle = |name: &str| {
+        let row = get::<gtk::Label>(&tree, name, |l| l.is_mapped() && l.label() == name);
+        let row = row.ancestor(gtk::TreeExpander::static_type());
+        let row = row.and_downcast::<gtk::TreeExpander>().unwrap();
+        let row = row.list_row().unwrap();
+        tree.emit_by_name::<()>("activate", &[&row.position()]);
+    };
+    let next = |time: &str| {
+        monitor.select("player");
+        monitor.select("snapshot");
+        says(&tree, time);
+    };
+    let gone = |text: &str| assert!(!texts(&tree).iter().any(|t| t == text), "{text}");
+    toggle("node");
+    says(&tree, "links");
+    toggle("links");
+    says(&tree, "[3]");
+    toggle("1");
+    says(&tree, "1002");
+
+    // What is open has the new values, and the third link's row is gone.
+    next("2000");
+    says(&tree, "2002");
+    says(&tree, "[2]");
+    gone("2");
+    // What was closed while a sample came does too.
+    toggle("links");
+    next("3000");
+    says(&tree, "[1]");
+    toggle("links");
+    toggle("0");
+    says(&tree, "3001");
+    gone("1");
+    next("4000");
+    gone("0");
+    gone("3001");
     window.destroy();
 }
 

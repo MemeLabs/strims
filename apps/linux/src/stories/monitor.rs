@@ -29,6 +29,21 @@ pub const STORIES: &[Story] = &[
     story("Monitor/Activity Small", SMALL, |w, _| {
         monitor(w, World::Full, "activity")
     }),
+    story("Monitor/Swarms Small", SMALL, |w, _| {
+        monitor(w, World::Full, "swarms")
+    }),
+    story("Monitor/Player Small", SMALL, |w, _| {
+        monitor(w, World::Full, "player")
+    }),
+    story("Monitor/Mock Streams Small", SMALL, |w, _| {
+        monitor(w, World::Full, "mock")
+    }),
+    story("Monitor/RTC Small", SMALL, |w, _| {
+        monitor(w, World::Full, "rtc")
+    }),
+    story("Monitor/Snapshot Small", SMALL, |w, _| {
+        monitor(w, World::Full, "snapshot")
+    }),
     story("Monitor/Activity No Heap", SIZE, |w, _| {
         monitor(w, World::New, "activity")
     }),
