@@ -10,30 +10,23 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import gg.strims.app.player.StreamPlayer
 import gg.strims.app.session.ListingsMap
 import gg.strims.app.session.Session
 import gg.strims.app.session.fold
 import gg.strims.app.session.shown
-import gg.strims.app.ui.Colors
-import gg.strims.app.ui.DirectoryGrid
-import gg.strims.app.ui.Footer
 import gg.strims.app.ui.LandingPage
 import gg.strims.app.ui.LinkedProfileList
 import gg.strims.app.ui.Loading
+import gg.strims.app.ui.MainLayout
 import gg.strims.app.ui.ProfileForm
 import gg.strims.auth.v1.LinkedProfile
 import gg.strims.network.v1.directory.FrontendWatchListingsRequest
@@ -50,11 +43,13 @@ import kotlinx.coroutines.launch
 class AppModel(app: android.app.Application) : AndroidViewModel(app) {
   val session = Session(File(app.filesDir, "profiles"))
   val listings = MutableStateFlow<ListingsMap>(emptyMap())
+  val player = StreamPlayer(app, viewModelScope)
 
   init {
     viewModelScope.launch {
       session.state.map { it.frontend }.distinctUntilChanged().collectLatest { frontend ->
         listings.value = emptyMap()
+        player.close()
         val req =
           FrontendWatchListingsRequest(
             content_types =
@@ -74,7 +69,10 @@ class AppModel(app: android.app.Application) : AndroidViewModel(app) {
 
   fun launch(f: suspend Session.() -> Unit) = viewModelScope.launch { session.f() }
 
-  override fun onCleared() = session.signOut()
+  override fun onCleared() {
+    player.release()
+    session.signOut()
+  }
 }
 
 class MainActivity : ComponentActivity() {
@@ -86,6 +84,16 @@ class MainActivity : ComponentActivity() {
     enableEdgeToEdge(bars, bars)
     setContent { App(model) }
   }
+
+  override fun onStart() {
+    super.onStart()
+    model.player.setForeground(true)
+  }
+
+  override fun onStop() {
+    super.onStop()
+    model.player.setForeground(false)
+  }
 }
 
 private enum class Landing { Profiles, Login, SignUp }
@@ -96,10 +104,16 @@ private fun App(model: AppModel) {
   if (session.loading) return Loading()
   if (session.profile != null) {
     val listings by model.listings.collectAsState()
-    Column(Modifier.fillMaxSize().background(Colors.layoutFooter).systemBarsPadding()) {
-      Box(Modifier.weight(1f)) { DirectoryGrid(listings.shown()) {} }
-      Footer()
-    }
+    val player by model.player.state.collectAsState()
+    MainLayout(
+      listings.shown(),
+      model.player.player,
+      player,
+      onOpen = { item -> session.frontend?.let { model.player.open(it, item) } },
+      onTogglePlaying = model.player::togglePlaying,
+      onToggleMuted = model.player::toggleMuted,
+      onClose = model.player::close,
+    )
     return
   }
 

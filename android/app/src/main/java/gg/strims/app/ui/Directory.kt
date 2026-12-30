@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import gg.strims.app.R
+import gg.strims.app.session.DirectoryItem
 import gg.strims.network.v1.directory.ListingSnippet
 import gg.strims.network.v1.directory.ListingSnippetImage
 import gg.strims.network.v1.directory.NetworkListingsItem
@@ -46,7 +47,7 @@ fun formatNumber(n: Long): String {
 }
 
 @Composable
-fun DirectoryGrid(listings: List<NetworkListingsItem>, onOpen: (NetworkListingsItem) -> Unit) {
+fun DirectoryGrid(listings: List<DirectoryItem>, onOpen: (DirectoryItem) -> Unit) {
   LazyVerticalGrid(
     GridCells.Adaptive(250.dp),
     Modifier.fillMaxSize().background(Colors.layoutBody),
@@ -54,7 +55,7 @@ fun DirectoryGrid(listings: List<NetworkListingsItem>, onOpen: (NetworkListingsI
     horizontalArrangement = Arrangement.spacedBy(10.dp),
     verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
-    items(listings) { DirectoryTile(it) { onOpen(it) } }
+    items(listings) { DirectoryTile(it.item) { onOpen(it) } }
   }
 }
 
@@ -103,7 +104,7 @@ private fun DirectoryTile(item: NetworkListingsItem, onOpen: () -> Unit) {
 }
 
 @Composable
-private fun SnippetImage(source: ListingSnippetImage?, modifier: Modifier) {
+internal fun SnippetImage(source: ListingSnippetImage?, modifier: Modifier) {
   val monkey = painterResource(R.drawable.monkey)
   AsyncImage(
     source?.image?.data_?.toByteArray() ?: source?.url?.ifEmpty { null },

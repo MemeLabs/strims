@@ -7,8 +7,14 @@ import gg.strims.auth.v1.SignInRequest
 import gg.strims.auth.v1.SignInResponse
 import gg.strims.auth.v1.SignUpRequest
 import gg.strims.auth.v1.SignUpResponse
+import gg.strims.network.v1.directory.FrontendJoinRequest
+import gg.strims.network.v1.directory.FrontendJoinResponse
+import gg.strims.network.v1.directory.FrontendPartRequest
+import gg.strims.network.v1.directory.FrontendPartResponse
 import gg.strims.network.v1.directory.FrontendWatchListingsRequest
 import gg.strims.network.v1.directory.FrontendWatchListingsResponse
+import gg.strims.video.v1.HLSEgressOpenStreamRequest
+import gg.strims.video.v1.HLSEgressOpenStreamResponse
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.flow.Flow
 
@@ -20,6 +26,22 @@ class Frontend(private val rpc: RpcClient) : AutoCloseable by rpc {
 
   suspend fun signUp(req: SignUpRequest): SignUpResponse =
     rpc.unary("strims.auth.v1.AuthFrontend.SignUp", req, SignUpResponse.ADAPTER, 60.seconds)
+
+  /** Counts the profile among the listing's viewers until [part]. */
+  suspend fun join(req: FrontendJoinRequest): FrontendJoinResponse =
+    rpc.unary("strims.network.v1.directory.DirectoryFrontend.Join", req, FrontendJoinResponse.ADAPTER)
+
+  suspend fun part(req: FrontendPartRequest): FrontendPartResponse =
+    rpc.unary("strims.network.v1.directory.DirectoryFrontend.Part", req, FrontendPartResponse.ADAPTER)
+
+  /** Serves a stream over HLS, until nothing has fetched it for a minute. */
+  suspend fun openHls(req: HLSEgressOpenStreamRequest): HLSEgressOpenStreamResponse =
+    rpc.unary(
+      "strims.video.v1.HLSEgress.OpenStream",
+      req,
+      HLSEgressOpenStreamResponse.ADAPTER,
+      15.seconds,
+    )
 
   fun watchListings(req: FrontendWatchListingsRequest): Flow<FrontendWatchListingsResponse> =
     rpc.stream(

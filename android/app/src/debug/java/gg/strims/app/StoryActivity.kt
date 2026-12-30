@@ -9,13 +9,18 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
-import gg.strims.app.ui.DirectoryGrid
+import androidx.compose.runtime.remember
+import gg.strims.app.player.PlayerState
+import gg.strims.app.session.DirectoryItem
+import gg.strims.app.ui.DrawerState
 import gg.strims.app.ui.LandingPage
 import gg.strims.app.ui.LinkedProfileList
 import gg.strims.app.ui.Loading
+import gg.strims.app.ui.MainLayout
 import gg.strims.app.ui.ProfileForm
 import gg.strims.auth.v1.LinkedProfile
 import gg.strims.network.v1.directory.ListingSnippet
+import gg.strims.network.v1.directory.Network
 import gg.strims.network.v1.directory.NetworkListingsItem
 
 /**
@@ -51,17 +56,30 @@ private val stories: Map<String, @Composable () -> Unit> =
         }
       },
     "loading" to { Loading() },
-    "directory" to
+    "directory" to { Main(PlayerState(), DrawerState()) },
+    "player" to { Main(PlayerState(source = listings[0], playing = true), DrawerState(open = true), true) },
+    "player_buffering" to { Main(PlayerState(source = listings[0]), DrawerState(open = true)) },
+    "player_failed" to
       {
-        DirectoryGrid(
-          listOf(
-            listing(1, "watchw.me", "windowsmoviehouse", 5, 49),
-            listing(2, "First Stream on AngelThump!", "harkdan", 0, 42),
-            listing(3, "TSM Buddha - Long Buddha - NoPixel 3.0", "buddha", 19_400, 7),
-          )
-        ) {}
+        Main(
+          PlayerState(source = listings[0], failure = "This device can't decode the stream's video."),
+          DrawerState(open = true),
+          true,
+        )
       },
   )
+
+@Composable
+private fun Main(state: PlayerState, drawer: DrawerState, controls: Boolean = false) =
+  MainLayout(listings, null, state, {}, {}, {}, {}, remember { drawer }, controls)
+
+private val listings =
+  listOf(
+      listing(1, "watchw.me", "windowsmoviehouse", 5, 49),
+      listing(2, "First Stream on AngelThump!", "harkdan", 0, 42),
+      listing(3, "TSM Buddha - Long Buddha - NoPixel 3.0", "buddha", 19_400, 7),
+    )
+    .map { DirectoryItem(Network(id = 1, name = "streams"), it) }
 
 private fun listing(id: Long, title: String, channel: String, viewers: Long, users: Int) =
   NetworkListingsItem(

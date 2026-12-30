@@ -11,7 +11,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
 
-/** The Feather icons (MIT) the web UI uses. */
+/** The Feather (MIT) and Material (Apache 2.0) icons the web UI uses. */
 object Icons {
   val user = feather("M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M8 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0")
   val list = feather("M8 6L21 6 M8 12L21 12 M8 18L21 18 M3 6L3.01 6 M3 12L3.01 12 M3 18L3.01 18")
@@ -21,6 +21,39 @@ object Icons {
       "M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z " +
         "M12 9L12 13 M12 17L12.01 17"
     )
+
+  val drawerOpen = feather("M20 4L20 20 M15 12L4 12 M8 8L4 12L8 16")
+  val drawerClose = feather("M4 4L4 20 M9 12L20 12 M16 8L20 12L16 16")
+  val height = feather("M12 20H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12 M18 9L18 21 M15 18L18 21L21 18 M15 12L18 9L21 12")
+
+  val close = material("M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z")
+  val fullscreen = material("M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z")
+  val fullscreenExit = material("M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z")
+  val pause = material("M6 19h4V5H6v14zm8-14v14h4V5h-4z")
+  val play = material("M8 5v14l11-7z")
+  val volumeUp =
+    material(
+      "M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02z" +
+        "M14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"
+    )
+  val volumeOff =
+    material(
+      "M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64" +
+        "l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71z" +
+        "M4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 " +
+        "3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"
+    )
+  val loop =
+    material(
+      "M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46C19.54 15.03 20 13.57 20 12c0-4.42" +
+        "-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74C4.46 8.97 4 10.43 4 12c0 4.42 " +
+        "3.58 8 8 8v3l4-4-4-4v3z"
+    )
+
+  private fun material(path: String): ImageVector =
+    ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
+      .addPath(addPathNodes(path), fill = SolidColor(Color.White))
+      .build()
 
   private fun feather(path: String): ImageVector =
     ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)

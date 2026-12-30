@@ -32,7 +32,7 @@ class ListingsTest {
             Event(unpublish = Response.Unpublish(7, 1)),
           )
         )
-    assertEquals(listOf(2L to 9, 1L to 5), listings.shown().map { it.id to it.user_count })
+    assertEquals(listOf(2L to 9, 1L to 5), listings.shown().map { (_, it) -> it.id to it.user_count })
   }
 
   @Test

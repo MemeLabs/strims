@@ -9,6 +9,8 @@ import gg.strims.network.v1.directory.NetworkListingsItem
 
 data class NetworkListings(val network: Network, val listings: Map<Long, NetworkListingsItem>)
 
+data class DirectoryItem(val network: Network, val item: NetworkListingsItem)
+
 /** A directory watch's listings by network id, then listing id. */
 typealias ListingsMap = Map<Long, NetworkListings>
 
@@ -45,8 +47,8 @@ private fun ListingsMap.edit(
 ): ListingsMap = this[networkId]?.let { this + (networkId to it.copy(listings = f(it.listings))) } ?: this
 
 /** The listings the directory shows: those with media or an embed, the most watched first. */
-fun ListingsMap.shown(): List<NetworkListingsItem> =
+fun ListingsMap.shown(): List<DirectoryItem> =
   values
-    .flatMap { it.listings.values }
-    .filter { it.listing?.media != null || it.listing?.embed != null }
-    .sortedWith(compareByDescending<NetworkListingsItem> { it.user_count }.thenBy { it.id })
+    .flatMap { (network, listings) -> listings.values.map { DirectoryItem(network, it) } }
+    .filter { (_, it) -> it.listing?.media != null || it.listing?.embed != null }
+    .sortedWith(compareByDescending<DirectoryItem> { it.item.user_count }.thenBy { it.item.id })
