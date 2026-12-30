@@ -6,7 +6,9 @@ package gg.strims.app.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.drawable.Animatable
 import android.net.Uri
+import coil3.asDrawable
 import coil3.imageLoader
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
@@ -40,23 +42,40 @@ private val types =
 
 private val emoteTypes = setOf(ImageType.IMAGE_TYPE_PNG, ImageType.IMAGE_TYPE_GIF)
 
-/** An emote's record holds 4 MiB, its name, labels and style included. */
-private const val MAX_EMOTE_BYTES = 4 * 1024 * 1024L - 64 * 1024
+/** An emote's or a modifier's record holds 4 MiB, all in it included, and so does a chat server's icon. */
+private const val MAX_RECORD_BYTES = 4 * 1024 * 1024L - 64 * 1024
 
 /** The picture at [uri] for an icon: as it is if the web can take it, else scaled down to WebP under [maxBytes]. */
 suspend fun readIcon(context: Context, uri: Uri, maxBytes: Long = MAX_BYTES): Image =
   withContext(Dispatchers.IO) { readSmall(context, uri, maxBytes, types.values) ?: scaleDown(context, uri, maxBytes) }
 
-/** The picture at [uri] for an emote: a small enough PNG or GIF as it is, else drawn as a PNG, but for a GIF. */
+/** The picture at [uri] as it is, up to what one of chat's records holds; a larger one scaled down, if it's still. */
+suspend fun readPicture(context: Context, uri: Uri): Image =
+  withContext(Dispatchers.IO) {
+    readSmall(context, uri, MAX_RECORD_BYTES, types.values)?.let { return@withContext it }
+    refuseAnimation(context, uri)
+    scaleDown(context, uri, MAX_BYTES)
+  }
+
+/** The picture at [uri] for an emote: a small enough PNG or GIF as it is, else drawn as a PNG, if it's still. */
 suspend fun readEmote(context: Context, uri: Uri): Image =
   withContext(Dispatchers.IO) {
-    readSmall(context, uri, MAX_EMOTE_BYTES, emoteTypes)?.let { return@withContext it }
-    // Drawn, it would be still.
-    if (context.contentResolver.getType(uri) == "image/gif") {
-      throw PhraseException(Phrase(R.string.common_imageUnshrinkable))
+    readSmall(context, uri, MAX_RECORD_BYTES, emoteTypes)?.let { return@withContext it }
+    refuseAnimation(context, uri)
+    listOf(2048, 1024, MAX_SIZE).firstNotNullOf { size ->
+      load(context, uri, size).encode(Bitmap.CompressFormat.PNG, ImageType.IMAGE_TYPE_PNG).takeIf {
+        it.data_.size <= MAX_RECORD_BYTES
+      }
     }
-    load(context, uri, MAX_SIZE).encode(Bitmap.CompressFormat.PNG, ImageType.IMAGE_TYPE_PNG)
   }
+
+/** Drawn, an animation would be still. */
+private suspend fun refuseAnimation(context: Context, uri: Uri) {
+  val gif = context.contentResolver.getType(uri) == "image/gif"
+  if (gif || open(context, uri, MAX_SIZE).asDrawable(context.resources) is Animatable) {
+    throw PhraseException(Phrase(R.string.common_imageAnimated))
+  }
+}
 
 private fun readSmall(context: Context, uri: Uri, maxBytes: Long, allowed: Collection<ImageType>): Image? {
   val type = types[context.contentResolver.getType(uri)]?.takeIf { it in allowed } ?: return null
@@ -82,9 +101,11 @@ private suspend fun scaleDown(context: Context, uri: Uri, maxBytes: Long): Image
     } ?: throw PhraseException(Phrase(R.string.common_imageUnshrinkable))
 
 /** The picture at [uri], drawn smaller if a side is longer than [size]. */
-private suspend fun load(context: Context, uri: Uri, size: Int): Bitmap {
+private suspend fun load(context: Context, uri: Uri, size: Int): Bitmap = open(context, uri, size).toBitmap()
+
+private suspend fun open(context: Context, uri: Uri, size: Int): coil3.Image {
   val request = ImageRequest.Builder(context).data(uri).size(size).precision(Precision.INEXACT).allowHardware(false).build()
-  return context.imageLoader.execute(request).image?.toBitmap()
+  return context.imageLoader.execute(request).image
     ?: throw PhraseException(Phrase(R.string.common_imageUnreadable))
 }
 

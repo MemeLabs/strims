@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -68,13 +69,13 @@ private fun formatDuration(ms: Int): String =
     ms == 0 -> tr(R.string.settings_debug_noTimeout)
     ms % 3_600_000 == 0 -> "${ms / 3_600_000} h"
     ms % 60_000 == 0 -> "${ms / 60_000} min"
-    else -> "${ms / 1000.0} s"
+    else -> "${plainNumber(ms / 1000.0)} s"
   }
 
 private val mockColumns =
   listOf(
-    TableColumn(R.string.settings_form_network, 1.4f),
     TableColumn(R.string.settings_form_id, 0.7f),
+    TableColumn(R.string.settings_form_network, 1.4f),
     TableColumn(R.string.settings_debug_bitrate, 1.2f),
     TableColumn(R.string.settings_debug_interval),
     TableColumn(R.string.settings_debug_started, 1.2f),
@@ -105,7 +106,7 @@ internal fun MockStreamsPage(settings: Settings) {
     form.field(
       "6000",
       within(
-        0L..50_000L,
+        0..50_000,
         R.string.settings_debug_bitrateRequired,
         R.string.settings_debug_bitrateMin,
         R.string.settings_debug_bitrateMax,
@@ -116,7 +117,7 @@ internal fun MockStreamsPage(settings: Settings) {
     form.field(
       "1000",
       within(
-        100L..10_000L,
+        100..10_000,
         R.string.settings_debug_intervalRequired,
         R.string.settings_debug_intervalMin,
         R.string.settings_debug_intervalMax,
@@ -127,15 +128,16 @@ internal fun MockStreamsPage(settings: Settings) {
   val network = remember { form.field(null, networkRequired) }
   PageColumn(tr(R.string.settings_debug_mockStream), settings.back(Page.MockStreams)) {
     FormGroup(form) {
-      NumberRow(tr(R.string.settings_debug_bitrateInput), bitrate, required = true)
-      NumberRow(tr(R.string.settings_debug_intervalInput), interval, required = true)
+      val decimal = KeyboardType.Decimal
+      TextRow(tr(R.string.settings_debug_bitrateInput), bitrate, required = true, keyboard = decimal)
+      TextRow(tr(R.string.settings_debug_intervalInput), interval, required = true, keyboard = decimal)
       SelectRow(tr(R.string.settings_debug_duration), timeout, durations())
       NetworkRow(settings, tr(R.string.settings_form_network), network)
       Buttons {
         Button(tr(R.string.settings_debug_startMockStream), !form.busy) {
           form.submit {
             api.startMockStream(
-              StartMockStreamRequest(bitrate.number, interval.number, timeout.value, network.value.required())
+              StartMockStreamRequest(bitrate.whole, interval.whole, timeout.value, network.value.required())
             )
             streams.reload()
           }
@@ -150,8 +152,8 @@ internal fun MockStreamsPage(settings: Settings) {
       rows.forEachIndexed { i, stream ->
         TableRow(
           listOf(
-            names.value?.get(stream.network_key) ?: stream.network_key.base64().take(8),
             "${stream.id.toULong()}",
+            names.value?.get(stream.network_key) ?: stream.network_key.base64().take(8),
             "${stream.bitrate_kbps} kbps",
             "${stream.segment_interval_ms} ms",
             DateFormat.getTimeInstance().format(Date(stream.started_at / 1_000_000)),
@@ -177,16 +179,21 @@ internal fun MockStreamsPage(settings: Settings) {
   }
 }
 
+/** The request takes whole numbers. */
+private val Field<String>.whole: Int
+  get() = value.trim().toDouble().toInt()
+
 private fun within(
-  range: LongRange,
+  range: IntRange,
   @StringRes required: Int,
   @StringRes tooLow: Int,
   @StringRes tooHigh: Int,
 ): (String) -> Phrase? = {
-  val n = it.trim().toLongOrNull()
+  val n = it.trim().toDoubleOrNull()
   when {
     it.isBlank() -> Phrase(required)
-    n == null || n < range.first -> Phrase(tooLow, "min" to "${range.first}")
+    n == null || n.isNaN() -> Phrase(R.string.settings_form_number)
+    n < range.first -> Phrase(tooLow, "min" to "${range.first}")
     n > range.last -> Phrase(tooHigh, "max" to "${range.last}")
     else -> null
   }

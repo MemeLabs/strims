@@ -3,25 +3,15 @@
 
 package gg.strims.app.ui.settings
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import gg.strims.app.Phrase
 import gg.strims.app.R
 import gg.strims.app.rpc.required
-import gg.strims.app.ui.Colors
 import gg.strims.app.ui.InputError
 import gg.strims.app.ui.Text
+import gg.strims.app.ui.readPicture
 import gg.strims.app.ui.tr
 import gg.strims.ppspp.proto.CreateModifierRequest
 import gg.strims.ppspp.proto.CreateServerRequest
@@ -38,7 +28,6 @@ import gg.strims.ppspp.proto.ListTagsRequest
 import gg.strims.ppspp.proto.Modifier as EmoteModifier
 import gg.strims.ppspp.proto.Room
 import gg.strims.ppspp.proto.Server
-import gg.strims.ppspp.proto.StyleSheet
 import gg.strims.ppspp.proto.Tag
 import gg.strims.ppspp.proto.UpdateModifierRequest
 import gg.strims.ppspp.proto.UpdateServerIconRequest
@@ -53,6 +42,16 @@ internal fun ChatServersPage(settings: Settings) {
   val api = settings.frontend.chatServers
   val task = remember { Task(settings.scope) }
   val servers = loaded { api.listServers().servers }
+  if (servers.value?.isEmpty() == true) {
+    PageColumn(tr(R.string.settings_chat_heading), null) {
+      (servers.error ?: task.error)?.let { InputError(it) }
+      Group {
+        Text(tr(R.string.settings_chat_empty), groupRow)
+        Buttons { Button(tr(R.string.settings_chat_create)) { settings.open(Page.NewChatServer) } }
+      }
+    }
+    return
+  }
   TablePage(
     tr(R.string.settings_chat_heading),
     null,
@@ -142,7 +141,7 @@ internal fun ChatServerIconPage(settings: Settings, page: Page.ChatServerIcon) {
       val form = remember { Form(settings.scope) }
       val icon = remember { form.field(res.server_icon?.image?.takeIf { it.data_.size > 0 }, picture()) }
       FormGroup(form) {
-        ImageRow(tr(R.string.settings_form_image), icon)
+        ImageRow(tr(R.string.settings_form_image), icon, ::readPicture)
         Buttons {
           Button(tr(R.string.settings_chat_updateIcon), !form.busy) {
             form.submit {
@@ -205,7 +204,8 @@ internal fun NewModifierPage(settings: Settings, page: Page.NewModifier) =
           it.extra_wrap_count,
           it.proc_chance,
           it.style_sheet,
-        )
+        ),
+        IMAGE_TIMEOUT,
       )
     }
   }
@@ -252,10 +252,11 @@ private fun ModifierForm(
   val wrappers = remember { form.field("${saved.extra_wrap_count}", wrapperCount) }
   val internal = remember { form.field(saved.internal_) }
   val chance = remember {
-    form.field("${saved.proc_chance}") {
+    form.field(plainNumber(saved.proc_chance)) {
       if (it.isBlank() || it.toDoubleOrNull() != null) null else Phrase(R.string.settings_form_number)
     }
   }
+  val sheet = remember { StyleSheetFields(form, saved.style_sheet) }
   FormGroup(form) {
     TextRow(tr(R.string.settings_form_name), name, tr(R.string.settings_modifiers_namePlaceholder), required = true)
     NumberRow(tr(R.string.settings_modifiers_priority), priority, tr(R.string.settings_modifiers_priorityPlaceholder))
@@ -264,7 +265,7 @@ private fun ModifierForm(
       wrappers,
       tr(R.string.settings_chatStyle_extraWrappersPlaceholder),
     )
-    StyleSheetRow(saved.style_sheet)
+    StyleSheetRows(sheet)
     ToggleRow(tr(R.string.settings_modifiers_internal), internal)
     TextRow(
       tr(R.string.settings_modifiers_procChance),
@@ -283,6 +284,7 @@ private fun ModifierForm(
               extra_wrap_count = wrappers.number,
               internal_ = internal.value,
               proc_chance = chance.value.toDoubleOrNull() ?: 0.0,
+              style_sheet = sheet.value,
             )
           )
           settings.leave(visit, Page.Modifiers(server))
@@ -292,36 +294,15 @@ private fun ModifierForm(
   }
 }
 
+/** [n] as a number field starts with it: 0 for 0.0, and never with an exponent. */
+internal fun plainNumber(n: Double): String = n.toBigDecimal().stripTrailingZeros().toPlainString()
+
 internal val wrapperCount: (String) -> Phrase? = {
   when (it.trim().ifEmpty { "0" }.toLongOrNull()) {
     null,
     in Long.MIN_VALUE..-1 -> Phrase(R.string.settings_form_wholeNumber)
     in 0..10 -> null
     else -> Phrase(R.string.settings_chatStyle_tooManyWrappers)
-  }
-}
-
-/** A style sheet as it is: the node takes it compiled, which needs the web UI's Sass. */
-@Composable
-internal fun StyleSheetRow(sheet: StyleSheet?) {
-  if (sheet == null || sheet.scss.isEmpty() && sheet.assets.isEmpty()) return
-  LabelRow(tr(R.string.settings_chatStyle_scss), description = tr(R.string.settings_chatStyle_readOnly)) {
-    Text(
-      sheet.scss,
-      Modifier.fillMaxWidth()
-        .heightIn(max = 300.dp)
-        .background(Colors.inputDisabled, RoundedCornerShape(4.dp))
-        .verticalScroll(rememberScrollState())
-        .padding(horizontal = 12.8.dp, vertical = 8.dp),
-      color = Colors.inputTextDisabled,
-    )
-    if (sheet.assets.isNotEmpty()) {
-      Text(
-        tr(R.string.settings_chatStyle_assets, "names" to sheet.assets.joinToString { it.name }),
-        Modifier.padding(top = 8.dp),
-        12.8.sp,
-      )
-    }
   }
 }
 

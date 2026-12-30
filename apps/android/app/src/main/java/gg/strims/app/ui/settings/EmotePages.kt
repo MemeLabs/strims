@@ -7,9 +7,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
-import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -63,7 +61,6 @@ import gg.strims.ppspp.proto.GetEmoteRequest
 import gg.strims.ppspp.proto.ListEmoteLabelsRequest
 import gg.strims.ppspp.proto.ListEmotesRequest
 import gg.strims.ppspp.proto.ListModifiersRequest
-import gg.strims.ppspp.proto.StyleSheet
 import gg.strims.ppspp.proto.UpdateEmoteRequest
 import gg.strims.ppspp.proto.UpdateEmotesRequest
 import gg.strims.type.Image
@@ -265,6 +262,7 @@ private fun EmoteForm(
   }
   val labels = remember { form.tags(saved.labels) }
   val enable = remember { form.field(saved.enable) }
+  val sheet = remember { StyleSheetFields(form, css?.style_sheet) }
 
   val effects = {
     listOfNotNull(
@@ -281,8 +279,8 @@ private fun EmoteForm(
               alternate_direction = alternate.value,
             )
         ),
-      if (css?.style_sheet?.isBlank() != false && wrappers.number == 0 && !wrapAdjacent.value) null
-      else EmoteEffect(custom_css = EmoteEffect.CustomCSS(css?.style_sheet, wrappers.number, wrapAdjacent.value)),
+      if (sheet.value == null && wrappers.number == 0 && !wrapAdjacent.value) null
+      else EmoteEffect(custom_css = EmoteEffect.CustomCSS(sheet.value, wrappers.number, wrapAdjacent.value)),
       if (defaults.value.isEmpty()) null
       else EmoteEffect(default_modifiers = EmoteEffect.DefaultModifiers(defaults.value)),
     )
@@ -300,7 +298,7 @@ private fun EmoteForm(
       tr(R.string.settings_chatStyle_extraWrappersPlaceholder),
     )
     ToggleRow(tr(R.string.settings_emotes_wrapAdjacent), wrapAdjacent)
-    StyleSheetRow(css?.style_sheet)
+    StyleSheetRows(sheet)
     ToggleRow(tr(R.string.settings_emotes_animated), animated)
     NumberRow(tr(R.string.settings_emotes_frameCount), frames, enabled = animated.value)
     NumberRow(tr(R.string.settings_emotes_duration), duration, enabled = animated.value)
@@ -332,8 +330,6 @@ private fun EmoteForm(
     }
   }
 }
-
-private fun StyleSheet.isBlank() = scss.isEmpty() && assets.isEmpty()
 
 private fun EmoteImage.toImage(): Image {
   val type =
@@ -377,8 +373,9 @@ internal fun NewEmotesPage(settings: Settings, page: Page.NewEmotes) {
     form.remove(emote.name)
     form.remove(emote.image)
   }
+  // The photo picker would give numbers for the files' names.
   val picker =
-    rememberLauncherForActivityResult(PickMultipleVisualMedia()) { uris ->
+    rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
       scope.launch {
         refused = null
         for (uri in uris) {
@@ -396,7 +393,7 @@ internal fun NewEmotesPage(settings: Settings, page: Page.NewEmotes) {
       LabelRow(tr(R.string.settings_emotes_images), error = refused) {
         Column(
           Modifier.size(128.dp).describedAs(R.string.settings_emotes_addImages).clickable(role = Role.Button) {
-            picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+            picker.launch(arrayOf("image/*"))
           },
           Arrangement.Center,
           Alignment.CenterHorizontally,

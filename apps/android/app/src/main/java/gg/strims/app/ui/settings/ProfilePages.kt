@@ -22,6 +22,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.LineBreak
@@ -61,18 +63,18 @@ internal fun DevicesPage(settings: Settings) {
     listOfNotNull(res.current_device) + res.devices
   }
   val wide = LocalWide.current
+  val medium = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } >= 576.dp
   TablePage(
     tr(R.string.settings_profile_heading),
     settings.back(Page.Devices),
     devices,
     task,
-    if (wide)
-      listOf(
-        TableColumn(R.string.settings_profile_os),
-        TableColumn(R.string.settings_profile_device),
-        TableColumn(R.string.settings_profile_lastLogin),
-      )
-    else listOf(TableColumn(R.string.settings_profile_os, 0.6f), TableColumn(R.string.settings_profile_lastLogin)),
+    listOfNotNull(
+      TableColumn(R.string.settings_form_id, 1.4f).takeIf { wide },
+      TableColumn(R.string.settings_profile_os, 0.6f),
+      TableColumn(R.string.settings_profile_device).takeIf { medium },
+      TableColumn(R.string.settings_profile_lastLogin),
+    ),
     id = { it.id },
     menu = { device ->
       if (device == current) emptyList()
@@ -87,7 +89,7 @@ internal fun DevicesPage(settings: Settings) {
         )
     },
   ) {
-    listOfNotNull(it.os, it.device.takeIf { wide }, formatTime(it.last_login))
+    listOfNotNull("${it.id.toULong()}".takeIf { wide }, it.os, it.device.takeIf { medium }, formatTime(it.last_login))
   }
 }
 

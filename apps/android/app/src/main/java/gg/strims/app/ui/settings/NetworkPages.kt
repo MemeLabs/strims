@@ -6,6 +6,7 @@ package gg.strims.app.ui.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import gg.strims.app.Phrase
 import gg.strims.app.R
 import gg.strims.app.rpc.required
@@ -25,6 +27,7 @@ import gg.strims.app.settings.validName
 import gg.strims.app.settings.validNetworkName
 import gg.strims.app.ui.Colors
 import gg.strims.app.ui.InputError
+import gg.strims.app.ui.readPicture
 import gg.strims.app.ui.tr
 import gg.strims.network.v1.CreateInvitationRequest
 import gg.strims.network.v1.CreateNetworkFromInvitationRequest
@@ -92,14 +95,14 @@ private fun Network.phrase(): Phrase =
   root()?.subject?.takeIf(String::isNotEmpty)?.let(Phrase::Quote) ?: Phrase(R.string.common_unknown)
 
 @Composable
-private fun PublishDialog(settings: Settings, network: Network, onClose: () -> Unit) {
+internal fun PublishDialog(settings: Settings, network: Network, onClose: () -> Unit) {
   val peers = loaded { settings.frontend.bootstrap.listPeers().peers }
   val form = remember { Form(settings.scope) }
   val peer = remember {
     form.field<Long?>(null) { if (it == null) Phrase(R.string.settings_network_peerRequired) else null }
   }
-  Dialog(onClose) {
-    Column(Modifier.background(Colors.layoutBody).padding(20.dp)) {
+  Dialog(onClose, DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false)) {
+    Column(Modifier.padding(horizontal = 10.dp).widthIn(max = 800.dp).background(Colors.layoutBody).padding(20.dp)) {
       FormGroup(form) {
         peers.error?.let { InputError(it) }
         val options = peers.value.orEmpty().map { it.peer_id to it.label }
@@ -126,6 +129,13 @@ private val aliasProblem: (String) -> Phrase? = {
   if (it.isEmpty() || validName.matches(it)) null else Phrase(R.string.common_nameInvalid)
 }
 
+/** The way back from adding a network, if there are others. */
+@Composable
+private fun backToNetworks(settings: Settings): (() -> Unit)? {
+  val networks = loaded { settings.frontend.networks.list().networks }
+  return if (networks.value.isNullOrEmpty()) null else ({ settings.open(Page.Networks) })
+}
+
 @Composable
 internal fun NewNetworkPage(settings: Settings) {
   val visit = LocalVisit.current
@@ -140,7 +150,7 @@ internal fun NewNetworkPage(settings: Settings) {
     }
   }
   val alias = remember { form.field("", aliasProblem) }
-  PageColumn(tr(R.string.settings_network_create), settings.back(Page.NewNetwork)) {
+  PageColumn(tr(R.string.settings_network_create), backToNetworks(settings)) {
     FormGroup(form) {
       TextRow(tr(R.string.settings_form_name), name, tr(R.string.settings_network_namePlaceholder), required = true)
       TextRow(tr(R.string.settings_network_alias), alias, tr(R.string.inviteAuth_aliasPlaceholder))
@@ -168,7 +178,7 @@ internal fun JoinNetworkPage(settings: Settings) {
     }
   }
   val alias = remember { form.field("", aliasProblem) }
-  PageColumn(tr(R.string.settings_network_join), settings.back(Page.JoinNetwork)) {
+  PageColumn(tr(R.string.settings_network_join), backToNetworks(settings)) {
     FormGroup(form) {
       TextRow(tr(R.string.addNetwork_invite), invite, tr(R.string.addNetwork_invitePlaceholder), required = true)
       TextRow(tr(R.string.settings_network_alias), alias, tr(R.string.inviteAuth_aliasPlaceholder))
@@ -253,9 +263,16 @@ internal fun NetworkDirectoryPage(settings: Settings, page: Page.NetworkDirector
       }
     }
     val swarm = remember { form.field(saved?.swarm?.enable ?: false) }
+    // Their errors are of what the toggle asked before.
+    val toggle = { service: Field<Boolean>, fields: List<Field<String>> ->
+      { on: Boolean ->
+        service.value = on
+        fields.forEach { it.saving()() }
+      }
+    }
     FormGroup(form) {
       ToggleRow(tr(R.string.settings_network_allowAngelThump), angelthump)
-      ToggleRow(tr(R.string.settings_network_allowTwitch), twitch)
+      ToggleRow(tr(R.string.settings_network_allowTwitch), twitch.value, toggle(twitch, listOf(twitchId, twitchSecret)))
       TextRow(
         tr(R.string.settings_network_twitchId),
         twitchId,
@@ -269,7 +286,7 @@ internal fun NetworkDirectoryPage(settings: Settings, page: Page.NetworkDirector
         twitch.value,
         keyboard = KeyboardType.Password,
       )
-      ToggleRow(tr(R.string.settings_network_allowYouTube), youtube)
+      ToggleRow(tr(R.string.settings_network_allowYouTube), youtube.value, toggle(youtube, listOf(youtubeKey)))
       TextRow(
         tr(R.string.settings_network_youTubeKey),
         youtubeKey,
@@ -307,7 +324,7 @@ internal fun NetworkIconPage(settings: Settings, page: Page.NetworkIcon) =
     val icon = remember { form.field(config.icon, picture()) }
     FormGroup(form) {
       val visit = LocalVisit.current
-      ImageRow(tr(R.string.settings_form_image), icon)
+      ImageRow(tr(R.string.settings_form_image), icon, ::readPicture)
       Buttons {
         Button(tr(R.string.settings_network_updateIcon), !form.busy) {
           form.submit {
@@ -331,12 +348,17 @@ internal fun NetworkPeersPage(settings: Settings, page: Page.NetworkPeers) {
       peers.reload()
     }
   }
+  val wide = LocalWide.current
   TablePage(
     tr(R.string.settings_networkPeers_heading),
     settings.back(page),
     peers,
     task,
-    listOf(TableColumn(R.string.settings_form_name), TableColumn(R.string.settings_networkPeers_banned, 0.6f)),
+    listOfNotNull(
+      TableColumn(R.string.settings_form_name),
+      TableColumn(R.string.settings_networkPeers_createdAt).takeIf { wide },
+      TableColumn(R.string.settings_networkPeers_banned, 0.6f),
+    ),
     id = { it.id },
     menu = { peer ->
       val name = peer.alias
@@ -370,7 +392,11 @@ internal fun NetworkPeersPage(settings: Settings, page: Page.NetworkPeers) {
       )
     },
   ) {
-    listOf(it.alias, if (it.is_banned) tr(R.string.common_yes) else tr(R.string.common_no))
+    listOfNotNull(
+      it.alias,
+      formatTime(it.created_at).takeIf { wide },
+      if (it.is_banned) tr(R.string.common_yes) else tr(R.string.common_no),
+    )
   }
 }
 

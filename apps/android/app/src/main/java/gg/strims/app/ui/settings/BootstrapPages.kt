@@ -47,7 +47,7 @@ internal fun BootstrapClientsPage(settings: Settings) {
   val visit = LocalVisit.current
   val api = settings.frontend.bootstrap
   val task = remember { Task(settings.scope) }
-  val clients = loaded { api.listClients().bootstrap_clients.filter { it.websocket_options != null } }
+  val clients = loaded { api.listClients().bootstrap_clients }
   TablePage(
     tr(R.string.settings_bootstrap_heading),
     settings.back(Page.BootstrapClients),
@@ -72,6 +72,7 @@ internal fun BootstrapClientsPage(settings: Settings) {
       )
     },
     onEmpty = { settings.leave(visit, Page.NewBootstrapClient(empty = true)) },
+    shown = { all -> all.filter { it.websocket_options != null } },
     onOpen = { settings.open(Page.EditBootstrapClient(it.id)) },
   ) {
     listOf(it.websocket_options?.url.orEmpty())
@@ -80,7 +81,7 @@ internal fun BootstrapClientsPage(settings: Settings) {
 
 @Composable
 internal fun NewBootstrapClientPage(settings: Settings, page: Page.NewBootstrapClient) =
-  PageColumn(tr(R.string.settings_bootstrap_create), settings.back(page)) {
+  PageColumn(tr(R.string.settings_bootstrap_create), if (page.empty) null else settings.back(page)) {
     BootstrapClientForm(settings, page, BootstrapClientWebSocketOptions(), tr(R.string.settings_bootstrap_create)) {
       settings.frontend.bootstrap.createClient(CreateBootstrapClientRequest(it))
     }
