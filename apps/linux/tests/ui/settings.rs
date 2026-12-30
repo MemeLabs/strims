@@ -92,6 +92,19 @@ pub const TESTS: &[Test] = &[
         "settings_skip_emotes_removed_while_making",
         settings_skip_emotes_removed_while_making,
     ),
+    (
+        "settings_keep_the_place_in_a_list",
+        settings_keep_the_place_in_a_list,
+    ),
+    ("settings_give_the_focus_back", settings_give_the_focus_back),
+    (
+        "settings_say_a_save_failed_after_they_close",
+        settings_say_a_save_failed_after_they_close,
+    ),
+    (
+        "settings_drop_what_still_loads",
+        settings_drop_what_still_loads,
+    ),
 ];
 
 type Calls = Rc<RefCell<Vec<(String, Vec<u8>)>>>;
@@ -835,9 +848,19 @@ fn settings_make_several_emotes(app: &adw::Application) {
 }
 
 fn settings_suggest_labels(app: &adw::Application) {
-    let opened = open(app, "chat", |_, _| None);
+    let opened = open(app, "chat", |method, _| {
+        is::<chat_rpc::ListEmoteLabels>(method).then(|| {
+            let mut labels: Vec<_> = (0..4).map(|i| format!("a long label {i}")).collect();
+            labels.extend(["animated", "cute", "static"].map(Into::into));
+            Reply::value(&chat::ListEmoteLabelsResponse { labels })
+        })
+    });
+    opened.window.set_default_size(480, 900);
     go(&opened, &["test", "Emotes", "Create Emote"]);
-    let page = at(&opened, "Create Emote");
+    // Narrow settings are a navigation of their own around the pages.
+    let page = opened.window.clone();
+    let long = get::<gtk::Label>(&page, "a label", |l| l.label() == "a long label 3");
+    assert!(long.width() > 60, "it can be read: {}", long.width());
     let labels = entry(&page, "Labels");
     labels.set_text("mine, cu");
     let add = |word: &str| {
@@ -1210,5 +1233,113 @@ fn settings_skip_emotes_removed_while_making(app: &adw::Application) {
     let made = opened.sent::<chat_rpc::CreateEmote>();
     let names: Vec<_> = made.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(names, ["PEPE"]);
+    opened.window.destroy();
+}
+
+fn focus(opened: &Opened) -> Option<gtk::Widget> {
+    gtk::prelude::GtkWindowExt::focus(&opened.window)
+}
+
+fn settings_keep_the_place_in_a_list(app: &adw::Application) {
+    let opened = open(app, "chat", |method, _| {
+        is::<chat_rpc::ListEmotes>(method).then(|| {
+            let emotes = (0..200).map(|id| chat::Emote {
+                id,
+                name: format!("Emote{id:03}"),
+                ..Default::default()
+            });
+            Reply::value(&chat::ListEmotesResponse {
+                emotes: emotes.collect(),
+            })
+        })
+    });
+    go(&opened, &["test", "Emotes"]);
+    let page = at(&opened, "Emotes");
+    let title = "Emote150";
+    let old = row(&page, title);
+    old.grab_focus();
+    settle(300);
+    let scroll = find::<gtk::ScrolledWindow>(&page, &|s| s.is_mapped()).unwrap();
+    let top = scroll.vadjustment().value();
+    assert!(top > 1000.0, "{top}");
+    follow(&page, title);
+    at(&opened, "Emote");
+    view(&opened).pop();
+    let new = until("the list loads again", || {
+        find::<adw::ActionRow>(&page, &|r| r.title() == title && *r != old)
+    });
+    settle(600);
+    assert_eq!(scroll.vadjustment().value(), top);
+    assert_eq!(focus(&opened), Some(new.upcast()));
+    opened.window.destroy();
+}
+
+fn settings_give_the_focus_back(app: &adw::Application) {
+    let broken = Rc::new(Cell::new(true));
+    let opened = open(app, "vnic", {
+        let broken = broken.clone();
+        move |method, _| {
+            (broken.get() && method.ends_with("SetConfig"))
+                .then(|| Reply::Error(ApiError::new("no coffee")))
+        }
+    });
+    let page = at(&opened, "Connections");
+    let peers = spin(&page, "Most peers");
+    peers.set_value(3.0);
+    let save = button(&page, "Save");
+    save.grab_focus();
+    save.emit_clicked();
+    wait_for(&page, "No coffee");
+    settle(100);
+    assert_eq!(focus(&opened), Some(save.clone().upcast()));
+    // Once it is saved there is nothing to press.
+    broken.set(false);
+    save.emit_clicked();
+    until("it is saved", || (!save.is_sensitive()).then_some(()));
+    settle(300);
+    assert!(!says(&page, "No coffee"));
+    assert!(focus(&opened).unwrap().is_ancestor(&peers));
+    opened.window.destroy();
+}
+
+fn settings_say_a_save_failed_after_they_close(app: &adw::Application) {
+    let during = During::default();
+    let opened = open(app, "vnic", {
+        let during = during.clone();
+        move |method, _| {
+            method.ends_with("SetConfig").then(|| {
+                run(&during);
+                Reply::Error(ApiError::new("no coffee"))
+            })
+        }
+    });
+    let page = at(&opened, "Connections");
+    spin(&page, "Most peers").set_value(3.0);
+    let dialog = find::<adw::Dialog>(&opened.window, &|_| true).unwrap();
+    during.replace(Some(Box::new(move || dialog.force_close())));
+    click(&page, "Save");
+    until("a toast", || {
+        find::<gtk::Label>(&opened.window, &|l| {
+            l.is_mapped() && l.label().starts_with("Couldn't save your changes: ")
+        })
+    });
+    opened.window.destroy();
+}
+
+fn settings_drop_what_still_loads(app: &adw::Application) {
+    let opened = open(app, "chat", |method, _| {
+        is::<chat_rpc::GetEmote>(method).then_some(Reply::Pending)
+    });
+    go(&opened, &["test", "Emotes", "PEPE"]);
+    let page = at(&opened, "Emote");
+    let text = find::<gtk::TextView>(&page, &|t| t.is_mapped())
+        .unwrap()
+        .downgrade();
+    drop(page);
+    find::<adw::Dialog>(&opened.window, &|_| true)
+        .unwrap()
+        .force_close();
+    settle(600);
+    assert!(text.upgrade().is_none(), "its rows are held");
     opened.window.destroy();
 }

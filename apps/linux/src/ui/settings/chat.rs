@@ -510,8 +510,9 @@ fn emote_row(
     let check = gtk::CheckButton::builder()
         .active(emotes.picked.borrow().contains(&id))
         .valign(gtk::Align::Center)
-        .tooltip_text(format!("Select {}", e.name))
         .build();
+    let label = format!("Select {}", e.name);
+    check.update_property(&[gtk::accessible::Property::Label(&label)]);
     let weak = Rc::downgrade(emotes);
     check.connect_toggled(move |check| {
         if let Some(emotes) = weak.upgrade() {

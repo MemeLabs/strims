@@ -69,8 +69,9 @@ pub struct Ctx {
     pub networks: Store<Networks>,
     pub chat: Store<Settings>,
     pub prefs: Store<Prefs>,
-    /// Weak, as the views in the overlay hold this.
-    toasts: glib::WeakRef<adw::ToastOverlay>,
+    /// The window's and those over it, from the lowest. Weak, as the views
+    /// in the overlay hold this.
+    toasts: Vec<glib::WeakRef<adw::ToastOverlay>>,
     go: Rc<RefCell<Option<Rc<dyn Fn(Go)>>>>,
 }
 
@@ -89,7 +90,7 @@ impl Ctx {
             networks: Store::default(),
             chat: Store::default(),
             prefs,
-            toasts: toasts.downgrade(),
+            toasts: vec![toasts.downgrade()],
             go: Rc::default(),
         }
     }
@@ -122,17 +123,18 @@ impl Ctx {
     }
 
     pub fn show_toast(&self, toast: adw::Toast) {
-        if let Some(toasts) = self.toasts.upgrade() {
+        let toasts: Vec<_> = self.toasts.iter().filter_map(|t| t.upgrade()).collect();
+        let shown = toasts.iter().rfind(|t| t.is_mapped() && t.is_sensitive());
+        if let Some(toasts) = shown.or(toasts.first()) {
             toasts.add_toast(toast);
         }
     }
 
-    /// The same session, its toasts shown on `toasts`.
+    /// The same session, its toasts shown on `toasts` while it shows.
     pub fn with_toasts(&self, toasts: &adw::ToastOverlay) -> Ctx {
-        Ctx {
-            toasts: toasts.downgrade(),
-            ..self.clone()
-        }
+        let mut ctx = self.clone();
+        ctx.toasts.push(toasts.downgrade());
+        ctx
     }
 
     /// Calls `M`, saying "`failed`: why" in a toast if it fails.

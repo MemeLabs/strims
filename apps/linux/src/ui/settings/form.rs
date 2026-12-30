@@ -15,7 +15,7 @@ use strims_proto::service::UnaryMethod;
 
 use super::fields::{Field, Row, texts};
 use crate::api::ApiError;
-use crate::ui::{Ctx, confirm, icon_button};
+use crate::ui::{Ctx, confirm, icon_button, spawn_for};
 
 /// The settings' navigation. Clones share it.
 #[derive(Clone)]
@@ -27,6 +27,7 @@ pub struct Nav {
 
 impl Nav {
     pub fn push(&self, page: &Page) {
+        page.form.0.ctx.replace(Some(self.ctx.clone()));
         if let Some(view) = self.view.upgrade() {
             view.push(&page.page);
         }
@@ -46,6 +47,7 @@ impl Nav {
 
     /// Puts `page` in the place of the one shown.
     pub fn replace(&self, page: &Page) {
+        page.form.0.ctx.replace(Some(self.ctx.clone()));
         if let Some(view) = self.view.upgrade() {
             let mut stack: Vec<adw::NavigationPage> = view
                 .navigation_stack()
@@ -150,15 +152,18 @@ impl Page {
 
     /// Runs `load` each time the page shows: first, and again when one over
     /// it closes. It is given what loads the page again. The form can't be
-    /// used until it succeeds.
+    /// used until it succeeds. What still loads as the page goes is dropped,
+    /// with the rows it holds.
     pub fn on_show<F>(&self, load: impl Fn(Rc<dyn Fn()>) -> F + 'static)
     where
         F: Future<Output = Result<(), ApiError>> + 'static,
     {
         let form = Rc::downgrade(&self.form.0);
+        let page = self.page.downgrade();
         let loader = Rc::new(Loader(Box::new(move |reload| {
+            let Some(page) = page.upgrade() else { return };
             let (load, form) = (load(reload), form.clone());
-            glib::spawn_future_local(async move {
+            spawn_for(&page, async move {
                 let res = load.await;
                 if let Some(form) = form.upgrade() {
                     form.loaded(res.err().as_ref());
@@ -277,6 +282,7 @@ type Sender = Rc<dyn Fn() -> Local<Result<Box<dyn FnOnce()>, ApiError>>>;
 /// A field of a form, and the line under it that says what is wrong.
 struct Entry {
     row: gtk::Widget,
+    input: gtk::Widget,
     group: adw::PreferencesGroup,
     line: adw::PreferencesRow,
     label: gtk::Label,
@@ -302,6 +308,8 @@ pub struct Inner {
     button: RefCell<Option<gtk::Button>>,
     sender: RefCell<Option<Sender>>,
     loader: RefCell<Weak<Loader>>,
+    /// Says why it wasn't sent once its page is gone.
+    ctx: RefCell<Option<Ctx>>,
     /// Its values are what is stored, or it has none to load.
     ready: Cell<bool>,
     sending: Cell<bool>,
@@ -343,6 +351,7 @@ impl Default for Form {
             button: RefCell::default(),
             sender: RefCell::default(),
             loader: RefCell::new(Weak::new()),
+            ctx: RefCell::default(),
             ready: Cell::new(true),
             sending: Cell::new(false),
             filling: Cell::new(false),
@@ -394,6 +403,7 @@ impl Form {
             self.watch(*field, &row, &line);
             self.0.entries.borrow_mut().push(Entry {
                 row,
+                input: field.input(),
                 group: group.clone(),
                 line,
                 label,
@@ -425,7 +435,7 @@ impl Form {
             let weak = weak.clone();
             move |why| {
                 if let Some(form) = weak.upgrade() {
-                    form.mark_line(key.upgrade().as_ref(), Some(why));
+                    form.tell(key.upgrade().as_ref(), why);
                 }
             }
         }));
@@ -589,18 +599,27 @@ impl Inner {
             e.line.set_visible(why.is_some());
             if why.is_some() {
                 e.row.add_css_class("error");
-                e.row.update_state(&[gtk::accessible::State::Invalid(
+                e.input.update_state(&[gtk::accessible::State::Invalid(
                     gtk::AccessibleInvalidState::True,
                 )]);
-                e.row
+                e.input
                     .update_relation(&[gtk::accessible::Relation::DescribedBy(&[e
                         .label
                         .upcast_ref()])]);
             } else {
                 e.row.remove_css_class("error");
-                e.row.reset_state(gtk::AccessibleState::Invalid);
-                e.row.reset_relation(gtk::AccessibleRelation::DescribedBy);
+                e.input.reset_state(gtk::AccessibleState::Invalid);
+                e.input.reset_relation(gtk::AccessibleRelation::DescribedBy);
             }
+        }
+    }
+
+    /// As [`mark_line`](Self::mark_line), for a field that may not have the
+    /// focus: a screen reader says it.
+    fn tell(&self, line: Option<&adw::PreferencesRow>, why: &str) {
+        self.mark_line(line, Some(why));
+        if let Some(line) = line {
+            announce(line.upcast_ref(), why);
         }
     }
 
@@ -619,7 +638,7 @@ impl Inner {
             if let Some(why) = check().await
                 && form.edits.get() == edits
             {
-                form.mark_line(Some(&line), Some(&why));
+                form.tell(Some(&line), &why);
             }
         });
     }
@@ -633,6 +652,9 @@ impl Inner {
         };
         self.sending.set(true);
         self.error.set_visible(false);
+        let button = self.button.borrow().clone();
+        // It loses the focus while it can't be used.
+        let button = button.filter(gtk::prelude::WidgetExt::has_focus);
         self.refresh();
         let form = self.clone();
         glib::spawn_future_local(async move {
@@ -650,12 +672,33 @@ impl Inner {
             match res {
                 Some(Ok(done)) => done(),
                 Some(Err(e)) => {
-                    form.error.set_label(&e.to_string());
+                    let why = e.to_string();
+                    form.error.set_label(&why);
                     form.error.set_visible(true);
+                    if form.error.is_mapped() && form.error.is_sensitive() {
+                        announce(form.error.upcast_ref(), &why);
+                    } else if let Some(ctx) = &*form.ctx.borrow() {
+                        ctx.toast(&format!("Couldn't save your changes: {why}"));
+                    }
                 }
                 None => {}
             }
+            if let Some(button) = button
+                && button.root().is_some_and(|r| r.focus().is_none())
+            {
+                form.refocus(&button);
+            }
         });
+    }
+
+    /// Gives the focus back to the button, or what is before it.
+    fn refocus(&self, button: &gtk::Button) {
+        if !button.grab_focus() {
+            let last = self.entries.borrow().last().map(|e| e.input.clone());
+            if let Some(input) = last {
+                input.grab_focus();
+            }
+        }
     }
 
     /// Marks every wrong field, and goes to the first.
@@ -693,6 +736,11 @@ pub fn required(text: &str, why: &str) -> Option<String> {
     text.trim().is_empty().then(|| why.to_owned())
 }
 
+/// Has a screen reader say what shows away from the focus.
+fn announce(at: &gtk::Widget, what: &str) {
+    at.announce(what, gtk::AccessibleAnnouncementPriority::Medium);
+}
+
 /// A group whose rows are what a call listed.
 #[derive(Clone)]
 pub struct List {
@@ -710,8 +758,18 @@ impl List {
         }
     }
 
+    /// Lists `rows`. The user stays where they were in the list.
     pub fn set(&self, rows: Vec<adw::ActionRow>) {
-        for row in self.rows.take() {
+        let old = self.rows.take();
+        let focus = self.group.root().and_then(|r| r.focus());
+        let at = focus.and_then(|f| old.iter().position(|r| f == *r || f.is_ancestor(r)));
+        let scroll = self
+            .group
+            .ancestor(gtk::ScrolledWindow::static_type())
+            .and_downcast::<gtk::ScrolledWindow>()
+            .map(|s| s.vadjustment());
+        let top = scroll.as_ref().map(AdjustmentExt::value);
+        for row in old {
             self.group.remove(&row);
         }
         let mut rows: Vec<gtk::Widget> = rows.into_iter().map(Cast::upcast).collect();
@@ -726,6 +784,12 @@ impl List {
         }
         for row in &rows {
             self.group.add(row);
+        }
+        if let Some(row) = at.and_then(|at| rows.get(at).or(rows.last())) {
+            row.grab_focus();
+        }
+        if let (Some(scroll), Some(top)) = (scroll, top) {
+            scroll.set_value(top);
         }
         self.rows.replace(rows);
     }
@@ -782,6 +846,7 @@ impl Actions {
             .valign(gtk::Align::Center)
             .css_classes(["flat"])
             .build();
+        button.update_property(&[gtk::accessible::Property::Label("Actions")]);
         button.insert_action_group("row", Some(&group));
         row.add_suffix(&button);
         Actions {

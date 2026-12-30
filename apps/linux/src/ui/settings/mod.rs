@@ -129,9 +129,9 @@ pub fn build(ctx: &Ctx, page: &str) -> adw::Dialog {
             };
             let page = build(&nav);
             page.page.set_tag(Some("root"));
-            view.push(&page.page);
+            nav.push(&page);
             if let Some(form) = form {
-                view.push(&form(&nav).page);
+                nav.push(&form(&nav));
             }
             split.set_content(Some(
                 &adw::NavigationPage::builder()
@@ -177,6 +177,8 @@ pub fn build(ctx: &Ctx, page: &str) -> adw::Dialog {
     dialog.add_breakpoint(narrow);
     // Its pages hold the navigation, and the navigation them.
     dialog.connect_closed(move |_| {
+        // It says nothing more as it goes.
+        toasts.set_sensitive(false);
         let split = split.clone();
         glib::idle_add_local_once(move || split.set_content(None::<&adw::NavigationPage>));
     });

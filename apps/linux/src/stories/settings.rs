@@ -149,13 +149,15 @@ fn steps_in(
     steps: &'static [Do],
 ) -> After {
     let (_, shell) = shell(root, prefs, world);
-    let root = root.clone();
+    // Its window may close before the last step.
+    let root = root.downgrade();
     Box::new(move || {
         shell.open_settings(page);
         gtk::glib::spawn_future_local(async move {
             for step in steps {
                 gtk::glib::timeout_future(std::time::Duration::from_millis(350)).await;
-                let dialog = root.root().and_then(|w| find::<adw::Dialog>(&w, &|_| true));
+                let window = root.upgrade().and_then(|r| r.root());
+                let dialog = window.and_then(|w| find::<adw::Dialog>(&w, &|_| true));
                 let Some(dialog) = dialog else { return };
                 take(&dialog, step);
             }

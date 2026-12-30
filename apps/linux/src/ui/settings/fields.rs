@@ -31,6 +31,12 @@ pub trait Field: Row {
     /// Runs `f` with why a value the user gave wasn't taken.
     fn on_refuse(&self, _f: Rc<dyn Fn(&str)>) {}
 
+    /// What has the focus as the user edits it.
+    fn input(&self) -> gtk::Widget {
+        let row = self.widget();
+        texts(&row).pop().map_or(row, Cast::upcast)
+    }
+
     /// A row that goes under it.
     fn under(&self) -> Option<gtk::Widget> {
         None
@@ -361,6 +367,10 @@ impl Row for TextArea {
 }
 
 impl Field for TextArea {
+    fn input(&self) -> gtk::Widget {
+        self.view.clone().upcast()
+    }
+
     fn on_edit(&self, f: Rc<dyn Fn()>) {
         self.view.buffer().connect_changed(move |_| f());
     }
@@ -371,6 +381,7 @@ impl Field for TextArea {
 pub struct Words {
     entry: adw::EntryRow,
     line: adw::PreferencesRow,
+    buttons: gtk::Box,
     known: Rc<RefCell<Vec<String>>>,
     stored: Rc<RefCell<(String, Vec<String>)>>,
 }
@@ -386,8 +397,14 @@ impl Words {
             .margin_end(12)
             .build();
         buttons.update_property(&[gtk::accessible::Property::Label("Suggestions")]);
-        let line = adw::PreferencesRow::builder()
+        // Those that don't fit scroll.
+        let scroll = gtk::ScrolledWindow::builder()
             .child(&buttons)
+            .hscrollbar_policy(gtk::PolicyType::External)
+            .vscrollbar_policy(gtk::PolicyType::Never)
+            .build();
+        let line = adw::PreferencesRow::builder()
+            .child(&scroll)
             .activatable(false)
             .focusable(false)
             .visible(false)
@@ -395,6 +412,7 @@ impl Words {
         let words = Words {
             entry: entry.clone(),
             line: line.clone(),
+            buttons: buttons.clone(),
             known: Rc::default(),
             stored: Rc::default(),
         };
@@ -410,9 +428,7 @@ impl Words {
     /// Suggests from `known`.
     pub fn suggest(&self, known: Vec<String>) {
         self.known.replace(known);
-        if let Some(buttons) = self.line.child().and_downcast::<gtk::Box>() {
-            offer(&self.entry, &self.line, &buttons, &self.known.borrow());
-        }
+        offer(&self.entry, &self.line, &self.buttons, &self.known.borrow());
     }
 
     pub fn set(&self, words: &[String]) {
@@ -460,6 +476,7 @@ fn offer(entry: &adw::EntryRow, line: &adw::PreferencesRow, buttons: &gtk::Box, 
         let label = gtk::Label::builder()
             .label(word)
             .ellipsize(gtk::pango::EllipsizeMode::End)
+            .width_chars(i32::try_from(word.chars().count().min(12)).unwrap_or(12))
             .max_width_chars(12)
             .build();
         let button = gtk::Button::builder()
@@ -567,6 +584,7 @@ pub fn css_color(title: &str) -> adw::EntryRow {
     let row = entry(title);
     let button = color_button();
     button.set_tooltip_text(Some("Pick a color"));
+    button.update_property(&[gtk::accessible::Property::Label("Pick a color")]);
     row.add_suffix(&button);
     let setting = Rc::new(Cell::new(false));
     row.connect_changed({
