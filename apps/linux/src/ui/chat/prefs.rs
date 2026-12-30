@@ -121,6 +121,19 @@ const GROUPS: &[(&str, &[(&str, Get, Set)])] = &[
     ),
 ];
 
+/// Changes the chat settings here and on the node.
+pub fn save(ctx: &Ctx, change: impl FnOnce(&mut UiConfig)) {
+    // Kept at once, for a second change before the node answers.
+    let config = ctx.chat.update(|s| {
+        change(&mut s.config);
+        s.config.clone()
+    });
+    let req = SetUiConfigRequest {
+        ui_config: Some(config),
+    };
+    ctx.send::<SetUiConfig>(req, "Couldn't save the chat settings");
+}
+
 pub fn build(ctx: &Ctx) -> gtk::Widget {
     let page = adw::PreferencesPage::new();
     // Rows follow the config without saving it again.
@@ -131,18 +144,9 @@ pub fn build(ctx: &Ctx) -> gtk::Widget {
             if following.get() {
                 return;
             }
-            let mut config = ctx.chat.get().config.clone();
-            change(&mut config);
-            // Kept at once, for a second change before the node answers.
             following.set(true);
-            ctx.chat.update(|s| s.config = config.clone());
+            self::save(&ctx, change);
             following.set(false);
-            ctx.send::<SetUiConfig>(
-                SetUiConfigRequest {
-                    ui_config: Some(config),
-                },
-                "Couldn't save the chat settings",
-            );
         }
     });
     for (title, rows) in GROUPS {

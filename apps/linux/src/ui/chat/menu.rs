@@ -164,7 +164,8 @@ fn rooms(ctx: &Ctx, panel: &Panel) -> gtk::Widget {
 
 /// What the whispers' page shows.
 struct Whispers {
-    stack: gtk::Stack,
+    /// Weak, as it holds this.
+    stack: glib::WeakRef<gtk::Stack>,
     threads: adw::PreferencesGroup,
     people: adw::PreferencesGroup,
     rows: RefCell<Vec<(adw::PreferencesGroup, adw::ActionRow)>>,
@@ -179,7 +180,7 @@ fn whispers(ctx: &Ctx, panel: &Panel) -> gtk::Widget {
         "People on your networks show here to whisper to",
     );
     let page = Rc::new(Whispers {
-        stack: stack.clone(),
+        stack: stack.downgrade(),
         threads: adw::PreferencesGroup::builder().title("Whispers").build(),
         people: adw::PreferencesGroup::builder().title("Chatters").build(),
         rows: RefCell::default(),
@@ -261,8 +262,9 @@ impl Whispers {
         self.threads.set_visible(!threads.is_empty());
         self.people.set_visible(!people.is_empty());
         let empty = threads.is_empty() && people.is_empty();
-        self.stack
-            .set_visible_child_name(if empty { "empty" } else { "groups" });
+        if let Some(stack) = self.stack.upgrade() {
+            stack.set_visible_child_name(if empty { "empty" } else { "groups" });
+        }
     }
 
     fn thread_row(
@@ -309,7 +311,7 @@ impl Whispers {
             }
         });
         let delete: Rc<dyn Fn()> = Rc::new({
-            let (ctx, stack) = (ctx.clone(), self.stack.downgrade());
+            let (ctx, stack) = (ctx.clone(), self.stack.clone());
             let (peer_key, alias) = (t.peer_key.clone(), t.alias.clone());
             move || {
                 if let Some(stack) = stack.upgrade() {

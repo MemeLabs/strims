@@ -294,10 +294,9 @@ pub fn peer_networks(users: &FrontendGetUsersResponse, peer_key: &[u8]) -> Vec<V
         .collect()
 }
 
-/// The network to whisper to a peer over: one it is `on`, the `last` one
-/// used if it can be, else that one, else the first of the user's.
+/// The network to whisper to a peer over: of those it is `on`, or of the
+/// user's while it is away, the `last` one used, else the first.
 pub fn whisper_network(on: &[Vec<u8>], last: Option<&[u8]>, mine: &[Vec<u8>]) -> Vec<u8> {
-    let last = last.filter(|l| mine.iter().any(|m| m == l));
     let among = if on.is_empty() { mine } else { on };
     last.filter(|l| among.iter().any(|n| n == l))
         .or(among.first().map(Vec::as_slice))
