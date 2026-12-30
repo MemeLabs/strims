@@ -31,7 +31,9 @@ FILES = [
     *(f"css/filter-effects/animation/filter-interpolation-00{i}.html" for i in range(1, 5)),
     "css/css-color/animation/opacity-interpolation.html",
     *(f"css/css-backgrounds/animations/background-{n}-interpolation.html"
-      for n in ("color", "position", "size")),
+      for n in ("color", "position", "position-x", "position-y", "size")),
+    "css/css-backgrounds/animations/box-shadow-interpolation.html",
+    "css/css-borders/animations/border-radius-interpolation.html",
     *(f"css/css-masking/animations/{n}.html"
       for n in ("clip-path-interpolation-001", "clip-path-interpolation-002", "mask-position-interpolation")),
 ]

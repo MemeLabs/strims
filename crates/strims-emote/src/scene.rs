@@ -10,7 +10,9 @@ use crate::anim::Ms;
 use crate::geom::{Matrix, Polygon, Rect, about, flatten};
 use crate::image::Image;
 use crate::style::{Style, nth};
-use crate::value::{Filter, Gradient, Len, LineHeight, Picture, Rgba, Size, Visible};
+use crate::value::{
+    Cast, Corners, Filter, Gradient, Len, LineHeight, Outline, Picture, Repeat, Rgba, Size, Visible,
+};
 
 /// The most copies of an image drawn one by one to fill a box.
 const MAX_TILES: usize = 64;
@@ -34,7 +36,19 @@ pub enum Kind {
     Image(Image, Rect),
     /// Fills from the bottom up.
     Fills(Vec<Fill>),
+    Shadow(Shadow),
     Group(Group),
+}
+
+/// A box's shadow.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shadow {
+    pub shape: Polygon,
+    /// The box, under which it isn't seen.
+    pub hole: Polygon,
+    /// Its standard deviation.
+    pub blur: f32,
+    pub color: Rgba,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -56,9 +70,10 @@ pub struct Mask {
 pub struct Fill {
     /// What's painted.
     pub area: Rect,
-    /// One copy, and which ways it repeats.
+    /// One copy, which ways it repeats, and from one copy to the next.
     pub tile: Rect,
     pub repeat: (bool, bool),
+    pub pitch: (f32, f32),
     pub blend: BlendMode,
     pub paint: Paint,
 }
@@ -365,24 +380,23 @@ impl Painter<'_> {
         );
         let matrix = into.matrix.of(Matrix::translate(rect.x, rect.y)).of(turned);
         let moving = into.moving || b.moving;
+        let edge = edge(own, s.border_radius);
         let mut painted: Vec<Item> = Vec::new();
         if s.visibility == Visible(true) {
-            painted = backgrounds(s, own, self.view);
+            painted = shadows(s, own, &edge);
+            painted.extend(backgrounds(s, own, self.view).into_iter().map(|mut item| {
+                if s.border_radius != Corners::default() {
+                    item.clip = meet(item.clip.as_ref(), Some(edge.clone()));
+                }
+                item
+            }));
             if let Some((image, mut at)) = text {
                 (at.x, at.y) = (at.x + s.padding_left.of(0.0), at.y + s.padding_top.of(0.0));
                 painted.push(Item::new(Kind::Image(image, at)));
             }
         }
-        let inner_clip = s.clipped.then(|| Polygon::from(own));
-        let shape = (!s.clip_path.0.is_empty()).then(|| {
-            Polygon(
-                s.clip_path
-                    .0
-                    .iter()
-                    .map(|[x, y]| (x.of(own.width), y.of(own.height)))
-                    .collect(),
-            )
-        });
+        let inner_clip = s.clipped.then(|| edge.clone());
+        let shape = outline(&s.clip_path, own);
         let z = s.z_index.unwrap_or(0);
         let stacks = s.z_index.is_some()
             || s.opacity < 1.0
@@ -390,7 +404,7 @@ impl Painter<'_> {
             || s.blend != BlendMode::SourceOver
             || !(s.transform.is_empty()
                 && s.filter.is_empty()
-                && s.clip_path.0.is_empty()
+                && s.clip_path == Outline::None
                 && s.mask_image.is_empty())
             || b.moving;
         if !stacks {
@@ -437,7 +451,7 @@ impl Painter<'_> {
                 area: own,
                 fills: fills(
                     &s.mask_image,
-                    &s.mask_position,
+                    (&s.mask_x, &s.mask_y),
                     &s.mask_size,
                     &s.mask_repeat,
                     &[],
@@ -463,6 +477,89 @@ impl Painter<'_> {
     }
 }
 
+/// A box's radii in px.
+fn radii(corners: Corners, area: Rect) -> [(f32, f32); 4] {
+    corners
+        .0
+        .map(|[x, y]| (x.of(area.width).max(0.0), y.of(area.height).max(0.0)))
+}
+
+fn edge(area: Rect, corners: Corners) -> Polygon {
+    match corners == Corners::default() {
+        true => area.into(),
+        false => Polygon::rounded(area, radii(corners, area)),
+    }
+}
+
+fn outline(clip: &Outline, area: Rect) -> Option<Polygon> {
+    let (width, height) = (area.width, area.height);
+    match clip {
+        Outline::None => None,
+        Outline::Polygon(points) => Some(Polygon(
+            points
+                .iter()
+                .map(|[x, y]| (x.of(width), y.of(height)))
+                .collect(),
+        )),
+        Outline::Inset([top, right, bottom, left], corners) => {
+            // Sides that pass each other meet instead.
+            let pair = |near: Len, far: Len, side: f32| {
+                let (near, far) = (near.of(side), far.of(side));
+                let k = if near + far > side {
+                    side / (near + far)
+                } else {
+                    1.0
+                };
+                (near * k, side - far * k)
+            };
+            let (x, y) = (pair(*left, *right, width), pair(*top, *bottom, height));
+            let inside = Rect::between(x.0, y.0, x.1, y.1);
+            Some(Polygon::rounded(inside, radii(*corners, area)))
+        }
+    }
+}
+
+/// What `s` casts from a box at `area`, whose edge is `edge`, the first shadow
+/// on top.
+fn shadows(s: &Style, area: Rect, edge: &Polygon) -> Vec<Item> {
+    let radii = radii(s.border_radius, area);
+    // Under a solid box the shadow goes on a little, so no seam shows.
+    let hole = match s.background_color.a >= 1.0 && area.width > 2.0 && area.height > 2.0 {
+        true => Polygon::rounded(
+            area.grow(-1.0),
+            radii.map(|(x, y)| ((x - 1.0).max(0.0), (y - 1.0).max(0.0))),
+        ),
+        false => edge.clone(),
+    };
+    let shadow = |c: &Cast| {
+        let grown = Rect {
+            x: area.x + c.x,
+            y: area.y + c.y,
+            ..area
+        }
+        .grow(c.spread);
+        if grown.is_empty() || c.color.a <= 0.0 {
+            return None;
+        }
+        // Corners near square stay so however far the shadow spreads.
+        let round = |r: f32| {
+            let near = r / c.spread.max(1e-6);
+            let k = match near < 1.0 {
+                true => 1.0 + (near - 1.0).powi(3),
+                false => 1.0,
+            };
+            (r + c.spread * k).max(0.0)
+        };
+        Some(Item::new(Kind::Shadow(Shadow {
+            shape: Polygon::rounded(grown, radii.map(|(x, y)| (round(x), round(y)))),
+            hole: hole.clone(),
+            blur: c.blur,
+            color: c.color,
+        })))
+    };
+    s.box_shadow.iter().rev().filter_map(shadow).collect()
+}
+
 fn sorted(mut pile: Pile) -> Vec<Item> {
     pile.sort_by_key(|(z, _)| *z);
     pile.into_iter().map(|(_, item)| item).collect()
@@ -471,9 +568,9 @@ fn sorted(mut pile: Pile) -> Vec<Item> {
 /// The fills of a list of backgrounds or masks on `area`, bottom one first.
 fn fills(
     images: &[Picture],
-    positions: &[[Len; 2]],
+    (xs, ys): (&[Len], &[Len]),
     sizes: &[Size],
-    repeats: &[(bool, bool)],
+    repeats: &[(Repeat, Repeat)],
     blends: &[BlendMode],
     area: Rect,
     view: View,
@@ -514,21 +611,35 @@ fn fills(
                 (nw * k, nh * k)
             }
         };
-        let [x, y] = nth(positions, i).unwrap_or([Len::ZERO; 2]);
+        if !(width > 0.0 && height > 0.0) || area.is_empty() {
+            continue;
+        }
+        // Where copies start, whether there are more, and how far apart.
+        let along = |repeat: Repeat, at: Option<Len>, side: f32, size: f32| {
+            let copies = (side / size + 1e-3).floor();
+            match repeat {
+                Repeat::Space if copies >= 2.0 => (0.0, true, (side - size) / (copies - 1.0)),
+                _ => (
+                    at.unwrap_or(Len::ZERO).of(side - size),
+                    repeat == Repeat::Yes,
+                    size,
+                ),
+            }
+        };
+        let (across, down) = nth(repeats, i).unwrap_or((Repeat::Yes, Repeat::Yes));
+        let (x, more_x, pitch_x) = along(across, nth(xs, i), area.width, width);
+        let (y, more_y, pitch_y) = along(down, nth(ys, i), area.height, height);
         let tile = Rect {
-            x: area.x + x.of(area.width - width),
-            y: area.y + y.of(area.height - height),
+            x: area.x + x,
+            y: area.y + y,
             width,
             height,
         };
-        if tile.is_empty() || area.is_empty() {
-            continue;
-        }
-        let repeat = nth(repeats, i).unwrap_or((true, true));
         out.push(Fill {
             area,
             tile,
-            repeat,
+            repeat: (more_x, more_y),
+            pitch: (pitch_x, pitch_y),
             blend: nth(blends, i).unwrap_or(BlendMode::SourceOver),
             paint,
         });
@@ -540,7 +651,7 @@ fn fills(
 fn backgrounds(s: &Style, area: Rect, view: View) -> Vec<Item> {
     let mut all = fills(
         &s.background_image,
-        &s.background_position,
+        (&s.background_x, &s.background_y),
         &s.background_size,
         &s.background_repeat,
         &s.background_blend,
@@ -555,6 +666,7 @@ fn backgrounds(s: &Style, area: Rect, view: View) -> Vec<Item> {
                 area,
                 tile: area,
                 repeat: (false, false),
+                pitch: (area.width, area.height),
                 blend: BlendMode::SourceOver,
                 paint,
             },
@@ -593,22 +705,36 @@ fn plain(fills: &[Fill], area: Rect) -> Option<Vec<Item>> {
 /// The copies of a fill's tile that show.
 pub fn tiles(fill: &Fill) -> impl Iterator<Item = Rect> + '_ {
     let Fill {
-        area, tile, repeat, ..
+        area,
+        tile,
+        repeat,
+        pitch,
+        ..
     } = fill;
-    let span = |repeats: bool, start: f32, size: f32, from: f32, to: f32| {
+    let span = |repeats: bool, start: f32, size: f32, pitch: f32, from: f32, to: f32| {
         // Within a thousandth of a px is not showing.
         let (from, to) = (from + 1e-3, to - 1e-3);
         match repeats {
-            true => ((from - start) / size).floor() as i32..((to - start) / size).ceil() as i32,
+            true => {
+                ((from - start - size) / pitch).floor() as i32 + 1
+                    ..((to - start) / pitch).ceil() as i32
+            }
             false => 0..i32::from(start < to && start + size > from),
         }
     };
-    let xs = span(repeat.0, tile.x, tile.width, area.x, area.right());
-    let ys = span(repeat.1, tile.y, tile.height, area.y, area.bottom());
+    let xs = span(repeat.0, tile.x, tile.width, pitch.0, area.x, area.right());
+    let ys = span(
+        repeat.1,
+        tile.y,
+        tile.height,
+        pitch.1,
+        area.y,
+        area.bottom(),
+    );
     ys.flat_map(move |j| {
         xs.clone().map(move |i| Rect {
-            x: tile.x + i as f32 * tile.width,
-            y: tile.y + j as f32 * tile.height,
+            x: tile.x + i as f32 * pitch.0,
+            y: tile.y + j as f32 * pitch.1,
             ..*tile
         })
     })

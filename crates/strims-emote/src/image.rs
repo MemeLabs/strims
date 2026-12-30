@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::anim::Ms;
 
 /// The most pixels along an image's side.
-pub const MAX_IMAGE_SIDE: u32 = 1 << 15;
+pub const MAX_IMAGE_SIDE: u32 = 1 << 16;
 /// The most frames in an animated PNG.
 pub const MAX_FRAMES: u32 = 512;
 /// The most bytes a PNG's frames can take once decoded.

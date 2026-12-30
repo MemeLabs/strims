@@ -10,38 +10,32 @@
 use crate::css::Sheet;
 use crate::geom::{Matrix, flatten};
 use crate::style::{Style, Value};
-use crate::value::{Body, Filter, Len, Outline, Rgba, Size};
+use crate::value::{Body, Corners, Filter, Len, Outline, Rgba, Size};
 
-/// The value a declaration sets, none if this crate doesn't read it.
-fn read(property: &str, css: &str) -> Option<Value> {
-    let css = match css {
-        // The initial value, which `none` or nothing at all leaves.
-        "initial" | "unset" => {
-            return crate::style::Prop::named(property).map(|p| Style::default().get(p));
-        }
-        css => format!(".this {{ {property}: {css} }}"),
-    };
+/// The values a declaration sets, none if this crate doesn't read it.
+fn read(property: &str, css: &str) -> Option<Vec<Value>> {
+    let css = format!(".this {{ {property}: {css} }}");
     let sheet = Sheet::scoped(&css, &"m".into(), &Default::default()).ok()?;
-    match &sheet.rules.first()?.decls.first()?.body {
-        Body::Set(v) => Some(v.clone()),
-        _ => None,
-    }
+    let decls = sheet.rules.first()?.decls.iter();
+    let values: Option<Vec<Value>> = decls
+        .map(|d| match &d.body {
+            Body::Set(v) => Some(v.clone()),
+            Body::Initial(p) => Some(Style::default().get(*p)),
+            _ => None,
+        })
+        .collect();
+    values.filter(|v| !v.is_empty())
 }
 
 /// What this crate leaves out: a property and a part of the table's values,
 /// which every table that isn't met has.
 const EXCEPTIONS: &[(&str, &str, &str)] = &[
-    ("transform", "neutral", "names no value"),
-    ("transform", "inherit", "its parent's value is the page's"),
+    ("*", "neutral", "names no value"),
+    ("*", "inherit", "its parent's value is the page's"),
     ("transform", "perspective(", "not read"),
     ("transform", "rotate3d(", "not read"),
     ("transform", "matrix3d(", "not read"),
     ("transform", "em)", "em outside font sizes isn't read"),
-    (
-        "transform",
-        "matrix(",
-        "matrices and unlike lists swap halfway",
-    ),
     (
         "transform",
         "rotateX(0deg) -> rotateY(",
@@ -57,15 +51,7 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "-> rotateZ(0deg)",
         "turns about two axes swap halfway",
     ),
-    ("transform-origin", "neutral", "names no value"),
-    (
-        "transform-origin",
-        "inherit",
-        "its parent's value is the page's",
-    ),
     ("transform-origin", " 5px", "depth isn't read"),
-    ("filter", "neutral", "names no value"),
-    ("filter", "inherit", "its parent's value is the page's"),
     ("filter", "mm)", "mm and cm aren't read"),
     ("filter", "currentcolor", "not read"),
     (
@@ -78,55 +64,43 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "#00FF00",
         "the test's own expectation is unclosed",
     ),
-    ("opacity", "neutral", "names no value"),
-    ("opacity", "inherit", "its parent's value is the page's"),
-    ("background-color", "neutral", "names no value"),
-    (
-        "background-color",
-        "inherit",
-        "its parent's value is the page's",
-    ),
     ("background-color", "currentcolor", "not read"),
-    ("background-position", "neutral", "names no value"),
-    (
-        "background-position",
-        "inherit",
-        "its parent's value is the page's",
-    ),
     (
         "background-position",
         "top 0px left 0px",
         "offsets from named edges aren't read",
     ),
-    ("background-size", "neutral", "names no value"),
-    (
-        "background-size",
-        "inherit",
-        "its parent's value is the page's",
-    ),
-    ("clip-path", "neutral", "names no value"),
-    ("clip-path", "inherit", "its parent's value is the page's"),
     ("clip-path", "circle(", "not read"),
     ("clip-path", "ellipse(", "not read"),
-    ("clip-path", "inset(", "not read"),
     ("clip-path", "nonzero", "fill rules aren't read"),
     ("clip-path", "evenodd", "fill rules aren't read"),
-    ("clip-path", "round", "round corners aren't read"),
     (
         "clip-path",
         "polygon(10px 20%, 30px 40%)",
         "a polygon of two points isn't read",
     ),
-    ("mask-position", "neutral", "names no value"),
-    (
-        "mask-position",
-        "inherit",
-        "its parent's value is the page's",
-    ),
     (
         "mask-position",
         "top 0px left 0px",
         "offsets from named edges aren't read",
+    ),
+    (
+        "clip-path",
+        "polygon(round",
+        "a polygon's round corners aren't read",
+    ),
+    ("box-shadow", "inset", "not read"),
+    ("box-shadow", "color(", "not read"),
+    ("box-shadow", "currentColor", "not read"),
+    (
+        "box-shadow",
+        "black -> -15px -10px 25px -4px;",
+        "a shadow with no colour isn't read",
+    ),
+    (
+        "border-top-left-radius",
+        "",
+        "only read for all corners at once",
     ),
 ];
 
@@ -147,15 +121,17 @@ fn values_mix_as_the_web_platform_tests_say() {
             let (Some(from), Some(to)) = &ends else {
                 return Some("isn't read".to_owned());
             };
-            let got = from.lerp(to, x);
-            let near = read(property, expect).is_some_and(|e| near(&got, &e));
+            let got: Vec<_> = from.iter().zip(to).map(|(a, b)| a.lerp(b, x)).collect();
+            let near = read(property, expect).is_some_and(|e| {
+                e.len() == got.len() && got.iter().zip(&e).all(|(g, e)| near(g, e))
+            });
             (!near).then(|| format!("at {x} is {got:?}, not {expect}"))
         });
-        let table = format!("{from} -> {to}");
+        let table = format!("{from} -> {to};");
         let mut excused = false;
         for (used, &(p, part, _)) in used.iter_mut().zip(EXCEPTIONS) {
             let expects = || at.iter().any(|a| a[1].as_str().unwrap().contains(part));
-            if p == property && (table.contains(part) || expects()) {
+            if (p == "*" || p == property) && (table.contains(part) || expects()) {
                 excused = true;
                 *used = true;
             }
@@ -170,7 +146,7 @@ fn values_mix_as_the_web_platform_tests_say() {
     assert!(wrong.is_empty(), "{met} met\n{}", wrong.join("\n"));
     let idle: Vec<_> = EXCEPTIONS.iter().zip(&used).filter(|(_, u)| !**u).collect();
     assert!(idle.is_empty(), "these excuse nothing: {idle:?}");
-    assert_eq!(met, 88);
+    assert_eq!(met, 117);
 }
 
 /// Every number in a value, with what kind of thing they are.
@@ -219,12 +195,37 @@ fn numbers(v: &Value) -> (String, Vec<f32>) {
         Value::BackgroundColor(c) => ("color".into(), color(c).to_vec()),
         Value::Opacity(n) => ("opacity".into(), vec![n * 100.0]),
         Value::TransformOrigin(p) => ("point".into(), p.iter().map(|l| l.of(50.0)).collect()),
-        Value::ClipPath(Outline(list))
-        | Value::BackgroundPosition(list)
-        | Value::MaskPosition(list) => (
+        Value::ClipPath(Outline::Polygon(list)) => (
             "points".into(),
             list.iter().flatten().flat_map(len).collect(),
         ),
+        Value::ClipPath(Outline::Inset(sides, Corners(round))) => (
+            "inset".into(),
+            sides
+                .iter()
+                .chain(round.iter().flatten())
+                .flat_map(len)
+                .collect(),
+        ),
+        Value::ClipPath(Outline::None) => ("none".into(), Vec::new()),
+        Value::BorderRadius(Corners(round)) => (
+            "corners".into(),
+            round.iter().flatten().flat_map(len).collect(),
+        ),
+        Value::BoxShadow(list) => (
+            "shadows".into(),
+            list.iter()
+                .flat_map(|c| {
+                    let [r, g, b, a] = color(&c.color);
+                    let places = [c.x, c.y, c.blur, c.spread].map(|v| v * 100.0);
+                    places.into_iter().chain([r, g, b, a])
+                })
+                .collect(),
+        ),
+        Value::BackgroundPositionX(list)
+        | Value::BackgroundPositionY(list)
+        | Value::MaskPositionX(list)
+        | Value::MaskPositionY(list) => ("places".into(), list.iter().flat_map(len).collect()),
         Value::BackgroundSize(list) => {
             let mut kinds = String::new();
             let mut out = Vec::new();
@@ -248,7 +249,11 @@ fn numbers(v: &Value) -> (String, Vec<f32>) {
 fn near(a: &Value, b: &Value) -> bool {
     let ((ka, a), (kb, b)) = (numbers(a), numbers(b));
     // The tests round colours to whole steps of 255.
-    let tolerance = if ka == "color" { 0.51 } else { 0.02 };
+    let tolerance = if ka == "color" || ka == "shadows" {
+        0.51
+    } else {
+        0.02
+    };
     ka == kb
         && a.len() == b.len()
         && a.iter()

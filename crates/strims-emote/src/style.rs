@@ -9,8 +9,8 @@ use tiny_skia::BlendMode;
 
 use crate::css::{Element, Keyframe, Part, Sheet, Specificity, Tok};
 use crate::value::{
-    self, Body, Decl, Direction, Fill, Filter, Len, Lerp, LineHeight, Outline, Picture, Rgba, Size,
-    Timing, Transform, Vars, Visible,
+    self, Body, Cast, Corners, Decl, Direction, Fill, Filter, Len, Lerp, LineHeight, Outline,
+    Picture, Repeat, Rgba, Size, Timing, Transform, Vars, Visible,
 };
 
 macro_rules! style {
@@ -35,7 +35,7 @@ macro_rules! style {
 
         impl Prop {
             pub fn named(name: &str) -> Option<Prop> {
-                match name.strip_prefix("-webkit-").unwrap_or(name) {
+                match name {
                     $($css => Some(Prop::$prop),)*
                     _ => None,
                 }
@@ -98,16 +98,20 @@ style! {
     Color "color" color: Rgba = Rgba { a: 1.0, ..Rgba::default() };
     Content "content" content: Option<String> = None;
     BackgroundImage "background-image" background_image: Vec<Picture> = Vec::new();
-    BackgroundPosition "background-position" background_position: Vec<[Len; 2]> = vec![[Len::ZERO; 2]];
+    BackgroundPositionX "background-position-x" background_x: Vec<Len> = vec![Len::ZERO];
+    BackgroundPositionY "background-position-y" background_y: Vec<Len> = vec![Len::ZERO];
     BackgroundSize "background-size" background_size: Vec<Size> = vec![Size::AUTO];
-    BackgroundRepeat "background-repeat" background_repeat: Vec<(bool, bool)> = Vec::new();
+    BackgroundRepeat "background-repeat" background_repeat: Vec<(Repeat, Repeat)> = Vec::new();
     BackgroundColor "background-color" background_color: Rgba = Rgba::default();
     BackgroundBlend "background-blend-mode" background_blend: Vec<BlendMode> = Vec::new();
     MaskImage "mask-image" mask_image: Vec<Picture> = Vec::new();
-    MaskPosition "mask-position" mask_position: Vec<[Len; 2]> = vec![[Len::ZERO; 2]];
+    MaskPositionX "-webkit-mask-position-x" mask_x: Vec<Len> = vec![Len::ZERO];
+    MaskPositionY "-webkit-mask-position-y" mask_y: Vec<Len> = vec![Len::ZERO];
     MaskSize "mask-size" mask_size: Vec<Size> = vec![Size::AUTO];
-    MaskRepeat "mask-repeat" mask_repeat: Vec<(bool, bool)> = Vec::new();
-    ClipPath "clip-path" clip_path: Outline = Outline(Vec::new());
+    MaskRepeat "mask-repeat" mask_repeat: Vec<(Repeat, Repeat)> = Vec::new();
+    ClipPath "clip-path" clip_path: Outline = Outline::None;
+    BorderRadius "border-radius" border_radius: Corners = Corners::default();
+    BoxShadow "box-shadow" box_shadow: Vec<Cast> = Vec::new();
     Filter "filter" filter: Vec<Filter> = Vec::new();
     Blend "mix-blend-mode" blend: BlendMode = BlendMode::SourceOver;
     Isolated "isolation" isolated: bool = false;
@@ -128,13 +132,7 @@ style! {
 impl Value {
     fn bounded(self) -> Value {
         use Value::*;
-        let size = |v: Len| match v.pct == 0.0 {
-            true => Len {
-                px: v.px.max(0.0),
-                ..v
-            },
-            false => v,
-        };
+        let size = Len::positive;
         let sizes = |list: Vec<Size>| {
             let bounded = |s| match s {
                 Size::Given(sides) => Size::Given(sides.map(|v| v.map(size))),
@@ -145,6 +143,11 @@ impl Value {
         match self {
             Opacity(v) => Opacity(v.clamp(0.0, 1.0)),
             Filter(list) => Filter(list.into_iter().map(value::Filter::bounded).collect()),
+            BorderRadius(v) => BorderRadius(v.bounded()),
+            BoxShadow(list) => BoxShadow(list.into_iter().map(Cast::bounded).collect()),
+            ClipPath(Outline::Inset(sides, round)) => {
+                ClipPath(Outline::Inset(sides, round.bounded()))
+            }
             FontSize(v) => FontSize(v.max(0.0)),
             Width(v) => Width(v.map(size)),
             Height(v) => Height(v.map(size)),
@@ -163,8 +166,43 @@ impl Value {
 impl Prop {
     /// Whether this names a property or shorthand this crate reads.
     pub fn known(name: &str) -> bool {
-        Prop::named(name).is_some()
-            || matches!(name, "margin" | "padding" | "background" | "animation")
+        Prop::all_named(name).is_some()
+    }
+
+    /// The properties a name or shorthand sets.
+    pub fn all_named(name: &str) -> Option<Vec<Prop>> {
+        use Prop::*;
+        Some(match name {
+            "margin" => vec![MarginTop, MarginRight, MarginBottom, MarginLeft],
+            "padding" => vec![PaddingTop, PaddingRight, PaddingBottom, PaddingLeft],
+            "background-position" => vec![BackgroundPositionX, BackgroundPositionY],
+            "mask-position" => vec![MaskPositionX, MaskPositionY],
+            "background" => vec![
+                BackgroundImage,
+                BackgroundPositionX,
+                BackgroundPositionY,
+                BackgroundSize,
+                BackgroundRepeat,
+                BackgroundColor,
+            ],
+            "animation" => vec![
+                AnimationName,
+                AnimationDuration,
+                AnimationDelay,
+                AnimationTiming,
+                AnimationCount,
+                AnimationDirection,
+                AnimationFill,
+                AnimationRunning,
+            ],
+            name => vec![Prop::named(name)?],
+        })
+    }
+
+    /// Whether an element without it has its parent's.
+    pub fn inherits(self) -> bool {
+        use Prop::*;
+        matches!(self, FontSize | LineHeight | Color | Visibility)
     }
 
     /// Whether a change of this only moves or fades what is already drawn.
@@ -274,19 +312,11 @@ pub fn compute(
     let mut named_by = usize::MAX;
     for (_, decl, sheet) in &found {
         for body in resolve(decl, &vars) {
-            match body {
-                Body::Set(value) => {
-                    if value.prop() == Prop::AnimationName {
-                        named_by = *sheet;
-                    }
-                    style.set(value);
+            if let Some(value) = settle(body, parent) {
+                if value.prop() == Prop::AnimationName {
+                    named_by = *sheet;
                 }
-                Body::Inherit(prop) => {
-                    style.set(
-                        parent.map_or_else(|| Style::default().get(prop), |p| p.style.get(prop)),
-                    );
-                }
-                _ => {}
+                style.set(value);
             }
         }
     }
@@ -299,7 +329,7 @@ pub fn compute(
         .filter_map(|(i, name)| {
             let timing = nth(&style.animation_timing, i).unwrap_or(Timing::EASE);
             Some(Animation {
-                tracks: tracks(frames(name)?, timing, &vars),
+                tracks: tracks(frames(name)?, timing, &vars, parent),
                 duration: nth(&style.animation_duration, i).unwrap_or(0.0),
                 delay: nth(&style.animation_delay, i).unwrap_or(0.0),
                 count: nth(&style.animation_count, i).unwrap_or(1.0),
@@ -332,17 +362,31 @@ fn resolve(decl: &Decl, vars: &Vars) -> Vec<Body> {
     }
 }
 
-fn tracks(frames: &[Keyframe], timing: Timing, vars: &Vars) -> Vec<Track> {
+/// What a declaration sets on a child of `parent`.
+fn settle(body: Body, parent: Option<&Computed>) -> Option<Value> {
+    match body {
+        Body::Set(value) => Some(value),
+        Body::Inherit(prop) => {
+            Some(parent.map_or_else(|| Style::default().get(prop), |p| p.style.get(prop)))
+        }
+        Body::Initial(prop) => Some(Style::default().get(prop)),
+        Body::Custom(..) | Body::Deferred(..) => None,
+    }
+}
+
+fn tracks(
+    frames: &[Keyframe],
+    timing: Timing,
+    vars: &Vars,
+    parent: Option<&Computed>,
+) -> Vec<Track> {
     let mut out: Vec<Track> = Vec::new();
     for frame in frames {
         let values: Vec<Value> = frame
             .decls
             .iter()
             .flat_map(|d| resolve(d, vars))
-            .filter_map(|b| match b {
-                Body::Set(v) => Some(v),
-                _ => None,
-            })
+            .filter_map(|b| settle(b, parent))
             .collect();
         let own = values.iter().rev().find_map(|v| match v {
             Value::AnimationTiming(t) => t.first().copied(),

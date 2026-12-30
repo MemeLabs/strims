@@ -197,6 +197,15 @@ fn decl() -> impl Strategy<Value = String> {
         (0u32..360)
             .prop_map(|v| format!("mask-image: linear-gradient({v}deg, black 20%, transparent)")),
         (5u32..95).prop_map(|v| format!("clip-path: polygon({v}% 0, 100% 100%, 0 80%)")),
+        (0u32..50, 0u32..9)
+            .prop_map(|(v, r)| format!("clip-path: inset({r}px {v}% 0 round {v}% {r}px)")),
+        (0u32..80).prop_map(|v| format!("border-radius: {v}% 4px")),
+        (-5i32..5, 0u32..9, -2i32..4, color.clone())
+            .prop_map(|(x, b, s, c)| format!("box-shadow: {x}px 1px {b}px {s}px {c}, 0 0 1px red")),
+        (-9i32..30).prop_map(|v| format!("background-position-x: {v}px")),
+        (3u32..15).prop_map(|v| format!("background-size: {v}px; background-repeat: space")),
+        prop::sample::select(vec!["transform", "background", "animation", "clip-path"])
+            .prop_map(|p| format!("{p}: initial")),
         (color, 0u32..20)
             .prop_map(|(c, p)| format!("background: linear-gradient({c}, blue {p}px)")),
         Just("overflow: hidden".to_owned()),

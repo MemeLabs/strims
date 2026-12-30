@@ -18,8 +18,8 @@ use std::sync::{Arc, LazyLock};
 use proptest::prelude::*;
 use strims_base::time::Duration;
 use strims_emote::{
-    Emote, EmoteError, Glyph, Glyphs, Image, Layer, LineMetrics, MAX_MODIFIERS, Modifier,
-    ModifierSource, NoGlyphs, Options, Source, Sprite, Textures, flatten,
+    Emote, EmoteError, Glyph, Glyphs, Image, Layer, LineMetrics, MAX_IMAGE_SIDE, MAX_MODIFIERS,
+    Modifier, ModifierSource, NoGlyphs, Options, Source, Sprite, Textures, flatten,
 };
 
 struct Sheet {
@@ -435,6 +435,33 @@ fn a_sprite_has_one_texture_a_frame() {
 }
 
 #[test]
+fn a_layer_holds_only_what_shows_of_the_widest_sheet() {
+    let (side, frames) = (64, MAX_IMAGE_SIDE / 64);
+    let source = Source {
+        name: "a",
+        images: vec![(image(side * frames, side), 2.0)],
+        sprite: Some(Sprite {
+            frame_count: frames,
+            duration: Duration::from_secs(10),
+            iteration_count: 1,
+            end_on_frame: 1,
+            loop_forever: true,
+            alternate_direction: false,
+        }),
+    };
+    for modifiers in ["", "wide", "love"] {
+        let mut emote = Emote::new(source.clone(), &named(modifiers), FOREVER).unwrap();
+        for ms in [0, 5000, 9999] {
+            for layer in at(&mut emote, ms) {
+                let texture = &layer.texture;
+                assert!(texture.width().max(texture.height()) <= 1024, "{modifiers}");
+            }
+        }
+    }
+    assert!(Image::from_rgba(MAX_IMAGE_SIDE + 1, 1, vec![0; 4 * 65537]).is_err());
+}
+
+#[test]
 fn a_finished_emote_rests() {
     let end = |emote: &Emote| {
         let mut t = Duration::ZERO;
@@ -621,6 +648,17 @@ fn sheet() -> impl Strategy<Value = String> {
         "0",
         "1",
         "-1",
+        "initial",
+        "unset",
+        "space",
+        "16384px -16384px 64px 16384px red",
+        "1px 1px 1e9px red",
+        "0 0 1px -16384px blue",
+        "1e9px 50% / 0 100%",
+        "inset(100% 1e9px -50% 16384px round 1e9%)",
+        "-webkit-radial-gradient(red, blue)",
+        "matrix(0, 0, 0, 0, 0, 0)",
+        "matrix(1e9, 1e9, -1e9, 1e9, 0, 0) skewX(90deg)",
         "1e9",
         "1e38px",
         "-1e38px",
@@ -688,6 +726,12 @@ fn sheet() -> impl Strategy<Value = String> {
         "mask-image",
         "mask-size",
         "clip-path",
+        "border-radius",
+        "box-shadow",
+        "background-position-x",
+        "background-repeat",
+        "-webkit-mask-position-y",
+        "mask-repeat",
         "filter",
         "transform",
         "transform-origin",

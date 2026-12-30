@@ -186,6 +186,57 @@ impl Polygon {
         &self.0
     }
 
+    /// `r` with its corners rounded off by quarters of ellipses, each given
+    /// from the top left one clockwise by its two radii.
+    pub(crate) fn rounded(r: Rect, corners: [Point; 4]) -> Polygon {
+        /// Sides to a quarter turn.
+        const SIDES: usize = 12;
+        let [tl, tr, br, bl] = corners;
+        // Radii that don't fit beside each other all shrink alike.
+        let k = [
+            (r.width, tl.0 + tr.0),
+            (r.width, bl.0 + br.0),
+            (r.height, tl.1 + bl.1),
+            (r.height, tr.1 + br.1),
+        ]
+        .into_iter()
+        .filter(|(side, sum)| sum > side)
+        .fold(1.0f32, |k, (side, sum)| k.min(side / sum));
+        let at = [
+            (tl, r.x, r.y, (-1.0, 0.0), (0.0, -1.0)),
+            (tr, r.right(), r.y, (0.0, -1.0), (1.0, 0.0)),
+            (br, r.right(), r.bottom(), (1.0, 0.0), (0.0, 1.0)),
+            (bl, r.x, r.bottom(), (0.0, 1.0), (-1.0, 0.0)),
+        ];
+        let mut out: Vec<Point> = Vec::new();
+        for ((rx, ry), x, y, from, to) in at {
+            let (rx, ry) = (rx * k, ry * k);
+            if !(rx > 0.0 && ry > 0.0) {
+                out.push((x, y));
+                continue;
+            }
+            // The ellipse's middle is in from the corner on both sides.
+            let (cx, cy) = (x - (from.0 + to.0) * rx, y - (from.1 + to.1) * ry);
+            // Quarters that meet share a point.
+            let first = match out.last() {
+                Some(&(px, py)) => {
+                    let (sx, sy): Point = (cx + from.0 * rx, cy + from.1 * ry);
+                    usize::from((sx - px).hypot(sy - py) < 1e-2)
+                }
+                None => 0,
+            };
+            for i in first..=SIDES {
+                let turn = std::f32::consts::FRAC_PI_2 * i as f32 / SIDES as f32;
+                let (s, c) = turn.sin_cos();
+                out.push((
+                    cx + (from.0 * c + to.0 * s) * rx,
+                    cy + (from.1 * c + to.1 * s) * ry,
+                ));
+            }
+        }
+        Polygon(out)
+    }
+
     /// The rectangle this is, if its sides are upright.
     pub fn as_rect(&self) -> Option<Rect> {
         let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
@@ -217,11 +268,14 @@ impl Polygon {
         Polygon(self.0.iter().map(|p| m.apply(*p)).collect())
     }
 
+    /// Its sides, without any too short to say which way they run.
     fn edges(&self) -> impl Iterator<Item = (Point, Point)> + '_ {
+        const SHORT: f32 = 1e-2;
         self.0
             .iter()
             .copied()
             .zip(self.0.iter().copied().cycle().skip(1))
+            .filter(|(a, b)| (b.0 - a.0).hypot(b.1 - a.1) > SHORT)
     }
 
     fn area(&self) -> f32 {
@@ -239,18 +293,19 @@ impl Polygon {
 
     pub(crate) fn contains(&self, other: &Polygon) -> bool {
         let sign = self.area().signum();
-        self.edges().all(|(a, b)| {
-            other
-                .0
-                .iter()
-                .all(|p| Polygon::inside(a, b, *p, sign) > -1e-2)
-        })
+        self.edges().count() >= 3
+            && self.edges().all(|(a, b)| {
+                other
+                    .0
+                    .iter()
+                    .all(|p| Polygon::inside(a, b, *p, sign) > -1e-2)
+            })
     }
 
     /// What's in both. Empty if nothing is.
     pub(crate) fn meet(&self, other: &Polygon) -> Polygon {
         let area = other.area();
-        if !area.is_finite() || area.abs() < 1e-6 {
+        if !area.is_finite() || area.abs() < 1e-6 || other.edges().count() < 3 {
             return Polygon(Vec::new());
         }
         let sign = area.signum();
@@ -331,7 +386,7 @@ pub(crate) fn flatten(list: &[Transform], width: f32, height: f32) -> Matrix {
         (tidy(sin), tidy(cos))
     };
     let all = list.iter().fold(Solid(x, y, z, o), |all, t| {
-        all.of(match *t {
+        all.of(match t.clone() {
             Transform::Translate(tx, ty, tz) => {
                 Solid(x, y, z, Vec3(tx.of(width), ty.of(height), tz))
             }
@@ -357,6 +412,13 @@ pub(crate) fn flatten(list: &[Transform], width: f32, height: f32) -> Matrix {
             Transform::Matrix([a, b, c, d, e, f]) => {
                 Solid(Vec3(a, b, 0.0), Vec3(c, d, 0.0), z, Vec3(e, f, 0.0))
             }
+            Transform::Mix(ends, t) => {
+                let [from, to] = &*ends;
+                let (from, to) = (flatten(from, width, height), flatten(to, width, height));
+                let Matrix { a, b, c, d, e, f } =
+                    mixed(from, to, t).unwrap_or(if t < 0.5 { from } else { to });
+                Solid(Vec3(a, b, 0.0), Vec3(c, d, 0.0), z, Vec3(e, f, 0.0))
+            }
         })
     });
     Matrix {
@@ -367,6 +429,66 @@ pub(crate) fn flatten(list: &[Transform], width: f32, height: f32) -> Matrix {
         e: all.3.0,
         f: all.3.1,
     }
+}
+
+/// A matrix taken apart: a move after a turn after a shear after a stretch.
+struct Parts {
+    shift: Point,
+    degrees: f32,
+    shear: f32,
+    scale: Point,
+}
+
+fn parts(m: Matrix) -> Option<Parts> {
+    m.invert()?;
+    let area = m.a * m.d - m.b * m.c;
+    let across = m.a.hypot(m.b);
+    // One flipped is flipped along the axis that has turned more.
+    let sx = if area < 0.0 && m.a < m.d {
+        -across
+    } else {
+        across
+    };
+    if sx.abs() < 1e-6 {
+        return None;
+    }
+    let (x, sy) = ((m.a / sx, m.b / sx), area / sx);
+    Some(Parts {
+        shift: (m.e, m.f),
+        degrees: x.1.atan2(x.0).to_degrees(),
+        shear: (x.0 * m.c + x.1 * m.d) / sy,
+        scale: (sx, sy),
+    })
+}
+
+/// Part way between two matrices, none if either can't be taken apart.
+fn mixed(from: Matrix, to: Matrix, t: f32) -> Option<Matrix> {
+    let (mut a, mut b) = (parts(from)?, parts(to)?);
+    // Two flips across are half a turn.
+    if (a.scale.0 < 0.0 && b.scale.1 < 0.0) || (a.scale.1 < 0.0 && b.scale.0 < 0.0) {
+        a.scale = (-a.scale.0, -a.scale.1);
+        a.degrees += if a.degrees < 0.0 { 180.0 } else { -180.0 };
+    }
+    // The short way round.
+    if (a.degrees - b.degrees).abs() > 180.0 {
+        match a.degrees > b.degrees {
+            true => a.degrees -= 360.0,
+            false => b.degrees -= 360.0,
+        }
+    }
+    let one = |a: f32, b: f32| a + (b - a) * t;
+    let two = |a: Point, b: Point| (one(a.0, b.0), one(a.1, b.1));
+    let (shift, scale) = (two(a.shift, b.shift), two(a.scale, b.scale));
+    let shear = one(a.shear, b.shear);
+    let (sin, cos) = one(a.degrees, b.degrees).to_radians().sin_cos();
+    Some(Matrix {
+        a: cos * scale.0,
+        b: sin * scale.0,
+        c: (cos * shear - sin) * scale.1,
+        d: (sin * shear + cos) * scale.1,
+        e: shift.0,
+        f: shift.1,
+    })
 }
 
 pub(crate) fn about(m: Matrix, origin: [Len; 2], width: f32, height: f32) -> Matrix {

@@ -18,6 +18,8 @@ const MAX_LENGTH: f64 = 16384.0;
 const MAX_BLUR: f32 = 32.0;
 /// The most entries in a list: layers, filters, transforms, animations.
 const MAX_LIST: usize = 16;
+/// The most corners of a polygon.
+const MAX_POINTS: usize = 64;
 /// The most tokens a value's variables can expand to.
 const MAX_EXPANDED: usize = 4096;
 
@@ -28,6 +30,7 @@ pub struct Unsupported;
 pub enum Body {
     Set(Value),
     Inherit(Prop),
+    Initial(Prop),
     Custom(Arc<str>, Arc<[Tok]>),
     /// A property whose value has variables in it.
     Deferred(Arc<str>, Arc<[Tok]>),
@@ -37,6 +40,27 @@ pub enum Body {
 pub struct Decl {
     pub important: bool,
     pub body: Body,
+}
+
+/// `name` without the prefix browsers read some properties with too.
+fn plain_name(name: &str) -> &str {
+    // Chromium has `-webkit-mask-position-x` and no plain one.
+    let families = ["animation", "transform", "mask"];
+    let alone = [
+        "background-size",
+        "backface-visibility",
+        "border-radius",
+        "box-shadow",
+        "box-sizing",
+        "clip-path",
+        "filter",
+        "opacity",
+        "user-select",
+    ];
+    name.strip_prefix("-webkit-")
+        .filter(|n| !n.starts_with("mask-position-"))
+        .filter(|n| alone.contains(n) || families.iter().any(|f| n.starts_with(f)))
+        .unwrap_or(name)
 }
 
 /// Properties that change nothing an emote shows.
@@ -50,6 +74,7 @@ const INERT: [&str; 6] = [
 ];
 
 pub fn declaration(name: &str, toks: &[Tok], important: bool) -> Result<Vec<Decl>, Unsupported> {
+    let name = plain_name(name);
     let bodies = if name.starts_with("--") {
         vec![Body::Custom(name.into(), toks.into())]
     } else if INERT.contains(&name) {
@@ -70,8 +95,18 @@ pub fn declaration(name: &str, toks: &[Tok], important: bool) -> Result<Vec<Decl
 
 /// What a declaration without variables does.
 pub fn bodies_of(name: &str, toks: &[Tok]) -> Option<Vec<Body>> {
-    if whole(toks, |c| c.word(&["inherit"])).is_some() {
-        return Prop::named(name).map(|p| vec![Body::Inherit(p)]);
+    if let Some(word) = whole(toks, |c| c.word(&["inherit", "initial", "unset"])) {
+        let props = Prop::all_named(name)?.into_iter();
+        return Some(
+            props
+                .map(
+                    |p| match word == "inherit" || (word == "unset" && p.inherits()) {
+                        true => Body::Inherit(p),
+                        false => Body::Initial(p),
+                    },
+                )
+                .collect(),
+        );
     }
     Some(property(name, toks)?.into_iter().map(Body::Set).collect())
 }
@@ -136,6 +171,18 @@ impl Len {
     pub fn of(self, base: f32) -> f32 {
         self.px + self.pct * base
     }
+
+    /// The nearest that isn't less than zero, where that's known before
+    /// layout.
+    pub fn positive(self) -> Len {
+        match self.pct == 0.0 {
+            true => Len {
+                px: self.px.max(0.0),
+                ..self
+            },
+            false => self,
+        }
+    }
 }
 
 /// Straight sRGB, each from 0 to 1.
@@ -181,9 +228,37 @@ impl Size {
     pub const AUTO: Size = Size::Given([None; 2]);
 }
 
-/// A clip's corners, none for no clip.
+/// How round a box's corners are, from the top left one clockwise: along its
+/// width and along its height.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Corners(pub [[Len; 2]; 4]);
+
 #[derive(Clone, Debug, PartialEq)]
-pub struct Outline(pub Vec<[Len; 2]>);
+pub enum Outline {
+    None,
+    /// How far in from the box's top, right, bottom and left.
+    Inset([Len; 4], Corners),
+    Polygon(Vec<[Len; 2]>),
+}
+
+/// A box's shadow, cast outwards.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cast {
+    pub x: f32,
+    pub y: f32,
+    /// Its standard deviation.
+    pub blur: f32,
+    pub spread: f32,
+    pub color: Rgba,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Repeat {
+    No,
+    Yes,
+    /// As many whole copies as fit, spread evenly.
+    Space,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LineHeight {
@@ -215,7 +290,7 @@ pub enum Filter {
     Opacity(f32),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Transform {
     Translate(Len, Len, f32),
     Scale(f32, f32, f32),
@@ -224,6 +299,9 @@ pub enum Transform {
     RotateZ(f32),
     Skew(f32, f32),
     Matrix([f32; 6]),
+    /// Part way between two lists that don't match, as the matrices they make
+    /// on the box.
+    Mix(Arc<[Vec<Transform>; 2]>, f32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -284,6 +362,11 @@ pub trait Lerp: Sized {
     fn idle(&self) -> Option<Self> {
         None
     }
+
+    /// Lists whose entries don't mix one by one.
+    fn lists(_from: &[Self], _to: &[Self], _t: f32) -> Option<Vec<Self>> {
+        None
+    }
 }
 
 macro_rules! discrete {
@@ -300,7 +383,7 @@ discrete!(
     BlendMode,
     Option<i32>,
     Option<String>,
-    (bool, bool)
+    (Repeat, Repeat)
 );
 
 impl Lerp for f32 {
@@ -373,18 +456,68 @@ impl Lerp for Size {
     }
 }
 
-impl<T: Lerp> Lerp for [T; 2] {
+impl<T: Lerp, const N: usize> Lerp for [T; N] {
     fn lerp(&self, to: &Self, t: f32) -> Option<Self> {
-        let ([ax, ay], [bx, by]) = (self, to);
-        Some([ax.lerp(bx, t)?, ay.lerp(by, t)?])
+        let all: Option<Vec<T>> = self.iter().zip(to).map(|(a, b)| a.lerp(b, t)).collect();
+        all?.try_into().ok()
+    }
+}
+
+impl Lerp for Corners {
+    fn lerp(&self, to: &Corners, t: f32) -> Option<Corners> {
+        self.0.lerp(&to.0, t).map(Corners)
+    }
+}
+
+impl Corners {
+    /// None less than square.
+    pub fn bounded(self) -> Corners {
+        Corners(self.0.map(|c| c.map(Len::positive)))
     }
 }
 
 impl Lerp for Outline {
     fn lerp(&self, to: &Outline, t: f32) -> Option<Outline> {
-        (self.0.len() == to.0.len())
-            .then(|| self.0.lerp(&to.0, t).map(Outline))
-            .flatten()
+        match (self, to) {
+            (Outline::Inset(a, round), Outline::Inset(b, round2)) => {
+                Some(Outline::Inset(a.lerp(b, t)?, round.lerp(round2, t)?))
+            }
+            (Outline::Polygon(a), Outline::Polygon(b)) if a.len() == b.len() => {
+                a.lerp(b, t).map(Outline::Polygon)
+            }
+            _ => None,
+        }
+    }
+}
+
+impl Cast {
+    pub fn bounded(self) -> Cast {
+        Cast {
+            blur: self.blur.clamp(0.0, MAX_BLUR),
+            ..self
+        }
+    }
+}
+
+impl Lerp for Cast {
+    fn lerp(&self, to: &Cast, t: f32) -> Option<Cast> {
+        Some(Cast {
+            x: mix(self.x, to.x, t),
+            y: mix(self.y, to.y, t),
+            blur: mix(self.blur, to.blur, t),
+            spread: mix(self.spread, to.spread, t),
+            color: self.color.lerp(&to.color, t)?,
+        })
+    }
+
+    fn idle(&self) -> Option<Cast> {
+        Some(Cast {
+            x: 0.0,
+            y: 0.0,
+            blur: 0.0,
+            spread: 0.0,
+            color: Rgba::default(),
+        })
     }
 }
 
@@ -398,14 +531,15 @@ impl<T: Lerp + Clone> Lerp for Vec<T> {
             let pairs = self.iter().cycle().zip(to.iter().cycle());
             return pairs.take(common).map(|(a, b)| a.lerp(b, t)).collect();
         }
-        (0..self.len().max(to.len()))
+        let paired: Option<Vec<T>> = (0..self.len().max(to.len()))
             .map(|i| match (self.get(i), to.get(i)) {
                 (Some(a), Some(b)) => a.lerp(b, t),
                 (Some(a), None) => a.lerp(&a.idle()?, t),
                 (None, Some(b)) => b.idle()?.lerp(b, t),
                 (None, None) => None,
             })
-            .collect()
+            .collect();
+        paired.or_else(|| T::lists(self, to, t))
     }
 }
 
@@ -489,7 +623,7 @@ impl Lerp for Filter {
 impl Lerp for Transform {
     fn lerp(&self, to: &Transform, t: f32) -> Option<Transform> {
         use Transform::*;
-        Some(match (*self, *to) {
+        Some(match (self.clone(), to.clone()) {
             (Translate(x, y, z), Translate(x2, y2, z2)) => {
                 Translate(x.lerp(&x2, t)?, y.lerp(&y2, t)?, mix(z, z2, t))
             }
@@ -500,8 +634,27 @@ impl Lerp for Transform {
             (RotateY(a), RotateY(b)) => RotateY(mix(a, b, t)),
             (RotateZ(a), RotateZ(b)) => RotateZ(mix(a, b, t)),
             (Skew(x, y), Skew(x2, y2)) => Skew(mix(x, x2, t), mix(y, y2, t)),
+            (a @ Matrix(_), b @ Matrix(_)) => Mix([vec![a], vec![b]].into(), t),
             _ => return None,
         })
+    }
+
+    /// The entries they share at the start mix one by one, the rest as one.
+    fn lists(from: &[Transform], to: &[Transform], t: f32) -> Option<Vec<Transform>> {
+        let mut out: Vec<Transform> = from
+            .iter()
+            .zip(to)
+            .map_while(|(a, b)| a.lerp(b, t))
+            .collect();
+        let rest = |list: &[Transform]| list.get(out.len()..).unwrap_or_default().to_vec();
+        let rests = [rest(from), rest(to)];
+        // Turns out of the page don't come apart in two dimensions.
+        let solid = |f: &Transform| matches!(f, Transform::RotateX(_) | Transform::RotateY(_));
+        if rests.iter().flatten().any(solid) {
+            return None;
+        }
+        out.push(Transform::Mix(rests.into(), t));
+        Some(out)
     }
 
     fn idle(&self) -> Option<Transform> {
@@ -513,7 +666,7 @@ impl Lerp for Transform {
             RotateY(_) => RotateY(0.0),
             RotateZ(_) => RotateZ(0.0),
             Skew(..) => Skew(0.0, 0.0),
-            Matrix(_) => Matrix([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
+            Matrix(_) | Mix(..) => Matrix([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
         })
     }
 }
@@ -580,12 +733,20 @@ fn whole<'a, T>(toks: &'a [Tok], read: impl FnOnce(&mut Cur<'a>) -> Option<T>) -
 }
 
 /// Each comma-separated part of `toks` as one `read`.
-fn list<'a, T>(toks: &'a [Tok], mut read: impl FnMut(&mut Cur<'a>) -> Option<T>) -> Option<Vec<T>> {
+fn list<'a, T>(toks: &'a [Tok], read: impl FnMut(&mut Cur<'a>) -> Option<T>) -> Option<Vec<T>> {
+    at_most(MAX_LIST, toks, read)
+}
+
+fn at_most<'a, T>(
+    most: usize,
+    toks: &'a [Tok],
+    mut read: impl FnMut(&mut Cur<'a>) -> Option<T>,
+) -> Option<Vec<T>> {
     let out: Vec<T> = split(toks, &Tok::Comma)
-        .take(MAX_LIST + 1)
+        .take(most + 1)
         .map(|t| whole(t, &mut read))
         .collect::<Option<_>>()?;
-    (out.len() <= MAX_LIST).then_some(out)
+    (out.len() <= most).then_some(out)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -777,12 +938,16 @@ fn color(c: &mut Cur<'_>) -> Option<Rgba> {
     })
 }
 
-fn position(c: &mut Cur<'_>) -> Option<[Len; 2]> {
-    let place = |c: &mut Cur<'_>, near: &str, far: &str| match c.word(&["center", near, far]) {
+/// A place along one axis, whose ends are named `near` and `far`.
+fn place(c: &mut Cur<'_>, near: &str, far: &str) -> Option<Len> {
+    match c.word(&["center", near, far]) {
         Some("center") => Some(Len::HALF),
         Some(w) => Some(if w == near { Len::ZERO } else { Len::FULL }),
         None => c.len(),
-    };
+    }
+}
+
+fn position(c: &mut Cur<'_>) -> Option<[Len; 2]> {
     if let Some(y) = c.word(&["top", "bottom"]) {
         let y = if y == "top" { Len::ZERO } else { Len::FULL };
         return Some([place(c, "left", "right").unwrap_or(Len::HALF), y]);
@@ -805,10 +970,23 @@ fn size(c: &mut Cur<'_>) -> Option<Size> {
     Some(Size::Given([w, side(c).unwrap_or(None)]))
 }
 
-fn repeat(c: &mut Cur<'_>) -> Option<(bool, bool)> {
-    let word = |c: &mut Cur<'_>| c.word(&["repeat", "no-repeat"]).map(|w| w == "repeat");
+/// A list of positions as its two longhands.
+fn positions(toks: &[Tok]) -> Option<(Vec<Len>, Vec<Len>)> {
+    let all = list(toks, position)?;
+    Some(all.into_iter().map(|[x, y]| (x, y)).unzip())
+}
+
+fn repeat(c: &mut Cur<'_>) -> Option<(Repeat, Repeat)> {
+    let word = |c: &mut Cur<'_>| {
+        Some(match c.word(&["repeat", "no-repeat", "space"])? {
+            "repeat" => Repeat::Yes,
+            "space" => Repeat::Space,
+            _ => Repeat::No,
+        })
+    };
     match c.word(&["repeat-x", "repeat-y"]) {
-        Some(w) => Some((w == "repeat-x", w == "repeat-y")),
+        Some("repeat-x") => Some((Repeat::Yes, Repeat::No)),
+        Some(_) => Some((Repeat::No, Repeat::Yes)),
         None => {
             let x = word(c)?;
             Some((x, word(c).unwrap_or(x)))
@@ -886,6 +1064,27 @@ fn picture(c: &mut Cur<'_>) -> Option<Picture> {
                             center: [Len::HALF; 2],
                             stops: stops(&parts)?,
                         },
+                    }))
+                }
+                // The form before the standard: a place, then a shape.
+                "-webkit-radial-gradient" => {
+                    let center = whole(first, position);
+                    let (next, after) = match center {
+                        Some(_) => rest.split_first()?,
+                        None => (first, rest),
+                    };
+                    let shape = whole(next, |c| {
+                        let shape = c.word(&["ellipse"]);
+                        c.word(&["cover", "farthest-corner"]).or(shape)
+                    });
+                    let colors = match (shape, center) {
+                        (Some(_), _) => after,
+                        (None, Some(_)) => rest,
+                        (None, None) => &parts,
+                    };
+                    Some(Picture::Gradient(Gradient::Radial {
+                        center: center.unwrap_or([Len::HALF; 2]),
+                        stops: stops(colors)?,
                     }))
                 }
                 _ => None,
@@ -1197,11 +1396,13 @@ fn background(toks: &[Tok]) -> Option<Vec<Value>> {
         images.push(image.unwrap_or(Picture::None));
         positions.push(at.unwrap_or([Len::ZERO; 2]));
         sizes.push(size_.unwrap_or(Size::Given([None; 2])));
-        repeats.push(rep.unwrap_or((true, true)));
+        repeats.push(rep.unwrap_or((Repeat::Yes, Repeat::Yes)));
     }
+    let (xs, ys) = positions.into_iter().map(|[x, y]: [Len; 2]| (x, y)).unzip();
     Some(vec![
         Value::BackgroundImage(images),
-        Value::BackgroundPosition(positions),
+        Value::BackgroundPositionX(xs),
+        Value::BackgroundPositionY(ys),
         Value::BackgroundSize(sizes),
         Value::BackgroundRepeat(repeats),
         Value::BackgroundColor(under.unwrap_or_default()),
@@ -1209,18 +1410,77 @@ fn background(toks: &[Tok]) -> Option<Vec<Value>> {
     ])
 }
 
-fn polygon(toks: &[Tok]) -> Option<Vec<[Len; 2]>> {
+/// One to four of something for a box's sides or corners, clockwise.
+fn four<T: Copy>(c: &mut Cur<'_>, read: impl Fn(&mut Cur<'_>) -> Option<T>) -> Option<[T; 4]> {
+    let first = read(c)?;
+    let second = read(c);
+    let third = read(c);
+    let fourth = read(c);
+    let across = second.unwrap_or(first);
+    Some([
+        first,
+        across,
+        third.unwrap_or(first),
+        fourth.unwrap_or(across),
+    ])
+}
+
+fn corners(c: &mut Cur<'_>) -> Option<Corners> {
+    let side = |c: &mut Cur<'_>| c.len().filter(|l| l.px >= 0.0 && l.pct >= 0.0);
+    let across = four(c, side)?;
+    let slash = c.take(|c| (*c.next()? == Tok::Delim('/')).then_some(()));
+    let down = match slash {
+        Some(()) => four(c, side)?,
+        None => across,
+    };
+    let mut out = Corners::default();
+    for (corner, (x, y)) in out.0.iter_mut().zip(across.into_iter().zip(down)) {
+        *corner = [x, y];
+    }
+    Some(out)
+}
+
+fn cast(c: &mut Cur<'_>) -> Option<Cast> {
+    let before = color(c);
+    let (x, y) = (px(c)?, px(c)?);
+    let blur = px(c).unwrap_or(0.0) / 2.0;
+    let spread = px(c).unwrap_or(0.0);
+    // Without a colour it's the text's, which emotes hide.
+    let color = before.or_else(|| color(c))?;
+    (0.0..=MAX_BLUR).contains(&blur).then_some(Cast {
+        x,
+        y,
+        blur,
+        spread,
+        color,
+    })
+}
+
+fn outline(toks: &[Tok]) -> Option<Outline> {
     let mut c = Cur(toks);
     if c.word(&["none"]).is_some() {
-        return c.done().then(Vec::new);
+        return c.done().then_some(Outline::None);
     }
     let Tok::Func(name, args) = c.next()? else {
         return None;
     };
-    if &**name != "polygon" || !c.done() {
-        return None;
+    match &**name {
+        _ if !c.done() => None,
+        "polygon" => polygon(args).map(Outline::Polygon),
+        "inset" => whole(args, |c| {
+            let sides = four(c, |c| c.len())?;
+            let round = match c.word(&["round"]) {
+                Some(_) => corners(c)?,
+                None => Corners::default(),
+            };
+            Some(Outline::Inset(sides, round))
+        }),
+        _ => None,
     }
-    let points = list(args, |c| Some([c.len()?, c.len()?]))?;
+}
+
+fn polygon(args: &[Tok]) -> Option<Vec<[Len; 2]>> {
+    let points = at_most(MAX_POINTS, args, |c| Some([c.len()?, c.len()?]))?;
     // Clips are convex; judged on a box of an emote's usual size.
     let at: Vec<(f32, f32)> = points
         .iter()
@@ -1248,24 +1508,14 @@ fn property(name: &str, toks: &[Tok]) -> Option<Vec<Value>> {
             None => c.len().map(Some),
         })
     };
-    // Top, right, bottom and left of one to four values.
+    let across = |c: &mut Cur<'_>| place(c, "left", "right");
+    let down = |c: &mut Cur<'_>| place(c, "top", "bottom");
     let sides = |auto: bool| {
-        let mut c = Cur(toks);
-        let mut next = || match auto && c.word(&["auto"]).is_some() {
-            true => Some(Len::ZERO),
-            false => c.len(),
-        };
-        let top = next()?;
-        let right = next();
-        let bottom = next();
-        let left = next();
-        c.done().then(|| {
-            (
-                top,
-                right.unwrap_or(top),
-                bottom.unwrap_or(top),
-                left.or(right).unwrap_or(top),
-            )
+        whole(toks, |c| {
+            four(c, |c| match auto && c.word(&["auto"]).is_some() {
+                true => Some(Len::ZERO),
+                false => c.len(),
+            })
         })
     };
     match name {
@@ -1280,7 +1530,7 @@ fn property(name: &str, toks: &[Tok]) -> Option<Vec<Value>> {
         "margin-right" => one(Value::MarginRight(len()?)),
         "margin-bottom" => one(Value::MarginBottom(len()?)),
         "margin-left" => one(Value::MarginLeft(len()?)),
-        "margin" => sides(true).map(|(t, r, b, l)| {
+        "margin" => sides(true).map(|[t, r, b, l]| {
             vec![
                 Value::MarginTop(t),
                 Value::MarginRight(r),
@@ -1292,7 +1542,7 @@ fn property(name: &str, toks: &[Tok]) -> Option<Vec<Value>> {
         "padding-right" => one(Value::PaddingRight(positive()?)),
         "padding-bottom" => one(Value::PaddingBottom(positive()?)),
         "padding-left" => one(Value::PaddingLeft(positive()?)),
-        "padding" => sides(false).map(|(t, r, b, l)| {
+        "padding" => sides(false).map(|[t, r, b, l]| {
             vec![
                 Value::PaddingTop(t),
                 Value::PaddingRight(r),
@@ -1332,19 +1582,29 @@ fn property(name: &str, toks: &[Tok]) -> Option<Vec<Value>> {
             _ => None,
         })?)),
         "background-image" => one(Value::BackgroundImage(list(toks, picture)?)),
-        "background-position" => one(Value::BackgroundPosition(list(toks, position)?)),
+        "background-position" => positions(toks)
+            .map(|(x, y)| vec![Value::BackgroundPositionX(x), Value::BackgroundPositionY(y)]),
+        "background-position-x" => one(Value::BackgroundPositionX(list(toks, across)?)),
+        "background-position-y" => one(Value::BackgroundPositionY(list(toks, down)?)),
         "background-size" => one(Value::BackgroundSize(list(toks, size)?)),
         "background-repeat" => one(Value::BackgroundRepeat(list(toks, repeat)?)),
         "background-color" => one(Value::BackgroundColor(whole(toks, color)?)),
         "background-blend-mode" => one(Value::BackgroundBlend(list(toks, blend)?)),
         "background" => background(toks),
-        "mask-image" | "-webkit-mask-image" => one(Value::MaskImage(list(toks, picture)?)),
-        "mask-position" | "-webkit-mask-position" => {
-            one(Value::MaskPosition(list(toks, position)?))
+        "mask-image" => one(Value::MaskImage(list(toks, picture)?)),
+        "mask-position" => {
+            positions(toks).map(|(x, y)| vec![Value::MaskPositionX(x), Value::MaskPositionY(y)])
         }
-        "mask-size" | "-webkit-mask-size" => one(Value::MaskSize(list(toks, size)?)),
-        "mask-repeat" | "-webkit-mask-repeat" => one(Value::MaskRepeat(list(toks, repeat)?)),
-        "clip-path" => one(Value::ClipPath(Outline(polygon(toks)?))),
+        "-webkit-mask-position-x" => one(Value::MaskPositionX(list(toks, across)?)),
+        "-webkit-mask-position-y" => one(Value::MaskPositionY(list(toks, down)?)),
+        "mask-size" => one(Value::MaskSize(list(toks, size)?)),
+        "mask-repeat" => one(Value::MaskRepeat(list(toks, repeat)?)),
+        "clip-path" => one(Value::ClipPath(outline(toks)?)),
+        "border-radius" => one(Value::BorderRadius(whole(toks, corners)?)),
+        "box-shadow" => one(Value::BoxShadow(match whole(toks, |c| c.word(&["none"])) {
+            Some(_) => Vec::new(),
+            None => list(toks, cast)?,
+        })),
         "filter" => one(Value::Filter(functions(toks, filter)?)),
         "mix-blend-mode" => one(Value::Blend(whole(toks, blend)?)),
         "isolation" => one(Value::Isolated(

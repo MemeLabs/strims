@@ -14,7 +14,7 @@ use tiny_skia::{
 use crate::Layer;
 use crate::geom::{Matrix, Polygon, Rect};
 use crate::image::{Image, Texture, Textures};
-use crate::scene::{Fill, Group, Item, Kind, Mask, Paint, tiles};
+use crate::scene::{Fill, Group, Item, Kind, Mask, Paint, Shadow, tiles};
 use crate::value::{Filter, Gradient, Len, Rgba, Stop};
 
 /// The most px along a side of a texture that a group is drawn into.
@@ -169,7 +169,7 @@ impl<'a> Rasterizer<'a> {
                 };
                 push(texture, matrix, &onto, item.blend, out);
             }
-            Kind::Fills(_) => {
+            Kind::Fills(_) | Kind::Shadow(_) => {
                 let plain = Item {
                     matrix: Matrix::IDENTITY,
                     clip: None,
@@ -332,14 +332,22 @@ impl<'a> Rasterizer<'a> {
         };
         let all = Polygon::from(Rect::sized(grid.width as f32, grid.height as f32));
         for item in &group.items {
-            if let Kind::Fills(fills) = &item.kind {
+            if matches!(item.kind, Kind::Fills(_) | Kind::Shadow(_)) {
                 let clip = item
                     .clip
                     .as_ref()
                     .map_or_else(|| all.clone(), |c| all.meet(&c.map(matrix)));
                 let mut own = Pixmap::new(grid.width, grid.height)?;
-                for f in fills {
-                    self.fill(&mut own, f, matrix.of(item.matrix));
+                match &item.kind {
+                    Kind::Shadow(s) => {
+                        self.shadow(&mut own, s, matrix.of(item.matrix));
+                    }
+                    Kind::Fills(fills) => {
+                        for f in fills {
+                            self.fill(&mut own, f, matrix.of(item.matrix));
+                        }
+                    }
+                    _ => {}
                 }
                 let brush = Look {
                     opacity: item.opacity,
@@ -370,6 +378,49 @@ impl<'a> Rasterizer<'a> {
             self.mask(&mut pixmap, mask, matrix)?;
         }
         Some(Texture::new(grid.width, grid.height, pixmap.take()))
+    }
+
+    fn shadow(&mut self, onto: &mut Pixmap, s: &Shadow, matrix: Matrix) -> Option<()> {
+        let (sx, sy) = matrix.stretch();
+        let (sx, sy) = (s.blur * sx, s.blur * sy);
+        let page = Rect::sized(onto.width() as f32, onto.height() as f32);
+        let shape = s.shape.map(matrix);
+        // With what blurs into the page from beyond it.
+        let reach = 3.0 * sx.max(sy) + 1.0;
+        let area = shape.bounds().grow(reach).meet(page.grow(reach));
+        if area.is_empty() {
+            return None;
+        }
+        let (left, top) = (area.x.floor(), area.y.floor());
+        let (width, height) = (
+            (area.right().ceil() - left) as u32,
+            (area.bottom().ceil() - top) as u32,
+        );
+        let steps = if s.blur > 0.0 { 4 } else { 1 };
+        self.left = self
+            .left
+            .checked_sub(steps * u64::from(width) * u64::from(height))?;
+        let mut own = Pixmap::new(width, height)?;
+        let mut brush = Brush {
+            anti_alias: true,
+            ..Brush::default()
+        };
+        fill_shape(&mut own, &shape.map(Matrix::translate(-left, -top)), &brush);
+        blur(&mut own, sx, sy);
+        let Rgba { r, g, b, a } = s.color;
+        for p in own.data_mut().as_chunks_mut::<4>().0 {
+            let alpha = f32::from(p[3]) * a;
+            *p = [r * alpha, g * alpha, b * alpha, alpha].map(|v| (v + 0.5) as u8);
+        }
+        let look = Look {
+            opacity: 1.0,
+            blend: BlendMode::SourceOver,
+        };
+        let at = Matrix::translate(left, top);
+        draw(onto, own.as_ref(), at, &page.into(), look);
+        brush.blend_mode = BlendMode::DestinationOut;
+        fill_shape(onto, &s.hole.map(matrix), &brush);
+        Some(())
     }
 
     fn fill(&mut self, onto: &mut Pixmap, f: &Fill, matrix: Matrix) {
@@ -461,6 +512,7 @@ fn bounds(group: &Group) -> Rect {
         let own = match &item.kind {
             Kind::Image(_, rect) => *rect,
             Kind::Fills(fills) => fills.iter().fold(Rect::default(), |r, f| r.join(f.area)),
+            Kind::Shadow(s) => s.shape.bounds().grow(3.0 * s.blur),
             Kind::Group(group) => bounds(group),
         };
         let mut own = Polygon::from(own).map(item.matrix).bounds();
@@ -497,17 +549,9 @@ struct Look {
 
 /// Draws `pixels` through `matrix`, within `clip`.
 fn draw(onto: &mut Pixmap, pixels: PixmapRef<'_>, matrix: Matrix, clip: &Polygon, look: Look) {
-    let page = Rect::sized(onto.width() as f32, onto.height() as f32);
     let quad =
         Polygon::from(Rect::sized(pixels.width() as f32, pixels.height() as f32)).map(matrix);
-    let shape = quad.meet(clip).meet(&page.into());
-    let mut path = PathBuilder::new();
-    let mut points = shape.points().iter();
-    let Some((x, y)) = points.next() else { return };
-    path.move_to(*x, *y);
-    points.for_each(|(x, y)| path.line_to(*x, *y));
-    path.close();
-    let Some(path) = path.finish() else { return };
+    let shape = quad.meet(clip);
     // tiny-skia leaves its own opacity out of a path's partly covered edges.
     let faded: Vec<u8>;
     let mut pixels = pixels;
@@ -547,13 +591,21 @@ fn draw(onto: &mut Pixmap, pixels: PixmapRef<'_>, matrix: Matrix, clip: &Polygon
         anti_alias: true,
         ..Brush::default()
     };
-    onto.fill_path(
-        &path,
-        &brush,
-        FillRule::Winding,
-        Transform::identity(),
-        None,
-    );
+    fill_shape(onto, &shape, &brush);
+}
+
+fn fill_shape(onto: &mut Pixmap, shape: &Polygon, brush: &Brush<'_>) {
+    let page = Rect::sized(onto.width() as f32, onto.height() as f32);
+    let shape = shape.meet(&page.into());
+    let mut path = PathBuilder::new();
+    let mut points = shape.points().iter();
+    let Some((x, y)) = points.next() else { return };
+    path.move_to(*x, *y);
+    points.for_each(|(x, y)| path.line_to(*x, *y));
+    path.close();
+    if let Some(path) = path.finish() {
+        onto.fill_path(&path, brush, FillRule::Winding, Transform::identity(), None);
+    }
 }
 
 /// Draws a layer, moved by `matrix`.
@@ -613,9 +665,14 @@ fn shade(onto: &mut Pixmap, f: &Fill, matrix: Matrix) {
     // How much of a pixel at `v` the tile covers along one axis. An edge the
     // tile shares with its area is left to the area's clip.
     let (ex, ey) = (0.5 * back.a.abs(), 0.5 * back.d.abs());
-    let cover = |v: f32, e: f32, size: f32, start: f32, area: f32, repeats: bool| {
-        if repeats {
+    let cover = |v: f32, e: f32, size: f32, pitch: f32, start: f32, area: f32, repeats: bool| {
+        if repeats && pitch - size < 1e-3 {
             return 1.0;
+        }
+        if repeats {
+            // This copy's end, or the next one's start.
+            let soft = |inside: f32| ((inside + e) / (2.0 * e).max(1e-6)).clamp(0.0, 1.0);
+            return soft(v).min(soft(size - v)).max(soft(v - pitch));
         }
         let side = |inside: f32, shared: bool| match shared {
             true => f32::from(u8::from(inside >= -e)),
@@ -635,11 +692,11 @@ fn shade(onto: &mut Pixmap, f: &Fill, matrix: Matrix) {
             let wrap =
                 |v: f32, size: f32, repeats: bool| if repeats { v.rem_euclid(size) } else { v };
             let (x, y) = (
-                wrap(x - f.tile.x, w, f.repeat.0),
-                wrap(y - f.tile.y, h, f.repeat.1),
+                wrap(x - f.tile.x, f.pitch.0, f.repeat.0),
+                wrap(y - f.tile.y, f.pitch.1, f.repeat.1),
             );
-            let covered = cover(x, ex, w, start.0, f.area.width, f.repeat.0)
-                * cover(y, ey, h, start.1, f.area.height, f.repeat.1);
+            let covered = cover(x, ex, w, f.pitch.0, start.0, f.area.width, f.repeat.0)
+                * cover(y, ey, h, f.pitch.1, start.1, f.area.height, f.repeat.1);
             if covered > 0.0 {
                 *p = color_at(&stops, along(x, y)).map(|v| (v * covered * 255.0 + 0.5) as u8);
             }
