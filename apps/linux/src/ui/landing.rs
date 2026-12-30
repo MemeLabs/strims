@@ -221,6 +221,8 @@ impl Pairing {
                 if !button.is_mapped() {
                     return;
                 }
+                // Where the focus returns once the dialog closes.
+                button.grab_focus();
                 scan::show(&button, cameras, move |text| {
                     if pairing_token(text).is_none() {
                         return Err(NOT_A_TOKEN);
@@ -265,7 +267,9 @@ impl Form {
         let error = gtk::Label::builder()
             .css_classes(["error"])
             .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
             .visible(false)
+            .accessible_role(gtk::AccessibleRole::Alert)
             .build();
         let main = gtk::ListBox::builder()
             .selection_mode(gtk::SelectionMode::None)
@@ -340,11 +344,30 @@ impl Form {
             let f = f.clone();
             move |_| f()
         });
-        self.name.connect_entry_activated({
+        let pairing = self.pairing.as_ref().map(|p| p.entry.upcast_ref());
+        let entries = [&self.name, self.password.upcast_ref(), &self.address];
+        for entry in entries.into_iter().chain(pairing) {
             let f = f.clone();
-            move |_| f()
-        });
-        self.password.connect_entry_activated(move |_| f());
+            entry.connect_entry_activated(move |_| f());
+        }
+    }
+
+    /// Empties it but for the profile and server given.
+    fn reset(&self, name: &str, address: &str) {
+        for (field, text) in [(&self.name_field, name), (&self.address_field, address)] {
+            if let Some(entry) = field.entry.upgrade() {
+                entry.set_text(text);
+            }
+            field.set_error(None);
+        }
+        self.password.set_text("");
+        self.password_field.set_error(None);
+        if let Some(pairing) = &self.pairing {
+            pairing.entry.set_text("");
+        }
+        self.persist.set_active(self.pairing.is_none());
+        self.advanced.set_expanded(!address.is_empty());
+        self.show_error("");
     }
 
     fn show_error(&self, text: &str) {
@@ -541,15 +564,25 @@ impl Landing {
             sign_up: sign_up.clone(),
             listener: RefCell::default(),
         }));
-        for (button, page) in [
-            (&create, "signup"),
-            (&new_login, "login"),
-            (&login.other, "signup"),
-            (&sign_up.other, "login"),
-        ] {
+        for (button, page) in [(&create, "signup"), (&login.other, "signup")] {
             let stack = stack.clone();
             button.connect_clicked(move |_| stack.set_visible_child_name(page));
         }
+        new_login.connect_clicked({
+            let (stack, login) = (stack.clone(), login.clone());
+            move |_| {
+                login.reset("", "");
+                stack.set_visible_child_name("login");
+            }
+        });
+        let weak = Rc::downgrade(&landing.0);
+        sign_up.other.connect_clicked(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                let any = inner.profiles.first_child().is_some();
+                let page = if any { "profiles" } else { "login" };
+                inner.stack.set_visible_child_name(page);
+            }
+        });
         let weak = Rc::downgrade(&landing.0);
         login.connect_submit(move || {
             if let Some(inner) = weak.upgrade() {
@@ -607,6 +640,7 @@ impl Landing {
                     self.0.login.name.set_text(&p.name);
                 }
                 self.0.login.address.set_text(address);
+                self.0.login.advanced.set_expanded(!address.is_empty());
                 self.0.login.show_error(&message);
                 self.show_page("login");
             }
@@ -618,14 +652,10 @@ impl Landing {
         }
     }
 
-    /// Drops the passwords typed, once they were used.
+    /// Drops what was typed, once it was used.
     pub fn clear(&self) {
         for form in [&self.0.login, &self.0.sign_up] {
-            form.password.set_text("");
-            form.password_field.set_error(None);
-            if let Some(pairing) = &form.pairing {
-                pairing.entry.set_text("");
-            }
+            form.reset("", "");
         }
     }
 
@@ -692,15 +722,13 @@ impl Landing {
             // It takes the password each time.
             _ => {
                 let login = &self.0.login;
-                login.name.set_text(&p.name);
-                login.address.set_text(&p.server_address);
-                login.show_error("");
+                login.reset(&p.name, &p.server_address);
                 self.show_page("login");
                 login.password.grab_focus();
                 return;
             }
         };
-        self.0.login.name.set_text(&p.name);
+        self.0.login.reset(&p.name, &p.server_address);
         self.ask(Request::SignIn {
             address: p.server_address.clone(),
             request: SignInRequest {
