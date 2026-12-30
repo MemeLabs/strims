@@ -1,57 +1,245 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The node's notifications, in the window or on the desktop.
+//! The node's notifications: a stack of cards over the window, and the
+//! desktop's while the window isn't the one in use.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+use std::time::Duration;
 
 use adw::prelude::*;
-use gtk::gio;
+use gtk::{gio, glib};
 use strims_proto::notification::v1::notification::Status;
 use strims_proto::notification::v1::notification_frontend_methods::{Dismiss, Watch};
 use strims_proto::notification::v1::{DismissRequest, Notification, WatchRequest, event};
 
 use super::{Ctx, spawn_for};
 
-/// Shows the notifications that come until `root` is destroyed.
+/// How long after it was raised a notification shows.
+const SHOWN_MS: i64 = 5_000;
+/// The app's action that a click on the desktop's notification runs.
+const PRESENT: &str = "show-window";
+
+struct Card {
+    widget: gtk::Widget,
+    expiry: glib::SourceId,
+}
+
+struct Cards {
+    ctx: Ctx,
+    list: gtk::Box,
+    shown: RefCell<BTreeMap<u64, Card>>,
+}
+
+/// Shows the notifications that come until `root` is destroyed, over what
+/// it holds.
 pub fn watch(ctx: &Ctx, root: &adw::BreakpointBin) {
-    let ctx = ctx.clone();
-    let weak = root.downgrade();
+    let list = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(6)
+        .halign(gtk::Align::End)
+        .valign(gtk::Align::Start)
+        .css_classes(["notifications"])
+        .build();
+    let content = root.child();
+    root.set_child(gtk::Widget::NONE);
+    let overlay = gtk::Overlay::new();
+    overlay.set_child(content.as_ref());
+    overlay.add_overlay(&list);
+    root.set_child(Some(&overlay));
+
+    let mut events = ctx.api.stream::<Watch>(WatchRequest {});
+    let cards = Rc::new(Cards {
+        ctx: ctx.clone(),
+        list,
+        shown: RefCell::default(),
+    });
     spawn_for(root, async move {
-        let mut events = ctx.api.stream::<Watch>(WatchRequest {});
         while let Some(Ok(e)) = events.next().await {
-            if let (Some(event::Body::Notification(n)), Some(root)) =
-                (e.event.and_then(|e| e.body), weak.upgrade())
-            {
-                notify(&ctx, &root, n);
+            match e.event.and_then(|e| e.body) {
+                Some(event::Body::Notification(n)) => cards.show(&n),
+                Some(event::Body::Dismiss(id)) => cards.dismissed(id),
+                None => {}
             }
         }
     });
 }
 
-/// Shows a notification in the window, or on the desktop when the window
-/// isn't the one in use.
-fn notify(ctx: &Ctx, root: &adw::BreakpointBin, n: Notification) {
-    let text = match (n.title.as_str(), n.message.as_str()) {
-        (title, "") => title.to_owned(),
-        ("", message) => message.to_owned(),
-        (title, message) => format!("{title}: {message}"),
-    };
-    let toast = adw::Toast::builder()
-        .title(&text)
-        .use_markup(false)
-        .timeout(if n.status() == Status::Error { 0 } else { 6 })
-        .build();
-    toast.connect_dismissed({
-        let (ctx, id) = (ctx.clone(), n.id);
-        move |_| ctx.send::<Dismiss>(DismissRequest { ids: vec![id] }, "Couldn't dismiss it")
-    });
-    ctx.show_toast(toast);
-    let window = root.root().and_downcast::<gtk::Window>();
-    if let Some(app) = window
-        .filter(|w| !w.is_active())
-        .and_then(|w| w.application())
-    {
-        let desktop = gio::Notification::new("Strims");
-        desktop.set_body(Some(&text));
-        app.send_notification(Some(&format!("notification-{}", n.id)), &desktop);
+/// How much longer a notification raised at `created_at` shows, both in Unix
+/// ms; none if its time has passed. Another device's clock may be ahead.
+fn left(created_at: i64, now: i64) -> Option<Duration> {
+    let left = SHOWN_MS.saturating_sub(now.saturating_sub(created_at));
+    u64::try_from(left.min(SHOWN_MS))
+        .ok()
+        .filter(|ms| *ms > 0)
+        .map(Duration::from_millis)
+}
+
+fn look(status: Status) -> (&'static str, &'static str, &'static str) {
+    match status {
+        Status::Info => ("info", "dialog-information-symbolic", "Notice"),
+        Status::Success => ("success", "object-select-symbolic", "Success"),
+        Status::Warning => ("warning", "dialog-warning-symbolic", "Warning"),
+        Status::Error => ("error", "dialog-error-symbolic", "Error"),
+    }
+}
+
+/// The title, or the message of one without.
+fn heading(n: &Notification) -> (&str, Option<&str>) {
+    match (n.title.as_str(), n.message.as_str()) {
+        ("", message) => (message, None),
+        (title, "") => (title, None),
+        (title, message) => (title, Some(message)),
+    }
+}
+
+impl Cards {
+    fn show(self: &Rc<Self>, n: &Notification) {
+        self.hide(n.id);
+        let Some(left) = left(n.created_at, glib::real_time() / 1000) else {
+            return;
+        };
+        let widget = self.card(n);
+        self.list.append(&widget);
+        let (_, _, kind) = look(n.status());
+        let (title, message) = heading(n);
+        let said = format!("{kind}: {title}. {}", message.unwrap_or_default());
+        self.list
+            .announce(&said, gtk::AccessibleAnnouncementPriority::Medium);
+        let (weak, id) = (Rc::downgrade(self), n.id);
+        let expiry = glib::timeout_add_local_once(left, move || {
+            if let Some(cards) = weak.upgrade() {
+                let card = cards.shown.borrow_mut().remove(&id);
+                if let Some(card) = card {
+                    cards.list.remove(&card.widget);
+                }
+            }
+        });
+        self.shown
+            .borrow_mut()
+            .insert(n.id, Card { widget, expiry });
+        self.tell_desktop(n);
+    }
+
+    /// The node no longer holds it.
+    fn dismissed(&self, id: u64) {
+        self.hide(id);
+        if let Some(app) = self.window().and_then(|w| w.application()) {
+            app.withdraw_notification(&desktop_id(id));
+        }
+    }
+
+    fn hide(&self, id: u64) {
+        let card = self.shown.borrow_mut().remove(&id);
+        if let Some(card) = card {
+            card.expiry.remove();
+            self.list.remove(&card.widget);
+        }
+    }
+
+    /// A click dismisses it on the node, which then takes it back from here
+    /// and from the profile's other devices.
+    fn card(&self, n: &Notification) -> gtk::Widget {
+        let (class, icon, kind) = look(n.status());
+        let (title, message) = heading(n);
+        let label = |text: &str, class: &str, lines| {
+            gtk::Label::builder()
+                .label(text)
+                .css_classes([class])
+                .xalign(0.0)
+                .wrap(true)
+                .wrap_mode(gtk::pango::WrapMode::WordChar)
+                .natural_wrap_mode(gtk::NaturalWrapMode::None)
+                .max_width_chars(30)
+                .lines(lines)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .build()
+        };
+        let text = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(2)
+            .hexpand(true)
+            .valign(gtk::Align::Center)
+            .build();
+        text.append(&label(title, "heading", 3));
+        if let Some(message) = message {
+            text.append(&label(message, "message", 8));
+        }
+        let row = gtk::Box::builder().spacing(10).build();
+        row.append(&gtk::Image::from_icon_name(icon));
+        row.append(&text);
+        row.append(
+            &gtk::Image::builder()
+                .icon_name("window-close-symbolic")
+                .valign(gtk::Align::Start)
+                .css_classes(["dimmed"])
+                .build(),
+        );
+        let card = gtk::Button::builder()
+            .child(&row)
+            .width_request(300)
+            .tooltip_text("Dismiss")
+            .css_classes(["notification", class])
+            .build();
+        let said = format!("{kind}: {title}. {}", message.unwrap_or_default());
+        card.update_property(&[gtk::accessible::Property::Label(&said)]);
+        let (ctx, id) = (self.ctx.clone(), n.id);
+        card.connect_clicked(move |_| {
+            ctx.send::<Dismiss>(DismissRequest { ids: vec![id] }, "Couldn't dismiss it");
+        });
+        card.upcast()
+    }
+
+    fn window(&self) -> Option<gtk::Window> {
+        self.list.root().and_downcast()
+    }
+
+    fn tell_desktop(&self, n: &Notification) {
+        let Some(window) = self.window().filter(|w| !w.is_active()) else {
+            return;
+        };
+        let Some(app) = window.application() else {
+            return;
+        };
+        let present = gio::SimpleAction::new(PRESENT, None);
+        let window = window.downgrade();
+        present.connect_activate(move |_, _| {
+            if let Some(window) = window.upgrade() {
+                window.present();
+            }
+        });
+        app.add_action(&present);
+        let (title, message) = heading(n);
+        let desktop = gio::Notification::new(title);
+        if message.is_some() {
+            desktop.set_body(message);
+        }
+        desktop.set_default_action(&format!("app.{PRESENT}"));
+        if n.status() == Status::Error {
+            desktop.set_priority(gio::NotificationPriority::High);
+        }
+        app.send_notification(Some(&desktop_id(n.id)), &desktop);
+    }
+}
+
+fn desktop_id(id: u64) -> String {
+    format!("notification-{id}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_notification_shows_for_its_first_five_seconds() {
+        let ms = |ms| Some(Duration::from_millis(ms));
+        assert_eq!(left(10_000, 10_000), ms(5_000));
+        assert_eq!(left(10_000, 13_000), ms(2_000));
+        assert_eq!(left(10_000, 15_000), None);
+        assert_eq!(left(0, i64::MAX), None);
+        assert_eq!(left(i64::MAX, 0), ms(5_000));
+        assert_eq!(left(i64::MIN, i64::MAX), None);
     }
 }

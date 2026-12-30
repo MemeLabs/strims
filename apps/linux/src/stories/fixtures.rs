@@ -6,7 +6,9 @@
 
 use std::path::Path;
 
+use data_encoding::BASE64_NOPAD;
 use prost::Message as _;
+use strims_proto::auth::v1 as auth;
 use strims_proto::autoseed::v1 as autoseed;
 use strims_proto::chat::v1::emote_effect::{Effect, SpriteAnimation};
 use strims_proto::chat::v1::message::entities::{
@@ -26,6 +28,7 @@ use strims_proto::network::v1::directory::{
 use strims_proto::network::v1::{
     self as network, NetworkEvent, WatchNetworksResponse, network_event,
 };
+use strims_proto::notification::v1 as notification;
 use strims_proto::profile::v1 as profile;
 use strims_proto::r#type::{Certificate, CertificateBody, Image, ImageType};
 use strims_proto::video::v1 as video;
@@ -131,7 +134,7 @@ fn peer_key(nick: &str) -> Vec<u8> {
     key
 }
 
-fn network_named(id: u64, name: &str) -> network::Network {
+pub fn network_named(id: u64, name: &str) -> network::Network {
     let cert = |body: CertificateBody, parent| Certificate {
         body: body.encode_to_vec(),
         parent,
@@ -531,6 +534,117 @@ fn thread(nick: &str, unread_count: u32, at: i64) -> chat::WhisperThread {
         last_message_time: EPOCH + at,
         ..Default::default()
     }
+}
+
+/// The code of an invite from jbpratt to the network `id`.
+pub fn invite_code(id: u64, network: &str) -> String {
+    let cert = |key, subject: &str, days: i64, parent| Certificate {
+        body: CertificateBody {
+            key,
+            subject: subject.into(),
+            not_after: (crate::ui::still::now() + days * 86_400).cast_unsigned(),
+            ..Default::default()
+        }
+        .encode_to_vec(),
+        parent,
+        ..Default::default()
+    };
+    let root = cert(network_key(id), network, 365, None);
+    let inviter = cert(peer_key("jbpratt"), "jbpratt", 14, Some(Box::new(root)));
+    let client = |url: &str| bootstrap::BootstrapClient {
+        client_options: Some(
+            bootstrap::bootstrap_client::ClientOptions::WebsocketOptions(
+                bootstrap::BootstrapClientWebSocketOptions {
+                    url: url.into(),
+                    ..Default::default()
+                },
+            ),
+        ),
+        ..Default::default()
+    };
+    let invitation = network::InvitationV0 {
+        certificate: Some(cert(vec![7; 32], "", 7, Some(Box::new(inviter)))),
+        bootstrap_clients: vec![
+            client("wss://bootstrap.example.com/link"),
+            client("ws://127.0.0.1:8083/link"),
+        ],
+        ..Default::default()
+    };
+    BASE64_NOPAD.encode(
+        &network::Invitation {
+            version: 0,
+            data: invitation.encode_to_vec(),
+        }
+        .encode_to_vec(),
+    )
+}
+
+/// The token of a profile, as its other device shows it.
+pub fn pairing_token(name: &str) -> String {
+    let token = auth::PairingToken {
+        auth: Some(auth::ServerUserThing::default()),
+        profile: Some(profile::Profile {
+            name: name.into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    BASE64_NOPAD.encode(&token.encode_to_vec())
+}
+
+/// The full world's API, but for the calls `f` answers.
+pub fn api_over(f: impl Fn(&str, &[u8]) -> Option<Reply> + 'static) -> Api {
+    Api::mock(move |method, req| f(method, req).unwrap_or_else(|| answer(World::Full, method)))
+}
+
+/// An API that raises a notification of each kind now, and an old one.
+pub fn notifying() -> Api {
+    use notification::notification::Status;
+    let now = gtk::glib::real_time() / 1000;
+    let notes = [
+        (Status::Info, now - 60_000, "Raised a while ago", ""),
+        (Status::Info, now, "Network joined", ""),
+        (Status::Success, now, "", "Token copied to clipboard"),
+        (
+            Status::Warning,
+            now,
+            "Certificate expires soon",
+            "Test Network's certificate renews in 2 days.",
+        ),
+        (
+            Status::Error,
+            now,
+            "Stream failed",
+            "rpc error: no peers answered",
+        ),
+    ];
+    let events: Vec<Vec<u8>> = (1..)
+        .zip(notes)
+        .map(|(id, (status, created_at, title, message))| {
+            raised(notification::Notification {
+                id,
+                created_at,
+                status: status.into(),
+                title: title.into(),
+                message: message.into(),
+                ..Default::default()
+            })
+        })
+        .collect();
+    api_over(move |method, _| {
+        (method == "strims.notification.v1.NotificationFrontend.Watch")
+            .then(|| Reply::Values(events.clone()))
+    })
+}
+
+/// A notification as its watch sends it.
+pub fn raised(n: notification::Notification) -> Vec<u8> {
+    notification::WatchResponse {
+        event: Some(notification::Event {
+            body: Some(notification::event::Body::Notification(n)),
+        }),
+    }
+    .encode_to_vec()
 }
 
 /// What a story's mock leaves out.
