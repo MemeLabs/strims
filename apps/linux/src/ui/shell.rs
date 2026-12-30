@@ -286,9 +286,7 @@ impl Shell {
         content.add_overlay(&expand);
         let collapse = icon_button("go-next-symbolic", "Hide chat (Alt+R)");
         collapse.set_valign(gtk::Align::Center);
-        if let Some(header) = chat.widget().first_child().and_downcast::<gtk::Box>() {
-            header.prepend(&collapse);
-        }
+        chat.header().prepend(&collapse);
         // An empty picture gives the dock its shape.
         let dock = gtk::Overlay::builder()
             .child(&gtk::Picture::for_paintable(
@@ -782,30 +780,28 @@ impl Shell {
             .collapse
             .update_property(&[gtk::accessible::Property::Label(label)]);
         // On the side the chat closes from.
-        if let Some(header) = inner.collapse.parent().and_downcast::<gtk::Box>() {
-            let collapse = inner.collapse.upcast_ref::<gtk::Widget>();
-            let last = header.last_child().filter(|l| left && l != collapse);
-            if !left || last.is_some() {
-                header.reorder_child_after(collapse, last.as_ref());
-            }
+        let header = inner.chat.header();
+        let collapse = inner.collapse.upcast_ref::<gtk::Widget>();
+        let last = header.last_child().filter(|l| left && l != collapse);
+        if !left || last.is_some() {
+            header.reorder_child_after(collapse, last.as_ref());
         }
 
         let mini_bar = inner.chat.mini_bar();
+        // Its chats outlast the picture's full screen.
+        if mode.picture {
+            inner.chat.set_mini_kept(true);
+        }
         mini_bar.set_visible(a.mini_bar);
-        // Its first chat is the one furthest from the chat's pane.
-        mini_bar.set_direction(if left {
-            gtk::TextDirection::Rtl
-        } else {
-            gtk::TextDirection::Ltr
-        });
-        // It ends beside the floating picture, at the right of either
-        // direction's row.
+        if !mode.picture {
+            inner.chat.set_mini_kept(false);
+        }
+        // It ends beside the floating picture.
         let beside = match a.stage {
             Stage::Floating => MINI[0].0 + 2 * MINI_MARGIN,
             _ => 0,
         };
-        mini_bar.set_margin_start(if left { beside } else { 0 });
-        mini_bar.set_margin_end(if left { 0 } else { beside });
+        mini_bar.set_margin_end(beside);
         inner.arranging.set(was_arranging);
     }
 

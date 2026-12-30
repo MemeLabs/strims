@@ -8,6 +8,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
@@ -20,6 +21,8 @@ const SIZE: (i32, i32) = (330, 300);
 const MINIMIZED: (i32, i32) = (200, 32);
 /// The most space between two.
 const GAP: i32 = 6;
+/// Longer than the chat takes to slide.
+const SETTLED: Duration = Duration::from_millis(400);
 
 mod imp {
     use super::*;
@@ -184,15 +187,24 @@ impl Bar {
         let measured = Rc::new(move |width: i32| {
             let capacity = usize::try_from(width / SIZE.0).unwrap_or(0);
             if last.replace(capacity) != capacity {
-                // Widgets can't move while they are placed.
-                let (f, last, told) = (f.clone(), last.clone(), told.clone());
-                glib::idle_add_local_full(glib::Priority::HIGH_IDLE, move || {
-                    let now = last.get();
-                    if told.replace(now) != now {
-                        f(now);
+                let tell = {
+                    let (f, last, told) = (f.clone(), last.clone(), told.clone());
+                    move || {
+                        if last.get() == capacity && told.replace(capacity) != capacity {
+                            f(capacity);
+                        }
                     }
-                    glib::ControlFlow::Break
-                });
+                };
+                if (1..told.get()).contains(&capacity) {
+                    // It is narrower for a moment as the chat slides away.
+                    glib::timeout_add_local_once(SETTLED, tell);
+                } else {
+                    // Widgets can't move while they are placed.
+                    glib::idle_add_local_full(glib::Priority::HIGH_IDLE, move || {
+                        tell();
+                        glib::ControlFlow::Break
+                    });
+                }
             }
         });
         self.root.connect_map({

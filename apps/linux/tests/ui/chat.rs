@@ -382,7 +382,7 @@ fn mini_chats_count_while_minimized(app: &adw::Application) {
 }
 
 fn mini_chats_fit_the_bar(app: &adw::Application) {
-    let (window, shell, _) = session(app, 1600, 900);
+    let (window, shell, _) = session(app, 1600, 700);
     let chat = shell.chat();
     for n in [101, 102, 103, 104] {
         chat.open_room(network_key(1), vec![n; 32], "test");
@@ -403,7 +403,7 @@ fn mini_chats_fit_the_bar(app: &adw::Application) {
     title(&newest).emit_clicked();
 
     // A minimized one takes a place too.
-    window.set_default_size(1000, 900);
+    window.set_default_size(1000, 700);
     until("one is left", || (minis(&window).len() == 1).then_some(()));
     assert_eq!(minis(&window)[0], newest);
     assert_eq!(gems(&window).len(), 3);
@@ -428,7 +428,7 @@ fn mini_chats_fit_the_bar(app: &adw::Application) {
     // Resized while it is hidden, it has those there is room for.
     chat.set_mini_kept(true);
     chat.mini_bar().set_visible(false);
-    window.set_default_size(1600, 900);
+    window.set_default_size(1600, 700);
     settle(200);
     chat.pop_out(&room(104));
     assert_eq!(minis(&window).len(), 1, "it has the room it had");

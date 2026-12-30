@@ -4,6 +4,7 @@
 use strims_linux::store::Store;
 use strims_linux::stories::fixtures::{self, World};
 use strims_linux::ui::Ctx;
+use strims_linux::ui::chat::Topic;
 use strims_linux::ui::shell::Shell;
 use strims_proto::profile::v1::Profile;
 
@@ -475,17 +476,24 @@ fn mini_chats_line_up_from_the_far_end(app: &adw::Application) {
     toasts.set_child(Some(shell.widget()));
     window.set_content(Some(&toasts));
     let bar = shell.chat().mini_bar();
-    let chats = ["newest", "oldest"].map(|t| {
-        gtk::Label::builder()
-            .label(t)
-            .width_request(330)
-            .height_request(300)
-            .build()
-    });
-    for chat in &chats {
-        bar.append(chat);
-    }
     window.present();
+    until("the bar has room", || (bar.width() > 700).then_some(()));
+    settle(200);
+    for n in [101, 102] {
+        let room = vec![n; 32];
+        shell
+            .chat()
+            .open_room(fixtures::network_key(1), room, "test");
+    }
+    settle(200);
+    for n in [101, 102] {
+        shell.chat().pop_out(&Topic::Room(vec![n; 32]));
+    }
+    settle(200);
+    let minis = || -> Vec<gtk::Widget> {
+        std::iter::successors(bar.first_child(), WidgetExt::next_sibling).collect()
+    };
+    let chats: [gtk::Widget; 2] = minis().try_into().expect("two mini chats");
     // Left, top, right and bottom.
     let edges = |w: &gtk::Widget| {
         let b = w.compute_bounds(&window).filter(|_| w.is_mapped())?;
@@ -527,6 +535,15 @@ fn mini_chats_line_up_from_the_far_end(app: &adw::Application) {
             (0.0..=32.0).contains(&gap).then_some(())
         });
     }
+
+    // They outlast the picture's full screen.
+    shell.set_fullscreen(true);
+    until("only the picture", || (!bar.is_visible()).then_some(()));
+    settle(200);
+    shell.set_fullscreen(false);
+    until("the bar is back", || bar.is_mapped().then_some(()));
+    settle(200);
+    assert_eq!(minis(), chats);
     shell.close();
     window.destroy();
 }
