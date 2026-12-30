@@ -203,7 +203,7 @@ class StreamPlayer(context: Context, private val scope: CoroutineScope) {
         )
       val url =
         try {
-          frontend.openHls(req).playlist_url
+          frontend.hlsEgress.openStream(req, 15.seconds).playlist_url
         } catch (e: IOException) {
           return@launch fail(e.message)
         } catch (_: TimeoutCancellationException) {
@@ -274,8 +274,8 @@ class StreamPlayer(context: Context, private val scope: CoroutineScope) {
     val embed = listing.embed != null
     val id =
       try {
-        if (embed) frontend.publish(FrontendPublishRequest(key, listing)).id
-        else frontend.join(FrontendJoinRequest(key, ListingQuery(listing = listing))).id
+        if (embed) frontend.directory.publish(FrontendPublishRequest(key, listing)).id
+        else frontend.directory.join(FrontendJoinRequest(key, ListingQuery(listing = listing))).id
       } catch (_: IOException) {
         return
       } catch (_: TimeoutCancellationException) {
@@ -286,8 +286,8 @@ class StreamPlayer(context: Context, private val scope: CoroutineScope) {
     } finally {
       withContext(NonCancellable) {
         try {
-          if (embed) frontend.unpublish(FrontendUnpublishRequest(key, id))
-          else frontend.part(FrontendPartRequest(key, id))
+          if (embed) frontend.directory.unpublish(FrontendUnpublishRequest(key, id))
+          else frontend.directory.part(FrontendPartRequest(key, id))
         } catch (_: IOException) {} catch (_: TimeoutCancellationException) {}
       }
     }

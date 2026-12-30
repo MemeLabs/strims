@@ -59,7 +59,7 @@ class NetworkController(private val scope: CoroutineScope) : NetworkActions {
           }
         }
         launch {
-          frontend.networks.watchAssetBundles().collect { res ->
+          frontend.directory.watchAssetBundles().collect { res ->
             val icon = res.asset_bundle?.icon?.takeIf { it.data_.size > 0 }
             mutableState.update {
               it.copy(icons = if (icon == null) it.icons - res.network_id else it.icons + (res.network_id to icon))

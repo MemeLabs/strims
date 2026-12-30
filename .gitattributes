@@ -1,4 +1,5 @@
 *.pb.go linguist-generated
+*.pb.kt linguist-generated
 *.pb.ts linguist-generated
 vendor linguist-vendored
 go.sum linguist-generated

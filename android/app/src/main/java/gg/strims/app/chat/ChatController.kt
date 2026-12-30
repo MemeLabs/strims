@@ -188,11 +188,11 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
   }
 
   private suspend fun join(frontend: Frontend, networkKey: ByteString, query: ListingQuery) {
-    val id = frontend.join(FrontendJoinRequest(networkKey, query)).id
+    val id = frontend.directory.join(FrontendJoinRequest(networkKey, query)).id
     try {
       awaitCancellation()
     } finally {
-      withContext(NonCancellable) { quietly { frontend.part(FrontendPartRequest(networkKey, id)) } }
+      withContext(NonCancellable) { quietly { frontend.directory.part(FrontendPartRequest(networkKey, id)) } }
     }
   }
 
@@ -202,7 +202,7 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
     networkKey: ByteString,
     query: ListingQuery,
   ) =
-    frontend.chat.watchListingUsers(FrontendWatchListingUsersRequest(networkKey, query)).collect { res ->
+    frontend.directory.watchListingUsers(FrontendWatchListingUsersRequest(networkKey, query)).collect { res ->
       edit(topic) { t ->
         val ids = res.users.map { it.id }.toSet()
         t.copy(
@@ -274,7 +274,7 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
 
   override fun refreshChatters() =
     call(null) { frontend ->
-      val res = frontend.chat.getUsers()
+      val res = frontend.directory.getUsers()
       val self = state.value.self
       val chatters =
         res.users
@@ -335,9 +335,9 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
       "untag" -> call(topic) { it.chat.untag(UntagRequest(network, alias)) }
       "mute" -> {
         val (_, duration, message) = command.args(3)
-        call(topic) { it.chat.mute(ClientMuteRequest(network, topic.key, alias, duration, message)) }
+        call(topic) { it.chat.clientMute(ClientMuteRequest(network, topic.key, alias, duration, message)) }
       }
-      "unmute" -> call(topic) { it.chat.unmute(ClientUnmuteRequest(network, topic.key, alias)) }
+      "unmute" -> call(topic) { it.chat.clientUnmute(ClientUnmuteRequest(network, topic.key, alias)) }
       "maxlines" -> {
         val lines = alias.toIntOrNull()?.takeIf { it > 0 }
         if (lines == null) notify(topic, "maxlines takes a number of lines.")
@@ -355,7 +355,7 @@ class ChatController(private val scope: CoroutineScope) : ChatActions {
 
   private fun say(thread: ChatThread, body: String) {
     val req = ClientSendMessageRequest(thread.networkKey, thread.topic.key, body)
-    call(thread.topic) { it.chat.sendMessage(req) }
+    call(thread.topic) { it.chat.clientSendMessage(req) }
   }
 
   /**

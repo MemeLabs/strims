@@ -5,6 +5,7 @@ package gg.strims.app.session
 
 import gg.strims.app.rpc.Frontend
 import gg.strims.app.rpc.RpcClient
+import gg.strims.app.rpc.SIGN_IN_TIMEOUT
 import gg.strims.app.ui.ProfileFormValues
 import gg.strims.auth.v1.LinkedProfile
 import gg.strims.auth.v1.SignInRequest
@@ -34,8 +35,9 @@ class Session(private val dir: File) {
   suspend fun signUp(form: ProfileFormValues) =
     connect(form.serverAddress) {
       val res =
-        it.signUp(
-          SignUpRequest(name = form.name, password = form.password, persist_login = form.persistLogin)
+        it.auth.signUp(
+          SignUpRequest(name = form.name, password = form.password, persist_login = form.persistLogin),
+          SIGN_IN_TIMEOUT,
         )
       res.linked_profile to res.profile
     }
@@ -48,7 +50,7 @@ class Session(private val dir: File) {
           password = form.password,
           persist_login = form.persistLogin,
         )
-      val res = it.signIn(SignInRequest(password = password))
+      val res = it.auth.signIn(SignInRequest(password = password), SIGN_IN_TIMEOUT)
       res.linked_profile to res.profile
     }
 
@@ -58,7 +60,7 @@ class Session(private val dir: File) {
     val key = linked.key?.let { SignInRequest.Key(it.profile_id, it.profile_key) }
     if (token == null && key == null) return false
     connect(linked.server_address) {
-      val res = it.signIn(SignInRequest(token = token, key = key))
+      val res = it.auth.signIn(SignInRequest(token = token, key = key), SIGN_IN_TIMEOUT)
       res.linked_profile to res.profile
     }
     return true

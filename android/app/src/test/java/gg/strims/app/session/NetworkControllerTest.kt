@@ -3,14 +3,12 @@
 
 package gg.strims.app.session
 
-import gg.strims.app.rpc.Frontend
+import gg.strims.app.rpc.SIGN_IN_TIMEOUT
 import gg.strims.app.rpc.SvcTest
 import gg.strims.auth.v1.SignUpRequest
 import gg.strims.network.v1.CreateInvitationRequest
-import gg.strims.network.v1.CreateInvitationResponse
 import gg.strims.network.v1.bootstrap.BootstrapClientWebSocketOptions
 import gg.strims.network.v1.bootstrap.CreateBootstrapClientRequest
-import gg.strims.network.v1.bootstrap.CreateBootstrapClientResponse
 import gg.strims.type.Image
 import gg.strims.type.ImageType
 import java.io.File
@@ -37,9 +35,8 @@ class NetworkControllerTest : SvcTest() {
   @Test
   fun networksAreCreatedOrderedAndJoinedByInvite() = runBlocking {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val rpc = client()
-    val alice = Frontend(rpc)
-    alice.signUp(SignUpRequest(name = "alice", password = "hunter2"))
+    val alice = connect()
+    alice.auth.signUp(SignUpRequest(name = "alice", password = "hunter2"), SIGN_IN_TIMEOUT)
     val networks = NetworkController(scope)
     val run = scope.launch { networks.run(alice) }
 
@@ -69,27 +66,19 @@ class NetworkControllerTest : SvcTest() {
     second.cancel()
 
     val server =
-      rpc
-        .unary(
-          "strims.network.v1.bootstrap.BootstrapFrontend.CreateClient",
-          CreateBootstrapClientRequest(websocket_options = BootstrapClientWebSocketOptions("ws://127.0.0.1:9/key")),
-          CreateBootstrapClientResponse.ADAPTER,
-        )
+      alice.bootstrap
+        .createClient(CreateBootstrapClientRequest(websocket_options = BootstrapClientWebSocketOptions("ws://127.0.0.1:9/key")))
         .bootstrap_client!!
     val invitation =
-      rpc
-        .unary(
-          "strims.network.v1.NetworkFrontend.CreateInvitation",
-          CreateInvitationRequest(network_id = one, bootstrap_client_id = server.id),
-          CreateInvitationResponse.ADAPTER,
-        )
+      alice.networks
+        .createInvitation(CreateInvitationRequest(network_id = one, bootstrap_client_id = server.id))
         .invitation!!
     val invite = Invite.parse(invitation.encodeByteString().base64())!!
     assertEquals("one" to "alice", invite.networkName to invite.inviter)
     assertEquals(listOf("127.0.0.1:9"), invite.servers.map { it.host() })
 
     connect(startNode()).use { bob ->
-      bob.signUp(SignUpRequest(name = "bob", password = "hunter2"))
+      bob.auth.signUp(SignUpRequest(name = "bob", password = "hunter2"), SIGN_IN_TIMEOUT)
       val joined = NetworkController(scope)
       assertThrows(IOException::class.java) { runBlocking { joined.join(invite, emptyList(), "bob") } }
       scope.launch { joined.run(bob) }

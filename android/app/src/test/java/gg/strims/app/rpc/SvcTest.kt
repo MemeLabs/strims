@@ -41,7 +41,5 @@ abstract class SvcTest {
   @After
   fun stop() = nodes.forEach { it.destroy() }
 
-  protected fun client(port: Int = this.port) = RpcClient("ws://127.0.0.1:$port/api")
-
-  protected fun connect(port: Int = this.port) = Frontend(client(port))
+  protected fun connect(port: Int = this.port) = Frontend(RpcClient("ws://127.0.0.1:$port/api"))
 }

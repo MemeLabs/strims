@@ -4,15 +4,12 @@
 package gg.strims.app.chat
 
 import gg.strims.app.rpc.Frontend
-import gg.strims.app.rpc.RpcClient
+import gg.strims.app.rpc.SIGN_IN_TIMEOUT
 import gg.strims.app.rpc.SvcTest
 import gg.strims.auth.v1.SignUpRequest
 import gg.strims.network.v1.CreateServerRequest as CreateNetworkRequest
-import gg.strims.network.v1.CreateServerResponse as CreateNetworkResponse
 import gg.strims.ppspp.proto.CreateEmoteRequest
-import gg.strims.ppspp.proto.CreateEmoteResponse
 import gg.strims.ppspp.proto.CreateServerRequest
-import gg.strims.ppspp.proto.CreateServerResponse
 import gg.strims.ppspp.proto.EmoteFileType
 import gg.strims.ppspp.proto.EmoteImage
 import gg.strims.ppspp.proto.EmoteScale
@@ -40,11 +37,10 @@ class ChatControllerTest : SvcTest() {
 
   @Test
   fun aRoomTakesMessagesAndCommands() = runBlocking {
-    val rpc = client()
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    Frontend(rpc).use { frontend ->
-      val profile = frontend.signUp(SignUpRequest(name = "tester", password = "hunter2")).profile!!
-      val room = createRoom(rpc)
+    connect().use { frontend ->
+      val profile = frontend.auth.signUp(SignUpRequest(name = "tester", password = "hunter2"), SIGN_IN_TIMEOUT).profile!!
+      val room = createRoom(frontend)
       val chat = ChatController(scope)
       scope.launch { chat.run(frontend, profile.key?.public_) }
       chat.await { it.self != null }
@@ -102,34 +98,22 @@ class ChatControllerTest : SvcTest() {
     scope.cancel()
   }
 
-  private suspend fun createRoom(rpc: RpcClient): RoomListing {
+  private suspend fun createRoom(frontend: Frontend): RoomListing {
     val network =
-      rpc
-        .unary(
-          "strims.network.v1.NetworkFrontend.CreateServer",
-          CreateNetworkRequest(name = "streams"),
-          CreateNetworkResponse.ADAPTER,
-        )
-        .network!!
+      frontend.networks.createServer(CreateNetworkRequest(name = "streams")).network!!
     val key = CertificateBody.ADAPTER.decode(network.certificate!!.parent!!.body).key
     val server =
-      rpc
-        .unary(
-          "strims.chat.v1.ChatServerFrontend.CreateServer",
-          CreateServerRequest(network_key = key, room = Room(name = "lobby")),
-          CreateServerResponse.ADAPTER,
-        )
+      frontend.chatServers
+        .createServer(CreateServerRequest(network_key = key, room = Room(name = "lobby")))
         .server!!
     val image = File("../../src/devtools/mocks/chat/emotes/static/Kappa.png").readBytes().toByteString()
-    rpc.unary(
-      "strims.chat.v1.ChatServerFrontend.CreateEmote",
+    frontend.chatServers.createEmote(
       CreateEmoteRequest(
         server_id = server.id,
         name = "Kappa",
         images = listOf(EmoteImage(image, EmoteFileType.FILE_TYPE_PNG, 128, 94, EmoteScale.EMOTE_SCALE_4X)),
         enable = true,
       ),
-      CreateEmoteResponse.ADAPTER,
     )
     return RoomListing(network.id, "streams", key, server.key!!.public_, "lobby", 0)
   }

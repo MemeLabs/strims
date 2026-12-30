@@ -76,7 +76,7 @@ class AppModel(app: android.app.Application) : AndroidViewModel(app) {
           coroutineScope {
             launch { chat.run(frontend, session.state.value.profile?.key?.public_) }
             launch { networks.run(frontend) }
-            frontend.watchListings(req).collect { res -> listings.update { it.fold(res.events) } }
+            frontend.directory.watchListings(req).collect { res -> listings.update { it.fold(res.events) } }
           }
         } catch (_: IOException) {
           session.signOut()

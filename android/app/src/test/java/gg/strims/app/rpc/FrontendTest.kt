@@ -18,14 +18,14 @@ class FrontendTest : SvcTest() {
   @Test
   fun signsUpThenInAndWatchesListings() = runBlocking {
     connect().use {
-      val res = it.signUp(SignUpRequest(name = "tester", password = "hunter2"))
+      val res = it.auth.signUp(SignUpRequest(name = "tester", password = "hunter2"), SIGN_IN_TIMEOUT)
       assertEquals("tester", res.profile?.name)
     }
     connect().use {
       val password = SignInRequest.Password(name = "tester", password = "hunter2")
-      assertEquals("tester", it.signIn(SignInRequest(password = password)).profile?.name)
+      assertEquals("tester", it.auth.signIn(SignInRequest(password = password), SIGN_IN_TIMEOUT).profile?.name)
       // A profile in no network may have nothing to send; the call must not fail.
-      withTimeoutOrNull(2.seconds) { it.watchListings(FrontendWatchListingsRequest()).firstOrNull() }
+      withTimeoutOrNull(2.seconds) { it.directory.watchListings(FrontendWatchListingsRequest()).firstOrNull() }
     }
     Unit
   }
@@ -33,12 +33,12 @@ class FrontendTest : SvcTest() {
   @Test
   fun aWrongPasswordIsAnRpcError() {
     connect().use {
-      runBlocking { it.signUp(SignUpRequest(name = "tester", password = "hunter2")) }
+      runBlocking { it.auth.signUp(SignUpRequest(name = "tester", password = "hunter2"), SIGN_IN_TIMEOUT) }
     }
     connect().use {
       val password = SignInRequest.Password(name = "tester", password = "wrong")
       assertThrows(RpcException::class.java) {
-        runBlocking { it.signIn(SignInRequest(password = password)) }
+        runBlocking { it.auth.signIn(SignInRequest(password = password), SIGN_IN_TIMEOUT) }
       }
     }
   }

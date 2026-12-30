@@ -70,7 +70,7 @@ class RpcClient(address: String, http: OkHttpClient = defaultHttp) : AutoCloseab
     method: String,
     request: Message<*, *>,
     response: ProtoAdapter<T>,
-    timeout: Duration = 5.seconds,
+    timeout: Duration = TIMEOUT,
   ): T = withTimeout(timeout) {
     opened.await()
     val (id, call) = start(method, request)
@@ -176,6 +176,9 @@ class RpcClient(address: String, http: OkHttpClient = defaultHttp) : AutoCloseab
   }
 
   companion object {
+    /** How long an answer may take unless a call says. */
+    val TIMEOUT = 5.seconds
+
     /** The most a frontend call's message holds: strims-rpc's Config::frontend. */
     private const val MAX_MESSAGE_BYTES = 10 * 1024 * 1024
 

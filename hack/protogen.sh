@@ -34,10 +34,18 @@ PATH="${pwd}:$PATH" require protoc "$PROTOC_VERSION" \
 PATH="${pwd}:$PATH" require protoc-gen-go "$PROTOC_GEN_GO_VERSION" \
   "PROTOC_GEN_GO_VERSION, go.mod's google.golang.org/protobuf"
 
-# Every generated file ends .pb.ts or .pb.go and no hand-written one does
-# (src/apis/client.ts, pkg/apis/client.go), so clearing them first leaves no
-# bindings behind for a removed or renamed proto.
-find ../src/apis ../pkg/apis \( -name '*.pb.ts' -o -name '*.pb.go' \) -delete
+# The Android app's clients come from this checkout's plugin. Its messages are
+# Wire's, made when it's built.
+KOTLIN_OUT=../android/app/src/main/java
+PLUGINS="$(mktemp -d)"
+trap 'rm -rf "$PLUGINS"' EXIT
+go build -o "$PLUGINS/protoc-gen-kotlinrpc" ./protoc-gen-kotlinrpc
+
+# Every generated file ends .pb.ts, .pb.go or .pb.kt and no hand-written one
+# does (src/apis/client.ts, pkg/apis/client.go), so clearing them first leaves
+# no bindings behind for a removed or renamed proto.
+find ../src/apis ../pkg/apis "$KOTLIN_OUT" \
+  \( -name '*.pb.ts' -o -name '*.pb.go' -o -name '*.pb.kt' \) -delete
 
 SOURCES="$(find ../schema -iname *.proto)"
 PATH="${pwd}:$PATH" protoc \
@@ -48,6 +56,8 @@ PATH="${pwd}:$PATH" protoc \
   --gorpc_opt=module=github.com/MemeLabs/strims/pkg/apis \
   --ts_out=../src/apis \
   --tsrpc_out=../src/apis \
+  --plugin="$PLUGINS/protoc-gen-kotlinrpc" \
+  --kotlinrpc_out="$KOTLIN_OUT" \
   $SOURCES
 
 popd > /dev/null
