@@ -24,7 +24,7 @@ use futures_util::StreamExt;
 use tokio::task::LocalSet;
 use tokio::time::{Instant, sleep_until};
 
-pub use connect::{DEFAULT_API, Target};
+pub use connect::{DEFAULT_API, Target, dial};
 pub use profiles::ProfilesCommand;
 
 use connect::Connection;

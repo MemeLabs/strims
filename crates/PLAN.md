@@ -166,7 +166,7 @@ on it is in `CONVENTIONS.md`.
     `InviteLink.GetInvitation` at `/api/invite`, which nothing serves:
     serve it from codes the owner mints, or point the page at the
     bootstrap API's invitations.
-- Desktop: a desktop app (Tauri, say) with strims-svc as its node.
+- Desktop: macOS and Windows apps, as apps/linux is for Linux.
 - Mobile: apps on a uniffi binding of strims-node-core.
 - strims-node's TLS runs on ring, which compiles C, so each desktop and
   mobile cross build needs a C toolchain for its target.

@@ -69,6 +69,23 @@ deployment tooling, which is written in Go.
 1. In the web ui at `https://<dev machine IP>:8080` click `new login` and sign
    up. The profile's node runs in a worker in the page.
 
+## linux app
+
+`apps/linux` is a native GTK 4 app with the node in its process. On Ubuntu
+26.04 it builds with `libgtk-4-dev libadwaita-1-dev libgstreamer1.0-dev
+libgstreamer-plugins-base1.0-dev` and plays streams with
+`gstreamer1.0-gtk4 gstreamer1.0-plugins-good gstreamer1.0-libav`:
+
+```sh
+$ cd apps/linux
+$ cargo run --release              # the app
+$ cargo run --bin strims-storybook # its views on fixed data
+$ hack/install.sh                  # into ~/.local, with a desktop entry
+```
+
+`hack/dev.sh` runs a command in a container that has all of this and a
+virtual display, such as the tests: `hack/dev.sh cargo test`.
+
 ## headless service
 
 1. Run `strims-svc`. It keeps its profiles in one redb file and runs one

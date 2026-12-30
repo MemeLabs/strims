@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Strims
+Comment=Watch and share live streams with friends
+Exec=strims
+Icon=gg.strims.Strims
+Terminal=false
+Categories=AudioVideo;Video;Network;
+Keywords=stream;live;video;chat;
+StartupNotify=true

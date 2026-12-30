@@ -198,6 +198,7 @@ use strims_node::app::{
     AppConfig, AppRuntime, NodeFactory, NodeTimer, PsiMode, StartError, WsListen,
 };
 use strims_node::{NodeInfo, SystemClock, TokioNet};
+use strims_rpc::Client;
 use strims_session::{Manager, Session};
 use tokio::net::TcpListener;
 use tokio::task::{AbortHandle, spawn_local};
@@ -694,6 +695,16 @@ impl Svc {
             .iter()
             .find(|r| r.services.contains(&service))
             .map(|r| r.addr)
+    }
+
+    /// A UI's connection to the frontend API within the process, which
+    /// needs no server serving [`Service::Api`]. As on a WebSocket
+    /// connection, only the auth service is bound until a sign-in, and
+    /// `session_key` seals the session tokens of sign-ins that persist: a
+    /// UI that keeps the key can sign in with its token again. Runs inside
+    /// the service's `LocalSet`.
+    pub fn connect(&self, session_key: [u8; 32]) -> Client {
+        api::connect_local(self.manager.clone(), session_key)
     }
 
     /// The start of HLS playlist URLs when the HLS config names no public

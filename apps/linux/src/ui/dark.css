@@ -1,0 +1,21 @@
+/* The dark theme's colors, over style.css. */
+:root {
+  --accent-color: #ffa06e;
+  --strims-landing: #364252;
+  --strims-player: #0b1017;
+  --strims-muted: #a0a0a0;
+  --window-bg-color: #222933;
+  --window-fg-color: #e1e1e1;
+  --view-bg-color: #2c3542;
+  --view-fg-color: #e1e1e1;
+  --headerbar-bg-color: #364252;
+  --headerbar-fg-color: #e1e1e1;
+  --headerbar-backdrop-color: #2c3542;
+  --sidebar-bg-color: #181d24;
+  --sidebar-backdrop-color: #181d24;
+  --secondary-sidebar-bg-color: #2c3542;
+  --secondary-sidebar-backdrop-color: #2c3542;
+  --card-bg-color: #2c3542;
+  --dialog-bg-color: #222933;
+  --popover-bg-color: #1e252f;
+}

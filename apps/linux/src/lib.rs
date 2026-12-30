@@ -1,0 +1,35 @@
+// Copyright 2026 Strims contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The Linux desktop app: a GTK 4 and libadwaita UI over the frontend API
+//! the web UI uses, with the node ([`strims_svc`]) in the same process.
+//!
+//! - [`node`] runs the node on a thread of its own.
+//! - [`api`] is the UI's handle to the frontend API: that node's, a remote
+//!   service's, or a mock's.
+//! - [`logins`] keeps the profiles signed in to on this device.
+//! - [`prefs`] keeps this device's preferences.
+//! - [`listings`], [`networks`], [`chat`], [`command`], [`format`] and [`rate`] are
+//!   the state behind the views, free of GTK.
+//! - [`media`] plays a swarm's stream.
+//! - [`ui`] is the views.
+//! - [`stories`] shows the views on fixed data, for the storybook and the
+//!   tests.
+//!
+//! GTK's objects live on the main thread, where every [`api::Api`] call is
+//! awaited; only messages cross to the node's.
+
+pub mod api;
+pub mod chat;
+pub mod command;
+pub mod format;
+pub mod listings;
+pub mod logins;
+pub mod media;
+pub mod networks;
+pub mod node;
+pub mod prefs;
+pub mod rate;
+pub mod store;
+pub mod stories;
+pub mod ui;

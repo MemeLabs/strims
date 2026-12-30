@@ -9,18 +9,22 @@
 //! out ends.
 
 use std::future::ready;
+use std::io;
 use std::net::SocketAddr;
 use std::rc::Rc;
 
 use data_encoding::BASE64URL;
-use futures_util::{SinkExt, StreamExt};
+use futures_util::future::LocalBoxFuture;
+use futures_util::{Sink, SinkExt, Stream, StreamExt, sink, stream};
 use http::HeaderMap;
 use http::header::COOKIE;
 use strims_dao::seal::StorageKey;
 use strims_proto::auth::v1::register_auth_frontend_service;
-use strims_rpc::{Config as RpcConfig, Router, connect, wire::MAX_VARINT_LEN};
+use strims_rpc::{Client, Config as RpcConfig, Router, connect, wire::MAX_VARINT_LEN};
 use strims_session::AuthService;
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::mpsc;
+use tokio::task::spawn_local;
 use tokio::time::Instant;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
@@ -47,6 +51,59 @@ pub(crate) enum WsError {
 
 /// The most UI connections served at once.
 pub(crate) const MAX_CONNECTIONS: usize = 64;
+
+/// The messages each way of an in-process connection holds unread.
+const LOCAL_BACKLOG: usize = 64;
+
+/// A frontend connection to `manager`'s profiles within the process, both
+/// ends driven on local tasks. It ends once its clients are dropped.
+pub(crate) fn connect_local(manager: Rc<SvcManager>, session_key: [u8; 32]) -> Client {
+    let (to_service, from_ui) = mpsc::channel(LOCAL_BACKLOG);
+    let (to_ui, from_service) = mpsc::channel(LOCAL_BACKLOG);
+
+    let mut router = Router::new();
+    let auth = AuthService::new(
+        manager,
+        Some(StorageKey::from_bytes(session_key)),
+        router.clone(),
+    );
+    register_auth_frontend_service(&mut router, Rc::new(auth));
+    let (_, service) = connect(
+        RpcConfig::frontend(),
+        Box::pin(messages(from_ui)),
+        Box::pin(sender(to_ui)),
+        Some(router),
+    );
+    let (client, ui) = connect(
+        RpcConfig::frontend(),
+        Box::pin(messages(from_service)),
+        Box::pin(sender(to_service)),
+        None,
+    );
+    for conn in [
+        Box::pin(async move { service.await.is_ok() }) as LocalBoxFuture<'static, bool>,
+        Box::pin(async move { ui.await.is_ok() }),
+    ] {
+        spawn_local(conn);
+    }
+    client
+}
+
+fn messages(rx: mpsc::Receiver<Vec<u8>>) -> impl Stream<Item = Result<Vec<u8>, io::Error>> {
+    stream::unfold(rx, |mut rx| async move {
+        let message = rx.recv().await?;
+        Some((Ok(message), rx))
+    })
+}
+
+fn sender(tx: mpsc::Sender<Vec<u8>>) -> impl Sink<Vec<u8>, Error = io::Error> {
+    sink::unfold(tx, |tx, message: Vec<u8>| async move {
+        tx.send(message)
+            .await
+            .map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))?;
+        Ok(tx)
+    })
+}
 
 /// The API's shared state.
 pub(crate) struct Api {

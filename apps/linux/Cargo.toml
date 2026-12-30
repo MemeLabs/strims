@@ -1,0 +1,78 @@
+# The Linux app is a workspace of its own: it needs GTK's and GStreamer's
+# headers, which the crates' checks don't (hack/dev.sh builds it in a
+# container that has them).
+[workspace]
+
+[package]
+name = "strims-linux"
+description = "The Linux desktop app: a GTK 4 UI with the node in its process"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "AGPL-3.0-only"
+publish = false
+default-run = "strims"
+
+[lib]
+name = "strims_linux"
+
+[[bin]]
+name = "strims"
+path = "src/main.rs"
+
+[[bin]]
+name = "strims-storybook"
+path = "src/bin/storybook.rs"
+
+[[test]]
+name = "ui"
+harness = false
+
+[dependencies]
+strims-base = { path = "../../crates/strims-base" }
+strims-player = { path = "../../crates/strims-player" }
+strims-proto = { path = "../../crates/strims-proto", features = ["services"] }
+strims-rpc = { path = "../../crates/strims-rpc" }
+strims-video = { path = "../../crates/strims-video" }
+strims-svc = { path = "../../crates/strims-svc" }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_6"] }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_16"] }
+gst = { package = "gstreamer", version = "0.25" }
+gst-app = { package = "gstreamer-app", version = "0.25" }
+async-channel = "2"
+data-encoding = "2"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+getrandom = "0.4"
+prost = "0.14"
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "env-filter", "ansi"] }
+
+[lints.rust]
+# `deny`, for GObject subclassing's macros (src/ui/sprite.rs)
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+disallowed_methods = "deny"
+disallowed_types = "deny"
+unwrap_used = "warn"
+expect_used = "warn"
+indexing_slicing = "warn"
+panic = "warn"
+# Callbacks shared through cells
+type_complexity = "allow"
+
+[patch.crates-io]
+sctp-proto = { path = "../../third_party/sctp-proto" }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+panic = "abort"

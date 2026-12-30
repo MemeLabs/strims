@@ -116,8 +116,10 @@ pub(crate) fn missing_store(path: &Path) -> String {
     )
 }
 
-/// A frontend RPC client over a WebSocket connection to `url`.
-async fn dial(url: &str, ca: Option<&Path>) -> Result<Client, String> {
+/// A frontend RPC client over a WebSocket connection to `url`, whose
+/// certificate chains to the public roots or those in the PEM file `ca`,
+/// driven on a local task.
+pub async fn dial(url: &str, ca: Option<&Path>) -> Result<Client, String> {
     let fail = |e: &dyn std::fmt::Display| format!("connecting to {url}: {e}");
     let req = url.into_client_request().map_err(|e| fail(&e))?;
     let uri = req.uri().clone();

@@ -159,3 +159,50 @@ fn the_webrtc_listen_addresses_change_while_the_node_runs() {
         svc.stop().await;
     });
 }
+
+#[test]
+fn an_in_process_connection_needs_no_server() {
+    run(async {
+        let svc = strims_svc::Svc::start(strims_svc::Config {
+            servers: Vec::new(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        let ui = svc.connect([7; 32]);
+        let networks = NetworkFrontendClient::new(ui.clone());
+        assert!(networks.list(&ListNetworksRequest {}).await.is_err());
+        let res = AuthFrontendClient::new(ui.clone())
+            .sign_up(&SignUpRequest {
+                name: "alice".into(),
+                password: "pw".into(),
+                persist_session: false,
+                persist_login: true,
+            })
+            .await
+            .unwrap();
+        assert!(networks.list(&ListNetworksRequest {}).await.is_ok());
+
+        // The key that sealed the token opens it, and no other does.
+        let Some(linked_profile::Credentials::Token(token)) =
+            res.linked_profile.unwrap().credentials
+        else {
+            panic!("a connection with a session key gets a token");
+        };
+        let sign_in = SignInRequest {
+            credentials: Some(sign_in_request::Credentials::Token(
+                sign_in_request::Token {
+                    profile_id: token.profile_id,
+                    token: token.token,
+                    eol: token.eol,
+                },
+            )),
+            ..Default::default()
+        };
+        let other = AuthFrontendClient::new(svc.connect([8; 32]));
+        assert!(other.sign_in(&sign_in).await.is_err());
+        let again = AuthFrontendClient::new(svc.connect([7; 32]));
+        assert!(again.sign_in(&sign_in).await.is_ok());
+        svc.stop().await;
+    });
+}
