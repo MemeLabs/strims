@@ -41,7 +41,7 @@ use strims_kv::Kv;
 use strims_network::psi::{InlinePsi, PsiEngine};
 use strims_proto::types::Key;
 use strims_rpc::{Router, Timer};
-use strims_session::{Session, SessionFactory, VnicCeilings};
+use strims_session::{Ceilings, Session, SessionFactory, VnicCeilings};
 use strims_video::hls::HlsRoutes;
 use tokio::time::Sleep;
 
@@ -147,6 +147,7 @@ pub struct AppConfig {
     pub max_peers: Option<u32>,
     /// The largest upload cap, in bytes per second, the node takes from the
     /// profile's vnic config; `None` takes it as stored.
+    /// [`NodeFactory::set_max_upload`] changes it.
     pub max_upload: Option<u64>,
     /// The host certificate's subject.
     pub label: String,
@@ -216,6 +217,7 @@ pub struct NativePlatform<N: Net, C: Clock> {
     net: N,
     clock: C,
     config: AppConfig,
+    ceilings: Ceilings,
     /// The TLS client config of every node's HTTPS requests and `wss://`
     /// dials: the public roots and [`AppConfig::tls_roots`].
     tls: Arc<rustls::ClientConfig>,
@@ -232,6 +234,10 @@ impl<N: Net, C: Clock> NativePlatform<N, C> {
             net,
             clock,
             tls: tls_client_config_with(&config.tls_roots),
+            ceilings: Ceilings::new(VnicCeilings {
+                max_upload_bytes_per_second: config.max_upload,
+                max_peers: config.max_peers,
+            }),
             config,
             hls: HlsRoutes::new(),
             links: LinkIngress::default(),
@@ -294,11 +300,8 @@ impl<N: Net, C: Clock> AppPlatform for NativePlatform<N, C> {
         config
     }
 
-    fn ceilings(&self) -> VnicCeilings {
-        VnicCeilings {
-            max_upload_bytes_per_second: self.config.max_upload,
-            max_peers: self.config.max_peers,
-        }
+    fn ceilings(&self) -> Ceilings {
+        self.ceilings.clone()
     }
 
     fn services(&self) -> ServicesConfig {
@@ -385,6 +388,16 @@ impl<N: Net, C: Clock> NodeFactory<N, C> {
     /// The running node, if a session started one.
     pub fn running(&self) -> Option<NodeInfo> {
         self.slot.running()
+    }
+
+    /// Changes [`AppConfig::max_upload`], for the running node and those
+    /// started later.
+    pub fn set_max_upload(&self, bytes_per_second: Option<u64>) {
+        let ceilings = &self.platform.ceilings;
+        ceilings.set(VnicCeilings {
+            max_upload_bytes_per_second: bytes_per_second,
+            ..ceilings.get()
+        });
     }
 
     /// The routes of the running profile's HLS streams, for the driver's

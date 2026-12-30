@@ -10,10 +10,14 @@
 //! [`read_vnic_limits`], then [`run_vnic`] keeps the node at the limits as
 //! the config changes. [`VnicFrontend`] serves the stored config to the UI.
 
+use std::cell::Cell;
 use std::fmt::Display;
 use std::future::Future;
+use std::pin::pin;
+use std::rc::Rc;
 
 use futures_util::StreamExt;
+use futures_util::future::{Either, select};
 use strims_dao::events::Record;
 use strims_dao::schema::vnic::VnicConfig;
 use strims_dao::{Recv, ReplicatedStore, Singleton, StoreEvent};
@@ -25,6 +29,7 @@ use strims_proto::vnic::v1::{
     VnicFrontendService,
 };
 use strims_rpc::Timer;
+use tokio::sync::Notify;
 
 use crate::{refuse, rpc_error};
 
@@ -36,6 +41,34 @@ pub struct VnicCeilings {
     pub max_upload_bytes_per_second: Option<u64>,
     /// The largest peer budget.
     pub max_peers: Option<u32>,
+}
+
+/// The driver's [`VnicCeilings`], which it may change. One [`run_vnic`] at a
+/// time follows them.
+#[derive(Clone, Debug, Default)]
+pub struct Ceilings(Rc<Shared>);
+
+#[derive(Debug, Default)]
+struct Shared {
+    ceilings: Cell<VnicCeilings>,
+    changed: Notify,
+}
+
+impl Ceilings {
+    pub fn new(ceilings: VnicCeilings) -> Ceilings {
+        let shared = Ceilings::default();
+        shared.0.ceilings.set(ceilings);
+        shared
+    }
+
+    pub fn get(&self) -> VnicCeilings {
+        self.0.ceilings.get()
+    }
+
+    pub fn set(&self, ceilings: VnicCeilings) {
+        self.0.ceilings.set(ceilings);
+        self.0.changed.notify_one();
+    }
 }
 
 /// The limits a node runs under. `None` is unlimited, and
@@ -89,28 +122,34 @@ pub async fn read_vnic_limits<K: Kv>(
 
 /// Keeps `host` at the limits of the vnic config in `store`, under
 /// `ceilings`, until dropped. The limits apply at start and again whenever
-/// they change. A failed read or apply is logged, and the next change of
-/// the config applies it again.
-pub async fn run_vnic<K: Kv, H: VnicHost>(
-    store: ReplicatedStore<K>,
-    host: H,
-    ceilings: VnicCeilings,
-) {
+/// either changes. A failed read or apply is logged, and the next change
+/// applies it again.
+pub async fn run_vnic<K: Kv, H: VnicHost>(store: ReplicatedStore<K>, host: H, ceilings: Ceilings) {
     let mut events = store.events().subscribe();
     let mut applied = None;
     let mut reread = true;
     loop {
         if reread {
             reread = false;
-            match read_vnic_limits(&store, &ceilings).await {
+            match read_vnic_limits(&store, &ceilings.get()).await {
                 Ok(limits) => apply(&host, limits, &mut applied).await,
                 Err(e) => tracing::warn!(error = %e, "reading the vnic config"),
             }
         }
-        match events.next().await {
+        let event = {
+            let moved = pin!(ceilings.0.changed.notified());
+            match select(events.next(), moved).await {
+                Either::Left((event, _)) => event,
+                Either::Right(_) => {
+                    reread = true;
+                    continue;
+                }
+            }
+        };
+        match event {
             Some(Recv::Event(e)) => {
                 if let StoreEvent::Changed(Record::VnicConfig(config)) = &*e {
-                    apply(&host, vnic_limits(config, &ceilings), &mut applied).await;
+                    apply(&host, vnic_limits(config, &ceilings.get()), &mut applied).await;
                 }
             }
             Some(Recv::Lagged) => reread = true,
@@ -190,8 +229,6 @@ mod tests {
 
     use std::cell::RefCell;
     use std::convert::Infallible;
-    use std::pin::pin;
-    use std::rc::Rc;
     use std::task::{Context as TaskContext, Poll, Waker};
 
     use futures_util::FutureExt;
@@ -322,11 +359,8 @@ mod tests {
     fn run_vnic_applies_the_limits_at_start_and_on_each_change() {
         let store = store();
         let host = FakeHost::default();
-        let mut run = pin!(run_vnic(
-            store.clone(),
-            host.clone(),
-            ceilings(None, Some(30))
-        ));
+        let under = Ceilings::new(ceilings(None, Some(30)));
+        let mut run = pin!(run_vnic(store.clone(), host.clone(), under.clone()));
         let mut cx = TaskContext::from_waker(Waker::noop());
         let mut poll = || assert_eq!(run.as_mut().poll(&mut cx), Poll::Pending);
 
@@ -357,6 +391,13 @@ mod tests {
         poll();
         let last = 2000 + SUBSCRIBER_CAPACITY as u64;
         assert_eq!(host.take(), [limits(Some(last), Some(10))]);
+
+        under.set(ceilings(Some(500), None));
+        poll();
+        assert_eq!(host.take(), [limits(Some(500), Some(10))]);
+        set(&store, config(400, 10));
+        poll();
+        assert_eq!(host.take(), [limits(Some(400), Some(10))]);
     }
 
     #[derive(Clone)]

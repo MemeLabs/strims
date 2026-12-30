@@ -37,7 +37,7 @@ use strims_node_core::app::{
 use strims_node_core::{Node, NodeConfig, NodeError, NodeEvents, NodeInfo};
 use strims_proto::types::Key;
 use strims_rpc::Router;
-use strims_session::{Session, SessionFactory, VnicCeilings};
+use strims_session::{Ceilings, Session, SessionFactory};
 use strims_video::NoVideoHost;
 use strims_video::hls::HlsRoutes;
 use web_sys::MessagePort;
@@ -143,8 +143,8 @@ impl AppPlatform for WasmPlatform {
         config
     }
 
-    fn ceilings(&self) -> VnicCeilings {
-        VnicCeilings::default()
+    fn ceilings(&self) -> Ceilings {
+        Ceilings::default()
     }
 
     fn services(&self) -> ServicesConfig {

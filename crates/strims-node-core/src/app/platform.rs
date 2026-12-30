@@ -15,7 +15,7 @@ use strims_proto::ErrorCoded;
 use strims_proto::node::errors::ErrorCode;
 use strims_proto::types::Key;
 use strims_rpc::Timer;
-use strims_session::VnicCeilings;
+use strims_session::Ceilings;
 use strims_video::VideoHost;
 use strims_video::hls::HlsRoutes;
 
@@ -113,8 +113,9 @@ pub trait AppPlatform: 'static {
     /// the profile's vnic config.
     fn node_config(&self, key: Key, seed: u64) -> NodeConfig;
 
-    /// The driver's caps on the profile's vnic config.
-    fn ceilings(&self) -> VnicCeilings;
+    /// The driver's caps on the profile's vnic config, which the running
+    /// node follows.
+    fn ceilings(&self) -> Ceilings;
 
     /// The services' configs.
     fn services(&self) -> ServicesConfig;

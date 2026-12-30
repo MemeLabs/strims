@@ -35,7 +35,8 @@ pub use manager::{Manager, Session, SessionFactory};
 pub use notification::NotificationService;
 pub use profile::{ProfileService, bind_frontends};
 pub use vnic::{
-    VnicCeilings, VnicFrontend, VnicHost, VnicLimits, read_vnic_limits, run_vnic, vnic_limits,
+    Ceilings, VnicCeilings, VnicFrontend, VnicHost, VnicLimits, read_vnic_limits, run_vnic,
+    vnic_limits,
 };
 
 /// The RPC error a store or session start error answers with.

@@ -112,7 +112,7 @@ async fn start_profile<K: Kv, P: AppPlatform>(
     let node_seed = rand_core::Rng::next_u64(&mut rng);
     let mut config = platform.node_config(key, node_seed);
     let ceilings = platform.ceilings();
-    let limits = read_vnic_limits(&session.store, &ceilings).await?;
+    let limits = read_vnic_limits(&session.store, &ceilings.get()).await?;
     let (rate_limit, max_peers) = node_limits(limits);
     config.rate_limit = Some(rate_limit);
     config.max_peers = max_peers;

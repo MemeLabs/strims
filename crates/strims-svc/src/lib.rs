@@ -739,6 +739,12 @@ impl Svc {
         api::frontend(self.manager.clone(), None, reader, writer)
     }
 
+    /// Changes [`AppConfig::max_upload`], for the running node and those
+    /// started later.
+    pub fn set_max_upload(&self, bytes_per_second: Option<u64>) {
+        self.manager.factory().set_max_upload(bytes_per_second);
+    }
+
     /// Stops the servers and the running node.
     pub async fn stop(self) {
         drop(self);

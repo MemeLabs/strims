@@ -201,6 +201,11 @@ fn a_ceiling_caps_a_larger_stored_vnic_config() {
         VnicConfig::set(&mut tx, vnic(0, 0)).await.unwrap();
         tx.commit().await.unwrap();
         wait_for_limits(node, (500_000, 3)).await;
+
+        manager.factory().set_max_upload(Some(50_000));
+        wait_for_limits(node, (50_000, 3)).await;
+        manager.factory().set_max_upload(None);
+        wait_for_limits(node, (DEFAULT_RATE_LIMIT, 3)).await;
     });
 }
 
