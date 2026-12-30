@@ -40,6 +40,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -216,9 +217,10 @@ private fun NetworkItem(
     Alignment.Center,
   ) {
     if (active) {
+      val right = LocalChatOnLeft.current
       Box(
-        Modifier.align(Alignment.CenterStart)
-          .offset(x = (-4).dp)
+        Modifier.align(if (right) Alignment.CenterEnd else Alignment.CenterStart)
+          .offset(x = if (right) 4.dp else (-4).dp)
           .size(8.dp, 24.dp)
           .background(Colors.navIndicator, RoundedCornerShape(2.dp))
       )
@@ -281,13 +283,15 @@ private val arrow = GenericShape { size, _ ->
 }
 
 @Composable
-private fun Tooltip(label: String) =
+private fun Tooltip(label: String) {
+  val right = LocalChatOnLeft.current
+  val x = with(LocalDensity.current) { (NETWORK_NAV_WIDTH + 4.dp).roundToPx() }
   Popup(
-    Alignment.CenterStart,
-    with(LocalDensity.current) { IntOffset((NETWORK_NAV_WIDTH + 4.dp).roundToPx(), 0) },
+    if (right) Alignment.CenterEnd else Alignment.CenterStart,
+    IntOffset(if (right) -x else x, 0),
   ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-      Box(Modifier.size(6.dp, 12.dp).background(Colors.networkTooltip, arrow))
+      if (!right) Box(Modifier.size(6.dp, 12.dp).background(Colors.networkTooltip, arrow))
       Box(
         Modifier.height(32.dp)
           .background(Colors.networkTooltip, RoundedCornerShape(4.dp))
@@ -296,5 +300,7 @@ private fun Tooltip(label: String) =
       ) {
         Text(label, maxLines = 1)
       }
+      if (right) Box(Modifier.size(6.dp, 12.dp).scale(-1f, 1f).background(Colors.networkTooltip, arrow))
     }
   }
+}

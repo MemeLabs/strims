@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
@@ -76,7 +77,10 @@ fun MainLayout(
   embedNetwork: Network = Network(),
   controlsVisible: Boolean = false,
   initialSearch: String? = null,
+  settings: @Composable (open: Boolean, onClose: () -> Unit) -> Unit = { _, _ -> },
+  initialSettings: Boolean = false,
 ) {
+  val chatOnLeft = LocalChatOnLeft.current
   val hasVideo = state.source != null
   var fullscreen by rememberSaveable { mutableStateOf(false) }
   LaunchedEffect(hasVideo) { if (!hasVideo) fullscreen = false }
@@ -84,6 +88,7 @@ fun MainLayout(
   val embedFullscreen = remember { EmbedFullscreen() }
   if (fullscreen || embedFullscreen.showing) Fullscreen(landscape = state.aspectRatio > 1)
   var searching by rememberSaveable { mutableStateOf(initialSearch != null) }
+  var settingsOpen by rememberSaveable { mutableStateOf(initialSettings) }
   BackHandler(network != null, onHome)
   BackHandler(searching) { searching = false }
   BackHandler(drawer.open && !fullscreen) { drawer.open = false }
@@ -127,9 +132,11 @@ fun MainLayout(
 
   val directory = @Composable {
     Row(Modifier.fillMaxSize()) {
-      nav(Modifier.fillMaxHeight().width(NETWORK_NAV_WIDTH))
+      val networks = @Composable { nav(Modifier.fillMaxHeight().width(NETWORK_NAV_WIDTH)) }
+      if (!chatOnLeft) networks()
       val shown = if (network == null) listings else listings.filter { it.network.id == network }
-      Directory(shown, onOpen, drawer)
+      Directory(shown, onOpen, drawer, Modifier.weight(1f))
+      if (chatOnLeft) networks()
     }
   }
 
@@ -148,8 +155,17 @@ fun MainLayout(
         .clipToBounds()
     ) {
       if (maxWidth / maxHeight >= LANDSCAPE_RATIO) {
-        Box(Modifier.fillMaxSize().padding(start = FOOTER_SIZE)) { directory() }
-        Footer(vertical = true, onHome, { searching = true }, Modifier.fillMaxHeight().width(FOOTER_SIZE))
+        val beside = if (chatOnLeft) PaddingValues(end = FOOTER_SIZE) else PaddingValues(start = FOOTER_SIZE)
+        Box(Modifier.fillMaxSize().padding(beside)) { directory() }
+        Footer(
+          vertical = true,
+          onHome,
+          { searching = true },
+          { settingsOpen = true },
+          Modifier.align(if (chatOnLeft) Alignment.CenterEnd else Alignment.CenterStart)
+            .fillMaxHeight()
+            .width(FOOTER_SIZE),
+        )
         Drawer(drawer) {
           Row(Modifier.fillMaxSize()) {
             if (hasVideo) Stage(current?.takeIf { it.item.snippet != null }, Modifier.weight(1f), placed)
@@ -177,6 +193,7 @@ fun MainLayout(
               vertical = false,
               onHome,
               { searching = true },
+              { settingsOpen = true },
               Modifier.align(Alignment.BottomCenter).offset(y = y).fillMaxWidth().height(FOOTER_SIZE),
             )
           }
@@ -194,19 +211,28 @@ fun MainLayout(
         onClose = { searching = false },
         initialSearch.orEmpty(),
       )
+      settings(settingsOpen) { settingsOpen = false }
     }
     if (hasVideo && fullscreen) video(Modifier.fillMaxSize())
   }
 }
 
 @Composable
-private fun Directory(listings: List<DirectoryItem>, onOpen: (DirectoryItem) -> Unit, drawer: DrawerState) =
-  Box(Modifier.fillMaxSize().background(Colors.layoutBody).padding(end = DRAWER_PEEK + 10.dp)) {
+private fun Directory(
+  listings: List<DirectoryItem>,
+  onOpen: (DirectoryItem) -> Unit,
+  drawer: DrawerState,
+  modifier: Modifier,
+) {
+  val peek = DRAWER_PEEK + 10.dp
+  val beside = if (LocalChatOnLeft.current) PaddingValues(start = peek) else PaddingValues(end = peek)
+  Box(modifier.fillMaxHeight().background(Colors.layoutBody).padding(beside)) {
     DirectoryGrid(listings) {
       onOpen(it)
       drawer.open = true
     }
   }
+}
 
 /** The video beside chat, over its details if the directory has them or, at full height, hiding them below. */
 @Composable

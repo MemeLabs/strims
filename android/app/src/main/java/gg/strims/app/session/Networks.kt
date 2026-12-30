@@ -62,10 +62,13 @@ data class NetworksState(
   }
 
   private fun put(network: Network?, peerCount: Int): NetworksState {
-    val root = network?.certificate?.chain()?.first() ?: return this
+    val root = network?.root() ?: return this
     return copy(networks = networks + (network.id to JoinedNetwork(network.id, root.key, root.subject, peerCount)))
   }
 }
+
+/** The certificate that names the network. */
+fun Network.root(): CertificateBody? = certificate?.chain()?.first()
 
 /** The chain's certificates' bodies, root first. */
 private fun Certificate.chain(): List<CertificateBody> =

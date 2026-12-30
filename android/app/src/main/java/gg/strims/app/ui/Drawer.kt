@@ -29,6 +29,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
@@ -72,9 +73,13 @@ class DrawerState(open: Boolean = false) {
 fun rememberDrawerState(): DrawerState =
   rememberSaveable(saver = Saver({ it.open }, { DrawerState(it) })) { DrawerState() }
 
-/** A panel as wide as its parent, pulled in from the right edge. */
+/** Whether the chat drawer is on the left, and with it the networks on the right. */
+val LocalChatOnLeft = staticCompositionLocalOf { false }
+
+/** A panel as wide as its parent, pulled in from the right edge, or with [LocalChatOnLeft] the left. */
 @Composable
 fun Drawer(state: DrawerState, content: @Composable () -> Unit) {
+  val outward = if (LocalChatOnLeft.current) -1 else 1
   val density = LocalDensity.current
   val scope = rememberCoroutineScope()
   val peek = with(density) { DRAWER_PEEK.toPx() }
@@ -96,7 +101,7 @@ fun Drawer(state: DrawerState, content: @Composable () -> Unit) {
   val drags =
     Modifier.draggable(
       rememberDraggableState {
-        drag += it
+        drag += it * outward
         state.shown = state.open || with(density) { drag.toDp() } < (-10).dp
         scope.launch { if (dragging) reveal.snapTo(drawerReveal(state.open, drag, width, peek)) }
       },
@@ -108,7 +113,7 @@ fun Drawer(state: DrawerState, content: @Composable () -> Unit) {
       onDragStopped = { velocity ->
         dragging = false
         val open =
-          with(density) { drawerSettlesOpen(state.open, drag.toDp().value, velocity.toDp().value) }
+          with(density) { drawerSettlesOpen(state.open, drag.toDp().value, velocity.toDp().value * outward) }
         if (open != state.open) {
           state.open = open
         } else {
@@ -127,7 +132,7 @@ fun Drawer(state: DrawerState, content: @Composable () -> Unit) {
   ) {
     Box(
       Modifier.fillMaxSize()
-        .offset { IntOffset((width - reveal.value.coerceAtLeast(0f)).roundToInt(), 0) }
+        .offset { IntOffset(outward * (width - reveal.value.coerceAtLeast(0f)).roundToInt(), 0) }
         .shadow(8.dp)
         .background(Colors.layoutChat)
     ) {
@@ -137,7 +142,7 @@ fun Drawer(state: DrawerState, content: @Composable () -> Unit) {
       // Closed, the peek only opens the drawer. The system's back gesture
       // starts at the same edge, so a tap opens it too.
       Box(
-        Modifier.align(Alignment.CenterEnd)
+        Modifier.align(if (outward < 0) Alignment.CenterStart else Alignment.CenterEnd)
           .fillMaxHeight()
           .width(DRAWER_PEEK)
           .systemGestureExclusion()

@@ -27,6 +27,20 @@ object Icons {
   val height = feather("M12 20H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12 M18 9L18 21 M15 18L18 21L21 18 M15 12L18 9L21 12")
   val arrowDownCircle = feather("M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0 M8 12L12 16L16 12 M12 8L12 16")
   val plus = feather("M12 5L12 19 M5 12L19 12")
+  val chevronLeft = material("M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z")
+  val chevronRight = material("M10 6 8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z")
+  val check = feather("M20 6L9 17L4 12")
+  val bars = feather("M3 12L21 12 M3 6L21 6 M3 18L21 18")
+  val more =
+    bootstrap(
+      "M3 9.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3m5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3m5 0a1.5 1.5 0 1 1 0-3" +
+        " 1.5 1.5 0 0 1 0 3"
+    )
+  val closeDown =
+    bootstrap(
+      "M1 3.5a.5.5 0 0 1 .5-.5h13a.5.5 0 0 1 0 1h-13a.5.5 0 0 1-.5-.5M8 6a.5.5 0 0 1 .5.5v5.793l2.146-2.147" +
+        "a.5.5 0 0 1 .708.708l-3 3a.5.5 0 0 1-.708 0l-3-3a.5.5 0 0 1 .708-.708L7.5 12.293V6.5A.5.5 0 0 1 8 6"
+    )
   val chevronDown = feather("M6 9L12 15L18 9")
   val settings =
     feather(
@@ -92,8 +106,12 @@ object Icons {
         "3.58 8 8 8v3l4-4-4-4v3z"
     )
 
-  private fun material(path: String): ImageVector =
-    ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
+  private fun material(path: String): ImageVector = filled(path, 24f)
+
+  private fun bootstrap(path: String): ImageVector = filled(path, 16f)
+
+  private fun filled(path: String, viewport: Float): ImageVector =
+    ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = viewport, viewportHeight = viewport)
       .addPath(addPathNodes(path), fill = SolidColor(Color.White))
       .build()
 

@@ -17,15 +17,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,51 +80,70 @@ fun TextInput(
   size: TextUnit = 16.sp,
   minLines: Int = 1,
 ) {
-  val interaction = remember { MutableInteractionSource() }
-  val focused by interaction.collectIsFocusedAsState()
-  val password = keyboard == KeyboardType.Password
   Column(Modifier.fillMaxWidth()) {
     Row {
       Text(label.uppercase(), size = labelSize)
       if (required) Text("*", Modifier.padding(start = 3.dp), color = Color.Red)
     }
-    BasicTextField(
-      value,
-      onValueChange,
-      modifier.fillMaxWidth().padding(vertical = 4.dp).semantics { contentDescription = label },
-      textStyle = textStyle(size, Colors.inputText),
-      cursorBrush = SolidColor(Colors.inputText),
-      singleLine = minLines == 1,
-      minLines = minLines,
-      interactionSource = interaction,
-      visualTransformation =
-        if (password) PasswordVisualTransformation() else VisualTransformation.None,
-      keyboardOptions =
-        KeyboardOptions(
-          KeyboardCapitalization.None,
-          false,
-          keyboard,
-          when {
-            minLines > 1 -> ImeAction.Default
-            onDone != null -> ImeAction.Done
-            else -> ImeAction.Next
-          },
-        ),
-      keyboardActions = KeyboardActions(onDone = onDone?.let { { it() } }, onNext = onNext?.let { { it() } }),
-      decorationBox = { field ->
-        Box(
-          Modifier.clip(inputShape)
-            .background(if (focused) Colors.inputFocus else Colors.input)
-            .border(1.dp, inset, inputShape)
-            .padding(horizontal = 12.8.dp, vertical = 8.dp)
-        ) {
-          if (value.isEmpty()) Text(placeholder, size = size, color = Colors.inputPlaceholder, maxLines = 1)
-          field()
-        }
-      },
-    )
+    TextBox(label, value, onValueChange, placeholder, modifier, keyboard, onNext, onDone, size, minLines)
     if (error != null) InputError(error)
   }
+}
+
+/** A text field, which [label] names to a screen reader. */
+@Composable
+fun TextBox(
+  label: String,
+  value: String,
+  onValueChange: (String) -> Unit,
+  placeholder: String = "",
+  modifier: Modifier = Modifier,
+  keyboard: KeyboardType = KeyboardType.Text,
+  onNext: (() -> Unit)? = null,
+  onDone: (() -> Unit)? = null,
+  size: TextUnit = 16.sp,
+  minLines: Int = 1,
+  enabled: Boolean = true,
+) {
+  val interaction = remember { MutableInteractionSource() }
+  val focused by interaction.collectIsFocusedAsState()
+  val password = keyboard == KeyboardType.Password
+  BasicTextField(
+    value,
+    onValueChange,
+    modifier.fillMaxWidth().padding(vertical = 4.dp).semantics { contentDescription = label },
+    textStyle = textStyle(size, if (enabled) Colors.inputText else Colors.inputTextDisabled),
+    cursorBrush = SolidColor(Colors.inputText),
+    singleLine = minLines == 1,
+    minLines = minLines,
+    enabled = enabled,
+    interactionSource = interaction,
+    visualTransformation =
+      if (password) PasswordVisualTransformation() else VisualTransformation.None,
+    keyboardOptions =
+      KeyboardOptions(
+        KeyboardCapitalization.None,
+        false,
+        keyboard,
+        when {
+          minLines > 1 -> ImeAction.Default
+          onDone != null -> ImeAction.Done
+          else -> ImeAction.Next
+        },
+      ),
+    keyboardActions = KeyboardActions(onDone = onDone?.let { { it() } }, onNext = onNext?.let { { it() } }),
+    decorationBox = { field ->
+      Box(
+        Modifier.clip(inputShape)
+          .background(if (!enabled) Colors.inputDisabled else if (focused) Colors.inputFocus else Colors.input)
+          .border(1.dp, inset, inputShape)
+          .padding(horizontal = 12.8.dp, vertical = 8.dp)
+      ) {
+        if (value.isEmpty()) Text(placeholder, size = size, color = Colors.inputPlaceholder, maxLines = 1)
+        field()
+      }
+    },
+  )
 }
 
 @Composable
@@ -174,52 +196,72 @@ fun <T> SelectInput(
   options: List<Pair<T, String>>,
   onChange: (T) -> Unit,
   size: TextUnit = 16.sp,
+) =
+  Column(Modifier.fillMaxWidth()) {
+    Text(label.uppercase(), size = size)
+    SelectBox(label, value, options, onChange, size)
+  }
+
+/** A [SelectInput]'s field, showing [placeholder] while [value] is none of [options]. */
+@Composable
+fun <T> SelectBox(
+  label: String,
+  value: T,
+  options: List<Pair<T, String>>,
+  onChange: (T) -> Unit,
+  size: TextUnit = 16.sp,
+  placeholder: String = "",
 ) {
   var open by remember { mutableStateOf(false) }
   var field by remember { mutableStateOf(IntSize.Zero) }
-  val selected = options.find { it.first == value }?.second.orEmpty()
-  Column(Modifier.fillMaxWidth()) {
-    Text(label.uppercase(), size = size)
-    Box(Modifier.onSizeChanged { field = it }) {
-      Row(
-        Modifier.fillMaxWidth()
-          .clip(inputShape)
-          .background(Colors.input)
-          .border(1.dp, inset, inputShape)
-          .semantics { contentDescription = label }
-          .clickable(role = Role.DropdownList) { open = true }
-          .padding(horizontal = 10.dp, vertical = 10.dp),
-        Arrangement.SpaceBetween,
-        Alignment.CenterVertically,
+  val selected = options.find { it.first == value }?.second
+  Box(Modifier.onSizeChanged { field = it }) {
+    Row(
+      Modifier.fillMaxWidth()
+        .clip(inputShape)
+        .background(Colors.input)
+        .border(1.dp, inset, inputShape)
+        .semantics { contentDescription = label }
+        .clickable(role = Role.DropdownList) { open = true }
+        .padding(horizontal = 10.dp, vertical = 10.dp),
+      Arrangement.SpaceBetween,
+      Alignment.CenterVertically,
+    ) {
+      Text(
+        selected ?: placeholder,
+        Modifier.weight(1f),
+        size,
+        if (selected == null) Colors.inputPlaceholder else Colors.inputText,
+        maxLines = 1,
+      )
+      Icon(Icons.chevronDown, Modifier.size(18.dp))
+    }
+    if (open) {
+      Popup(
+        offset = IntOffset(0, field.height),
+        onDismissRequest = { open = false },
+        properties = PopupProperties(focusable = true),
       ) {
-        Text(selected, size = size, color = Colors.inputText)
-        Icon(Icons.chevronDown, Modifier.size(18.dp))
-      }
-      if (open) {
-        Popup(
-          offset = IntOffset(0, field.height),
-          onDismissRequest = { open = false },
-          properties = PopupProperties(focusable = true),
+        Column(
+          Modifier.width(with(LocalDensity.current) { field.width.toDp() })
+            .shadow(6.dp, inputShape)
+            .background(Colors.input, inputShape)
+            .heightIn(max = 300.dp)
+            .verticalScroll(rememberScrollState())
         ) {
-          Column(
-            Modifier.width(with(LocalDensity.current) { field.width.toDp() })
-              .shadow(6.dp, inputShape)
-              .background(Colors.input, inputShape)
-          ) {
-            for ((option, name) in options) {
-              Text(
-                name,
-                Modifier.fillMaxWidth()
-                  .background(if (option == value) Colors.inputFocus else Colors.input)
-                  .clickable(role = Role.Button) {
-                    open = false
-                    onChange(option)
-                  }
-                  .padding(horizontal = 10.dp, vertical = 12.dp),
-                size,
-                Colors.inputText,
-              )
-            }
+          for ((option, name) in options) {
+            Text(
+              name,
+              Modifier.fillMaxWidth()
+                .background(if (option == value) Colors.inputFocus else Colors.input)
+                .clickable(role = Role.Button) {
+                  open = false
+                  onChange(option)
+                }
+                .padding(horizontal = 10.dp, vertical = 12.dp),
+              size,
+              Colors.inputText,
+            )
           }
         }
       }

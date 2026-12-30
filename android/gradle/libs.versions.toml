@@ -18,6 +18,7 @@ media3-okhttp = { module = "androidx.media3:media3-datasource-okhttp", version.r
 media3-ui = { module = "androidx.media3:media3-ui-compose", version.ref = "media3" }
 okhttp = "com.squareup.okhttp3:okhttp:5.5.1"
 wire-runtime = { module = "com.squareup.wire:wire-runtime", version.ref = "wire" }
+zxing = "com.google.zxing:core:3.6.0"
 
 [plugins]
 android = { id = "com.android.application", version.ref = "agp" }

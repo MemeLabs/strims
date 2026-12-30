@@ -49,6 +49,7 @@ dependencies {
   implementation(libs.media3.ui)
   implementation(libs.okhttp)
   implementation(libs.wire.runtime)
+  implementation(libs.zxing)
   testImplementation(libs.junit)
 }
 

@@ -3,6 +3,7 @@
 
 package gg.strims.app
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -11,12 +12,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import gg.strims.app.chat.ChatController
@@ -31,11 +34,14 @@ import gg.strims.app.ui.AddNetworkDialog
 import gg.strims.app.ui.LandingPage
 import gg.strims.app.ui.LinkedProfileList
 import gg.strims.app.ui.Loading
+import gg.strims.app.ui.LocalChatOnLeft
 import gg.strims.app.ui.MainLayout
 import gg.strims.app.ui.NetworkNav
 import gg.strims.app.ui.ProfileForm
 import gg.strims.app.ui.chat.ChatPane
 import gg.strims.app.ui.rememberDrawerState
+import gg.strims.app.ui.settings.ChatOnLeft
+import gg.strims.app.ui.settings.SettingsOverlay
 import gg.strims.auth.v1.LinkedProfile
 import gg.strims.network.v1.directory.FrontendWatchListingsRequest
 import gg.strims.network.v1.directory.ListingContentType
@@ -56,6 +62,14 @@ class AppModel(app: android.app.Application) : AndroidViewModel(app) {
   val player = StreamPlayer(app, viewModelScope)
   val chat = ChatController(viewModelScope)
   val networks = NetworkController(viewModelScope)
+
+  private val prefs = app.getSharedPreferences("appearance", Context.MODE_PRIVATE)
+  val chatOnLeft = MutableStateFlow(prefs.getBoolean("chat_on_left", false))
+
+  fun setChatOnLeft(value: Boolean) {
+    prefs.edit { putBoolean("chat_on_left", value) }
+    chatOnLeft.value = value
+  }
 
   init {
     viewModelScope.launch {
@@ -130,24 +144,31 @@ private fun App(model: AppModel) {
     var adding by rememberSaveable { mutableStateOf(false) }
     val drawer = rememberDrawerState()
     LaunchedEffect(drawer.open) { model.chat.setShown(drawer.open) }
-    MainLayout(
-      listings.shown(),
-      model.player.player,
-      player,
-      onOpen = { item -> session.frontend?.let { model.player.open(it, item) } },
-      onTogglePlaying = model.player::togglePlaying,
-      onToggleMuted = model.player::toggleMuted,
-      onClose = model.player::close,
-      nav = { NetworkNav(networks, model.networks::select, model.networks::move, { adding = true }, it) },
-      network = networks.selected,
-      onHome = { model.networks.select(null) },
-      chat = { d, modifier -> ChatPane(chat, listings.rooms(), model.chat, d, modifier) },
-      drawer = drawer,
-      // As the web's, a stream opened by a link goes in the first network, or the one showing.
-      embedNetwork =
-        (networks.networks[networks.selected] ?: networks.ordered.firstOrNull())
-          ?.let { Network(it.id, it.name, it.key) } ?: Network(),
-    )
+    val chatOnLeft by model.chatOnLeft.collectAsState()
+    CompositionLocalProvider(LocalChatOnLeft provides chatOnLeft) {
+      MainLayout(
+        listings.shown(),
+        model.player.player,
+        player,
+        onOpen = { item -> session.frontend?.let { model.player.open(it, item) } },
+        onTogglePlaying = model.player::togglePlaying,
+        onToggleMuted = model.player::toggleMuted,
+        onClose = model.player::close,
+        nav = { NetworkNav(networks, model.networks::select, model.networks::move, { adding = true }, it) },
+        network = networks.selected,
+        onHome = { model.networks.select(null) },
+        chat = { d, modifier -> ChatPane(chat, listings.rooms(), model.chat, d, modifier) },
+        drawer = drawer,
+        // As the web's, a stream opened by a link goes in the first network, or the one showing.
+        embedNetwork =
+          (networks.networks[networks.selected] ?: networks.ordered.firstOrNull())
+            ?.let { Network(it.id, it.name, it.key) } ?: Network(),
+        settings = { open, onClose ->
+          val left = ChatOnLeft(chatOnLeft, model::setChatOnLeft)
+          SettingsOverlay(open, session.frontend, model.viewModelScope, left, onClose)
+        },
+      )
+    }
     if (adding) {
       AddNetworkDialog(session.profile?.name.orEmpty(), networks, model.networks, onClose = { adding = false })
     }

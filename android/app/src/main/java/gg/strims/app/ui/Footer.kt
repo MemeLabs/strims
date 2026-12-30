@@ -20,11 +20,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun Footer(vertical: Boolean, onHome: () -> Unit, onSearch: () -> Unit, modifier: Modifier) {
+fun Footer(vertical: Boolean, onHome: () -> Unit, onSearch: () -> Unit, onSettings: () -> Unit, modifier: Modifier) {
   val icons = @Composable {
     FooterButton(Icons.list, "All networks", onHome)
     FooterButton(Icons.search, "Search", onSearch)
-    Icon(Icons.user, Modifier.padding(10.dp).size(28.dp))
+    FooterButton(Icons.user, "Settings", onSettings)
   }
   if (vertical) {
     Column(

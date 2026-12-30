@@ -34,15 +34,26 @@ private val types =
     "image/webp" to ImageType.IMAGE_TYPE_WEBP,
   )
 
-/** The picture at [uri] for an icon: as it is if the web can take it, else scaled down to WebP. */
-suspend fun readIcon(context: Context, uri: Uri): Image =
-  withContext(Dispatchers.IO) { readSmall(context, uri) ?: scaleDown(context, uri) }
+private val emoteTypes = setOf(ImageType.IMAGE_TYPE_PNG, ImageType.IMAGE_TYPE_GIF)
 
-private fun readSmall(context: Context, uri: Uri): Image? {
-  val type = types[context.contentResolver.getType(uri)] ?: return null
+private const val MAX_EMOTE_BYTES = 10 * 1024 * 1024L - 1024
+
+/** The picture at [uri] for an icon: as it is if the web can take it, else scaled down to WebP under [maxBytes]. */
+suspend fun readIcon(context: Context, uri: Uri, maxBytes: Long = MAX_BYTES): Image =
+  withContext(Dispatchers.IO) { readSmall(context, uri, maxBytes, types.values) ?: scaleDown(context, uri, maxBytes) }
+
+/** The picture at [uri] for an emote, which is a PNG or GIF: as it is, else drawn as a PNG. */
+suspend fun readEmote(context: Context, uri: Uri): Image =
+  withContext(Dispatchers.IO) {
+    readSmall(context, uri, MAX_EMOTE_BYTES, emoteTypes)
+      ?: load(context, uri, MAX_SIZE).encode(Bitmap.CompressFormat.PNG, ImageType.IMAGE_TYPE_PNG)
+  }
+
+private fun readSmall(context: Context, uri: Uri, maxBytes: Long, allowed: Collection<ImageType>): Image? {
+  val type = types[context.contentResolver.getType(uri)]?.takeIf { it in allowed } ?: return null
   val data =
     context.contentResolver.openInputStream(uri)?.source()?.buffer()?.use {
-      if (it.request(MAX_BYTES + 1)) null else it.readByteArray()
+      if (it.request(maxBytes + 1)) null else it.readByteArray()
     } ?: return null
   val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
   BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
@@ -50,11 +61,21 @@ private fun readSmall(context: Context, uri: Uri): Image? {
   return Image(type, bounds.outHeight, bounds.outWidth, data.toByteString())
 }
 
-private suspend fun scaleDown(context: Context, uri: Uri): Image {
-  val request = ImageRequest.Builder(context).data(uri).size(MAX_SIZE).allowHardware(false).build()
-  val bitmap =
-    context.imageLoader.execute(request).image?.toBitmap() ?: throw IOException("This picture can't be read.")
+private suspend fun scaleDown(context: Context, uri: Uri, maxBytes: Long): Image =
+  generateSequence(MAX_SIZE) { it / 2 }.takeWhile { it >= 32 }.toList().firstNotNullOfOrNull { size ->
+    @Suppress("DEPRECATION")
+    load(context, uri, size)
+      .encode(Bitmap.CompressFormat.WEBP, ImageType.IMAGE_TYPE_WEBP)
+      .takeIf { it.data_.size <= maxBytes }
+  } ?: throw IOException("This picture is too large.")
+
+private suspend fun load(context: Context, uri: Uri, size: Int): Bitmap {
+  val request = ImageRequest.Builder(context).data(uri).size(size).allowHardware(false).build()
+  return context.imageLoader.execute(request).image?.toBitmap() ?: throw IOException("This picture can't be read.")
+}
+
+private fun Bitmap.encode(format: Bitmap.CompressFormat, type: ImageType): Image {
   val out = ByteArrayOutputStream()
-  @Suppress("DEPRECATION") bitmap.compress(Bitmap.CompressFormat.WEBP, 85, out)
-  return Image(ImageType.IMAGE_TYPE_WEBP, bitmap.height, bitmap.width, out.toByteArray().toByteString())
+  compress(format, 85, out)
+  return Image(type, height, width, out.toByteArray().toByteString())
 }

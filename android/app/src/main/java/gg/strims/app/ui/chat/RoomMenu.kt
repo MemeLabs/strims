@@ -58,6 +58,7 @@ import gg.strims.app.ui.Colors
 import gg.strims.app.ui.DrawerState
 import gg.strims.app.ui.Icon
 import gg.strims.app.ui.Icons
+import gg.strims.app.ui.LocalChatOnLeft
 import gg.strims.app.ui.Text
 import java.util.Calendar
 import java.util.Date
@@ -85,7 +86,9 @@ fun RoomMenu(
 ) = BoxWithConstraints(Modifier.fillMaxSize()) {
   val width = if (locked) maxWidth else minOf(maxWidth - 10.dp, 420.dp)
   val widthPx = with(LocalDensity.current) { width.toPx() }
-  // How far off to the right the menu is, of its width.
+  val mirrored = LocalChatOnLeft.current
+  val outward = if (mirrored) -1 else 1
+  // How far off its edge the menu is, of its width.
   val away = remember { Animatable(if (open) 0f else 1f) }
   LaunchedEffect(open) { away.animateTo(if (open) 0f else 1f, tween(200)) }
   if (!open && away.value == 1f) return@BoxWithConstraints
@@ -95,30 +98,34 @@ fun RoomMenu(
   val swipe =
     Modifier.draggable(
       rememberDraggableState {
-        scope.launch { away.snapTo((away.value + it / widthPx).coerceIn(0f, 1f)) }
+        scope.launch { away.snapTo((away.value + it * outward / widthPx).coerceIn(0f, 1f)) }
       },
       Orientation.Horizontal,
       onDragStopped = { velocity ->
-        if (away.value > 0.4f || velocity > widthPx) onClose() else away.animateTo(0f, tween(200))
+        if (away.value > 0.4f || velocity * outward > widthPx) onClose() else away.animateTo(0f, tween(200))
       },
     )
   // The menu's own drags are read here, where nothing moves under the finger.
   Box(Modifier.fillMaxSize().then(if (open && !locked) swipe else Modifier)) {
     if (open && !locked) Box(Modifier.fillMaxSize().pointerInput(Unit) {}.clickable(null, null, onClick = onClose))
     Column(
-      Modifier.align(Alignment.CenterEnd)
+      Modifier.align(if (mirrored) Alignment.CenterStart else Alignment.CenterEnd)
         .width(width)
         .fillMaxHeight()
-        .offset { IntOffset((away.value * widthPx).roundToInt(), 0) }
+        .offset { IntOffset((away.value * widthPx * outward).roundToInt(), 0) }
         .shadow(8.dp)
         .background(Colors.chatMenu)
         .pointerInput(Unit) {}
     ) {
       var tab by rememberSaveable { mutableStateOf(initialTab) }
       Row(Modifier.fillMaxWidth().height(51.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (locked) DrawerToggle(drawer)
-        else IconButton(Icons.drawerClose, "Close rooms", onClick = onClose)
-        for (t in MenuTab.entries) Tab(t.icon, t.name, t == tab) { tab = t }
+        val close = @Composable {
+          if (locked) DrawerToggle(drawer)
+          else IconButton(if (mirrored) Icons.drawerOpen else Icons.drawerClose, "Close rooms", onClick = onClose)
+        }
+        if (mirrored) Box(Modifier.weight(1f)) else close()
+        for (t in MenuTab.entries.let { if (mirrored) it.reversed() else it }) Tab(t.icon, t.name, t == tab) { tab = t }
+        if (mirrored) close()
       }
       Box(Modifier.fillMaxWidth().height(1.dp).background(Colors.chatTabBorder))
       Column(

@@ -49,6 +49,7 @@ import gg.strims.app.ui.Colors
 import gg.strims.app.ui.DrawerState
 import gg.strims.app.ui.Icon
 import gg.strims.app.ui.Icons
+import gg.strims.app.ui.LocalChatOnLeft
 import gg.strims.app.ui.Text
 
 /** Which of the chat's panels lie over it. */
@@ -76,9 +77,13 @@ fun ChatPane(
     val width = maxWidth
     Column(Modifier.fillMaxSize()) {
       Row(Modifier.fillMaxWidth().height(51.dp), verticalAlignment = Alignment.CenterVertically) {
-        DrawerToggle(drawer)
+        val menu = @Composable {
+          IconButton(Icons.menu, "Rooms, whispers and settings") { panels = ChatPanels(rooms = true) }
+        }
+        val mirrored = LocalChatOnLeft.current
+        if (mirrored) menu() else DrawerToggle(drawer)
         RoomCarousel(state, actions, Modifier.weight(1f))
-        IconButton(Icons.menu, "Rooms, whispers and settings") { panels = ChatPanels(rooms = true) }
+        if (mirrored) DrawerToggle(drawer) else menu()
       }
       Box(Modifier.fillMaxWidth().height(1.dp).background(Colors.chatHeaderBorder))
       if (thread != null) {
@@ -115,7 +120,7 @@ fun ChatPane(
 @Composable
 internal fun DrawerToggle(drawer: DrawerState) =
   IconButton(
-    if (drawer.open) Icons.drawerClose else Icons.drawerOpen,
+    if (drawer.open != LocalChatOnLeft.current) Icons.drawerClose else Icons.drawerOpen,
     if (drawer.open) "Close drawer" else "Open drawer",
   ) {
     drawer.open = !drawer.open
