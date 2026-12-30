@@ -9,17 +9,17 @@
 //! Ctrl+Enter sends.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use gtk::prelude::*;
+use adw::prelude::*;
 use gtk::{gdk, glib};
-use strims_proto::chat::v1::chat_frontend_methods::SetUiConfig;
 use strims_proto::chat::v1::emote_effect::Effect;
-use strims_proto::chat::v1::{Emote, EmoteScale, SetUiConfigRequest};
+use strims_proto::chat::v1::{Emote, EmoteScale};
 
 use super::emoji::{self, Emoji, TONES};
+use super::prefs;
 use crate::chat::Assets;
 use crate::store::Store;
 use crate::ui::emotes::Emotes;
@@ -28,6 +28,9 @@ use crate::ui::{self, Ctx};
 const SIZE: (i32, i32) = (350, 420);
 /// How soon the second click of a double click comes.
 const DOUBLE_CLICK: Duration = Duration::from_millis(200);
+/// How long pictures are drawn at a time, in microseconds, and the pause after.
+const DRAWING: i64 = 20_000;
+const PAUSE: Duration = Duration::from_millis(4);
 /// The rows' width, and the heights of each kind.
 const WIDTH: i32 = 288;
 const HEADING: i32 = 30;
@@ -151,6 +154,10 @@ struct Inner {
     pick: Rc<dyn Fn(Pick)>,
     popover: glib::WeakRef<gtk::Popover>,
     emotes: Emotes,
+    /// The emotes whose pictures `emotes` has, and the places of others.
+    decoded: RefCell<BTreeSet<u64>>,
+    undrawn: RefCell<VecDeque<(glib::WeakRef<adw::Bin>, Rc<Emote>)>>,
+    drawing: Cell<bool>,
     search: gtk::SearchEntry,
     tone_button: gtk::MenuButton,
     nav: gtk::Box,
@@ -232,6 +239,9 @@ impl Menu {
             pick,
             popover: popover.downgrade(),
             emotes: Emotes::default(),
+            decoded: RefCell::default(),
+            undrawn: RefCell::default(),
+            drawing: Cell::new(false),
             search,
             tone_button,
             nav,
@@ -324,6 +334,7 @@ impl Menu {
         if let Some(room) = &inner.room {
             let refill = self.with(|m| {
                 m.0.emotes.clear();
+                m.0.decoded.take();
                 m.fill();
             });
             let refill = Rc::new(refill);
@@ -380,12 +391,7 @@ impl Menu {
                 if let Some(popover) = popover.upgrade() {
                     popover.popdown();
                 }
-                let mut config = ctx.chat.get().config.clone();
-                tone.clone_into(&mut config.emoji_skin_tone);
-                let req = SetUiConfigRequest {
-                    ui_config: Some(config),
-                };
-                ctx.send::<SetUiConfig>(req, "Couldn't save the skin tone");
+                prefs::save(&ctx, |c| tone.clone_into(&mut c.emoji_skin_tone));
             });
             list.append(&choice);
         }
@@ -633,26 +639,71 @@ impl Menu {
 
     fn face(&self, item: &Item) -> gtk::Widget {
         match item {
-            Item::Emote(e) => match self.0.emotes.get(e, true) {
-                Some(sprite) => {
-                    sprite.play();
-                    let height = sprite.intrinsic_height().min(EMOJI);
-                    gtk::Picture::builder()
-                        .paintable(&sprite)
-                        .height_request(height)
-                        .halign(gtk::Align::Center)
-                        .valign(gtk::Align::Center)
-                        .build()
-                        .upcast()
+            Item::Emote(e) => {
+                let face = adw::Bin::new();
+                if self.0.decoded.borrow().contains(&e.id) {
+                    self.draw_emote(&face, e);
+                } else {
+                    self.0
+                        .undrawn
+                        .borrow_mut()
+                        .push_back((face.downgrade(), e.clone()));
+                    self.queue_draw();
                 }
-                None => ui::line(&e.name, &[]).upcast(),
-            },
+                face.upcast()
+            }
             Item::Emoji(e) => gtk::Label::builder()
                 .label(e.in_tone(&self.0.tone.borrow()))
                 .css_classes(["emoji"])
                 .build()
                 .upcast(),
         }
+    }
+
+    fn draw_emote(&self, face: &adw::Bin, e: &Emote) {
+        self.0.decoded.borrow_mut().insert(e.id);
+        let Some(sprite) = self.0.emotes.get(e, true) else {
+            return face.set_child(Some(&ui::line(&e.name, &[])));
+        };
+        sprite.play();
+        let height = sprite.intrinsic_height().min(EMOJI);
+        let picture = gtk::Picture::builder()
+            .paintable(&sprite)
+            .height_request(height)
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::Center)
+            .build();
+        face.set_child(Some(&picture));
+    }
+
+    /// Decodes a few pictures at a time, with room for a frame between: a view
+    /// of them takes a second.
+    fn queue_draw(&self) {
+        if self.0.drawing.replace(true) {
+            return;
+        }
+        let weak = self.weak();
+        glib::spawn_future_local(async move {
+            loop {
+                // An idle callback would wait for the animations to end.
+                glib::timeout_future(PAUSE).await;
+                let Some(menu) = weak.upgrade().map(Menu) else {
+                    return;
+                };
+                let end = glib::monotonic_time() + DRAWING;
+                while glib::monotonic_time() < end {
+                    let next = menu.0.undrawn.borrow_mut().pop_front();
+                    let Some((face, e)) = next else {
+                        menu.0.drawing.set(false);
+                        return;
+                    };
+                    // Those that left the view are passed over.
+                    if let Some(face) = face.upgrade() {
+                        menu.draw_emote(&face, &e);
+                    }
+                }
+            }
+        });
     }
 
     /// Shows an item in the footer.

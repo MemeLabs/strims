@@ -1,6 +1,7 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use strims_linux::api::Reply;
 use strims_linux::store::Store;
 use strims_linux::stories::fixtures::{self, ROOM_KEY, World, network_key, peer_key};
 use strims_linux::stories::{open_user_menu, press, type_key};
@@ -39,6 +40,18 @@ pub const TESTS: &[Test] = &[
         "whispers_are_deleted_from_a_menu",
         whispers_are_deleted_from_a_menu,
     ),
+    ("the_mini_bar_lets_clicks_by", the_mini_bar_lets_clicks_by),
+    ("mini_chats_have_one_size", mini_chats_have_one_size),
+    ("a_closed_chat_is_left", a_closed_chat_is_left),
+    ("whispers_follow_the_peer", whispers_follow_the_peer),
+    (
+        "chat_settings_keep_each_other",
+        chat_settings_keep_each_other,
+    ),
+    ("quick_clicks_all_count", quick_clicks_all_count),
+    ("the_stream_card_opens_it", the_stream_card_opens_it),
+    ("chats_are_freed", chats_are_freed),
+    ("emotes_draw_after_the_menu", emotes_draw_after_the_menu),
 ];
 
 fn chat_draws_messages(app: &adw::Application) {
@@ -122,12 +135,24 @@ fn session(
     width: i32,
     height: i32,
 ) -> (adw::ApplicationWindow, Shell, Calls) {
+    session_with(app, width, height, |method| {
+        fixtures::answer(World::Full, method)
+    })
+}
+
+/// A session with these answers.
+fn session_with(
+    app: &adw::Application,
+    width: i32,
+    height: i32,
+    answer: impl Fn(&str) -> Reply + 'static,
+) -> (adw::ApplicationWindow, Shell, Calls) {
     let calls = Calls::default();
     let api = Api::mock({
         let calls = calls.clone();
         move |method, req| {
             calls.borrow_mut().push((method.to_owned(), req.to_vec()));
-            fixtures::answer(World::Full, method)
+            answer(method)
         }
     });
     let toasts = adw::ToastOverlay::new();
@@ -380,6 +405,16 @@ fn mini_chats_fit_the_bar(app: &adw::Application) {
     assert_eq!(gems(&window).len(), 3);
     assert!(gems(&window)[0].has_css_class("current"));
 
+    // A bar hidden for a while has them still.
+    chat.set_mini_kept(true);
+    chat.mini_bar().set_visible(false);
+    settle(200);
+    assert!(!newest.is_mapped());
+    chat.mini_bar().set_visible(true);
+    chat.set_mini_kept(false);
+    settle(200);
+    assert!(newest.is_mapped() && minis(&window) == [newest.clone()]);
+
     // Where there is no bar there are none.
     chat.mini_bar().set_visible(false);
     until("none is left", || minis(&window).is_empty().then_some(()));
@@ -427,6 +462,11 @@ fn the_room_menu_closes(app: &adw::Application) {
     let toggle = menu_button(&window);
     assert!(!toggle.is_active());
     toggle.set_active(true);
+    assert!(toggle.is_ancestor(chat.header()), "it stays by the gems");
+    assert_eq!(
+        chat.widget().first_child().as_ref(),
+        Some(chat.header().upcast_ref())
+    );
     let close = button(&window, shut);
     assert!(
         find::<gtk::TextView>(&window, &|t| t.is_mapped()).is_some(),
@@ -647,7 +687,7 @@ fn emoji_have_skin_tones(app: &adw::Application) {
 fn a_name_has_a_menu(app: &adw::Application) {
     let (window, shell, calls) = session(app, 1372, 900);
     let chat = shell.chat();
-    chat.open_room(network_key(3), ROOM_KEY.to_vec(), "test");
+    chat.open_room(network_key(2), ROOM_KEY.to_vec(), "test");
     let place = || {
         until("the messages are placed", || {
             let view = find::<gtk::TextView>(&window, &|t| t.is_mapped())?;
@@ -670,7 +710,7 @@ fn a_name_has_a_menu(app: &adw::Application) {
         called::<strims_proto::chat::v1::TagRequest>(&calls, "ChatFrontend.Tag").pop()
     });
     assert_eq!((tag.alias.as_str(), tag.color.as_str()), ("Nept", "blue"));
-    assert_eq!(tag.network_key, network_key(3));
+    assert_eq!(tag.network_key, network_key(2));
 
     // A whisper goes over the room's network.
     settle(100);
@@ -685,7 +725,7 @@ fn a_name_has_a_menu(app: &adw::Application) {
     let whisper = until("the whisper", || {
         called::<WhisperRequest>(&calls, "Frontend.Whisper").pop()
     });
-    assert_eq!(whisper.network_key, network_key(3));
+    assert_eq!(whisper.network_key, network_key(2));
 
     // Its window can go under it.
     chat.show(&Topic::Room(ROOM_KEY.to_vec()));
@@ -717,4 +757,339 @@ fn the_user_menu_shows_the_stream(app: &adw::Application) {
         .is_none()
     );
     window.destroy();
+}
+
+fn composer(root: &impl IsA<gtk::Widget>) -> gtk::Entry {
+    get::<gtk::Entry>(root, "the composer", |e| {
+        e.placeholder_text().is_some_and(|t| t.starts_with("Write"))
+    })
+}
+
+fn say(root: &impl IsA<gtk::Widget>, body: &str) {
+    let input = composer(root);
+    input.set_text(body);
+    input.emit_activate();
+}
+
+fn the_mini_bar_lets_clicks_by(app: &adw::Application) {
+    let (window, shell, _) = session(app, 1372, 900);
+    let chat = shell.chat();
+    // As the content's overlay, over a button.
+    let bar = chat.mini_bar();
+    bar.unparent();
+    let under = gtk::Button::with_label("under");
+    let overlay = gtk::Overlay::builder().child(&under).build();
+    bar.set_valign(gtk::Align::End);
+    overlay.add_overlay(bar);
+    let content = adw::ApplicationWindow::builder()
+        .application(app)
+        .default_width(1000)
+        .default_height(600)
+        .content(&overlay)
+        .build();
+    content.present();
+    until("the bar has its width", || {
+        (bar.is_mapped() && bar.width() >= 900).then_some(())
+    });
+    settle(100);
+    for n in [101, 102] {
+        chat.open_room(network_key(1), vec![n; 32], "test");
+        chat.pop_out(&room(n));
+    }
+    until("the chats are placed", || {
+        (bar.height() == 300 && minis(bar).len() == 2 && minis(bar)[0].width() == 330).then_some(())
+    });
+    settle(100);
+    let bottom = f64::from(overlay.height());
+    let at = |x: f64, y: f64| overlay.pick(x, y, gtk::PickFlags::DEFAULT).unwrap();
+    let over = |w: gtk::Widget| w == under || w.is_ancestor(&under);
+    assert!(
+        over(at(100.0, bottom - 50.0)),
+        "beside them: {:?}",
+        at(100.0, bottom - 50.0)
+    );
+    let newest = &minis(bar)[0];
+    let left = newest.compute_bounds(&overlay).unwrap();
+    let (x, y) = (f64::from(left.x()) + 100.0, f64::from(left.y()));
+    assert_eq!(f64::from(left.height()) + y, bottom, "it is at the bottom");
+    assert!(at(x, y + 150.0).is_ancestor(newest));
+    title(newest).emit_clicked();
+    until("it is minimized", || (newest.height() == 32).then_some(()));
+    settle(50);
+    let left = newest.compute_bounds(&overlay).unwrap();
+    let x = f64::from(left.x()) + 100.0;
+    assert!(
+        over(at(x, bottom - 200.0)),
+        "above it: {:?}",
+        at(x, bottom - 200.0)
+    );
+    assert!(at(x, bottom - 15.0).is_ancestor(newest));
+    content.destroy();
+    window.destroy();
+}
+
+fn mini_chats_have_one_size(app: &adw::Application) {
+    let (window, shell, _) = session(app, 1372, 900);
+    let chat = shell.chat();
+    let key = vec![7; 32];
+    chat.open_whispers(key.clone(), &"a name far too long for its chat ".repeat(8));
+    chat.pop_out(&Topic::Whisper(key));
+    let mini = minis(&window)[0].clone();
+    until("it is placed", || (mini.width() > 0).then_some(()));
+    settle(100);
+    assert_eq!((mini.width(), mini.height()), (330, 300));
+    title(&mini).emit_clicked();
+    settle(300);
+    assert_eq!((mini.width(), mini.height()), (200, 32));
+
+    // What a command says doesn't stretch it.
+    chat.open_room(network_key(1), ROOM_KEY.to_vec(), "test");
+    chat.pop_out(&Topic::Room(ROOM_KEY.to_vec()));
+    let mini = minis(&window)[0].clone();
+    settle(100);
+    say(&mini, "/help");
+    settle(300);
+    assert_eq!((mini.width(), mini.height()), (330, 300));
+    assert!(composer(&mini).is_mapped());
+    let bounds = composer(&mini).compute_bounds(&mini).unwrap();
+    assert!(bounds.y() + bounds.height() <= 300.0, "{bounds:?}");
+    window.destroy();
+}
+
+fn a_closed_chat_is_left(app: &adw::Application) {
+    use strims_proto::network::v1::directory::FrontendPartRequest;
+    // It closes while the directory has yet to answer.
+    let open = Rc::new(RefCell::new(None::<Shell>));
+    let (window, shell, calls) = session_with(app, 1372, 900, {
+        let open = open.clone();
+        move |method| {
+            if method.ends_with("Frontend.Join")
+                && let Some(shell) = open.take()
+            {
+                shell.chat().close(&Topic::Room(ROOM_KEY.to_vec()));
+            }
+            fixtures::answer(World::Full, method)
+        }
+    });
+    open.replace(Some(shell.clone()));
+    let chat = shell.chat();
+    chat.open_room(network_key(1), ROOM_KEY.to_vec(), "test");
+    until("it is closed", || open.borrow().is_none().then_some(()));
+    until("it is left", || {
+        (called::<FrontendPartRequest>(&calls, "Frontend.Part").len() == 1).then_some(())
+    });
+
+    // Whispers go though their thread closes.
+    chat.open_whispers(peer_key("Nept"), "Nept");
+    say(&window, "bye");
+    chat.close(&Topic::Whisper(peer_key("Nept")));
+    until("the whisper goes", || {
+        called::<WhisperRequest>(&calls, "Frontend.Whisper")
+            .pop()
+            .map(|w| assert_eq!((w.body.as_str(), w.network_key), ("bye", network_key(2))))
+    });
+    settle(100);
+    assert_eq!(
+        called::<WhisperRequest>(&calls, "Frontend.Whisper").len(),
+        1
+    );
+    window.destroy();
+}
+
+fn whispers_follow_the_peer(app: &adw::Application) {
+    use strims_proto::network::v1::directory::frontend_get_users_response::{Alias, User};
+    use strims_proto::network::v1::directory::{FrontendGetUsersResponse, Network};
+    let on = Rc::new(Cell::new(2));
+    let (window, shell, calls) = session_with(app, 1372, 900, {
+        let on = on.clone();
+        move |method| {
+            if !method.ends_with("Frontend.GetUsers") {
+                return fixtures::answer(World::Full, method);
+            }
+            let id = on.get();
+            Reply::value(&FrontendGetUsersResponse {
+                users: vec![User {
+                    peer_key: peer_key("Nept"),
+                    aliases: vec![Alias {
+                        alias: "Nept".into(),
+                        network_ids: vec![id],
+                    }],
+                }],
+                networks: [(
+                    id,
+                    Network {
+                        id,
+                        name: String::new(),
+                        key: network_key(id),
+                    },
+                )]
+                .into(),
+            })
+        }
+    });
+    shell.chat().open_whispers(peer_key("Nept"), "Nept");
+    for (n, network) in [2, 3].into_iter().enumerate() {
+        on.set(network);
+        say(&window, "hi");
+        let sent = until("the whisper", || {
+            called::<WhisperRequest>(&calls, "Frontend.Whisper")
+                .get(n)
+                .cloned()
+        });
+        assert_eq!(sent.network_key, network_key(network));
+    }
+    window.destroy();
+}
+
+fn pick_tone(menu: &gtk::Popover, tone: &str) {
+    let tones = find::<gtk::MenuButton>(menu, &|_| true).unwrap();
+    tones.popup();
+    get::<gtk::Button>(&tones.popover().unwrap(), "a tone", |b| {
+        b.tooltip_text().as_deref() == Some(tone)
+    })
+    .emit_clicked();
+}
+
+fn chat_settings_keep_each_other(app: &adw::Application) {
+    use strims_proto::chat::v1::SetUiConfigRequest;
+    let (window, shell, calls) = session(app, 1372, 900);
+    shell
+        .chat()
+        .open_room(network_key(1), ROOM_KEY.to_vec(), "test");
+    settle(200);
+    let (_, menu) = open_emotes(&window, "Emotes");
+    pick_tone(&menu, "Dark");
+    menu.popdown();
+    // Before the node says it has the tone.
+    say(&window, "/maxlines 64");
+    let saved = until("both are saved", || {
+        let saved = called::<SetUiConfigRequest>(&calls, "SetUIConfig");
+        (saved.len() == 2).then(|| saved[1].ui_config.clone().unwrap())
+    });
+    assert_eq!(
+        (saved.emoji_skin_tone.as_str(), saved.max_lines),
+        ("\u{1f3ff}", 64)
+    );
+    window.destroy();
+}
+
+fn quick_clicks_all_count(app: &adw::Application) {
+    let (window, shell, calls) = session(app, 1372, 900);
+    shell
+        .chat()
+        .open_room(network_key(1), ROOM_KEY.to_vec(), "test");
+    settle(300);
+    let (input, menu) = open_emotes(&window, "Emotes");
+    let (a, b) = (
+        cell(&menu, "AngelThump").unwrap(),
+        cell(&menu, "AYAYA").unwrap(),
+    );
+    a.emit_clicked();
+    b.emit_clicked();
+    until("both are in", || {
+        (input.text() == "AngelThump AYAYA ").then_some(())
+    });
+    until("it closes", || (!menu.is_visible()).then_some(()));
+    // Closed at once, a click still counts.
+    let (_, menu) = open_emotes(&window, "Emotes");
+    cell(&menu, "AngelThump").unwrap().emit_clicked();
+    menu.popdown();
+    until("it is in", || {
+        (input.text() == "AngelThump AYAYA AngelThump ").then_some(())
+    });
+    settle(300);
+    assert_eq!(input.text(), "AngelThump AYAYA AngelThump ");
+    let sent = called::<strims_proto::chat::v1::ClientSendMessageRequest>(&calls, "SendMessage");
+    assert!(sent.is_empty());
+    window.destroy();
+}
+
+fn the_stream_card_opens_it(app: &adw::Application) {
+    let (window, shell, _) = session(app, 1372, 900);
+    shell
+        .chat()
+        .open_room(network_key(1), ROOM_KEY.to_vec(), "test");
+    until("the messages", || {
+        let view = find::<gtk::TextView>(&window, &|t| t.is_mapped())?;
+        let at = view.buffer().start_iter();
+        let (at, _) = at.forward_search("7×", gtk::TextSearchFlags::TEXT_ONLY, None)?;
+        (view.iter_location(&at).y() > 300).then_some(())
+    });
+    settle(300);
+    open_user_menu(&window, "soadsoap");
+    let card = get::<gtk::Button>(&window, "the stream", |b| b.has_css_class("stream-card"));
+    let menu = card.ancestor(gtk::PopoverMenu::static_type()).unwrap();
+    card.emit_clicked();
+    until("it plays", || shell.player().is_open().then_some(()));
+    until("the menu closes", || (!menu.is_visible()).then_some(()));
+    shell.player().close();
+    window.destroy();
+}
+
+/// Decoding every emote in view first would hold up the window.
+fn emotes_draw_after_the_menu(app: &adw::Application) {
+    let (window, shell, _) = session(app, 1372, 900);
+    shell
+        .chat()
+        .open_room(network_key(1), ROOM_KEY.to_vec(), "test");
+    settle(300);
+    let button = get::<gtk::MenuButton>(&window, "the button", |b| {
+        b.tooltip_text().as_deref() == Some("Emotes")
+    });
+    button.popup();
+    let menu = button.popover().unwrap();
+    let drawn = |c: &gtk::Button| {
+        c.child()
+            .and_downcast::<adw::Bin>()
+            .is_none_or(|b| b.child().is_some())
+    };
+    let cells = cells(&menu);
+    assert!(cells.iter().any(|c| !drawn(c)));
+    until("they are drawn", || cells.iter().all(drawn).then_some(()));
+    window.destroy();
+}
+
+fn chats_are_freed(app: &adw::Application) {
+    let mut leaks = Vec::new();
+    for name in [
+        "Chat/Menu Whispers",
+        "Chat/Whispers Row Menu",
+        "Chat/Gem Menu",
+        "Chat/User Menu",
+        "Chat/Emoji",
+        "Chat/Mini Chats",
+    ] {
+        let window = story(app, name);
+        settle(500);
+        let left = Rc::new(Cell::new(0));
+        let mut kinds = Vec::new();
+        fn walk(w: &gtk::Widget, f: &mut dyn FnMut(&gtk::Widget)) {
+            f(w);
+            for w in std::iter::successors(w.first_child(), |w| w.next_sibling()) {
+                walk(&w, f);
+            }
+        }
+        walk(window.upcast_ref(), &mut |w| {
+            if w.is::<gtk::TextView>()
+                || w.is::<gtk::Stack>()
+                || w.is::<adw::ActionRow>()
+                || w.is::<gtk::Popover>()
+            {
+                let gone = Rc::new(Cell::new(false));
+                kinds.push((w.type_().name(), gone.clone()));
+                left.set(left.get() + 1);
+                w.add_weak_ref_notify_local(move || gone.set(true));
+            }
+        });
+        assert!(left.get() > 0);
+        window.destroy();
+        drop(window);
+        settle(500);
+        for (kind, gone) in kinds {
+            if !gone.get() {
+                leaks.push(format!("{name}: {kind}"));
+            }
+        }
+    }
+    assert!(leaks.is_empty(), "leaked: {leaks:#?}");
 }
