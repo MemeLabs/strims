@@ -32,6 +32,12 @@ pub fn read(file: &[u8]) -> Result<Frames, PngError> {
         return Err(PngError::TooLarge);
     }
     let mut reader = decoder.read_info()?;
+    // png panics on a palette with part of a colour, or more than there can be.
+    if let Some(palette) = &reader.info().palette
+        && (palette.len() % 3 != 0 || palette.len() > 3 * 256)
+    {
+        return Err(PngError::Damaged);
+    }
     let animation = reader.info().animation_control;
     let count = animation.map_or(1, |a| a.num_frames).max(1);
     if count > MAX_FRAMES || size(width, height) * u64::from(count) > MAX_PNG_BYTES {

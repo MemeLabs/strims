@@ -657,6 +657,39 @@ fn survive(css: &str, ms: i64, scale: f32) {
 }
 
 #[test]
+fn a_tile_far_smaller_than_its_offset_is_survived() {
+    let assets = [("a.png".to_owned(), image(4, 4))].into();
+    for css in [
+        ".this { background: url(a.png) -16384px 0 / 0.000001px 5px }",
+        ".this { background: url(a.png) 16384px 16384px / 0.000001px 0.000001px }",
+    ] {
+        let modifier = Modifier::parse(ModifierSource {
+            name: "m",
+            css,
+            assets: &assets,
+            priority: 0,
+            extra_wraps: 0,
+            order: 0,
+        })
+        .unwrap();
+        assert!(modifier.unsupported().is_empty());
+        let source = Source {
+            name: "A",
+            images: vec![(image(32, 32), 1.0)],
+            sprite: None,
+        };
+        let mut emote = Emote::new(
+            source,
+            &[Arc::new(modifier)],
+            Options::default(),
+            Neighbors::default(),
+        )
+        .unwrap();
+        at(&mut emote, 0);
+    }
+}
+
+#[test]
 fn the_last_rule_counts() {
     let opacity = |modifiers: &[Arc<Modifier>]| {
         let source = Source {

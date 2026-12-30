@@ -7,7 +7,7 @@ use tiny_skia::BlendMode;
 
 use crate::Glyphs;
 use crate::anim::Ms;
-use crate::geom::{Matrix, Polygon, Rect, about, flatten};
+use crate::geom::{Matrix, Polygon, Rect, about, fitted, flatten};
 use crate::image::Image;
 use crate::style::{Style, nth};
 use crate::value::{
@@ -522,7 +522,7 @@ fn outline(clip: &Outline, area: Rect) -> Option<Polygon> {
 /// What `s` casts from a box at `area`, whose edge is `edge`, the first shadow
 /// on top.
 fn shadows(s: &Style, area: Rect, edge: &Polygon) -> Vec<Item> {
-    let radii = radii(s.border_radius, area);
+    let radii = fitted(area, radii(s.border_radius, area));
     // Under a solid box the shadow goes on a little, so no seam shows.
     let hole = match s.background_color.a >= 1.0 && area.width > 2.0 && area.height > 2.0 {
         true => Polygon::rounded(
@@ -716,7 +716,7 @@ pub fn tiles(fill: &Fill) -> impl Iterator<Item = Rect> + '_ {
         let (from, to) = (from + 1e-3, to - 1e-3);
         match repeats {
             true => {
-                ((from - start - size) / pitch).floor() as i32 + 1
+                (((from - start - size) / pitch).floor() as i32).saturating_add(1)
                     ..((to - start) / pitch).ceil() as i32
             }
             false => 0..i32::from(start < to && start + size > from),

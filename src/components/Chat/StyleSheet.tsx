@@ -1,7 +1,6 @@
 // Copyright 2022 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import * as csstree from "css-tree";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import {
@@ -17,7 +16,7 @@ import {
 } from "../../apis/strims/chat/v1/chat.pb";
 import { ChatStyles } from "../../contexts/Chat";
 import { createImageObjectURL } from "../../lib/image";
-import { sanitizeSelector } from "./selector";
+import { sanitizeStyleSheet } from "./modifierCSS";
 
 const toMimeType = (fileType: EmoteFileType): string => {
   switch (fileType) {
@@ -227,117 +226,6 @@ const StyleSheet: React.FC<StyleSheetProps> = ({
   const [, setModifiers] = useState(new Map<Modifier, ModifierState>());
 
   useLayoutEffect(() => {
-    const isNodeType = (target: csstree.CssNode["type"]) => {
-      return ({ type }: csstree.CssNode) => type === target;
-    };
-
-    const sanitizeRule = ({ prelude }: csstree.Rule, name: string) =>
-      prelude.type === "SelectorList" &&
-      prelude.children
-        .toArray()
-        .every(
-          (node) =>
-            node.type === "Selector" &&
-            (node.children.first?.type === "Percentage" || sanitizeSelector(node, scope, name))
-        );
-
-    const sanitizeDeclaration = (node: csstree.Declaration, animations: Map<string, string>) => {
-      switch (node.property) {
-        case "position": {
-          const value = csstree.find(node, isNodeType("Identifier")) as csstree.Identifier;
-          return value?.name === "relative" || value?.name === "absolute";
-        }
-        case "animation":
-        case "animation-name": {
-          csstree.walk(node.value, (node) => {
-            if (node.type === "Identifier" && animations.has(node.name)) {
-              node.name = animations.get(node.name);
-            }
-          });
-          return true;
-        }
-        case "animation-duration":
-        case "animation-delay":
-          // TODO: apply animation speed/iteration changes
-          return true;
-        default:
-          return true;
-      }
-    };
-
-    const sanitizeUrl = (node: csstree.Url, uris: Map<string, string>) => {
-      if (typeof node.value === "string") {
-        const ok = uris.has(node.value);
-        node.value = uris.get(node.value);
-        return ok;
-      }
-      return false;
-    };
-
-    const sanitizeFunction = (node: csstree.FunctionNode, uris: Map<string, string>) => {
-      if (node.name !== "image-set") {
-        return true;
-      }
-
-      const isValue = ({ type }: csstree.CssNode) => type === "String" || type === "Raw";
-      const values = csstree.findAll(node, isValue) as (csstree.StringNode | csstree.Raw)[];
-      for (const value of values) {
-        if (!uris.has(value.value)) {
-          return false;
-        }
-        value.value = uris.get(value.value);
-      }
-      return true;
-    };
-
-    const isCharsetRule = (node: csstree.CssNode) =>
-      node.type === "Atrule" && node.name === "charset";
-
-    const sanitizeStyleSheet = (css: string = "", name: string, uris: Map<string, string>) => {
-      const ast = csstree.parse(css);
-
-      const animations = new Map<string, string>();
-      csstree.walk(ast, (node) => {
-        if (
-          node.type === "Atrule" &&
-          node.name === "keyframes" &&
-          node.prelude.type === "AtrulePrelude"
-        ) {
-          const identifier = node.prelude.children.first;
-          if (identifier.type === "Identifier") {
-            const sanitizedName = `anim_${scope}_${name}--${identifier.name}`;
-            animations.set(identifier.name, sanitizedName);
-            identifier.name = sanitizedName;
-          }
-        }
-      });
-
-      let ok = true;
-      csstree.walk(ast, (node) => {
-        switch (node.type) {
-          case "Rule":
-            ok &&= sanitizeRule(node, name);
-            break;
-          case "Declaration":
-            ok &&= sanitizeDeclaration(node, animations);
-            break;
-          case "Url":
-            ok &&= sanitizeUrl(node, uris);
-            break;
-          case "Function":
-            ok &&= sanitizeFunction(node, uris);
-            break;
-        }
-      });
-      if (!ok) {
-        return [];
-      }
-
-      const sheet = csstree.find(ast, isNodeType("StyleSheet")) as csstree.StyleSheet;
-      const nodes = sheet.children.toArray().filter((node) => !isCharsetRule(node));
-      return nodes.map((node) => csstree.generate(node));
-    };
-
     setModifiers((prev) => {
       const modifiers = Array.from(styles.modifiers.values());
       const removed = Array.from(prev.entries()).filter(([e]) => !modifiers.includes(e));
@@ -358,7 +246,7 @@ const StyleSheet: React.FC<StyleSheetProps> = ({
         const uris = new Map(
           styleSheet?.assets.map(({ name, image }) => [name, createImageObjectURL(image)])
         );
-        return { uris, rules: sanitizeStyleSheet(styleSheet?.css, name, uris) };
+        return { uris, rules: sanitizeStyleSheet(styleSheet?.css ?? "", scope, name, uris) };
       };
       const next = new Map<Modifier, ModifierState>();
       for (const m of modifiers) {

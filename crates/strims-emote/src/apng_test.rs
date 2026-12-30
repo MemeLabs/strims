@@ -162,6 +162,35 @@ fn files_are_bounded() {
     assert_eq!(error(&whole[..whole.len() / 2]), PngError::Damaged);
 }
 
+#[test]
+fn a_palette_of_any_length_is_survived() {
+    let with_palette = |length: usize| {
+        let mut file = b"\x89PNG\r\n\x1a\n".to_vec();
+        for (kind, data) in [
+            (b"IHDR", vec![0, 0, 0, 1, 0, 0, 0, 1, 8, 3, 0, 0, 0]),
+            (b"PLTE", vec![9; length]),
+            // One pixel, uncompressed: no filter, then the first colour.
+            (
+                b"IDAT",
+                vec![0x78, 1, 1, 2, 0, 0xfd, 0xff, 0, 0, 0, 2, 0, 1],
+            ),
+            (b"IEND", vec![]),
+        ] {
+            file.extend((data.len() as u32).to_be_bytes());
+            file.extend(kind);
+            file.extend(data);
+            file.extend([0; 4]);
+        }
+        mend(&mut file);
+        Image::from_png(&file).map(|_| ())
+    };
+    assert_eq!(with_palette(3), Ok(()));
+    assert_eq!(with_palette(3 * 256), Ok(()));
+    for length in [0, 1, 2, 4, 5, 3 * 256 + 1, 3 * 257, 3 * 300] {
+        assert_eq!(with_palette(length), Err(PngError::Damaged), "{length}");
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 2000, failure_persistence: None, ..ProptestConfig::default() })]
 

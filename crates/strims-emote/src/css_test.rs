@@ -163,7 +163,22 @@ fn selectors_are_the_webs() {
     }
     for css in &list["refused"] {
         let refused = read(&format!("{css} {{}}")).unwrap_err();
-        assert_eq!(refused, SheetError::Selector, "{css}");
+        assert!(
+            matches!(refused, SheetError::Selector | SheetError::Malformed),
+            "{css}"
+        );
+    }
+}
+
+#[test]
+fn sheets_are_accepted_and_refused_as_on_the_web() {
+    let list: BTreeMap<String, Vec<String>> =
+        serde_json::from_str(include_str!("../tests/data/sheets.json")).unwrap();
+    for css in &list["accepted"] {
+        assert!(read(css).is_ok(), "{css}");
+    }
+    for css in &list["refused"] {
+        assert!(read(css).is_err(), "{css}");
     }
 }
 
@@ -175,12 +190,14 @@ fn a_long_selector_costs_no_more_than_its_length() {
     let nested = select(".this:has(.this:not(.this .this .this .this .nowhere .this) .nowhere)");
     assert_eq!(nested.find(&deep), 0);
     assert!(sheet.rules.iter().all(|r| r.selectors[0].find(&deep) == 0));
+    let wide = format!(".this{} {{}}", ".this".repeat(MAX_SIMPLES));
+    assert_eq!(read(&wide).unwrap_err(), SheetError::TooComplex);
 }
 
 #[test]
 fn what_is_not_drawn_is_named() {
     let sheet = read(
-        "@media print { .this { top: 0 } } .this::marker { top: 0 } @charset 'x';
+        "@charset 'x'; @media print { .this { top: 0 } } .this::marker { top: 0 }
          .this { width: 3em; float: left; --ok: 1; pointer-events: none; filter: url(a.png); left: 1px }",
     )
     .unwrap();
@@ -226,6 +243,52 @@ fn values_are_read() {
         values("clip-path: polygon(0 0, 100% 0, 50% 10%, 50% 100%)"),
         []
     );
+}
+
+#[test]
+fn a_sum_below_what_a_property_takes_is_its_least() {
+    for (sum, least) in [
+        ("border-radius: calc(-5px)", "border-radius: 0"),
+        (
+            "box-shadow: 0 0 calc(-5px) 4px red",
+            "box-shadow: 0 0 0 4px red",
+        ),
+        ("filter: blur(calc(-1px))", "filter: blur(0)"),
+        ("filter: contrast(calc(-1))", "filter: contrast(0)"),
+        ("padding-top: calc(-1%)", "padding-top: 0"),
+        ("animation-duration: calc(-1s)", "animation-duration: 0s"),
+    ] {
+        assert_eq!(values(sum), values(least), "{sum}");
+        assert_eq!(values(sum).len(), 1, "{sum}");
+    }
+    for css in [
+        "border-radius: -5px",
+        "filter: blur(-1px)",
+        "box-shadow: 0 0 -5px red",
+    ] {
+        assert_eq!(values(css), [], "{css}");
+    }
+}
+
+#[test]
+fn prefixed_sizes_and_radii_read_their_own_way() {
+    for (prefixed, plain) in [
+        (
+            "-webkit-background-size: 10px, 5px auto",
+            "background-size: 10px 10px, 5px auto",
+        ),
+        ("-webkit-background-size: cover", "background-size: cover"),
+        ("-webkit-border-radius: 5px 6px", "border-radius: 5px / 6px"),
+        ("-webkit-border-radius: 5px", "border-radius: 5px"),
+        (
+            "-webkit-border-radius: 1px 2px 3px",
+            "border-radius: 1px 2px 3px",
+        ),
+        ("-webkit-mask-size: 10px", "mask-size: 10px"),
+    ] {
+        assert_eq!(values(prefixed), values(plain), "{prefixed}");
+        assert_eq!(values(prefixed).len(), 1, "{prefixed}");
+    }
 }
 
 #[test]

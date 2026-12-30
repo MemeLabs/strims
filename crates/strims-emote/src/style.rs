@@ -195,6 +195,8 @@ impl Prop {
                 AnimationFill,
                 AnimationRunning,
             ],
+            "-webkit-background-size" => vec![BackgroundSize],
+            "-webkit-border-radius" => vec![BorderRadius],
             name => vec![Prop::named(name)?],
         })
     }
@@ -301,13 +303,22 @@ pub fn compute(
     found.sort_by_key(|(weight, ..)| *weight);
 
     let mut vars = parent.map(|p| p.vars.clone()).unwrap_or_default();
-    let raw: Vars = found
+    let mut raw: Vars = found
         .iter()
         .filter_map(|(_, decl, _)| match &decl.body {
             Body::Custom(name, toks) => Some((name.clone(), toks.clone())),
             _ => None,
         })
         .collect();
+    raw.retain(|name, toks| match value::wide(toks) {
+        Some("initial") => {
+            vars.remove(name);
+            false
+        }
+        // Variables inherit.
+        Some(_) => false,
+        None => true,
+    });
     let mut visible = vars.clone();
     visible.extend(raw.iter().map(|(k, v)| (k.clone(), v.clone())));
     for (name, toks) in &raw {

@@ -18,7 +18,15 @@
     ".chat__emote:has(+ .this.other, + .this .chat__emote--A)",
     "*:has(+ .this)",
     ".a + .b:has(+ .this)",
-    ".this:is(.this)"
+    ".this:is(.this)",
+    ".this + .a + .b:has(+ .this)",
+    "*:has(+ .this) + * + *",
+    ".this .a + .b + .c",
+    ".this + .a .b + .c + .d",
+    ".this:nth-child(2n + 1)",
+    ".this:NOT(.x)",
+    "*:HAS(+ .this)",
+    ".this:where(.this .a)"
   ],
   "refused": [
     "body",
@@ -41,6 +49,27 @@
     ".other:not(.this)",
     ".other:hover",
     ".this:is(.other)",
-    ".this:has(:is(.other))"
+    ".this:has(:is(.other))",
+    ".this + * + *",
+    ".this + * + * + * + *",
+    "*:has(+ .this) + * + * + *",
+    ".this:is()",
+    ".this:not()",
+    ".this:has()",
+    ".this:nth-child(2 of .x)",
+    ".this || .x",
+    ".this:not(%)",
+    ".this > > .a",
+    ".this + ",
+    ".this .a*",
+    ".th\\69s",
+    "*|*.this",
+    ".this:-webkit-any(.this)",
+    ".this:host-context(.a)",
+    ".this::part(a)",
+    ".this &",
+    "& .this",
+    ".this:not(> .a)",
+    "50%"
   ]
 }

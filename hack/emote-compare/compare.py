@@ -179,7 +179,7 @@ def main():
     p.add_argument("--cases", action="store_true", help="compare the crate's reference cases instead")
     p.add_argument("--port", type=int, help="start hack/console/server.py on this port")
     p.add_argument("--build", action="store_true", help="pnpm run console:build first")
-    p.add_argument("--only", nargs="*", default=PROTOTYPED, metavar="NAME",
+    p.add_argument("--only", nargs="*", metavar="NAME",
                    help=f"modifiers to compare (default {' '.join(PROTOTYPED)})")
     p.add_argument("--times", nargs="*", type=int, default=[0, 200, 500, 1000, 1700], metavar="MS")
     p.add_argument("--scales", nargs="*", type=int, default=[1, 3])
@@ -193,6 +193,9 @@ def main():
                                "--", "--cases", str(OUT)], cwd=ROOT).returncode
     if args.port is None:
         p.error("--port is needed")
+    if args.styled and args.only is not None:
+        p.error("--styled takes every cell")
+    only = PROTOTYPED if args.only is None else args.only
     if args.build:
         check.build()
     out = OUT / "styled" if args.styled else OUT
@@ -223,7 +226,7 @@ def main():
         return 0
     return subprocess.run(
         ["cargo", "run", "--release", "-q", "-p", "strims-emote", "--example", "compare", "--", str(out),
-         *([] if args.styled else args.only)], cwd=ROOT).returncode
+         *([] if args.styled else only)], cwd=ROOT).returncode
 
 
 if __name__ == "__main__":

@@ -47,9 +47,7 @@ fn plain_name(name: &str) -> &str {
     // Chromium has `-webkit-mask-position-x` and no plain one.
     let families = ["animation", "transform", "mask"];
     let alone = [
-        "background-size",
         "backface-visibility",
-        "border-radius",
         "box-shadow",
         "box-sizing",
         "clip-path",
@@ -95,7 +93,7 @@ pub fn declaration(name: &str, toks: &[Tok], important: bool) -> Result<Vec<Decl
 
 /// What a declaration without variables does.
 pub fn bodies_of(name: &str, toks: &[Tok]) -> Option<Vec<Body>> {
-    if let Some(word) = whole(toks, |c| c.word(&["inherit", "initial", "unset"])) {
+    if let Some(word) = wide(toks) {
         let props = Prop::all_named(name)?.into_iter();
         return Some(
             props
@@ -109,6 +107,14 @@ pub fn bodies_of(name: &str, toks: &[Tok]) -> Option<Vec<Body>> {
         );
     }
     Some(property(name, toks)?.into_iter().map(Body::Set).collect())
+}
+
+/// The word a value is if every property takes it, custom ones included.
+pub fn wide(toks: &[Tok]) -> Option<&'static str> {
+    let word = whole(toks, |c| c.next()?.ident())?;
+    ["inherit", "initial", "unset"]
+        .into_iter()
+        .find(|w| w.eq_ignore_ascii_case(word))
 }
 
 fn has_var(toks: &[Tok]) -> bool {
@@ -711,6 +717,24 @@ impl<'a> Cur<'a> {
         self.take(|c| amount(c.next()?)?.number())
     }
 
+    /// A number that isn't negative. A sum that is stands for zero.
+    fn positive(&mut self) -> Option<Amount> {
+        self.take(|c| {
+            let t = c.next()?;
+            let a = amount(t)?;
+            let below = a.v <= 0.0 && a.pct <= 0.0;
+            match t {
+                _ if a.v >= 0.0 && a.pct >= 0.0 => Some(a),
+                Tok::Func(..) if below => Some(Amount {
+                    v: 0.0,
+                    pct: 0.0,
+                    ..a
+                }),
+                _ => None,
+            }
+        })
+    }
+
     /// A number, or a percentage of 1.
     fn ratio(&mut self) -> Option<f32> {
         self.take(|c| amount(c.next()?)?.ratio())
@@ -1137,7 +1161,7 @@ fn filter(name: &str, args: &[Tok]) -> Option<Filter> {
     let mut c = Cur(args);
     let mut ratio = |most: f32| match c.done() {
         true => Some(1.0),
-        false => c.ratio().filter(|v| *v >= 0.0).map(|v| v.min(most)),
+        false => c.positive()?.ratio().map(|v| v.min(most)),
     };
     let out = match name {
         "grayscale" => Filter::Grayscale(ratio(1.0)?),
@@ -1173,7 +1197,8 @@ fn px(c: &mut Cur<'_>) -> Option<f32> {
 }
 
 fn blur(c: &mut Cur<'_>) -> Option<f32> {
-    px(c).filter(|v| (0.0..=MAX_BLUR).contains(v))
+    let l = c.positive()?.len()?;
+    (l.pct == 0.0 && l.px <= MAX_BLUR).then_some(l.px)
 }
 
 fn transform(name: &str, args: &[Tok]) -> Option<Transform> {
@@ -1406,7 +1431,6 @@ fn background(toks: &[Tok]) -> Option<Vec<Value>> {
         Value::BackgroundSize(sizes),
         Value::BackgroundRepeat(repeats),
         Value::BackgroundColor(under.unwrap_or_default()),
-        Value::BackgroundBlend(vec![BlendMode::SourceOver]),
     ])
 }
 
@@ -1426,7 +1450,7 @@ fn four<T: Copy>(c: &mut Cur<'_>, read: impl Fn(&mut Cur<'_>) -> Option<T>) -> O
 }
 
 fn corners(c: &mut Cur<'_>) -> Option<Corners> {
-    let side = |c: &mut Cur<'_>| c.len().filter(|l| l.px >= 0.0 && l.pct >= 0.0);
+    let side = |c: &mut Cur<'_>| c.positive()?.len();
     let across = four(c, side)?;
     let slash = c.take(|c| (*c.next()? == Tok::Delim('/')).then_some(()));
     let down = match slash {
@@ -1443,7 +1467,15 @@ fn corners(c: &mut Cur<'_>) -> Option<Corners> {
 fn cast(c: &mut Cur<'_>) -> Option<Cast> {
     let before = color(c);
     let (x, y) = (px(c)?, px(c)?);
-    let blur = px(c).unwrap_or(0.0) / 2.0;
+    let more = matches!(c.peek(), Some(Tok::Dim(..) | Tok::Num(_)))
+        || matches!(c.peek(), Some(Tok::Func(name, _)) if matches!(&**name, "calc" | "min" | "max"));
+    let blur = match more {
+        true => {
+            let l = c.positive()?.len()?;
+            (l.pct == 0.0).then_some(l.px / 2.0)?
+        }
+        false => 0.0,
+    };
     let spread = px(c).unwrap_or(0.0);
     // Without a colour it's the text's, which emotes hide.
     let color = before.or_else(|| color(c))?;
@@ -1501,7 +1533,7 @@ fn polygon(args: &[Tok]) -> Option<Vec<[Len; 2]>> {
 fn property(name: &str, toks: &[Tok]) -> Option<Vec<Value>> {
     let one = |v: Value| Some(vec![v]);
     let len = || whole(toks, Cur::len);
-    let positive = || len().filter(|l| l.px >= 0.0 && l.pct >= 0.0);
+    let positive = || whole(toks, |c| c.positive()?.len());
     let side = || {
         whole(toks, |c| match c.word(&["auto"]) {
             Some(_) => Some(None),
@@ -1587,6 +1619,14 @@ fn property(name: &str, toks: &[Tok]) -> Option<Vec<Value>> {
         "background-position-x" => one(Value::BackgroundPositionX(list(toks, across)?)),
         "background-position-y" => one(Value::BackgroundPositionY(list(toks, down)?)),
         "background-size" => one(Value::BackgroundSize(list(toks, size)?)),
+        "-webkit-background-size" => one(Value::BackgroundSize(list(toks, |c| {
+            // One side is both, unlike the plain property's.
+            let both = c.take(|c| c.len().filter(|_| c.done()));
+            match both {
+                Some(side) => Some(Size::Given([Some(side); 2])),
+                None => size(c),
+            }
+        })?)),
         "background-repeat" => one(Value::BackgroundRepeat(list(toks, repeat)?)),
         "background-color" => one(Value::BackgroundColor(whole(toks, color)?)),
         "background-blend-mode" => one(Value::BackgroundBlend(list(toks, blend)?)),
@@ -1601,6 +1641,15 @@ fn property(name: &str, toks: &[Tok]) -> Option<Vec<Value>> {
         "mask-repeat" => one(Value::MaskRepeat(list(toks, repeat)?)),
         "clip-path" => one(Value::ClipPath(outline(toks)?)),
         "border-radius" => one(Value::BorderRadius(whole(toks, corners)?)),
+        "-webkit-border-radius" => one(Value::BorderRadius(whole(toks, |c| {
+            // Two are a corner's two radii, unlike the plain property's.
+            let pair = |c: &mut Cur<'_>| {
+                let side = |c: &mut Cur<'_>| c.positive()?.len();
+                let radii = [side(c)?, side(c)?];
+                c.done().then_some(Corners([radii; 4]))
+            };
+            c.take(pair).or_else(|| corners(c))
+        })?)),
         "box-shadow" => one(Value::BoxShadow(match whole(toks, |c| c.word(&["none"])) {
             Some(_) => Vec::new(),
             None => list(toks, cast)?,
@@ -1619,7 +1668,7 @@ fn property(name: &str, toks: &[Tok]) -> Option<Vec<Value>> {
         "animation" => animation(toks),
         "animation-name" => one(Value::AnimationName(list(toks, animation_name)?)),
         "animation-duration" => one(Value::AnimationDuration(list(toks, |c| {
-            c.time().filter(|v| *v >= 0.0)
+            c.positive()?.time()
         })?)),
         "animation-delay" => one(Value::AnimationDelay(list(toks, Cur::time)?)),
         "animation-timing-function" => one(Value::AnimationTiming(list(toks, timing)?)),

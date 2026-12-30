@@ -256,7 +256,14 @@ impl<'a> Rasterizer<'a> {
     /// `group` drawn into a texture, and the texture's matrix.
     fn texture(&mut self, group: &Group, onto: &Onto<'_>) -> Option<(Arc<Texture>, Matrix)> {
         let m = onto.matrix;
-        let bounds = bounds(group);
+        let mut bounds = bounds(group);
+        let (sx, sy) = m.stretch();
+        if bounds.width * sx > MAX_SIDE || bounds.height * sy > MAX_SIDE {
+            // Only what shows, not all of it blurred, with what filters bring
+            // into that from around it.
+            let shown = onto.clip.map(m.invert()?).bounds();
+            bounds = bounds.meet(shown.grow(reach(&group.filter)));
+        }
         if bounds.is_empty() {
             return None;
         }
@@ -266,7 +273,6 @@ impl<'a> Rasterizer<'a> {
                 .max(1.0 / 64.0)
                 .min(MAX_SIDE / side.max(1.0))
         };
-        let (sx, sy) = m.stretch();
         let (sx, sy) = (tidy(sx, bounds.width), tidy(sy, bounds.height));
         // Lined up with the output's pixels where it holds still on them.
         let phase = |v: f32| ((v - v.floor()) * 64.0).round() / 64.0;
@@ -509,6 +515,15 @@ fn push(
             blend,
         });
     }
+}
+
+/// How far filters carry what they're given.
+fn reach(filters: &[Filter]) -> f32 {
+    filters.iter().fold(0.0, |reach, f| match *f {
+        Filter::Blur(sigma) => reach + 3.0 * sigma,
+        Filter::Shadow { x, y, blur, .. } => reach + 3.0 * blur + x.abs().max(y.abs()),
+        _ => reach,
+    })
 }
 
 /// What a group can paint on, in its own coordinates.

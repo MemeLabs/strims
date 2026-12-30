@@ -180,6 +180,22 @@ impl From<Rect> for Polygon {
     }
 }
 
+/// The radii of `r`'s corners, which all shrink alike if some don't fit beside
+/// each other.
+pub(crate) fn fitted(r: Rect, corners: [Point; 4]) -> [Point; 4] {
+    let [tl, tr, br, bl] = corners;
+    let k = [
+        (r.width, tl.0 + tr.0),
+        (r.width, bl.0 + br.0),
+        (r.height, tl.1 + bl.1),
+        (r.height, tr.1 + br.1),
+    ]
+    .into_iter()
+    .filter(|(side, sum)| sum > side)
+    .fold(1.0f32, |k, (side, sum)| k.min(side / sum));
+    corners.map(|(x, y)| (x * k, y * k))
+}
+
 impl Polygon {
     /// The corners, in order around it.
     pub fn points(&self) -> &[Point] {
@@ -191,17 +207,7 @@ impl Polygon {
     pub(crate) fn rounded(r: Rect, corners: [Point; 4]) -> Polygon {
         /// Sides to a quarter turn.
         const SIDES: usize = 12;
-        let [tl, tr, br, bl] = corners;
-        // Radii that don't fit beside each other all shrink alike.
-        let k = [
-            (r.width, tl.0 + tr.0),
-            (r.width, bl.0 + br.0),
-            (r.height, tl.1 + bl.1),
-            (r.height, tr.1 + br.1),
-        ]
-        .into_iter()
-        .filter(|(side, sum)| sum > side)
-        .fold(1.0f32, |k, (side, sum)| k.min(side / sum));
+        let [tl, tr, br, bl] = fitted(r, corners);
         let at = [
             (tl, r.x, r.y, (-1.0, 0.0), (0.0, -1.0)),
             (tr, r.right(), r.y, (0.0, -1.0), (1.0, 0.0)),
@@ -210,7 +216,6 @@ impl Polygon {
         ];
         let mut out: Vec<Point> = Vec::new();
         for ((rx, ry), x, y, from, to) in at {
-            let (rx, ry) = (rx * k, ry * k);
             if !(rx > 0.0 && ry > 0.0) {
                 out.push((x, y));
                 continue;

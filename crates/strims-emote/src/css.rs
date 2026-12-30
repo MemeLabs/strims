@@ -17,6 +17,8 @@ pub const MAX_CSS_BYTES: usize = 256 << 10;
 /// The most rules and keyframes in one sheet.
 pub const MAX_RULES: usize = 2048;
 const MAX_TOKENS: usize = 128 << 10;
+/// The most classes and pseudo-classes in one sheet's selectors.
+const MAX_SIMPLES: usize = 16 << 10;
 const MAX_DEPTH: usize = 16;
 
 /// Why a style sheet was refused.
@@ -32,6 +34,10 @@ pub enum SheetError {
     Position,
     #[error("{0:?} isn't one of the style sheet's assets")]
     Asset(String),
+    #[error(
+        "only rules, @keyframes and @media are read, with declarations in them and no escapes in names"
+    )]
+    Malformed,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -89,9 +95,16 @@ impl Lexer<'_> {
             return Err(SheetError::TooComplex);
         }
         let mut out = Vec::new();
-        while let Ok(token) = p.next_including_whitespace() {
+        loop {
+            let start = p.position();
+            let Ok(token) = p.next_including_whitespace_and_comments().cloned() else {
+                break;
+            };
             self.left = self.left.checked_sub(1).ok_or(SheetError::TooComplex)?;
-            let token = token.clone();
+            let plain = matches!(token, Token::Comment(_) | Token::QuotedString(_));
+            if !plain && p.slice_from(start).contains('\\') {
+                return Err(SheetError::Malformed);
+            }
             let tok = match &token {
                 Token::Ident(s) => Tok::Ident(s.as_ref().into()),
                 Token::AtKeyword(s) => Tok::At(s.to_ascii_lowercase().into()),
@@ -106,6 +119,7 @@ impl Lexer<'_> {
                     Tok::Dim(*value, unit.to_ascii_lowercase().into())
                 }
                 Token::WhiteSpace(_) => Tok::Ws,
+                Token::Comment(_) => continue,
                 Token::Colon => Tok::Colon,
                 Token::Semicolon => Tok::Semi,
                 Token::Comma => Tok::Comma,
@@ -113,7 +127,8 @@ impl Lexer<'_> {
                     let name = name.to_ascii_lowercase();
                     let args = self.block(p, depth)?;
                     match name.as_str() {
-                        "url" | "src" => self.url(&args)?,
+                        "url" => self.url(&args)?,
+                        "src" | "image" => return Err(SheetError::Asset(name)),
                         "image-set" | "-webkit-image-set" => self.image_set(&args)?,
                         _ => Tok::Func(name.into(), args),
                     }
@@ -121,6 +136,12 @@ impl Lexer<'_> {
                 Token::ParenthesisBlock => Tok::Paren(self.block(p, depth)?),
                 Token::SquareBracketBlock => Tok::Square(self.block(p, depth)?),
                 Token::CurlyBracketBlock => Tok::Curly(self.block(p, depth)?),
+                Token::BadString(_)
+                | Token::CDO
+                | Token::CDC
+                | Token::CloseParenthesis
+                | Token::CloseSquareBracket
+                | Token::CloseCurlyBracket => return Err(SheetError::Malformed),
                 _ => Tok::Other,
             };
             out.push(tok);
@@ -139,8 +160,8 @@ impl Lexer<'_> {
     }
 
     fn url(&self, args: &[Tok]) -> Result<Tok, SheetError> {
-        match args.iter().find(|t| **t != Tok::Ws) {
-            Some(Tok::Str(s)) => Ok(Tok::Image(ImageSet::one(self.asset(s)?))),
+        match trim(args) {
+            [Tok::Str(s)] => Ok(Tok::Image(ImageSet::one(self.asset(s)?))),
             _ => Err(SheetError::Asset(String::new())),
         }
     }
@@ -156,14 +177,17 @@ impl Lexer<'_> {
                     Tok::Str(s) => image = Some(self.asset(s)?),
                     Tok::Dim(v, unit) if matches!(&**unit, "x" | "dppx") => scale = *v,
                     Tok::Dim(v, unit) if &**unit == "dpi" => scale = *v / 96.0,
-                    _ => {}
+                    Tok::Dim(..) | Tok::Ws => {}
+                    // A string is a URL here, so none may come from a variable.
+                    _ => return Err(SheetError::Asset(String::new())),
                 }
             }
             if let Some(image) = image {
                 set.push((image, scale));
             }
         }
-        Ok(ImageSet::new(set).map_or(Tok::Other, Tok::Image))
+        let set = ImageSet::new(set).ok_or_else(|| SheetError::Asset(String::new()))?;
+        Ok(Tok::Image(set))
     }
 }
 
@@ -235,14 +259,26 @@ fn both([a, b, c]: Set, [x, y, z]: Set) -> Set {
 }
 
 impl Family {
-    fn find(&self, is: impl Fn(&Element) -> bool) -> Set {
-        self.0.each_ref().map(|chain| {
-            chain
-                .iter()
-                .take(64)
-                .enumerate()
-                .fold(0, |set, (i, e)| set | u64::from(is(e)) << i)
+    fn all(&self) -> Set {
+        self.0.each_ref().map(|chain| match chain.len() {
+            n @ 0..64 => (1 << n) - 1,
+            _ => u64::MAX,
         })
+    }
+
+    /// Those of `set` that `is` holds for.
+    fn find(&self, set: Set, is: impl Fn(&Element) -> bool) -> Set {
+        let mut out = Set::default();
+        for ((chain, mut left), out) in self.0.iter().zip(set).zip(&mut out) {
+            while left != 0 {
+                let i = left.trailing_zeros();
+                left &= left - 1;
+                if chain.get(i as usize).is_some_and(&is) {
+                    *out |= 1 << i;
+                }
+            }
+        }
+        out
     }
 }
 
@@ -274,24 +310,37 @@ impl Joint {
 
 impl Compound {
     fn find(&self, family: &Family) -> Set {
-        self.0.iter().fold(family.find(|_| true), |set, s| {
-            let any = |list: &[Complex], of: fn(&Complex, &Family) -> Set| {
-                list.iter().fold(Set::default(), |[a, b, c], one| {
-                    let [x, y, z] = of(one, family);
-                    [a | x, b | y, c | z]
-                })
+        let any = |list: &[Complex], of: fn(&Complex, &Family) -> Set| {
+            list.iter().fold(Set::default(), |[a, b, c], one| {
+                let [x, y, z] = of(one, family);
+                [a | x, b | y, c | z]
+            })
+        };
+        let mut set = family.all();
+        for s in &self.0 {
+            if set == Set::default() {
+                break;
+            }
+            set = match s {
+                Simple::Any => set,
+                Simple::Class(c) => family.find(set, |e| e.classes.contains(c)),
+                Simple::Hover => family.find(set, |e| e.hover),
+                Simple::Not(list) => both(set, any(list, Complex::find).map(|s| !s)),
+                Simple::Has(list) => both(set, any(list, Complex::held)),
             };
-            both(
-                set,
-                match s {
-                    Simple::Any => return set,
-                    Simple::Class(c) => family.find(|e| e.classes.contains(c)),
-                    Simple::Hover => family.find(|e| e.hover),
-                    Simple::Not(list) => any(list, Complex::find).map(|s| !s),
-                    Simple::Has(list) => any(list, Complex::held),
-                },
-            )
-        })
+        }
+        set
+    }
+
+    /// The simple selectors in it, those given to others included.
+    fn size(&self) -> usize {
+        let of = |s: &Simple| match s {
+            Simple::Not(list) | Simple::Has(list) => {
+                1 + list.iter().map(Complex::size).sum::<usize>()
+            }
+            _ => 1,
+        };
+        self.0.iter().map(of).sum()
     }
 
     fn classes(&self) -> u16 {
@@ -326,6 +375,10 @@ impl Complex {
             .fold([u64::MAX; 3], |after, (joint, compound)| {
                 joint.back(both(compound.find(family), after))
             })
+    }
+
+    fn size(&self) -> usize {
+        self.0.iter().map(|(_, c)| c.size()).sum()
     }
 
     fn classes(&self) -> u16 {
@@ -383,17 +436,20 @@ fn compound(toks: &[Tok], scope: &Scope<'_>, within: Within) -> Option<(Compound
                 }
                 _ => out.0.push(Simple::Class(name.clone())),
             },
-            (Tok::Colon, Some(Tok::Ident(name))) => match &**name {
+            (Tok::Colon, Some(Tok::Ident(name))) => match &*name.to_ascii_lowercase() {
                 "hover" => out.0.push(Simple::Hover),
                 "before" => part = Part::Before,
                 "after" => part = Part::After,
                 _ => return None,
             },
-            (Tok::Colon, Some(Tok::Colon)) => match it.next().and_then(Tok::ident) {
-                Some("before") => part = Part::Before,
-                Some("after") => part = Part::After,
-                _ => return None,
-            },
+            (Tok::Colon, Some(Tok::Colon)) => {
+                let name = it.next().and_then(Tok::ident)?.to_ascii_lowercase();
+                match &*name {
+                    "before" => part = Part::Before,
+                    "after" => part = Part::After,
+                    _ => return None,
+                }
+            }
             (Tok::Colon, Some(Tok::Func(name, args))) => {
                 let inside = match &**name {
                     "not" if within == Within::Has => Within::Has,
@@ -477,25 +533,80 @@ fn starts_with_this(toks: &[Tok]) -> bool {
     matches!(trim(toks), [Tok::Delim('.'), Tok::Ident(name), ..] if &**name == "this")
 }
 
-/// Every selector given to a pseudo-class in `toks`, with its name.
-fn nested(toks: &[Tok]) -> impl Iterator<Item = (&str, &[Tok])> {
-    toks.windows(2).filter_map(|pair| match pair {
-        [Tok::Colon, Tok::Func(name, args)] => Some((&**name, args.as_slice())),
-        _ => None,
-    })
+/// `toks` cut into compounds, each with what joins it to the one before, which
+/// a relative selector's first has too. None if it isn't a selector.
+fn compounds(toks: &[Tok], relative: bool) -> Option<Vec<(Option<char>, &[Tok])>> {
+    let mut out = Vec::new();
+    let mut rest = trim(toks);
+    loop {
+        let mut joint = None;
+        if let [Tok::Delim(c @ ('>' | '+' | '~')), after @ ..] = rest {
+            if out.is_empty() && !relative {
+                return None;
+            }
+            joint = Some(*c);
+            rest = trim(after);
+        }
+        let end = rest
+            .iter()
+            .position(|t| matches!(t, Tok::Ws | Tok::Delim('>' | '+' | '~')))
+            .unwrap_or(rest.len());
+        let (compound, after) = rest.split_at_checked(end)?;
+        if compound.is_empty() {
+            return None;
+        }
+        out.push((joint, compound));
+        rest = trim(after);
+        if rest.is_empty() {
+            return Some(out);
+        }
+    }
 }
 
-/// As src/components/Chat/selector.ts.
-fn allowed(toks: &[Tok]) -> bool {
-    let each = |args: &[Tok], ok: &dyn Fn(&[Tok]) -> bool| split(args, &Tok::Comma).all(ok);
-    !toks.contains(&Tok::Delim('~'))
-        && nested(toks).all(|(name, args)| match name {
-            "not" | "has" => each(args, &allowed),
-            "is" | "where" | "matches" | "-webkit-any" | "-moz-any" => {
-                each(args, &|arg| starts_with_this(arg) && allowed(arg))
-            }
-            _ => true,
-        })
+/// Whether src/components/Chat/modifierCSS.ts knows all that's in a compound.
+fn compound_allowed(toks: &[Tok]) -> bool {
+    let mut rest = match toks {
+        [Tok::Delim('*') | Tok::Ident(_), rest @ ..] => rest,
+        _ => toks,
+    };
+    loop {
+        rest = match rest {
+            [] => return true,
+            [Tok::Delim('.'), Tok::Ident(_), rest @ ..]
+            | [Tok::Hash(_) | Tok::Square(_), rest @ ..]
+            | [Tok::Colon, Tok::Ident(_), rest @ ..]
+            | [Tok::Colon, Tok::Colon, Tok::Ident(_), rest @ ..] => rest,
+            [Tok::Colon, Tok::Func(name, args), rest @ ..] if args_allowed(name, args) => rest,
+            _ => return false,
+        };
+    }
+}
+
+fn args_allowed(name: &str, args: &[Tok]) -> bool {
+    let each = |ok: &dyn Fn(&[Tok]) -> bool| split(args, &Tok::Comma).all(ok);
+    match name {
+        "not" => each(&|arg| allowed(arg, false)),
+        "has" => each(&|arg| allowed(arg, true)),
+        "is" | "where" => each(&|arg| starts_with_this(arg) && allowed(arg, false)),
+        "nth-child" | "nth-last-child" | "nth-of-type" | "nth-last-of-type" => {
+            let word = |t: &Tok| match t {
+                Tok::Ident(w) => {
+                    ["even", "odd", "n", "-n", "n-", "-n-"].contains(&&*w.to_ascii_lowercase())
+                }
+                Tok::Num(_) | Tok::Dim(..) | Tok::Ws | Tok::Delim('+' | '-') => true,
+                _ => false,
+            };
+            !trim(args).is_empty() && args.iter().all(word)
+        }
+        _ => false,
+    }
+}
+
+fn allowed(toks: &[Tok], relative: bool) -> bool {
+    compounds(toks, relative).is_some_and(|all| {
+        all.iter()
+            .all(|(joint, compound)| *joint != Some('~') && compound_allowed(compound))
+    })
 }
 
 /// Whether `toks` only selects where a `.this` is: on, in or right after one,
@@ -505,15 +616,27 @@ fn tied(toks: &[Tok]) -> bool {
         [Tok::Delim('+'), rest @ ..] => starts_with_this(rest),
         _ => false,
     };
-    starts_with_this(toks)
-        || nested(toks)
-            .any(|(name, args)| name == "has" && split(args, &Tok::Comma).all(before_this))
+    let right_before_this = |compound: &[Tok]| {
+        compound.windows(2).any(|pair| match pair {
+            [Tok::Colon, Tok::Func(name, args)] => {
+                &**name == "has" && split(args, &Tok::Comma).all(before_this)
+            }
+            _ => false,
+        })
+    };
+    let all = compounds(toks, false).unwrap_or_default();
+    all.iter().enumerate().any(|(i, (_, compound))| {
+        let after = all.iter().skip(i + 1);
+        let steps = after.take_while(|(joint, _)| *joint == Some('+')).count();
+        (i == 0 && starts_with_this(compound) && steps <= 1)
+            || (right_before_this(compound) && steps <= 2)
+    })
 }
 
 /// A selector, or none for one this crate doesn't support.
 fn selector(toks: &[Tok], scope: &Scope<'_>) -> Result<Option<Selector>, SheetError> {
     let scoped = matches!(scope, Scope::This(_));
-    if scoped && !(tied(toks) && allowed(toks)) {
+    if scoped && !(allowed(toks, false) && tied(toks)) {
         return Err(SheetError::Selector);
     }
     let Some((complex, part)) = complex(toks, scope, Within::Rule, false) else {
@@ -544,6 +667,47 @@ pub struct Keyframe {
     pub decls: Arc<[Decl]>,
 }
 
+/// What's been read of a sheet.
+#[derive(Default)]
+struct Count {
+    rules: usize,
+    simples: usize,
+}
+
+impl Count {
+    fn rule(&mut self) -> Result<(), SheetError> {
+        self.rules += 1;
+        match self.rules > MAX_RULES {
+            true => Err(SheetError::TooComplex),
+            false => Ok(()),
+        }
+    }
+
+    fn simples(&mut self, more: usize) -> Result<(), SheetError> {
+        self.simples += more;
+        match self.simples > MAX_SIMPLES {
+            true => Err(SheetError::TooComplex),
+            false => Ok(()),
+        }
+    }
+}
+
+fn blank(toks: &[Tok]) -> Result<(), SheetError> {
+    match trim(toks) {
+        [] => Ok(()),
+        _ => Err(SheetError::Malformed),
+    }
+}
+
+/// Whether there's no block or at-rule in it.
+fn plain(tok: &Tok) -> bool {
+    match tok {
+        Tok::At(_) | Tok::Curly(_) => false,
+        Tok::Func(_, inner) | Tok::Paren(inner) | Tok::Square(inner) => inner.iter().all(plain),
+        _ => true,
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Sheet {
     pub rules: Vec<Rule>,
@@ -571,61 +735,72 @@ impl Sheet {
         }
         .tokens(&mut Parser::new(css), 0)?;
         let mut sheet = Sheet::default();
-        let mut count = 0;
-        let mut prelude = 0;
-        let mut i = 0;
-        while let Some(t) = toks.get(i) {
-            let head = trim(toks.get(prelude..i).unwrap_or_default());
-            i += 1;
-            match (t, head.split_first()) {
-                (Tok::Semi, Some((Tok::At(name), _))) => sheet.unsupported.push(format!("@{name}")),
-                (Tok::Curly(body), Some((Tok::At(name), name_toks))) => {
-                    match (&**name, trim(name_toks)) {
-                        (
-                            "keyframes" | "-webkit-keyframes",
-                            [Tok::Ident(name) | Tok::Str(name)],
-                        ) => {
-                            let frames = sheet.keyframes(body, &mut count)?;
-                            sheet.keyframes.insert(name.to_string(), frames);
-                        }
-                        _ => sheet.unsupported.push(format!("@{name}")),
-                    }
-                }
-                (Tok::Curly(body), _) => {
-                    let decls = sheet.decls(body)?;
-                    let mut selectors = Vec::new();
-                    for s in split(head, &Tok::Comma) {
-                        count += 1;
-                        match selector(s, scope)? {
-                            Some(s) => selectors.push(s),
-                            None => sheet.unsupported.push("selector".to_owned()),
-                        }
-                    }
-                    // One selector that can't be read drops the whole rule.
-                    if selectors.len() == split(head, &Tok::Comma).count() {
-                        sheet.rules.push(Rule { selectors, decls });
-                    }
-                }
-                _ => continue,
-            }
-            prelude = i;
-            if count > MAX_RULES {
-                return Err(SheetError::TooComplex);
-            }
-        }
+        sheet.rules(&toks, scope, &mut Count::default(), true)?;
         sheet.unsupported.sort();
         sheet.unsupported.dedup();
         Ok(sheet)
     }
 
-    fn keyframes(&mut self, body: &[Tok], count: &mut usize) -> Result<Vec<Keyframe>, SheetError> {
+    /// Reads what's in the sheet, or in a block of it if not at its `top`.
+    fn rules(
+        &mut self,
+        toks: &[Tok],
+        scope: &Scope<'_>,
+        count: &mut Count,
+        top: bool,
+    ) -> Result<(), SheetError> {
+        let mut prelude = 0;
+        for (i, t) in toks.iter().enumerate() {
+            let head = trim(toks.get(prelude..i).unwrap_or_default());
+            match (t, head.split_first()) {
+                (Tok::Semi, Some((Tok::At(name), _))) if top && &**name == "charset" => {
+                    self.unsupported.push(format!("@{name}"));
+                }
+                (Tok::Semi, Some((Tok::At(_), _))) => return Err(SheetError::Malformed),
+                (Tok::Curly(body), Some((Tok::At(name), args))) => match (&**name, trim(args)) {
+                    ("keyframes" | "-webkit-keyframes", [Tok::Ident(name) | Tok::Str(name)]) => {
+                        let frames = self.keyframes(body, count)?;
+                        self.keyframes.insert(name.to_string(), frames);
+                    }
+                    ("media", args) if args.iter().all(plain) => {
+                        Sheet::default().rules(body, scope, count, false)?;
+                        self.unsupported.push(format!("@{name}"));
+                    }
+                    _ => return Err(SheetError::Malformed),
+                },
+                (Tok::Curly(body), _) => {
+                    let decls = self.decls(body)?;
+                    let mut selectors = Vec::new();
+                    for s in split(head, &Tok::Comma) {
+                        count.rule()?;
+                        match selector(s, scope)? {
+                            Some(s) => {
+                                count.simples(s.complex.size())?;
+                                selectors.push(s);
+                            }
+                            None => self.unsupported.push("selector".to_owned()),
+                        }
+                    }
+                    // One selector that can't be read drops the whole rule.
+                    if selectors.len() == split(head, &Tok::Comma).count() {
+                        self.rules.push(Rule { selectors, decls });
+                    }
+                }
+                _ => continue,
+            }
+            prelude = i + 1;
+        }
+        blank(toks.get(prelude..).unwrap_or_default())
+    }
+
+    fn keyframes(&mut self, body: &[Tok], count: &mut Count) -> Result<Vec<Keyframe>, SheetError> {
         let mut out = Vec::new();
         let mut prelude = 0;
         for (i, t) in body.iter().enumerate() {
             let Tok::Curly(inner) = t else { continue };
             let decls = self.decls(inner)?;
             for at in split(body.get(prelude..i).unwrap_or_default(), &Tok::Comma) {
-                *count += 1;
+                count.rule()?;
                 match trim(at) {
                     [Tok::Pct(p)] if (0.0..=100.0).contains(p) => {
                         out.push(Keyframe {
@@ -634,12 +809,13 @@ impl Sheet {
                         });
                     }
                     [Tok::Pct(_)] => {}
-                    // As StyleSheet.tsx, which takes `from` for an element.
+                    // The web refuses `from` and `to` too.
                     _ => return Err(SheetError::Selector),
                 }
             }
             prelude = i + 1;
         }
+        blank(body.get(prelude..).unwrap_or_default())?;
         out.sort_by(|a, b| a.at.total_cmp(&b.at));
         Ok(out)
     }
@@ -651,28 +827,32 @@ impl Sheet {
             let (Some([Tok::Ident(name), Tok::Ws] | [Tok::Ident(name)]), Some(value)) =
                 (parts.next(), parts.next())
             else {
-                if !trim(decl).is_empty() {
-                    self.unsupported.push("declaration".to_owned());
-                }
+                blank(decl)?;
                 continue;
             };
+            if !value.iter().all(plain) {
+                return Err(SheetError::Malformed);
+            }
             let name = match name.starts_with("--") {
                 true => name.to_string(),
                 false => name.to_ascii_lowercase(),
             };
             let mut value = trim(value);
             let mut important = false;
-            if let [head @ .., Tok::Delim('!'), Tok::Ident(word)] = value
-                && word.eq_ignore_ascii_case("important")
-            {
-                important = true;
-                value = trim(head);
+            let mut inside = value;
+            if let [head @ .., Tok::Delim('!'), Tok::Ident(word)] = value {
+                inside = head;
+                if word.eq_ignore_ascii_case("important") {
+                    important = true;
+                    value = trim(head);
+                }
+            }
+            if inside.contains(&Tok::Delim('!')) {
+                return Err(SheetError::Malformed);
             }
             if name == "position"
-                && !matches!(
-                    value.first().and_then(Tok::ident),
-                    Some("relative" | "absolute")
-                )
+                && !matches!(value, [Tok::Ident(word)]
+                    if ["relative", "absolute"].contains(&&*word.to_ascii_lowercase()))
             {
                 return Err(SheetError::Position);
             }
