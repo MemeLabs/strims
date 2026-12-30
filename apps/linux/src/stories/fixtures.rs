@@ -673,7 +673,7 @@ pub fn reply(world: World, method: &str, req: &[u8]) -> Reply {
     super::settings::answer(world, method, req).unwrap_or_else(|| answer(world, method))
 }
 
-/// The mock's answer to a call.
+/// The mock's answer to a method's first call.
 #[allow(clippy::too_many_lines)]
 pub fn answer(world: World, method: &str) -> Reply {
     let method = method.strip_prefix("strims.").unwrap_or(method);
@@ -750,6 +750,9 @@ pub fn answer(world: World, method: &str) -> Reply {
         }
         "network.v1.directory.DirectoryFrontend.Join" => {
             Reply::value(&directory::FrontendJoinResponse { id: 1 })
+        }
+        "network.v1.directory.DirectoryFrontend.Publish" => {
+            Reply::value(&directory::FrontendPublishResponse { id: 10 })
         }
         "network.v1.directory.DirectoryFrontend.GetUsers" => {
             Reply::value(&directory::FrontendGetUsersResponse {

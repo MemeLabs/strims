@@ -5,4 +5,14 @@
   color: white; padding: 24px 8px 6px 8px;
 }
 .player .status { color: white; background: rgba(0, 0, 0, 0.6); border-radius: 8px; padding: 12px; }
+.player .captions {
+  color: white; background: rgba(0, 0, 0, 0.75); border-radius: 6px;
+  font-size: 1.4em; margin: 0 24px 64px 24px; padding: 4px 10px;
+}
+.player statuspage { color: white; background: black; }
+.site { background: black; }
+.pip .captions { font-size: 1em; margin-bottom: 12px; }
 .mini-player { border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5); }
+.mini-controls { padding: 6px; }
+.player button.osd { color: white; background: rgba(0, 0, 0, 0.7); }
+.player button.osd:hover { background: rgba(60, 60, 60, 0.9); }
