@@ -14,9 +14,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.positionInRoot
 import gg.strims.app.Phrase
 import gg.strims.app.R
 import gg.strims.app.phrase
+import gg.strims.app.ui.Anchor
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.TimeoutCancellationException
@@ -30,6 +34,10 @@ internal class Loaded<T : Any>(private val scope: CoroutineScope, private val lo
 
   var error by mutableStateOf<Phrase?>(null)
     private set
+
+  /** Whether there is nothing yet to show, and no reason why. */
+  val loading: Boolean
+    get() = value == null && error == null
 
   suspend fun refresh() {
     error = failure {
@@ -87,58 +95,87 @@ internal open class Task(private val scope: CoroutineScope) {
   }
 }
 
-/** An input's value, checked once the input is left or its form sent. */
+/** An input's value, checked when the input is left or its form sent, and from then on as it changes. */
 @Stable
 internal open class Field<T>(initial: T, private val check: (T) -> Phrase?) {
   private var saved by mutableStateOf(initial)
-  private var left by mutableStateOf(false)
-  var value by mutableStateOf(initial)
+  private var current by mutableStateOf(initial)
+  private var checked by mutableStateOf<Checked<T>?>(null)
+  private var sent = false
+
+  /** Where a refused form finds the input. */
+  val anchor = Anchor()
+
+  var value: T
+    get() = current
+    set(value) {
+      current = value
+      if (sent) judge()
+    }
 
   val problem: Phrase?
     get() = check(value)
 
+  /** What was wrong when last checked, unless another field has put it right. */
   val error: Phrase?
-    get() = if (left) problem else null
+    get() = checked?.let { (value, problem) -> problem?.takeIf { check(value) != null } }
 
-  open val dirty: Boolean
+  val dirty: Boolean
     get() = value != saved
 
+  private fun judge() {
+    checked = Checked(value, problem)
+  }
+
+  /** The input lost the focus. */
   open fun leave() {
-    left = true
+    if (!sent) judge()
+  }
+
+  /** The form was sent. */
+  open fun send() {
+    judge()
+    sent = true
   }
 
   /** What takes the value there is now as the one the node has. */
   fun saving(): () -> Unit {
-    val sent = value
+    val value = value
     return {
-      saved = sent
-      left = false
+      saved = value
+      checked = null
+      sent = false
     }
   }
+
+  private data class Checked<T>(val value: T, val problem: Phrase?)
 }
 
-/** Words, and one being [typed], which counts once it's left. */
+/** Words, and one being [typed], which is dropped unless it's added. */
 @Stable
 internal class Tags(initial: List<String>) : Field<List<String>>(initial, { null }) {
   var typed by mutableStateOf("")
 
-  override val dirty: Boolean
-    get() = super.dirty || typed.isNotBlank()
-
   override fun leave() {
-    add()
+    typed = ""
     super.leave()
   }
 
-  fun add(tag: String = typed) {
-    if (tag.isNotBlank() && tag.trim() !in value) value += tag.trim()
+  override fun send() {
     typed = ""
+    super.send()
   }
 }
 
 @Stable
 internal class Form(scope: CoroutineScope) : Task(scope) {
   private val fields = mutableStateListOf<Field<*>>()
+  private val texts = mutableMapOf<Field<*>, LayoutCoordinates>()
+  private val buttons = mutableMapOf<Any, Pair<LayoutCoordinates, () -> Unit>>()
+
+  /** The lowest text field, whose keyboard sends the form. */
+  var lastText by mutableStateOf<Field<*>?>(null)
+    private set
 
   val dirty: Boolean
     get() = fields.any { it.dirty }
@@ -151,11 +188,13 @@ internal class Form(scope: CoroutineScope) : Task(scope) {
     fields.remove(field)
   }
 
-  /** Runs [f] if every field is right, and not twice at once. */
+  /** Runs [f] if every field is right, and not twice at once. Else the highest that's wrong is shown. */
   fun submit(f: suspend () -> Unit) {
     if (busy) return
-    fields.forEach { it.leave() }
-    if (fields.all { it.problem == null }) run(f = f)
+    fields.forEach { it.send() }
+    val wrong = fields.filter { it.problem != null }
+    if (wrong.isEmpty()) run(f = f)
+    else wrong.map { it.anchor }.filter { it.top != null }.minByOrNull { it.top ?: 0f }?.call()
   }
 
   /** Runs [f] if every field is right, then takes the fields as saved, but for edits made meanwhile. */
@@ -164,6 +203,35 @@ internal class Form(scope: CoroutineScope) : Task(scope) {
     f()
     sent.forEach { it() }
   }
+
+  /** Learns that [field]'s text is at [place], or with null gone. */
+  fun placeText(field: Field<*>, place: LayoutCoordinates?) {
+    if (place == null) texts -= field else texts[field] = place
+    lastText = texts.shown().maxByOrNull { (_, place) -> place.positionInRoot().y }?.key
+  }
+
+  /** Learns that a button is at [place], or with null gone. */
+  fun placeButton(button: Any, place: LayoutCoordinates?, onPress: () -> Unit = {}) {
+    if (place == null) buttons -= button else buttons[button] = place to onPress
+  }
+
+  /** Goes on from [field]'s text to the next. */
+  fun next(field: Field<*>) {
+    val y = texts[field]?.takeIf { it.isAttached }?.positionInRoot()?.y ?: return
+    val below = texts.shown().filter { (_, place) -> place.positionInRoot().y > y }
+    below.minByOrNull { (_, place) -> place.positionInRoot().y }?.key?.anchor?.focus?.requestFocus()
+  }
+
+  /** Presses the form's lowest button, the one that sends it. */
+  fun press() {
+    val shown = buttons.values.filter { (place) -> place.isAttached }
+    shown.maxByOrNull { (place) -> place.positionInRoot().y }?.second?.invoke()
+  }
+
+  private fun Map<Field<*>, LayoutCoordinates>.shown() = entries.filter { it.value.isAttached }
 }
+
+/** The form that a row or button is part of. */
+internal val LocalForm = staticCompositionLocalOf<Form?> { null }
 
 internal fun required(@StringRes message: Int): (String) -> Phrase? = { if (it.isBlank()) Phrase(message) else null }

@@ -17,33 +17,40 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -53,18 +60,99 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import gg.strims.app.Phrase
+import gg.strims.app.R
+import kotlinx.coroutines.launch
 
-private val inputShape = RoundedCornerShape(4.dp)
-private val inset = Color.Black.copy(alpha = 0.25f)
+internal val inputShape = RoundedCornerShape(4.dp)
+internal val inset = Color.Black.copy(alpha = 0.25f)
 
+/** Where an input is, for a refused form to lead to. */
+@Stable
+class Anchor {
+  /** The input's focus, which its field attaches. */
+  val focus = FocusRequester()
+  internal val view = BringIntoViewRequester()
+  internal var place: LayoutCoordinates? = null
+  internal var called by mutableStateOf(false)
+
+  /** How far down the window it is, if it's there. */
+  val top: Float?
+    get() = place?.takeIf { it.isAttached }?.positionInRoot()?.y
+
+  /** Scrolls to the input and focuses it. */
+  fun call() {
+    called = true
+  }
+}
+
+/** The input [anchor] leads to, with its label and error. */
+@Composable
+fun Modifier.anchored(anchor: Anchor): Modifier {
+  val focus = LocalFocusManager.current
+  LaunchedEffect(anchor.called) {
+    if (!anchor.called) return@LaunchedEffect
+    try {
+      awaitLayout()
+      // Under a finger only a text field takes focus, and the keyboard of the one left would stay.
+      if (!anchor.focus.requestFocus()) focus.clearFocus()
+      anchor.view.bringIntoView()
+    } finally {
+      anchor.called = false
+    }
+  }
+  return onGloballyPositioned { anchor.place = it }.bringIntoViewRequester(anchor.view)
+}
+
+/** Waits until what has changed, such as a new error, is laid out. */
+private suspend fun awaitLayout() = repeat(2) { withFrameNanos {} }
+
+/** A window's [TextInput]s with errors, and the buttons that may have caused them. */
+private class WindowInputs {
+  val wrong = mutableSetOf<Anchor>()
+  var buttons = 0
+
+  suspend fun callFirst() {
+    awaitLayout()
+    if (buttons > 0) wrong.filter { it.top != null }.minByOrNull { it.top ?: 0f }?.call()
+  }
+}
+
+@Composable
+private fun windowInputs(): WindowInputs {
+  val view = LocalView.current
+  return remember(view) {
+    view.getTag(R.id.window_inputs) as? WindowInputs
+      ?: WindowInputs().also { view.setTag(R.id.window_inputs, it) }
+  }
+}
+
+/** [submit], and then the first input it finds wrong, if any. */
+@Composable
+private fun submitting(submit: () -> Unit): () -> Unit {
+  val inputs = windowInputs()
+  val scope = rememberCoroutineScope()
+  return {
+    submit()
+    scope.launch { inputs.callFirst() }
+  }
+}
+
+/** A form's button, whose [submit] leads to the first input it finds wrong. */
+@Composable
+private fun submitButton(submit: () -> Unit): () -> Unit {
+  val inputs = windowInputs()
+  DisposableEffect(inputs) {
+    inputs.buttons++
+    onDispose { inputs.buttons-- }
+  }
+  return submitting(submit)
+}
+
+/** A text field under its label, over its error. [prose] is written with capitals and corrections. */
 @Composable
 fun TextInput(
   label: String,
@@ -80,18 +168,39 @@ fun TextInput(
   labelSize: TextUnit = 16.sp,
   size: TextUnit = 16.sp,
   minLines: Int = 1,
+  prose: Boolean = false,
 ) {
-  Column(Modifier.fillMaxWidth()) {
+  val anchor = remember { Anchor() }
+  val inputs = windowInputs()
+  if (error != null) {
+    DisposableEffect(inputs) {
+      inputs.wrong += anchor
+      onDispose { inputs.wrong -= anchor }
+    }
+  }
+  Column(Modifier.fillMaxWidth().anchored(anchor)) {
     Row {
       Text(label.uppercase(), size = labelSize)
       if (required) Text("*", Modifier.padding(start = 3.dp), color = Color.Red)
     }
-    TextBox(label, value, onValueChange, placeholder, modifier, keyboard, onNext, onDone, size, minLines)
+    TextBox(
+      label,
+      value,
+      onValueChange,
+      placeholder,
+      modifier.focusRequester(anchor.focus),
+      keyboard,
+      onNext,
+      onDone?.let { submitting(it) },
+      size,
+      minLines,
+      prose = prose,
+    )
     if (error != null) InputError(error)
   }
 }
 
-/** A text field, which [label] names to a screen reader. */
+/** A text field, which [label] names to a screen reader. One of several [minLines] stays that tall and scrolls. */
 @Composable
 fun TextBox(
   label: String,
@@ -105,6 +214,7 @@ fun TextBox(
   size: TextUnit = 16.sp,
   minLines: Int = 1,
   enabled: Boolean = true,
+  prose: Boolean = false,
 ) {
   val interaction = remember { MutableInteractionSource() }
   val focused by interaction.collectIsFocusedAsState()
@@ -117,14 +227,15 @@ fun TextBox(
     cursorBrush = SolidColor(Colors.inputText),
     singleLine = minLines == 1,
     minLines = minLines,
+    maxLines = minLines,
     enabled = enabled,
     interactionSource = interaction,
     visualTransformation =
       if (password) PasswordVisualTransformation() else VisualTransformation.None,
     keyboardOptions =
       KeyboardOptions(
-        KeyboardCapitalization.None,
-        false,
+        if (prose) KeyboardCapitalization.Sentences else KeyboardCapitalization.None,
+        prose,
         keyboard,
         when {
           minLines > 1 -> ImeAction.Default
@@ -189,87 +300,6 @@ fun Switch(checked: Boolean) {
   }
 }
 
-/** One of [options], picked from a menu that drops from the field. */
-@Composable
-fun <T> SelectInput(
-  label: String,
-  value: T,
-  options: List<Pair<T, String>>,
-  onChange: (T) -> Unit,
-  size: TextUnit = 16.sp,
-) =
-  Column(Modifier.fillMaxWidth()) {
-    Text(label.uppercase(), size = size)
-    SelectBox(label, value, options, onChange, size)
-  }
-
-/** A [SelectInput]'s field, showing [placeholder] while [value] is none of [options]. */
-@Composable
-fun <T> SelectBox(
-  label: String,
-  value: T,
-  options: List<Pair<T, String>>,
-  onChange: (T) -> Unit,
-  size: TextUnit = 16.sp,
-  placeholder: String = "",
-) {
-  var open by remember { mutableStateOf(false) }
-  var field by remember { mutableStateOf(IntSize.Zero) }
-  val selected = options.find { it.first == value }?.second
-  Box(Modifier.onSizeChanged { field = it }) {
-    Row(
-      Modifier.fillMaxWidth()
-        .clip(inputShape)
-        .background(Colors.input)
-        .border(1.dp, inset, inputShape)
-        .semantics { contentDescription = label }
-        .clickable(role = Role.DropdownList) { open = true }
-        .padding(horizontal = 10.dp, vertical = 10.dp),
-      Arrangement.SpaceBetween,
-      Alignment.CenterVertically,
-    ) {
-      Text(
-        selected ?: placeholder,
-        Modifier.weight(1f),
-        size,
-        if (selected == null) Colors.inputPlaceholder else Colors.inputText,
-        maxLines = 1,
-      )
-      Icon(Icons.chevronDown, Modifier.size(18.dp))
-    }
-    if (open) {
-      Popup(
-        offset = IntOffset(0, field.height),
-        onDismissRequest = { open = false },
-        properties = PopupProperties(focusable = true),
-      ) {
-        Column(
-          Modifier.width(with(LocalDensity.current) { field.width.toDp() })
-            .shadow(6.dp, inputShape)
-            .background(Colors.input, inputShape)
-            .heightIn(max = 300.dp)
-            .verticalScroll(rememberScrollState())
-        ) {
-          for ((option, name) in options) {
-            Text(
-              name,
-              Modifier.fillMaxWidth()
-                .background(if (option == value) Colors.inputFocus else Colors.input)
-                .clickable(role = Role.Button) {
-                  open = false
-                  onChange(option)
-                }
-                .padding(horizontal = 10.dp, vertical = 12.dp),
-              size,
-              Colors.inputText,
-            )
-          }
-        }
-      }
-    }
-  }
-}
-
 @Composable
 fun ButtonSet(content: @Composable RowScope.() -> Unit) =
   Row(
@@ -286,7 +316,7 @@ fun PrimaryButton(label: String, onClick: () -> Unit) =
     Modifier.padding(vertical = 4.dp)
       .clip(inputShape)
       .background(Colors.buttonPrimary)
-      .clickable(role = Role.Button, onClick = onClick)
+      .clickable(role = Role.Button, onClick = submitButton(onClick))
       .padding(horizontal = 12.8.dp, vertical = 8.dp),
     color = Colors.inputText,
   )
@@ -301,7 +331,7 @@ fun FormButton(label: String, color: Color, enabled: Boolean, onClick: () -> Uni
       .alpha(if (enabled) 1f else 0.5f)
       .clip(inputShape)
       .background(color)
-      .clickable(enabled, role = Role.Button, onClick = onClick)
+      .clickable(enabled, role = Role.Button, onClick = submitButton(onClick))
       .padding(horizontal = 12.8.dp, vertical = 8.dp),
     color = Colors.inputText,
     align = TextAlign.Center,

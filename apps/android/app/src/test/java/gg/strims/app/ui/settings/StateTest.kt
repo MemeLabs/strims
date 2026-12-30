@@ -74,15 +74,50 @@ class StateTest {
   }
 
   @Test
-  fun aTagStillTypedIsSent() {
+  fun anErrorWaitsForTheFieldToBeLeftUntilTheFormIsSent() {
+    val form = Form(scope)
+    val name = form.field("", required(R.string.common_nameRequired))
+    val wrong = Phrase(R.string.common_nameRequired)
+    name.leave()
+    assertEquals(wrong, name.error)
+    name.value = "a"
+    assertEquals(wrong, name.error)
+    name.leave()
+    assertNull(name.error)
+    name.value = ""
+    assertNull(name.error)
+    form.submit {}
+    assertEquals(wrong, name.error)
+    name.value = "a"
+    assertNull(name.error)
+    name.value = ""
+    assertEquals(wrong, name.error)
+  }
+
+  @Test
+  fun anotherFieldTakesAnErrorAwayButBringsNone() {
+    val form = Form(scope)
+    val twitch = form.field(false)
+    val id = form.field("") { if (twitch.value && it.isBlank()) Phrase(R.string.settings_form_valueRequired) else null }
+    id.leave()
+    twitch.value = true
+    assertNull(id.error)
+    form.submit {}
+    assertEquals(Phrase(R.string.settings_form_valueRequired), id.error)
+    twitch.value = false
+    assertNull(id.error)
+  }
+
+  @Test
+  fun aTagStillTypedIsDropped() {
     val form = Form(scope)
     val tags = form.tags(listOf("a"))
-    tags.typed = " b "
-    assertTrue(form.dirty)
-    var sent = emptyList<String>()
-    form.save { sent = tags.value }
-    assertEquals(listOf("a", "b"), sent)
+    tags.typed = "b"
     assertFalse(form.dirty)
+    var sent = emptyList<String>()
+    form.submit { sent = tags.value }
+    assertEquals(listOf("a"), sent)
+    assertEquals("", tags.typed)
   }
 
   @Test
@@ -114,15 +149,19 @@ class StateTest {
     )
   }
 
-  @Test
-  fun aSaveMovesOnOnlyFromTheVisitItWasMadeIn() {
+  private fun settings(page: Page?): Settings {
     val closed =
       object : Transport {
         override fun send(bytes: ByteString) {}
 
         override fun close() {}
       }
-    val settings = Settings(Frontend(RpcClient { closed }), scope, Page.NewNetwork)
+    return Settings(Frontend(RpcClient { closed }), scope, page)
+  }
+
+  @Test
+  fun aSaveMovesOnOnlyFromTheVisitItWasMadeIn() {
+    val settings = settings(Page.NewNetwork)
     val visit = settings.visits
     settings.open(Page.Networks)
     settings.open(Page.NewNetwork)
@@ -130,6 +169,48 @@ class StateTest {
     assertEquals(Page.NewNetwork, settings.page)
     settings.leave(settings.visits, Page.EditNetwork(2))
     assertEquals(Page.EditNetwork(2), settings.page)
+  }
+
+  @Test
+  fun backReturnsToThePageBefore() {
+    val settings = settings(null)
+    settings.pick(Section.Networks)
+    settings.open(Page.EditNetwork(1))
+    settings.navOpen = true
+    settings.pick(Section.Debug)
+    for (page in listOf(Page.EditNetwork(1), Page.Networks)) {
+      assertTrue(settings.goBack())
+      assertEquals(page, settings.page)
+      assertFalse(settings.navOpen)
+    }
+    assertTrue(settings.goBack())
+    assertTrue(settings.navOpen)
+    assertFalse(settings.goBack())
+  }
+
+  @Test
+  fun backClosesTheMenuOpenedOverAPage() {
+    val settings = settings(null)
+    settings.pick(Section.Networks)
+    settings.navOpen = true
+    assertTrue(settings.goBack())
+    assertFalse(settings.navOpen)
+    assertEquals(Page.Networks, settings.page)
+  }
+
+  @Test
+  fun backSkipsAFormThatIsDone() {
+    val settings = settings(null)
+    settings.pick(Section.Networks)
+    settings.open(Page.NewNetwork)
+    settings.leave(settings.visits, Page.EditNetwork(1))
+    settings.open(Page.NetworkIcon(1))
+    settings.leave(settings.visits, Page.EditNetwork(1))
+    settings.open(Page.NetworkPeers(1))
+    settings.back(settings.page)?.invoke()
+    assertEquals(Page.EditNetwork(1), settings.page)
+    settings.goBack()
+    assertEquals(Page.Networks, settings.page)
   }
 
   @Test

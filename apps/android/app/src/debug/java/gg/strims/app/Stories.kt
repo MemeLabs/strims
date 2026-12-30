@@ -131,6 +131,7 @@ val stories: Map<String, @Composable () -> Unit> =
     *shellStories.toList().toTypedArray(),
     *roomsStories.toList().toTypedArray(),
     *settingsStories,
+    *formStories,
   )
 
 @Composable

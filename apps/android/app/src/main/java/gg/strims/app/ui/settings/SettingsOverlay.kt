@@ -6,6 +6,7 @@ package gg.strims.app.ui.settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -37,7 +39,6 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +57,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -67,13 +69,16 @@ import gg.strims.app.ui.Icons
 import gg.strims.app.ui.Text
 import gg.strims.app.ui.describedAs
 import gg.strims.app.ui.tr
-import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 private val NAV_WIDTH = 150.dp
 private val NAV_PEEK = 10.dp
+private val SWIPE = 50.dp
+
+/** The least a second a swipe goes when let go. */
+private val SWIPE_VELOCITY = 500.dp
 
 /** What the settings' pages share. Its [scope] outlives them, so leaving a page doesn't undo its save. */
 @Stable
@@ -85,20 +90,70 @@ internal class Settings(val frontend: Frontend, val scope: CoroutineScope, initi
   var visits by mutableIntStateOf(0)
     private set
 
-  var navOpen by mutableStateOf(initial == null)
+  /** The pages that led to this one from the sections' list, which is under the first. */
+  private val trail = generateSequence(initial?.parent) { it.parent }.toMutableList().apply { reverse() }
+
+  /** Whether the sections' list is where the reader is, and not only open over a page. */
+  private var atList = initial == null
+  private var navShown by mutableStateOf(initial == null)
+
+  var navOpen: Boolean
+    get() = navShown
+    set(open) {
+      navShown = open
+      atList = false
+    }
 
   fun open(page: Page) {
-    if (page != this.page) visits++
-    this.page = page
+    if (page == this.page) return
+    trail += this.page
+    show(page)
+  }
+
+  /** Opens a section from the list. */
+  fun pick(section: Section) {
+    if (atList) {
+      trail.clear()
+      show(section.page)
+    } else {
+      open(section.page)
+    }
+    navOpen = false
   }
 
   /** Goes on to [next], unless the reader has left the page opened as [visit]. */
   fun leave(visit: Int, next: Page) {
-    if (visits == visit) open(next)
+    if (visits == visit) replace(next)
   }
 
   /** What a title bar's arrow does on [page], if it has one. */
-  fun back(page: Page): (() -> Unit)? = page.parent?.let { { open(it) } }
+  fun back(page: Page): (() -> Unit)? = page.parent?.let { { replace(it) } }
+
+  /** Goes to where the reader came from; false if that's out of the settings. */
+  fun goBack(): Boolean {
+    when {
+      atList -> return false
+      navOpen -> navOpen = false
+      trail.isNotEmpty() -> show(trail.removeAt(trail.lastIndex))
+      else -> {
+        navShown = true
+        atList = true
+      }
+    }
+    return true
+  }
+
+  /** Puts [next] in this page's place, or returns to it if it led here. */
+  private fun replace(next: Page) {
+    val i = trail.lastIndexOf(next)
+    if (i >= 0) trail.subList(i, trail.size).clear()
+    show(next)
+  }
+
+  private fun show(page: Page) {
+    if (page != this.page) visits++
+    this.page = page
+  }
 }
 
 /** The visit of [Settings.visits] a page is shown for. */
@@ -124,36 +179,38 @@ fun SettingsOverlay(
   ) {
     if (frontend == null) return@AnimatedVisibility
     val state = remember(frontend) { Settings(frontend, scope, initialPage) }
-    val parent = state.page.parent
-    BackHandler {
-      when {
-        state.navOpen -> onClose()
-        parent != null -> state.open(parent)
-        else -> state.navOpen = true
-      }
-    }
-    Column(Modifier.fillMaxSize().background(Colors.layoutBody).pointerInput(Unit) {}.imePadding()) {
-      Header({ state.navOpen = !state.navOpen }, onClose)
+    val pull = remember { Animatable(0f) }
+    LaunchedEffect(open) { if (open) pull.animateTo(0f) }
+    BackHandler { if (!state.goBack()) onClose() }
+    Column(
+      Modifier.fillMaxSize()
+        .offset { IntOffset(0, pull.value.roundToInt()) }
+        .background(Colors.layoutBody)
+        .pointerInput(Unit) {}
+        .imePadding()
+    ) {
+      Header(pull, { state.navOpen = !state.navOpen }, onClose)
       BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
         CompositionLocalProvider(LocalWide provides (maxWidth >= 768.dp)) { Body(state, chatOnLeft) }
       }
     }
   }
 
-/** The title, which pulled down closes the settings. */
+/** The title, which pulls the settings down by [pull] and, far or fast enough, closes them. */
 @Composable
-private fun Header(onMenu: () -> Unit, onClose: () -> Unit) {
-  val threshold = with(LocalDensity.current) { 40.dp.toPx() }
-  var drag by remember { mutableFloatStateOf(0f) }
+private fun Header(pull: Animatable<Float, AnimationVector1D>, onMenu: () -> Unit, onClose: () -> Unit) {
+  val density = LocalDensity.current
+  val scope = rememberCoroutineScope()
   Row(
     Modifier.fillMaxWidth()
       .height(50.dp)
       .background(Colors.layoutFooter)
       .draggable(
-        rememberDraggableState { drag += it },
+        rememberDraggableState { scope.launch { pull.snapTo((pull.value + it).coerceAtLeast(0f)) } },
         Orientation.Vertical,
-        onDragStarted = { drag = 0f },
-        onDragStopped = { if (drag > threshold) onClose() },
+        onDragStopped = { velocity ->
+          if (density.passes(pull.value, velocity, 200.dp)) onClose() else scope.launch { pull.animateTo(0f, tween(200)) }
+        },
       ),
     verticalAlignment = Alignment.CenterVertically,
   ) {
@@ -162,6 +219,10 @@ private fun Header(onMenu: () -> Unit, onClose: () -> Unit) {
     HeaderButton(Icons.closeDown, tr(R.string.settings_close), 25.6.dp, onClose)
   }
 }
+
+/** Whether a drag of [distance], let go at [velocity], goes on by itself: past [threshold], or a swipe. */
+private fun Density.passes(distance: Float, velocity: Float, threshold: Dp) =
+  distance > threshold.toPx() || (distance > SWIPE.toPx() && velocity > SWIPE_VELOCITY.toPx())
 
 @Composable
 private fun HeaderButton(icon: ImageVector, label: String, size: Dp, onClick: () -> Unit) =
@@ -180,19 +241,20 @@ private fun Body(settings: Settings, chatOnLeft: ChatOnLeft) {
   val closed = with(density) { (NAV_PEEK - NAV_WIDTH).toPx() }
   val offset = remember { Animatable(if (settings.navOpen) 0f else closed) }
   LaunchedEffect(settings.navOpen) { offset.animateTo(if (settings.navOpen) 0f else closed, tween(200)) }
-  val swipe = with(density) { 500.dp.toPx() }
-  Box(
-    Modifier.fillMaxSize()
-      .draggable(
-        rememberDraggableState { scope.launch { offset.snapTo((offset.value + it).coerceIn(closed, 0f)) } },
-        Orientation.Horizontal,
-        onDragStopped = { velocity ->
-          val open = if (abs(velocity) > swipe) velocity > 0 else offset.value > closed / 2
-          if (open == settings.navOpen) scope.launch { offset.animateTo(if (open) 0f else closed, tween(200)) }
-          else settings.navOpen = open
-        },
-      )
-  ) {
+  val drag =
+    Modifier.draggable(
+      rememberDraggableState { scope.launch { offset.snapTo((offset.value + it).coerceIn(closed, 0f)) } },
+      Orientation.Horizontal,
+      onDragStopped = { velocity ->
+        val open = settings.navOpen
+        val passes =
+          if (open) density.passes(-offset.value, -velocity, 100.dp)
+          else density.passes(offset.value - closed, velocity, 100.dp)
+        if (passes) settings.navOpen = !open
+        else scope.launch { offset.animateTo(if (open) 0f else closed, tween(200)) }
+      },
+    )
+  Box(Modifier.fillMaxSize()) {
     Box(Modifier.fillMaxSize().padding(start = NAV_PEEK)) {
       key(settings.visits) {
         CompositionLocalProvider(LocalVisit provides remember { settings.visits }) { PageContent(settings, chatOnLeft) }
@@ -204,9 +266,12 @@ private fun Body(settings: Settings, chatOnLeft: ChatOnLeft) {
           settings.navOpen = false
         }
       )
+    } else {
+      // The page's margin beside the panel's edge, wide enough for a finger.
+      Box(Modifier.fillMaxHeight().width(NAV_PEEK + 15.dp).systemGestureExclusion().then(drag))
     }
     val shown by remember { derivedStateOf { offset.value > closed } }
-    Nav(settings, shown, Modifier.offset { IntOffset(offset.value.roundToInt(), 0) })
+    Nav(settings, shown, Modifier.offset { IntOffset(offset.value.roundToInt(), 0) }.then(drag))
   }
 }
 
@@ -235,10 +300,7 @@ private fun Nav(settings: Settings, shown: Boolean, modifier: Modifier) {
           .padding(4.dp)
           .background(if (active) Colors.settingsNavActive else Colors.settingsNav, RoundedCornerShape(4.dp))
           .semantics { selected = active }
-          .clickable(role = Role.Tab) {
-            settings.open(section.page)
-            settings.navOpen = false
-          }
+          .clickable(role = Role.Tab) { settings.pick(section) }
           .padding(horizontal = 8.dp, vertical = 9.dp),
         maxLines = 1,
       )

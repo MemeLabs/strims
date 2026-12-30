@@ -6,13 +6,15 @@ package gg.strims.app.ui.settings
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.os.Build
 import android.os.PersistableBundle
+import android.text.format.DateFormat
 import android.widget.Toast
 import androidx.annotation.StringRes
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,22 +36,30 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -64,7 +74,7 @@ import gg.strims.app.ui.InputError
 import gg.strims.app.ui.Text
 import gg.strims.app.ui.describedAs
 import gg.strims.app.ui.tr
-import java.text.DateFormat
+import java.text.SimpleDateFormat
 import java.util.Date
 
 /** Whether labels have a column beside their fields, and tables their lesser columns. */
@@ -73,6 +83,7 @@ internal val LocalWide = compositionLocalOf { false }
 private val rounded = RoundedCornerShape(5.dp)
 private val small = RoundedCornerShape(4.dp)
 private val MENU_WIDTH = 48.dp
+private val PAGE_WIDTH = 1000.dp
 
 /** A page under its title, which leads [onBack] if anywhere. */
 @Composable
@@ -90,7 +101,7 @@ internal fun PageColumn(
 @Composable
 private fun TitleBar(title: String, onBack: (() -> Unit)?, controls: @Composable RowScope.() -> Unit) =
   Row(
-    Modifier.fillMaxWidth().padding(bottom = 5.dp).heightIn(min = 40.dp),
+    Modifier.widthIn(max = PAGE_WIDTH).fillMaxWidth().padding(bottom = 5.dp).heightIn(min = 40.dp),
     Arrangement.spacedBy(6.4.dp),
     Alignment.CenterVertically,
   ) {
@@ -117,7 +128,7 @@ private fun TitleBar(title: String, onBack: (() -> Unit)?, controls: @Composable
 @Composable
 internal fun Group(content: @Composable ColumnScope.() -> Unit) =
   Column(
-    Modifier.widthIn(max = 1000.dp)
+    Modifier.widthIn(max = PAGE_WIDTH)
       .fillMaxWidth()
       .clip(rounded)
       .border(1.dp, Colors.formLabelBorder, rounded),
@@ -150,16 +161,22 @@ internal fun Buttons(content: @Composable RowScope.() -> Unit) =
   )
 
 @Composable
-internal fun Button(label: String, enabled: Boolean = true, onClick: () -> Unit) =
+internal fun Button(label: String, enabled: Boolean = true, onClick: () -> Unit) {
+  val form = LocalForm.current
+  val id = remember { Any() }
+  val press by rememberUpdatedState { if (enabled) onClick() }
+  if (form != null) DisposableEffect(form) { onDispose { form.placeButton(id, null) } }
   Text(
     label,
-    Modifier.padding(vertical = 4.dp)
+    Modifier.onGloballyPositioned { place -> form?.placeButton(id, place) { press() } }
+      .padding(vertical = 4.dp)
       .clip(small)
       .background(if (enabled) Colors.input else Colors.inputDisabled)
       .clickable(enabled, role = Role.Button, onClick = onClick)
       .padding(horizontal = 12.8.dp, vertical = 8.dp),
     color = if (enabled) Colors.inputText else Colors.inputTextDisabled,
   )
+}
 
 internal class MenuItem(@param:StringRes val label: Int, val divided: Boolean = false, val onClick: () -> Unit)
 
@@ -219,10 +236,28 @@ internal fun TitleMenu(label: String?, vararg items: MenuItem) =
     }
   }
 
-/** A table's column, and its share of the width. */
+/** A table's column, and its share of the width its cells leave. */
 internal class TableColumn(@param:StringRes val title: Int, val weight: Float = 1f)
 
-/** A page that is one table, or [onEmpty] when it has no rows. */
+/** A table's columns, each as wide as its widest cell so far. The rows scroll together over those too wide to show. */
+@Stable
+internal class TableWidths(private val columns: List<TableColumn>) {
+  val scroll = ScrollState(0)
+  private val needs = mutableStateListOf(*Array(columns.size) { 0 })
+
+  fun need(column: Int, width: Int) {
+    if (width > needs[column]) needs[column] = width
+  }
+
+  /** The columns' widths in [room] or more. */
+  fun fill(room: Int): List<Int> {
+    val spare = (room - needs.sum()).coerceAtLeast(0)
+    val total = columns.map { it.weight }.sum()
+    return columns.mapIndexed { i, column -> needs[i] + (spare * column.weight / total).toInt() }
+  }
+}
+
+/** A page that is one table, or [onEmpty] when it has no rows. [labels] fill a last column. */
 @Composable
 internal fun <T : Any> TablePage(
   title: String,
@@ -237,9 +272,11 @@ internal fun <T : Any> TablePage(
   shown: (List<T>) -> List<T> = { it },
   lead: (@Composable (T?) -> Unit)? = null,
   onOpen: ((T) -> Unit)? = null,
+  labels: ((T) -> List<String>)? = null,
   cells: @Composable (T) -> List<String>,
 ) {
   val all = rows.value
+  val widths = remember(columns.map { it.title }) { TableWidths(columns) }
   LaunchedEffect(all) { if (all?.isEmpty() == true) onEmpty?.invoke() }
   LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
     item { Box(Modifier.padding(top = 20.dp)) { TitleBar(title, onBack, controls) } }
@@ -253,6 +290,7 @@ internal fun <T : Any> TablePage(
         true,
         list.isEmpty(),
         lead = lead?.let { { it(null) } },
+        widths = widths,
       )
     }
     itemsIndexed(list, key = { _, row -> id(row) }) { i, row ->
@@ -264,6 +302,8 @@ internal fun <T : Any> TablePage(
         lead = lead?.let { { it(row) } },
         menu = menu(row),
         onOpen = onOpen?.let { { it(row) } },
+        labels = labels?.invoke(row),
+        widths = widths,
       )
     }
     item { Box(Modifier.height(20.dp)) }
@@ -279,12 +319,14 @@ internal fun TableRow(
   lead: (@Composable () -> Unit)? = null,
   menu: List<MenuItem> = emptyList(),
   onOpen: (() -> Unit)? = null,
+  labels: List<String>? = null,
+  widths: TableWidths? = null,
 ) {
   val top = if (header) 4.dp else 0.dp
   val bottom = if (last) 4.dp else 0.dp
   val shape = RoundedCornerShape(top, top, bottom, bottom)
   Row(
-    Modifier.widthIn(max = 1000.dp)
+    Modifier.widthIn(max = PAGE_WIDTH)
       .fillMaxWidth()
       .clip(shape)
       .background(if (header) Colors.tableHeader else Colors.table)
@@ -294,13 +336,16 @@ internal fun TableRow(
     verticalAlignment = Alignment.CenterVertically,
   ) {
     lead?.invoke()
-    cells.forEachIndexed { i, cell ->
-      Text(
-        cell,
-        Modifier.weight(columns[i].weight).padding(horizontal = 10.dp, vertical = 8.dp),
-        if (header) 12.8.sp else 16.sp,
-        maxLines = 1,
-      )
+    val size = if (header) 12.8.sp else 16.sp
+    if (widths == null) {
+      cells.forEachIndexed { i, cell ->
+        Text(cell, Modifier.weight(columns[i].weight).then(cellPadding), size, maxLines = 1)
+      }
+    } else {
+      Cells(widths, Modifier.weight(1f)) {
+        for (cell in cells) Text(cell, cellPadding, size, maxLines = 1)
+        if (labels != null) Labels(labels)
+      }
     }
     if (menu.isEmpty()) {
       Box(Modifier.width(MENU_WIDTH))
@@ -319,14 +364,45 @@ internal fun TableRow(
   }
 }
 
-internal fun formatTime(seconds: Long): String =
-  DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(seconds * 1000))
+private val cellPadding = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
 
-/** Copies [text], a secret, and says so where the system doesn't. */
+@Composable
+private fun Cells(widths: TableWidths, modifier: Modifier, content: @Composable () -> Unit) =
+  Layout(content, modifier.horizontalScroll(widths.scroll)) { measurables, constraints ->
+    measurables.forEachIndexed { i, cell -> widths.need(i, cell.maxIntrinsicWidth(Constraints.Infinity)) }
+    val columns = widths.fill(constraints.minWidth)
+    val cells = measurables.mapIndexed { i, cell -> cell.measure(Constraints(maxWidth = columns[i])) }
+    val height = maxOf(constraints.minHeight, cells.maxOfOrNull { it.height } ?: 0)
+    layout(maxOf(constraints.minWidth, columns.sum()), height) {
+      var x = 0
+      cells.forEachIndexed { i, cell ->
+        cell.placeRelative(x, (height - cell.height) / 2)
+        x += columns[i]
+      }
+    }
+  }
+
+@Composable
+private fun Labels(labels: List<String>) =
+  Row(Modifier.padding(horizontal = 7.dp), Arrangement.spacedBy(6.4.dp)) {
+    for (label in labels) {
+      Text(label, Modifier.background(Colors.label, small).padding(horizontal = 6.4.dp, vertical = 3.2.dp), maxLines = 1)
+    }
+  }
+
+/** A time in the numbers of the user's language, to the second. */
+@Composable
+internal fun formatTime(seconds: Long): String {
+  val skeleton = if (DateFormat.is24HourFormat(LocalContext.current)) "yMdHms" else "yMdhms"
+  val locale = LocalConfiguration.current.locales[0]
+  return SimpleDateFormat(DateFormat.getBestDateTimePattern(locale, skeleton), locale).format(Date(seconds * 1000))
+}
+
+/** Copies [text], a secret, and says in [message] what was copied, which the system's own notice doesn't. */
 internal fun copySecret(context: Context, text: String, @StringRes message: Int) {
   val clip = ClipData.newPlainText("strims", text)
   // ClipDescription.EXTRA_IS_SENSITIVE, by the name older systems know.
   clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
   context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
-  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+  Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
 }
