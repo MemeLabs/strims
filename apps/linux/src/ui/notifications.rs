@@ -16,9 +16,14 @@ use strims_proto::notification::v1::notification_frontend_methods::{Dismiss, Wat
 use strims_proto::notification::v1::{DismissRequest, Notification, WatchRequest, event};
 
 use super::{Ctx, spawn_for};
+use crate::networks::one_line;
 
 /// How long after it was raised a notification shows.
 const SHOWN_MS: i64 = 5_000;
+/// How long the watch takes to send what the node held already.
+const HELD_US: i64 = 3_000_000;
+/// How far apart the clocks of the node and this device may be.
+const SKEW_MS: i64 = 60_000;
 /// The app's action that a click on the desktop's notification runs.
 const PRESENT: &str = "show-window";
 
@@ -31,6 +36,8 @@ struct Cards {
     ctx: Ctx,
     list: gtk::Box,
     shown: RefCell<BTreeMap<u64, Card>>,
+    /// When the watch began, on the monotonic clock.
+    since: i64,
 }
 
 /// Shows the notifications that come until `root` is destroyed, over what
@@ -55,6 +62,7 @@ pub fn watch(ctx: &Ctx, root: &adw::BreakpointBin) {
         ctx: ctx.clone(),
         list,
         shown: RefCell::default(),
+        since: glib::monotonic_time(),
     });
     spawn_for(root, async move {
         while let Some(Ok(e)) = events.next().await {
@@ -68,9 +76,12 @@ pub fn watch(ctx: &Ctx, root: &adw::BreakpointBin) {
 }
 
 /// How much longer a notification raised at `created_at` shows, both in Unix
-/// ms; none if its time has passed. Another device's clock may be ahead.
-fn left(created_at: i64, now: i64) -> Option<Duration> {
-    let left = SHOWN_MS.saturating_sub(now.saturating_sub(created_at));
+/// ms; none if its time has passed. The clock that dated it may be ahead or
+/// behind; a `new` one, raised while the watch runs, shows in full.
+fn left(created_at: i64, now: i64, new: bool) -> Option<Duration> {
+    let age = now.saturating_sub(created_at);
+    let age = if new && age < SKEW_MS { 0 } else { age };
+    let left = SHOWN_MS.saturating_sub(age);
     u64::try_from(left.min(SHOWN_MS))
         .ok()
         .filter(|ms| *ms > 0)
@@ -87,25 +98,30 @@ fn look(status: Status) -> (&'static str, &'static str, &'static str) {
 }
 
 /// The title, or the message of one without.
-fn heading(n: &Notification) -> (&str, Option<&str>) {
-    match (n.title.as_str(), n.message.as_str()) {
-        ("", message) => (message, None),
-        (title, "") => (title, None),
-        (title, message) => (title, Some(message)),
+fn heading(n: &Notification) -> (String, Option<String>) {
+    let (title, message) = (one_line(&n.title), one_line(&n.message));
+    if title.is_empty() {
+        (message, None)
+    } else {
+        (title, Some(message).filter(|m| !m.is_empty()))
     }
 }
 
 impl Cards {
     fn show(self: &Rc<Self>, n: &Notification) {
         self.hide(n.id);
-        let Some(left) = left(n.created_at, glib::real_time() / 1000) else {
+        let new = glib::monotonic_time() - self.since > HELD_US;
+        let Some(left) = left(n.created_at, glib::real_time() / 1000, new) else {
             return;
         };
         let widget = self.card(n);
         self.list.append(&widget);
         let (_, _, kind) = look(n.status());
         let (title, message) = heading(n);
-        let said = format!("{kind}: {title}. {}", message.unwrap_or_default());
+        let said = format!(
+            "{kind}: {title}. {}",
+            message.as_deref().unwrap_or_default()
+        );
         self.list
             .announce(&said, gtk::AccessibleAnnouncementPriority::Medium);
         let (weak, id) = (Rc::downgrade(self), n.id);
@@ -163,8 +179,8 @@ impl Cards {
             .hexpand(true)
             .valign(gtk::Align::Center)
             .build();
-        text.append(&label(title, "heading", 3));
-        if let Some(message) = message {
+        text.append(&label(&title, "heading", 3));
+        if let Some(message) = &message {
             text.append(&label(message, "message", 8));
         }
         let row = gtk::Box::builder().spacing(10).build();
@@ -183,7 +199,10 @@ impl Cards {
             .tooltip_text("Dismiss")
             .css_classes(["notification", class])
             .build();
-        let said = format!("{kind}: {title}. {}", message.unwrap_or_default());
+        let said = format!(
+            "{kind}: {title}. {}",
+            message.as_deref().unwrap_or_default()
+        );
         card.update_property(&[gtk::accessible::Property::Label(&said)]);
         let (ctx, id) = (self.ctx.clone(), n.id);
         card.connect_clicked(move |_| {
@@ -212,9 +231,9 @@ impl Cards {
         });
         app.add_action(&present);
         let (title, message) = heading(n);
-        let desktop = gio::Notification::new(title);
+        let desktop = gio::Notification::new(&title);
         if message.is_some() {
-            desktop.set_body(message);
+            desktop.set_body(message.as_deref());
         }
         desktop.set_default_action(&format!("app.{PRESENT}"));
         if n.status() == Status::Error {
@@ -235,11 +254,35 @@ mod tests {
     #[test]
     fn a_notification_shows_for_its_first_five_seconds() {
         let ms = |ms| Some(Duration::from_millis(ms));
-        assert_eq!(left(10_000, 10_000), ms(5_000));
-        assert_eq!(left(10_000, 13_000), ms(2_000));
-        assert_eq!(left(10_000, 15_000), None);
-        assert_eq!(left(0, i64::MAX), None);
-        assert_eq!(left(i64::MAX, 0), ms(5_000));
-        assert_eq!(left(i64::MIN, i64::MAX), None);
+        assert_eq!(left(10_000, 10_000, false), ms(5_000));
+        assert_eq!(left(10_000, 13_000, false), ms(2_000));
+        assert_eq!(left(10_000, 15_000, false), None);
+        for new in [false, true] {
+            assert_eq!(left(0, i64::MAX, new), None);
+            assert_eq!(left(i64::MAX, 0, new), ms(5_000));
+            assert_eq!(left(i64::MIN, i64::MAX, new), None);
+        }
+    }
+
+    #[test]
+    fn a_new_notification_shows_though_the_nodes_clock_is_behind() {
+        let whole = Some(Duration::from_millis(5_000));
+        assert_eq!(left(10_000, 13_000, true), whole);
+        assert_eq!(left(10_000, 40_000, true), whole);
+        assert_eq!(left(10_000, 100_000, true), None);
+    }
+
+    #[test]
+    fn a_notifications_text_keeps_to_its_lines() {
+        let note = |title: &str, message: &str| {
+            heading(&Notification {
+                title: title.into(),
+                message: message.into(),
+                ..Default::default()
+            })
+        };
+        assert_eq!(note("a\n\nb", "c\nd"), ("a b".into(), Some("c d".into())));
+        assert_eq!(note("a", " \n"), ("a".into(), None));
+        assert_eq!(note("", "c"), ("c".into(), None));
     }
 }

@@ -21,7 +21,10 @@ use strims_proto::r#type::{Certificate, CertificateBody};
 use super::add_network::{body, close, dialog, error_label, list, own, primary, show_error};
 use super::landing::{Field, NAME_RULE, from_base64, valid_name};
 use super::{Ctx, Go, still};
-use crate::networks::root;
+use crate::networks::{one_line, root};
+
+/// The most bootstraps an invite holds.
+const MAX_BOOTSTRAPS: usize = 32;
 
 /// An invitation read, though its signatures are the node's to check.
 struct Invite {
@@ -62,14 +65,17 @@ impl Invite {
         let [network, inviter, ..] = chain.as_slice() else {
             return Err(NOT_ONE);
         };
+        if invitation.bootstrap_clients.len() > MAX_BOOTSTRAPS {
+            return Err(NOT_ONE);
+        }
         let now = u64::try_from(now).unwrap_or(0);
         if chain.last().is_some_and(|c| c.not_after < now) {
             return Err("This invite has expired");
         }
         Ok(Invite {
-            network: network.subject.clone(),
+            network: one_line(&network.subject),
             network_key: network.key.clone(),
-            inviter: inviter.subject.clone(),
+            inviter: one_line(&inviter.subject),
             invitation,
         })
     }
@@ -97,12 +103,17 @@ fn host(client: &BootstrapClient) -> String {
     let uri = glib::Uri::parse(&o.url, glib::UriFlags::NONE).ok();
     let host = uri.and_then(|u| {
         let host = u.host().filter(|h| !h.is_empty())?;
+        let host = if host.contains(':') {
+            format!("[{host}]")
+        } else {
+            host.to_string()
+        };
         Some(match u.port() {
-            -1 => host.to_string(),
+            -1 => host,
             port => format!("{host}:{port}"),
         })
     });
-    host.unwrap_or_else(|| o.url.clone())
+    one_line(&host.unwrap_or_else(|| o.url.clone()))
 }
 
 struct Dialog {
@@ -282,6 +293,7 @@ impl Dialog {
                 adw::SwitchRow::builder()
                     .use_markup(false)
                     .title(host(c))
+                    .title_lines(2)
                     .active(true)
                     .build()
             })
@@ -395,6 +407,29 @@ mod tests {
             Invite::read(&code, late).err(),
             Some("This invite has expired")
         );
+    }
+
+    #[test]
+    fn an_invites_text_stays_in_its_place() {
+        let code = invite_code(9, "Night\n\n\u{2029}\tMarket\n");
+        let mut invite = Invite::read(&code, still::now()).unwrap();
+        assert_eq!(invite.network, "Night Market");
+        let mut named = |url: &str| {
+            let client = invite.invitation.bootstrap_clients.first_mut().unwrap();
+            if let Some(ClientOptions::WebsocketOptions(o)) = &mut client.client_options {
+                o.url = url.into();
+            }
+            host(client)
+        };
+        assert_eq!(named("wss://strims.gg@evil.example/x"), "evil.example");
+        assert_eq!(named("ws://[::1]:8083/link"), "[::1]:8083");
+        assert_eq!(named("not\n\na url"), "not a url");
+
+        let client = invite.invitation.bootstrap_clients.first().cloned();
+        let many = client.into_iter().cycle().take(MAX_BOOTSTRAPS + 1);
+        invite.invitation.bootstrap_clients = many.collect();
+        let code = BASE64_NOPAD.encode(&invite.with_bootstraps(&[]));
+        assert!(Invite::read(&code, still::now()).is_err());
     }
 
     #[test]
