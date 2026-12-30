@@ -2,7 +2,8 @@
 Type=Application
 Name=Strims
 Comment=Watch and share live streams with friends
-Exec=strims
+Exec=strims %u
+MimeType=x-scheme-handler/strims;
 Icon=gg.strims.Strims
 Terminal=false
 Categories=AudioVideo;Video;Network;

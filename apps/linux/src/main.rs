@@ -1,7 +1,7 @@
 // Copyright 2026 Strims contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The app: `strims [--data-dir DIR]`.
+//! The app: `strims [--data-dir DIR] [LINK]`.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -30,15 +30,20 @@ fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let mut data_dir = glib::user_data_dir().join("strims");
     // A store has one node: a second instance on it only shows the first.
-    let mut flags = gio::ApplicationFlags::FLAGS_NONE;
+    let mut flags = gio::ApplicationFlags::HANDLES_OPEN;
+    let mut run = vec![APP_ID.to_owned()];
     while let Some(arg) = args.next() {
+        if !arg.starts_with('-') {
+            run.push(arg);
+            continue;
+        }
         match (arg.as_str(), args.next()) {
             ("--data-dir", Some(dir)) => {
                 data_dir = PathBuf::from(dir);
-                flags = gio::ApplicationFlags::NON_UNIQUE;
+                flags |= gio::ApplicationFlags::NON_UNIQUE;
             }
             _ => {
-                eprintln!("usage: strims [--data-dir DIR]");
+                eprintln!("usage: strims [--data-dir DIR] [LINK]");
                 return ExitCode::from(2);
             }
         }
@@ -56,17 +61,21 @@ fn main() -> ExitCode {
         gtk::Window::set_default_icon_name(APP_ID);
     });
     let node = Rc::new(RefCell::new(None::<Rc<Node>>));
-    app.connect_activate({
-        let node = node.clone();
-        move |app| {
-            if let Some(window) = app.active_window() {
-                window.present();
-                return;
+    let shown = Rc::new(RefCell::new(None::<Window>));
+    let show = Rc::new({
+        let (node, shown) = (node.clone(), shown.clone());
+        move |app: &adw::Application| {
+            let window = shown.borrow().clone();
+            if let Some(window) = window {
+                window.window().present();
+                return Some(window);
             }
             match open(app, &data_dir) {
                 Ok((window, started)) => {
                     node.replace(Some(started));
                     window.window().present();
+                    shown.replace(Some(window.clone()));
+                    Some(window)
                 }
                 Err(e) => {
                     let dialog = adw::AlertDialog::new(Some("Strims Can't Start"), Some(&e));
@@ -78,11 +87,24 @@ fn main() -> ExitCode {
                         app.quit();
                     });
                     dialog.present(gtk::Widget::NONE);
+                    None
                 }
             }
         }
     });
-    let code = app.run_with_args::<&str>(&[]);
+    app.connect_activate({
+        let show = show.clone();
+        move |app| drop(show(app))
+    });
+    app.connect_open(move |app, links, _| {
+        if let Some(window) = show(app) {
+            for link in links {
+                window.open_link(&link.uri());
+            }
+        }
+    });
+    let code = app.run_with_args(&run);
+    drop(shown.take());
     // The node closes its store before the process ends.
     drop(node.take());
     if code == glib::ExitCode::SUCCESS {
