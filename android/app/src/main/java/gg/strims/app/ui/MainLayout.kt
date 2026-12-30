@@ -54,7 +54,10 @@ private val FOOTER_SIZE = 48.dp
 private val CHAT_WIDTH = 260.dp
 private const val LANDSCAPE_RATIO = 1.2f
 
-/** The directory, and the drawer over it that holds the player and chat. */
+/**
+ * The networks and the directory, [network]'s or with null every network's, and the drawer over
+ * them that holds the player and chat.
+ */
 @Composable
 fun MainLayout(
   listings: List<DirectoryItem>,
@@ -64,6 +67,9 @@ fun MainLayout(
   onTogglePlaying: () -> Unit,
   onToggleMuted: () -> Unit,
   onClose: () -> Unit,
+  nav: @Composable (Modifier) -> Unit,
+  network: Long?,
+  onHome: () -> Unit,
   chat: @Composable (DrawerState, Modifier) -> Unit,
   drawer: DrawerState = rememberDrawerState(),
   controlsVisible: Boolean = false,
@@ -72,6 +78,7 @@ fun MainLayout(
   var fullscreen by rememberSaveable { mutableStateOf(false) }
   LaunchedEffect(hasVideo) { if (!hasVideo) fullscreen = false }
   if (fullscreen) Fullscreen(landscape = state.aspectRatio > 1)
+  BackHandler(network != null, onHome)
   BackHandler(drawer.open && !fullscreen) { drawer.open = false }
   BackHandler(fullscreen) { fullscreen = false }
 
@@ -98,6 +105,14 @@ fun MainLayout(
     }
   val placed: @Composable (Modifier) -> Unit = { if (hasVideo && !fullscreen) video(it) }
 
+  val directory = @Composable {
+    Row(Modifier.fillMaxSize()) {
+      nav(Modifier.fillMaxHeight().width(NETWORK_NAV_WIDTH))
+      val shown = if (network == null) listings else listings.filter { it.network.id == network }
+      Directory(shown, onOpen, drawer)
+    }
+  }
+
   // The listing as the directory has it now, else as it was opened.
   val source = state.source
   val current =
@@ -110,8 +125,8 @@ fun MainLayout(
         .clipToBounds()
     ) {
       if (maxWidth / maxHeight >= LANDSCAPE_RATIO) {
-        Box(Modifier.fillMaxSize().padding(start = FOOTER_SIZE)) { Directory(listings, onOpen, drawer) }
-        Footer(vertical = true, Modifier.fillMaxHeight().width(FOOTER_SIZE))
+        Box(Modifier.fillMaxSize().padding(start = FOOTER_SIZE)) { directory() }
+        Footer(vertical = true, onHome, Modifier.fillMaxHeight().width(FOOTER_SIZE))
         Drawer(drawer) {
           Row(Modifier.fillMaxSize()) {
             if (hasVideo) Stage(current, Modifier.weight(1f), placed)
@@ -120,7 +135,7 @@ fun MainLayout(
         }
       } else {
         val videoHeight = minOf(maxWidth / state.aspectRatio, maxHeight * 0.4f)
-        Box(Modifier.fillMaxSize().padding(bottom = FOOTER_SIZE)) { Directory(listings, onOpen, drawer) }
+        Box(Modifier.fillMaxSize().padding(bottom = FOOTER_SIZE)) { directory() }
         Drawer(drawer) {
           Column(Modifier.fillMaxSize()) {
             if (hasVideo) {
@@ -136,6 +151,7 @@ fun MainLayout(
           if (y < 60.dp) {
             Footer(
               vertical = false,
+              onHome,
               Modifier.align(Alignment.BottomCenter).offset(y = y).fillMaxWidth().height(FOOTER_SIZE),
             )
           }

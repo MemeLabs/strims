@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
@@ -48,6 +49,15 @@ object Colors {
   val toggleOff = Color(0xFF222933)
   val toggleThumb = Color(0xFF3E4857)
   val buttonPrimary = Color(0xFF007200)
+  val networkNav = Color(0xFF181D24)
+  val networkGem = Color(0xFF008000)
+  val networkAlone = Color(0xFF5C5C5C)
+  val networkPeers = Color(0xFF53535F)
+  val networkTooltip = Color(0xFF0A0C0F)
+  val modal = Color(0xFF121822)
+  val modalDetail = Color(0xFF868686)
+  val modalDescription = Color(0xFF868686)
+  val iconBorder = Color(0xFF364252)
   val userCount = Color(0xFF008000)
   val chatAuthor = Color(0xFF222933)
   val chatPresence = Color(0xFF4A5565)
@@ -96,4 +106,5 @@ fun Text(
   size: TextUnit = 16.sp,
   color: Color = Colors.text,
   maxLines: Int = Int.MAX_VALUE,
-) = BasicText(text, modifier, textStyle(size, color), overflow = TextOverflow.Ellipsis, maxLines = maxLines)
+  align: TextAlign = TextAlign.Unspecified,
+) = BasicText(text, modifier, textStyle(size, color).copy(textAlign = align), overflow = TextOverflow.Ellipsis, maxLines = maxLines)

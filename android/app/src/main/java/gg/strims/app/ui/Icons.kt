@@ -26,6 +26,7 @@ object Icons {
   val drawerClose = feather("M4 4L4 20 M9 12L20 12 M16 8L20 12L16 16")
   val height = feather("M12 20H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12 M18 9L18 21 M15 18L18 21L21 18 M15 12L18 9L21 12")
   val arrowDownCircle = feather("M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0 M8 12L12 16L16 12 M12 8L12 16")
+  val plus = feather("M12 5L12 19 M5 12L19 12")
   val chevronDown = feather("M6 9L12 15L18 9")
   val settings =
     feather(
@@ -61,6 +62,12 @@ object Icons {
         "M7 10.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0 M14 10.493a1.493 1.493 0 1 0 2.986 0a1.493 1.493 0 1 0-2.986 0"
     )
 
+  val addPhoto =
+    material(
+      "M3 4V1h2v3h3v2H5v3H3V6H0V4h3zm3 6V7h3V4h7l1.83 2H21c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H5c-1.1 0-2-.9-2-2V10h3z" +
+        "m7 9c2.76 0 5-2.24 5-5s-2.24-5-5-5-5 2.24-5 5 2.24 5 5 5zm-3.2-5c0 1.77 1.43 3.2 3.2 3.2s3.2-1.43 3.2-3.2" +
+        "-1.43-3.2-3.2-3.2-3.2 1.43-3.2 3.2z"
+    )
   val close = material("M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z")
   val fullscreen = material("M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z")
   val fullscreenExit = material("M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z")

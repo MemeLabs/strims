@@ -22,14 +22,17 @@ import androidx.lifecycle.viewModelScope
 import gg.strims.app.chat.ChatController
 import gg.strims.app.player.StreamPlayer
 import gg.strims.app.session.ListingsMap
+import gg.strims.app.session.NetworkController
 import gg.strims.app.session.Session
 import gg.strims.app.session.fold
 import gg.strims.app.session.rooms
 import gg.strims.app.session.shown
+import gg.strims.app.ui.AddNetworkDialog
 import gg.strims.app.ui.LandingPage
 import gg.strims.app.ui.LinkedProfileList
 import gg.strims.app.ui.Loading
 import gg.strims.app.ui.MainLayout
+import gg.strims.app.ui.NetworkNav
 import gg.strims.app.ui.ProfileForm
 import gg.strims.app.ui.chat.ChatPane
 import gg.strims.app.ui.rememberDrawerState
@@ -51,6 +54,7 @@ class AppModel(app: android.app.Application) : AndroidViewModel(app) {
   val listings = MutableStateFlow<ListingsMap>(emptyMap())
   val player = StreamPlayer(app, viewModelScope)
   val chat = ChatController(viewModelScope)
+  val networks = NetworkController(viewModelScope)
 
   init {
     viewModelScope.launch {
@@ -70,6 +74,7 @@ class AppModel(app: android.app.Application) : AndroidViewModel(app) {
           if (frontend == null) return@collectLatest
           coroutineScope {
             launch { chat.run(frontend, session.state.value.profile?.key?.public_) }
+            launch { networks.run(frontend) }
             frontend.watchListings(req).collect { res -> listings.update { it.fold(res.events) } }
           }
         } catch (_: IOException) {
@@ -120,6 +125,8 @@ private fun App(model: AppModel) {
     val listings by model.listings.collectAsState()
     val player by model.player.state.collectAsState()
     val chat by model.chat.state.collectAsState()
+    val networks by model.networks.state.collectAsState()
+    var adding by rememberSaveable { mutableStateOf(false) }
     val drawer = rememberDrawerState()
     LaunchedEffect(drawer.open) { model.chat.setShown(drawer.open) }
     MainLayout(
@@ -130,9 +137,15 @@ private fun App(model: AppModel) {
       onTogglePlaying = model.player::togglePlaying,
       onToggleMuted = model.player::toggleMuted,
       onClose = model.player::close,
+      nav = { NetworkNav(networks, model.networks::select, model.networks::move, { adding = true }, it) },
+      network = networks.selected,
+      onHome = { model.networks.select(null) },
       chat = { d, modifier -> ChatPane(chat, listings.rooms(), model.chat, d, modifier) },
       drawer = drawer,
     )
+    if (adding) {
+      AddNetworkDialog(session.profile?.name.orEmpty(), networks, model.networks, onClose = { adding = false })
+    }
     return
   }
 

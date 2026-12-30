@@ -12,15 +12,20 @@ import org.junit.Before
 
 /** Tests against a real strims-svc, the binary STRIMS_SVC names. */
 abstract class SvcTest {
-  private var svc: Process? = null
+  private val nodes = mutableListOf<Process>()
   private var port = 0
 
   @Before
   fun start() {
+    port = startNode()
+  }
+
+  /** Starts another node, as each runs one profile, and gives its port. */
+  protected fun startNode(): Int {
     val bin = System.getenv("STRIMS_SVC")
     assumeNotNull(bin)
-    port = ServerSocket(0).use { it.localPort }
-    svc =
+    val port = ServerSocket(0).use { it.localPort }
+    nodes +=
       ProcessBuilder(bin, "--db-memory", "--server", "api=127.0.0.1:$port", "--serve", "api=api")
         .redirectErrorStream(true)
         .redirectOutput(File("/dev/null"))
@@ -30,14 +35,13 @@ abstract class SvcTest {
       check(System.nanoTime() < deadline) { "strims-svc didn't start" }
       Thread.sleep(50)
     }
+    return port
   }
 
   @After
-  fun stop() {
-    svc?.destroy()
-  }
+  fun stop() = nodes.forEach { it.destroy() }
 
-  protected fun client() = RpcClient("ws://127.0.0.1:$port/api")
+  protected fun client(port: Int = this.port) = RpcClient("ws://127.0.0.1:$port/api")
 
-  protected fun connect() = Frontend(client())
+  protected fun connect(port: Int = this.port) = Frontend(client(port))
 }

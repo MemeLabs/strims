@@ -10,25 +10,42 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import gg.strims.app.chat.ChatActions
 import gg.strims.app.chat.ChatState
 import gg.strims.app.player.PlayerState
 import gg.strims.app.session.DirectoryItem
+import gg.strims.app.session.Invite
+import gg.strims.app.session.JoinedNetwork
+import gg.strims.app.session.NetworkActions
+import gg.strims.app.session.NetworksState
+import gg.strims.app.ui.AddNetworkDialog
+import gg.strims.app.ui.AddNetworkPage
 import gg.strims.app.ui.DrawerState
 import gg.strims.app.ui.LandingPage
 import gg.strims.app.ui.LinkedProfileList
 import gg.strims.app.ui.Loading
 import gg.strims.app.ui.MainLayout
+import gg.strims.app.ui.NetworkNav
 import gg.strims.app.ui.ProfileForm
 import gg.strims.app.ui.chat.ChatPane
 import gg.strims.app.ui.chat.ChatPanels
 import gg.strims.app.ui.chat.MenuTab
 import gg.strims.auth.v1.LinkedProfile
+import gg.strims.network.v1.Invitation
+import gg.strims.network.v1.InvitationV0
+import gg.strims.network.v1.bootstrap.BootstrapClient
+import gg.strims.network.v1.bootstrap.BootstrapClientWebSocketOptions
 import gg.strims.network.v1.directory.ListingSnippet
 import gg.strims.network.v1.directory.Network
 import gg.strims.network.v1.directory.NetworkListingsItem
 import gg.strims.ppspp.proto.UIConfig.UserPresenceIndicator.USER_PRESENCE_INDICATOR_ARRAY
 import gg.strims.ppspp.proto.UIConfig.UserPresenceIndicator.USER_PRESENCE_INDICATOR_DOT
+import gg.strims.type.Certificate
+import gg.strims.type.CertificateBody
+import gg.strims.type.Image
+import okio.ByteString.Companion.encodeUtf8
+import okio.ByteString.Companion.toByteString
 
 /**
  * Shows one screen with fixed data, as the web's storybook does:
@@ -64,6 +81,10 @@ private val stories: Map<String, @Composable () -> Unit> =
       },
     "loading" to { Loading() },
     "directory" to { Main(PlayerState(), DrawerState()) },
+    "network" to { Main(PlayerState(), DrawerState(), networks = networks().copy(selected = 2)) },
+    "network_create" to { AddNetwork(AddNetworkPage.Create) },
+    "network_code" to { AddNetwork(AddNetworkPage.Code) },
+    "network_accept" to { AddNetwork(AddNetworkPage.Accept(invite)) },
     "player" to { Main(PlayerState(source = listings[0], playing = true), DrawerState(open = true), true) },
     "player_buffering" to { Main(PlayerState(source = listings[0]), DrawerState(open = true)) },
     "player_failed" to
@@ -95,6 +116,7 @@ private fun Main(
   controls: Boolean = false,
   chat: ChatState = ChatState(),
   panels: ChatPanels = ChatPanels(),
+  networks: NetworksState = networks(),
 ) =
   MainLayout(
     listings,
@@ -104,10 +126,43 @@ private fun Main(
     {},
     {},
     {},
+    nav = { NetworkNav(networks, {}, { _, _ -> }, {}, it) },
+    network = networks.selected,
+    onHome = {},
     chat = { d, modifier -> ChatPane(chat, storyRooms, NoChatActions, d, modifier, panels) },
-    remember { drawer },
-    controls,
+    drawer = remember { drawer },
+    controlsVisible = controls,
   )
+
+@Composable
+private fun AddNetwork(page: AddNetworkPage) {
+  Main(PlayerState(), DrawerState())
+  AddNetworkDialog("test_user", NetworksState(), object : NetworkActions {}, {}, page)
+}
+
+@Composable
+private fun networks(): NetworksState {
+  val assets = LocalContext.current.assets
+  return remember {
+    val names = listOf("streams", "Strims", "Comfy Corner", "Late Night", "Retro Games", "Big One")
+    val peers = listOf(1, 12, 0, 0, 128, 1200)
+    val icons = mapOf(1 to "Kappa", 3 to "Kappa", 4 to "PepeLaugh")
+    NetworksState(
+      names.indices.associate { i -> i + 1L to JoinedNetwork(i + 1L, "$i".encodeUtf8(), names[i], peers[i]) },
+      icons.entries.associate { (i, emote) ->
+        i + 1L to Image(data_ = assets.open("static/$emote.png").use { it.readBytes() }.toByteString())
+      },
+    )
+  }
+}
+
+private val invite: Invite = run {
+  val root = Certificate(CertificateBody(key = "key".encodeUtf8(), subject = "Retro Games").encodeByteString())
+  val peer = Certificate(CertificateBody(subject = "jbpratt").encodeByteString(), parent = root)
+  val servers = listOf(BootstrapClient(websocket_options = BootstrapClientWebSocketOptions("wss://strims.gg/key")))
+  val v0 = InvitationV0(certificate = Certificate(parent = peer), bootstrap_clients = servers)
+  Invite.parse(Invitation(data_ = v0.encodeByteString()).encodeByteString().base64())!!
+}
 
 private object NoChatActions : ChatActions
 
@@ -117,7 +172,7 @@ private val listings =
       listing(2, "First Stream on AngelThump!", "harkdan", 0, 42),
       listing(3, "TSM Buddha - Long Buddha - NoPixel 3.0", "buddha", 19_400, 7),
     )
-    .map { DirectoryItem(Network(id = 1, name = "streams"), it) }
+    .map { DirectoryItem(if (it.id == 2L) Network(id = 2, name = "Strims") else Network(id = 1, name = "streams"), it) }
 
 private fun listing(id: Long, title: String, channel: String, viewers: Long, users: Int) =
   NetworkListingsItem(
