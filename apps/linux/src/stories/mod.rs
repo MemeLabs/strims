@@ -20,7 +20,7 @@ use strims_proto::auth::v1::LinkedProfile;
 
 use self::fixtures::{ROOM_KEY, World};
 pub use self::monitor::watch as metrics;
-use crate::api::ApiError;
+use crate::api::{ApiError, Reply};
 use crate::prefs::{Prefs, Scheme};
 use crate::store::Store;
 use crate::ui::landing::{Landing, Request};
